@@ -122,6 +122,15 @@ export async function startChapterJob(options) {
       state.total = files.length
       await save()
       const chunks = new Array(files.length)
+      // The per-page block cache is written while the pages are translated, and
+      // the overlay builder reads it back afterwards. On a chapter's FIRST
+      // translation this folder does not exist yet (it used to be created only
+      // after the loop, at the .md step), so every `page-NNN.blocks.json` write
+      // failed silently and the whole overlay fell back to a reflow. Create it
+      // before any page runs.
+      if (typeof options.cacheDir === 'string' && options.cacheDir !== '') {
+        await mkdir(options.cacheDir, { recursive: true })
+      }
       let next = 0
       const worker = async () => {
         while (next < files.length) {

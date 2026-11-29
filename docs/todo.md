@@ -1117,6 +1117,118 @@
 - 待手测：重启后选**卓里奇**一章与一本原本就清楚的书各看一次（反色 → 柔和/清晰/黑白）；彩色插图页确认颜色保留；切章/重启记忆；右栏 `⋯` 与主阅读器同步；关闭档回到原反色。
 - 未做/风险：线性无趾部，纸不是纯白（反色后 >0.1）的旧复印会把纸与噪点一起提亮（本库实测纸面均为 0.0）；色度阈值 0.10 仍是经验值；`feBlend difference` / `feComposite` 依赖 Chromium 的 SVG 滤镜实现（DSH 桌面为 Chromium，风险低）；未在真实扫描件上量过 200%/300% 缩放下的观感与性能。
 
+## 当前队列（2026-11-28 · 叠加层整页重排修复，v1.6.0 后）
+
+> 用户 2026-11-28 报告：整章翻译后提示「第 1–7 页没按块翻译…可以在叠加里按段落重建」，但叠加里找不到按钮。
+> 定位：① 章节首次翻译时 `cacheDir` 尚未创建，`page-NNN.blocks.json` 写盘静默失败 → 所有页退回整页翻译；② 叠加层的重排判断只看页数，逐页重排页数相同 → 提示/按钮永不出现。
+> 只改 `client.js`、`src/host/translate-job.js` 与文档；需重启 DSH 手测；不升版本、不提交、不发布。
+
+| ID | 优先级 | 执行单元 | 影响范围 | 验收来源 | 依赖/备注 | 承接 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T-20261128-17 | P1 | 叠加层首次翻译即按块对齐；整页重排时出现「按段落重建」按钮 | `src/host/translate-job.js`（前置 mkdir）、`client.js`（`overlayReflowKey`/`read`/`write`、完成回调记录、叠加判断、重建后清除） | 用户 2026-11-28 报告 + 复现（该章 cache 无任何 `*.blocks.json`） | 旧章节需重新翻译一次；不改路由、locale、缓存格式 | programmer | 待用户验收 |
+
+**T-20261128-17 证据（2026-11-28）**
+
+- 复现：`Serre表示论/c07` 的翻译缓存只有 `page-00N.md`，没有任何 `page-00N.blocks.json`；`translate-jobs/tr-mx0i3gma.json` 记录 `overlayReflowPages: [1..7]`、无 `blockErrors`。
+- 根因①（Host）：`translate-job.js` 在逐页循环内写 blocks，但 `mkdir(cacheDir)` 在循环结束后才执行，首次翻译时目录不存在，`writeFile(...).catch(()=>{})` 吞掉失败；块提取本身正常（`pdf_blocks.py` 对第 1 页返回 11 个块）。修：循环前创建 `cacheDir`。
+- 根因②（Client）：叠加层用 `dualDoc.numPages !== reader.count` 判断重排；逐页重排的叠加 PDF 页数与章节相同，永远判不出。修：任务完成时把 `overlayReflowPages` 记进 `pdfdesk:reflow:<book>:<code>`，叠加层加载时与页数判断取并集；`realign-overlay` 成功后清除。
+- 验证：`translate-job-test`（cache 目录故意不预建）exit 0——blocks 与 layout 均写出；新增 `overlay-reflow-test` 12 条 exit 0（键编码、存取/清除、脏数据、Host 前置 mkdir、两处完成回调、叠加读取、重建清除、3 条负向）；`paper-enhance`、`paper-invert`、`reader-ui-geometry`、`ui-polish`、`t05`、`check-keys`、`check-deps`、`release-guard`、`change-record` 全 0。
+- 待手测：重启 DSH → 重新翻译 Serre c07（不续译）→ 打开叠加层，应不再提示整页重排且译文贴原文；找一章无文本层的扫描页翻译 → 叠加层提示条出现「按段落重建」按钮，点击后提示变为已完成、按钮消失；重启后该提示仍在。
+- 未做/风险：已翻译过的章节没有块缓存，必须重译一次；旧章节不会凭空出现「按段落重建」按钮（本机无重排记录）。
+
+## T-20261129-01 · 高级感升级：排版体系、书目页、纸面
+
+- 状态：待用户验收
+- 承接角色：programmer
+- 用户可感知的结果：字号 / 圆角 / 框线收成一套；书名与书目页改用衬线，数字等宽；书架封面像书（书脊、内框），合集变成一摞书并随本数加厚，显示馆藏读数；没有用户封面的书用第一页生成专属封面（纸色/墨色/散落的文字碎片/书脊条纹）；书目页多一个页数；阅读器纸面浮起；浅色底是微暖的纸。阅读器工具条保持原样。
+- 不做什么：不改阅读器顶栏 / 工具行、不改 DOM 结构、不新增按钮、不改交互与默认值、不引入依赖或字体文件。
+- 影响范围：`client.js`（CSS 模板与 `BookSheet`）；`docs/changes/next.md`。
+- 验收来源：用户 2026-11-29 直接指令「请你先进行高级感的完全升级」；视觉方向为对话中确认的衬线标题、数字等宽、发丝线、书目页。
+- 验证方式：`node --check`；`ui-polish` / `reader-ui-geometry` / `layout` / `t05-toolbar` / `paper-invert` / `paper-enhance` / `check-keys` / `check-deps`；headless Edge 静态预览 1280 / 1600、明暗。
+- 依赖/风险：客户端改动需重启 DSH 手测；字号统一后个别密集面板可能换行，需扫 1280 / 1600 / 1920 与深浅色。
+- 发布规模：minor（外观改版）
+
+- **（2026-11-29 用户想法，未拆解）2.5D 图书馆模式**：书库页增加「书架 / 图书馆」视图切换；整面书墙、书架间移动、点击书播放“手拿起”的动画；主题（深夜书房 / 赛博 / 水墨）作为外观包。效果图在仓库外 `.dsh-scratch/tester-u1/library-night.png` / `library-cyber.png`。状态：**待用户确认是否做、先做哪个主题**，拆成单元前不派发。
+
+## T-20261129-02 · 封面：随机页、句子弹幕、保存进书库（待用户验收）
+
+- 状态：**待用户验收**（2026-11-29）。方案全部落地；重启 DSH 后手测工作室的保存 / 删除 / 备份还原。
+- 承接角色：programmer
+- 用户 2026-11-29 已定：
+  1. 从**随机一页“有内容”的页**抽句子（非 c00 章节、约 12%–78% 页，优先有文本层）；
+  2. 句子像弹幕一样印在封面上：**全部水平、没有角度**，位置随机；书名/作者固定在同一个高度；
+  3. 默认封面稳定（`hash(书 id)` 种子）；「随机刷新」只改预览；「保存」后成为正式封面；
+  4. 保存要**换机可带走**：写进书库 `封面/生成/<book>.jpg`，**360×480 JPEG，不存 PNG**；
+  5. 与**备份/还原**联动；
+  6. 选中书卡时显示第一页缩略图 + `P.1` 切换；「封面」按钮打开工作室：随机刷新 / 保存 / 删除 / 关闭。
+- **已实现（工作区，未提交）**：
+  - `client.js`：`buildCoverRecipe()`（随机章节/页、pdf.js 文本行、句子切分、纸色/墨色/48 条书脊 bands、可选图版）；`paintContentCover()`（平排句子、末行基线固定的标题、作者/强调线固定、书脊、图版；**JPEG 0.86，实测 19–25KB**；图版先占位，句子不会压上去）；`CoverView` 的 `P.1` / `封面` / 工作室；保存/删除 POST `pdfdesk/cover-generate`，本会话用 `coverOverrides` 立即生效；旧的 `pdfdesk:covers` 只清理一次。
+  - `src/host/routes.js`：新增 `POST /pdfdesk/cover-generate`（JPEG ≤300KB、SOI 校验、临时文件 + rename、remove）；`GET /pdfdesk/cover` 先用户封面再 `生成/<book>.jpg`（生成封面 `max-age=0`）；`userCoverIds()`/`generatedCoverIds()` 扫描，bootstrap 的 `covers` 取并集、`generated` 只列实际生效的生成封面。
+  - `src/host/backup.js`：迁移包新增 `libraries/<id>/covers/…`（含用户封面与 `生成/`），`destinationOf()` 还原到 `<库根>/封面/…`。
+  - `src/host/http.js`：`sendBytes` 允许 `maxAge: 0`。
+  - 首页随机页渲染宽度 560px；封面 360×480；阅读器工具条未动。
+- **未做（可选项，不阻塞）**：每书多张历史封面 + active 指针；自定义 `coverDir` 在书库根之外时的还原路径；旧 localStorage 配方的数据迁移（本功能从未发布，直接丢弃）。
+- 验证：`host-test` 新增封面断言（保存/用户封面优先/`generated` 只在无用户封面时生效/PNG 拒绝/超限/404/跨站/备份/还原/删除）→ 0；`cover-cache-test` 13 项 → 0；`backup-*` 3 个 → 0；`ui-polish` / `reader-ui-geometry` / `layout` / `t05-toolbar` / `paper-invert` / `paper-enhance` / `check-keys` / `check-deps` / `change-record` / `release-guard` → 0；headless Edge 渲染 8 本样例，截图 `.dsh-scratch/tester-u1/covers-v3.png`（仓库外）。
+- 手测入口（需重启 DSH）：书库 → 选中一本没有封面的书 →「封面」→ 随机刷新 → 保存 → 刷新页面仍在；再选中 → 删除 → 回到默认；备份 → 删 `封面/生成/<book>.jpg` → 还原 → 封面回来。
+- 相关文件：`client.js`（CoverView、cover recipe/painter、`cover-save` 客户端）、`src/host/routes.js`（cover 路由）、`src/host/backup.js`（备份）、`src/host/http.js`（缓存头）。
+
+## T-20261129-03 · 书架装帧：合集卡与书封（待用户验收）
+
+- 状态：**待用户验收**（2026-11-29）。纯 CSS + 一个 className；重启 DSH 后看书架。
+- 承接角色：programmer
+- 用户 2026-11-29 指令：方向 A（纸本装帧）可以做，其它方向不做；重点是「合并起来的那个书架」（合集/文件夹卡），单本书的封面优化也可以。
+- 已实现：
+  - 合集卡：三本叠放的书（书脊、页口、错位、单一落影）；顶部纸标签写合集名，标签最多两行；1 本显示单本、2–5 本显示两本，不再把 1 本画成三本；hover 去掉灰底，只轻微抬起。
+  - 单本书：封面 4px 纸边、4px 书脊、页口、紧接触阴影；用户封面 / 生成封面 / 占位封面同一套；hover 去掉灰底，只抬 1px 并收紧阴影；圆角从 10px 收到 2px/6px。
+  - 不改 DOM 结构、组件状态、事件、路由、locale；`CollectionCard` 只按 count 增加 `md-collection-one` / `md-collection-thin` 两个 className。
+- 影响范围：`client.js` 的 CSS 模板与 `CollectionCard` 一行 className。
+- 验证：`node --check client.js` → 0；`ui-polish` / `reader-ui-geometry` / `layout` / `t05-toolbar` / `paper-invert` / `paper-enhance` / `check-keys` / `check-deps` / `release-guard` / `change-record` → 0；`shelf-view-single-source-test`（补了 harness 缺的 `bookPageTotal` stub）→ 0；静态预览 `.dsh-scratch/tester-u1/shelf-v2-{1280,1600,1920}-{light,dark}.png` 共 6 张（仓库外）。
+- 风险/未覆盖：客户端需重启 DSH 才能看到；静态 harness 不能验证真实 `KitButton` 的 hover / selected 焦点态，需要真机扫一遍；合集名超过两行会截断；1 本合集用 `display:none` 隐藏下层，打印/导出不受影响。
+- 相关文件：`client.js`（`.md-collection*`、`.md-cover*`、`CollectionCard`）。
+
+## T-20261129-04 · 封面加载提速（待用户验收）
+
+- 状态：**待用户验收**（2026-11-29）。用户反馈「现在的封面加载有些慢」。
+- 根因：默认封面每本都要打开整章 PDF；上一版为了内存把封面任务串行成一条队列；分析页按 560px 渲染；刷新后全部重做。
+- 已实现：
+  1. 默认封面配方（句子/纸色/墨色/bands/图版）写入 `pdfdesk:cover-cache:v3`（localStorage，160 条上限，quota 时保留最新一半）；命中直接重画，不打开 PDF。缓存是可丢弃的加速层，不是保存封面；保存封面仍是 `封面/生成/<book>.jpg`。
+  2. 封面任务并发从 1 提到 2；选中书卡的 `P.1` 探测优先插队；只有视口附近（320px 预取）的卡片才进入队列，滑动到才生成，先填满看得见的第一屏。
+  3. 随机页分析从 560px 降到 360px；渲染 canvas 直接分析，去掉 JPEG 编码 + `<img>` 解码往返。
+- 影响范围：`client.js` 的 cover recipe/queue 区域；无路由/schema 变化，新增一个 localStorage 缓存键。
+- 验证：`cover-recipe-cache-test` 8 条、`cover-slot-test` 6 条、`node --check client.js`、`ui-polish` / `reader-ui-geometry` / `layout` / `t05-toolbar` / `paper-invert` / `paper-enhance` / `check-keys` / `check-deps` / `release-guard` / `change-record` → 0。
+- 风险：首次访问仍需打开 PDF（缓存为空）；缓存含书页句子片段，仅本机；localStorage 满时自动缩半；画法改动时要 bump `v3`。
+- 手测：重启 DSH → 第一次打开书架看封面逐个出现 → 刷新/重开 → 应几乎立即出现（命中缓存）。
+- 相关文件：`client.js`（`coverPageSource`、`requestContentCover`、`coverSlot`、`COVER_RECIPE_CACHE_*`）。
+
+## T-20261129-05 · 反色纸面匹配系统底色（待用户验收）
+
+- 状态：**待用户验收**（2026-11-29）。用户反馈「PDF 的反色模式有点太黑了，改为和系统一样的颜色」。
+- 原因：反色用 `invert(1)`，白纸被压成纯黑 `#000`，和系统深色底 `#1b1b1c` 不是同一个黑。
+- 已实现：
+  - 三个纸面层（PDF canvas、译文 DOM 文字层、遮罩位图）的滤镜末尾统一加 `contrast(var(--pdf-invert-contrast, 1))`；深色主题下该值为 `.788`，把反色后的纸面从 0 抬到 `#1b1b1c` 附近（白字落到 `#e4` 左右）。
+  - 深色主题下把页面外框 `.md-reader-page-wrap` / `.md-side` 的底色从 `#000` 改为 `var(--pdf-bg)`，纸面与阅读器背景连成一片，只剩发丝边框和纸面阴影勾边。
+  - 浅色主题或强制开反色时该系数仍为 1，保留原来的黑底白字；`data-enh` 的 soft/clear/ink 也走同一层 contrast，纸色一致。
+- 影响范围：`client.js` 的纸面反色 CSS；不改状态、路由、locale、存储。
+- 验证：`paper-invert-test`、`paper-enhance-test`（已同步新的 filter 串）→ 0；`node --check client.js`；静态对比图 `.dsh-scratch/tester-u1/paper-invert-compare.png`（仓库外）。
+- 风险：`.788` 按默认深色底 `#1b1b1c` 标定；自定义主题底色差很多时会偏亮/偏暗；白字变为 `#e4`，比纯白柔和；彩图也会被轻微压缩对比度，`data-enh` 仍可提亮文字。
+- 相关文件：`client.js`（`--pdf-invert-contrast`、三处 paper filter、page-wrap 背景）。
+
+## T-20261129-06 · 笔/橡皮光标对位与擦除范围（待用户验收）
+
+- 状态：**待用户验收**（2026-11-29）。用户反馈「还是有光标和想要的位置不对应」「笔和橡皮不要点下去就变成十字」「笔应当在笔尖，橡皮应当在橡皮头」「橡皮太大，参考 PPT 的笔和橡皮图标」，并拍板：光标换朴素些、橡皮头取**前缘中点**、十字工具保持系统十字、本轮不动工具条图标。
+- 根因（三处，缺一不可）：
+  1. **一按就换光标**：`annotDown` 在按下时把 pointer capture 挂到页面的 `.md-annot`（`client.js:17209` 附近），而 `.md-annot` / `.md-annot-edit` 对 pen 写死 `cursor: crosshair`、对 erase 写死 `cell`；捕获期间浏览器按被捕获元素显示光标，于是笔/橡皮一按就跳成十字/格子。只有 stage 上的 `.md-canvas-capture` 有笔/橡皮光标。
+  2. **锚点与画出来的尖端不重合**：旧笔光标 28×28、热点 (3,24)，但笔尖画在 (6,24) → 看得见的笔尖在实际落点右侧 3px；旧橡皮 26×26、热点 (3,21)，灰垫旋转 −20° 后前缘中点约在 (13.1,20.5) → 偏差约 10px。
+  3. **擦除范围没跟图标走**：橡皮命中半径用 `inkReach` = 8px + 线宽一半（屏幕上直径约 18px），以热点为圆心，和 14px 宽的灰垫对不上，观感上「擦得比图标大」。
+- 已实现（只动 `client.js`，CSS + 两个光标 SVG + 擦除半径）：
+  - 三个可能持有指针的图层（capture / annot / annot-edit）合成一组按 `data-tool` 的光标声明，按下不再换光标；其余工具仍是系统 `crosshair`（热点天然在中心），并保留 `crosshair` / `cell` 系统回退。
+  - 重画朴素光标：笔 24×24、热点 (3,21) 就是路径笔尖顶点；橡皮 24×24、热点 (12,19) = 灰垫前缘中点（10px 宽灰垫）。
+  - 新增 `inkEraseReach()`（5px + 线宽一半），橡皮手势改用它；选中/点开文字框仍用 `inkReach`。阅读器、右侧预览、双语栏三处橡皮都接到同一规则。
+- 影响范围：`client.js` 的 `.md-canvas-capture[data-tool]` / `.md-annot[data-tool]` / `.md-annot-edit` 光标规则，`inkEraseReach`，`createInkGestures` 新增可选 `eraseHit`；不改 DOM、状态、事件名、路由、locale、存储。
+- 验证：`pen-cursor-test.mjs` 15 条 → 0（三层共用光标、热点=画出顶点、旧覆盖已删除、回退仍在）；`node --check client.js` / `index.js` / `src/host/*.js` → 0；`check-keys` / `check-deps` / `host-test` → 0；对照图 `.dsh-scratch/pen-cursor-out/pen-cursor-sheet.png`（仓库外）。
+- 风险：光标热点是整数像素，笔/橡皮图标长 24px，**Windows 显示缩放会整体放大**（热点同比放大，不跑偏）；擦除半径 9px→6px，细笔画擦起来更精确但需要对准；双语栏（`ColumnInk`）原先固定 1.2% 页宽，现在按同一规则换算，观感与主阅读器一致。
+- 相关文件：`client.js`（`.md-canvas-capture[data-tool="pen"]/[data-tool="erase"]` 规则、`inkEraseReach`、`createInkGestures`、`annotDown` 侧的两处 `eraseHit`）。
+
 ## 待拆解入口
 
 - 新需求规格：`docs/requirements/`

@@ -83,7 +83,12 @@ export function sendBytes(response, status, body, contentType, disposition, cach
   // for this server is `no-store`.
   if (cache !== undefined && typeof cache.etag === 'string' && cache.etag !== '') {
     headers.etag = cache.etag
-    headers['cache-control'] = `private, max-age=${Number(cache.maxAge) || 300}`
+    // A cover the user replaces from the studio must revalidate immediately;
+    // max-age 0 is a real value, not a reason to fall back to the default.
+    const maxAge = typeof cache.maxAge === 'number' && Number.isFinite(cache.maxAge) && cache.maxAge >= 0
+      ? cache.maxAge
+      : 300
+    headers['cache-control'] = `private, max-age=${maxAge}`
   }
   response.writeHead(status, headers)
   response.end(body)
@@ -95,16 +100,18 @@ export function sendBytes(response, status, body, contentType, disposition, cach
  * @param {import('node:http').IncomingMessage} request - inbound request.
  * @param {import('node:http').ServerResponse} response - outbound response.
  * @param {string} etag - current entity tag.
+ * @param {number} [maxAge] - how long the 304 stays fresh; 0 means revalidate again.
  * @returns {boolean} true when a 304 was written (the caller must then stop).
  */
-export function sendNotModified(request, response, etag) {
+export function sendNotModified(request, response, etag, maxAge = 300) {
   const header = request.headers['if-none-match']
   if (typeof header !== 'string' || header === '') return false
   const wanted = header.trim()
   const matched = wanted === '*' || wanted.split(',').some(part => part.trim() === etag)
   if (!matched) return false
   if (response.writableEnded || response.destroyed) return true
-  response.writeHead(304, { etag, 'cache-control': 'private, max-age=300' })
+  const age = typeof maxAge === 'number' && Number.isFinite(maxAge) && maxAge >= 0 ? maxAge : 300
+  response.writeHead(304, { etag, 'cache-control': `private, max-age=${age}` })
   response.end()
   return true
 }

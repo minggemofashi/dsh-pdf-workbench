@@ -110,6 +110,15 @@ export async function collectBackup(options) {
         included.libraryData.push(id)
         copied.push(`libraries/${id}/.pdfdesk`)
       }
+      // Covers live beside `.pdfdesk`, not inside it: the user's images and the
+      // ones the cover studio painted must travel with the library or every
+      // shelf on the new machine falls back to generated placeholders.
+      const coverDir = typeof library.coverDir === 'string' && library.coverDir !== ''
+        ? library.coverDir
+        : join(library.libraryDir, '封面')
+      if (await copyIfExists(coverDir, join(root, 'libraries', id, 'covers'))) {
+        copied.push(`libraries/${id}/covers`)
+      }
     }
   }
   if (include.fonts === true) {
@@ -405,10 +414,14 @@ export function destinationOf(name, roots) {
     const parts = name.split('/')
     const id = parts[1]
     const rest = parts.slice(2)
-    if (id === undefined || rest[0] !== '.pdfdesk') return null
+    if (id === undefined) return null
     const root = roots.libraryRoots[id]
     if (typeof root !== 'string' || root === '') return null
-    return join(root, ...rest)
+    if (rest[0] === '.pdfdesk') return join(root, ...rest)
+    // Covers are archived under an ASCII folder but restored to the library's
+    // `封面/` directory, which is where both the shelf and the studio look.
+    if (rest[0] === 'covers') return join(root, '封面', ...rest.slice(1))
+    return null
   }
   return null
 }

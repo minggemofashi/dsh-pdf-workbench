@@ -1305,7 +1305,7 @@ window.__ModuleLoader__.load({
       librariesTitle: '书库',
       librariesHint: '单击切换书库，双击进入书架。库根里按「分片 / 整本」放 PDF 即可。',
       heroEyebrow: 'PDF 阅读 · 随时问答',
-      heroTitle: '让数学书库，清晰又好读',
+      heroTitle: '让PDF书库清晰又好读',
       heroLead: '按章阅读、随手标注、随时提问。书库与阅读进度都在本地，打开就能接着读。',
       heroMeta: '{n} 个书库 · 数据在本地',
       heroEmpty: '还没有书库？导入一个包含「分片」或「整本」的目录即可开始。',
@@ -2292,7 +2292,7 @@ window.__ModuleLoader__.load({
       librariesTitle: 'Libraries',
       librariesHint: 'Click to switch libraries, double-click to open the shelf. Keep PDFs under 分片/ or 整本/.',
       heroEyebrow: 'PDF reading · ask as you read',
-      heroTitle: 'Your math library, clear and readable',
+      heroTitle: 'Your PDF library, clear and readable',
       heroLead: 'Read chapter by chapter, mark the page, ask whenever you need. Libraries and progress stay local.',
       heroMeta: '{n} libraries · data stays local',
       heroEmpty: 'No library yet. Import a folder that contains 分片/ or 整本/ to start.',
@@ -3608,16 +3608,113 @@ window.__ModuleLoader__.load({
       if (traceEnabled()) console.log('[pdfdesk]', line)
     }
 
-    /** Covers are rendered one at a time: each one needs its whole PDF. */
-    let coverQueue = Promise.resolve()
+    /**
+     * Two cover jobs at a time: a shelf of a hundred books must not open a
+     * hundred PDFs at once, but one-at-a-time made the shelf visibly crawl.
+     * The selected card's page-one peek jumps the background queue.
+     */
+    const COVER_CONCURRENCY = 2
+    let coverActive = 0
+    const coverWaiting = []
 
     /**
-     * The address of a user-provided cover (`封面/<book id>.png` and friends).
+     * Run one cover job under the shared concurrency cap.
+     * @param {() => Promise<unknown>} task - the job.
+     * @param {boolean} [priority] - run before background cover jobs.
+     * @returns {Promise<unknown>} the job's result.
+     */
+    function coverSlot(task, priority) {
+      return new Promise((resolve, reject) => {
+        const run = () => {
+          coverActive += 1
+          Promise.resolve().then(task).then(resolve, reject).finally(() => {
+            coverActive -= 1
+            const next = coverWaiting.shift()
+            if (next !== undefined) next()
+          })
+        }
+        if (coverActive < COVER_CONCURRENCY && coverWaiting.length === 0) run()
+        else if (priority === true) coverWaiting.unshift(run)
+        else coverWaiting.push(run)
+      })
+    }
+
+    /**
+     * The address of a cover image: the user's own `封面/<book>.<ext>` when the
+     * host has one, otherwise the studio's saved `封面/生成/<book>.jpg`.
      * @param {object} book - catalog book row.
+     * @param {number} [rev] - a cache-busting revision after a fresh save.
      * @returns {string} the URL.
      */
-    function coverUrlFor(book) {
-      return new URL(`pdfdesk/cover?book=${encodeURIComponent(book.id)}`, document.baseURI).href
+    function coverUrlFor(book, rev) {
+      const url = new URL(`pdfdesk/cover?book=${encodeURIComponent(book.id)}`, document.baseURI)
+      if (typeof rev === 'number' && rev > 0) url.searchParams.set('rev', rev.toString(36))
+      return url.href
+    }
+
+    /**
+     * Covers changed in this session, so a remount shows the new state before
+     * the next bootstrap arrives: `{ has, generated, rev }` per book id.
+     * Entries are scoped to the active library, so switching libraries cannot
+     * hand one library's cover to a same-named book in another.
+     */
+    const coverOverrides = new Map()
+
+    /** The library the bootstrap props belong to. */
+    let coverLibraryId = ''
+
+    /** @param {string} bookId - book id. @returns {string} the override key. */
+    function coverOverrideKey(bookId) {
+      return `${coverLibraryId}\u0000${String(bookId)}`
+    }
+
+    /**
+     * The effective cover facts for one book: an override set earlier in this
+     * session wins over the bootstrap props.
+     * @param {string} bookId - book id.
+     * @param {{ hasCover?: boolean, generated?: boolean }} props - bootstrap facts.
+     * @returns {{ has: boolean, generated: boolean, user: boolean, rev: number }} facts.
+     */
+    function coverFactsOf(bookId, props) {
+      const override = coverOverrides.get(coverOverrideKey(bookId))
+      const has = override === undefined ? props.hasCover === true : override.has
+      const generated = override === undefined ? props.generated === true : override.generated
+      return { has, generated, user: has && !generated, rev: override === undefined ? 0 : override.rev }
+    }
+
+    /**
+     * Remember a cover change until the next bootstrap replaces it.
+     * @param {string} bookId - book id.
+     * @param {boolean} has - whether a cover file exists now.
+     * @param {boolean} generated - whether that cover is the studio's JPEG.
+     * @param {number} rev - cache-busting revision.
+     * @returns {void}
+     */
+    function rememberCoverFacts(bookId, has, generated, rev) {
+      coverOverrides.set(coverOverrideKey(bookId), { has, generated, rev })
+    }
+
+    /**
+     * Save or remove the one cover the studio painted for a book.
+     * @param {string} bookId - book id.
+     * @param {string|null} data - a JPEG data URL, or null to remove the file.
+     * @returns {Promise<{ url?: string }>} the host's answer.
+     */
+    async function writeGeneratedCover(bookId, data) {
+      const response = await window.fetch(new URL('pdfdesk/cover-generate', document.baseURI).href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data === null ? { book: bookId, remove: true } : { book: bookId, data }),
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || payload === null || payload.ok !== true) {
+        const message = payload !== null && typeof payload === 'object' && payload.error !== null && typeof payload.error === 'object'
+          ? payload.error.message
+          : ''
+        throw new Error(typeof message === 'string' && message !== '' ? message : `HTTP ${response.status}`)
+      }
+      return payload
     }
 
     /**
@@ -3638,7 +3735,7 @@ window.__ModuleLoader__.load({
       try {
         const doc = await task.promise
         const page = await doc.getPage(1)
-        const viewport = page.getViewport({ scale: Math.min(2, Math.max(0.2, 260 / page.getViewport({ scale: 1 }).width)) })
+        const viewport = page.getViewport({ scale: Math.min(3, Math.max(0.2, 360 / page.getViewport({ scale: 1 }).width)) })
         const canvas = document.createElement('canvas')
         canvas.width = Math.max(1, Math.floor(viewport.width))
         canvas.height = Math.max(1, Math.floor(viewport.height))
@@ -3649,6 +3746,575 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Content covers, one painted recipe per book per library per session. */
+    const contentCoverCache = new Map()
+
+    /**
+     * Painted recipes survive a reload in localStorage. This is a disposable
+     * speed cache, not the source of truth: saved covers are still files under
+     * `封面/生成/`, and clearing this key only costs one repaint. The key
+     * carries the painter version and the metadata the painting reads, so a
+     * renamed book or a changed page count misses instead of showing stale art.
+     * Bump the `v3` suffix whenever `paintContentCover`/`buildCoverRecipe`
+     * change what the same recipe draws.
+     */
+    const COVER_RECIPE_CACHE_KEY = 'pdfdesk:cover-cache:v3'
+    const COVER_RECIPE_CACHE_LIMIT = 160
+    const coverRecipeCache = new Map()
+    let coverRecipeCacheLoaded = false
+    let coverRecipeCacheTimer = null
+    /** Strictly increasing recency: a burst of covers can share one Date.now(). */
+    let coverRecipeClock = 0
+
+    /**
+     * A monotonic timestamp for cache recency.
+     * @returns {number} unique-per-write milliseconds.
+     */
+    function nextCoverRecipeAt() {
+      coverRecipeClock = Math.max(Date.now(), coverRecipeClock + 1)
+      return coverRecipeClock
+    }
+
+    /**
+     * Cache key for one book's default cover.
+     * @param {object} book - catalog book row.
+     * @returns {string} versioned, library-scoped key.
+     */
+    function coverRecipeKeyOf(book) {
+      return `${coverLibraryId}\u0000${book.id}\u0000${String(book.title)}\u0000${String(book.author ?? '')}\u0000${bookPageTotal(book)}`
+    }
+
+    /**
+     * Whether a parsed recipe is safe to paint (a corrupt cache entry must not
+     * poison the shelf).
+     * @param {unknown} recipe - parsed value.
+     * @returns {boolean} true when the shape matches painter v2.
+     */
+    function coverRecipeUsable(recipe) {
+      if (recipe === null || typeof recipe !== 'object') return false
+      const item = recipe
+      return item.v === 2
+        && Number.isFinite(item.seed)
+        && Array.isArray(item.paper) && item.paper.length === 3 && item.paper.every(Number.isFinite)
+        && Array.isArray(item.ink) && item.ink.length === 3 && item.ink.every(Number.isFinite)
+        && Array.isArray(item.accent) && item.accent.length === 3 && item.accent.every(Number.isFinite)
+        && Array.isArray(item.bands)
+        && Array.isArray(item.sentences)
+        && (item.figure === null || (item.figure !== null && typeof item.figure === 'object' && typeof item.figure.url === 'string'))
+    }
+
+    /** Read the recipe cache once, dropping anything that no longer parses. */
+    function loadCoverRecipeCache() {
+      if (coverRecipeCacheLoaded) return
+      coverRecipeCacheLoaded = true
+      try {
+        const raw = window.localStorage.getItem(COVER_RECIPE_CACHE_KEY)
+        const parsed = raw === null ? null : JSON.parse(raw)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return
+        for (const [key, value] of Object.entries(parsed)) {
+          if (value === null || typeof value !== 'object') continue
+          if (!coverRecipeUsable(value.recipe)) continue
+          coverRecipeCache.set(key, { recipe: value.recipe, at: Number(value.at) || 0 })
+        }
+      } catch {
+        // corrupt or unavailable storage: paint from the PDF as before
+      }
+    }
+
+    /** Write the recipe cache now (called by the debounce timer). */
+    function persistCoverRecipeCache() {
+      coverRecipeCacheTimer = null
+      const write = () => window.localStorage.setItem(COVER_RECIPE_CACHE_KEY, JSON.stringify(Object.fromEntries(coverRecipeCache)))
+      try {
+        write()
+      } catch {
+        // Quota is the common failure: keep the newest half and try once more.
+        try {
+          const newest = [...coverRecipeCache.entries()]
+            .sort((left, right) => right[1].at - left[1].at)
+            .slice(0, Math.max(1, Math.floor(coverRecipeCache.size / 2)))
+          coverRecipeCache.clear()
+          for (const [key, entry] of newest) coverRecipeCache.set(key, entry)
+          write()
+        } catch {
+          // disabled storage: the in-memory cache still works this session
+        }
+      }
+    }
+
+    /** Coalesce cache writes: one JSON write per burst, not one per book. */
+    function scheduleCoverRecipeCacheWrite() {
+      if (coverRecipeCacheTimer !== null) return
+      coverRecipeCacheTimer = window.setTimeout(persistCoverRecipeCache, 500)
+    }
+
+    /**
+     * Remember one freshly painted default cover.
+     * @param {string} key - `coverRecipeKeyOf`.
+     * @param {object} recipe - painter v2 recipe.
+     * @returns {void}
+     */
+    function rememberCoverRecipe(key, recipe) {
+      loadCoverRecipeCache()
+      coverRecipeCache.set(key, { recipe, at: nextCoverRecipeAt() })
+      if (coverRecipeCache.size > COVER_RECIPE_CACHE_LIMIT) {
+        const oldest = [...coverRecipeCache.entries()].sort((left, right) => left[1].at - right[1].at)
+        const drop = coverRecipeCache.size - COVER_RECIPE_CACHE_LIMIT
+        for (let index = 0; index < drop; index += 1) coverRecipeCache.delete(oldest[index][0])
+      }
+      scheduleCoverRecipeCacheWrite()
+    }
+
+    /**
+     * One cached recipe, or null when it is missing/corrupt.
+     * @param {string} key - `coverRecipeKeyOf`.
+     * @returns {object|null} the recipe.
+     */
+    function cachedCoverRecipe(key) {
+      loadCoverRecipeCache()
+      const entry = coverRecipeCache.get(key)
+      if (entry === undefined) return null
+      if (!coverRecipeUsable(entry.recipe)) {
+        coverRecipeCache.delete(key)
+        return null
+      }
+      return entry.recipe
+    }
+
+    /** Average RGB of a list of { r, g, b } samples. */
+    function coverAverageColor(samples) {
+      let r = 0
+      let g = 0
+      let b = 0
+      for (const sample of samples) {
+        r += sample.r
+        g += sample.g
+        b += sample.b
+      }
+      const count = Math.max(1, samples.length)
+      return [Math.round(r / count), Math.round(g / count), Math.round(b / count)]
+    }
+
+    /** Linear blend between two RGB triples. */
+    function coverMix(from, to, weight) {
+      return [
+        Math.round(from[0] + (to[0] - from[0]) * weight),
+        Math.round(from[1] + (to[1] - from[1]) * weight),
+        Math.round(from[2] + (to[2] - from[2]) * weight),
+      ]
+    }
+
+    /** Load one image element, rejecting when the data URL cannot decode. */
+    function loadCoverImage(src) {
+      return new Promise((resolve, reject) => {
+        const image = new Image()
+        image.onload = () => resolve(image)
+        image.onerror = () => reject(new Error('cover image decode failed'))
+        image.src = src
+      })
+    }
+
+    /**
+     * Content covers, v2: a random meaningful page supplies sentences and
+     * palette; the cover prints those sentences flat, like bullet comments.
+     * A recipe is what gets painted; only a cover the user saves becomes a file
+     * (`封面/生成/<book>.jpg`), and a saved cover is shown by the host.
+     */
+
+    /** FNV-1a over a book id: the default cover is stable per book. */
+    function coverSeedOf(text) {
+      let value = 2166136261
+      for (const char of String(text || '')) {
+        value ^= char.charCodeAt(0)
+        value = Math.imul(value, 16777619)
+      }
+      return value >>> 0 || 1
+    }
+
+    /** mulberry32: deterministic placement for a given seed. */
+    function coverRng(seed) {
+      let state = seed >>> 0 || 1
+      return () => {
+        state = (state + 0x6d2b79f5) >>> 0
+        let value = state
+        value = Math.imul(value ^ (value >>> 15), value | 1)
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61)
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296
+      }
+    }
+
+    /** One release of the studio kept recipes in localStorage; saved covers are files now. */
+    let legacyCoverRecipesCleared = false
+    function clearLegacyCoverRecipes() {
+      if (legacyCoverRecipesCleared) return
+      legacyCoverRecipesCleared = true
+      try {
+        window.localStorage.removeItem('pdfdesk:covers')
+      } catch {
+        // storage unavailable: nothing to clear
+      }
+    }
+
+    /** Split pdf.js text content into printed lines, top to bottom. */
+    function coverTextLines(content) {
+      const items = content !== null && content !== undefined && Array.isArray(content.items) ? content.items : []
+      const groups = []
+      for (const item of items) {
+        if (item === null || item === undefined || typeof item.str !== 'string' || item.str.trim() === '') continue
+        const y = Array.isArray(item.transform) ? Number(item.transform[5]) || 0 : 0
+        let group = groups.find(candidate => Math.abs(candidate.y - y) <= 2)
+        if (group === undefined) {
+          group = { y, items: [] }
+          groups.push(group)
+        }
+        group.items.push(item)
+      }
+      return groups
+        .sort((left, right) => right.y - left.y)
+        .map(group => group.items
+          .sort((left, right) => Number(left.transform[4]) - Number(right.transform[4]))
+          .map(item => item.str)
+          .join('')
+          .replace(/\s+/g, ' ')
+          .trim())
+        .filter(line => line.length >= 6)
+    }
+
+    /** Turn printed lines into readable sentences for the cover. */
+    function coverSentences(lines) {
+      const sentences = []
+      for (const line of lines) {
+        const pieces = String(line).split(/(?<=[。！？；!?;])\s*/)
+        for (const piece of pieces) {
+          const text = piece.trim()
+          if (text.length < 10) continue
+          if (text.length <= 44) sentences.push(text)
+          else for (let index = 0; index < text.length; index += 30) sentences.push(text.slice(index, index + 30))
+        }
+      }
+      return sentences.slice(0, 18)
+    }
+
+    /**
+     * Read paper, ink, the page's row rhythm and (optionally) a dense figure
+     * from one rendered page. Everything the painter needs, image-free.
+     */
+    function analyzeCoverImage(image, seed) {
+      const width = 64
+      const height = 86
+      const analysis = document.createElement('canvas')
+      analysis.width = width
+      analysis.height = height
+      const context = analysis.getContext('2d', { willReadFrequently: true })
+      if (context === null) return null
+      context.drawImage(image, 0, 0, width, height)
+      const pixels = context.getImageData(0, 0, width, height).data
+      const rowInk = new Array(height).fill(0)
+      const inkGrid = Array.from({ length: height }, () => new Array(width).fill(0))
+      const samples = []
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          const index = (y * width + x) * 4
+          const r = pixels[index]
+          const g = pixels[index + 1]
+          const b = pixels[index + 2]
+          const luminance = 0.299 * r + 0.587 * g + 0.114 * b
+          rowInk[y] += (255 - luminance) / 255
+          inkGrid[y][x] = (255 - luminance) / 255
+          samples.push({ r, g, b, luminance })
+        }
+      }
+      samples.sort((left, right) => left.luminance - right.luminance)
+      const ink = coverAverageColor(samples.slice(0, Math.max(1, Math.floor(samples.length * 0.1))))
+      const paper = coverAverageColor(samples.slice(-Math.max(1, Math.floor(samples.length * 0.35))))
+      const inkLum = 0.299 * ink[0] + 0.587 * ink[1] + 0.114 * ink[2]
+      const paperLum = 0.299 * paper[0] + 0.587 * paper[1] + 0.114 * paper[2]
+      const inkRgb = inkLum > 150 ? [31, 28, 24] : inkLum > 90 ? coverMix(ink, [24, 21, 18], 0.5) : ink
+      const paperRgb = paperLum < 170 ? coverMix(paper, [246, 243, 236], 0.7) : paper
+      const coverPaper = coverMix(paperRgb, [246, 241, 231], 0.45)
+      const maxRow = Math.max(1, ...rowInk)
+      const rhythm = rowInk.map(value => value / maxRow)
+      const bands = Array.from({ length: 48 }, (_, index) => rhythm[Math.min(rhythm.length - 1, Math.floor((index / 48) * rhythm.length))] || 0)
+
+      const accents = [[163, 58, 42], [49, 85, 107], [122, 90, 46], [60, 107, 74], [107, 63, 94]]
+      const accent = accents[seed % accents.length]
+
+      // A dense block is a figure/formula; crop it as a small plate.
+      let figure = null
+      let figureScore = 0
+      let figureCell = null
+      for (let gy = 0; gy <= height - 14; gy += 3) {
+        for (let gx = 0; gx <= width - 14; gx += 3) {
+          let inkSum = 0
+          let inkedRows = 0
+          for (let y = gy; y < gy + 14; y += 1) {
+            let rowSum = 0
+            for (let x = gx; x < gx + 14; x += 1) rowSum += inkGrid[y][x]
+            if (rowSum > 1.6) inkedRows += 1
+            inkSum += rowSum
+          }
+          const density = inkSum / 196
+          if (density < 0.3) continue
+          const score = density * (inkedRows / 14)
+          if (score > figureScore) {
+            figureScore = score
+            figureCell = { gx, gy }
+          }
+        }
+      }
+      if (figureCell !== null && figureScore > 0.26) {
+        const gx = Math.max(0, figureCell.gx - 2)
+        const gy = Math.max(0, figureCell.gy - 2)
+        const gw = Math.min(width - gx, 18)
+        const gh = Math.min(height - gy, 18)
+        const figureX = (gx / width) * image.width
+        const figureY = (gy / height) * image.height
+        const figureW = (gw / width) * image.width
+        const figureH = (gh / height) * image.height
+        if (figureW > image.width * 0.06 && figureH > image.height * 0.04) {
+          const plate = document.createElement('canvas')
+          plate.width = 180
+          plate.height = Math.max(1, Math.round(180 * (figureH / figureW)))
+          const plateContext = plate.getContext('2d')
+          plateContext.drawImage(image, figureX, figureY, figureW, figureH, 0, 0, plate.width, plate.height)
+          figure = { url: plate.toDataURL('image/jpeg', 0.82), ratio: figureH / figureW }
+        }
+      }
+      return { paper: coverPaper, ink: inkRgb, accent, bands, figure }
+    }
+
+    /** Render one page of one chapter and read its printed lines. */
+    async function coverPageSource(book, chapter, seed) {
+      const lib = await loadPdfjs()
+      const url = new URL(`pdfdesk/pdf?book=${encodeURIComponent(book.id)}&code=${encodeURIComponent(chapter.code)}`, document.baseURI).href
+      const task = lib.getDocument({ url, isEvalSupported: false, ...pdfAssetUrls() })
+      try {
+        const doc = await task.promise
+        const total = Math.max(1, Number(doc.numPages) || 1)
+        const random = coverRng(seed)
+        const startPage = Math.min(total, Math.max(1, Math.round(total * (0.12 + random() * 0.66))))
+        const candidates = [startPage]
+        for (const step of [1, -1, 2, -2]) {
+          const next = startPage + step
+          if (next >= 1 && next <= total && !candidates.includes(next)) candidates.push(next)
+        }
+        let source = null
+        for (const pageNumber of candidates.slice(0, 3)) {
+          const page = await doc.getPage(pageNumber)
+          const base = page.getViewport({ scale: 1 })
+          // 360px is enough for palette/bands and the small figure plate, and
+          // renders roughly 2.4× faster than the old 560px analysis page.
+          const viewport = page.getViewport({ scale: Math.min(3, Math.max(0.2, 360 / base.width)) })
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.max(1, Math.floor(viewport.width))
+          canvas.height = Math.max(1, Math.floor(viewport.height))
+          const context = canvas.getContext('2d')
+          await page.render({ canvasContext: context, viewport }).promise
+          const content = await page.getTextContent()
+          // Hand the canvas itself to the analyzer: no JPEG encode + <img>
+          // decode round-trip for every book on the shelf.
+          source = { canvas, lines: coverTextLines(content), pageNumber, total }
+          if (source.lines.length > 0) break
+        }
+        return source
+      } finally {
+        try { void Promise.resolve(task.destroy()).catch(() => {}) } catch { /* already gone */ }
+      }
+    }
+
+    /**
+     * Build one cover recipe. A deterministic seed makes the default cover
+     * stable; a fresh seed is the "random refresh".
+     * @param {object} book - the book row.
+     * @param {number} seed - the recipe seed.
+     * @returns {Promise<object|null>} the recipe, or null when the book has no PDF.
+     */
+    async function buildCoverRecipe(book, seed) {
+      const chapters = Array.isArray(book.chapters)
+        ? book.chapters.filter(chapter => typeof chapter.file === 'string' && chapter.file !== '')
+        : []
+      if (chapters.length === 0) return null
+      const pool = chapters.filter(chapter => chapter.code !== 'c00')
+      const candidates = pool.length > 0 ? pool : chapters
+      const random = coverRng(seed)
+      const chapter = candidates[Math.floor(random() * candidates.length)] ?? candidates[0]
+      const source = await coverPageSource(book, chapter, seed)
+      if (source === null || source.canvas === null) return null
+      const analysis = analyzeCoverImage(source.canvas, seed)
+      if (analysis === null) return null
+      return {
+        v: 2,
+        seed,
+        chapter: chapter.code,
+        page: source.pageNumber,
+        sentences: coverSentences(source.lines),
+        paper: analysis.paper,
+        ink: analysis.ink,
+        accent: analysis.accent,
+        bands: analysis.bands,
+        figure: analysis.figure,
+      }
+    }
+
+    /** Paint one recipe at 360×480: flat sentences, fixed title, optional plate. */
+    async function paintContentCover(recipe, meta) {
+      const width = 360
+      const height = 480
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      if (context === null) return ''
+      const paper = recipe.paper
+      const ink = recipe.ink
+      const accent = recipe.accent
+      const paperCss = `rgb(${paper[0]}, ${paper[1]}, ${paper[2]})`
+      const inkCss = `rgb(${ink[0]}, ${ink[1]}, ${ink[2]})`
+      context.fillStyle = paperCss
+      context.fillRect(0, 0, width, height)
+      const random = coverRng(recipe.seed ^ 0x9e3779b9)
+      for (let index = 0; index < 1400; index += 1) {
+        context.globalAlpha = 0.025
+        context.fillStyle = ink[0] > 150 ? '#ffffff' : '#000000'
+        context.fillRect(random() * width, random() * height, 1, 1)
+      }
+      context.globalAlpha = 1
+
+      const titleCharacters = Array.from(String(meta.title || '?'))
+      const clipped = titleCharacters.length > 18 ? `${titleCharacters.slice(0, 17).join('')}…` : titleCharacters.join('')
+      const perLine = Math.ceil(Array.from(clipped).length / 2)
+      const titleLines = Array.from(clipped).length <= 6
+        ? [clipped]
+        : [Array.from(clipped).slice(0, perLine).join(''), Array.from(clipped).slice(perLine).join('')].filter(Boolean)
+      const longest = Math.max(1, ...titleLines.map(line => Array.from(line).length))
+      const titleSize = Math.min(titleLines.length > 1 ? 36 : 42, Math.floor(304 / longest))
+      // The last title line and the author sit at fixed heights, so a one-line
+      // title and a two-line title still put every author and accent rule on the
+      // same row across the shelf.
+      const titleLastBaseline = 190
+      const titleLineHeight = titleSize + 7
+      const titleFirstBaseline = titleLastBaseline - (titleLines.length - 1) * titleLineHeight
+      const titleTop = titleFirstBaseline - titleSize - 4
+      const accentY = titleLastBaseline + 50
+
+      // A figure plate is placed before the sentences, so printed lines never
+      // run underneath it.
+      let plate = null
+      if (recipe.figure !== null && recipe.figure !== undefined && typeof recipe.figure.url === 'string') {
+        const ratio = Math.max(0.35, Math.min(2.4, Number(recipe.figure.ratio) || 0.7))
+        const plateWidth = Math.min(128, 150 / ratio)
+        const plateHeight = plateWidth * ratio
+        plate = {
+          width: plateWidth,
+          height: plateHeight,
+          x: width - plateWidth - 30,
+          y: height - plateHeight - 34,
+        }
+      }
+      const plateBox = plate === null ? null : {
+        x: plate.x - 8,
+        y: plate.y - 8,
+        w: plate.width + 16,
+        h: plate.height + 16,
+      }
+
+      // Sentences are printed flat, scattered like bullets but never tilted.
+      const placed = []
+      const zones = [{ top: 24, bottom: titleTop - 12 }, { top: accentY + 16, bottom: height - 30 }]
+      const sentences = Array.isArray(recipe.sentences) ? recipe.sentences.slice(0, 14) : []
+      for (let index = 0; index < sentences.length; index += 1) {
+        const text = String(sentences[index])
+        const fontSize = 12 + Math.round(random() * 4)
+        context.font = `400 ${fontSize}px "SimSun", "Songti SC", serif`
+        const textWidth = context.measureText(text).width
+        if (textWidth > width - 52) continue
+        const zone = zones[index % 2]
+        if (zone.bottom - zone.top < fontSize) continue
+        let spot = null
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const x = 26 + random() * Math.max(1, width - 52 - textWidth)
+          const y = zone.top + random() * Math.max(1, zone.bottom - zone.top - fontSize)
+          const box = { x, y, w: textWidth, h: fontSize + 4 }
+          if (placed.some(other => box.x < other.x + other.w + 4 && other.x < box.x + box.w + 4 && box.y < other.y + other.h + 2 && other.y < box.y + box.h + 2)) continue
+          if (plateBox !== null && box.x < plateBox.x + plateBox.w && plateBox.x < box.x + box.w && box.y < plateBox.y + plateBox.h && plateBox.y < box.y + box.h) continue
+          spot = box
+          break
+        }
+        if (spot === null) continue
+        placed.push(spot)
+        context.globalAlpha = 0.24 + random() * 0.2
+        context.fillStyle = inkCss
+        context.textAlign = 'left'
+        context.textBaseline = 'top'
+        context.fillText(text, spot.x, spot.y)
+      }
+      context.globalAlpha = 1
+
+      // Optional plate: a figure/formula, tipped in slightly askew.
+      if (plate !== null) {
+        try {
+          const image = await loadCoverImage(recipe.figure.url)
+          const plateW = plate.width
+          const plateH = plate.height
+          const plateX = plate.x
+          const plateY = plate.y
+          context.save()
+          context.translate(plateX + plateW / 2, plateY + plateH / 2)
+          context.rotate((((recipe.seed >>> 0) % 9) - 4) * 0.012)
+          context.shadowColor = 'rgba(0, 0, 0, .26)'
+          context.shadowBlur = 12
+          context.shadowOffsetY = 5
+          context.fillStyle = paperCss
+          context.fillRect(-plateW / 2 - 4, -plateH / 2 - 4, plateW + 8, plateH + 8)
+          context.shadowColor = 'transparent'
+          context.drawImage(image, -plateW / 2, -plateH / 2, plateW, plateH)
+          context.restore()
+        } catch {
+          // a broken plate never blocks the cover
+        }
+      }
+
+      context.fillStyle = inkCss
+      context.textAlign = 'center'
+      context.textBaseline = 'alphabetic'
+      context.font = `400 ${titleSize}px "SimSun", "Songti SC", serif`
+      titleLines.forEach((line, index) => {
+        context.fillText(line, width / 2 + 4, titleFirstBaseline + index * titleLineHeight)
+      })
+      context.globalAlpha = 0.7
+      context.font = '400 15px "SimSun", "Songti SC", serif'
+      context.fillText(String(meta.author || 'PDF').slice(0, 18), width / 2 + 4, titleLastBaseline + 34)
+      context.globalAlpha = 1
+      context.fillStyle = `rgb(${accent[0]}, ${accent[1]}, ${accent[2]})`
+      context.fillRect(width / 2 - 21, accentY, 46, 2)
+
+      const spineWidth = 9
+      const spineTone = coverMix(paper, ink, 0.14)
+      context.fillStyle = `rgb(${spineTone[0]}, ${spineTone[1]}, ${spineTone[2]})`
+      context.fillRect(0, 0, spineWidth, height)
+      for (let index = 0; index < 48; index += 1) {
+        const value = Number((recipe.bands || [])[index]) || 0
+        context.globalAlpha = 0.07 + value * 0.24
+        context.fillStyle = inkCss
+        context.fillRect(3, 14 + index * 9, 3, 1 + value * 2)
+      }
+      context.globalAlpha = 0.35
+      context.fillRect(spineWidth, 0, 1, height)
+      context.globalAlpha = 0.42
+      context.font = '400 9px "Inter", "Segoe UI", sans-serif'
+      context.textAlign = 'right'
+      context.fillText(`${meta.pages || 0} 页`, width - 26, height - 16)
+      context.globalAlpha = 1
+      // Saved covers are JPEG files: small enough to travel in a backup, and
+      // never the multi-megabyte PNG a 360×480 canvas would produce.
+      return canvas.toDataURL('image/jpeg', 0.86)
+    }
+
+    /** Metadata a painter needs, kept out of the recipe. */
+    function coverMetaOf(book) {
+      return { title: book.title, author: book.author || '', pages: bookPageTotal(book) }
+    }
+
     /**
      * Queue one cover render, reusing a cached result.
      * @param {object} book - catalog book row.
@@ -3656,14 +4322,49 @@ window.__ModuleLoader__.load({
      */
     function requestCover(book) {
       if (coverCache.has(book.id)) return Promise.resolve(coverCache.get(book.id))
-      const job = coverQueue.then(async () => {
+      // The selected card's peek is interactive, so it goes ahead of the
+      // background covers waiting in the same two-slot queue.
+      return coverSlot(async () => {
         if (coverCache.has(book.id)) return coverCache.get(book.id)
         const data = await renderBookCover(book).catch(() => null)
         coverCache.set(book.id, data)
         return data
+      }, true)
+    }
+
+    /**
+     * One book's content cover, from the session map, the persistent recipe
+     * cache, or (only on a miss) the PDF. Painting needs the whole chapter, so
+     * misses go through the shared two-slot queue; a cache hit paints at once.
+     * @param {object} book - catalog book row.
+     * @returns {Promise<{ recipe: object, url: string } | null>} the painted cover, or null.
+     */
+    async function requestContentCover(book) {
+      const key = coverRecipeKeyOf(book)
+      if (contentCoverCache.has(key)) return contentCoverCache.get(key)
+      const cached = cachedCoverRecipe(key)
+      if (cached !== null) {
+        try {
+          const value = { recipe: cached, url: await paintContentCover(cached, coverMetaOf(book)) }
+          contentCoverCache.set(key, value)
+          trace('cover', 'cache', book.id)
+          return value
+        } catch {
+          // A broken figure/data URL must fall back to a fresh recipe.
+          coverRecipeCache.delete(key)
+        }
+      }
+      return coverSlot(async () => {
+        if (contentCoverCache.has(key)) return contentCoverCache.get(key)
+        const started = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        const recipe = await buildCoverRecipe(book, coverSeedOf(book.id))
+        const value = recipe === null ? null : { recipe, url: await paintContentCover(recipe, coverMetaOf(book)) }
+        if (value !== null) rememberCoverRecipe(key, recipe)
+        contentCoverCache.set(key, value)
+        const elapsed = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - started)
+        trace('cover', 'build', book.id, `${elapsed}ms`, value === null ? 'empty' : 'ok')
+        return value
       })
-      coverQueue = job.then(() => {}, () => {})
-      return job
     }
 
     /* ------------------------------------------------------------- sessions -- */
@@ -4641,6 +5342,58 @@ window.__ModuleLoader__.load({
       broadcastTranslationFacts(facts)
     }
 
+    /** Where one chapter's last "these pages were reflowed" hint lives. */
+    const OVERLAY_REFLOW_PREFIX = 'pdfdesk:reflow:'
+
+    /**
+     * The localStorage key for one chapter's last whole-page (reflow) overlay.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {string} the storage key.
+     */
+    function overlayReflowKey(bookId, code) {
+      return `${OVERLAY_REFLOW_PREFIX}${encodeURIComponent(String(bookId ?? ''))}:${encodeURIComponent(String(code ?? ''))}`
+    }
+
+    /**
+     * Pages that the current overlay had to rebuild as whole-page text.
+     *
+     * A reflow overlay keeps one PDF page per chapter page, so its page count
+     * cannot tell it apart from a positioned one; the last translation is the
+     * only place that knows. The reader uses this to explain the misalignment
+     * and to offer the paragraph rebuild instead of showing a broken overlay.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {number[]} the page numbers (empty when the overlay is positioned).
+     */
+    function readOverlayReflow(bookId, code) {
+      try {
+        const raw = window.localStorage.getItem(overlayReflowKey(bookId, code))
+        const list = raw === null ? [] : JSON.parse(raw)
+        return Array.isArray(list) ? list.filter(page => Number.isInteger(page) && page > 0) : []
+      } catch {
+        return []
+      }
+    }
+
+    /**
+     * Remember which pages of the last overlay were a whole-page reflow.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {number[]} pages - reflowed page numbers (empty clears the hint).
+     * @returns {void}
+     */
+    function writeOverlayReflow(bookId, code, pages) {
+      if (bookId === '' || bookId === undefined || code === '' || code === undefined) return
+      const list = Array.isArray(pages) ? pages.filter(page => Number.isInteger(page) && page > 0) : []
+      try {
+        if (list.length === 0) window.localStorage.removeItem(overlayReflowKey(bookId, code))
+        else window.localStorage.setItem(overlayReflowKey(bookId, code), JSON.stringify(list))
+      } catch {
+        // storage unavailable: the hint is an explanation, never a blocker
+      }
+    }
+
     /**
      * Ask the Host once for one chapter's translation facts and remember them.
      * A persisted job is reconciled first (running / done / lost); otherwise the
@@ -5314,38 +6067,308 @@ window.__ModuleLoader__.load({
      * @param {{ book: object }} props - the book row.
      * @returns {import('react').ReactElement} the cover box.
      */
+    /**
+     * One book's cover: the user's own image when the library has one, otherwise
+     * the cover studio's saved JPEG, otherwise a deterministic content cover.
+     * Page one is available as a "is this the right book?" peek.
+     * @param {{ book: object, hasCover?: boolean, generated?: boolean, selected?: boolean }} props - the book row and bootstrap facts.
+     * @returns {import('react').ReactElement} the cover box.
+     */
     function CoverView(props) {
       const book = props.book
-      const hasCover = props.hasCover === true
-      const cached = coverCache.get(book.id)
       const mark = Array.from(String(book.title))[0] ?? '书'
-      const [src, setSrc] = useState(() => cached !== undefined ? cached : (hasCover ? coverUrlFor(book) : null))
-      const [fallback, setFallback] = useState(cached === null ? false : !hasCover)
-      // Only render the first PDF page once the user's cover image is known to be
-      // missing: rendering needs the whole PDF, so it must not happen needlessly.
+      const [pageSrc, setPageSrc] = useState(() => coverCache.get(book.id) ?? null)
+      const [cover, setCover] = useState(null)
+      const [recipe, setRecipe] = useState(null)
+      const [savedUrl, setSavedUrl] = useState('')
+      const [facts, setFacts] = useState(() => coverFactsOf(book.id, props))
+      const [studioOpen, setStudioOpen] = useState(false)
+      const [studioRecipe, setStudioRecipe] = useState(null)
+      const [studioCover, setStudioCover] = useState('')
+      const [studioBusy, setStudioBusy] = useState(false)
+      const [studioError, setStudioError] = useState('')
+      const [showPage, setShowPage] = useState(false)
+      const holderRef = useRef(null)
+      const [inView, setInView] = useState(false)
+
+      const userCover = facts.user
+      const generatedCover = facts.has && facts.generated
+      const contentCover = cover !== null || generatedCover
+
+      // Off-screen cards must not open their PDFs on the first paint: only the
+      // covers near the viewport enter the two-slot queue. A large shelf then
+      // fills what the user can see instead of spending its time below the fold.
       useEffect(() => {
-        if (!fallback) return undefined
+        if (typeof IntersectionObserver !== 'function') {
+          setInView(true)
+          return undefined
+        }
+        const node = holderRef.current
+        if (node === null) {
+          setInView(true)
+          return undefined
+        }
+        const observer = new IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting)) {
+            setInView(true)
+            observer.disconnect()
+          }
+        }, { rootMargin: '320px 0px' })
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [])
+
+      useEffect(() => {
+        clearLegacyCoverRecipes()
+      }, [])
+
+      // Bootstrap facts stay authoritative; an override only bridges the gap
+      // between a save and the next bootstrap.
+      useEffect(() => {
+        setFacts(coverFactsOf(book.id, props))
+      }, [book.id, props.hasCover, props.generated])
+
+      useEffect(() => {
+        setShowPage(props.selected === true && !userCover)
+        if (props.selected !== true) setStudioOpen(false)
+      }, [props.selected, userCover])
+
+      // Page one is only needed for the peek: render it when the card is
+      // selected instead of for every book on the shelf at once.
+      useEffect(() => {
+        if (props.selected !== true || pageSrc !== null) return undefined
         let cancelled = false
         void requestCover(book).then(data => {
-          if (!cancelled) setSrc(data)
+          if (!cancelled && data !== null) setPageSrc(data)
         })
         return () => { cancelled = true }
-      }, [book, fallback])
-      return h('span', { className: 'md-cover', 'aria-hidden': true },
+      }, [book, props.selected, pageSrc])
+
+      // Active cover: a saved file wins; otherwise paint the deterministic
+      // default. A user image is never repainted over.
+      useEffect(() => {
+        if (userCover || generatedCover) {
+          setSavedUrl(generatedCover ? coverUrlFor(book, facts.rev) : '')
+          return undefined
+        }
+        if (!inView) return undefined
+        let cancelled = false
+        setSavedUrl('')
+        setCover(null)
+        setRecipe(null)
+        void (async () => {
+          try {
+            const active = await requestContentCover(book)
+            if (cancelled || active === null) return
+            setRecipe(active.recipe)
+            setCover(active.url)
+          } catch {
+            // A page that cannot be parsed leaves the raw first page in place.
+            if (!cancelled) setCover(null)
+          }
+        })()
+        return () => { cancelled = true }
+      }, [book, userCover, generatedCover, facts.rev, inView])
+
+      const showingPage = showPage && pageSrc !== null
+      const serverSrc = facts.has ? coverUrlFor(book, facts.rev) : null
+      const src = serverSrc !== null ? serverSrc : (cover !== null ? cover : pageSrc)
+      const displaySrc = showingPage ? pageSrc : src
+
+      function stop(event) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+
+      function openStudio(event) {
+        stop(event)
+        setStudioError('')
+        setStudioRecipe(generatedCover ? null : recipe)
+        setStudioCover(src === null || src === undefined ? '' : src)
+        setStudioOpen(true)
+      }
+
+      async function randomize(event) {
+        stop(event)
+        if (studioBusy) return
+        setStudioBusy(true)
+        setStudioError('')
+        try {
+          const seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0
+          const next = await buildCoverRecipe(book, seed)
+          if (next === null) return
+          const url = await paintContentCover(next, coverMetaOf(book))
+          setStudioRecipe(next)
+          setStudioCover(url)
+        } catch (error) {
+          setStudioError(String(error !== null && error !== undefined && error.message ? error.message : error))
+        } finally {
+          setStudioBusy(false)
+        }
+      }
+
+      async function saveStudio(event) {
+        stop(event)
+        if (studioRecipe === null || studioBusy) return
+        setStudioBusy(true)
+        setStudioError('')
+        try {
+          await writeGeneratedCover(book.id, studioCover)
+          const rev = Date.now()
+          rememberCoverFacts(book.id, true, true, rev)
+          setFacts(coverFactsOf(book.id, props))
+          setSavedUrl(coverUrlFor(book, rev))
+          // Leave the page-one peek so the saved cover is what the card shows.
+          setShowPage(false)
+        } catch (error) {
+          setStudioError(String(error !== null && error !== undefined && error.message ? error.message : error))
+        } finally {
+          setStudioBusy(false)
+        }
+      }
+
+      async function removeSaved(event) {
+        stop(event)
+        if (studioBusy) return
+        setStudioBusy(true)
+        setStudioError('')
+        try {
+          await writeGeneratedCover(book.id, null)
+          rememberCoverFacts(book.id, false, false, 0)
+          setFacts(coverFactsOf(book.id, props))
+          setStudioOpen(false)
+          // Back to the default cover, not the page-one peek.
+          setShowPage(false)
+        } catch (error) {
+          setStudioError(String(error !== null && error !== undefined && error.message ? error.message : error))
+        } finally {
+          setStudioBusy(false)
+        }
+      }
+
+      return h('span', {
+        ref: holderRef,
+        className: 'md-cover'
+          + (contentCover && !userCover ? ' is-generated' : '')
+          + (showingPage ? ' is-page' : ''),
+      },
         h('span', { className: 'md-cover-rule' }),
         h('span', { className: 'md-cover-mark' }, mark),
-        src === null
+        displaySrc === null || displaySrc === undefined || displaySrc === ''
           ? null
-          : h('img', {
-            className: 'md-cover-img',
-            alt: '',
-            src,
-            onError: () => {
-              setSrc(null)
-              setFallback(true)
-            },
-          })
+          : h('img', { className: 'md-cover-img', alt: '', src: displaySrc }),
+        props.selected === true && (pageSrc !== null || !userCover)
+          ? h('span', { className: 'md-cover-tools' },
+            pageSrc !== null
+              ? h('span', {
+                className: 'md-cover-peek',
+                role: 'button',
+                tabIndex: 0,
+                'aria-pressed': showPage ? 'true' : 'false',
+                title: 'P.1',
+                onClick: event => {
+                  stop(event)
+                  setShowPage(value => !value)
+                },
+              }, 'P.1')
+              : null,
+            userCover
+              ? null
+              : h('span', {
+                className: 'md-cover-edit',
+                role: 'button',
+                tabIndex: 0,
+                title: '封面',
+                onClick: openStudio,
+              }, '封面')
+          )
+          : null,
+        studioOpen
+          ? h('span', { className: 'md-cover-studio', onClick: event => event.stopPropagation() },
+            h('span', {
+              className: 'md-cover-studio-backdrop',
+              onClick: event => {
+                stop(event)
+                setStudioOpen(false)
+              },
+            }),
+            h('span', { className: 'md-cover-studio-panel' },
+              h('span', { className: 'md-cover-studio-head' },
+                h('span', { className: 'md-cover-studio-title' }, '封面'),
+                h('span', {
+                  className: 'md-cover-studio-close',
+                  role: 'button',
+                  tabIndex: 0,
+                  title: '关闭',
+                  onClick: event => {
+                    stop(event)
+                    setStudioOpen(false)
+                  },
+                }, '×')
+              ),
+              studioCover === ''
+                ? h('span', { className: 'md-cover-studio-empty' }, '生成中…')
+                : h('img', { className: 'md-cover-studio-preview', alt: '', src: studioCover }),
+              h('span', { className: 'md-cover-studio-actions' },
+                h('span', {
+                  className: 'md-cover-studio-btn' + (studioBusy ? ' is-busy' : ''),
+                  role: 'button',
+                  tabIndex: 0,
+                  onClick: randomize,
+                }, studioBusy ? '生成中…' : '随机刷新'),
+                h('span', {
+                  className: 'md-cover-studio-btn is-primary',
+                  role: 'button',
+                  tabIndex: 0,
+                  'aria-disabled': studioRecipe === null ? 'true' : 'false',
+                  onClick: saveStudio,
+                }, studioBusy ? '保存中…' : '保存'),
+                studioRecipe === null
+                  ? null
+                  : h('span', { className: 'md-cover-studio-meta' }, `${studioRecipe.chapter} · p.${studioRecipe.page}`)
+              ),
+              studioError === ''
+                ? null
+                : h('span', { className: 'md-cover-studio-meta' }, studioError),
+              savedUrl === ''
+                ? null
+                : h('span', { className: 'md-cover-studio-gallery' },
+                  h('span', { className: 'md-cover-studio-thumb' },
+                    h('img', { alt: '', src: savedUrl }),
+                    h('span', {
+                      className: 'md-cover-studio-thumb-del',
+                      role: 'button',
+                      tabIndex: 0,
+                      title: '删除',
+                      onClick: removeSaved,
+                    }, '×')
+                  )
+                )
+            )
+          )
+          : null
       )
+    }
+    /**
+     * Pages covered by a book's chapter ranges, or 0 when a range is missing.
+     * The plate shows a page count only when every chapter carries one, so the
+     * number is the book's own metadata rather than a guess.
+     * @param {object} book - the book row.
+     * @returns {number} total pages, or 0 when unknown.
+     */
+    function bookPageTotal(book) {
+      const chapters = Array.isArray(book.chapters) ? book.chapters : []
+      if (chapters.length === 0) return 0
+      let total = 0
+      for (const chapter of chapters) {
+        const match = /(\d+)\s*[-–—~]\s*(\d+)/.exec(String(chapter.pages ?? ''))
+        if (match === null) return 0
+        const from = Number(match[1])
+        const to = Number(match[2])
+        if (!Number.isFinite(from) || !Number.isFinite(to)) return 0
+        total += Math.abs(to - from) + 1
+      }
+      return total
     }
 
     /**
@@ -5383,7 +6406,7 @@ window.__ModuleLoader__.load({
         },
         title: sub === '' ? book.title : `${book.title} · ${sub}`,
         ref: node => props.registerRef(book.id, node),
-      },        h(CoverView, { book, hasCover: props.hasCover }),
+      },        h(CoverView, { book, hasCover: props.hasCover, generated: props.generated, selected: props.selected === true }),
         h('span', { className: 'md-card-body' },
           h('span', { className: 'md-card-title' }, book.title),
           h('span', { className: 'md-card-sub' }, sub)
@@ -5398,9 +6421,15 @@ window.__ModuleLoader__.load({
      * @returns {import('react').ReactElement} the tile.
      */
     function CollectionCard(props) {
+      // The stack's depth follows the shelf's size: one book is a thin volume,
+      // sixteen are a thick block. Clamped so a huge shelf still fits the card.
+      const depth = props.count <= 1 ? 7 : props.count <= 5 ? 10 : props.count <= 12 ? 14 : props.count <= 30 ? 17 : 20
+      // One book is a single volume, two to five are a thin pair, not a fake
+      // three-book stack; the count still shows under the tile.
+      const shape = props.count <= 1 ? ' md-collection-one' : props.count <= 5 ? ' md-collection-thin' : ''
       return h(KitButton, {
         type: 'button',
-        className: 'md-collection',
+        className: `md-collection${shape}`,
         onClick: props.onOpen,
         onContextMenu: event => {
           event.preventDefault()
@@ -5408,7 +6437,7 @@ window.__ModuleLoader__.load({
         },
         title: `${props.name} · ${format('shelfCount', { n: props.count })} · ${format('shelfDeleteHint')}`,
       },
-        h('span', { className: 'md-collection-stack', 'aria-hidden': true },
+        h('span', { className: 'md-collection-stack', 'aria-hidden': true, style: { '--stack-depth': `${depth}px` } },
           h('span', { className: 'md-collection-sheet md-sheet-3' }),
           h('span', { className: 'md-collection-sheet md-sheet-2' }),
           h('span', { className: 'md-collection-sheet md-sheet-1' }),
@@ -9078,6 +10107,27 @@ window.__ModuleLoader__.load({
       // header switch is on; the hidden shelf never offers it.
       const importTile = typeof props.onImportPdf === 'function'
         && (props.group === null || (props.group !== 'hidden' && props.showAddPdf !== false))
+      // The shelf's own scale: how many books, chapters and pages live here.
+      // Pages only count when every chapter carries a range (same rule as the
+      // book plate), so the figure is never a guess.
+      const memberBooks = Array.isArray(view.members) ? view.members : []
+      const memberChapters = memberBooks.reduce((total, book) => total + (Array.isArray(book.chapters) ? book.chapters.length : 0), 0)
+      const memberPages = memberBooks.reduce((total, book) => total + bookPageTotal(book), 0)
+      // Sub-shelves are cards, not members: count their books so the figure is
+      // the shelf's size, and drop chapters/pages when they are not all direct
+      // (a sub-shelf's page ranges are not loaded at this level).
+      const collectionBooks = Array.isArray(view.collections)
+        ? view.collections.reduce((total, item) => total + (Number(item.count) || 0), 0)
+        : 0
+      const shelfBookCount = memberBooks.length + collectionBooks
+      const directOnly = collectionBooks === 0
+      const shelfStat = shelfBookCount === 0
+        ? ''
+        : [
+          format('shelfCount', { n: shelfBookCount }),
+          directOnly && memberChapters > 0 ? format('chapters', { n: memberChapters }) : '',
+          directOnly && memberPages > 0 ? format('pages', { range: String(memberPages) }) : '',
+        ].filter(Boolean).join(' · ')
       return h('div', {
         className: 'md-shelf',
         ref: surfaceRef,
@@ -9085,6 +10135,7 @@ window.__ModuleLoader__.load({
         onPointerMove,
         onPointerUp,
       },
+        shelfStat === '' ? null : h('p', { className: 'md-shelf-stat' }, shelfStat),
         // The switches describe the main shelf; explicit shelves show all contents.
         view.explicit || (wholeTotal === 0 && looseTotal === 0 && wholeAlwaysTotal === 0)
           ? null
@@ -9135,6 +10186,7 @@ window.__ModuleLoader__.load({
                 book,
                 selected: props.selected.has(book.id),
                 hasCover: props.covers.has(book.id),
+                generated: props.generated !== undefined && props.generated.has(book.id),
                 onSelect: props.onToggle,
                 onOpen: props.onOpen,
                 registerRef: props.registerRef,
@@ -10713,6 +11765,19 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * How far the eraser reaches at one box width: the cursor's wiping pad is
+     * 10px wide, so a 5px radius, plus half the stroke's own width, in page
+     * units. Selection keeps the wider `inkReach`: what the cursor covers is how
+     * far it wipes (user decision 2026-11-29).
+     * @param {number} widthPx - the stroke's width in pixels.
+     * @param {number} boxWidth - the page box's width in pixels.
+     * @returns {number} the reach in page units.
+     */
+    function inkEraseReach(widthPx, boxWidth) {
+      return (5 + widthPx / 2) / Math.max(1, boxWidth)
+    }
+
+    /**
      * Whether a point touches one stroke: the nearest point on any segment.
      * @param {object} stroke - a stored stroke.
      * @param {[number, number]} point - the pointer in page coordinates.
@@ -12207,7 +13272,8 @@ window.__ModuleLoader__.load({
      * box both fit.
      * @param {{ tool: string, strokesRef: object, draftRef: object, erasing: object,
      *   saveAnnots: Function, setDraftStroke: Function, hitTest: Function,
-     *   color: string, width: number, smooth?: boolean, sample?: Function }} options - the gesture environment.
+     *   eraseHit?: Function, color: string, width: number, smooth?: boolean,
+     *   sample?: Function }} options - the gesture environment.
      * @returns {{ down: Function, move: Function, up: Function }} the gestures.
      */
     function createInkGestures(options) {
@@ -12223,7 +13289,10 @@ window.__ModuleLoader__.load({
       // A marker keeps one even width: drop the per-point pressure the reader's
       // sampler attaches, or the committed band would thin out segment by segment.
       const flat = options.flat === true
-      const eraseAt = point => saveAnnots(strokesRef.current.filter(entry => !hitTest(entry, point)))
+      // The eraser wipes exactly what its pad covers, so it gets its own reach;
+      // a selection press keeps the wider slack `hitTest` carries.
+      const eraseHit = typeof options.eraseHit === 'function' ? options.eraseHit : hitTest
+      const eraseAt = point => saveAnnots(strokesRef.current.filter(entry => !eraseHit(entry, point)))
       return {
         /**
          * @param {MouseEvent} event - pointer event.
@@ -13641,6 +14710,17 @@ window.__ModuleLoader__.load({
         persist()
         report()
       }
+      // The eraser covers the wiping pad its cursor draws, like the reader's; the
+      // fixed page-unit `HIT` stays only for text notes and stroke selection.
+      const eraseAt = (event, point) => {
+        const node = event.currentTarget
+        const width = node !== null && node !== undefined && typeof node.getBoundingClientRect === 'function'
+          ? node.getBoundingClientRect().width
+          : 0
+        commit(strokesRef.current.filter(entry => (width > 0
+          ? !inkHit(entry, point, widthPx => inkEraseReach(widthPx, width))
+          : !within(entry, point))))
+      }
       const undo = () => {
         const previous = undoStack.current.pop()
         if (previous === undefined) return
@@ -13748,7 +14828,7 @@ window.__ModuleLoader__.load({
         if (typeof props.onActivate === 'function') props.onActivate()
         if (props.tool === 'erase') {
           erasing.current = true
-          commit(strokesRef.current.filter(entry => !within(entry, point)))
+          eraseAt(event, point)
           return
         }
         if (props.tool === 'text') {
@@ -13764,7 +14844,7 @@ window.__ModuleLoader__.load({
           const point = pointOf(event)
           if (point === null) return
           event.preventDefault()
-          commit(strokesRef.current.filter(entry => !within(entry, point)))
+          eraseAt(event, point)
           return
         }
         if (textDraft !== null) {
@@ -15555,7 +16635,11 @@ window.__ModuleLoader__.load({
           // letting the box reveal look broken. The note then offers a free
           // rebuild from the cached per-page text.
           if (overlaySource.current === 'overlay') {
+            // A page-by-page reflow keeps the same page count, so the file alone
+            // cannot be told apart from a positioned overlay; the last
+            // translation's reflow list is the other half of the answer.
             const reflow = dualDoc.numPages !== reader.count
+              || readOverlayReflow(reader.bookId, reader.code).length > 0
             setOverlayReflow(reflow)
             if (!rendered.hasText) setOverlayNote(format('overlayEmpty'))
             else if (reflow) setOverlayNote(format('overlayReflow'))
@@ -15703,6 +16787,10 @@ window.__ModuleLoader__.load({
         updateNote(format('overlayRealignWorking'))
         try {
           await request('POST', 'realign-overlay', { book: reader.bookId, code: reader.code }, 180000)
+          // The overlay is now built from paragraphs, so the reflow hint and its
+          // button must not outlive the rebuild.
+          writeOverlayReflow(reader.bookId, reader.code, [])
+          setOverlayReflow(false)
           updateNote(format('overlayRealignDone'))
           setDocRev(value => value + 1)
         } catch (error) {
@@ -15876,6 +16964,10 @@ window.__ModuleLoader__.load({
       // Tolerance in page units: ~8px of slack plus half the stroke's own width,
       // so a thick line is as easy to hit as it looks.
       const toleranceFor = widthPx => inkReach(widthPx, annotBox.current.width)
+      // The eraser reaches as far as its cursor pad covers, not as far as a
+      // selection press does (user decision 2026-11-29).
+      const eraseToleranceFor = widthPx => inkEraseReach(widthPx, annotBox.current.width)
+      const eraseHit = (entry, point) => inkHit(entry, point, eraseToleranceFor)
       // A text note is hit inside its rough box; a stroke inside its reach. The
       // shared hit test keeps the reader and the other columns on one rule.
       const annotHit = (entry, point) => inkHit(entry, point, toleranceFor)
@@ -16085,6 +17177,7 @@ window.__ModuleLoader__.load({
         saveAnnots: savePageAnnots,
         setDraftStroke,
         hitTest: annotHit,
+        eraseHit,
         color: markerPen ? annotHighlightColor : annotColor,
         width: markerPen ? annotHighlightWidth : annotWidth,
         opacity: markerPen ? HIGHLIGHT_OPACITY : undefined,
@@ -16534,6 +17627,10 @@ window.__ModuleLoader__.load({
               setDeskStatus('done')
               setTimeout(() => setDeskStatus('idle'), 8000)
               rememberPartial(state)
+              // The overlay is rebuilt from these pages next time it opens; keep
+              // which ones are reflows so the reader can offer the paragraph
+              // rebuild instead of showing a silently misaligned layer.
+              writeOverlayReflow(bookId, code, Array.isArray(state.overlayReflowPages) ? state.overlayReflowPages : [])
               setDocRev(value => value + 1)
               updateNote(doneNote(state))
               return
@@ -16897,6 +17994,7 @@ window.__ModuleLoader__.load({
                 : { exists: true })
               if (!owned || !mine()) break
               rememberPartial(state)
+              writeOverlayReflow(bookId, code, Array.isArray(state.overlayReflowPages) ? state.overlayReflowPages : [])
               setDocRev(value => value + 1)
               updateNote(doneNote(state))
               // One click for the whole chapter: open what the user would open
@@ -18636,6 +19734,7 @@ window.__ModuleLoader__.load({
         return () => observer.disconnect()
       }, [visible, chapters.length, book.id])
       const shown = chapters.slice(0, visible)
+      const pageTotal = bookPageTotal(book)
       const errorForChapter = chapter => props.createError !== null
         && props.createError.bookId === book.id
         && props.createError.code === chapter.code
@@ -18647,6 +19746,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'md-book-meta' },
             book.author === '' ? null : h('span', { className: 'md-book-author' }, book.author),
             h('span', { className: 'md-book-count' }, format('chapters', { n: chapters.length })),
+            pageTotal > 0 ? h('span', { className: 'md-book-pages' }, format('pages', { range: String(pageTotal) })) : null,
             book.whole === true && typeof props.onSplit === 'function'
               ? h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
@@ -18770,7 +19870,7 @@ window.__ModuleLoader__.load({
 @font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-3f2c5db56cc93c5a6873b1361d730c16.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+2c7,U+2d8-2d9,U+2db,U+2dd,U+302,U+306-307,U+30a-30c,U+326-328,U+212e,U+2211,U+fb01-fb02; }
 @font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+462-463,U+472-475,U+4d8-4d9,U+4e2-4e3,U+4e6-4e9,U+4ee-4ef; }
 @font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-623ccf21b21ef6b3a0d87738f77eb071.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+300-301,U+303; }
-.md-root { --pdf-bg: var(--dsw-alias-bg-base); --pdf-bg-sub: var(--dsw-alias-bg-layer-1); --pdf-surface: var(--dsw-alias-bg-layer-2); --pdf-border: var(--dsw-alias-border-l2); --pdf-border-strong: var(--dsw-alias-border-l3); --pdf-text: var(--dsw-alias-label-primary); --pdf-text-sub: var(--dsw-alias-label-secondary); --pdf-accent: var(--dsw-static-blue-600); --pdf-shadow: var(--dsw-elevation-soft); --pdf-radius: var(--dsw-radius-md); position: relative; flex: 1 1 auto; height: 100%; min-height: 0; display: flex; box-sizing: border-box; container-type: inline-size; container-name: pdfdesk; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 14px; line-height: 1.5; }
+.md-root { --pdf-bg: var(--dsw-alias-bg-base); --pdf-bg-sub: var(--dsw-alias-bg-layer-1); --pdf-surface: var(--dsw-alias-bg-layer-2); --pdf-border: var(--dsw-alias-border-l2); --pdf-border-strong: var(--dsw-alias-border-l3); --pdf-text: var(--dsw-alias-label-primary); --pdf-text-sub: var(--dsw-alias-label-secondary); --pdf-accent: var(--dsw-static-blue-600); --pdf-shadow: var(--dsw-elevation-soft); --pdf-radius: var(--dsw-radius-md); --pdf-hairline: color-mix(in srgb, var(--dsw-alias-border-l2) 62%, transparent); --pdf-paper: var(--dsw-static-neutral-bluish-50); --pdf-shadow-ink: var(--dsw-static-neutral-bluish-1000); --pdf-paper-shadow: 0 1px 1px color-mix(in srgb, var(--pdf-shadow-ink) 8%, transparent), 0 14px 34px color-mix(in srgb, var(--pdf-shadow-ink) 12%, transparent); position: relative; font-variant-numeric: tabular-nums; flex: 1 1 auto; height: 100%; min-height: 0; display: flex; box-sizing: border-box; container-type: inline-size; container-name: pdfdesk; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 14px; line-height: 1.5; }
 /* DSH's brand is near-black in light and near-white in dark; the library keeps a
    blue accent in both, using the platform's own static blue ramp. */
 body[data-ds-dark-theme] .md-root { --pdf-accent: var(--dsw-static-blue-400); }
@@ -18781,13 +19881,13 @@ body[data-ds-dark-theme] .md-root:has(.md-home) { background: var(--dsw-alias-bg
 .md-inner { height: 100%; width: 100%; max-width: 1040px; margin: 0 auto; padding: 0 clamp(18px, 4cqw, 40px); box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; }
 .md-head { flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 28px 0 14px; }
 .md-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .01em; }
-.md-subtitle { margin: 4px 0 0; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
-.md-mode-pill { display: inline-flex; align-items: center; align-self: flex-start; margin-top: 6px; padding: 1px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }
+.md-subtitle { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-mode-pill { display: inline-flex; align-items: center; align-self: flex-start; margin-top: 6px; padding: 1px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }
 .md-mode-pill[data-mode='math'] { color: var(--pdf-accent); border-color: var(--pdf-accent); }
-.md-workflow-base { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; }
+.md-workflow-base { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; }
 .md-workflow-always { margin-left: auto; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .md-workflow-base .md-mode-pill { margin-top: 0; }
-.md-workflow-card { display: flex; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; cursor: pointer; }
+.md-workflow-card { display: flex; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; cursor: pointer; }
 .md-workflow-card:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .md-workflow-dot { flex: 0 0 auto; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--dsw-alias-label-secondary); opacity: .45; }
 .md-workflow-dot[data-on='true'] { background: var(--dsw-alias-state-success-primary); opacity: 1; }
@@ -18812,15 +19912,16 @@ body[data-ds-dark-theme] .md-root:has(.md-home) { background: var(--dsw-alias-bg
   --pdf-danger: var(--dsw-alias-state-error-primary);
   --pdf-shadow: var(--dsw-elevation-soft);
   --pdf-radius: var(--dsw-radius-md);
+  --pdf-hairline: color-mix(in srgb, var(--dsw-alias-border-l2) 62%, transparent);
   width: min(440px, 100%);
 }
 body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: var(--dsw-static-blue-400); }
 .md-env-guide { display: flex; flex-direction: column; max-height: min(64vh, 520px); overflow-y: auto; }
-.md-env-guide > .md-shelf-sub { margin: 0 0 4px; font-size: 12.5px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-env-guide > .md-shelf-sub { margin: 0 0 4px; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub); }
 .md-env-guide .md-env-row {
   display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-start;
   gap: 4px 12px; padding: 12px 0 12px 10px; margin: 0;
-  border-top: 1px solid var(--pdf-border); border-left: 3px solid transparent;
+  border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-left: 3px solid transparent;
   font-size: 13px;
 }
 .md-env-guide .md-env-row > span:first-child {
@@ -18834,7 +19935,7 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-env-guide .md-env-row-ok { border-left-color: color-mix(in srgb, var(--pdf-accent) 45%, transparent); }
 .md-env-guide .md-env-row-missing { border-left-color: var(--pdf-danger); }
 .md-env-guide > .md-shelf-sub:last-child {
-  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--pdf-border);
+  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2));
 }
 .md-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .md-modal-body { display: flex; flex-direction: column; gap: 12px; }
@@ -18842,18 +19943,18 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-workspace-dialog { width: min(520px, 100%); }
 .md-workspace-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
 .md-workspace-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
-.md-workspace-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; }
+.md-workspace-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; }
 .md-workspace-item:hover { border-color: var(--dsw-alias-brand-primary); }
-.md-workspace-item strong { font-size: 12.5px; }
-.md-workspace-item span { font-size: 11.5px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; }
+.md-workspace-item strong { font-size: 12px; }
+.md-workspace-item span { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; }
 .md-workspace-new { display: flex; flex-direction: column; gap: 4px; }
 .md-workspace-new .md-settings-input { width: 100%; box-sizing: border-box; }
 .md-head-actions { display: flex; align-items: center; gap: 8px; }
 .md-settings { position: relative; }
-.md-settings-version { padding: 4px 8px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.md-settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.md-settings-version { padding: 4px 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-settings-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
-.md-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+.md-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
 .md-book-wizard { display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow: auto; }
 .md-settings-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
 /* Editable style prompts: full width, a few lines tall, vertically resizable. */
@@ -18883,19 +19984,19 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-shortcut-list { display: flex; flex-direction: column; gap: 4px; }
 .md-shortcut-row { gap: 8px; }
 .md-shortcut-name { flex: 1 1 auto; min-width: 0; }
-.md-shortcut-key { flex: 0 0 auto; min-width: 88px; padding: 2px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; text-align: center; white-space: nowrap; }
+.md-shortcut-key { flex: 0 0 auto; min-width: 88px; padding: 2px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; text-align: center; white-space: nowrap; }
 .md-shortcut-row .md-btn { flex: 0 0 auto; }
-.md-btn { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 6px 12px; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+.md-btn { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; padding: 6px 12px; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
 .md-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-border-l3); }
 .md-btn:disabled { opacity: .55; cursor: default; }
 .md-btn-small { font-size: 12px; padding: 4px 10px; }
-.md-btn { border-radius: 9px; }
+.md-btn { border-radius: 10px; }
 .md-btn:active:not(:disabled) { transform: translateY(0.5px); }
 .md-btn:focus-visible, .md-icon-btn:focus-visible, .md-rail-btn:focus-visible, .md-side-goto:focus-visible, .md-reader-page:focus-visible, .md-reader-lang:focus-visible { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); outline-offset: 1px; }
 .md-btn[aria-pressed="true"]:not(.md-btn-ghost) { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-2)); }
 .md-btn-ghost { background: transparent; border-color: transparent; }
 .md-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); border-color: transparent; }
-.md-crumbs { flex: none; display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; gap: 6px; font-size: 13px; color: var(--dsw-alias-label-secondary); padding-bottom: 14px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.md-crumbs { flex: none; display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; gap: 6px; font-size: 13px; color: var(--dsw-alias-label-secondary); padding-bottom: 14px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 /* A shelf's own add-PDF switch, parked at the right end of the crumb row. */
 .md-crumbs-toggle { margin-left: auto; }
 .md-crumb { font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary); background: none; border: 0; padding: 2px 4px; border-radius: 6px; cursor: pointer; }
@@ -18906,67 +20007,67 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
    target but ellipsises instead of pushing the row wider than the page. */
 .md-crumb-ancestor { max-width: 16ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-crumbs button.md-crumb-current { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: none; border: 0; padding: 2px 4px; min-height: 0; }
-.md-notice { flex: none; margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); font-size: 13px; }
-.md-alert { flex: none; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-base)); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent); color: var(--dsw-alias-label-primary); font-size: 13px; }
+.md-notice { flex: none; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.md-alert { flex: none; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-base)); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent); color: var(--dsw-alias-label-primary); font-size: 13px; }
 .md-alert-text { flex: 1; min-width: 0; }
-.md-hint { flex: none; margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base)); border-left: 3px solid var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.md-hint { flex: none; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base)); border-left: 3px solid var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .md-hint-fading { opacity: 0; transition: opacity .8s ease; }
 .md-hint-dismissable { cursor: pointer; }
 .md-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 0 40px; scrollbar-width: thin; scrollbar-color: transparent transparent; scrollbar-gutter: stable; }
 .md-body.md-scrolling { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--dsw-alias-border-l4) 55%, transparent) transparent; }
 .md-body::-webkit-scrollbar { width: 8px; height: 8px; }
 .md-body::-webkit-scrollbar-track { background: transparent; }
-.md-body::-webkit-scrollbar-thumb { background: transparent; border-radius: 4px; }
+.md-body::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
 .md-body.md-scrolling::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--dsw-alias-border-l3) 70%, transparent); }
 .md-content { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
-.md-preview { flex: 0 0 clamp(300px, 42%, 560px); min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 12px 0 0; padding: 12px 0 24px 18px; border-left: 1px solid var(--dsw-alias-border-l2); }
+.md-preview { flex: 0 0 clamp(300px, 42%, 560px); min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 12px 0 0; padding: 12px 0 24px 18px; border-left: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-preview-backdrop { display: none; }
 .md-preview:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
-.md-preview-head { flex: none; display: flex; align-items: flex-start; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.md-preview-head { flex: none; display: flex; align-items: flex-start; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-preview-titles { flex: 1 1 auto; min-width: 0; }
 .md-preview-name { font-size: 13px; line-height: 1.4; color: var(--dsw-alias-label-primary); word-break: break-all; }
-.md-preview-context { margin-top: 2px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-preview-meta { margin-top: 2px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.md-preview-state { padding: 14px 0; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+.md-preview-context { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-preview-meta { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-preview-state { padding: 14px 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-preview-notices { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .md-preview-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-top: 10px; overflow: auto; }
-.md-preview-note { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; padding: 1px 8px; background: var(--dsw-alias-bg-layer-2); }
-.md-code-block { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; overflow-x: auto; }
+.md-preview-note { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; padding: 1px 8px; background: var(--dsw-alias-bg-layer-2); }
+.md-code-block { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; overflow-x: auto; }
 .md-code-gutter { position: sticky; left: 0; flex: none; margin: 0; padding-right: 2px; background: var(--dsw-alias-bg-layer-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); text-align: right; font-variant-numeric: tabular-nums; user-select: none; }
 .md-code-text { flex: 1 1 auto; min-width: 0; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary); white-space: pre; }
 .md-artifacts { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--dsw-alias-border-l2); }
 .md-artifacts-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-start; }
 .md-artifacts-head .md-btn { margin-left: 0; }
 .md-artifacts-head .md-btn:last-child { margin-left: auto; }
-.md-artifacts-title { font-size: 12.5px; color: var(--dsw-alias-label-primary); }
+.md-artifacts-title { font-size: 12px; color: var(--dsw-alias-label-primary); }
 .md-artifacts-empty { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-artifacts-empty .md-btn { align-self: flex-start; }
-.md-path { align-self: flex-start; max-width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--dsw-alias-label-primary); word-break: break-all; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 3px 6px; }
+.md-path { align-self: flex-start; max-width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-primary); word-break: break-all; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; padding: 3px 6px; }
 .md-file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.md-file { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 4px 6px; font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.md-file { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; border-radius: 6px; cursor: pointer; }
 .md-file:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.md-file-kind { flex: none; min-width: 34px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; letter-spacing: .03em; text-align: center; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l3); border-radius: 4px; padding: 0 4px; }
+.md-file-kind { flex: none; min-width: 34px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: .03em; text-align: center; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 0 4px; }
 .md-file[data-kind="text"] .md-file-kind { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent); }
 .md-file-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-artifact-modes { display: flex; gap: 6px; padding: 2px 0 4px 52px; }
 .md-artifact-sessions { padding-left: 52px; }
 .md-artifact-child { padding-left: 40px; }
-.md-artifact-session-toggle { display: block; margin: 0 0 2px 52px; padding: 0; font: inherit; font-size: 11.5px; color: var(--dsw-alias-label-secondary); background: none; border: 0; cursor: pointer; }
+.md-artifact-session-toggle { display: block; margin: 0 0 2px 52px; padding: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary); background: none; border: 0; cursor: pointer; }
 .md-artifact-session-toggle:hover { color: var(--dsw-alias-label-primary); }
-.md-file-meta { flex: none; font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
-.md-file-action { flex: none; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; }
+.md-file-meta { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.md-file-action { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; }
 .md-file-action:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l4); }
 .md-print-modal { width: min(980px, 96vw); }
 .md-print-content { display: flex; flex-direction: column; gap: 10px; }
-.md-print-frame { width: 100%; height: min(70vh, 720px); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: #fff; }
+.md-print-frame { width: 100%; height: min(70vh, 720px); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: #fff; }
 .md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
-.md-card { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 12px; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; position: relative; }
+.md-card { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; position: relative; }
 .md-card-selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
 .md-card-check { position: absolute; top: 14px; right: 14px; width: 22px; height: 22px; border-radius: 50%; background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground); display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; }
 /* The shelf's own import tile: a dashed cover at the end of the grid, so adding a
    book starts where the books are instead of in a separate tool card. */
 .md-card-add { color: var(--dsw-alias-label-secondary); }
-.md-card-add-box { display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 4; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent); transition: border-color .14s ease, color .14s ease; }
+.md-card-add-box { display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 4; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent); transition: border-color .14s ease, color .14s ease; }
 .md-card-add:hover .md-card-add-box { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary); }
 .md-card-add-plus { font-size: 34px; line-height: 1; font-weight: 300; }
 .md-empty-actions { display: flex; gap: 8px; margin-top: 10px; }
@@ -18974,31 +20075,31 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-shelf-loose { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .md-shelf-head { display: flex; align-items: baseline; gap: 10px; }
 .md-collection-row { display: flex; flex-wrap: wrap; gap: 16px; }
-.md-collection { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 12px; cursor: pointer; }
+.md-collection { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
 .md-collection:hover { background: var(--dsw-alias-interactive-bg-hover); border-color: transparent; transform: translateY(-2px); }
 .md-collection-stack { position: relative; display: block; aspect-ratio: 3 / 4; }
-.md-collection-sheet { position: absolute; inset: 0; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-2); }
+.md-collection-sheet { position: absolute; inset: 0; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-2); }
 .md-collection-sheet.md-sheet-1 { background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 72%); }
 .md-collection-sheet.md-sheet-2 { transform: translate(-6px, 6px) rotate(-2deg); opacity: .8; }
 .md-collection-sheet.md-sheet-3 { transform: translate(-12px, 12px) rotate(-4deg); opacity: .55; }
 .md-collection-name { font-size: 13px; font-weight: 550; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.md-collection-count { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.md-collection-count { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-collection-title { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--dsw-alias-label-primary); word-break: break-word; }
-.md-marquee { position: absolute; z-index: 3; border: 1px solid var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); border-radius: 4px; pointer-events: none; }
+.md-marquee { position: absolute; z-index: 3; border: 1px solid var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); border-radius: 6px; pointer-events: none; }
 .md-shelf-actions { position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
-.md-shelf-selected { font-size: 12.5px; color: var(--dsw-alias-label-secondary); margin-right: 4px; }
+.md-shelf-selected { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 4px; }
 .md-card:hover { background: var(--dsw-alias-interactive-bg-hover); border-color: transparent; transform: translateY(-2px); }
 .md-card:active { transform: translateY(1px); }
-.md-cover { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 8px; background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 72%); border: 1px solid var(--dsw-alias-border-l2); overflow: hidden; }
+.md-cover { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 10px; background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 72%); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); overflow: hidden; }
 .md-cover-img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .md-cover-rule { position: absolute; left: 12%; right: 12%; top: 14%; height: 1px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent); }
 .md-cover-mark { position: absolute; left: 12%; bottom: 10%; font-size: 34px; font-weight: 600; line-height: 1; color: var(--dsw-alias-brand-primary); opacity: .9; font-family: ui-serif, "Songti SC", "SimSun", serif; }
 .md-card-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.md-card-title { font-size: 14px; font-weight: 550; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.md-card-title { font-size: 13px; font-weight: 550; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .md-card-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-shelf-head { display: flex; flex-direction: column; gap: 4px; }
-.md-heading { margin: 0; font-size: 17px; font-weight: 600; color: var(--dsw-alias-label-primary); }
-.md-shelf-sub { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
+.md-heading { margin: 0; font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-shelf-sub { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
 .md-libraries { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; max-width: none; }
 .md-libraries > .md-shelf-head, .md-libraries > .md-library-list, .md-libraries > .md-alert, .md-libraries > p, .md-libraries > .md-details, .md-libraries > .md-library-tools { grid-column: 1 / -1; }
 .md-libraries > .md-shelf-head { grid-row: 1; }
@@ -19007,44 +20108,44 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-libraries > .md-library-toolcell { grid-column: 2; grid-row: 3; }
 .md-libraries > .md-details { grid-row: 4; }
 .md-library-toolcell { position: relative; height: 100%; }
-.md-library-toolscroll { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-2); scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.md-library-toolscroll { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .md-library-toolscroll::-webkit-scrollbar { width: 6px; }
-.md-library-toolscroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+.md-library-toolscroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
 .md-library-toolscroll.md-scrolling { scrollbar-color: var(--dsw-alias-border-l4) transparent; }
 .md-library-toolscroll.md-scrolling::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l4); }
 .md-library-toolscroll:hover { scrollbar-color: var(--dsw-alias-border-l4) transparent; }
 .md-library-toolscroll:hover::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l4); }
-.md-tool-card { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-2); }
+.md-tool-card { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 .md-libraries > .md-library-samples { grid-column: 2; }
 .md-library-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.md-library { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: background .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.md-library { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: background .15s ease, border-color .15s ease, box-shadow .15s ease; }
 .md-library:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .md-library-active { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l3)); box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary); }
 .md-library-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.md-library-name { font-size: 16px; font-weight: 600; color: var(--dsw-alias-label-primary); }
-.md-libraries .md-path { font-size: 12.5px; }
-.md-libraries .md-shelf-sub { font-size: 13.5px; line-height: 1.65; }
+.md-library-name { font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-libraries .md-path { font-size: 12px; }
+.md-libraries .md-shelf-sub { font-size: 13px; line-height: 1.65; }
 .md-badge { font-size: 11px; line-height: 1.6; padding: 0 7px; border-radius: 999px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent); }
 .md-badge-quiet { color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l3); }
 .md-library-actions { display: flex; gap: 8px; justify-content: flex-end; }
-.md-library-actions .md-icon-btn { font-size: 18px; line-height: 1.2; padding: 0 8px; }
-.md-subheading { margin: 0; font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-library-actions .md-icon-btn { font-size: 20px; line-height: 1.2; padding: 0 8px; }
+.md-subheading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .md-library-form { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-.md-field { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); flex: 1 1 200px; min-width: 0; }
-.md-input { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 7px; padding: 6px 8px; }
+.md-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); flex: 1 1 200px; min-width: 0; }
+.md-input { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 6px 8px; }
 .md-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .md-library-manual { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 10px; }
-.md-details { padding: 12px 16px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-2); }
+.md-details { padding: 12px 16px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 .md-details-summary { cursor: pointer; font-size: 13px; font-weight: 550; color: var(--dsw-alias-label-primary); }
 .md-details[open] .md-details-summary { margin-bottom: 6px; }
-.md-library-samples { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-2); }
+.md-library-samples { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 .md-manual-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.md-manual-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.md-manual-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-library-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.md-library-add { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-2); }
+.md-library-add { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 /* Library landing: restrained surfaces, blue accents, and a solid sticky toolbar;
    keep the existing pixel whale and its slow drift. */
-.md-home { position: relative; display: flex; flex-direction: column; gap: 0; max-width: 1120px; margin: 0 auto; padding: 0 24px 48px; box-sizing: border-box; color: var(--pdf-text); font-size: 14px; line-height: 1.6; }
+.md-home { position: relative; display: flex; flex-direction: column; gap: 0; max-width: 1120px; margin: 0 auto; padding: 0 24px 48px; box-sizing: border-box; color: var(--pdf-text); font-size: 13px; line-height: 1.6; }
 .md-home > .md-shelf-head { order: 2; margin: 0 0 12px; }
 .md-home > .md-library-list, .md-home > .md-alert, .md-home > p { order: 3; }
 .md-home > .md-library-add { order: 4; margin-top: 24px; }
@@ -19057,35 +20158,35 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-home .md-hero { position: relative; order: 0; padding: 48px 0 8px; max-width: 740px; }
 .md-home .md-hero-eyebrow { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--pdf-accent); }
 .md-home .md-hero-title { margin: 12px 0; font-size: 28px; line-height: 1.25; letter-spacing: normal; font-weight: 650; color: var(--pdf-text); }
-.md-home .md-hero-lead { margin: 0; max-width: 60ch; font-size: 14px; line-height: 1.7; color: var(--pdf-text-sub); }
+.md-home .md-hero-lead { margin: 0; max-width: 60ch; font-size: 13px; line-height: 1.7; color: var(--pdf-text-sub); }
 .md-home .md-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
 .md-home .md-hero-meta { margin: 16px 0 0; font-size: 12px; color: var(--pdf-text-sub); }
 .md-home .md-hero-whale { position: absolute; top: 32px; right: 16px; width: 340px; height: auto; color: var(--pdf-accent); opacity: .1; pointer-events: none; animation: md-whale 16s ease-in-out infinite alternate; }
 @keyframes md-whale { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-20px, 10px, 0); } }
 .md-btn-primary { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .md-btn-primary:hover { filter: brightness(1.06); }
-.md-home .md-shelf-head .md-heading, .md-home .md-home-tools-head .md-heading { font-size: 18px; }
+.md-home .md-shelf-head .md-heading, .md-home .md-home-tools-head .md-heading { font-size: 20px; }
 .md-home .md-shelf-sub { font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub); }
 .md-home .md-library-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 .md-home .md-library-list:empty { display: none; }
-.md-home .md-library { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--pdf-radius); background: var(--pdf-surface); border: 1px solid var(--pdf-border); transition: background-color .16s ease, border-color .16s ease; }
+.md-home .md-library { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--pdf-radius); background: var(--pdf-surface); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); transition: background-color .16s ease, border-color .16s ease; }
 .md-home .md-library:hover { background: var(--pdf-bg-sub); border-color: var(--pdf-border-strong); }
 .md-home .md-library-active { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); box-shadow: none; }
 .md-home .md-library:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; }
-.md-home .md-library-name { font-size: 14px; font-weight: 600; letter-spacing: normal; color: var(--pdf-text); }
+.md-home .md-library-name { font-size: 13px; font-weight: 600; letter-spacing: normal; color: var(--pdf-text); }
 .md-home .md-library .md-path { margin-top: 8px; padding: 4px 8px; font-size: 12px; color: var(--pdf-text-sub); background: var(--pdf-bg); border-color: var(--pdf-border); }
 .md-home .md-library-actions { position: absolute; top: 12px; right: 12px; opacity: 0; transition: opacity .16s ease; }
 .md-home .md-library:hover .md-library-actions, .md-home .md-library:focus-within .md-library-actions { opacity: 1; }
-.md-home .md-library-actions .md-icon-btn { min-height: 32px; padding: 4px 8px; font-size: 14px; }
+.md-home .md-library-actions .md-icon-btn { min-height: 32px; padding: 4px 8px; font-size: 13px; }
 .md-home .md-badge { font-size: 12px; line-height: 1.5; padding: 4px 8px; border-radius: 6px; color: var(--pdf-accent); background: color-mix(in srgb, var(--pdf-accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--pdf-accent) 28%, transparent); }
 .md-home .md-badge-quiet { color: var(--pdf-text-sub); background: var(--pdf-bg-sub); border-color: var(--pdf-border); }
-.md-home .md-library-add { max-width: none; width: 100%; box-sizing: border-box; padding: 16px; border-radius: var(--pdf-radius); gap: 12px; background: var(--pdf-surface); border: 1px solid var(--pdf-border); }
+.md-home .md-library-add { max-width: none; width: 100%; box-sizing: border-box; padding: 16px; border-radius: var(--pdf-radius); gap: 12px; background: var(--pdf-surface); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-add-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-.md-add-head .md-subheading { margin: 0; font-size: 14px; font-weight: 600; }
+.md-add-head .md-subheading { margin: 0; font-size: 13px; font-weight: 600; }
 .md-home .md-add-head .md-shelf-sub { font-size: 12px; }
 .md-add-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.md-add-row .md-input { height: 34px; box-sizing: border-box; font-size: 12.5px; }
-.md-home .md-add-row .md-input { height: 40px; padding: 8px 12px; font-size: 14px; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-border); border-radius: 6px; }
+.md-add-row .md-input { height: 34px; box-sizing: border-box; font-size: 12px; }
+.md-home .md-add-row .md-input { height: 40px; padding: 8px 12px; font-size: 13px; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; }
 .md-home .md-add-row .md-input:focus, .md-home .md-add-row .md-input:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; border-color: var(--pdf-accent); }
 .md-add-path { flex: 1 1 320px; min-width: 200px; }
 .md-add-name { flex: 0 1 150px; width: 150px; }
@@ -19093,7 +20194,7 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-add-row .md-btn { height: 34px; }
 .md-home .md-add-row .md-btn { height: 40px; }
 .md-add-submit { margin-left: auto; }
-.md-home .md-btn { min-height: 40px; box-sizing: border-box; padding: 8px 12px; border-radius: 6px; font-size: 14px; }
+.md-home .md-btn { min-height: 40px; box-sizing: border-box; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
 .md-home .md-btn:not(.md-btn-primary):not(.md-btn-ghost) { color: var(--pdf-text); background: var(--pdf-surface); border-color: var(--pdf-border); }
 .md-home .md-btn:not(.md-btn-primary):not(.md-btn-ghost):hover:not(:disabled) { background: var(--pdf-bg-sub); border-color: var(--pdf-border-strong); }
 .md-home .md-btn-primary { background: var(--pdf-accent); border-color: var(--pdf-accent); }
@@ -19105,38 +20206,38 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-home .md-library-toolcell { position: static; height: auto; }
 .md-home .md-library-toolscroll { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; overflow: visible; padding: 0; border: 0; border-radius: 0; background: transparent; scroll-snap-type: none; scrollbar-width: none; }
 .md-home .md-library-toolscroll > .md-subheading { display: none; }
-.md-home .md-tool-card { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--pdf-border); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-home .md-tool-card { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
 .md-home .md-tool-card .md-btn { align-self: flex-start; margin-top: auto; }
 .md-home .md-library-toolscroll > #md-env-card { grid-column: span 2; }
-.md-home #md-env-card .md-settings-row { display: flex; align-items: center; justify-content: flex-start; gap: 8px; flex-wrap: wrap; min-width: 0; font-size: 14px; line-height: 1.6; }
+.md-home #md-env-card .md-settings-row { display: flex; align-items: center; justify-content: flex-start; gap: 8px; flex-wrap: wrap; min-width: 0; font-size: 13px; line-height: 1.6; }
 .md-home #md-env-card .md-settings-row > span:first-child { flex: 1 1 100%; min-width: 0; color: var(--pdf-text-sub); }
 .md-home #md-env-card .md-settings-row > .md-path { flex: 1 1 280px; min-width: 0; width: auto; max-width: 100%; box-sizing: border-box; align-self: stretch; padding: 8px 12px; font-size: 12px; line-height: 1.6; white-space: normal; word-break: normal; overflow-wrap: anywhere; color: var(--pdf-text); background: var(--pdf-bg); border-color: var(--pdf-border); }
 .md-home #md-env-card .md-settings-row > .md-btn { flex: 0 0 auto; align-self: center; margin-top: 0; min-width: 96px; min-height: 36px; box-sizing: border-box; padding: 4px 12px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
 .md-home #md-env-card .md-settings-row > .md-shelf-sub { flex: 1 1 100%; min-width: 0; }
-.md-home .md-manual { border-radius: var(--pdf-radius); padding: 0; overflow: hidden; border: 1px solid var(--pdf-border); background: var(--pdf-surface); }
+.md-home .md-manual { border-radius: var(--pdf-radius); padding: 0; overflow: hidden; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface); }
 .md-home .md-manual-summary { gap: 12px; padding: 16px; }
 .md-home .md-manual-summary-main { gap: 4px; }
-.md-home .md-manual-title { font-size: 14px; font-weight: 600; color: var(--pdf-text); }
+.md-home .md-manual-title { font-size: 13px; font-weight: 600; color: var(--pdf-text); }
 .md-home .md-manual-sub { font-size: 12px; color: var(--pdf-text-sub); }
-.md-home .md-manual-chevron { font-size: 14px; color: var(--pdf-text-sub); transition: transform .16s ease; }
+.md-home .md-manual-chevron { font-size: 13px; color: var(--pdf-text-sub); transition: transform .16s ease; }
 .md-home .md-manual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; padding: 16px; border-top-color: var(--pdf-border); }
 .md-home .md-manual-body { gap: 16px; padding: 16px; border-top-color: var(--pdf-border); }
-.md-home .md-manual-lead { font-size: 14px; line-height: 1.7; color: var(--pdf-text); }
+.md-home .md-manual-lead { font-size: 13px; line-height: 1.7; color: var(--pdf-text); }
 .md-home .md-manual-steps { gap: 8px; }
-.md-home .md-manual-steps li { padding-left: 32px; font-size: 14px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-home .md-manual-steps li { padding-left: 32px; font-size: 13px; line-height: 1.6; color: var(--pdf-text-sub); }
 .md-home .md-manual-steps li::before { top: 4px; width: 24px; height: 24px; border-radius: 6px; font-size: 12px; background: var(--pdf-accent); }
 .md-home .md-manual-block { gap: 12px; padding-top: 16px; border-top-color: var(--pdf-border); }
-.md-home .md-manual-heading { margin: 0; font-size: 14px; font-weight: 600; color: var(--pdf-text); }
-.md-home .md-manual-text, .md-home .md-manual-list { font-size: 14px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-home .md-manual-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--pdf-text); }
+.md-home .md-manual-text, .md-home .md-manual-list { font-size: 13px; line-height: 1.6; color: var(--pdf-text-sub); }
 .md-home .md-manual-actions, .md-home .md-library-tools { gap: 8px; }
-.md-home .md-library-tools .md-settings-input { flex: 1 1 280px; min-width: 0; max-width: 100%; height: 40px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--pdf-border); border-radius: 6px; background: var(--pdf-bg); color: var(--pdf-text); font-size: 14px; }
-.md-home .md-manual-tree { padding: 12px 16px; font-size: 12px; line-height: 1.6; color: var(--pdf-text); background: var(--pdf-bg-sub); border: 1px solid var(--pdf-border); border-radius: 6px; }
-.md-home details.md-manual-sub { padding: 12px; border: 1px solid var(--pdf-border); border-radius: var(--pdf-radius); }
+.md-home .md-library-tools .md-settings-input { flex: 1 1 280px; min-width: 0; max-width: 100%; height: 40px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg); color: var(--pdf-text); font-size: 13px; }
+.md-home .md-manual-tree { padding: 12px 16px; font-size: 12px; line-height: 1.6; color: var(--pdf-text); background: var(--pdf-bg-sub); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; }
+.md-home details.md-manual-sub { padding: 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); }
 .md-home .md-manual-sub-summary { font-size: 12px; color: var(--pdf-text); }
 .md-home .md-manual-code { padding: 8px 12px; font-size: 12px; line-height: 1.6; color: var(--pdf-text); background: var(--pdf-bg-sub); border-color: var(--pdf-border); border-radius: 6px; }
 .md-home .md-manual-label { font-size: 12px; color: var(--pdf-text-sub); }
 .md-home .md-manual-path .md-path { padding: 4px 8px; font-size: 12px; color: var(--pdf-text); background: var(--pdf-bg); border-color: var(--pdf-border); }
-.md-home .md-alert { font-size: 14px; line-height: 1.6; }
+.md-home .md-alert { font-size: 13px; line-height: 1.6; }
 @container pdfdesk (max-width: 760px) {
   .md-home { padding: 0 16px 32px; }
   .md-home .md-home-toolbar { margin: 0 -16px -44px; padding: 0 16px; }
@@ -19153,55 +20254,55 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-manual-summary-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .md-manual-title { font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .md-manual-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.md-manual-chevron { margin-left: auto; font-size: 16px; line-height: 1; color: var(--dsw-alias-label-secondary); transition: transform .18s ease; }
+.md-manual-chevron { margin-left: auto; font-size: 15px; line-height: 1; color: var(--dsw-alias-label-secondary); transition: transform .18s ease; }
 .md-manual[open] .md-manual-chevron { transform: rotate(180deg); }
-.md-manual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; padding: 18px 22px 26px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.md-manual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; padding: 18px 22px 26px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-manual-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.md-manual-body { display: flex; flex-direction: column; gap: 24px; padding: 20px 22px 28px; border-top: 1px solid var(--dsw-alias-border-l2); max-width: 880px; }
-.md-manual-lead { margin: 0; font-size: 14px; line-height: 1.85; color: var(--dsw-alias-label-primary); }
+.md-manual-body { display: flex; flex-direction: column; gap: 24px; padding: 20px 22px 28px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); max-width: 880px; }
+.md-manual-lead { margin: 0; font-size: 13px; line-height: 1.85; color: var(--dsw-alias-label-primary); }
 .md-manual-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; counter-reset: mdstep; }
-.md-manual-steps li { position: relative; padding-left: 34px; font-size: 14px; line-height: 1.75; color: var(--dsw-alias-label-secondary); }
+.md-manual-steps li { position: relative; padding-left: 34px; font-size: 13px; line-height: 1.75; color: var(--dsw-alias-label-secondary); }
 .md-manual-steps li::before { counter-increment: mdstep; content: counter(mdstep); position: absolute; left: 0; top: 3px; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 650; color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-brand-primary); }
-.md-manual-block { display: flex; flex-direction: column; gap: 10px; padding-top: 22px; border-top: 1px solid var(--dsw-alias-border-l2); }
+.md-manual-block { display: flex; flex-direction: column; gap: 10px; padding-top: 22px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-manual-heading { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--dsw-alias-label-primary); }
-.md-manual-text { margin: 0; font-size: 13.5px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
-.md-manual-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
-.md-manual-tree { margin: 0; padding: 14px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; overflow: auto; white-space: pre; }
-details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; }
-.md-manual-sub-summary { cursor: pointer; font-size: 12.5px; font-weight: 550; color: var(--dsw-alias-label-primary); }
+.md-manual-text { margin: 0; font-size: 13px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
+.md-manual-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
+.md-manual-tree { margin: 0; padding: 14px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; overflow: auto; white-space: pre; }
+details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; }
+.md-manual-sub-summary { cursor: pointer; font-size: 12px; font-weight: 550; color: var(--dsw-alias-label-primary); }
 .md-manual-sub[open] .md-manual-sub-summary { margin-bottom: 8px; }
 .md-manual-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.md-manual-code { display: block; max-height: 130px; overflow: auto; margin: 0; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.6; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
+.md-manual-code { display: block; max-height: 130px; overflow: auto; margin: 0; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.6; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; white-space: pre-wrap; word-break: break-all; }
 .md-manual-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .md-book-head { display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 16px; }
-.md-book-title { margin: 0; font-size: 18px; font-weight: 600; }
+.md-book-title { margin: 0; font-size: 20px; font-weight: 600; }
 .md-book-title:focus-visible { outline-offset: 4px; }
-.md-book-meta { display: flex; gap: 10px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
-.md-chapters { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--dsw-alias-border-l2); }
+.md-book-meta { display: flex; gap: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-chapters { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-chapters-more { display: flex; justify-content: center; padding: 10px 0; }
-.md-chapter { border-bottom: 1px solid var(--dsw-alias-border-l2); }
-.md-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto auto 18px; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 11px 8px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 8px; cursor: pointer; transition: background .15s ease, transform .12s ease; }
+.md-chapter { border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto auto 18px; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 11px 8px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 10px; cursor: pointer; transition: background .15s ease, transform .12s ease; }
 .md-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .md-row:active { transform: scale(.998); }
 .md-detail { animation: md-detail-in .16s ease-out; }
 @keyframes md-detail-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-.md-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--dsw-alias-label-secondary); letter-spacing: .02em; }
-.md-ch-title { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-session-count { font-size: 11.5px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.md-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); letter-spacing: .02em; }
+.md-ch-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-session-count { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .md-kind { font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l3); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
-.md-pages { font-size: 11.5px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.md-last-page { font-size: 11.5px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-pages { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-last-page { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .md-chevron { position: relative; width: 18px; height: 18px; }
 .md-chevron::before { content: ""; position: absolute; top: 50%; left: 40%; width: 6px; height: 6px; border-right: 1.5px solid var(--dsw-alias-label-secondary); border-bottom: 1.5px solid var(--dsw-alias-label-secondary); transform: translate(0, -50%) rotate(-45deg); transition: transform .16s ease; }
 .md-chapter[data-open="true"] .md-chevron::before { transform: translate(0, -50%) rotate(45deg); }
-.md-detail { display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 16px 70px; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+.md-detail { display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 16px 70px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-tips { margin-top: 22px; }
 .md-tips-line { font-size: 13px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
 .md-detail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .md-attach-item { display: inline-flex; align-items: center; gap: 4px; max-width: 46%; }
 .md-attach-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-brand-primary, #2f6df6); text-decoration: none; }
 .md-attach-link:hover { text-decoration: underline; }
-.md-attach-del { border: none; background: transparent; color: var(--dsw-alias-label-tertiary, #888); cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; }
+.md-attach-del { border: none; background: transparent; color: var(--dsw-alias-label-tertiary, #888); cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 4px; }
 .md-attach-del:hover { color: var(--dsw-alias-state-warning-primary, #d9534f); }
 .md-detail-open { margin-left: auto; }
 .md-detail-key { color: var(--dsw-alias-label-secondary); }
@@ -19213,50 +20314,50 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-sessions-head { display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap; }
 .md-session-digest { margin-left: auto; }
 .md-sessions-wrap[data-collapsed="true"] .md-session-group { display: none; }
-.md-sessions-title { font-size: 12.5px; color: var(--dsw-alias-label-primary); }
+.md-sessions-title { font-size: 12px; color: var(--dsw-alias-label-primary); }
 .md-session-state { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-session-group { display: flex; flex-direction: column; gap: 2px; }
 .md-session-group-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .md-session-mode { flex: none; min-width: 44px; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.md-session-new { padding: 2px 8px; font-size: 11.5px; }
+.md-session-new { padding: 2px 8px; font-size: 12px; }
 .md-session-list { list-style: none; margin: 0; padding: 0 0 0 52px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .md-session-row { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: 6px; }
 .md-session-row:hover, .md-session-row:focus-within { background: var(--dsw-alias-interactive-bg-hover); }
-.md-session { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+.md-session { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; border-radius: 6px; padding: 3px 6px; cursor: pointer; }
 .md-session-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-session-link { flex: none; font-size: 10.5px; line-height: 1.3; color: var(--dsw-alias-brand-primary); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent); border-radius: 4px; padding: 0 4px; }
+.md-session-link { flex: none; font-size: 11px; line-height: 1.3; color: var(--dsw-alias-brand-primary); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent); border-radius: 6px; padding: 0 4px; }
 .md-session-actions { flex: none; display: flex; gap: 2px; padding-right: 4px; opacity: 0; transition: opacity .1s ease; }
 .md-session-row:hover .md-session-actions, .md-session-row:focus-within .md-session-actions { opacity: 1; }
-.md-icon-btn { font: inherit; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); background: none; border: 0; border-radius: 4px; padding: 1px 5px; cursor: pointer; }
+.md-icon-btn { font: inherit; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); background: none; border: 0; border-radius: 6px; padding: 1px 5px; cursor: pointer; }
 .md-icon-btn:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
 .md-icon-btn-text { font-size: 11px; }
 .md-session-edit { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 4px; }
-.md-session-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 2px 6px; }
-.md-session-edit-error { flex: none; font-size: 11.5px; color: var(--dsw-alias-state-error-primary); }
+.md-session-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 2px 6px; }
+.md-session-edit-error { flex: none; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
 .md-picker-backdrop { position: absolute; inset: 0; z-index: 8; background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); }
-.md-picker { position: absolute; z-index: 9; left: 50%; top: 10%; transform: translateX(-50%); width: min(600px, 94%); max-height: 74%; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 16px 16px 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; }
+.md-picker { position: absolute; z-index: 9; left: 50%; top: 10%; transform: translateX(-50%); width: min(600px, 94%); max-height: 74%; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 16px 16px 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
 .md-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.md-picker-title { font-size: 14px; font-weight: 550; }
+.md-picker-title { font-size: 13px; font-weight: 550; }
 .md-picker-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.md-picker-search { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; padding: 6px 10px; }
+.md-picker-search { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; padding: 6px 10px; }
 .md-picker-list { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
-.md-picker-row { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; text-align: left; color: var(--dsw-alias-label-primary); background: none; border: 0; border-radius: 6px; padding: 5px 6px; cursor: pointer; }
+.md-picker-row { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; text-align: left; color: var(--dsw-alias-label-primary); background: none; border: 0; border-radius: 6px; padding: 5px 6px; cursor: pointer; }
 .md-picker-row:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .md-picker-row:disabled { opacity: .55; cursor: default; }
 .md-picker-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-picker-flag { flex: none; font-size: 10.5px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; padding: 0 6px; }
+.md-picker-flag { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; padding: 0 6px; }
 .md-picker-time { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); }
-.md-picker-note { flex: none; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.md-picker-note { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-picker-empty { padding: 24px 4px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .md-digest { width: min(760px, 94%); }
-.md-digest-text { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0; padding: 12px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; color: var(--dsw-alias-label-primary); }
+.md-digest-text { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0; padding: 12px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary); }
 .md-digest-actions { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .md-refs-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
-.md-refs-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
-.md-refs-select { font: inherit; font-size: 12.5px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 4px 6px; min-width: 160px; max-width: 100%; }
+.md-refs-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-refs-select { font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 4px 6px; min-width: 160px; max-width: 100%; }
 .md-refs-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 6px; }
 .md-refs-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.md-refs-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--dsw-alias-label-primary); }
+.md-refs-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-primary); }
 .md-refs-actions { display: flex; justify-content: flex-end; }
 /* Annotation chrome on the paper: one ink and one halo, flipped together with
    the paper. In normal mode this is the plugin's blue accent (blue-600 light,
@@ -19273,21 +20374,27 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
   --annot-ui-bg: #000;
   --annot-ui-halo: var(--annot-ui-halo-invert);
 }
+/* In dark mode the inverted paper should sit on the same near-black as the
+   app, not pure black. A final contrast pivots every paper layer (plain invert
+   and the SVG enhancement levels alike): 0 -> #1b1b1c, white -> #e4. In light
+   mode the factor is 1, so forced inversion keeps its old black page. */
+body { --pdf-invert-contrast: 1; }
+body[data-ds-dark-theme] { --pdf-invert-contrast: .788; }
 /* Only the paper layers flip: the PDF canvas, the translated DOM text layer,
    and the bitmap inside a mask. The annotation layer and the page wrap stay
    unfiltered, so ink keeps the colours the user picked. */
 .md-reader[data-paper="invert"] .md-reader-canvas,
 .md-side[data-paper="invert"] .md-reader-canvas {
-  filter: var(--pdf-enh, invert(1) hue-rotate(180deg));
+  filter: var(--pdf-enh, invert(1) hue-rotate(180deg)) contrast(var(--pdf-invert-contrast, 1));
   background: #fff;
 }
 .md-reader[data-paper="invert"] .md-overlay-text,
 .md-side[data-paper="invert"] .md-overlay-text {
-  filter: var(--pdf-enh, invert(1) hue-rotate(180deg));
+  filter: var(--pdf-enh, invert(1) hue-rotate(180deg)) contrast(var(--pdf-invert-contrast, 1));
 }
 .md-reader[data-paper="invert"] .md-mask-page-image,
 .md-side[data-paper="invert"] .md-mask-page-image {
-  filter: var(--pdf-enh, invert(1) hue-rotate(180deg));
+  filter: var(--pdf-enh, invert(1) hue-rotate(180deg)) contrast(var(--pdf-invert-contrast, 1));
 }
 /* The enhancement levels swap the whole filter: the SVG version already
    inverts, so it must replace the plain invert rather than stack on it. */
@@ -19300,6 +20407,10 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-side[data-paper="invert"] .md-reader-page-wrap {
   background: #000;
 }
+body[data-ds-dark-theme] .md-reader[data-paper="invert"] .md-reader-page-wrap,
+body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
+  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+}
 .md-reader[data-paper="invert"] .md-note-input,
 .md-side[data-paper="invert"] .md-note-input {
   caret-color: #fff;
@@ -19310,7 +20421,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
   opacity: .72;
 }
 .md-reader { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg); color: var(--pdf-text); container-type: inline-size; container-name: pdfdesk-reader; }
-.md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg); border-bottom: 1px solid var(--pdf-border); }
+.md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 /* The bar is a flex item of the reader, so z-index applies without positioning:
    the edge rail (z 40) spans the whole reader height and must not take the
    pointer over the bar's right-hand controls (close, paper). */
@@ -19327,7 +20438,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-reader-enh .md-reader-lang { min-height: 28px; }
 .md-reader-enh .md-reader-lang:disabled { opacity: .55; }
 .md-reader-titles { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-width: 0; }
-.md-reader-name { font-size: 14px; font-weight: 600; color: var(--pdf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-reader-name { font-size: 13px; font-weight: 600; color: var(--pdf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-reader-sub { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-reader-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; }
 .md-reader-tools .md-btn { white-space: nowrap; flex: 0 0 auto; }
@@ -19341,13 +20452,13 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
   .md-reader-bar .md-reader-fit,
   .md-reader-bar .md-reader-scale { display: none; }
 }
-.md-reader-pager { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--pdf-border); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-pager { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
 .md-reader-pager .md-btn { box-sizing: border-box; border: 0; background: transparent; height: 32px; min-width: 32px; padding: 0 8px; border-radius: 6px; color: var(--pdf-text-sub); box-shadow: none; }
 .md-reader-pager .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
-.md-reader-pager .md-reader-page { box-sizing: border-box; width: 56px; min-width: 56px; height: 32px; padding: 4px 8px; border: 1px solid var(--pdf-border); border-radius: 6px; background: var(--pdf-bg); font-variant-numeric: tabular-nums; color: var(--pdf-text); }
+.md-reader-pager .md-reader-page { box-sizing: border-box; width: 56px; min-width: 56px; height: 32px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg); font-variant-numeric: tabular-nums; color: var(--pdf-text); }
 .md-reader-pager .md-reader-page:hover, .md-reader-pager .md-reader-page:focus { background: var(--pdf-bg-sub); }
 .md-reader-of { padding-right: 8px; font-size: 12px; color: var(--pdf-text-sub); white-space: nowrap; }
-.md-reader-page { width: 64px; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-border); border-radius: 6px; padding: 4px 8px; }
+.md-reader-page { width: 64px; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; padding: 4px 8px; }
 .md-reader-scale { min-width: 40px; font-size: 12px; color: var(--pdf-text-sub); text-align: right; font-variant-numeric: tabular-nums; }
 .md-reader-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--pdf-border); }
 .md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; }
@@ -19373,18 +20484,23 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-reader-stage-host:has(.md-shape-handles) .md-canvas-capture,
 .md-side-body:has(.md-shape-handles) .md-canvas-capture { pointer-events: none; }
 /* The stage-sized layer sits above the page, so it has to show the tool's own
-   cursor or picking a pen would look like nothing happened. The pen and the
-   eraser get their real tip as the hotspot (user decision 2026-11-26: 笔对笔尖、
-   橡皮对橡皮头), so what you aim at is what you draw with. */
-.md-canvas-capture[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M25 3 9 19l-3 5 5-3L27 5z' fill='%23fff' stroke='%23111827' stroke-width='1.4' stroke-linejoin='round'/%3E%3Cpath d='M9 19l5 5' stroke='%23111827' stroke-width='1.2'/%3E%3C/svg%3E") 3 24, crosshair; }
+   cursor or picking a pen would look like nothing happened. One mark gesture can
+   be owned by three layers — this one, the page's ink layer (it takes the
+   pointer capture, so the browser shows that layer's cursor) and the side
+   preview's edit layer — so the cursor is declared once for all three and a
+   press never swaps it for another. The hotspot is the point the ink lands on:
+   the pen's tip and the eraser's front edge midpoint (user decision 2026-11-29);
+   every other tool keeps the system crosshair, whose hotspot is its own centre.
+   Both icons are plain on purpose, so they read on any page. */
+.md-canvas-capture[data-tool="pen"], .md-annot[data-tool="pen"], .md-annot-edit[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
 .md-canvas-capture[data-tool="text"], .md-canvas-capture[data-tool="line"], .md-canvas-capture[data-tool="arrow"], .md-canvas-capture[data-tool="rect"], .md-canvas-capture[data-tool="diamond"], .md-canvas-capture[data-tool="ellipse"] { cursor: crosshair; }
-.md-canvas-capture[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Crect x='3' y='3' width='14' height='18' rx='2' transform='rotate(-20 10 12)' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Crect x='3' y='12' width='14' height='9' rx='2' transform='rotate(-20 10 12)' fill='%23cbd5e1' stroke='%23111827' stroke-width='1.2'/%3E%3C/svg%3E") 3 21, cell; }
+.md-canvas-capture[data-tool="erase"], .md-annot[data-tool="erase"], .md-annot-edit[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect x='7' y='5' width='10' height='14' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.2'/%3E%3Cpath d='M7 13h10v4a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.2'/%3E%3C/svg%3E") 12 19, cell; }
 .md-canvas-capture[data-tool="select"] { cursor: default; }
 .md-hand-capture { cursor: grab; }
 .md-hand-capture:active { cursor: grabbing; }
 .md-annot[data-extended="true"] .md-annot-ink { overflow: visible; }
 .md-annot-static { pointer-events: none; }
-.md-canvas-hint { font-size: 11.5px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
+.md-canvas-hint { font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
 .md-reader-single { position: relative; display: flex; justify-content: safe center; flex: 0 0 auto; width: max-content; margin: 0 auto; }
 /* The neighbours sit on the plane above and below the page, so the page keeps
    the stage's own centring and does not shift when they mount. */
@@ -19395,8 +20511,8 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-reader-plane-pad { flex: 0 0 auto; width: 100%; }
 /* The edge of the plane: where the hand and the pen stop. Each edge carries a
    small "+" square, so adding a page is a gesture on the paper itself. */
-.md-plane-bounds { position: absolute; z-index: 30; pointer-events: none; border: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); border-radius: 4px; }
-.md-plane-add { position: absolute; width: 18px; height: 18px; min-width: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 13px; line-height: 1; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); border: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); border-radius: 4px; box-shadow: var(--dsw-elevation-soft); cursor: pointer; pointer-events: auto; opacity: .8; }
+.md-plane-bounds { position: absolute; z-index: 30; pointer-events: none; border: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); border-radius: 6px; }
+.md-plane-add { position: absolute; width: 18px; height: 18px; min-width: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 13px; line-height: 1; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); border: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); border-radius: 6px; box-shadow: var(--dsw-elevation-soft); cursor: pointer; pointer-events: auto; opacity: .8; }
 .md-plane-add:hover { opacity: 1; color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .md-reader-note { padding: 6px 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 /* The "已生成 …pdf（共 N tokens）" line is reference noise and used to steal a
@@ -19410,7 +20526,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
   left: 0;
   right: 0;
   background: color-mix(in srgb, var(--dsw-alias-bg-base) 94%, transparent);
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2));
   opacity: 0;
   transform: translateY(-4px);
   pointer-events: none;
@@ -19443,9 +20559,9 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-overlay-text-block[data-overflow="true"] { outline: 1px dashed color-mix(in srgb, #c0392b 55%, transparent); outline-offset: 1px; }
 .md-annot { position: absolute; inset: 0; z-index: 6; pointer-events: none; touch-action: none; overflow: visible; }
 .md-annot-readonly { overflow: visible; }
-.md-marquee { position: absolute; z-index: 7; border: 1px dashed color-mix(in srgb, var(--annot-ui-ink) 70%, transparent); background: color-mix(in srgb, var(--annot-ui-ink) 7%, transparent); border-radius: 2px; pointer-events: none; }
+.md-marquee { position: absolute; z-index: 7; border: 1px dashed color-mix(in srgb, var(--annot-ui-ink) 70%, transparent); background: color-mix(in srgb, var(--annot-ui-ink) 7%, transparent); border-radius: 6px; pointer-events: none; }
 .md-marquee-group { border-style: solid; border-width: 1.5px; background: color-mix(in srgb, var(--annot-ui-ink) 10%, transparent); }
-.md-selection-outline { position: absolute; z-index: 7; border: 1.5px dashed color-mix(in srgb, var(--annot-ui-ink) 85%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--annot-ui-ink) 6%, transparent); pointer-events: none; }
+.md-selection-outline { position: absolute; z-index: 7; border: 1.5px dashed color-mix(in srgb, var(--annot-ui-ink) 85%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--annot-ui-ink) 6%, transparent); pointer-events: none; }
 .md-plane-bounds[data-compact="true"] { border-color: transparent; }
 .md-annot[data-tool="pen"], .md-annot[data-tool="erase"], .md-annot[data-tool="text"] { pointer-events: auto; }
 .md-annot[data-tool="line"], .md-annot[data-tool="arrow"], .md-annot[data-tool="rect"], .md-annot[data-tool="diamond"], .md-annot[data-tool="ellipse"] { pointer-events: auto; cursor: crosshair; }
@@ -19457,14 +20573,14 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 /* The mark tool owns the page while it is picked: the layer itself must take
    the pointer, otherwise a drag-to-create can never start on empty paper. */
 .md-questions[data-active="true"] { pointer-events: auto; cursor: crosshair; }
-.md-question { position: absolute; box-sizing: border-box; border: 1.5px solid var(--annot-ui-ink); border-radius: 2px; pointer-events: none; box-shadow: 0 0 0 1px var(--annot-ui-halo); }
+.md-question { position: absolute; box-sizing: border-box; border: 1.5px solid var(--annot-ui-ink); border-radius: 6px; pointer-events: none; box-shadow: 0 0 0 1px var(--annot-ui-halo); }
 .md-questions[data-active="true"] .md-question { pointer-events: auto; cursor: move; }
 .md-questions[data-reading="true"] .md-question { pointer-events: auto; touch-action: pan-y; cursor: default; }
 .md-question[data-flash="true"] { border-width: 2px; animation: md-question-flash 1.8s ease-out; }
 @keyframes md-question-flash { 0% { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, transparent); } 100% { background: transparent; } }
-.md-question-name { position: absolute; left: -1px; bottom: 100%; transform: translateY(-3px); max-width: 240px; padding: 1px 6px; font-size: 11px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 4px; box-shadow: var(--dsw-elevation-soft); opacity: 0; transition: opacity .12s ease; pointer-events: auto; }
+.md-question-name { position: absolute; left: -1px; bottom: 100%; transform: translateY(-3px); max-width: 240px; padding: 1px 6px; font-size: 11px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; box-shadow: var(--dsw-elevation-soft); opacity: 0; transition: opacity .12s ease; pointer-events: auto; }
 .md-question:hover .md-question-name, .md-question[data-flash="true"] .md-question-name, .md-question:focus-within .md-question-name { opacity: 1; }
-.md-question-handle { position: absolute; width: 9px; height: 9px; background: var(--annot-ui-bg); border: 1px solid var(--annot-ui-ink); border-radius: 2px; opacity: 0; pointer-events: auto; z-index: 2; }
+.md-question-handle { position: absolute; width: 9px; height: 9px; background: var(--annot-ui-bg); border: 1px solid var(--annot-ui-ink); border-radius: 6px; opacity: 0; pointer-events: auto; z-index: 2; }
 .md-questions[data-active="true"] .md-question:hover .md-question-handle, .md-questions[data-active="true"] .md-question[data-flash="true"] .md-question-handle { opacity: 1; }
 .md-question-nw { left: -5px; top: -5px; cursor: nwse-resize; }
 .md-question-ne { right: -5px; top: -5px; cursor: nesw-resize; }
@@ -19498,10 +20614,10 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 /* flex: none: without it the 44px frame is squeezed into the wrap's old 30px
    column, so the 34px buttons hung out of the frame and the icons sat right of
    its centre. The frame is exactly as wide as its wrap now. */
-.md-rail { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: none; background: color-mix(in srgb, var(--dsw-alias-bg-base) 92%, transparent); border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; box-shadow: var(--dsw-elevation-prominent); opacity: 0; transform: translateX(10px); transition: opacity .18s ease, transform .18s ease; pointer-events: none; }
+.md-rail { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: none; background: color-mix(in srgb, var(--dsw-alias-bg-base) 92%, transparent); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); opacity: 0; transform: translateX(10px); transition: opacity .18s ease, transform .18s ease; pointer-events: none; }
 .md-rail-wrap[data-side="left"] .md-rail { transform: translateX(-10px); }
 .md-rail-wrap:hover .md-rail, .md-rail:hover, .md-rail:focus-within, .md-rail[data-open="true"] { opacity: 1; transform: none; pointer-events: auto; }
-.md-rail-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.md-rail-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .md-rail-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .md-rail-btn { width: 34px; height: 34px; border-radius: 10px; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
 .md-rail-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); }
@@ -19516,27 +20632,27 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-selection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .md-reader[data-rail="right"] .md-reader-stage { padding-right: 58px; }
 .md-reader[data-rail="left"] .md-reader-stage { padding-left: 58px; }
-.md-rail-panel { position: absolute; top: 50%; transform: translateY(-50%); width: 260px; max-height: calc(100vh - 110px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 96%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--dsw-alias-border-l3); border-radius: 12px; box-shadow: var(--dsw-elevation-prominent); z-index: 42; pointer-events: auto; }
+.md-rail-panel { position: absolute; top: 50%; transform: translateY(-50%); width: 260px; max-height: calc(100vh - 110px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 96%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); z-index: 42; pointer-events: auto; }
 .md-rail-panel[data-side="right"] { right: 46px; }
 .md-rail-panel[data-side="left"] { left: 46px; }
-.md-rail-panel-title { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); padding-bottom: 8px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.md-rail-panel-title { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); padding-bottom: 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-rail-panel-hint { margin: 0; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
 /* The right-side preview gets the same edge rail, but only its core tools. */
 .md-side-rail-wrap { top: var(--pdf-side-rail-top, 44px); bottom: 0; }
 .md-side-rail-tab { top: calc(50% + 22px); }
 .md-shape-handles { position: absolute; inset: 0; pointer-events: none; }
-.md-shape-handle { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--annot-ui-bg); border: 1.5px solid var(--annot-ui-ink); border-radius: 2px; pointer-events: auto; cursor: nwse-resize; }
+.md-shape-handle { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--annot-ui-bg); border: 1.5px solid var(--annot-ui-ink); border-radius: 6px; pointer-events: auto; cursor: nwse-resize; }
 /* A press on a text box draws the next one, so moving keeps its own grip above
    the box (the mask boxes use the same idea). */
-.md-note-grip { position: absolute; transform: translate(-50%, calc(-100% - 4px)); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1px solid var(--annot-ui-ink); color: var(--annot-ui-ink); cursor: move; pointer-events: auto; }
+.md-note-grip { position: absolute; transform: translate(-50%, calc(-100% - 4px)); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 6px; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1px solid var(--annot-ui-ink); color: var(--annot-ui-ink); cursor: move; pointer-events: auto; }
 .md-note-grip .md-icon { width: 12px; height: 12px; }
-.md-annot[data-tool="pen"] { cursor: crosshair; }
+/* The pen and eraser cursors are declared once, with the capture layer, so the
+   layer that ends up holding the pointer shows the same one. */
 .md-annot[data-tool="text"] { cursor: crosshair; }
-.md-annot[data-tool="erase"] { cursor: cell; }
 .md-annot-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 /* A text note is transparent: it sits straight on the page, and a faint outline
    appears only on hover, when it can be double-clicked for editing. */
-.md-annot-text { position: absolute; box-sizing: border-box; font-size: 14px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; pointer-events: none; padding: 2px 4px; border: 1px solid transparent; border-radius: 0; user-select: text; -webkit-user-select: text; }
+.md-annot-text { position: absolute; box-sizing: border-box; font-size: 13px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; pointer-events: none; padding: 2px 4px; border: 1px solid transparent; border-radius: 0; user-select: text; -webkit-user-select: text; }
 /* With no tool picked, a note is clickable so a double-click can edit it. */
 .md-annot[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; user-select: text; -webkit-user-select: text; }
 .md-annot[data-tool=""] .md-annot-text:hover { border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent); }
@@ -19549,16 +20665,16 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-note-style-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: min(280px, 82vw); display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
 .md-note-style-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .md-note-style-label { min-width: 34px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
-.md-note-style-btn { min-width: 20px; height: 20px; padding: 0 4px; font: inherit; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid transparent; border-radius: 4px; cursor: pointer; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
+.md-note-style-btn { min-width: 20px; height: 20px; padding: 0 4px; font: inherit; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
 .md-note-style-btn:hover { background: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent); }
 .md-note-style-btn[data-on="true"] { color: var(--dsw-alias-label-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
 .md-note-size-range { width: 74px; height: 16px; margin: 0; padding: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
-.md-note-size-value { min-width: 30px; font-size: 10px; line-height: 1; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
+.md-note-size-value { min-width: 30px; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
 .md-note-style-sep { width: 1px; height: 14px; margin: 0 2px; background: color-mix(in srgb, var(--dsw-alias-border-l3) 70%, transparent); }
 .md-note-style-bold { font-weight: 700; }
 .md-note-style-italic { font-style: italic; }
 .md-pressure { display: flex; flex-direction: column; gap: 8px; }
-.md-pressure-pad { width: 100%; height: 160px; box-sizing: border-box; touch-action: none; cursor: crosshair; background: var(--dsw-alias-bg-base); border: 1px dashed var(--dsw-alias-border-l3); border-radius: 8px; }
+.md-pressure-pad { width: 100%; height: 160px; box-sizing: border-box; touch-action: none; cursor: crosshair; background: var(--dsw-alias-bg-base); border: 1px dashed var(--dsw-alias-border-l3); border-radius: 10px; }
 .md-pressure-pad[data-drawing="true"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 60%, transparent); }
 .md-pressure-read { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .md-note-color { width: 14px; height: 14px; padding: 0; border: 1px solid var(--dsw-alias-border-l3); border-radius: 50%; cursor: pointer; }
@@ -19588,7 +20704,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-mask-boxes { position: absolute; inset: 0; pointer-events: auto; }
 .md-mask-boxes .md-mask { pointer-events: none; }
 .md-mask-boxes .md-mask-active { border-style: solid; }
-.md-mask-handle { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 2px; background: var(--annot-ui-bg); border: 1px solid var(--annot-ui-ink); box-shadow: var(--dsw-elevation-soft); pointer-events: none; opacity: 0; transition: opacity .12s ease; }
+.md-mask-handle { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 6px; background: var(--annot-ui-bg); border: 1px solid var(--annot-ui-ink); box-shadow: var(--dsw-elevation-soft); pointer-events: none; opacity: 0; transition: opacity .12s ease; }
 .md-mask[data-hover='true'] .md-mask-handle, .md-mask-active .md-mask-handle, .md-annot-edit .md-mask-handle { opacity: 1; pointer-events: auto; }
 .md-mask-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
 .md-mask-handle-n { left: 50%; top: 0; cursor: ns-resize; }
@@ -19602,13 +20718,13 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
    appears on hover and is the only target that starts a move besides Alt+drag.
    Like the handles it must not take pointers while hidden, or it would swallow
    the drag that should draw a frame on top of this one. */
-.md-mask-grip { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1px solid var(--annot-ui-ink); color: var(--annot-ui-ink); cursor: move; pointer-events: none; opacity: 0; transition: opacity .12s ease; }
+.md-mask-grip { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 6px; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1px solid var(--annot-ui-ink); color: var(--annot-ui-ink); cursor: move; pointer-events: none; opacity: 0; transition: opacity .12s ease; }
 .md-mask[data-hover='true'] .md-mask-grip, .md-mask-active .md-mask-grip, .md-annot-edit .md-mask-grip { opacity: 1; pointer-events: auto; }
 .md-mask-grip .md-icon { width: 12px; height: 12px; }
 .md-mask-draft { border-style: solid; background: color-mix(in srgb, var(--annot-ui-ink) 16%, transparent); }
 .md-reader-dual { display: flex; gap: 12px; width: 100%; height: 100%; }
 .md-reader-column { flex: 1 1 0; min-width: 0; overflow: auto; }
-.md-reader-colhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent); border-bottom: 1px solid var(--dsw-alias-border-l2); opacity: .82; transition: opacity .18s ease; }
+.md-reader-colhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); opacity: .82; transition: opacity .18s ease; }
 .md-reader-colhead:hover { opacity: 1; }
 /* The zoom controls and the page hint only appear when the header is hovered (or
    focused from the keyboard); the title stays so the column is identifiable. */
@@ -19640,31 +20756,31 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-reader-slot { display: flex; flex-direction: column; align-items: safe center; min-height: 240px; position: relative; }
 .md-reader-ghost { justify-content: center; opacity: .55; }
 .md-reader-page-no { padding-bottom: 4px; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.md-reader-subbar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-border); }
+.md-reader-subbar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-reader-subbar > :has(~ .md-reader-modes) { order: 2; }
 .md-reader-subbar > .md-reader-modes, .md-reader-subbar > .md-reader-modes ~ * { order: 1; }
 /* The enhancement picker closes the tool row: it belongs with the reading
    controls, not with the drawing tools at the front. */
 .md-reader-subbar > .md-reader-enh { order: 3; }
-.md-reader-subbar > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 12px; border: 1px solid var(--pdf-border); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
+.md-reader-subbar > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
 .md-reader-subbar > .md-btn:hover:not(:disabled) { background: var(--pdf-bg); border-color: var(--pdf-border-strong); }
-.md-reader-modes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border: 1px solid var(--pdf-border); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-modes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
 .md-reader-modes .md-btn { box-sizing: border-box; border: 1px solid transparent; background: transparent; height: 32px; min-height: 32px; padding: 0 12px; border-radius: 6px; color: var(--pdf-text-sub); box-shadow: none; }
 .md-reader-modes .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
 .md-reader-modes .md-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); box-shadow: none; }
 .md-reader-subbar .md-btn { white-space: nowrap; flex: 0 0 auto; }
-.md-reader-drawbar { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; padding: 4px; border: 1px solid var(--pdf-border); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-drawbar { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
 .md-reader-drawbar .md-icon-btn { box-sizing: border-box; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--pdf-text-sub); }
 .md-reader-drawbar .md-icon-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
 .md-reader .md-reader-subbar .md-icon-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); }
-.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border: 1px solid var(--pdf-border); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
+.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
 .md-reader-subbar .md-reader-export { min-width: 88px; }
 .md-reader-subbar .md-question-jump { min-width: 200px; max-width: min(360px, 56vw); overflow: hidden; text-overflow: ellipsis; }
 .md-reader-subbar .md-reader-hint { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); flex: 0 1 auto; }
 
 /* Split panel: WPS-like page grid on the left, ranges and output on the right. */
 .md-split-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.45); }
-.md-split-panel { width: min(1180px, 96vw); height: min(840px, 92vh); display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.md-split-panel { width: min(1180px, 96vw); height: min(840px, 92vh); display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
 .md-split-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .md-split-body { flex: 1; min-height: 0; padding: 14px 16px; overflow: hidden; }
 .md-split-side { overflow: auto; }
@@ -19682,7 +20798,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-split-page-host { background: var(--pdf-bg-sub); box-shadow: none; }
 .md-split-thumb { display: block; width: 100%; height: 100%; object-fit: contain; background: #fff; }
 .md-split-thumb-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.md-split-num { position: absolute; left: 5px; bottom: 5px; font-size: 12px; color: #444; background: rgba(255, 255, 255, 0.9); border-radius: 3px; padding: 0 5px; }
+.md-split-num { position: absolute; left: 5px; bottom: 5px; font-size: 12px; color: #444; background: rgba(255, 255, 255, 0.9); border-radius: 6px; padding: 0 5px; }
 .md-split-num-on { color: #fff; background: #dc2626; }
 .md-split-cut { position: absolute; top: 0; bottom: 0; right: -9px; width: 18px; display: flex; flex-direction: column; align-items: center; padding: 0; border: 0; background: transparent; color: #64748b; cursor: pointer; z-index: 2; }
 .md-split-cut-line { flex: 1; width: 0; border-left: 2px dashed #c3c9d4; }
@@ -19707,7 +20823,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 /* The double-click page: a second scrim above the split panel, one page big
    enough to read a scanned chapter number. */
 .md-split-lightbox { z-index: 95; }
-.md-split-lightbox-panel { display: flex; flex-direction: column; width: min(1100px, 94vw); height: min(92vh, 960px); background: var(--pdf-bg); color: var(--pdf-text); border-radius: 12px; box-shadow: var(--pdf-shadow); overflow: hidden; }
+.md-split-lightbox-panel { display: flex; flex-direction: column; width: min(1100px, 94vw); height: min(92vh, 960px); background: var(--pdf-bg); color: var(--pdf-text); border-radius: 10px; box-shadow: var(--pdf-shadow); overflow: hidden; }
 .md-split-lightbox-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--pdf-border-strong); }
 .md-split-lightbox-head .md-env-title { margin: 0; }
 .md-split-lightbox-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; background: var(--pdf-bg-sub); }
@@ -19715,13 +20831,13 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-split-lightbox-canvas { display: block; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; border-radius: 6px; }
 @media (max-width: 860px) { .md-split-lightbox-panel { width: 96vw; height: 90vh; } }
 .md-wizard-backdrop { position: fixed; inset: 0; z-index: 92; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.45); }
-.md-wizard-panel { width: min(860px, 94vw); max-height: min(840px, 92vh); display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.md-wizard-panel { width: min(860px, 94vw); max-height: min(840px, 92vh); display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
 .md-wizard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .md-wizard-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; }
 .md-wizard { display: flex; flex-direction: column; gap: 12px; }
 .md-wizard-step { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
 .md-wizard-step-title { font-size: 13px; font-weight: 600; }
-.md-wizard-drop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed #c3c9d4; border-radius: 8px; background: rgba(148, 163, 184, 0.06); }
+.md-wizard-drop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed #c3c9d4; border-radius: 10px; background: rgba(148, 163, 184, 0.06); }
 .md-wizard-drop-filled { border-style: solid; border-color: #34d399; background: rgba(52, 211, 153, 0.08); }
 .md-wizard-file { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .md-wizard-books { display: flex; flex-direction: column; gap: 6px; max-height: 34vh; overflow: auto; }
@@ -19735,14 +20851,14 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-reader .md-reader-subbar .md-btn[aria-pressed="true"].md-blocks-toggle { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); box-shadow: none; }
 .md-reader .md-reader-bar .md-btn:focus-visible, .md-reader .md-reader-subbar .md-btn:focus-visible, .md-reader .md-reader-page:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; }
 .md-reader-newlabel { font-size: 12px; color: var(--pdf-text-sub); }
-.md-reader-canvas { display: block; flex: none; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l2); }
+.md-reader-canvas { display: block; flex: none; background: var(--dsw-alias-bg-base); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-reader-state { margin: 48px auto; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .md-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
-.md-session-time { flex: none; margin-left: auto; padding-left: 8px; font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
+.md-session-time { flex: none; margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-alert-inline { margin-top: 2px; }
 .md-state { padding: 40px 4px; color: var(--dsw-alias-label-secondary); }
 .md-state-error { color: var(--dsw-alias-state-error-primary); }
-.md-state-detail { margin: 8px 0 0; font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
+.md-state-detail { margin: 8px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .md-state-actions { margin-top: 14px; }
 .md-empty { display: flex; flex-direction: column; gap: 8px; padding: 40px 4px; color: var(--dsw-alias-label-secondary); }
 .md-empty-title { font-size: 15px; color: var(--dsw-alias-label-primary); }
@@ -19753,10 +20869,10 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
 .md-side-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .md-side-bar .md-btn { white-space: nowrap; flex: 0 0 auto; padding: 3px 8px; font-size: 12px; }
-.md-side-pager { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
-.md-side-pager .md-btn { border: 0; background: transparent; height: 26px; min-width: 26px; padding: 0 6px; border-radius: 7px; font-size: 12px; }
+.md-side-pager { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.md-side-pager .md-btn { border: 0; background: transparent; height: 26px; min-width: 26px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
 .md-side-pager .md-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-.md-side-pager .md-side-count { min-width: 64px; font-size: 11.5px; }
+.md-side-pager .md-side-count { min-width: 64px; font-size: 12px; }
 .md-side-pager .md-side-goto { width: 56px; height: 24px; }
 .md-side-count { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* The page number doubles as the "go to page" input: a button that turns into
@@ -19788,7 +20904,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-hud { position: absolute; left: 8px; bottom: 8px; z-index: 60; margin: 0; padding: 6px 8px; max-width: calc(100% - 16px); overflow: hidden; white-space: pre-wrap; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; pointer-events: none; opacity: 0.94; }
 /* The preview's action list when the shared context menu service is absent. */
 .md-fallback-backdrop { position: fixed; inset: 0; z-index: 80; }
-.md-fallback-menu { position: fixed; min-width: 190px; max-width: 240px; max-height: 70vh; overflow: auto; padding: 4px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; box-shadow: var(--dsw-elevation-prominent); }
+.md-fallback-menu { position: fixed; min-width: 190px; max-width: 240px; max-height: 70vh; overflow: auto; padding: 4px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
 .md-fallback-row { display: block; width: 100%; padding: 6px 10px; font: inherit; font-size: 13px; text-align: left; color: var(--dsw-alias-label-primary); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
 .md-fallback-row:hover:not(:disabled), .md-fallback-row:focus-visible { background: var(--dsw-alias-interactive-bg-hover); outline: none; }
 .md-fallback-row:disabled { opacity: 0.45; cursor: default; }
@@ -19803,7 +20919,6 @@ body[data-pdfdesk-reading='1'] .dshwv-root { opacity: .28; }
 .md-annot-readonly .md-annot-text { pointer-events: auto; cursor: text; }
 /* The side preview's own ink: only the tool layer takes pointer events. */
 .md-annot-edit { pointer-events: auto; cursor: crosshair; touch-action: none; }
-.md-annot-edit[data-tool='erase'] { cursor: cell; }
 .md-annot-edit[data-tool='mask'] { cursor: copy; }
 /* The reader's overlay boxes, read-only: below the ink, above the page. */
 .md-masks-readonly { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
@@ -19823,7 +20938,7 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
 @container pdfdesk (max-width: 760px) {
   .md-preview { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(94%, 460px); margin: 0; padding: 14px 16px 20px 18px; background: var(--dsw-alias-bg-base); border-left: 1px solid var(--dsw-alias-border-l3); }
   .md-preview-backdrop { display: block; position: absolute; inset: 0; z-index: 4; background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
-  .md-preview-body { border-radius: 8px; }
+  .md-preview-body { border-radius: 10px; }
 }
 @container pdfdesk (max-width: 620px) {
   .md-file-meta { display: none; }
@@ -19840,6 +20955,487 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
 .md-library-active { border-color: transparent; box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary); }
 .md-add-row input:focus, .md-add-row input:focus-visible, .md-add-row .md-input:focus, .md-add-row .md-input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 .md-add-row input, .md-add-row .md-input { border-color: var(--dsw-alias-border-l2); }
+
+/* ── 高级感升级：display type / 纸 / 发丝线 ─────────────────────────────
+   只加规则，不改结构。标题用衬线，数字等宽，框线统一成一条发丝线，
+   圆角收到 6/8/10 三档；正文与工具栏的尺寸仍走上面的统一字号。 */
+.md-title,
+.md-hero-title,
+.md-book-title {
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.md-title { font-size: 20px; line-height: 1.35; }
+.md-hero-title { font-size: 28px; line-height: 1.25; letter-spacing: -.01em; }
+.md-book-title { font-size: 28px; line-height: 1.25; letter-spacing: -.01em; }
+.md-subtitle { font-size: 12px; letter-spacing: .01em; }
+.md-home .md-hero-eyebrow { font-size: 11px; letter-spacing: .12em; }
+.md-home .md-hero-lead { font-size: 13px; }
+
+/* 模式不再是一枚彩色胶囊，而是“一个点 + 一行字”。 */
+.md-head-titles > .md-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pdf-text-sub);
+}
+.md-head-titles > .md-mode-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .55;
+}
+.md-head-titles > .md-mode-pill[data-mode='math'] { color: var(--pdf-accent); }
+
+/* 书目页：标题下一条发丝线，元数据按“书”的方式排。 */
+.md-book-head { gap: 10px; padding: 4px 2px 18px; border-bottom: 1px solid var(--pdf-hairline); }
+.md-book-meta { gap: 0; font-size: 12px; }
+.md-book-meta > span + span::before {
+  content: "·";
+  margin: 0 10px;
+  color: color-mix(in srgb, var(--pdf-text-sub) 55%, transparent);
+}
+
+/* 分区标题下的一条线，代替整块带框的卡片。 */
+.md-shelf-head,
+.md-home-tools-head { padding-bottom: 12px; border-bottom: 1px solid var(--pdf-hairline); }
+
+/* 使用提示 / 目录来源：从“带框卡片”收成“发丝线分隔的条目”。 */
+.md-details {
+  padding: 10px 2px;
+  border: 0;
+  border-top: 1px solid var(--pdf-hairline);
+  border-radius: 0;
+  background: transparent;
+}
+.md-details:last-of-type { border-bottom: 1px solid var(--pdf-hairline); }
+.md-details-summary { font-size: 13px; font-weight: 500; }
+.md-details.md-manual {
+  padding: 12px 16px;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 10px;
+  background: var(--pdf-surface);
+}
+
+/* 按钮与输入：8px 的一档，和 10px 的面板分开。 */
+.md-btn,
+.md-icon-btn,
+.md-tab-btn { border-radius: 8px; }
+
+/* 封面是一本书，不是一个圆角矩形：书脊一侧几乎是直角。 */
+.md-cover {
+  border-radius: 2px 8px 8px 2px;
+  border-color: var(--pdf-hairline);
+}
+.md-cover::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 1px;
+  z-index: 3;
+  background: color-mix(in srgb, var(--pdf-text) 13%, transparent);
+  pointer-events: none;
+}
+.md-cover-mark { left: 15%; }
+.md-card { gap: 10px; }
+.md-card:hover .md-cover { box-shadow: var(--pdf-shadow); }
+
+/* A content-generated cover already carries its own spine strip. */
+.md-cover.is-generated::before { display: none; }
+/* A selected card peeks at page one; the raw page has no spine either. */
+.md-cover.is-page::before { display: none; }
+.md-cover-tools {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.md-cover-peek,
+.md-cover-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--pdf-text) 26%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--pdf-bg) 78%, transparent);
+  color: var(--pdf-text);
+  font: 500 9px/1 "Inter", "Segoe UI", sans-serif;
+  letter-spacing: .06em;
+  cursor: pointer;
+  opacity: .6;
+  transition: opacity .12s ease, background-color .12s ease;
+}
+.md-card:hover .md-cover-peek,
+.md-card:hover .md-cover-edit,
+.md-cover-peek:focus-visible,
+.md-cover-edit:focus-visible { opacity: 1; }
+.md-cover-peek[aria-pressed="true"] {
+  opacity: 1;
+  border-color: var(--pdf-accent);
+  color: var(--pdf-accent);
+}
+/* The studio is a fixed overlay; a hovered card must not become its
+   containing block (the card lifts with a transform on hover). */
+.md-card:has(.md-cover-studio),
+.md-card:has(.md-cover-studio):active { transform: none !important; }
+.md-cover-studio {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+}
+.md-cover-studio-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--pdf-text) 32%, transparent);
+  backdrop-filter: blur(2px);
+}
+.md-cover-studio-panel {
+  position: relative;
+  z-index: 1;
+  width: min(340px, 88vw);
+  max-height: 86vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 10px;
+  background: var(--pdf-bg);
+  box-shadow: var(--pdf-paper-shadow);
+  color: var(--pdf-text);
+}
+.md-cover-studio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.md-cover-studio-title {
+  font: 500 15px/1.3 "Songti SC", "STSong", "SimSun", serif;
+}
+.md-cover-studio-close {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 15px;
+}
+.md-cover-studio-close:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-cover-studio-preview {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 2px 8px 8px 2px;
+  border: 1px solid var(--pdf-hairline);
+}
+.md-cover-studio-empty {
+  aspect-ratio: 3 / 4;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 2px 8px 8px 2px;
+  color: var(--pdf-text-sub);
+  font-size: 12px;
+}
+.md-cover-studio-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.md-cover-studio-btn {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-cover-studio-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-cover-studio-btn.is-primary {
+  border-color: var(--pdf-accent);
+  color: var(--pdf-accent);
+}
+.md-cover-studio-btn.is-busy { opacity: .6; cursor: default; }
+.md-cover-studio-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--pdf-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+.md-cover-studio-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.md-cover-studio-thumb {
+  position: relative;
+  width: 58px;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 2px 6px 6px 2px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--pdf-surface);
+}
+.md-cover-studio-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.md-cover-studio-thumb-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.md-cover-studio-thumb-del {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--pdf-bg) 85%, transparent);
+  color: var(--pdf-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* 译文叠加层是排版对齐的，不要继承等宽数字；否则数字宽度变化会让行重新折行。 */
+.md-overlay-text,
+.md-overlay-text * { font-variant-numeric: normal; }
+
+/* 阅读器纸面浮起来；工具条本身保持原样（用户 2026-11-29 明确要求不改）。 */
+.md-reader-canvas {
+  border-color: var(--pdf-hairline);
+  box-shadow: var(--pdf-paper-shadow);
+}
+
+/* 浅色下整块界面是一张微暖的纸，白卡片才有“浮起来”的空间。 */
+body:not([data-ds-dark-theme]) .md-root { background: var(--pdf-paper); }
+
+/* 卡片标题用衬线，和书目页同一套字；元数据仍是无衬线。 */
+.md-card-title {
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* 没有封面的书不是一块灰板：加一圈内框，像布面精装。 */
+.md-cover:not(:has(.md-cover-img))::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid color-mix(in srgb, var(--pdf-text) 9%, transparent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+/* ── 书架：厚重感 ──────────────────────────────────────────────
+   合集不再是一张灰色方块，而是一摞书：三层书页、左侧书脊、底部页边，
+   阴影落在“架子”上。单本书也带同样的接触阴影。 */
+.md-shelf-stat {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--pdf-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 合集不是三张灰卡：三本叠放的书，书脊、页口、标签都在。
+   一本/两到五本用单本/双本形态，避免“1 本”也画成三本。 */
+.md-collection { padding: 12px 12px 16px; gap: 16px; transition: transform .14s ease; }
+.md-collection:hover { background: transparent; border-color: transparent; transform: translateY(-1px); }
+.md-collection-stack {
+  filter:
+    drop-shadow(0 1px 1px color-mix(in srgb, var(--pdf-shadow-ink) 10%, transparent))
+    drop-shadow(0 10px 16px color-mix(in srgb, var(--pdf-shadow-ink) 14%, transparent));
+  transition: filter .16s ease;
+  margin-bottom: calc(var(--stack-depth, 14px) * .35);
+}
+.md-collection:hover .md-collection-stack {
+  filter:
+    drop-shadow(0 2px 2px color-mix(in srgb, var(--pdf-shadow-ink) 12%, transparent))
+    drop-shadow(0 16px 24px color-mix(in srgb, var(--pdf-shadow-ink) 18%, transparent));
+}
+.md-collection-sheet {
+  border-radius: 2px 6px 6px 2px;
+  border: 1px solid var(--pdf-hairline);
+  background: color-mix(in srgb, var(--pdf-surface) 90%, var(--pdf-text));
+  overflow: hidden;
+}
+.md-collection-sheet.md-sheet-1 {
+  background: color-mix(in srgb, var(--pdf-surface) 90%, var(--pdf-text));
+}
+.md-collection-sheet.md-sheet-2 {
+  transform: translate(calc(var(--stack-depth, 14px) * -.3), calc(var(--stack-depth, 14px) * .5));
+  background: color-mix(in srgb, var(--pdf-surface) 84%, var(--pdf-text));
+}
+.md-collection-sheet.md-sheet-3 {
+  transform: translate(calc(var(--stack-depth, 14px) * -.6), var(--stack-depth, 14px));
+  background: color-mix(in srgb, var(--pdf-surface) 78%, var(--pdf-text));
+}
+.md-collection-sheet::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 7px;
+  border-right: 1px solid color-mix(in srgb, var(--pdf-text) 14%, transparent);
+  background: color-mix(in srgb, var(--pdf-text) 8%, transparent);
+  pointer-events: none;
+}
+.md-collection-sheet::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 0;
+  height: 5px;
+  border-radius: 0 0 6px 6px;
+  background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--pdf-text) 14%, transparent) 0 1px, transparent 1px 3px);
+  opacity: .55;
+  pointer-events: none;
+}
+.md-collection-one .md-sheet-2,
+.md-collection-one .md-sheet-3 { display: none; }
+.md-collection-thin .md-sheet-3 { display: none; }
+.md-collection-title {
+  position: absolute;
+  top: 16px;
+  left: 12px;
+  right: 12px;
+  bottom: auto;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--pdf-surface) 78%, var(--pdf-paper));
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 1px;
+  text-align: left;
+  text-wrap: balance;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--pdf-text);
+  overflow: hidden;
+}
+
+.md-cover {
+  border-radius: 2px 6px 6px 2px;
+  background: var(--pdf-surface);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--pdf-shadow-ink) 8%, transparent),
+    0 6px 12px color-mix(in srgb, var(--pdf-shadow-ink) 12%, transparent);
+  transition: box-shadow .14s ease;
+}
+.md-cover-img {
+  inset: 4px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  border-radius: 0 2px 2px 0;
+}
+.md-cover::before {
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  background: color-mix(in srgb, var(--pdf-text) 9%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--pdf-text) 12%, transparent);
+}
+.md-card:hover { background: transparent; transform: translateY(-1px); }
+.md-card:hover .md-cover {
+  box-shadow:
+    0 2px 2px color-mix(in srgb, var(--pdf-shadow-ink) 10%, transparent),
+    0 10px 16px color-mix(in srgb, var(--pdf-shadow-ink) 16%, transparent);
+}
+body[data-ds-dark-theme] .md-cover {
+  background: var(--pdf-surface);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--pdf-shadow-ink) 30%, transparent),
+    0 8px 16px color-mix(in srgb, var(--pdf-shadow-ink) 40%, transparent);
+}
+body[data-ds-dark-theme] .md-collection-sheet {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pdf-text) 8%, transparent);
+}
+body[data-ds-dark-theme] .md-root {
+  background: color-mix(in srgb, var(--pdf-bg) 95%, var(--pdf-text));
+}
+
+/* 阅读器顶栏与工具行按用户要求保持上一版：恢复原来的底、分隔线和字号。 */
+.md-reader-bar { border-bottom: 1px solid var(--pdf-border); }
+.md-reader-subbar { background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-border); }
+.md-reader-name { font-size: 14px; }
+.md-rail-btn { border-color: var(--pdf-border); }
+.md-reader-bar .md-btn,
+.md-reader-subbar .md-btn,
+.md-reader-subbar .md-reader-lang,
+.md-reader-subbar .md-reader-export,
+.md-reader-page { border-color: var(--pdf-border); }
+.md-reader-pager,
+.md-reader-modes,
+.md-reader-drawbar { border-color: var(--pdf-border); }
+
+/* 深色 + 反色（默认 auto）：纸面 #1b1b1c 与画布 #151517 只差 5/255，纸边在纸面
+   里也只差 4/255，--pdf-paper-shadow 又是近黑 ink、落在深色画布上等于没画——
+   读起来是一列浮着的字，36px 留白便从"桌边"变成"没对齐的空"。这里把边挪到
+   不吃纸面滤镜的 page-wrap 上（滤镜只作用在 .md-reader-canvas），一圈贴合线
+   把纸重新立起来；纸自己的 border 让位，避免一深一浅两条边。 */
+body[data-ds-dark-theme] .md-reader[data-paper="invert"] .md-reader-canvas,
+body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-canvas {
+  border-color: transparent;
+}
+body[data-ds-dark-theme] .md-reader[data-paper="invert"] .md-reader-page-wrap,
+body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pdf-text) 18%, transparent);
+}
+
+/* 反色纸上，选中框是 85% 纯白虚线加白描边手柄，静止时是全屏最亮的东西：注意力
+   从"读"被拽到"选"。只减细减淡，线还在、手柄照样能拖，不删元素也不改状态。 */
+.md-reader[data-paper="invert"] .md-selection-outline,
+.md-side[data-paper="invert"] .md-selection-outline {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent);
+  background: transparent;
+}
+.md-reader[data-paper="invert"] .md-shape-handle,
+.md-side[data-paper="invert"] .md-shape-handle {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--annot-ui-ink) 70%, transparent);
+}
+.md-reader[data-paper="invert"] .md-note-grip,
+.md-side[data-paper="invert"] .md-note-grip {
+  border-color: color-mix(in srgb, var(--annot-ui-ink) 60%, transparent);
+}
+
 `
 
     /* ------------------------------------------------------------ side view -- */
@@ -20367,6 +21963,9 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
       }
       const toleranceFor = widthPx => inkReach(widthPx, boxSize.current.width)
       const hitTest = (entry, point) => inkHit(entry, point, toleranceFor)
+      // Same rule as the reader: the eraser covers its pad, not the selection slack.
+      const eraseToleranceFor = widthPx => inkEraseReach(widthPx, boxSize.current.width)
+      const eraseHit = (entry, point) => inkHit(entry, point, eraseToleranceFor)
       const openNote = (point, box) => {
         const list = strokesRef.current
         const found = box === undefined
@@ -20446,6 +22045,7 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
         saveAnnots: commitStrokes,
         setDraftStroke,
         hitTest,
+        eraseHit,
         color: sideMarkerPen ? sideHighlightColor : sideColor,
         width: sideMarkerPen ? sideHighlightWidth : sideWidth,
         opacity: sideMarkerPen ? HIGHLIGHT_OPACITY : undefined,
@@ -23428,6 +25028,8 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
               }
               : { workspaceId: null, cwd: '' }
           workspaceTarget.current = effectiveTarget.workspaceId === null ? null : effectiveTarget
+          // Scopes this session's cover overrides to the library being loaded.
+          coverLibraryId = libraryId
           setCatalog({
             books,
             skipped: Array.isArray(data.skipped) ? data.skipped : [],
@@ -23438,6 +25040,7 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
             version: typeof data.version === 'string' ? data.version : '0.0.0',
             libraryId: data.library !== null && typeof data.library === 'object' && typeof data.library.id === 'string' ? data.library.id : '',
             covers: new Set(Array.isArray(data.covers) ? data.covers : []),
+            generated: new Set(Array.isArray(data.generated) ? data.generated : []),
             libraryDir: typeof data.libraryDir === 'string' ? data.libraryDir : '',
             dataDir: typeof data.dataDir === 'string' ? data.dataDir : '',
             fragmentDir: typeof data.fragmentDir === 'string' ? data.fragmentDir : '',
@@ -25587,6 +27190,7 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
           onToggleWhole: toggleShowWhole,
           onToggleLoose: toggleShowLoose,
           covers: catalog.covers,
+          generated: catalog.generated,
           group,
           selected,
           cardRefs,
