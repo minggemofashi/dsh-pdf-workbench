@@ -5,6 +5,11 @@
 > **2026-11-25 组织收缩（DEC-0012）**：只剩 `requirements` / `programmer` / `ci` 三张身份卡，默认单会话；本文件下方历史记录中出现的 boss / auditor / code-reviewer / tester / release-manager 等角色名保留原样，仅作历史，不再生效。
 > **2026-11-24 试跑例外**：本批 5 条用户实测候选均登记在本文件；U2/U3 为阻塞项，未拆清前不得进入 programmer。本批验收口径来自用户直接指令，已写入各单元详情。
 
+## 验收总表（2026-11-30）
+
+> A–I 九个未发布单元与更早挂着的验收项，统一记在 [`docs/changes/验收清单-2026-11-30.md`](changes/验收清单-2026-11-30.md)：一次重启、一张勾选表。用户 2026-11-30 指示：**验收单独记，方便以后一起测**。
+> **换窗口开工先读**：仓库上一级 `PDF阅读插件-交接-2026-11-30-2.md`（2026-11-30 21:30，A–M 全量与下一步计划）。
+
 ## 入队规则
 
 一个单元必须满足：
@@ -1229,6 +1234,498 @@
 - 风险：光标热点是整数像素，笔/橡皮图标长 24px，**Windows 显示缩放会整体放大**（热点同比放大，不跑偏）；擦除半径 9px→6px，细笔画擦起来更精确但需要对准；双语栏（`ColumnInk`）原先固定 1.2% 页宽，现在按同一规则换算，观感与主阅读器一致。
 - 相关文件：`client.js`（`.md-canvas-capture[data-tool="pen"]/[data-tool="erase"]` 规则、`inkEraseReach`、`createInkGestures`、`annotDown` 侧的两处 `eraseHit`）。
 
+## 2026-11-30 · 四板块、配图与画像（候选，未拆解）
+
+> **来源**：用户 2026-11-30 对话；架构见 `docs/decisions.md` DEC-0015 / DEC-0016 / DEC-0017。
+> **本表是候选，不是已拆好的执行单元**：标 `待确认` 的项在用户点头前不得派发；标 `待拆解` 的项先拆成单会话单元。
+> **背景**：用户把插件收敛为四个板块（会话/PDF 管理、PDF 阅读、成就感、对话质量）；配图与画像是对话质量的一部分；绘图包独立于阅读工具包。
+
+### 已定（不再反复）
+
+- 四板块及其边界（DEC-0015）；画像按书、不按书库；跨书援引先查画像，没读只指路。
+- 感悟按天、按书库收集，热力图点某天打开便签墙；不许插图；`$`/`$$`/`\[`/`\(` 都收。
+- 长答才出 PDF，短答留对话；图只在能替代解释时提议。
+- 配图 = 规格 + 确定性渲染 + 校验；matplotlib / Geometry DSL / TikZ-cd；绘图包独立，挂数学模式（DEC-0016/0017）。
+
+### 候选单元
+
+| ID | 优先级 | 候选结果 | 影响范围 | 验收来源 | 依赖 / 待确认 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| C-20261130-01 | P2 | 番茄钟胶囊：点菜单外收起，带短动画 | `packages/study-clock/client.js` 面板/胶囊 | 用户 2026-11-30 指令 | 动画时长/缓动未定（建议 ≤160ms） | 待确认 |
+| C-20261130-02 | P2 | 热力图封面可配 emoji/短标签 | `client.js` `StudyHeatmapCard` + 设置→书库 + localStorage | 用户 2026-11-30 指令 | “图标”指封面文字还是整图未定 | 待确认 |
+| C-20261130-03 | P1 | 感悟系统：本库按天 md + 胶囊入口 + 热力图日页 + 公式归一化 | 新 host 模块 + `client.js` + `packages/study-clock` + `<库>/.pdfdesk/journal/` | 用户 2026-11-30 指令 | 路径/格式/胶囊挂载/无学习时钟兜底未定 | 待拆解 |
+| C-20261130-04 | P2 | 新增白纸：自由书写页 | 新 host 模块 + `/pdfdesk/blanks` + `client.js` 章节组/`BlankView` | 用户 2026-11-30 指令 | 已确认按提案（DEC-0018） | **已实现 · 待用户验收**（T-20261130-N） |
+| C-20261130-05 | P1 | 章节附件路径写进新会话 seed | `client.js` seed + locale | 用户 2026-11-30 指令 | 会话中途新增是否注入未定 | 待确认 |
+| C-20261130-06 | P2 | 附件点击开官方右侧预览（无会话时退回抽屉） | `client.js` 附件行 + 抽屉 | 用户 2026-11-30 指令 | 已验证：官方右栏需已挂载会话，章节面板没有 → 走抽屉（T-20261130-P） | **已实现 · 待用户验收** |
+| C-20261130-07 | P1 | 会话入口统一：章节只留一个「提问」 | `client.js` 章节面板/创建路径 | 用户 2026-11-30 指令（“精简统一”） | 一个入口 vs 保留三标签；陪练去留未定 | 待确认 |
+| C-20261130-08 | P1 | 回答契约 + 援引规则，替换四段式 | `tools/规范/02_答疑.md` + seed + 人格默认 | 用户 2026-11-30 指令 | 是否替换；L0/L1/L2；字数预算未定 | 待确认 |
+| C-20261130-09 | P1 | 按书画像：概念账本 + 三态 + 窄注入 + “看不懂”按钮 | 新 host 模块 + `client.js` 侧栏 + 存储 | 用户 2026-11-30 指令 | 账本 schema/存储位置/证据权重未定 | 待拆解 |
+| C-20261130-10 | P1 | 读整章：地图 + 按页读 + 工具 + A/B | `src/host` + seed + 工具注册 | 用户 2026-11-30 指令（借鉴 pdf-reader） | 架构未拍板；先 A/B | 待确认 |
+| C-20261130-11 | P1 | 配图：`figure_render` + `math-figure` + 三渲染器 | 独立包/模块 + `md2tex`/`md2typst` 插图 | DEC-0016 | spec schema/工具名/测试集/安装策略未定 | **已实现**（T-20261201-01 + T-20261201-03：几何 / 交换图 / 函数图象；函数图象用内置 SVG，未接 matplotlib） |
+| C-20261130-12 | P1 | 绘图包独立、挂数学模式 | 独立包 + 设置入口 | DEC-0017 | 独立 bundle vs 插件内模块；“数学模式”口径未定 | 待拆解 |
+| C-20261130-13 | P2 | PDF 阅读器标准差距清单 | 文档 + 后续单元 | 用户 2026-11-30 指令 | 目录/搜索/缩略图/文本选择/链接，哪些必做未定 | 待拆解 |
+| C-20261130-14 | P1 | 长文交付闭环：md→PDF，对话留三行 | `md2tex`/`md2typst` + seed | 用户 2026-11-30 指令 | 自动 vs 手动转 PDF 未定 | 待拆解 |
+
+### 2026-11-30 第二轮结论（覆盖上表状态）
+
+- **C-07 会话入口**：保留提取/答疑/习题三个入口；每组的「新建/强制新建/导入」收成一个按钮 + 菜单；「＋ 答疑」悬停出快答/精读/长文三档；档位是会话级，标题不动，行尾显示徽标。——设计已定，待开工。
+- **C-08 回答契约**：发生学顺序（零门槛具体问题 → 动机 + 钩子 → 同一动作 → 多场景对上 → 定义 → 例子 → 兑现/边界）；引入按视频/杂志级（场景/数字、可视化动作、记忆句、可读出声）；动机 ≤3 句 + 1–3 个具体钩子，技术性应用后置，浅显可省；动机一段仍说不清→自动生成《动机导读》+ 一句话版；长文写成独立短文，导语即导读；快答 ≤250 字、精读 ≤700 字、长文→PDF；三档都不复述问题、不写总结、后文一句带过。——结构已定，`02_答疑.md` 是否替换待点头。
+- **C-09 画像**：概念账本（三态/窄注入/“看不懂”按钮）已采纳。
+- **C-10 读整章**：保留整章前缀 + `pdf_find`/`pdf_text`；先诊断前缀是否完整。
+- **C-04 白纸**：按章、一卡一列表、轻量 `BlankView`、不插 PDF 页序。
+- **C-12 绘图包**：挂数学 workflow（`workflow: 'math'`），不是书库 `mode`。
+- **C-13 阅读器**：先做书签/大纲编辑器 + 历史前进/后退；OCR 搜索可选；公式区域 OCR 不可靠。
+- **C-01/02/03/05/06/14**：细节按用户“先别定”，对应功能开工前再确认。
+
+### 2026-11-30 第三轮结论
+
+- **交接**：工作区根 `PDF阅读插件-交接-2026-11-30.md`（接手先读；含「＋答疑」无反应的诊断步骤）。
+- **第一单元**：回答契约 + 三档菜单（C-07 + C-08 合并），已实现（工作区，未提交）；`02_答疑.md` 已替换。2026-11-30 下午用隔离宿主（`.dsh-scratch/hometest`，真实浏览器走 CDP）复现：章节面板与阅读器工具条两处菜单的悬停/点击/Enter/外点都正常，点「精读」能建会话并出徽标；顺手修了「菜单开着按 Esc 会把菜单和阅读器一起关掉」的缺陷（阅读器快捷键让一层）。用户端的「＋答疑」无反应确认是启动后加载的旧 client（16:23:46 启动、最后一次改动 16:29:07），不是当前代码。状态：**待用户验收**（重启 DSH 后手测，清单见 `docs/changes/next.md` T-20261130-A §六）。
+- **绘图包**：插件内独立模块 + 独立依赖包，不进阅读工具包。
+- **OCR**：不做；扫描件只做手动书签/大纲 + 历史前进/后退。
+- **白纸默认**：可删、暂不导出、A4；用户不反对就按此。
+- **仍未定**：数学 workflow 的边界（配图包挂载点）；`02_答疑.md` 替换随第一单元确认。
+
+### 2026-11-30 第四轮结论
+
+- **C-10 读整章诊断（已定位根因）**：共享前缀链路原来是断的，三处叠加——基础会话 `agents.create` 没带 `agentOptions`（模型一开就报 `no provider/model`）；`baseReadPrompt` 在标题为空时把 `text.md` 路径一起丢掉（提示词只剩“请”）；失败回合仍被记账并分叉，坏缓存一直复用。证据：真实基础会话 `session-2f05190b…`（Serre表示论 c04）解压后 9 行日志，`turn/end` 是错误、零正文页。
+- **第二单元（T-20261130-B）**：已修（工作区，未提交）：基础会话用部署默认模型、提示词必带章节与全文路径、只有 `turn/end` 为 `completed` 且至少一条成功 `tool/result` 才记账，否则归档 + 释放并抛 `base-failed`；`sessions.json` 升 `format: 2`，旧缓存下次点击自动重建（旧文件移到 `.stale`，旧分支会话保留）。验证：`base-session-test` / `base-route-test` / 全套 smoke 全 0；隔离宿主真实 HTTP 从「200 + 坏 manifest」变成「502 + 不写 manifest」。状态：**待用户验收**（Host 改动，必须重启 DSH；手测见 `docs/changes/next.md` T-20261130-B §六）。
+- **未覆盖**：本机隔离宿主没有 API Key，成功路径（模型真读完整章）只由注入单测覆盖，需要用户真机确认正文覆盖页码。
+- **第三单元（T-20261130-C）**：按页看图。用户在阅读器点「＋答疑」时，新会话 seed 增加「图片（当前页 第 N 页）：<绝对路径>」+「请先 read_image」；Host 新增 `POST /pdfdesk/page-image`，复用缩略图缓存（1600px JPEG）不建第二份缓存。用户已定：**暂不做 OCR**（本地 Paddle 栈 numpy ABI 坏；DeepSeek 官方 OCR/文件解析留作以后，云端要上传书籍）。验证：`page-image-test` 12 条 + 全套 smoke 全 0；`read_image` 实测可读工作区外绝对路径。状态：**待用户验收**（Host 新路由，必须重启 DSH；手测见 `docs/changes/next.md` T-20261130-C §六）。
+- **第四单元（T-20261130-D）**：止住逐页翻书。真实会话日志证实答疑时模型用 `pwsh` + 用户自带的 `pdfkit.py` + `read_image` 两页一轮地爬 PDF（`[代数学基础 c01] 答疑` 15 次 pwsh / 28 次 read_image，首答 44 s、回合 396 s；`[卓里奇数分二 c18]` 首答 108 s）。已修：新增 `pdf_page` 工具（一次 1–4 页，图片直接作为工具结果返回，复用缩略图缓存；不传页码 = 读者当前页）、`POST /pdfdesk/reader-page` 上报阅读位置、seed 明令禁止逐页读 PDF。验证：`page-tool-test` 22 条 + 全套 smoke 全 0；隔离宿主挂载与路由 200。状态：**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-D §六）。
+- **验收方式（2026-11-30 19:47 用户指示）**：A–D 四单元**不安排专门手测，改为在使用中手测**；用户原话「A-D需要在使用中手测，当前先不测，先记录」。当前 DSH 进程是 18:39 启动的，晚于 19:28–19:36 的改动，需一次重启才会加载 A（client）、C（`POST /pdfdesk/page-image`）、D（`pdf_page` + `POST /pdfdesk/reader-page`）。发现异常另开修复单元，不在原单元里改。
+- **下一步候选**：真机确认首答耗时与 `pdf_page` 实际调用；按会话清理附件；`pdf_find` / `pdf_text` 工具（C-10 剩余，已由 T-20261130-E 实现）、白纸 C-04、书签/大纲 + 历史前进后退 C-13、画像 C-09、配图 C-11/12。
+
+### 2026-11-30 第五轮结论
+
+- **第五单元（T-20261130-E）文字层工具**：新增 `pdf_text`（按页取文字，≤8 页/次）与 `pdf_find`（本章文字层里找词/短语，返回页码+上下文）；两者复用整章共享前缀的 `.pdfdesk/cache/<book>/<code>/text.md`，命中缓存不跑 Python；扫描件直接提示“没有文字层，改用 pdf_page”，同一 PDF 十分钟内只试一次提取。`page-tool.js` 抽出共用的 `createChapterLocator`，`routes.js` 导出 `toolOutput`，`client.js` seed 一行扩写。
+- **验证**：`text-tool-test` 35 条 + `page-tool-test` 回归 + `host-test`（新增 stub 断言 `tools= pdf_page(when),pdf_text(when),pdf_find(when)`）+ 全套 smoke 全 0。状态：**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-E §六）。
+- **未覆盖**：模型是否真的先用 `pdf_find` 再 `pdf_page`；中文不分词、`pdf_find` 是纯子串匹配；扫描件首次提取耗时。
+- **验收口径**：与 A–D 相同——不专门手测，在使用中验证。
+- **下一步候选**：书签/大纲编辑器（C-13 后半）、白纸 C-04、画像 C-09、配图 C-11/12、按会话清理附件。
+
+### 2026-11-30 第六轮结论
+
+- **C-13 前半（T-20261130-F）阅读器历史前进/后退**：页码条新增 ↶ / ↷，Alt+←/→ 同效；只记显式跳页（页码框、上一页/下一页、首页、疑问跳转、会话跳转），连续模式滚动上报的页码不入栈；每章一次访问最多 100 个位置，换章/换译本/重开清空；纯客户端内存，不动存储与路由。验证：`reader-history-test` 24 条 + `shortcuts-test` / `ui-polish` / `reader-ui-geometry` / `layout` / `t05-toolbar` / `fit-cap` / `split-ui` / `env-guide` / `release-guard` / `tier-check` / `ai-mode` / `check-deps` / `host-test` 全 0。状态：**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-F §六）。
+- **未覆盖**：真机按钮位置与 1280 宽度下的页码条、Alt+← 在 Electron 里的接管、连续模式落点。
+- **下一步候选**：书签/大纲编辑器（C-13 后半，先定 sidecar 路径与入口）、白纸 C-04、画像 C-09、配图 C-11/12、按会话清理附件（`~/.dsh/attachments` 本机已 1245 个对象 / 443 MB，pdf_page 每页图都会落一份）。
+
+### 2026-11-30 第七轮结论
+
+- **附件占用治理（安全的那一半）**：DSH 的 `attachments` 服务是 immutable、content-addressed，没有 delete；旧会话仍从它读图，插件层删文件会让旧会话图片打不开。故本轮只做：存储占用新增「模型附件（DSH 附件库）」只读行与「图片请求缓存」行；保留期新增「清理 {days} 天前的图片请求缓存」（可重建）。`src/host/storage.js` 新增 `pruneAttachmentCache`；`/pdfdesk/storage/prune` 新增 target `imageCache`。本机附件库 1245 对象 / 443 MB，请求图缓存约 81 MB 可回收。验证：`attachment-cache-test` 13 条 → 0。
+- **C-13 后半（书签/大纲 v1，T-20261130-G）**：`src/host/bookmarks.js`（新，`.pdfdesk/bookmarks/<书>/<章>.json`，format 1，原子写、按页排序、≤300 条）+ `GET/PUT /pdfdesk/bookmarks`（与 questions 同形）+ 阅读器工具行「书签」对话框（加当前页/跳转/删除，跳转走 `readerPage` 因此进阅读历史）。验证：`bookmarks-test`（真实 handler + 临时书库，覆盖 200/400/404/405、排序、清洗、上限、坏文件）+ `bookmarks-ui-test` 16 条 + 全套 smoke 全 0。
+- **未覆盖**：书签对话框真机层级/输入法回车；附件库的 443 MB 需 DSH 层面 GC，插件不做；书签无嵌套/拖拽/回收站，同页可多条。
+- **下一步候选**：白纸 C-04、画像 C-09、配图 C-11/12、DSH 附件 GC 提案、书签嵌套与拖拽。
+
+### 2026-11-30 第八轮结论
+
+- **番茄钟点外收起（C-01）**：`packages/study-clock/client.js` 面板打开时加 `pointerdown` 捕获监听，面板外一按即收起；Esc 保留；原本就有 160 ms `sc-in` 动画。验证：`study-clock-ui-test` 扩充 8 条全过（含点外收起、Esc、动画、标签四类）。
+- **热力图封面标签（C-02）**：新增 `pdfdesk:heatmapLabel`（1–4 码点），设置 → 书库输入框；卡片右上角显示，`pdfdesk:heatmap-label` 事件即时刷新。验证：同上测试 + `check-keys` 0。
+- **数据修复**：`~/.dsh/study-clock/records.jsonl` 丢失、只剩 `records.jsonl.bak-20261129-215611`，已恢复（10 行 / 3 次专注，Serre表示论 c06）。教训：调学习时钟用临时 `DSH_HOME`。
+- **状态**：**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-H §六）。
+- **下一步候选**：白纸 C-04、附件入 seed C-05 / 附件点击预览 C-06、画像 C-09、配图 C-11/12。
+
+### 2026-11-30 第九轮结论
+
+- **章节附件入 seed（C-05，T-20261130-I）**：新增 `loadChapterAttachmentPaths`，`sessionSeedText` 第 8 参数列出本章附件绝对路径（≤12 条），`createSession` 与 `seedExistingSession` 建会话前先取列表；通用会话不注入。验证：`seed-attachments-test` 8 条 + 相关 smoke 全 0；`tier-check` 一条陈旧签名断言按新签名更新（意图未变）。
+- **状态**：**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-I §六）。
+- **下一步候选**：白纸 C-04（最大缺口，需先定入口与存储）、附件点击预览 C-06、画像 C-09、配图 C-11/12。
+
+### 2026-11-30 第十轮结论
+
+- **书 id 修复（T-20261130-J，11-27 老欠账）**：新增 `src/host/book-ids.js`（账本投票、保守映射、四份 store 改写、per-book 目录迁移）与 `GET /pdfdesk/book-ids`、`POST /pdfdesk/book-ids/repair`；设置 → 数据新增「书 id 修复」，修复后迁移浏览器 annots/masks/page 键并刷新书库；改前备份到 `~/.dsh/pdfdesk/backup/book-ids-<时间>/`。验证：`book-ids-test` 20 条 + 真实数据只读扫描（4 条失效、1 条可修：袁荣《常微分方程》）+ 相关 smoke 全 0。状态：**待用户验收**（需重启；手测见 `docs/changes/next.md` T-20261130-J §六）。
+- **未覆盖**：账本缺失/冲突只报告；旧会话标题不改；一次只修当前书库；工作台内改名入口未做。
+- **用户 2026-11-30 指令的下两项**：C-14 长文交付闭环 → C-03 感悟系统。
+- **下一步候选**：C-14、C-03、白纸 C-04、附件预览 C-06、画像 C-09、配图 C-11/12。
+
+### 2026-11-30 第十一轮结论
+
+- **长文交付闭环（C-14，T-20261130-K）**：新增 `article_pdf` 工具：模型把长文 Markdown 交给它，Host 写 `<标题>.md` 并用 Typst（无则 LaTeX）排成 `<标题>.pdf` 放进本章产物区；失败时保留 md、删半成品并报「排版失败」。`tierSeed.long` 中英都加了“写完调 article_pdf、对话只留三行”。验证：`article-tool-test` 全过 + **真实端到端** 54 KB PDF（Typst 0.15.1）+ `host-test` 注册确认 + 回归全 0。状态：**待用户验收**（需重启；手测见 `docs/changes/next.md` T-20261130-K §六）。
+- **未覆盖**：模型是否真的调用；同名覆盖；Typst 安装后需重启才生效。
+- **下一步**：C-03 感悟系统（本库按天 md + 胶囊入口 + 热力图日页 + 公式归一化）。
+
+### 2026-11-30 第十二轮结论
+
+- **感悟 v1（C-03 第一块，T-20261130-L）**：新增 `src/host/journal.js`（`<库根>/.pdfdesk/journal/YYYY-MM-DD.md`、公式归一化 `\(\)`/`\[\]`→`$`/`$$`、20 000 上限、原子写、空内容删文件、区间列表）+ `GET/PUT /pdfdesk/journal` + 年度热力图点某天的「当日感悟」编辑框（加载/保存/失败提示，中英 6 键）。验证：`journal-test`（模块 + 真实 handler）+ `journal-ui-test` 10 条 + 相关 smoke 全 0。状态：**待用户验收**（需重启；手测见 `docs/changes/next.md` T-20261130-L §六）。
+- **未覆盖**：胶囊快速入口、便签墙/按月汇总、Markdown 预览、自动保存。
+- **下一步候选**：C-03 剩余（胶囊入口 + 便签墙）、白纸 C-04、附件预览 C-06、画像 C-09、配图 C-11/12。
+
+### 2026-11-30 第十三轮结论
+
+- **感悟 v2（T-20261130-M）**：抽出共用 `JournalEditor`；年度热力图增加「按月感悟墙」（日期+摘要胶囊，点击回填该天）；工作台头部新增「感悟」快速入口；编辑器加 Markdown 预览（自带小型渲染器，输入全转义）；Host `listJournalDays` 返回 120 字摘要。验证：`journal-ui-test` 19 条 + `journal-test`（含 preview）+ 相关 smoke 全 0。状态：**待用户验收**（需重启；手测见 `docs/changes/next.md` T-20261130-M §五）。
+- **C-03 状态**：按天 md、热力图日页、公式归一化、便签墙、快速入口、预览——规划内的都做完了；未做搜索/跨年聚合。
+- **下一步候选**：白纸 C-04、附件预览 C-06、画像 C-09、配图 C-11/12（后三项都需要用户先拍板细节或属于独立包）。
+
+### 2026-11-30 第十四轮结论
+
+- **白纸 C-04（T-20261130-N）**：新增 `src/host/blanks.js`（`<库根>/.pdfdesk/blanks/<书>/<章>.json`，format 1，A4，元素沿用阅读器 annots 结构；原子写、读取清洗、每章 ≤ 40 张）+ `GET/POST/PUT/DELETE /pdfdesk/blanks` + 章节面板「白纸」组 + `BlankView`（笔/橡皮/文字/形状、撤销 40 步、0.7 s 防抖保存、关闭前补存）。复用 `createInkGestures` / `InkMarks` / `NoteEditor`，**没有**第二套页状态或 `annotDown/annotUp`；`InkMarks` 增加可选 `paperInvert`（白纸不受反色阅读影响）。验证：`blank-test`（真实 handler，22 组断言）+ `blank-ui-test`（22 条静态）+ 30 个脚本回归全 0。schema 记 **DEC-0018**。
+- **感悟入口搬家（T-20261130-O）**：按用户 2026-11-30 指示，把「感悟」从工作台头部移进番茄钟胶囊面板。跨插件走三段式 window 事件：`study-clock:hello` → `pdfdesk:journal-ready` → `pdfdesk:open-journal`；PDF 阅读缺席时入口隐藏，不留死按钮。头部按钮删除，`journalQuick` / `journalQuickHint` 两键一并删掉。验证：`journal-ui-test` 20 条 + `study-clock-ui-test` 25 条 + 回归全 0。契约记 **DEC-0018**。
+- **状态**：两项都**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-N §五、T-20261130-O §五）。
+- **附件点击预览 C-06（T-20261130-P）**：先验证了官方右栏只认「已挂载会话」的 `dsh-resource://file/session/...`，章节面板没有会话 → 按交接允许的「退回抽屉」实现：附件行改按钮，点开插件自己的抽屉（图片/PDF/文本就地看，其它类型给「在浏览器打开」）。不改路由，`/pdfdesk/attachments/file` 的 MIME 分支够用。验证：`attachment-preview-test` 10 条 + `attachments-test` 全 0。状态：**待用户验收**（需重启；手测见 `docs/changes/next.md` T-20261130-P §五）。
+- **未覆盖**：白纸手感（笔压、橡皮半径、A4 在 1280 宽下是否够写）、删除不可恢复、书 id 改名暂不迁移 `blanks/`；感悟入口依赖三个事件名不变；附件抽屉里的大 PDF 用浏览器内置查看器（不是阅读器那套笔迹），文本只认 UTF-8。
+- **下一步候选**：画像 C-09（先出 DEC 草案问用户）、配图 C-11/12（独立包）、书 id 修复补 `blanks/` 迁移、附件文本编码探测。
+
+### 2026-11-30 第十五轮结论
+
+- **用户拍板（2026-11-30）**：画像账本存 `<库根>/.pdfdesk/concepts/<书>.json`；写入走「看不懂」按钮 + 模型 `concept_mark` 声明；配图包放本仓库 `packages/math-figure`，首期函数 2D + 平面几何 + 交换图，matplotlib 装独立 venv。记 **DEC-0019 / DEC-0020**。
+- **画像 C-09（T-20261130-Q）**：新增 `src/host/concepts.js`（三态账本、原子写、证据上限、读者表态 sticky、按会话反查）+ `src/host/concept-tool.js`（`concept_mark`）+ `GET /pdfdesk/concepts`、`GET /pdfdesk/concepts/session`、`POST /pdfdesk/concepts/mark` + seed 注入本章画像（≤8 条）+ 已回答动作行上的「看不懂」菜单。验证：`concept-test`（真实 handler）+ `concept-ui-test` 21 条 + `host-test`（`tools=` 多一个 `concept_mark(when)`）全 0。状态：**待用户验收**（需重启 DSH；手测见 `docs/changes/next.md` T-20261130-Q §五）。
+- **未覆盖**：模型是否稳定调用 `concept_mark`（不调用就没有账本、按钮也不出现）；流式回答没有按钮；`known` 没有写入路径；`sessionConcepts` 是全目录扫描。
+- **下一步**：配图 C-11（下一轮）——先读 `dsh-doc` 的 `references/host-plugin.md` 与 `references/tool-design.md`，再建 `packages/math-figure`：spec schema v1 → 平面几何 SVG → 交换图 SVG → 函数 2D（独立 venv + matplotlib）→ `math-figure` skill → 9 张样例基线。
+
+### 2026-11-30 第十六轮结论
+
+- **书架「移入子书架」（T-20261130-R，用户报障，两轮）**：根因是两条入口语义不一致——选择框喂全部书架、写入只加不删（`shelfAddBooks`），所以「移入」实际是贴标签，书留在原书架。第一轮：新增 `shelfChildShelves`（只列直接子书架）与 `shelfMoveBooks`（进子书架 + 出父书架、拒收非直接子、无变化返回 null）；选中条在书架内改文案「移入子书架」；`canAddToShelf` 改为按子书架数。第二轮（用户复报父书架仍列出子书架里的书）：认定是修复前留下的重复数据 + `shelfView` 不看归属层级，改为**视图层扣掉任何后代书架里的书**（不改数据、不需迁移）；旧重复刷新后立刻不再显示。验证：`shelf-add-to-test` 32 条（含负向对照）+ `shelf-view-single-source-test`（新增父子/祖孙两级嵌套断言）+ `shelf-visibility-test` 按新语义更新 + 全套 42 脚本 0。
+- **未覆盖**：数据里旧的重复条目仍在（视图隐藏；删除子书架后书会回到主书架）；只支持向下一层移动。
+- **下一步**：配图 C-11（同上一轮）。
+
+### 2026-12-01 第十七轮结论（配图 v1 第一刀，工作区未提交）
+
+- **T-20261201-01 · `packages/math-figure` v1**：独立 Host-only bundle（`package.json` + `cordis.patch.yml` + `index.js`，不 import 主插件），注册 `figure_render` 工具；`src/spec.js` 做 v1 规格校验（未知字段直接拒绝、报错点名可用字段）；`src/geometry.js` 与 `src/diagram.js` 输出纯 SVG（线/圆/路径/多边形/文字，不用 marker 与样式表）；`src/rasterize.js` 用 Typst 把 SVG 栅格化成 PNG（子进程输出写日志文件而不是管道，受限沙箱下不会 `spawn EPERM`）；附 `locale/*.json`、`docs/DETAIL.md`、`icon.svg`、`skills/math-figure/SKILL.md` 与 6 张样例。
+- **与 DEC-0016 / DEC-0020 的两处偏离（待用户确认）**：① 交换图没有走 TikZ-cd，改用同一套内置 SVG——确定性更强、不依赖 LaTeX，渲染结果与 TikZ-cd 视觉等价；② 栅格化用 Typst（本机阅读插件已装；缺失时只返回 SVG 路径，不内联显示），没有新增 matplotlib/venv 依赖。函数 2D（matplotlib）留到下一刀。
+- **验证**：`node --check` 6 个文件全 0；规格合法/拒绝 13 条全过；6 张样例 SVG → PNG（Typst 0.15.1，192 dpi）全过并逐张人眼核对；工具端到端（假 ctx + 附件桩）出图、第二次命中缓存、坏规格中文报错 3 项全过。
+- **未覆盖**：workflow 门控——`when` 暂为常开，DEC-0020 要求“只有数学 workflow 可见”，没找到 workflow 识别接口，安装后会出现在所有会话（本包已通过 `inject: ['tools','pdfdesk']` 绑到大包，没装大包时不会出现）；函数 2D。**已安装到 profile（2026-12-01，applied，无需重启），skill 已复制到 `~/.dsh/skills/math-figure`，真实调用出图成功。**
+- **下一步候选**：确认偏离 → 安装 bundle + 复制 skill；函数 2D（matplotlib venv + 3 张样例）；workflow 门控。
+
+### 2026-12-01 第十八轮结论（设置失效项清理）
+
+- **T-20261201-02 · 设置里“没有指向”的功能和说明**：按用户指令删除 DeepSeek API Key 整条残留链路——`client.js` 的 state/`saveApiKey`/`GET deepseek-key` effect/`onApiKeyChange`/`envTools.apiKey` 与 9 个旧文案键，`src/host/routes.js` 的 `deepseekKey()`、`/pdfdesk/deepseek-key` 路由与 bootstrap 的 `environment.apiKey`，`src/host/config.js` 的 `deepseekApiKey`；并修正 6 处过时说明（`envMissing` / `envImpact` / `manualEnvLead` / `envHint` / `dualNeedsTranslation` / `renderFailed`），不再声称“必须 TeX / 必须 API Key”。
+- **验证**：`node --check` 三个文件 0；`check-keys` 0（中英成对）；`check-deps` 0；`host-test` 0；全仓 grep `apiKey|API Key|deepseek-key` → 0。
+- **风险**：删除了一条受保护路由（当前客户端已无调用点）；旧 `deepseek.json` 保留但不再读取。
+- **下一步**：重启后按 `docs/changes/next.md` T-20261201-02 §五 手测；其它仍显过时的说明按同样方式点名后删。
+
+### 2026-12-01 第十九轮结论（函数图象）
+
+- **T-20261201-03 · `plot`（函数图象）**：`src/expr.js`（白名单表达式 → AST 求值，17 个函数、`x/pi/e`、`+ - * / ^`）+ `src/plot.js`（采样、自动 y 范围、跳变/无定义断线、越界裁剪、刻度/网格/零轴/底部图例）+ `spec.js` 的 plot 校验 + 3 张样例 + SKILL/DETAIL 的 plot 速查；`RENDERER_VERSION` 升到 `math-figure/3`。
+- **与 DEC-0016 的偏离**：没有用 matplotlib（本机 PyPI 不可达，无法验证 venv），函数图象与另外两类共用内置 SVG + Typst；用户已表示“偏离无所谓”。
+- **验证**：9 张样例渲染 + 10 条拒绝用例 + 9 张栅格化 + 工具 9 条全过；真实调用两次出图并入对话；插件重新组合后生效（`application: applied`）。
+- **下一步候选**：md2typst/md2tex 插图嵌入（DEC-0016 第 4 条）；极坐标/参数曲线；matplotlib 可选后端；workflow 门控。
+
+### 2026-12-01 第二十轮结论（交接 + 重构立项，功能冻结）
+
+- **交接**：工作区根 `PDF阅读插件-交接-2026-12-01.md`（接手先读；含环境、本窗口四单元、待手测、已知坑）。
+- **重构立项（T-20261201-R1，P0，待用户确认 §9）**：计划见 `docs/REFACTOR-PLAN-2026-12.md`。用户指示：项目停一停，先处理逻辑耦合、模块化、按功能梳理、自查可扩展性，并正视反复出现的嵌套问题。**功能冻结**，Phase 0 基线 → Phase 1 Host 解耦 → Phase 2 Client 解耦（需客户端构建步骤）→ Phase 3 归属模型统一 → Phase 4 可扩展性收口。
+- **诊断数字**：`client.js` 31 378 行 / 72 个顶层组件 / 224 处静默 `catch {}`；`src/host/routes.js` 4 331 行 / 78 条路由；37 个 localStorage 键、53 个客户端端点；171 个测试脚本；工作树 41 项未提交。
+- **已记录的五个耦合**：巨型文件、状态分散（页状态×3、书的归属×5）、树语义分裂（父字段在 Host、树逻辑在 client 三处且不防环）、契约靠约定（路由/键/事件无登记表）、失败静默。
+- **待用户拍板**：① 是否允许引入客户端构建步骤（esbuild，Phase 2 前提）；② 书面确认重构期冻结功能；③ 已知缺陷留到 Phase 3；④ 发布节奏（整批完成发 1.7 / Host 完成先发 1.6.2）。
+- **下一步**：用户答复后从 Phase 0 开工；未答复前不动代码。
+
+### 2026-12-01 第二十一轮结论（重构 Phase 0 + Phase 1.2/1.4，工作区未提交）
+
+- **Phase 0 基线（T-20261201-R1）**：新增 `scripts/arch-snapshot.mjs`（冻结 98 条路由 + 2 条前缀、locale 1 127/1 125 键、`localStorage` 46 键、客户端端点 84 个）、`scripts/check-routes.mjs`、`test/shelf-tree.test.mjs`、`test/arch/snapshot.json`；59 个 host/静态脚本跑出基线（3 个沙箱红 + 2 个既有断言红，清单见 `docs/changes/next.md` R1）。
+- **书架树（T-20261201-R2）**：`src/host/domain/shelf-tree.js` 成为父子/环/深度/重挂的唯一实现，`shelf-groups.js` 改调它；父子环、自指、悬空 parent、超深链在保存时就地修复；61 条测试。
+- **Host 路由表（T-20261201-R3）**：4 331 行单个 handler 拆成 `routes/` 下 17 个域模块 + `router.js` + `contracts.js`；`routes.js` 只剩 fence / 409 / 翻译缓存迁移 / `routeContext` / 注册 / 404。路由快照零 diff，`host-test` 输出 134 行逐行一致；`check-routes.mjs` 抓出并修掉 5 处漏传/漏导入（`aiFor`、`answerAiFailure`、`readReadingToolkit`、`installReadingToolkitNow`、`imageBytesOf`）。
+- **Phase 1.3 第一批（T-20261201-R5）**：`stores/{shelves,state,pending,links,bookmarks}.js` 迁入并删旧文件；`test/stores.test.mjs` 33 条（版本 / 键 / 原子写无 `.tmp` / 坏文件读默认 / 清洗）；其余 store（questions / blanks / journal / concepts / attachments / annotations / 翻译缓存）待下一单元。
+- **Phase 1.5（T-20261201-R6）**：`client.js` 的 `saveShelfGroups` 保存后采用 `POST /shelves` 的答复（Host 修复结果立即生效）；决策见 DEC-0021，两端共用同一份树实现留到 Phase 2 构建后。**客户端改动待用户重启手测**（书架新建/重命名/移入/隐藏/排序/拆分入架）。
+- **未做**：`stores/` 剩余域、Phase 2.1 esbuild spike（用户已批准，先出对比报告）。`routes.js` 已压到 121 行（R4），Phase 1 全部完成。
+- **用户已拍板（2026-12-01）**：① Phase 2 允许引入 esbuild 构建步骤，**先做 spike 对比**；② 接受三条守门测试并写进 `AGENTS.md`（已落盘：§3 记忆清单 + §4 验证命令）；③ 先不发布，等用户手测。
+- **下一步**：`routes/context.js` + `domain/thumbnails.js` 收掉 `routes.js` 剩余共享机制 → Phase 1.3 `stores/` → 客户端薄封装；然后是 Phase 2.1 构建 spike。
+
+### 2026-12-01 第二十二轮结论（Phase 2.1 构建 spike，工作区未提交）
+
+- **T-20261201-R7 · esbuild 构建 spike**：`scripts/build-client.mjs`（CJS 打包 → 内联进 `window.__ModuleLoader__.load` 外壳，factory 返回入口 default export）、`scripts/spike/client-entry.js`（import 真实的 `domain/shelf-tree.js`）、`test/client-build.test.mjs`（10 条 + 沙箱 SKIP 1 条）、报告 `docs/client-build-spike-2026-12-01.md`。
+- **结论**：构建链跑通；真实模块穿过外壳可用；外部 react 经 factory 的 `require` 解析；全量 31 378 行打包 **198 ms / 1 365 137 B**（源 1 604 710 B）；`client.js` 未改。
+- **顺带发现（既有 bug，未修）**：中/英字符串表各 3 处重复键（`splitFailed` / `aiPromptTitle` / `storageAttachments` / `storageImageCache`），后者静默覆盖前者；建议单开单元修，不混进重构。
+- **待用户拍板**：是否把 `client.js` 改为构建产物（Phase 2.2 第一刀：`src/client/entry.js` 原样承接 factory 主体，产物与手写版做页面级对比）。
+- **未做**：`stores/` 剩余域；页面级截图对比（沙箱起不了浏览器）。
+
+### 2026-12-01 第二十三轮结论（Phase 2.2 第一刀，工作区未提交）
+
+- **T-20261201-R8 · client.js 改为构建产物**：源 `src/client/entry.js`（factory 主体原样搬入、`export default` 插件描述符、保留原缩进）；`scripts/build-client.mjs` 加 `--entry` 与 sha256 构建戳；`package.json` 加 `build:client`；产物 1 421 234 B（-11.4%）。
+- **验证**：产物按 DSH 方式装载成功；`test/client-build.test.mjs` 12 条（含防陈旧 sha256）；81 个 host/静态脚本只剩 6 个既有红项；`arch-snapshot`/`check-routes`/两个 test/`host-test` 全绿。
+- **配套**：34 个静态测试与 `arch-snapshot` 改为扫 `src/client/entry.js`（产物被 esbuild 重排，扫它会产生假契约变更）。
+- **待用户手测**（客户端改动，需重启）：启动、书架、阅读器四种模式、设置、导入导出。
+- **下一步**：Phase 2.2 按 `shared → shelf → reader → settings → …` 拆；每刀 `npm run build:client` + 截图对比 + 体积记录。
+
+### 2026-12-01 第二十四轮结论（Phase 1.3 完成，工作区未提交）
+
+- **T-20261201-R9 · 其余六个存储进 `stores/`**：`questions` / `blanks` / `journal` / `concepts` / `attachments` / `annotations` 迁入 `src/host/stores/`，旧文件删除，头注释补 on-disk schema；导入点更新 `concept-tool.js` 与 `routes/{notes,annotations,attachments}.js`；`test/stores.test.mjs` 扩到 **50 条**。
+- **Phase 1.3 完成**：`stores/` 共 11 个模块，`src/host/` 根目录不再有存储实现。
+- **验证**：`stores` 50 条 0；`arch-snapshot`/`check-routes`/`shelf-tree`/`client-build` 全 0；`host-test` 134 行逐行一致；81 个脚本只剩 6 个既有红项。
+- **未做**：客户端仍在等用户手测 R8 的构建产物；Phase 2.2 功能拆分未开始。
+- **下一步**：等手测结论后拆 `shared/`；否则先做只读的拆分准备（拼源助手、模块边界草图）。
+
+### 2026-12-01 第二十五轮结论（拆分准备 + STORES 登记表，工作区未提交）
+
+- **T-20261201-R10**：新增 `scripts/client-source.mjs`（读整个 `src/client/**`，`arch-snapshot` 与 34 个仓库外静态测试改用；拆分后不会因文件变多而误报）；新增拆分蓝图 `docs/client-split-plan-2026-12.md`（31 377 行 / 72 组件的区域与目标目录、顺序、每刀动作、难点）；新增 `src/host/stores/registry.js`（`STORES` 11 条 + `stores.test.mjs` 54 条，登记表与目录双向校验）。
+- **验证**：`stores` 54 条 0；`arch-snapshot`/`check-routes`/`shelf-tree`/`client-build` 全 0；`host-test` 134 行逐行一致；81 个脚本只剩 6 个既有红项。
+- **未做**：Phase 2.2 的功能拆分仍未开始——等用户手测 R8 的构建产物。
+- **下一步**：手测通过后按蓝图第一刀 `shared/`（`request`/端点常量、存储键表、事件名、几何、词典）。
+
+### 2026-12-01 第二十六轮结论（用户报障：PDF 包导出 EPERM，已修）
+
+- **T-20261201-B1 · 打包时的符号链接 EPERM**：`fs.cp` 默认保留链接，用户书库 `分片/` 是指向 `D:\各种课本\…拆分后常用课本` 的目录符号链接 → 暂存目录里重建链接时 Windows 无权限 `EPERM`。修法：`library-export.js` 与 `backup.js` 的四处 `cp` 都加 `dereference: true`（跟随链接、把真实 PDF 打进包）。
+- **验证**：新增 `test/symlink-pack.test.mjs`（普通目录 4 条通过；符号链接场景沙箱 `SKIP`，普通 Windows 配置会真跑）；`library-export` / 4 个 `backup-*` 测试全 0；`host-test` 134 行逐行一致；`arch-snapshot` / `check-routes` / `stores` 全 0。
+- **待用户复测**：重启 DSH 后重试一次"PDF 打包"。
+- **注意**：跟随链接会把链接指向的真实目录完整打包（包会变大），这是打包的预期语义；如需"跳过外链"要另立需求。
+
+### 2026-12-01 第二十七轮结论（Phase 2.2 第 1–4 刀，工作区未提交）
+
+- **T-20261201-G1 · 构建链**：`scripts/build-client.mjs` 在 JS API 撞到沙箱 `spawn EPERM` 时自动回退到 esbuild 二进制（`stdio: 'inherit'`），`npm run build:client` 在沙箱里也能跑；构建戳从"只哈希 `entry.js`"改成 `clientSourceHash()`（整个 `src/client/**`），拆分后改子模块也会被 `test/client-build` 抓到。产物重新生成：1 421 234 → **1 377 963 B**（-3.0%，ASCII 转义改 UTF-8，运行期字符串相同）。
+- **T-20261201-S1 · `shared/` 六模块**：`react.js` / `locale.js`（zh 1 127 + en 1 125 键 + `format` / `useT` / `bindLocale`）/ `api.js`（`request` / `errorText` / 端点前缀）/ `storage-keys.js`（32 个键）/ `events.js`（7 个事件名，其中三个原先是字面量）/ `geometry.js`（9 个纯几何声明）。`entry.js` **31 377 → 28 863 行**。
+- **验证**：`arch-snapshot` 零 diff（98/2/1127/1125/46/84）；59 个仓库外脚本 **0 delta**（新增 `.dsh-scratch/run-baseline.mjs` 做退出码比对）；`host-test` 134 行逐行一致；`client-build` 16 条 0（esbuild 那步不再 SKIP）；产物装载探针与 `locale` 活绑定探针均通过。
+- **T-20261201-S2 · 书架视图逻辑**：`features/shelf/view.js`（628 行）——`shelfView` / 树编辑 / 顶卡顺序 / whole·loose 开关等 **21 个纯数据声明**整块搬入（`closure.mjs` 证实无外部依赖）；`entry.js` → 28 290 行。四条孤儿注释同时归位到 `storage-keys.js` 的键上。
+- **T-20261201-S3 · 宿主原语桥 + Kit + 诊断环**：`shared/host-ui.js`（94 行）、`shared/kit.js`（273 行，KitButton/Input/Modal/Select）、`shared/trace.js`（45 行）；`entry.js` → 27 931 行。踩坑一处：两个模块只 import 了 hook 别名，`React.forwardRef` 在产物里 `ReferenceError`，`node --check`/构建都不报——靠 `.dsh-scratch/probe/load-client.mjs` 装载探针抓到，补 `import React from 'react'` 后修复。**以后每刀必须跑装载探针**。
+- **T-20261201-S4 · 封面**：`features/shelf/cover.js`（1 095 行，`CoverView` + 43 个封面声明）、`shared/pdfjs.js`（58 行）、`shared/books.js`（31 行）；`coverLibraryId` 的赋值改为 `setCoverLibrary()`；`entry.js` → **26 868 行**。新增仓库外工具 `cut-move` / `closure` / `uses` / `deps` / `run-baseline`，下一刀可复用。
+- **验证**（S1 之后每一刀都跑）：`arch-snapshot` 零 diff（98/2/1127/1125/46/84）；59 个仓库外脚本 **0 delta**；`host-test` 134 行逐行一致；`client-build` 16 条 0；`cover-*` / `shelf-*` / `u1-*` / `split-*` 相关脚本逐条绿；产物 1 379 688 B（R8 的 -3.0%）。
+- **配了 3 个测试改动**（断言不变、只改抓取点）：`journal-ui-test` / `study-clock-ui-test` 的事件字面量改常量名；`cover-recipe-cache-test` 的切片改为"键所在行 + 剩余段"。
+- **已知陈旧（非本轮回归）**：`paper-invert` / `highlight-pen` / `paper-enhance` / `ink-gestures` / `column-ink` / `u2-drag-test` / `split-entries-test` 等直接对 `client.js` 逐字断言的脚本，自 R8 产物化起就红（引号、`const`→`var`、重排），不在 59 脚本基线内，已用 C0 之前的产物逐一复核过"不是本轮引入"；后续批量改用 `clientSource()`。
+- **待用户手测**（客户端改动，需重启）：启动、书架（封面/合集卡/切书库）、阅读器四种模式、设置、导入导出。
+- **下一步**：`features/shelf` 的组件（`Shelf` / `BookCard` / `CollectionCard` / `StudyHeatmapCard` / `ShelfNameDialog` / `ShelfPickDialog`；`LibrariesPage` 因依赖 env UI 与 `SplitStart` 可稍后）→ `features/reader` → `features/settings` → 其余 feature → `WorkbenchPage` 最后。
+
+### 2026-12-01 第二十八轮结论（用户报告 `SHELF_TOP_PREFIX is not defined`，已修 + 新增模块守门）
+
+- **用户报告**：重启后打开书架报 `SHELF_TOP_PREFIX is not defined`。
+- **根因**：S2 搬到 `features/shelf/view.js` 的 `readShelfTop`/`writeShelfTop` 等漏了 `storage-keys.js` 的 import（`SHELF_TOP_PREFIX`、`SHELF_ADD_PDF_PREFIX`、`WHOLE_ALWAYS_PREFIX`、`HEATMAP_LABEL_KEY` 成自由变量）。同批查出 `shared/kit.js` 的 `format` 也没 import——打开弹窗会 `format is not defined`（用户尚未触发）。
+- **为什么没被抓住**：`node --check` 只解析、esbuild 不查自由变量、装载探针只跑模块初始化。**这是 ESM 拆分的系统性问题，不是一次性笔误**。
+- **修法**：view.js 补 storage-keys import；kit.js 补 `format` import。
+- **新增守门**（仓库内）：
+  - `scripts/check-client-modules.mjs`：跨模块自由变量检查（剥注释/字符串、按 0/4 空格顶层声明判归属、排除属性访问与局部声明，另查 `React.` 无 import）；
+  - `test/client-modules.test.mjs` 9 条：静态检查 + 两条反向对照 + **运行时探针**（打包一个 import `features/shelf/view.js` 的入口并真的调用 `shelfView`/`writeShelfTop`/`readShelfTop`）。
+- **验证**：两条新命令 0；`client-build` 16 条 0；`arch-snapshot` 零 diff；59 脚本 0 delta；`host-test` 134 行一致。
+- **待用户确认**：是否把 `node test\client-modules.test.mjs` 写进 `AGENTS.md` §4（协议变更需用户点头，本轮未改）。
+- **待用户手测**：重启后打开书架、拖动顶卡、切 whole/loose、打开任意弹窗。
+
+### 2026-12-01 第二十九轮结论（书架组件 + 热力 + 感悟拆完，工作区未提交）
+
+- **T-20261201-S5 · 书架组件**：`features/shelf/shelf.js`（772 行：`Shelf` / `BookCard` / `CollectionCard` / `ShelfNameDialog` / `ShelfPickDialog`）、`features/heatmap/card.js`（133 行：`StudyHeatmapCard`）、`shared/heat.js`（54 行：`heatLevel` / `heatColor` / `heatDateKey`，卡片/年历/感悟共用）。`entry.js` → 25 982 行。
+- **T-20261201-S6 · 年历**：`features/heatmap/dialog.js`（270 行，`HeatmapDialog`），依赖 `request` / 共享 heat / Kit / locale / `JournalEditor`。`entry.js` → 25 735 行。
+- **T-20261201-S7 · 感悟**：`features/journal/journal.js`（223 行：`JournalEditor`、`JournalBridge`、三个 Markdown 纯函数）。`entry.js` → **25 543 行**。
+- **守门又抓到两处漏 import**：`Shelf` → `StudyHeatmapCard`（跨模块渲染）、`HeatmapDialog` → `JournalEditor`（点某天开感悟）；`check-client-modules` 当场报出，补 import 后清零。B2 的守门在真实拆分里立刻回本。
+- **验证**：`check-client-modules` 0（21 个文件）；`client-modules.test` 9 条 0；`client-build` 16 条 0；`arch-snapshot` 零 diff；59 脚本 **0 delta**；装载探针 `plugin ok`；产物 1 378 906 B。
+- **数字**：`entry.js` 31 377 → **25 543（-18.6%）**；`shared/` 12 个模块；`features/` 有 shelf(view/cover/shelf)、heatmap(card/dialog)、journal。
+- **未做**：`LibrariesPage`（依赖 env UI 与 `SplitStart`，随 env feature 搬）、`features/reader`、`features/settings`、其余 feature、`WorkbenchPage`。
+- **待用户手测**（客户端改动，需重启）：书架网格/合集卡/拖拽/两个小弹窗/热力卡与年历、年历里点某天开感悟、番茄钟胶囊开感悟。
+- **下一步**：`features/reader`（`ReaderView` 先整体搬再拆）或 `features/settings`（8 页签 + `SETTINGS_TABS` 登记表）。
+
+### 2026-12-01 第三十轮结论（环境面板 + 书库首页拆完，书架域收口，工作区未提交）
+
+- **T-20261201-S8 · 环境面板**：`features/env/env.js`（`EnvGuide` / `EngineRow` / `PipPackagesRow` / `ToolkitRow` / `EnvLights` / `useEngineStatus` / `useToolkitStatus` / `toolkitProgressText`）、`shared/links.js`（`GITHUB_URL` / `TEXLIVE_URL` / `PYTHON_URL`）。`entry.js` → 25 181 行。
+- **T-20261201-S9 · 书库首页 + 拆分起点**：`features/shelf/libraries.js`（`LibrariesPage` + 独占的 `PixelWhale`、`formatBytes`）、`features/split/start.js`（`SplitStart` + `wholeBooksOf`）。`entry.js` → **24 726 行（相对 R8 起点 -21.2%）**；产物 1 379 249 B。
+- **验证**：`check-client-modules` 0（25 个文件）；`client-modules` 9 条 0；`client-build` 16 条 0；`arch-snapshot` 零 diff；59 脚本 **0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`（9 个模块 require react）。
+- **书架域收口**：`features/shelf/` 四个模块（view / cover / shelf / libraries）+ `features/heatmap` + `features/split/start` 完成；`shared/` 13 个模块；共 23 个源文件、7 432 行模块代码。
+- **未做**：`ReaderView` 与阅读器组件群（`PdfViewer` / `ContinuousView` / `SidePdfView` / `ReaderPage` / `InkMarks` / `ColumnInk` / `MaskBoxes` / `PreviewPane` 等）、`SettingsDialog`（8 页签）、`WorkbenchPage`（4.4k）、sessions / translation / artifacts / attachments / questions / blanks / concepts。
+- **待用户手测**（客户端改动，需重启）：书库首页（引擎/工具包灯、环境引导、新建库）、导入页的"开始拆分"。
+- **下一步**：`features/settings`（8 页签 + `SETTINGS_TABS` 登记表）或 `features/reader`（先整体搬再拆，closure 约 335 个声明，需分组成若干刀）。
+
+### 2026-12-01 第三十一轮结论（纸面反色/产物/会话类型表拆出，工作区未提交）
+
+- **T-20261201-S11**：`shared/paper.js`（`PaperInvertContext` / `usePaperInvert` / `PaperInvertProvider`）、`shared/format.js`（`formatSize` / `formatDate`）、`features/artifacts/artifacts.js`（`ChapterArtifacts` / `PreviewPane` / `MAX_PREVIEW_LINES` / `artifactBadge`）、`shared/session-modes.js`（`MODES` / `GENERAL_MODE` / `ALL_MODES` / `SESSION_TYPES` / `sessionModesFor` / `TITLE_MODE` / `SESSION_TIERS`）。`entry.js` 24 726 → **24 337 行**；模块 27 个 / 7 916 行；产物 1 379 589 B。
+- **工具修复**：`cut-move.mjs` 的声明边界改成"累计括号 + 行尾运算符 + 下一行续行符"判断——三元表达式 `const X = cond ? a : b` 之前会被截断（本轮实际踩到并修好）。
+- **验证**：`check-client-modules` 0（29 文件）；`client-build` 16 条 0；`arch-snapshot` 零 diff；59 脚本 **0 delta**；装载探针 `plugin ok`。
+- **未做**：`features/reader`、`features/settings`、`WorkbenchPage`、sessions/translation/questions/blanks/concepts 等域。
+- **待用户手测**（客户端改动，需重启）：阅读器纸面反色、章节产物列表与预览、会话面板。
+- **下一步**：`features/settings`（8 页签 + `SETTINGS_TABS`）或 `features/reader`（约 335 声明，分组搬）。
+
+### 2026-12-01 第三十二轮结论（视图总线/注解同步/时间格式/问题域拆出，工作区未提交）
+
+- **T-20261201-S12**：`shared/viewer-bus.js`（9 个视图状态声明）、`features/reader/sync.js`（9 个注解镜像声明 + `localChapterPages`）、`shared/format.js` 追加 `formatTime`、`features/questions/questions.js`（8 个问题域声明）。`entry.js` 24 337 → **23 731 行**；模块 30 个；产物 1 379 729 B。
+- **测试修正**：`page-store-test` 的切片改为「bus 模块 + entry 页写入函数 + `JUMP_WINDOW_MS`」，7 条断言仍全过。
+- **快照**：`localStorageKeys` 有两条变量实参的扫描伪项随搬移变化，已核对真实 `pdfdesk:*` **38 条完全一致**后 `--write`；其余段零 diff。
+- **验证**：`check-client-modules` 0（32 文件）；`client-build` 16 条 0；`shelf-tree`/`stores`/`symlink-pack`/`check-routes` 0；59 脚本 **0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`。
+- **未做**：阅读器组件本体、`SettingsDialog`、`WorkbenchPage`、sessions/translation/blanks/concepts。
+- **待用户手测**（客户端改动，需重启）：阅读器翻页/滚动联动与右栏同步、问题标记与列表、章节产物、会话时间显示。
+- **下一步**：`features/settings`（8 页签 + `SETTINGS_TABS`）或按组搬阅读器组件（`ReaderView` 闭包约 300+ 声明，需分组）。
+
+### 2026-12-01 第三十三轮结论（设置存取层拆出，工作区未提交）
+
+- **T-20261201-S13**：`features/settings/prefs.js`（约 600 行，40 个设置存取声明）：快捷键、`SHORTCUT_ACTIONS`/`KEY_LABELS`、页面缓存上限、导入拆分、AI 模式与 AI 选择、笔记样式提示词、`readPrefBool`/`isPortableSetting`、小赖字体、纸面模式、工作流、`IMPORT_SPLIT_CHOICES`；`shared/note-style.js`（`DEFAULT_STYLE`，被存取层与笔记编辑器共用）。`entry.js` 23 731 → **23 174 行**；模块 32 个；产物 1 380 262 B。
+- **验证**：`check-client-modules` 0（34 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；**59 脚本 0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`；快照 local 段零 diff。
+- **未做**：`SettingsDialog` 本体（下一刀只剩渲染与 8 页签）、阅读器组件群、`WorkbenchPage`、sessions/translation/blanks/concepts。
+- **待用户手测**（客户端改动，需重启）：设置里的快捷键、AI、纸张反色、工作流、笔记样式与字体状态；阅读器与问题（上一轮改的）一并复核。
+- **下一步**：`features/settings/dialog.js`（需要先有 `features/sessions` 的会话工具与 `clientContext` 访问器）或直接按组搬阅读器组件。
+
+### 2026-12-01 第三十四轮结论（设置对话框搬完，工作区未提交）
+
+- **T-20261201-S14**：`shared/plugin-context.js`（`clientContext` 改成 `setClientContext`，`apply` 一行替换）、`features/sessions/state.js`（12 个会话工具）、`features/questions/questions.js` 追加 `saveChapterQuestions`/`bumpQuestionRev`、`features/settings/dialog.js`（`SettingsDialog` 8 页签）、`features/ink/pressure.js`（`PressurePad`）。`entry.js` 23 174 → **21 246 行**；模块 36 个；产物 1 380 387 B。
+- **守门再次生效**：搬 `SettingsDialog` 时 `check-client-modules` 抓到它还渲染 `PressurePad`（仍在 entry），于是顺手拆出 `features/ink/pressure.js`。
+- **验证**：`check-client-modules` 0（38 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff；**59 脚本 0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`。
+- **未做**：阅读器组件群（`ReaderView`/`PdfViewer`/`ContinuousView`/`SidePdfView`/`InkMarks`/`ColumnInk`/`MaskBoxes`/`NoteEditor`/`OverlayTextLayer` 等）、`WorkbenchPage`、translation/blanks/concepts 域。
+- **待用户手测**（客户端改动，需重启）：**设置 8 个页签全部**、会话面板、问题列表与标记、阅读器与右栏联动。
+- **下一步**：按组搬阅读器（先 `features/reader/` 的页面基础与工具条，再叠加层/侧栏），最后 `WorkbenchPage`。
+
+### 2026-12-01 第三十五轮结论（墨迹渲染核心拆出，工作区未提交）
+
+- **T-20261201-S15**：`features/ink/marks.js`（约 1 020 行：`InkMarks`/`StaticInk`/`ShapeMark` + 墨色、字体、rough.js 懒加载与草图路径等 14 个声明）、`features/ink/translate.js`（`translateEntry`）。`entry.js` 21 246 → **20 825 行**；模块 38 个；产物 1 380 645 B。
+- **接线修复**：`roughLib` 是懒加载的可变模块状态，entry 侧加载函数赋值 → 改为 `setRoughLib()`（构建拦住 `Cannot assign to import`）。
+- **验证**：`check-client-modules` 0（40 文件）；`client-build` 16 条 0；快照零 diff；**59 脚本 0 delta**；装载探针 `plugin ok`。
+- **未做**：`ColumnInk`/`MaskBoxes`/`NoteEditor`/`PressurePad`(已拆)/`OverlayTextLayer`/`EnhanceDefs`/`PdfViewer`/`ContinuousView`/`SidePdfView`/`ReaderView`/`ReaderPage`、`WorkbenchPage`、translation/blanks/concepts。
+- **待用户手测**（客户端改动，需重启）：墨迹全路径（笔/荧光笔/形状/文字/橡皮/反色墨色）、设置页、会话、问题、阅读器与右栏联动。
+- **下一步**：继续按组搬阅读器（叠加层与侧栏），最后 `WorkbenchPage`。
+
+### 2026-12-01 第三十六轮结论（纸面增强拆出，工作区未提交）
+
+- **T-20261201-S16**：`features/reader/enhance.js`（约 430 行：`EnhanceDefs`、级数/曲线常量、`normalizeEnhance`/`enhActive`/`enhanceTransfer`、按章读写与 `useChapterEnhance` 广播）。`entry.js` 20 825 → **20 654 行**；模块 41 个；产物 1 380 399 B。
+- **验证**：`check-client-modules` 0（41 文件）；`client-build` 16 条 0；快照零 diff；**59 脚本 0 delta**；装载探针 `plugin ok`。
+- **未做**：`MaskBoxes`/`OverlayTextLayer`/`ColumnInk`/`NoteEditor`/`PdfViewer`/`ContinuousView`/`SidePdfView`/`ReaderPage`/`ReaderView`、`WorkbenchPage`、translation/blanks/concepts。
+- **待用户手测**（客户端改动，需重启）：纸面增强四级切换、墨迹全路径、设置页。
+- **下一步**：叠加层（`MaskBoxes`/`OverlayTextLayer`）→ 侧栏 → 阅读器主体 → `WorkbenchPage`。
+
+### 2026-12-01 第三十七轮结论（壳层小件拆出，工作区未提交）
+
+- **T-20261201-S17**：`features/shell/chrome.js`（`DeskIcon` + `TransientHint`）。`entry.js` 20 654 → **20 597 行**；模块 42 个；产物 1 380 739 B。
+- **验证**：`check-client-modules` 0；`client-build` 16 条 0；快照零 diff；**59 脚本 0 delta**；装载探针 `plugin ok`。
+- **未做**：叠加层（`MaskBoxes`/`OverlayTextLayer`）、侧栏（`SidePdfView`/`SideTitle`）、阅读器主体（`PdfViewer`/`ContinuousView`/`ReaderPage`/`ReaderView`）、`WorkbenchPage`、translation/blanks/concepts。
+- **待用户手测**（客户端改动，需重启）：侧栏入口、提示 toast、纸面增强、墨迹、设置。
+- **下一步**：叠加层 → 侧栏 → 阅读器主体 → `WorkbenchPage`。
+
+### 2026-12-01 第三十八轮结论（遮罩框拆出，工作区未提交）
+
+- **T-20261201-S18**：`features/reader/masks.js`（`MaskBoxes`）、`features/reader/mask-handles.js`（`MASK_HANDLES`）、`features/reader/icons.js`（`annotIcon`）。`entry.js` 20 597 → **20 359 行**；模块 45 个；产物 1 380 884 B。
+- **验证**：`check-client-modules` 0；`client-build` 16 条 0；快照零 diff；**59 脚本 0 delta**；装载探针 `plugin ok`。
+- **未做**：`OverlayTextLayer`/`ColumnInk`/`NoteEditor`/`PdfViewer`/`ContinuousView`/`SidePdfView`/`ReaderPage`/`ReaderView`、`WorkbenchPage`、translation/blanks/concepts。
+- **待用户手测**（客户端改动，需重启）：遮罩框交互、工具条图标、纸面增强、墨迹、设置。
+- **下一步**：`OverlayTextLayer`（叠加层，含 KaTeX/块几何）→ 侧栏 → 阅读器主体 → `WorkbenchPage`。
+
+### 2026-12-01 第三十九轮结论（叠加层、页与画布、墨迹控件拆出，工作区未提交）
+
+- **T-20261201-S19**：`features/reader/overlay.js`（338 行：`OverlayTextLayer` + KaTeX 懒加载 + 块几何/排版，共 16 个声明）。`entry.js` 20 359 → **20 053 行**；模块 46 个。
+- **T-20261201-S20**：`features/reader/page.js`（230 行：`paintPageCanvas` / `pageHeightCache` / `ReaderPage` / `BlockOverlay`）、`features/reader/view.js`（802 行：`PdfViewer` / `ContinuousView` / `PlaneBounds` / plane 存取 / `usePlaneMargins`）。`entry.js` → **19 075 行**；模块 48 个。
+- **T-20261201-S21**：`features/ink/controls.js`（769 行：调色板与常量、`applyNote`、`NoteStyleControls` / `PenStyleControls` / `NoteStyleMenu`、`NoteEditor`、`ColumnInk`）。`entry.js` → **18 343 行**；模块 49 个；产物 **1 381 125 B**。
+- **工具修复**：新增 `.dsh-scratch/mask.mjs`（同长掩码：字面量/注释内部换成空格、保留定界符），`cut-move.mjs` 与 `closure.mjs` 改读掩码源码。此前字符串/模板/正则里的括号会被当成代码括号，声明边界一路吞到下一个声明（`loadKatex` 里的 `/url\(fonts\//`、`OVERLAY_MATH` 结尾的 `/`），`closure.mjs` 也因此在整个 `entry.js` 后半段找不到声明。
+- **守门生效**：搬完 `page.js` / `view.js` 后 `check-client-modules` 立刻抓到 entry 仍在用 `readPlaneMargins` / `planeMarginListeners`（`usePlaneMargins` 还留在 entry）→ 该 hook 属于 plane 域，随存储与广播一并挪进 `view.js`。
+- **验证**（每刀都跑）：`check-client-modules` 0（49 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff（98/2/1127/1125/46/84）；`check-routes` / `shelf-tree` 61 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`（15 个模块 require react）；`check-keys` / `check-deps` / `check-docs` / `change-record-test` 0。
+- **未做**：`ReaderView`（3 544 行，闭包 107 个声明）、`SidePdfView`（2 202 行）、`SideTitle`（7 行）、阅读器其余小件、`WorkbenchPage`（约 4.4k）、translation/blanks/concepts、Phase 3/4。
+- **待用户手测**（客户端改动，需重启）：译文叠加层（缩放/翻页/遮罩拖动/公式与脚注）、单页/连续/双语/叠加四种视图、平面边与 `+` 把手在阅读器与右栏同步、墨迹样式面板与文本备注、双语列墨迹。
+- **下一步**：先测本轮；再按 `client-split-plan` §3 继续——先搬 `SideTitle`、会话对话框、`DiagPanel`/`FallbackMenu` 这类小件压低 `ReaderView` 的闭包，再搬 `ReaderView`；`SidePdfView` 要等它依赖的阅读器件都就位，避免 entry ↔ module 循环 import。
+
+### 2026-12-01 第四十轮结论（空白纸、会话对话框、右栏地址、页码状态拆出，工作区未提交）
+
+- **T-20261201-S22**：`features/blanks/blanks.js`（742 行：`BlankView` / `ChapterBlanks` / `BLANK_HISTORY_LIMIT` / `readNoteFont` / `writeNoteFont` / `defaultNoteStyle` / `SHAPE_TOOLS` / `createInkGestures`）。`entry.js` 18 343 → **17 643 行**；模块 50 个。异味：手势工厂与字体存取暂随空白纸，待拆 `features/ink` / `shared/note-style.js` 时归位（模块头已写明）。
+- **T-20261201-S23**：`features/sessions/dialogs.js`（567 行：`ChapterSessions` / `SessionGroupMenu` / `SessionPicker` / `DigestDialog` / `BookmarkDialog` / `PrintDialog`）。`entry.js` → **17 109 行**；模块 51 个。
+- **T-20261201-S24**：`shared/side-panel.js`（90 行：右栏 tab/地址/menu family/`sideTarget`）+ `features/reader/chrome.js`（168 行：`useDiag` / `DiagPanel` / `FallbackMenu` / `SideTitle` / 纸面图标 / 工具标签）。`entry.js` → **16 929 行**；模块 53 个。
+- **T-20261201-S25**：`features/reader/state.js`（211 行：`setChapterPage` / `reportChapterPage` / `setChapterCount` / `clampChapterPage` / `useChapterView` / 页草稿 / 页码存取）。`entry.js` → **16 751 行**；模块 54 个；产物 **1 381 578 B**。
+- **构建抓到一类守门抓不到的回归**：`sideTabsReady` / `sideMenuReady` 是可变模块状态，搬走后 entry 的赋值变成给 import 赋值，esbuild 报 `Cannot assign to import`；`check-client-modules` 只查"用了没导入"，查不到这种。按 S15 的 `setRoughLib` 先例加 setter。**结论：每刀必须 rebuild，不能只跑静态守门。**
+- **验证**（每刀）：`check-client-modules` 0（54 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff（98/2/1127/1125/46/84）；`check-routes` / `shelf-tree` 61 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`（16 个模块 require react）；`check-keys` / `check-deps` 0。
+- **闭包进展**：`ReaderView` 107 → **63**；`SidePdfView` 90 → **69**；`WorkbenchPage` 145 → **117**。
+- **未做**：`ReaderView`（3 544 行）、`SidePdfView`（2 202 行）、`ChapterRow` / `BookSheet` / `Diagnostics` / `AttachmentPreview` / `ConceptAction`、split 域（`SplitDialog` 474 + `BookImportWizard` 237 + 缩略图 + `SplitResultDialog`）、translation facts（需连同 `chapterKey` / `chapterPdfUrl` 一起搬）、`WorkbenchPage`、Phase 3/4。
+- **待用户手测**（客户端改动，需重启）：空白纸全流程、会话面板/选择器/摘要/书签/打印、右栏标签与右键菜单、诊断面板、翻页与页码同步（含离开再回来的页码记忆与页草稿）。
+- **下一步**：先搬 split 域与 `ChapterRow`/`BookSheet`/`Diagnostics`/`AttachmentPreview`/`ConceptAction`（闭包都是 1–9，安全），把 `ReaderView` 闭包压到 40 以下再整体搬；`SidePdfView` 最后。
+
+### 2026-12-01 第四十一轮结论（拆分域、诊断、笔迹/问题编辑状态、概念与译文拆出，工作区未提交）
+
+- **T-20261201-S26**：`shared/chapter.js`（37：`chapterKey` / `chapterPdfUrl`）+ `features/split/thumbs.js`（62）+ `features/split/dialog.js`（743：`SplitDialog` / `SplitPagePreview` / `SplitResultDialog` / 结果选择）。`entry.js` 16 751 → **15 970 行**；模块 57 个。
+- **T-20261201-S27**：`features/split/import-wizard.js`（256：`BookImportWizard`）+ `features/env/diagnostics.js`（510：`ChapterRow` / `BookSheet` / `Diagnostics` / `AttachmentPreview` / `attachmentKindOf` / `sessionCount`）。`entry.js` → **15 249 行**；模块 59 个。
+- **T-20261201-S28**：`shared/edit-kind.js`（23）+ `features/ink/state.js`（384：注解仓 + 撤销栈 + `useInkEditorState`）+ `features/questions/history.js`（151：问题撤销栈与提交）。`entry.js` → **14 775 行**；模块 62 个。搬完 `ReaderView` 闭包 63 → **39**。
+- **T-20261201-S29**：`features/translation/facts.js`（280）+ `features/concepts/concepts.js`（107）+ `features/split/books.js`（98）。`entry.js` → **14 372 行**；模块 65 个；产物 **1 382 196 B**。
+- **顺序命中**：译文事实那一簇原先卡在 `chapterKey` / `chapterPdfUrl`（S26 提到 `shared/chapter.js` 才能整簇搬），`SplitDialog` 也靠这一步才不依赖 entry——**先把被多处引用的小 helper 提到 shared，再搬它上面那一簇**，这轮两次验证了这个顺序。
+- **验证**（每刀）：`check-client-modules` 0（65 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff（98/2/1127/1125/46/84）；`check-routes` / `shelf-tree` 61 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`（17 个模块 require react）；`check-keys` / `check-deps` 0。
+- **闭包进展**：`ReaderView` 107 → **39**；`SidePdfView` 90 → **46**；`WorkbenchPage` 145 → **93**。
+- **未做**：`ReaderView`（3 544 行）、`SidePdfView`（2 202 行）、`WorkbenchPage`（约 4.3k）、插件注册（`apply` / `registerSidePreview` / `CSS`）、`InkMarks` 之外的零散 helper（`roughReady` / `offPageExtent` / `maskPageImage` / `boxesIntersect` / `entryBounds` / `forwardWheel` / `useHighlightWidth` / `readOverlayReflow` 等）、Phase 3/4。
+- **待用户手测**（客户端改动，需重启）：拆分对话框与结果对话框、导入向导、诊断面板、笔迹与问题撤销（交替编辑不串栈）、译文状态在主阅读器与右栏一致、概念动作、拆分后书的归属。
+- **下一步**：`ReaderView` 闭包已到 39，可以先搬它（`features/reader/reader.js`）：剩下的闭包多是小的 helper（`maskPageImage` / `entryBounds` / `boxesIntersect` / `offPageExtent` / `forwardWheel` / `roughReady` 等），可先归到 `shared/geometry.js` 或 `features/reader/page.js`；然后 `SidePdfView`；最后 `WorkbenchPage` 与注册。
+
+### 2026-12-01 第四十二轮结论（阅读器主体与右栏预览搬出，工作区未提交）
+
+- **T-20261201-S30**：阅读器依赖收口 8 个小模块（`features/questions/ids.js` 36、`shared/documents.js` 117、`shared/desk.js` 21、`features/settings/shortcuts.js` 53、`features/ink/rough.js` 15、`features/reader/geometry.js` 140、`features/reader/overlay-state.js` 62、`features/settings/highlight.js` 79）。`entry.js` 14 372 → **13 986 行**；模块 73 个。搬完 `ReaderView` 闭包 **25 → 1**。
+- **T-20261201-S31**：`features/reader/reader.js`（3 606 行：`ReaderView` 整体——四种视图、工具条、会话面板、全部标记层）。`entry.js` → **10 436 行**；模块 74 个。**本窗口风险最大的一刀。**
+- **T-20261201-S32**：`features/sessions/host.js`（195：工作区服务/归档/右栏 panel 请求）+ `features/settings/mode.js`（43）+ `features/questions/inject.js`（157）。`entry.js` → **10 139 行**；模块 77 个。
+- **T-20261201-S33**：`features/reader/side.js`（2 263 行：`SidePdfView` 整体）。`entry.js` → **7 929 行**；模块 78 个；产物 **1 383 098 B**。
+- **构建第三次抓到可变模块状态**：`pendingDeskOpen` / `pendingDeskSession` 是 `let`，`registerSidePreview` 里还有赋值 → `Cannot assign to import`；加 `setPendingDeskOpen` / `setPendingDeskSession`。到目前第 3、4 个同类（`roughLib`、`sideTabsReady`/`sideMenuReady`）——**这条已经写进交接页的固定流程：每刀 rebuild**。
+- **验证**（每刀）：`check-client-modules` 0（78 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff（98/2/1127/1125/46/84）；`check-routes` / `shelf-tree` 61 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`（19 个模块 require react）；`check-keys` / `check-deps` 0。
+- **剩余**（`entry.js` 52 个声明 / 5 258 行）：`WorkbenchPage` 4 288、`registerSidePreview` 71、`apply` 70、`PageBoundary` 52、`EnvPrompt` / `WorkspacePrompt`、`buildSessionIndex` 134、`parsePageBlocks` 106、`createSessionId` 33、`renameSession` 25、`splitSessionReusable` 23、`shelfCreateFromSelection` 23、`readStoredSplitSession` 20 等零散 helper。
+- **待用户手测**（客户端改动，需重启）：**阅读器全路径**（四种视图、翻页/跳页/滚动联动、工具条与撤销、会话面板、问题与墨迹、遮罩、译文与叠加层、纸面反色/增强、快捷键）与**右栏预览**（翻页、与主阅读器页码同步、笔迹与问题、译文与遮罩、菜单动作）。
+- **下一步**：先搬零散 helper（会话/书架/解析/边界组）→ `WorkbenchPage` → `apply` / `registerSidePreview` / `PageBoundary` → `entry.js` 只剩 `__ModuleLoader__` 外壳。
+
+### 2026-12-01 第四十三轮结论（Phase 2.2 收尾：entry.js 只剩 27 行外壳，工作区未提交）
+
+- **T-20261201-S34**：零散 helper 收口 8 个模块（`features/sessions/index.js` 435、`features/split/session.js` 150、`features/reader/view-prefs.js` 103、`features/questions/brief.js` 81、`features/reader/chapter-data.js` 79、`features/env/seen.js` 41、`features/shelf/selection.js` 44、`features/reader/blocks.js` 125）。`entry.js` 7 929 → **7 045 行**；模块 86 个。依赖修正：`readHostSessionOptIn` / `sameDirectory` 造成两模块互引，改成单向。
+- **T-20261201-S35**：`app/theme.js`（1 719：`CSS`）+ `app/boundary.js`（74：`PageBoundary`）+ `app/workbench.js`（4 371：`WorkbenchPage` / `WorkbenchRoot`）+ `features/env/prompts.js`（146）+ `features/sessions/persona.js`（34）。`entry.js` → **830 行**；模块 91 个。
+- **T-20261201-S36**：`app/plugin.js`（185：`NS` / `apply` / `registerSidePreview`）；`entry.js` 重写为 **27 行外壳**（`import { apply }` + 描述符）。产物 **1 384 075 B**；模块 **92 个**（`shared/` 24 / 3 929 行、`features/` 61 / 22 990 行、`app/` 4 / 6 349 行）。
+- **工具修复**（S35 踩到两次）：
+  - `cut-move.mjs` 不认识 `class` 声明 → 补 `class ${name} ` 模式；
+  - `declarationEnd` 对**跨行模板字面量**判断错误：`const CSS = \`…\`` 710 行，内部 `{}` 被掩码后括号深度为 0，边界停在第 1 行、把 CSS 正文留在 entry，`node --check` 立刻报语法错。改为用掩码文本中"反引号累计奇偶"判断是否仍在模板内。
+- **入口测试点随搬家变化**：`.dsh-scratch/check-deps.mjs` 原来从合并源切 `function WorkbenchPage()` → `/* ---- plugin -- */`，两段已分散 → 改为直接读 `src/client/app/workbench.js` 并切到下一个顶层函数；断言不变（`declarations tracked: 575` / `forward references: none`）。
+- **验证**：`check-client-modules` 0（92 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff（98/2/1127/1125/46/84）；`check-routes` / `shelf-tree` 61 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`（21 个模块 require react）；`check-keys` / `check-deps` 0。
+- **Phase 2 结束**：`entry.js` 31 377 → **27 行（-99.9%）**；客户端源码现为 92 个文件的分层结构（`entry` / `app` / `features` / `shared`）。
+- **待用户手测**（客户端改动，需重启）：S10–S36 全部客户端改动；这一批新增的重点是**插件注册本身**（侧栏入口、主面板、感悟座位、概念动作、右栏标签页、样式注入）与工作台全部面板——装载探针只能证明产物能被 DSH 装载，注册效果必须真机看。
+- **下一轮**：Phase 3（归属模型统一：collections/hidden/order/whole，修计划 §7 的嵌套缺陷；`features/reader/state.js` 是页码唯一写入点）、Phase 4（`SETTINGS_TABS` / `TOOLS` / `FIGURE_TYPES` / `CROSS_BUNDLE_EVENTS` 登记表）、已排期的 zh/en 重复键 bug、`host-ui-entry.js` / `viewer.js` 两个独立构建入口（与本重构无关，可选）。
+
+### 2026-12-01 第四十四轮结论（Phase 3a：书架树两端共用一份实现，工作区未提交）
+
+- **T-20261201-S37**：`features/shelf/view.js` 的 `shelfChain` / `shelfChildShelves` / `shelfMoveBooks` 委托 `src/host/domain/shelf-tree.js` 的 `chainOf` / `childrenOf` / `moveBooks`；`shelfView` 的后代扣减改用 `descendants()`。`scripts/client-source.mjs` 把共享域模块纳入浏览器端源码与 sha256（否则改树规则后 `client.js` 不会被视为过期）。
+- **行为收敛**：面包屑深度上限 20 → `MAX_DEPTH`(60)；`shelfMoveBooks` 现在保留 `main` 并清洗 id（旧实现每次移动都会丢主架次序）。
+- **测试改动**（断言不变，只改注入与抓取点）：4 个 `shelfView` 测试注入 `descendants`；`shelf-breadcrumb-test` 注入 `chainOf` 并把深度上限改成 `MAX_DEPTH`，环守卫的负向对照改成"守卫在共享模块、客户端只委托"；`shelf-add-to-test` 注入 `moveBooks`/`childrenOf`，"移动会离开父书架"的负向对照改成行为对照（`shelfAddBooks` 保留父副本、`shelfMoveBooks` 不保留）。
+- **验证**：`check-client-modules` 0（93 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff；`check-routes` / `shelf-tree` 61 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`；`check-keys` / `check-deps` 0。
+- **计划 §7 状态**：#1 环、#2 悬空、#4 视图重复展示 **已修**；#3「隐藏 / 移出 / 书架成员」仍是两套字段（`hidden` 与 `shelves[].books`），统一它要改 `shelves.json` 的语义并做迁移，**需要用户拍板**。
+- **待用户手测**：书架面包屑（多层）、把书拖进子书架、拆分结果落多个书架、隐藏书架与"移出"。
+- **下一步**：Phase 3b（归属模型统一，待拍板）或 Phase 4 登记表（`SETTINGS_TABS` / `TOOLS` / `FIGURE_TYPES` / `CROSS_BUNDLE_EVENTS`）+ 已排期的 zh/en 重复键 bug。
+
+### 2026-12-01 第四十五轮结论（Phase 3b：归属写入收口，工作区未提交）
+
+- **T-20261201-S38**：新增 `features/shelf/actions.js`（`hideBooks` / `showBooks` / `dropBooks` / `unfiledBooks` / `renamedShelf` / `deletedShelf` / `releasedHidden`，全部纯函数）；`app/workbench.js` 的 6 个按钮（隐藏、取消隐藏、回收站 ×2、移出书架、删书架 / 删隐藏书架）改调动作；`saveShelfGroups` 仍是唯一写入口；新增 `test/shelf-actions.test.mjs` 23 条（含纯度、`main` 不丢、不重复登记、删子树、释放隐藏）。
+- **为什么**：§7 #3 的根源是**写路径多**——`saveShelfGroups` 的 9 个调用点各自手拼 `{hidden, shelves}`，其中 4 处漏 `main`，隐藏与"在书架里"可同时成立。现在只有 `actions.js` 生成新文档。
+- **刻意不做**：`shelves.json` 结构不变、无 `version` 迁移；"取消隐藏回到哪"仍是当前语义。真正"一本书一个归属"要改 schema，是 3c，**待用户拍板**。
+- **验证**：`check-client-modules` 0（94 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff；`check-routes` / `shelf-tree` 61 / `shelf-actions` 23 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`；`check-keys` / `check-deps` 0（`declarations tracked` 572）。
+- **待用户手测**：隐藏 / 取消隐藏、回收站、移出书架、删书架与删隐藏书架、移动后主架次序是否保留。
+- **下一步**：Phase 3c 是否要做（schema 统一 + 迁移）由用户拍板；否则进 Phase 4（`SETTINGS_TABS` / `TOOLS` / `FIGURE_TYPES` / `CROSS_BUNDLE_EVENTS`）与已排期的 zh/en 重复键 bug。
+
+### 2026-12-01 第四十六轮结论（清理重复键 + `SETTINGS_TABS` 登记表，工作区未提交）
+
+- **T-20261201-S39**：`src/client/shared/locale.js` 删掉 6 行重复键（zh 4、en 2），保留的都是**运行时生效的那一份**：`splitFailed` / `aiPromptTitle` / `storageAttachments` / `storageImageCache`（后两个是混进 zh 的英文）。`build-client` 的 `duplicate-object-key` 警告消失；快照 locale 计数本就按去重统计，**零 diff**。
+- **T-20261201-S40**：新增 `features/settings/tabs.js`（`SETTINGS_TABS` 8 行冻结 + `DEFAULT_SETTINGS_TAB`），`features/settings/dialog.js` 改为 `SETTINGS_TABS.map(...)`；新增 `test/settings-tabs.test.mjs` 23 条（id 唯一、默认页签在表内、每个页签有 pane 分支、每个 labelKey 在 zh/en 各一份、负向对照挡住内联列表）。
+- **Phase 4 审计**：`shared/events.js` 只登记 7 个事件，实际另有 **12 个 `pdfdesk:*` 事件字面量**散在调用点（`pdfdesk:diag` / `roughness` / `side-toolbar` / `preview-pdf` / `delete-non-pdf` / `rail-side` / `socratic` / `storage-keep-days` / `covers` / `debug` / `journal-ready` / `env-onboarded`），清单与文件位置已写进 `docs/changes/next.md`。同前缀的 `pdfdesk:*` 还有一批是 localStorage 键，已在 `shared/storage-keys.js` 登记，不混为一谈。
+- **登记表进度**：`ROUTES`、`STORES`、`SETTINGS_TABS` 三张已落地（3/6）；`TOOLS` / `FIGURE_TYPES` / `CROSS_BUNDLE_EVENTS` 待做。
+- **验证**：`check-client-modules` 0（95 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff；`check-routes` / `shelf-tree` 61 / `shelf-actions` 23 / `settings-tabs` 23 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`；`check-keys` / `check-deps` 0。
+- **待用户手测**：设置对话框 8 个页签（标题与切换）；其余为纯文案与构建，无手测项。
+- **下一步**：`CROSS_BUNDLE_EVENTS`（按上面的 12 个清单收口 + 架构测试）→ `TOOLS` / `FIGURE_TYPES`；或按用户要求回到 Phase 3c（schema 统一）。
+
+### 2026-12-01 第四十七轮结论（`CROSS_BUNDLE_EVENTS` + 存储键收口，工作区未提交）
+
+- **T-20261201-S41**：`shared/events.js` 新增 `JOURNAL_READY_EVENT` 与冻结的 `CROSS_BUNDLE_EVENTS`（8 个）；`features/journal/journal.js` 唯一的事件字面量改用常量；新增 `test/events.test.mjs` 16 条（唯一/前缀/双向登记/"客户端别处不得出现未登记事件字面量"/每个登记事件都被用到/负向对照）。
+- **审计修正**：上一轮记的"12 个未登记事件"里 **11 个其实是 localStorage 键，真正的包间事件只有 `pdfdesk:journal-ready`**。这个误判已写进 `docs/changes/next.md` 的 Phase 4 进度块。
+- **T-20261201-S42**：11 个内联 `localStorage` 键搬进 `shared/storage-keys.js`（`PREVIEW_PDF_KEY` / `DELETE_NON_PDF_KEY` / `RAIL_SIDE_KEY` / `ROUGHNESS_KEY` / `SOCRATIC_KEY` / `ENV_ONBOARDED_KEY` / `DIAG_KEY` / `SIDE_TOOLBAR_KEY` / `STORAGE_KEEP_DAYS_KEY` / `COVERS_KEY` / `DEBUG_KEY`），20 处调用点改常量；顺手清掉 4 行重复注释。快照 `localStorage=46` 数量不变（`--write` 已执行，同名集合有重排）；`pdfdesk:env-onboarded` 之前没被快照扫到（经 `readPrefBool` 传参），这次进表。
+- **踩坑记录**：`arch-snapshot` 的 `localStorage.*(` 正则会命中**注释里**的 `localStorage.setItem(…, '1')`，给键写文档注释时别写成调用形状（本次因此多出一条 `"…"` 键，已改注释修掉）。
+- **验证**：`check-client-modules` 0（95 文件）；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff；`check-routes` / `shelf-tree` 61 / `shelf-actions` 23 / `settings-tabs` 23 / `events` 16 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行一致；装载探针 `plugin ok`；`check-keys` / `check-deps` 0。
+- **Phase 4**：六张登记表 **4/6**（`ROUTES` / `STORES` / `SETTINGS_TABS` / `CROSS_BUNDLE_EVENTS`）；剩 `TOOLS`、`FIGURE_TYPES`。
+- **待用户手测**：感悟胶囊入口（跨包事件链）、以及这批键对应的开关（预览 PDF、非 PDF 删除、工具条左右、笔触粗糙度、苏格拉底人格、环境引导、诊断层、右栏工具条、回收站天数、调试日志）。
+- **下一步**：`TOOLS`（Host 工具登记 + `applies` 谓词）与 `FIGURE_TYPES`（`packages/math-figure`）；或按用户要求回到 Phase 3c。
+
+### 2026-12-01 第四十八轮结论（`TOOLS` 与 `FIGURE_TYPES` 登记表落地，Phase 4 六张齐）
+
+- **T-20261201-S43**：新增 `src/host/tools.js`（`TOOLS` 5 行 + `TOOL_NAMES`，名字取自各模块的 `*_TOOL_NAME` 常量）；`index.js` 从 5 段手写注册改成"建 Map → 遍历 `TOOLS`"，表里有而工厂没造出来时抛错。新增 `test/tools.test.mjs` 10 条（含"名字与顺序冻结为契约"和两条结构对照）。**`host-test` 的 `tools= pdf_page(when),pdf_text(when),pdf_find(when),article_pdf(when),concept_mark(when)` 逐字不变**。
+- **T-20261201-S44**：新增 `packages/math-figure/src/types.js`（`FIGURE_TYPES` 三行 + `figureType` + 两段文案生成器）；`index.js` 的 `draw` / `typeLabel` / 两处描述改为查表（生成文案与原文逐字相同）。新增 `test/figure-types.test.mjs` 23 条：表冻结、`normalizeSpec` 与表双向一致（3 个合法最小 spec 通过、5 个外来类型被拒）、描述确实来自表、负向对照。
+- **Phase 4：六张登记表全部落地**——`ROUTES` / `STORES` / `SETTINGS_TABS` / `CROSS_BUNDLE_EVENTS` / `TOOLS` / `FIGURE_TYPES`，各自有仓库内测试；只剩"新增 X 的 recipe 写进文档"这一收尾（非代码）。
+- **验证**：`check-client-modules` 0；`client-modules` 9 条 0；`client-build` 16 条 0；快照零 diff（98/2/1127/1125/46/84）；`check-routes` / `shelf-tree` 61 / `shelf-actions` 23 / `settings-tabs` 23 / `events` 16 / `figure-types` 23 / `tools` 10 / `stores` 54 / `symlink-pack` 4 全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`；`check-keys` / `check-deps` 0。
+- **待用户手测**：重启后确认五个工具（`pdf_page` / `pdf_text` / `pdf_find` / `article_pdf` / `concept_mark`）在真实会话里仍可调用；让 AI 画三种图（几何/交换图/函数图象）。
+- **下一步**：Phase 4 文档收尾（recipe 表进 `AGENTS.md` 指针或 `docs/`）；之后是 Phase 3c（schema 统一，待拍板）与 `app/workbench.js` 的继续拆分（4 371 行，超 800 行目标）。
+
+### 2026-12-01 第四十九轮结论（Phase 4 收尾：新增东西的 recipe 成文，本窗口交接）
+
+- **文档**：新增 `docs/EXTENDING.md`——六张登记表的"新增 X 只动一处"步骤（接口 / 设置页签 / 存储域 / 工具 / 图 / 跨包事件 / 存储键），每行都写了"守住它的测试"；面板/弹窗一节如实标注"暂未单独登记，用 `KitModal`，别另起层"。
+- **待用户点头的两件协议变更**（都只差确认）：① `AGENTS.md` §5 的文档指针加一行 `docs/EXTENDING.md`；② `AGENTS.md` §4 的命令清单加 `test/client-modules.test.mjs` / `test/shelf-actions.test.mjs` / `test/settings-tabs.test.mjs` / `test/events.test.mjs` / `test/figure-types.test.mjs` / `test/tools.test.mjs`。
+- **本窗口总账**：Phase 0/1/2 完成（`entry.js` 31 377 → 27 行）、Phase 3a/3b 完成（书架树一份实现、归属写入收口）、Phase 4 完成（六张登记表 + recipe 文档）。19 个新模块、6 个新架构测试、3 个源文件级 bug 修复（重复键、`main` 丢失、`journal-ready` 未登记）。
+- **交接**：新页 `PDF阅读插件-交接-2026-12-01-7.md`（下一位先读它）。
+- **验证**：见交接页 §4 的固定流程；本窗口最后一次全绿：59 脚本 0 delta、`host-test` 134 行一致、装载探针 `plugin ok`、快照零 diff。
+
+### 2026-12-01 第五十轮结论（工作台拆分第一刀 S45，工作区未提交）
+
+- **T-20261201-S45**：`app/workbench.js` 的**会话创建域**（14 个声明、581 行）搬进 `src/client/features/sessions/create.js` 的 `useSessionFactory(deps)`；页面 4 348 → **3 797 行**（`WorkbenchPage` 4 268 → 3 687）。19 个入参 / 7 个返回值；`removePendingRecord` / `registerPending` / `restorePanel` / `seedFor` / `sideTabAvailable` / `loadOutline` / `findReusableBlank` 只在这族内部互相调用，不再对外。
+- **怎么保证不漂**：`.dsh-scratch/cut-s45.mjs` 按行切片（备份 `workbench.before-s45.js`），`verify-s45.mjs` 断言「模块里这 581 行与备份逐行相等」→ `text identical: true`；`check-deps` 的声明数 572 → 528。
+- **验证**：构建 0（1 357.7 KB）；`check-client-modules` 96 文件 0；快照零 diff（98/2/1127/1125/46/84）；9 条架构测试全 0；**59 脚本 0 delta**；`host-test` 134 行逐行一致；装载探针 `plugin ok`；`check-keys` / `check-deps` / `check-docs` / `change-record-test` 0。
+- **协议变更（用户 2026-12-01 明确同意）**：`AGENTS.md` §4 加 6 条架构测试命令、§5 加 `docs/EXTENDING.md` 指针；`docs/EXTENDING.md` 的 recipe 从此在新窗口可见。
+- **待用户手测**：章节行新建 / 答疑 / 提取 / 习题 → seed；同一章再点复用空白；右栏「在工作台打开」；拆分结果「打开拆分会话」；上下文将满时的「续 N」编号；归档后不再被续接。
+- **T-20261201-S46**（同轮第二刀）：阅读器面板状态 458 行 / 29 个声明（18 个 `useCallback`、3 个 `useRef`、1 个 `useState`、6 个 `useEffect`）→ `features/reader/panel.js` 的 `useReaderPanel`（21 入参 / 17 出参）；页面 3 797 → **3 381 行**。页码唯一写入点仍是 `features/reader/state.js`，只搬调用方。`verify-cut.mjs` → `text identical: true`；`check-deps` 声明 528 → 494；其余门禁同 S45 全绿（97 文件、快照零 diff、59 脚本 0 delta、`host-test` 134 行一致、`plugin ok`）。
+- **待用户手测（S46 追加）**：打开章节 → 翻页 → 关闭 → 再打开回原位；单页连续翻页落点；连续模式远滚回来页码一致；键盘 ←/→/PageUp/PageDown/`+`/`-`/Esc；书签增删；右栏与主阅读器页码同步且无回声。
+- **T-20261201-S47**（同轮第三刀）：导入入口 139 行（`importFiles` / `importPdfFile` / `copyAiPrompt` + doc）→ `features/shelf/import.js` 的 `useImportFlow`（15 入参 / 3 出参）；页面 3 381 → **3 264 行**。只管动作不持状态；`/pdfdesk/imports` 请求形状逐行照搬。`verify-s47.mjs` → `text identical: true`（135 行）；`check-deps` 494 → 476；门禁全绿（98 文件、59 脚本 0 delta、`host-test` 134 行一致、`plugin ok`）。
+- **待用户手测（S47 追加）**：导入正常 PDF / >64 MB 二次确认 / 「记住这个选择」/ 书架内添加 PDF 自动并入 / 复制 AI 拆分提示词。
+- **T-20261201-S51**（同一轮第七刀）：产物与预览 467 行（9 个声明）→ `features/artifacts/panel.js` 的 `useArtifactPanel`（58 入参 / 8 出参）；页面 2 860 → **2 464**。分两步：S51a 把 `useShelfPanel` 调用点挪到产物块之前（产物块用到它返回的 `saveShelfGroups`），S51b 把 `const busy = phase === 'loading'` 抬到调用点之前（否则入参 TDZ）再切块。整段 467 行 `text identical: true`；声明 450 → **424**；门禁全绿（102 文件、59 脚本 0 delta、`host-test` 134 行一致、`plugin ok`）。
+- **本轮累计（七刀）**：`workbench.js` 4 348 → **2 464 行（-43%）**；7 个新模块（`sessions/create` 674、`reader/panel` 574、`artifacts/panel` 567、`shelf/panel` 373、`shelf/import` 206、`settings/update` 187、`shelf/library-switch` 183）。
+- **T-20261201-S52**（同一轮第八刀）：会话导航 464 行（23 个声明）→ `features/sessions/navigation.js` 的 `useSessionNavigation`（47 入参 / 20 出参）；页面 2 464 → **2 071**。两处前置搬家：`refreshSessions` 与 `useSessionFactory` 调用块抬到块前；`verify-s52.mjs` 剔掉这两块后比非空行 → `text identical: true`；声明 424 → 403。
+- **T-20261201-S53**：拆分会话入口与会话清理 146 行 → `features/sessions/panel.js`（26 入参 / 5 出参）；页面 2 071 → 1 960。**T-20261201-S54**：章节摘要 48 行 → `features/sessions/digest.js`（8 入参 / 3 出参）；页面 1 960 → **1 927**。
+- **渲染拆分（用户 2026-12-01 选 B）**：**S55** 对话框层 344 行 → `app/panes/dialogs.js`（页面 1 927 → 1 685）；**S56** 书架页 126 行 + 阅读器 57 行 → `app/panes/{shelf,reader}.js`（页面 1 685 → **1 558**）。两刀都用「`paneProps` + `display: contents` 包裹 + 逐字搬」，文本逐行一致（344 / 126+57）。
+- **T-20261201-S57**（口径 C）：整个页面函数体 1 443 行 → `app/use-workbench.js` 的 `useWorkbench()`（返回 7 个渲染句柄）；`app/workbench.js` **65 行**（渲染三件 + 槽组件 + 导出），剪掉 171 个只有容器在用的 import 名称。`verify-s57.mjs` → 1 443 行 `identical: true`；声明数 378 → 7。
+- **状态**：外壳（app/workbench.js）已完成；容器（use-workbench.js ~1 500 行）如果要继续拆，需要让各域 hook 自己持有状态（那会改 hook 的入参形状），是下一层级的事。（`generateDigest` / `closeDigest` / `copyDigest` / `startSplitSession` / `backToLibraries` / `readerNewSession` / `retryRename` / `purgeBlanks` / `reconciled` / `cleanupNow`，约 300 行）与渲染树（约 570 行）。渲染树要拆成 `ShelfPane` / `ReaderPane` / `Dialogs`，**口径（外壳是否 ≤1500 行）需要用户拍板**。
+- **T-20261201-S48**（同一轮第四刀）：更新中心 135 行（`checkUpdates` / `discoverMarketUpdate` / `installUpdate`）→ `features/settings/update.js` 的 `useUpdateCenter`（10 入参 / 2 出参）；页面 3 264 → 3 145。
+- **T-20261201-S49**（同一轮第五刀）：书库切换与样本安装 113 行（`installSample` … `pickLibraryDir`）→ `features/shelf/library-switch.js` 的 `useLibrarySwitch`（16 入参 / 6 出参）；页面 3 145 → **3 058**。整段 113 行逐行一致（`verify-s49.mjs`）。
+- **门禁（S48/S49）**：构建 0、`check-client-modules` 0（100 文件）、快照零 diff、59 脚本 0 delta、`host-test` 134 行一致、`plugin ok`、`check-keys` / `check-deps` 0（声明 476 → 458 → 454）。
+- **T-20261201-S50**（同一轮第六刀）：书架面板 256 行（`saveShelfGroups` … `goShelf`：选择、建/删架、隐藏/取消隐藏、移出、回收站、整本固定、三个显示开关、唯一写入口）→ `features/shelf/panel.js` 的 `useShelfPanel`（30 入参 / 23 出参）；页面 3 058 → **2 859**。第一次 `check-client-modules` 报了 6 个未声明名字——全是五个存储键常量，补 import 后归零（教训：`wb-free2` 的 import 侧会漏掉"被当作页面名"的导入常量，门禁必须逐条看输出）。整段 256 行 `text identical: true`；声明 454 → 450。
+- **下一步**：S50 起只剩三类——① 产物与预览（`retryPreview` 255 行 + 产物动作，约 460 行，**70 个入参**）；② 会话目录剩余（约 500 行，**51 个入参**，且中间夹着 `useSessionFactory` 调用，需要两段切）；③ 书架选择态与动作（约 280 行，45 入参，中间夹着 `useImportFlow` 调用，同样需要两段切）。**都建议先把页面句柄收成一个 `page` 对象**（一次列出名字，之后每个 hook 只收一个参数）。渲染树 570 行是压到 800 行的决定性一块，口径待用户确认。
+- **下一步**：S48 继续拆。剩余大块按「入参宽度」排序：产物与预览（654–1113 一带，9 个声明 / 460 行，但 **70 个入参**——建议先把页面句柄收成一个 `page` 对象再搬）、会话目录剩余（约 540 行）、书架选择态与动作（约 300 行、出参 4）、书库与更新中心（约 1460 行）、渲染树（`return (…)` 570 行，考虑拆成 `ShelfPane` / `ReaderPane` / `Dialogs` 三个子组件）。**要压到 800 行目标，渲染树也必须拆**——这一点建议下个会话先和用户确认目标口径（`app/workbench.js` 是应用外壳还是普通功能模块）。
+
+- **T-20261201-T1**（本轮追加，事故修复，工作区未提交）：启用「PDF 阅读」后任意会话整步失败（`TOOL_ACTIVATION_FAILED`），报 `cannot resolve availability of tool "pdf_text": tool.applies is not a function`。根因：DSH 每步 `await registration.when(context)`（`dsh-tools` 的 `resolve()`），而插件的 `when` 读 `tool.applies`；`pdf_text` / `pdf_find` 的谓词挂在 `createTextTools()` 的外层包装上，两个工具定义上没有（`pdf_page` / `article_pdf` / `concept_mark` 都有）。修：`src/host/text-tool.js` 把谓词提成 `const applies`，两个定义各带一份，外层保留；`test/tools.test.mjs` 加 3 条守卫（共 13 条）。验证：`node --check` / `arch-snapshot`（零 diff）/ `check-routes` / 9 条架构测试 0；**59 脚本 0 delta**；`host-test` 134 行一致；`check-keys` / `check-deps` / `check-docs` / `change-record-test` 0；`plugin ok`。插件已重新启用（`include:pdfdesk`、`active`）。记录：`docs/changes/next.md` T-20261201-T1、交接页 §10。
+- **待手测（T-20261201-T1）**：在**章节会话**里真调一次 `pdf_text` 与 `pdf_find`；扫描件（无文字层）应提示改用 `pdf_page`。§8 手测清单第 6 项因此从「待测」升级为「必修」。
+- **候选（未拆解）**：工具注册通用守卫——扫 `TOOLS` 的五个工具定义，缺 `applies`（或让 `when` 回调试跑一次会抛）即红。理由：条件写错的代价不是单工具失效，而是**整个会话每一步都不可用**（`resolve()` 在模型开始前就抛）；现有守卫只覆盖 `pdf_text` / `pdf_find` 这两条。
+
 ## 待拆解入口
 
 - 新需求规格：`docs/requirements/`
@@ -1242,7 +1739,7 @@
   - 【不做】不改书架结构、不改 `hidden` 语义、不新增常驻按钮。
   - 【未决】改名入口做进工作台（可原子同步），还是只接受外部命令行改名（只能启动时迁移）？后者要定匹配策略——长书名在章文件名里会被截成 40 字前缀（如 `AbstractAlgebra,ThirdEdition(DavidS.Dumm`），歧义时不得猜。
   - 参考实现：外部脚本 `D:\长期文件\数学文件拆分稿\工具\sync_shelves.py`（读 `缓存\重命名记录\` 的 old→new 反推旧 id→新 id，写前备份到 `~/.dsh/pdfdesk/backup/`，可 dry-run）。本次修复的原始数据备份：`~/.dsh/pdfdesk/backup/shelves-20261127-192616.json.bak`。
-  - 状态（2026-11-27）：**待拆解**，拆成单元前不派发。用户要求「加入下次更新」。
+  - 状态（2026-11-30）：**部分实现（T-20261130-J）**。外部改名后的归位已做：设置 → 数据 →「书 id 修复」按 `缓存/重命名记录` 保守匹配，改 `shelves.json`/`state.json`/`links.json`/`pending.json`，搬 `.pdfdesk/{questions,bookmarks,attachments,cache}/<旧id>` 与 `产物/<旧id>`，迁移浏览器 `annots/masks/page` 键，改前备份。**未做**：工作台内的“改名入口”（连文件一起搬），以及 DSH 会话标题（旧会话仍按旧 id 命名）。记录见 `docs/changes/next.md` T-20261130-J。
 - **下一轮（2026-11-27 用户指令，未拆解）**：大文件拆分面板性能——打开慢、滚动卡、有闪退风险；需虚拟化/释放缩略图位图/简略模式兜底。规格与验收待拍板项见 [`docs/requirements/2026-11-27-大文件拆分性能.md`](requirements/2026-11-27-大文件拆分性能.md)。
   - **状态（2026-11-27）：待用户验收**。用户选方案 B（WPS 式 Host 缩略图）并批准新增路由/缓存；已实现 `/pdfdesk/pdf-layout`、`/pdfdesk/pdf-thumb`、`tools/pdf_thumbs.py` 与拆分面板图片网格（pdf.js 降级保留）。记录见 `docs/changes/next.md` 第一、二节（拆分预览 / 不重要缓存）；未提交、未发布。
 - **重构（2026-11-27 用户拍板，下一轮）**：先只修 bug，重构不与本轮同批；下轮抽出 `shelfView`（主/自定义/隐藏书架的成员与计数单一来源）和拆分收尾流程（等待刷新、按目录定位拆分书、加入书架、打开拆分会话），纯重构不得改行为，并补回归测试。

@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "plot",
+  "width": 480,
+  "height": 320,
+  "x": [-6.5, 6.5],
+  "y": [-1.6, 1.6],
+  "functions": [
+    { "expr": "sin(x)", "label": "sin x" },
+    { "expr": "cos(x)", "label": "cos x", "color": "#b03a48" }
+  ]
+}

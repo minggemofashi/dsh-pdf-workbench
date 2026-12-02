@@ -19,17 +19,26 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { resolveConfig } from './src/host/config.js'
-import { resolveTypeset } from './src/host/engine.js'
+import { readState } from './src/host/stores/state.js'
+import { resolveArticleTypeset, resolveTypeset } from './src/host/engine.js'
+import { readTypesetPreferenceSync } from './src/host/typeset-preference.js'
 import { collectTranscript, saveDigest, summarize } from './src/host/digest.js'
 import { LibrariesStore } from './src/host/libraries.js'
-import { LinksStore } from './src/host/links.js'
-import { PendingStore } from './src/host/pending.js'
+import { LinksStore } from './src/host/stores/links.js'
+import { PendingStore } from './src/host/stores/pending.js'
 import { PressureStore } from './src/host/pressure.js'
-import { ShelfGroups } from './src/host/shelf-groups.js'
-import { PREFIX, createHandler } from './src/host/routes.js'
+import { ShelfGroups } from './src/host/stores/shelves.js'
+import { PREFIX, createHandler, runTool, toolOutput } from './src/host/routes.js'
+import { createChapterLocator, createPageTool } from './src/host/page-tool.js'
+import { createTextTools } from './src/host/text-tool.js'
+import { createArticleTool } from './src/host/article-tool.js'
+import { createConceptTool } from './src/host/concept-tool.js'
+import { TOOLS } from './src/host/tools.js'
+import { renderMarkdown } from './src/host/render.js'
 import { installToolkit } from './src/host/toolkit.js'
 import { purgeArchivedBlanks } from './src/host/purge.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
+import { createAddonService } from './src/host/addons.js'
 
 /** Cordis plugin name. */
 export const name = 'pdfdesk'
@@ -45,7 +54,7 @@ function messageOf(error) {
 }
 
 /** The browser carrier and the trust fence guarding its routes. */
-export const inject = ['webServer', 'connection']
+export const inject = ['webServer', 'connection', 'tools']
 
 /**
  * Mount the `/pdfdesk/*` routes and name pending sessions on their first turn.
@@ -68,6 +77,42 @@ export function apply(ctx, rawConfig) {
     coverDir: config.coverDir,
     indexPath: config.indexPath,
     name: basename(config.libraryDir),
+  })
+
+  // Read-only view of where the user is reading, for companion plugins such as
+  // dsh-study-clock. The browser is the authority: it already persists the
+  // reading position through `PUT /pdfdesk/state`, and this cache mirrors the
+  // last stored reader. A position older than the TTL is reported as null, so
+  // leaving the reader does not look like an endless session.
+  const READING_TTL_MS = 600_000
+  const readingState = { value: null, at: 0 }
+  /**
+   * Mirror one stored state into the companion view.
+   * @param {unknown} state - the sanitized `state.json` value.
+   */
+  function mirrorReading(state) {
+    const reader = state !== null && typeof state === 'object' ? state.reader : null
+    if (reader === null || typeof reader !== 'object' || typeof reader.bookId !== 'string' || reader.bookId === '') {
+      readingState.value = null
+      readingState.at = 0
+      return
+    }
+    readingState.value = {
+      book: { id: reader.bookId, title: reader.bookId },
+      chapter: { code: String(reader.code ?? ''), title: String(reader.name ?? reader.code ?? '') },
+      page: Number(reader.page) || 1,
+      at: Date.now(),
+    }
+    readingState.at = Date.now()
+  }
+  void readState(config.statePath).then(mirrorReading).catch(() => {})
+  ctx.provide('pdfdesk', {
+    /** @returns {{ book: object, chapter: object, page: number, at: number } | null} the last reading report. */
+    reading() {
+      if (readingState.value === null) return null
+      if (Date.now() - readingState.at > READING_TTL_MS) return null
+      return readingState.value
+    },
   })
 
   // The per-page translation cache moved from this data folder into each
@@ -417,7 +462,21 @@ export function apply(ctx, rawConfig) {
   }
 
   const typeset = resolveTypeset(config.toolsDir)
+  // Generated article/guide PDFs can use LaTeX while the overlay/translation
+  // keep Typst's speed. The preference requires a restart, like installing
+  // Typst; the Settings row says so.
+  const typesetPreference = readTypesetPreferenceSync(config.dataDir)
+  const articleTypeset = resolveArticleTypeset(config.toolsDir, typesetPreference)
+  // Optional companions that ship beside this plugin (`packages/<key>`). The
+  // manager service is read lazily: it may finish loading after this apply.
+  const addons = createAddonService({
+    packagesDir: join(dirname(fileURLToPath(import.meta.url)), 'packages'),
+    pluginManager: () => ctx.get('pluginManager'),
+  })
   const handler = createHandler(config, {
+    // Mirror every stored reading position for companion plugins; the callback
+    // only updates an in-memory cache and can never fail the state write.
+    onState: mirrorReading,
     // Every route sits behind DSH's own Host/Origin and browser-login fence.
     // A website open in the user's browser cannot call the workbench API, even
     // on loopback; without this the routes rely on the socket address alone.
@@ -436,16 +495,23 @@ export function apply(ctx, rawConfig) {
       version: typeset.typstVersion,
       source: typeset.typstSource,
     },
+    // Generated article/guide PDFs have their own engine and preference.
+    articleTypeset,
+    typesetPreference,
     // Session services the base-session route drives (stage 7.6).
     sessionServices: () => ({
       agents: ctx.get('agents'),
       query: ctx.get('sessionQuery'),
       workspace: ctx.get('workspaceRegistry'),
+      // The hidden chapter-reading base session needs a model like any other
+      // session; it runs on the deployment default and never changes it.
+      agentOptions: () => resolveChoice(null),
     }),
     pending,
     links,
     libraries,
     shelves,
+    addons,
     // Routes that read or write a chapter's translation cache await the move
     // from the old global folder before doing so.
     translationMigration: () => translationMigration,
@@ -506,6 +572,69 @@ export function apply(ctx, rawConfig) {
 
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: PREFIX, handler }), 'pdfdesk: routes')
 
+  // `pdf_page` is how a reader conversation looks at a page. Without it the
+  // model reached for `pwsh` plus a local PDF script and then `read_image` two
+  // pages at a time — twenty-odd round trips before it could answer one
+  // question about a scanned chapter.
+  const titleOf = async sessionId => {
+    const query = ctx.get('sessionQuery')
+    if (query === undefined || query === null || typeof query.readTitle !== 'function') return ''
+    const snapshot = await query.readTitle(sessionId)
+    return snapshot !== null && snapshot !== undefined && typeof snapshot.title === 'string' ? snapshot.title : ''
+  }
+  const chapters = createChapterLocator({ libraries, pending, titleOf })
+  const pageTool = createPageTool({
+    config,
+    libraries,
+    pending,
+    titleOf,
+    attachments: () => ctx.get('attachments'),
+    runTool,
+    chapters,
+  })
+  // `pdf_text`/`pdf_find` read the text layer (the same `text.md` the shared
+  // prefix uses). A scanned chapter has none, and both tools say so instead of
+  // letting the model search an empty string.
+  const textTools = createTextTools({
+    config,
+    libraries,
+    pending,
+    titleOf,
+    run: (script, args) => toolOutput(script, args),
+    chapters,
+  })
+  // `article_pdf` typesets the long-form answer into the chapter's products, so
+  // "长文 → PDF" no longer needs a manual copy/export step.
+  const articleTool = createArticleTool({
+    config,
+    libraries,
+    pending,
+    titleOf,
+    renderMarkdown,
+    typeset: articleTypeset,
+    chapters,
+  })
+  // `concept_mark` writes the per-book concept ledger: only what an answer says
+  // it covered, so the next answer can start at the reader's real level.
+  const conceptTool = createConceptTool({ libraries, pending, titleOf, chapters })
+  const toolRegistry = ctx.tools ?? ctx.get('tools')
+  if (toolRegistry !== undefined && toolRegistry !== null && typeof toolRegistry.register === 'function') {
+    const created = new Map([
+      [pageTool.name, pageTool],
+      [textTools.text.name, textTools.text],
+      [textTools.find.name, textTools.find],
+      [articleTool.name, articleTool],
+      [conceptTool.name, conceptTool],
+    ])
+    for (const entry of TOOLS) {
+      const tool = created.get(entry.name)
+      if (tool === undefined) throw new Error(`TOOLS lists ${entry.name} but no such tool was created`)
+      ctx.effect(() => toolRegistry.register(tool, {
+        when: async context => tool.applies(context.agent.id),
+      }), entry.effect)
+    }
+  }
+
 
 
   // The first turn names a created session; every finished turn records how full
@@ -560,3 +689,4 @@ export function apply(ctx, rawConfig) {
     // measurement only
   }
 }
+

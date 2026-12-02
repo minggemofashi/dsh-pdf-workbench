@@ -29,6 +29,11 @@ export const PLUGIN_STATE_FILES = ['libraries.json', 'state.json', 'pending.json
 
 /**
  * Copy one path when it exists.
+ *
+ * `dereference` matters on Windows: a library folder may be a directory symlink
+ * (`分片/` → `D:\…`), and the default would recreate the link in the staging
+ * folder — `symlink()` raises `EPERM` without a privilege and the backup dies.
+ * Following the link puts the real files in the package.
  * @param {string} source - file or directory.
  * @param {string} target - destination.
  * @returns {Promise<boolean>} whether anything was copied.
@@ -37,7 +42,7 @@ async function copyIfExists(source, target) {
   const info = await stat(source).catch(() => null)
   if (info === null) return false
   await mkdir(dirname(target), { recursive: true })
-  await cp(source, target, { recursive: info.isDirectory() })
+  await cp(source, target, { recursive: info.isDirectory(), dereference: true })
   return true
 }
 
@@ -56,7 +61,7 @@ async function copyLibraryData(source, target) {
   let copied = false
   for (const name of await readdir(source).catch(() => [])) {
     if (name === 'translation') continue
-    await cp(join(source, name), join(target, name), { recursive: true })
+    await cp(join(source, name), join(target, name), { recursive: true, dereference: true })
     copied = true
   }
   return copied
@@ -547,9 +552,15 @@ export async function importBackup(options) {
     rewrittenLibraries: [],
   }
   await mkdir(backupDir, { recursive: true })
+  // Every snapshot keeps the absolute path it replaced; without this record a
+  // restore can only guess between `数据/`, `库根/` and `~/.dsh/`, and a wrong
+  // guess would write a book over a config file.
+  const snapshotRecords = []
   const snapshot = async target => {
+    const index = String(report.imported.length + report.renamed.length)
     const relative = target.replace(/[\\/]/g, '/').split('/').slice(-3).join('/')
-    const copy = join(preImport, String(report.imported.length + report.renamed.length), relative)
+    const copy = join(preImport, index, relative)
+    snapshotRecords.push({ index, target })
     await mkdir(dirname(copy), { recursive: true })
     await cp(target, copy, { recursive: true }).catch(() => {})
   }
@@ -603,6 +614,9 @@ export async function importBackup(options) {
   const rewritten = await rewriteLibraryRoots({ dataDir, manifest, libraryRoots })
   report.rewrittenLibraries = rewritten.rewritten
   report.libraryStateMissing = rewritten.missing
+  if (snapshotRecords.length > 0) {
+    await writeFile(join(preImport, 'targets.json'), `${JSON.stringify({ targets: snapshotRecords }, null, 2)}\n`, 'utf8')
+  }
   await writeFile(join(backupDir, 'last-import.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8')
   await prunePreImports(backupDir, 3)
   return report

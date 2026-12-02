@@ -27,8 +27,10 @@ LaTeX 以等宽字体照排，并向 stderr 打一条
   * 公式转换失败 -> 原始 LaTeX 等宽照排（不中断整章）；
   * 表格超过 12 列 -> 逐行文本；
   * 整篇第一次编译失败 -> 不排强调（`*`/`_`）重排一次；
+  * 去强调后仍失败 -> 全部公式退回原始 LaTeX 照排（最后一招，章节照样能打开）；
   * 环境变量写错 -> 退回默认纸张/字号。
 """
+import hashlib
 import os
 import re
 import shutil
@@ -64,6 +66,13 @@ LIST_RE = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+(.*)$")
 ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
 SEPARATOR_CELLS_RE = re.compile(r"^[\s:|-]+$")
 LINK_OR_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)|\[([^\]]+)\]\([^)]*\)")
+# 一张图：`![图注](路径 "可选 title")`。整行只有它时排成 figure，混在行里时排成
+# 行内 image（宽 70%）。
+IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+IMAGE_LINE_RE = re.compile(r"^\s*" + IMAGE_RE.pattern + r"\s*$")
+# 整章渲染时由 render() 设置；overlay / 单块渲染留空，图片退回「只排图注」的老行为。
+SOURCE_DIR = ""
+MEDIA_DIR = ""
 
 RULE_LINES = ("---", "***", "___")
 PAGEBREAK_LINES = ("\\newpage", "<!-- pagebreak -->")
@@ -75,6 +84,10 @@ CLOSING_PUNCTUATION = "，、。；：？！）》」』】”’"
 SPECIAL_MARKUP = set("\\#$*_`<>@~[]")
 # 表格超过这个列数就没法在读版页面上排了，降级成逐行文本并 warning。
 MAX_TABLE_COLUMNS = 12
+# 最后一道兜底：两次编译都失败时把所有公式退回原始 LaTeX 照排，保证这一章
+# 至少能打开。只有 render() 在最后一次重排期间会把它打开；CLI 单进程，不存在
+# 跨调用的残留。除了 formula() 之外没人写它。
+RAW_MATH = {"on": False, "count": 0}
 
 USAGE = (
     "用法：py -3 tools/md2typst.py <src.md> <out.pdf> [title]\n"
@@ -233,6 +246,10 @@ def describe_failure(result):
 def formula(latex, line, display, suffix=""):
     """一个公式 -> Typst 数学；转换不出来就等宽照排 + warning，不中断整章。"""
     body = latex.replace("$", "").strip()
+    if RAW_MATH["on"]:
+        # 兜底重排：不信任转换结果，直接照排 LaTeX 源码（warning 由 render() 汇总）。
+        RAW_MATH["count"] += 1
+        return raw_inline(body) + escape_markup(suffix)
     result = convert_latex(body, display=display)
     typst = (result.typst or "").strip()
     if typst == "":
@@ -269,6 +286,66 @@ def glue_closing_punctuation(rendered, text, index):
     return "#box[%s%s]" % (rendered, text[start:index]), index
 
 
+def image_embedding_path(src):
+    """把 markdown 里的图片地址解析成本机文件；解析不了返回 None（只排图注）。
+
+    只认本地文件：http(s) / data: 这种在排版阶段拿不到，直接跳过并 warning。
+    相对路径按**源 md 所在目录**解析（`article_pdf` 把 md 和目标 PDF 放在同一
+    产物目录，模型写 `figure-xxx.svg` 就能对上）。
+    """
+    raw = (src or "").strip()
+    if raw == "":
+        return None
+    if raw.lower().startswith(("http://", "https://", "data:")):
+        warn("图片只嵌入本地文件，这一张跳过：%s" % raw[:80])
+        return None
+    if raw.startswith("file://"):
+        raw = raw[7:]
+    path = raw if os.path.isabs(raw) else os.path.join(SOURCE_DIR, raw)
+    path = os.path.normpath(path)
+    if os.path.isfile(path):
+        return path
+    warn("找不到图片，按图注文字排：%s" % raw)
+    return None
+
+
+def copy_image(path):
+    """把图片拷进排版临时目录，返回写进 .typ 的文件名（内容哈希，天然去重）。"""
+    extension = os.path.splitext(path)[1].lower() or ".png"
+    name = hashlib.sha1(path.encode("utf-8")).hexdigest()[:12] + extension
+    target = os.path.join(MEDIA_DIR, name)
+    if not os.path.isfile(target):
+        shutil.copyfile(path, target)
+    return name
+
+
+def figure_image(alt, src, width="100%", inline=False):
+    """一张图 -> Typst 的 figure（或行内 image）。
+
+    `MEDIA_DIR` 为空（overlay、单块渲染）时保持老行为：只排图注文字。
+    """
+    alt_text = escape_markup(alt.strip()) if alt.strip() else ""
+    if MEDIA_DIR == "":
+        return alt_text
+    path = image_embedding_path(src)
+    if path is None:
+        return alt_text
+    name = copy_image(path)
+    if inline:
+        return '#image("%s", width: %s)' % (name, width)
+    if alt_text:
+        return '#figure(image("%s", width: %s), caption: [%s])' % (name, width, alt_text)
+    return '#figure(image("%s", width: %s))' % (name, width)
+
+
+def inline_image(markup):
+    """行内位置的一张图；地址解析不了就退回图注文字。"""
+    match = IMAGE_RE.match(markup)
+    if match is None:
+        return ""
+    return figure_image(match.group(1), match.group(2), width="70%", inline=True)
+
+
 def render_inline(text, line, depth=0, plain=False):
     """markdown 行内语法 -> Typst markup（数学单独走 formula()）。
 
@@ -282,11 +359,13 @@ def render_inline(text, line, depth=0, plain=False):
         slots.append(rendered)
         return "\x01%d\x01" % (len(slots) - 1)
 
-    # 图片整段丢弃（md2tex 也丢）；链接只留文字，`![…](…)` 之后不再参与转义。
+    # 图片：整章渲染时嵌进 PDF（`MEDIA_DIR` 非空），overlay 等场景仍旧只留图注；
+    # 链接只留文字，`![…](…)` 之后不再参与转义。
     if "[" in text:
         text = LINK_OR_IMAGE_RE.sub(
             lambda match: hold(
-                "" if match.group(0).startswith("!")
+                inline_image(match.group(0))
+                if match.group(0).startswith("!")
                 else render_inline(match.group(2), line, plain=plain)
             ),
             text,
@@ -650,6 +729,15 @@ def render_blocks(tokens, plain=False):
             out.append(formula(value, line, display=True, suffix=suffix))
             index += 1
             continue
+        image_match = IMAGE_LINE_RE.match(value)
+        if image_match is not None:
+            flush_paragraph()
+            flush_list()
+            rendered = figure_image(image_match.group(1), image_match.group(2))
+            if rendered.strip():
+                out.append(rendered)
+            index += 1
+            continue
         stripped = value.strip()
         if stripped == "":
             if list_levels and next_list_item(tokens, index + 1) is not None:
@@ -778,6 +866,9 @@ def render(src, out_path, title):
     # 某些受限环境只允许往目标目录写。
     work = target + ".work"
     os.makedirs(work, exist_ok=True)
+    global SOURCE_DIR, MEDIA_DIR
+    SOURCE_DIR = os.path.dirname(os.path.abspath(src))
+    MEDIA_DIR = work
     typ_path = os.path.join(work, "doc.typ")
     try:
         try:
@@ -790,7 +881,27 @@ def render(src, out_path, title):
                 "typst 首次编译失败，改用不排强调的纯文本模式重排：%s"
                 % str(first).replace("\n", " ")[:200]
             )
-            compile_document(typ_path, work, target, build_document(markdown, title, plain=True))
+            try:
+                compile_document(typ_path, work, target, build_document(markdown, title, plain=True))
+            except SystemExit as second:
+                # 去强调救不回来，说明坏在数学：某个公式转换“成功”了却不是合法
+                # Typst（例如无底数的 ^、转错的定界符）。最后一招是把所有公式退回
+                # 原始 LaTeX 照排——公式难看总比整章打不开强；真正的修法在转换器。
+                warn(
+                    "typst 两次编译失败，改用原始 LaTeX 照排全部公式：%s"
+                    % str(second).replace("\n", " ")[:200]
+                )
+                RAW_MATH["on"] = True
+                RAW_MATH["count"] = 0
+                try:
+                    compile_document(typ_path, work, target, build_document(markdown, title, plain=True))
+                finally:
+                    RAW_MATH["on"] = False
+                if RAW_MATH["count"]:
+                    warn(
+                        "本章 %d 处公式按原始 LaTeX 照排；请把上面的 typst 报错反馈给转换器"
+                        % RAW_MATH["count"]
+                    )
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -463,6 +463,10 @@ async function scanWholeBooks(libraryDir, fragmentDir) {
     readable = true
     for (const name of names) {
       if (!/\.pdf$/i.test(name)) continue
+      // Translation/overlay outputs live next to their source and are not
+      // books: listing them as whole cards made one 15-puzzle book look like
+      // three. The same skip already applies to chapter files.
+      if (/_translated\.pdf$/i.test(name) || /_overlay\.pdf$/i.test(name)) continue
       const stem = name.replace(/\.pdf$/i, '').trim()
       if (stem === '') continue
       found.push({ stem, at })

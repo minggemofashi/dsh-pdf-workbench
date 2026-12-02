@@ -38,6 +38,12 @@ function stamp() {
 
 /**
  * Copy a path when it exists.
+ *
+ * `dereference` is deliberate: a library folder is often a directory symlink
+ * (e.g. `分片/` pointing at `D:\…`), and `fs.cp` would otherwise recreate that
+ * link in the staging folder. Windows refuses `symlink()` without a privilege,
+ * which surfaced as `EPERM … symlink` while packing. Following the link copies
+ * the real PDFs, which is what a package must contain.
  * @param {string} source - file or folder.
  * @param {string} target - destination.
  * @returns {Promise<boolean>} whether anything was copied.
@@ -46,7 +52,7 @@ async function copyIfExists(source, target) {
   const info = await stat(source).catch(() => null)
   if (info === null) return false
   await mkdir(join(target, '..'), { recursive: true })
-  await cp(source, target, { recursive: info.isDirectory() })
+  await cp(source, target, { recursive: info.isDirectory(), dereference: true })
   return true
 }
 
@@ -64,7 +70,7 @@ async function copyChildrenExcept(source, target, skip) {
   for (const name of await readdir(source)) {
     if (skip.has(name)) continue
     await mkdir(target, { recursive: true })
-    await cp(join(source, name), join(target, name), { recursive: true })
+    await cp(join(source, name), join(target, name), { recursive: true, dereference: true })
     copied = true
   }
   return copied

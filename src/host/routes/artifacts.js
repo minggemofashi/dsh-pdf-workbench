@@ -1,0 +1,142 @@
+/**
+ * The produced files of a chapter: their counts, the list, and one file's text
+ * for the preview pane.
+ *
+ * Moved out of `routes.js` in Phase 1.2 without a behaviour change.
+ *
+ * @module dsh-pdf-workbench/routes/artifacts
+ */
+import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, readArtifact } from '../artifacts.js'
+import { revealInFileManager } from '../exports.js'
+import { fail, sendJson } from '../http.js'
+import { PREFIX } from '../contracts.js'
+
+/**
+ * @param {object} context - the route context built by `routes.js`.
+ * @returns {{ path: string, handler: Function }[]} this domain's routes.
+ */
+export function createArtifactRoutes(context) {
+  const { catalog, chapterFromQuery, activeLibrary, options, mutationBody } = context
+
+  return [
+    {
+      path: `${PREFIX}/artifact-counts`,
+      async handler(request, response, url) {
+        if (request.method !== 'GET') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        const bookId = url.searchParams.get('book') ?? ''
+        const current = await catalog()
+        const book = Array.isArray(current.books) ? current.books.find(item => item.id === bookId) : undefined
+        if (book === undefined) {
+          fail(response, 404, 'unknown-book', `书库里没有 ${bookId}`)
+          return
+        }
+        sendJson(response, 200, {
+          ok: true,
+          book: { id: book.id, title: book.title },
+          counts: await countArtifacts(await activeLibrary(), book),
+        })
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/artifacts`,
+      async handler(request, response, url) {
+        if (request.method !== 'GET') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        const match = await chapterFromQuery(url)
+        if (!match.ok) {
+          fail(response, match.status, match.code, match.message)
+          return
+        }
+        const listing = await listArtifacts(await activeLibrary(), match.book, match.chapter)
+        sendJson(response, 200, {
+          ok: true,
+          book: { id: match.book.id, title: match.book.title },
+          chapter: { code: match.chapter.code, title: match.chapter.title },
+          dir: listing.dir,
+          missing: listing.missing,
+          truncated: listing.truncated,
+          artifacts: listing.artifacts,
+        })
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/artifact`,
+      async handler(request, response, url) {
+        if (request.method !== 'GET') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        const match = await chapterFromQuery(url)
+        if (!match.ok) {
+          fail(response, match.status, match.code, match.message)
+          return
+        }
+        const name = url.searchParams.get('name') ?? ''
+        const preview = await readArtifact(await activeLibrary(), match.book, match.chapter, name)
+        if (!preview.ok) {
+          const status = preview.reason === 'not-found' ? 404 : preview.reason === 'bad-name' ? 400 : 415
+          const messages = {
+            'bad-name': '文件名不合法',
+            'not-found': `这个章里没有 ${name}`,
+            'not-text': '这种文件不在页内预览里显示（PDF 阅读器还没接入）',
+            binary: '看起来是二进制文件，不在页内预览里显示',
+            directory: '这是一个目录，不是文件',
+          }
+          fail(response, status, preview.reason, messages[preview.reason] ?? '读不了这个文件')
+          return
+        }
+        sendJson(response, 200, { ok: true, ...preview })
+        return
+      },
+    },
+    {
+      // The browser names the row it shows; the Host rebuilds the path from the
+      // catalog, so a reveal can only ever point at a produced file of a real
+      // chapter — the same rule the listing and the preview follow.
+      path: `${PREFIX}/artifact/reveal`,
+      async handler(request, response) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        if (!isFileName(record.name)) {
+          fail(response, 400, 'bad-name', '文件名不合法')
+          return
+        }
+        const library = await activeLibrary()
+        const match = findChapter(await catalog(), record.book, record.code)
+        if (match === null) {
+          fail(response, 404, 'unknown-chapter', '书库里没有这一章')
+          return
+        }
+        const target = join(chapterArtifactDir(library, match.book.id, match.chapter.code), record.name)
+        const info = await stat(target).catch(() => null)
+        if (info === null || !info.isFile()) {
+          fail(response, 404, 'missing-file', '文件不存在（可能已被删除）')
+          return
+        }
+        try {
+          const reveal = typeof options.revealFile === 'function' ? options.revealFile : revealInFileManager
+          reveal(target)
+          sendJson(response, 200, { ok: true })
+        } catch (error) {
+          fail(response, 500, 'reveal-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+  ]
+}

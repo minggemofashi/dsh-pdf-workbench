@@ -7,6 +7,7 @@
  */
 import { accessSync, constants } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { toolkitReady } from './python-install.js'
 
 /** Where TinyTeX/TeX Live commonly land when not on PATH. */
 const TEX_DIRS = [
@@ -36,7 +37,9 @@ function onPath(names, extraDirs = []) {
  */
 export function detectEnvironment() {
   return {
-    python: onPath(['python.exe', 'python', 'py.exe', 'py']),
+    // The ready one-button toolkit counts as Python: it is the runtime the
+    // tools actually run on, and it already carries PyMuPDF and Pillow.
+    python: toolkitReady() || onPath(['python.exe', 'python', 'py.exe', 'py']),
     tex: onPath(['xelatex.exe', 'xelatex'], TEX_DIRS),
   }
 }

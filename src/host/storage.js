@@ -165,6 +165,11 @@ export async function measureStorage(options) {
   const sessions = await measureTree(join(home, 'sessions'))
   const fonts = await measureTree(join(dataDir, 'fonts'))
   const projcache = await measureTree(join(home, 'storages', 'session_projcache'))
+  // DSH's own stores: the durable attachment library (old conversations still
+  // read their images from it, so the panel shows it but never prunes it here)
+  // and the rebuildable request-image cache beside it.
+  const attachments = await measureTree(join(home, 'attachments'))
+  const imageCache = await measureTree(join(home, 'cache', 'attachments', 'request-images'))
   const areas = [
     { key: 'sessions', ...sessions, safe: 'manual' },
     { key: 'fonts', ...fonts, safe: 'manual' },
@@ -178,6 +183,8 @@ export async function measureStorage(options) {
     { key: 'preImport', ...backup.preImport, safe: 'manual' },
     { key: 'packages', ...backup.packages, safe: 'manual' },
     { key: 'trash', ...trash, safe: 'manual' },
+    { key: 'attachments', ...attachments, safe: 'manual' },
+    { key: 'imageCache', ...imageCache, safe: 'rebuild' },
   ]
   const total = areas.reduce((sum, area) => ({
     bytes: sum.bytes + area.bytes,
@@ -314,6 +321,44 @@ export async function pruneTranslationIdle(options) {
       }
     }
   }
+  return { removed, bytes }
+}
+
+/**
+ * Drop request-image cache files older than the window. DSH writes them per
+ * model request size from the durable attachment, so they rebuild on the next
+ * turn; the durable attachment library itself is never touched here.
+ * @param {{ home: string, days?: number }} options - DSH home and the window.
+ * @returns {Promise<{ removed: number, bytes: number }>} what was deleted.
+ */
+export async function pruneAttachmentCache(options) {
+  const home = String(options?.home ?? '')
+  const days = Math.max(1, Math.round(Number(options?.days) || 90))
+  const cutoff = Date.now() - days * DAY
+  const root = join(home, 'cache', 'attachments', 'request-images')
+  let removed = 0
+  let bytes = 0
+  const walk = async dir => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isSymbolicLink()) continue
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(path)
+        // Do not leave an empty shard folder behind: the next request recreates
+        // whatever it needs, and an empty tree keeps showing up in the panel.
+        const left = await readdir(path).catch(() => ['keep'])
+        if (left.length === 0) await rm(path, { recursive: true, force: true }).catch(() => {})
+        continue
+      }
+      if (!entry.isFile()) continue
+      const info = await stat(path).catch(() => null)
+      if (info === null || info.mtimeMs > cutoff) continue
+      if (!(await removePath(path))) continue
+      removed += 1
+      bytes += info.size
+    }
+  }
+  await walk(root)
   return { removed, bytes }
 }
 

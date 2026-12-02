@@ -1,0 +1,307 @@
+/**
+ * Reading one chapter: the rendered page Markdown, the printable page, the
+ * per-page blocks the overlay uses, the extracted chapter text, and the base /
+ * branch sessions a chapter's conversations hang off.
+ *
+ * Moved out of `routes.js` in Phase 1.2 without a behaviour change.
+ *
+ * @module dsh-pdf-workbench/routes/chapter
+ */
+import { randomUUID } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+
+import { readArtifact, resolveChapter } from '../artifacts.js'
+import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
+import { readPageBlocks } from '../blocks.js'
+import { prepareChapterText } from '../chapter-text.js'
+import { fail, readJson, sendJson } from '../http.js'
+import { markdownToHtml, printPageHtml } from '../print.js'
+import { renderMarkdown } from '../render.js'
+import { chapterCacheDir } from '../translation-cache.js'
+import { PREFIX } from '../contracts.js'
+
+/**
+ * @param {object} context - the route context built by `routes.js`.
+ * @returns {{ path: string, handler: Function }[]} this domain's routes.
+ */
+export function createChapterRoutes(context) {
+  const { config, options, catalog, activeLibrary, mutationBody, engineToolEnv, chapterPdf, toolOutput } = context
+
+  return [
+    {
+      path: `${PREFIX}/render`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const current = await catalog()
+          const chapter = resolveChapter(current, body.book, body.code)
+          if (chapter.ok !== true) {
+            fail(response, 404, 'no-chapter', '找不到这一章')
+            return
+          }
+          const name = basename(String(body.name ?? ''))
+          if (!/\.md$/i.test(name)) {
+            fail(response, 400, 'bad-name', '只支持渲染 .md 文件')
+            return
+          }
+          const library = await activeLibrary()
+          const dir = join(library.libraryDir, '产物', body.book, body.code)
+          const source = join(dir, name)
+          try {
+            await stat(source)
+          } catch {
+            fail(response, 404, 'missing-file', '文件不存在（可能已被删除），请点「重新读取」刷新列表')
+            return
+          }
+          const out = `${source.slice(0, source.length - 3)}.pdf`
+          await renderMarkdown(options.md2texScript, source, out, engineToolEnv(options))
+          sendJson(response, 200, { ok: true, path: out })
+        } catch (error) {
+          fail(response, 503, 'render-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/print-page`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
+        if (match.ok !== true) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        const name = typeof record.name === 'string' ? record.name : ''
+        // Only a text product can become a print page; a PDF prints itself.
+        if (!/\.(md|markdown|txt)$/i.test(name)) {
+          fail(response, 400, 'not-printable', '只有 Markdown 产物可以生成打印页')
+          return
+        }
+        const library = await activeLibrary()
+        const artifact = await readArtifact(library, match.book, match.chapter, name)
+        if (artifact.ok !== true) {
+          fail(response, artifact.reason === 'not-found' ? 404 : 400, 'print-read-failed', '读不到这个产物')
+          return
+        }
+        const html = printPageHtml(`${match.book.id} / ${match.chapter.code} / ${name}`, markdownToHtml(artifact.text))
+        sendJson(response, 200, { ok: true, title: name, html })
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/blocks`,
+      async handler(request, response, url) {
+        try {
+          const book = url.searchParams.get('book') ?? ''
+          const code = (url.searchParams.get('code') ?? '').toLowerCase()
+          const page = Number.parseInt(url.searchParams.get('page') ?? '', 10)
+          if (!Number.isFinite(page) || page < 1) {
+            fail(response, 400, 'bad-page', '页码不合法')
+            return
+          }
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, book, code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const blocks = await readPageBlocks({
+            script: join(config.toolsDir, 'pdf_blocks.py'),
+            source,
+            pageIndex: page,
+          })
+          // The overlay records where each translated block actually landed; the
+          // reader's "框选整页" boxes are cut from that record when it exists, so
+          // a frame never has to guess the translation's size. Older translations
+          // have no layout and keep the original-box fallback.
+          let pageSize = null
+          try {
+            const layout = JSON.parse(await readFile(
+              join(chapterCacheDir(library, book, code), `page-${String(page).padStart(3, '0')}.layout.json`),
+              'utf8'))
+            const rows = layout !== null && typeof layout === 'object' && Array.isArray(layout.blocks) ? layout.blocks : []
+            if (layout !== null && typeof layout === 'object' && layout.page !== null && typeof layout.page === 'object'
+              && Number.isFinite(Number(layout.page.width)) && Number.isFinite(Number(layout.page.height))) {
+              pageSize = { width: Number(layout.page.width), height: Number(layout.page.height) }
+            }
+            const byId = new Map(rows.map(row => [String(row.id), row]))
+            for (const block of blocks) {
+              const row = byId.get(String(block.id))
+              if (row === undefined || !Array.isArray(row.dst) || row.dst.length !== 4) continue
+              const dst = row.dst.map(Number)
+              if (!dst.every(Number.isFinite)) continue
+              block.dst = dst
+              if (Number.isFinite(Number(row.fontPt))) block.fontPt = Number(row.fontPt)
+              // What a DOM text layer needs to put the same text on the same
+              // printed baseline; absent in sidecars written before v1.5.
+              if (Array.isArray(row.box) && row.box.length === 4) {
+                const box = row.box.map(Number)
+                if (box.every(Number.isFinite)) block.box = box
+              }
+              if (Number.isFinite(Number(row.baseline))) block.baseline = Number(row.baseline)
+              if (Number.isFinite(Number(row.leadingPt))) block.leadingPt = Number(row.leadingPt)
+              if (typeof row.align === 'string') block.align = row.align
+              if (typeof row.overflow === 'boolean') block.overflow = row.overflow
+            }
+          } catch {
+            // No layout for this page yet.
+          }
+          sendJson(response, 200, { ok: true, blocks, page: pageSize })
+        } catch (error) {
+          fail(response, 500, 'blocks-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/chapter-text`,
+      async handler(request, response, url) {
+        try {
+          const book = url.searchParams.get('book') ?? ''
+          const code = (url.searchParams.get('code') ?? '').toLowerCase()
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, book, code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const result = await prepareChapterText({
+            script: join(config.toolsDir, 'pdf_text.py'),
+            source,
+            libraryDir: library.libraryDir,
+            book,
+            code,
+            refresh: url.searchParams.get('refresh') === '1',
+            run: (script, args) => toolOutput(script, args),
+          })
+          sendJson(response, 200, { ok: true, ...result })
+        } catch (error) {
+          const noText = error !== null && error !== undefined && error.code === 'no-text'
+          fail(
+            response,
+            noText ? 422 : 500,
+            noText ? 'no-text' : 'text-failed',
+            String(error && error.message ? error.message : error)
+          )
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/base-session`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code.toLowerCase() : ''
+          const mode = typeof body.mode === 'string' ? body.mode : ''
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, book, code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const info = await stat(source)
+          const text = await prepareChapterText({
+            script: join(config.toolsDir, 'pdf_text.py'),
+            source,
+            libraryDir: library.libraryDir,
+            book,
+            code,
+            pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+            run: (script, args) => toolOutput(script, args),
+          })
+          const services = typeof options.sessionServices === 'function' ? options.sessionServices() : null
+          if (services === null || services === undefined || services.agents === undefined || services.query === undefined) {
+            fail(response, 503, 'session-unavailable', '会话服务尚未就绪')
+            return
+          }
+          // Archiving is what keeps the base session out of the sidebar; without
+          // it we would create a visible conversation the user never asked for.
+          if (services.workspace === undefined || typeof services.workspace.archiveSession !== 'function') {
+            fail(response, 503, 'archive-unavailable', '会话归档服务尚未就绪')
+            return
+          }
+          // The base prompt names the chapter and its extracted text: a prompt
+          // without either is how the shared prefix used to end up empty.
+          const resolved = resolveChapter(await catalog(), book, code)
+          const bookTitle = resolved.ok ? String(resolved.book.title ?? '') : ''
+          const chapterTitle = resolved.ok ? String(resolved.chapter.title ?? '') : ''
+          const agentOptions = typeof services.agentOptions === 'function' ? services.agentOptions() : null
+          const base = await ensureBaseSession({
+            agents: services.agents,
+            workspace: services.workspace,
+            sessionQuery: services.query,
+            libraryDir: library.libraryDir,
+            book,
+            code,
+            cwd: library.libraryDir,
+            pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+            textPath: text.path,
+            bookTitle,
+            chapterTitle,
+            agentOptions,
+            createMessage: value => ({
+              role: 'user',
+              id: `pdfdesk-${randomUUID()}`,
+              content: [{ type: 'text', text: value }],
+              source: { kind: 'user' },
+            }),
+            newId: () => `session-${randomUUID()}`,
+            atSeqOf: boundarySeq,
+          })
+          let branch = null
+          if (mode !== '') {
+            branch = await ensureBranchSession({
+              agents: services.agents,
+              sessionQuery: services.query,
+              libraryDir: library.libraryDir,
+              book,
+              code,
+              cwd: library.libraryDir,
+              manifest: base.manifest,
+              mode,
+              newId: () => `session-${randomUUID()}`,
+            })
+          }
+          sendJson(response, 200, {
+            ok: true,
+            base: { id: base.sessionId, created: base.created },
+            branch: branch === null ? null : { id: branch.sessionId, created: branch.created },
+          })
+        } catch (error) {
+          const reason = error !== null && error !== undefined ? error.code : ''
+          if (reason === 'no-text') {
+            fail(response, 422, 'no-text', '这一章没有可提取的文本（可能是扫描件）')
+          } else if (reason === 'bad-mode' || reason === 'no-base') {
+            fail(response, 400, String(reason), String(error && error.message ? error.message : error))
+          } else if (reason === 'no-boundary') {
+            fail(response, 409, 'no-boundary', '基础会话没有完成一个完整回合')
+          } else if (reason === 'no-model') {
+            fail(response, 503, 'no-model', '没有可用的默认模型，先退回普通会话')
+          } else if (reason === 'base-failed') {
+            fail(response, 502, 'base-failed', String(error && error.message ? error.message : error))
+          } else {
+            fail(response, 500, 'base-session-failed', String(error && error.message ? error.message : error))
+          }
+        }
+        return
+      },
+    },
+  ]
+}

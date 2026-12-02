@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "type": "geometry",
+  "width": 440,
+  "height": 300,
+  "elements": [
+    { "kind": "polygon", "points": [[0, 0], [4, 0], [5, 2.4], [1, 2.4]], "fill": "#e8f0fb" },
+    { "kind": "segment", "from": [0, 0], "to": [5, 2.4], "style": "dashed" },
+    { "kind": "segment", "from": [4, 0], "to": [1, 2.4], "style": "dashed" },
+    { "kind": "point", "at": [0, 0], "label": "A", "labelOffset": [-6, 16] },
+    { "kind": "point", "at": [4, 0], "label": "B", "labelOffset": [6, 16] },
+    { "kind": "point", "at": [5, 2.4], "label": "C" },
+    { "kind": "point", "at": [1, 2.4], "label": "D", "labelOffset": [-14, -6] },
+    { "kind": "point", "at": [2.5, 1.2], "label": "E", "labelOffset": [6, -8] }
+  ]
+}

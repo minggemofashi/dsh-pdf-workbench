@@ -14,6 +14,14 @@ import { join } from 'node:path'
 export const SESSION_MODES = ['general', 'extract', 'qa', 'exercise']
 
 /**
+ * Layout of `sessions.json`. Version 2 means "the base actually read the
+ * chapter": maps written before the base got a model and a text path point at
+ * sessions whose log is an error turn, so they must be rebuilt instead of
+ * reused. Bumping this rebuilds every chapter once, then the old ones stay gone.
+ */
+export const CHAPTER_SESSIONS_FORMAT = 2
+
+/**
  * Where one chapter's session map lives.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
@@ -66,6 +74,7 @@ export async function writeChapterSessions(libraryDir, book, code, value) {
  * @returns {boolean} true when the PDF changed (or the map is unusable).
  */
 export function chapterSessionsStale(manifest, pdf) {  if (manifest === null || typeof manifest !== 'object') return true
+  if (manifest.format !== CHAPTER_SESSIONS_FORMAT) return true
   if (typeof manifest.base !== 'object' || manifest.base === null) return true
   if (typeof manifest.base.id !== 'string' || manifest.base.id === '') return true
   if (typeof manifest.base.atSeq !== 'number' || manifest.base.atSeq < 1) return true
@@ -75,24 +84,24 @@ export function chapterSessionsStale(manifest, pdf) {  if (manifest === null || 
 }
 
 /**
- * Move a stale map and its text aside instead of deleting anything the user
- * might still want to inspect.
+ * Move a stale map aside instead of deleting anything the user might still want
+ * to inspect. Only `sessions.json` moves: `text.md` belongs to the current PDF
+ * and the caller has already refreshed it right before this call, so moving it
+ * would leave the base prompt pointing at a file that no longer exists.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<string>} the `.stale` folder the old data moved into.
+ * @returns {Promise<string>} the `.stale` folder the old map moved into.
  */
 export async function staleChapterSessions(libraryDir, book, code) {
   const at = join(libraryDir, '.pdfdesk', 'cache', '.stale', book, code, String(Date.now()))
   await mkdir(at, { recursive: true })
-  for (const name of ['sessions.json', 'text.md', 'text.md.meta.json']) {
-    const from = join(libraryDir, '.pdfdesk', 'cache', book, code, name)
-    const to = join(at, name)
-    try {
-      await rename(from, to)
-    } catch {
-      // not present: nothing to move
-    }
+  const from = join(libraryDir, '.pdfdesk', 'cache', book, code, 'sessions.json')
+  const to = join(at, 'sessions.json')
+  try {
+    await rename(from, to)
+  } catch {
+    // not present: nothing to move
   }
   return at
 }
@@ -106,7 +115,7 @@ export async function staleChapterSessions(libraryDir, book, code) {
  */
 export function withBaseSession(manifest, base, pdf) {
   const current = manifest !== null && typeof manifest === 'object' ? manifest : {}
-  return { ...current, base: { id: base.id, atSeq: base.atSeq }, pdf: { size: pdf.size, mtimeMs: pdf.mtimeMs }, branches: current.branches ?? {} }
+  return { ...current, format: CHAPTER_SESSIONS_FORMAT, base: { id: base.id, atSeq: base.atSeq }, pdf: { size: pdf.size, mtimeMs: pdf.mtimeMs }, branches: current.branches ?? {} }
 }
 
 /**

@@ -1,0 +1,494 @@
+/**
+ * Translation: the one-time cache migration, starting and tracking a chapter
+ * job, the per-page translate / overlay / rebuild routes, the translated PDF
+ * info and the shared prefix a flow-mode session carries.
+ *
+ * Two contiguous runs of the old `if (path === …)` chain belonged to this
+ * domain; both were moved in Phase 1.2 without a behaviour change.
+ *
+ * @module dsh-pdf-workbench/routes/translation
+ */
+import { copyFile, mkdir, readFile, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+
+import { clearSharedPrefixCache } from '../chapter-sessions.js'
+import { PLUGIN_VERSION } from '../config.js'
+import { fail, readJson, sendJson } from '../http.js'
+import { renderMarkdown } from '../render.js'
+import { translatePage } from '../translate.js'
+import { startChapterJob } from '../translate-job.js'
+import { chapterCacheDir, legacyTranslationRoot, translationRoot } from '../translation-cache.js'
+import { PREFIX } from '../contracts.js'
+import { imageBytesOf } from './covers.js'
+
+/**
+ * @param {object} context - the route context built by `routes.js`.
+ * @returns {{ path: string, handler: Function }[]} this domain's routes.
+ */
+export function createTranslationRoutes(context) {
+  const {
+    config,
+    options,
+    libraries,
+    activeLibrary,
+    chapterPdf,
+    aiFor,
+    answerAiFailure,
+    runTool,
+    toolOutput,
+    engineToolEnv,
+  } = context
+
+  return [
+    {
+      path: `${PREFIX}/clear-translation-cache`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          let removed = 0
+          let skipped = 0
+          // Every registered library owns its own cache now; the legacy global
+          // folder is still cleared so a pre-migration leftover cannot linger.
+          const roots = []
+          const listed = libraries === undefined ? { items: [] } : await libraries.list()
+          for (const item of Array.isArray(listed.items) ? listed.items : []) {
+            if (item !== null && typeof item === 'object' && typeof item.libraryDir === 'string' && item.libraryDir !== '') {
+              roots.push(translationRoot(item))
+            }
+          }
+          roots.push(legacyTranslationRoot(config.dataDir))
+          roots.push(join(config.dataDir, 'translate-jobs'))
+          for (const root of roots) {
+            const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+            for (const entry of entries) {
+              const target = join(root, entry.name)
+              if (entry.isFile() && entry.name.endsWith('.json')) {
+                let running = false
+                try {
+                  const state = JSON.parse(await readFile(target, 'utf8'))
+                  running = state !== null && typeof state === 'object' && state.status === 'running'
+                } catch {
+                  running = false
+                }
+                if (running) {
+                  skipped += 1
+                  continue
+                }
+              }
+              await rm(target, { recursive: true, force: true })
+              removed += 1
+            }
+          }
+          // The split panel's thumbnails (240 px) and the double-click preview
+          // images (1200 px) are rebuildable too, and this button is the one
+          // "unimportant cache" entry in Settings → 数据. Report them apart so
+          // the note can say how much of the cleanup was thumbnails.
+          let thumbs = 0
+          const thumbRoot = join(config.dataDir, 'thumbs')
+          for (const entry of await readdir(thumbRoot, { withFileTypes: true }).catch(() => [])) {
+            const target = join(thumbRoot, entry.name)
+            if (!(await rm(target, { recursive: true, force: true }).then(() => true, () => false))) continue
+            thumbs += 1
+          }
+          sendJson(response, 200, { ok: true, removed, skipped, thumbs })
+        } catch (error) {
+          fail(response, 500, 'clear-cache-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/translate-chapter`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const target = body.target === 'zh' ? 'zh' : 'en'
+          // `resume` fills pages that never came back, reusing the cached
+          // per-page markdown instead of paying to translate them again.
+          const resume = body.resume === true
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const outPath = join(dirname(source), `${basename(source, '.pdf')}_translated.pdf`)
+          // Resolve the model before the job starts: a model that cannot read
+          // images (or a missing one) is a 4xx the user can act on, not a job
+          // that runs to the end with zero translated pages.
+          let ai
+          try {
+            ai = await aiFor(body.ai)
+          } catch (error) {
+            if (answerAiFailure(response, error)) return
+            throw error
+          }
+          const jobId = await startChapterJob({
+            jobDir: join(config.dataDir, 'translate-jobs'),
+            cacheDir: chapterCacheDir(library, body.book, body.code),
+            toolsDir: config.toolsDir,
+            overlayPath: join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`),
+            rasterScript: join(config.toolsDir, 'pdf_raster.py'),
+            md2texScript: options.md2texScript,
+            overlayScript: options.overlayScript,
+            typstEnv: options.typstEnv,
+            ai,
+            source,
+            outPath,
+            target,
+            book: body.book,
+            code: body.code,
+            resume,
+          })
+          sendJson(response, 200, { ok: true, jobId })
+        } catch (error) {
+          fail(response, 502, 'translate-start-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/translate-status`,
+      async handler(request, response, url) {
+        try {
+          const jobId = url.searchParams.get('job') ?? ''
+          if (!/^tr-[a-z0-9]+$/.test(jobId)) {
+            fail(response, 400, 'bad-job', '任务编号不合法')
+            return
+          }
+          const raw = await readFile(join(config.dataDir, 'translate-jobs', `${jobId}.json`), 'utf8')
+          const state = JSON.parse(raw)
+          sendJson(response, 200, { ...state, ok: true })
+        } catch (error) {
+          fail(response, 404, 'job-missing', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/translate-cancel`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const jobId = typeof body.job === 'string' ? body.job : ''
+          if (!/^tr-[a-z0-9]+$/.test(jobId)) {
+            fail(response, 400, 'bad-job', '任务编号不合法')
+            return
+          }
+          await mkdir(join(config.dataDir, 'translate-jobs'), { recursive: true })
+          await writeFile(join(config.dataDir, 'translate-jobs', `${jobId}.cancel`), '1', 'utf8')
+          sendJson(response, 200, { ok: true })
+        } catch (error) {
+          fail(response, 500, 'cancel-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/shared-prefix`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          if (body === null || typeof body !== 'object' || body.action !== 'clear') {
+            fail(response, 400, 'unknown-action', '未知的共享前缀操作')
+            return
+          }
+          const library = await activeLibrary()
+          const result = await clearSharedPrefixCache(library.libraryDir)
+          sendJson(response, 200, { ok: true, ...result })
+        } catch (error) {
+          fail(response, 500, 'shared-prefix-clear-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/rebuild-overlay`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const cacheDir = chapterCacheDir(library, body.book, body.code)
+          const outPath = join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`)
+          await runTool(join(config.toolsDir, 'rebuild_overlay.py'), [source, cacheDir, outPath, config.toolsDir],
+            engineToolEnv(options))
+          sendJson(response, 200, { ok: true, pdf: basename(outPath) })
+        } catch (error) {
+          fail(response, 500, 'rebuild-overlay-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/realign-overlay`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const cacheDir = chapterCacheDir(library, body.book, body.code)
+          let pages = []
+          try {
+            pages = (await readdir(cacheDir)).filter(name => /^page-\d+\.md$/.test(name))
+          } catch {
+            pages = []
+          }
+          if (pages.length === 0) {
+            fail(response, 404, 'no-cache', '还没有可复用的逐页译文，请先翻译这一章')
+            return
+          }
+          const outPath = join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`)
+          // This is an approximation built from cached text, so the overlay it
+          // replaces stays next to it as `.bak` instead of just vanishing.
+          await copyFile(outPath, `${outPath}.bak`).catch(() => {})
+          await runTool(join(config.toolsDir, 'realign_overlay.py'), [source, cacheDir, outPath, config.toolsDir],
+            engineToolEnv(options))
+          sendJson(response, 200, { ok: true, pdf: basename(outPath) })
+        } catch (error) {
+          fail(response, 500, 'realign-overlay-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/rebuild-translated`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const cacheDir = chapterCacheDir(library, body.book, body.code)
+          let pages = []
+          try {
+            pages = (await readdir(cacheDir)).filter(name => /^page-\d+\.md$/.test(name)).sort()
+          } catch {
+            pages = []
+          }
+          if (pages.length === 0) {
+            fail(response, 404, 'no-cache', '还没有可复用的逐页译文，请先翻译这一章')
+            return
+          }
+          const outPath = join(dirname(source), `${basename(source, '.pdf')}_translated.pdf`)
+          // Re-render only when the renderer (or its engine) changed: the marker
+          // keeps re-opening bilingual mode from spending seconds in a compiler.
+          const renderTag = `${PLUGIN_VERSION}-${typeof options.overlayName === 'string' && options.overlayName.includes('typst') ? 'typst' : 'latex'}`
+          const marker = join(cacheDir, '.render-version')
+          let rendered = ''
+          try {
+            rendered = (await readFile(marker, 'utf8')).trim()
+          } catch {
+            rendered = ''
+          }
+          if (rendered === renderTag) {
+            sendJson(response, 200, { ok: true, skipped: true, pdf: basename(outPath) })
+            return
+          }
+          const chunks = []
+          for (const name of pages) chunks.push(await readFile(join(cacheDir, name), 'utf8'))
+          // Render on the source's own paper size: bilingual columns then look
+          // like one book instead of "chapter page next to an A4 sheet".
+          let paper = ''
+          try {
+            const sizes = JSON.parse(await toolOutput(join(config.toolsDir, 'pdf_pagesizes.py'), [source]))
+            const size = Array.isArray(sizes) ? sizes[0] : null
+            if (Array.isArray(size) && size.length === 2) paper = `${size[0] / 72},${size[1] / 72}`
+          } catch {
+            paper = ''
+          }
+          const draft = join(cacheDir, `.render-${renderTag}.md`)
+          await writeFile(draft, chunks.join('\n\n\\newpage\n\n'), 'utf8')
+          try {
+            await renderMarkdown(
+              options.md2texScript,
+              draft,
+              outPath,
+              {
+                ...engineToolEnv(options),
+                // No generated heading: the pages carry the book's own one.
+                MATH_DESK_NO_TITLE: '1',
+                ...(paper === '' ? {} : { MATH_DESK_PAPER: paper }),
+              }
+            )
+          } finally {
+            await unlink(draft).catch(() => {})
+          }
+          await writeFile(marker, renderTag, 'utf8').catch(() => {})
+          sendJson(response, 200, { ok: true, pdf: basename(outPath) })
+        } catch (error) {
+          fail(response, 500, 'rebuild-translated-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/translate-page`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request, 16 * 1024 * 1024)
+          const image = typeof body.image === 'string' ? body.image : ''
+          if (!image.startsWith('data:image/')) {
+            fail(response, 400, 'bad-image', '缺少页面图片')
+            return
+          }
+          if (image.length > 24 * 1024 * 1024) {
+            fail(response, 413, 'image-too-large', '页面图片过大，请降低渲染倍率')
+            return
+          }
+          const decoded = imageBytesOf(image)
+          if (decoded === null) {
+            fail(response, 400, 'bad-image', '页面图片格式不支持（需要 PNG/JPEG/WebP）')
+            return
+          }
+          const target = body.target === 'zh' ? 'zh' : 'en'
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const dir = dirname(source)
+          const name = basename(source)
+          let ai
+          try {
+            ai = await aiFor(body.ai)
+          } catch (error) {
+            if (answerAiFailure(response, error)) return
+            throw error
+          }
+          const imageRef = await ai.image(decoded.data, decoded.mediaType)
+          const markdown = await translatePage({ chat: ai.chat, image: imageRef, target })
+          if (body.mdOnly === true) {
+            sendJson(response, 200, { ok: true, md: markdown })
+            return
+          }
+          const mdPath = join(dir, `.translate-${Date.now()}.md`)
+          await writeFile(mdPath, markdown, 'utf8')
+          const out = join(dir, `${name.slice(0, name.length - 4)}_translated.pdf`)
+          try {
+            // The translated page keeps the book's own chapter heading; a
+            // generated one would print the temp file name above it.
+            await renderMarkdown(options.md2texScript, mdPath, out, { ...engineToolEnv(options), MATH_DESK_NO_TITLE: '1' })
+          } finally {
+            await unlink(mdPath).catch(() => {})
+          }
+          sendJson(response, 200, { ok: true, pdf: basename(out) })
+        } catch (error) {
+          fail(response, 502, 'translate-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/translate-render`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request, 32 * 1024 * 1024)
+          const markdown = typeof body.md === 'string' ? body.md : ''
+          if (markdown.trim() === '') {
+            fail(response, 400, 'bad-markdown', '译文内容为空')
+            return
+          }
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const dir = dirname(source)
+          const name = basename(source)
+          const mdPath = join(dir, `.translate-${Date.now()}.md`)
+          await writeFile(mdPath, markdown, 'utf8')
+          const out = join(dir, `${name.slice(0, name.length - 4)}_translated.pdf`)
+          try {
+            await renderMarkdown(options.md2texScript, mdPath, out, { ...engineToolEnv(options), MATH_DESK_NO_TITLE: '1' })
+          } finally {
+            await unlink(mdPath).catch(() => {})
+          }
+          sendJson(response, 200, { ok: true, pdf: basename(out) })
+        } catch (error) {
+          fail(response, 502, 'translate-render-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/translated-info`,
+      async handler(request, response, url) {
+        try {
+          const book = url.searchParams.get('book') ?? ''
+          const name = basename(url.searchParams.get('name') ?? '')
+          if (!/\.pdf$/i.test(name)) {
+            sendJson(response, 200, { ok: true, exists: false })
+            return
+          }
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, book, url.searchParams.get('code') ?? '')
+          if (source === null) {
+            sendJson(response, 200, { ok: true, exists: false })
+            return
+          }
+          const out = join(dirname(source), `${name.slice(0, name.length - 4)}_translated.pdf`)
+          let exists = false
+          try {
+            await stat(out)
+            exists = true
+          } catch {
+            exists = false
+          }
+          sendJson(response, 200, { ok: true, exists, pdf: basename(out) })
+        } catch (error) {
+          fail(response, 500, 'translated-info-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+  ]
+}

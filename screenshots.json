@@ -1,15 +1,14 @@
 [
   "assets/screenshot-hero.jpg",
   "assets/screenshot-shelf.jpg",
-  "assets/screenshot-reader.jpg",
-  "assets/screenshot-canvas.jpg",
+  "assets/screenshot-achievement.jpg",
   "assets/screenshot-qa.jpg",
-  "assets/screenshot-questions.jpg",
-  "assets/screenshot-settings-mode.jpg",
+  "assets/screenshot-reader.jpg",
   "assets/screenshot-bilingual.jpg",
-  "assets/screenshot-overlay.jpg",
-  "assets/screenshot-attachments.jpg",
-  "assets/screenshot-settings-reading.jpg",
-  "assets/screenshot-settings-data.jpg",
-  "assets/screenshot-settings-env.jpg"
+  "assets/screenshot-invert.jpg",
+  "assets/screenshot-split.jpg",
+  "assets/screenshot-problems.jpg",
+  "assets/screenshot-nested.jpg",
+  "assets/screenshot-qa-chat.jpg",
+  "assets/screenshot-empty.jpg"
 ]

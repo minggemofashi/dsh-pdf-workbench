@@ -100,7 +100,7 @@ function isSegment(value) {
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
  */
-function isFileName(value) {
+export function isFileName(value) {
   return typeof value === 'string' && FILE_NAME.test(value) && value !== '.' && value !== '..' && basename(value) === value
 }
 

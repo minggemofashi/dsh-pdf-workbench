@@ -1,0 +1,512 @@
+/**
+ * The diagnostics drawer: one row per chapter (pages, sessions, attachments,
+ * artifacts), the sheet that lists a book's chapters, and the footer that says
+ * how the catalog was obtained.
+ * @module dsh-pdf-workbench/client/features/env/diagnostics
+ */
+
+import { ChapterArtifacts } from '../artifacts/artifacts.js'
+import { readStoredPage } from '../reader/state.js'
+import { ChapterSessions } from '../sessions/dialogs.js'
+import { request } from '../../shared/api.js'
+import { bookPageTotal } from '../../shared/books.js'
+import { KitButton, KitModal } from '../../shared/kit.js'
+import { format, translate } from '../../shared/locale.js'
+import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
+
+    /**
+     * Count the sessions grouped under one chapter.
+     * @param {{ extract?: object[], qa?: object[], exercise?: object[] } | undefined} groups - chapter groups.
+     * @returns {number} the session count.
+     */
+    function sessionCount(groups) {
+      if (groups === undefined) return 0
+      return ALL_MODES.reduce((sum, mode) => sum + (Array.isArray(groups[mode]) ? groups[mode].length : 0), 0)
+    }
+
+    /**
+     * One chapter row plus its expanded detail.
+     * @param {{ bookId: string, bookTitle: string, chapter: object, open: boolean, groups: object | undefined, artifacts: object | undefined, counts: object | undefined, cache: object | undefined, creatingMode: string, createError: string, errorSession: string | null, loaded: boolean, available: boolean, onClick: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onLoadCache: Function, onRebuildCache: Function, onCopyPath: Function, registerRef: Function, registerFileRef: Function }} props - chapter state and handlers.
+     * @returns {import('react').ReactElement} the row.
+     */
+    /** Which inline view an attachment name gets in the drawer. */
+    function attachmentKindOf(name) {
+      const extension = String(name).toLowerCase().split('.').pop() ?? ''
+      if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'avif'].includes(extension)) return 'image'
+      if (extension === 'pdf') return 'pdf'
+      if (['md', 'markdown', 'txt', 'json', 'csv', 'tex', 'log'].includes(extension)) return 'text'
+      return 'other'
+    }
+
+    /**
+     * One attachment in a drawer: pictures and PDFs render in place, small text
+     * files are read as text, anything else points at the browser. The official
+     * right column only accepts `dsh-resource://file/session/<sid>/<rel>` while a
+     * conversation is mounted, and the chapter panel is a plugin page with no
+     * session, so this drawer is the reachable preview (C-06).
+     * @param {{ name: string, url: string, onClose: Function }} props - the file, its same-origin URL and the close handler.
+     * @returns {import('react').ReactElement} the drawer.
+     */
+    function AttachmentPreview(props) {
+      const kind = attachmentKindOf(props.name)
+      const [text, setText] = useState(null)
+      const [failed, setFailed] = useState(false)
+      useEffect(() => {
+        if (kind !== 'text') return undefined
+        let cancelled = false
+        void fetch(props.url, { credentials: 'same-origin' })
+          .then(response => (response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`))))
+          .then(body => {
+            if (!cancelled) setText(body.slice(0, 200000))
+          })
+          .catch(() => {
+            if (!cancelled) setFailed(true)
+          })
+        return () => { cancelled = true }
+      }, [kind, props.url])
+      const body = kind === 'image'
+        ? h('img', { className: 'md-attach-image', src: props.url, alt: props.name })
+        : kind === 'pdf'
+          ? h('iframe', { className: 'md-attach-frame', src: props.url, title: props.name })
+          : kind === 'text'
+            ? (failed
+              ? h('p', { className: 'md-alert-text', role: 'alert' }, format('attachPreviewFailed'))
+              : text === null
+                ? h('p', { className: 'md-shelf-sub', role: 'status' }, format('attachPreviewLoading'))
+                : h('pre', { className: 'md-attach-text' }, text))
+            : h('p', { className: 'md-shelf-sub' }, format('attachNoPreview'))
+      return h(KitModal, {
+        title: `${format('attachPreview')} · ${props.name}`,
+        onClose: props.onClose,
+        className: 'md-attach-modal',
+        children: body,
+        footer: [
+          h('a', {
+            key: 'open',
+            className: 'md-btn md-btn-small',
+            href: props.url,
+            target: '_blank',
+            rel: 'noreferrer',
+          }, format('attachOpenTab')),
+          h(KitButton, { key: 'close', variant: 'ghost', onClick: props.onClose }, format('previewClose')),
+        ],
+      })
+    }
+
+    function ChapterRow(props) {
+      const chapter = props.chapter
+      const [sessionsOpen, setSessionsOpen] = useState(false)
+      const [translatedPdf, setTranslatedPdf] = useState('')
+      // Where the reader last stopped in this chapter; no record means no hint.
+      const lastPage = readStoredPage(props.bookId, chapter.code)
+      // Attachments: listed once per open, then refreshed after an upload or
+      // delete. The file is read in the browser and copied by the Host.
+      const [attachments, setAttachments] = useState(null)
+      const [attachBusy, setAttachBusy] = useState(false)
+      // The attachment whose drawer is open; null means closed.
+      const [attachPreview, setAttachPreview] = useState(null)
+      const attachInput = useRef(null)
+      const reloadAttachments = () => setAttachments(null)
+      useEffect(() => {
+        if (!props.open || attachments !== null) return undefined
+        let cancelled = false
+        request('GET', `attachments?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(chapter.code)}`)
+          .then(payload => {
+            if (!cancelled) setAttachments(Array.isArray(payload.items) ? payload.items : [])
+          })
+          .catch(() => {
+            if (!cancelled) setAttachments([])
+          })
+        return () => { cancelled = true }
+      }, [props.open, attachments, props.bookId, chapter.code])
+      const uploadAttachment = async event => {
+        const file = event.target.files !== undefined && event.target.files.length > 0 ? event.target.files[0] : null
+        event.target.value = ''
+        if (file === null || file === undefined) return
+        if (file.size > 50 * 1024 * 1024) {
+          window.alert(format('attachTooLarge'))
+          return
+        }
+        setAttachBusy(true)
+        try {
+          const data = await new Promise((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => {
+              const result = String(reader.result ?? '')
+              resolve(result.slice(result.indexOf(',') + 1))
+            }
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(file)
+          })
+          await request('POST', 'attachments', { book: props.bookId, code: chapter.code, name: file.name, data })
+          reloadAttachments()
+        } catch (error) {
+          window.alert(`${format('attachFailed')} (${error !== null && error !== undefined && error.message ? error.message : String(error)})`)
+        } finally {
+          setAttachBusy(false)
+        }
+      }
+      const deleteAttachment = async name => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+          && !window.confirm(format('attachDeleteConfirm'))) return
+        try {
+          await request('POST', 'attachments/remove', { book: props.bookId, code: chapter.code, name })
+          reloadAttachments()
+        } catch (error) {
+          window.alert(`${format('attachFailed')} (${error !== null && error !== undefined && error.message ? error.message : String(error)})`)
+        }
+      }
+      const attachmentUrl = name => `/pdfdesk/attachments/file?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(chapter.code)}&name=${encodeURIComponent(name)}`
+      useEffect(() => {
+        if (!props.open || chapter.file === '') {
+          setTranslatedPdf('')
+          return undefined
+        }
+        let cancelled = false
+        request('GET', `translated-info?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(chapter.code)}&name=${encodeURIComponent(`${chapter.file}.pdf`)}`)
+          .then(payload => {
+            if (!cancelled && payload !== null && payload.exists === true) setTranslatedPdf(String(payload.pdf))
+          })
+          .catch(() => {})
+        return () => {
+          cancelled = true
+        }
+      }, [props.open, chapter.file, props.bookId])
+      const open = props.open
+      const detailId = `md-detail-${encodeURIComponent(props.bookId)}-${chapter.code}`
+      const kindKey = chapter.kind !== undefined && chapter.kind !== 'chapter' ? `kind.${chapter.kind}` : ''
+      const kindText = kindKey !== '' && translate(kindKey) !== kindKey ? format(kindKey) : ''
+      const count = sessionCount(props.groups)
+      const loadedFiles = props.artifacts !== undefined && Array.isArray(props.artifacts.items) ? props.artifacts.items.length : undefined
+      const counted = props.counts !== undefined && typeof props.counts === 'object' ? props.counts[chapter.code] : undefined
+      const files = loadedFiles === undefined ? (typeof counted?.n === 'number' ? counted.n : 0) : loadedFiles
+      const filesMore = loadedFiles === undefined ? counted?.truncated === true : props.artifacts.truncated === true
+      const counts = [
+        count === 0 ? '' : format('sessionsCount', { n: count }),
+        files === 0 ? '' : format(filesMore ? 'filesCountPlus' : 'filesCount', { n: files }),
+      ].filter(Boolean).join(' · ')
+      return h('li', { className: 'md-chapter', 'data-open': open ? 'true' : undefined },
+        h(KitButton, {
+          type: 'button',
+          className: 'md-row',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-controls': open ? detailId : undefined,
+          ref: node => props.registerRef(chapter.code, node),
+          onClick: event => props.onClick(event, chapter),
+        },
+          h('span', { className: 'md-code' }, chapter.code),
+          h('span', { className: 'md-ch-title' }, chapter.title === '' ? format('untitled', { code: chapter.code }) : chapter.title),
+          counts === '' ? null : h('span', { className: 'md-session-count' }, counts),
+          kindText === '' ? null : h('span', { className: 'md-kind' }, kindText),
+          chapter.pages === '' ? null : h('span', { className: 'md-pages' }, format('pages', { range: chapter.pages })),
+          lastPage === null || lastPage <= 1
+            ? null
+            : h('span', { className: 'md-last-page', title: format('lastPageHint') }, format('lastPageAt', { n: lastPage })),
+          h('span', { className: 'md-chevron', 'aria-hidden': true })
+        ),
+        open ? h('div', { className: 'md-detail', id: detailId },
+          chapter.file === '' ? null : h('div', { className: 'md-detail-line' },
+            h('span', { className: 'md-detail-key' }, format('pdfLabel')),
+            h('span', { className: 'md-detail-value' }, `${chapter.file}.pdf`),
+            typeof chapter.pdfPath === 'string' && chapter.pdfPath !== ''
+              ? h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                title: chapter.pdfPath,
+                onClick: () => props.onCopyPath(chapter.pdfPath),
+              }, format('copyPath'))
+              : null,
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-detail-open',
+              onClick: () => props.onOpenPdf(chapter),
+            }, format('openPdf'))
+          ),
+          translatedPdf === '' ? null : h('div', { className: 'md-detail-line' },
+            h('span', { className: 'md-detail-key' }, format('translatedLabel')),
+            h('span', { className: 'md-detail-value' }, translatedPdf),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-detail-open',
+              onClick: () => props.onOpenPdf(chapter, 'translated'),
+            }, format('openPdf')),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small',
+              onClick: async () => {
+                if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+                  && !window.confirm(format('translatedDeleteConfirm'))) return
+                try {
+                  await request('POST', 'trash-translated', { book: props.bookId, code: chapter.code, name: `${chapter.file}.pdf` })
+                  setTranslatedPdf('')
+                } catch (error) {
+                  window.alert(error !== null && error !== undefined && error.message ? error.message : String(error))
+                }
+              },
+            }, format('translatedDelete'))
+          ),
+          h('div', { className: 'md-detail-line md-attach-line' },
+            h('span', { className: 'md-detail-key' }, format('attachLabel')),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small',
+              disabled: attachBusy,
+              title: format('attachHint'),
+              onClick: () => { if (attachInput.current !== null) attachInput.current.click() },
+            }, format('attachAdd')),
+            attachments === null
+              ? null
+              : attachments.length === 0
+                ? h('span', { className: 'md-shelf-sub' }, format('attachEmpty'))
+                : attachments.map(item => h('span', { key: item.name, className: 'md-attach-item' },
+                  h('button', {
+                    type: 'button',
+                    className: 'md-attach-link',
+                    title: `${item.name} · ${format('attachPreviewHint')}`,
+                    'aria-label': `${format('attachPreview')}：${item.name}`,
+                    onClick: () => setAttachPreview(item),
+                  }, item.name),
+                  h('button', {
+                    type: 'button', className: 'md-attach-del',
+                    title: format('attachDelete'),
+                    onClick: () => deleteAttachment(item.name),
+                  }, '×')
+                )),
+            attachPreview === null
+              ? null
+              : h(AttachmentPreview, {
+                key: attachPreview.name,
+                name: attachPreview.name,
+                url: attachmentUrl(attachPreview.name),
+                onClose: () => setAttachPreview(null),
+              })
+          ),
+          h('input', {
+            ref: attachInput,
+            type: 'file',
+            accept: '.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.ppt,.pptx',
+            style: { display: 'none' },
+            onChange: uploadAttachment,
+          }),
+          lastPage === null
+            ? null
+            : h('div', { className: 'md-detail-line' },
+              h('span', { className: 'md-detail-key' }, format('lastPageLabel')),
+              h('span', { className: 'md-detail-value' }, format('lastPageAt', { n: lastPage })),
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                title: format('lastPageHint'),
+                onClick: () => props.onOpenPdf(chapter),
+              }, format('lastPageResume'))
+            ),
+          h('div', {
+            className: 'md-sessions-wrap',
+            'data-collapsed': sessionsOpen ? 'false' : 'true',
+          }, h(ChapterSessions, {
+            bookId: props.bookId,
+            onOpenQuestion: question => props.onOpenQuestion(chapter, question),
+            open: sessionsOpen,
+            onToggle: () => setSessionsOpen(value => !value),
+            chapter,
+            modes: sessionModesFor(typeof props.workflow === 'string' ? props.workflow : (props.mathMode === true ? 'math' : '')),
+            groups: props.groups,
+            creatingMode: props.creatingMode,
+            loaded: props.loaded,
+            available: props.available,
+            error: props.createError,
+            errorSession: props.errorSession,
+            renaming: props.renaming,
+            onNewSession: props.onNewSession,
+            onOpenSession: props.onOpenSession,
+            onArchiveSession: props.onArchiveSession,
+            onRetryRename: props.onRetryRename,
+            onDigest: props.onDigest,
+            onImport: props.onImport,
+            onUnlink: props.onUnlink,
+            onStartRename: props.onStartRename,
+            onRenameInput: props.onRenameInput,
+            onCommitRename: props.onCommitRename,
+            onCancelRename: props.onCancelRename,
+          })),
+          h(ChapterArtifacts, {
+            bookId: props.bookId,
+            bookTitle: props.bookTitle,
+            chapter,
+            code: chapter.code,
+            sessionIndex: props.sessionIndex,
+            canRender: props.canRender,
+            mathMode: props.mathMode,
+            onEnvRequired: props.onEnvRequired,
+            onArtifactSession: props.onArtifactSession,
+            allowNonPdfDelete: props.allowNonPdfDelete,
+            onOpenSession: props.onOpenSession,
+            state: props.artifacts,
+            onOpen: item => props.onOpenArtifact(chapter, item),
+            onRetry: props.onRetryArtifacts,
+            onReload: props.onReloadArtifacts,
+            onRender: (item, code) => props.onRenderArtifact(item, code),
+            onPrint: (item, code) => props.onPrint(item, code),
+            onTrashArtifact: (item, code) => props.onTrashArtifact(item, code),
+            onReveal: (item, code) => props.onRevealArtifact(item, code),
+            onCopyPath: props.onCopyPath,
+            registerRef: props.registerFileRef,
+          })
+        ) : null
+      )
+    }
+
+    /**
+     * One book's chapter list.
+     * @param {{ book: object, expanded: string[], sessionIndex: object, artifacts: object, counts: object, caches: object, onLoadCache: Function, onRebuildCache: Function, creatingKey: string, creatingMode: string, createError: object | null, onClickRow: Function, onOpenPdf: Function, onNewSession: Function, onOpenSession: Function, onRetryRename: Function, onOpenArtifact: Function, onRetryArtifacts: Function, onReloadArtifacts: Function, onCopyPath: Function, registerChapterRef: Function, registerFileRef: Function }} props - book, expanded codes, session and artifact state, handlers.
+     * @returns {import('react').ReactElement} the book sheet.
+     */
+    function BookSheet(props) {
+      const book = props.book
+      const chapters = Array.isArray(book.chapters) ? book.chapters : []
+      // A 300-chapter book used to mount every row (with its observers) at once.
+      // Render a window and grow it when the sentinel comes near the viewport.
+      const WINDOW = 40
+      const [visible, setVisible] = useState(WINDOW)
+      const sentinel = useRef(null)
+      useEffect(() => { setVisible(WINDOW) }, [book.id])
+      useEffect(() => {
+        const node = sentinel.current
+        if (node === null || typeof IntersectionObserver !== 'function' || visible >= chapters.length) return undefined
+        const observer = new IntersectionObserver(entries => {
+          if (entries.some(entry => entry.isIntersecting)) {
+            setVisible(count => Math.min(chapters.length, count + WINDOW))
+          }
+        }, { rootMargin: '600px 0px' })
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [visible, chapters.length, book.id])
+      const shown = chapters.slice(0, visible)
+      const pageTotal = bookPageTotal(book)
+      const errorForChapter = chapter => props.createError !== null
+        && props.createError.bookId === book.id
+        && props.createError.code === chapter.code
+        ? props.createError
+        : null
+      return h('div', { className: 'md-book' },
+        h('div', { className: 'md-book-head' },
+          h('h2', { className: 'md-book-title', tabIndex: -1, ref: props.headingRef }, book.title),
+          h('div', { className: 'md-book-meta' },
+            book.author === '' ? null : h('span', { className: 'md-book-author' }, book.author),
+            h('span', { className: 'md-book-count' }, format('chapters', { n: chapters.length })),
+            pageTotal > 0 ? h('span', { className: 'md-book-pages' }, format('pages', { range: String(pageTotal) })) : null,
+            book.whole === true && typeof props.onSplit === 'function'
+              ? h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                title: format('splitHint'),
+                onClick: () => props.onSplit(book),
+              }, format('splitButton'))
+              : null
+          )
+        ),
+        chapters.length === 0
+          ? h('div', { className: 'md-empty' }, h('div', { className: 'md-empty-title' }, format('bookEmpty')))
+          : h('ul', { className: 'md-chapters' },
+            shown.map(chapter => {
+              const key = `${book.id}|${chapter.code}`
+              const error = errorForChapter(chapter)
+              return h(ChapterRow, {
+                key: chapter.code,
+                bookId: book.id,
+                bookTitle: book.title,
+                chapter,
+                open: props.expanded.includes(chapter.code),
+                groups: props.sessionIndex.byChapter.get(key),
+                sessionIndex: props.sessionIndex,
+                onArtifactSession: props.onArtifactSession,
+                canRender: props.canRender,
+                mathMode: props.mathMode,
+                onEnvRequired: props.onEnvRequired,
+                allowNonPdfDelete: props.allowNonPdfDelete,
+                artifacts: props.artifacts[key],
+                counts: props.counts,
+                onOpenQuestion: props.onOpenQuestion,
+                creatingMode: props.creatingKey === key ? props.creatingMode : '',
+                createError: error === null ? '' : error.message,
+                errorSession: error !== null && typeof error.sessionId === 'string' ? error.sessionId : null,
+                loaded: props.sessionIndex.loaded,
+                available: props.sessionAvailable,
+                onClick: props.onClickRow,
+                onOpenPdf: props.onOpenPdf,
+                onNewSession: props.onNewSession,
+                onOpenSession: props.onOpenSession,
+                onArchiveSession: props.onArchiveSession,
+                onRetryRename: props.onRetryRename,
+                onDigest: props.onDigest,
+                onOpenArtifact: props.onOpenArtifact,
+                onRenderArtifact: props.onRenderArtifact,
+                onTrashArtifact: props.onTrashArtifact,
+                onRevealArtifact: props.onRevealArtifact,
+                onPrint: props.onPrint,
+                onRetryArtifacts: props.onRetryArtifacts,
+                onReloadArtifacts: props.onReloadArtifacts,
+                onCopyPath: props.onCopyPath,
+                renaming: props.renaming === null || props.renaming === undefined
+                  ? null
+                  : props.renaming.bookId === book.id && props.renaming.code === chapter.code
+                    ? props.renaming
+                    : null,
+                onImport: props.onImport,
+                onUnlink: props.onUnlink,
+                onStartRename: props.onStartRename,
+                onRenameInput: props.onRenameInput,
+                onCommitRename: props.onCommitRename,
+                onCancelRename: props.onCancelRename,
+                registerRef: props.registerChapterRef,
+                registerFileRef: props.registerFileRef,
+              })
+            }),
+            visible < chapters.length
+              ? h('li', { key: '__more', className: 'md-chapters-more', ref: sentinel },
+                h(KitButton, {
+                  type: 'button',
+                  className: 'md-btn md-btn-small',
+                  onClick: () => setVisible(count => Math.min(chapters.length, count + WINDOW)),
+                }, format('chaptersMore', { n: chapters.length - visible })))
+              : null
+          )
+      )
+    }
+
+    /**
+     * Footer diagnostics: how the catalog was obtained, what was skipped, where
+     * sessions are created, the book-id legend, and titles that matched nothing.
+     * @param {{ catalog: object, books: object[], unresolved: number }} props - catalog, rows, unmatched titles.
+     * @returns {import('react').ReactElement} the footer.
+     */
+    function Diagnostics(props) {
+      const catalog = props.catalog
+      const lines = []
+      lines.push(catalog.source === 'index.json' ? format('sourceIndex') : format('sourceScan'))
+      if (catalog.indexIgnored) lines.push(format('indexIgnored'))
+      lines.push(format('libraryAt', { dir: catalog.libraryDir }))
+      if (typeof catalog.artifactDir === 'string' && catalog.artifactDir !== '') {
+        lines.push(format('artifactAt', { dir: catalog.artifactDir }))
+      }
+      if (catalog.target.cwd !== '') lines.push(format('sessionTarget', { dir: catalog.target.cwd }))
+      for (const book of props.books) {
+        if (typeof book.unparsed === 'number' && book.unparsed > 0) {
+          lines.push(format('bookUnparsed', { title: book.title, n: book.unparsed }))
+        }
+      }
+      for (const item of catalog.skipped) lines.push(format('skipped', { dir: item.dir, n: item.pdfCount }))
+      const legend = props.books
+        .filter(book => book.id !== book.title)
+        .map(book => `${book.id} = ${book.title}`)
+        .join('；')
+      if (legend !== '') lines.push(format('titleLegend', { pairs: legend }))
+      for (const warning of catalog.warnings) lines.push(warning)
+      if (props.unresolved > 0) lines.push(format('sessionUnresolved', { n: props.unresolved }))
+      return h('div', { className: 'md-diag' },
+        lines.map((line, index) => h('p', { key: index, className: 'md-diag-line' }, line))
+      )
+    }
+
+export {
+  sessionCount,
+  attachmentKindOf,
+  AttachmentPreview,
+  ChapterRow,
+  BookSheet,
+  Diagnostics,
+}

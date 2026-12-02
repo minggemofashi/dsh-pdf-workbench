@@ -26,6 +26,34 @@ import {
 export const BASE_READY_PROMPT = '通读本章全文，只回复 READY，不要回答问题，不要输出摘要。'
 
 /**
+ * The `turn/end` reason of one log event. The event carries its payload under
+ * `data` (SessionEvent), but older fixtures and projections flatten it, so both
+ * shapes are read.
+ * @param {object} event - a raw log event.
+ * @returns {string} the reason kind, or '' when the event has none.
+ */
+export function turnEndKind(event) {
+  if (event === null || typeof event !== 'object') return ''
+  const data = event.data !== null && typeof event.data === 'object' ? event.data : null
+  const reason = data !== null && data.reason !== undefined ? data.reason : event.reason
+  return reason !== null && typeof reason === 'object' && typeof reason.kind === 'string' ? reason.kind : ''
+}
+
+/**
+ * The error message of a failed `turn/end`, when it has one.
+ * @param {object} event - a raw log event.
+ * @returns {string} the message, or a generic fallback.
+ */
+export function turnEndMessage(event) {
+  const data = event !== null && typeof event === 'object' && event.data !== null && typeof event.data === 'object' ? event.data : null
+  const reason = data !== null && data.reason !== undefined ? data.reason : (event !== null && typeof event === 'object' ? event.reason : undefined)
+  const error = reason !== null && typeof reason === 'object' ? reason.error : undefined
+  return error !== null && typeof error === 'object' && typeof error.message === 'string' && error.message !== ''
+    ? error.message
+    : '基础会话通读失败'
+}
+
+/**
  * The seq a branch may fork at: the end boundary of the last completed turn.
  * The running version returns `{ openTurnStartSeq, lastStepStartSeq,
  * lastStepBoundary: { kind: 'end', seq }, lastTurn }`; an open turn has no end
@@ -43,13 +71,17 @@ export function boundarySeq(boundary) {
 
 /**
  * The prompt for the hidden base session: read the extracted file, nothing else.
+ * The path is the whole point of this turn — a prompt without it reads as
+ * "请" and the model answers READY without opening the chapter, which is how
+ * every branch used to inherit an empty prefix.
  * @param {{ textPath: string, bookTitle?: string, chapterTitle?: string }} input - the chapter and its text file.
  * @returns {string} the prompt.
  */
 export function baseReadPrompt(input) {
   const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
-  const head = title === '' ? '请' : `请先读《${title}》的章节全文文件：${input.textPath}。`
-  return `${head}\n${BASE_READY_PROMPT}`
+  const path = typeof input.textPath === 'string' ? input.textPath : ''
+  const what = title === '' ? '这一章' : `《${title}》`
+  return `请先读${what}的章节全文文件：${path}。\n${BASE_READY_PROMPT}`
 }
 
 /**
@@ -59,7 +91,10 @@ export function baseReadPrompt(input) {
  *   cwd: string, pdf: { size: number, mtimeMs: number }, textPath: string,
  *   createMessage: (text: string) => object, newId: () => string,
  *   archive?: (id: string) => Promise<void>, bookTitle?: string, chapterTitle?: string,
- * }} options - the services and the chapter identity.
+ *   agentOptions: { provider: string, model: string },
+ * }} options - the services, the chapter identity and the model the base runs on.
+ *   Rejects with `no-model` when no selection is given and with `base-failed` /
+ *   `no-boundary` when the read turn did not complete, so a broken base is never recorded.
  * @returns {Promise<{ manifest: object, created: boolean, sessionId: string }>} the map and the base id.
  */
 export async function ensureBaseSession(options) {
@@ -69,37 +104,77 @@ export async function ensureBaseSession(options) {
     return { manifest: existing, created: false, sessionId: existing.base.id }
   }
   if (existing !== null) await staleChapterSessions(libraryDir, book, code)
-  const id = options.newId()
-  const handle = await agents.create({ sessionId: id, meta: { cwd: options.cwd } })
-  const agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
-  const prompt = baseReadPrompt({ textPath: options.textPath ?? chapterTextPath(libraryDir, book, code), bookTitle: options.bookTitle, chapterTitle: options.chapterTitle })
-  agent.followup(options.createMessage(prompt))
-  await agent.whenIdle()
-  const boundary = agents.turnBoundaryOf(agent.session ?? agent)
-  let atSeq = options.atSeqOf(boundary)
-  // `lastStepBoundary` can end a step rather than the turn; a branch may only
-  // fork at a closed turn, so prefer the log's last `turn/end` when readable.
-  if (options.sessionQuery !== undefined && typeof options.sessionQuery.readSession === 'function') {
-    try {
-      const snapshot = await options.sessionQuery.readSession(id)
-      const ends = Array.isArray(snapshot.events) ? snapshot.events.filter(event => event.type === 'turn/end' && Number.isFinite(event.seq)) : []
-      if (ends.length > 0) atSeq = Math.max(...ends.map(event => Number(event.seq)))
-    } catch {
-      // Keep the boundary value; the branch step will reject an open turn.
-    }
+  const agentOptions = options.agentOptions
+  if (agentOptions === null || typeof agentOptions !== 'object'
+    || typeof agentOptions.provider !== 'string' || agentOptions.provider === ''
+    || typeof agentOptions.model !== 'string' || agentOptions.model === '') {
+    // Without a model the agent would answer with an error turn, and the fork
+    // would inherit that error instead of the chapter. Refuse before creating.
+    throw Object.assign(new Error('基础会话缺少默认模型（provider/model）'), { code: 'no-model' })
   }
-  if (!Number.isFinite(atSeq) || atSeq < 1) throw Object.assign(new Error('基础会话没有可用的轮次边界'), { code: 'no-boundary' })
-  const manifest = withBaseSession(null, { id, atSeq }, pdf)
-  await writeChapterSessions(libraryDir, book, code, manifest)
+  const id = options.newId()
+  const handle = await agents.create({ sessionId: id, meta: { cwd: options.cwd }, agentOptions })
+  const agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
   const archive = typeof options.archive === 'function'
     ? options.archive
     : options.workspace !== undefined && typeof options.workspace.archiveSession === 'function'
       ? (sessionId) => options.workspace.archiveSession(sessionId, { stopActivity: true })
       : null
+  // Disposing keeps the persisted log readable for forks; the base is never
+  // handed to the UI, so a failure has to clean up the same way.
+  const dispose = async () => {
+    if (handle === null || handle === undefined || typeof handle.dispose !== 'function') return
+    try {
+      await handle.dispose()
+    } catch {
+      // Already gone.
+    }
+  }
+  const prompt = baseReadPrompt({ textPath: options.textPath ?? chapterTextPath(libraryDir, book, code), bookTitle: options.bookTitle, chapterTitle: options.chapterTitle })
+  agent.followup(options.createMessage(prompt))
+  await agent.whenIdle()
+  const boundary = agents.turnBoundaryOf(agent.session ?? agent)
+  let atSeq = options.atSeqOf(boundary)
+  let failure = ''
+  // `lastStepBoundary` can end a step rather than the turn; a branch may only
+  // fork at a closed turn, so prefer the log's last `turn/end` when readable.
+  // That same event says whether the read happened: a turn that did not complete
+  // must not become a recorded base.
+  if (options.sessionQuery !== undefined && typeof options.sessionQuery.readSession === 'function') {
+    try {
+      const snapshot = await options.sessionQuery.readSession(id)
+      const events = Array.isArray(snapshot.events) ? snapshot.events : []
+      const ends = events.filter(event => event.type === 'turn/end' && Number.isFinite(event.seq))
+      if (ends.length > 0) {
+        const last = ends.reduce((left, right) => (Number(right.seq) > Number(left.seq) ? right : left))
+        atSeq = Number(last.seq)
+        const kind = turnEndKind(last)
+        if (kind !== '' && kind !== 'completed') {
+          failure = kind === 'error' ? turnEndMessage(last) : `基础会话没有完成（${kind}）`
+        }
+        // A completed turn that never produced a tool result never opened the
+        // chapter: the branch would fork a READY-only prefix with no text.
+        const opened = events.some(event => event.type === 'tool/result'
+          && (event.data === null || event.data === undefined || event.data.error === undefined))
+        if (failure === '' && !opened) failure = '基础会话没有读取章节文件'
+      }
+    } catch {
+      // Keep the boundary value; the branch step will reject an open turn.
+    }
+  }
+  if (failure !== '') {
+    if (archive !== null) await archive(id)
+    await dispose()
+    throw Object.assign(new Error(failure), { code: 'base-failed' })
+  }
+  if (!Number.isFinite(atSeq) || atSeq < 1) {
+    await dispose()
+    throw Object.assign(new Error('基础会话没有可用的轮次边界'), { code: 'no-boundary' })
+  }
+  const manifest = withBaseSession(null, { id, atSeq }, pdf)
+  await writeChapterSessions(libraryDir, book, code, manifest)
   if (archive !== null) await archive(id)
-  // The agent is idle and archived; disposing it leaves the persisted log
-  // readable for forks. The base is never handed to the UI.
-  if (handle !== null && handle !== undefined && typeof handle.dispose === 'function') await handle.dispose()
+  await dispose()
   return { manifest, created: true, sessionId: id }
 }
 

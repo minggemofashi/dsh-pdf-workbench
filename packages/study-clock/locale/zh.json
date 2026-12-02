@@ -1,0 +1,32 @@
+{
+  "meta": {
+    "title": "学习计时",
+    "description": "把阅读变成一段段专注：番茄钟绑定你正在读的书与章，记录净阅读时间。",
+    "detail": "docs/DETAIL.md"
+  },
+  "capsule": {
+    "idle": "开始专注",
+    "expand": "展开",
+    "collapse": "收起"
+  },
+  "panel": {
+    "focusing": "专注中",
+    "resting": "休息中",
+    "paused": "已暂停",
+    "plan": "{{minutes}} 分钟 · 第 {{round}} 个番茄",
+    "reading": "《{{book}}》· {{chapter}} · P.{{page}}",
+    "noReading": "未在阅读",
+    "start": "开始",
+    "pause": "暂停",
+    "resume": "继续",
+    "stop": "结束",
+    "skipRest": "跳过休息",
+    "todayNet": "今日净阅读",
+    "todayPomodoros": "今日番茄",
+    "todayTotal": "今日专注",
+    "streak": "连续",
+    "bookTotal": "本书累计",
+    "placeholder": "—",
+    "skeleton": "骨架版：计时引擎待接入"
+  }
+}

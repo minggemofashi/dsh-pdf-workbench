@@ -1,4 +1,5 @@
 """Render the CRT markdown with LaTeX (XeLaTeX + ctex) into one PDF per chapter."""
+import hashlib
 import json
 import os
 import re
@@ -54,6 +55,7 @@ PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
 \usepackage{fontspec}
 \setCJKmainfont{%s}
 \usepackage{amsmath,amssymb}
+\usepackage{graphicx}
 \usepackage{booktabs,tabularx,array}
 \usepackage{fancyvrb}
 \usepackage{enumitem}
@@ -80,6 +82,100 @@ def escape(text):
 MATH = re.compile(r"(\$\$.*?\$\$|\$[^$]+?\$)", re.S)
 
 
+def warn(message):
+    """降级都不会静默：一律带 `warning:` 打到 stderr（与 md2typst 对齐）。"""
+    print("warning: " + str(message), file=sys.stderr, flush=True)
+
+
+# 一张图：`![图注](路径 "可选 title")`。整行只有它时排成 figure，混在行里时排成
+# 行内 \includegraphics（宽 50%）。
+IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+IMAGE_LINE_RE = re.compile(r"^\s*" + IMAGE_RE.pattern + r"\s*$")
+# 整章渲染时由 CLI 设置；overlay / 单块渲染留空，图片退回「只排图注」的老行为。
+SOURCE_DIR = ""
+MEDIA_DIR = ""
+
+
+def image_embedding_path(src):
+    """把 markdown 里的图片地址解析成本机文件；解析不了返回 None（只排图注）。"""
+    raw = (src or "").strip()
+    if raw == "":
+        return None
+    if raw.lower().startswith(("http://", "https://", "data:")):
+        warn("图片只嵌入本地文件，这一张跳过：%s" % raw[:80])
+        return None
+    if raw.startswith("file://"):
+        raw = raw[7:]
+    path = raw if os.path.isabs(raw) else os.path.join(SOURCE_DIR, raw)
+    path = os.path.normpath(path)
+    if os.path.isfile(path):
+        return path
+    warn("找不到图片，按图注文字排：%s" % raw)
+    return None
+
+
+def rasterize_svg(path):
+    """xelatex 不认 SVG：先用本机工具转成 PDF/PNG；都没有就放弃这张图。"""
+    base = os.path.splitext(path)[0]
+    for tool, command, produced in (
+        ("rsvg-convert", ["rsvg-convert", "-f", "pdf", "-o", base + ".pdf", path], base + ".pdf"),
+        ("inkscape", ["inkscape", path, "--export-type=pdf", "--export-filename=" + base + ".pdf"], base + ".pdf"),
+        ("magick", ["magick", path, base + ".png"], base + ".png"),
+    ):
+        if shutil.which(tool) is None:
+            continue
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode == 0 and os.path.isfile(produced):
+            return produced
+        warn("SVG 转 PDF 失败（%s），这一张按图注文字排" % tool)
+        return None
+    warn("本机没有 SVG 转换工具（rsvg-convert / inkscape / ImageMagick），这一张按图注文字排")
+    return None
+
+
+def copy_image(path):
+    """把图片拷进排版目录，返回写进 .tex 的文件名（内容哈希，天然去重）。"""
+    if os.path.splitext(path)[1].lower() == ".svg":
+        converted = rasterize_svg(path)
+        if converted is None:
+            return None
+        path = converted
+    extension = os.path.splitext(path)[1].lower() or ".png"
+    name = hashlib.sha1(path.encode("utf-8")).hexdigest()[:12] + extension
+    target = os.path.join(MEDIA_DIR, name)
+    if not os.path.isfile(target):
+        shutil.copyfile(path, target)
+    return name
+
+
+def figure_image(alt, src, width="0.9\\linewidth", inline=False):
+    """一张图 -> LaTeX 的 figure（或行内 \\includegraphics）。
+
+    `MEDIA_DIR` 为空（overlay、单块渲染）时保持老行为：只排图注文字。
+    """
+    alt_text = escape(alt.strip()) if alt.strip() else ""
+    if MEDIA_DIR == "":
+        return alt_text
+    path = image_embedding_path(src)
+    if path is None:
+        return alt_text
+    name = copy_image(path)
+    if name is None:
+        return alt_text
+    if inline:
+        return "\\includegraphics[width=0.5\\linewidth]{%s}" % name
+    caption = "\\caption{%s}" % alt_text if alt_text else ""
+    return ("\\begin{figure}[htbp]\n  \\centering\n"
+            "  \\includegraphics[width=%s]{%s}\n  %s\n\\end{figure}\n") % (width, name, caption)
+
+
+def inline_image(markup):
+    match = IMAGE_RE.match(markup)
+    if match is None:
+        return ""
+    return figure_image(match.group(1), match.group(2), inline=True)
+
+
 def inline(text):
     """Escape prose but keep inline/display math exactly as written."""
     pieces = []
@@ -89,7 +185,8 @@ def inline(text):
         if part.startswith("$"):
             pieces.append(part)
             continue
-        part = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", part)
+        part = re.sub(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)",
+                      lambda m: inline_image(m.group(0)), part)
         part = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", part)
         slots = []
 
@@ -191,6 +288,15 @@ def convert(lines, chapter_title, drop_leading_heading=True):
         if not raw.strip():
             flush_paragraph()
             flush_list()
+            i += 1
+            continue
+        image_match = IMAGE_LINE_RE.match(raw)
+        if image_match is not None:
+            flush_paragraph()
+            flush_list()
+            rendered = figure_image(image_match.group(1), image_match.group(2))
+            if rendered.strip():
+                out.append(rendered + "\n")
             i += 1
             continue
         if re.match(r"^\s*\|.*\|\s*$", raw) and i + 1 < len(lines) and re.match(r"^\s*\|[\s:|-]+\|\s*$", lines[i + 1]):
@@ -399,7 +505,6 @@ def main():
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3:
-        import tempfile
         src, out = sys.argv[1], sys.argv[2]
         # The heading is the caller's choice: a named artifact wants its own
         # name, while a translated page already carries the book's chapter
@@ -413,7 +518,13 @@ if __name__ == "__main__":
             title = os.path.splitext(os.path.basename(src))[0]
         with open(src, encoding="utf-8") as handle:
             lines = sanitize_display_math(handle.read()).split("\n")
-        work = tempfile.mkdtemp(prefix="md2tex-")
+        # The work dir sits next to the output, not in the system temp: a
+        # confined Host may not be able to write a fresh temp directory, and a
+        # media copy failure used to make every image fall back to its caption.
+        work = os.path.abspath(out) + ".work"
+        os.makedirs(work, exist_ok=True)
+        SOURCE_DIR = os.path.dirname(os.path.abspath(src))
+        MEDIA_DIR = work
         tex = os.path.join(work, "doc.tex")
         write_tex(tex, convert(lines, title))
         compile_tex(tex, out)

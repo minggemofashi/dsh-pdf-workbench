@@ -1,0 +1,92 @@
+/**
+ * The browser half's HTTP layer: the route prefix, the one `request()` every
+ * call goes through, and the one place a thrown value becomes display text.
+ *
+ * The prefix mirrors `src/host/contracts.js`; the two must move together.
+ * @module dsh-pdf-workbench/client/shared/api
+ */
+import { format } from './locale.js'
+
+    /** Route prefix every call goes through. */
+    const ENDPOINT = 'pdfdesk/'
+    /** Default budget for one call, in milliseconds. */
+    const REQUEST_TIMEOUT_MS = 12000
+
+    /* ----------------------------------------------------------------- api -- */
+
+    /**
+     * Call one plugin route and unwrap its `{ ok }` envelope. A call that does
+     * not answer within the timeout rejects with `timeout`; long jobs (rendering
+     * a whole chapter) pass their own budget.
+     * @param {string} method - HTTP method.
+     * @param {string} path - route suffix under `/pdfdesk/`.
+     * @param {unknown} [body] - JSON body for mutations.
+     * @param {number} [timeoutMs] - how long to wait, in milliseconds.
+     * @returns {Promise<any>} the response payload.
+     */
+    /** Concurrent identical GETs share one request; nothing is cached afterwards. */
+    const inflightGets = new Map()
+
+    function request(method, path, body, timeoutMs) {
+      const key = method === 'GET' && body === undefined ? path : ''
+      if (key !== '' && inflightGets.has(key)) return inflightGets.get(key)
+      const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : REQUEST_TIMEOUT_MS
+      const controller = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = controller === null ? null : setTimeout(() => controller.abort(), budget)
+      const init = {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined
+          ? { accept: 'application/json' }
+          : { accept: 'application/json', 'content-type': 'application/json' },
+      }
+      if (body !== undefined) init.body = JSON.stringify(body)
+      if (controller !== null) init.signal = controller.signal
+      const promise = fetch(ENDPOINT + path, init)
+        .then(response => response.json()
+          .catch(() => null)
+          .then(payload => {
+            if (!response.ok || payload === null || payload.ok !== true) {
+              const message = payload !== null && payload.error !== undefined && payload.error.message !== undefined
+                ? payload.error.message
+                : `HTTP ${response.status}`
+              const error = new Error(message)
+              error.code = payload !== null && payload.error !== undefined && typeof payload.error.code === 'string'
+                ? payload.error.code
+                : `http-${response.status}`
+              throw error
+            }
+            return payload
+          }))
+        .catch(error => {
+          if (error !== null && error !== undefined && error.name === 'AbortError') throw new Error('timeout')
+          throw error
+        })
+        .finally(() => {
+          if (timer !== null) clearTimeout(timer)
+        })
+      if (key !== '') {
+        inflightGets.set(key, promise)
+        promise.then(() => inflightGets.delete(key), () => inflightGets.delete(key))
+      }
+      return promise
+    }
+
+    /**
+     * Turn a thrown value into display text.
+     * @param {unknown} reason - thrown value.
+     * @returns {string} localized text.
+     */
+    function errorText(reason) {
+      const name = reason !== null && reason !== undefined && typeof reason.name === 'string' ? reason.name : ''
+      // pdf.js names its failures well; say what the reader can actually do about
+      // them instead of dropping `PasswordException` on the page.
+      if (name === 'PasswordException') return format('pdfPassword')
+      if (name === 'InvalidPDFException') return format('pdfInvalid')
+      if (name === 'MissingPDFException') return format('pdfMissing')
+      if (name === 'UnexpectedResponseException') return format('pdfUnreachable')
+      const message = String(reason !== null && reason !== undefined && reason.message !== undefined ? reason.message : reason)
+      return message === 'timeout' ? format('timeout') : message
+    }
+
+export { ENDPOINT, REQUEST_TIMEOUT_MS, request, errorText }

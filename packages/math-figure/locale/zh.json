@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "数学配图",
+    "description": "PDF 阅读工作台的附加包：用 JSON 规格画平面几何与交换图，确定性渲染，同一份规格随时重画；有 Typst 时图直接贴进对话，没有时保留 SVG。需先安装 dsh-pdf-workbench。",
+    "detail": "docs/DETAIL.md"
+  }
+}

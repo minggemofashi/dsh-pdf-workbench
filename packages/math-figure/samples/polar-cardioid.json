@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "polar",
+  "width": 460,
+  "height": 340,
+  "functions": [
+    { "expr": "1 - cos(t)", "label": "心脏线 r = 1 − cos θ" }
+  ]
+}

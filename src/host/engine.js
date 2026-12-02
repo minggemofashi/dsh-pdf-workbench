@@ -11,7 +11,9 @@
  */
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { detectEnvironment } from './environment.js'
 import { probeVersion } from './typst-install.js'
+import { normalizeTypesetPreference } from './typeset-preference.js'
 
 const TYPST_NAMES = ['typst.exe', 'typst']
 
@@ -84,5 +86,52 @@ export function resolveTypeset(toolsDir) {
     // The Python tools resolve Typst themselves; a copy far from tools/typst
     // (for example the tests' .dsh-scratch install) is handed over explicitly.
     env: useTypst ? { MATH_DESK_TYPST: typst } : {},
+  }
+}
+
+/**
+ * Resolve the engine for generated article/guide PDFs.
+ *
+ * This is separate from {@link resolveTypeset}: the overlay and translation
+ * keep Typst's speed, while an article may opt into LaTeX, whose maths and CJK
+ * line breaking are better. `auto` prefers LaTeX when a TeX binary is present
+ * and falls back to Typst otherwise; `MATH_DESK_ENGINE=latex|typst` still wins
+ * as the emergency override. A forced engine that is not installed is reported
+ * as unavailable instead of silently switching, so the tool can explain why.
+ * @param {string} toolsDir - absolute path of the bundled `tools/`.
+ * @param {unknown} preference - `auto`, `latex` or `typst`.
+ * @param {boolean} [latexAvailable] - TeX detection override (tests).
+ * @returns {{ engine: 'typst'|'latex', available: boolean, reason: string, requested: string,
+ *   readingScript: string, env: Record<string,string>, typst: string, typstVersion: string }} the choice.
+ */
+export function resolveArticleTypeset(toolsDir, preference = 'auto', latexAvailable) {
+  const envChoice = String(process.env.MATH_DESK_ENGINE ?? '').trim().toLowerCase()
+  const requested = envChoice === 'latex' || envChoice === 'typst'
+    ? envChoice
+    : normalizeTypesetPreference(preference)
+  const found = locateTypst(toolsDir)
+  const typstReady = found.path !== ''
+    && existsSync(join(toolsDir, 'md2typst.py'))
+  const tex = typeof latexAvailable === 'boolean' ? latexAvailable : detectEnvironment().tex
+  const latexReady = tex && existsSync(join(toolsDir, 'md2tex.py'))
+  let engine
+  if (requested === 'latex') engine = 'latex'
+  else if (requested === 'typst') engine = 'typst'
+  else engine = latexReady ? 'latex' : typstReady ? 'typst' : 'latex'
+  const available = engine === 'typst' ? typstReady : latexReady
+  const reason = available
+    ? ''
+    : engine === 'typst'
+      ? 'typst-missing'
+      : requested === 'auto' && !typstReady ? 'no-engine' : 'latex-missing'
+  return {
+    engine,
+    available,
+    reason,
+    requested,
+    readingScript: join(toolsDir, engine === 'typst' ? 'md2typst.py' : 'md2tex.py'),
+    env: engine === 'typst' && available ? { MATH_DESK_TYPST: found.path } : {},
+    typst: engine === 'typst' && available ? found.path : '',
+    typstVersion: engine === 'typst' && available ? probeVersion(found.path) : '',
   }
 }

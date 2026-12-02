@@ -315,6 +315,13 @@ class Converter:
             if ch in "^_":
                 self.i += 1
                 arg = self.parse_script_argument()
+                # Typst's ^ / _ must hang on an atom. A formula may start with a
+                # script (books set footnote markers as $^{1)}$), and a group may
+                # start with one too; Typst then fails the whole chapter with
+                # "unexpected hat". An empty string is the empty atom that keeps
+                # the script legal and prints exactly the script.
+                if not any(piece.strip() for piece in out):
+                    out.append('""')
                 out.append(ch + "(" + arg + ")")
                 continue
             if ch == "\\":
@@ -761,7 +768,9 @@ class Converter:
                       "%s 后跟随不支持的分隔符 \\%s" % (command, name),
                       "\\" + name)
         self.i += 1
-        if ch in "()[]|.":
+        # Bare delimiters LaTeX accepts after \Big / \left / \right. `/` is the
+        # tall solidus (\Big/) real books use for quotients such as π(x)/log x.
+        if ch in "()[]|/.":
             return "" if ch == "." else ch
         self.fail("unsupported_command",
                   "%s 后跟随不支持的定界符 %r" % (command, ch))

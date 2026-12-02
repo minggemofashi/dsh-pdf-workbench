@@ -1,0 +1,182 @@
+/**
+ * Question injection: when the reader asks, the chapter's questions are pasted
+ * into the current desk session so the assistant answers them in order.
+ * @module dsh-pdf-workbench/client/features/questions/inject
+ */
+
+import { beginPrefill, sessionService } from '../sessions/state.js'
+import { readStylePrompt } from '../settings/prefs.js'
+import { format } from '../../shared/locale.js'
+import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
+
+    /**
+     * Whether a created question should be announced to the open conversation.
+     * Missing preference means on: the setting is the opt-out.
+     * @returns {boolean} the preference.
+     */
+    function questionInjectEnabled() {
+      try {
+        return window.localStorage.getItem(QUESTION_INJECT_KEY) !== '0'
+      } catch {
+        return true
+      }
+    }
+
+    /**
+     * The session the main area currently shows, if any. The workspace keeps the
+     * main session retained while a global panel (this workbench) is in front,
+     * so this is the conversation a question line would be appended to.
+     * @returns {string} the session id, or '' when no conversation is open.
+     */
+    function currentMainSessionId() {
+      const sessions = sessionService()
+      if (sessions === null || sessions.list === undefined || typeof sessions.list.getSnapshot !== 'function') return ''
+      const list = sessions.list.getSnapshot()
+      if (list === null || list === undefined || list.phase !== 'ready' || list.byId === undefined) return ''
+      for (const [id, row] of Object.entries(list.byId)) {
+        const retained = row !== null && typeof row === 'object' ? row.retainedBy : null
+        if (retained !== null && typeof retained === 'object' && Number(retained.mainView) > 0) return String(id)
+      }
+      return ''
+    }
+
+    /** Questions already announced, so one mark is never injected twice. */
+    const injectedQuestions = new Set()
+
+    /**
+     * Append `看到疑问：<name>（第 N 页）` to the conversation that is open, if
+     * any. The page is what lets the model find the mark: a mark is a position
+     * on the PDF, not a line of text in the chapter. This writes the composer
+     * only: no session is created, opened or sent.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ id: string, name: string, page?: number, image?: string }} question - the created mark.
+     * @returns {Promise<boolean>} whether the line was written.
+     */
+    async function injectQuestionLine(bookId, code, question) {
+      if (!questionInjectEnabled()) return false
+      const sessionId = currentMainSessionId()
+      if (sessionId === '') return false
+      const key = `${sessionId}|${bookId}|${code}|${question.id}`
+      if (injectedQuestions.has(key)) return false
+      injectedQuestions.add(key)
+      const page = Math.round(Number(question.page))
+      const where = Number.isFinite(page) && page > 0 ? `（第 ${page} 页）` : ''
+      const image = typeof question.image === 'string' && question.image !== ''
+        ? `\n图片（框选区域）：${question.image}\n请先 read_image 这张图片，看清框里的内容。`
+        : ''
+      const prefill = await beginPrefill(sessionId, `看到疑问：${question.name}${where}${image}`, 'append')
+      if (prefill.reference !== null) {
+        try { prefill.reference.release() } catch { /* already released */ }
+      }
+      return prefill.applied
+    }
+
+    /**
+     * The context line every new conversation starts with: which book, chapter
+     * and PDF it belongs to. The reader's page is deliberately **not** injected:
+     * a session covers the whole chapter, and a page number would make the model
+     * answer about one screenful and go stale as soon as the reader turns a page.
+     * The page stays a UI-only value used for jumping. With `paths`, the block
+     * also names the library, the chapter's folder and the exact PDF, so the model
+     * never has to search for the book.
+     * @param {{ title: string }} bookRow - catalog book row.
+     * @param {{ code: string, title: string, file: string }} chapter - catalog chapter row.
+     * @param {{ pdf: string, page: number, mode: string } | null} position - the open reader when it is this chapter; only its PDF name is used.
+     * @param {{ libraryDir: string, bookDir: string, pdfPath: string, artifactDir: string } | null} [paths] - the chapter's absolute locations.
+     * @param {string} [tier] - the Q&A answer tier: `quick`, `close`, `long`, or ''.
+     * @param {{ name: string, path: string }[]} [attachments] - the chapter's own files as absolute paths.
+     * @param {{ name: string, state: string }[]} [concepts] - the book's ledger entries for this chapter.
+     * @param {string} [mode] - session mode (`qa`, `exercise`, ...); Q&A/exercise get the per-block concept-mark rule.
+     * @returns {string} the header block.
+     */
+    /**
+     * The "chapter attachments" block of a conversation seed, or ''.
+     *
+     * Shared by every session type: a general conversation is still chapter-
+     * scoped, so a file the reader attached to the chapter must be reachable
+     * there too (`read_image` for pictures, `read` for the rest).
+     *
+     * @param {Array<{ name: string, path: string }>} attachments - files.
+     * @returns {string} the block, or '' when there is nothing to list.
+     */
+    function attachmentsSeed(attachments) {
+      if (!Array.isArray(attachments) || attachments.length === 0) return ''
+      // The chapter's own files, by address: the model opens them instead of
+      // asking where they are. Pictures go through read_image.
+      const lines = ['附件（本章已有，直接打开；图片用 read_image，其它文件用 read）：']
+      for (const item of attachments.slice(0, 12)) lines.push(`- ${item.name}：${item.path}`)
+      return lines.join('\n')
+    }
+
+    function sessionSeedText(bookRow, chapter, position, paths, daily, tier, attachments, concepts, mode) {
+      const pdf = position === null
+        ? (chapter.file === '' ? '' : `${chapter.file}.pdf`)
+        : position.pdf
+      const parts = [
+        `〔PDF阅读〕本章：${bookRow.title}`,
+        `${chapter.code} ${chapter.title}`,
+      ]
+      if (pdf !== '') parts.push(`PDF：${pdf}`)
+      const header = parts.join(' · ')
+      const lines = [header, readStylePrompt(daily === true ? 'daily' : 'quality')]
+      if (mode === 'qa') {
+        // Every Q&A session follows the same answer shape: first paragraph is
+        // the answer, then 2–4 steps, no headings and no magazine opener. A
+        // tier only changes the length, so an untiered Q&A still gets the shape.
+        lines.push(format('qaContract'))
+        if (typeof tier === 'string' && tier !== '') lines.push(format(`tierSeed.${tier}`))
+      } else if (mode === 'guide') {
+        // A guide is its own deliverable (map + motivation, PDF by default);
+        // the Q&A house style and its tiers do not apply to it.
+        lines.push(format('guideContract'))
+      }
+      const hasPaths = paths !== null && paths !== undefined
+      if (hasPaths) {
+        lines.push('路径（已给出，不要搜索或列举目录）：')
+        if (paths.libraryDir !== '') lines.push(`书库：${paths.libraryDir}`)
+        if (paths.bookDir !== '') lines.push(`书目录：${paths.bookDir}`)
+        if (paths.pdfPath !== '') lines.push(`本章 PDF：${paths.pdfPath}`)
+        if (paths.artifactDir !== '') lines.push(`产物目录：${paths.artifactDir}`)
+      }
+      if (hasPaths && typeof paths.pdfPath === 'string' && paths.pdfPath !== '') {
+        // The model used to open the PDF with its general tools and read it two
+        // pages at a time — one round trip per pair. `pdf_page` replaces that.
+        lines.push('看书：不要用 read / pwsh / Python 打开这个 PDF 逐页读；读者说「这页/当前页」或要看某一页时调 pdf_page（一次最多 4 页，不传页码就是读者此刻那一页），查原话、定理名或“某词在哪页”调 pdf_find / pdf_text（文字层；扫描件没有文字层时会提示改用 pdf_page）。')
+      }
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        lines.push(attachmentsSeed(attachments))
+      }
+      if (Array.isArray(concepts) && concepts.length > 0) {
+        // The reader's own ledger: what this book already met, what is shaky, what
+        // was never introduced. Names only — the model must not echo the list.
+        const buckets = { known: [], shaky: [], unknown: [] }
+        for (const item of concepts.slice(0, 8)) {
+          const bucket = buckets[item.state] === undefined ? buckets.shaky : buckets[item.state]
+          bucket.push(item.name)
+        }
+        const summary = []
+        if (buckets.known.length > 0) summary.push(`已会：${buckets.known.join('、')}`)
+        if (buckets.shaky.length > 0) summary.push(`看过但虚：${buckets.shaky.join('、')}`)
+        if (buckets.unknown.length > 0) summary.push(`没学过：${buckets.unknown.join('、')}`)
+        lines.push(`〔本章概念画像，只用来决定讲到多深，不要在回答里复述〕${summary.join('；')}`)
+        lines.push('画像是读者在这本书里的真实状态：标「没学过」的当第一次讲；「虚」的要用一个具体动作重新落锚。')
+      }
+      // One concept per explanation block lets the answer action row offer a
+      // per-concept 「懂了吗」pair instead of one verdict for the whole answer.
+      if (mode === 'qa' || mode === 'exercise') {
+        lines.push('分块：每讲完一个解释块，先用 concept_mark 标出这一块真正讲到的 1 个核心概念（用书里的原词），再写下一块；最后一块也要标；不要在回答里复述名单。')
+      } else if (Array.isArray(concepts) && concepts.length > 0) {
+        lines.push('回答结束前用 concept_mark 记下这次真正讲到的 1–3 个概念。')
+      }
+      return lines.join('\n')
+    }
+
+export {
+  attachmentsSeed,
+  questionInjectEnabled,
+  currentMainSessionId,
+  injectedQuestions,
+  injectQuestionLine,
+  sessionSeedText,
+}

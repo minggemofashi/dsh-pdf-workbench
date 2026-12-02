@@ -1,0 +1,74 @@
+/**
+ * Every window event this plugin sends or listens for.
+ *
+ * Two families:
+ *
+ *   - `pdfdesk:*` — this plugin's own surfaces talking to each other: the
+ *     workbench, the right-column preview, the journal seat in the shell
+ *     overlay, and the pomodoro capsule;
+ *   - `study-clock:hello` — the pomodoro capsule's greeting, answered by the
+ *     journal bridge so that capsule can open the journal from any page.
+ *
+ * Names are cross-bundle contract like the route paths: register one here
+ * instead of spelling it at the call site.
+ * @module dsh-pdf-workbench/client/shared/events
+ */
+
+    /** The active workflow changed; the workbench re-reads it. */
+    const WORKFLOW_EVENT = 'pdfdesk:workflow'
+    /** Highlighter width changed on one surface; the other re-reads it. */
+    const HIGHLIGHT_WIDTH_EVENT = 'pdfdesk:highlight-width'
+    /** Paper inversion changed on one surface; the other re-reads it. */
+    const PAPER_MODE_EVENT = 'pdfdesk:paper-mode'
+    /** A chapter's paper-enhancement level changed in the other surface. */
+    const ENHANCE_EVENT = 'pdfdesk:enhance'
+    /** A shelf's heatmap label changed (the heatmap dialog writes it). */
+    const HEATMAP_LABEL_EVENT = 'pdfdesk:heatmap-label'
+    /** The pomodoro capsule asks the shell overlay to open the journal. */
+    const OPEN_JOURNAL_EVENT = 'pdfdesk:open-journal'
+    /** The journal bridge answers the capsule's hello, which shows its entry. */
+    const JOURNAL_READY_EVENT = 'pdfdesk:journal-ready'
+    /** The pomodoro capsule announces itself; the journal bridge answers. */
+    const STUDY_CLOCK_HELLO = 'study-clock:hello'
+    /** The settings tab wrote the pomodoro preferences; the capsule re-reads them. */
+    const STUDY_CLOCK_SETTINGS_EVENT = 'study-clock:settings-changed'
+    /** A blank sheet's marks or card placement changed; the page cards re-read the list. */
+    const BLANKS_CHANGED_EVENT = 'pdfdesk:blanks-changed'
+    /** The reader created a sheet and asks the page's card layer to open its editor. */
+    const EDIT_BLANK_EVENT = 'pdfdesk:edit-blank'
+
+/**
+ * Every name this bundle and the pomodoro capsule exchange, in one list.
+ *
+ * Phase 4 of the 2026-12 refactor: a cross-bundle event is a contract like a
+ * route path, so it is registered here instead of being spelled at the call
+ * site. `test/events.test.mjs` fails when a literal event name appears in the
+ * client source without a row here, or when two rows share a name.
+ */
+export const CROSS_BUNDLE_EVENTS = Object.freeze([
+  WORKFLOW_EVENT,
+  HIGHLIGHT_WIDTH_EVENT,
+  PAPER_MODE_EVENT,
+  ENHANCE_EVENT,
+  HEATMAP_LABEL_EVENT,
+  OPEN_JOURNAL_EVENT,
+  JOURNAL_READY_EVENT,
+  STUDY_CLOCK_HELLO,
+  STUDY_CLOCK_SETTINGS_EVENT,
+  BLANKS_CHANGED_EVENT,
+  EDIT_BLANK_EVENT,
+])
+
+export {
+  WORKFLOW_EVENT,
+  HIGHLIGHT_WIDTH_EVENT,
+  PAPER_MODE_EVENT,
+  ENHANCE_EVENT,
+  HEATMAP_LABEL_EVENT,
+  OPEN_JOURNAL_EVENT,
+  JOURNAL_READY_EVENT,
+  STUDY_CLOCK_HELLO,
+  STUDY_CLOCK_SETTINGS_EVENT,
+  BLANKS_CHANGED_EVENT,
+  EDIT_BLANK_EVENT,
+}

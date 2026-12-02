@@ -1,0 +1,1941 @@
+/**
+ * The plugin's stylesheet. It is injected once into the document head (the
+ * right column's preview outlives the page) and also travels with the page
+ * itself for the frames before that effect runs.
+ * @module dsh-pdf-workbench/client/app/theme
+ */
+
+    const CSS = `
+/* Excalidraw's hand-drawn text face (SIL OFL 1.1, see vendor/fonts/excalifont/OFL.txt).
+   Served by the Host, split into the same unicode-range subsets as upstream. */
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+20-7e,U+a0-a3,U+a5-a6,U+a8-ab,U+ad-b1,U+b4,U+b6-b8,U+ba-ff,U+131,U+152-153,U+2bc,U+2c6,U+2da,U+2dc,U+304,U+308,U+2013-2014,U+2018-201a,U+201c-201e,U+2020,U+2022,U+2024-2026,U+2030,U+2039-203a,U+20ac,U+2122,U+2212; }
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-be310b9bcd4f1a43f571c46df7809174.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+100-130,U+132-137,U+139-149,U+14c-151,U+154-17e,U+192,U+1fc-1ff,U+218-21b,U+237,U+1e80-1e85,U+1ef2-1ef3,U+2113; }
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-b9dcf9d2e50a1eaf42fc664b50a3fd0d.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+400-45f,U+490-491,U+2116; }
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-41b173a47b57366892116a575a43e2b6.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+37e,U+384-38a,U+38c,U+38e-393,U+395-3a1,U+3a3-3a8,U+3aa-3cf,U+3d7; }
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-3f2c5db56cc93c5a6873b1361d730c16.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+2c7,U+2d8-2d9,U+2db,U+2dd,U+302,U+306-307,U+30a-30c,U+326-328,U+212e,U+2211,U+fb01-fb02; }
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-349fac6ca4700ffec595a7150a0d1e1d.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+462-463,U+472-475,U+4d8-4d9,U+4e2-4e3,U+4e6-4e9,U+4ee-4ef; }
+@font-face { font-family: 'Excalifont'; src: url('/pdfdesk/vendor/fonts/excalifont/Excalifont-Regular-623ccf21b21ef6b3a0d87738f77eb071.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+300-301,U+303; }
+.md-root { --pdf-bg: var(--dsw-alias-bg-base); --pdf-bg-sub: var(--dsw-alias-bg-layer-1); --pdf-surface: var(--dsw-alias-bg-layer-2); --pdf-border: var(--dsw-alias-border-l2); --pdf-border-strong: var(--dsw-alias-border-l3); --pdf-text: var(--dsw-alias-label-primary); --pdf-text-sub: var(--dsw-alias-label-secondary); --pdf-accent: var(--dsw-static-blue-600); --pdf-shadow: var(--dsw-elevation-soft); --pdf-radius: var(--dsw-radius-md); --pdf-hairline: color-mix(in srgb, var(--dsw-alias-border-l2) 62%, transparent); --pdf-paper: var(--dsw-static-neutral-bluish-50); --pdf-shadow-ink: var(--dsw-static-neutral-bluish-1000); --pdf-paper-shadow: 0 1px 1px color-mix(in srgb, var(--pdf-shadow-ink) 8%, transparent), 0 14px 34px color-mix(in srgb, var(--pdf-shadow-ink) 12%, transparent); position: relative; font-variant-numeric: tabular-nums; flex: 1 1 auto; height: 100%; min-height: 0; display: flex; box-sizing: border-box; container-type: inline-size; container-name: pdfdesk; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); font-size: 14px; line-height: 1.5; }
+/* DSH's brand is near-black in light and near-white in dark; the library keeps a
+   blue accent in both, using the platform's own static blue ramp. */
+body[data-ds-dark-theme] .md-root { --pdf-accent: var(--dsw-static-blue-400); }
+/* Light mode: a barely-tinted page makes the white cards read as surfaces; dark
+   mode already separates layer-2 cards from the base page. */
+.md-root:has(.md-home) { background: var(--dsw-static-neutral-bluish-50); }
+body[data-ds-dark-theme] .md-root:has(.md-home) { background: var(--dsw-alias-bg-base); }
+.md-inner { height: 100%; width: 100%; max-width: 1040px; margin: 0 auto; padding: 0 clamp(18px, 4cqw, 40px); box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; }
+.md-head { flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 28px 0 14px; }
+.md-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .01em; }
+.md-subtitle { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-mode-pill { display: inline-flex; align-items: center; align-self: flex-start; margin-top: 6px; padding: 1px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); }
+.md-mode-pill[data-mode='math'] { color: var(--pdf-accent); border-color: var(--pdf-accent); }
+.md-workflow-base { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; }
+.md-workflow-always { margin-left: auto; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.md-workflow-base .md-mode-pill { margin-top: 0; }
+.md-workflow-card { display: flex; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; cursor: pointer; }
+.md-workflow-card:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.md-workflow-dot { flex: 0 0 auto; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; background: var(--dsw-alias-label-secondary); opacity: .45; }
+.md-workflow-dot[data-on='true'] { background: var(--dsw-alias-state-success-primary); opacity: 1; }
+.md-workflow-text { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-workflow-text strong { font-size: 13px; color: var(--dsw-alias-label-primary); }
+.md-env-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; background: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 28%, transparent); }
+.md-env-dialog { width: min(380px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 18px; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); }
+.md-env-title { margin: 0; font-size: 15px; }
+.md-env-body { margin: 0; font-size: 13px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
+.md-env-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* "开始前检查" only. Host Modal portals outside .md-root, so the pdf tokens
+   are re-declared on its card; nothing else reads these classes. */
+.md-env-guide-modal.md-env-guide-modal {
+  --pdf-bg: var(--dsw-alias-bg-base);
+  --pdf-bg-sub: var(--dsw-alias-bg-layer-1);
+  --pdf-surface: var(--dsw-alias-bg-layer-2);
+  --pdf-border: var(--dsw-alias-border-l2);
+  --pdf-border-strong: var(--dsw-alias-border-l3);
+  --pdf-text: var(--dsw-alias-label-primary);
+  --pdf-text-sub: var(--dsw-alias-label-secondary);
+  --pdf-accent: var(--dsw-static-blue-600);
+  --pdf-danger: var(--dsw-alias-state-error-primary);
+  --pdf-shadow: var(--dsw-elevation-soft);
+  --pdf-radius: var(--dsw-radius-md);
+  --pdf-hairline: color-mix(in srgb, var(--dsw-alias-border-l2) 62%, transparent);
+  width: min(440px, 100%);
+}
+body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: var(--dsw-static-blue-400); }
+.md-env-guide { display: flex; flex-direction: column; max-height: min(64vh, 520px); overflow-y: auto; }
+.md-env-guide > .md-shelf-sub { margin: 0 0 4px; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-env-guide .md-env-row {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-start;
+  gap: 4px 12px; padding: 12px 0 12px 10px; margin: 0;
+  border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-left: 3px solid transparent;
+  font-size: 13px;
+}
+.md-env-guide .md-env-row > span:first-child {
+  flex: 1 1 auto; min-width: 0; font-weight: 600; line-height: 1.5; color: var(--pdf-text);
+}
+.md-env-guide .md-env-row-missing > span:first-child { color: var(--pdf-danger); }
+.md-env-guide .md-env-row > .md-shelf-sub {
+  flex: 1 1 100%; min-width: 0; margin: 0; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub);
+}
+.md-env-guide .md-env-row > .md-btn { flex: 0 0 auto; margin-left: auto; align-self: center; }
+.md-env-guide .md-env-row-ok { border-left-color: color-mix(in srgb, var(--pdf-accent) 45%, transparent); }
+.md-env-guide .md-env-row-missing { border-left-color: var(--pdf-danger); }
+.md-env-guide > .md-shelf-sub:last-child {
+  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2));
+}
+/* Three lights: read / translate / typeset. A lamp is one row: state dot, name,
+   one line of evidence, and the single action that fixes it.
+   The settings card is a Host Modal and therefore portals outside .md-root,
+   where the --pdf-* tokens are declared; every colour below carries the
+   matching --dsw-* fallback so the dots and the frame still paint there. */
+.md-env-lights {
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 0 0 12px; padding: 12px;
+  border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+  border-radius: 10px;
+  background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
+}
+.md-env-lamp { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 1.6; }
+.md-env-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-env-lamp-missing .md-env-dot { background: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-env-lamp-name { flex: 0 0 auto; font-weight: 600; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-env-lamp-text { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-env-lamp > .md-btn { flex: 0 0 auto; }
+.md-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.md-modal-body { display: flex; flex-direction: column; gap: 12px; }
+.md-modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.md-workspace-dialog { width: min(520px, 100%); }
+.md-workspace-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.md-workspace-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-workspace-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; }
+.md-workspace-item:hover { border-color: var(--dsw-alias-brand-primary); }
+.md-workspace-item strong { font-size: 12px; }
+.md-workspace-item span { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; }
+.md-workspace-new { display: flex; flex-direction: column; gap: 4px; }
+.md-workspace-new .md-settings-input { width: 100%; box-sizing: border-box; }
+.md-head-actions { display: flex; align-items: center; gap: 8px; }
+.md-settings { position: relative; }
+.md-settings-version { padding: 4px 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-settings-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.md-typeset-row { flex-wrap: wrap; justify-content: flex-start; }
+.md-typeset-options { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.md-typeset-options .md-btn[aria-pressed='true'] { background: var(--pdf-accent); border-color: var(--pdf-accent); color: var(--dsw-alias-bg-base); }
+.md-book-wizard { display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow: auto; }
+.md-settings-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+/* Editable style prompts: full width, a few lines tall, vertically resizable. */
+.md-prompt-text { flex-basis: 100%; width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; line-height: 1.5; }
+.md-kit-input { flex: 1 1 auto; min-width: 0; }
+.md-kit-input input { font: inherit; }
+.md-kit-select { position: relative; display: inline-flex; flex-direction: column; }
+.md-kit-select-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 140px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--dsw-alias-bg-layer-1); border: .5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); box-shadow: var(--dsw-elevation-prominent); }
+.md-kit-select-option { display: flex; align-items: center; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); text-align: left; cursor: pointer; }
+.md-kit-select-option:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.md-kit-select-option:disabled { opacity: .4; cursor: not-allowed; }
+.md-settings-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 6px; }
+.md-settings-body { display: flex; gap: 16px; align-items: flex-start; min-height: 240px; }
+.md-settings-nav { display: flex; flex-direction: column; gap: 6px; flex: 0 0 116px; position: sticky; top: 0; }
+.md-settings-nav .md-tab-btn { justify-content: flex-start; width: 100%; }
+.md-settings-pane { flex: 1 1 auto; min-width: 0; max-height: min(64vh, 620px); overflow: auto; padding-right: 4px; }
+@media (max-width: 640px) { .md-settings-body { flex-direction: column; } .md-settings-nav { flex-direction: row; flex-wrap: wrap; flex-basis: auto; position: static; } .md-settings-pane { max-height: none; } }
+.md-tab-btn[data-on='true'] { background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.md-settings-note { margin: 0; font-size: 12px; color: var(--dsw-alias-brand-primary); }
+.md-settings-actions { display: flex; gap: 8px; padding-top: 4px; }
+.md-update-box { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
+.md-update-box .md-btn { align-self: flex-start; }
+.md-settings-modal { width: min(720px, 92vw); max-height: 86vh; }
+.md-settings-modal .md-modal-body { max-height: calc(86vh - 110px); overflow-y: auto; }
+.md-settings-content { max-height: calc(86vh - 110px); overflow-y: auto; }
+.md-settings-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 4px; }
+.md-shortcut-list { display: flex; flex-direction: column; gap: 4px; }
+.md-shortcut-row { gap: 8px; }
+.md-shortcut-name { flex: 1 1 auto; min-width: 0; }
+.md-shortcut-key { flex: 0 0 auto; min-width: 88px; padding: 2px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; text-align: center; white-space: nowrap; }
+.md-shortcut-row .md-btn { flex: 0 0 auto; }
+.md-btn { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; padding: 6px 12px; cursor: pointer; transition: background .12s ease, border-color .12s ease; }
+.md-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); border-color: var(--dsw-alias-border-l3); }
+.md-btn:disabled { opacity: .55; cursor: default; }
+/* Grayed but still clickable: a missing environment opens the install guide
+   instead of swallowing the click. */
+.md-btn-unavailable { opacity: .55; }
+.md-btn-small { font-size: 12px; padding: 4px 10px; }
+.md-btn { border-radius: 10px; }
+.md-btn:active:not(:disabled) { transform: translateY(0.5px); }
+.md-btn:focus-visible, .md-icon-btn:focus-visible, .md-rail-btn:focus-visible, .md-side-goto:focus-visible, .md-reader-page:focus-visible, .md-reader-lang:focus-visible { outline: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); outline-offset: 1px; }
+.md-btn[aria-pressed="true"]:not(.md-btn-ghost) { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-2)); }
+.md-btn-ghost { background: transparent; border-color: transparent; }
+.md-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); border-color: transparent; }
+.md-crumbs { flex: none; display: flex; align-items: center; flex-wrap: wrap; row-gap: 4px; gap: 6px; font-size: 13px; color: var(--dsw-alias-label-secondary); padding-bottom: 14px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+/* A shelf's own add-PDF switch, parked at the right end of the crumb row. */
+.md-crumbs-toggle { margin-left: auto; }
+.md-crumb { font: inherit; font-size: 13px; color: var(--dsw-alias-label-secondary); background: none; border: 0; padding: 2px 4px; border-radius: 6px; cursor: pointer; }
+.md-crumb:hover:not(:disabled) { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+.md-crumb-sep { opacity: .5; }
+.md-crumb-current { color: var(--dsw-alias-label-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46ch; }
+/* Nested shelves can add several levels; an ancestor crumb keeps its click
+   target but ellipsises instead of pushing the row wider than the page. */
+.md-crumb-ancestor { max-width: 16ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-crumbs button.md-crumb-current { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: none; border: 0; padding: 2px 4px; min-height: 0; }
+.md-notice { flex: none; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.md-notice-text { flex: 1; min-width: 0; }
+.md-notice-close { flex: none; }
+.md-alert { flex: none; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, var(--dsw-alias-bg-base)); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent); color: var(--dsw-alias-label-primary); font-size: 13px; }
+.md-alert-text { flex: 1; min-width: 0; }
+.md-hint { flex: none; margin-top: 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-base)); border-left: 3px solid var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.md-hint-fading { opacity: 0; transition: opacity .8s ease; }
+.md-hint-dismissable { cursor: pointer; }
+.md-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 0 40px; scrollbar-width: thin; scrollbar-color: transparent transparent; scrollbar-gutter: stable; }
+.md-body.md-scrolling { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--dsw-alias-border-l4) 55%, transparent) transparent; }
+.md-body::-webkit-scrollbar { width: 8px; height: 8px; }
+.md-body::-webkit-scrollbar-track { background: transparent; }
+.md-body::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.md-body.md-scrolling::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--dsw-alias-border-l3) 70%, transparent); }
+.md-content { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
+.md-preview { flex: 0 0 clamp(300px, 42%, 560px); min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 12px 0 0; padding: 12px 0 24px 18px; border-left: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-preview-backdrop { display: none; }
+.md-preview:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.md-preview-head { flex: none; display: flex; align-items: flex-start; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-preview-titles { flex: 1 1 auto; min-width: 0; }
+.md-preview-name { font-size: 13px; line-height: 1.4; color: var(--dsw-alias-label-primary); word-break: break-all; }
+.md-preview-context { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-preview-meta { margin-top: 2px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-preview-state { padding: 14px 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-preview-notices { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
+.md-preview-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-top: 10px; overflow: auto; }
+.md-preview-note { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; padding: 1px 8px; background: var(--dsw-alias-bg-layer-2); }
+.md-code-block { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; overflow-x: auto; }
+.md-code-gutter { position: sticky; left: 0; flex: none; margin: 0; padding-right: 2px; background: var(--dsw-alias-bg-layer-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); text-align: right; font-variant-numeric: tabular-nums; user-select: none; }
+.md-code-text { flex: 1 1 auto; min-width: 0; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary); white-space: pre; }
+.md-artifacts { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--dsw-alias-border-l2); }
+.md-artifacts-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-start; }
+.md-artifacts-head .md-btn { margin-left: 0; }
+.md-artifacts-head .md-btn:last-child { margin-left: auto; }
+.md-artifacts-title { font-size: 12px; color: var(--dsw-alias-label-primary); }
+.md-artifacts-empty { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-artifacts-empty .md-btn { align-self: flex-start; }
+.md-path { align-self: flex-start; max-width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-primary); word-break: break-all; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; padding: 3px 6px; }
+.md-file-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.md-file { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.md-file:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-file-kind { flex: none; min-width: 34px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; letter-spacing: .03em; text-align: center; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 0 4px; }
+.md-file[data-kind="text"] .md-file-kind { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent); }
+.md-file-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-artifact-modes { display: flex; gap: 6px; padding: 2px 0 4px 52px; }
+.md-artifact-sessions { padding-left: 52px; }
+.md-artifact-child { padding-left: 40px; }
+.md-artifact-session-toggle { display: block; margin: 0 0 2px 52px; padding: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary); background: none; border: 0; cursor: pointer; }
+.md-artifact-session-toggle:hover { color: var(--dsw-alias-label-primary); }
+.md-file-meta { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.md-file-action { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; }
+.md-file-action:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l4); }
+.md-print-modal { width: min(980px, 96vw); }
+.md-print-content { display: flex; flex-direction: column; gap: 10px; }
+.md-print-frame { width: 100%; height: min(70vh, 720px); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: #fff; }
+.md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
+.md-card { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; position: relative; }
+.md-card-selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
+.md-card-check { position: absolute; top: 14px; right: 14px; width: 22px; height: 22px; border-radius: 50%; background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary-foreground); display: flex; align-items: center; justify-content: center; font-size: 13px; line-height: 1; }
+/* The shelf's own import tile: a dashed cover at the end of the grid, so adding a
+   book starts where the books are instead of in a separate tool card. */
+.md-card-add { color: var(--dsw-alias-label-secondary); }
+.md-card-add-box { display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 4; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 10px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent); transition: border-color .14s ease, color .14s ease; }
+.md-card-add:hover .md-card-add-box { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-label-primary); }
+.md-card-add-plus { font-size: 34px; line-height: 1; font-weight: 300; }
+.md-empty-actions { display: flex; gap: 8px; margin-top: 10px; }
+/* The empty shelf shows the same add-PDF card as the grid, one card wide. */
+.md-empty-cards { display: flex; justify-content: center; margin-top: 14px; }
+.md-empty-cards .md-card { width: 180px; }
+.md-shelf { position: relative; display: flex; flex-direction: column; gap: 16px; }
+.md-shelf-loose { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-shelf-head { display: flex; align-items: baseline; gap: 10px; }
+.md-collection-row { display: flex; flex-wrap: wrap; gap: 16px; }
+.md-collection { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; }
+.md-collection:hover { background: var(--dsw-alias-interactive-bg-hover); border-color: transparent; transform: translateY(-2px); }
+.md-collection-stack { position: relative; display: block; aspect-ratio: 3 / 4; }
+.md-collection-sheet { position: absolute; inset: 0; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-2); }
+.md-collection-sheet.md-sheet-1 { background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 72%); }
+.md-collection-sheet.md-sheet-2 { transform: translate(-6px, 6px) rotate(-2deg); opacity: .8; }
+.md-collection-sheet.md-sheet-3 { transform: translate(-12px, 12px) rotate(-4deg); opacity: .55; }
+.md-collection-name { font-size: 13px; font-weight: 550; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-collection-count { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-collection-title { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; text-align: center; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--dsw-alias-label-primary); word-break: break-word; }
+.md-marquee { position: absolute; z-index: 3; border: 1px solid var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); border-radius: 6px; pointer-events: none; }
+.md-shelf-actions { position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
+.md-shelf-selected { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: 4px; }
+.md-card:hover { background: var(--dsw-alias-interactive-bg-hover); border-color: transparent; transform: translateY(-2px); }
+.md-card:active { transform: translateY(1px); }
+.md-cover { position: relative; display: block; aspect-ratio: 3 / 4; border-radius: 10px; background: linear-gradient(160deg, color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 72%); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); overflow: hidden; }
+.md-cover-img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.md-cover-rule { position: absolute; left: 12%; right: 12%; top: 14%; height: 1px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent); }
+.md-cover-mark { position: absolute; left: 12%; bottom: 10%; font-size: 34px; font-weight: 600; line-height: 1; color: var(--dsw-alias-brand-primary); opacity: .9; font-family: ui-serif, "Songti SC", "SimSun", serif; }
+.md-card-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.md-card-title { font-size: 13px; font-weight: 550; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.md-card-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-shelf-head { display: flex; flex-direction: column; gap: 4px; }
+.md-heading { margin: 0; font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-shelf-sub { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); }
+.md-libraries { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; max-width: none; }
+.md-libraries > .md-shelf-head, .md-libraries > .md-library-list, .md-libraries > .md-alert, .md-libraries > p, .md-libraries > .md-details, .md-libraries > .md-library-tools { grid-column: 1 / -1; }
+.md-libraries > .md-shelf-head { grid-row: 1; }
+.md-libraries > .md-library-list, .md-libraries > .md-alert, .md-libraries > p { grid-row: 2; grid-column: 1 / -1; }
+.md-libraries > .md-library-add { grid-column: 1; grid-row: 3; }
+.md-libraries > .md-library-toolcell { grid-column: 2; grid-row: 3; }
+.md-libraries > .md-details { grid-row: 4; }
+.md-library-toolcell { position: relative; height: 100%; }
+.md-library-toolscroll { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.md-library-toolscroll::-webkit-scrollbar { width: 6px; }
+.md-library-toolscroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.md-library-toolscroll.md-scrolling { scrollbar-color: var(--dsw-alias-border-l4) transparent; }
+.md-library-toolscroll.md-scrolling::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l4); }
+.md-library-toolscroll:hover { scrollbar-color: var(--dsw-alias-border-l4) transparent; }
+.md-library-toolscroll:hover::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l4); }
+.md-tool-card { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.md-libraries > .md-library-samples { grid-column: 2; }
+.md-library-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.md-library { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); cursor: pointer; transition: background .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.md-library:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-library-active { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l3)); box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary); }
+.md-library-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-library-name { font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-libraries .md-path { font-size: 12px; }
+.md-libraries .md-shelf-sub { font-size: 13px; line-height: 1.65; }
+.md-badge { font-size: 11px; line-height: 1.6; padding: 0 7px; border-radius: 999px; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent); }
+.md-badge-quiet { color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-border-l3); }
+.md-library-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.md-library-actions .md-icon-btn { font-size: 20px; line-height: 1.2; padding: 0 8px; }
+.md-subheading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-library-form { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.md-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); flex: 1 1 200px; min-width: 0; }
+.md-input { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 6px 8px; }
+.md-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.md-library-manual { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px dashed var(--dsw-alias-border-l3); border-radius: 10px; }
+.md-details { padding: 12px 16px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.md-details-summary { cursor: pointer; font-size: 13px; font-weight: 550; color: var(--dsw-alias-label-primary); }
+.md-details[open] .md-details-summary { margin-bottom: 6px; }
+.md-library-samples { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.md-manual-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-manual-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-library-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.md-library-add { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+/* Library landing: restrained surfaces, blue accents, and a solid sticky toolbar;
+   keep the existing pixel whale and its slow drift. */
+.md-home { position: relative; display: flex; flex-direction: column; gap: 0; max-width: 1120px; margin: 0 auto; padding: 0 24px 48px; box-sizing: border-box; color: var(--pdf-text); font-size: 13px; line-height: 1.6; }
+.md-home > .md-shelf-head { order: 2; margin: 0 0 12px; }
+.md-home > .md-library-list, .md-home > .md-alert, .md-home > p { order: 3; }
+.md-home > .md-library-add { order: 4; margin-top: 24px; }
+.md-home > .md-home-tools-head { order: 5; margin-top: 32px; margin-bottom: 12px; }
+.md-home > .md-library-toolcell { order: 5; }
+.md-home > .md-details { order: 7; margin-top: 32px; }
+.md-home .md-home-toolbar { position: sticky; top: 0; z-index: 20; height: 44px; box-sizing: border-box; margin: 0 -24px -44px; padding: 0 24px; display: flex; align-items: center; gap: 8px; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .16s ease, background-color .16s ease, border-color .16s ease, visibility .16s ease; background: var(--pdf-bg); border-bottom: 1px solid transparent; }
+.md-home .md-home-toolbar.is-stuck { opacity: 1; visibility: visible; pointer-events: auto; border-bottom-color: var(--pdf-border); box-shadow: var(--pdf-shadow); }
+.md-home .md-home-toolbar-count { margin-left: auto; font-size: 12px; color: var(--pdf-text-sub); }
+.md-home .md-hero { position: relative; order: 0; padding: 48px 0 8px; max-width: 740px; }
+.md-home .md-hero-eyebrow { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--pdf-accent); }
+.md-home .md-hero-title { margin: 12px 0; font-size: 28px; line-height: 1.25; letter-spacing: normal; font-weight: 650; color: var(--pdf-text); }
+.md-home .md-hero-lead { margin: 0; max-width: 60ch; font-size: 13px; line-height: 1.7; color: var(--pdf-text-sub); }
+.md-home .md-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.md-home .md-hero-meta { margin: 16px 0 0; font-size: 12px; color: var(--pdf-text-sub); }
+.md-home .md-hero-whale { position: absolute; top: 32px; right: 16px; width: 340px; height: auto; color: var(--pdf-accent); opacity: .1; pointer-events: none; animation: md-whale 16s ease-in-out infinite alternate; }
+@keyframes md-whale { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-20px, 10px, 0); } }
+.md-btn-primary { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.md-btn-primary:hover { filter: brightness(1.06); }
+.md-home .md-shelf-head .md-heading, .md-home .md-home-tools-head .md-heading { font-size: 20px; }
+.md-home .md-shelf-sub { font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-home .md-library-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.md-home .md-library-list:empty { display: none; }
+.md-home .md-library { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: var(--pdf-radius); background: var(--pdf-surface); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); transition: background-color .16s ease, border-color .16s ease; }
+.md-home .md-library:hover { background: var(--pdf-bg-sub); border-color: var(--pdf-border-strong); }
+.md-home .md-library-active { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); box-shadow: none; }
+.md-home .md-library:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; }
+.md-home .md-library-name { font-size: 13px; font-weight: 600; letter-spacing: normal; color: var(--pdf-text); }
+.md-home .md-library .md-path { margin-top: 8px; padding: 4px 8px; font-size: 12px; color: var(--pdf-text-sub); background: var(--pdf-bg); border-color: var(--pdf-border); }
+.md-home .md-library-actions { position: absolute; top: 12px; right: 12px; opacity: 0; transition: opacity .16s ease; }
+.md-home .md-library:hover .md-library-actions, .md-home .md-library:focus-within .md-library-actions { opacity: 1; }
+.md-home .md-library-actions .md-icon-btn { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.md-home .md-badge { font-size: 12px; line-height: 1.5; padding: 4px 8px; border-radius: 6px; color: var(--pdf-accent); background: color-mix(in srgb, var(--pdf-accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--pdf-accent) 28%, transparent); }
+.md-home .md-badge-quiet { color: var(--pdf-text-sub); background: var(--pdf-bg-sub); border-color: var(--pdf-border); }
+.md-home .md-library-add { max-width: none; width: 100%; box-sizing: border-box; padding: 16px; border-radius: var(--pdf-radius); gap: 12px; background: var(--pdf-surface); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-add-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.md-add-head .md-subheading { margin: 0; font-size: 13px; font-weight: 600; }
+.md-home .md-add-head .md-shelf-sub { font-size: 12px; }
+.md-add-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-add-row .md-input { height: 34px; box-sizing: border-box; font-size: 12px; }
+.md-home .md-add-row .md-input { height: 40px; padding: 8px 12px; font-size: 13px; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; }
+.md-home .md-add-row .md-input:focus, .md-home .md-add-row .md-input:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; border-color: var(--pdf-accent); }
+.md-add-path { flex: 1 1 320px; min-width: 200px; }
+.md-add-name { flex: 0 1 150px; width: 150px; }
+.md-home .md-add-name { flex: 0 1 160px; width: 160px; }
+.md-add-row .md-btn { height: 34px; }
+.md-home .md-add-row .md-btn { height: 40px; }
+.md-add-submit { margin-left: auto; }
+.md-home .md-btn { min-height: 40px; box-sizing: border-box; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
+.md-home .md-btn:not(.md-btn-primary):not(.md-btn-ghost) { color: var(--pdf-text); background: var(--pdf-surface); border-color: var(--pdf-border); }
+.md-home .md-btn:not(.md-btn-primary):not(.md-btn-ghost):hover:not(:disabled) { background: var(--pdf-bg-sub); border-color: var(--pdf-border-strong); }
+.md-home .md-btn-primary { background: var(--pdf-accent); border-color: var(--pdf-accent); }
+.md-home .md-btn-primary:hover:not(:disabled) { background: var(--pdf-accent); border-color: var(--pdf-accent); filter: none; }
+.md-home .md-btn-ghost { color: var(--pdf-text-sub); background: transparent; border-color: transparent; }
+.md-home .md-btn-ghost:hover:not(:disabled) { background: var(--pdf-bg-sub); border-color: transparent; }
+.md-home .md-btn:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; }
+.md-home-tools-head { display: flex; flex-direction: column; gap: 4px; }
+.md-home .md-library-toolcell { position: static; height: auto; }
+.md-home .md-library-toolscroll { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; overflow: visible; padding: 0; border: 0; border-radius: 0; background: transparent; scroll-snap-type: none; scrollbar-width: none; }
+.md-home .md-library-toolscroll > .md-subheading { display: none; }
+.md-home .md-tool-card { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-home .md-tool-card .md-btn { align-self: flex-start; margin-top: auto; }
+.md-home .md-library-toolscroll > #md-env-card { grid-column: span 2; }
+.md-home #md-env-card .md-settings-row { display: flex; align-items: center; justify-content: flex-start; gap: 8px; flex-wrap: wrap; min-width: 0; font-size: 13px; line-height: 1.6; }
+.md-home #md-env-card .md-settings-row > span:first-child { flex: 1 1 100%; min-width: 0; color: var(--pdf-text-sub); }
+.md-home #md-env-card .md-settings-row > .md-path { flex: 1 1 280px; min-width: 0; width: auto; max-width: 100%; box-sizing: border-box; align-self: stretch; padding: 8px 12px; font-size: 12px; line-height: 1.6; white-space: normal; word-break: normal; overflow-wrap: anywhere; color: var(--pdf-text); background: var(--pdf-bg); border-color: var(--pdf-border); }
+.md-home #md-env-card .md-settings-row > .md-btn { flex: 0 0 auto; align-self: center; margin-top: 0; min-width: 96px; min-height: 36px; box-sizing: border-box; padding: 4px 12px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
+.md-home #md-env-card .md-settings-row > .md-shelf-sub { flex: 1 1 100%; min-width: 0; }
+.md-home .md-manual { border-radius: var(--pdf-radius); padding: 0; overflow: hidden; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface); }
+.md-home .md-manual-summary { gap: 12px; padding: 16px; }
+.md-home .md-manual-summary-main { gap: 4px; }
+.md-home .md-manual-title { font-size: 13px; font-weight: 600; color: var(--pdf-text); }
+.md-home .md-manual-sub { font-size: 12px; color: var(--pdf-text-sub); }
+.md-home .md-manual-chevron { font-size: 13px; color: var(--pdf-text-sub); transition: transform .16s ease; }
+.md-home .md-manual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; padding: 16px; border-top-color: var(--pdf-border); }
+.md-home .md-manual-body { gap: 16px; padding: 16px; border-top-color: var(--pdf-border); }
+.md-home .md-manual-lead { font-size: 13px; line-height: 1.7; color: var(--pdf-text); }
+.md-home .md-manual-steps { gap: 8px; }
+.md-home .md-manual-steps li { padding-left: 32px; font-size: 13px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-home .md-manual-steps li::before { top: 4px; width: 24px; height: 24px; border-radius: 6px; font-size: 12px; background: var(--pdf-accent); }
+.md-home .md-manual-block { gap: 12px; padding-top: 16px; border-top-color: var(--pdf-border); }
+.md-home .md-manual-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--pdf-text); }
+.md-home .md-manual-text, .md-home .md-manual-list { font-size: 13px; line-height: 1.6; color: var(--pdf-text-sub); }
+.md-home .md-manual-actions, .md-home .md-library-tools { gap: 8px; }
+.md-home .md-library-tools .md-settings-input { flex: 1 1 280px; min-width: 0; max-width: 100%; height: 40px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg); color: var(--pdf-text); font-size: 13px; }
+.md-home .md-manual-tree { padding: 12px 16px; font-size: 12px; line-height: 1.6; color: var(--pdf-text); background: var(--pdf-bg-sub); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; }
+.md-home details.md-manual-sub { padding: 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); }
+.md-home .md-manual-sub-summary { font-size: 12px; color: var(--pdf-text); }
+.md-home .md-manual-code { padding: 8px 12px; font-size: 12px; line-height: 1.6; color: var(--pdf-text); background: var(--pdf-bg-sub); border-color: var(--pdf-border); border-radius: 6px; }
+.md-home .md-manual-label { font-size: 12px; color: var(--pdf-text-sub); }
+.md-home .md-manual-path .md-path { padding: 4px 8px; font-size: 12px; color: var(--pdf-text); background: var(--pdf-bg); border-color: var(--pdf-border); }
+.md-home .md-alert { font-size: 13px; line-height: 1.6; }
+@container pdfdesk (max-width: 760px) {
+  .md-home { padding: 0 16px 32px; }
+  .md-home .md-home-toolbar { margin: 0 -16px -44px; padding: 0 16px; }
+  .md-home .md-hero { padding-top: 40px; }
+  .md-home .md-hero-whale { width: 200px; right: 8px; opacity: .08; }
+  .md-home .md-add-path { flex-basis: 100%; min-width: 0; }
+  .md-home .md-add-name { flex: 1 1 160px; width: auto; }
+  .md-home .md-add-submit { margin-left: 0; }
+  .md-home .md-manual-grid { grid-template-columns: minmax(0, 1fr); }
+  .md-home .md-library-toolscroll > #md-env-card { grid-column: 1 / -1; }
+}
+.md-manual-summary { list-style: none; display: flex; align-items: center; gap: 16px; padding: 18px 22px; cursor: pointer; }
+.md-manual-summary::-webkit-details-marker { display: none; }
+.md-manual-summary-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.md-manual-title { font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-manual-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-manual-chevron { margin-left: auto; font-size: 15px; line-height: 1; color: var(--dsw-alias-label-secondary); transition: transform .18s ease; }
+.md-manual[open] .md-manual-chevron { transform: rotate(180deg); }
+.md-manual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 40px; padding: 18px 22px 26px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-manual-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.md-manual-body { display: flex; flex-direction: column; gap: 24px; padding: 20px 22px 28px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); max-width: 880px; }
+.md-manual-lead { margin: 0; font-size: 13px; line-height: 1.85; color: var(--dsw-alias-label-primary); }
+.md-manual-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; counter-reset: mdstep; }
+.md-manual-steps li { position: relative; padding-left: 34px; font-size: 13px; line-height: 1.75; color: var(--dsw-alias-label-secondary); }
+.md-manual-steps li::before { counter-increment: mdstep; content: counter(mdstep); position: absolute; left: 0; top: 3px; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 650; color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-brand-primary); }
+.md-manual-block { display: flex; flex-direction: column; gap: 10px; padding-top: 22px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-manual-heading { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--dsw-alias-label-primary); }
+.md-manual-text { margin: 0; font-size: 13px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
+.md-manual-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.8; color: var(--dsw-alias-label-secondary); }
+.md-manual-tree { margin: 0; padding: 14px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; overflow: auto; white-space: pre; }
+details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; }
+.md-manual-sub-summary { cursor: pointer; font-size: 12px; font-weight: 550; color: var(--dsw-alias-label-primary); }
+.md-manual-sub[open] .md-manual-sub-summary { margin-bottom: 8px; }
+.md-manual-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.md-manual-code { display: block; max-height: 130px; overflow: auto; margin: 0; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.6; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; white-space: pre-wrap; word-break: break-all; }
+.md-manual-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-book-head { display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 16px; }
+.md-book-title { margin: 0; font-size: 20px; font-weight: 600; }
+.md-book-title:focus-visible { outline-offset: 4px; }
+.md-book-meta { display: flex; gap: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-chapters { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-chapters-more { display: flex; justify-content: center; padding: 10px 0; }
+.md-chapter { border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto auto 18px; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 11px 8px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 10px; cursor: pointer; transition: background .15s ease, transform .12s ease; }
+.md-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-row:active { transform: scale(.998); }
+.md-detail { animation: md-detail-in .16s ease-out; }
+@keyframes md-detail-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.md-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); letter-spacing: .02em; }
+.md-ch-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-session-count { font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.md-kind { font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l3); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.md-pages { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-last-page { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-chevron { position: relative; width: 18px; height: 18px; }
+.md-chevron::before { content: ""; position: absolute; top: 50%; left: 40%; width: 6px; height: 6px; border-right: 1.5px solid var(--dsw-alias-label-secondary); border-bottom: 1.5px solid var(--dsw-alias-label-secondary); transform: translate(0, -50%) rotate(-45deg); transition: transform .16s ease; }
+.md-chapter[data-open="true"] .md-chevron::before { transform: translate(0, -50%) rotate(45deg); }
+.md-detail { display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 16px 70px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-tips { margin-top: 22px; }
+.md-tips-line { font-size: 13px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
+.md-detail-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.md-attach-item { display: inline-flex; align-items: center; gap: 4px; max-width: 46%; }
+.md-attach-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; color: var(--dsw-alias-brand-primary, #2f6df6); text-decoration: none; }
+.md-attach-link:hover { text-decoration: underline; }
+.md-attach-modal { width: min(960px, 94vw); }
+.md-attach-image { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; object-fit: contain; }
+.md-attach-frame { width: 100%; height: min(72vh, 780px); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; }
+.md-attach-text { max-height: 70vh; overflow: auto; margin: 0; padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; }
+/* Concept ledger: the 「看不懂」 action under an answer and its small menu. */
+.md-concept-action { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.md-concept-prompt { flex: 0 0 auto; width: max-content; max-width: 100%; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; word-break: keep-all; writing-mode: horizontal-tb; }
+.md-concept-item { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 999px; background: var(--pdf-bg, transparent); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-concept-item[data-state="known"] { opacity: .45; }
+.md-concept-item[data-state="unknown"] { opacity: .7; border-style: dashed; }
+.md-concept-name { font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.md-concept-verdict { width: 20px; height: 20px; min-width: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; }
+.md-concept-verdict:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-concept-verdict:disabled { opacity: .35; cursor: default; }
+.md-concept-notice { flex-basis: 100%; font-size: 11px; line-height: 1.5; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-concept-buttons { display: inline-flex; gap: 4px; }
+.md-concept-pop { position: absolute; z-index: 40; right: 0; top: calc(100% + 4px); box-sizing: border-box; width: 280px; padding: 8px; display: flex; flex-direction: column; gap: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+.md-concept-pop-title { font-size: 12px; font-weight: 600; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-concept-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.md-concept-chip { font: inherit; font-size: 12px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); background: none; cursor: pointer; }
+.md-concept-chip:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-concept-chip[data-state="shaky"] { border-style: dashed; }
+.md-concept-chip[data-state="known"] { color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-concept-chip[data-state="unknown"] { color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-concept-chip:disabled { opacity: .55; cursor: default; }
+.md-concept-add { font: inherit; font-size: 12px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; border: 1px dashed var(--pdf-border, var(--dsw-alias-border-l2)); color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); background: none; cursor: pointer; }
+.md-concept-add:hover { border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-concept-manual { width: 300px; }
+.md-concept-manual-row { display: flex; align-items: center; gap: 6px; }
+.md-concept-input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; height: 30px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; }
+.md-concept-input:focus { outline: none; border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-concept-manual-add { flex: none; height: 30px; padding: 0 10px; }
+.md-concept-pop-notice { font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-concept-pop-hint { font-size: 11px; line-height: 1.5; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-attach-del { border: none; background: transparent; color: var(--dsw-alias-label-tertiary, #888); cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 4px; }
+.md-attach-del:hover { color: var(--dsw-alias-state-warning-primary, #d9534f); }
+.md-detail-open { margin-left: auto; }
+.md-detail-key { color: var(--dsw-alias-label-secondary); }
+.md-detail-value { color: var(--dsw-alias-label-primary); word-break: break-all; }
+.md-detail-actions { display: flex; gap: 8px; }
+.md-section-bar { display: flex; align-items: center; gap: 12px; }
+.md-detail-empty { color: var(--dsw-alias-label-secondary); }
+.md-sessions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--dsw-alias-border-l2); }
+.md-sessions-head { display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap; }
+.md-session-digest { margin-left: auto; }
+.md-sessions-wrap[data-collapsed="true"] .md-session-group { display: none; }
+.md-sessions-title { font-size: 12px; color: var(--dsw-alias-label-primary); }
+.md-session-state { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-session-group { display: flex; flex-direction: column; gap: 2px; }
+.md-session-group-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-session-mode { flex: none; min-width: 44px; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-session-new { padding: 2px 8px; font-size: 12px; }
+.md-session-menu-wrap { position: relative; display: inline-flex; }
+.md-session-menu { position: fixed; z-index: 60; box-sizing: border-box; width: 236px; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+.md-session-menu-row { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 8px; font: inherit; text-align: left; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.md-session-menu-row:hover, .md-session-menu-row:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-session-menu-label { font-size: 12px; line-height: 1.4; }
+.md-session-menu-hint { font-size: 11px; line-height: 1.35; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-session-menu-sep { height: 1px; margin: 4px 2px; background: var(--pdf-border, var(--dsw-alias-border-l2)); }
+.md-session-tier { flex: none; margin-left: 2px; padding: 0 4px; font-size: 11px; line-height: 16px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 4px; }
+.md-session-list { list-style: none; margin: 0; padding: 0 0 0 52px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.md-session-row { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: 6px; }
+.md-session-row:hover, .md-session-row:focus-within { background: var(--dsw-alias-interactive-bg-hover); }
+.md-session { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+.md-session-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-session-link { flex: none; font-size: 11px; line-height: 1.3; color: var(--dsw-alias-brand-primary); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent); border-radius: 6px; padding: 0 4px; }
+.md-session-actions { flex: none; display: flex; gap: 2px; padding-right: 4px; opacity: 0; transition: opacity .1s ease; }
+.md-session-row:hover .md-session-actions, .md-session-row:focus-within .md-session-actions { opacity: 1; }
+/* Blank rows keep their 贴 / 撤 / 导出 controls visible: they are the only way
+   to reach a sheet from the page, and hiding them behind a hover made the list
+   look like plain text. */
+.md-blank-list .md-session-actions { opacity: 1; }
+.md-icon-btn { font: inherit; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); background: none; border: 0; border-radius: 6px; padding: 1px 5px; cursor: pointer; }
+.md-icon-btn:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
+.md-icon-btn-text { font-size: 11px; }
+.md-session-edit { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 4px; }
+.md-session-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 2px 6px; }
+.md-session-edit-error { flex: none; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
+/* Blank paper: one white A4 sheet in a wide modal. The sheet stays paper in
+   both themes (like a split thumbnail), so its white is fixed on purpose.
+   The card must never grow past the host modal's padding box: the host centers
+   an over-tall card on the viewport, so a 660x933 sheet plus its tool rail made
+   the card ~1170px tall and pushed the title row and the whole rail above the
+   top edge — the reader was left looking at a bare sheet with no tools. Cap the
+   card with max-height 100% (the host's documented way) and let the sheet
+   scroll inside the stage, never the card. */
+.md-blank-modal { width: min(1100px, 96vw); max-height: 100%; }
+.md-blank-content { flex: 1 1 auto; min-height: 0; }
+.md-blank-content > div:last-child { flex: 1 1 auto; min-height: 0; }
+.md-blank-modal .md-modal-body { flex: 1 1 auto; min-height: 0; }
+.md-blank-body { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
+.md-blank-rail { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-blank-rail .md-rail-btn[data-on="true"] { background: var(--dsw-alias-interactive-bg-active); }
+.md-blank-colors { display: flex; align-items: center; gap: 4px; padding: 0 4px; }
+.md-blank-colors .md-note-color { width: 16px; height: 16px; min-width: 16px; }
+.md-blank-width { gap: 6px; }
+.md-blank-width input[type="range"] { width: 64px; }
+.md-blank-status { margin-left: auto; font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-blank-status[data-state="error"] { color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-blank-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; padding: 0; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-radius: 10px; }
+/* The sheet is an endless canvas: one viewport, one scaled world layer. The A4
+   paper is only a shadow at the origin, so old ink keeps a reference. */
+.md-blank-viewport { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.md-blank-viewport:active { cursor: grabbing; }
+.md-blank-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.md-blank-paper { position: absolute; box-sizing: border-box; width: 794px; height: 1123px; background: #fff; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 4px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+.md-blank-viewport .md-annot-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
+.md-blank-viewport .md-annot-text { pointer-events: none; }
+.md-blank-viewport[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }
+.md-note-editor-host { position: absolute; }
+.md-blank-zoom { width: auto; min-width: 44px; padding: 0 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.md-blank-viewport[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
+.md-blank-viewport[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
+.md-blank-viewport[data-tool="text"], .md-blank-viewport[data-tool="line"], .md-blank-viewport[data-tool="arrow"],
+.md-blank-viewport[data-tool="rect"], .md-blank-viewport[data-tool="diamond"], .md-blank-viewport[data-tool="ellipse"] { cursor: crosshair; }
+/* A pinned sheet on a PDF page is an entry card, not ink: it must sit above
+   the annotation layer and stop the press before a stroke starts underneath. */
+.md-blank-card { position: absolute; z-index: 30; pointer-events: auto; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; box-sizing: border-box; padding: 8px; overflow: hidden; text-align: left; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3)); border-radius: 8px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); cursor: pointer; touch-action: none; }
+.md-blank-card:hover { border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+/* A white sheet on white paper is hard to notice; a faint accent edge and a
+   lifted shadow say "this is a card you can open". */
+.md-blank-card { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 45%, var(--pdf-border-strong, var(--dsw-alias-border-l3))); }
+.md-blank-card-dragging { opacity: .92; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+.md-blank-card-resize { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none; }
+.md-blank-card-resize::after { content: ''; position: absolute; right: 3px; bottom: 3px; width: 6px; height: 6px; border-right: 2px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); border-bottom: 2px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); border-radius: 1px; opacity: .75; }
+.md-blank-close { margin-left: 4px; }
+.md-blank-card-paper { position: relative; flex: 1 1 auto; min-height: 24px; border-radius: 4px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); overflow: hidden; }
+.md-blank-card-thumb { position: absolute; inset: 2px; width: calc(100% - 4px); height: calc(100% - 4px); object-fit: contain; display: block; pointer-events: none; }
+.md-blank-card-title { flex: none; font-size: 11px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-blank-side { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.md-blank-inline { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 8px; }
+.md-blank-inline .md-blank-body { flex: 1 1 auto; min-height: 0; }
+.md-blank-page { position: relative; flex: none; box-sizing: border-box; width: min(100%, 660px); aspect-ratio: 210 / 297; background: #fff; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 4px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); touch-action: none; overflow: hidden; }
+.md-blank-page[data-tool="text"], .md-blank-page[data-tool="line"], .md-blank-page[data-tool="arrow"],
+.md-blank-page[data-tool="rect"], .md-blank-page[data-tool="diamond"], .md-blank-page[data-tool="ellipse"] { cursor: crosshair; }
+.md-blank-page .md-annot-ink { z-index: 2; }
+.md-blank-page .md-annot-text { pointer-events: none; }
+.md-blank-page[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }
+.md-blank-page[data-tool=""] .md-annot-text:hover { border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent); }
+.md-picker-backdrop { position: absolute; inset: 0; z-index: 8; background: color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent); }
+.md-picker { position: absolute; z-index: 9; left: 50%; top: 10%; transform: translateX(-50%); width: min(600px, 94%); max-height: 74%; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 16px 16px 12px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
+.md-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.md-picker-title { font-size: 13px; font-weight: 550; }
+.md-picker-sub { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-picker-search { font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; padding: 6px 10px; }
+.md-picker-list { list-style: none; margin: 0; padding: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.md-picker-row { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; text-align: left; color: var(--dsw-alias-label-primary); background: none; border: 0; border-radius: 6px; padding: 5px 6px; cursor: pointer; }
+.md-picker-row:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.md-picker-row:disabled { opacity: .55; cursor: default; }
+.md-picker-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-picker-flag { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; padding: 0 6px; }
+.md-picker-time { flex: none; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.md-picker-note { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-picker-empty { padding: 24px 4px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.md-digest { width: min(760px, 94%); }
+.md-digest-text { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0; padding: 12px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary); }
+.md-digest-actions { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-refs-row { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.md-refs-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-refs-select { font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; padding: 4px 6px; min-width: 160px; max-width: 100%; }
+.md-refs-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; border-radius: 6px; }
+.md-refs-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-refs-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-primary); }
+.md-refs-actions { display: flex; justify-content: flex-end; }
+/* Annotation chrome on the paper: one ink and one halo, flipped together with
+   the paper. In normal mode this is the plugin's blue accent (blue-600 light,
+   blue-400 dark); inverted mode switches every frame and handle to white. The
+   black paper fill and white ink below are paper, not UI tokens. */
+.md-reader, .md-side {
+  --annot-ui-ink: var(--pdf-accent, var(--dsw-static-blue-600));
+  --annot-ui-bg: var(--dsw-alias-bg-base);
+  --annot-ui-halo: rgba(255, 255, 255, .85);
+  --annot-ui-halo-invert: rgba(0, 0, 0, .55);
+}
+.md-reader[data-paper="invert"], .md-side[data-paper="invert"] {
+  --annot-ui-ink: #fff;
+  --annot-ui-bg: #000;
+  --annot-ui-halo: var(--annot-ui-halo-invert);
+}
+/* In dark mode the inverted paper should sit on the same near-black as the
+   app, not pure black. A final contrast pivots every paper layer (plain invert
+   and the SVG enhancement levels alike): 0 -> #1b1b1c, white -> #e4. In light
+   mode the factor is 1, so forced inversion keeps its old black page. */
+body { --pdf-invert-contrast: 1; }
+body[data-ds-dark-theme] { --pdf-invert-contrast: .788; }
+/* Only the paper layers flip: the PDF canvas, the translated DOM text layer,
+   and the bitmap inside a mask. The annotation layer and the page wrap stay
+   unfiltered, so ink keeps the colours the user picked. */
+.md-reader[data-paper="invert"] .md-reader-canvas,
+.md-side[data-paper="invert"] .md-reader-canvas {
+  filter: var(--pdf-enh, invert(1) hue-rotate(180deg)) contrast(var(--pdf-invert-contrast, 1));
+  background: #fff;
+}
+.md-reader[data-paper="invert"] .md-overlay-text,
+.md-side[data-paper="invert"] .md-overlay-text {
+  filter: var(--pdf-enh, invert(1) hue-rotate(180deg)) contrast(var(--pdf-invert-contrast, 1));
+}
+.md-reader[data-paper="invert"] .md-mask-page-image,
+.md-side[data-paper="invert"] .md-mask-page-image {
+  filter: var(--pdf-enh, invert(1) hue-rotate(180deg)) contrast(var(--pdf-invert-contrast, 1));
+}
+/* The enhancement levels swap the whole filter: the SVG version already
+   inverts, so it must replace the plain invert rather than stack on it. */
+.md-reader[data-paper="invert"][data-enh="soft"], .md-side[data-paper="invert"][data-enh="soft"] { --pdf-enh: url(#pdfdesk-enh-soft); }
+.md-reader[data-paper="invert"][data-enh="clear"], .md-side[data-paper="invert"][data-enh="clear"] { --pdf-enh: url(#pdfdesk-enh-clear); }
+.md-reader[data-paper="invert"][data-enh="ink"], .md-side[data-paper="invert"][data-enh="ink"] { --pdf-enh: url(#pdfdesk-enh-ink); }
+/* Day paper: the same grey-only idea without the inversion. The filter only
+   replaces the levelled grey pixels, so a coloured figure keeps its colours and
+   the white paper stays white while ink gets darker and bolder. */
+.md-reader[data-enh="soft"]:not([data-paper="invert"]), .md-side[data-enh="soft"]:not([data-paper="invert"]) { --pdf-enh-day: url(#pdfdesk-day-soft); }
+.md-reader[data-enh="clear"]:not([data-paper="invert"]), .md-side[data-enh="clear"]:not([data-paper="invert"]) { --pdf-enh-day: url(#pdfdesk-day-clear); }
+.md-reader[data-enh="ink"]:not([data-paper="invert"]), .md-side[data-enh="ink"]:not([data-paper="invert"]) { --pdf-enh-day: url(#pdfdesk-day-ink); }
+.md-reader[data-enh]:not([data-paper="invert"]) .md-reader-canvas,
+.md-side[data-enh]:not([data-paper="invert"]) .md-reader-canvas,
+.md-reader[data-enh]:not([data-paper="invert"]) .md-mask-page-image,
+.md-side[data-enh]:not([data-paper="invert"]) .md-mask-page-image {
+  filter: var(--pdf-enh-day);
+}
+/* The filter definitions themselves never take space or paint. */
+.md-enh-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+.md-reader[data-paper="invert"] .md-reader-page-wrap,
+.md-side[data-paper="invert"] .md-reader-page-wrap {
+  background: #000;
+}
+body[data-ds-dark-theme] .md-reader[data-paper="invert"] .md-reader-page-wrap,
+body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
+  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+}
+.md-reader[data-paper="invert"] .md-note-input,
+.md-side[data-paper="invert"] .md-note-input {
+  caret-color: #fff;
+}
+.md-reader[data-paper="invert"] .md-note-input::placeholder,
+.md-side[data-paper="invert"] .md-note-input::placeholder {
+  color: #fff;
+  opacity: .72;
+}
+.md-reader { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg); color: var(--pdf-text); container-type: inline-size; container-name: pdfdesk-reader; }
+/* The blank sheet opens beside the PDF, never on top of it: one shell holds the
+   reader and the sheet, and the grip between them shares the width. */
+.md-reader-shell { position: absolute; inset: 0; }
+.md-reader-shell[data-blank="open"] .md-reader { right: calc(var(--md-blank-pane, 50%) + 8px); }
+.md-blank-pane { position: absolute; top: 0; right: 0; bottom: 0; width: var(--md-blank-pane, 50%); display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--pdf-bg); border-left: 1px solid var(--pdf-border); }
+.md-blank-pane > .md-blank-inline { flex: 1 1 auto; min-height: 0; }
+/* Shown only by the narrow-window rule below: the sheet has taken the page. */
+.md-blank-back-row { display: none; flex: none; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-blank-grip { position: absolute; top: 0; bottom: 0; right: var(--md-blank-pane, 50%); width: 8px; z-index: 12; cursor: col-resize; touch-action: none; background: transparent; }
+.md-blank-grip:hover, .md-blank-grip:focus-visible { background: color-mix(in srgb, var(--pdf-accent) 22%, transparent); }
+.md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+/* The bar is a flex item of the reader, so z-index applies without positioning:
+   the edge rail (z 40) spans the whole reader height and must not take the
+   pointer over the bar's right-hand controls (close, paper). */
+.md-reader-bar { z-index: 41; }
+.md-reader-subbar { z-index: 41; }
+.md-reader-bar > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border-radius: 6px; }
+/* The paper switch is a 32px icon button, like the draw-tool icons. */
+.md-reader .md-reader-bar .md-paper-toggle { box-sizing: border-box; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; }
+.md-reader .md-reader-bar .md-paper-toggle[aria-pressed="true"] { color: var(--pdf-accent); border-color: color-mix(in srgb, var(--pdf-accent) 60%, transparent); background: color-mix(in srgb, var(--pdf-accent) 14%, transparent); }
+.md-paper-control { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+/* The enhancement picker is a compact select in the tool row, not in the top
+   bar: the bar has to stay on one line. */
+.md-reader-enh { display: inline-flex; align-items: center; gap: 6px; }
+.md-reader-enh .md-reader-lang { min-height: 28px; }
+.md-reader-enh .md-reader-lang:disabled { opacity: .55; }
+.md-reader-titles { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-width: 0; }
+.md-reader-name { font-size: 13px; font-weight: 600; color: var(--pdf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-reader-sub { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-reader-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; }
+.md-reader-tools .md-btn { white-space: nowrap; flex: 0 0 auto; }
+.md-reader-tools > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border-radius: 6px; }
+/* A reader column narrower than this (the right preview is open, or a small
+   window) cannot hold the first-page / fit / scale controls without pushing the
+   tool row onto a second line. They are dropped from the bar there; Home, F and
+   the page input still reach them, and zoom in/out stay in the bar. */
+@container pdfdesk-reader (max-width: 740px) {
+  .md-reader-bar .md-reader-first,
+  .md-reader-bar .md-reader-fit,
+  .md-reader-bar .md-reader-scale { display: none; }
+}
+.md-reader-pager { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-pager .md-btn { box-sizing: border-box; border: 0; background: transparent; height: 32px; min-width: 32px; padding: 0 8px; border-radius: 6px; color: var(--pdf-text-sub); box-shadow: none; }
+.md-reader-pager .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
+.md-reader-pager .md-reader-page { box-sizing: border-box; width: 56px; min-width: 56px; height: 32px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg); font-variant-numeric: tabular-nums; color: var(--pdf-text); }
+.md-reader-pager .md-reader-page:hover, .md-reader-pager .md-reader-page:focus { background: var(--pdf-bg-sub); }
+.md-reader-of { padding-right: 8px; font-size: 12px; color: var(--pdf-text-sub); white-space: nowrap; }
+.md-reader-page { width: 64px; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; padding: 4px 8px; }
+.md-reader-scale { min-width: 40px; font-size: 12px; color: var(--pdf-text-sub); text-align: right; font-variant-numeric: tabular-nums; }
+.md-reader-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--pdf-border); }
+.md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; }
+/* The stage scrolls; this frame does not. The pointer layer lives here so it
+   always covers what is on screen, at any scroll offset. */
+.md-reader-stage-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
+.md-reader-stage-host > .md-reader-stage { flex: 1 1 auto; min-height: 0; }
+.md-reader-stage[data-mode="continuous"] { flex-direction: column; align-items: flex-start; justify-content: flex-start; }
+.md-reader-continuous { width: max-content; min-width: 100%; }
+/* The single page rides on the shared annotation plane: the hand tool (or a
+   held space) pans it, and a stage-sized capture layer takes the pointer while
+   a mark tool is picked so a stroke may continue outside the page. */
+/* The hand moves the page, so the stage must not also scroll under it: a
+   transformed page would otherwise add scrollbars at the plane's edges. */
+.md-reader-stage[data-grab="true"], .md-reader-stage[data-panned="true"] { overflow: hidden; }
+.md-reader-stage[data-grab="true"] { cursor: grab; }
+.md-reader-stage[data-grab="true"]:active { cursor: grabbing; }
+.md-reader-stage[data-panning="true"] { cursor: grabbing; }
+.md-canvas-capture { position: absolute; inset: 0; z-index: 20; touch-action: none; }
+/* The stage-wide capture layer exists so a mark can start outside the page. While
+   a mark is selected its corner handles live in the page layer below, so the
+   capture layer must step aside or every handle drag turns into a box drag. */
+.md-reader-stage-host:has(.md-shape-handles) .md-canvas-capture,
+.md-side-body:has(.md-shape-handles) .md-canvas-capture { pointer-events: none; }
+/* The stage-sized layer sits above the page, so it has to show the tool's own
+   cursor or picking a pen would look like nothing happened. One mark gesture can
+   be owned by three layers — this one, the page's ink layer (it takes the
+   pointer capture, so the browser shows that layer's cursor) and the side
+   preview's edit layer — so the cursor is declared once for all three and a
+   press never swaps it for another. The hotspot is the point the ink lands on:
+   the pen's tip and the eraser's front edge midpoint (user decision 2026-11-29);
+   every other tool keeps the system crosshair, whose hotspot is its own centre.
+   Both icons are plain on purpose, so they read on any page. */
+.md-canvas-capture[data-tool="pen"], .md-annot[data-tool="pen"], .md-annot-edit[data-tool="pen"], .md-blank-page[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
+.md-canvas-capture[data-tool="text"], .md-canvas-capture[data-tool="line"], .md-canvas-capture[data-tool="arrow"], .md-canvas-capture[data-tool="rect"], .md-canvas-capture[data-tool="diamond"], .md-canvas-capture[data-tool="ellipse"] { cursor: crosshair; }
+/* The eraser is a slanted rubber held in the right hand: the hotspot sits on
+   the rubber's near corner, not in the middle of a box. */
+.md-canvas-capture[data-tool="erase"], .md-annot[data-tool="erase"], .md-annot-edit[data-tool="erase"], .md-blank-page[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
+.md-canvas-capture[data-tool="select"] { cursor: default; }
+.md-hand-capture { cursor: grab; }
+.md-hand-capture:active { cursor: grabbing; }
+.md-annot[data-extended="true"] .md-annot-ink { overflow: visible; }
+.md-annot-static { pointer-events: none; }
+.md-canvas-hint { font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
+.md-reader-single { position: relative; display: flex; justify-content: safe center; flex: 0 0 auto; width: max-content; margin: 0 auto; }
+/* The neighbours sit on the plane above and below the page, so the page keeps
+   the stage's own centring and does not shift when they mount. */
+.md-reader-neighbour { position: absolute; left: 50%; transform: translateX(-50%); }
+.md-reader-neighbour-before { bottom: calc(100% + 24px); }
+.md-reader-neighbour-after { top: calc(100% + 24px); }
+/* Blank paper at the plane's top and bottom edges in continuous mode. */
+.md-reader-plane-pad { flex: 0 0 auto; width: 100%; }
+/* The edge of the plane: where the hand and the pen stop. Each edge carries a
+   small "+" square, so adding a page is a gesture on the paper itself. */
+.md-plane-bounds { position: absolute; z-index: 30; pointer-events: none; border: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); border-radius: 6px; }
+.md-plane-add { position: absolute; width: 18px; height: 18px; min-width: 18px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 13px; line-height: 1; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); border: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); border-radius: 6px; box-shadow: var(--dsw-elevation-soft); cursor: pointer; pointer-events: auto; opacity: .8; }
+.md-plane-add:hover { opacity: 1; color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
+.md-reader-note { padding: 6px 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+/* The "已生成 …pdf（共 N tokens）" line is reference noise and used to steal a
+   row from the page. It now takes no layout height at all: the note floats as an
+   overlay above the top of the stage and only fades in while the reader bar, the
+   tool row, or the note itself is hovered. Reading area stays maximal. */
+.md-reader-note-reveal { position: relative; height: 0; z-index: 3; }
+.md-reader-note-reveal > .md-reader-note {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 94%, transparent);
+  border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2));
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.md-reader-bar:hover ~ .md-reader-note-reveal > .md-reader-note,
+.md-reader-subbar:hover ~ .md-reader-note-reveal > .md-reader-note,
+.md-reader-note-reveal:hover > .md-reader-note {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.md-reader-lang-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-reader-lang { font: inherit; font-size: 12px; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+.md-reader-single-page { position: relative; display: inline-block; line-height: 0; }
+.md-overlay-layer { position: absolute; inset: 0; z-index: 4; cursor: crosshair; }
+.md-mask-page-image { display: block; }
+/* The translated page as live text: clipped to the frames, never a bitmap, so
+   it stays sharp at any zoom. The frame borders above it stay interactive. */
+.md-overlay-text { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.md-overlay-text-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.md-overlay-text-body { position: absolute; inset: 0; }
+.md-overlay-text-block { position: absolute; margin: 0; padding: 0; color: #111; white-space: normal; overflow-wrap: break-word; word-break: normal; text-indent: 0; }
+.md-overlay-text-block > strong { font-weight: 650; }
+.md-overlay-text-block > code { font-family: Consolas, "Courier New", monospace; font-size: .92em; }
+.md-ov-math-display { display: block; text-align: center; margin: 0; }
+.md-overlay-text-block .katex-display { margin: 0; text-align: center; }
+.md-ov-math-source { font-family: Consolas, "Courier New", monospace; opacity: .82; }
+.md-overlay-text-block .katex { font-size: 1em; }
+.md-overlay-text-block[data-overflow="true"] { outline: 1px dashed color-mix(in srgb, #c0392b 55%, transparent); outline-offset: 1px; }
+.md-annot { position: absolute; inset: 0; z-index: 6; pointer-events: none; touch-action: none; overflow: visible; }
+.md-annot-readonly { overflow: visible; }
+.md-marquee { position: absolute; z-index: 7; border: 1px dashed color-mix(in srgb, var(--annot-ui-ink) 70%, transparent); background: color-mix(in srgb, var(--annot-ui-ink) 7%, transparent); border-radius: 6px; pointer-events: none; }
+.md-marquee-group { border-style: solid; border-width: 1.5px; background: color-mix(in srgb, var(--annot-ui-ink) 10%, transparent); }
+.md-selection-outline { position: absolute; z-index: 7; border: 1.5px dashed color-mix(in srgb, var(--annot-ui-ink) 85%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--annot-ui-ink) 6%, transparent); pointer-events: none; }
+.md-plane-bounds[data-compact="true"] { border-color: transparent; }
+.md-annot[data-tool="pen"], .md-annot[data-tool="erase"], .md-annot[data-tool="text"] { pointer-events: auto; }
+.md-annot[data-tool="line"], .md-annot[data-tool="arrow"], .md-annot[data-tool="rect"], .md-annot[data-tool="diamond"], .md-annot[data-tool="ellipse"] { pointer-events: auto; cursor: crosshair; }
+.md-annot[data-tool="select"] { pointer-events: auto; cursor: default; }
+/* Question marks: a thin border on the page, the name only while hovered. The
+   layer is inert unless the question (or select) tool is picked, so drawing
+   behind a mark stays possible. */
+.md-questions { position: absolute; inset: 0; z-index: 7; pointer-events: none; touch-action: none; }
+/* The mark tool owns the page while it is picked: the layer itself must take
+   the pointer, otherwise a drag-to-create can never start on empty paper. */
+.md-questions[data-active="true"] { pointer-events: auto; cursor: crosshair; }
+.md-question { position: absolute; box-sizing: border-box; border: 1.5px solid var(--annot-ui-ink); border-radius: 6px; pointer-events: none; box-shadow: 0 0 0 1px var(--annot-ui-halo); }
+.md-questions[data-active="true"] .md-question { pointer-events: auto; cursor: move; }
+.md-questions[data-reading="true"] .md-question { pointer-events: auto; touch-action: pan-y; cursor: default; }
+.md-question[data-flash="true"] { border-width: 2px; animation: md-question-flash 1.8s ease-out; }
+@keyframes md-question-flash { 0% { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, transparent); } 100% { background: transparent; } }
+.md-question-name { position: absolute; left: -1px; bottom: 100%; transform: translateY(-3px); max-width: 240px; padding: 1px 6px; font-size: 11px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; box-shadow: var(--dsw-elevation-soft); opacity: 0; transition: opacity .12s ease; pointer-events: auto; }
+.md-question:hover .md-question-name, .md-question[data-flash="true"] .md-question-name, .md-question:focus-within .md-question-name { opacity: 1; }
+.md-question-handle { position: absolute; width: 9px; height: 9px; background: var(--annot-ui-bg); border: 1px solid var(--annot-ui-ink); border-radius: 6px; opacity: 0; pointer-events: auto; z-index: 2; }
+.md-questions[data-active="true"] .md-question:hover .md-question-handle, .md-questions[data-active="true"] .md-question[data-flash="true"] .md-question-handle { opacity: 1; }
+.md-question-nw { left: -5px; top: -5px; cursor: nwse-resize; }
+.md-question-ne { right: -5px; top: -5px; cursor: nesw-resize; }
+.md-question-sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
+.md-question-se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.md-question-draft { border-style: dashed; background: color-mix(in srgb, var(--annot-ui-ink) 8%, transparent); pointer-events: none; }
+/* The rename field paints its own surface. The adapter's wrapper is only
+   opaque while the host primitives bundle is in use, so the field must not
+   depend on it: this wrapper supplies the background in both UI modes, and the
+   adapter's own box is flattened inside it so exactly one surface shows. */
+.md-question-input { position: absolute; top: -2px; left: -1px; min-width: 130px; z-index: 3; pointer-events: auto; padding: 2px 7px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; }
+.md-question-input:focus-within { border-color: var(--dsw-alias-brand-primary); }
+.md-question-input .md-kit-input { display: block; height: auto; padding: 0; background: transparent; border: 0; border-radius: 0; }
+.md-question-input input { box-sizing: border-box; width: 100%; min-width: 130px; padding: 0; background: transparent; color: var(--dsw-alias-label-primary); border: 0; outline: none; font: inherit; font-size: 12px; line-height: 18px; }
+.md-questions[data-active="true"] .md-question-name { cursor: text; }
+.md-question-jump { min-width: 240px; max-width: min(420px, 56vw); }
+.md-question-jump .md-btn { min-width: 240px; max-width: min(420px, 56vw); justify-content: flex-start; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.md-annot-text.md-annot-selected { outline: none; border-radius: 0; border-color: var(--annot-ui-ink); box-shadow: 0 0 0 1px var(--annot-ui-halo); }
+.md-annot-text.md-annot-selected { cursor: move; }
+/* The vertical tool rail: collected PDF tools, revealed only while the pointer
+   is on the page edge, with a short fade/slide so it does not pop. */
+.md-rail-wrap { position: absolute; top: var(--pdf-reader-rail-top, 0px); bottom: 0; z-index: 40; width: 44px; display: flex; align-items: center; justify-content: center; pointer-events: auto; }
+.md-rail-tab { position: absolute; top: 50%; transform: translateY(-50%); width: 18px; height: 58px; border-radius: 6px 0 0 6px; display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-right: none; box-shadow: var(--dsw-elevation-soft); opacity: .9; z-index: 39; pointer-events: none; transition: opacity .18s ease; }
+.md-rail-tab[data-side="right"] { right: 20px; }
+.md-rail-tab[data-side="left"] { left: 0; border-radius: 0 6px 6px 0; border-right: 1px solid var(--dsw-alias-border-l3); border-left: none; }
+/* The rail sits 20px in from the edge on the right: that strip is the
+   scrollbar's lane, and a rail flush with the edge swallowed its pointer events
+   (the bar showed but could not be dragged). */
+.md-rail-wrap[data-side="right"] { right: 20px; }
+.md-rail-wrap[data-side="left"] { left: 0; }
+/* flex: none: without it the 44px frame is squeezed into the wrap's old 30px
+   column, so the 34px buttons hung out of the frame and the icons sat right of
+   its centre. The frame is exactly as wide as its wrap now. */
+.md-rail { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: none; background: color-mix(in srgb, var(--dsw-alias-bg-base) 92%, transparent); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); opacity: 0; transform: translateX(10px); transition: opacity .18s ease, transform .18s ease; pointer-events: none; }
+.md-rail-wrap[data-side="left"] .md-rail { transform: translateX(-10px); }
+.md-rail-wrap:hover .md-rail, .md-rail:hover, .md-rail:focus-within, .md-rail[data-open="true"] { opacity: 1; transform: none; pointer-events: auto; }
+.md-rail-btn { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.md-rail-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.md-rail-btn { width: 34px; height: 34px; border-radius: 10px; transition: background .15s ease, color .15s ease, box-shadow .15s ease; }
+.md-rail-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary) 32%, transparent); }
+.md-rail-btn:hover { box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3); }
+.md-rail-btn:disabled { opacity: .35; cursor: default; }
+.md-rail-sep { height: 1px; margin: 3px 4px; background: var(--dsw-alias-border-l2); }
+.md-selection-panel { position: absolute; z-index: 30; width: min(280px, 86vw); max-height: calc(100vh - 80px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
+.md-color-inline { flex-basis: 100%; width: 100%; }
+.md-selection-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 550; color: var(--dsw-alias-label-primary); cursor: grab; user-select: none; touch-action: none; }
+.md-selection-head:active { cursor: grabbing; }
+.md-selection-close { cursor: pointer; }
+.md-selection-delete { align-self: flex-start; color: var(--dsw-alias-state-error-primary); }
+.md-selection-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.md-reader[data-rail="right"] .md-reader-stage { padding-right: 58px; }
+.md-reader[data-rail="left"] .md-reader-stage { padding-left: 58px; }
+.md-rail-panel { position: absolute; top: 50%; transform: translateY(-50%); width: 260px; max-height: calc(100vh - 110px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 96%, transparent); backdrop-filter: blur(10px); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); z-index: 42; pointer-events: auto; }
+.md-rail-panel[data-side="right"] { right: 46px; }
+.md-rail-panel[data-side="left"] { left: 46px; }
+.md-rail-panel-title { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); padding-bottom: 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-rail-panel-hint { margin: 0; font-size: 12px; line-height: 1.7; color: var(--dsw-alias-label-secondary); }
+/* The right-side preview gets the same edge rail, but only its core tools. */
+.md-side-rail-wrap { top: var(--pdf-side-rail-top, 44px); bottom: 0; }
+.md-side-rail-tab { top: calc(50% + 22px); }
+.md-shape-handles { position: absolute; inset: 0; pointer-events: none; }
+.md-shape-handle { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: var(--annot-ui-bg); border: 1.5px solid var(--annot-ui-ink); border-radius: 6px; pointer-events: auto; cursor: nwse-resize; }
+.md-shape-rotate { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1.5px solid var(--annot-ui-ink); border-radius: 50%; color: var(--annot-ui-ink); pointer-events: auto; cursor: grab; }
+.md-shape-rotate .md-icon { width: 12px; height: 12px; }
+/* A press on a text box draws the next one, so moving keeps its own grip above
+   the box (the mask boxes use the same idea). */
+.md-note-grip { position: absolute; transform: translate(-50%, calc(-100% - 4px)); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 6px; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1px solid var(--annot-ui-ink); color: var(--annot-ui-ink); cursor: move; pointer-events: auto; }
+.md-note-grip .md-icon { width: 12px; height: 12px; }
+/* The pen and eraser cursors are declared once, with the capture layer, so the
+   layer that ends up holding the pointer shows the same one. */
+.md-annot[data-tool="text"] { cursor: crosshair; }
+.md-annot-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* A text note is transparent: it sits straight on the page, and a faint outline
+   appears only on hover, when it can be double-clicked for editing. */
+.md-annot-text { position: absolute; box-sizing: border-box; font-size: 13px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; pointer-events: none; padding: 2px 4px; border: 1px solid transparent; border-radius: 0; user-select: text; -webkit-user-select: text; }
+/* With no tool picked, a note is clickable so a double-click can edit it. */
+.md-annot[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; user-select: text; -webkit-user-select: text; }
+.md-annot[data-tool=""] .md-annot-text:hover { border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent); }
+/* The in-place editor is transparent too: only the text and the caret show.
+   The style row never takes focus, so changing a font cannot blur-save. */
+.md-note-editor { position: absolute; z-index: 8; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; padding: 1px; border: 1px dashed color-mix(in srgb, var(--annot-ui-ink) 42%, transparent); border-radius: 0; pointer-events: auto; }
+.md-note-style { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 0; background: transparent; box-shadow: none; }
+/* Text parameters now live in the toolbar: a nested menu, not a box on the page. */
+.md-note-style-wrap { position: relative; display: inline-flex; align-items: center; }
+.md-note-style-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: min(280px, 82vw); max-height: calc(100vh - 80px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
+.md-note-style-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.md-note-style-label { min-width: 34px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.md-note-style-btn { min-width: 20px; height: 20px; padding: 0 4px; font: inherit; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
+.md-note-style-btn:hover { background: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent); }
+.md-note-style-btn[data-on="true"] { color: var(--dsw-alias-label-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
+.md-note-size-range { width: 74px; height: 16px; margin: 0; padding: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.md-note-size-value { min-width: 30px; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
+.md-note-style-sep { width: 1px; height: 14px; margin: 0 2px; background: color-mix(in srgb, var(--dsw-alias-border-l3) 70%, transparent); }
+.md-note-style-bold { font-weight: 700; }
+.md-note-style-italic { font-style: italic; }
+.md-pressure { display: flex; flex-direction: column; gap: 8px; }
+.md-pressure-pad { width: 100%; height: 160px; box-sizing: border-box; touch-action: none; cursor: crosshair; background: var(--dsw-alias-bg-base); border: 1px dashed var(--dsw-alias-border-l3); border-radius: 10px; }
+.md-pressure-pad[data-drawing="true"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 60%, transparent); }
+.md-pressure-read { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.md-note-color { width: 14px; height: 14px; padding: 0; border: 1px solid var(--dsw-alias-border-l3); border-radius: 50%; cursor: pointer; }
+.md-note-color[data-on="true"] { box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 3px var(--dsw-alias-brand-primary); }
+.md-color-custom-add { display: inline-grid; place-items: center; background: transparent; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); border-style: dashed; font-size: 11px; line-height: 1; }
+.md-note-input { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; max-height: none; overflow: auto; line-height: 1.35; padding: 2px; border-radius: 0; border: none; background: transparent; box-shadow: none; outline: none; caret-color: currentColor; resize: none; }
+.md-note-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: 0.85; }
+.md-note-hint { align-self: flex-start; font-size: 11px; line-height: 1.4; padding: 0 2px; color: var(--dsw-alias-label-secondary); text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
+.md-icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
+/* A picked tool must look picked: these are icon-only buttons outside the
+   mode group, and without this the text tool read as a dead click. */
+.md-reader-subbar .md-icon-btn[aria-pressed="true"], .md-side-bar .md-icon-btn[aria-pressed="true"] { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 60%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 16%, transparent); }
+.md-icon { display: block; }
+.md-annot-swatch { width: 16px; height: 16px; min-width: 16px; padding: 0; border-radius: 50%; border: 1px solid var(--dsw-alias-border-l3); }
+.md-annot-swatch[aria-pressed="true"] { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 1px; }
+.md-annot-width { display: inline-flex; align-items: center; gap: 5px; padding: 0 2px; }
+.md-annot-width input[type="range"] { width: 68px; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.md-annot-width-value { min-width: 28px; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.md-reader-note-overlay { color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)); }
+/* Frames sit on the PDF page, which stays white in every theme, so they use a
+   page-local colour instead of the chrome tokens (light-tuned tokens vanish on
+   white in dark mode). The white ring keeps them visible over dark scans. */
+.md-mask { position: absolute; box-sizing: border-box; overflow: visible; border: 1.5px dashed var(--annot-ui-ink); box-shadow: 0 0 0 1px var(--annot-ui-halo); }
+/* The image is clipped by the inner wrapper, so the handles on the border are
+   not cut off. */
+.md-mask-clip { position: absolute; inset: 0; overflow: hidden; }
+.md-mask img { position: absolute; max-width: none; user-select: none; pointer-events: none; }
+.md-mask-boxes { position: absolute; inset: 0; pointer-events: auto; }
+.md-mask-boxes .md-mask { pointer-events: none; }
+.md-mask-boxes .md-mask-active { border-style: solid; }
+.md-mask-handle { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 6px; background: var(--annot-ui-bg); border: 1px solid var(--annot-ui-ink); box-shadow: var(--dsw-elevation-soft); pointer-events: none; opacity: 0; transition: opacity .12s ease; }
+.md-mask[data-hover='true'] .md-mask-handle, .md-mask-active .md-mask-handle, .md-annot-edit .md-mask-handle { opacity: 1; pointer-events: auto; }
+.md-mask-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
+.md-mask-handle-n { left: 50%; top: 0; cursor: ns-resize; }
+.md-mask-handle-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.md-mask-handle-e { left: 100%; top: 50%; cursor: ew-resize; }
+.md-mask-handle-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.md-mask-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
+.md-mask-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.md-mask-handle-w { left: 0; top: 50%; cursor: ew-resize; }
+/* A drag on the box body draws the next box, so moving keeps its own grip: it
+   appears on hover and is the only target that starts a move besides Alt+drag.
+   Like the handles it must not take pointers while hidden, or it would swallow
+   the drag that should draw a frame on top of this one. */
+.md-mask-grip { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 6px; background: color-mix(in srgb, var(--annot-ui-bg) 92%, transparent); border: 1px solid var(--annot-ui-ink); color: var(--annot-ui-ink); cursor: move; pointer-events: none; opacity: 0; transition: opacity .12s ease; }
+.md-mask[data-hover='true'] .md-mask-grip, .md-mask-active .md-mask-grip, .md-annot-edit .md-mask-grip { opacity: 1; pointer-events: auto; }
+.md-mask-grip .md-icon { width: 12px; height: 12px; }
+.md-mask-draft { border-style: solid; background: color-mix(in srgb, var(--annot-ui-ink) 16%, transparent); }
+.md-reader-dual { display: flex; gap: 12px; width: 100%; height: 100%; }
+.md-reader-column { flex: 1 1 0; min-width: 0; overflow: auto; }
+.md-reader-colhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); opacity: .82; transition: opacity .18s ease; }
+.md-reader-colhead:hover { opacity: 1; }
+/* The zoom controls and the page hint only appear when the header is hovered (or
+   focused from the keyboard); the title stays so the column is identifiable. */
+.md-reader-colhead > :not(.md-reader-coltitle) {
+  opacity: 0;
+  transform: translateY(-3px);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.md-reader-colhead:hover > :not(.md-reader-coltitle),
+.md-reader-colhead:focus-within > :not(.md-reader-coltitle) {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.md-hidden { display: none; }
+.md-desk-mark { position: absolute; right: -4px; top: -2px; width: 7px; height: 7px; border-radius: 50%; }
+.md-desk-done { background: var(--dsw-alias-state-success-primary); }
+.md-desk-error { background: var(--dsw-alias-state-error-primary); }
+.md-desk-spin { background: transparent; border: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); border-top-color: var(--dsw-alias-brand-primary); width: 8px; height: 8px; animation: md-desk-spin .8s linear infinite; }
+@keyframes md-desk-spin { to { transform: rotate(360deg); } }
+.md-reader-coltitle { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: auto; }
+.md-reader-page-wrap { position: relative; display: inline-block; max-width: 100%; }
+.md-blocklayer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.md-blockbox { position: absolute; box-sizing: border-box; border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, transparent); background: transparent; }
+.md-blockbox[data-kind="heading"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 95%, transparent); background: transparent; }
+.md-blockbox[data-kind="formula"] { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 95%, transparent); background: transparent; }
+.md-reader-continuous { display: flex; flex-direction: column; align-items: safe center; gap: 18px; width: 100%; }
+.md-reader-slot { display: flex; flex-direction: column; align-items: safe center; min-height: 240px; position: relative; }
+.md-reader-ghost { justify-content: center; opacity: .55; }
+.md-reader-page-no { padding-bottom: 4px; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.md-reader-subbar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-reader-subbar > :has(~ .md-reader-modes) { order: 2; }
+.md-reader-subbar > .md-reader-modes, .md-reader-subbar > .md-reader-modes ~ * { order: 1; }
+/* The enhancement picker closes the tool row: it belongs with the reading
+   controls, not with the drawing tools at the front. */
+.md-reader-subbar > .md-reader-enh { order: 3; }
+.md-reader-subbar > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
+.md-reader-subbar > .md-btn:hover:not(:disabled) { background: var(--pdf-bg); border-color: var(--pdf-border-strong); }
+.md-reader-modes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-modes .md-btn { box-sizing: border-box; border: 1px solid transparent; background: transparent; height: 32px; min-height: 32px; padding: 0 12px; border-radius: 6px; color: var(--pdf-text-sub); box-shadow: none; }
+.md-reader-modes .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
+.md-reader-modes .md-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); box-shadow: none; }
+.md-reader-subbar .md-btn { white-space: nowrap; flex: 0 0 auto; }
+.md-reader-drawbar { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-drawbar .md-icon-btn { box-sizing: border-box; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--pdf-text-sub); }
+.md-reader-drawbar .md-icon-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
+.md-reader .md-reader-subbar .md-icon-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); }
+.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
+.md-reader-subbar .md-reader-export { min-width: 88px; }
+.md-reader-subbar .md-question-jump { min-width: 200px; max-width: min(360px, 56vw); overflow: hidden; text-overflow: ellipsis; }
+.md-reader-subbar .md-reader-hint { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); flex: 0 1 auto; }
+
+/* Split panel: WPS-like page grid on the left, ranges and output on the right. */
+.md-split-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.45); }
+.md-split-panel { width: min(1180px, 96vw); height: min(840px, 92vh); display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.md-split-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.md-split-body { flex: 1; min-height: 0; padding: 14px 16px; overflow: hidden; }
+.md-split-side { overflow: auto; }
+.md-split { height: 100%; min-height: 0; max-height: none; }
+@media (max-width: 860px) { .md-split { grid-template-columns: 1fr; } .md-split-side { order: -1; } }
+.md-split { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; min-height: 320px; max-height: 70vh; }
+.md-split-pages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: start; gap: 20px 16px; overflow: auto; padding: 8px 14px 20px; }
+@media (max-width: 1100px) { .md-split-pages { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 820px) { .md-split-pages { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.md-split-item { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.md-split-page { position: relative; width: 100%; border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; overflow: hidden; background: #fff; box-shadow: var(--dsw-elevation-soft); }
+.md-split-page canvas { display: block; width: 100%; height: auto; }
+/* Host-rendered thumbnails: the frame reserves the page shape and the image
+   fills it, so rows never change height while scrolling. */
+.md-split-page-host { background: var(--pdf-bg-sub); box-shadow: none; }
+.md-split-thumb { display: block; width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.md-split-thumb-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-split-num { position: absolute; left: 5px; bottom: 5px; font-size: 12px; color: #444; background: rgba(255, 255, 255, 0.9); border-radius: 6px; padding: 0 5px; }
+.md-split-num-on { color: #fff; background: #dc2626; }
+.md-split-cut { position: absolute; top: 0; bottom: 0; right: -9px; width: 18px; display: flex; flex-direction: column; align-items: center; padding: 0; border: 0; background: transparent; color: #64748b; cursor: pointer; z-index: 2; }
+.md-split-cut-line { flex: 1; width: 0; border-left: 2px dashed #c3c9d4; }
+.md-split-cut-btn { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 1px dashed #9aa3b2; background: var(--dsw-alias-bg-base); font-size: 12px; line-height: 1; }
+.md-split-cut:hover { color: #2563eb; }
+.md-split-cut:hover .md-split-cut-line { border-left-color: #2563eb; }
+.md-split-cut:hover .md-split-cut-btn { border-color: #2563eb; border-style: solid; }
+.md-split-cut:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.md-split-cut-on { color: #dc2626; }
+.md-split-cut-on .md-split-cut-line { border-left-style: solid; border-left-color: #dc2626; }
+.md-split-cut-on .md-split-cut-btn { border: 1px solid #dc2626; border-style: solid; background: #dc2626; color: #fff; }
+.md-split-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The range line doubles as the page jump: its numbers are buttons, and the page
+   a jump landed on is outlined for a moment. Paper stays white in dark mode. */
+.md-split-range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+.md-split-range-dash { color: var(--pdf-text-sub); }
+.md-split-jump { font: inherit; font-size: 12px; line-height: 1.6; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--pdf-accent); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.md-split-jump:hover { background: var(--pdf-bg-sub); text-decoration: none; }
+.md-split-jump:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 1px; }
+.md-split-item.md-split-flash .md-split-page { outline: 2px solid var(--pdf-accent); outline-offset: 2px; }
+.md-split-preview { margin: 0; padding-left: 16px; font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.md-split-preview-more { list-style: none; margin-left: -16px; color: var(--pdf-text-sub); }
+/* The split plan's controls: mode switch, typed ranges, the conflict question
+   and the job progress. They sit in the side column above "开始拆分". */
+.md-split-modes { justify-content: flex-start; gap: 6px; }
+.md-split-modes .md-btn[aria-pressed='true'] { background: var(--pdf-accent); border-color: var(--pdf-accent); color: var(--dsw-alias-bg-base); }
+.md-split-range-input { display: flex; flex-direction: column; gap: 4px; }
+.md-split-range-input input, .md-split-range-input .md-kit-input { width: 100%; box-sizing: border-box; }
+.md-split-step { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.md-split-step-input { width: 72px; box-sizing: border-box; }
+.md-split-step .md-kit-input { width: 72px; box-sizing: border-box; }
+.md-split-conflict { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; background: var(--pdf-bg-sub); }
+.md-split-conflict-list { margin: 0; padding-left: 16px; font-size: 11px; color: var(--pdf-text-sub); overflow-wrap: anywhere; }
+.md-split-progress { display: flex; flex-direction: column; gap: 4px; }
+.md-split-progress .md-btn { align-self: flex-start; }
+/* Dropping files on the shelf runs the same import as the picker; the page
+   outlines itself and says so while a file drag is over it. */
+.md-inner[data-drop='true'] { outline: 2px dashed var(--pdf-accent); outline-offset: -8px; background: color-mix(in srgb, var(--pdf-accent) 4%, transparent); }
+.md-drop-hint { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 40; padding: 6px 14px; border-radius: 999px; background: var(--pdf-accent); color: var(--dsw-alias-bg-base); font-size: 12px; box-shadow: var(--pdf-shadow); pointer-events: none; display: none; }
+.md-inner[data-drop='true'] .md-drop-hint { display: block; }
+/* Trash rows: the name and "was: path" on the left, the restore button right. */
+.md-trash-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.md-trash-list .md-btn { margin-left: auto; }
+.md-trash-name { font-weight: 600; color: var(--pdf-text); }
+/* The double-click page: a second scrim above the split panel, one page big
+   enough to read a scanned chapter number. */
+.md-split-lightbox { z-index: 95; }
+.md-split-lightbox-panel { display: flex; flex-direction: column; width: min(1100px, 94vw); height: min(92vh, 960px); background: var(--pdf-bg); color: var(--pdf-text); border-radius: 10px; box-shadow: var(--pdf-shadow); overflow: hidden; }
+.md-split-lightbox-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--pdf-border-strong); }
+.md-split-lightbox-head .md-env-title { margin: 0; }
+.md-split-lightbox-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; background: var(--pdf-bg-sub); }
+.md-split-lightbox-image { display: block; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; border-radius: 6px; }
+.md-split-lightbox-canvas { display: block; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; border-radius: 6px; }
+@media (max-width: 860px) { .md-split-lightbox-panel { width: 96vw; height: 90vh; } }
+.md-wizard-backdrop { position: fixed; inset: 0; z-index: 92; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.45); }
+.md-wizard-panel { width: min(860px, 94vw); max-height: min(840px, 92vh); display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 10px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.md-wizard-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.md-wizard-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; }
+.md-wizard { display: flex; flex-direction: column; gap: 12px; }
+.md-wizard-step { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; }
+.md-wizard-step-title { font-size: 13px; font-weight: 600; }
+.md-wizard-drop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed #c3c9d4; border-radius: 10px; background: rgba(148, 163, 184, 0.06); }
+.md-wizard-drop-filled { border-style: solid; border-color: #34d399; background: rgba(52, 211, 153, 0.08); }
+.md-wizard-file { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.md-wizard-books { display: flex; flex-direction: column; gap: 6px; max-height: 34vh; overflow: auto; }
+.md-wizard-books .md-settings-row { align-items: center; }
+.md-wizard-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--dsw-alias-border-l3); }
+.md-reader-export { min-width: 92px; font-size: 12px; }
+.md-reader-modes .md-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); box-shadow: none; }
+/* The block-box button stays pressed while its own boxes are on the page; the
+   next press is the cancel. */
+.md-btn[aria-pressed="true"].md-blocks-toggle { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 60%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); color: var(--dsw-alias-brand-primary); }
+.md-reader .md-reader-subbar .md-btn[aria-pressed="true"].md-blocks-toggle { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); box-shadow: none; }
+.md-reader .md-reader-bar .md-btn:focus-visible, .md-reader .md-reader-subbar .md-btn:focus-visible, .md-reader .md-reader-page:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 4px; }
+.md-reader-newlabel { font-size: 12px; color: var(--pdf-text-sub); }
+.md-reader-canvas { display: block; flex: none; background: var(--dsw-alias-bg-base); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-reader-state { margin: 48px auto; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.md-session-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+.md-session-time { flex: none; margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-alert-inline { margin-top: 2px; }
+.md-state { padding: 40px 4px; color: var(--dsw-alias-label-secondary); }
+.md-state-error { color: var(--dsw-alias-state-error-primary); }
+.md-state-detail { margin: 8px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-state-actions { margin-top: 14px; }
+.md-empty { display: flex; flex-direction: column; gap: 8px; padding: 40px 4px; color: var(--dsw-alias-label-secondary); }
+.md-empty-title { font-size: 15px; color: var(--dsw-alias-label-primary); }
+.md-empty-path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--dsw-alias-label-primary); word-break: break-all; }
+.md-diag { display: flex; flex-direction: column; gap: 4px; margin-top: 28px; padding-top: 14px; border-top: 1px dashed var(--dsw-alias-border-l2); }
+.md-diag-line { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
+/* The right column's chapter preview: the reader's stage, in a narrow pane. */
+.md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
+.md-side-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.md-side-bar .md-btn { white-space: nowrap; flex: 0 0 auto; padding: 3px 8px; font-size: 12px; }
+.md-side-pager { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.md-side-pager .md-btn { border: 0; background: transparent; height: 26px; min-width: 26px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
+.md-side-pager .md-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.md-side-pager .md-side-count { min-width: 64px; font-size: 12px; }
+.md-side-pager .md-side-goto { width: 56px; height: 24px; }
+.md-side-count { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The page number doubles as the "go to page" input: a button that turns into
+   a box on click, so the jump never depends on window.prompt. */
+.md-side-bar .md-side-count { padding: 3px 7px; border: 1px solid transparent; }
+.md-side-bar .md-side-count:hover { border-color: var(--dsw-alias-border-l3); }
+.md-side-goto { width: 56px; padding: 3px 5px; font: inherit; font-size: 12px; text-align: center; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-brand-primary); border-radius: 6px; outline: none; }
+.md-side-zoom { min-width: 38px; font-size: 12px; color: var(--dsw-alias-label-secondary); text-align: right; font-variant-numeric: tabular-nums; }
+.md-side-more { position: relative; z-index: 41; font-size: 15px; line-height: 1; padding: 2px 9px; } /* Above the rail strip (z-index 40): a wrapped toolbar can put this button inside it. */
+/* The toolbar row sits above the edge rail for the same reason. */
+.md-side-bar { z-index: 41; }
+/* The preview's paper switch: the reader's ☾/☀, one size down for this bar. */
+.md-side .md-side-bar .md-side-paper { box-sizing: border-box; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.md-side .md-side-bar .md-side-paper[aria-pressed="true"] { color: var(--pdf-accent); border-color: color-mix(in srgb, var(--pdf-accent) 60%, transparent); background: color-mix(in srgb, var(--pdf-accent) 14%, transparent); }
+/* With the toolbar hidden, the handle fades in on hover and sits in the stage's
+   top padding so it never covers the page itself. */
+.md-side-handle { position: absolute; top: 6px; right: 8px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
+.md-side:hover .md-side-handle, .md-side-handle:focus-visible { opacity: 1; }
+.md-side[data-toolbar='hidden'] .md-side-body .md-reader-stage { padding-top: 32px; }
+.md-side-gap { flex: 1 1 auto; }
+.md-side-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+/* Horizontal padding must stay in step with the width minus twenty in
+   SidePdfView's measurement; the stable gutter keeps that measurement from
+   moving when the page grows a scrollbar. */
+.md-side-body .md-reader-stage { padding: 8px 10px 16px; scrollbar-gutter: stable; }
+.md-side-body > .md-reader-stage-host { flex: 1 1 auto; min-height: 0; display: flex; }
+.md-side .md-side-body .md-reader-stage { padding-right: 48px; }
+/* The developer readout (Ctrl+Alt+D): one small overlay, never takes a click. */
+.md-hud { position: absolute; left: 8px; bottom: 8px; z-index: 60; margin: 0; padding: 6px 8px; max-width: calc(100% - 16px); overflow: hidden; white-space: pre-wrap; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base)); border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; pointer-events: none; opacity: 0.94; }
+/* The preview's action list when the shared context menu service is absent. */
+.md-fallback-backdrop { position: fixed; inset: 0; z-index: 80; }
+.md-fallback-menu { position: fixed; min-width: 190px; max-width: 240px; max-height: 70vh; overflow: auto; padding: 4px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
+.md-fallback-row { display: block; width: 100%; padding: 6px 10px; font: inherit; font-size: 13px; text-align: left; color: var(--dsw-alias-label-primary); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.md-fallback-row:hover:not(:disabled), .md-fallback-row:focus-visible { background: var(--dsw-alias-interactive-bg-hover); outline: none; }
+.md-fallback-row:disabled { opacity: 0.45; cursor: default; }
+.md-fallback-parent { font-weight: 600; }
+.md-fallback-children { padding-left: 10px; }
+.md-side .md-reader-state { margin: 16px; }
+/* While the reader is in use, the floating balance widget fades so the page and
+   its translation boxes stay readable underneath. The selector belongs to
+   dsh-whale-widget-bowl; with that plugin absent the rule matches nothing. */
+body[data-pdfdesk-reading='1'] .dshwv-root { opacity: .28; }
+.md-annot-readonly { pointer-events: none; }
+.md-annot-readonly .md-annot-text { pointer-events: auto; cursor: text; }
+/* The side preview's own ink: only the tool layer takes pointer events. */
+.md-annot-edit { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.md-annot-edit[data-tool='mask'] { cursor: copy; }
+/* The reader's overlay boxes, read-only: below the ink, above the page. */
+.md-masks-readonly { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.md-masks-readonly .md-mask { border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent); }
+.md-root :focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-clearance, 48px) + 4px); }
+@container pdfdesk (max-width: 620px) {
+  .md-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .md-head-actions { align-self: flex-end; }
+  .md-row { grid-template-columns: 44px minmax(0, 1fr) auto 18px; }
+  .md-pages, .md-kind { display: none; }
+  .md-detail { padding-left: 52px; }
+  .md-session-list { padding-left: 0; }
+  .md-crumb-current { max-width: 24ch; }
+  .md-crumb-ancestor { max-width: 10ch; }
+}
+@container pdfdesk (max-width: 760px) {
+  .md-preview { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(94%, 460px); margin: 0; padding: 14px 16px 20px 18px; background: var(--dsw-alias-bg-base); border-left: 1px solid var(--dsw-alias-border-l3); }
+  .md-preview-backdrop { display: block; position: absolute; inset: 0; z-index: 4; background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
+  .md-preview-body { border-radius: 10px; }
+  /* A blank sheet beside a PDF cannot fit this width: the sheet takes the
+     reader's place and the back row/× give the PDF back. */
+  .md-reader-shell[data-blank="open"] .md-reader { display: none; }
+  .md-reader-shell[data-blank="open"] .md-blank-pane { left: 0; width: 100%; border-left: 0; }
+  .md-reader-shell[data-blank="open"] .md-blank-grip { display: none; }
+  .md-reader-shell[data-blank="open"] .md-blank-back-row { display: flex; }
+}
+@container pdfdesk (max-width: 620px) {
+  .md-file-meta { display: none; }
+}
+@container pdfdesk (max-width: 520px) {
+  .md-session-time { display: none; }
+}
+.md-data-progress { height: 3px; margin: 12px 0 2px; border-radius: 999px; overflow: hidden; background: var(--dsw-alias-border-l2); }
+.md-data-progress-bar { display: block; width: 38%; height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary); animation: md-data-progress 1.1s ease-in-out infinite alternate; }
+@keyframes md-data-progress { from { transform: translateX(-30%); } to { transform: translateX(230%); } }
+
+/* Add-library page: the old heavy focus boxes were louder than the form. */
+.md-library, .md-library:focus, .md-library:focus-visible { outline: none; }
+.md-library-active { border-color: transparent; box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary); }
+.md-add-row input:focus, .md-add-row input:focus-visible, .md-add-row .md-input:focus, .md-add-row .md-input:focus-visible { outline: none; box-shadow: none; border-color: transparent; }
+.md-add-row input, .md-add-row .md-input { border-color: var(--dsw-alias-border-l2); }
+
+/* ── 高级感升级：display type / 纸 / 发丝线 ─────────────────────────────
+   只加规则，不改结构。标题用衬线，数字等宽，框线统一成一条发丝线，
+   圆角收到 6/8/10 三档；正文与工具栏的尺寸仍走上面的统一字号。 */
+.md-title,
+.md-hero-title,
+.md-book-title {
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.md-title { font-size: 20px; line-height: 1.35; }
+.md-hero-title { font-size: 28px; line-height: 1.25; letter-spacing: -.01em; }
+.md-book-title { font-size: 28px; line-height: 1.25; letter-spacing: -.01em; }
+.md-subtitle { font-size: 12px; letter-spacing: .01em; }
+.md-home .md-hero-eyebrow { font-size: 11px; letter-spacing: .12em; }
+.md-home .md-hero-lead { font-size: 13px; }
+
+/* 模式不再是一枚彩色胶囊，而是“一个点 + 一行字”。 */
+.md-head-titles > .md-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pdf-text-sub);
+}
+.md-head-titles > .md-mode-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .55;
+}
+.md-head-titles > .md-mode-pill[data-mode='math'] { color: var(--pdf-accent); }
+
+/* 书目页：标题下一条发丝线，元数据按“书”的方式排。 */
+.md-book-head { gap: 10px; padding: 4px 2px 18px; border-bottom: 1px solid var(--pdf-hairline); }
+.md-book-meta { gap: 0; font-size: 12px; }
+.md-book-meta > span + span::before {
+  content: "·";
+  margin: 0 10px;
+  color: color-mix(in srgb, var(--pdf-text-sub) 55%, transparent);
+}
+
+/* 分区标题下的一条线，代替整块带框的卡片。 */
+.md-shelf-head,
+.md-home-tools-head { padding-bottom: 12px; border-bottom: 1px solid var(--pdf-hairline); }
+
+/* 使用提示 / 目录来源：从“带框卡片”收成“发丝线分隔的条目”。 */
+.md-details {
+  padding: 10px 2px;
+  border: 0;
+  border-top: 1px solid var(--pdf-hairline);
+  border-radius: 0;
+  background: transparent;
+}
+.md-details:last-of-type { border-bottom: 1px solid var(--pdf-hairline); }
+.md-details-summary { font-size: 13px; font-weight: 500; }
+.md-details.md-manual {
+  padding: 12px 16px;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 10px;
+  background: var(--pdf-surface);
+}
+
+/* 按钮与输入：8px 的一档，和 10px 的面板分开。 */
+.md-btn,
+.md-icon-btn,
+.md-tab-btn { border-radius: 8px; }
+
+/* 封面是一本书，不是一个圆角矩形：书脊一侧几乎是直角。 */
+.md-cover {
+  border-radius: 2px 8px 8px 2px;
+  border-color: var(--pdf-hairline);
+}
+.md-cover::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 1px;
+  z-index: 3;
+  background: color-mix(in srgb, var(--pdf-text) 13%, transparent);
+  pointer-events: none;
+}
+.md-cover-mark { left: 15%; }
+.md-card { gap: 10px; }
+.md-card:hover .md-cover { box-shadow: var(--pdf-shadow); }
+
+/* A content-generated cover already carries its own spine strip. */
+.md-cover.is-generated::before { display: none; }
+/* A selected card peeks at page one; the raw page has no spine either. */
+.md-cover.is-page::before { display: none; }
+.md-cover-tools {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.md-cover-peek,
+.md-cover-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--pdf-text) 26%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--pdf-bg) 78%, transparent);
+  color: var(--pdf-text);
+  font: 500 9px/1 "Inter", "Segoe UI", sans-serif;
+  letter-spacing: .06em;
+  cursor: pointer;
+  opacity: .6;
+  transition: opacity .12s ease, background-color .12s ease;
+}
+.md-card:hover .md-cover-peek,
+.md-card:hover .md-cover-edit,
+.md-cover-peek:focus-visible,
+.md-cover-edit:focus-visible { opacity: 1; }
+.md-cover-peek[aria-pressed="true"] {
+  opacity: 1;
+  border-color: var(--pdf-accent);
+  color: var(--pdf-accent);
+}
+/* The studio is a fixed overlay; a hovered card must not become its
+   containing block (the card lifts with a transform on hover). */
+.md-card:has(.md-cover-studio),
+.md-card:has(.md-cover-studio):active { transform: none !important; }
+.md-cover-studio {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: grid;
+  place-items: center;
+}
+.md-cover-studio-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--pdf-text) 32%, transparent);
+  backdrop-filter: blur(2px);
+}
+.md-cover-studio-panel {
+  position: relative;
+  z-index: 1;
+  width: min(340px, 88vw);
+  max-height: 86vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 10px;
+  background: var(--pdf-bg);
+  box-shadow: var(--pdf-paper-shadow);
+  color: var(--pdf-text);
+}
+.md-cover-studio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.md-cover-studio-title {
+  font: 500 15px/1.3 "Songti SC", "STSong", "SimSun", serif;
+}
+.md-cover-studio-close {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 15px;
+}
+.md-cover-studio-close:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-cover-studio-preview {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 2px 8px 8px 2px;
+  border: 1px solid var(--pdf-hairline);
+}
+.md-cover-studio-empty {
+  aspect-ratio: 3 / 4;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 2px 8px 8px 2px;
+  color: var(--pdf-text-sub);
+  font-size: 12px;
+}
+.md-cover-studio-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.md-cover-studio-btn {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.md-cover-studio-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-cover-studio-btn.is-primary {
+  border-color: var(--pdf-accent);
+  color: var(--pdf-accent);
+}
+.md-cover-studio-btn.is-busy { opacity: .6; cursor: default; }
+.md-cover-studio-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--pdf-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+.md-cover-studio-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.md-cover-studio-thumb {
+  position: relative;
+  width: 58px;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 2px 6px 6px 2px;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--pdf-surface);
+}
+.md-cover-studio-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.md-cover-studio-thumb-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.md-cover-studio-thumb-del {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--pdf-bg) 85%, transparent);
+  color: var(--pdf-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+/* 译文叠加层是排版对齐的，不要继承等宽数字；否则数字宽度变化会让行重新折行。 */
+.md-overlay-text,
+.md-overlay-text * { font-variant-numeric: normal; }
+
+/* 阅读器纸面浮起来；工具条本身保持原样（用户 2026-11-29 明确要求不改）。 */
+.md-reader-canvas {
+  border-color: var(--pdf-hairline);
+  box-shadow: var(--pdf-paper-shadow);
+}
+
+/* 浅色下整块界面是一张微暖的纸，白卡片才有“浮起来”的空间。 */
+body:not([data-ds-dark-theme]) .md-root { background: var(--pdf-paper); }
+
+/* 卡片标题用衬线，和书目页同一套字；元数据仍是无衬线。 */
+.md-card-title {
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* 没有封面的书不是一块灰板：加一圈内框，像布面精装。 */
+.md-cover:not(:has(.md-cover-img))::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid color-mix(in srgb, var(--pdf-text) 9%, transparent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+/* ── 书架：厚重感 ──────────────────────────────────────────────
+   合集不再是一张灰色方块，而是一摞书：三层书页、左侧书脊、底部页边，
+   阴影落在“架子”上。单本书也带同样的接触阴影。 */
+.md-shelf-stat {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--pdf-text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 合集不是三张灰卡：三本叠放的书，书脊、页口、标签都在。
+   一本/两到五本用单本/双本形态，避免“1 本”也画成三本。 */
+.md-collection { padding: 12px 12px 16px; gap: 16px; transition: transform .14s ease; }
+.md-collection:hover { background: transparent; border-color: transparent; transform: translateY(-1px); }
+.md-collection-stack {
+  filter:
+    drop-shadow(0 1px 1px color-mix(in srgb, var(--pdf-shadow-ink) 10%, transparent))
+    drop-shadow(0 10px 16px color-mix(in srgb, var(--pdf-shadow-ink) 14%, transparent));
+  transition: filter .16s ease;
+  margin-bottom: calc(var(--stack-depth, 14px) * .35);
+}
+.md-collection:hover .md-collection-stack {
+  filter:
+    drop-shadow(0 2px 2px color-mix(in srgb, var(--pdf-shadow-ink) 12%, transparent))
+    drop-shadow(0 16px 24px color-mix(in srgb, var(--pdf-shadow-ink) 18%, transparent));
+}
+.md-collection-sheet {
+  border-radius: 2px 6px 6px 2px;
+  border: 1px solid var(--pdf-hairline);
+  background: color-mix(in srgb, var(--pdf-surface) 90%, var(--pdf-text));
+  overflow: hidden;
+}
+.md-collection-sheet.md-sheet-1 {
+  background: color-mix(in srgb, var(--pdf-surface) 90%, var(--pdf-text));
+}
+.md-collection-sheet.md-sheet-2 {
+  transform: translate(calc(var(--stack-depth, 14px) * -.3), calc(var(--stack-depth, 14px) * .5));
+  background: color-mix(in srgb, var(--pdf-surface) 84%, var(--pdf-text));
+}
+.md-collection-sheet.md-sheet-3 {
+  transform: translate(calc(var(--stack-depth, 14px) * -.6), var(--stack-depth, 14px));
+  background: color-mix(in srgb, var(--pdf-surface) 78%, var(--pdf-text));
+}
+.md-collection-sheet::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 7px;
+  border-right: 1px solid color-mix(in srgb, var(--pdf-text) 14%, transparent);
+  background: color-mix(in srgb, var(--pdf-text) 8%, transparent);
+  pointer-events: none;
+}
+.md-collection-sheet::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 0;
+  height: 5px;
+  border-radius: 0 0 6px 6px;
+  background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--pdf-text) 14%, transparent) 0 1px, transparent 1px 3px);
+  opacity: .55;
+  pointer-events: none;
+}
+.md-collection-one .md-sheet-2,
+.md-collection-one .md-sheet-3 { display: none; }
+.md-collection-thin .md-sheet-3 { display: none; }
+.md-collection-title {
+  position: absolute;
+  top: 16px;
+  left: 12px;
+  right: 12px;
+  bottom: auto;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--pdf-surface) 78%, var(--pdf-paper));
+  border: 1px solid var(--pdf-hairline);
+  border-radius: 1px;
+  text-align: left;
+  text-wrap: balance;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--pdf-text);
+  overflow: hidden;
+}
+
+.md-cover {
+  border-radius: 2px 6px 6px 2px;
+  background: var(--pdf-surface);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--pdf-shadow-ink) 8%, transparent),
+    0 6px 12px color-mix(in srgb, var(--pdf-shadow-ink) 12%, transparent);
+  transition: box-shadow .14s ease;
+}
+.md-cover-img {
+  inset: 4px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  border-radius: 0 2px 2px 0;
+}
+.md-cover::before {
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: 4px;
+  background: color-mix(in srgb, var(--pdf-text) 9%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--pdf-text) 12%, transparent);
+}
+.md-card:hover { background: transparent; transform: translateY(-1px); }
+.md-card:hover .md-cover {
+  box-shadow:
+    0 2px 2px color-mix(in srgb, var(--pdf-shadow-ink) 10%, transparent),
+    0 10px 16px color-mix(in srgb, var(--pdf-shadow-ink) 16%, transparent);
+}
+body[data-ds-dark-theme] .md-cover {
+  background: var(--pdf-surface);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--pdf-shadow-ink) 30%, transparent),
+    0 8px 16px color-mix(in srgb, var(--pdf-shadow-ink) 40%, transparent);
+}
+body[data-ds-dark-theme] .md-collection-sheet {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--pdf-text) 8%, transparent);
+}
+body[data-ds-dark-theme] .md-root {
+  background: color-mix(in srgb, var(--pdf-bg) 95%, var(--pdf-text));
+}
+
+/* 阅读器顶栏与工具行按用户要求保持上一版：恢复原来的底、分隔线和字号。 */
+.md-reader-bar { border-bottom: 1px solid var(--pdf-border); }
+.md-reader-subbar { background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-border); }
+.md-reader-name { font-size: 14px; }
+.md-rail-btn { border-color: var(--pdf-border); }
+.md-reader-bar .md-btn,
+.md-reader-subbar .md-btn,
+.md-reader-subbar .md-reader-lang,
+.md-reader-subbar .md-reader-export,
+.md-reader-page { border-color: var(--pdf-border); }
+.md-reader-pager,
+.md-reader-modes,
+.md-reader-drawbar { border-color: var(--pdf-border); }
+
+/* 深色 + 反色（默认 auto）：纸面 #1b1b1c 与画布 #151517 只差 5/255，纸边在纸面
+   里也只差 4/255，--pdf-paper-shadow 又是近黑 ink、落在深色画布上等于没画——
+   读起来是一列浮着的字，36px 留白便从"桌边"变成"没对齐的空"。这里把边挪到
+   不吃纸面滤镜的 page-wrap 上（滤镜只作用在 .md-reader-canvas），一圈贴合线
+   把纸重新立起来；纸自己的 border 让位，避免一深一浅两条边。 */
+body[data-ds-dark-theme] .md-reader[data-paper="invert"] .md-reader-canvas,
+body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-canvas {
+  border-color: transparent;
+}
+body[data-ds-dark-theme] .md-reader[data-paper="invert"] .md-reader-page-wrap,
+body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pdf-text) 18%, transparent);
+}
+
+/* 反色纸上，选中框是 85% 纯白虚线加白描边手柄，静止时是全屏最亮的东西：注意力
+   从"读"被拽到"选"。只减细减淡，线还在、手柄照样能拖，不删元素也不改状态。 */
+.md-reader[data-paper="invert"] .md-selection-outline,
+.md-side[data-paper="invert"] .md-selection-outline {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--annot-ui-ink) 55%, transparent);
+  background: transparent;
+}
+.md-reader[data-paper="invert"] .md-shape-handle,
+.md-side[data-paper="invert"] .md-shape-handle,
+.md-reader[data-paper="invert"] .md-shape-rotate,
+.md-side[data-paper="invert"] .md-shape-rotate {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--annot-ui-ink) 70%, transparent);
+}
+.md-reader[data-paper="invert"] .md-note-grip,
+.md-side[data-paper="invert"] .md-note-grip {
+  border-color: color-mix(in srgb, var(--annot-ui-ink) 60%, transparent);
+}
+
+/* The year heat-map dialog. A host Modal portals outside .md-root, so the
+   --pdf-* layer is declared again on the content node (same pattern as the
+   environment guide modal). */
+.md-heatmap-modal { width: min(1120px, 96vw); }
+.md-heatmap-content {
+  --pdf-text: var(--dsw-alias-label-primary);
+  --pdf-text-sub: var(--dsw-alias-label-secondary);
+  --pdf-bg: var(--dsw-alias-bg-base);
+  --pdf-bg-sub: var(--dsw-alias-bg-layer-1);
+  --pdf-accent: var(--dsw-alias-brand-primary);
+  --pdf-border: var(--dsw-alias-border-l2);
+  display: flex; flex-direction: column; gap: 16px;
+}
+.md-heatmap-summary { margin: 0; font-size: 12px; color: var(--pdf-text-sub); }
+.md-heatmap-totals { margin: 0; font-size: 12px; color: var(--pdf-text-sub); display: flex; flex-wrap: wrap; gap: 6px; }
+.md-heatmap-totals-label { font-weight: 600; color: var(--pdf-text); }
+.md-heatmap-yearbar { position: relative; display: flex; align-items: center; gap: 8px; }
+.md-heatmap-year { min-width: 56px; text-align: center; font-size: 13px; color: var(--pdf-text); font-variant-numeric: tabular-nums; }
+.md-heatmap-scroll { overflow-x: auto; padding: 4px 0 8px; }
+.md-heatmap-chart { display: grid; grid-auto-rows: 16px; gap: 2px; min-width: max-content; }
+.md-heatmap-month { grid-row: 1; font-size: 11px; line-height: 16px; color: var(--pdf-text-sub); white-space: nowrap; overflow: hidden; }
+.md-heatmap-weekday { grid-column: 1; font-size: 10px; line-height: 16px; color: var(--pdf-text-sub); }
+.md-heatmap-cell { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 16px; height: 16px; padding: 0; border: 1px solid transparent; border-radius: 3px; font-size: 10px; line-height: 1; cursor: pointer; }
+.md-heatmap-emoji { line-height: 1; pointer-events: none; }
+.md-heatmap-cell[data-level='0'] { cursor: default; }
+.md-heatmap-cell[data-dim='true'] { opacity: .25; }
+.md-heatmap-cell[data-selected='true'] { border-color: var(--pdf-text); }
+.md-heatmap-cell:focus-visible, .md-heatmap-dot:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 1px; }
+.md-heatmap-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--pdf-text-sub); }
+.md-heatmap-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.md-heatmap-dot { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 1px solid transparent; border-radius: 50%; font-size: 9px; line-height: 1; cursor: pointer; }
+.md-heatmap-dot[aria-pressed='true'] { border-color: var(--pdf-text); }
+.md-heatmap-detail { font-size: 12px; color: var(--pdf-text); }
+.md-heatmap-journal { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-journal-input { width: 100%; min-height: 112px; resize: vertical; font: inherit; line-height: 1.55; }
+.md-journal-wall { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-journal-months { display: flex; flex-direction: column; gap: 6px; max-height: 150px; overflow: auto; }
+.md-journal-month { display: flex; gap: 8px; align-items: flex-start; }
+.md-journal-month-label { flex: none; width: 44px; font-size: 12px; color: var(--pdf-text-sub); }
+.md-journal-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.md-journal-chip { display: inline-flex; gap: 4px; align-items: baseline; max-width: 220px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, transparent); border-radius: 999px; padding: 1px 8px; font-size: 12px; color: var(--pdf-text); cursor: pointer; }
+.md-journal-chip:hover { border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-journal-chip-day { font-variant-numeric: tabular-nums; color: var(--pdf-text-sub); }
+.md-journal-chip-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.md-journal-find-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-left: auto; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
+.md-journal-find-btn:hover, .md-journal-find-btn[aria-expanded="true"] { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-journal-find { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; box-sizing: border-box; width: min(360px, calc(100vw - 48px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+.md-journal-find-row { display: flex; align-items: center; gap: 6px; }
+.md-journal-find-input { flex: 1 1 auto; min-width: 0; }
+.md-journal-find-close { flex: none; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.md-journal-find-close:hover { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-journal-find-meta { margin: 0; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-journal-find-list { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.md-journal-find-hit { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--pdf-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.md-journal-find-hit:hover { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, transparent); }
+.md-journal-find-day { flex: none; font-variant-numeric: tabular-nums; color: var(--pdf-text-sub); font-size: 12px; }
+.md-journal-find-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-journal-preview { min-height: 112px; padding: 8px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius, 8px); background: var(--pdf-bg); overflow: auto; font-size: 13px; line-height: 1.6; }
+.md-journal-preview h1, .md-journal-preview h2 { font-size: 15px; margin: 4px 0; }
+.md-journal-preview h3, .md-journal-preview h4 { font-size: 14px; margin: 4px 0; }
+.md-journal-preview p { margin: 4px 0; }
+.md-journal-preview code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.md-journal-preview pre { white-space: pre-wrap; margin: 6px 0; }
+
+/* The fixed exit cell at the end of an explicit shelf: only a book dropped
+   inside it leaves the shelf. */
+/* The fixed exit cell mirrors the import tile: a dashed 3:4 box with an exit
+   arrow in the middle and the same title/sub body below. It is a drop zone,
+   not a button, so hover/lift stay off. */
+.md-card-exit { cursor: default; }
+.md-card-exit:hover { background: transparent; border-color: transparent; transform: none; }
+.md-card-exit:hover .md-card-add-box { border-color: var(--pdf-border-strong); color: var(--pdf-text-sub); }
+.md-card-exit-icon { display: block; width: 36px; height: 36px; color: inherit; }
+.md-card-exit[data-drop="true"] .md-card-add-box { border-color: var(--pdf-accent); background: color-mix(in srgb, var(--pdf-accent) 8%, transparent); color: var(--pdf-accent); }
+.md-card-exit[data-drop="true"] .md-card-title { color: var(--pdf-accent); }
+
+/* Direct shelf drag: the source card fades, the insertion line and title chip
+   follow the pointer, and a collection card is outlined as a drop target. */
+.md-card, .md-collection { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.md-card img, .md-collection img, .md-card *, .md-collection * { -webkit-user-drag: none; }
+.md-card[data-dragging="true"] { opacity: .45; }
+.md-card[data-top-dragging="true"], .md-collection[data-top-dragging="true"] { opacity: .45; }
+.md-collection[data-drop="true"] { outline: 2px solid var(--pdf-accent); outline-offset: -2px; }
+.md-drag-line { position: fixed; z-index: 80; width: 2px; border-radius: 1px; background: var(--pdf-accent); pointer-events: none; }
+.md-drag-ghost { position: fixed; left: 0; top: 0; transform: translate3d(var(--drag-x, 0px), var(--drag-y, 0px), 0); z-index: 81; max-width: 240px; padding: 6px 10px; border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); border: 1px solid var(--pdf-border-strong); box-shadow: var(--pdf-shadow); font-size: 12px; line-height: 1.4; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The reusable colour field (HSV wheel + brightness + hex/RGB). The wheel is a
+   canvas; the inputs are the keyboard path, so the field never grows its own
+   modal or a third-party picker. Any surface that needs a colour renders it. */
+.md-color-field { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 10px; padding: 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius, 8px); background: var(--pdf-bg-sub, transparent); }
+.md-color-field-top { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.md-color-wheel { width: 160px; height: 160px; flex: none; border-radius: 50%; cursor: crosshair; touch-action: none; }
+.md-color-wheel:focus-visible { outline: 2px solid var(--pdf-accent); outline-offset: 3px; }
+.md-color-field-side { display: flex; flex-direction: column; gap: 8px; min-width: 168px; flex: 1 1 168px; }
+.md-color-preview { height: 34px; border-radius: 6px; border: 1px solid var(--pdf-border-strong); }
+.md-color-slider { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--pdf-text-sub); }
+.md-color-slider input { width: 100%; accent-color: var(--pdf-accent); }
+.md-color-hex { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--pdf-text-sub); }
+.md-color-hex input, .md-color-hex .md-kit-input { flex: 1 1 auto; min-width: 0; }
+.md-color-rgb { display: flex; gap: 10px; flex-wrap: wrap; }
+.md-color-channel { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--pdf-text-sub); }
+.md-color-channel-name { width: 12px; text-align: center; }
+.md-color-channel input, .md-color-channel .md-kit-input { width: 64px; }
+.md-color-presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.md-color-swatch { width: 24px; height: 24px; padding: 0; border: 1px solid var(--pdf-border-strong); border-radius: 50%; cursor: pointer; }
+.md-color-swatch[aria-pressed='true'] { outline: 2px solid var(--pdf-text); outline-offset: 1px; }
+.md-color-field-foot { display: flex; justify-content: flex-end; }
+/* The custom-colour popover is portalled to <body>, so it cannot inherit the
+   plugin's --pdf-* tokens from .md-root: it re-declares them from the host's
+   --dsw-* values (same trick as the heat-map and env dialogs). Fixed + high
+   z-index keeps it above the rails and the host modal. */
+.md-color-pop {
+  --pdf-bg: var(--dsw-alias-bg-base);
+  --pdf-surface: var(--dsw-alias-bg-layer-2);
+  --pdf-border: var(--dsw-alias-border-l2);
+  --pdf-border-strong: var(--dsw-alias-border-l3);
+  --pdf-text: var(--dsw-alias-label-primary);
+  --pdf-text-sub: var(--dsw-alias-label-secondary);
+  --pdf-accent: var(--dsw-alias-brand-primary);
+  --pdf-shadow: var(--dsw-elevation-prominent);
+  --pdf-radius: 12px;
+  position: fixed;
+  z-index: 1200;
+  width: 300px;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  background: var(--pdf-surface);
+  border: 1px solid var(--pdf-border);
+  border-radius: var(--pdf-radius);
+  box-shadow: var(--pdf-shadow);
+}
+.md-color-pop .md-color-field { gap: 8px; margin: 0; padding: 0; border: 0; background: none; }
+.md-color-pop-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 24px; margin-top: 8px; }
+.md-color-pop-empty { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); }
+.md-color-pop-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.md-color-saved { width: 24px; height: 24px; }
+.md-color-custom-add[data-custom='true'] { border-color: transparent; font-size: 11px; line-height: 1; }
+
+/* The heat-map palette row in Settings → Library: five preset dots, a custom
+   entry and a reset. The scale itself lives in shared/heat.js. */
+.md-heatmap-style-row { flex-wrap: wrap; justify-content: flex-start; }
+.md-heatmap-palette { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-heatmap-palette-swatch { width: 22px; height: 22px; padding: 0; border: 1px solid var(--pdf-border-strong); border-radius: 50%; cursor: pointer; }
+.md-heatmap-palette-swatch[aria-pressed='true'] { outline: 2px solid var(--pdf-text); outline-offset: 1px; }
+.md-heatmap-palette-custom { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--pdf-text); font: inherit; font-size: 12px; cursor: pointer; }
+.md-heatmap-palette-custom[aria-pressed='true'] { border-color: var(--pdf-accent); }
+.md-heatmap-palette-custom-dot { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--pdf-border-strong); }
+.md-heatmap-emoji-row { flex-wrap: wrap; align-items: flex-start; }
+.md-heatmap-emojis { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.md-heatmap-emoji-field { display: inline-flex; align-items: center; gap: 4px; }
+.md-heatmap-emoji-level { width: 8px; font-size: 11px; line-height: 1; text-align: center; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-heatmap-emoji-input { width: 60px; box-sizing: border-box; }
+.md-heatmap-emoji-row .md-kit-input { width: 60px; box-sizing: border-box; }
+.md-heatmap-color-field { margin-top: 2px; }
+.md-journal-library { margin: 0; font-size: 12px; color: var(--pdf-text-sub); }
+
+`
+
+export {
+  CSS,
+}

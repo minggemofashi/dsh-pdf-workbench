@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "plot",
+  "width": 460,
+  "height": 340,
+  "x": [-3, 3],
+  "functions": [
+    { "expr": "x^2 - 2*x", "label": "x² − 2x", "style": "solid" },
+    { "expr": "2*x - 2", "label": "2x − 2", "style": "dashed", "color": "#3d6fb4" }
+  ]
+}

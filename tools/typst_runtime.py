@@ -3,7 +3,9 @@
 Resolution order:
   1. MATH_DESK_TYPST (explicit path; what the tests and a portable install use)
   2. tools/typst/typst.exe or tools/typst/typst (a per-install copy)
-  3. `typst` on PATH (a system install)
+  3. %LOCALAPPDATA%\\dsh-pdf-workbench\\typst\\ (the per-user install the
+     settings page recommends; mirror engine.js so a direct script run agrees)
+  4. `typst` on PATH (a system install)
 """
 import os
 import shutil
@@ -23,6 +25,12 @@ def typst_path():
         candidate = os.path.join(HERE, "typst", name)
         if os.path.isfile(candidate):
             return candidate
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app_data != "":
+        for name in ("typst.exe", "typst"):
+            candidate = os.path.join(local_app_data, "dsh-pdf-workbench", "typst", name)
+            if os.path.isfile(candidate):
+                return candidate
     found = shutil.which("typst")
     return found if found is not None else ""
 

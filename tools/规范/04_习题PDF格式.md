@@ -1,0 +1,450 @@
+# 04 习题 PDF 格式（固定版式，照抄）
+
+先读 `00_共同约定.md`（公式写法）。本文件只管 PDF：版式、结构、编译、没装 TeX 时怎么办。**流程**在 `03_习题解答.md`。
+
+**一条铁律：版式只有一份。** 第 6 节模板整段照抄，只改书名、章名、题号、出处、题量。改一个字号、一条线、一个间距，就不再是「习题一 解答」那个样子了。
+
+样板：`产物\代数学基础\c02\代数学基础 第二章 习题一 解答.pdf`（2026-12-02，7 页）。新出的每一份都应当和它长得一样。
+
+---
+
+## 1 什么时候出
+
+- **习题对话默认出 PDF**，不用用户开口要；用户明确说「不要 PDF」才不出。
+- **解答直接写进 PDF，对话里不重复**。对话只留一行：路径（+ 一句结构）。只有用户说「不要 PDF」时才把解答写在对话里。
+- 用户追问「思路 / 步骤 / 为什么 / 哪里不会」时，在对话里答那一点（不整篇重贴）；答完问一句：**要不要把这几个点补进 PDF？** 要就补成对应题的 `aside`（补注 / 易错），或小结前的「疑问与易错」段，重编一遍覆盖同名 PDF。没讲过就不问。
+- 用户只要答案 → 用「答案版」（第 5 节）：同一套题头与题干框，不出证明。
+- 单题、整套都走这套版式；不要为「小题」另设计一版。
+
+## 2 放哪、叫什么
+
+```
+产物\<书名>\c<NN>\<书名> 第<中文数字>章 习题<中文数字> 解答.tex   （或 .typ，用 Typst 时）
+                                        … .pdf
+                                        … .md      （可选：与源文件同内容的 Markdown）
+```
+
+- `c<NN>` 与分片文件名一致（`c02` = 第二章）。
+- 书名、章名照分片文件名写，不加书名号。
+- 中间文件（aux / log / 临时 pdf）只放 `缓存\pdfbuild\<stem>\`；产物目录只留 tex / pdf / md。
+- 同名覆盖，不建 v2、不建「修订版」。
+
+## 3 版式（数值固定）
+
+| 项 | 值 |
+| --- | --- |
+| 纸张 / 字号 | A4，11pt，`ctexart` |
+| 页边距 | 左右 2.35cm，上 2.75cm，下 2.3cm；`headsep=0.45cm`，`footskip=0.9cm` |
+| 行距 / 缩进 | `\linespread{1.38}`，首行缩进 2em，段距 `0.22em` |
+| 主色 `acc` | `RGB(28,52,94)` |
+| 浅底 `soft` | `RGB(244,244,241)` |
+| 线灰 `ln` | `RGB(175,175,175)` |
+| 副字 `dk` | `RGB(90,90,90)` |
+| 页眉 | 左：书名 第X章 章名；右：习题X 解答；小号灰字 + 0.4pt 灰线；**首页无页眉** |
+| 页脚 | 居中页码，小号灰字 |
+| 题头 | 三行居中（书名 · 章节／习题X 解答／出处 ｜ 题量）+ 1.1pt 主色横线 |
+| 节标题 | 主色黑体 large，编号 + 0.75em 间距，下接 0.4pt 灰线 |
+| 题干框 | 浅底、左缘 2.2pt 主色竖条、圆角 1.2pt、内边距 7/5pt、段前后 3/7pt |
+| 补注框 | 同题干框，左缘改灰线 |
+| 说明 | 主色黑体「说明」，不套框 |
+| 证明 | 黑体「证明」+ 空隙，结尾右端 □ |
+| 小结 | 三列表（题／关键工具／结论），小号、5pt 列距 |
+
+## 4 结构（从上到下）
+
+Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[…]`，语义与下面一致。
+
+1. **题头**：`\handouttitle` 五个参数。
+2. **记号段**（可选）：`\noindent\textbf{记号}\quad …`，写符号含义和本章编号口径；没有就整段删掉。
+3. **每题一节**：`\sect{中文短题名}` → `stmt` 题干 → `prf` 证明 → `note` 说明 → `aside` 补注（按需）。
+   - 题名 ≤ 18 字，点出这题在证什么（「四元域的结构」），不写「第 3 题」。
+   - 题干**完整抄书**，一个字不省；多问用（i）（ii），分情况用（a）（b）。
+   - 步骤编号用（1）（2）（3）；证完不写「证毕」——□ 已经说明。
+   - 计算题用 `sol` 环境（黑体「解」，不带 □）。
+   - 题里有图：按 03 的渲页／网格／裁图流程取图，`\includegraphics` 写死相对路径，宽度 ≤ `0.8\linewidth`。
+4. **要点小结**（≥ 3 题才有）：三列表 + 一段「主线」（2–3 行，把这组题串成一个意思）。
+5. `\end{document}`。
+
+## 5 答案版（用户只要答案）
+
+题头、题干框、页眉页脚全同；题干后直接编号列表，不出证明、不出小结：
+
+```latex
+\begin{stmt}
+习题 4.2：求下列各题。
+\end{stmt}
+
+\begin{enumerate}[leftmargin=2.4em,itemsep=3pt]
+\item $x=2$
+\item $y'=3x^{2}-3$，驻点 $x=\pm1$
+\item 存在，$\xi=\tfrac{1}{2}$
+\item 最大值 $4$（$x=2$ 处），最小值 $0$（$x=0$ 处）
+\end{enumerate}
+```
+
+## 6 模板（整段照抄）
+
+**版式头**（从 `\documentclass` 到 `\handouttitle` 定义，一个字不改）：
+
+```latex
+% =====================================================================
+%  习题解答 PDF 通用版式（与《代数学基础》第二章 习题一 解答 逐项一致）
+%  除书名、章名、题量外，不要改本文件里的任何数值。
+% =====================================================================
+\documentclass[11pt,a4paper]{ctexart}
+\usepackage[left=2.35cm,right=2.35cm,top=2.75cm,bottom=2.3cm,headsep=0.45cm,footskip=0.9cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[most]{tcolorbox}
+\usepackage{enumitem}
+\usepackage{needspace}
+
+\definecolor{acc}{RGB}{28,52,94}
+\definecolor{soft}{RGB}{244,244,241}
+\definecolor{ln}{RGB}{175,175,175}
+\definecolor{dk}{RGB}{90,90,90}
+
+\linespread{1.38}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.22em}
+\allowdisplaybreaks
+
+% ---------- 版面 ----------
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{dk}\bookline}
+\fancyhead[R]{\footnotesize\color{dk}\setname\ \ 解答}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{ln}\leaders\hrule height \headrulewidth\hfill}}
+\fancyfoot[C]{\footnotesize\color{dk}\thepage}
+
+\titleformat{\section}{\color{acc}\heiti\large}{\thesection}{0.75em}{}%
+  [\vspace{-0.35em}{\color{ln}\rule{\linewidth}{0.4pt}}]
+\titlespacing*{\section}{0pt}{1.15em plus .2em minus .1em}{0.55em}
+
+% ---------- 环境 ----------
+% 题干框：浅底 + 左侧主色竖条
+\newtcolorbox{stmt}{
+  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{acc},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=3pt, after skip=7pt
+}
+
+% 证明：黑体「证明」+ 右端 □
+\newenvironment{prf}{\noindent{\heiti 证明}\quad\ignorespaces}%
+  {\unskip\nobreak\hspace{0.6em}\hfill$\square$\par\medskip}
+
+% 解：计算题用，不带 □
+\newenvironment{sol}{\noindent{\heiti 解}\quad\ignorespaces}%
+  {\par\medskip}
+
+% 补注框：浅底 + 左侧灰竖条（补注 / 延伸 / 易错）
+\newtcolorbox{aside}{
+  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{ln},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=6pt
+}
+
+\newcommand{\note}[1]{\par\smallskip\noindent{\heiti\color{acc}说明}\quad #1\par}
+\newcommand{\sect}[1]{\Needspace{7\baselineskip}\section{#1}}
+\newcommand{\cl}[2]{\left[\frac{#1}{#2}\right]}
+\newcommand{\id}[1]{\langle #1\rangle}
+
+% ---------- 题头 ----------
+% \handouttitle{页眉行}{题头首行}{习题X}{出处}{题量与题型}
+%   页眉行   = 书名\ \ 第X章\quad 章名
+%   题头首行 = 书名\ \ ·\ \ 第X章\quad 章名
+\newcommand{\bookline}{}
+\newcommand{\setname}{}
+\newcommand{\handouttitle}[5]{%
+  \renewcommand{\bookline}{#1}%
+  \renewcommand{\setname}{#3}%
+  \thispagestyle{empty}%
+  \begin{center}
+  {\small\color{dk}#2}\\[6pt]
+  {\heiti\LARGE #3\quad 解答}\\[7pt]
+  {\small\color{dk}#4\quad|\quad #5}
+  \end{center}
+  \vspace{-2pt}
+  {\color{acc}\rule{\linewidth}{1.1pt}}
+  \vspace{2pt}\par
+}
+```
+
+**正文骨架**（自包含的一份 `handout.tex`：上面版式头整段在前，下面从这里接着写）：
+
+```latex
+\begin{document}
+
+% ===== 题头：页眉行 / 题头首行 / 习题X / 出处 / 题量 =====
+\handouttitle
+  {代数学基础（下册）\ \ 第二章\quad 环}
+  {代数学基础（下册）\ \ ·\ \ 第二章\quad 环}
+  {习题一}{书页 50（物理 p.59）}{共 7 题，全部为证明题}
+
+% ===== 记号段（可选，没有就整段删掉） =====
+\noindent\textbf{记号}\quad $\operatorname{ch}R$ 为环的特征，$U(R)$ 为单位群，……均指 \S2.1 中的编号。
+
+% ===== 每题一节 =====
+\sect{特征 $p$ 域的 Frobenius 公式}
+
+\begin{stmt}
+设 $F$ 是特征为素数 $p$ 的域，$x,y\in F$，$m\in\mathbb{Z}^{+}$。证明
+\[
+(x\pm y)^{p^{m}}=x^{p^{m}}\pm y^{p^{m}}.
+\]
+\end{stmt}
+
+\begin{prf}
+分三步。
+
+（1）先做 $m=1$。由二项式定理，……
+\end{prf}
+
+\note{只用到「交换环 $+$ 特征 $p$」；……}
+
+\begin{aside}
+{\heiti\color{acc}补注}\quad{\heiti 为什么 $p\mid\binom{p}{i}$ 就让这一项为零？}
+
+……
+\end{aside}
+
+% ===== 要点小结（≥3 题） =====
+\Needspace{14\baselineskip}
+\noindent{\color{acc}\heiti\large 要点小结}\par\vspace{0.55em}
+
+\begin{center}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\linewidth}{@{}c p{4.9cm} X@{}}
+\toprule
+题 & 关键工具 & 结论\\
+\midrule
+1 & $p\mid\binom{p}{j}$；$t\mapsto t^{p}$ 为环同态 & $(x\pm y)^{p^{m}}=x^{p^{m}}\pm y^{p^{m}}$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\smallskip
+三条主线：……
+
+\end{document}
+```
+
+## 7 编译
+
+**先定引擎**：`xelatex` 在 PATH 上就用 LaTeX（第 6 节模板）；没有就用 Typst（第 8 节，插件现成）。别再装第二个 TeX 发行版。
+
+LaTeX：
+
+```powershell
+$根 = (Get-Location).Path          # 会话就在书库根上
+$组 = "$根\缓存\pdfbuild\代数学基础-第二章-习题一"
+New-Item -ItemType Directory -Force $组 | Out-Null
+# 把自包含的 handout.tex 写进 $组
+
+Push-Location $组
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error handout.tex   # 第 1 遍
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error handout.tex   # 第 2 遍（\eqref 要用）
+Pop-Location
+
+Copy-Item "$组\handout.pdf" "$根\产物\代数学基础\c02\代数学基础 第二章 习题一 解答.pdf" -Force
+```
+
+- 有 `latexmk`：`latexmk -xelatex -interaction=nonstopmode handout.tex` 一遍即可（自动重跑）。
+- 只有 `tectonic`：`tectonic handout.tex`（自动重跑；第一次联网拉包）。
+- 报错只看 `.log` 里最后一个以 `!` 开头的行；改 `.tex`，**不改模板**。
+- 警告要处理：`Overfull \hbox` 调断行或改用 `aligned`，不许带出页面。
+- 编译失败不重裁图、不重排公式结构，只改报错那一行。
+
+## 8 没有 LaTeX 时：用 Typst（插件现成）
+
+插件已经带 Typst：设置 → 环境 →「安装 Typst」一键下载，装好后在
+`%LOCALAPPDATA%\dsh-pdf-workbench\typst\typst.exe`。查找顺序与插件一致：
+`工具\typst\typst.exe` → `%LOCALAPPDATA%\dsh-pdf-workbench\typst\typst.exe` → PATH 上的 `typst`。
+**不要再 winget / 单独装一套**，插件里那个就是给这条流程用的。
+
+版式还原约九成：题头、题干框、证明 □、说明、补注框、页眉（首页隐藏）、页码、小结表都在。已知差异：
+
+1. 数学字体是 Typst 自带的 New Computer Modern，与 LaTeX 的 Latin Modern 字形略有差别；
+2. 行间公式默认不编号；要编号时 `#set math.equation(numbering: "(1)")` 会给**这一节所有**行间公式编号（LaTeX 只编被引用的那几条），这是已知差异，别硬追；
+3. 行距 / 缩进接近但不逐像素一致，页数可能差一页；
+4. LaTeX 的 `\quad`、`\ ` 这类间距换成 `#h(1em)`；`\text{…}` 换成 `"…"`；`\operatorname{…}` 换成 `op("…")`；`\binom` → `binom`，`\pmod` → `quad mod`。
+
+模板（照抄，只改「本讲信息」五行）：
+
+```typst
+// ===== 版式参数（固定，不改）=====
+#let acc = rgb("#1c345e")
+#let soft = rgb("#f4f4f1")
+#let ln = rgb("#afafaf")
+#let dk = rgb("#5a5a5a")
+#let bodyfont = ("SimSun", "Microsoft YaHei")
+#let headfont = ("SimHei", "Microsoft YaHei")
+
+// ===== 本讲信息（只改这五行）=====
+#let bookline = [书名（下册）#h(1.2em)·#h(1.2em)第二章#h(0.9em)章名]
+#let headline = [书名（下册）#h(1em)第二章#h(0.9em)章名]
+#let setname = [习题一]
+#let source = [书页 50（物理 p.59）]
+#let summary = [共 7 题，全部为证明题]
+
+#set page(
+  paper: "a4",
+  margin: (left: 2.35cm, right: 2.35cm, top: 2.75cm, bottom: 2.3cm),
+  header: context {
+    if counter(page).get().first() == 1 { return }
+    set text(size: 9pt, fill: dk, font: bodyfont)
+    grid(columns: (1fr, auto), align: (left, right), headline, [#setname#h(1em)解答])
+    v(-3pt)
+    line(length: 100%, stroke: 0.4pt + ln)
+  },
+  footer: context {
+    set text(size: 9pt, fill: dk, font: bodyfont)
+    align(center, counter(page).display("1"))
+  },
+)
+
+#set text(font: bodyfont, size: 11pt, lang: "zh", region: "cn")
+#set par(
+  justify: true,
+  leading: 0.55em,
+  spacing: 0.5em,
+  first-line-indent: (amount: 2em, all: true),
+)
+#set math.equation(numbering: none)
+
+#set heading(numbering: "1")
+#show heading.where(level: 1): it => context {
+  let num = if it.numbering != none {
+    numbering(it.numbering, ..counter(heading).get())
+  }
+  block(
+    above: 1.15em,
+    below: 0.55em,
+    {
+      text(font: headfont, size: 13.2pt, fill: acc)[#num#h(0.75em)#it.body]
+      v(-0.15em)
+      line(length: 100%, stroke: 0.4pt + ln)
+    },
+  )
+}
+
+#let prf(body) = block(above: 0.5em, below: 0.7em)[
+  #text(font: headfont)[证明]#h(0.8em)#body#h(1fr)#box[□]
+]
+#let sol(body) = block(above: 0.5em, below: 0.7em)[
+  #text(font: headfont)[解]#h(0.8em)#body
+]
+#let note(body) = block(above: 0.5em, below: 0.3em)[
+  #text(font: headfont, fill: acc)[说明]#h(0.8em)#body
+]
+#let stmt(body) = block(
+  width: 100%,
+  fill: soft,
+  inset: (left: 9.5pt, right: 7pt, top: 5pt, bottom: 5pt),
+  stroke: (left: 2.2pt + acc),
+  radius: 1.2pt,
+  above: 4pt,
+  below: 7pt,
+  body,
+)
+#let aside(body) = block(
+  width: 100%,
+  fill: soft,
+  inset: (left: 9.5pt, right: 7pt, top: 5pt, bottom: 5pt),
+  stroke: (left: 2.2pt + ln),
+  radius: 1.2pt,
+  above: 5pt,
+  below: 6pt,
+  body,
+)
+
+// ===== 题头（不动）=====
+#align(center)[
+  #text(size: 9pt, fill: dk)[#bookline] \
+  #v(7pt)
+  #text(size: 17.5pt, weight: "bold", font: headfont)[#setname#h(1em)解答] \
+  #v(8pt)
+  #text(size: 9pt, fill: dk)[#source#h(1.4em)|#h(1.4em)#summary]
+]
+#v(-1pt)
+#line(length: 100%, stroke: 1.1pt + acc)
+#v(3pt)
+
+// ===== 记号（可选，没有就删掉这一行）=====
+#par(first-line-indent: 2em)[#strong[记号]#h(0.8em)写符号含义与编号口径。]
+
+// ===== 每题一节 =====
+= 中文短题名
+
+#stmt[
+  完整抄题干。多问用（i）（ii）。
+
+  $ a + b = c $
+]
+
+#prf[
+  （1）第一步。
+
+  $ x + y = z $
+
+  （2）第二步。
+]
+
+#note[方法要点 / 边界情形，一句话。]
+
+#aside[
+  #text(font: headfont, fill: acc)[补注]#h(0.8em)#text(font: headfont)[补什么，写成疑问句。]
+
+  正文。
+]
+
+// ===== 要点小结（≥3 题）=====
+#block(above: 1em, below: 0.55em)[#text(font: headfont, size: 13.2pt, fill: acc)[要点小结]]
+
+#align(center)[
+  #set text(size: 10pt)
+  #table(
+    columns: (auto, 1fr, 1.5fr),
+    align: (center, left, left),
+    stroke: none,
+    table.hline(stroke: 0.8pt),
+    [题], [关键工具], [结论],
+    table.hline(stroke: 0.4pt),
+    [1], [工具], [结论],
+    table.hline(stroke: 0.8pt),
+  )
+]
+```
+
+编译：
+
+```powershell
+$typst = "$env:LOCALAPPDATA\dsh-pdf-workbench\typst\typst.exe"
+& $typst compile handout.typ "$根\产物\<书名>\c<NN>\<标题>.pdf"   # 一次即可，Typst 自动重跑
+```
+
+字体想换：改模板顶部的 `bodyfont` / `headfont`（默认 SimSun / SimHei，与 LaTeX 版一致）；想跟读版统一用雅黑，就把它们改成 `"Microsoft YaHei"` / `"Microsoft YaHei"`。
+
+**要 100% 版式再补 TinyTeX**（约 100 MB，真 XeTeX，吃同一份 LaTeX 模板）：
+
+- 官方脚本：`irm https://yihui.org/tinytex/install-bin-windows.ps1 | iex`
+- 补包：`tlmgr install ctex tcolorbox titlesec fancyhdr needspace mathtools booktabs tabularx enumitem`
+- 装完把 `bin\windows` 加进 PATH，第 7 节命令一字不改。
+
+TeX Live 已装但缺包：`tlmgr install <包名>`。**不要**退回纯 Markdown 或贴图。
+
+## 9 自检（交付前逐条）
+
+- [ ] 页数在 3–12 页；超过 12 页考虑拆成「习题一」「习题二」两份。
+- [ ] 首页：题头三行 + 1.1pt 横线；第 2 页起有页眉（左书名、右习题名）、页码居中。
+- [ ] 每题的 □ 数与题数一致；没有 `??`（未解析的交叉引用）、没有孤立空行。
+- [ ] `Overfull \hbox` 为 0 或已处理（Typst 版看编译告警里有没有 overflow）。
+- [ ] Typst 版：首页无页眉、第 2 页页码是 2；题干框左缘是主色、补注框左缘是灰线。
+- [ ] 打开 PDF 看首页和最后一页各一眼——这是唯一需要截图核对的步骤。

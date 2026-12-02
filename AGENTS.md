@@ -48,7 +48,7 @@
 - `cordis.patch.yml` 必须保持中性，不写具体书库路径；真实书库由运行时的 `~/.dsh/pdfdesk/libraries.json` 管理。
 - 不进 git：`node_modules/`、`dist/`、`.dsh-scratch/`、临时文件、任何带本机绝对路径或凭据的文件。
 - 不提交个人目录绝对路径、API Key、token、密码；提交前用 `git diff --cached` 检查。
-- 仓库里允许并应持久化的项目记忆：`docs/roles/`、`docs/todo.md`、`docs/decisions.md`、`docs/features.md`、`docs/copy/`、`docs/changes/`、`CHANGELOG.md`；`docs/requirements/`、`docs/reviews/`、`docs/tests/` 是历史记录，保留但不新增（需求块只在对话/任务里，不落盘）。临时草稿和含个人信息的诊断仍放仓库外。
+- 仓库里允许并应持久化的项目记忆：`docs/roles/`、`docs/todo.md`、`docs/decisions.md`、`docs/features.md`、`docs/copy/`、`docs/changes/`、`CHANGELOG.md`、`test/`（架构与规则测试）、`scripts/arch-snapshot.mjs` 与 `scripts/check-routes.mjs`（契约守门）；`docs/requirements/`、`docs/reviews/`、`docs/tests/` 是历史记录，保留但不新增（需求块只在对话/任务里，不落盘）。临时草稿和含个人信息的诊断仍放仓库外。
 - CI 细节、发布命令和历史坑只在 `docs/ci.md` / `docs/RELEASE.md`，不要搬回本文件。
 
 ## 4. 改完必跑的验证
@@ -58,9 +58,31 @@
 ```powershell
 node --check client.js
 node --check index.js
-Get-ChildItem src\host\*.js | ForEach-Object { node --check $_.FullName }
+Get-ChildItem src\host\*.js, src\host\routes\*.js | ForEach-Object { node --check $_.FullName }
 ```
 
+- 改了 Host 路由/契约后，再跑三条仓库内守门测试（纯 Node，沙箱可跑）：
+
+```powershell
+node scripts\arch-snapshot.mjs      # 路由 / locale / localStorage / 端点快照零 diff
+node scripts\check-routes.mjs       # 域模块不引用未导入/未提供的名字，工厂都已注册
+node test\shelf-tree.test.mjs       # 书架树规则
+```
+
+- 改了存储层（`src/host/stores/`）后，再跑 `node test\stores.test.mjs`（schema 版本、原子写、坏文件读默认）。
+- 另外七条架构测试守着登记表与模块边界，改到相关处必跑（纯 Node，沙箱可跑）：
+
+```powershell
+node test\client-modules.test.mjs     # 跨模块漏 import / 循环依赖
+node test\hook-bindings.test.mjs      # 域 hook 返回 / paneProps 表面 vs 页面（S57-FIX1/FIX4 那类崩）
+node test\shelf-actions.test.mjs      # 归属写入动作（唯一写入口）
+node test\settings-tabs.test.mjs      # 设置页签登记表
+node test\events.test.mjs             # 跨包事件登记表
+node test\figure-types.test.mjs       # 配图类型登记表
+node test\tools.test.mjs              # 工具登记表
+```
+
+- **`client.js` 是构建产物**：浏览器端改动改 `src/client/`（当前是 `src/client/entry.js`），然后 `npm run build:client`；不要手改 `client.js`（`test/client-build.test.mjs` 的 sha256 会抓陈旧产物）。改了浏览器端还要跑 `node test/client-build.test.mjs`。
 - 改了 `src/client/` 或 vendor UI 后，再跑 `npm run build:host-ui`；失败就停下排查，**不要改构建链掩盖失败**。
 - 发布或验收前的分发构建：`powershell -ExecutionPolicy Bypass -File .\build-dist.ps1`。
 - 仓库外测试脚本在仓库上一级工作区执行（存在才跑，改动相关项必跑；发版跑与改动相关的全部 `*test*.mjs`）：
@@ -82,6 +104,7 @@ node .dsh-scratch\host-test.mjs
 | 判断当前该谁做、拆几个会话 | 队长 + `docs/roles/programmer.md` |
 | 把模糊需求问清、写成需求块 | `docs/roles/requirements.md`（只在对话里，不落盘） |
 | 实现一个执行单元 | `docs/todo.md` + `docs/roles/programmer.md` |
+| 新增一个接口 / 设置项 / 存储域 / 工具 / 图类型 / 跨包事件 / 存储键 | `docs/EXTENDING.md`（六张登记表的固定步骤） |
 | 收尾写改动记录（给 ci 审阅） | `docs/changes/README.md` + `docs/changes/next.md` |
 | 发布 | `docs/roles/ci.md` + `docs/ci.md` |
 | 查已定架构/被否决方案/隐性契约 | `docs/decisions.md` |

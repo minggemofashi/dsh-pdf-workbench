@@ -1,0 +1,278 @@
+/**
+ * The trash: put a translated chapter, a book or one produced file aside, and
+ * empty the whole trash on request.
+ *
+ * Moved out of `routes.js` in Phase 1.2 without a behaviour change.
+ *
+ * @module dsh-pdf-workbench/routes/trash
+ */
+import { mkdir, readdir, stat } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+
+import { fail, isSameOrigin, readJson, sendJson } from '../http.js'
+import { emptyTrash } from '../storage.js'
+import { listTrash, restoreTrashEntry, toTrash } from '../trash-store.js'
+import { PREFIX } from '../contracts.js'
+
+/**
+ * @param {object} context - the route context built by `routes.js`.
+ * @returns {{ path: string, handler: Function }[]} this domain's routes.
+ */
+export function createTrashRoutes(context) {
+  const { catalog, requireLibrary, invalidateCatalog, activeLibrary, chapterPdf } = context
+
+  return [
+    {
+      path: `${PREFIX}/trash-translated`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        try {
+          const body = await readJson(request)
+          const name = basename(String(body.name ?? ''))
+          if (!/\.pdf$/i.test(name)) {
+            fail(response, 400, 'bad-name', '只支持 PDF 章节')
+            return
+          }
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, body.book, body.code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const out = join(dirname(source), `${name.slice(0, name.length - 4)}_translated.pdf`)
+          try {
+            await stat(out)
+          } catch {
+            fail(response, 404, 'missing-file', '译文文件不存在')
+            return
+          }
+          const trashDir = join(library.libraryDir, '回收站', '译文')
+          await mkdir(trashDir, { recursive: true })
+          await toTrash({ libraryDir: library.libraryDir, source: out, bucket: '译文', kind: 'translated' })
+          sendJson(response, 200, { ok: true })
+        } catch (error) {
+          fail(response, 500, 'trash-translated-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/trash-book`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        const body = await readJson(request)
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const book = typeof record.book === 'string' ? record.book : ''
+        const file = typeof record.file === 'string' ? record.file.trim() : ''
+        const wholeOnly = record.whole === true
+        if (book === '' || /[\\/:*?"<>|]/.test(book)) {
+          fail(response, 400, 'bad-book', '书名不合法')
+          return
+        }
+        if (file !== '' && /[\\/:*?"<>|]/.test(file)) {
+          fail(response, 400, 'bad-file', '整本文件名不合法')
+          return
+        }
+        const library = await activeLibrary()
+        // "Remove the whole-book form" must never touch the split folder that
+        // shares the book id: look only for the original whole PDF.
+        if (wholeOnly) {
+          const stem = (file === '' ? book : file).replace(/\.pdf$/i, '')
+          let source = ''
+          for (const dir of [join(library.libraryDir, '整本'), library.libraryDir, join(library.libraryDir, '分片')]) {
+            const candidate = join(dir, `${stem}.pdf`)
+            try {
+              const info = await stat(candidate)
+              if (info.isFile()) {
+                source = candidate
+                break
+              }
+            } catch {
+              // try the next layout
+            }
+          }
+          if (source === '') {
+            fail(response, 404, 'missing', `找不到整本 PDF（${stem}.pdf）`)
+            return
+          }
+          const moved = await toTrash({ libraryDir: library.libraryDir, source, kind: 'whole' })
+          invalidateCatalog()
+          sendJson(response, 200, { ok: true, path: moved.path })
+          return
+        }
+        const current = await catalog()
+        const row = current.books.find(item => item.id === book)
+        const fragmentRoot = join(library.libraryDir, '分片')
+        let source = ''
+        const candidates = []
+        if (row !== undefined && typeof row.dir === 'string' && row.dir !== '') candidates.push(join(fragmentRoot, row.dir))
+        candidates.push(join(fragmentRoot, book))
+        for (const candidate of candidates) {
+          try {
+            await stat(candidate)
+            source = candidate
+            break
+          } catch {
+            // try the next naming variant
+          }
+        }
+        if (source === '') {
+          // The hidden id may be a book title while the folder carries another
+          // suffix: accept a single unambiguous prefix match.
+          try {
+            const entries = await readdir(fragmentRoot, { withFileTypes: true })
+            const match = entries.find(entry => entry.isDirectory()
+              && (entry.name === book || book.startsWith(entry.name) || entry.name.startsWith(book)))
+            if (match !== undefined) source = join(fragmentRoot, match.name)
+          } catch {
+            // no fragment root at all: fall through to whole-book lookup
+          }
+        }
+        if (source === '') {
+          for (const sub of ['整本', '']) {
+            try {
+              const entries = await readdir(join(library.libraryDir, sub), { withFileTypes: true })
+              const match = entries.find(entry => {
+                if (!entry.isFile() || !/\.pdf$/i.test(entry.name)) return false
+                const stem = entry.name.replace(/\.pdf$/i, '')
+                return stem === book || stem.startsWith(book) || book.startsWith(stem)
+              })
+              if (match !== undefined) source = join(library.libraryDir, sub, match.name)
+            } catch {
+              // that folder does not exist
+            }
+            if (source !== '') break
+          }
+        }
+        if (source === '') {
+          fail(response, 404, 'missing', `找不到这本书的分片目录或整本 PDF（书 id: ${book}）`)
+          return
+        }
+        const trash = join(library.libraryDir, '回收站')
+        await mkdir(trash, { recursive: true })
+        const moved = await toTrash({ libraryDir: library.libraryDir, source, kind: 'book' })
+        invalidateCatalog()
+        sendJson(response, 200, { ok: true, path: moved.path })
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/trash-artifact`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        const body = await readJson(request)
+        const name = basename(String(body.name ?? ''))
+        if (name === '') {
+          fail(response, 400, 'bad-name', '文件名不能为空')
+          return
+        }
+        const library = await activeLibrary()
+        const source = join(library.libraryDir, '产物', body.book, body.code, name)
+        try {
+          await stat(source)
+        } catch {
+          fail(response, 404, 'missing', '文件不存在（可能已被删除）')
+          return
+        }
+        const trash = join(library.libraryDir, '回收站')
+        await mkdir(trash, { recursive: true })
+        const moved = await toTrash({ libraryDir: library.libraryDir, source, kind: 'artifact' })
+        sendJson(response, 200, { ok: true, path: moved.path })
+        return
+      },
+    },
+      // Empties one library's `回收站`. Deleting a book only moves it there, so
+      // the folder is the one place where user documents pile up; it is emptied
+      // only on an explicit, confirmed click.
+    {
+      path: `${PREFIX}/trash/empty`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        const library = await requireLibrary(response)
+        if (library === null) return
+        try {
+          const result = await emptyTrash(library)
+          sendJson(response, 200, { ok: true, ...result })
+        } catch (error) {
+          fail(response, 500, 'trash-empty-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/trash`,
+      async handler(request, response, url) {
+        if (request.method !== 'GET') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        const library = await requireLibrary(response)
+        if (library === null) return
+        try {
+          sendJson(response, 200, { ok: true, items: await listTrash(library.libraryDir) })
+        } catch (error) {
+          fail(response, 500, 'trash-list-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/trash/restore`,
+      async handler(request, response, url) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        let body
+        try {
+          body = await readJson(request, 64 * 1024)
+        } catch (error) {
+          fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
+          return
+        }
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const entries = Array.isArray(record.entries)
+          ? record.entries.filter(value => typeof value === 'string' && value !== '')
+          : typeof record.entry === 'string' && record.entry !== '' ? [record.entry] : []
+        if (entries.length === 0) {
+          fail(response, 400, 'invalid-body', '缺少要还原的条目')
+          return
+        }
+        const library = await requireLibrary(response)
+        if (library === null) return
+        const restored = []
+        const failed = []
+        for (const entry of entries) {
+          try {
+            restored.push(await restoreTrashEntry({ libraryDir: library.libraryDir, entry }))
+          } catch (error) {
+            failed.push({ entry, reason: String(error && error.message ? error.message : error) })
+          }
+        }
+        if (restored.length > 0) invalidateCatalog()
+        sendJson(response, 200, { ok: true, restored, failed })
+        return
+      },
+    },
+  ]
+}

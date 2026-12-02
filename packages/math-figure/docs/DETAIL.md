@@ -1,0 +1,165 @@
+# 数学配图（math-figure）
+
+用**一份 JSON 规格**画数学插图：模型只描述“画什么”，不写绘图代码；同一个规格永远画出同一张图。
+
+**依赖**：本包是 `dsh-pdf-workbench`（PDF 阅读工作台）的附加包，必须先安装并启用它——它提供书库服务与 Typst；单独安装本包不会激活，`figure_render` 也不会出现。画图本身是可选的装饰能力：不装本包，阅读、答疑、翻译等一切照常。
+
+目前支持五类：
+
+| 类型 | `type` | 适合 |
+| --- | --- | --- |
+| 平面几何 | `geometry` | 三角形/圆/切线/角/多边形/标注点 |
+| 交换图 | `diagram` | 方形交换图、拉回、带弯曲箭头与钩箭头的图表 |
+| 函数图象 | `plot` | 1–4 条 y=f(x) 曲线、坐标轴与刻度、图例；`tan`/`1/x` 的断点会自动断开 |
+| 极坐标图象 | `polar` | 1–4 条 r=f(θ) 曲线（心脏线、玫瑰线等），默认 θ 取 0–2π |
+| 参数曲线 | `parametric` | 1–4 条 (x(t), y(t)) 曲线（李萨如、心形线等），默认 t 取 0–2π |
+
+五类都用同一套纯 SVG 渲染（不需要 matplotlib），再经 Typst 栅格化。`figure_render` 只在**书库章节会话**里出现（标题 `[<书> cNN] …`），普通会话看不到这个工具。
+
+## 怎么用
+
+对话里直接说“画个图说明……”，模型会调用 `figure_render` 工具：它校验规格 → 生成 SVG → 用 Typst 栅格化成 PNG → 作为图片返回。图会贴在回答里；同一张图再次请求时命中缓存，不再重画。
+
+没有 Typst 的机器上：图仍然会生成，但只能在结果里拿到 SVG 路径（`~/.dsh/math-figure/cache/<hash>.svg`），对话里不显示图片。Typst 的查找顺序：`MATH_FIGURE_TYPST` / `MATH_DESK_TYPST` → `%LOCALAPPDATA%\dsh-pdf-workbench\typst\`（阅读插件装的那份）→ `~/.dsh/math-figure/typst/` → `PATH`。
+
+## 可选：高清工具包（不装也能画）
+
+```powershell
+# 在插件目录里运行；不装也完全不影响画图
+node scripts/install.mjs                 # 找到本机 Typst、校验版本、写就绪标记
+node scripts/install.mjs --typst "D:\path\to\typst.exe"
+node scripts/install.mjs --uninstall     # 退出高清模式
+```
+
+装了之后：
+
+- 固定使用同一个**校验过**的 Typst（不再随 PATH 漂移）；
+- 出图分辨率从 192 dpi 提到 **288 dpi**（同样的图更清晰）；
+- 以后函数图象的运行时（matplotlib）也会记在同一个标记里。
+
+没装时一切照常：用本机找到的任意 Typst、192 dpi；没有 Typst 时只给 SVG。安装状态只记在 `~/.dsh/math-figure/toolkit.json`，删掉该文件或跑 `--uninstall` 即退回基础模式。
+
+## 规格
+
+通用字段：`{ "v": 1, "type": "geometry" | "diagram" | "plot" | "polar" | "parametric", "width": 480, "height": 320 }`，画布 160–1600 像素。坐标是**数学方向**（y 向上），渲染器自己翻转与缩放。
+
+### geometry
+
+```json
+{
+  "v": 1, "type": "geometry", "width": 420, "height": 300,
+  "elements": [
+    { "kind": "polygon", "points": [[0,0],[4,0],[0,3]], "fill": "#e8f0fb" },
+    { "kind": "point", "at": [0,3], "label": "A" },
+    { "kind": "segment", "from": [0,0], "to": [4,0], "label": "a" },
+    { "kind": "circle", "center": [0,0], "r": 2, "label": "O" },
+    { "kind": "angle", "vertex": [0,0], "from": [1,0], "to": [0,1], "right": true },
+    { "kind": "text", "at": [2,2], "text": "说明" }
+  ]
+}
+```
+
+- `point`：`at`、`label`、可选 `labelOffset`（像素）。
+- `segment`：`from`/`to`、`label`、可选 `labelAt`、`style: "solid" | "dashed"`。
+- `circle`：`center`、`r`（数据单位）、可选 `label`/`labelOffset`/`style`。
+- `polygon`：3–24 个顶点，`fill` 为 `"none"` 或 `#rrggbb`。
+- `angle`：`vertex` 加两条射线上的点 `from`/`to`；`right: true` 画直角方框，否则画弧；可选 `label`。
+- `text`：`at`、`text`、可选 `size`（8–48）。
+- 可选 `domain: { "x": [min,max], "y": [min,max] }` 手动定视窗（默认按内容自动取，留 8% 边距）。
+- 最多 120 个元素；两轴等比缩放，圆永远是圆。
+
+### diagram
+
+```json
+{
+  "v": 1, "type": "diagram", "width": 360, "height": 260,
+  "nodes": [
+    { "id": "A", "at": [0,0], "label": "A" },
+    { "id": "B", "at": [1,0], "label": "B" }
+  ],
+  "arrows": [
+    { "from": "A", "to": "B", "label": "f", "style": "hook", "bend": "left" }
+  ]
+}
+```
+
+- `at: [列, 行]` 是整数网格，第 0 行在最上面（像矩阵），范围 ±12；同一格不能放两个节点。
+- `shape: "box"` 给节点画圆角框（用于 `A ×_C B` 这类对象），默认只写标签。
+- 箭头 `style`：`solid`（默认）/ `dashed` / `hook`（尾部小钩）/ `twohead`（双箭头）。
+- `bend: "left" | "right"` 让箭头弯出去，避免两条同向箭头叠在一起。
+- `labelOffset: [dx, dy]` 微调箭头标签；节点标签过长会按字数估算宽度。
+
+### plot
+
+```json
+{
+  "v": 1, "type": "plot", "width": 480, "height": 320,
+  "x": [-6.5, 6.5],
+  "y": [-1.6, 1.6],
+  "functions": [
+    { "expr": "sin(x)", "label": "sin x" },
+    { "expr": "cos(x) / x", "label": "cos x / x", "style": "dashed", "color": "#b03a48" }
+  ]
+}
+```
+
+- `x` 必填（[最小, 最大]）；`y` 省略时按采样自动取（2%–98% 分位，避开渐近线尖峰）。
+- `functions` 1–4 条：`expr`、可选 `label`（图例）、`style: solid|dashed`、`color: #rrggbb`。
+- 表达式只允许：数字、`x`、`pi`、`e`、`+ - * / ^`、括号，以及 `sin cos tan asin acos atan sinh cosh tanh exp log ln sqrt abs floor ceil sign`。**不执行任意代码**；不认识的函数会报错并列出可用表。
+- `samples` 200–4000（默认 720）；`grid` 默认开。
+- 无定义（`sqrt(-1)`、`log(0)`）与跳变（`tan`、`1/x`）处线条自动断开；超出 `y` 范围的部分裁到边框。
+
+### polar
+
+```json
+{
+  "v": 1, "type": "polar", "width": 460, "height": 340,
+  "theta": [0, 6.2832],
+  "functions": [
+    { "expr": "1 - cos(t)", "label": "心脏线" },
+    { "expr": "cos(3*t)", "label": "三叶玫瑰", "color": "#3d6fb4" }
+  ]
+}
+```
+
+- `functions` 1–4 条，每条是 `r = f(t)`；`theta` 省略时取 0–2π（弧度）。
+- 变量可写 `t` 或 `theta`（同一个参数），**不接受 `x`**。
+- 自动取窗时**保持横纵同比例**（圆就是圆）；显式给 `x` / `y` 时按各自范围缩放，比例可能与数据不同。
+- 负 r 按标准极坐标处理（反向绘制）；`1/t` 这类在 0 附近无定义会断开。
+- 表达式语法、`samples`（默认 720）、`grid`（默认开）、`style` / `color` 与 `plot` 相同。
+
+### parametric
+
+```json
+{
+  "v": 1, "type": "parametric", "width": 460, "height": 340,
+  "t": [0, 6.2832],
+  "functions": [
+    { "x": "sin(3*t)", "y": "sin(2*t)", "label": "李萨如 3:2" }
+  ]
+}
+```
+
+- 每条曲线是 `{ "x": "…", "y": "…" }`，两条都是关于 `t` 的表达式；`t` 省略时取 0–2π。
+- 变量只能写 `t`；x(t) 与 y(t) 共用同一段采样。
+- 自动取窗同样保持比例；曲线越出窗口的部分按线段裁到边框，不会画到框外。
+- 心形线示例：`{ "x": "16*sin(t)^3", "y": "13*cos(t) - 5*cos(2*t) - 2*cos(3*t) - cos(4*t)" }`。
+
+## 限制
+
+- 不支持 3D、向量场、相图、统计图；极坐标与参数曲线已支持（2026-12，`polar` / `parametric`）。
+- 图例自动放在左上角（白色底板），不能拖动；箭头、标注、图例样式是固定的。
+- 不支持自环箭头、节点拖拽、任意 LaTeX 标签（标签是纯文本；Unicode 希腊字母和上下标可用）。
+- 规格里的未知字段会被**拒绝**（防止拼错后静默失效），报错会指出字段名与可用字段。
+- 图缓存按规格哈希存放在 `~/.dsh/math-figure/cache/`，每张图同时保留 `.svg`、`.json`（规格）与 `.png`；删掉即重画。
+
+## 安装与卸载
+
+这是一个独立的 bundle（`packages/math-figure`），与阅读插件互不依赖：
+
+```powershell
+# 在 DSH 里用插件管理器安装本地目录
+# 目录：<仓库>\packages\math-figure
+```
+
+配套的 `math-figure` skill 在 `skills/math-figure/SKILL.md`：把它复制到 `%USERPROFILE%\.dsh\skills\`（或工作区的 `skills\`）后，模型才知道什么时候该画、规格怎么写。卸载只需要禁用这个 bundle；缓存目录可以手动删除。

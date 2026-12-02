@@ -9,8 +9,7 @@
  */
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
-
-const PYTHON_CANDIDATES = [process.env.MATH_DESK_PYTHON, 'python', 'py'].filter(Boolean)
+import { pythonCandidates } from './python-install.js'
 
 function run(python, args, env) {
   return new Promise((resolve, reject) => {
@@ -30,7 +29,7 @@ function run(python, args, env) {
  */
 export async function renderMarkdown(script, mdPath, outPath, env = {}) {
   let lastError = 'no Python found'
-  for (const python of PYTHON_CANDIDATES) {
+  for (const python of pythonCandidates()) {
     try {
       await run(python, [script, mdPath, outPath], env)
       await stat(outPath)

@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "plot",
+  "width": 480,
+  "height": 320,
+  "x": [-4.7, 4.7],
+  "y": [-6, 6],
+  "functions": [
+    { "expr": "tan(x)", "label": "tan x" },
+    { "expr": "x/3", "label": "x/3", "style": "dashed", "color": "#2f8f5b" }
+  ]
+}

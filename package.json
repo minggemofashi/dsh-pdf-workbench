@@ -1,6 +1,6 @@
 {
   "name": "dsh-pdf-workbench",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "private": false,
   "type": "module",
   "description": "PDF reading workbench for DSH: books and chapters, ask-as-you-read conversations, annotations, and a built-in pdf.js reader.",
@@ -31,6 +31,7 @@
     "index.js",
     "client.js",
     "src",
+    "packages",
     "vendor",
     "tools",
     "samples",
@@ -48,7 +49,8 @@
     "dsh": ">=0.2.2-rc.5"
   },
   "scripts": {
-    "build:host-ui": "node scripts/build-host-ui.mjs"
+    "build:host-ui": "node scripts/build-host-ui.mjs",
+    "build:client": "node scripts/build-client.mjs --out client.js"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",

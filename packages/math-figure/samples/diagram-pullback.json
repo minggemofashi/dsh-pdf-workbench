@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "diagram",
+  "width": 380,
+  "height": 280,
+  "nodes": [
+    { "id": "P", "at": [0, 1], "label": "A ×_C B", "shape": "box" },
+    { "id": "A", "at": [0, 0], "label": "A", "shape": "box" },
+    { "id": "B", "at": [1, 1], "label": "B", "shape": "box" },
+    { "id": "C", "at": [1, 0], "label": "C", "shape": "box" }
+  ],
+  "arrows": [
+    { "from": "P", "to": "A", "label": "p", "style": "hook" },
+    { "from": "P", "to": "B", "label": "q", "style": "hook" },
+    { "from": "A", "to": "C", "label": "f" },
+    { "from": "B", "to": "C", "label": "g" }
+  ]
+}

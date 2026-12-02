@@ -1,0 +1,2278 @@
+/**
+ * The right column's chapter preview: the same page box, marks and translation
+ * as the reader, in a pane that rides beside the conversation. Page state comes
+ * from `./state.js` and the pane reports through the three writers there, so
+ * the two views never disagree about the page.
+ * @module dsh-pdf-workbench/client/features/reader/side
+ */
+
+import React from 'react'
+import { SHAPE_TOOLS, createInkGestures, writeNoteFont, BlankCards } from '../blanks/blanks.js'
+import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
+import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
+import { createAnnotationStore, useInkEditorState } from '../ink/state.js'
+import { translateEntry } from '../ink/translate.js'
+import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
+import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
+import { injectQuestionLine } from '../questions/inject.js'
+import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
+import { DiagPanel, FallbackMenu, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
+import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
+import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
+import { ERASER_ICON, annotIcon } from './icons.js'
+import { MaskBoxes } from './masks.js'
+import { OverlayTextLayer, overlayTextPageOk } from './overlay.js'
+import { reportChapterPage, setChapterCount, setChapterPage, useChapterView } from './state.js'
+import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
+import { PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
+import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } from '../sessions/host.js'
+import { parseSessionTitle, useSessionList } from '../sessions/state.js'
+import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
+import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
+import { usePaperMode, useWorkflowMode } from '../settings/prefs.js'
+import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
+import { errorText, request } from '../../shared/api.js'
+import { ROUGHNESS_KEY, SIDE_TOOLBAR_KEY } from '../../shared/storage-keys.js'
+import { chapterKey, chapterPdfUrl } from '../../shared/chapter.js'
+import { sharedDocuments } from '../../shared/documents.js'
+import { chapterEditKind } from '../../shared/edit-kind.js'
+import { inkHit, inkPointOfFree, inkReach } from '../../shared/geometry.js'
+import { KitButton, KitInput, KitSelect } from '../../shared/kit.js'
+import { format, useT } from '../../shared/locale.js'
+import { PaperInvertProvider } from '../../shared/paper.js'
+import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
+import { clientContext } from '../../shared/plugin-context.js'
+import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { MODES } from '../../shared/session-modes.js'
+import { SIDE_MENU_KIND, sideMenuProviders, sideTarget } from '../../shared/side-panel.js'
+import { trace } from '../../shared/trace.js'
+import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
+
+    /**
+     * One chapter in the right column: the same document the workbench reader
+     * shows, with the reader's page and reading mode, and the page's freehand
+     * annotations drawn read-only. Zoom stays local because the column is much
+     * narrower than the page.
+     * @param {{ useTabInfo: Function }} props - the slot's tab information hook.
+     * @returns {import('react').ReactElement} the preview.
+     */
+    function SidePdfView(props) {
+      useT()
+      const paper = usePaperMode()
+      const inverted = paper.inverted
+      const mathMode = useWorkflowMode() === 'math'
+      const info = props.useTabInfo()
+      const target = sideTarget(info.tab.contentId)
+      // A restored tab record may carry no navigation yet.
+      const navigation = info.tab.navigation ?? {}
+      const params = navigation.params
+      const variant = params !== null && typeof params === 'object' && params.variant === 'translated' ? 'translated' : ''
+      const bookId = target === null ? '' : target.bookId
+      const code = target === null ? '' : target.code
+      const [sideEnhance, setSideEnhance] = useChapterEnhance(bookId, code)
+      // The chapter's shared state, for the diagnostic overlay.
+      const storeView = useChapterView(bookId, code)
+      const diag = useDiag()
+      // Page marks live in one shared store: the reader writes the same keys.
+      const inkStore = useMemo(() => createAnnotationStore(bookId, code, 'side'), [bookId, code])
+      const revision = navigation.revision ?? 0
+      // The chapter's conversations, for the 提取/答疑/习题 jumps.
+      const sessionList = useSessionList()
+      const archivedIds = useArchivedIds()
+      const [doc, setDoc] = useState(null)
+      const [count, setCount] = useState(0)
+      const [page, setPage] = useState(1)
+      const [jump, setJump] = useState(0)
+      const [mode, setMode] = useState(() => (readGlobalMode() === 'continuous' ? 'continuous' : 'single'))
+      // The shared mode this column last adopted. The reader's canvas mode is
+      // shown here as one page, and is not written back as `single`.
+      const modeAdopted = useRef(null)
+      // One writer for the reading mode: the global preference follows every
+      // change, so single/continuous is the same in the reader and this column.
+      const changeMode = next => {
+        if (next !== 'single' && next !== 'continuous') return
+        modeAdopted.current = next
+        writeGlobalMode(next)
+        setMode(next)
+      }
+      // Zoom: the column auto-fits by default and follows its own width. A manual
+      // zoom (buttons or menu) leaves auto-fit, and following the reader's zoom is
+      // an explicit third mode; all three resolve to one concrete scale.
+      const [autoFit, setAutoFit] = useState(true)
+      const [follow, setFollow] = useState(false)
+      const [manualScale, setManualScale] = useState(null)
+      const [followScale, setFollowScale] = useState(null)
+      // Page-1 width at scale 1 and the stage's content width: the fit inputs.
+      const [baseWidth, setBaseWidth] = useState(0)
+      const [stageWidth, setStageWidth] = useState(0)
+      // What the tab was opened with, then what the reader switched to. The
+      // chapter's shared view already knows, so the first load is the right
+      // file instead of loading the source and reloading a moment later.
+      const [shownVariant, setShownVariant] = useState(() => {
+        const shared = bookId === '' || code === '' ? {} : readView(bookId, code)
+        return shared.variant === 'translated' || variant === 'translated' ? 'translated' : ''
+      })
+      const [phase, setPhase] = useState('loading')
+      const [error, setError] = useState('')
+      // A rebuild the reader already announced is part of the first load: the
+      // preview must not fetch the old file and reload a moment later.
+      const [docRev, setDocRev] = useState(() => {
+        const shared = bookId === '' || code === '' ? {} : readView(bookId, code)
+        return typeof shared.docRev === 'number' && shared.docRev > 0 ? shared.docRev : 0
+      })
+      const [annotRev, setAnnotRev] = useState(0)
+      // The overlay/translated page the boxes reveal; loaded only when a box exists.
+      const [maskDoc, setMaskDoc] = useState(null)
+      const maskClaim = useRef(null)
+      // Which `book|code|rev` the mask document belongs to, so a page change does
+      // not reload it; `maskLoading` marks the same key while its load is running.
+      const maskReady = useRef('')
+      const maskLoading = useRef('')
+      // Publishing starts only after the opening view has been adopted, so the
+      // first render cannot push a default page 1 over the reader's page.
+      const [started, setStarted] = useState(false)
+      // The toolbar can be hidden for a cleaner page: the preference is global
+      // (this is about looks, not about one chapter).
+      const [toolsHidden, setToolsHidden] = useState(() => {
+        try {
+          return window.localStorage.getItem(SIDE_TOOLBAR_KEY) === '0'
+        } catch {
+          return false
+        }
+      })
+      const toggleTools = () => {
+        setToolsHidden(current => {
+          const next = !current
+          try {
+            window.localStorage.setItem(SIDE_TOOLBAR_KEY, next ? '0' : '1')
+          } catch {
+            // storage unavailable: the choice lasts for this tab only
+          }
+          return next
+        })
+      }
+      // Annotation and box editing: this end edits too, so both the tool and the
+      // in-progress shapes live here and the shared counter tells the reader.
+      const [tool, setTool] = useState('')
+      // The shared plane is the same object in both panes: same margins, same
+      // edge, same "+" handles, same writable area outside the page.
+      const planeMargins = usePlaneMargins()
+      const plane = createPlane(planeMargins)
+      const [sidePan, setSidePan] = useState({ x: 0, y: 0 })
+      const [sideExpanded, setSideExpanded] = useState(0)
+      useEffect(() => { setSidePan({ x: 0, y: 0 }); setSideExpanded(0) }, [bookId, code, shownVariant, mode])
+      const expandSidePlane = side => {
+        expandPlaneMargin(side)
+        setSideExpanded(value => value + 1)
+        const shift = 24
+        setSidePan(current => ({
+          x: side === 'left' ? current.x + shift : side === 'right' ? current.x - shift : current.x,
+          y: side === 'top' ? current.y + shift : side === 'bottom' ? current.y - shift : current.y,
+        }))
+      }
+      // Question marks: the same chapter data the reader and the chapter list
+      // show. Creating one here saves it and (optionally) appends the line to
+      // the conversation this column belongs to.
+      const [questions, setQuestions] = useState([])
+      const questionsRef = useRef([])
+      const questionsNext = useRef(1)
+      // The reader writes the same chapter stack; a redraw after an undo is
+      // what keeps this pane's toolbar in step with it.
+      const [, bumpQuestionEdits] = useState(0)
+      const [questionRev, setQuestionRev] = useState(0)
+      const [questionFlash, setQuestionFlash] = useState('')
+      const seenQuestionRev = useRef(0)
+      // The page number turns into an input on click: `window.prompt` does not
+      // exist in DSH Desktop, so the menu's "go to page" used to do nothing.
+      const [gotoOpen, setGotoOpen] = useState(false)
+      // The in-panel fallback menu, at a viewport point, used only when the
+      // shared context menu service is not available.
+      const [fallbackMenu, setFallbackMenu] = useState(null)
+      const gotoInput = useRef(null)
+      useEffect(() => {
+        if (!gotoOpen) return
+        const node = gotoInput.current
+        if (node === null) return
+        node.focus()
+        try {
+          node.select()
+        } catch {
+          // focus alone is enough
+        }
+      }, [gotoOpen])
+      const [maskDraft, setMaskDraft] = useState(null)
+      // The note being typed in the preview; `index` is its slot in `strokes`,
+      // or -1 for one that does not exist yet. The text itself stays inside the
+      // editor until saved (`noteText` is what a save reads).
+      // Defaults for the next note; the toolbar's text menu edits this, or the
+      // open draft when there is one.
+      // Tool defaults and the hover settings panel for the side rail.
+      const [sideColor, setSideColor] = useState('#1f1f1f')
+      const [sideWidth, setSideWidth] = useState(2)
+      // The right preview's own pen state: the highlighter form of the same pen.
+      const [sideHighlight, setSideHighlight] = useState(false)
+      const [sideHighlightColor, setSideHighlightColor] = useState(HIGHLIGHT_COLORS[0])
+      const [sideHighlightWidth, setSideHighlightWidth] = useHighlightWidth()
+      const [sidePanel, setSidePanel] = useState(false)
+      const [sidePanelTool, setSidePanelTool] = useState('')
+      const [sideAnchor, setSideAnchor] = useState(null)
+      const sidePanelTimer = useRef(null)
+      const sideCloseTimer = useRef(null)
+      const beginSidePanel = (element, toolId) => {
+        if (sideCloseTimer.current !== null) {
+          clearTimeout(sideCloseTimer.current)
+          sideCloseTimer.current = null
+        }
+        setSidePanelTool(toolId)
+        const wrap = element.closest('.md-rail-wrap')
+        if (wrap !== null) {
+          const button = element.getBoundingClientRect()
+          const box = wrap.getBoundingClientRect()
+          setSideAnchor(button.top - box.top + button.height / 2)
+        }
+        if (sidePanel) return
+        if (sidePanelTimer.current !== null) clearTimeout(sidePanelTimer.current)
+        sidePanelTimer.current = setTimeout(() => setSidePanel(true), 400)
+      }
+      const leaveSidePanel = () => {
+        if (sidePanelTimer.current !== null) clearTimeout(sidePanelTimer.current)
+        sidePanelTimer.current = null
+        if (sideCloseTimer.current !== null) clearTimeout(sideCloseTimer.current)
+        sideCloseTimer.current = setTimeout(() => setSidePanel(false), 800)
+      }
+      const keepSidePanel = () => {
+        if (sideCloseTimer.current !== null) {
+          clearTimeout(sideCloseTimer.current)
+          sideCloseTimer.current = null
+        }
+      }
+      useEffect(() => () => {
+        if (sidePanelTimer.current !== null) clearTimeout(sidePanelTimer.current)
+        if (sideCloseTimer.current !== null) clearTimeout(sideCloseTimer.current)
+      }, [])
+      const sideRailTool = (id, labelKey, path, disabled) => h(KitButton, {
+        type: 'button',
+        className: 'md-rail-btn',
+        disabled: disabled === true,
+        'aria-pressed': tool === id ? 'true' : 'false',
+        title: format(labelKey),
+        'aria-label': format(labelKey),
+        onPointerEnter: event => beginSidePanel(event.currentTarget, id),
+        onClick: () => toggleTool(id),
+      }, annotIcon(path))
+      const noteSeq = useRef(0)
+      const noteText = useRef('')
+      const draftRef = useRef(null)
+      const maskDraftRef = useRef(null)
+      const maskStartRef = useRef(null)
+      const boxRef = useRef(null)
+      const boxSize = useRef({ width: 400, height: 600 })
+      // Same rule as the reader: the box is measured once per gesture, never on
+      // every pointermove (which would force a layout mid-drag).
+      const sideGestureRect = useRef(null)
+      const captureSideRect = () => {
+        const node = boxRef.current
+        if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') {
+          sideGestureRect.current = null
+          return
+        }
+        const rect = node.getBoundingClientRect()
+        if (rect.width === 0 || rect.height === 0) {
+          sideGestureRect.current = null
+          return
+        }
+        sideGestureRect.current = { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+        boxSize.current = { width: rect.width, height: rect.height }
+      }
+      const seenAnnotRev = useRef(0)
+      const sideRoot = useRef(null)
+      // The preview's tool row wraps on a narrow pane; the side rail's lane has
+      // to start below the measured row, not at the old fixed 44px. With the
+      // row hidden, 44px keeps the lane clear of the "⋯" handle.
+      useEffect(() => {
+        const node = sideRoot.current
+        if (node === null) return undefined
+        const measure = () => {
+          const bar = node.querySelector('.md-side-bar')
+          node.style.setProperty('--pdf-side-rail-top', `${bar === null ? 44 : bar.offsetHeight}px`)
+        }
+        if (typeof ResizeObserver !== 'function') {
+          measure()
+          return undefined
+        }
+        const observer = new ResizeObserver(measure)
+        const bar = node.querySelector('.md-side-bar')
+        if (bar !== null) observer.observe(bar)
+        measure()
+        return () => observer.disconnect()
+      }, [toolsHidden])
+      const stage = useRef(null)
+      const slots = useRef(new Map())
+      const visibleTimer = useRef(null)
+      const jumping = useRef(false)
+      const pageRef = useRef(1)
+      // The page the document can paint, read by the subscription which runs in
+      // a stale-count closure otherwise.
+      const countRef = useRef(0)
+      pageRef.current = page
+      // The same editing state the reader uses: lists, drafts, the note and the
+      // history. The write path is inside the hook.
+      const inkEditor = useInkEditorState({
+        inkStore,
+        pageRef,
+        editKey: chapterKey(bookId, code),
+        pageNumber: page,
+        onRev: rev => { seenAnnotRev.current = rev },
+      })
+      const {
+        strokes, setStrokes, strokesRef,
+        masks, setMasks, masksRef,
+        selection, setSelection,
+        draftStroke, setDraftStroke,
+        shapeDraft, setShapeDraft,
+        noteEdit, setNoteEdit,
+        noteStyle, setNoteStyle,
+        erasing: erasingRef,
+        inkRev,
+        bumpHistory,
+        saveAnnots: commitStrokes,
+        saveMasks: commitMasks,
+        restorePage,
+        undoPage,
+        redoPage,
+        historyCounts,
+      } = inkEditor
+      // Preview selection: the same hand/pen tools as the reader, plus a
+      // marquee that picks a mark on this page so it can be moved or deleted.
+      const [sideDrag, setSideDrag] = useState(null)
+      const [sideMarquee, setSideMarquee] = useState(null)
+      const [sideTextDraft, setSideTextDraft] = useState(null)
+      // Same click-vs-drag rule as the reader: a press selects the note under
+      // it, a drag draws a new box through it.
+      const sideTextHitRef = useRef(-1)
+      const sideBasePanNeeds = offPageExtent(strokes)
+      const sidePanNeeds = sideExpanded === 0
+        ? sideBasePanNeeds
+        : {
+          top: Math.max(sideBasePanNeeds.top, planeMargins.top),
+          bottom: Math.max(sideBasePanNeeds.bottom, planeMargins.bottom),
+        }
+      const noteEditRef = useRef(null)
+      noteEditRef.current = noteEdit
+      strokesRef.current = strokes
+      masksRef.current = masks
+      countRef.current = count
+      // What this document can paint: the chapter's page stays the source of
+      // truth, a translated file with a different count only clamps the render.
+      const displayPage = count > 0 ? Math.min(count, page) : page
+      const displayPageRef = useRef(displayPage)
+      displayPageRef.current = displayPage
+      const sessionListRef = useRef(sessionList)
+      const archivedRef = useRef(archivedIds)
+      sessionListRef.current = sessionList
+      archivedRef.current = archivedIds
+
+      // Start where the reader is; the opener's page is the fallback for a tab
+      // restored before either end has published anything.
+      useEffect(() => {
+        const shared = bookId === '' || code === '' ? {} : readView(bookId, code)
+        const wanted = params !== null && typeof params === 'object' ? Number(params.page) : NaN
+        const fromBus = typeof shared.page === 'number' && shared.page > 0 ? shared.page : NaN
+        const start = Number.isFinite(fromBus)
+          ? fromBus
+          : Number.isFinite(wanted) && wanted > 0 ? Math.round(wanted) : 1
+        setPage(Math.max(1, start))
+        setJump(value => value + 1)
+        if (typeof shared.scale === 'number') setFollowScale(shared.scale)
+        if (shared.mode === 'single' || shared.mode === 'continuous') setMode(shared.mode)
+        if (typeof shared.docRev === 'number' && shared.docRev > 0) setDocRev(shared.docRev)
+        setShownVariant(shared.variant === 'translated' || variant === 'translated' ? 'translated' : '')
+        setStarted(true)
+      }, [revision, bookId, code])
+
+      // The document itself: the reader's route, the reader's revision.
+      useEffect(() => {
+        if (bookId === '' || code === '') {
+          setPhase('error')
+          setError(format('sideForeign'))
+          return undefined
+        }
+        let cancelled = false
+        let claim = null
+        setPhase('loading')
+        setError('')
+        void (async () => {
+          try {
+            const lib = await loadPdfjs()
+            if (cancelled) return
+            // The chapter's URL is the reader's URL: when the reader still has
+            // this file open, the preview joins its document (no second
+            // download, no second worker, no second parse).
+            const url = chapterPdfUrl(bookId, code, { variant: shownVariant, rev: docRev })
+            claim = await sharedDocuments.claim(url, () => lib.getDocument({ url, isEvalSupported: false, ...pdfAssetUrls() }))
+            if (cancelled) {
+              claim.release()
+              claim = null
+              return
+            }
+            const loaded = claim.doc
+            setDoc(loaded)
+            setCount(loaded.numPages || 0)
+            // The page is the chapter's, not this file's: a translated file with
+            // fewer pages must not shrink the chapter's page (the render clamps
+            // to what this document actually has). A source file may vouch for
+            // the chapter's page count when the reader has not loaded yet.
+            if (shownVariant !== 'translated' && bookId !== '' && code !== '') {
+              setChapterCount(bookId, code, loaded.numPages || 0, 'side')
+            }
+            setPhase('ready')
+          } catch (failure) {
+            if (cancelled) return
+            const name = failure !== null && failure !== undefined ? String(failure.name) : ''
+            if (name === 'AbortException' || name === 'RenderingCancelledException') return
+            setPhase('error')
+            setError(errorText(failure))
+          }
+        })()
+        return () => {
+          cancelled = true
+          if (claim !== null) {
+            claim.release()
+            claim = null
+          }
+        }
+      }, [bookId, code, shownVariant, docRev])
+
+      // The page's annotations: the reader's storage is the single source.
+      useEffect(() => {
+        if (bookId === '' || code === '') return
+        setStrokes(inkStore.readList('annots', page))
+      }, [inkStore, bookId, code, page, annotRev])
+
+      // The page's overlay boxes: same storage, same keys as the reader. A box
+      // is only useful with the translated page inside it, so the second
+      // document is loaded on demand (below) and never for a page without boxes.
+      useEffect(() => {
+        if (bookId === '' || code === '') return
+        setMasks(inkStore.readList('masks', page).filter(mask => Number(mask.w) > 0 && Number(mask.h) > 0))
+      }, [inkStore, bookId, code, page, annotRev])
+
+      // A new file version or another chapter invalidates the translated page.
+      // Declared before the loader below: its setup clears the ready marker the
+      // loader checks, so a re-render in the same commit still reloads.
+      useEffect(() => {
+        maskReady.current = ''
+        maskLoading.current = ''
+        setMaskDoc(null)
+        return () => {
+          const claim = maskClaim.current
+          maskClaim.current = null
+          if (claim !== null) claim.release()
+        }
+      }, [bookId, code, docRev])
+
+      // The boxes reveal the overlay (or translated) page, the same documents the
+      // reader uses for the same job. Loaded once per file version, and only when
+      // the current page actually has boxes.
+      const wantsMaskDoc = (masks.length > 0 || tool === 'mask') && shownVariant !== 'translated'
+      useEffect(() => {
+        if (!wantsMaskDoc || bookId === '' || code === '') return undefined
+        const key = `${bookId}|${code}|${docRev}`
+        if (maskReady.current === key || maskLoading.current === key) return undefined
+        maskLoading.current = key
+        let cancelled = false
+        void (async () => {
+          try {
+            const lib = await loadPdfjs()
+            for (const name of ['overlay', 'translated']) {
+              if (cancelled) return
+              const url = chapterPdfUrl(bookId, code, { variant: name, rev: docRev })
+              try {
+                const claim = await sharedDocuments.claim(url, () => lib.getDocument({ url, isEvalSupported: false, ...pdfAssetUrls() }))
+                if (cancelled) {
+                  claim.release()
+                  return
+                }
+                const previous = maskClaim.current
+                maskClaim.current = claim
+                if (previous !== null) previous.release()
+                maskReady.current = key
+                maskLoading.current = ''
+                setMaskDoc(claim.doc)
+                return
+              } catch {
+                // this variant is not produced yet: try the next one
+              }
+            }
+          } catch {
+            // no translation yet: the boxes simply stay empty
+          }
+          // Nothing to load (or the build vanished): allow a later retry.
+          if (maskLoading.current === key) maskLoading.current = ''
+        })()
+        return () => {
+          cancelled = true
+          if (maskLoading.current === key) maskLoading.current = ''
+        }
+      }, [wantsMaskDoc, bookId, code, docRev])
+
+      /* ------------------------------------------------------- editing -- */
+      // Both ends write the same keys through the shared annotation store, so
+      // every local edit persists first and then announces itself.
+
+      // A draft belongs to the page it was started on: a page change (or the
+      // reader's edit) would otherwise save it into the new page's list. An
+      // in-flight stroke or box is dropped for the same reason.
+      useEffect(() => {
+        setNoteEdit(null)
+        draftRef.current = null
+        setDraftStroke(null)
+        maskStartRef.current = null
+        maskDraftRef.current = null
+        setMaskDraft(null)
+      }, [page, annotRev, shownVariant])
+
+      // The text draft is dropped when the page or the shown file changes, not
+      // on `annotRev`: a commit from this pane (the implicit save a new press
+      // performs while a note editor is open) bumps the revision, and clearing
+      // the draft that same press just started would make the drag fail
+      // silently.
+      useEffect(() => {
+        setSideTextDraft(null)
+      }, [page, shownVariant])
+
+      // Picking another tool also drops the in-flight text draft; the edit layer
+      // may stay mounted for pen/select/mask, so the state would otherwise
+      // survive and swallow the next text drag's moves. `tool` is kept out of
+      // the effects above, which also clear the note being typed.
+      useEffect(() => {
+        if (tool !== 'text') setSideTextDraft(null)
+      }, [tool])
+
+      // Point in page coordinates (0..1 plus the plane's margins). Measured
+      // against the editing layer, which is exactly the page box at any zoom;
+      // the box width is remembered so the eraser's pixel tolerance can become
+      // page units.
+      const pointOf = event => {
+        const cached = sideGestureRect.current
+        if (cached !== null) {
+          return plane.clampPoint([
+            (event.clientX - cached.left) / cached.width,
+            (event.clientY - cached.top) / cached.height,
+          ])
+        }
+        const node = boxRef.current
+        if (node === null) return null
+        const raw = inkPointOfFree(event, node)
+        if (raw === null) return null
+        const rect = node.getBoundingClientRect()
+        boxSize.current = { width: rect.width, height: rect.height }
+        return plane.clampPoint(raw)
+      }
+      const toleranceFor = widthPx => inkReach(widthPx, boxSize.current.width)
+      const hitTest = (entry, point) => inkHit(entry, point, toleranceFor)
+      // Same rule as the reader: the eraser covers its pad, not the selection slack.
+      const eraseToleranceFor = widthPx => inkEraseReach(widthPx, boxSize.current.width)
+      const eraseHit = (entry, point) => inkHit(entry, point, eraseToleranceFor)
+      const openNote = (point, box) => {
+        const list = strokesRef.current
+        const found = box === undefined
+          ? list.findIndex(entry => entry.kind === 'text' && hitTest(entry, point))
+          : -1
+        noteSeq.current += 1
+        if (found >= 0) {
+          const entry = list[found]
+          noteText.current = String(entry.text ?? '')
+          setNoteEdit({
+            id: noteSeq.current,
+            index: found,
+            x: entry.x,
+            y: entry.y,
+            text: noteText.current,
+            color: entry.color ?? '#1f1f1f',
+            fontSize: Number.isFinite(entry.fontSize) ? entry.fontSize : NOTE_SIZES[0],
+            fontFamily: typeof entry.fontFamily === 'string' ? entry.fontFamily : 'normal',
+            textAlign: typeof entry.textAlign === 'string' ? entry.textAlign : 'left',
+            fontWeight: entry.fontWeight === 'bold' ? 'bold' : 'normal',
+            fontStyle: entry.fontStyle === 'italic' ? 'italic' : 'normal',
+          })
+          return
+        }
+        noteText.current = ''
+        // A drag-created box opens at exactly the dragged size, like the reader's
+        // note: the press point alone is only the fallback for a plain click.
+        const fallbackWidth = Math.min(0.38, Math.max(0.18, 1 - point[0] - 0.02))
+        const x = box === undefined ? point[0] : box.x
+        const y = box === undefined ? point[1] : box.y
+        const w = box === undefined ? fallbackWidth : Math.max(0.04, box.w)
+        const h = box === undefined ? 0.09 : Math.max(0.035, box.h)
+        setNoteEdit({
+          id: noteSeq.current,
+          index: -1,
+          x,
+          y,
+          w,
+          h,
+          text: '',
+          color: noteStyle.color,
+          fontSize: noteStyle.fontSize,
+          fontFamily: noteStyle.fontFamily,
+          textAlign: noteStyle.textAlign ?? 'left',
+          fontWeight: noteStyle.fontWeight === 'bold' ? 'bold' : 'normal',
+          fontStyle: noteStyle.fontStyle === 'italic' ? 'italic' : 'normal',
+        })
+      }
+      const changeNote = text => {
+        noteText.current = text
+      }
+      const changeNoteStyle = patch => {
+        // The font is a global preference: the next note of any book starts with it.
+        if (typeof patch.fontFamily === 'string') writeNoteFont(patch.fontFamily)
+        setNoteStyle(current => ({ ...current, ...patch }))
+        setNoteEdit(current => (current === null ? current : { ...current, ...patch }))
+      }
+      const cancelNote = () => setNoteEdit(null)
+      const saveNote = id => {
+        const draft = noteEditRef.current
+        if (draft === null || draft.id !== id) return
+        // Clear first: a blur that lands after this save must not save (or
+        // delete) the same note a second time.
+        noteEditRef.current = null
+        setNoteEdit(null)
+        if (draft.index < 0 && noteText.current.trim() === '') return
+        commitStrokes(applyNote(strokesRef.current, draft, noteText.current))
+      }
+      const shapeDraftRef = useRef(null)
+      // Same rule as the reader: the highlighter is the pen's form, not a shape fill.
+      const sideMarkerPen = sideHighlight && tool === 'pen'
+      const sideGestures = createInkGestures({
+        tool,
+        strokesRef,
+        draftRef,
+        erasing: erasingRef,
+        saveAnnots: commitStrokes,
+        setDraftStroke,
+        hitTest,
+        eraseHit,
+        color: sideMarkerPen ? sideHighlightColor : sideColor,
+        width: sideMarkerPen ? sideHighlightWidth : sideWidth,
+        opacity: sideMarkerPen ? HIGHLIGHT_OPACITY : undefined,
+        shapeTools: SHAPE_TOOLS,
+        shapeDraftRef,
+        setShapeDraft,
+      })
+      const editDown = event => {
+        if (tool === '') return
+        captureSideRect()
+        const point = pointOf(event)
+        if (point === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (tool === 'select') {
+          const list = strokesRef.current
+          const found = list.findIndex(entry => hitTest(entry, point))
+          if (found >= 0) {
+            const entry = list[found]
+            setSelection({ index: found, kind: entry.kind === 'text' ? 'text' : entry.kind === 'shape' ? 'shape' : 'stroke' })
+            setSideDrag({ index: found, start: point, dx: 0, dy: 0 })
+            return
+          }
+          setSelection(null)
+          setSideMarquee({ x0: point[0], y0: point[1], x1: point[0], y1: point[1] })
+          return
+        }
+        if (tool === 'erase') {
+          sideGestures.down(event, point)
+          return
+        }
+        if (tool === 'mask') {
+          maskStartRef.current = point
+          maskDraftRef.current = { x: point[0], y: point[1], w: 0, h: 0 }
+          setMaskDraft(maskDraftRef.current)
+          return
+        }
+        if (tool === 'text') {
+          // A drag always draws a new box, even over an existing one; a press
+          // without a drag selects the note under the pointer.
+          if (noteEditRef.current !== null) saveNote(noteEditRef.current.id)
+          sideTextHitRef.current = strokesRef.current.findIndex(entry => entry.kind === 'text' && hitTest(entry, point))
+          setSideTextDraft({ x0: point[0], y0: point[1], x1: point[0], y1: point[1] })
+          return
+        }
+        if (SHAPE_TOOLS.includes(tool)) {
+          sideGestures.down(event, point)
+          return
+        }
+        if (tool === 'pen') sideGestures.down(event, point)
+      }
+      const editMove = event => {
+        if (sideDrag !== null) {
+          const point = pointOf(event)
+          if (point === null) return
+          event.preventDefault()
+          setSideDrag(current => (current === null ? null : { ...current, dx: point[0] - current.start[0], dy: point[1] - current.start[1] }))
+          return
+        }
+        if (sideMarquee !== null) {
+          const point = pointOf(event)
+          if (point === null) return
+          event.preventDefault()
+          setSideMarquee(current => (current === null ? null : { ...current, x1: point[0], y1: point[1] }))
+          return
+        }
+        if (sideTextDraft !== null) {
+          const point = pointOf(event)
+          if (point === null) return
+          event.preventDefault()
+          setSideTextDraft(current => (current === null ? null : { ...current, x1: point[0], y1: point[1] }))
+          return
+        }
+        if (tool === 'erase' && erasingRef.current) {
+          const point = pointOf(event)
+          if (point === null) return
+          event.preventDefault()
+          sideGestures.move(event, point)
+          return
+        }
+        if (tool === 'mask' && maskStartRef.current !== null) {
+          const point = pointOf(event)
+          if (point === null) return
+          const start = maskStartRef.current
+          maskDraftRef.current = {
+            x: Math.min(start[0], point[0]),
+            y: Math.min(start[1], point[1]),
+            w: Math.abs(point[0] - start[0]),
+            h: Math.abs(point[1] - start[1]),
+          }
+          setMaskDraft(maskDraftRef.current)
+          return
+        }
+        if (shapeDraftRef.current !== null) {
+          const point = pointOf(event)
+          if (point === null) return
+          sideGestures.move(event, point)
+          return
+        }
+        if (draftRef.current === null) return
+        const point = pointOf(event)
+        if (point === null) return
+        sideGestures.move(event, point)
+      }
+      const editUp = () => {
+        sideGestureRect.current = null
+        if (sideTextDraft !== null) {
+          const draft = sideTextDraft
+          setSideTextDraft(null)
+          const x = Math.min(draft.x0, draft.x1)
+          const y = Math.min(draft.y0, draft.y1)
+          const w = Math.abs(draft.x1 - draft.x0)
+          const h = Math.abs(draft.y1 - draft.y0)
+          const hit = sideTextHitRef.current
+          sideTextHitRef.current = -1
+          if (w > 0.012 && h > 0.012) openNote([x, y], { x, y, w, h })
+          else if (hit >= 0 && strokesRef.current[hit] !== undefined) setSelection({ index: hit, kind: 'text' })
+          return
+        }
+        if (sideDrag !== null) {
+          const moved = sideDrag
+          setSideDrag(null)
+          if (Math.hypot(moved.dx, moved.dy) > 0.003) {
+            commitStrokes(strokesRef.current.map((entry, index) => (
+              index === moved.index ? translateEntry(entry, moved.dx, moved.dy) : entry
+            )))
+          }
+          return
+        }
+        if (sideMarquee !== null) {
+          const box = {
+            x: Math.min(sideMarquee.x0, sideMarquee.x1),
+            y: Math.min(sideMarquee.y0, sideMarquee.y1),
+            w: Math.abs(sideMarquee.x1 - sideMarquee.x0),
+            h: Math.abs(sideMarquee.y1 - sideMarquee.y0),
+          }
+          setSideMarquee(null)
+          if (box.w > 0.005 || box.h > 0.005) {
+            const found = strokesRef.current.findIndex(entry => boxesIntersect(box, entryBounds(entry)))
+            if (found >= 0) {
+              const entry = strokesRef.current[found]
+              setSelection({ index: found, kind: entry.kind === 'text' ? 'text' : entry.kind === 'shape' ? 'shape' : 'stroke' })
+            }
+          }
+          return
+        }
+        sideGestures.up()
+        if (tool === 'mask') {
+          const start = maskStartRef.current
+          const draft = maskDraftRef.current
+          maskStartRef.current = null
+          maskDraftRef.current = null
+          setMaskDraft(null)
+          if (draft === null || start === null) return
+          // A drag small enough to be a click draws nothing; boxes are deleted
+          // with a right-click now, not by tapping them.
+          if (draft.w > 0.02 && draft.h > 0.02) commitMasks([...masksRef.current, draft])
+          return
+        }
+      }
+      const toggleTool = name => setTool(current => (current === name ? '' : name))
+      useEffect(() => {
+        if (selection === null) return undefined
+        const onKeyDown = event => {
+          if (event.key !== 'Backspace' && event.key !== 'Delete') return
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.tagName === 'string'
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)) return
+          commitStrokes(strokesRef.current.filter((entry, index) => index !== selection.index))
+          setSelection(null)
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [selection])
+
+      // A chapter's conversation for one mode, newest first, from the session list.
+      const findSession = mode => {
+        const list = sessionListRef.current
+        if (list === null || list === undefined || list.phase !== 'ready' || !Array.isArray(list.ids)) return null
+        let found = null
+        for (const id of list.ids) {
+          if (archivedRef.current.has(id)) continue
+          const summary = list.byId === undefined ? undefined : list.byId[id]
+          if (summary === undefined || summary.origin === 'subagent') continue
+          const parsed = parseSessionTitle(summary.title)
+          if (parsed === null || parsed.mode !== mode) continue
+          if (parsed.bookKey !== bookId || parsed.code !== code) continue
+          if (found === null || (Number(summary.updatedAt) || 0) > (Number(found.updatedAt) || 0)) {
+            found = { id, updatedAt: summary.updatedAt }
+          }
+        }
+        return found === null ? null : found.id
+      }
+
+      // The translated page as one image: every box reads it through CSS, so a
+      // page with ten boxes holds one decoded bitmap instead of ten canvases.
+      const [maskImage, setMaskImage] = useState('')
+      const maskImageCache = useRef(new Map())
+      const wantMaskImage = maskDoc !== null && (masks.length > 0 || tool === 'mask') && shownVariant !== 'translated'
+      useEffect(() => {
+        if (!wantMaskImage) return undefined
+        // The translated page is painted from this document's own pages.
+        const pageNumber = displayPageRef.current
+        const key = `${pageNumber}|${docRev}`
+        const cached = maskImageCache.current.get(key)
+        if (cached !== undefined) {
+          setMaskImage(cached)
+          return undefined
+        }
+        let cancelled = false
+        void (async () => {
+          const doc = maskDoc
+          if (doc === null) return
+          const rendered = await maskPageImage(doc, pageNumber, 1200)
+          if (cancelled) return
+          if (rendered.url === '') {
+            setMaskImage('')
+            return
+          }
+          const cache = maskImageCache.current
+          cache.set(key, rendered.url)
+          // Keep only the pages just looked at: the string is a full page.
+          while (cache.size > 2) {
+            const oldest = cache.keys().next().value
+            cache.delete(oldest)
+          }
+          setMaskImage(rendered.url)
+        })()
+        return () => { cancelled = true }
+      }, [wantMaskImage, maskDoc, page, docRev])
+
+      // The same layout record the reader's text layer uses, fetched for the page
+      // this column shows. Without it the boxes keep revealing the old bitmap.
+      const [overlayBlocks, setOverlayBlocks] = useState([])
+      const [overlayBlocksPage, setOverlayBlocksPage] = useState(null)
+      const [overlayPageSize, setOverlayPageSize] = useState(null)
+      const wantTextLayer = bookId !== '' && code !== '' && shownVariant !== 'translated'
+        && (masks.length > 0 || tool === 'mask')
+      useEffect(() => {
+        if (!wantTextLayer) {
+          setOverlayBlocks([])
+          setOverlayBlocksPage(null)
+          setOverlayPageSize(null)
+          return undefined
+        }
+        let cancelled = false
+        void (async () => {
+          try {
+            const payload = await request('GET',
+              `blocks?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&page=${page}`)
+            if (cancelled) return
+            setOverlayBlocks(Array.isArray(payload.blocks) ? payload.blocks : [])
+            setOverlayBlocksPage(page)
+            setOverlayPageSize(payload.page !== null && payload.page !== undefined ? payload.page : null)
+          } catch {
+            if (cancelled) return
+            setOverlayBlocks([])
+            setOverlayBlocksPage(null)
+            setOverlayPageSize(null)
+          }
+        })()
+        return () => { cancelled = true }
+      }, [wantTextLayer, bookId, code, page, docRev])
+      const overlayTextBlocks = (overlayBlocksPage === page ? overlayBlocks : [])
+        .filter(block => String(block.md ?? '').trim() !== '')
+      const overlayTextReady = wantTextLayer && overlayTextPageOk(overlayTextBlocks, overlayPageSize)
+
+      // One page fits the column: page 1's width at scale 1 against the stage's
+      // content width. Recomputed whenever either side of that ratio changes, so
+      // resizing the pane, the window or the dock refits on its own. `stageWidth`
+      // is already the content width (the stage's horizontal padding removed).
+      const autoScale = baseWidth > 0 && stageWidth > 0
+        ? Math.max(0.2, Math.min(3, Math.round(stageWidth / baseWidth * 100) / 100))
+        : 1
+      const renderScale = follow && typeof followScale === 'number'
+        ? followScale
+        : autoFit
+          ? autoScale
+          : (manualScale === null ? autoScale : manualScale)
+      const shown = renderScale
+      // Zoom buttons work from what is on screen; a ref keeps their callbacks
+      // identity-stable across renders.
+      const renderScaleRef = useRef(renderScale)
+      renderScaleRef.current = renderScale
+
+      const zoomTo = useCallback(value => {
+        const next = Math.max(0.2, Math.min(4, Math.round(value * 100) / 100))
+        setFollow(false)
+        setAutoFit(false)
+        setManualScale(next)
+      }, [])
+      const fitToColumn = useCallback(() => {
+        setFollow(false)
+        setAutoFit(true)
+        setManualScale(null)
+      }, [])
+      // Trackpad pinch: Chromium reports it as ctrl+wheel. Keep normal two-finger
+      // scrolling untouched and turn the pinch into the preview's own zoom.
+      useEffect(() => {
+        const node = sideRoot.current
+        if (node === null || typeof node.addEventListener !== 'function') return undefined
+        const onWheel = event => {
+          if (event.ctrlKey !== true || event.deltaY === 0) return
+          const target = event.target
+          if (target === null || target === undefined || typeof target.closest !== 'function') return
+          if (target.closest('.md-reader-stage') === null) return
+          if (target.closest('.md-note-editor, .md-rail-panel') !== null) return
+          event.preventDefault()
+          event.stopPropagation()
+          const delta = event.deltaMode === 1
+            ? event.deltaY * 16
+            : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY
+          const factor = Math.max(0.67, Math.min(1.5, Math.exp(-delta * 0.0025)))
+          zoomTo(renderScaleRef.current * factor)
+        }
+        node.addEventListener('wheel', onWheel, { passive: false, capture: true })
+        return () => node.removeEventListener('wheel', onWheel, { capture: true })
+      }, [bookId, code, zoomTo])
+      // The toggles read the current mode from refs: a setState updater must stay
+      // pure, and entering a mode needs the other two writes decided up front.
+      const modeRef = useRef({ autoFit, follow })
+      modeRef.current = { autoFit, follow }
+      const toggleAutoFit = useCallback(() => {
+        const next = !modeRef.current.autoFit
+        setFollow(false)
+        setAutoFit(next)
+        // Leaving auto-fit keeps the size the reader is looking at.
+        setManualScale(next ? null : renderScaleRef.current)
+      }, [])
+      const toggleFollow = useCallback(() => {
+        const next = !modeRef.current.follow
+        setFollow(next)
+        if (next) setAutoFit(false)
+      }, [])
+
+      // Page 1's intrinsic width: the denominator of every fit.
+      useEffect(() => {
+        if (doc === null) return undefined
+        let cancelled = false
+        void doc.getPage(1).then(page => {
+          if (!cancelled) setBaseWidth(page.getViewport({ scale: 1 }).width)
+        }).catch(() => {
+          // A document whose first page cannot be read still gets a scale, so the
+          // paint below can report the real failure instead of waiting forever.
+          if (!cancelled) setBaseWidth(current => (current > 0 ? current : 600))
+        })
+        return () => { cancelled = true }
+      }, [doc])
+
+      const noopScale = useCallback(() => {}, [])
+      const onError = useCallback(failure => {
+        setPhase('error')
+        setError(errorText(failure))
+      }, [])
+      // The dock gives the tab its real width only after the first layout, and the
+      // stage only exists once the document may paint, so wait for the node rather
+      // than depending on an effect that ran before it appeared.
+      useEffect(() => {
+        if (phase !== 'ready') return undefined
+        let cancelled = false
+        let frames = 0
+        let observer = null
+        const apply = width => {
+          const content = Math.max(0, width - 20)
+          if (content > 0) setStageWidth(current => (Math.abs(current - content) <= 1 ? current : content))
+        }
+        const bind = () => {
+          if (cancelled) return
+          const node = stage.current
+          if (node === null) {
+            frames += 1
+            if (frames < 120) requestAnimationFrame(bind)
+            return
+          }
+          if (typeof ResizeObserver === 'function') {
+            observer = new ResizeObserver(entries => {
+              apply(entries[0] !== undefined && entries[0].contentRect !== undefined
+                ? entries[0].contentRect.width
+                : node.clientWidth)
+            })
+            observer.observe(node)
+          }
+          apply(node.clientWidth)
+        }
+        bind()
+        return () => {
+          cancelled = true
+          cancelAnimationFrame(frames)
+          if (observer !== null) observer.disconnect()
+        }
+      }, [phase])
+      const registerSlot = useCallback((number, node) => {
+        if (node === null) slots.current.delete(number)
+        else slots.current.set(number, node)
+      }, [])
+      const goPage = useCallback(number => {
+        if (bookId === '' || code === '') return
+        // The chapter owns the page: this end only asks for the move.
+        setChapterPage(bookId, code, 'side', number, 'navigate')
+      }, [bookId, code])
+      // One way for this preview to report the page it is on: the scroll listener
+      // below and the column's own far-scroll follower both use it.
+      const reportSide = useCallback(page => {
+        if (bookId === '' || code === '') return
+        reportChapterPage(bookId, code, 'side', page)
+      }, [bookId, code])
+      // While this preview scrolls itself to a page, its places on the way are
+      // not where the reader is: the far-scroll follower stays quiet.
+      const isSettling = useCallback(() => jumping.current, [])
+
+      // In continuous mode the page is the one at the viewport's top edge, not
+      // the page whose center crossed 50%: the latter reports the next/previous
+      // page while the current one is still being read, which made the shared
+      // page number and this preview drift by one.
+      useEffect(() => {
+        if (mode !== 'continuous' || phase !== 'ready') return undefined
+        const scrollport = stage.current
+        if (scrollport === null || scrollport === undefined) return undefined
+        const onScroll = () => {
+          if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
+          visibleTimer.current = setTimeout(() => {
+            visibleTimer.current = null
+            if (jumping.current) return
+            const edge = scrollport.getBoundingClientRect().top + 24
+            let best = null
+            let first = null
+            slots.current.forEach((node, number) => {
+              if (node === null || node === undefined) return
+              if (first === null || number < first) first = number
+              if (node.getBoundingClientRect().top <= edge && (best === null || number > best)) best = number
+            })
+            // A drag far past the mounted window leaves no slot above the edge;
+            // fall back to the topmost mounted page so the window can follow.
+            const chosen = best === null ? first : best
+            if (chosen !== null && chosen !== pageRef.current) reportSide(chosen)
+          }, 180)
+        }
+        scrollport.addEventListener('scroll', onScroll, { passive: true })
+        return () => {
+          scrollport.removeEventListener('scroll', onScroll)
+          if (visibleTimer.current !== null) {
+            clearTimeout(visibleTimer.current)
+            visibleTimer.current = null
+          }
+        }
+      }, [mode, phase, bookId, code])
+
+      const scrollToPage = useCallback(number => {
+        jumping.current = true
+        const jumpTo = () => {
+          const node = slots.current.get(number)
+          const scrollport = stage.current
+          if (node === null || node === undefined || scrollport === null || scrollport === undefined) return
+          if (scrollport.getAttribute('data-mode') !== 'continuous') return
+          const top = node.getBoundingClientRect().top - scrollport.getBoundingClientRect().top + scrollport.scrollTop
+          scrollport.scrollTop = Math.max(0, top)
+        }
+        jumpTo()
+        for (const delay of [80, 240, 600]) setTimeout(jumpTo, delay)
+        setTimeout(() => { jumping.current = false }, 900)
+      }, [])
+
+      useEffect(() => {
+        if (mode !== 'continuous' || phase !== 'ready') return
+        scrollToPage(displayPageRef.current)
+        // The page is read but not watched: pages reported by scrolling must not
+        // scroll the column again. `jump` marks the explicit moves.
+      }, [jump, mode, phase, scrollToPage])
+
+      // A mode switch invalidates any report the view being left had queued:
+      // that report would otherwise rename the shared page right after the
+      // switch, so the toolbar number and the page on screen disagree.
+      const lastSideMode = useRef(mode)
+      useEffect(() => {
+        const from = lastSideMode.current
+        lastSideMode.current = mode
+        if (from === mode) return
+        if (visibleTimer.current !== null) {
+          clearTimeout(visibleTimer.current)
+          visibleTimer.current = null
+        }
+        jumping.current = true
+        if (mode === 'single') {
+          const scrollport = stage.current
+          if (scrollport !== null && scrollport !== undefined) {
+            scrollport.scrollTop = 0
+            scrollport.scrollLeft = 0
+          }
+        }
+        const timer = setTimeout(() => { jumping.current = false }, 700)
+        return () => clearTimeout(timer)
+      }, [mode])
+
+      // Where this preview is, for the reader; its zoom never travels back. The
+      // page does not travel this way: it moves through setChapterPage. A
+      // preview always shows one page, so it never publishes a mode of its own.
+      useEffect(() => {
+        if (!started || bookId === '' || code === '') return
+        syncView(bookId, code, { mode }, 'side')
+      }, [started, bookId, code, mode])
+
+      // The reader's page and mode come back here; its zoom never does. A page
+      // the reader moved to carries a jump, so this column scrolls there.
+      useEffect(() => {
+        if (bookId === '' || code === '') return undefined
+        return subscribeView(bookId, code, state => {
+          if (typeof state.page === 'number') {
+            const jumpTo = state.cause === 'navigate' || state.cause === 'load' || state.origin !== 'side'
+            const wanted = Math.max(1, Math.round(state.page))
+            const next = countRef.current > 0 ? Math.min(countRef.current, wanted) : wanted
+            setPage(current => (current === next ? current : next))
+            if (jumpTo) setJump(value => value + 1)
+          }
+          if (state.scale === null || typeof state.scale === 'number') setFollowScale(state.scale)
+          if (state.mode === 'single' || state.mode === 'continuous') {
+            modeAdopted.current = state.mode
+            setMode(state.mode)
+          }
+          if (state.variant === '' || state.variant === 'translated') setShownVariant(state.variant)
+          if (typeof state.docRev === 'number') setDocRev(current => (state.docRev > current ? state.docRev : current))
+          const annot = Number(state.annotRev) || 0
+          if (annot > seenAnnotRev.current) {
+            seenAnnotRev.current = annot
+            setAnnotRev(annot)
+          }
+          const marks = Number(state.questionRev) || 0
+          if (marks > seenQuestionRev.current) {
+            seenQuestionRev.current = marks
+            setQuestionRev(value => value + 1)
+          }
+        })
+      }, [bookId, code])
+
+      useEffect(() => () => {
+        if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
+      }, [])
+
+      // Reconcile with the library mirror on open, so a cleared browser gets the
+      // notes back even when this panel is the first thing to load them.
+      useEffect(() => {
+        if (bookId === '' || code === '') return undefined
+        let cancelled = false
+        void (async () => {
+          const result = await syncChapterAnnotations(bookId, code)
+          if (cancelled || result.restored === 0) return
+          seenAnnotRev.current = bumpAnnotRev(bookId, code, 'side')
+          setAnnotRev(seenAnnotRev.current)
+        })()
+        return () => { cancelled = true }
+      }, [bookId, code])
+
+      // While the pointer is over the preview, any floating desktop widget that
+      // paints above the page fades out of the way (the balance widget's root is
+      // `.dshwv-root`); the rule is inert when that plugin is absent.
+      useEffect(() => {
+        const node = sideRoot.current
+        if (node === null || typeof document === 'undefined' || document.body === undefined) return undefined
+        const enter = () => { document.body.dataset.pdfdeskReading = '1' }
+        const leave = () => { delete document.body.dataset.pdfdeskReading }
+        node.addEventListener('pointerenter', enter)
+        node.addEventListener('pointerleave', leave)
+        return () => {
+          node.removeEventListener('pointerenter', enter)
+          node.removeEventListener('pointerleave', leave)
+          delete document.body.dataset.pdfdeskReading
+        }
+      }, [])
+
+      // The reader's annotation layer without its pointer handlers: this side
+      // only shows what the workbench holds.
+      const shapeRoughness = (() => {
+        try {
+          const value = Number(window.localStorage.getItem(ROUGHNESS_KEY))
+          return Number.isFinite(value) ? value : 1
+        } catch {
+          return 1
+        }
+      })()
+      // Both panes share one annotation plane, so off-page marks are shown here
+      // too instead of being filtered out (that is what made the preview look
+      // out of sync with the reader). The marks themselves are drawn by the same
+      // renderer as the reader's.
+      const annotLayer = h('div', { className: 'md-annot md-annot-readonly', 'data-extended': 'true', 'aria-hidden': true },
+        h(InkMarks, {
+          entries: strokes,
+          roughness: shapeRoughness,
+          hiddenNoteIndex: noteEdit === null ? -1 : noteEdit.index,
+          drag: sideDrag,
+          onNoteContextMenu: (index, event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            commitStrokes(strokesRef.current.filter((entry, item) => item !== index))
+            setSelection(null)
+          },
+        }),
+        selection === null
+          ? null
+          : (() => {
+            if (strokes[selection.index] !== undefined && strokes[selection.index].kind === 'text') return null
+            const box = entryBounds(strokes[selection.index])
+            const dx = sideDrag === null ? 0 : sideDrag.dx
+            const dy = sideDrag === null ? 0 : sideDrag.dy
+            if (box.w <= 0 && box.h <= 0) return null
+            return h('div', {
+              className: 'md-selection-outline',
+              style: {
+                left: `${(box.x + dx) * 100}%`,
+                top: `${(box.y + dy) * 100}%`,
+                width: `${Math.max(box.w, 0.008) * 100}%`,
+                height: `${Math.max(box.h, 0.008) * 100}%`,
+              },
+            })
+          })(),
+        sideMarquee === null
+          ? null
+          : (() => {
+            const box = {
+              x: Math.min(sideMarquee.x0, sideMarquee.x1),
+              y: Math.min(sideMarquee.y0, sideMarquee.y1),
+              w: Math.abs(sideMarquee.x1 - sideMarquee.x0),
+              h: Math.abs(sideMarquee.y1 - sideMarquee.y0),
+            }
+            return h('div', {
+              className: 'md-marquee',
+              style: { left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` },
+            })
+          })())
+
+      // The boxes: each one clips the translated page to its own region, exactly
+      // as the reader's overlay layer does. The frame shows as soon as a box
+      // exists, even while the translated page is still loading. With the box
+      // tool picked the editable copy in the edit layer takes over instead.
+      const masksLayer = masks.length === 0 || shownVariant === 'translated' || tool === 'mask'
+        ? null
+        : h('div', { className: 'md-masks-readonly', 'aria-hidden': true },
+          overlayTextReady ? h(OverlayTextLayer, { blocks: overlayTextBlocks, page: overlayPageSize, masks }) : null,
+          masks.map((mask, index) => h('div', {
+            key: `${mask.x}-${mask.y}-${index}`,
+            className: 'md-mask',
+            style: {
+              left: `${mask.x * 100}%`,
+              top: `${mask.y * 100}%`,
+              width: `${mask.w * 100}%`,
+              height: `${mask.h * 100}%`,
+            },
+          },
+            h('div', { className: 'md-mask-clip' },
+              maskImage === '' || overlayTextReady ? null : h('div', {
+                className: 'md-mask-page-image',
+                style: {
+                  position: 'absolute',
+                  left: `${-(mask.x / mask.w) * 100}%`,
+                  top: `${-(mask.y / mask.h) * 100}%`,
+                  width: `${100 / mask.w}%`,
+                  height: `${100 / mask.h}%`,
+                  maxWidth: 'none',
+                  backgroundImage: `url("${maskImage}")`,
+                  backgroundSize: '100% 100%',
+                  backgroundRepeat: 'no-repeat',
+                },
+              })))))
+
+      // The editing surface: an invisible page-sized layer that only takes pointer
+      // events while a tool is picked, so scrolling stays untouched otherwise.
+      // The question tool is excluded: its own marks layer handles the drag, and
+      // this layer would swallow every press before it (the reader does the same).
+      const editLayer = tool === '' || tool === 'hand' || tool === 'question'
+        ? null
+        : h('div', {
+          className: 'md-annot md-annot-edit',
+          'data-extended': 'true',
+          'data-tool': tool,
+          ref: boxRef,
+          onPointerDown: editDown,
+          onWheel: forwardWheel,
+          onPointerMove: editMove,
+          onPointerUp: editUp,
+          onPointerLeave: editUp,
+          onPointerCancel: editUp,
+        },
+          draftStroke === null
+            ? null
+            : h('svg', {
+              className: 'md-annot-ink',
+              viewBox: '0 0 1 1',
+              preserveAspectRatio: 'none',
+              'aria-hidden': true,
+            }, h('polyline', {
+              points: draftStroke.points.map(point => `${point[0]},${point[1]}`).join(' '),
+              fill: 'none',
+              stroke: paperInkColor(draftStroke.color ?? '#e0554a', inverted),
+              strokeWidth: draftStroke.width,
+              opacity: draftStroke.opacity,
+              vectorEffect: 'non-scaling-stroke',
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+            })),
+          shapeDraft === null
+            ? null
+            : h('svg', {
+              className: 'md-annot-ink',
+              viewBox: '0 0 1 1',
+              preserveAspectRatio: 'none',
+              'aria-hidden': true,
+            }, h(ShapeMark, {
+              entry: {
+                kind: 'shape',
+                ...shapeDraft,
+                x: Math.min(shapeDraft.x0, shapeDraft.x1),
+                y: Math.min(shapeDraft.y0, shapeDraft.y1),
+                w: Math.abs(shapeDraft.x1 - shapeDraft.x0),
+                h: Math.abs(shapeDraft.y1 - shapeDraft.y0),
+              },
+              roughness: shapeRoughness,
+            })),
+          // The same dashed box the reader draws while a text area is dragged:
+          // without it the drag looks like a dead click until the release.
+          sideTextDraft === null
+            ? null
+            : h('svg', {
+              className: 'md-annot-ink',
+              viewBox: '0 0 1 1',
+              preserveAspectRatio: 'none',
+              'aria-hidden': true,
+            }, h('rect', {
+              className: 'md-text-draft',
+              x: Math.min(sideTextDraft.x0, sideTextDraft.x1),
+              y: Math.min(sideTextDraft.y0, sideTextDraft.y1),
+              width: Math.abs(sideTextDraft.x1 - sideTextDraft.x0),
+              height: Math.abs(sideTextDraft.y1 - sideTextDraft.y0),
+              fill: 'none',
+              style: { stroke: 'var(--annot-ui-ink, #2f6df6)' },
+              strokeWidth: 1.5,
+              strokeDasharray: '5 4',
+              vectorEffect: 'non-scaling-stroke',
+            })),
+          maskDraft === null
+            ? null
+            : h('div', {
+              className: 'md-mask md-mask-draft',
+              style: {
+                left: `${maskDraft.x * 100}%`,
+                top: `${maskDraft.y * 100}%`,
+                width: `${maskDraft.w * 100}%`,
+                height: `${maskDraft.h * 100}%`,
+              },
+            }),
+          // With the box tool picked the boxes move and resize in place, and a
+          // right-click deletes one (undo brings it back). The text layer is
+          // repeated here so moving a box keeps the revealed words visible.
+          overlayTextReady ? h(OverlayTextLayer, { blocks: overlayTextBlocks, page: overlayPageSize, masks }) : null,
+          tool === 'mask'
+            ? h(MaskBoxes, {
+              masks,
+              image: overlayTextReady ? '' : maskImage,
+              onChange: (index, mask) => commitMasks(masksRef.current.map((item, position) => (position === index ? mask : item))),
+              onDelete: index => commitMasks(masksRef.current.filter((item, position) => position !== index)),
+            })
+            : null,
+          noteEdit === null
+            ? null
+            : h(NoteEditor, {
+              key: `note-${noteEdit.id}`,
+              draft: noteEdit,
+              unbounded: true,
+              onChange: changeNote,
+              onSave: () => saveNote(noteEdit.id),
+              onCancel: cancelNote,
+            }))
+
+      // The chapter's question marks: loaded here, saved here, shared with the
+      // reader through the chapter's view link.
+      useEffect(() => {
+        let cancelled = false
+        void loadChapterQuestions(bookId, code).then(payload => {
+          if (cancelled) return
+          questionsRef.current = payload.questions
+          questionsNext.current = payload.next
+          setQuestions(payload.questions)
+        }).catch(() => {
+          // A chapter with no readable questions file simply has none.
+        })
+        return () => { cancelled = true }
+      }, [bookId, code, questionRev])
+      const questionCommitting = createQuestionCommitting({
+        bookId,
+        code,
+        origin: 'side',
+        questionsRef,
+        nextRef: questionsNext,
+        setQuestions,
+        bumpQuestionEdits,
+        seenQuestionRev,
+        onFailure: () => { notifySide(format('questionSaveFailed')) },
+      })
+      const commitQuestions = (list, next, record = true) => { questionCommitting.commit(list, next, record) }
+      /**
+       * Announce a new mark with the picture of its framed region, so the model
+       * reads the exact content even when the page is a scan with no text layer.
+       * The Host renders the crop; the PNG sits beside the question store.
+       * @param {{ id: string, name: string, page: number, rect: object }} question - the created mark.
+       * @returns {Promise<void>} completion (best effort).
+       */
+      const announceQuestionImage = async question => {
+        let image = ''
+        try {
+          const crop = await request('POST', 'question-crop', {
+            book: bookId,
+            code,
+            id: question.id,
+            page: question.page,
+            rect: question.rect,
+          })
+          if (crop !== null && crop !== undefined && typeof crop.path === 'string') image = crop.path
+        } catch {
+          // A failed crop still leaves the page-number announcement.
+        }
+        await injectQuestionLine(bookId, code, image === '' ? question : { ...question, image })
+      }
+      const createQuestion = rect => {
+        // Same gap-filling number as the reader: one numbering rule for both.
+        const number = nextQuestionNumber(questionsRef.current)
+        const question = {
+          id: createQuestionId(),
+          name: `疑问 ${number}`,
+          // The chapter page, not the clamped document page: a translated file
+          // with fewer pages must not rename the page the mark belongs to.
+          page,
+          rect,
+          createdAt: Date.now(),
+        }
+        commitQuestions([...questionsRef.current, question], Math.max(questionsNext.current, number + 1))
+        // This column is the PDF beside the conversation: render the framed
+        // region to an image and announce that, so the model sees exactly what
+        // the user boxed (scanned pages have no text to quote).
+        void announceQuestionImage(question)
+      }
+      const flashQuestion = id => {
+        setQuestionFlash(id)
+        window.setTimeout(() => setQuestionFlash(current => (current === id ? '' : current)), 1800)
+      }
+      // Undo follows the last kind of edit, like the reader: a deleted mark is
+      // restored from the chapter's question stack, ink from the page's stack.
+      const editKey = chapterKey(bookId, code)
+      const questionUndoCount = questionUndoDepth(editKey)
+      const questionRedoCount = questionRedoDepth(editKey)
+      const questionKindActive = tool === 'question' || (chapterEditKind.get(editKey) ?? 'ink') === 'question'
+      const undoCount = questionKindActive ? questionUndoCount : historyCounts.undo
+      const redoCount = questionKindActive ? questionRedoCount : historyCounts.redo
+      const undoOne = () => {
+        if (questionKindActive && questionUndoCount > 0) {
+          const snapshot = undoQuestionEdit(editKey, { questions: questionsRef.current, next: questionsNext.current })
+          if (snapshot !== null) {
+            commitQuestions(snapshot.questions, snapshot.next, false)
+            return
+          }
+        }
+        undoPage()
+      }
+      const redoOne = () => {
+        if (questionKindActive && questionRedoCount > 0) {
+          const snapshot = redoQuestionEdit(editKey, { questions: questionsRef.current, next: questionsNext.current })
+          if (snapshot !== null) {
+            commitQuestions(snapshot.questions, snapshot.next, false)
+            return
+          }
+        }
+        redoPage()
+      }
+      useEffect(() => {
+        const onKeyDown = event => {
+          // With the full reader open, its handler owns Ctrl+Z/Y; this one only
+          // serves the standalone right-column preview.
+          if (typeof document !== 'undefined' && document.querySelector('.md-reader') !== null) return
+          if (!(event.ctrlKey === true || event.metaKey === true) || event.altKey === true) return
+          const key = String(event.key).toLowerCase()
+          if (key !== 'z' && key !== 'y') return
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.tagName === 'string'
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)) return
+          if (noteEditRef.current !== null) return
+          const redo = key === 'y' || (key === 'z' && event.shiftKey === true)
+          if (redo ? redoCount === 0 : undoCount === 0) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (redo) redoOne()
+          else undoOne()
+        }
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => window.removeEventListener('keydown', onKeyDown, true)
+      }, [undoCount, redoCount])
+
+      const questionLayer = h(QuestionMarks, {
+        // Annotations read by the chapter page too; the displayed page may be
+        // clamped when the translated file has fewer pages.
+        questions: questions.filter(item => Number(item.page) === page),
+        active: tool === 'question',
+        create: tool === 'question',
+        reading: tool === '',
+        flash: questionFlash,
+        onCreate: rect => createQuestion(rect),
+        onCommit: (id, rect) => commitQuestions(questionsRef.current.map(item => (item.id === id ? { ...item, rect } : item)), questionsNext.current),
+        onDelete: id => commitQuestions(questionsRef.current.filter(item => item.id !== id), questionsNext.current),
+        onRename: (id, name) => commitQuestions(questionsRef.current.map(item => (item.id === id ? { ...item, name } : item)), questionsNext.current),
+      })
+      // The same plane edge as the reader, with the same "+" squares: the plane
+      // is shared, so widening it in one pane is immediately true in the other.
+      const sideBounds = h(PlaneBounds, { margins: planeMargins, onExpand: expandSidePlane })
+      // The pointer layer covers the preview's viewport so a mark may start
+      // outside the page, exactly like the reader. PdfViewer wraps it outside
+      // the scroller, so scrolling cannot uncover it. The box tool is the
+      // exception, again like the reader: its boxes keep their own pointer
+      // layer inside the page box (drag the grip, pull a handle, right-click
+      // to delete), so a viewport layer above them would eat every one of
+      // those gestures (T-10).
+      const sideMarkTool = tool !== '' && tool !== 'hand' && tool !== 'question' && tool !== 'mask'
+      const sideCapture = sideMarkTool
+        ? h('div', {
+          className: 'md-canvas-capture',
+          'data-tool': tool,
+          onPointerDown: editDown,
+          onWheel: forwardWheel,
+          onPointerMove: editMove,
+          onPointerUp: editUp,
+          onPointerLeave: editUp,
+          onPointerCancel: editUp,
+          onContextMenu: event => {
+            event.preventDefault()
+            const point = pointOf(event)
+            const found = point === null ? -1 : strokesRef.current.findIndex(entry => entry.kind === 'text' && hitTest(entry, point))
+            if (found < 0) return
+            event.preventDefault()
+            event.stopPropagation()
+            commitStrokes(strokesRef.current.filter((entry, index) => index !== found))
+            setSelection(null)
+          },
+        })
+        : null
+
+      // Feedback from a menu action that runs outside a component message line.
+      const notifySide = text => {
+        const menus = clientContext === null ? null : clientContext.get('contextMenus')
+        if (menus !== null && menus !== undefined && typeof menus.notify === 'function') menus.notify(text)
+      }
+
+      // The preview's actions live in the shared context menu. It is registered
+      // once for the whole target kind and asks the mounted preview for actions,
+      // so the menu always reflects the live page, mode and zoom.
+      const menuState = useRef(null)
+      menuState.current = {
+        page, count, mode, autoFit, follow, phase, bookId, code, target, tool, toolsHidden,
+        strokes: strokes.length, masks: masks.length,
+        undo: undoCount, redo: redoCount,
+        paper: inverted,
+        enhance: sideEnhance,
+        tabActions: info.tab.actions,
+      }
+      // The menu resolves once per target kind; reading the actions from a ref
+      // keeps it from capturing a stale page's undo stack.
+      const historyActions = useRef({ undo: undoPage, redo: redoPage })
+      // The hidden-toolbar menu captures its actions through this ref; point it
+      // at the same routing the visible buttons use.
+      historyActions.current = { undo: undoOne, redo: redoOne }
+      const menuActions = useCallback(() => {
+        const state = menuState.current
+        if (state === null) return []
+        const ready = state.phase === 'ready'
+        const check = on => (on ? '✓ ' : '')
+        // Grouped like pages of a tiny menu: paging, tools, zoom, mode, sessions,
+        // and a preview group for the housekeeping rows. Seven root rows beat
+        // fourteen, and submenus only open when asked for.
+        return [
+          {
+            id: 'paging',
+            label: format('sideMenuPaging'),
+            children: [
+              { id: 'prev', label: format('readerPrev'), disabled: !ready || state.page <= 1, run: () => goPage(state.page - 1) },
+              { id: 'next', label: format('readerNext'), disabled: !ready || state.count === 0 || state.page >= state.count, run: () => goPage(state.page + 1) },
+              { id: 'first', label: format('readerFirst'), disabled: !ready || state.page <= 1, run: () => goPage(1) },
+              {
+                id: 'goto',
+                label: format('sideMenuGoto'),
+                disabled: !ready || state.count === 0,
+                run: () => {
+                  // The input lives in the toolbar, so a hidden toolbar comes
+                  // back for the jump (the saved preference is untouched).
+                  setToolsHidden(false)
+                  setGotoOpen(true)
+                },
+              },
+            ],
+          },
+          {
+            id: 'tools',
+            label: format('sideMenuTools'),
+            children: [
+              { id: 'pen', label: `${check(state.tool === 'pen')}${format('annotPen')}`, run: () => toggleTool('pen') },
+              { id: 'hand', label: `${check(state.tool === 'hand')}${format('annotHand')}`, run: () => toggleTool('hand') },
+              { id: 'erase', label: `${check(state.tool === 'erase')}${format('annotErase')}`, run: () => toggleTool('erase') },
+              { id: 'text', label: `${check(state.tool === 'text')}${format('annotText')}`, run: () => toggleTool('text') },
+              { id: 'mask', label: `${check(state.tool === 'mask')}${format('overlayToggle')}`, disabled: state.overlayUnavailable === true, run: () => toggleTool('mask') },
+              {
+                id: 'undo',
+                label: format('undo'),
+                disabled: state.undo === 0,
+                separatorBefore: true,
+                run: () => historyActions.current.undo(),
+              },
+              {
+                id: 'redo',
+                label: format('redo'),
+                disabled: state.redo === 0,
+                run: () => historyActions.current.redo(),
+              },
+              {
+                id: 'clear-annots',
+                label: format('sideMenuClearAnnots'),
+                disabled: state.strokes === 0,
+                separatorBefore: true,
+                run: () => commitStrokes([]),
+              },
+              {
+                id: 'clear-masks',
+                label: format('sideMenuClearMasks'),
+                disabled: state.masks === 0,
+                run: () => commitMasks([]),
+              },
+            ],
+          },
+          {
+            id: 'zoom',
+            label: format('sideMenuZoom'),
+            children: [
+              { id: 'zoom-in', label: format('readerZoomIn'), run: () => zoomTo(renderScaleRef.current * 1.2) },
+              { id: 'zoom-out', label: format('readerZoomOut'), run: () => zoomTo(renderScaleRef.current / 1.2) },
+              { id: 'fit', label: format('readerFit'), run: () => fitToColumn() },
+              { id: 'auto-fit', label: `${check(state.autoFit)}${format('sideMenuAutoFit')}`, run: () => toggleAutoFit() },
+              {
+                id: 'follow',
+                label: `${check(state.follow)}${format('sideMenuFollowReader')}`,
+                separatorBefore: true,
+                run: () => toggleFollow(),
+              },
+              {
+                id: 'center-plane',
+                label: format('canvasCenter'),
+                run: () => setSidePan({ x: 0, y: 0 }),
+              },
+            ],
+          },
+          {
+            id: 'mode',
+            label: format(state.mode === 'single' ? 'readerModeContinuous' : 'readerModeSingle'),
+            separatorBefore: true,
+            run: () => changeMode(state.mode === 'single' ? 'continuous' : 'single'),
+          },
+          {
+            id: 'paper',
+            label: `${check(state.paper)}${format('paperInvert')}`,
+            run: () => paper.setMode(state.paper ? 'off' : 'on'),
+          },
+          {
+            id: 'enhance',
+            label: `${check(state.enhance !== 'off')}${format('paperEnhance')}`,
+            children: [['off', 'paperEnhanceOff'], ['soft', 'paperEnhanceSoft'], ['clear', 'paperEnhanceClear'], ['ink', 'paperEnhanceInk']].map(([value, key]) => ({
+              id: `enhance-${value}`,
+              label: `${check(state.enhance === value)}${format(key)}`,
+              run: () => setSideEnhance(value),
+            })),
+          },
+          {
+            id: 'sessions',
+            label: format('sideMenuSessions'),
+            children: MODES.map(mode => {
+              const found = findSession(mode)
+              return {
+                id: `session-${mode}`,
+                label: `${found === null ? '＋ ' : ''}${format(`mode.${mode}`)}`,
+                run: () => {
+                  if (found !== null) {
+                    if (!openHostSession(found)) notifySide(format('sessionUnavailable'))
+                    return
+                  }
+                  requestDeskSession(bookId, code, mode)
+                },
+              }
+            }),
+          },
+          {
+            id: 'desk',
+            label: format('sideOpenInDesk'),
+            disabled: state.target === null,
+            run: () => requestDeskOpen(state.bookId, state.code, state.page),
+          },
+          {
+            id: 'preview',
+            label: format('sideMenuPreview'),
+            separatorBefore: true,
+            children: [
+              { id: 'reload', label: format('sideMenuReload'), run: () => setDocRev(value => value + 1) },
+              { id: 'toolbar', label: format(state.toolsHidden ? 'sideShowToolbar' : 'sideHideToolbar'), run: () => toggleTools() },
+              {
+                id: 'close',
+                label: format('sideMenuClose'),
+                separatorBefore: true,
+                run: () => {
+                  const actions = state.tabActions
+                  if (actions !== null && actions !== undefined && typeof actions.close === 'function') actions.close()
+                },
+              },
+            ],
+          },
+        ].filter(item => mathMode || item.id !== 'sessions')
+        // The action bodies read `menuState`, so only the constructors matter.
+      }, [fitToColumn, goPage, mathMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
+
+      const openSideMenu = useCallback(event => {
+        if (event !== null && event !== undefined) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        const node = event !== null && event !== undefined && event.currentTarget !== undefined ? event.currentTarget : null
+        const rect = node !== null && typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null
+        const blank = event === null || event === undefined || (event.clientX === 0 && event.clientY === 0)
+        const point = blank && rect !== null
+          ? { x: rect.left + 8, y: rect.bottom - 2 }
+          : { x: event.clientX, y: event.clientY }
+        const menus = clientContext === null ? null : clientContext.get('contextMenus')
+        if (menus === null || menus === undefined || typeof menus.open !== 'function') {
+          // No shared menu in this build: show the same rows in the panel, so a
+          // right-click is never a dead end.
+          setFallbackMenu({ x: point.x, y: point.y })
+          return
+        }
+        setFallbackMenu(null)
+        try {
+          menus.open({ kind: SIDE_MENU_KIND, value: { bookId, code, page } }, point)
+        } catch (error) {
+          // A mounted service that refuses to open must not eat the gesture.
+          trace('side', 'menu open failed', String(error))
+          setFallbackMenu({ x: point.x, y: point.y })
+        }
+      }, [bookId, code, page])
+
+      // The shared menu closes from a document-level pointerdown listener. The
+      // preview's own page surfaces stop propagation while a tool or a question
+      // mark owns the press, so that listener never saw a click on the PDF and
+      // the menu stayed open. Close it here first, before any tool consumes the
+      // press: the dismiss click must not draw or select under the menu.
+      // Right presses are left to the menu's own repeated-gesture handling.
+      useEffect(() => {
+        const node = sideRoot.current
+        if (node === null) return undefined
+        const onDown = event => {
+          if (event.button === 2 || fallbackMenu !== null) return
+          if (!(event.target instanceof Element) || event.target.closest('.md-side-body') === null) return
+          const menus = clientContext === null ? null : clientContext.get('contextMenus')
+          if (menus === null || menus === undefined || typeof menus.close !== 'function') return
+          const active = menus.active === null || menus.active === undefined || typeof menus.active.getSnapshot !== 'function'
+            ? null
+            : menus.active.getSnapshot()
+          if (active === null || active === undefined) return
+          menus.close()
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        node.addEventListener('pointerdown', onDown, true)
+        return () => node.removeEventListener('pointerdown', onDown, true)
+      }, [fallbackMenu])
+
+      useEffect(() => {
+        if (bookId === '' || code === '') return undefined
+        const key = `${bookId}:${code}`
+        const provider = () => menuActions()
+        sideMenuProviders.set(key, provider)
+        return () => {
+          if (sideMenuProviders.get(key) === provider) sideMenuProviders.delete(key)
+        }
+      }, [bookId, code, menuActions])
+
+      // The top bar's "叠加" frames the translated page, so it needs this
+      // chapter's translation facts. It reads the shared per-chapter cache and,
+      // when the reader is not mounted (restored tab, preview only), asks the
+      // Host itself; an unknown answer keeps the button disabled until a query
+      // fills it, so a reader-less preview does not stay locked (review W3).
+      const translation = useTranslationFacts(bookId, code)
+      const overlayUnavailable = translation.exists !== true || translation.translating === true
+      // menuActions reads the live gates through menuState; the translation
+      // facts it needs are resolved here, after that ref's literal was built.
+      menuState.current.overlayUnavailable = overlayUnavailable
+      useEffect(() => {
+        if (bookId === '' || code === '' || translation.known) return undefined
+        void refreshTranslationFacts(bookId, code)
+        return undefined
+      }, [bookId, code, translation.known])
+
+      const body = target === null
+        ? h('div', { className: 'md-reader-state', role: 'alert' }, format('sideForeign'))
+        : phase === 'error'
+          ? h('div', { className: 'md-reader-state md-state-error', role: 'alert' },
+            h('div', null, error === '' ? format('readerFailed') : error),
+            h('div', { className: 'md-state-actions' },
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small',
+                onClick: () => setDocRev(value => value + 1),
+              }, format('readerRetry'))))
+          : doc === null || baseWidth === 0
+            ? h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading'))
+            : h(PdfViewer, {
+              variant: 'stage',
+              mode,
+              doc,
+              page: displayPage,
+              count,
+              scale: renderScale,
+              fitScale: noopScale,
+              stageRef: stage,
+              onScale: noopScale,
+              showBlocks: false,
+              bookId,
+              code,
+              registerSlot,
+              onError,
+              // A far scroll (scrollbar drag / fling) lands outside the mounted
+              // window; this preview's own 180 ms listener would only nudge the
+              // window 12 pages at a time, so let the column report the page.
+              onFollow: reportSide,
+              isSettling,
+              pan: mode === 'single' ? sidePan : null,
+              // In single mode the hand may only move the page as far as the
+              // page's own ink needs; otherwise it can drag a blank page up or
+              // down and leave the preview looking empty.
+              panNeeds: mode === 'single' ? sidePanNeeds : null,
+              margins: planeMargins,
+              onPan: setSidePan,
+              panEnabled: tool === 'hand' && mode === 'single',
+              scrollGrab: mode === 'continuous' && tool === 'hand',
+              // The plane edge is fixed to the viewport (not a child of the
+              // scroller) in single mode. As a child it extends the scrollable
+              // area by whole plane margins, which is what made the preview
+              // scroll through large blank areas after the page.
+              stableHost: true,
+              onExpandPlane: expandSidePlane,
+              // The page's own layers; the plane edge is fixed outside the
+              // scroller now, so it must not be repeated inside the page.
+              // A pinned sheet must be reachable from this column too: the card
+              // is the door to the editor, and the reader may show the preview
+              // while the main pane is elsewhere.
+              children: [masksLayer, annotLayer, editLayer, questionLayer,
+                h(BlankCards, { key: 'side-blanks', bookId, code, page: displayPage })].filter(Boolean),
+              // Continuous mode has no single page box: the same layers ride on
+              // the page being read, so drawing and boxes work there too.
+              overlay: [sideBounds, masksLayer, annotLayer, editLayer, questionLayer,
+                h(BlankCards, { key: 'side-blanks', bookId, code, page: displayPage })].filter(Boolean),
+              overlayPage: displayPage,
+              // Neighbour pages carry their own committed marks, exactly like
+              // the reader, so panning the preview shows the same plane.
+              overlayFor: page => h(StaticInk, {
+                key: `side-ink-${page}`,
+                bookId,
+                code,
+                page,
+                rev: annotRev + inkRev,
+              }),
+            })
+
+      return h(PaperInvertProvider, { value: inverted }, h('div', {
+        className: 'md-side',
+        ref: sideRoot,
+        'data-mode': mode,
+        'data-toolbar': toolsHidden ? 'hidden' : 'shown',
+        'data-paper': inverted ? 'invert' : undefined,
+        'data-enh': enhActive(sideEnhance) ? sideEnhance : undefined,
+        onContextMenu: openSideMenu,
+      },
+        h(EnhanceDefs, { key: 'enh-defs' }),
+        toolsHidden
+          // The way back to the toolbar: a handle that appears when the pointer
+          // is over the preview, without taking any layout space.
+          ? h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-side-handle',
+            title: format('sideShowToolbar'),
+            'aria-label': format('sideShowToolbar'),
+            'aria-haspopup': 'menu',
+            disabled: target === null,
+            onClick: event => openSideMenu(event),
+          }, '⋯')
+          : null,
+        toolsHidden ? null : h('div', { className: 'md-side-bar' },
+          h('div', { className: 'md-side-pager' },
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            title: format('readerPrev'),
+            'aria-label': format('readerPrev'),
+            disabled: page <= 1 || phase !== 'ready',
+            onClick: () => goPage(page - 1),
+          }, '‹'),
+          gotoOpen
+            ? h(KitInput, {
+              key: 'goto',
+              ref: gotoInput,
+              className: 'md-side-goto',
+              type: 'text',
+              inputMode: 'numeric',
+              defaultValue: String(page),
+              'aria-label': format('sideGotoPrompt'),
+              title: format('sideGotoPrompt'),
+              onKeyDown: event => {
+                event.stopPropagation()
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setGotoOpen(false)
+                  return
+                }
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                const wanted = Number.parseInt(event.currentTarget.value, 10)
+                setGotoOpen(false)
+                if (Number.isFinite(wanted)) goPage(wanted)
+              },
+              onBlur: () => setGotoOpen(false),
+            })
+            : h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-side-count',
+              title: format('sideGotoHint'),
+              'aria-label': format('sideMenuGoto'),
+              disabled: count === 0 || phase !== 'ready',
+              onClick: () => setGotoOpen(true),
+            }, count === 0 ? String(page) : `${page} / ${count}`),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            title: format('readerNext'),
+            'aria-label': format('readerNext'),
+            disabled: count === 0 || page >= count || phase !== 'ready',
+            onClick: () => goPage(page + 1),
+          }, '›'),
+          ),
+          // The page number stays between its two arrows; the question jump
+          // comes after them instead of splitting the pair.
+          h(KitSelect, {
+            className: 'md-question-jump',
+            value: '',
+            label: format('questionJump'),
+            placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
+            title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
+            disabled: questions.length === 0,
+            options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
+            onChange: id => {
+              const found = questionsRef.current.find(item => item.id === id)
+              if (found === undefined) return
+              goPage(found.page)
+              flashQuestion(found.id)
+              // Picking a mark to discuss also sends its picture: an existing
+              // mark predates the crop feature, and the model still needs to see
+              // the framed region.
+              void announceQuestionImage(found)
+            },
+          }),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            title: format('readerMode'),
+            'aria-label': format('readerMode'),
+            'aria-pressed': mode === 'continuous' ? 'true' : 'false',
+            onClick: () => changeMode(mode === 'single' ? 'continuous' : 'single'),
+          }, mode === 'single' ? format('readerModeSingle') : format('readerModeContinuous')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            title: format('readerZoomOut'),
+            'aria-label': format('readerZoomOut'),
+            disabled: phase !== 'ready',
+            onClick: () => zoomTo(renderScale / 1.2),
+          }, '−'),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            title: format('readerFit'),
+            'aria-label': format('readerFit'),
+            disabled: phase !== 'ready',
+            onClick: () => fitToColumn(),
+          }, '⤢'),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            title: format('readerZoomIn'),
+            'aria-label': format('readerZoomIn'),
+            disabled: phase !== 'ready',
+            onClick: () => zoomTo(renderScale * 1.2),
+          }, '+'),
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small',
+            title: format('canvasCenterHint'),
+            'aria-label': format('canvasCenter'),
+            onClick: () => {
+              setSidePan({ x: 0, y: 0 })
+              if (mode === 'continuous') scrollToPage(page)
+            },
+          }, format('canvasCenter')),
+          h('span', { className: 'md-side-gap' }),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            'aria-pressed': tool === 'select' ? 'true' : 'false',
+            title: format('annotSelect'),
+            'aria-label': format('annotSelect'),
+            onClick: () => toggleTool('select'),
+          }, annotIcon('M5 3l7 17 2-7 7-2z')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            'aria-pressed': tool === 'hand' ? 'true' : 'false',
+            title: format('annotHand'),
+            'aria-label': format('annotHand'),
+            onClick: () => toggleTool('hand'),
+          }, annotIcon('M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            'aria-pressed': tool === 'pen' ? 'true' : 'false',
+            title: format('annotHint'),
+            'aria-label': format('annotPen'),
+            onClick: () => toggleTool('pen'),
+          }, annotIcon('M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            'aria-pressed': tool === 'erase' ? 'true' : 'false',
+            title: format('annotEraseHint'),
+            'aria-label': format('annotErase'),
+            onClick: () => toggleTool('erase'),
+          }, annotIcon(ERASER_ICON)),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            'aria-pressed': tool === 'text' ? 'true' : 'false',
+            title: format('annotTextHint'),
+            'aria-label': format('annotText'),
+            onClick: () => toggleTool('text'),
+          }, annotIcon('M4 6h16M12 6v13M9 19h6')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            'aria-pressed': tool === 'question' ? 'true' : 'false',
+            title: format('questionTool'),
+            'aria-label': format('questionTool'),
+            onClick: () => toggleTool('question'),
+          }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            disabled: overlayUnavailable,
+            'aria-pressed': tool === 'mask' ? 'true' : 'false',
+            title: format('overlayHint'),
+            'aria-label': format('overlayToggle'),
+            onClick: () => toggleTool('mask'),
+          }, annotIcon('M4 4h16v16H4zM8 4v16M16 4v16')),
+          h('span', { className: 'md-side-gap' }),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            disabled: undoCount === 0,
+            title: format('undoHint'),
+            'aria-label': format('undo'),
+            onClick: () => undoOne(),
+          }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn',
+            disabled: redoCount === 0,
+            title: format('redoHint'),
+            'aria-label': format('redo'),
+            onClick: () => redoOne(),
+          }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
+          h('span', { className: 'md-side-gap' }),
+          h('span', { className: 'md-side-zoom', title: format(autoFit ? 'sideAutoFitOn' : 'sideMenuZoom') },
+            `${Math.round(shown * 100)}%`),
+          // The reader's paper switch, one size down: same preference, same
+          // icons, so the preview can be inverted without opening the reader.
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-icon-btn md-side-paper',
+            'aria-pressed': inverted ? 'true' : 'false',
+            title: format('paperInvertHint'),
+            'aria-label': format('paperInvert'),
+            onClick: () => paper.setMode(inverted ? 'off' : 'on'),
+          }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-side-more',
+            title: format('sideMenuHint'),
+            'aria-label': format('sideMenuMore'),
+            'aria-haspopup': 'menu',
+            disabled: target === null,
+            onClick: event => openSideMenu(event),
+          }, '⋯')),
+        // The pointer layer lives beside the scroller, not inside it: it must
+        // cover the visible preview at any scroll offset, and it must not be
+        // pushed around by the stage's own positioning.
+        h('div', { className: 'md-side-body' }, body, sideCapture),
+        h('div', { className: 'md-rail-tab md-side-rail-tab', 'data-side': 'right', 'aria-hidden': true }, '‹'),
+        h('div', {
+          className: 'md-rail-wrap md-side-rail-wrap',
+          'data-side': 'right',
+          onPointerLeave: leaveSidePanel,
+        },
+          h('div', { className: 'md-rail md-side-rail' },
+            sideRailTool('select', 'annotSelect', 'M5 3l7 17 2-7 7-2z'),
+            sideRailTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
+            sideRailTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
+            sideRailTool('erase', 'annotErase', ERASER_ICON),
+            sideRailTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
+            sideRailTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01'),
+            sideRailTool('line', 'shapeLine', 'M4 20 20 4'),
+            sideRailTool('arrow', 'shapeArrow', 'M4 20 20 4M10 4h10v10'),
+            sideRailTool('rect', 'shapeRect', 'M4 5h16v14H4z'),
+            sideRailTool('diamond', 'shapeDiamond', 'M12 3 21 12 12 21 3 12z'),
+            sideRailTool('ellipse', 'shapeEllipse', 'M12 5c5 0 8 3 8 7s-3 7-8 7-8-3-8-7 3-7 8-7z'),
+            sideRailTool('mask', 'overlayToggle', 'M4 4h16v16H4zM8 4v16M16 4v16', overlayUnavailable),
+            h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
+            h(KitButton, {
+              type: 'button', className: 'md-rail-btn',
+              disabled: undoCount === 0,
+              title: format('undoHint'), 'aria-label': format('undo'),
+              onClick: () => undoOne(),
+            }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
+            h(KitButton, {
+              type: 'button', className: 'md-rail-btn',
+              disabled: redoCount === 0,
+              title: format('redoHint'), 'aria-label': format('redo'),
+              onClick: () => redoOne(),
+            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3'))
+          ),
+          sidePanel && sidePanelTool !== ''
+            ? h('div', {
+              className: 'md-rail-panel',
+              'data-side': 'right',
+              style: sideAnchor === null ? undefined : { top: `${sideAnchor}px` },
+              onPointerEnter: keepSidePanel,
+            },
+              h('div', { className: 'md-rail-panel-title' },
+                `${format('toolSettings')} · ${format(TOOL_LABELS[sidePanelTool] ?? 'annotPen')}`),
+              sidePanelTool === 'text'
+                ? h(NoteStyleControls, { style: noteEdit ?? noteStyle, onChange: changeNoteStyle })
+                : sidePanelTool === 'question'
+                  ? h('p', { className: 'md-rail-panel-hint' }, format('questionPanelHint'))
+                  : sidePanelTool === 'mask'
+                  ? h('p', { className: 'md-rail-panel-hint' }, format('toolPanelMaskHint'))
+                  : sidePanelTool === 'erase'
+                    ? h('p', { className: 'md-rail-panel-hint' }, format('annotEraseHint'))
+                    : sidePanelTool === 'pen'
+                      ? h(PenStyleControls, {
+                        color: sideColor,
+                        width: sideWidth,
+                        highlight: sideHighlight,
+                        highlightColor: sideHighlightColor,
+                        highlightWidth: sideHighlightWidth,
+                        onColor: setSideColor,
+                        onWidth: setSideWidth,
+                        onHighlight: setSideHighlight,
+                        onHighlightColor: setSideHighlightColor,
+                        onHighlightWidth: setSideHighlightWidth,
+                      })
+                      : h(React.Fragment, null,
+                        h('div', { className: 'md-note-style-row' },
+                          h('span', { className: 'md-note-style-label' }, format('annotColor')),
+                          penPalette(inverted).map((color, index) => h(KitButton, {
+                            key: color,
+                            type: 'button',
+                            className: 'md-note-color',
+                            style: { background: color },
+                            'data-on': (index === 0 ? isMonoInk(sideColor) : sideColor === color) ? 'true' : undefined,
+                            'aria-label': color,
+                            onMouseDown: event => event.preventDefault(),
+                            onClick: () => setSideColor(color),
+                          }))
+                        ),
+                        h('div', { className: 'md-note-style-row' },
+                          h('span', { className: 'md-note-style-label' }, format('annotWidthHint')),
+                          h('input', {
+                            type: 'range', min: 1, max: 10, step: 1,
+                            value: sideWidth,
+                            'aria-label': format('annotWidthHint'),
+                            onChange: event => setSideWidth(Number(event.target.value) || 2),
+                          }),
+                          h('span', { className: 'md-note-size-value' }, `${sideWidth}px`)
+                        )
+                      )
+            )
+            : null
+        ),
+        diag
+          ? h(DiagPanel, {
+            lines: [
+              `book   ${bookId}/${code} · ${shownVariant === 'translated' ? 'translated' : 'source'} · ${mode}`,
+              `page   ${page} / ${count} · display ${displayPage} · jump ${jump} · ${Math.round(shown * 100)}%`,
+              `shared ${storeView.page ?? '—'} / ${storeView.count ?? '—'} · jump ${storeView.jump ?? 0} · ${storeView.cause ?? '—'} @${storeView.origin ?? '—'}`,
+              `tool   ${tool || '—'} · ${autoFit ? 'auto' : follow ? 'follow' : 'manual'}`,
+              `annot  pdfdesk:annots:${bookId}:${code}:${page}`,
+            ],
+          })
+          : null,
+        fallbackMenu === null
+          ? null
+          : h(FallbackMenu, {
+            x: fallbackMenu.x,
+            y: fallbackMenu.y,
+            rows: menuActions(),
+            onClose: () => setFallbackMenu(null),
+          })))
+    }
+
+export {
+  SidePdfView,
+}

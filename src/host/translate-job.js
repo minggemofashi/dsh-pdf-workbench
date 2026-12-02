@@ -12,21 +12,22 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { renderMarkdown } from './render.js'
+import { pythonCandidates, pythonEnv } from './python-install.js'
 import { translatePage } from './translate.js'
 import { translatePageBlocks } from './translate-blocks.js'
 
-const PYTHONS = [process.env.MATH_DESK_PYTHON, 'python', 'py'].filter(Boolean)
 const CONCURRENCY = 3
 
 function rasterize(script, source, outDir) {
   return new Promise((resolve, reject) => {
+    const pythons = pythonCandidates()
     let last = 'no Python found'
     const tryNext = index => {
-      if (index >= PYTHONS.length) {
+      if (index >= pythons.length) {
         reject(new Error(last))
         return
       }
-      const python = PYTHONS[index]
+      const python = pythons[index]
       execFile(python, [script, source, outDir, '140'], { timeout: 180000, windowsHide: true, stdio: 'ignore' }, error => {
         if (error === null) resolve()
         else {
@@ -41,15 +42,16 @@ function rasterize(script, source, outDir) {
 
 function capture(script, args, env) {
   return new Promise((resolve, reject) => {
+    const pythons = pythonCandidates()
     const tryNext = index => {
-      if (index >= PYTHONS.length) {
+      if (index >= pythons.length) {
         reject(new Error('没有可用的 Python'))
         return
       }
       execFile(
-        PYTHONS[index],
+        pythons[index],
         [script, ...args],
-        { timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...(env ?? {}) } },
+        { timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: pythonEnv(env ?? {}) },
         (error, stdout) => {
           if (error === null) resolve(stdout)
           else tryNext(index + 1)

@@ -1,0 +1,32 @@
+{
+  "meta": {
+    "title": "Study clock",
+    "description": "Turns reading into focus sessions: a pomodoro timer bound to the book and chapter you are reading, recording net reading time.",
+    "detail": "docs/DETAIL.md"
+  },
+  "capsule": {
+    "idle": "Start focus",
+    "expand": "Expand",
+    "collapse": "Collapse"
+  },
+  "panel": {
+    "focusing": "Focusing",
+    "resting": "Resting",
+    "paused": "Paused",
+    "plan": "{{minutes}} min · pomodoro {{round}}",
+    "reading": "{{book}} · {{chapter}} · p.{{page}}",
+    "noReading": "Not reading",
+    "start": "Start",
+    "pause": "Pause",
+    "resume": "Resume",
+    "stop": "End",
+    "skipRest": "Skip rest",
+    "todayNet": "Net reading today",
+    "todayPomodoros": "Pomodoros",
+    "todayTotal": "Focus today",
+    "streak": "Streak",
+    "bookTotal": "This book",
+    "placeholder": "—",
+    "skeleton": "Skeleton build: timer engine comes next"
+  }
+}

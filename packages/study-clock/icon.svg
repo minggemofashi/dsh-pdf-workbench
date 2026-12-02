@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Study clock">
+  <circle cx="32" cy="32" r="21" fill="none" stroke="#d0d3d9" stroke-width="6"/>
+  <path d="M32 11a21 21 0 0 1 18.2 10.5" fill="none" stroke="#2563eb" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="3" fill="#2563eb"/>
+  <path d="M32 32V21" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>
+  <path d="M32 32l7 5" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>
+</svg>

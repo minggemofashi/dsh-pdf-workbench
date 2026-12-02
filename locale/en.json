@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "PDF reading · ask as you read",
-    "description": "A workbench for close reading of full-page PDFs, opened from the “PDF reading” sidebar entry. Libraries and shelves are organised as book → chapter; the reader supports single/continuous pages, ink and marquee annotations, an off-page canvas, bilingual view and translation overlays. Each chapter can start extract, Q&A and exercise conversations, and also carries attachments, printing and machine-to-machine migration. Libraries and notes stay on this machine; PDFs are never pushed into model context automatically. Translation needs Python + a DeepSeek API key; PPT-to-PDF optionally uses local Office or LibreOffice.",
+    "description": "A workbench for close reading of full-page PDFs, opened from the “PDF reading” sidebar entry. Libraries and shelves are organised as book → chapter; the reader supports single/continuous pages, ink and marquee annotations, an off-page canvas, bilingual view and translation overlays, with two text-enhancement sets (inverted and day paper). Each chapter can start extract, Q&A, exercise and motivation-note (导读) conversations; artifacts can carry blanks, export PNG and be located in the file manager. Reading needs nothing installed; translation and export offer a one-click reading toolkit (Python + PyMuPDF + Pillow) in Settings, and TeX is not needed once Typst is in place. Libraries and notes stay on this machine; PDFs are never pushed into model context automatically. PPT-to-PDF optionally uses local Office or LibreOffice.",
     "detail": "docs/DETAIL.md"
   }
 }

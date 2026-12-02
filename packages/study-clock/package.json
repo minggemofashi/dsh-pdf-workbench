@@ -1,0 +1,43 @@
+{
+  "name": "dsh-study-clock",
+  "version": "0.2.0",
+  "private": false,
+  "type": "module",
+  "description": "Reading focus timer for DSH: pomodoro sessions tied to the book and chapter you are reading.",
+  "keywords": [
+    "dsh-plugin",
+    "pomodoro",
+    "study",
+    "reading",
+    "timer"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./docs/DETAIL.md": "./docs/DETAIL.md",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "store.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "license": "MIT"
+}

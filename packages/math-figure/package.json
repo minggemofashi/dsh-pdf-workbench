@@ -1,0 +1,40 @@
+{
+  "name": "dsh-math-figure",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic math figures for DSH (an add-on to dsh-pdf-workbench): plane geometry and commutative diagrams from a JSON spec, drawn as plain SVG and rasterized with Typst.",
+  "keywords": [
+    "dsh-plugin",
+    "math",
+    "figure",
+    "geometry",
+    "commutative-diagram"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./docs/DETAIL.md": "./docs/DETAIL.md",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "samples",
+    "skills",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "diagram",
+  "width": 420,
+  "height": 280,
+  "nodes": [
+    { "id": "A", "at": [0, 0], "label": "A" },
+    { "id": "B", "at": [1, 0], "label": "B" },
+    { "id": "C", "at": [0, 1], "label": "C" },
+    { "id": "D", "at": [1, 1], "label": "D" }
+  ],
+  "arrows": [
+    { "from": "A", "to": "B", "label": "f", "style": "twohead" },
+    { "from": "A", "to": "C", "label": "i" },
+    { "from": "B", "to": "D", "label": "j", "style": "dashed" },
+    { "from": "C", "to": "D", "label": "g" },
+    { "from": "A", "to": "D", "label": "h", "bend": "left" },
+    { "from": "C", "to": "B", "label": "k", "bend": "right" }
+  ]
+}

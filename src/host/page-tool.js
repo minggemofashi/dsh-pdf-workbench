@@ -1,0 +1,298 @@
+/**
+ * `pdf_page`: the one way a reader conversation is allowed to look at a page.
+ *
+ * A scanned chapter has no text layer, so the model used to reach for its
+ * general tools — `pwsh` plus a locally installed PDF script, then `read_image`
+ * two pages at a time. That cost one full round trip per pair of pages: a
+ * 45-page chapter took twenty-odd round trips before it could answer.
+ *
+ * This tool turns that crawl into a single call: it renders up to four pages at
+ * the reader's own preview width, stores them as attachments and returns them
+ * as images, so the model sees the pages in one step. The pages come from the
+ * same thumbnail cache the reader displays, at the same width, so nothing is
+ * rendered twice.
+ *
+ * @module dsh-pdf-workbench/page-tool
+ */
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { resolveChapter } from './artifacts.js'
+import { loadCatalog } from './index-source.js'
+import { pagesSchema, readPages } from './page-spec.js'
+import { chapterPdfPath } from './pdf-source.js'
+import { getReaderPage } from './reader-page.js'
+
+/** The registered tool name. */
+export const PAGE_TOOL_NAME = 'pdf_page'
+
+/** Page width: the reader's preview size, already cached for every shown page. */
+export const PAGE_IMAGE_WIDTH = 1600
+
+/** One call may look at this many pages; more is a crawl wearing a tool's name. */
+export const MAX_PAGES = 4
+
+/** A session title names its chapter: `[<book id> cNN] <mode>`. */
+const CHAPTER_TITLE = /^\[(.+?) (c\d{2,3})\]/u
+
+/** The catalog is re-read at most this often inside one conversation. */
+const CATALOG_TTL_MS = 5000
+
+/**
+ * @param {unknown} value - the model's `pages` argument.
+ * @returns {number[]} valid pages, deduplicated, ascending, capped.
+ */
+export function normalizePages(value) {
+  return readPages(value, MAX_PAGES)
+}
+
+/**
+ * The page image file one PDF identity renders into.
+ * @param {{ dataDir: string }} config - host config.
+ * @param {string} key - PDF identity hash.
+ * @param {number} page - 1-based page.
+ * @returns {string} absolute path.
+ */
+export function pageFile(config, key, page) {
+  return join(config.dataDir, 'thumbs', key, String(PAGE_IMAGE_WIDTH), `p${String(page).padStart(4, '0')}.jpg`)
+}
+
+/**
+ * Session → chapter resolution, shared by every reader tool.
+ *
+ * A reader conversation does not carry its chapter in a field: the workbench
+ * writes a pending intent when it creates the session and renames the session
+ * `[<book> cNN] <mode>` on its first turn. `pdf_page`, `pdf_text` and `pdf_find`
+ * all resolve that the same way, so the mapping and its two caches live here
+ * instead of once per tool.
+ *
+ * @param {{
+ *   libraries: { active: () => Promise<object> },
+ *   pending: { get: (id: string) => Promise<object | null> },
+ *   titleOf: (sessionId: string) => Promise<string>,
+ * }} deps - the stores a chapter is resolved from.
+ * @returns {{ catalogFor: (library: object) => Promise<object>, chapterOf: (sessionId: string) => Promise<{ book: string, code: string } | null>, chapterCached: (sessionId: string) => Promise<{ book: string, code: string } | null>, chapterFile: (chapter: { book: string, code: string }) => Promise<object> }} the resolver.
+ */
+export function createChapterLocator(deps) {
+  const { libraries, pending, titleOf } = deps
+  let catalogCache = null
+  let catalogAt = 0
+  let catalogLibrary = ''
+  // `when` runs once per model step: a positive answer is cached forever, a
+  // negative one for a minute (the title of a brand-new session appears during
+  // its first turn, so a permanent "no" would hide the tool from that session).
+  const chapterCache = new Map()
+  const NEGATIVE_TTL_MS = 60000
+
+  /**
+   * The catalog of the active library, reused for a few seconds.
+   * @param {object} library - active library entry.
+   * @returns {Promise<object>} the catalog.
+   */
+  async function catalogFor(library) {
+    if (catalogCache !== null && catalogLibrary === library.id && Date.now() - catalogAt < CATALOG_TTL_MS) {
+      return catalogCache
+    }
+    catalogCache = await loadCatalog({
+      fragmentDir: library.fragmentDir,
+      indexPath: library.indexPath,
+      libraryDir: library.libraryDir,
+      artifactDir: library.artifactDir,
+      coverDir: library.coverDir,
+    })
+    catalogAt = Date.now()
+    catalogLibrary = library.id
+    return catalogCache
+  }
+
+  /**
+   * Which chapter a session belongs to: the pending intent first, then the
+   * title, which the workbench writes on the first turn.
+   * @param {string} sessionId - the session.
+   * @returns {Promise<{ book: string, code: string } | null>} the chapter.
+   */
+  async function chapterOf(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return null
+    try {
+      const entry = await pending.get(sessionId)
+      if (entry !== null && entry !== undefined && typeof entry.bookId === 'string' && typeof entry.code === 'string') {
+        return { book: entry.bookId, code: entry.code }
+      }
+    } catch {
+      // A missing pending file just means this session was named already.
+    }
+    try {
+      const title = await titleOf(sessionId)
+      const match = CHAPTER_TITLE.exec(typeof title === 'string' ? title : '')
+      if (match !== null) return { book: match[1], code: match[2].toLowerCase() }
+    } catch {
+      // No readable title: the session is not a reader conversation.
+    }
+    return null
+  }
+
+  /**
+   * `chapterOf` with a tiny cache: the answer is stable once known.
+   * @param {string} sessionId - the session.
+   * @returns {Promise<{ book: string, code: string } | null>} the chapter.
+   */
+  async function chapterCached(sessionId) {
+    const cached = chapterCache.get(sessionId)
+    if (cached !== undefined) {
+      if (cached.chapter !== null || Date.now() - cached.at < NEGATIVE_TTL_MS) return cached.chapter
+    }
+    const chapter = await chapterOf(sessionId)
+    if (chapterCache.size > 500) chapterCache.clear()
+    chapterCache.set(sessionId, { chapter, at: Date.now() })
+    return chapter
+  }
+
+  /**
+   * The chapter's PDF file, in the active library.
+   * @param {{ book: string, code: string }} chapter - the resolved chapter.
+   * @returns {Promise<{ ok: true, library: object, book: object, chapter: object, path: string } | { ok: false, message: string }>} the file or why there is none.
+   */
+  async function chapterFile(chapter) {
+    const library = await libraries.active()
+    const match = resolveChapter(await catalogFor(library), chapter.book, chapter.code)
+    if (match.ok !== true) {
+      return { ok: false, message: `书库里找不到 ${chapter.book} ${chapter.code}：${match.message}` }
+    }
+    const source = chapterPdfPath(library, match.book, match.chapter)
+    if (source.ok !== true) return { ok: false, message: '这一章的 PDF 文件不可用。' }
+    return { ok: true, library, book: match.book, chapter: match.chapter, path: source.path }
+  }
+
+  return { catalogFor, chapterOf, chapterCached, chapterFile }
+}
+
+/**
+ * Build the tool from the services the plugin already owns.
+ * @param {{
+ *   config: { dataDir: string, toolsDir: string },
+ *   libraries: { active: () => Promise<object> },
+ *   pending: { get: (id: string) => Promise<object | null> },
+ *   titleOf: (sessionId: string) => Promise<string>,
+ *   attachments: () => object | undefined,
+ *   runTool: (script: string, args: string[]) => Promise<void>,
+ *   chapters?: ReturnType<typeof createChapterLocator>,
+ * }} deps - injected services.
+ * @returns {object} a ToolDefinition plus an `applies` predicate for registration.
+ */
+export function createPageTool(deps) {
+  const { config, attachments, runTool } = deps
+  const chapters = deps.chapters ?? createChapterLocator(deps)
+
+  /**
+   * Render the requested pages and publish them as image attachments.
+   * @param {unknown} args - the model's arguments.
+   * @param {{ agent?: { id: string } }} exec - the calling context.
+   * @returns {Promise<object>} the result value rendered by `output.render`.
+   */
+  async function execute(args, exec) {
+    const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
+    const chapter = await chapters.chapterCached(sessionId)
+    if (chapter === null) {
+      throw new Error('这个会话没有关联到书库章节，pdf_page 不可用。')
+    }
+    const target = await chapters.chapterFile(chapter)
+    if (target.ok !== true) throw new Error(target.message)
+    const source = { path: target.path }
+    const store = typeof attachments === 'function' ? attachments() : undefined
+    if (store === undefined || store === null || typeof store.saveImages !== 'function') {
+      throw new Error('宿主还没有准备好附件服务。')
+    }
+    let pages = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined)
+    if (pages.length === 0) {
+      const remembered = getReaderPage(target.book.id, target.chapter.code)
+      pages = [remembered > 0 ? remembered : 1]
+    }
+    const info = await stat(source.path).catch(() => null)
+    if (info === null || !info.isFile()) throw new Error('找不到这一章的 PDF 文件。')
+    const key = createHash('sha1')
+      .update(`${source.path}|${info.size}|${Math.floor(info.mtimeMs)}`)
+      .digest('hex')
+      .slice(0, 16)
+    const script = join(config.toolsDir, 'pdf_thumbs.py')
+    const first = pages[0]
+    const last = pages[pages.length - 1]
+    const missing = pages.filter(page => !existsSync(pageFile(config, key, page)))
+    if (missing.length > 0) {
+      // One range run when the pages are close, one run per page when the model
+      // asks for 3 and 40: the script would otherwise render everything between.
+      if (last - first + 1 <= pages.length + 2) {
+        await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(PAGE_IMAGE_WIDTH), String(first), String(last)])
+      } else {
+        for (const page of pages) {
+          if (existsSync(pageFile(config, key, page))) continue
+          await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(PAGE_IMAGE_WIDTH), String(page), String(page)])
+        }
+      }
+    }
+    const files = []
+    const shown = []
+    const skipped = []
+    for (const page of pages) {
+      const file = pageFile(config, key, page)
+      const data = await readFile(file).catch(() => null)
+      if (data === null || data.length === 0) {
+        skipped.push(page)
+        continue
+      }
+      files.push({ data, mediaType: 'image/jpeg', name: `${target.book.id}-${target.chapter.code}-p${page}.jpg` })
+      shown.push(page)
+    }
+    if (files.length === 0) {
+      throw new Error(`这一章没有第 ${pages.join('、')} 页（或渲染失败）。`)
+    }
+    const images = await store.saveImages(files)
+    return { book: target.book.id, code: target.chapter.code, pages: shown, images, skipped }
+  }
+
+  return {
+    name: PAGE_TOOL_NAME,
+    description: '把当前这本书这一章的第 N 页渲染成图片给你看。看正文、公式、图表时用它；不要用 read 或 pwsh 打开 PDF 文件逐页读。一次最多 4 页；不给页码就是读者此刻所在的那页。',
+    parameters: {
+      type: 'object',
+      properties: {
+        pages: pagesSchema({ max: MAX_PAGES, what: '看', unit: '页' }),
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          book: { type: 'string' },
+          code: { type: 'string' },
+          pages: { type: 'array', items: { type: 'integer' } },
+          images: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          skipped: { type: 'array', items: { type: 'integer' } },
+        },
+        required: ['book', 'code', 'pages', 'images', 'skipped'],
+        additionalProperties: false,
+      },
+      render: (args, value) => {
+        const pages = Array.isArray(value.pages) ? value.pages : []
+        const skipped = Array.isArray(value.skipped) ? value.skipped : []
+        const where = pages.length === 0 ? '没有可显示的页' : `第 ${pages.join('、')} 页`
+        const missing = skipped.length === 0 ? '' : `；第 ${skipped.join('、')} 页不存在或渲染失败`
+        const blocks = [{ type: 'text', text: `${value.book} · ${value.code} · ${where}${missing}` }]
+        for (const image of Array.isArray(value.images) ? value.images : []) {
+          blocks.push({ type: 'image', attachment: image })
+        }
+        return blocks
+      },
+    },
+    execute,
+    /**
+     * Whether this tool should be visible in one session. Reader conversations
+     * are the ones with a chapter behind them.
+     * @param {string} sessionId - the session.
+     * @returns {Promise<boolean>} true for a chapter conversation.
+     */
+    applies: async sessionId => (await chapters.chapterCached(sessionId)) !== null,
+  }
+}

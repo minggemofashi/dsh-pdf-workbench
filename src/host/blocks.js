@@ -7,24 +7,26 @@
  * @module dsh-pdf-workbench/blocks
  */
 import { execFile } from 'node:child_process'
-
-const PYTHONS = [process.env.MATH_DESK_PYTHON, 'python', 'py'].filter(Boolean)
+import { pythonCandidates, pythonEnv } from './python-install.js'
 
 function runPython(script, args) {
+  // Resolved per call: the reading toolkit can be installed while the Host is
+  // already running, and a module-level list would keep the old answer.
+  const pythons = pythonCandidates()
   return new Promise((resolve, reject) => {
     const tryNext = index => {
-      if (index >= PYTHONS.length) {
+      if (index >= pythons.length) {
         reject(new Error('没有可用的 Python'))
         return
       }
       execFile(
-        PYTHONS[index],
+        pythons[index],
         [script, ...args],
-        { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+        { timeout: 60000, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: pythonEnv() },
         (error, stdout) => {
           if (error === null) resolve(stdout)
-          else if (index + 1 < PYTHONS.length) tryNext(index + 1)
-          else reject(new Error(`${PYTHONS[index]}: ${error.message}`))
+          else if (index + 1 < pythons.length) tryNext(index + 1)
+          else reject(new Error(`${pythons[index]}: ${error.message}`))
         }
       )
     }

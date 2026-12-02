@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "parametric",
+  "width": 460,
+  "height": 340,
+  "functions": [
+    { "x": "sin(3*t)", "y": "sin(2*t)", "label": "李萨如 3:2" }
+  ]
+}

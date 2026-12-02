@@ -1,0 +1,515 @@
+/**
+ * The workbench's dialog layer: session picker, digest, print, heat-map,
+ * settings, shelf name and pick, bookmarks, the env prompt, the translate
+ * confirmation, the setup checklist, the split dialogs, the import wizard, the
+ * large-PDF prompts and the workspace prompt.
+ * @module dsh-pdf-workbench/client/app/panes/dialogs
+ */
+
+import { BookImportWizard } from '../../features/split/import-wizard.js'
+import { BookmarkDialog, DigestDialog, PrintDialog, SessionPicker } from '../../features/sessions/dialogs.js'
+import { EnvPrompt, WorkspacePrompt } from '../../features/env/prompts.js'
+import { HeatmapDialog } from '../../features/heatmap/dialog.js'
+import { KitButton, KitModal } from '../../shared/kit.js'
+import { SettingsDialog } from '../../features/settings/dialog.js'
+import { ShelfNameDialog, ShelfPickDialog } from '../../features/shelf/shelf.js'
+import { SplitDialog, SplitResultDialog } from '../../features/split/dialog.js'
+import { format, translate } from '../../shared/locale.js'
+import { h } from '../../shared/react.js'
+import React from 'react'
+import { DELETE_NON_PDF_KEY, ENV_ONBOARDED_KEY, PREVIEW_PDF_KEY, RAIL_SIDE_KEY, ROUGHNESS_KEY, TRANSLATE_SKIP_ASK } from '../../shared/storage-keys.js'
+import { EnvGuide } from '../../features/env/env.js'
+import { errorText, request } from '../../shared/api.js'
+import { fileSplitBooks } from '../../features/split/books.js'
+import { writeQuestionInject } from '../../features/questions/brief.js'
+import { readEnvGuideSeen, writeEnvGuideSeen } from '../../features/env/seen.js'
+import { readPrefBool, writeImportSplitChoice, writePrefBool, writeWorkflowMode } from '../../features/settings/prefs.js'
+import { shelfChildShelves } from '../../features/shelf/view.js'
+
+    /**
+     * Render every dialog the page can open over the shelf or the reader.
+     *
+     * `display: contents` keeps this wrapper out of layout: its children sit
+     * exactly where they used to sit as direct children of `.md-root`.
+     *
+     * @param {object} paneProps - the page's state, setters and verbs.
+     * @returns {import('react').ReactElement} the dialog layer.
+     */
+    export function DialogsPane(paneProps) {
+      const {
+        activeLibraryId,
+        activeWorkflow,
+        addSelectedToShelf,
+        allowNonPdfDelete,
+        answerLargePdf,
+        askSkipTick,
+        bookmarkItems,
+        bookmarkOpen,
+        books,
+        bookWizard,
+        busy,
+        canRender,
+        catalog,
+        checkUpdates,
+        cleanupNow,
+        closeDigest,
+        closeImport,
+        copyDigest,
+        createShelf,
+        createWorkspace,
+        digest,
+        envPrompt,
+        envTools,
+        error,
+        group,
+        guideClosed,
+        guideForced,
+        heatmapOpen,
+        heatmapStyle,
+        importAsk,
+        importSession,
+        installUpdate,
+        largeAsk,
+        libraryName,
+        libs,
+        marketUpdate,
+        onHeatmapStyle,
+        picker,
+        pickerCandidates,
+        pickWorkspace,
+        previewPdf,
+        printPage,
+        questionInject,
+        railSide,
+        reader,
+        readerPage,
+        refreshAiCatalog,
+        reload,
+        rememberImportSplit,
+        reopenEnvGuide,
+        resolveWorkspacePrompt,
+        roughness,
+        saveBookmarks,
+        saveShelfGroups,
+        selected,
+        setAllowNonPdfDelete,
+        setAskSkipTick,
+        setBookmarkOpen,
+        setBookWizard,
+        setEnvPrompt,
+        setEnvTools,
+        setGuideClosed,
+        setGuideForced,
+        setHeatmapOpen,
+        setImportAsk,
+        setPreviewPdf,
+        setPrintPage,
+        setQuestionInject,
+        setRailSide,
+        setRememberImportSplit,
+        setRoughness,
+        setSettingsOpen,
+        setSettingsTab,
+        setShelfName,
+        setShelfPick,
+        setSplitBook,
+        setSplitResult,
+        settingsOpen,
+        settingsTab,
+        setTranslateAsk,
+        addonBusy,
+        addonError,
+        addons,
+        installAddon,
+        journalOn,
+        shelfGroups,
+        shelfHeatmap,
+        shelfName,
+        shelfPick,
+        showHiddenShelf,
+        showLoose,
+        showNotice,
+        splitBook,
+        splitResult,
+        startSplitSession,
+        toggleJournal,
+        toggleShelfHeatmap,
+        toggleShowHiddenShelf,
+        toggleShowLoose,
+        translateAsk,
+        translateModel,
+        updateBusy,
+        updateInfo,
+        updateOperation,
+        workspacePrompt,
+        workspaces,
+      } = paneProps
+
+      return h('div', { style: { display: 'contents' } },
+        picker === null
+          ? null
+          : h(SessionPicker, {
+            target: picker,
+            candidates: pickerCandidates,
+            onPick: importSession,
+            onClose: closeImport,
+          }),
+        digest === null
+          ? null
+          : h(DigestDialog, {
+            digest,
+            onClose: closeDigest,
+            onCopy: copyDigest,
+          }),
+        printPage === null
+          ? null
+          : h(PrintDialog, {
+            name: printPage.name,
+            html: printPage.html,
+            busy: printPage.busy,
+            error: printPage.error,
+            onClose: () => setPrintPage(null),
+          }),
+        heatmapOpen
+          ? h(HeatmapDialog, {
+            libraryId: activeLibraryId,
+            libraryName,
+            onClose: () => setHeatmapOpen(false),
+          })
+          : null,
+        settingsOpen
+          ? h(SettingsDialog, {
+            version: catalog === null ? '' : catalog.version,
+            envTools,
+            // The toolkit install turns Python on for this session without a reload.
+            onToolkitReady: () => setEnvTools(current => ({ ...current, python: true })),
+            libraries: libs.items,
+            libraryDir: catalog === null ? '' : catalog.libraryDir,
+            dataDir: catalog === null ? '' : catalog.dataDir,
+            initialTab: settingsTab,
+            shelfHeatmap,
+            showHiddenShelf,
+            heatmapStyle,
+            journalOn,
+            addons,
+            addonBusy,
+            addonError,
+            installAddon,
+            onShelfHeatmap: toggleShelfHeatmap,
+            onShowHiddenShelf: toggleShowHiddenShelf,
+            onHeatmapStyle,
+            onJournalToggle: toggleJournal,
+            onBooksRepaired: () => { void reload() },
+            activeWorkflow,
+            // The split panel is a modal of the app, not of Settings: closing the
+            // dialog first keeps the two layers from stacking.
+            books,
+            onSplitBook: book => {
+              setSettingsOpen(false)
+              setSplitBook(book)
+            },
+            onOpenEnvGuide: reopenEnvGuide,
+            onCleanupBlanks: cleanupNow,
+            onOpenBookWizard: () => {
+              setSettingsOpen(false)
+              setBookWizard({ initialPdf: null })
+            },
+            onWorkflowChange: value => writeWorkflowMode(value),
+            updateBusy,
+            updateInfo,
+            marketUpdate,
+            updateOperation,
+            onInstallUpdate: installUpdate,
+            onCheckUpdate: checkUpdates,
+            previewPdf,
+            allowNonPdfDelete,
+            railSide,
+            onRailSide: () => setRailSide(value => {
+              const next = value === 'right' ? 'left' : 'right'
+              try {
+                window.localStorage.setItem(RAIL_SIDE_KEY, next)
+              } catch {
+                // storage unavailable
+              }
+              return next
+            }),
+            roughness,
+            onRoughness: value => {
+              const next = Math.max(0, Math.min(2, Number(value) || 0))
+              setRoughness(next)
+              try {
+                window.localStorage.setItem(ROUGHNESS_KEY, String(next))
+              } catch {
+                // storage unavailable
+              }
+            },
+            onClearSharedPrefix: () => {
+              if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+                && !window.confirm(format('sharedPrefixClearHint'))) return
+              void (async () => {
+                try {
+                  const result = await request('POST', 'shared-prefix', { action: 'clear' })
+                  const removed = Number(result === null || result === undefined ? 0 : result.removed)
+                  showNotice(format('sharedPrefixCleared', { n: Number.isFinite(removed) ? removed : 0 }))
+                } catch (reason) {
+                  showNotice(`${format('sharedPrefixFailed')} (${errorText(reason)})`)
+                }
+              })()
+            },
+            onPreview: () => setPreviewPdf(value => {
+              const next = !value
+              try {
+                window.localStorage.setItem(PREVIEW_PDF_KEY, next ? '1' : '0')
+              } catch {
+                // storage unavailable
+              }
+              return next
+            }),
+            onNonPdf: () => setAllowNonPdfDelete(value => {
+              const next = !value
+              try {
+                window.localStorage.setItem(DELETE_NON_PDF_KEY, next ? '1' : '0')
+              } catch {
+                // storage unavailable
+              }
+              return next
+            }),
+            questionInject,
+            onQuestionInject: () => setQuestionInject(value => {
+              const next = !value
+              writeQuestionInject(next)
+              return next
+            }),
+            onClose: () => setSettingsOpen(false),
+            onAiChange: refreshAiCatalog,
+          })
+          : null,
+        shelfName === null
+          ? null
+          : h(ShelfNameDialog, {
+            name: shelfName,
+            error: '',
+            onChange: setShelfName,
+            onConfirm: createShelf,
+            onClose: () => setShelfName(null),
+          }),
+        shelfPick
+          ? h(ShelfPickDialog, {
+            shelves: shelfChildShelves(shelfGroups, group),
+            nested: group !== null,
+            count: selected.size,
+            onPick: addSelectedToShelf,
+            onClose: () => setShelfPick(false),
+          })
+          : null,
+        bookmarkOpen && reader !== null
+          ? h(BookmarkDialog, {
+            page: reader.page,
+            items: bookmarkItems,
+            onSave: saveBookmarks,
+            onJump: page => {
+              setBookmarkOpen(false)
+              readerPage(page)
+            },
+            onClose: () => setBookmarkOpen(false),
+          })
+          : null,
+        envPrompt === ''
+          ? null
+          : h(EnvPrompt, {
+            kind: envPrompt,
+            envTools,
+            onClose: () => setEnvPrompt(''),
+            onOpenSettings: () => {
+              setEnvPrompt('')
+              setSettingsTab(envPrompt === 'translate-model' ? 'ai' : 'env')
+              setSettingsOpen(true)
+            },
+          }),
+        translateAsk === null
+          ? null
+          : h(KitModal, {
+            title: format('translateChapterAction'),
+            onClose: () => setTranslateAsk(null),
+            children: h(React.Fragment, null,
+              h('p', { className: 'md-env-body', style: { whiteSpace: 'pre-line' } }, translateAsk.body),
+              h('div', { className: 'md-settings-row' },
+                h('label', null,
+                  h('input', {
+                    key: String(askSkipTick),
+                    type: 'checkbox',
+                    checked: readPrefBool(TRANSLATE_SKIP_ASK, false),
+                    onChange: event => {
+                      writePrefBool(TRANSLATE_SKIP_ASK, event.target.checked)
+                      setAskSkipTick(value => value + 1)
+                    },
+                  }),
+                  ` ${format('translateAskSkip')}`),
+                h('span', { className: 'md-shelf-sub' }, format('translateAskSkipHint')))),
+            footer: [
+              h(KitButton, {
+                key: 'cancel', variant: 'outline',
+                onClick: () => setTranslateAsk(null),
+              }, format('close')),
+              h(KitButton, {
+                key: 'go', variant: 'primary',
+                onClick: () => {
+                  const run = translateAsk.run
+                  setTranslateAsk(null)
+                  run()
+                },
+              }, format('translateChapterAction')),
+            ],
+          }),
+        (() => {
+          const modelOk = translateModel !== null && translateModel !== undefined && translateModel.images === true
+          const missingIds = []
+          if (canRender !== true) missingIds.push('render')
+          if (!modelOk) missingIds.push('model')
+          const missing = missingIds.length > 0
+          if (guideClosed && !guideForced) return null
+          // The checklist reminds once per kind of missing capability, plus
+          // whenever the user asks for it in Settings → 环境.
+          if (!guideForced && !missing) return null
+          if (!guideForced && readPrefBool(ENV_ONBOARDED_KEY, false)) return null
+          const seenIds = readEnvGuideSeen()
+          if (!guideForced && missingIds.every(id => seenIds.includes(id))) return null
+          const closeGuide = () => {
+            setGuideForced(false)
+            setGuideClosed(true)
+          }
+          return h(EnvGuide, {
+            envTools,
+            modelOk,
+            modelLabel: modelOk ? `${translateModel.provider} / ${translateModel.model}` : format('envNeedTranslateModel'),
+            onClose: () => {
+              // “知道了” counts as acknowledged: the same set of problems stays
+              // silent on the next launch instead of nagging again.
+              if (missingIds.length > 0) writeEnvGuideSeen(missingIds)
+              closeGuide()
+            },
+            onNever: () => {
+              writePrefBool(ENV_ONBOARDED_KEY, true)
+              closeGuide()
+            },
+            onOpenSettings: () => {
+              closeGuide()
+              setSettingsTab('env')
+              setSettingsOpen(true)
+            },
+          })
+        })(),
+        splitBook === null
+          ? null
+          : h(SplitDialog, {
+            book: splitBook,
+            libraryId: activeLibraryId,
+            onClose: () => setSplitBook(null),
+            onDone: async result => {
+              const doneBook = splitBook
+              // The split may have finished after the user switched libraries:
+              // filing the new books against the *current* catalog would put
+              // them nowhere (or in the wrong shelf), so say where they are.
+              const finishedElsewhere = typeof result.libraryId === 'string' && result.libraryId !== ''
+                && result.libraryId !== activeLibraryId
+              setSplitBook(null)
+              if (finishedElsewhere) {
+                const listed = Array.isArray(libs.items) ? libs.items.find(item => item.id === result.libraryId) : undefined
+                showNotice(format('splitOtherLibrary', {
+                  library: listed !== undefined && typeof listed.name === 'string' ? listed.name : result.libraryId,
+                  dir: typeof result.outDir === 'string' ? result.outDir : '',
+                }))
+                setSplitResult({ book: doneBook, result, filed: 0 })
+                return
+              }
+              // A split started from a custom shelf belongs in that shelf right
+              // away; `fileSplitBooks` waits for the refresh, matches the folder
+              // and files the new books before the result dialog opens.
+              const filing = await fileSplitBooks({ book: doneBook, group, groups: shelfGroups, reload, saveShelfGroups })
+              setSplitResult({ book: doneBook, result, filed: filing.added })
+            },
+          }),
+        splitResult === null
+          ? null
+          : h(SplitResultDialog, {
+            book: splitResult.book,
+            result: splitResult.result,
+            filed: splitResult.filed,
+            group,
+            showLoose,
+            onShowLoose: () => {
+              if (showLoose !== true) toggleShowLoose()
+            },
+            onClose: () => setSplitResult(null),
+            onRemoved: () => reload(),
+            onOpenConversation: () => startSplitSession(),
+          }),
+        // Asked right after a PDF lands in 整本\: the file is already imported, so
+        // "later" costs nothing and the answer is never a blocking dialog.
+        importAsk === null
+          ? null
+          : h(KitModal, {
+            title: format('importSplitAskTitle'),
+            onClose: () => setImportAsk(null),
+            children: h(React.Fragment, null,
+              h('p', { className: 'md-env-body' }, format('importSplitAsk', { title: importAsk.title })),
+              h('label', { className: 'md-settings-row' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: rememberImportSplit,
+                  onChange: event => setRememberImportSplit(event.target.checked),
+                }),
+                h('span', null, format('importSplitRemember')))),
+            footer: [
+              h(KitButton, {
+                key: 'later', variant: 'ghost',
+                onClick: () => {
+                  if (rememberImportSplit) writeImportSplitChoice('later')
+                  setImportAsk(null)
+                },
+              }, format('importSplitLater')),
+              h(KitButton, {
+                key: 'split', variant: 'primary',
+                onClick: () => {
+                  if (rememberImportSplit) writeImportSplitChoice('split')
+                  const book = importAsk
+                  setImportAsk(null)
+                  setSplitBook(book)
+                },
+              }, format('importSplitNow')),
+            ],
+          }),
+        bookWizard === null
+          ? null
+          : h(BookImportWizard, {
+            initialPdf: bookWizard.initialPdf === undefined ? null : bookWizard.initialPdf,
+            onClose: () => setBookWizard(null),
+            onImported: () => { void reload() },
+          }),
+        largeAsk === null
+          ? null
+          : h(KitModal, {
+            title: format('bigFileTitle'),
+            onClose: () => answerLargePdf(false),
+            children: h('p', { className: 'md-env-body' },
+              format(largeAsk.step === 1 ? 'bigFileStep1' : 'bigFileStep2', { name: largeAsk.name, mb: largeAsk.mb })),
+            footer: [
+              h(KitButton, { key: 'cancel', variant: 'ghost', onClick: () => answerLargePdf(false) }, format('bigFileCancel')),
+              h(KitButton, {
+                key: 'go',
+                variant: 'primary',
+                onClick: () => answerLargePdf(true),
+              }, format(largeAsk.step === 1 ? 'bigFileContinue' : 'bigFileConfirm')),
+            ],
+          }),
+        workspacePrompt === null
+          ? null
+          : h(WorkspacePrompt, {
+            workspaces,
+            defaultPath: catalog === null ? '' : catalog.libraryDir,
+            onPick: pickWorkspace,
+            onCreate: createWorkspace,
+            onCancel: () => resolveWorkspacePrompt(null),
+          })
+      )
+    }

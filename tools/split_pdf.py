@@ -9,10 +9,12 @@ Usage:
   py split_pdf.py <input.pdf> <out-dir> --ranges "1-10,11-17,18-32" --id 书名
   py split_pdf.py <input.pdf> <out-dir> --breaks "10,17" --id 书名
   py split_pdf.py <input.pdf> <out-dir> --bookmarks --id 书名
+  py split_pdf.py <input.pdf> <out-dir> --every-page --step 10 --id 书名
 
 `--breaks` means "cut after these pages": 10,17 gives 1-10, 11-17, 18-end.
 `--bookmarks` reads the level-1 outline; each entry becomes one chapter and its
 title is reused when the range has a single bookmark.
+`--every-page` chunks the book; `--step N` puts N pages in each file (1 by default).
 Ranges win over breaks, breaks win over bookmarks.
 """
 import argparse
@@ -96,9 +98,32 @@ def ranges_from_bookmarks(doc):
     return ranges
 
 
-def write_parts(input_path, out_dir, parts, book_id):
+def write_progress(path, payload):
+    """Rewrite the progress file the Host polls (atomic: temp + replace).
+
+    The Host cannot capture this process's stdout in its confined sandbox, so
+    progress crosses the boundary through this file instead. A failed write is
+    ignored: progress is cosmetic, the split itself must keep going.
+    """
+    if not path:
+        return
+    try:
+        directory = os.path.dirname(os.path.abspath(path))
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temp = path + ".tmp"
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+        os.replace(temp, path)
+    except OSError:
+        pass
+
+
+def write_parts(input_path, out_dir, parts, book_id, progress_path=""):
     """parts: [(from, to, title)] -> written file paths."""
     os.makedirs(out_dir, exist_ok=True)
+    total = len(parts)
+    write_progress(progress_path, {"state": "running", "total": total, "done": 0, "files": []})
     source = fitz.open(input_path)
     written = []
     try:
@@ -115,11 +140,14 @@ def write_parts(input_path, out_dir, parts, book_id):
                 part.close()
             written.append({"code": code, "from": start, "to": end, "title": title, "path": target})
             print("%s  %d-%d  %s" % (code, start, end, name))
+            write_progress(progress_path, {
+                "state": "running", "total": total, "done": index + 1, "files": written})
     finally:
         source.close()
     manifest = os.path.join(out_dir, "拆分清单.json")
     with open(manifest, "w", encoding="utf-8") as handle:
         json.dump({"input": os.path.abspath(input_path), "parts": written}, handle, ensure_ascii=False, indent=1)
+    write_progress(progress_path, {"state": "done", "total": total, "done": total, "files": written})
     return written, manifest
 
 
@@ -131,6 +159,9 @@ def main(argv=None):
     parser.add_argument("--ranges", default="", help="页码范围：1-10,11-17")
     parser.add_argument("--breaks", default="", help="断点：10,17（= 在第 10、17 页后切开）")
     parser.add_argument("--bookmarks", action="store_true", help="按一级书签切章")
+    parser.add_argument("--every-page", action="store_true", help="按页分组拆分（默认每页一份，配合 --step 可每 N 页一份）")
+    parser.add_argument("--step", type=int, default=1, help="与 --every-page 同用：每 N 页一份（默认 1）")
+    parser.add_argument("--progress", default="", help="进度文件路径（Host 轮询用）")
     args = parser.parse_args(argv)
 
     if not os.path.isfile(args.input):
@@ -138,18 +169,31 @@ def main(argv=None):
     source = fitz.open(args.input)
     try:
         page_count = source.page_count
-        if args.ranges:
+        if args.every_page:
+            step = max(1, min(5000, int(args.step or 1)))
+            parts = []
+            for start in range(1, page_count + 1, step):
+                parts.append((start, min(page_count, start + step - 1), ""))
+        elif args.ranges:
             parts = [(start, end, "") for start, end in parse_ranges(args.ranges, page_count)]
         elif args.breaks:
             parts = [(start, end, "") for start, end in ranges_from_breaks(args.breaks, page_count)]
         elif args.bookmarks:
             parts = ranges_from_bookmarks(source)
         else:
-            raise SystemExit("请给出 --ranges、--breaks 或 --bookmarks 之一")
+            raise SystemExit("请给出 --ranges、--breaks、--bookmarks 或 --every-page 之一")
         book_id = args.id or os.path.splitext(os.path.basename(args.input))[0]
-        written, manifest = write_parts(args.input, args.outdir, parts, book_id)
+        written, manifest = write_parts(args.input, args.outdir, parts, book_id, args.progress)
         print("共 %d 份，清单：%s" % (len(written), manifest))
         return 0
+    except SystemExit as error:
+        # A validation failure must reach the Host with an explanation: its
+        # status route reads the progress file, not stderr.
+        write_progress(args.progress, {"state": "failed", "total": 0, "done": 0, "files": [], "error": str(error)})
+        raise
+    except Exception as error:  # noqa: BLE001 - the message is what the panel shows
+        write_progress(args.progress, {"state": "failed", "total": 0, "done": 0, "files": [], "error": str(error)})
+        raise SystemExit("拆分失败：%s" % error)
     finally:
         source.close()
 
