@@ -4630,3 +4630,18 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
   - 译文 / 叠加落 `<分片>/<书>/_产出/`，旧位置仍可读（DV1）。
 - **安装与分发.md**：平台行改为「Windows 10 / 11 (x64) 已适配并测试；macOS / Linux 未适配」（用户 23:3x 批准）。
 - 验证：`readme_lint.py` → OK（0 error / 0 warning）；README 相对链接 10/10；`git diff --check` → 0。
+
+### 2026-12-03 23:5x 文案重写（用户：朋友看不懂简介，要讲清「能做什么」）
+
+- 用户给的定位：**核心 = PDF 阅读 + 阅读时提问（提示词已预设）**；书库 / 导入 / 拆分是**第一步**；番茄钟、热力图是**纯外接**。还说清了价值：不用截图问 AI、不受会话与产物管理钳制、按章共用前缀省钱、概念画像减少答非所问与过度延伸。
+- README：
+  - 一句话改成「一边读 PDF，一边就着这一章问 AI——提示词按用途预设，上下文自己带上，不用截图、不用复制粘贴」；pitch 改成「工具太碎 → 同一页」的具体对比。
+  - 新的 `## 它能做什么` 分三层（核心 / 第一步 / 可选外接），再用 5 条写清省掉的事（截图、上下文、会话与产物、按章成本、画像）。
+  - `## 管…` → `## 先把书放进来：书库、导入与拆分`；`## 记…` → `## 可选外接：番茄钟、感悟与热力图`（并写明来自 `dsh-study-clock`，不装不影响阅读与提问）。
+  - 问的开头补一个具体例子（读到第 3 页卡住，右栏新建答疑直接问）；画像补「按书累计，跨章不重讲」。
+  - 环境段写明「两条路二选一」「工具包自带 Python，装完不用碰本机 Python」「唯一需要外网手下的是 TeX Live」；FAQ 加「一定要装本机 Python 吗？」。
+  - 删掉路线图式的「长期方向」段和「四件事各自闭环/骨架/完整链路」这类空话。
+- 环境页文案（纯字符串值，无新键）：`envOff` 改「未安装（可选）」、`envPython` 加「（可选）」、`envPromptDownloadPython` 改「自己装 Python」、`envPipInstall` 加「可选」、`envPipHint` 改成「已有 Python 才走这条；没有就装下面的阅读工具包」、引导页 Python 行说明工具包已含 Python。
+- 市场简介：`package.json` 的 `description` 与 `awesome-dsh-plugin/data/plugins/minggemofashi__dsh-pdf-workbench.yml` 的 zh / en 重写为「读 + 问 + 预设 + 上下文 + 产物」的说法（yml 在工作区另一个目录、不是 git 仓库，需用户自行提 PR）。
+- 验证：`readme_lint.py` → 0/0；README 相对链接 10/10；`build-client` → **1655.7 KB**、`client-build` 16 条 0；`test/*.mjs` **41 个文件 0 失败**；`arch-snapshot` 0（键未变：110 / 2 / 1384 / 1382 / 50 / 95）；`check-keys` / `check-deps` / `host-test` 0。
+- 风险 / 未覆盖：环境页的「三个安装按钮」布局没动（只改了文案），下一步可把「本机 Python」收进折叠区；真机未验新文案长度。

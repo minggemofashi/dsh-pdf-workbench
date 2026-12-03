@@ -3,7 +3,7 @@
   "version": "1.7.1",
   "private": false,
   "type": "module",
-  "description": "PDF reading workbench for DSH: books and chapters, ask-as-you-read conversations, annotations, and a built-in pdf.js reader.",
+  "description": "DSH plugin for reading a PDF and asking about the chapter you are on: preset prompts, book-chapter-page context carried by the session, and answers that land in the chapter's artifact folder.",
   "keywords": [
     "dsh-plugin",
     "pdf",
