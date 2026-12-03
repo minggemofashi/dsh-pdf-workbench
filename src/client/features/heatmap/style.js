@@ -15,7 +15,7 @@
 
 import { HEATMAP_LABEL_EVENT } from '../../shared/events.js'
 import { normalizeHex } from '../../shared/color.js'
-import { heatPaletteId } from '../../shared/heat.js'
+import { HEAT_DEFAULT_LEVELS, heatPaletteId, normalizeHeatLevels } from '../../shared/heat.js'
 import { HEATMAP_LABEL_KEY, HEATMAP_STYLE_PREFIX } from '../../shared/storage-keys.js'
 import { cleanHeatmapLabel } from '../shelf/view.js'
 import { useEffect, useState } from '../../shared/react.js'
@@ -26,6 +26,7 @@ import { useEffect, useState } from '../../shared/react.js'
       palette: 'default',
       customColor: '',
       emojis: Object.freeze(['', '', '', '', '', '']),
+      levels: HEAT_DEFAULT_LEVELS,
     })
 
     /** The six painted levels (1 = lightest, 6 = strongest). */
@@ -74,6 +75,9 @@ import { useEffect, useState } from '../../shared/react.js'
         // Six slots, one per painted level. An old style has none: cells keep
         // their plain colour, exactly like before this field existed.
         emojis: Array.from({ length: HEATMAP_EMOJI_LEVELS }, (_, index) => cleanHeatmapLabel(sourceEmojis[index] ?? '')),
+        // Five cutoffs (levels 2-6), user-editable in Settings. A style stored
+        // before this field existed normalises to the default scale.
+        levels: normalizeHeatLevels(source.levels),
       }
     }
 

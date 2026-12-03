@@ -3,9 +3,11 @@
  *
  * Translation and the overlay stay on the resolved engine for speed; the
  * article/guide PDF can opt into LaTeX, whose maths and CJK line breaking are
- * better, when TeX is installed. The preference is a tiny JSON file in the
- * plugin data dir so the Host can read it at start-up and the Settings page can
- * write it; changing it is a restart-level change, like installing Typst.
+ * better, when TeX is installed. `auto` (the default) is Typst first, because a
+ * 21 MB download is a much lower bar than TeX Live's 5 GB. The preference is a
+ * tiny JSON file in the plugin data dir so the Host can read it at start-up and
+ * the Settings page can write it; changing it is a restart-level change, like
+ * installing Typst.
  *
  * @module dsh-pdf-workbench/typeset-preference
  */
@@ -13,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-/** The accepted values. `auto` means LaTeX when available, Typst otherwise. */
+/** The accepted values. `auto` means Typst when available, LaTeX otherwise. */
 export const TYPESET_PREFERENCES = Object.freeze(['auto', 'latex', 'typst'])
 
 /**

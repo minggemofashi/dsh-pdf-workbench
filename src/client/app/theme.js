@@ -1931,6 +1931,11 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-heatmap-emoji-level { width: 8px; font-size: 11px; line-height: 1; text-align: center; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-heatmap-emoji-input { width: 60px; box-sizing: border-box; }
 .md-heatmap-emoji-row .md-kit-input { width: 60px; box-sizing: border-box; }
+.md-heatmap-level-row { flex-wrap: wrap; align-items: flex-start; }
+.md-heatmap-levels { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-heatmap-level-field { display: inline-flex; align-items: center; gap: 4px; }
+.md-heatmap-level-label { font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub); white-space: nowrap; }
+.md-heatmap-level-input { width: 56px; box-sizing: border-box; }
 .md-heatmap-color-field { margin-top: 2px; }
 .md-journal-library { margin: 0; font-size: 12px; color: var(--pdf-text-sub); }
 

@@ -12,10 +12,10 @@ import { readdir, unlink } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 
 import { downloadFont, fontStatus, installFont, readFont, removeFont } from '../fonts.js'
-import { detectEnvironment } from '../environment.js'
+import { detectEnvironment, resetPythonProbe } from '../environment.js'
 import { fail, isSameOrigin, readJson, sendBytes, sendJson } from '../http.js'
 import { chapterPdfPath } from '../pdf-source.js'
-import { downloadSizeLabel, installProgress, PYTHON_VERSION as TOOLKIT_PYTHON_VERSION } from '../python-install.js'
+import { downloadSizeLabel, installPipPackages, installProgress, pipPackagesProgress, PYTHON_VERSION as TOOLKIT_PYTHON_VERSION } from '../python-install.js'
 import { cancelSplitJob, latestSplitJob, runningSplitJob, splitJobStatus, startSplitJob } from '../split-job.js'
 import { parseSplitRanges, splitConflicts, splitFilePrefix, splitOutputDir } from '../split-plan.js'
 import { installed, installTypst, TYPST_VERSION } from '../typst-install.js'
@@ -160,6 +160,36 @@ export function createEnvironmentRoutes(context) {
         // snapshot the panel polls, which is what a failed download looks like
         // from the browser.
         void installReadingToolkitNow().catch(() => {})
+        sendJson(response, 202, { ok: true, started: true })
+        return
+      },
+    },
+    {
+      // The two packages the bundled tools actually need, installed into a
+      // Python this machine already has: the small alternative to the 63 MB
+      // toolkit. Backgrounded like the toolkit install, polled through GET.
+      path: `${PREFIX}/pip-packages`,
+      async handler(request, response, url) {
+        if (request.method === 'GET') {
+          sendJson(response, 200, { ok: true, progress: pipPackagesProgress() })
+          return
+        }
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET 或 POST')
+          return
+        }
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        if (pipPackagesProgress().installing) {
+          sendJson(response, 202, { ok: true, started: false, installing: true })
+          return
+        }
+        // The failure lands in the progress snapshot the panel polls, so the
+        // request itself never has to sit through a pip download. A finished
+        // install also drops the cached "no Python" probe.
+        void installPipPackages().then(() => resetPythonProbe()).catch(() => {})
         sendJson(response, 202, { ok: true, started: true })
         return
       },

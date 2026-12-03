@@ -9,6 +9,7 @@
  */
 import { PLUGIN_VERSION } from '../config.js'
 import { detectEnvironment } from '../environment.js'
+import { findTypst } from '../engine.js'
 import { fail, sendJson } from '../http.js'
 import { chapterPdfPath } from '../pdf-source.js'
 import { readState } from '../stores/state.js'
@@ -55,7 +56,7 @@ export function createBootstrapRoutes(context) {
             target: { workspaceId: null, cwd: '' },
             // Read-only display value: the settings page shows it and never writes it.
             dataDir: config.dataDir,
-            environment: detectEnvironment(),
+            environment: { ...detectEnvironment(), typst: findTypst(config.toolsDir) !== '' },
             workspaces: typeof options.listWorkspaces === 'function' ? await options.listWorkspaces() : [],
             resumeRatio: typeof config.resumeRatio === 'number' ? config.resumeRatio : 0.85,
             pending: pending === undefined ? {} : await pending.list(),
@@ -128,7 +129,7 @@ export function createBootstrapRoutes(context) {
           target,
           // Read-only display value: the settings page shows it and never writes it.
           dataDir: config.dataDir,
-          environment: detectEnvironment(),
+          environment: { ...detectEnvironment(), typst: findTypst(config.toolsDir) !== '' },
           workspaces: typeof options.listWorkspaces === 'function' ? await options.listWorkspaces() : [],
           resumeRatio: typeof config.resumeRatio === 'number' ? config.resumeRatio : 0.85,
           pending: pending === undefined ? {} : await pending.list(),

@@ -54,7 +54,7 @@ export function safeArticleTitle(value) {
  * @returns {object} a ToolDefinition plus an `applies` predicate for registration.
  */
 export function createArticleTool(deps) {
-  const { config, renderMarkdown, typeset } = deps
+  const { config, renderMarkdown, typeset, titleOf } = deps
   const chapters = deps.chapters ?? createChapterLocator(deps)
 
   /**
@@ -81,6 +81,21 @@ export function createArticleTool(deps) {
     const title = proposed === ''
       ? safeArticleTitle(`${target.book.id} ${target.chapter.code} 长文`)
       : safeArticleTitle(proposed)
+    const wanted = args !== null && typeof args === 'object' && typeof args.layout === 'string' ? args.layout.trim() : ''
+    let layout = wanted === 'handout' ? 'handout' : 'article'
+    if (wanted === '') {
+      // 导读会话忘了带 layout 时不再悄悄退回读版式：会话标题里已经写着模式
+      // （`[书名 cNN] 导读`），用它兜底。显式传的 layout 仍然优先。
+      try {
+        const sessionTitle = typeof titleOf === 'function' ? await titleOf(sessionId) : ''
+        if (/导读|motivation note|guide/iu.test(String(sessionTitle ?? ''))) layout = 'handout'
+      } catch {
+        // 拿不到标题就按读版式：宁可版式普通，也不让 call 失败。
+      }
+    }
+    const heading = args !== null && typeof args === 'object' && typeof args.heading === 'string'
+      ? args.heading.trim()
+      : ''
     if (typeset.available === false) {
       const reason = typeset.reason === 'typst-missing'
         ? '设置里选的是 Typst，但没有找到可用的 Typst（%LOCALAPPDATA%\\dsh-pdf-workbench\\typst 或 MATH_DESK_TYPST）'
@@ -94,8 +109,20 @@ export function createArticleTool(deps) {
     const mdPath = join(dir, `${title}.md`)
     const pdfPath = join(dir, `${title}.pdf`)
     await writeFile(mdPath, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
+    const env = { ...(typeset.env ?? {}) }
+    if (layout === 'handout') {
+      // 04 习题版式：题头两行由本章元数据拼出来，正文的 H1 由转换器丢掉。
+      const line = `${target.book.id} · ${target.chapter.title}`
+      env.MATH_DESK_LAYOUT = 'handout'
+      env.MATH_DESK_HANDOUT_BOOKLINE = line
+      env.MATH_DESK_HANDOUT_HEADLINE = line
+      env.MATH_DESK_HANDOUT_TITLE = heading === '' ? title : heading
+    } else if (/^#[ \t]/.test(body)) {
+      // 读版：正文自带 `# 标题` 时，别再叠一个文件名标题（否则标题印两遍）。
+      env.MATH_DESK_NO_TITLE = '1'
+    }
     try {
-      await renderMarkdown(typeset.readingScript, mdPath, pdfPath, typeset.env ?? {})
+      await renderMarkdown(typeset.readingScript, mdPath, pdfPath, env)
     } catch (error) {
       // The Markdown is the article: keep it, but do not leave a missing PDF
       // looking like a success.
@@ -119,9 +146,10 @@ export function createArticleTool(deps) {
   const engineNote = typeset.available === false
     ? '当前设置的引擎不可用，调用会报错并提示安装。'
     : `当前排版引擎：${engineLabel}；由 设置 → 环境 的「PDF 排版引擎」决定（改后重启 DSH 生效）。`
+  const layoutNote = '版式：`article`（默认，读版：居中标题 + 小节）或 `handout`（04 习题版式：题头「书名 · 第X章 章名」+「第X章 导读」+ 编号节 + 页眉页码）。导读用 `handout`，导读会话即使不传 layout 也按 handout 排。'
   return {
     name: ARTICLE_TOOL_NAME,
-    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}长文档写完后调用一次；对话里只留「钩子 / 结论 / 文件」三行，不要贴全文。不要手写 tex 或反复生成预览图改版式。`,
+    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}长文档写完后调用一次；对话里只留「钩子 / 结论 / 文件」三行，不要贴全文。不要手写 tex 或反复生成预览图改版式。`,
     parameters: {
       type: 'object',
       properties: {
@@ -134,6 +162,16 @@ export function createArticleTool(deps) {
           type: 'string',
           maxLength: 120,
           description: '标题，用作产物文件名（例如「拉格朗日定理为什么重要」）。省略时用“书名 章号 长文”。',
+        },
+        layout: {
+          type: 'string',
+          enum: ['article', 'handout'],
+          description: '版式：article = 读版（默认）；handout = 04 习题版式（题头 + 编号节 + 页眉页码），导读用它。',
+        },
+        heading: {
+          type: 'string',
+          maxLength: 60,
+          description: 'handout 版式题头第二行，例如「第三章 导读」；省略时用标题。',
         },
       },
       required: ['markdown'],

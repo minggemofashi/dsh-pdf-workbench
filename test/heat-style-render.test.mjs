@@ -45,6 +45,7 @@ globalThis.Event = class Event {
 globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, days: { [dayKey(today)]: { minutes: 20, pomodoros: 1 } }, streakDays: 1 }) })
 
 const { HeatmapStyleField } = await import('../src/client/features/settings/dialog.js')
+const { HeatLevelField } = await import('../src/client/features/settings/dialog.js')
 const { StudyHeatmapCard } = await import('../src/client/features/heatmap/card.js')
 const { HeatmapDialog } = await import('../src/client/features/heatmap/dialog.js')
 const { bindLocale, en, zh } = await import('../src/client/shared/locale.js')
@@ -91,6 +92,17 @@ ok('the brightness, hex and RGB inputs render', customHtml.includes('md-color-sl
 ok('the quick-colour presets are offered', customHtml.includes('md-color-presets') && customHtml.includes(`aria-label="${zh.heatmapPaletteGreen}"`))
 ok('the chosen colour is shown in the preview and the hex field', customHtml.includes('#12ab34'))
 ok('custom is the pressed palette', /data-palette="[a-z]+"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-palette=/u.test(customHtml) === false && customHtml.includes('aria-pressed="true"'))
+
+/* ------------------------------------------------ Settings → level scale -- */
+
+const levelsHtml = render(createElement(HeatLevelField, { levels: [5, 15, 45, 90, 180], onChange: () => {} }))
+ok('the five cutoffs render', (levelsHtml.match(/md-heatmap-level-field/gu) || []).length === 5)
+ok('each cutoff shows its own value', ['5', '15', '45', '90', '180'].every(value => levelsHtml.includes(`value="${value}"`)))
+ok('the labels name levels 2-6', levelsHtml.includes(zh.heatmapLevelStart.replace('{n}', '2')) && levelsHtml.includes(zh.heatmapLevelStart.replace('{n}', '6')))
+ok('the row is Chinese copy, not raw keys', !levelsHtml.includes('heatmapLevelStart'))
+
+const levelsDefault = render(createElement(HeatLevelField, { onChange: () => {} }))
+ok('a missing scale falls back to 10/20/30/60/120', ['10', '20', '30', '60', '120'].every(value => levelsDefault.includes(`value="${value}"`)))
 
 /* ------------------------------------------------------- shelf heat card -- */
 

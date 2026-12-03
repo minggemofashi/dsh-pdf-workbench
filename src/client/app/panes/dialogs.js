@@ -145,6 +145,13 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         workspaces,
       } = paneProps
 
+      // `undefined` means "unknown" (the add-on list has not loaded, or the
+      // plugin manager is unavailable): only a known-false hides or offers.
+      const clockRow = Array.isArray(addons) ? addons.find(item => item.key === 'study-clock') : undefined
+      const clockInstalled = clockRow === undefined
+        ? undefined
+        : clockRow.installed !== false && clockRow.enabled !== false
+
       return h('div', { style: { display: 'contents' } },
         picker === null
           ? null
@@ -174,6 +181,14 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
           ? h(HeatmapDialog, {
             libraryId: activeLibraryId,
             libraryName,
+            // The pomodoro rows of the map come from the dsh-study-clock bundle;
+            // when it is absent the dialog offers the install instead.
+            clockInstalled,
+            onInstallClock: () => {
+              setHeatmapOpen(false)
+              setSettingsTab('addons')
+              setSettingsOpen(true)
+            },
             onClose: () => setHeatmapOpen(false),
           })
           : null,
@@ -405,6 +420,15 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             book: splitBook,
             libraryId: activeLibraryId,
             onClose: () => setSplitBook(null),
+            // Both dialogs are KitModal backdrops at z-index 90 and settings is
+            // rendered earlier, so the split panel has to close first or it
+            // would cover the page it just sent the user to. The cut plan lives
+            // in localStorage and comes back when the panel is reopened.
+            onOpenEnvSettings: () => {
+              setSplitBook(null)
+              setSettingsTab('env')
+              setSettingsOpen(true)
+            },
             onDone: async result => {
               const doneBook = splitBook
               // The split may have finished after the user switched libraries:

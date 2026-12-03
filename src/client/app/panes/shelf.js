@@ -41,7 +41,6 @@ import { h } from '../../shared/react.js'
         inlineError,
         librariesView,
         libraryName,
-        mathMode,
         narrow,
         notice,
         onDropFiles,
@@ -127,11 +126,6 @@ import { h } from '../../shared/react.js'
             },
               h('h1', { className: 'md-title' }, format('title')),
               h('p', { className: 'md-subtitle' }, format('subtitle')),
-              h('span', {
-                className: 'md-mode-pill',
-                'data-mode': mathMode ? 'math' : 'general',
-                title: format('workflowHint'),
-              }, format(mathMode ? 'modePillMath' : 'modePillGeneral'))
             ),
             h('div', { className: 'md-head-actions' },
               book === null ? null : h(KitButton, {

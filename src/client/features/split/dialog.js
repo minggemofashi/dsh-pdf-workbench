@@ -539,7 +539,6 @@ import { SPLIT_PREVIEW_WIDTH, SPLIT_THUMB_WIDTH, paintSplitThumb, splitThumbUrl 
           setJob(view)
           if (view === null) return
           if (view.state === 'done') finishJob(view)
-          else if (view.state === 'failed') setNote(format('splitJobFailed', { reason: view.error === '' ? 'split-failed' : view.error }))
           else if (view.state === 'cancelled') setNote(format('splitCancelDone'))
         } catch (error) {
           setNote(`${format('splitFailed')}：${errorText(error)}`)
@@ -901,7 +900,23 @@ import { SPLIT_PREVIEW_WIDTH, SPLIT_THUMB_WIDTH, paintSplitThumb, splitThumbUrl 
                       ? format('splitDoneFiles', { n: Number(job.total) || Number(job.done) || 0 })
                       : job.state === 'cancelled'
                         ? format('splitCancelDone')
-                        : format('splitJobFailed', { reason: job.error === '' ? 'split-failed' : job.error })),
+                        : job.code === 'env'
+                          // The Host could not start an interpreter at all: an
+                          // exit code tells the user nothing here.
+                          ? format('splitEnvMissing')
+                          : format('splitJobFailed', { reason: job.error === '' ? 'split-failed' : job.error })),
+                job.state === 'failed' && job.code === 'env'
+                  // The one action that fixes it, instead of a command to copy.
+                  ? h(React.Fragment, null,
+                    h('p', { className: 'md-shelf-sub' }, format('splitEnvHint')),
+                    h('div', { className: 'md-settings-row' },
+                      h(KitButton, {
+                        type: 'button', className: 'md-btn md-btn-small md-btn-primary',
+                        onClick: () => {
+                          if (typeof props.onOpenEnvSettings === 'function') props.onOpenEnvSettings()
+                        },
+                      }, format('splitEnvInstall'))))
+                  : null,
                 job.state === 'running'
                   ? h('p', { className: 'md-shelf-sub' }, format('splitElapsed', { n: elapsed }))
                   : null,

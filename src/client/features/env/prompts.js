@@ -1,13 +1,16 @@
 /**
  * The two explanatory dialogs the workbench raises: which environment a feature
- * needs (with download links), and how to pick the folder the catalog lives in.
+ * needs, and how to pick the folder the catalog lives in.
+ *
+ * Every install/download action the prompt used to offer as a link now goes to
+ * Settings → 环境 (or Settings → AI), which is the only place this plugin
+ * installs anything: one entry, one progress display, no command to copy.
  * @module dsh-pdf-workbench/client/features/env/prompts
  */
 
 import React from 'react'
 import { errorText } from '../../shared/api.js'
 import { KitButton, KitInput, KitModal } from '../../shared/kit.js'
-import { PYTHON_URL, TEXLIVE_URL } from '../../shared/links.js'
 import { format, translate } from '../../shared/locale.js'
 import { h, useState } from '../../shared/react.js'
 
@@ -24,22 +27,23 @@ import { h, useState } from '../../shared/react.js'
     function EnvPrompt(props) {
       const kind = props.kind
       const python = props.envTools === undefined || props.envTools.python !== true
-      const tex = (kind === 'render' || kind === 'translate' || kind === 'translate-model') && (props.envTools === undefined || props.envTools.tex !== true)
-      // Translation no longer needs the DeepSeek key: page images go through the
-      // Host model channel, so what can be missing is an image-capable model.
+      // Generated PDFs need *an* engine, not specifically TeX: Typst (≈21 MB) is
+      // the default and LaTeX (≈5 GB, better maths and CJK breaking) is the
+      // opt-in. Translation runs on the same pair, so it is not a TeX gate.
+      const engine = (kind === 'render' || kind === 'translate' || kind === 'translate-model')
+        && (props.envTools === undefined || (props.envTools.tex !== true && props.envTools.typst !== true))
+      // Page-image translation needs a model that can read images, not a key.
       const model = kind === 'translate-model'
       const needs = [
         python ? format('envNeedPython') : '',
-        tex ? format('envNeedTex') : '',
+        engine ? format('envNeedEngine') : '',
         model ? format('envNeedTranslateModel') : '',
       ].filter(Boolean)
       const useKey = kind === 'render' ? 'envUseRender' : kind === 'export' ? 'envUseExport' : 'envUseTranslate'
-      const open = url => {
-        try {
-          window.open(url, '_blank', 'noopener')
-        } catch {
-          // popup blocked
-        }
+      // One destination per prompt: the AI tab for a missing model, the
+      // environment tab for everything else.
+      const goToSettings = () => {
+        if (typeof props.onOpenSettings === 'function') props.onOpenSettings()
       }
       return h(KitModal, {
         title: format('envPromptTitle'),
@@ -50,26 +54,10 @@ import { h, useState } from '../../shared/react.js'
         })),
         footer: [
           h(KitButton, { key: 'back', variant: 'outline', onClick: props.onClose }, format('envPromptBack')),
-          python ? h(KitButton, {
-            key: 'python', variant: 'outline',
-            onClick: () => open(PYTHON_URL),
-          }, format('envPromptDownloadPython')) : null,
-          python ? h(KitButton, {
-            key: 'toolkit', variant: 'primary',
-            onClick: () => {
-              if (typeof props.onOpenSettings === 'function') props.onOpenSettings()
-            },
-          }, format('envPromptToolkit')) : null,
-          tex ? h(KitButton, {
-            key: 'tex', variant: 'outline',
-            onClick: () => open(TEXLIVE_URL),
-          }, format('envPromptDownloadTex')) : null,
-          model ? h(KitButton, {
-            key: 'model', variant: python ? 'outline' : 'primary',
-            onClick: () => {
-              if (typeof props.onOpenSettings === 'function') props.onOpenSettings()
-            },
-          }, format('envPromptAiModels')) : null,
+          h(KitButton, {
+            key: 'go', variant: 'primary',
+            onClick: goToSettings,
+          }, format(model ? 'envPromptAiModels' : 'envPromptGo')),
         ],
       })
     }

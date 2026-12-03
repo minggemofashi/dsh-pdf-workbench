@@ -9,10 +9,10 @@ error/hint state. A tab only changes what its own rows show.
  */
 
 import React from 'react'
-import { EngineRow, EnvLights, PipPackagesRow, ToolkitRow, TypesetRow, useEngineStatus, useToolkitStatus } from '../env/env.js'
+import { EngineRow, EnvLights, PipPackagesRow, ToolkitRow, TypesetRow, useEngineStatus, usePipPackages, useToolkitStatus } from '../env/env.js'
 import { ClockPane } from './clock.js'
 import { SplitStart } from '../split/start.js'
-import { SETTINGS_TABS } from './tabs.js'
+import { DEFAULT_SETTINGS_TAB, SETTINGS_TABS } from './tabs.js'
 import { PressurePad } from '../ink/pressure.js'
 import { Shelf } from '../shelf/shelf.js'
 import { ENDPOINT, errorText, request } from '../../shared/api.js'
@@ -21,7 +21,7 @@ import { normalizeHex } from '../../shared/color.js'
 import { HEAT_PALETTES, HEAT_PALETTE_IDS, heatBaseColor } from '../../shared/heat.js'
 import { useHostUi } from '../../shared/host-ui.js'
 import { KitButton, KitInput, KitModal } from '../../shared/kit.js'
-import { GITHUB_URL, TEXLIVE_URL } from '../../shared/links.js'
+import { GITHUB_URL, PYTHON_URL, TEXLIVE_URL } from '../../shared/links.js'
 import { format, translate } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } from '../../shared/storage-keys.js'
@@ -49,6 +49,39 @@ import {
      * @param {{ style?: { label?: string, palette?: string, customColor?: string }, onChange: Function }} props - the library's style and its writer.
      * @returns {import('react').ReactElement} the row.
      */
+    /**
+     * The five level cutoffs (levels 2-6 start, in minutes). Level 1 starts at
+     * one minute and the store keeps the list strictly ascending, so the row
+     * only has to hand the edited array back.
+     * @param {{ levels?: number[], onChange: Function }} props - the stored cutoffs and the style writer.
+     * @returns {import('react').ReactElement} the row.
+     */
+    function HeatLevelField(props) {
+      const levels = Array.isArray(props.levels) && props.levels.length === 5
+        ? props.levels
+        : [10, 20, 30, 60, 120]
+      const setLevel = (index, raw) => {
+        const minutes = Math.round(Number(String(raw).trim()))
+        if (!Number.isFinite(minutes) || minutes < 1) return
+        const next = levels.slice()
+        next[index] = Math.min(43200, minutes)
+        props.onChange({ levels: next })
+      }
+      return h('div', { className: 'md-heatmap-levels' }, levels.map((minutes, index) => h('label', {
+        key: index,
+        className: 'md-heatmap-level-field',
+        title: format('heatmapLevelStart', { n: index + 2 }),
+      },
+        h('span', { className: 'md-heatmap-level-label' }, format('heatmapLevelStart', { n: index + 2 })),
+        h(KitInput, {
+          className: 'md-settings-input md-heatmap-level-input',
+          value: String(minutes),
+          inputMode: 'numeric',
+          'aria-label': format('heatmapLevelStart', { n: index + 2 }),
+          onChange: value => setLevel(index, value),
+        }))))
+    }
+
     function HeatmapStyleField(props) {
       const style = props.style ?? { label: '', palette: 'default', customColor: '' }
       const paletteLabel = id => format(HEATMAP_PALETTE_LABELS[id] ?? 'heatmapPaletteDefault')
@@ -126,9 +159,19 @@ import {
       // one shared state each, so a running install is not polled twice.
       const engine = useEngineStatus()
       const toolkit = useToolkitStatus(props.onToolkitReady)
+      const pipPackages = usePipPackages(props.onToolkitReady)
+      // The pomodoro tab belongs to the separate `dsh-study-clock` bundle: with
+      // that bundle missing or disabled the tab would offer settings nothing
+      // reads, so it is hidden instead. An unknown state (`null`) keeps it.
+      const clockAddon = Array.isArray(props.addons) ? props.addons.find(row => row.key === 'study-clock') : undefined
+      const clockTab = clockAddon === undefined || (clockAddon.installed !== false && clockAddon.enabled !== false)
       // The dialog is paged: reading switches, the keyboard table, the toolchain
       // check, and the about/update row. Tabs keep it from becoming a long scroll.
-      const [tab, setTab] = useState(props.initialTab ?? 'reading')
+      const [tab, setTab] = useState(() => {
+        const wanted = props.initialTab ?? DEFAULT_SETTINGS_TAB
+        // A caller (the pomodoro capsule) may ask for a tab that is not drawn.
+        return wanted === 'clock' && !clockTab ? DEFAULT_SETTINGS_TAB : wanted
+      })
       const [pageCacheLimit, setPageCacheLimit] = useState(() => readPageCacheLimit())
       // Same value the import dialog's "remember" checkbox writes; the row here
       // is how the user gets the question back.
@@ -764,6 +807,12 @@ import {
         }
       }
       const tabs = SETTINGS_TABS.map(item => ({ id: item.id, label: format(item.labelKey) }))
+        .filter(item => item.id !== 'clock' || clockTab)
+      // The add-on list can arrive after the dialog opened, or the bundle can be
+      // disabled from this very page: never leave the pane on a hidden tab.
+      useEffect(() => {
+        if (!clockTab && tab === 'clock') setTab(DEFAULT_SETTINGS_TAB)
+      }, [clockTab, tab])
       const reading = h(React.Fragment, null,
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('settingsFeatures')),
@@ -902,6 +951,11 @@ import {
         next[level - 1] = value
         props.onHeatmapStyle({ emojis: next })
       }
+      // 五条档位分界线（2-6 级各自的起点，分钟）。第 1 级固定从 1 分钟算起；
+      // 写入时由 shared/heat.js 的 normalizeHeatLevels 保证严格递增。
+      const heatmapLevels = Array.isArray(heatmapStyle.levels) && heatmapStyle.levels.length === 5
+        ? heatmapStyle.levels
+        : [10, 20, 30, 60, 120]
       const libraryPane = h(React.Fragment, null,
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('settingsShelfHeading')),
@@ -933,6 +987,10 @@ import {
                 onChange: value => setHeatmapEmoji(level, value),
               }))))),
           h('p', { className: 'md-shelf-sub' }, format('settingsShelfEmojisHint')),
+          h('div', { className: 'md-settings-row md-heatmap-level-row' },
+            h('span', { title: format('settingsHeatLevelsHint') }, format('settingsHeatLevels')),
+            h(HeatLevelField, { levels: heatmapLevels, onChange: props.onHeatmapStyle })),
+          h('p', { className: 'md-shelf-sub' }, format('settingsHeatLevelsHint')),
           h(HeatmapStyleField, { style: heatmapStyle, onChange: props.onHeatmapStyle }),
           h('div', { className: 'md-settings-row' },
             h('span', { title: format('settingsShelfShowHiddenHint') }, format('settingsShelfShowHidden')),
@@ -1111,14 +1169,31 @@ import {
           }),
           h('div', { className: 'md-settings-row' },
             h('span', null, `${format('envPython')}：${envTools.python ? format('envOn') : format('envOff')}（${format('envPythonSize')}）`),
-            envTools.python ? null : h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: () => openLink('https://www.python.org/downloads/windows/') }, format('envDownload'))
+            // This button used to be labelled with `envDownload` — it read
+            // "下载 TeX Live（约 5 GB）" and opened python.org. The action that
+            // actually fixes a missing interpreter is the toolkit right below;
+            // the official installer stays as the small, explicit alternative
+            // for people who would rather own their Python.
+            envTools.python ? null : h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small',
+              disabled: toolkit.busy === true || toolkit.installing === true,
+              onClick: toolkit.start,
+            }, format('envToolkitInstallSize', {
+              size: toolkit.info !== null && toolkit.info !== undefined && typeof toolkit.info.size === 'string' && toolkit.info.size !== ''
+                ? toolkit.info.size
+                : '63 MB',
+            })),
+            envTools.python ? null : h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+              onClick: () => openLink(PYTHON_URL),
+            }, `${format('envPromptDownloadPython')}（${format('envPythonSize')}）`)
           ),
           // The one-click path: portable Python + PyMuPDF + Pillow. The pip row
           // below stays as the manual exit for machines where it cannot run.
           h(ToolkitRow, { state: toolkit }),
           // The two pip packages every bundled tool needs (split, text, raster,
-          // overlay): same row as the library page, with the command to copy.
-          h(PipPackagesRow),
+          // overlay): one click into the Python already on PATH.
+          h(PipPackagesRow, { state: pipPackages, onInstallToolkit: toolkit.start }),
           h('div', { className: 'md-settings-row' },
             h('span', null, `${format('envTex')}：${envTools.tex ? format('envOn') : format('envOff')}（${format('envTexSize')}）`),
             envTools.tex ? null : h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: () => openLink(TEXLIVE_URL) }, format('envDownload'))
@@ -1889,6 +1964,7 @@ import {
     }
 
 export {
+  HeatLevelField,
   HeatmapStyleField,
   SettingsDialog,
 }

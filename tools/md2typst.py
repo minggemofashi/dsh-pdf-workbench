@@ -150,6 +150,14 @@ def typst_string(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def typst_content(text):
+    """一段纯文本放进 `[...]` 内容块的转义（题头用；字符串会带引号）。"""
+    out = text.replace("\\", "\\\\")
+    for char in ("#", "$", "[", "]", "_", "*", "`", "<", ">", "@", "~", "/"):
+        out = out.replace(char, "\\" + char)
+    return out
+
+
 def preamble():
     """Typst 文档设置，对应 md2tex 的 PREAMBLE（观感逐项对齐）。"""
     width, height = paper_size()
@@ -199,6 +207,116 @@ def preamble():
         ")[#text(size: 0.9em, it)]",
         "#show math.equation.where(block: true): set block(above: 0.8em, below: 0.8em)",
         "#show table: set text(size: 0.95em)",
+    ]
+    return "\n".join(lines)
+
+
+def handout_preamble():
+    """04 版式（`规范/04_习题PDF格式.md` 第 8 节）：题头、页眉页码、编号节。
+
+    和 `preamble()` 一样是读版 PDF 的另一套外壳；`MATH_DESK_LAYOUT=handout`
+    时由 article_pdf 选中，题头文字来自 `MATH_DESK_HANDOUT_*`。
+    """
+    def env(name):
+        return typst_content(os.environ.get(name, "").strip())
+
+    source = os.environ.get("MATH_DESK_HANDOUT_SOURCE", "").strip()
+    summary = os.environ.get("MATH_DESK_HANDOUT_SUMMARY", "").strip()
+    title_note = []
+    if source != "" or summary != "":
+        title_note = [
+            "  #v(8pt)",
+            "  #text(size: 9pt, fill: dk)[%s#h(1.4em)|#h(1.4em)%s] \\" % (env("MATH_DESK_HANDOUT_SOURCE"), env("MATH_DESK_HANDOUT_SUMMARY")),
+        ]
+    lines = [
+        "// 由 tools/md2typst.py 生成（04 版式：导读 / 长文）。",
+        "#let acc = rgb(\"#1c345e\")",
+        "#let soft = rgb(\"#f4f4f1\")",
+        "#let ln = rgb(\"#afafaf\")",
+        "#let dk = rgb(\"#5a5a5a\")",
+        "#let bodyfont = (\"SimSun\", \"Microsoft YaHei\")",
+        "#let headfont = (\"SimHei\", \"Microsoft YaHei\")",
+        "#let bookline = [%s]" % env("MATH_DESK_HANDOUT_BOOKLINE"),
+        "#let headline = [%s]" % env("MATH_DESK_HANDOUT_HEADLINE"),
+        "#let setname = [%s]" % env("MATH_DESK_HANDOUT_TITLE"),
+        "#set page(",
+        "  paper: \"a4\",",
+        "  margin: (left: 2.35cm, right: 2.35cm, top: 2.75cm, bottom: 2.3cm),",
+        "  header: context {",
+        "    if counter(page).get().first() == 1 { return }",
+        "    set text(size: 9pt, fill: dk, font: bodyfont)",
+        "    grid(columns: (1fr, auto), align: (left, right), bookline, setname)",
+        "    v(-3pt)",
+        "    line(length: 100%, stroke: 0.4pt + ln)",
+        "  },",
+        "  footer: context {",
+        "    set text(size: 9pt, fill: dk, font: bodyfont)",
+        "    align(center, counter(page).display(\"1\"))",
+        "  },",
+        ")",
+        "#set text(font: bodyfont, size: 11pt, lang: \"zh\", region: \"cn\")",
+        "#set par(",
+        "  justify: true,",
+        "  leading: 0.55em,",
+        "  spacing: 0.5em,",
+        "  first-line-indent: (amount: 2em, all: true),",
+        ")",
+        "#set math.equation(numbering: none)",
+        "#set heading(numbering: \"1\")",
+        "#show heading.where(level: 1): it => context {",
+        "  let num = if it.numbering != none {",
+        "    numbering(it.numbering, ..counter(heading).get())",
+        "  }",
+        "  block(",
+        "    above: 1.15em,",
+        "    below: 0.55em,",
+        "    {",
+        "      text(font: headfont, size: 13.2pt, fill: acc)[#num#h(0.75em)#it.body]",
+        "      v(-0.15em)",
+        "      line(length: 100%, stroke: 0.4pt + ln)",
+        "    },",
+        "  )",
+        "}",
+        "#show heading.where(level: 2): it => block(above: 1em, below: 0.5em)[#text(font: headfont, size: 12pt, it.body)]",
+        "#let prf(body) = block(above: 0.5em, below: 0.7em)[",
+        "  #text(font: headfont)[证明]#h(0.8em)#body#h(1fr)#box[□]",
+        "]",
+        "#let sol(body) = block(above: 0.5em, below: 0.7em)[",
+        "  #text(font: headfont)[解]#h(0.8em)#body",
+        "]",
+        "#let note(body) = block(above: 0.5em, below: 0.3em)[",
+        "  #text(font: headfont, fill: acc)[说明]#h(0.8em)#body",
+        "]",
+        "#let stmt(body) = block(",
+        "  width: 100%,",
+        "  fill: soft,",
+        "  inset: (left: 9.5pt, right: 7pt, top: 5pt, bottom: 5pt),",
+        "  stroke: (left: 2.2pt + acc),",
+        "  radius: 1.2pt,",
+        "  above: 4pt,",
+        "  below: 7pt,",
+        "  body,",
+        ")",
+        "#let aside(body) = block(",
+        "  width: 100%,",
+        "  fill: soft,",
+        "  inset: (left: 9.5pt, right: 7pt, top: 5pt, bottom: 5pt),",
+        "  stroke: (left: 2.2pt + ln),",
+        "  radius: 1.2pt,",
+        "  above: 5pt,",
+        "  below: 6pt,",
+        "  body,",
+        ")",
+        "// ===== 题头 =====",
+        "#align(center)[",
+        "  #text(size: 9pt, fill: dk)[#headline] \\",
+        "  #v(7pt)",
+        "  #text(size: 17.5pt, weight: \"bold\", font: headfont)[#setname] \\",
+    ] + title_note + [
+        "]",
+        "#v(-1pt)",
+        "#line(length: 100%, stroke: 1.1pt + acc)",
+        "#v(3pt)",
     ]
     return "\n".join(lines)
 
@@ -421,26 +539,31 @@ def render_inline(text, line, depth=0, plain=False):
             )
             out.append(piece)
             continue
-        # 强调只认「内容里没有同类记号、首尾不是空白」的成对标记（和 md2tex
-        # 的正则、Typst 的强调边界都一致）：`***粗斜体***`、`2*3*4` 这类含糊
-        # 写法宁可原样转义，也不要让一个落单的 `*` 去段落末尾找配对——那会生成
-        # 无法编译的 markup，或者把半段话变成斜体。
+        # 强调只认「内容里没有同类记号、去掉首尾空白后非空」的成对标记（和
+        # md2tex 的正则、Typst 的强调边界都一致）：`***粗斜体***`、`2*3*4`
+        # 这类含糊写法宁可原样转义，也不要让一个落单的 `*` 去段落末尾找配对。
+        # 模型常把空格写进标记里（`** 文字 **`）：空格留在外面、内容加粗，
+        # 这样标记会被吃掉，而不是漏成字面 `**`。
         if not plain and depth == 0 and text.startswith("**", index):
             end = text.find("**", index + 2)
-            if end > index + 2 and "*" not in text[index + 2:end] \
-                    and not text[index + 2].isspace() and not text[end - 1].isspace():
+            inner_raw = text[index + 2:end] if end > index + 2 else ""
+            if end > index + 2 and "*" not in inner_raw and inner_raw.strip() != "":
                 flush()
-                inner = render_inline(text[index + 2:end], line, depth + 1, plain)
-                out.append("*" + inner + "*")
+                lead = " " if inner_raw[:1].isspace() else ""
+                trail = " " if inner_raw[-1:].isspace() else ""
+                inner = render_inline(inner_raw.strip(), line, depth + 1, plain)
+                out.append(lead + "*" + inner + "*" + trail)
                 index = end + 2
                 continue
         if not plain and depth == 0 and text.startswith("__", index):
             end = text.find("__", index + 2)
-            if end > index + 2 and "_" not in text[index + 2:end] \
-                    and not text[index + 2].isspace() and not text[end - 1].isspace():
+            inner_raw = text[index + 2:end] if end > index + 2 else ""
+            if end > index + 2 and "_" not in inner_raw and inner_raw.strip() != "":
                 flush()
-                inner = render_inline(text[index + 2:end], line, depth + 1, plain)
-                out.append("*" + inner + "*")
+                lead = " " if inner_raw[:1].isspace() else ""
+                trail = " " if inner_raw[-1:].isspace() else ""
+                inner = render_inline(inner_raw.strip(), line, depth + 1, plain)
+                out.append(lead + "*" + inner + "*" + trail)
                 index = end + 2
                 continue
         if not plain and depth == 0 and char == "*":
@@ -698,7 +821,7 @@ def add_list_item(levels, lines, indent_text, marker, item, line, plain=False):
     lines.append("  " * depth + ("+" if kind == "ol" else "-") + " " + text_block(item, line, plain))
 
 
-def render_blocks(tokens, plain=False):
+def render_blocks(tokens, plain=False, layout="article"):
     out = []
     paragraph = []
     paragraph_line = 0
@@ -767,7 +890,12 @@ def render_blocks(tokens, plain=False):
             flush_paragraph()
             flush_list()
             # md2tex 的层级映射：`#`/`##` 都是 section，`###` 起往下才细分。
-            level = min(max(len(heading.group(1)) - 1, 1), 3)
+            marks = len(heading.group(1))
+            if layout == "handout":
+                # 04 版式：`##` 是编号节，`###` 起降级。
+                level = 1 if marks <= 2 else min(marks - 1, 3)
+            else:
+                level = min(max(marks - 1, 1), 3)
             out.append("=" * level + " " + text_block(heading.group(2).strip(), line, plain))
             index += 1
             continue
@@ -819,12 +947,18 @@ def title_block(title, plain=False):
     )
 
 
-def convert(markdown, plain=False):
+def convert(markdown, plain=False, layout="article"):
     """markdown 全文 -> Typst 正文（不含文档设置）。"""
-    return render_blocks(tokenize(markdown.split("\n")), plain)
+    return render_blocks(tokenize(markdown.split("\n")), plain, layout)
 
 
-def build_document(markdown, title, plain=False):
+def build_document(markdown, title, plain=False, layout="article"):
+    if layout == "handout":
+        pieces = [handout_preamble()]
+        body = convert(_strip_leading_h1(markdown), plain, "handout").strip()
+        if body:
+            pieces.append(body)
+        return "\n\n".join(pieces) + "\n"
     pieces = [preamble()]
     if title.strip():
         pieces.append(title_block(title, plain))
@@ -832,6 +966,18 @@ def build_document(markdown, title, plain=False):
     if body:
         pieces.append(body)
     return "\n\n".join(pieces) + "\n"
+
+
+def _strip_leading_h1(markdown):
+    """04 版式自带题头：文首的 `# 标题` 是题目，不重复排。"""
+    lines = markdown.split("\n")
+    for index, line in enumerate(lines):
+        if line.strip() == "":
+            continue
+        if re.match(r"^#\s", line):
+            del lines[index]
+        break
+    return "\n".join(lines)
 
 
 def write_typ(path, document):
@@ -870,9 +1016,10 @@ def render(src, out_path, title):
     SOURCE_DIR = os.path.dirname(os.path.abspath(src))
     MEDIA_DIR = work
     typ_path = os.path.join(work, "doc.typ")
+    layout = "handout" if os.environ.get("MATH_DESK_LAYOUT", "").strip().lower() == "handout" else "article"
     try:
         try:
-            compile_document(typ_path, work, target, build_document(markdown, title))
+            compile_document(typ_path, work, target, build_document(markdown, title, layout=layout))
         except SystemExit as first:
             if not typst_runtime.typst_available():
                 # 没装 typst 不是排版问题：把安装提示原样抛出去，不重试。
@@ -882,7 +1029,7 @@ def render(src, out_path, title):
                 % str(first).replace("\n", " ")[:200]
             )
             try:
-                compile_document(typ_path, work, target, build_document(markdown, title, plain=True))
+                compile_document(typ_path, work, target, build_document(markdown, title, plain=True, layout=layout))
             except SystemExit as second:
                 # 去强调救不回来，说明坏在数学：某个公式转换“成功”了却不是合法
                 # Typst（例如无底数的 ^、转错的定界符）。最后一招是把所有公式退回
@@ -894,7 +1041,7 @@ def render(src, out_path, title):
                 RAW_MATH["on"] = True
                 RAW_MATH["count"] = 0
                 try:
-                    compile_document(typ_path, work, target, build_document(markdown, title, plain=True))
+                    compile_document(typ_path, work, target, build_document(markdown, title, plain=True, layout=layout))
                 finally:
                     RAW_MATH["on"] = False
                 if RAW_MATH["count"]:

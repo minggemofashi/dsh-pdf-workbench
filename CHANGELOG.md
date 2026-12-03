@@ -2,6 +2,21 @@
 
 版本号与 git tag、分发包文件名保持一致。每条一行说清“改了什么、为什么”。
 
+## v1.7.1（2026-12-03）
+
+这一版没有新功能，只修「第一次装进虚拟机、按真实使用走一遍」暴露出来的交互问题。来回看，多数是**文案或提示替代码设了限制**，所以先定位再改，不做表面遮掩。
+
+- **添加书库不再要求 `分片` / `整本`**：旧提示写「选择一个包含「分片」或「整本」的目录」，但 `loadCatalog` 本来就允许空文件夹（根目录可读即可），也会把库根里的 PDF 当成整本列出。现在按真实行为提示「选择一个文件夹作为存放书籍的库，里面有没有 PDF 均可」，说明书第 1 步同步；空库时重复渲染两遍的那句提示也删掉了。
+- **拆分失败说清是缺环境**：Windows 上 `python` 若是应用执行别名（存根）或 `py` 后面没有 Python，子进程会「spawn 成功、退出 9009」，旧代码只在 `ENOENT` 时换候选，于是把 9009 原样丢给用户，还重复显示两遍。现在 9009/127/`ENOENT` 都视为该解释器不可用并换下一个；全部不可用才置 `code: 'env'`，界面只出一句「缺少运行环境：拆分要用 Python 与 PyMuPDF。」并给「去安装运行环境」按钮（关拆分面板 → 设置 → 环境；拆点存在 localStorage，重开自动恢复）。
+- **PyMuPDF/Pillow 一键安装**：设置 → 环境 与选择书库页共用一行，新增 `GET/POST /pdfdesk/pip-packages`。点「装到本机 Python（约 30 MB）」由 Host 在后台跑 pip（候选链同各工具，`--user` 兜底全局权限失败，装完 `import fitz, PIL` 自检），显示进度与失败原因；原命令降到折叠区，只留给离线场景。修掉同一行按钮文案错用 `envDownload`（写成「下载 TeX Live（约 5 GB）」、点开却是 python.org）的问题。
+- **排版默认改为 Typst**：自动 = 有 Typst 用 Typst（约 21 MB），没有才回退 LaTeX（约 5 GB，公式与中文断行质量更好，仍可在设置里显式选）；两种都没装时文案直接给两个选项与体积。连带修掉「只装 Typst 的机器被判成排版不可用」——`canRender` 原本要求 `envTools.tex`，现改为 Typst 或 TeX 任一，bootstrap 的 `environment` 也补了 `typst` 字段。
+- **缺环境的弹窗统一出口**：翻译走的是 `resolveTypeset`（Typst 优先），旧弹窗却把 TeX Live 列为翻译必需并只给一个 5 GB 下载。现在需求写成「排版引擎（Typst 约 21 MB，推荐；TeX Live 约 5 GB，质量优先）」，Python.org / TeX Live 等外链按钮全部撤掉，只留「返回」与「去环境面板」（缺模型时去 AI 页）。
+- **没装番茄钟就不显示番茄钟设置**：番茄钟是独立包 `dsh-study-clock`，以前没装也能翻到一整页没人读的选项。现在按 `addons` 的 `installed`/`enabled` 在渲染期过滤「番茄钟」页签（状态未知时保留），当前页签被隐藏时回落到「阅读」；热力图图例行在未安装时给「安装番茄钟」，直达 设置 → 附属功能。
+- **「Python 3：已就绪」不再撒谎**：Windows 自带 `python.exe` / `py.exe` 的应用执行别名，没装 Python 时它们也存在，一跑就退出 9009 并打印英文提示；旧检测只做 `accessSync` 存在性判断，于是面板显示「已就绪」、工具却全失败（虚拟机实测）。现在检测真的跑一次 `import sys`，结果缓存 60 秒，装完包立即清缓存。
+- **没有 Python 时给两条路，不再甩英文报错**：点「装到本机 Python」若只找到别名存根，不再显示 `py：Python was not found…`，而是「这台机器没有能用的 Python」，并给两个按钮——「改用阅读工具包（约 63 MB）」（自带运行时，一步到位）与「下载 Python（约 25 MB）」（python.org，装完回来只装两个包）。设置 → 环境 与选择书库页的环境卡片都有。
+- **修掉 Python 行按钮张冠李戴**：Python 行/卡片的按钮以前复用 `envDownload`，写着「下载 TeX Live（约 5 GB）」却打开 python.org；现在主按钮是「安装阅读工具包」，次按钮是「下载 Python（约 25 MB）」。
+- 内部：新增 1 条路由 `/pdfdesk/pip-packages`（endpoints 94 → 95，routes 109 → 110）；拆分 job payload 新增 `code`（加法字段）；bootstrap `environment` 新增 `typst`；`environment.js` 新增 `resetPythonProbe()`，`installPipPackages()` 区分 `no-python` 与 `pip-failed`；locale 只增键（zh 1332 → 1346 / en 1330 → 1344）。仓库九条架构测试、`arch-snapshot`、`client-build`、`check-keys`、`check-deps` 全 0；`client.js` 重建 1614.3 KB。
+
 ## v1.7.0（2026-12-03）
 
 - **书 id 修复**：在插件外改名（分片目录名或章文件名）后，书架归属、上次阅读位置、会话关联、书签/产物目录与浏览器里的墨迹记录会跟着归位——设置 → 数据新增「书 id 修复」，按拆分器写在 `缓存/重命名记录/` 的账本保守匹配，认不准就只报告，改前自动备份到 `~/.dsh/pdfdesk/backup/`。

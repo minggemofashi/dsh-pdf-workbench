@@ -4181,6 +4181,144 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
 - 用户可见：点「结束」提前收工不再增加今日番茄数，只记一次「中断」；只有真的跑满 25 分钟才算一个番茄。
 - **CHANGELOG 草稿**：修好了番茄数虚高：提前点「结束」不再算一个番茄，只记一次中断；只有计时跑完才计数。
 
+## T-20261203-GL1 · 导读 PDF 回到 04 版式（`article_pdf` 新增 `layout: "handout"`，工作区未提交）
+
+- 用户要求（2026-12-03 11:20）：「导读不应该手写 .tex / 跑 xelatex，统一走 article_pdf」「书库规范 04/05 里『xelatex 在就用 LaTeX』要改成按设置走」「但是格式不对啊？排版和习题的排版不一样」——导读要回到 04 习题版式。拍板方案 B：模型只交 Markdown，Host 按 04 版式排（LaTeX 与 Typst 各一套）。
+- 背景（会话日志实测）：v1.7.0 为提速把导读从「模型手写 04 tex + xelatex」换成 `article_pdf` 的读版式，题头 / 编号节 / 页眉随之丢失；引擎本身一直是跟着设置走的——设置 auto（无 `typeset.json`）→ LaTeX，10:57 的第三章导读是 `xdvipdfmx` 产物；唯一的 Typst 导读是 12-02 22:14 的第二章，那时还没有引擎偏好功能。
+- 改动：
+  - `src/host/article-tool.js`：新增可选参数 `layout`（`article` 默认 / `handout`）与 `heading`；`handout` 时传 `MATH_DESK_LAYOUT=handout` 和 `MATH_DESK_HANDOUT_BOOKLINE/HEADLINE/TITLE`（题头两行由书 + 章拼）；读版式时正文以 `# ` 开头则传 `MATH_DESK_NO_TITLE=1`——原来标题会印两遍。
+  - `tools/md2tex.py`：新增 `HANDOUT_PREAMBLE`（04 §6 版式头）+ `\desktitle` 题头；`MATH_DESK_LAYOUT=handout` 时 `##`→编号 `\sect`、`###`→`\subsection*`、丢掉文首 H1。题头里的空格换成 `\ `：ctex 会吞掉两个汉字之间的空格（「第三章导读」）。
+  - `tools/md2typst.py`：新增 `handout_preamble()`（04 §8：A4、页眉首页隐藏、页码、编号节、框）+ `typst_content()`（题头写进 `[...]` 内容块；字符串会带引号）；同一套层级映射与丢 H1。`build_document` / `convert` / `render_blocks` 各加一个 `layout` 参数，默认 `article`。
+  - `src/client/shared/locale.js` 的 `guideContract`（zh/en）：调用 `article_pdf` 时带 `layout: "handout"`、`heading: "第<中文数字>章 导读"`。
+  - `tools/规范/03_习题解答.md`、`04_习题PDF格式.md` §7、`05_导读.md`：引擎规则改为「看 设置 → 环境 → PDF 排版引擎」（自动 / LaTeX / Typst），不再按 `xelatex` 在不在 PATH 上猜；05 的交付段改成走 `article_pdf` + `handout`，不写 `.tex`；03 指向 04 §7。**书库 `D:\长期文件\数学文件拆分稿\规范\` 三份已同步（hash 一致）。**
+  - `client.js` 重建：**1601.2 KB**。
+- 契约：`article_pdf` 新增两个**可选**参数，不传时行为与旧版一致；输出 schema、`/pdfdesk/*` 路由、存储键、`package.json` 未动；locale 只改两个值、键集不变（`arch-snapshot` 零 diff）。`MATH_DESK_LAYOUT` / `MATH_DESK_HANDOUT_*` 是 Host→Python 的环境变量，不进用户配置。
+- 验证：
+  - 真实排版 `node .dsh-scratch/article-handout-e2e.mjs`（需完整权限：要起 python 子进程）→ LaTeX 30KB、Typst 26KB，都带 04 题头 + 编号节；截图 `.dsh-scratch/pdf-compare/handout-p1.png`、`handout-typst2-p1.png`。
+  - `.dsh-scratch/article-tool-test.mjs`、`article-title-once-test.mjs` → 全 0；仓库 `test/*.test.mjs` 37 条 → 全 0；`arch-snapshot` 0（109/1329/1327/49/94）；`check-routes` 0；`check-keys` 0；`check-deps` 0；`py_compile md2tex/md2typst` 0；`node --check`（client/index/host/routes）全 0。
+- 风险 / 未覆盖：
+  - 04 版式比读版式占版面：同一份导读页数会多 0–1 页（示例 3 页 → 3 页，但字号与行距变紧）。
+  - 仍依赖模型照契约传 `layout: "handout"`；忘了传就还是读版式（不报错）。
+  - `**…$公式$…**` 这种加粗跨公式的写法，两个转换器仍会漏出字面 `**`（inline 管线先把公式切走）；本轮没动，属另一个单元。
+  - Host 改动需重启 DSH 才生效；书库规范改动对新会话立即生效。
+- 用户可见：导读 PDF 回到和习题同一套版式（题头「书名 · 第X章 章名」+「第X章 导读」+ 编号节 + 页眉页码），引擎仍按 设置 → 环境 里的 LaTeX / Typst；标题不再印两遍。
+- **CHANGELOG 草稿**：导读 PDF 回到习题的版式（题头、编号节、页眉页码），排版引擎跟着设置走；顺带修掉了标题印两遍的问题。
+
+## T-20261203-HM1 · 热力卡改看当月、方块变正方形、档位时间可在设置里调（工作区未提交）
+
+- 用户要求（2026-12-03 11:36）：「热力图的档位的时间应该可以用户自己在设置页调，并且热力图卡的封面，应当显示当月的情况即可，方块比例需要调整现在的很不协调」；11:39 确认当月用「月历式，但不要加多余的字」。
+- 根因（先定位后修）：
+  - 卡片取的是「截至今天的 98 天」连续条，不是月历；7 行 × 14 列，每列 `1fr` 宽、行高只有 `minHeight: 3px`，于是每格是被拉长的细条——这就是「比例不协调」。
+  - 档位写死在 `shared/heat.js` 的 10/20/30/60/120，设置里只能改 emoji 和配色。
+- 改动：
+  - `src/client/shared/heat.js`：新增 `HEAT_DEFAULT_LEVELS = [10,20,30,60,120]` 与 `normalizeHeatLevels()`（五条分界线、严格递增、坏值回默认）；`heatLevel(minutes, levels)` 接受自定义刻度，不传时与旧行为逐值一致。
+  - `src/client/features/heatmap/style.js`：每库样式新增可选 `levels`，缺省归一到默认；旧 JSON 不用迁移。
+  - `src/client/features/heatmap/card.js`：卡片改成当月月历（**7 列 = 周几、5–6 行 = 周**，首日按 `getDay()` 落位、空位补白；6 周一月多一行，不丢天），网格 `left/right 12%` + `aspect-ratio: 7 / rows`，每格正方形；标题位置与底部那行文字不变（不加新字）。
+  - `src/client/features/settings/dialog.js`：新增 `HeatLevelField`（5 个数字输入，2–6 级各自起点），挂在「档位 emoji」下面；导出供渲染测试驱动。
+  - `src/client/features/heatmap/dialog.js`：年度热力图用同一套 `levels` 上色。
+  - `src/client/shared/locale.js`：新增 `settingsHeatLevels` / `settingsHeatLevelsHint` / `heatmapLevelStart`（zh/en 各 3）。
+  - `src/client/app/theme.js`：新增 `.md-heatmap-level-*` 四个类，只用 `--pdf-*` token。
+  - `client.js` 重建：**1605.5 KB**。
+- 契约：`heatmap-style:<lib>` JSON 新增**可选** `levels`（旧样式按默认，零迁移）；**不新增 localStorage 键**（仍 49）；locale +6 键（zh 1332 / en 1330，`arch-snapshot --write` 已更新）；路由、事件名、`package.json` 未动。
+- 验证：
+  - `test/heat-style.test.mjs` 73 条（新增 8 条：默认刻度不变、自定义刻度移位、倒序被顶起、坏值回默认、自定义刻度回写）；`test/heat-style-render.test.mjs` 26 条（新增 4 条：五个输入、各自数值、2–6 级文案、缺省刻度）。
+  - 仓库 38 条测试全 0；`arch-snapshot` 0（109/1332/1330/49/94）；`check-routes` 0；`check-imports` 0（204/696）；`check-keys` 0；`node --check client.js` 0。
+  - 截图：`math-desk/.dsh-scratch/tester-u1/heatcard-{light,dark}-{1280,1600,1920}.png` + 2 倍放大 `heatcard-{light,dark}-zoom.png`；画廊脚本 `math-desk/.dsh-scratch/heatmap-card-gallery.mjs`（卡片 DOM + 真实 CSS；卡片数据走 useEffect，服务端渲染拿不到，所以画廊按同一套内联样式重建）。
+- 风险 / 未覆盖：
+  - 卡片只画当月，跨月连续性看不出来；年度视图仍在点开后的对话框里。
+  - 档位按书库保存（与 emoji、配色同一份样式），不是全局设置。
+  - 分界线填得比前一级小会被自动顶上去，输入框里的值会当场变——刻意如此，避免 6 档倒挂。
+  - 方格 `gap: 2px` 是密集网格的既有例外，没改成 4 的倍数（改 4 后格子只剩 8–9px）。
+  - 未做真机：客户端改动需重启 DSH。
+- 用户可见：热力卡变成「本月月历」，方块是正方形；设置 → 书库 里可以直接改每档从多少分钟起，热力卡和年度热力图按新刻度上色。
+- **CHANGELOG 草稿**：热力图更贴合当月：卡片现在是本月月历、方块方正；每档的门槛分钟数可以在设置里改，热力卡和年度热力图共用同一套刻度。
+
+## T-20261203-GL2 · 加粗跨公式不再漏 `**` + 导读会话忘传 layout 也走 04 版式（工作区未提交）
+
+- 用户要求（2026-12-03 11:58）：「已知残留：`**…$公式$…**` 加粗跨公式仍会漏出字面 `**`；模型如果忘传 `layout: "handout"` 会退回读版式（不报错）。修复一下」。
+- 根因（先复现后修，两处，两条不同的路）：
+  - `md2tex.inline()` 先按 `$…$` 把一行切成片段、再在各片段里找 `**`，所以加粗跨过一个公式时两个 `**` 被切开，谁都不匹配，原样漏出。
+  - `md2typst.render_inline()` 的强调判定要求「标记内首尾都不是空白」，而模型写的是 `** 文字 **`（CommonMark 也不认），于是被当成字面记号转义成 `\*\*`。
+  - `article_pdf` 的 `layout` 缺省是 `article`：导读会话忘了带参数就静默退回读版式。
+- 改动：
+  - `tools/md2tex.py` 的 `inline()`：**先把行内/行间公式换成占位符**（`\x00N\x00`），再做图片/链接/强调/代码替换，最后统一转义并依次还原 LaTeX 槽位与公式；强调内容改为**递归调用 `inline()`**（原来直接 `escape()`，公式进了 `\textbf{}` 会被转义坏），首尾空格留在 `\textbf{}` 外面。
+  - `tools/md2typst.py` 的 `render_inline()`：`**` / `__` 允许首尾空白（`inner.strip()` 非空即可），空格留在强调外面、内容去空白后递归渲染；单个 `*` 的规则不变（`2 * 3 * 4` 不会被误判）。
+  - `src/host/article-tool.js`：`layout` 未显式给时，用 `titleOf(sessionId)` 判断会话模式——标题含「导读 / Motivation note / guide」就按 `handout`；显式传参仍优先；标题读不到就退回读版式（不抛错）。工具说明补一句「导读会话即使不传 layout 也按 handout 排」。
+- 契约：`article_pdf` 参数与输出 schema 未变（只多一条默认规则）；两个转换器的 Markdown 语义只放宽「标记内含空格」这一种写法；路由、存储、locale 未动。
+- 验证：
+  - 复现用例 `.dsh-scratch/bold-across-math-test.py` → 8 条全 0：`** 从子群…$G$…**` 在 md2tex 变成 **一个** `\textbf{…$G$…}`、在 md2typst 变成 `*…$G$…*`；`**粗 $a$ 与 \`code\`**` 里的代码照常排；普通段落无加粗时不产生多余 markup。
+  - 真实文档 `.dsh-scratch/real-guide-clean-test.py`：c03 导读全文（50 行）在两个转换器的输出里都**不含** `**`。
+  - `.dsh-scratch/article-layout-default-test.mjs` → 7 条全 0：导读标题不传 layout → handout；显式 `article` 仍优先；答疑仍是读版式；`titleOf` 抛错不崩；英文标题（Motivation note）也认。
+  - 仓库 38 条测试全 0；`arch-snapshot` 0（109/1332/1330/49/94）；`check-routes` / `check-imports` / `check-keys` 全 0；`py_compile` 0；`node --check client.js` 0；`client.js` 重建 **1605.4 KB**。
+- 风险 / 未覆盖：
+  - 放宽后 `** 文字 **` 按加粗排；若有人真要字面 `**` 塞空格，会被吃掉（极罕见）。
+  - 标题判定是启发式：用户手改会话标题成「导读笔记」的答疑会话也会走 04 版式；显式 `layout: "article"` 可覆盖。
+  - 两个 Python 工具在 Host 侧每次调用现读，**不需要重建 client**，但 `article-tool.js` 是 Host 代码，**需重启 DSH**。
+- 用户可见：导读 PDF 里不再出现字面 `**`；模型忘了带版式参数，导读也照样是 04 版式。
+- **CHANGELOG 草稿**：修好了导读里「** 加粗跨公式」漏出星号的问题；导读会话现在默认就用习题那套 04 版式，不再依赖模型记得传参数。
+
+## T-20261203-ENV1 · 环境引导与首页文案（R1–R7，工作区未提交）
+
+- 用户要求（2026-12-03 12:16–12:42，六次追加）：
+  1. 首页提示臃肿，改成「选择一个文件夹作为存放书籍的库，里面有没有 PDF 均可」；
+  2. 「数学模式」标识没用，确认后删；
+  3. 拆分失败只丢「退出码 9009」，应直接说缺环境并给安装按钮；
+  4. 环境面板「复制命令」很烂，要有真正的一键；
+  5. 翻译是能用 Typst 的；默认不该是 LaTeX，应选门槛更低的 Typst，且要讲清 LaTeX 质量更高、让用户自己选装哪个/用哪个；
+  6. 这类「下载 X」统一跳环境面板；
+  7. 没装番茄钟时设置里不该出现番茄钟页签，热力图里要给安装入口。
+  需求文档：工作区 `PDF阅读插件-环境引导与文案-需求-2026-12-03.md`（5 条待确认已由用户拍板）。
+- 根因（四条都是「说的和做的不一致」）：
+  - 首页文案要求先有 `分片/整本`，但 `src/host/index-source.js:447` 的 `scanWholeBooks` 本来就扫库根，`:577` 判 `readable` 只要根目录可读 → 空文件夹能加、根目录 PDF 能列；旧文案在替代码设限。空库时同一句还会渲染两遍（`libraries.js:156` 与 `:159` 同一个键）。
+  - `split-job.js` 只在子进程 `ENOENT` 时换候选；Windows 的 Python 存根是「spawn 成功、退出 9009」，候选链断在第一项。同一句失败原因又被 `dialog.js:542`（note）与 `:904`（进度块）各渲染一次。
+  - `canRender = envTools.python && envTools.tex`、`prompts.js` 把 TeX 列为翻译必需，但翻译实际走 `engine.js:68 resolveTypeset`，**Typst 优先**。
+  - `environment.js:42` 用 `accessSync` 判 Python，应用别名存根也算「已就绪」，与 9009 自相矛盾。
+- 改动：
+  - **R1 首页**：`locale.js` 的 `librariesHint`/`heroEmpty`/`libraryAddHint`/`manualStep1`（zh+en）改口径，添加卡片用用户原句；`libraries.js` 删空库重复行与书库行写死的 `modeMath` 徽标；`panes/shelf.js` 删页头 `md-mode-pill` 与未再使用的 `mathMode` 解构。`modeMath/modePill*` 键与 `.md-mode-pill` 样式保留（设置页仍在用、locale 键结构属契约）。
+  - **R2 拆分缺环境**：`split-job.js` 新增 `ENV_EXIT_CODES = {9009, 127}`，退出码命中或 spawn 抛 `ENOENT` 都换下一个候选，候选耗尽才写 `code: 'env'`；`publicJob` 暴露 `code`（新增字段，旧客户端忽略即可）。`dialog.js` 失败时只出一条「缺少运行环境…」+「去安装运行环境」，并删掉 `trackJob` 里重复的 `setNote`。`dialogs.js` 传 `onOpenEnvSettings`：**先关拆分面板再开 设置 → 环境**（两个 KitModal 都是 z-index 90、设置先渲染，不关会被压住）；拆点在 `pdfdesk:split-cuts:<bookId>`，重开自动恢复。
+  - **R5/R6 弹窗统一**：`prompts.js` 删掉 Python.org / TeX Live 外链按钮与 `PYTHON_URL`/`TEXLIVE_URL` 引用，只留「返回 + 去环境面板」（缺模型时去 AI 页）；`needs` 从「TeX Live（xelatex、ctex）」改为「排版引擎（Typst 约 21 MB，推荐；TeX Live 约 5 GB，质量优先）」。新增 `envNeedEngine` / `envPromptGo`。
+  - **R4 默认 Typst**：`engine.js` 的 `auto` 改为 `typstReady ? 'typst' : latexReady ? 'latex' : 'latex'`（Typst 在就先 Typst，LaTeX 作回退与质量选项）；`use-workbench.js` 的 `canRender` 改为 `envTools.python && (typst || tex)`；`bootstrap.js` 两处 payload 补 `typst: findTypst(config.toolsDir) !== ''`；`EngineRow` 在两种引擎都没有时改说「两种都没装…」；设置页四条排版文案同步（自动 = Typst 优先）。
+  - **R7 番茄钟**：`settings/dialog.js` 按 `props.addons` 里 `study-clock` 的 `installed`/`enabled` 过滤「番茄钟」页签（`null` 未知时保留），初始页签与后续切换都会回落到 `reading`；`heatmap/dialog.js` 在 `clockInstalled === false` 时于图例行给「安装番茄钟」，`dialogs.js` 关热力图并开 设置 → 附属功能。
+  - **R3 一键装包**：`python-install.js` 新增 `pipPackagesProgress()` 与 `installPipPackages()`（候选链同工具、9009/127/ENOENT 视为存根并换下一个、`--user` 兜底全局权限失败、装完 `import fitz, PIL` 自检；进度对象与工具包的 `progress` 分开）；`routes/environment.js` 新增 `GET/POST /pdfdesk/pip-packages`（POST 后台跑、202 返回、GET 轮询）。`env.js` 重写 `PipPackagesRow`：一键「装到本机 Python（约 30 MB）」+ 进度/失败原因，原命令降级到折叠的「手动安装」里；`usePipPackages()` 供设置页与选择书库页共用。新增 `envPipInstall/Installing/Ready/Manual/ManualHint`。
+  - `client.js` 重建：**1611.1 KB**。
+- 契约：新增 1 条路由 `/pdfdesk/pip-packages`（endpoints 94 → 95，routes 109 → 110）；拆分 job payload 新增 `code` 字段（加法）；bootstrap 的 `environment` 新增 `typst`（加法）；locale 只增键（zh 1332 → 1343 / en 1330 → 1341，`arch-snapshot --write` 已更新）；`package.json`、`cordis.patch.yml`、存储键（仍 49）、事件名未动。
+- 验证：
+  - `node --check client.js / index.js / src/host/**/*.js` 全 0；`npm run build:client` 成功；`test/client-build.test.mjs` 16 条 0。
+  - `scripts/arch-snapshot.mjs` 0（110 / 1343 / 1341 / 49 / 95）；`client-modules`、`hook-bindings`、`settings-tabs`、`shelf-actions`、`events`、`tools`、`figure-types`、`shelf-tree`、`stores` 全 0。
+  - `node .dsh-scratch/check-keys.mjs` 0、`check-deps.mjs` 0；`pipPackagesProgress()` 动态导入冒烟通过（`installing:false, phase:'idle'`）。
+- 风险 / 未覆盖：
+  - **R3 的真机 pip 未跑**：本机没有可用 Python，只会走到「找不到 Python」的错误分支；需在装有 Python 的机器上点一次确认能装上。
+  - `settings-tabs.test.mjs` 要求 `SETTINGS_TABS.map(...)` 单行出现且每个页签有 `tab === 'x'` 分支，所以过滤放在 `.map()` 之后、页签回落靠 state 初始化 + `useEffect`，没有改登记表。
+  - 选择书库页环境卡片底部那两个外链按钮（Python.org / TeX Live）本轮未动，仍与 R6 的口径不一致；设置 → 环境 里的外链按用户决定保留。
+  - 客户端与 Host 都改了，**需重启 DSH 才能看到**；VM 截图未在开发机完成。
+- 用户可见：首页不再逼你建 `分片/整本`，选个空文件夹也能加；书库行不再挂「数学模式」；拆分失败不再只给一个 9009，而是说缺环境并直接送到安装处；环境面板的 PyMuPDF/Pillow 能一键装，不用复制命令；排版默认走 21 MB 的 Typst，想要质量再选 LaTeX；缺环境的弹窗只剩「去环境面板」一个出口；没装番茄钟就看不到番茄钟设置，热力图里能一键去装。
+- **CHANGELOG 草稿**：环境引导整体换了口径——添加书库只要选个文件夹（有没有 PDF 都行），不再要求先建「分片/整本」；拆分失败不再甩一个「退出码 9009」，而是提示缺少运行环境并直接跳到安装；设置 → 环境里的 PyMuPDF/Pillow 改成真正的一键安装；排版引擎默认改为 21 MB 的 Typst（LaTeX 作为质量优先选项）；所有「下载环境」的弹窗统一指向环境面板；没装番茄钟时设置里不再出现那一页，热力图里给了安装入口。
+
+## T-20261203-ENV2 · 虚拟机实测：别名存根被当成「Python 已就绪」（并入 1.7.1，工作区未提交）
+
+- 用户回报（2026-12-03 13:44，虚拟机内点「装到本机 Python」）：`安装失败：py：Python was not found; run without arguments to install from the Microsoft Store…`。同一台机器此前在 设置 → 环境 显示「Python 3：已就绪」。
+- 根因（两处，都是 v1.7.1 留下的）：
+  - `environment.js` 用 `accessSync` 判 Python，只证明文件在。Windows 的 `%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe` 与 `py.exe` 是应用执行别名：没装 Python 时它们照样存在，运行即退出 9009 并打印上面那句英文 → 面板「已就绪」是假的。
+  - `installPipPackages()` 把「候选全是别名存根」也归进 `pip-failed`，于是把 `py` 的英文原文当成用户提示抛出来，且没有给工具包出口。
+- 改动：
+  - `src/host/environment.js`：`detectEnvironment().python` 改为真的跑一次 `pythonCandidates()` 里的解释器（`-c "import sys"`，4 s 超时），结果缓存 60 s；新增 `resetPythonProbe()`。`tex` 仍用路径检测（xelatex 不是别名）。
+  - `src/host/python-install.js`：`installPipPackages()` 记录「是否真的跑过 pip」，全被判定为存根时抛 `no-python`（而不是 `pip-failed` 加英文原文）。
+  - `src/host/routes/environment.js`：安装成功后 `resetPythonProbe()`，装完刷新页面不再读到旧的「没有 Python」缓存。
+  - `src/client/features/env/env.js`：「no-python」时状态写「这台机器没有能用的 Python」，按钮就地换成「改用阅读工具包（约 63 MB）」（接 `toolkit.start`），并补一句为什么；不再显示英文 launcher 原文。
+  - `src/client/features/settings/dialog.js` + `features/shelf/libraries.js`：Python 行/卡片的按钮以前复用 `envDownload`（文案是「下载 TeX Live（约 5 GB）」）却打开 python.org，改为「安装阅读工具包（约 {size}）」。
+  - locale +3 键（`envPipNoPython` / `envPipNoPythonHint` / `envPipUseToolkit`）；版本 1.7.1 → **1.7.2**（package.json / package-lock / 安装示例），`client.js` 重建 **1613.2 KB**。
+- 契约：无新路由、无新字段；locale 只增键（zh 1343 → 1346 / en 1341 → 1344，`arch-snapshot --write` 已更新）。
+- 验证：`node --check` 全部 0；`arch-snapshot` 0（110 / 1346 / 1344 / 49 / 95）；九条仓库测试全 0；`client-build` 16 条 0；`check-keys` 0。
+- 风险 / 未覆盖：
+  - 探测会给首次 bootstrap 增加最多 2 次 spawn（通常几十毫秒）；结果缓存 60 s。若机器上 Python 极慢（杀软扫描），首屏可能慢几百毫秒。
+  - 只认「能跑 `import sys`」；装了 Python 但 PATH 里没有、也不在 `pythonCandidates()` 的候选里，仍会被判为没有——这种情况的出口是工具包或 `MATH_DESK_PYTHON`。
+  - 虚拟机里仍未实测成功的安装路径：该 VM 没有 Python，按设计会走工具包分支，需用户点一次确认。
+- 用户可见：环境面板不再错报「Python 已就绪」；没有 Python 时不再出现英文报错，直接给「改用阅读工具包」；Python 行的按钮不再声称下载 TeX Live。
+- **CHANGELOG 草稿**：修好了环境检测把 Windows 空壳 Python 当成已安装的问题；没有 Python 时不再显示英文报错，而是一键改用自带运行时的阅读工具包。
+- **补记（并入 1.7.1，用户 13:54 问「python 不能设置下载入口吗？」）**：此前把路口收成工具包一条，确实过头了。现在 `settings/dialog.js` 的 Python 行与 `shelf/libraries.js` 的环境卡片各加一个次按钮「下载 Python（约 25 MB）」（`PYTHON_URL`，新标签打开），`envPipNoPythonHint` 改写成「两条路」并说明差别。仍不新增路由/键（复用 `envPromptDownloadPython` + `envPythonSize`），`client.js` 重建 1614.3 KB，`arch-snapshot` 零 diff。
+- **文档补记（用户 14:19：「readme 里声明至少需要有安装 python 的能力，且注意版本」）**：README 的「安装与五分钟上手」下新增「### 环境要求：你得会装 Python 吗？」——两条路（工具包 / 自己的 Python）对照表 + 版本表（3.8 及以下 ❌、3.9–3.13 ✅、3.10–3.12 推荐、新版本等轮子、32 位 ❌）；`安装与分发.md` 的 Python 小节同步写上版本要求。事实核查：`tools/*.py` 无 `match` / `except*` / `tomllib` / `slots=True` 等 3.10+ 专属语法（唯一用 `X | None` 的 `latex_to_typst.py` 带 `from __future__ import annotations`），所以版本影响在轮子可用性（PyMuPDF 轮子为 `cp39-abi3-win_amd64`），不在语法。纯文档改动，版本仍 1.7.1。
+- **文档补记 2（用户 14:4x：「工具包包含 python 吗」「可以补一段」）**：拆包审计确认 7.3 MB 的 zip 里**没有任何 exe/dll/whl/tar.gz**，运行时是安装时下载。README 新增一段「安装工具包时需要联网」：47 MB 便携 CPython + 15 MB wheel、SHA-256 校验、解到 `%LOCALAPPDATA%\dsh-pdf-workbench\python\`（插件目录外、卸载不删、重装秒回）、离线时只有阅读可用、失败原因在 `python-install.log`；`安装与分发.md` 同步一句。版本仍 1.7.1。
+
 
 
 

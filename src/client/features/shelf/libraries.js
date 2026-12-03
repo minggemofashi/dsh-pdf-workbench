@@ -8,10 +8,10 @@
  */
 
 import React from 'react'
-import { EngineRow, PipPackagesRow, ToolkitRow, useEngineStatus, useToolkitStatus } from '../env/env.js'
+import { EngineRow, PipPackagesRow, ToolkitRow, useEngineStatus, usePipPackages, useToolkitStatus } from '../env/env.js'
 import { KitButton, KitInput, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
-import { TEXLIVE_URL } from '../../shared/links.js'
+import { PYTHON_URL, TEXLIVE_URL } from '../../shared/links.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { trace } from '../../shared/trace.js'
 import { SplitStart } from '../split/start.js'
@@ -68,6 +68,7 @@ import { SplitStart } from '../split/start.js'
       // Same shared installers as Settings → 环境, with their own poll each.
       const engine = useEngineStatus()
       const toolkit = useToolkitStatus(props.onToolkitReady)
+      const pipPackages = usePipPackages(props.onToolkitReady)
       const [dir, setDir] = useState('')
       const [name, setName] = useState('')
       const [confirmId, setConfirmId] = useState('')
@@ -156,7 +157,7 @@ import { SplitStart } from '../split/start.js'
           h('p', { className: 'md-shelf-sub' }, format('librariesHint'))
         ),
         props.libraries.length === 0
-          ? h('p', { className: 'md-shelf-sub' }, format('librariesHint'))
+          ? null
           : h('ul', { className: 'md-library-list' },
             props.libraries.map(item => h('li', {
               key: item.id,
@@ -168,8 +169,7 @@ import { SplitStart } from '../split/start.js'
             },
               h('div', { className: 'md-library-head' },
                 h('span', { className: 'md-library-name' }, item.name),
-                item.id === props.activeId ? h('span', { className: 'md-badge' }, format('libraryActive')) : null,
-                h('span', { className: 'md-badge md-badge-quiet' }, format('modeMath'))
+                item.id === props.activeId ? h('span', { className: 'md-badge' }, format('libraryActive')) : null
               ),
               h('code', { className: 'md-path' }, item.libraryDir),
               h('div', { className: 'md-library-actions' },
@@ -392,19 +392,30 @@ import { SplitStart } from '../split/start.js'
           // new user lands on: the one-click toolkit, the manual pip packages,
           // and the typesetter.
           h(ToolkitRow, { state: toolkit, compact: true }),
-          PipPackagesRow(),
+          h(PipPackagesRow, { state: pipPackages, onInstallToolkit: toolkit.start }),
           h(EngineRow, { state: engine }),
           h('div', { className: 'md-library-tools' },
+            // No Python means no interpreter at all: the toolkit is the one
+            // action that fixes it here, not a python.org download.
             envTools.python ? null : h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small',
+              disabled: toolkit.busy === true || toolkit.installing === true,
+              onClick: toolkit.start,
+            }, format('envToolkitInstallSize', {
+              size: toolkit.info !== null && typeof toolkit.info === 'object' && typeof toolkit.info.size === 'string' && toolkit.info.size !== ''
+                ? toolkit.info.size
+                : '63 MB',
+            })),
+            envTools.python ? null : h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
               onClick: () => {
                 try {
-                  window.open('https://www.python.org/downloads/windows/', '_blank', 'noopener')
+                  window.open(PYTHON_URL, '_blank', 'noopener')
                 } catch {
                   // popup blocked
                 }
               },
-            }, `${format('envPython')}（${format('envPythonSize')}）`),
+            }, `${format('envPromptDownloadPython')}（${format('envPythonSize')}）`),
             envTools.tex ? null : h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small',
               onClick: () => {

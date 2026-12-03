@@ -94,10 +94,11 @@ export function resolveTypeset(toolsDir) {
  *
  * This is separate from {@link resolveTypeset}: the overlay and translation
  * keep Typst's speed, while an article may opt into LaTeX, whose maths and CJK
- * line breaking are better. `auto` prefers LaTeX when a TeX binary is present
- * and falls back to Typst otherwise; `MATH_DESK_ENGINE=latex|typst` still wins
- * as the emergency override. A forced engine that is not installed is reported
- * as unavailable instead of silently switching, so the tool can explain why.
+ * line breaking are better. `auto` prefers Typst (a 21 MB download) and falls
+ * back to LaTeX only when Typst is missing; `MATH_DESK_ENGINE=latex|typst` still
+ * wins as the emergency override. A forced engine that is not installed is
+ * reported as unavailable instead of silently switching, so the tool can explain
+ * why.
  * @param {string} toolsDir - absolute path of the bundled `tools/`.
  * @param {unknown} preference - `auto`, `latex` or `typst`.
  * @param {boolean} [latexAvailable] - TeX detection override (tests).
@@ -117,7 +118,10 @@ export function resolveArticleTypeset(toolsDir, preference = 'auto', latexAvaila
   let engine
   if (requested === 'latex') engine = 'latex'
   else if (requested === 'typst') engine = 'typst'
-  else engine = latexReady ? 'latex' : typstReady ? 'typst' : 'latex'
+  // `auto` is Typst first: it is a 21 MB download against TeX Live's 5 GB, so it
+  // is the one most machines can actually get. LaTeX stays as the opt-in for
+  // maths-heavy output and as the fallback where Typst is absent.
+  else engine = typstReady ? 'typst' : latexReady ? 'latex' : 'latex'
   const available = engine === 'typst' ? typstReady : latexReady
   const reason = available
     ? ''

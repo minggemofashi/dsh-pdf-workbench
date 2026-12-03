@@ -1168,7 +1168,11 @@ import { setSettingsHandler } from './settings-request.js'
       const skippedFiles = catalog === null ? 0 : catalog.skipped.reduce((sum, item) => sum + (Number(item.pdfCount) || 0), 0)
       const unparsedFiles = books.reduce((sum, item) => sum + (Number(item.unparsed) || 0), 0)
       const partialFiles = skippedFiles + unparsedFiles
-      const canRender = envTools.python && envTools.tex
+      // Either engine is enough: Typst (≈21 MB) is the default, TeX Live
+      // (≈5 GB) the quality-first option. Requiring TeX here made a Typst-only
+      // machine look broken.
+      const engineReady = envTools.typst === true || envTools.tex === true
+      const canRender = envTools.python && engineReady
       // The model, not the old DeepSeek key, decides whether a chapter can be
       // translated: every page image is now sent through the Host channel.
       const translateModel = resolvedAiModel(aiCatalog, 'translate')

@@ -27,6 +27,15 @@ const JOB_TTL_MS = 30 * 60 * 1000
 const jobs = new Map()
 
 /**
+ * Exit codes that mean "this interpreter is not really installed". Windows
+ * returns 9009 when a program it cannot find was started through a stub — the
+ * Store `python.exe` alias and a `py` launcher with no Python behind it both do
+ * this — and 127 is the POSIX equivalent. Neither is a split failure: the next
+ * candidate gets a turn instead of the user seeing a bare number.
+ */
+const ENV_EXIT_CODES = new Set([9009, 127])
+
+/**
  * One job, as the routes may show it: no child process handle, no file bodies.
  * @param {object} job - the internal job.
  * @returns {object} the public view.
@@ -41,6 +50,7 @@ function publicJob(job) {
     done: job.done,
     state: job.state,
     error: job.error,
+    code: job.code,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
     cancelled: job.cancelled,
@@ -171,6 +181,9 @@ export function startSplitJob(options) {
     done: 0,
     state: 'running',
     error: '',
+    // '' normally; 'env' when no interpreter could even start the tool, so the
+    // browser can say "缺少运行环境" instead of printing an exit code.
+    code: '',
     startedAt: Date.now(),
     finishedAt: 0,
     cancelled: false,
@@ -182,6 +195,7 @@ export function startSplitJob(options) {
   if (candidates.length === 0) {
     job.state = 'failed'
     job.error = '没有可用的 Python'
+    job.code = 'env'
     job.finishedAt = Date.now()
     return job
   }
@@ -189,6 +203,7 @@ export function startSplitJob(options) {
     if (index >= candidates.length) {
       job.state = 'failed'
       job.error = '没有可用的 Python'
+      job.code = 'env'
       job.finishedAt = Date.now()
       return
     }
@@ -199,6 +214,10 @@ export function startSplitJob(options) {
         stdio: 'ignore',
       })
     } catch (error) {
+      if (error !== null && error !== undefined && error.code === 'ENOENT') {
+        trySpawn(index + 1)
+        return
+      }
       job.state = 'failed'
       job.error = String(error !== null && error !== undefined && error.message ? error.message : error)
       job.finishedAt = Date.now()
@@ -222,6 +241,12 @@ export function startSplitJob(options) {
       }
       if (code === 0) {
         void finishJob(job, 'done', '')
+        return
+      }
+      // A stub interpreter exits without ever running our script: try the next
+      // candidate, and let the last one report "no usable Python".
+      if (ENV_EXIT_CODES.has(Number(code))) {
+        trySpawn(index + 1)
         return
       }
       void finishJob(job, 'failed', `退出码 ${code}`)

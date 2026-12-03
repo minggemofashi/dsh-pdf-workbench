@@ -185,7 +185,7 @@ import { useHeatmapStyle } from './style.js'
         const key = heatDateKey(date)
         const entry = days[key]
         const minutes = entry === undefined ? 0 : Number(entry.minutes) || 0
-        const cellLevel = heatLevel(minutes)
+        const cellLevel = heatLevel(minutes, style.levels)
         if (minutes > 0) activeDays += 1
         totalMinutes += minutes
         cells.push({
@@ -438,7 +438,15 @@ import { useHeatmapStyle } from './style.js'
                 ? null
                 : h('span', { className: 'md-heatmap-detail' },
                   format('heatmapDay', { date: pickedCell.key, minutes: pickedCell.minutes }),
-                  pickedCell.pomodoros > 0 ? ` · ${format('heatmapPomodoros', { n: pickedCell.pomodoros })}` : '')
+                  pickedCell.pomodoros > 0 ? ` · ${format('heatmapPomodoros', { n: pickedCell.pomodoros })}` : ''),
+            // The pomodoro bundle is what writes the pomodoro part of this map;
+            // without it the row is only reading minutes, so offer the install.
+            props.clockInstalled === false && typeof props.onInstallClock === 'function'
+              ? h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                onClick: props.onInstallClock,
+              }, format('heatmapInstallClock'))
+              : null
           )
         ),
       })

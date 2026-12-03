@@ -51,7 +51,7 @@ globalThis.window = {
   dispatchEvent() { events += 1 },
 }
 
-const { HEAT_PALETTES, HEAT_PALETTE_IDS, heatBaseColor, heatColor, heatPaletteId } = await import(new URL('../src/client/shared/heat.js', import.meta.url).href)
+const { HEAT_DEFAULT_LEVELS, HEAT_PALETTES, HEAT_PALETTE_IDS, heatBaseColor, heatColor, heatLevel, heatPaletteId, normalizeHeatLevels } = await import(new URL('../src/client/shared/heat.js', import.meta.url).href)
 const { hexToHsv, hexToRgb, hsvToHex, hsvToRgb, normalizeHex, rgbToHsv, rgbToHex } = await import(new URL('../src/client/shared/color.js', import.meta.url).href)
 const { cleanHeatmapLabel, segmentGraphemes } = await import(new URL('../src/client/features/shelf/view.js', import.meta.url).href)
 const {
@@ -129,7 +129,7 @@ ok('the key is per library', heatmapStyleKey('lib-a') === 'pdfdesk:heatmap-style
 same('nothing stored means the defaults', readHeatmapStyle('lib-a'), DEFAULT_HEATMAP_STYLE)
 
 writeHeatmapStyle('lib-a', { label: '📚', palette: 'green' })
-same('a style round-trips', readHeatmapStyle('lib-a'), { label: '📚', palette: 'green', customColor: '', emojis: ['', '', '', '', '', ''] })
+same('a style round-trips', readHeatmapStyle('lib-a'), { label: '📚', palette: 'green', customColor: '', emojis: ['', '', '', '', '', ''], levels: [...HEAT_DEFAULT_LEVELS] })
 ok('the style is stored as JSON on the library key', store.has('pdfdesk:heatmap-style:lib-a') && JSON.parse(store.get('pdfdesk:heatmap-style:lib-a')).palette === 'green')
 ok('a write broadcasts the change', events > 0)
 
@@ -150,13 +150,24 @@ same('six level emojis round-trip and extra slots drop', readHeatmapStyle('lib-g
 ok('a level emoji is grapheme-capped', resolveHeatmapStyle({ emojis: ['👨‍👩‍👧‍👦abc'] }, '').emojis[0] === '👨‍👩‍👧‍👦abc')
 ok('a broken emoji list still yields six slots', resolveHeatmapStyle({ emojis: '🔥' }, '').emojis.length === 6)
 
+/* --------------------------------------------------- editable level scale -- */
+same('the default scale is the historical one', [...HEAT_DEFAULT_LEVELS], [10, 20, 30, 60, 120])
+ok('the default bands are unchanged', [0, 1, 9, 10, 19, 20, 29, 30, 59, 60, 119, 120, 999].map(n => heatLevel(n)).join(',') === '0,1,1,2,2,3,3,4,4,5,5,6,6')
+ok('a custom scale moves the bands', heatLevel(4, [5, 30, 60, 120, 240]) === 1 && heatLevel(5, [5, 30, 60, 120, 240]) === 2 && heatLevel(30, [5, 30, 60, 120, 240]) === 3 && heatLevel(1000, [5, 30, 60, 120, 240]) === 6)
+ok('a descending scale is pushed up instead of inverting', JSON.stringify(normalizeHeatLevels([60, 20, 10, 5, 1])) === JSON.stringify([60, 61, 62, 63, 64]), JSON.stringify(normalizeHeatLevels([60, 20, 10, 5, 1])))
+ok('blank and bad slots fall back', JSON.stringify(normalizeHeatLevels(['', 0, 'x', 90])) === JSON.stringify([10, 20, 30, 90, 120]), JSON.stringify(normalizeHeatLevels(['', 0, 'x', 90])))
+writeHeatmapStyle('lib-h', { levels: [5, 15, 45, 90, 180] })
+same('a custom scale round-trips through the library style', readHeatmapStyle('lib-h').levels, [5, 15, 45, 90, 180])
+writeHeatmapStyle('lib-i', { levels: [3, 2, 1] })
+same('a short scale keeps the defaults behind it', readHeatmapStyle('lib-i').levels, [3, 4, 5, 60, 120])
+
 
 changeHeatmapStyle('lib-a', { palette: 'purple' })
-same('a patch keeps the other keys', readHeatmapStyle('lib-a'), { label: '📚', palette: 'purple', customColor: '', emojis: ['', '', '', '', '', ''] })
+same('a patch keeps the other keys', readHeatmapStyle('lib-a'), { label: '📚', palette: 'purple', customColor: '', emojis: ['', '', '', '', '', ''], levels: [...HEAT_DEFAULT_LEVELS] })
 changeHeatmapStyle('lib-a', { label: '👨‍👩‍👧‍👦xyz' })
 ok('a patched label is grapheme-capped', readHeatmapStyle('lib-a').label === '👨‍👩‍👧‍👦xyz' && cleanHeatmapLabel('👨‍👩‍👧‍👦xyzw') === '👨‍👩‍👧‍👦xyz', readHeatmapStyle('lib-a').label)
 ok('a non-object patch changes nothing', changeHeatmapStyle('lib-e', null).palette === 'default' && readHeatmapStyle('lib-e').palette === 'default')
-same('resolve keeps a stored unknown palette on default', resolveHeatmapStyle({ palette: 'nope', label: 'x' }, ''), { label: 'x', palette: 'default', customColor: '', emojis: ['', '', '', '', '', ''] })
+same('resolve keeps a stored unknown palette on default', resolveHeatmapStyle({ palette: 'nope', label: 'x' }, ''), { label: 'x', palette: 'default', customColor: '', emojis: ['', '', '', '', '', ''], levels: [...HEAT_DEFAULT_LEVELS] })
 ok('broken JSON falls back instead of throwing', (() => {
   store.set('pdfdesk:heatmap-style:lib-f', '{oops')
   const style = readHeatmapStyle('lib-f')

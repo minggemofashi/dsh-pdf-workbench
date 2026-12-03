@@ -69,6 +69,84 @@ PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
 \begin{document}
 """
 
+# 04 版式（`规范/04_习题PDF格式.md` 第 6 节的版式头）：题头三行 + 1.1pt 横线、
+# 页眉（首页隐藏）、页码、编号节标题、灰底框。导读 / 长文用 `MATH_DESK_LAYOUT=handout`
+# 选它；习题仍由模型整段照抄 04 模板，不经过这里。
+# 字体沿用 ctex 默认（正文宋体、标题黑体），与 04 逐项一致。
+HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
+\usepackage[left=2.35cm,right=2.35cm,top=2.75cm,bottom=2.3cm,headsep=0.45cm,footskip=0.9cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,array}
+\usepackage{graphicx}
+\usepackage{fancyvrb}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[most]{tcolorbox}
+\usepackage{enumitem}
+\usepackage{needspace}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{acc}{RGB}{28,52,94}
+\definecolor{soft}{RGB}{244,244,241}
+\definecolor{ln}{RGB}{175,175,175}
+\definecolor{dk}{RGB}{90,90,90}
+
+\linespread{1.38}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.22em}
+\allowdisplaybreaks
+\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{dk}\bookline}
+\fancyhead[R]{\footnotesize\color{dk}\setname}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{ln}\leaders\hrule height \headrulewidth\hfill}}
+\fancyfoot[C]{\footnotesize\color{dk}\thepage}
+
+\titleformat{\section}{\color{acc}\heiti\large}{\thesection}{0.75em}{}%
+  [\vspace{-0.35em}{\color{ln}\rule{\linewidth}{0.4pt}}]
+\titlespacing*{\section}{0pt}{1.15em plus .2em minus .1em}{0.55em}
+
+\newtcolorbox{stmt}{
+  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{acc},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=3pt, after skip=7pt
+}
+\newtcolorbox{aside}{
+  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{ln},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=6pt
+}
+\newenvironment{prf}{\noindent{\heiti 证明}\quad\ignorespaces}%
+  {\unskip\nobreak\hspace{0.6em}\hfill$\square$\par\medskip}
+\newenvironment{sol}{\noindent{\heiti 解}\quad\ignorespaces}{\par\medskip}
+\newcommand{\note}[1]{\par\smallskip\noindent{\heiti\color{acc}说明}\quad #1\par}
+\newcommand{\sect}[1]{\Needspace{7\baselineskip}\section{#1}}
+
+\newcommand{\bookline}{}
+\newcommand{\setname}{}
+% \desktitle{页眉行}{题头首行}{第二行（第X章 导读）}{出处}{说明}
+\newcommand{\desktitle}[5]{%
+  \renewcommand{\bookline}{#1}%
+  \renewcommand{\setname}{#3}%
+  \thispagestyle{empty}%
+  \begin{center}
+  {\small\color{dk}#2}\\[6pt]
+  {\heiti\LARGE #3}\\[7pt]
+  {\small\color{dk}#4\ifx\relax#5\relax\else\quad|\quad #5\fi}
+  \end{center}
+  \vspace{-2pt}
+  {\color{acc}\rule{\linewidth}{1.1pt}}
+  \vspace{2pt}\par
+}
+\begin{document}
+"""
+
 
 def escape(text):
     text = text.replace("\\", r"\textbackslash{}")
@@ -177,32 +255,57 @@ def inline_image(markup):
 
 
 def inline(text):
-    """Escape prose but keep inline/display math exactly as written."""
+    """Escape prose but keep inline/display math exactly as written.
+
+    Inline math is stashed behind a private placeholder *before* emphasis is
+    matched, so a bold span may contain `$…$` (`** 文字 $x$ 文字 **`) and the
+    markers are still consumed instead of leaking. Escaping runs last, then the
+    LaTeX slots and the stashed math are restored verbatim.
+    """
     pieces = []
-    for part in MATH.split(text):
-        if part == "":
-            continue
-        if part.startswith("$"):
-            pieces.append(part)
-            continue
-        part = re.sub(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)",
-                      lambda m: inline_image(m.group(0)), part)
-        part = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", part)
-        slots = []
 
-        def hold(latex):
-            slots.append(latex)
-            return "\x01%d\x01" % (len(slots) - 1)
+    def stash(match):
+        pieces.append(match.group(0))
+        return "\x00%d\x00" % (len(pieces) - 1)
 
-        part = re.sub(r"\*\*([^*]+)\*\*", lambda m: hold(r"\textbf{%s}" % escape(m.group(1))), part)
-        part = re.sub(r"__([^_]+)__", lambda m: hold(r"\textbf{%s}" % escape(m.group(1))), part)
-        part = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", lambda m: hold(r"\emph{%s}" % escape(m.group(1))), part)
-        part = re.sub(r"`([^`]*)`", lambda m: hold(r"\texttt{%s}" % escape(m.group(1))), part)
-        part = escape(part)
-        for index, latex in enumerate(slots):
-            part = part.replace("\x01%d\x01" % index, latex)
-        pieces.append(part)
-    return "".join(pieces)
+    masked = MATH.sub(stash, text)
+    masked = re.sub(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)",
+                    lambda m: inline_image(m.group(0)), masked)
+    masked = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", masked)
+    slots = []
+
+    def hold(latex):
+        slots.append(latex)
+        return "\x01%d\x01" % (len(slots) - 1)
+
+    def wrap(command, inner):
+        # 模型常把空格写进标记里（`** 文字 **`）。空格留在外面、内容加粗，
+        # 这样既吃掉了标记，也不会把首尾空格吞掉。
+        core = inner.strip()
+        if core == "":
+            return None
+        lead = " " if inner[:1].isspace() else ""
+        trail = " " if inner[-1:].isspace() else ""
+        return lead + hold("\\%s{%s}" % (command, inline(core))) + trail
+
+    def bold(match):
+        wrapped = wrap("textbf", match.group(1))
+        return match.group(0) if wrapped is None else wrapped
+
+    def emph(match):
+        wrapped = wrap("emph", match.group(1))
+        return match.group(0) if wrapped is None else wrapped
+
+    masked = re.sub(r"\*\*([^*]+)\*\*", bold, masked)
+    masked = re.sub(r"__([^_]+)__", bold, masked)
+    masked = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", emph, masked)
+    masked = re.sub(r"`([^`]*)`", lambda m: hold(r"\texttt{%s}" % escape(m.group(1))), masked)
+    masked = escape(masked)
+    for index, latex in enumerate(slots):
+        masked = masked.replace("\x01%d\x01" % index, latex)
+    for index, raw in enumerate(pieces):
+        masked = masked.replace("\x00%d\x00" % index, raw)
+    return masked
 
 
 def heading(text, level):
@@ -236,18 +339,30 @@ def normalize_math_delimiters(text):
     return text
 
 
-def convert(lines, chapter_title, drop_leading_heading=True):
+def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
     """Markdown lines to LaTeX body.
 
     `drop_leading_heading` skips a leading `##` line, which is how a whole
     document avoids printing its own title twice. A single block being placed at
     its bbox has no such duplicate, so the overlay renderer turns it off.
+
+    `layout='handout'` switches to the 04 house layout: a leading `# 标题` is
+    dropped (the 题头 already carries it) and `##` becomes a numbered `\\sect`.
     """
     lines = [normalize_math_delimiters(line) for line in lines]
     out = []
     if chapter_title:
         out.append("\\section*{%s}\n" % inline(chapter_title))
-    i = 1 if drop_leading_heading and lines and re.match(r"^##\s", lines[0]) else 0
+    if layout == "handout":
+        i = 0
+        for index, line in enumerate(lines):
+            if line.strip() == "":
+                continue
+            if re.match(r"^#\s", line):
+                i = index + 1
+            break
+    else:
+        i = 1 if drop_leading_heading and lines and re.match(r"^##\s", lines[0]) else 0
     buffer = []
     list_kind = None
     list_items = []
@@ -322,8 +437,19 @@ def convert(lines, chapter_title, drop_leading_heading=True):
         if heading_match:
             flush_paragraph()
             flush_list()
-            level = min(max(len(heading_match.group(1)) - 1, 1), 3)
-            out.append(heading(heading_match.group(2).strip(), level) + "\n")
+            marks = len(heading_match.group(1))
+            title_text = heading_match.group(2).strip()
+            if layout == "handout":
+                # 04 版式：`##` 是编号节（带横线），`###` 起才降级。
+                if marks <= 2:
+                    out.append("\\sect{%s}\n" % inline(title_text))
+                elif marks == 3:
+                    out.append("\\subsection*{%s}\n" % inline(title_text))
+                else:
+                    out.append("\\subsubsection*{%s}\n" % inline(title_text))
+            else:
+                level = min(max(marks - 1, 1), 3)
+                out.append(heading(title_text, level) + "\n")
             i += 1
             continue
         list_match = re.match(r"^\s*([-*+]|\d+\.)\s+(.*)$", raw)
@@ -382,11 +508,29 @@ def convert(lines, chapter_title, drop_leading_heading=True):
     return "".join(out)
 
 
-def write_tex(path, body):
+def write_tex(path, body, layout="article"):
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(PREAMBLE.replace("11pt", font_size(), 1) % (page_options(), cjk_font()))
+        if layout == "handout":
+            handle.write(HANDOUT_PREAMBLE)
+        else:
+            handle.write(PREAMBLE.replace("11pt", font_size(), 1) % (page_options(), cjk_font()))
         handle.write(body)
         handle.write("\\end{document}\n")
+
+
+def handout_title(section):
+    """04 版式的题头：页眉行 / 题头首行 / 第二行 / 出处 / 说明，取自环境变量。"""
+    def env(name):
+        # ctex 会吞掉两个汉字之间的空格（「第三章导读」），所以题头里的空格
+        # 统一换成 LaTeX 的控制空格，才能排出「第三章 导读」。
+        return escape(os.environ.get(name, "").strip()).replace(" ", r"\ ")
+
+    bookline = env("MATH_DESK_HANDOUT_BOOKLINE")
+    headline = env("MATH_DESK_HANDOUT_HEADLINE")
+    title = env("MATH_DESK_HANDOUT_TITLE") or escape(section)
+    source = env("MATH_DESK_HANDOUT_SOURCE")
+    summary = env("MATH_DESK_HANDOUT_SUMMARY")
+    return "\\desktitle{%s}{%s}{%s}{%s}{%s}\n\n" % (bookline, headline, title, source, summary)
 
 
 def compile_tex(tex_path, pdf_path):
@@ -510,7 +654,12 @@ if __name__ == "__main__":
         # name, while a translated page already carries the book's chapter
         # heading and must not repeat a temporary file name ("page-012",
         # ".render-0.67.2") at the top. MATH_DESK_NO_TITLE=1 asks for none.
-        if len(sys.argv) > 3:
+        # `MATH_DESK_LAYOUT=handout` (article_pdf's 04 layout) prints its own
+        # 题头 from MATH_DESK_HANDOUT_* and drops the Markdown H1 instead.
+        layout = os.environ.get("MATH_DESK_LAYOUT", "").strip().lower()
+        if layout == "handout":
+            title = ""
+        elif len(sys.argv) > 3:
             title = sys.argv[3]
         elif os.environ.get("MATH_DESK_NO_TITLE") == "1":
             title = ""
@@ -526,7 +675,10 @@ if __name__ == "__main__":
         SOURCE_DIR = os.path.dirname(os.path.abspath(src))
         MEDIA_DIR = work
         tex = os.path.join(work, "doc.tex")
-        write_tex(tex, convert(lines, title))
+        body = convert(lines, title, layout="handout" if layout == "handout" else "article")
+        if layout == "handout":
+            body = handout_title(os.path.splitext(os.path.basename(out))[0]) + body
+        write_tex(tex, body, "handout" if layout == "handout" else "article")
         compile_tex(tex, out)
         print(out)
     else:

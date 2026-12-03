@@ -51,22 +51,29 @@ import { useHeatmapStyle } from './style.js'
       if (!readShelfShown(SHELF_HEATMAP_KEY)) return null
 
       const cells = []
-      const year = new Date().getFullYear()
+      const now = new Date()
+      const year = now.getFullYear()
       const yearMinutes = Object.entries(days).reduce((sum, [key, value]) => (
         key.startsWith(`${year}-`) ? sum + (Number(value?.minutes) || 0) : sum
       ), 0)
-      // Fourteen weeks ending today: enough to read the rhythm, small enough
-      // for a shelf tile without shrinking to noise.
-      const end = new Date()
-      const start = new Date(end)
-      start.setDate(start.getDate() - 97)
-      for (let index = 0; index < 98; index += 1) {
-        const date = new Date(start)
-        date.setDate(start.getDate() + index)
-        const key = heatDateKey(date)
+      // The tile shows the current month as a calendar: 7 columns are the
+      // weekdays (Sunday first, like the year dialog) and one row is a week.
+      // Five rows cover most months; a month that spans six weeks gets one
+      // more row instead of dropping days.
+      const first = new Date(year, now.getMonth(), 1)
+      const lead = first.getDay()
+      const daysInMonth = new Date(year, now.getMonth() + 1, 0).getDate()
+      const rows = Math.max(5, Math.ceil((lead + daysInMonth) / 7))
+      for (let index = 0; index < rows * 7; index += 1) {
+        const day = index - lead + 1
+        if (day < 1 || day > daysInMonth) {
+          cells.push({ key: `blank-${index}`, blank: true, minutes: 0, level: 0 })
+          continue
+        }
+        const key = heatDateKey(new Date(year, now.getMonth(), day))
         const entry = days[key]
         const minutes = entry === undefined ? 0 : Number(entry.minutes) || 0
-        cells.push({ key, minutes, level: heatLevel(minutes) })
+        cells.push({ key, minutes, level: heatLevel(minutes, style.levels) })
       }
       const hours = yearMinutes < 600 ? (yearMinutes / 60).toFixed(1) : String(Math.round(yearMinutes / 60))
       const open = () => {
@@ -99,11 +106,17 @@ import { useHeatmapStyle } from './style.js'
           }, format('heatmapCardTitle')),
           h('div', {
             style: {
-              position: 'absolute', left: '12%', right: '12%', bottom: '12%',
-              display: 'grid', gridAutoFlow: 'column', gridAutoColumns: '1fr',
-              gridTemplateRows: 'repeat(7, 1fr)', gap: '2px',
+              position: 'absolute', left: '12%', right: '12%', bottom: '14%',
+              // 7 wide × 5-6 tall: the width is the cover's inner width and the
+              // height follows from the row count, so every cell stays square.
+              aspectRatio: `7 / ${rows}`,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(7, 1fr)',
+              gridTemplateRows: `repeat(${rows}, 1fr)`,
+              gap: '2px',
             },
           }, cells.map(cell => {
+            if (cell.blank === true) return h('span', { key: cell.key, 'aria-hidden': true })
             // The library's own emoji for this intensity sits on the solid
             // square; a level without an emoji keeps the plain colour.
             const emoji = cell.level > 0 && Array.isArray(style.emojis) ? style.emojis[cell.level - 1] ?? '' : ''
@@ -112,7 +125,7 @@ import { useHeatmapStyle } from './style.js'
               title: cell.minutes > 0 ? format('heatmapDay', { date: cell.key, minutes: cell.minutes }) : cell.key,
               style: {
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                minHeight: '3px', borderRadius: '1px', overflow: 'hidden',
+                minWidth: 0, minHeight: 0, borderRadius: '2px', overflow: 'hidden',
                 fontSize: '9px', lineHeight: 1,
                 background: heatColor(cell.level, style),
               },

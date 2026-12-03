@@ -160,9 +160,14 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     function EngineRow(props) {
       const state = props.state
       const source = state.info === null ? '' : String(state.info.source ?? '')
+      // "LaTeX typesets for now" is only true when LaTeX exists; with neither
+      // engine installed the row has to say that instead.
+      const none = state.info !== null && state.info.articleAvailable === false
       const label = state.typst
         ? format('envEngineTypst', { version: state.version === '' ? '?' : state.version })
-        : source === 'forced' ? format('envEngineForced') : format('envEngineMissing')
+        : none
+          ? format('settingsTypesetMissingAll')
+          : source === 'forced' ? format('envEngineForced') : format('envEngineMissing')
       return h('div', { className: 'md-settings-row' },
         h('span', null, `${format('envEngine')}：${label}`),
         state.busy
@@ -225,29 +230,104 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * The Python packages the bundled tools need, with the exact pip command and
-     * a copy button. Shown on the library page and in Settings → 环境: a missing
-     * package used to surface only as a traceback from a tool.
+     * The PyMuPDF/Pillow install state: the small alternative to the 63 MB
+     * toolkit, for a machine whose Python already works. The Host runs pip in the
+     * background and this polls it, so no request waits for a download.
+     * @param {Function} [onReady] - called once when the packages are in place.
+     * @returns {{ progress: object | null, installing: boolean, ready: boolean, busy: boolean, start: Function }} the state.
+     */
+    function usePipPackages(onReady) {
+      const [progress, setProgress] = useState(null)
+      const [busy, setBusy] = useState(false)
+      const load = () => {
+        void request('GET', 'pip-packages')
+          .then(payload => {
+            if (payload === null || typeof payload !== 'object') return
+            setProgress(payload.progress === undefined ? null : payload.progress)
+          })
+          // A dropped poll is a blip; the next tick asks again.
+          .catch(() => {})
+      }
+      useEffect(() => { load() }, [])
+      const installing = progress !== null && progress.installing === true
+      useEffect(() => {
+        if (!installing) return undefined
+        const timer = setInterval(load, 1200)
+        return () => clearInterval(timer)
+      }, [installing])
+      const ready = progress !== null && progress.phase === 'done'
+      const told = useRef(false)
+      useEffect(() => {
+        if (!ready || told.current) return
+        told.current = true
+        if (typeof onReady === 'function') onReady()
+      }, [ready])
+      const start = () => {
+        setBusy(true)
+        void request('POST', 'pip-packages')
+          .then(() => { load() })
+          .catch(failure => {
+            setProgress({ installing: false, phase: 'error', error: String(failure && failure.message ? failure.message : failure), code: 'request-failed' })
+          })
+          .finally(() => setBusy(false))
+      }
+      return { progress, installing, ready, busy, start }
+    }
+
+    /**
+     * The Python packages the bundled tools need. Two clicks used to be three
+     * steps — copy a command, open a terminal, run it — so the row installs them
+     * itself now; the command stays in a folded block for offline machines.
+     * @param {{ state: object }} props - the shared state from `usePipPackages`.
      * @returns {import('react').ReactElement} the row.
      */
-    function PipPackagesRow() {
-      const [note, setNote] = useState('')
-      const copy = () => {
-        const text = format('envPipCommand')
-        try {
-          void navigator.clipboard.writeText(text)
-            .then(() => setNote(format('envPipCopied')))
-            .catch(() => setNote(text))
-        } catch {
-          setNote(text)
-        }
-        window.setTimeout(() => setNote(''), 1800)
+    function PipPackagesRow(props) {
+      const state = props.state === undefined || props.state === null ? {} : props.state
+      const progress = state.progress === undefined ? null : state.progress
+      const installing = state.installing === true
+      const ready = state.ready === true
+      const failed = progress !== null && progress.phase === 'error'
+      // "No usable Python" is not a pip failure: the only fix is the 63 MB
+      // toolkit, so the row offers exactly that instead of an English launcher
+      // error the user cannot act on.
+      const noPython = failed && progress !== null && String(progress.code ?? '') === 'no-python'
+      const status = ready
+        ? format('envPipReady')
+        : installing
+          ? format('envPipInstalling')
+          : noPython
+            ? format('envPipNoPython')
+            : format('envPipHint')
+      const startToolkit = () => {
+        if (typeof props.onInstallToolkit === 'function') props.onInstallToolkit()
       }
-      return h('div', { className: 'md-settings-row' },
-        h('span', null, `${format('envPipPackages')}：${format('envPipHint')}`),
-        h('code', { className: 'md-path' }, format('envPipCommand')),
-        h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: copy }, format('envPipCopy')),
-        note === '' ? null : h('span', { className: 'md-shelf-sub' }, note)
+      return h(React.Fragment, null,
+        h('div', { className: 'md-settings-row' },
+          h('span', null, `${format('envPipPackages')}：${status}`),
+          installing || ready
+            ? null
+            : noPython
+              ? h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small md-btn-primary',
+                disabled: state.busy === true || typeof props.onInstallToolkit !== 'function',
+                onClick: startToolkit,
+              }, format('envPipUseToolkit'))
+              : h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                disabled: state.busy === true,
+                onClick: () => { if (typeof state.start === 'function') state.start() },
+              }, format(failed ? 'envToolkitRetry' : 'envPipInstall'))),
+        failed && !noPython && progress !== null && String(progress.error ?? '') !== ''
+          ? h('p', { className: 'md-settings-note' }, format('envToolkitFailed', { reason: String(progress.error) }))
+          : null,
+        noPython ? h('p', { className: 'md-shelf-sub' }, format('envPipNoPythonHint')) : null,
+        installing && progress !== null && String(progress.tail ?? '') !== ''
+          ? h('p', { className: 'md-shelf-sub' }, String(progress.tail))
+          : null,
+        h('details', { className: 'md-details' },
+          h('summary', { className: 'md-details-summary' }, format('envPipManual')),
+          h('p', { className: 'md-shelf-sub' }, format('envPipManualHint')),
+          h('code', { className: 'md-path' }, format('envPipCommand')))
       )
     }
 
@@ -466,6 +546,7 @@ export {
   ToolkitRow,
   EnvLights,
   useEngineStatus,
+  usePipPackages,
   useToolkitStatus,
   toolkitProgressText,
 }

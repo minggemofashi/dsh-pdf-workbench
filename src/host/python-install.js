@@ -17,7 +17,7 @@
  * @module dsh-pdf-workbench/python-install
  */
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { get } from 'node:https'
 import { homedir } from 'node:os'
@@ -616,4 +616,132 @@ export async function installToolkit(options = {}) {
 export function downloadSizeLabel() {
   const total = PYTHON_BYTES + TOOLKIT_WHEELS.reduce((sum, wheel) => sum + wheel.bytes, 0)
   return `${Math.round(total / (1024 * 1024))} MB`
+}
+
+/**
+ * Live progress of the one pip run this Host process may be doing.
+ *
+ * Separate from `progress` (the toolkit download) so a package install can never
+ * overwrite a 63 MB download's percentage or the other way round.
+ */
+const pipProgress = {
+  installing: false,
+  phase: 'idle',
+  error: '',
+  code: '',
+  tail: '',
+  python: '',
+}
+
+/**
+ * The running package install, or the last outcome.
+ * @returns {{ installing: boolean, phase: string, error: string, code: string, tail: string, python: string }} a copy.
+ */
+export function pipPackagesProgress() {
+  return { ...pipProgress }
+}
+
+/** Exit codes that mean the interpreter is a stub, not a missing package. */
+const STUB_EXIT_CODES = new Set([9009, 127])
+
+/**
+ * Run one interpreter's pip. Resolves with the outcome instead of throwing so
+ * the caller can walk the candidate list.
+ * @param {string} exe - interpreter command.
+ * @param {string[]} args - pip arguments.
+ * @returns {Promise<{ ok: boolean, missing: boolean, tail: string }>} the outcome.
+ */
+function runPip(exe, args) {
+  return new Promise(resolve => {
+    let tail = ''
+    const remember = chunk => {
+      tail = `${tail}${String(chunk)}`.slice(-4000)
+      const lines = tail.split(/\r?\n/).filter(line => line.trim() !== '')
+      pipProgress.tail = lines.length === 0 ? '' : lines[lines.length - 1].slice(0, 300)
+    }
+    let child
+    try {
+      child = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: pythonEnv() })
+    } catch (error) {
+      resolve({ ok: false, missing: true, tail: messageOf(error) })
+      return
+    }
+    child.stdout.on('data', remember)
+    child.stderr.on('data', remember)
+    child.on('error', error => {
+      resolve({ ok: false, missing: true, tail: messageOf(error) })
+    })
+    child.on('exit', code => {
+      if (code === 0) {
+        resolve({ ok: true, missing: false, tail })
+        return
+      }
+      resolve({ ok: false, missing: STUB_EXIT_CODES.has(Number(code)), tail })
+    })
+  })
+}
+
+/**
+ * pip-install PyMuPDF and Pillow into a Python this machine already has.
+ *
+ * This is the small alternative to the 63 MB toolkit: an interpreter that is
+ * already on PATH only needs the two packages. The candidate list is the same
+ * one the tools use, and a stub interpreter (the Store alias, a `py` launcher
+ * with no Python behind it) exits 9009 without running pip — that moves on to
+ * the next candidate instead of becoming a failure.
+ *
+ * @param {{ root?: string }} [options] - the desktop data root (tests).
+ * @returns {Promise<{ installing: boolean, phase: string, error: string, code: string, python: string }>} the final progress.
+ */
+export async function installPipPackages(options = {}) {
+  if (pipProgress.installing) return pipPackagesProgress()
+  const candidates = pythonCandidates(options.root ?? desktopRoot())
+  pipProgress.installing = true
+  pipProgress.phase = 'resolve'
+  pipProgress.error = ''
+  pipProgress.code = ''
+  pipProgress.tail = ''
+  pipProgress.python = ''
+  try {
+    if (candidates.length === 0) throw fail('no-python', '没有找到可用的 Python')
+    let last = ''
+    // Whether any candidate got far enough to run pip at all. A machine whose
+    // only `python`/`py` are Store aliases must be told "没有可用的 Python", not
+    // shown the launcher's English error text.
+    let ran = false
+    for (const exe of candidates) {
+      pipProgress.python = exe
+      pipProgress.phase = 'pip'
+      let result = await runPip(exe, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', 'pymupdf', 'pillow'])
+      // A machine that refuses a global install still allows a per-user one.
+      if (!result.ok && !result.missing && /permission|externally-managed|access is denied/iu.test(result.tail)) {
+        result = await runPip(exe, ['-m', 'pip', 'install', '--user', '--disable-pip-version-check', '--no-input', 'pymupdf', 'pillow'])
+      }
+      if (result.missing) {
+        last = `${exe}：${pipProgress.tail}`
+        continue
+      }
+      ran = true
+      if (result.ok) {
+        pipProgress.phase = 'verify'
+        const probe = spawnSync(exe, ['-c', 'import fitz, PIL'], { windowsHide: true, timeout: 60000, env: pythonEnv() })
+        if (probe.status !== 0) throw fail('probe-failed', '装完了但导入 PyMuPDF 失败，请检查 pip 输出')
+        pipProgress.phase = 'done'
+        return pipPackagesProgress()
+      }
+      // A real pip failure (network, wheel, disk) is the same on every
+      // interpreter, so report it instead of retrying the next one.
+      last = pipProgress.tail === '' ? 'pip 安装失败' : pipProgress.tail
+      break
+    }
+    if (!ran) throw fail('no-python', '这台机器上没有能用的 Python（找到的 python / py 都打不开）')
+    throw fail('pip-failed', last === '' ? 'pip 安装失败' : last)
+  } catch (error) {
+    pipProgress.error = messageOf(error)
+    pipProgress.code = String(error && error.code ? error.code : 'pip-failed')
+    pipProgress.phase = 'error'
+    return pipPackagesProgress()
+  } finally {
+    pipProgress.installing = false
+  }
 }
