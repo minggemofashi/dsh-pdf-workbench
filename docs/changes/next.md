@@ -4588,10 +4588,10 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
 - 根因：右侧预览的心跳只在本插件自己的页签里跑，且用 DOM `checkVisibility()` 判断可见性；右栏里由宿主 file 预览打开的同一章 PDF 没有任何本插件组件，阅读上下文永远不会刷新，2 分钟 TTL 后番茄钟把它记成离开。`checkVisibility()` 对 keep-mounted 的页签判断也不可靠（列收起 / 被别的页签挡住时是 false，但宿主已经给出契约字段）。
 - 改动：
   - `src/client/features/reader/side.js`：心跳的可见性改用 `useTabInfo().tab.visible`（宿主契约：列展开 + 该页签在前），`visible` 进 effect 依赖；没有该字段的旧宿主退回原来的 `checkVisibility()`，DOM 只在每次上报时读。
-  - `src/client/features/reader/presence.js`（新）：插件级守望器。每 15 秒（以及窗口重新聚焦、页面重新可见时）问 `ctx.get('sidebarRight')`：列必须 `isExpanded()`，`active()` 的 `contentId` 必须是本章 PDF —— 自家地址用 `sideTarget` 解析，宿主的 `dsh-resource://file/session/<sid>/<rel>` 用 `catalog.books[].chapters[].pdfPath` 的后缀匹配回书/章（目录索引缓存 60 秒）；页码取章节共享视图，未知时用本机存的上次页。服务晚到会重试 20 次（每次 500ms），不会因为注册次序丢掉整天的心跳。
+  - `src/client/features/reader/presence.js`（新）：插件级守望器。每 15 秒（以及窗口重新聚焦、页面重新可见时）问 `ctx.get('sidebarRight')`：列必须 `isExpanded()`，`active()` 的 `contentId` 必须是本章 PDF —— 自家地址用 `sideTarget` 解析，宿主的 `dsh-resource://file/session/<sid>/<rel>` 用 `catalog.books[].chapters[].pdfPath` 的后缀匹配回书/章（目录索引缓存 60 秒，且只对 `.pdf` 地址才去拉）；页码取章节共享视图，未知时用本机存的上次页。服务晚到会重试 20 次（每次 500ms），不会因为注册次序丢掉整天的心跳。
   - `src/client/app/plugin.js`：`ctx.effect(() => startReadingPresence(), 'pdfdesk: reading presence')`。
 - 契约：不新增路由，复用 `POST /pdfdesk/reader-page`；不新增存储键与事件；插件首次读取 `sidebarRight` 服务（此前只在创建会话时用过）。口径以宿主的 `tab.visible` 为准（DEC-0024 §阅读在场）。
-- 验证：`node --check side.js / presence.js / plugin.js / client.js` → 0；`node test/reader-presence.test.mjs` 16 条 → 0（地址解析、页码后缀匹配、自家地址、看不到时不报、晚到服务重试）；`test/*.mjs` 41 个文件 0 失败；构建 **1655.6 KB**；`arch-snapshot` 0；`check-routes` / `check-keys` / `check-deps` / `host-test` → 全 0。
+- 验证：`node --check side.js / presence.js / plugin.js / client.js` → 0；`node test/reader-presence.test.mjs` 17 条 → 0（地址解析、页码后缀匹配、自家地址、看不到时不报、非 PDF 不拉索引、晚到服务重试）；`test/*.mjs` 41 个文件 0 失败；构建 **1655.6 KB**；`arch-snapshot` 0；`check-routes` / `check-keys` / `check-deps` / `host-test` → 全 0。
 - 风险 / 未覆盖：
   - 右栏收起、别的页签在前、浏览器页面不可见时不记（按用户确认的口径）。
   - 浮动面板里的 PDF 不在 `active()` 的口径里，不记。
