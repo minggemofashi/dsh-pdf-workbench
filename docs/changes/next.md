@@ -4322,3 +4322,157 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
 
 
 
+
+## T-20261203-PG1 路 pdf_page 低清定位档（工作区未提交）
+
+- 用户要求（2026-12-03 19:0x）：习题会话又花了大段时间在「识别题目位置」，约 8 分钟，考虑修复；拍板走「低清定位 + 提示词收口」。
+- 实测（session-35d025ee，612 s）：0–29 s `pdf_find` / `pdf_text` 两次被拒（`这一章没有文字层（扫描件）`）→ 转 `pdf_page`，拉了 10 张 1600×2180 整页图；42–154 s 112 s 空档；179–429 s 250 s 空档；429–542 s 113 s 生成 34 KB LaTeX；542–621 s 编译 + QC。PyMuPDF 复核：那本章 PDF 22 页全 0 字符，是真扫描件；分片库抽样 45 章有 18 章（40%）首 3 页无文字。
+- 根因：不是「识别」慢，是扫描件没有定位索引 + `pdf_page` 只有 1600 px 一档、一次 4 页，而且这 10 张图从此常驻上下文，后续每一步都重读。
+- 改动：
+  - `src/host/page-tool.js`：新增 `detail: "read" | "scan"`。scan 宽 720（`SCAN_IMAGE_WIDTH`）、一次最多 8 页（`MAX_SCAN_PAGES`），缓存落 `thumbs/<key>/720/`；read 不变（1600 / 4 页）。`pageFile()` 增加 `width` 形参（缺省 1600，既有调用方不变）。工具描述与 `output.render` 都写明画质，低清结果带「（低清定位）」。
+  - `src/host/page-spec.js`：`readPages` 的上限改成逐页判定。原来逗号串 `"1,2,…,8"` 绕过上限，一次能渲 8 页，与「一次最多 4 页」自相矛盾；新增 scan 档前必须先修，否则低清也压不住。
+  - `src/client/features/questions/inject.js`：开场「看书」那句补一条 —— 不知道在哪几页时先用 `detail:"scan"` 低清扫、再对目标页取高清，别为找一处把整章渲成高清图。
+  - `tools/规范/03_习题解答.md`：第 1 步从「页码或题号 → 渲页读图」改成「先 scan 定位 → 只对目标页 read」，写明闸门（位置没定之前不调高清）；命令行 `pdfkit.py render` 降为「读者已给确切页码、且要核对扫描件细节」时的退路。
+- 契约：`pdf_page` 参数新增可选 `detail`（加字段，旧调用行为不变）；输出 schema 新增 `detail`；`PAGE_IMAGE_WIDTH` / `MAX_PAGES` 导出不变；路由、locale、存储键、`package.json`、`cordis.patch.yml` 未动。
+- 验证：
+  - `node --check src/host/page-tool.js` / `src/host/page-spec.js` → 0。
+  - `node scripts/build-client.mjs --out client.js` → client.js **1614.5 KB**；`node --check client.js` → 0。
+  - `test/client-build.test.mjs` 16 条 / `test/client-modules.test.mjs` 9 条 / `test/tools.test.mjs` 13 条 / `test/hook-bindings.test.mjs` 32 条 → 全 0。
+  - `scripts/arch-snapshot.mjs` → 0（routes=110 / zh=1346 / en=1344 / localStorage=49 / endpoints=95，与改动前一致）；`scripts/check-routes.mjs` → 0。
+  - 行为抽查（node）：`detail` 缺省 read、`"scan"` 生效、乱值回落 read；`"1,…,10"` read 档截到 4、scan 档截到 8；路径分别落 `thumbs/<key>/1600/p0003.jpg` 与 `thumbs/<key>/720/p0003.jpg`。
+- 风险 / 未覆盖：
+  - **720 px 够不够看清页眉与「习题一」这类小标题，没在真机验过**；不够就调 `SCAN_IMAGE_WIDTH` 一个常量，首次真跑要对照一次。
+  - 只治「找位置」；179–429 s 那 250 s 是解题本身，本轮不动（要动就拆「先出题单、再逐题解」，属另一单元）。
+  - Host 与客户端都改了，**需重启 DSH** 才生效。
+  - `tools/规范/03_习题解答.md` 只改了仓库这份；书库里的副本要等下次开会话时 `installToolkit` 拷贝，或手动同步（书库在仓库外，未擅自写）。
+  - 低清与高清是两份缓存，多占约 1/5 磁盘；沿用现有 `thumbs` 目录，没有新增清理逻辑。
+- CHANGELOG 草稿：习题会话找题更快 —— 先用一遍低清整页（一次最多 8 页）确认位置，再只对目标页取高清；不再为了找一处把整章当成高清图读完。
+
+
+## T-20261203-DV1 路 译文/叠加移入 `_产出/`，拆分不再把它们当章节（工作区未提交）
+
+- 用户要求（2026-12-03 19:1x）：翻译件会给拆分的对话带来困惑，证据在 session-a321ac7d；拍板「换目录 + 工具侧跳过，两个都做」，并批准迁移现有文件。
+- 证据：分片库 401 个 PDF 中 8 个 `_translated` + 7 个 `_overlay`；`Serre表示论` 目录 20 正文 + 7 + 7，拆分会话盘点报「34 片」；`_audit.py` 报 33 条「命名不合规则」，全部指向 `_translated.pdf`。插件自身的目录索引本来就跳过它们（`index-source.js:353`），出事的是拆分侧的工具与对话。
+- 根因：译文/叠加写在章节目录里（`dirname(source)/<stem>_translated.pdf`），而拆分侧一律用 `*.pdf` 列章。
+- 改动：
+  - 新增 `src/host/derived.js`：`DERIVED_DIR = '_产出'`、`derivedPath` / `legacyDerivedPath` / `resolveDerived` / `resolveDerivedFor` / `ensureDerived`。读与写都先认新位置，再回退旧位置 → 旧库不用迁移也能继续更新原文件，不会多出一份。
+  - `src/host/routes/translation.js`：译文与叠加的 6 个输出点改用 `ensureDerived` / `resolveDerivedFor`（翻译一章、重建叠加、重排叠加、重建译文、单页翻译、译文信息）；行间渲染改写到 `_产出/`，`translated-info` 用 `resolveDerived` 判断存在。
+  - `src/host/routes/pdf.js`：`?variant=translated|overlay` 改走 `resolveDerivedFor`，旧位置仍然能找到。
+  - `src/host/routes/trash.js`、`src/host/routes/exports.js`：删译文、两种导出读叠加层，都改走 `resolveDerived`。
+  - `src/host/book-rename.js`：改名时同时改 `_产出/` 里的产物名（分片布局按章名前缀、整本布局按书 stem），否则改名后产物变孤儿。
+  - `tools/pdfkit.py`：新增 `is_derived()`（`_产出` 在路径里、或以 `_translated.pdf` / `_overlay.pdf` / `_overlay.pdf.bak` 结尾、或点开头），用在 `resolve`、`_book_chunks`、`lookup` 两处枚举；`tools/rename_chapters.py` 同名规则跳过。
+  - 迁移：`.dsh-scratch/migrate-derived.py`（dry-run 默认，`--apply` 才动），把 15 个文件挪进各自书的 `_产出/`，目标已存在则报 SKIP 不覆盖。
+- 契约：**库内产物位置变了**（`分片/<书>/_产出/`），但读路径双位置兼容，旧库零迁移可用；路由路径、参数、返回形状未变；locale、存储键、`package.json`、`cordis.patch.yml` 未动。
+- 验证：
+  - `node --check` 六个改动文件 → 0；`python -m py_compile tools/pdfkit.py tools/rename_chapters.py` → 0。
+  - `scripts/arch-snapshot.mjs` → 0（110 / 1346 / 1344 / 49 / 95，无 diff）；`scripts/check-routes.mjs` → 0；`test/tools.test.mjs`、`client-modules`、`hook-bindings` → 0。
+  - 仓库测试全套 38 条中 37 条 0；`test/typeset-preference.test.mjs` 2 条红 —— **改动前就红**（v1.7.1 已把 `auto` 改成 Typst 优先，该测试仍按 LaTeX 优先断言），与本单元无关，未动。
+  - `derived.js` 行为抽查：无文件时给新路径、旧文件在时读写都落旧位置并原地更新、`ensureDerived` 自动建 `_产出`、新位置文件优先。
+  - 迁移：dry-run 15 个 0 冲突 → `--apply` 移动 15 个；复核「章节目录里剩余产物 0 / `_产出` 内 15 / 正文 PDF 386（401−15）」。
+- 风险 / 未覆盖：
+  - **Host 代码改了，需重启 DSH**；重启后要手测：翻译一章 → 产物出现在 `_产出/`；旧译文（已迁移）仍能打开；叠加、导出、删译文、改名各走一遍。
+  - 书库里的 `缓存/_audit.py`、`_inventory.py` 是仓库外的临时脚本，没有改；下次跑它们之前要自己加跳过，或改用 `pdfkit.py lookup`。
+  - 备份/导出/回收站按文件名走，不看目录，迁移没有影响；但第三方工具若硬编码「译文在旁边」需要同步。
+  - `book-rename` 只覆盖分片与整本两种布局的产物改名，未覆盖书库根下散落的 `.pdf`。
+- CHANGELOG 草稿：译文与叠加 PDF 不再堆在章节目录里，改放每本书的 `_产出/`；拆分工具与拆分会话不会再把它们数成章节（一本 20 章的书不再报 34 片）。
+
+
+## T-20261203-RD1 路 阅读器顶栏收成一套尺寸（CSS-only，工作区未提交）
+
+- 用户要求（2026-12-03 18:47 / 19:1x）：阅读界面有「粗制滥造感」，要求分析并给方案；拍板走 A → B，先做 A（只改 CSS 的一轮收敛）。
+- 诊断（可量化）：顶栏与工具行同时可见 34 个控件；同一排里 36px 实心按钮 / 32px 组内按钮 / 裸文本 / 纯符号 / 数字框 / select 六种形态；圆角 6/8/10 三档；字号 11/12/13/14 四档；阅读区滚动条是原生控件（整屏最响的元素）；顶栏高度随窗口 1280→173px / 1920→123px 跳变 50px。
+- 改动（只动 `src/client/app/theme.js` 的 CSS，不改 DOM / 状态 / 按钮）：
+  - 统一 32px：`.md-reader-bar > .md-btn`、`.md-reader-tools > .md-btn`、`.md-reader-subbar > .md-btn`、`.md-reader-lang/.md-reader-export`、增强选择器全部 36/28 → 32。
+  - 组容器去框：`.md-reader-pager` / `.md-reader-modes` / `.md-reader-drawbar` 由「1px 描边 + 4px 内边距 + 8px 圆角」改为透明底、无边框、6px 圆角 —— 之前它们 42px 高，和 36px 的散按钮凑出第三种高度。
+  - 分隔线：`.md-reader-sep` 18px 高、左右 10px、用 `--pdf-border-strong`，让「模式 / 语言 / 新建 / 工具」四组看得出边界。
+  - 行距：`.md-reader-subbar` gap 8 → 6，把 1600 宽下的换行点往后推。
+  - 阅读区滚动条：`.md-reader-stage` 改 thin + 透明轨道 + 悬停才显示（`scrollbar-color` 与 `::-webkit-scrollbar*` 两套）。
+  - 页号字号 11 → 12（`--pdf-border-strong`、`color-mix` 都用既有 token，没有新硬编码颜色）。
+  - 增强选择器 `order: 3 → 2`，窄窗口时跟着工具行一起换行，不再自己独占一行。
+- 量测（真实 CSS，`ui-probe/reader-gallery.html` 静态 DOM，headless Edge，整屏阅读）：
+  | 宽度 | chrome 高 | 控件高度 | 溢出 | 组边框 |
+  | --- | --- | --- | --- | --- |
+  | 1280 | 147（改前 173） | 全部 32 | 0 | 0 |
+  | 1600 | 147（改前 167） | 全部 32 | 0 | 0 |
+  | 1920 | 109（改前 123） | 全部 32 | 0 | 0 |
+- 截图（`.dsh-scratch/tester-u1/`）：`reader-{1280,1600,1920}-{light,dark}.png` 六张。
+- 契约：只改 CSS 模板；没有新增/删除按钮、没有改 DOM 结构或状态、没有改 locale/路由/存储；`client.js` 重建成 1615.6 KB。
+- 验证：`node --check client.js` → 0；`test/client-build.test.mjs` → 0；`scripts/arch-snapshot.mjs` → 0（110/1346/1344/49/95 无 diff）；`scripts/check-routes.mjs` → 0；`.dsh-scratch/check-keys.mjs`、`check-deps.mjs` → 0。
+- 已知偏差 / 未覆盖：
+  - **间距不再是纯 4 的倍数**：组内 gap 用 2、行 gap 用 6、分隔线左右 10 —— 为了在 1600 宽把控件压回一行，用一个 4px 栅格会让行多出 40px 换行。这是本单元唯一故意破的规矩。
+  - **1600 宽下「文字增强 [关闭]」仍会单独落到第二行**（只差约 40px）；1280 下第二行是工具行 + 问句下拉 + 增强，尚可接受。彻底解决要等 B：把工具与增强收进抽屉。
+  - 组容器去框之后，模式组靠「选中态描边 + 分隔线」表达分组，比原来的盒子弱一档；若真机看着散，回滚只需把三个容器的 `border/padding/background` 三行还原。
+  - Unicode 符号（`⌂ ‹ ⇤ ↶ ↷ ＋ − ×`）没换 SVG —— 那要改 JSX 文本，本轮不越界；B 里一起做。
+  - `dev` 侧需要重启 DSH 才能在真界面看到；截图来自静态画廊（真实 CSS + 静态 DOM），不是运行中的窗口。
+- CHANGELOG 草稿：阅读器顶栏只剩一种控件高度（32px）、一种圆角，分组改用分隔线而不是层层盒子；页面可以读得更大一点（顶栏矮了 24px）；滚动条改成悬停才出现的细条。
+
+﻿
+## T-20261203-TS1 路 typeset-preference 测试跟上 v1.7.1 的 Typst 优先（工作区未提交）
+
+- 背景：仓库测试里 `test/typeset-preference.test.mjs` 长期 2 条红，断言写的是 v1.7.1 之前的「auto 优先 LaTeX」。
+- 判定：产品侧是有意改的（engine.js 注释、locale 的「自动（Typst 优先）」、v1.7.1 提交说明都一致），过期的是测试。
+- 改动（只动测试）：auto 的期望改成「装了 Typst 就 Typst，否则 LaTeX」，用 `findTypst()` 现场探测而不是写死，换机器也成立；文案断言跟着改成当前 key（自动 = 有 Typst 用 Typst / Auto (Typst first)）。
+- 验证：`node test/typeset-preference.test.mjs` 23 条全 0；仓库 `test/*.mjs` 全套 38 个文件 0 失败。
+
+## T-20261203-SC1 路 专注结束不再丢事件、热力图自己追上（工作区未提交）
+
+- 用户反馈（2026-12-03 20:0x）：开书 → 开番茄 → 10 分钟后按「结束」，番茄数不该加（对），但这 10 分钟应当记；热力图里看不到。
+- 事实核对（回放 `~/.dsh/study-clock/records.jsonl`）：今天 19:48 那次专注**已经记了 11.0 分钟净阅读**，当天合计也是 11.0 分钟 —— 时间没有丢，`/study-clock/days` 会返回 `minutes: 11`（默认六档下是第 2 档）。真正缺的是两处：一是结束事件可能丢，二是热力图不会立刻重取。
+- 根因：
+  - `flushQueue()` 只 POST 一次，失败就留在队列里，而**没有补发**：最后一批（尾部 segment + `end`）一旦失败，这次会话就永远“开着”，只有下次攒够 20 条才会再发。
+  - `pagehide` 以前只 closeSegment，不结束会话，关窗口就等于把会话挂在半开状态。
+  - 书架热力图卡 `setInterval(load, 60000)`，只有挂载时和每分钟各取一次；专注结束发生在别的面板里，切回来最多要等 60 秒才变色。
+- 改动：
+  - `packages/study-clock/client.js`：新增每 5 秒的补发定时器（队列非空才发）；`pagehide` 改为 `endSession('abandoned')` + flush（`visibilitychange` 仍只关段，因为它在切回来时也会触发）。
+  - `src/client/features/heatmap/card.js`：轮询 60s → 20s，并加 `visibilitychange` + `window.focus` 立即重取。
+- 契约：事件形状、`outcome` 取值、路由、存储键都没动；新增的 `abandoned` 早就在 store 的合法集合里（`['completed','interrupted','abandoned']`），聚合按「非番茄」处理。
+- 验证：`node --check packages/study-clock/client.js` → 0；`npm run build:client` 等价的 `node scripts/build-client.mjs` → client.js 1615.9 KB，`node --check` → 0；`test/client-build.test.mjs` → 0；`check-keys` → 0。
+- 风险 / 未覆盖：
+  - 客户端改动，**需重启 DSH**；真机要验「结束 → 回书架 → 今天那格 20 秒内变色」。
+  - 仓库外两个旧脚本各有一条红（`study-clock-ui-test.mjs` 的「工作台监听」、`study-heatmap-window-test.mjs` 的「98 天窗口」），与本次改的两条路径无关，没有顺手改。
+  - `abandoned` 会计入当天时长但不计入「中断」数（`interrupted` 只统计手动结束），这是有意的：关窗口不是一次判断。
+
+## T-20261203-RD2 路 阅读器两层 chrome：顶栏一行 + 工具浮层（工作区未提交）
+
+- 用户要求（2026-12-03 20:1x）：做 B，自己定方案，以简洁、方便为先，**不要让人找不到功能**。
+- 方案（自主决定，未新增按钮、未新增状态）：
+  - **顶栏常驻 7 组**：`⌂ 书架` · `‹ 返回章节` · 书名/章节 · 页码 `‹ [4]/53 ›` · 缩放 `− 适应宽度 + 148%` · **`⌄ 工具`** · 反色 · `×`。
+  - **工具浮层**装原来第二行的全部 27 个控件（标注、模式、语言翻译、会话、新建、增强），用**现有** `toolsOpen` 状态开合，触发器还是原来那个 ⌃/⌄ 按钮，只是改成带文字的「⌄ 工具」并加 `aria-expanded`。
+  - 关闭方式：点触发器、点浮层外、Esc。Esc 只关一层 —— 复用会话菜单那条规则。
+- 改动：
+  - `src/client/features/reader/reader.js`：`toolsOpen` 初始值 true → **false**（不再一进阅读器就压一层）；触发器文字/`aria-haspopup`/`aria-expanded`；新增「点外 + Esc 关闭」effect（capture，Esc 时 stopPropagation）；`--pdf-reader-rail-top` 不再累加工具行高度（浮层不占版面）。
+  - `src/client/features/reader/panel.js`：Esc 的「只关一层」判断加上 `.md-reader-subbar`（浮层开着时不让 Esc 顺手把阅读器关了）。
+  - `src/client/app/theme.js`：顶栏与 `.md-reader-tools` 改 `nowrap`；`.md-reader-subbar` 从「文档流第二行」改成浮层（`position: absolute; top: 52px; right: 16px; z-index: 46; width: min(780px, 100% - 32px); max-height: min(62vh, 560px); overflow: auto;` 12px 圆角 + 一档阴影）；删掉旧的第二行底色/下边框规则。
+  - `src/client/shared/locale.js`：新增 `readerTools`（中「工具」/ 英「Tools」），`arch-snapshot --write` 后 zh 1347 / en 1345。
+- 量测（真实 CSS + 静态画廊，整屏阅读）：
+  | 宽度 | chrome 高（改前 → 改后） |
+  | --- | --- |
+  | 1280 | 147 → **60** |
+  | 1600 | 147 → **60** |
+  | 1920 | 109 → **60** |
+  三档宽度顶栏高度**完全一致**，控件仍是全部 32px、无溢出（bar/sub 溢出均为 0）。
+- 验证：`node --check`（reader.js / panel.js / client.js）→ 0；`build-client` → 1617.6 KB；`test/*.mjs` 38 个文件全 0；`arch-snapshot`（写入后复核）0；`check-routes` 0；`check-keys` / `check-deps` 0。
+- 截图：`.dsh-scratch/tester-u1/reader-{1280,1600,1920}-{light,dark}.png`（浮层打开态；画廊 DOM 是手写的，顶栏顺序与真机一致）。
+- 风险 / 未覆盖：
+  - **需重启 DSH**；真机要验：工具能开合、点外/Esc 关闭、开浮层时 Esc 不关阅读器、右侧竖栏不再被顶栏高度压下去。
+  - 浮层会遮住页面上部；这是 popover 的代价，Esc/点外即收。
+  - 画廊是手写 DOM，与真机 DOM 有差异（真机多「工具」按钮的 aria 与 `md-tools-toggle` 类）。
+  - 原来的「第二行常驻」没了：不喜欢可以只把 `toolsOpen` 初始值改回 true 试一天。
+- CHANGELOG 草稿：阅读器顶栏收成一行（书架 / 返回 / 书名 / 页码 / 缩放 / 工具 / 反色 / 关闭），其余控件收进「工具」面板，一点即开、Esc 即收；页面不再因为顶栏换行而上下跳。
+
+## T-20261203-RD3 路 工具条展开态改成整条分栏（承 RD2，工作区未提交）
+
+- 用户反馈（2026-12-03 20:2x，三条）：工具浮层会遮挡右侧竖栏；板块不明确；「新建」四个按钮被拆到两行；另外觉得没动画、很僵。
+- 方案（改方向，不是打补丁）：**展开态不再悬浮，改成横贯顶部的整条分栏**——页面顺势下移，不盖页面、不盖竖栏；收起态完全消失，顶栏仍是一行。
+  - 五个分块，每块左侧一行小标题、右侧控件不换行：**标注 / 问句 / 阅读 / 新建 / 显示**。
+  - 块之间 1px 竖分隔线；`新建` 块里隐藏原来的「从这一章开始：」行内前缀（块标题已说明），四个按钮落在同一行。
+  - 进场用 120ms 透明度动画（只动 opacity，不动布局属性）。
+- 改动：
+  - `reader.js`：subbar 内容包成 5 个 `.md-reader-section`（带 `data-label`）；`--pdf-reader-rail-top` 恢复为「顶栏 + 展开条」的真实高度（收起时为 0）。
+  - `theme.js`：`.md-reader-subbar` 从浮层改回文档流整条（`width: 100%`、`flex-wrap: wrap`、`gap: 8px 12px`、`md-tools-in .12s`）；新增 `.md-reader-section` / `::before` 标题（12px、`--pdf-text-sub`）、块间竖线；块内 picker 统一 32px；问句下拉收到 150–200px。
+  - `locale.js`：新增 `readerSectionAnnot / Session(问句) / Read / New / View` 中英 5 对。
+- 验证：`node --check`（reader.js / client.js）→ 0；`build-client` → 1620.0 KB；画廊量测：三档宽度展开态 155 / 155 / 155px（一致）、无溢出。
+- 已知未完成（下一轮收尾）：
+  - 1920 宽下「显示」块仍被挤到第二行（整行约差 40px）；
+  - 6 个 picker（问句/导出/中文/增强）实测仍是 28px，统一到 32px 的规则没生效，需要查选择器优先级；
+  - 截图来自手写 DOM 的画廊，真机需重启后看。

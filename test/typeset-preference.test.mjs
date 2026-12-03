@@ -1,11 +1,13 @@
 /**
- * The generated-PDF engine preference (LaTeX quality vs Typst speed).
+ * The generated-PDF engine preference (Locked at v1.7.1: Typst first, LaTeX as
+ * the quality option).
  *
  *   node test/typeset-preference.test.mjs
  *
  * The overlay/translation keep their resolved engine; only article/guide PDFs
- * follow this preference. `auto` must prefer LaTeX when TeX exists, and a
- * forced engine that is not installed must be reported as unavailable instead
+ * follow this preference. `auto` must prefer Typst when it is installed (a 21 MB
+ * download against TeX Live's 5 GB), fall back to LaTeX when only TeX exists, and
+ * a forced engine that is not installed must be reported as unavailable instead
  * of silently falling back.
  */
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -14,7 +16,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 
-import { resolveArticleTypeset } from '../src/host/engine.js'
+import { findTypst, resolveArticleTypeset } from '../src/host/engine.js'
 import {
   normalizeTypesetPreference,
   readTypesetPreferenceSync,
@@ -71,7 +73,12 @@ const noTex = resolveArticleTypeset(toolsDir, 'latex', false)
 same('forced LaTeX without xelatex is unavailable', [noTex.engine, noTex.available, noTex.reason], ['latex', false, 'latex-missing'])
 
 const autoTex = resolveArticleTypeset(toolsDir, 'auto', true)
-same('auto prefers LaTeX when TeX exists', [autoTex.engine, autoTex.requested], ['latex', 'auto'])
+// Machine-independent: `auto` follows what is actually installed, so the
+// expectation is derived from the same probe the resolver uses.
+const typstReady = findTypst(toolsDir) !== ''
+ok('auto prefers Typst when it is installed, LaTeX otherwise', autoTex.engine === (typstReady ? 'typst' : 'latex'),
+  { typstReady, autoTex })
+same('auto echoes the preference it was asked for', autoTex.requested, 'auto')
 
 const autoNoTex = resolveArticleTypeset(toolsDir, 'auto', false)
 ok('auto without TeX chooses Typst when Typst exists', autoNoTex.engine === 'typst' && autoNoTex.available === true,
@@ -95,7 +102,9 @@ ok('the route exists and validates values', routes.includes('`${PREFIX}/typeset`
 ok('the article description names the current engine', article.includes('当前排版引擎') && article.includes('LaTeX（xelatex，质量优先）'))
 ok('both languages have the new copy', locale.includes("settingsTypesetEngine: 'PDF 排版引擎'")
   && locale.includes("settingsTypesetEngine: 'PDF typesetting engine'")
-  && locale.includes("settingsTypesetHint: '自动 = 有 xelatex 用 LaTeX"))
+  && locale.includes("settingsTypesetAuto: '自动（Typst 优先）'")
+  && locale.includes("settingsTypesetAuto: 'Auto (Typst first)'")
+  && locale.includes("settingsTypesetHint: '自动 = 有 Typst 用 Typst"))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {
