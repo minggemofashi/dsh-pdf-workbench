@@ -9,9 +9,10 @@
  * @module dsh-pdf-workbench/routes/pdf
  */
 import { readFile, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 
 import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
+import { resolveDerivedFor } from '../derived.js'
 import { fail, isSameOrigin, readJson, sendBytes, sendJson, sendNotModified } from '../http.js'
 import { artifactPdfPath, chapterPdfPath } from '../pdf-source.js'
 import { fileEtag, matchesEtag, sendPdfFile } from '../pdf-stream.js'
@@ -154,13 +155,12 @@ export function createPdfRoutes(context) {
           fail(response, 400, source.reason, '这个文件不能作为 PDF 打开')
           return
         }
-        // A translation or overlay layer lives beside the chapter PDF; the
-        // reader serves it through the same ranged, cacheable route.
+        // A translation or overlay layer is this chapter's product; it lives in
+        // `_产出/` now, and a library from an older version still reads fine.
         const variant = url.searchParams.get('variant') ?? ''
         let target = source.path
         if (variant === 'translated' || variant === 'overlay') {
-          const suffix = variant === 'overlay' ? '_overlay' : '_translated'
-          target = join(dirname(source.path), `${basename(source.path, '.pdf')}${suffix}.pdf`)
+          target = resolveDerivedFor(source.path, variant)
         }
         const sent = await sendPdfFile(request, response, target)
         if (sent.ok) return

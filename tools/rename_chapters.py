@@ -46,6 +46,9 @@ def main():
 
     plan, problems = [], []
     for f in sorted(book_dir.glob("*.pdf")):
+        # 译文 / 叠加是产物不是章节（旧库并列在这里，新库在 `_产出/`）。
+        if "_产出" in f.parts or f.name.lower().endswith(("_translated.pdf", "_overlay.pdf", "_overlay.pdf.bak")):
+            continue
         rng = chunk_range(f)
         if not rng:
             problems.append(f"文件名里没有页码，跳过：{f.name}")

@@ -32,6 +32,18 @@ except Exception:
 
 # ---------------------------------------------------------------- 基础工具
 
+# 译文 / 叠加是阅读产物，不是章节。新版本把它们写在书的 `_产出/` 里，旧库还可能
+# 把 `_translated.pdf` 并列在章节目录里；任何「按章列 PDF」的地方都必须跳过，
+# 否则一章的书会被数成两章、命名检查也会报一堆假问题。
+DERIVED_DIR = "_产出"
+DERIVED_SUFFIXES = ("_translated.pdf", "_overlay.pdf", "_overlay.pdf.bak")
+
+
+def is_derived(path: Path) -> bool:
+    name = path.name.lower()
+    return DERIVED_DIR in path.parts or name.endswith(DERIVED_SUFFIXES) or name.startswith(".")
+
+
 def die(msg, code=2):
     print(f"[pdfkit] 错误: {msg}", file=sys.stderr)
     sys.exit(code)
@@ -588,7 +600,7 @@ def cmd_resolve(a):
     d = Path(a.dir)
     if not d.is_dir():
         die(f"不是目录: {d}")
-    pdfs = sorted(p for p in d.rglob("*.pdf") if p.is_file())
+    pdfs = sorted(p for p in d.rglob("*.pdf") if p.is_file() and not is_derived(p))
     if not pdfs:
         die(f"目录里没有 PDF: {d}")
 
@@ -686,6 +698,8 @@ def _chunk_range(f):
 def _book_chunks(d):
     out = []
     for f in sorted(Path(d).glob("*.pdf")):
+        if is_derived(f):
+            continue
         s, e = _chunk_range(f)
         code = chapter = label = None
         m = re.search(r"_(c\d{2})_(.+?)(?:_p\d+-\d+)?$", f.stem)
@@ -717,6 +731,8 @@ def cmd_lookup(a):
             if not kws or hit(d.name):
                 split_books.append(d); seen.add(str(d))
         for f in sorted(BOOKS_SPLIT.rglob("*.pdf")):
+            if is_derived(f):
+                continue
             if kws and hit(f.name) and str(f.parent) not in seen:
                 split_books.append(f.parent); seen.add(str(f.parent))
 
@@ -740,6 +756,8 @@ def cmd_lookup(a):
     if not split_books and BOOKS_FULL.is_dir():
         for f in sorted(BOOKS_FULL.rglob("*.pdf")):
             if SPLIT_MARK in str(f):
+                continue
+            if is_derived(f):
                 continue
             if hit(f.name):
                 result["full_books"].append({"name": f.name, "file": str(f),

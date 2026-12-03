@@ -9,6 +9,7 @@
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
+import { resolveDerived } from '../derived.js'
 import { fail, isSameOrigin, readJson, sendJson } from '../http.js'
 import { emptyTrash } from '../storage.js'
 import { listTrash, restoreTrashEntry, toTrash } from '../trash-store.js'
@@ -42,7 +43,7 @@ export function createTrashRoutes(context) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
           }
-          const out = join(dirname(source), `${name.slice(0, name.length - 4)}_translated.pdf`)
+          const out = resolveDerived(dirname(source), name.slice(0, name.length - 4), 'translated')
           try {
             await stat(out)
           } catch {

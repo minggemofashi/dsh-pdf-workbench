@@ -487,6 +487,16 @@ window.__ModuleLoader__.load({
         if (queueRef.current.length >= 20) void flushQueue()
       }, [flushQueue])
 
+      // A batch that fails to post must not rot in the queue: the tail segment
+      // and the `end` event of the round just finished are exactly what is lost
+      // when the post fails once, and the day would silently keep neither.
+      useEffect(() => {
+        const timer = setInterval(() => {
+          if (queueRef.current.length > 0) void flushQueue()
+        }, 5000)
+        return () => clearInterval(timer)
+      }, [flushQueue])
+
       const refreshStats = useCallback(async () => {
         try {
           const response = await fetch('/study-clock/state', { headers: { accept: 'application/json' } })
@@ -784,20 +794,28 @@ window.__ModuleLoader__.load({
         }
       }, [flushQueue, pushEvent])
 
-      // Persist the tail when the page is closed.
+      // Persist the tail when the page is closed. `visibilitychange` also fires
+      // on the way back, so it only closes the open segment; `pagehide` is the
+      // real goodbye and ends the session, because nobody will press 结束 after
+      // the window is gone and an open session would keep the day's entry open.
       useEffect(() => {
         const onHide = () => {
           if (sessionRef.current === null) return
           closeSegment(Date.now())
           void flushQueue()
         }
+        const onLeave = () => {
+          if (sessionRef.current === null) return
+          endSession('abandoned')
+          void flushQueue()
+        }
         document.addEventListener('visibilitychange', onHide)
-        window.addEventListener('pagehide', onHide)
+        window.addEventListener('pagehide', onLeave)
         return () => {
           document.removeEventListener('visibilitychange', onHide)
-          window.removeEventListener('pagehide', onHide)
+          window.removeEventListener('pagehide', onLeave)
         }
-      }, [closeSegment, flushQueue])
+      }, [closeSegment, endSession, flushQueue])
 
       return { mode, remaining, plan, stats, banner, leaseDenied, start, pause, resume, stop, skipRest }
     }

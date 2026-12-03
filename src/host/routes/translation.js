@@ -13,6 +13,7 @@ import { basename, dirname, join } from 'node:path'
 
 import { clearSharedPrefixCache } from '../chapter-sessions.js'
 import { PLUGIN_VERSION } from '../config.js'
+import { ensureDerived, resolveDerived, resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { renderMarkdown } from '../render.js'
 import { translatePage } from '../translate.js'
@@ -119,7 +120,7 @@ export function createTranslationRoutes(context) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
           }
-          const outPath = join(dirname(source), `${basename(source, '.pdf')}_translated.pdf`)
+          const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'translated')
           // Resolve the model before the job starts: a model that cannot read
           // images (or a missing one) is a 4xx the user can act on, not a job
           // that runs to the end with zero translated pages.
@@ -134,7 +135,7 @@ export function createTranslationRoutes(context) {
             jobDir: join(config.dataDir, 'translate-jobs'),
             cacheDir: chapterCacheDir(library, body.book, body.code),
             toolsDir: config.toolsDir,
-            overlayPath: join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`),
+            overlayPath: resolveDerivedFor(source, 'overlay'),
             rasterScript: join(config.toolsDir, 'pdf_raster.py'),
             md2texScript: options.md2texScript,
             overlayScript: options.overlayScript,
@@ -233,7 +234,7 @@ export function createTranslationRoutes(context) {
             return
           }
           const cacheDir = chapterCacheDir(library, body.book, body.code)
-          const outPath = join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`)
+          const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'overlay')
           await runTool(join(config.toolsDir, 'rebuild_overlay.py'), [source, cacheDir, outPath, config.toolsDir],
             engineToolEnv(options))
           sendJson(response, 200, { ok: true, pdf: basename(outPath) })
@@ -269,7 +270,7 @@ export function createTranslationRoutes(context) {
             fail(response, 404, 'no-cache', '还没有可复用的逐页译文，请先翻译这一章')
             return
           }
-          const outPath = join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`)
+          const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'overlay')
           // This is an approximation built from cached text, so the overlay it
           // replaces stays next to it as `.bak` instead of just vanishing.
           await copyFile(outPath, `${outPath}.bak`).catch(() => {})
@@ -308,7 +309,7 @@ export function createTranslationRoutes(context) {
             fail(response, 404, 'no-cache', '还没有可复用的逐页译文，请先翻译这一章')
             return
           }
-          const outPath = join(dirname(source), `${basename(source, '.pdf')}_translated.pdf`)
+          const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'translated')
           // Re-render only when the renderer (or its engine) changed: the marker
           // keeps re-opening bilingual mode from spending seconds in a compiler.
           const renderTag = `${PLUGIN_VERSION}-${typeof options.overlayName === 'string' && options.overlayName.includes('typst') ? 'typst' : 'latex'}`
@@ -407,7 +408,7 @@ export function createTranslationRoutes(context) {
           }
           const mdPath = join(dir, `.translate-${Date.now()}.md`)
           await writeFile(mdPath, markdown, 'utf8')
-          const out = join(dir, `${name.slice(0, name.length - 4)}_translated.pdf`)
+          const out = await ensureDerived(dir, name.slice(0, name.length - 4), 'translated')
           try {
             // The translated page keeps the book's own chapter heading; a
             // generated one would print the temp file name above it.
@@ -446,7 +447,7 @@ export function createTranslationRoutes(context) {
           const name = basename(source)
           const mdPath = join(dir, `.translate-${Date.now()}.md`)
           await writeFile(mdPath, markdown, 'utf8')
-          const out = join(dir, `${name.slice(0, name.length - 4)}_translated.pdf`)
+          const out = await ensureDerived(dir, name.slice(0, name.length - 4), 'translated')
           try {
             await renderMarkdown(options.md2texScript, mdPath, out, { ...engineToolEnv(options), MATH_DESK_NO_TITLE: '1' })
           } finally {
@@ -475,7 +476,7 @@ export function createTranslationRoutes(context) {
             sendJson(response, 200, { ok: true, exists: false })
             return
           }
-          const out = join(dirname(source), `${name.slice(0, name.length - 4)}_translated.pdf`)
+          const out = resolveDerived(dirname(source), name.slice(0, name.length - 4), 'translated')
           let exists = false
           try {
             await stat(out)

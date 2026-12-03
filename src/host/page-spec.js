@@ -30,6 +30,9 @@ const PAGE_RANGE = /^(\d+)[-–—~至](\d+)$/u
 export function readPages(value, max) {
   const seen = new Set()
   const add = raw => {
+    // The cap must hold per page, not per token: a comma list used to slip past
+    // it, so `"1,2,3,4,5,6,7,8"` rendered eight pages although the call said four.
+    if (seen.size >= max) return
     const page = Math.round(Number(raw))
     if (Number.isFinite(page) && page > 0) seen.add(page)
   }

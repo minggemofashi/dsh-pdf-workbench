@@ -8,8 +8,9 @@
  */
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
 
+import { resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
 
@@ -43,7 +44,7 @@ export function createExportRoutes(context) {
           const progressPath = join(jobDir, `${jobId}.progress.json`)
           const specPath = join(jobDir, `${jobId}.spec.json`)
           await writeFile(specPath, JSON.stringify({ pages }), 'utf8')
-          const overlayPath = join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`)
+          const overlayPath = resolveDerivedFor(source, 'overlay')
           const outDir = join(library.artifactDir, body.book, body.code)
           await mkdir(outDir, { recursive: true })
           const outName = `${body.code}_export.pdf`
@@ -136,7 +137,7 @@ export function createExportRoutes(context) {
           const annotsPath = join(tmpDir, `export-${stamp}-annots.json`)
           await writeFile(masksPath, JSON.stringify(masks), 'utf8')
           await writeFile(annotsPath, JSON.stringify(annots), 'utf8')
-          const overlayPath = join(dirname(source), `${basename(source, '.pdf')}_overlay.pdf`)
+          const overlayPath = resolveDerivedFor(source, 'overlay')
           const outDir = join(library.artifactDir, body.book, body.code)
           await mkdir(outDir, { recursive: true })
           const outName = `${body.code}_p${String(page).padStart(3, '0')}_export.pdf`

@@ -16,6 +16,7 @@ import { copyFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'nod
 import { basename, dirname, join } from 'node:path'
 
 import { rewriteStore } from './book-ids.js'
+import { DERIVED_DIR } from './derived.js'
 import { parseChapterFile } from './index-source.js'
 
 /** A usable title: one path segment, no control characters, bounded. */
@@ -155,6 +156,14 @@ export async function planBookRename(input) {
       if (!name.startsWith(`${layout.oldPrefix}_`)) continue
       await addRename(join(layout.dir, name), join(layout.dir, `${nextId}_${name.slice(layout.oldPrefix.length + 1)}`))
     }
+    // Products (translated / overlay) sit in `_产出/` and carry the same chapter
+    // prefix; left alone they would keep the old name and go missing.
+    const productDir = join(layout.dir, DERIVED_DIR)
+    const products = await readdir(productDir).catch(() => [])
+    for (const name of products) {
+      if (!name.startsWith(`${layout.oldPrefix}_`)) continue
+      await addRename(join(productDir, name), join(productDir, `${nextId}_${name.slice(layout.oldPrefix.length + 1)}`))
+    }
     if (layout.dirName !== nextTitle) {
       await addRename(layout.dir, join(paths.fragmentDir, nextTitle))
     }
@@ -164,6 +173,12 @@ export async function planBookRename(input) {
       const from = join(dir, `${layout.stem}${suffix}`)
       if (!(await isFile(from))) continue
       await addRename(from, join(dir, `${nextId}${suffix}`))
+    }
+    const productDir = join(dir, DERIVED_DIR)
+    const products = await readdir(productDir).catch(() => [])
+    for (const name of products) {
+      if (!name.startsWith(layout.stem)) continue
+      await addRename(join(productDir, name), join(productDir, `${nextId}${name.slice(layout.stem.length)}`))
     }
   }
 

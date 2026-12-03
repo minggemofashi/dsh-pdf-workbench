@@ -28,11 +28,33 @@ import { getReaderPage } from './reader-page.js'
 /** The registered tool name. */
 export const PAGE_TOOL_NAME = 'pdf_page'
 
-/** Page width: the reader's preview size, already cached for every shown page. */
+/** Reading width: the reader's preview size, already cached for every shown page. */
 export const PAGE_IMAGE_WIDTH = 1600
+
+/**
+ * Locating width: one whole page is still a readable heading map at 720px, and
+ * it costs about a fifth of the pixels of a reading image. Finding which pages a
+ * section or an exercise set lives on used to mean four full-page images per
+ * call, and those images then sat in the conversation for the rest of the task.
+ */
+export const SCAN_IMAGE_WIDTH = 720
 
 /** One call may look at this many pages; more is a crawl wearing a tool's name. */
 export const MAX_PAGES = 4
+
+/** Locating tolerates more pages per call: each one costs a fifth of the pixels. */
+export const MAX_SCAN_PAGES = 8
+
+/** The two image qualities `pdf_page` can render. */
+export const PAGE_DETAILS = ['read', 'scan']
+
+/**
+ * @param {unknown} detail - the model's `detail` argument.
+ * @returns {'read'|'scan'} the quality, defaulting to a reading image.
+ */
+export function normalizeDetail(detail) {
+  return detail === 'scan' ? 'scan' : 'read'
+}
 
 /** A session title names its chapter: `[<book id> cNN] <mode>`. */
 const CHAPTER_TITLE = /^\[(.+?) (c\d{2,3})\]/u
@@ -42,10 +64,11 @@ const CATALOG_TTL_MS = 5000
 
 /**
  * @param {unknown} value - the model's `pages` argument.
+ * @param {number} [max] - how many pages this call may name.
  * @returns {number[]} valid pages, deduplicated, ascending, capped.
  */
-export function normalizePages(value) {
-  return readPages(value, MAX_PAGES)
+export function normalizePages(value, max = MAX_PAGES) {
+  return readPages(value, max)
 }
 
 /**
@@ -53,10 +76,11 @@ export function normalizePages(value) {
  * @param {{ dataDir: string }} config - host config.
  * @param {string} key - PDF identity hash.
  * @param {number} page - 1-based page.
+ * @param {number} [width] - image width; each width has its own cache folder.
  * @returns {string} absolute path.
  */
-export function pageFile(config, key, page) {
-  return join(config.dataDir, 'thumbs', key, String(PAGE_IMAGE_WIDTH), `p${String(page).padStart(4, '0')}.jpg`)
+export function pageFile(config, key, page, width = PAGE_IMAGE_WIDTH) {
+  return join(config.dataDir, 'thumbs', key, String(width), `p${String(page).padStart(4, '0')}.jpg`)
 }
 
 /**
@@ -204,7 +228,9 @@ export function createPageTool(deps) {
     if (store === undefined || store === null || typeof store.saveImages !== 'function') {
       throw new Error('宿主还没有准备好附件服务。')
     }
-    let pages = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined)
+    const detail = normalizeDetail(args !== null && typeof args === 'object' ? args.detail : undefined)
+    const width = detail === 'scan' ? SCAN_IMAGE_WIDTH : PAGE_IMAGE_WIDTH
+    let pages = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined, detail === 'scan' ? MAX_SCAN_PAGES : MAX_PAGES)
     if (pages.length === 0) {
       const remembered = getReaderPage(target.book.id, target.chapter.code)
       pages = [remembered > 0 ? remembered : 1]
@@ -218,16 +244,16 @@ export function createPageTool(deps) {
     const script = join(config.toolsDir, 'pdf_thumbs.py')
     const first = pages[0]
     const last = pages[pages.length - 1]
-    const missing = pages.filter(page => !existsSync(pageFile(config, key, page)))
+    const missing = pages.filter(page => !existsSync(pageFile(config, key, page, width)))
     if (missing.length > 0) {
       // One range run when the pages are close, one run per page when the model
       // asks for 3 and 40: the script would otherwise render everything between.
       if (last - first + 1 <= pages.length + 2) {
-        await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(PAGE_IMAGE_WIDTH), String(first), String(last)])
+        await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(width), String(first), String(last)])
       } else {
         for (const page of pages) {
-          if (existsSync(pageFile(config, key, page))) continue
-          await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(PAGE_IMAGE_WIDTH), String(page), String(page)])
+          if (existsSync(pageFile(config, key, page, width))) continue
+          await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(width), String(page), String(page)])
         }
       }
     }
@@ -235,7 +261,7 @@ export function createPageTool(deps) {
     const shown = []
     const skipped = []
     for (const page of pages) {
-      const file = pageFile(config, key, page)
+      const file = pageFile(config, key, page, width)
       const data = await readFile(file).catch(() => null)
       if (data === null || data.length === 0) {
         skipped.push(page)
@@ -248,16 +274,26 @@ export function createPageTool(deps) {
       throw new Error(`这一章没有第 ${pages.join('、')} 页（或渲染失败）。`)
     }
     const images = await store.saveImages(files)
-    return { book: target.book.id, code: target.chapter.code, pages: shown, images, skipped }
+    return { book: target.book.id, code: target.chapter.code, detail, pages: shown, images, skipped }
   }
 
   return {
     name: PAGE_TOOL_NAME,
-    description: '把当前这本书这一章的第 N 页渲染成图片给你看。看正文、公式、图表时用它；不要用 read 或 pwsh 打开 PDF 文件逐页读。一次最多 4 页；不给页码就是读者此刻所在的那页。',
+    description: '把当前这本书这一章的第 N 页渲染成图片给你看。看正文、公式、图表时用它；不要用 read 或 pwsh 打开 PDF 文件逐页读。不给页码就是读者此刻所在的那页。detail 选画质：不给或 "read" 是高清（1600px，一次最多 4 页），抄题干、看公式、核对原话用它；"scan" 是低清整页（720px，一次最多 8 页），只用来先找到某一节、某一组习题、某个图在第几页，看清标题和版式就够，别用它抄正文。',
     parameters: {
       type: 'object',
       properties: {
-        pages: pagesSchema({ max: MAX_PAGES, what: '看', unit: '页' }),
+        // One schema for both qualities, so the cap is spelled out here rather
+        // than guessed from the higher of the two.
+        pages: {
+          ...pagesSchema({ max: MAX_SCAN_PAGES, what: '看', unit: '页' }),
+          description: `要看的页码（从 1 开始）：高清最多 ${String(MAX_PAGES)} 页、低清最多 ${String(MAX_SCAN_PAGES)} 页；写成数组 [12, 13]、字符串 "12,13"、"12-14" 或单个整数 12 都可以；省略表示读者此刻所在的那页。`,
+        },
+        detail: {
+          type: 'string',
+          enum: PAGE_DETAILS,
+          description: 'read = 高清（默认，≤4 页）；scan = 低清定位（≤8 页）。',
+        },
       },
       additionalProperties: false,
     },
@@ -267,19 +303,21 @@ export function createPageTool(deps) {
         properties: {
           book: { type: 'string' },
           code: { type: 'string' },
+          detail: { type: 'string' },
           pages: { type: 'array', items: { type: 'integer' } },
           images: { type: 'array', items: { type: 'object', additionalProperties: true } },
           skipped: { type: 'array', items: { type: 'integer' } },
         },
-        required: ['book', 'code', 'pages', 'images', 'skipped'],
+        required: ['book', 'code', 'detail', 'pages', 'images', 'skipped'],
         additionalProperties: false,
       },
       render: (args, value) => {
         const pages = Array.isArray(value.pages) ? value.pages : []
         const skipped = Array.isArray(value.skipped) ? value.skipped : []
+        const quality = value.detail === 'scan' ? '（低清定位）' : ''
         const where = pages.length === 0 ? '没有可显示的页' : `第 ${pages.join('、')} 页`
         const missing = skipped.length === 0 ? '' : `；第 ${skipped.join('、')} 页不存在或渲染失败`
-        const blocks = [{ type: 'text', text: `${value.book} · ${value.code} · ${where}${missing}` }]
+        const blocks = [{ type: 'text', text: `${value.book} · ${value.code} · ${where}${quality}${missing}` }]
         for (const image of Array.isArray(value.images) ? value.images : []) {
           blocks.push({ type: 'image', attachment: image })
         }
