@@ -724,13 +724,18 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-blank-back-row { display: none; flex: none; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-blank-grip { position: absolute; top: 0; bottom: 0; right: var(--md-blank-pane, 50%); width: 8px; z-index: 12; cursor: col-resize; touch-action: none; background: transparent; }
 .md-blank-grip:hover, .md-blank-grip:focus-visible { background: color-mix(in srgb, var(--pdf-accent) 22%, transparent); }
-.md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; padding: 8px 16px; background: var(--pdf-bg); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 /* The bar is a flex item of the reader, so z-index applies without positioning:
    the edge rail (z 40) spans the whole reader height and must not take the
    pointer over the bar's right-hand controls (close, paper). */
 .md-reader-bar { z-index: 41; }
 .md-reader-subbar { z-index: 41; }
-.md-reader-bar > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border-radius: 6px; }
+/* One control height across the reader chrome: every button, group member and
+   picker is 32px and shares one baseline. The three groups used to be boxes with
+   their own padding and border, which made them 42px tall next to 36px loose
+   buttons — three heights in one row. They are flat now and separated by the
+   hairlines between groups; pressed state still carries the selection. */
+.md-reader-bar > .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
 /* The paper switch is a 32px icon button, like the draw-tool icons. */
 .md-reader .md-reader-bar .md-paper-toggle { box-sizing: border-box; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; }
 .md-reader .md-reader-bar .md-paper-toggle[aria-pressed="true"] { color: var(--pdf-accent); border-color: color-mix(in srgb, var(--pdf-accent) 60%, transparent); background: color-mix(in srgb, var(--pdf-accent) 14%, transparent); }
@@ -738,14 +743,14 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 /* The enhancement picker is a compact select in the tool row, not in the top
    bar: the bar has to stay on one line. */
 .md-reader-enh { display: inline-flex; align-items: center; gap: 6px; }
-.md-reader-enh .md-reader-lang { min-height: 28px; }
+.md-reader-enh .md-reader-lang { min-height: 32px; }
 .md-reader-enh .md-reader-lang:disabled { opacity: .55; }
 .md-reader-titles { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-width: 0; }
 .md-reader-name { font-size: 13px; font-weight: 600; color: var(--pdf-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-reader-sub { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-reader-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; }
+.md-reader-tools { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; }
 .md-reader-tools .md-btn { white-space: nowrap; flex: 0 0 auto; }
-.md-reader-tools > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border-radius: 6px; }
+.md-reader-tools > .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
 /* A reader column narrower than this (the right preview is open, or a small
    window) cannot hold the first-page / fit / scale controls without pushing the
    tool row onto a second line. They are dropped from the bar there; Home, F and
@@ -755,7 +760,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
   .md-reader-bar .md-reader-fit,
   .md-reader-bar .md-reader-scale { display: none; }
 }
-.md-reader-pager { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-pager { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 .md-reader-pager .md-btn { box-sizing: border-box; border: 0; background: transparent; height: 32px; min-width: 32px; padding: 0 8px; border-radius: 6px; color: var(--pdf-text-sub); box-shadow: none; }
 .md-reader-pager .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
 .md-reader-pager .md-reader-page { box-sizing: border-box; width: 56px; min-width: 56px; height: 32px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg); font-variant-numeric: tabular-nums; color: var(--pdf-text); }
@@ -763,8 +768,15 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-of { padding-right: 8px; font-size: 12px; color: var(--pdf-text-sub); white-space: nowrap; }
 .md-reader-page { width: 64px; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text); background: var(--pdf-bg); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; padding: 4px 8px; }
 .md-reader-scale { min-width: 40px; font-size: 12px; color: var(--pdf-text-sub); text-align: right; font-variant-numeric: tabular-nums; }
-.md-reader-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--pdf-border); }
-.md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; }
+.md-reader-sep { width: 1px; height: 18px; margin: 0 10px; background: var(--pdf-border-strong); }
+.md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+/* The stage scrollbar is the loudest thing on a page that has no other chrome:
+   it is drawn thin, and only once the pointer is in the reading area. */
+.md-reader-stage:hover { scrollbar-color: color-mix(in srgb, var(--pdf-border-strong) 70%, transparent) transparent; }
+.md-reader-stage::-webkit-scrollbar { width: 10px; height: 10px; }
+.md-reader-stage::-webkit-scrollbar-track { background: transparent; }
+.md-reader-stage::-webkit-scrollbar-thumb { background: transparent; border: 3px solid transparent; border-radius: 8px; background-clip: content-box; }
+.md-reader-stage:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pdf-border-strong) 70%, transparent); background-clip: content-box; }
 /* The stage scrolls; this frame does not. The pointer layer lives here so it
    always covers what is on screen, at any scroll offset. */
 .md-reader-stage-host { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
@@ -1064,25 +1076,53 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-continuous { display: flex; flex-direction: column; align-items: safe center; gap: 18px; width: 100%; }
 .md-reader-slot { display: flex; flex-direction: column; align-items: safe center; min-height: 240px; position: relative; }
 .md-reader-ghost { justify-content: center; opacity: .55; }
-.md-reader-page-no { padding-bottom: 4px; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
-.md-reader-subbar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-reader-page-no { padding-bottom: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+/* Expanded, the tools fill the top of the reader instead of floating in a corner:
+   a full-width band of labelled sections. Nothing covers the page or the right
+   rail, no control ends up alone on a row, and collapsed it disappears entirely
+   so the bar is the whole chrome. */
+.md-reader-subbar { flex: none; box-sizing: border-box; width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px 12px; background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-border); animation: md-tools-in .12s ease; }
+@keyframes md-tools-in { from { opacity: 0; } to { opacity: 1; } }
+/* A section is one labelled column: the caption sits in a fixed left lane, the
+   controls follow on one line and never break. */
+.md-reader-section { position: relative; display: flex; align-items: center; flex: 0 0 auto; gap: 6px; padding-left: 44px; }
+.md-reader-section + .md-reader-section { border-left: 1px solid var(--pdf-hairline); padding-left: 56px; }
+.md-reader-section::before { content: attr(data-label); position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub); }
+.md-reader-section + .md-reader-section::before { left: 14px; }
+/* One control height in the band, pickers included. The later reader-lang and
+   question-jump rules carry their own padding, so this has to outrank them rather
+   than sit next to them. */
+.md-reader-subbar .md-reader-section select,
+.md-reader-subbar .md-reader-section .md-reader-lang,
+.md-reader-subbar .md-reader-section .md-question-jump { box-sizing: border-box; min-height: 32px; height: 32px; padding-top: 0; padding-bottom: 0; line-height: 1.2; }
+.md-reader-section .md-question-jump { min-width: 150px; max-width: 200px; }
+.md-reader-section .md-reader-lang { padding-left: 6px; padding-right: 6px; }
+/* 显示 is the smallest section: putting it before 新建 keeps the first row full
+   and lets the wide 新建 block take the second row on its own. */
+.md-reader-subbar > .md-reader-section:nth-child(4) { order: 5; }
+.md-reader-subbar > .md-reader-section:nth-child(5) { order: 4; }
+/* The section caption already says 新建; the inline lead-in would only repeat it
+   and cost the row enough width to wrap. */
+.md-reader-subbar .md-reader-newlabel { display: none; }
+.md-reader-subbar > .md-reader-sep { display: none; }
 .md-reader-subbar > :has(~ .md-reader-modes) { order: 2; }
 .md-reader-subbar > .md-reader-modes, .md-reader-subbar > .md-reader-modes ~ * { order: 1; }
-/* The enhancement picker closes the tool row: it belongs with the reading
-   controls, not with the drawing tools at the front. */
-.md-reader-subbar > .md-reader-enh { order: 3; }
-.md-reader-subbar > .md-btn { box-sizing: border-box; min-height: 36px; padding: 4px 12px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
-.md-reader-subbar > .md-btn:hover:not(:disabled) { background: var(--pdf-bg); border-color: var(--pdf-border-strong); }
-.md-reader-modes { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+/* The enhancement picker rides with the drawing tools: alone it would be the
+   only thing on the row it wrapped onto. Same order bucket, so a narrow window
+   gives one row of modes + actions and one row of tools + picker. */
+.md-reader-subbar > .md-reader-enh { order: 2; }
+.md-reader-subbar .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
+.md-reader-subbar .md-btn:hover:not(:disabled) { background: var(--pdf-bg); border-color: var(--pdf-border-strong); }
+.md-reader-modes { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 .md-reader-modes .md-btn { box-sizing: border-box; border: 1px solid transparent; background: transparent; height: 32px; min-height: 32px; padding: 0 12px; border-radius: 6px; color: var(--pdf-text-sub); box-shadow: none; }
 .md-reader-modes .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
 .md-reader-modes .md-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); box-shadow: none; }
 .md-reader-subbar .md-btn { white-space: nowrap; flex: 0 0 auto; }
-.md-reader-drawbar { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: var(--pdf-radius); background: var(--pdf-surface); }
+.md-reader-drawbar { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 .md-reader-drawbar .md-icon-btn { box-sizing: border-box; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--pdf-text-sub); }
 .md-reader-drawbar .md-icon-btn:hover:not(:disabled) { background: var(--pdf-bg-sub); color: var(--pdf-text); }
 .md-reader .md-reader-subbar .md-icon-btn[aria-pressed="true"] { border-color: var(--pdf-accent); background: var(--pdf-bg-sub); color: var(--pdf-accent); }
-.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export { box-sizing: border-box; min-height: 36px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
+.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface); color: var(--pdf-text); font-size: 12px; }
 .md-reader-subbar .md-reader-export { min-width: 88px; }
 .md-reader-subbar .md-question-jump { min-width: 200px; max-width: min(360px, 56vw); overflow: hidden; text-overflow: ellipsis; }
 .md-reader-subbar .md-reader-hint { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub); flex: 0 1 auto; }
@@ -1730,7 +1770,6 @@ body[data-ds-dark-theme] .md-root {
 
 /* 阅读器顶栏与工具行按用户要求保持上一版：恢复原来的底、分隔线和字号。 */
 .md-reader-bar { border-bottom: 1px solid var(--pdf-border); }
-.md-reader-subbar { background: var(--pdf-bg-sub); border-bottom: 1px solid var(--pdf-border); }
 .md-reader-name { font-size: 14px; }
 .md-rail-btn { border-color: var(--pdf-border); }
 .md-reader-bar .md-btn,

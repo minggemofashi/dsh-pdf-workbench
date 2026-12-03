@@ -40,10 +40,20 @@ import { useHeatmapStyle } from './style.js'
             .catch(() => {})
         }
         load()
-        const timer = setInterval(load, 60000)
+        // A focus round ends in another pane (the timer panel or the reader), so
+        // the tile has to catch up on its own: every 20 s while the shelf is up,
+        // and immediately when the window regains focus.
+        const timer = setInterval(load, 20000)
+        const refresh = () => {
+          if (document.visibilityState !== 'hidden') load()
+        }
+        document.addEventListener('visibilitychange', refresh)
+        window.addEventListener('focus', refresh)
         return () => {
           alive = false
           clearInterval(timer)
+          document.removeEventListener('visibilitychange', refresh)
+          window.removeEventListener('focus', refresh)
         }
       }, [])
 

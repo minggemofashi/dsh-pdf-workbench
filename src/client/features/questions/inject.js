@@ -142,7 +142,7 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       if (hasPaths && typeof paths.pdfPath === 'string' && paths.pdfPath !== '') {
         // The model used to open the PDF with its general tools and read it two
         // pages at a time — one round trip per pair. `pdf_page` replaces that.
-        lines.push('看书：不要用 read / pwsh / Python 打开这个 PDF 逐页读；读者说「这页/当前页」或要看某一页时调 pdf_page（一次最多 4 页，不传页码就是读者此刻那一页），查原话、定理名或“某词在哪页”调 pdf_find / pdf_text（文字层；扫描件没有文字层时会提示改用 pdf_page）。')
+        lines.push('看书：不要用 read / pwsh / Python 打开这个 PDF 逐页读；读者说「这页/当前页」或要看某一页时调 pdf_page（高清一次最多 4 页，不传页码就是读者此刻那一页），查原话、定理名或“某词在哪页”调 pdf_find / pdf_text（文字层；扫描件没有文字层时会提示改用 pdf_page）。不知道内容在哪几页时，先用 pdf_page 的 detail:"scan" 低清扫一遍（一次最多 8 页）定位，再对目标页取高清；不要为了找一处把整章渲成高清图。')
       }
       if (Array.isArray(attachments) && attachments.length > 0) {
         lines.push(attachmentsSeed(attachments))

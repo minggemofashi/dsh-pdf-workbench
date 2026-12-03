@@ -514,6 +514,12 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
           // The session menu closes itself on Escape; let that press reach it
           // instead of closing the reader underneath and losing the menu too.
           if (action === 'closeReader' && document.querySelector('.md-session-menu') !== null) return
+          // Same rule for the tool popover: it sits inside the reader, so one
+          // Escape puts the popover away and leaves the reader open. The reader's
+          // own listener closes it — this only keeps the press from also landing
+          // here first (both listen on window, and this one was registered first).
+          const tools = document.querySelector('.md-reader-subbar')
+          if (action === 'closeReader' && tools !== null && tools.getClientRects().length > 0) return
           const typing = target !== null && target !== undefined
             && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)
           if (typing && action !== 'closeReader') return

@@ -100,7 +100,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // Holding the space bar switches to the hand tool for as long as it is
       // held; releasing it gives the previous tool back without a mode change.
       const [spaceHeld, setSpaceHeld] = useState(false)
-      const [toolsOpen, setToolsOpen] = useState(true)
+      const [toolsOpen, setToolsOpen] = useState(false)
       const barRef = useRef(null)
       const subbarRef = useRef(null)
       // The edge rail is centred down the reader, but the bar and its tool row
@@ -111,6 +111,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         const node = props.paneRef === null || props.paneRef === undefined ? null : props.paneRef.current
         if (node === null) return undefined
         const measure = () => {
+          // The tools band takes layout space when open and none when closed, so
+          // the rail's lane follows whatever is actually above the page.
           const top = (barRef.current === null ? 0 : barRef.current.offsetHeight)
             + (subbarRef.current === null ? 0 : subbarRef.current.offsetHeight)
           node.style.setProperty('--pdf-reader-rail-top', `${top}px`)
@@ -125,6 +127,31 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         measure()
         return () => observer.disconnect()
       }, [props.paneRef, toolsOpen])
+
+      // The tool panel is a popover now, not a second row: one press outside it,
+      // or Escape, puts it away. Escape is stopped here so the same press does
+      // not also close the reader — one layer at a time, like the session menu.
+      useEffect(() => {
+        if (!toolsOpen) return undefined
+        const onPointerDown = event => {
+          const target = event.target
+          if (target === null || target === undefined || typeof target.closest !== 'function') return
+          if (target.closest('.md-reader-subbar') !== null) return
+          if (target.closest('.md-tools-toggle') !== null) return
+          setToolsOpen(false)
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.stopPropagation()
+          setToolsOpen(false)
+        }
+        window.addEventListener('pointerdown', onPointerDown, true)
+        window.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          window.removeEventListener('pointerdown', onPointerDown, true)
+          window.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [toolsOpen])
       const [overlay, setOverlay] = useState(false)
       const [maskDraft, setMaskDraft] = useState(null)
       // The boxes "框住本页块" made on this page: a second press removes them, and
@@ -3072,10 +3099,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h('span', { className: `md-reader-scale${dual ? ' md-hidden' : ''}`, 'aria-hidden': true }, `${Math.round((reader.scale ?? 1) * 100)}%`)
           ),
           h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+            type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-tools-toggle',
             'aria-label': format('toolsToggle'), title: format('toolsToggle'),
+            'aria-haspopup': 'true', 'aria-expanded': toolsOpen ? 'true' : 'false',
             onClick: () => setToolsOpen(value => !value),
-          }, toolsOpen ? '⌃' : '⌄'),
+          }, `${toolsOpen ? '⌃' : '⌄'} ${format('readerTools')}`),
           h('span', { className: 'md-paper-control' },
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-icon-btn md-paper-toggle',
@@ -3090,6 +3118,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           }, '×')
         ),
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionAnnot') },
           h('span', { className: 'md-reader-drawbar' },
             readerDrawTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
             readerDrawTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
@@ -3110,7 +3139,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               onClick: redoEither,
             }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true })
-          ),
+          )),
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionSession') },
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small',
             disabled: props.busy,
@@ -3133,8 +3163,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               props.onPage(found.page)
               setQuestionFlash(found.id)
             },
-          }),
-          h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
+          })),
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionRead') },
           h('span', { className: 'md-reader-modes', role: 'group', 'aria-label': format('readerMode') },
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', 'aria-pressed': modeOf('single') ? 'true' : 'false',
@@ -3293,10 +3323,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             props.canTranslate !== true
               ? h('span', { className: 'md-reader-hint' }, format('envInlineMissing'))
               : null
-          ),
+          )),
           props.mathMode !== true
             ? null
-            : h(React.Fragment, null,
+            : h('div', { className: 'md-reader-section', 'data-label': format('readerSectionNew') },
               h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
               // Every New button opens the same layer (continue / start new /
               // answer tier): one interaction instead of a separate "start new"
@@ -3331,9 +3361,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 onClick: () => { void newBlankHere() },
               }, `＋ ${format('blankNew')}`)
             ),
-          h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
-          // Text enhancement lives here, not in the top bar: it matters on both
-          // papers (two filter families) and the bar has to stay on one line.
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionView') },
           h('span', { className: 'md-reader-enh' },
             h('span', { className: 'md-reader-lang-label' }, format('paperEnhance')),
             h('select', {
@@ -3343,7 +3371,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               title: inverted ? format('paperEnhanceHint') : format('paperEnhanceDayHint'),
               onChange: event => setEnhance(event.target.value),
             }, [['off', 'paperEnhanceOff'], ['soft', 'paperEnhanceSoft'], ['clear', 'paperEnhanceClear'], ['ink', 'paperEnhanceInk']].map(([value, key]) =>
-              h('option', { key: value, value }, format(key)))))
+              h('option', { key: value, value }, format(key))))))
         ),
         translateNote === '' || translateNote === closedNote ? null : h('div', { className: 'md-reader-note-reveal' },
           h('div', { className: 'md-reader-note', role: 'status' },
