@@ -1726,6 +1726,15 @@
 - **待手测（T-20261201-T1）**：在**章节会话**里真调一次 `pdf_text` 与 `pdf_find`；扫描件（无文字层）应提示改用 `pdf_page`。§8 手测清单第 6 项因此从「待测」升级为「必修」。
 - **候选（未拆解）**：工具注册通用守卫——扫 `TOOLS` 的五个工具定义，缺 `applies`（或让 `when` 回调试跑一次会抛）即红。理由：条件写错的代价不是单工具失效，而是**整个会话每一步都不可用**（`resolve()` 在模型开始前就抛）；现有守卫只覆盖 `pdf_text` / `pdf_find` 这两条。
 
+### 2026-12-03 第五十一轮结论（番茄钟同页停留提醒 + 感悟窗与设置里的语录编辑，工作区未提交）
+
+- **T-20261203-CLK1 阅读心跳**：`pdfdesk.reading()` 以前只在 `PUT /pdfdesk/state` 时刷新；阅读器停在一页超过 10 分钟就返回 null，番茄钟把长考记成离开；右侧预览则从不报告。现在 `/pdfdesk/reader-page` 同时是心跳（主阅读器翻页 + 60 秒；右侧预览翻页 + 可见时 60 秒），`READING_TTL_MS` 10 分钟 → 2 分钟只兜停摆，关闭阅读器补写 `reader: null`。改动 `index.js`、`src/host/routes/annotations.js`、`app/use-workbench.js`、`features/reader/side.js`。记录见 `docs/changes/next.md` T-20261203-CLK1。
+- **T-20261203-CM1 同页停留提醒与两处 UI**：番茄钟改为**同一页连续停留 10/20/30 分钟**才弹一句提醒（翻页、换书/章、离开阅读、暂停都重置；隐藏页签不累计），休息结束抽一条；语录存 `pdfdesk:clock-messages`（缺省四条用户原话 + 四条休息语），编辑器搬进 **设置 → 番茄钟「提醒语录」**（休息/长时分段、勾选启用、编辑、删除、添加、导入/导出/恢复默认）。感悟窗改成**单用途**：打开即列最近 200 天感悟预览（日期在右），输入关键词只做过滤，点行按天打开 `pdfdesk:open-journal`；热力图旧 find-row 删除。新增事件只 `study-clock:messages-changed`；`pdfdesk:open-insights` 本轮删掉。视觉按 `--pdf-*` token 收：36px 搜索框、44px 分隔行、内容 320–560px 自适应、设置里 36px 输入/16px 勾选/28px 删除。决策记 DEC-0023，记录见 `docs/changes/next.md` T-20261203-CM1。
+- **T-20261203-RD4 顶栏去 ×**：阅读器顶栏最右的「关闭预览」按钮按用户 22:3x 要求删除；「‹ 返回章节」「⌂ 书架」、Esc 与返回路径不动。`client.js` **1646.2 KB**。
+- **验证**：`node --check` 全改动文件 0；构建 **1646.2 KB**；`test/*.mjs` **39 个文件 0 失败**（`clock-messages` 28 条、`journal-find` 重写 13 条、`journal-toggle` 9 条）；快照 `--write` 后复核 0（110 / 2 / **1382** / **1380** / 50 / 95）；`check-routes` / `check-keys` / `check-deps` / `host-test` / `change-record` / `release-guard` 全 0。画廊 HTML 已更新（`insights-gallery.html` 三态、`toast-gallery.html` 圆点尾巴版）；**无头截图本轮没重拍**（Edge escalation 被拒）。
+- **状态**：**待用户验收**（Host 与客户端都改了，必须重启 DSH）。手测：右侧预览停留 12 分钟看番茄钟是否仍记阅读；同一页坐住 10 分钟看气泡与提示音（翻一页应重新计时）；休息结束是否抽一条；设置 → 番茄钟改一条/停用/导入/导出/恢复默认；热力图搜索打开感悟窗，未输入时应有最近列表，输入即过滤，点行开当天；关阅读器后 2 分钟内番茄钟停记。
+- **已知边界**：右侧预览关闭仍靠 2 分钟 TTL；语录默认值跨 bundle 两处重复；`.txt` 导入按 UTF-8；感悟默认列表一次拉全库 preview（客户端截 200 天）；同页停留按 250ms tick + 5 秒阅读轮询，翻页检测最多晚 5 秒；页面隐藏、暂停都会重置停留计时。详见 DEC-0023 与 `docs/changes/next.md` 的风险段。
+
 ## 待拆解入口
 
 - 新需求规格：`docs/requirements/`

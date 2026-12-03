@@ -4476,3 +4476,75 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
   - 1920 宽下「显示」块仍被挤到第二行（整行约差 40px）；
   - 6 个 picker（问句/导出/中文/增强）实测仍是 28px，统一到 32px 的规则没生效，需要查选择器优先级；
   - 截图来自手写 DOM 的画廊，真机需重启后看。
+
+## T-20261203-CLK1 路 阅读心跳：番茄钟不再把「长考不动」判成离开（工作区未提交）
+
+- 用户要求（2026-12-03 20:3x）：「右侧预览 PDF 的时候番茄钟无效」「记得有十分钟不动就关番茄钟的设定，不合理，应当取消」；随后要求 10/20/30 分钟长考提醒。
+- 根因（两处，串成一条链）：
+  - `index.js` 的 `READING_TTL_MS = 600_000`：`pdfdesk.reading()` 只在 `PUT /pdfdesk/state` 时刷新时间戳。阅读器停在一页不翻页时不再写 state，十分钟后 `reading()` 返回 null，study-clock 把这段时间记成 `awayVisible` —— 用户看到的「番茄钟无效」。
+  - `src/client/features/reader/side.js` 只把页码写进共享视图，从不向 Host 报告。只开右侧预览时 `state.reader` 为空，番茄钟整段算离开。
+- 改动：
+  - `index.js`：新增 `noteReading(book, code, page)`，`/pdfdesk/reader-page` 的每次上报都刷新阅读上下文（同书/同章沿用上次标题）；`READING_TTL_MS` 600_000 → **120_000**，语义降为「窗口/预览已经停了」的兜底。
+  - `src/host/routes/annotations.js`：`/pdfdesk/reader-page` 在 `setReaderPage` 之后调用 `options.onReaderPage`（try/catch，companion 监听方永不弄坏上报）。
+  - `src/client/app/use-workbench.js`：阅读器页码上报加**每 60 秒心跳**、回到前台立即上报；关闭阅读器时补写一次 `reader: null` 的 state，番茄钟立刻知道人离开了，不必等 TTL。
+  - `src/client/features/reader/side.js`：右侧预览翻页 600ms 防抖上报 + 可见时每 60 秒心跳；用 `checkVisibility()` 排除已切走的右栏页签（没有该 API 的浏览器退回照常上报）。
+- 契约：路由路径、请求体形状、`pdfdesk.reading()` 返回形状不变；`reader: null` 的 state 写入是既有行为；TTL 由 10 分钟改 2 分钟（安全网语义变化）。
+- 验证：
+  - `node --check index.js` / `src/host/routes/annotations.js` / `use-workbench.js` / `side.js` → 0。
+  - `node scripts/build-client.mjs --out client.js` → **1645.9 KB**；`node --check client.js` → 0。
+  - `node .dsh-scratch/host-test.mjs` → 0（host 入口、5 个工具、live handler 全对）；`check-routes` → 0。
+  - 全文测试 39 个文件 → 0 失败。
+- 风险 / 未覆盖：
+  - 右侧预览关闭后没有「清空」信号，仍靠 120 秒 TTL；最多多记 2 分钟。彻底清需要预览卸载时上报，但可能与同时开着的阅读器互相覆盖，本轮没做。
+  - 心跳用 `checkVisibility()` 判断右栏页签是否激活；低版本浏览器没有该 API 时会照常上报，可能把切走的预览算成阅读。
+  - 真机需重启 DSH；手测：右侧预览停留 12 分钟，番茄钟仍记阅读；关闭阅读器后 2 分钟内不再记阅读。
+- 用户可见：右侧预览或停在一页长考时，番茄钟不再当成「离开」，时间会正常记进当天；关掉阅读器后很快就会停。
+- CHANGELOG 草稿：修好了「停在某一页超过十分钟，番茄钟就不计时间」的问题；右侧预览里阅读也会被算作专注时间。
+
+## T-20261203-CM1 路 番茄钟同页停留提醒 + 感悟窗与设置里的语录编辑（工作区未提交）
+
+- 用户要求（2026-12-03 20:3x / 20:5x / 22:0x / 22:1x）：
+  - 取消「十分钟不动就判死」；在 10/20/30 分钟给提示音（沿用「提醒音」开关）+ 一条类似微信的随机提醒；休息也要弹语录；语录可在设置里编辑/上传。
+  - **只有停留时才触发**：翻页就不算，必须是同一页坐住。
+  - 感悟检索改成设置式浮窗，**未检索时先列出感悟预览**；消息编辑不要放在浮窗里，放回设置菜单；字体/UI 收干净。
+- 改动：
+  - `packages/study-clock/client.js`：
+    - 语录模型不变（`pdfdesk:clock-messages`，缺省四条用户原话 + 四条休息消息、随机不重复、`{分钟}` 填充）。触发改为**同一页连续停留**：`stayMsRef` 只在专注中、文档可见、阅读上下文有效时累加；页码/书/章变化、阅读上下文消失、页面隐藏、暂停、开始新一轮都会拆掉 `stayKeyRef` 并把 `stayMsRef` / `milestoneRef` 归零；10/20/30 分钟各一次，跨多个只报最新。
+    - 气泡：胶囊左侧纯文字（无头像/标题/关闭按钮）、水平正向、比胶囊高 10px；两个渐小的圆点尾巴（12px + 8px）斜向连向胶囊；8 秒自动消失、点气泡收起；不再有临时预览常量。
+    - `休息提醒音` → `提醒音`；休息结束仍然抽一条休息语录。
+  - `src/client/features/insights/window.js`：单用途「感悟」浮窗，复用 `md-settings-modal` / `md-settings-content` 外壳。打开即拉 `GET /pdfdesk/journal`（不带范围）并按日期倒序显示最近 200 天的 `preview` + 日期；输入关键词走 `journal?q=` 只做过滤；搜索框带放大镜与清除；空态一行字 + 主操作；底部「写今天的感悟」；点行按天打开 `pdfdesk:open-journal`。
+  - `src/client/features/settings/messages.js`（新）：提醒语录编辑器搬进 设置 → 番茄钟。休息/长时分段、每行 `[启用勾选][输入][×]`、添加行、格式说明 + 可展开示例、`导入 / 导出 / 恢复默认`（两击确认，只恢复当前页签）。
+  - `src/client/features/settings/clock.js`：番茄钟页底部渲染 `ClockMessagesSection`；删掉旧「消息编辑」按钮与 `pdfdesk:open-insights` 派发。
+  - `src/client/features/heatmap/dialog.js`：年视图搜索按钮改为 `props.onSearch()` 打开感悟窗。
+  - `src/client/app/use-workbench.js` / `app/panes/dialogs.js`：`insights` → 布尔 `insightsOpen`，`openInsights` 先关设置/热力图再开窗；删除 `OPEN_INSIGHTS_EVENT` 监听。
+  - `src/client/features/journal/journal.js`：`pdfdesk:open-journal` 支持 `detail.day`，感悟行点开的是那一天。
+  - `src/client/shared/events.js`：只新增 `STUDY_CLOCK_MESSAGES_EVENT`（`study-clock:messages-changed`）；`storage-keys.js` 新增 `CLOCK_MESSAGES_KEY`（`pdfdesk:clock-messages`）。
+  - `src/client/shared/locale.js`：净 +1 键/语言（删 `insightsTab*` / `insightsRowPrefix`，加 `insightsCount/Loading/NoNotes/ClearSearch`，`clockMessages` 改为「提醒语录」）。
+  - `src/client/app/theme.js`：重写 `.md-insights-*`（内容自适应 320–560px、搜索栏、44px 分隔行、`mark` 高亮、空态、底部动作），新增 `.md-clock-msg-*`（设置里的语录块）；删掉旧的页签/消息编辑样式。
+- 契约：新增 1 个 localStorage 键与 1 个跨包事件（`test/events.test.mjs` 已登记）；`pdfdesk:open-insights` 本轮新增又撤掉（未发布）；locale 键有增删（快照已更新）；路由与 `package.json` 未动；语录存本机、不进书库/备份、不上传（DEC-0023）。
+- 验证：
+  - `node --check` 全部改动文件 → 0；`node scripts/build-client.mjs` → **1646.4 KB**，`node --check client.js` → 0。
+  - `node test/*.mjs` 39 个文件 → 0 失败；`test/journal-find.test.mjs` 重写 **13 条**（默认最近列表、搜索过滤、命中高亮、日期列、空态主操作、按天开感悟、外壳复用、编辑器已搬走）；`test/clock-messages.test.mjs` **28 条**（新增同页停留/翻页重置/设置渲染断言）；`test/journal-toggle.test.mjs` 9 条。
+  - `scripts/arch-snapshot.mjs --write` → 0；复核 routes=110 / prefix=2 / zh=**1382** / en=**1380** / localStorage=**50** / endpoints=95。
+  - `scripts/check-routes.mjs` → 0；`.dsh-scratch/check-keys.mjs`、`check-deps.mjs`、`host-test.mjs` → 全 0。
+  - 画廊 HTML 已更新：`.dsh-scratch/ui-insights/insights-gallery.html`（最近 / 搜索 / 空态三态）与 `toast-gallery.html`（圆点尾巴版）。**无头截图本轮没有重拍**（Edge escalation 被拒），真机重启后看。
+- 风险 / 未覆盖：
+  - 默认列表一次拉全库的 `journal`（Host 返回每天 120 字 preview），客户端截 200 天；几百天以上的书库首次打开会略重。
+  - 同页停留按 250ms tick 累加、阅读上下文 5 秒轮询；翻页检测最多晚 5 秒。
+  - 隐藏页签会重置停留计时（回到前台从 0 开始），不会补弹，也不会因为冻结跨过多个里程碑而连环弹。
+  - 暂停会重置停留计时（恢复后从 0 开始），这是有意的「只有停留才触发」。
+  - 编辑器每敲一键写 localStorage + 广播；正文在失焦/回车提交，尾随空格不会被吃。
+  - 默认语录在两处重复（`packages/study-clock/client.js` 与 `features/insights/messages.js`），跨包不能 import，改文案要成对。
+  - 真机未验：宿主 Modal 的字号/间距、设置页长列表滚动、感悟窗在真实 journal 上的默认列表。
+- 用户可见：番茄钟只在**同一页坐住** 10/20/30 分钟时弹一句提醒，翻页就重新计时；设置 → 番茄钟里直接编辑「提醒语录」；热力图的搜索打开「感悟」窗，未输入时就能看到最近的感悟，输入即过滤。
+- CHANGELOG 草稿：番茄钟改成「同一页停留 10/20/30 分钟」才提醒，翻页就不打扰；提醒语录可以在设置 → 番茄钟里直接改、加、停用、导入导出；感悟搜索窗打开就能看到最近的感悟，边打边筛。
+
+## T-20261203-RD4 路 阅读器顶栏去掉「关闭预览」按钮（工作区未提交）
+
+- 用户要求（2026-12-03 22:3x）：「PDF 页右上角的关闭预览有点鸡肋，去掉」。
+- 改动：`src/client/features/reader/reader.js` 的顶栏删掉最右的 `×`（`aria-label`/`title` 为 `previewClose`、`onClick: props.onBack`）。「‹ 返回章节」「⌂ 书架」、Esc 与返回路径都不动。
+- 契约：只删一个按钮；不改 props、路由、存储、locale 键（`previewClose` 仍用于弹窗、选择面板与段落关闭）。
+- 验证：`node --check reader.js` / `client.js` → 0；`node scripts/build-client.mjs` → **1646.2 KB**；`node test/*.mjs` 39 个文件 0 失败；`arch-snapshot` 0（110 / 2 / 1382 / 1380 / 50 / 95）。
+- 风险 / 未覆盖：顶栏少一个出口，但返回章节/书架/Esc 仍在；真机重启后看一眼顶栏右端是否对齐（少一个控件后由纸张反色按钮收尾）。
+- 用户可见：PDF 阅读页右上角不再有那个多余的关闭按钮。
+- CHANGELOG 草稿：PDF 阅读页去掉右上角多余的「关闭预览」；返回章节和书架入口仍在。
