@@ -10,6 +10,7 @@ import { BookImportWizard } from '../../features/split/import-wizard.js'
 import { BookmarkDialog, DigestDialog, PrintDialog, SessionPicker } from '../../features/sessions/dialogs.js'
 import { EnvPrompt, WorkspacePrompt } from '../../features/env/prompts.js'
 import { HeatmapDialog } from '../../features/heatmap/dialog.js'
+import { InsightsWindow } from '../../features/insights/window.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
 import { SettingsDialog } from '../../features/settings/dialog.js'
 import { ShelfNameDialog, ShelfPickDialog } from '../../features/shelf/shelf.js'
@@ -66,6 +67,9 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         guideForced,
         heatmapOpen,
         heatmapStyle,
+        insightsOpen,
+        closeInsights,
+        openInsights,
         importAsk,
         importSession,
         installUpdate,
@@ -189,8 +193,12 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
               setSettingsTab('addons')
               setSettingsOpen(true)
             },
+            onSearch: () => openInsights(),
             onClose: () => setHeatmapOpen(false),
           })
+          : null,
+        insightsOpen
+          ? h(InsightsWindow, { onClose: closeInsights })
           : null,
         settingsOpen
           ? h(SettingsDialog, {

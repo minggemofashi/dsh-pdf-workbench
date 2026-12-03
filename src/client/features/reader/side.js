@@ -1062,6 +1062,30 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         if (bookId === '' || code === '') return
         reportChapterPage(bookId, code, 'side', page)
       }, [bookId, code])
+      // The Host also needs to know this preview is reading: `pdf_page` defaults
+      // to the page on screen, and the study clock treats a fresh report as
+      // "still reading". A page turn reports once; while the tab stays visible a
+      // slow beat keeps the context from expiring. A hidden tab (another right
+      // column tab is active) reports nothing, so it cannot steal the session.
+      useEffect(() => {
+        if (bookId === '' || code === '' || phase !== 'ready') return undefined
+        const report = () => {
+          const node = sideRoot.current
+          if (node !== null && node !== undefined && typeof node.checkVisibility === 'function'
+            && !node.checkVisibility()) return
+          const value = Math.round(Number(pageRef.current))
+          if (!Number.isFinite(value) || value < 1) return
+          void request('POST', 'reader-page', { book: bookId, code, page: value }).catch(() => {})
+        }
+        const timer = window.setTimeout(report, 600)
+        const beat = window.setInterval(() => {
+          if (document.visibilityState === 'visible') report()
+        }, 60_000)
+        return () => {
+          window.clearTimeout(timer)
+          window.clearInterval(beat)
+        }
+      }, [bookId, code, page, phase])
       // While this preview scrolls itself to a page, its places on the way are
       // not where the reader is: the far-scroll follower stays quiet.
       const isSettling = useCallback(() => jumping.current, [])

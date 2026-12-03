@@ -225,6 +225,9 @@ import { JOURNAL_ON_KEY } from '../../shared/storage-keys.js'
      */
     function JournalBridge() {
       const [open, setOpen] = useState(false)
+      // Which day the editor shows: today by default, or the day named by the
+      // 感悟 window's request (`{ day }` in the event detail).
+      const [day, setDay] = useState('')
       useEffect(() => {
         // The capsule asks on every mount and on every panel open, so checking the
         // switch here (instead of at module load) makes a toggle take effect on the
@@ -232,8 +235,13 @@ import { JOURNAL_ON_KEY } from '../../shared/storage-keys.js'
         const answer = () => {
           if (journalEnabled()) window.dispatchEvent(new Event(JOURNAL_READY_EVENT))
         }
-        const openJournal = () => {
-          if (journalEnabled()) setOpen(true)
+        const openJournal = event => {
+          if (!journalEnabled()) return
+          const wanted = event !== null && event.detail !== null && typeof event.detail === 'object' && typeof event.detail.day === 'string'
+            ? event.detail.day
+            : ''
+          setDay(/^\d{4}-\d{2}-\d{2}$/u.test(wanted) ? wanted : heatDateKey(new Date()))
+          setOpen(true)
         }
         window.addEventListener(STUDY_CLOCK_HELLO, answer)
         window.addEventListener(OPEN_JOURNAL_EVENT, openJournal)
@@ -244,11 +252,16 @@ import { JOURNAL_ON_KEY } from '../../shared/storage-keys.js'
         }
       }, [])
       if (!open) return null
+      const shown = day === '' ? heatDateKey(new Date()) : day
+      const close = () => {
+        setOpen(false)
+        setDay('')
+      }
       return h(KitModal, {
-        title: format('journalQuickTitle', { day: heatDateKey(new Date()) }),
-        onClose: () => setOpen(false),
-        children: h(JournalEditor, { day: heatDateKey(new Date()) }),
-        footer: [h(KitButton, { key: 'close', variant: 'ghost', onClick: () => setOpen(false) }, format('previewClose'))],
+        title: format('journalQuickTitle', { day: shown }),
+        onClose: close,
+        children: h(JournalEditor, { key: shown, day: shown }),
+        footer: [h(KitButton, { key: 'close', variant: 'ghost', onClick: close }, format('previewClose'))],
       })
     }
 

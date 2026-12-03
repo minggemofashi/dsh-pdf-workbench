@@ -118,6 +118,16 @@ export function createAnnotationRoutes(context) {
         }
         const record = body !== null && typeof body === 'object' ? body : {}
         setReaderPage(record.book, record.code, record.page)
+        // Companion plugins mirror the same report as a heartbeat, so a reader
+        // who stays on one page keeps counting as reading (the TTL is only a
+        // guard for a closed window). A listener never fails the report.
+        if (typeof options.onReaderPage === 'function') {
+          try {
+            options.onReaderPage(record.book, record.code, record.page)
+          } catch {
+            // ignore a broken listener
+          }
+        }
         sendJson(response, 200, { ok: true })
         return
       },

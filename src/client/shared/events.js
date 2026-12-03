@@ -32,6 +32,8 @@
     const STUDY_CLOCK_HELLO = 'study-clock:hello'
     /** The settings tab wrote the pomodoro preferences; the capsule re-reads them. */
     const STUDY_CLOCK_SETTINGS_EVENT = 'study-clock:settings-changed'
+    /** The message editor wrote the reminder quotes; the capsule re-reads them. */
+    const STUDY_CLOCK_MESSAGES_EVENT = 'study-clock:messages-changed'
     /** A blank sheet's marks or card placement changed; the page cards re-read the list. */
     const BLANKS_CHANGED_EVENT = 'pdfdesk:blanks-changed'
     /** The reader created a sheet and asks the page's card layer to open its editor. */
@@ -55,6 +57,7 @@ export const CROSS_BUNDLE_EVENTS = Object.freeze([
   JOURNAL_READY_EVENT,
   STUDY_CLOCK_HELLO,
   STUDY_CLOCK_SETTINGS_EVENT,
+  STUDY_CLOCK_MESSAGES_EVENT,
   BLANKS_CHANGED_EVENT,
   EDIT_BLANK_EVENT,
 ])
@@ -69,6 +72,7 @@ export {
   JOURNAL_READY_EVENT,
   STUDY_CLOCK_HELLO,
   STUDY_CLOCK_SETTINGS_EVENT,
+  STUDY_CLOCK_MESSAGES_EVENT,
   BLANKS_CHANGED_EVENT,
   EDIT_BLANK_EVENT,
 }

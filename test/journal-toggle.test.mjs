@@ -65,7 +65,7 @@ ok('on clears the pref instead of storing a value', journalEnabled() === true &&
 
 const bridge = readFileSync(new URL('../src/client/features/journal/journal.js', import.meta.url), 'utf8')
 ok('the capsule bridge checks the switch before answering', /const answer = \(\) => \{\s*if \(journalEnabled\(\)\)/u.test(bridge))
-ok('the bridge ignores an open request while off', /const openJournal = \(\) => \{\s*if \(journalEnabled\(\)\)/u.test(bridge))
+ok('the bridge ignores an open request while off', /const openJournal = event => \{\s*if \(!journalEnabled\(\)\) return/u.test(bridge))
 
 const heatmap = readFileSync(new URL('../src/client/features/heatmap/dialog.js', import.meta.url), 'utf8')
 ok('the heat-map note wall is gated', heatmap.includes('journalOn') && heatmap.includes('journalEnabled'))

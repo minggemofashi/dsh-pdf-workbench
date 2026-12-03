@@ -35,6 +35,8 @@
     const JOURNAL_ON_KEY = 'pdfdesk:journal-enabled'
     /** Cross-bundle pomodoro settings owned by dsh-study-clock; the settings tab reads/writes the same key. */
     const STUDY_CLOCK_SETTINGS_KEY = 'study-clock:settings'
+    /** Reminder quotes shared with dsh-study-clock; JSON, both message lists in one key. */
+    const CLOCK_MESSAGES_KEY = 'pdfdesk:clock-messages'
     const COVER_RECIPE_CACHE_KEY = 'pdfdesk:cover-cache:v3'
     const OVERLAY_REFLOW_PREFIX = 'pdfdesk:reflow:'
     const SHORTCUTS_KEY = 'pdfdesk:shortcuts'
@@ -96,6 +98,7 @@ export {
   QUESTION_INJECT_KEY,
   JOURNAL_ON_KEY,
   STUDY_CLOCK_SETTINGS_KEY,
+  CLOCK_MESSAGES_KEY,
   COVER_RECIPE_CACHE_KEY,
   OVERLAY_REFLOW_PREFIX,
   SHORTCUTS_KEY,

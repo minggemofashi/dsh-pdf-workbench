@@ -15,6 +15,7 @@ import { format } from '../../shared/locale.js'
 import { h, useEffect, useState } from '../../shared/react.js'
 import { KitButton } from '../../shared/kit.js'
 import { STUDY_CLOCK_SETTINGS_KEY } from '../../shared/storage-keys.js'
+import { ClockMessagesSection } from './messages.js'
 
     /** Cross-bundle key owned by `@dsh-study-clock`; the constant lives in storage-keys. */
 
@@ -176,5 +177,6 @@ import { STUDY_CLOCK_SETTINGS_KEY } from '../../shared/storage-keys.js'
                 writeSettings(DEFAULTS)
               },
             }, format('clockReset')))),
+        h(ClockMessagesSection, null),
         h('p', { className: 'md-settings-note' }, format('clockPanelHint')))
     }

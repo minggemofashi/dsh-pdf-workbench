@@ -10,9 +10,9 @@
 import React from 'react'
 import { request } from '../../shared/api.js'
 import { heatColor, heatDateKey, heatLevel } from '../../shared/heat.js'
-import { KitButton, KitInput, KitModal } from '../../shared/kit.js'
+import { KitButton, KitModal } from '../../shared/kit.js'
 import { en, format, useT, zh } from '../../shared/locale.js'
-import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { h, useEffect, useState } from '../../shared/react.js'
 import { JournalEditor, journalEnabled } from '../journal/journal.js'
 import { useHeatmapStyle } from './style.js'
 
@@ -25,7 +25,7 @@ import { useHeatmapStyle } from './style.js'
      * The title names the library, and the note wall names it too: notes and
      * the colour scale are per library, so an empty calendar here may simply be
      * another library's year.
-     * @param {{ onClose: Function, libraryId?: string, libraryName?: string }} props - closes the dialog; the library whose calendar it shows.
+     * @param {{ onClose: Function, onSearch: Function, libraryId?: string, libraryName?: string }} props - closes the dialog; opens the 感悟 window; the library whose calendar it shows.
      * @returns {import('react').ReactElement} the dialog.
      */
     function HeatmapDialog(props) {
@@ -43,14 +43,6 @@ import { useHeatmapStyle } from './style.js'
       // The note wall and its editor are an add-on to the study clock's heat
       // map; a reader who keeps notes elsewhere can switch them off in Settings.
       const [journalOn] = useState(() => journalEnabled())
-      // Full-text search across every year's notes (fed by `journal?q=`). The
-      // input is hidden behind the year bar's search button, like the browser's
-      // find bar, instead of occupying a row in the page.
-      const [query, setQuery] = useState('')
-      const [hits, setHits] = useState([])
-      const [searching, setSearching] = useState(false)
-      const [findOpen, setFindOpen] = useState(false)
-      const findRef = useRef(null)
       // The year's totals: notes/chars/streak from the journal, books/chapters
       // from the session links. Study minutes stay with the study-clock block.
       const [totals, setTotals] = useState(null)
@@ -102,53 +94,6 @@ import { useHeatmapStyle } from './style.js'
           })
         return () => { alive = false }
       }, [year])
-
-      // A typed term searches all years (no range), debounced so a fast typist
-      // sends one request; an empty box falls back to the year wall.
-      useEffect(() => {
-        if (!journalOn) {
-          setHits([])
-          setSearching(false)
-          return undefined
-        }
-        const term = query.trim()
-        if (term === '') {
-          setHits([])
-          setSearching(false)
-          return undefined
-        }
-        let alive = true
-        setSearching(true)
-        const timer = window.setTimeout(() => {
-          request('GET', `journal?q=${encodeURIComponent(term)}`)
-            .then(payload => {
-              if (alive) {
-                const found = payload !== null && payload !== undefined && Array.isArray(payload.days) ? payload.days : []
-                setHits(found.slice().sort((left, right) => String(right.day).localeCompare(String(left.day))))
-              }
-            })
-            .catch(() => {
-              if (alive) setHits([])
-            })
-            .finally(() => {
-              if (alive) setSearching(false)
-            })
-        }, 250)
-        return () => {
-          alive = false
-          window.clearTimeout(timer)
-        }
-      }, [query, journalOn])
-
-      // Focus the box when the find panel opens; the panel is the only place the
-      // query is shown now.
-      useEffect(() => {
-        if (!findOpen) return
-        const node = findRef.current
-        if (node !== null && node !== undefined && typeof node.focus === 'function') {
-          window.setTimeout(() => node.focus(), 0)
-        }
-      }, [findOpen])
 
       // Month/weekday names follow the document language; the surrounding copy
       // goes through the plugin's zh/en dictionaries.
@@ -261,67 +206,12 @@ import { useHeatmapStyle } from './style.js'
                 className: 'md-journal-find-btn',
                 title: format('journalSearch'),
                 'aria-label': format('journalSearch'),
-                'aria-expanded': findOpen ? 'true' : 'false',
-                onClick: () => setFindOpen(value => !value),
+                onClick: () => {
+                  if (typeof props.onSearch === 'function') props.onSearch()
+                },
               }, h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', 'aria-hidden': true, focusable: 'false' },
                 h('circle', { cx: 11, cy: 11, r: 7, fill: 'none', stroke: 'currentColor', strokeWidth: 2 }),
                 h('path', { d: 'M16.5 16.5 21 21', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' })))
-              : null,
-            findOpen
-              ? h('div', {
-                className: 'md-journal-find',
-                role: 'dialog',
-                'aria-label': format('journalSearch'),
-                onKeyDown: event => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    setFindOpen(false)
-                  }
-                },
-              },
-                h('div', { className: 'md-journal-find-row' },
-                  h(KitInput, {
-                    ref: findRef,
-                    className: 'md-settings-input md-journal-find-input',
-                    value: query,
-                    placeholder: format('journalSearchPlaceholder'),
-                    'aria-label': format('journalSearch'),
-                    maxLength: 80,
-                    onChange: value => setQuery(value),
-                  }),
-                  h('button', {
-                    type: 'button',
-                    className: 'md-journal-find-close',
-                    title: format('journalSearchClose'),
-                    'aria-label': format('journalSearchClose'),
-                    onClick: () => setFindOpen(false),
-                  }, '×')),
-                h('p', { className: 'md-journal-find-meta', role: 'status' },
-                  searching
-                    ? format('journalSearching')
-                    : query.trim() === ''
-                      ? format('journalSearchHint')
-                      : format('journalSearchResults', { n: hits.length })),
-                query.trim() === ''
-                  ? null
-                  : searching
-                    ? null
-                    : hits.length === 0
-                      ? h('p', { className: 'md-settings-note' }, format('journalSearchEmpty'))
-                      : h('div', { className: 'md-journal-find-list' }, hits.map(item => h('button', {
-                        key: item.day,
-                        type: 'button',
-                        className: 'md-journal-find-hit',
-                        title: item.day,
-                        onClick: () => {
-                          setLevel(0)
-                          setPicked(item.day)
-                          setFindOpen(false)
-                        },
-                      },
-                        h('span', { className: 'md-journal-find-day' }, item.day),
-                        h('span', { className: 'md-journal-find-text' }, item.snippet === undefined || item.snippet === '' ? item.preview ?? '' : item.snippet)))))
               : null),
           state === 'loading' ? h('p', { className: 'md-shelf-sub' }, format('heatmapLoading')) : null,
           state === 'missing' ? h('p', { className: 'md-shelf-sub' }, format('heatmapNoPlugin')) : null,

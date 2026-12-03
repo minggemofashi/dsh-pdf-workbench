@@ -44,6 +44,11 @@ window.__ModuleLoader__.load({
 }
 .sc-layer { position: fixed; inset: 0; pointer-events: none; z-index: 2147483000; }
 .sc-stack { position: absolute; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; touch-action: none; }
+/* The reminder sits to the left of the capsule (or the open panel): the row
+   grows leftward from the fixed right edge, so the timer never jumps. The
+   bubble rides slightly above the capsule so the dot tail can fall toward it. */
+.sc-row { display: flex; align-items: flex-start; gap: 30px; max-width: calc(100vw - 24px); }
+.sc-row > .sc-capsule, .sc-row > .sc-panel { flex: 0 0 auto; }
 .sc-head, .sc-capsule { cursor: grab; }
 .sc-head:active, .sc-capsule:active { cursor: grabbing; }
 .sc-panel, .sc-capsule { animation: sc-in 160ms ease-out; }
@@ -105,6 +110,29 @@ window.__ModuleLoader__.load({
 .sc-foot { display: flex; justify-content: flex-end; border-top: 1px solid var(--sc-border); padding-top: 6px; }
 .sc-banner { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--sc-border); border-radius: 6px; background: var(--dsw-alias-bg-layer-1, transparent); color: var(--sc-text-sub); font-size: 12px; }
 .sc-banner[data-tone="warn"] { color: var(--dsw-alias-state-warn-primary, #d97706); }
+.sc-toast {
+  pointer-events: auto; position: relative; flex: 0 1 auto; width: max-content; max-width: min(400px, 100%); min-width: 0; box-sizing: border-box;
+  padding: 8px 12px; border: 1px solid var(--sc-border); border-radius: 10px; background: var(--sc-bg);
+  color: var(--sc-text); box-shadow: var(--sc-shadow); cursor: pointer;
+  font: 13px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  margin-top: -10px;
+  animation: sc-toast-in 160ms ease-out;
+}
+/* With the panel open the bubble starts level with it instead of above it. */
+.sc-row[data-open="true"] .sc-toast { margin-top: 0; }
+@keyframes sc-toast-in { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+/* Two shrinking dots bridge the bubble to the capsule: a speech-bubble tail
+   without a triangle, angled down toward the capsule's middle. */
+.sc-toast::before,
+.sc-toast::after {
+  content: ""; position: absolute; box-sizing: border-box; border-radius: 50%;
+  background: var(--sc-bg); border: 1px solid var(--sc-border);
+}
+.sc-toast::before { width: 12px; height: 12px; right: -16px; top: calc(50% + 2px); }
+.sc-toast::after { width: 8px; height: 8px; right: -28px; top: calc(50% + 12px); }
+@media (prefers-reduced-motion: reduce) {
+  .sc-toast { animation: none; }
+}
 .sc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 `
 
@@ -171,6 +199,102 @@ window.__ModuleLoader__.load({
       } catch {
         // A lost preference is cosmetic; the current session still works.
       }
+    }
+
+    /**
+     * The reminder messages the workbench's 「消息编辑」 window writes. This
+     * bundle only reads them; the defaults below are the same list that editor
+     * offers when the key is missing, so keep the two copies in step
+     * (`src/client/features/insights/messages.js`).
+     */
+    const MESSAGES_KEY = 'pdfdesk:clock-messages'
+    const MESSAGES_EVENT = 'study-clock:messages-changed'
+    const MESSAGE_MAX_CHARS = 300
+    const MESSAGE_MAX_ITEMS = 80
+    /** Focus minutes that earn a long-session reminder, in order. */
+    const MILESTONES = [10, 20, 30]
+    const DEFAULT_MESSAGES = Object.freeze({
+      long: [
+        { text: '已长考 {分钟} 分钟了，注意时间分配', on: true },
+        { text: '思考 {分钟} 分钟也很棒了，我们看看下一页吧', on: true },
+        { text: '不愧是你，居然已经长考 {分钟} 分钟了吗？', on: true },
+        { text: '我的天哪机器人大人，启动了 {分钟} 分钟', on: true },
+      ],
+      rest: [
+        { text: '休息结束，回到书里吧', on: true },
+        { text: '眼睛放松好了吗？下一页在等你', on: true },
+        { text: '休息完了，继续刚才的思路', on: true },
+        { text: '机器人大人，休息好了，开工吧', on: true },
+      ],
+    })
+
+    /**
+     * One stored message list into the shape both bundles understand. Strings
+     * are accepted as enabled entries, so an older or hand-written value still
+     * works.
+     * @param {unknown} value - stored or partial messages.
+     * @returns {{ long: object[], rest: object[] }} normalized lists.
+     */
+    function normalizeMessages(value) {
+      const source = value !== null && typeof value === 'object' ? value : {}
+      const list = input => (Array.isArray(input) ? input : [])
+        .map(item => {
+          if (typeof item === 'string') {
+            const text = item.trim().slice(0, MESSAGE_MAX_CHARS)
+            return text === '' ? null : { text, on: true }
+          }
+          if (item !== null && typeof item === 'object') {
+            const text = String(item.text ?? '').trim().slice(0, MESSAGE_MAX_CHARS)
+            return text === '' ? null : { text, on: item.on !== false }
+          }
+          return null
+        })
+        .filter(item => item !== null)
+        .slice(0, MESSAGE_MAX_ITEMS)
+      return { long: list(source.long), rest: list(source.rest) }
+    }
+
+    /**
+     * @returns {{ long: object[], rest: object[] }} the messages to use now.
+     */
+    function readMessages() {
+      try {
+        const raw = localStorage.getItem(MESSAGES_KEY)
+        // A missing key means "never edited": the built-in quotes apply. An
+        // empty list in a stored value is deliberate (the user removed them).
+        if (raw === null || raw === '') return normalizeMessages(DEFAULT_MESSAGES)
+        return normalizeMessages(JSON.parse(raw))
+      } catch {
+        return normalizeMessages(DEFAULT_MESSAGES)
+      }
+    }
+
+    /**
+     * One random enabled message, avoiding an immediate repeat.
+     * @param {object[]} list - normalized messages.
+     * @param {string} previous - the text shown last.
+     * @returns {string} the message, or '' when the list has none enabled.
+     */
+    function pickMessage(list, previous) {
+      const texts = (Array.isArray(list) ? list : [])
+        .filter(item => item !== null && typeof item === 'object' && item.text !== '' && item.on !== false)
+        .map(item => item.text)
+      if (texts.length === 0) return ''
+      if (texts.length === 1) return texts[0]
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const choice = texts[Math.floor(Math.random() * texts.length)]
+        if (choice !== previous) return choice
+      }
+      return texts[0]
+    }
+
+    /**
+     * @param {string} text - one message.
+     * @param {number} minutes - the minute count for this reminder.
+     * @returns {string} the message with its placeholder filled.
+     */
+    function fillMinutes(text, minutes) {
+      return text.split('{分钟}').join(String(minutes))
     }
 
     /**
@@ -350,7 +474,7 @@ window.__ModuleLoader__.load({
               },
             }))),
         h('div', { className: 'sc-setting' },
-          h('span', null, '休息提醒音'),
+          h('span', null, '提醒音'),
           h('input', {
             type: 'checkbox', checked: settings.alert,
             onChange: event => onSettings({ ...settings, alert: event.target.checked }),
@@ -416,7 +540,7 @@ window.__ModuleLoader__.load({
           }, showSettings ? '✓' : '⚙')))
     }
 
-    function useEngine(reading, setRunning, settings) {
+    function useEngine(reading, setRunning, settings, messages) {
       const [mode, setMode] = useState('idle')
       const [remaining, setRemaining] = useState(() => settings.focusMin * 60000)
       const roundRef = useRef(1)
@@ -429,6 +553,9 @@ window.__ModuleLoader__.load({
       const [stats, setStats] = useState({ netReadingSec: 0, awaySec: 0, pomodoros: 0, streakDays: 0 })
       const [banner, setBanner] = useState('')
       const [leaseDenied, setLeaseDenied] = useState(false)
+      // One WeChat-style reminder card at a time; a newer one replaces it.
+      const [notice, setNotice] = useState(null)
+      const noticeTimer = useRef(null)
 
       const ownerRef = useRef('')
       const sessionRef = useRef(null)
@@ -439,9 +566,64 @@ window.__ModuleLoader__.load({
       const lastPerfRef = useRef(0)
       const readingRef = useRef(null)
       const deniedRef = useRef(false)
+      const settingsRef = useRef(settings)
+      const messagesRef = useRef(messages)
+      // Same-page stay clock: milliseconds spent on the page currently open,
+      // the key that page is identified by, and how many milestones have fired
+      // on it. A page turn, another book, leaving the reader or a pause resets
+      // all three — the quote is for a page you are sitting on, not for total
+      // focus time.
+      const milestoneRef = useRef(0)
+      const stayMsRef = useRef(0)
+      const stayKeyRef = useRef('')
+      const restTotalRef = useRef(settings.restMin * 60000)
+      const lastLongRef = useRef('')
+      const lastRestRef = useRef('')
 
       readingRef.current = reading
       modeRef.current = mode
+      settingsRef.current = settings
+      messagesRef.current = messages
+
+      useEffect(() => () => {
+        if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+      }, [])
+
+      /**
+       * Show one reminder card. A hidden tab misses it on purpose: a stale
+       * quote appearing ten minutes later says nothing useful.
+       * @param {string} text - the message.
+       * @returns {void}
+       */
+      const notify = useCallback(text => {
+        if (text === '') return
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        setNotice({ text, key: Date.now() })
+        if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+        noticeTimer.current = setTimeout(() => {
+          noticeTimer.current = null
+          setNotice(null)
+        }, 8000)
+      }, [])
+
+      const dismissNotice = useCallback(() => {
+        if (noticeTimer.current !== null) clearTimeout(noticeTimer.current)
+        noticeTimer.current = null
+        setNotice(null)
+      }, [])
+
+      // A hidden tab is not "staying": drop the page clock when the document
+      // hides, so the frozen gap cannot turn into a milestone on return.
+      useEffect(() => {
+        const onHide = () => {
+          if (document.visibilityState !== 'hidden') return
+          stayMsRef.current = 0
+          stayKeyRef.current = ''
+          milestoneRef.current = 0
+        }
+        document.addEventListener('visibilitychange', onHide)
+        return () => document.removeEventListener('visibilitychange', onHide)
+      }, [])
 
       // The panel polls faster while a session runs; keep the parent's flag in
       // sync after render rather than during it.
@@ -604,6 +786,9 @@ window.__ModuleLoader__.load({
         sessionRef.current = session
         segRef.current = { kind: segmentKind(), from: Date.now(), book: current.book }
         remainingRef.current = settings.focusMin * 60000
+        milestoneRef.current = 0
+        stayMsRef.current = 0
+        stayKeyRef.current = ''
         lastPerfRef.current = performance.now()
         setMode('focus')
         modeRef.current = 'focus'
@@ -614,6 +799,10 @@ window.__ModuleLoader__.load({
         if (modeRef.current !== 'focus') return
         closeSegment(Date.now())
         segRef.current = { kind: 'paused', from: Date.now(), book: readingRef.current?.book ?? null }
+        // A pause breaks the stay; resuming starts a fresh count on the page.
+        milestoneRef.current = 0
+        stayMsRef.current = 0
+        stayKeyRef.current = ''
         modeRef.current = 'paused'
         setMode('paused')
       }, [closeSegment])
@@ -684,12 +873,19 @@ window.__ModuleLoader__.load({
           sessionRef.current = session
           segRef.current = null
           remainingRef.current = restMin * 60000
+          restTotalRef.current = restMin * 60000
           lastPerfRef.current = performance.now()
           modeRef.current = 'rest'
           setMode('rest')
           setRemaining(remainingRef.current)
         } else {
           if (settings.alert) chime(settings.sound, 'rest')
+          // The rest is over; one quote sends the reader back to the page.
+          const text = pickMessage(messagesRef.current.rest, lastRestRef.current)
+          if (text !== '') {
+            lastRestRef.current = text
+            notify(fillMinutes(text, Math.round(restTotalRef.current / 60000)))
+          }
           roundRef.current = round + 1
           setPlan({
             focusMin: settings.focusMin,
@@ -704,7 +900,7 @@ window.__ModuleLoader__.load({
         // #19: the numbers must be committed before the stats are read.
         void flushQueue().then(() => refreshStats())
       }, [endSession, flushQueue, pushEvent, refreshStats, settings.focusMin, settings.restMin,
-        settings.longRestEvery, settings.longRestMin, settings.alert, settings.sound])
+        settings.longRestEvery, settings.longRestMin, settings.alert, settings.sound, notify])
 
       // The engine tick: monotonic deltas, segment closes every 60 seconds.
       useEffect(() => {
@@ -718,10 +914,45 @@ window.__ModuleLoader__.load({
           setRemaining(remainingRef.current)
           const seg = segRef.current
           if (seg !== null && Date.now() - seg.from >= SEGMENT_MAX_MS) closeSegment(Date.now())
+          // Same-page reminders at 10 / 20 / 30 minutes of continuous stay.
+          // The stay clock only ticks while the document is visible, so time
+          // spent in another app or on another tab does not count; a page turn,
+          // a different book, leaving the reader or a pause resets it. If the
+          // tab was frozen past several milestones, only the newest one speaks.
+          if (modeRef.current === 'focus') {
+            const context = readingRef.current
+            const page = context !== null && context.book !== null ? Math.round(Number(context.page)) : 0
+            const key = context !== null && context.book !== null && page > 0
+              ? `${context.book.id}\u0000${context.chapter === null ? '' : context.chapter.code}\u0000${page}`
+              : ''
+            if (key === '' || key !== stayKeyRef.current) {
+              stayKeyRef.current = key
+              stayMsRef.current = 0
+              milestoneRef.current = 0
+            } else if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+              stayMsRef.current += delta
+              let crossed = -1
+              for (let index = MILESTONES.length - 1; index >= 0; index -= 1) {
+                if (stayMsRef.current >= MILESTONES[index] * 60000 && index >= milestoneRef.current) {
+                  crossed = index
+                  break
+                }
+              }
+              if (crossed >= 0) {
+                milestoneRef.current = crossed + 1
+                const text = pickMessage(messagesRef.current.long, lastLongRef.current)
+                if (text !== '') {
+                  lastLongRef.current = text
+                  notify(fillMinutes(text, MILESTONES[crossed]))
+                  if (settingsRef.current.alert) chime(settingsRef.current.sound, 'focus')
+                }
+              }
+            }
+          }
           if (remainingRef.current <= 0) complete()
         }, TICK_MS)
         return () => clearInterval(timer)
-      }, [closeSegment, complete])
+      }, [closeSegment, complete, notify])
 
       // Segment kind follows visibility and the reading context.
       useEffect(() => {
@@ -817,7 +1048,7 @@ window.__ModuleLoader__.load({
         }
       }, [closeSegment, endSession, flushQueue])
 
-      return { mode, remaining, plan, stats, banner, leaseDenied, start, pause, resume, stop, skipRest }
+      return { mode, remaining, plan, stats, banner, leaseDenied, start, pause, resume, stop, skipRest, notice, dismissNotice }
     }
 
     /**
@@ -884,6 +1115,10 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [running, setRunning] = useState(false)
       const [settings, setSettings] = useState(readSettings)
+      // The reminder quotes live in the workbench's localStorage so its
+      // 「消息编辑」 window can own them; this bundle re-reads on its event and
+      // on a cross-tab storage change.
+      const [messages, setMessages] = useState(readMessages)
       // The 感悟 entry belongs to the PDF workbench (it owns the journal files),
       // so the capsule offers it only while that plugin answers on the window.
       const [journal, setJournal] = useState(false)
@@ -895,7 +1130,20 @@ window.__ModuleLoader__.load({
       // Poll the reading context faster while the panel is open or a session
       // runs; the collapsed idle capsule costs one request every 15 seconds.
       const reading = useReading(running || open)
-      const engine = useEngine(reading, setRunning, settings)
+      const engine = useEngine(reading, setRunning, settings, messages)
+
+      useEffect(() => {
+        const sync = () => setMessages(readMessages())
+        const onStorage = event => {
+          if (event.key === MESSAGES_KEY || event.key === null) sync()
+        }
+        window.addEventListener(MESSAGES_EVENT, sync)
+        window.addEventListener('storage', onStorage)
+        return () => {
+          window.removeEventListener(MESSAGES_EVENT, sync)
+          window.removeEventListener('storage', onStorage)
+        }
+      }, [])
 
       const changeSettings = useCallback(next => {
         const normalized = normalizeSettings(next)
@@ -1057,48 +1305,55 @@ window.__ModuleLoader__.load({
           onPointerUp: onRelease,
           onPointerCancel: onRelease,
         },
-          open
-            ? h(Panel, {
-              engine,
-              reading,
-              onGrab,
-              settings,
-              onSettings: changeSettings,
-              journal,
-              onJournal: () => {
-                window.dispatchEvent(new Event('pdfdesk:open-journal'))
-                setOpen(false)
-              },
-            })
-            : h('div', {
-              className: 'sc-capsule', 'data-state': mode, 'data-dim': dim,
-              role: 'button', tabIndex: 0, 'aria-expanded': false, 'aria-label': stateText, title: stateText,
-              onPointerDown: onGrab,
-              onClick: () => {
-                if (draggedRef.current) {
-                  draggedRef.current = false
-                  return
-                }
-                toggle()
-              },
-              onKeyDown: event => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault()
+          h('div', { className: 'sc-row', 'data-open': open ? 'true' : undefined },
+            engine.notice === null
+              ? null
+              : h('div', {
+                className: 'sc-toast', role: 'status', 'aria-live': 'polite',
+                onClick: engine.dismissNotice,
+              }, engine.notice.text),
+            open
+              ? h(Panel, {
+                engine,
+                reading,
+                onGrab,
+                settings,
+                onSettings: changeSettings,
+                journal,
+                onJournal: () => {
+                  window.dispatchEvent(new Event('pdfdesk:open-journal'))
+                  setOpen(false)
+                },
+              })
+              : h('div', {
+                className: 'sc-capsule', 'data-state': mode, 'data-dim': dim,
+                role: 'button', tabIndex: 0, 'aria-expanded': false, 'aria-label': stateText, title: stateText,
+                onPointerDown: onGrab,
+                onClick: () => {
+                  if (draggedRef.current) {
+                    draggedRef.current = false
+                    return
+                  }
                   toggle()
-                }
+                },
+                onKeyDown: event => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    toggle()
+                  }
+                },
               },
-            },
-            h(Tomato),
-            mode === 'idle' || mode === 'rest' ? null : h('svg', {
-              // 44×44 inside the 44px capsule; r=18 leaves ~3px between the
-              // ring and the capsule edge. The panel's larger ring is untouched.
-              className: 'sc-ring', width: 44, height: 44, viewBox: '0 0 44 44', 'aria-hidden': true,
-            },
-            h('circle', { className: 'sc-ring-bg', cx: 22, cy: 22, r: 18, strokeWidth: 2 }),
-            h('circle', {
-              className: 'sc-ring-bar', cx: 22, cy: 22, r: 18, strokeWidth: 2,
-              strokeDasharray: 113.1, strokeDashoffset: 113.1 * (1 - ringRatio),
-            }))),
+              h(Tomato),
+              mode === 'idle' || mode === 'rest' ? null : h('svg', {
+                // 44×44 inside the 44px capsule; r=18 leaves ~3px between the
+                // ring and the capsule edge. The panel's larger ring is untouched.
+                className: 'sc-ring', width: 44, height: 44, viewBox: '0 0 44 44', 'aria-hidden': true,
+              },
+              h('circle', { className: 'sc-ring-bg', cx: 22, cy: 22, r: 18, strokeWidth: 2 }),
+              h('circle', {
+                className: 'sc-ring-bar', cx: 22, cy: 22, r: 18, strokeWidth: 2,
+                strokeDasharray: 113.1, strokeDashoffset: 113.1 * (1 - ringRatio),
+              })))),
           h('span', { className: 'sc-sr', 'aria-live': 'polite' }, open ? '' : mode === 'focus' ? '专注中' : '')))
     }
 

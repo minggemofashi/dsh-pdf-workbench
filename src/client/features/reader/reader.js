@@ -3110,12 +3110,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               'aria-pressed': inverted ? 'true' : 'false',
               title: format('paperInvertHint'), 'aria-label': format('paperInvert'),
               onClick: () => paper.setMode(inverted ? 'off' : 'on'),
-            }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON))),
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
-            'aria-label': format('previewClose'), title: format('previewClose'),
-            onClick: props.onBack,
-          }, '×')
+            }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)))
         ),
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionAnnot') },

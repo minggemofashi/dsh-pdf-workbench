@@ -217,6 +217,9 @@ import { setSettingsHandler } from './settings-request.js'
       // The shelf's heat-map cover opens a full-year view of the same data.
       const [heatmapOpen, setHeatmapOpen] = useState(false)
       const [settingsTab, setSettingsTab] = useState('reading')
+      // The 感悟 floating window; the only entry is the heat map's search
+      // button. The reminder-quote editor lives in Settings → 番茄钟.
+      const [insightsOpen, setInsightsOpen] = useState(false)
       // The pomodoro capsule is a separate bundle and cannot render this
       // dialog; the plugin-wide bridge (app/settings-request.js) switches the
       // host panel here and hands over the requested tab. The bridge installs
@@ -228,6 +231,14 @@ import { setSettingsHandler } from './settings-request.js'
         })
         return () => setSettingsHandler(null)
       }, [])
+      // One door for the 感悟 window: the heat map's search button closes its
+      // own dialog first so two host modals never stack.
+      const openInsights = useCallback(() => {
+        setSettingsOpen(false)
+        setHeatmapOpen(false)
+        setInsightsOpen(true)
+      }, [])
+      const closeInsights = useCallback(() => setInsightsOpen(false), [])
       // Which edge the vertical tool rail sits on; a page reload keeps the choice.
       const [railSide, setRailSide] = useState(() => {
         try {
@@ -402,10 +413,23 @@ import { setSettingsHandler } from './settings-request.js'
         const code = typeof reader.code === 'string' ? reader.code : ''
         const page = Math.round(Number(reader.page))
         if (bookId === '' || code === '' || !Number.isFinite(page) || page < 1) return undefined
-        const timer = window.setTimeout(() => {
+        const report = () => {
           void request('POST', 'reader-page', { book: bookId, code, page }).catch(() => {})
-        }, 600)
-        return () => window.clearTimeout(timer)
+        }
+        const timer = window.setTimeout(report, 600)
+        // A page turn is a report; staying on one page is a heartbeat. The
+        // reading context is the study clock's only signal that this window is
+        // still reading, so a quiet chapter must not look like a closed one.
+        const beat = window.setInterval(report, 60_000)
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') report()
+        }
+        document.addEventListener('visibilitychange', onVisible)
+        return () => {
+          window.clearTimeout(timer)
+          window.clearInterval(beat)
+          document.removeEventListener('visibilitychange', onVisible)
+        }
       }, [reader])
 
       const showNotice = useCallback(text => {
@@ -452,6 +476,17 @@ import { setSettingsHandler } from './settings-request.js'
           if (report === true) showNotice(format('saveFailed'))
         })
       }, [showNotice])
+
+      // Closing the reader while staying on the book page is a state change the
+      // navigation flush never sees. Write it now: the stored `reader: null` is
+      // what tells the companion reading view (study clock) that the reader is
+      // gone, instead of letting the last heartbeat linger until the TTL.
+      useEffect(() => {
+        if (reader !== null) return
+        const current = workRef.current
+        if (current === null || current.view !== 'book') return
+        void persist(current, false)
+      }, [reader, persist])
 
       const save = useCallback(next => {
         pendingSave.current = next
@@ -1460,6 +1495,7 @@ import { setSettingsHandler } from './settings-request.js'
         cleanupNow,
         closeDigest,
         closeImport,
+        closeInsights,
         copyDigest,
         createShelf,
         createWorkspace,
@@ -1472,6 +1508,7 @@ import { setSettingsHandler } from './settings-request.js'
         guideForced,
         heatmapOpen,
         heatmapStyle,
+        insightsOpen,
         importAsk,
         importSession,
         installAddon,
@@ -1537,6 +1574,7 @@ import { setSettingsHandler } from './settings-request.js'
         toggleShowHiddenShelf,
         toggleShowLoose,
         onHeatmapStyle: updateHeatmapStyle,
+        openInsights,
         translateAsk,
         translateModel,
         updateBusy,

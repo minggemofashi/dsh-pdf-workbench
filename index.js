@@ -82,9 +82,11 @@ export function apply(ctx, rawConfig) {
   // Read-only view of where the user is reading, for companion plugins such as
   // dsh-study-clock. The browser is the authority: it already persists the
   // reading position through `PUT /pdfdesk/state`, and this cache mirrors the
-  // last stored reader. A position older than the TTL is reported as null, so
-  // leaving the reader does not look like an endless session.
-  const READING_TTL_MS = 600_000
+  // last stored reader. The browser also reports the page on every turn and as
+  // a one-minute heartbeat, so this TTL only catches a reader that stopped
+  // reporting entirely (a closed side preview, a dead window) — it is not the
+  // "ten quiet minutes mean you left" rule it used to be.
+  const READING_TTL_MS = 120_000
   const readingState = { value: null, at: 0 }
   /**
    * Mirror one stored state into the companion view.
@@ -104,6 +106,33 @@ export function apply(ctx, rawConfig) {
       at: Date.now(),
     }
     readingState.at = Date.now()
+  }
+  /**
+   * Mirror one reader page report. The browser posts this on every page turn
+   * and once a minute while a chapter stays open; refreshing the timestamp here
+   * is what keeps an attentive reader who sits on one page from looking idle.
+   * Titles are kept from the last stored state when they name the same book or
+   * chapter, because a page report carries ids only.
+   * @param {unknown} book - book id.
+   * @param {unknown} code - chapter code.
+   * @param {unknown} page - 1-based page.
+   * @returns {void}
+   */
+  function noteReading(book, code, page) {
+    if (typeof book !== 'string' || book === '' || typeof code !== 'string' || code === '') return
+    const value = Math.round(Number(page))
+    if (!Number.isFinite(value) || value < 1) return
+    const previous = readingState.value
+    const sameBook = previous !== null && previous.book !== null && previous.book.id === book
+    const sameChapter = previous !== null && previous.chapter !== null && previous.chapter.code === code
+    const at = Date.now()
+    readingState.value = {
+      book: { id: book, title: sameBook ? previous.book.title : book },
+      chapter: { code, title: sameChapter ? previous.chapter.title : code },
+      page: value,
+      at,
+    }
+    readingState.at = at
   }
   void readState(config.statePath).then(mirrorReading).catch(() => {})
   ctx.provide('pdfdesk', {
@@ -477,6 +506,10 @@ export function apply(ctx, rawConfig) {
     // Mirror every stored reading position for companion plugins; the callback
     // only updates an in-memory cache and can never fail the state write.
     onState: mirrorReading,
+    // The reader's page reports are heartbeats too: the study clock uses the
+    // reading context to tell "still reading" from "left the reader", and the
+    // side preview reports through the same route.
+    onReaderPage: noteReading,
     // Every route sits behind DSH's own Host/Origin and browser-login fence.
     // A website open in the user's browser cannot call the workbench API, even
     // on loopback; without this the routes rely on the socket address alone.
