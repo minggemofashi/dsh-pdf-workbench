@@ -11,6 +11,7 @@ import { BookmarkDialog, DigestDialog, PrintDialog, SessionPicker } from '../../
 import { EnvPrompt, WorkspacePrompt } from '../../features/env/prompts.js'
 import { HeatmapDialog } from '../../features/heatmap/dialog.js'
 import { InsightsWindow } from '../../features/insights/window.js'
+import { MessagesWindow } from '../../features/insights/messages-window.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
 import { SettingsDialog } from '../../features/settings/dialog.js'
 import { ShelfNameDialog, ShelfPickDialog } from '../../features/shelf/shelf.js'
@@ -70,6 +71,9 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         insightsOpen,
         closeInsights,
         openInsights,
+        closeMessages,
+        messagesOpen,
+        openMessages,
         importAsk,
         importSession,
         installUpdate,
@@ -200,6 +204,9 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         insightsOpen
           ? h(InsightsWindow, { onClose: closeInsights })
           : null,
+        messagesOpen
+          ? h(MessagesWindow, { onClose: closeMessages })
+          : null,
         settingsOpen
           ? h(SettingsDialog, {
             version: catalog === null ? '' : catalog.version,
@@ -223,6 +230,8 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             onHeatmapStyle,
             onJournalToggle: toggleJournal,
             onBooksRepaired: () => { void reload() },
+            // The reminder-quote editor is its own window; the dialog closes first.
+            onOpenMessages: openMessages,
             activeWorkflow,
             // The split panel is a modal of the app, not of Settings: closing the
             // dialog first keeps the two layers from stacking.

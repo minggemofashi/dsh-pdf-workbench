@@ -124,15 +124,38 @@ ok('the reminder is one text bubble beside the capsule',
   && clock.includes('engine.notice.text') && clock.includes('.sc-row {'))
 ok('the placeholder is filled without a template literal', clock.includes("text.split('{分钟}').join(String(minutes))"))
 
-const editor = readFileSync(new URL('../src/client/features/settings/messages.js', import.meta.url), 'utf8')
+const editor = readFileSync(new URL('../src/client/features/insights/messages-window.js', import.meta.url), 'utf8')
 ok('the editor writes through the shared model',
   editor.includes('writeClockMessages') && editor.includes('readClockMessages') && editor.includes('parseMessageFile'))
 ok('the editor offers import, export and restore',
   editor.includes("format('insightsImport')") && editor.includes("format('insightsExport')")
   && editor.includes("format('insightsReset')"))
-ok('the settings tab renders the message editor',
+ok('the editor lives in its own window with a scrolling list',
+  editor.includes('function MessagesWindow') && editor.includes('md-settings-modal md-clock-msg-modal')
+  && editor.includes('md-settings-content md-clock-msg-content') && editor.includes('md-clock-msg-list'))
+ok('the settings tab keeps one row that opens the window',
   readFileSync(new URL('../src/client/features/settings/clock.js', import.meta.url), 'utf8')
-    .includes('h(ClockMessagesSection, null)'))
+    .includes('h(ClockMessagesRow, { onOpen: props.onOpenMessages })'))
+const row = readFileSync(new URL('../src/client/features/settings/messages.js', import.meta.url), 'utf8')
+ok('the settings row carries no editor of its own',
+  row.includes('function ClockMessagesRow') && row.includes("format('clockMessagesEdit')")
+  && !row.includes('writeClockMessages'))
+const page = readFileSync(new URL('../src/client/app/use-workbench.js', import.meta.url), 'utf8')
+const dialogs = readFileSync(new URL('../src/client/app/panes/dialogs.js', import.meta.url), 'utf8')
+ok('the page owns the window state and the dialog layer renders it',
+  page.includes('const [messagesOpen, setMessagesOpen] = useState(false)')
+  && page.includes('openMessages') && dialogs.includes('h(MessagesWindow, { onClose: closeMessages })'))
+ok('opening the window closes the settings dialog first',
+  page.includes('setSettingsOpen(false)') && page.includes('setMessagesOpen(true)'))
+const theme = readFileSync(new URL('../src/client/app/theme.js', import.meta.url), 'utf8')
+ok('the window sets 13px rows and a 360px list',
+  theme.includes('.md-clock-msg-row .md-kit-input { flex: 1 1 auto; min-width: 0; height: 36px; font-size: 13px;')
+  && theme.includes('.md-clock-msg-list { flex: 1 1 auto; min-height: 0; max-height: 360px;'))
+ok('the settings entry row is styled',
+  theme.includes('.md-clock-msg-entry {') && theme.includes('.md-clock-msg-entry-open {'))
+const locale = readFileSync(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')
+ok('both languages label the edit row',
+  locale.includes("clockMessagesEdit: '编辑'") && locale.includes("clockMessagesEdit: 'Edit'"))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -15,7 +15,7 @@ import { format } from '../../shared/locale.js'
 import { h, useEffect, useState } from '../../shared/react.js'
 import { KitButton } from '../../shared/kit.js'
 import { STUDY_CLOCK_SETTINGS_KEY } from '../../shared/storage-keys.js'
-import { ClockMessagesSection } from './messages.js'
+import { ClockMessagesRow } from './messages.js'
 
     /** Cross-bundle key owned by `@dsh-study-clock`; the constant lives in storage-keys. */
 
@@ -103,10 +103,11 @@ import { ClockMessagesSection } from './messages.js'
     }
 
     /**
-     * The銆岀暘鑼勯挓銆峱ane.
+     * The 番茄钟 pane.
+     * @param {{ onOpenMessages?: Function }} props - opens the reminder-quote window.
      * @returns {import('react').ReactElement} the settings section.
      */
-    export function ClockPane() {
+    export function ClockPane(props) {
       const [settings, setSettings] = useState(readSettings)
       useEffect(() => {
         const sync = () => setSettings(readSettings())
@@ -177,6 +178,6 @@ import { ClockMessagesSection } from './messages.js'
                 writeSettings(DEFAULTS)
               },
             }, format('clockReset')))),
-        h(ClockMessagesSection, null),
+        h(ClockMessagesRow, { onOpen: props.onOpenMessages }),
         h('p', { className: 'md-settings-note' }, format('clockPanelHint')))
     }

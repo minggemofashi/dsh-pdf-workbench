@@ -13,6 +13,7 @@ import { JournalBridge } from '../features/journal/journal.js'
 import { BlankSideTitle, BlankSideView } from '../features/blanks/blanks.js'
 import { SideTitle } from '../features/reader/chrome.js'
 import { SidePdfView } from '../features/reader/side.js'
+import { startReadingPresence } from '../features/reader/presence.js'
 import { PANEL_ID } from '../features/sessions/host.js'
 import { setSessionsService } from '../features/sessions/state.js'
 import { DeskIcon } from '../features/shell/chrome.js'
@@ -197,6 +198,11 @@ import { trace, traceRing } from '../shared/trace.js'
       } catch (error) {
         trace('side', 'registration failed', String(error))
       }
+
+      // Reading presence: while the right column shows a chapter PDF (our own
+      // preview or the host's file viewer) the study clock should count reading,
+      // even when nothing of this plugin is mounted in that tab.
+      ctx.effect(() => startReadingPresence(), 'pdfdesk: reading presence')
     }
 
 export {

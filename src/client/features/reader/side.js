@@ -26,7 +26,7 @@ import { reportChapterPage, setChapterCount, setChapterPage, useChapterView } fr
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
 import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } from '../sessions/host.js'
-import { parseSessionTitle, useSessionList } from '../sessions/state.js'
+import { SESSION_TITLE, parseSessionTitle, useSessionList } from '../sessions/state.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
 import { usePaperMode, useWorkflowMode } from '../settings/prefs.js'
@@ -831,23 +831,29 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         return () => window.removeEventListener('keydown', onKeyDown, true)
       }, [selection])
 
-      // A chapter's conversation for one mode, newest first, from the session list.
-      const findSession = mode => {
+      // Every conversation one chapter has, newest first. One entry per mode
+      // could not name the exact session once "另起" created several per mode,
+      // so the menu lists them all and the user picks the one they meant.
+      // The chapter is a parameter: the menu callback outlives a chapter switch.
+      const chapterSessions = (book, code) => {
         const list = sessionListRef.current
-        if (list === null || list === undefined || list.phase !== 'ready' || !Array.isArray(list.ids)) return null
-        let found = null
+        if (list === null || list === undefined || list.phase !== 'ready' || !Array.isArray(list.ids)) return []
+        const found = []
         for (const id of list.ids) {
           if (archivedRef.current.has(id)) continue
           const summary = list.byId === undefined ? undefined : list.byId[id]
           if (summary === undefined || summary.origin === 'subagent') continue
+          // A created-but-unsent session is a draft: it has no turn to resume.
+          if (summary.blank === true) continue
           const parsed = parseSessionTitle(summary.title)
-          if (parsed === null || parsed.mode !== mode) continue
-          if (parsed.bookKey !== bookId || parsed.code !== code) continue
-          if (found === null || (Number(summary.updatedAt) || 0) > (Number(found.updatedAt) || 0)) {
-            found = { id, updatedAt: summary.updatedAt }
-          }
+          if (parsed === null || parsed.mode === null) continue
+          if (parsed.bookKey !== book || parsed.code !== code) continue
+          // The durable title carries the binding prefix; the menu says the part
+          // that tells the conversations apart (`答疑·精读（续 2）`, `习题`).
+          const label = String(summary.title).replace(SESSION_TITLE, '$3').trim()
+          found.push({ id, label: label === '' ? parsed.mode : label, updatedAt: Number(summary.updatedAt) || 0 })
         }
-        return found === null ? null : found.id
+        return found.sort((left, right) => right.updatedAt - left.updatedAt || left.label.localeCompare(right.label))
       }
 
       // The translated page as one image: every box reads it through CSS, so a
@@ -1065,14 +1071,26 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // The Host also needs to know this preview is reading: `pdf_page` defaults
       // to the page on screen, and the study clock treats a fresh report as
       // "still reading". A page turn reports once; while the tab stays visible a
-      // slow beat keeps the context from expiring. A hidden tab (another right
-      // column tab is active) reports nothing, so it cannot steal the session.
+      // slow beat keeps the context from expiring. Visibility is the tab's own
+      // flag from the host, not a DOM measurement: the column can be collapsed,
+      // another tab can be in front, and a keep-mounted body is hidden with
+      // `display: none` while its tab is in the background. A hidden tab reports
+      // nothing, so it cannot steal the session from what the user is reading.
+      // An older host that does not publish the flag keeps the DOM measurement.
+      const hostVisible = typeof info.tab.visible === 'boolean' ? info.tab.visible : null
       useEffect(() => {
-        if (bookId === '' || code === '' || phase !== 'ready') return undefined
-        const report = () => {
+        if (bookId === '' || code === '' || phase !== 'ready' || hostVisible === false) return undefined
+        // A contract flag answers immediately; the DOM only stands in for hosts
+        // that predate it, and it is read per report because it changes without
+        // a render.
+        const shown = () => {
+          if (hostVisible !== null) return hostVisible
           const node = sideRoot.current
-          if (node !== null && node !== undefined && typeof node.checkVisibility === 'function'
-            && !node.checkVisibility()) return
+          return node === null || node === undefined || typeof node.checkVisibility !== 'function'
+            || node.checkVisibility()
+        }
+        const report = () => {
+          if (!shown()) return
           const value = Math.round(Number(pageRef.current))
           if (!Number.isFinite(value) || value < 1) return
           void request('POST', 'reader-page', { book: bookId, code, page: value }).catch(() => {})
@@ -1085,7 +1103,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           window.clearTimeout(timer)
           window.clearInterval(beat)
         }
-      }, [bookId, code, page, phase])
+      }, [bookId, code, page, phase, hostVisible])
       // While this preview scrolls itself to a page, its places on the way are
       // not where the reader is: the far-scroll follower stays quiet.
       const isSettling = useCallback(() => jumping.current, [])
@@ -1648,6 +1666,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         if (state === null) return []
         const ready = state.phase === 'ready'
         const check = on => (on ? '✓ ' : '')
+        // The chapter's own conversations, as the session list knows them now.
+        const conversations = chapterSessions(state.bookId, state.code)
         // Grouped like pages of a tiny menu: paging, tools, zoom, mode, sessions,
         // and a preview group for the housekeeping rows. Seven root rows beat
         // fourteen, and submenus only open when asked for.
@@ -1753,20 +1773,25 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           {
             id: 'sessions',
             label: format('sideMenuSessions'),
-            children: MODES.map(mode => {
-              const found = findSession(mode)
-              return {
-                id: `session-${mode}`,
-                label: `${found === null ? '＋ ' : ''}${format(`mode.${mode}`)}`,
-                run: () => {
-                  if (found !== null) {
-                    if (!openHostSession(found)) notifySide(format('sessionUnavailable'))
-                    return
-                  }
-                  requestDeskSession(bookId, code, mode)
-                },
-              }
-            }),
+            children: [
+              ...(conversations.length === 0
+                ? [{ id: 'session-none', label: format('sideSessionsEmpty'), disabled: true }]
+                : conversations.map(entry => ({
+                  id: `session-${entry.id}`,
+                  label: entry.label,
+                  run: () => {
+                    if (!openHostSession(entry.id)) notifySide(format('sessionUnavailable'))
+                  },
+                }))),
+              // Starting a conversation stays apart from the list above: a new one
+              // never looks like one of the user's existing conversations.
+              ...MODES.map(mode => ({
+                id: `session-new-${mode}`,
+                label: `＋ ${format(`mode.${mode}`)}`,
+                separatorBefore: mode === MODES[0],
+                run: () => requestDeskSession(state.bookId, state.code, mode),
+              })),
+            ],
           },
           {
             id: 'desk',

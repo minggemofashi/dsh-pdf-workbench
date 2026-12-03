@@ -1956,7 +1956,7 @@ import {
               }, item.label))
             ),
             h('div', { className: 'md-settings-pane' },
-              tab === 'reading' ? reading : tab === 'library' ? libraryPane : tab === 'clock' ? h(ClockPane) : tab === 'workflow' ? workflow : tab === 'keys' ? keys : tab === 'env' ? env : tab === 'addons' ? addonsPane : tab === 'data' ? data : tab === 'ai' ? aiPane : about
+              tab === 'reading' ? reading : tab === 'library' ? libraryPane : tab === 'clock' ? h(ClockPane, { onOpenMessages: props.onOpenMessages }) : tab === 'workflow' ? workflow : tab === 'keys' ? keys : tab === 'env' ? env : tab === 'addons' ? addonsPane : tab === 'data' ? data : tab === 'ai' ? aiPane : about
             )
           )
         ),

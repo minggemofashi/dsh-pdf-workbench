@@ -167,7 +167,18 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-insights-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; padding: 24px 8px; }
 .md-insights-empty-text { margin: 0; font-size: 13px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-insights-foot { flex: 0 0 auto; display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-/* Settings → 番茄钟: the reminder-quote editor. */
+/* Settings → 番茄钟: one row that opens the 提醒语录 window, plus the window
+   itself. The list is the one the settings tab used to hold inline; it lives in
+   its own scrolling box now. --pdf-* only. */
+.md-clock-msg-entry { align-items: flex-start; gap: 12px; font-size: 13px; }
+.md-clock-msg-entry-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.md-clock-msg-entry-text > span { font-size: 13px; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-clock-msg-entry .md-settings-note { font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-clock-msg-entry-open { flex: 0 0 auto; align-self: center; min-width: 56px; }
+.md-clock-msg-modal { width: min(720px, 92vw); }
+.md-clock-msg-modal .md-env-title { font-size: 16px; }
+.md-clock-msg-content { box-sizing: border-box; height: auto; min-height: 320px; max-height: min(560px, 78vh); display: flex; flex-direction: column; overflow: hidden; }
+.md-clock-msg-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .md-clock-msg { gap: 8px; }
 .md-clock-msg-tabs { display: flex; gap: 4px; align-self: flex-start; padding: 2px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; }
 .md-clock-msg-tabs .md-tab-btn { border-color: transparent; background: transparent; }
@@ -176,14 +187,16 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-clock-msg-example { font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-clock-msg-example summary { cursor: pointer; }
 .md-clock-msg-example p { margin: 4px 0 0; }
-.md-clock-msg-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; padding-right: 4px; }
+.md-clock-msg-list { flex: 1 1 auto; min-height: 0; max-height: 360px; overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; }
 .md-clock-msg-row { display: flex; align-items: center; gap: 8px; }
 .md-clock-msg-toggle { flex: 0 0 auto; width: 16px; height: 16px; accent-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
-.md-clock-msg-row .md-kit-input { flex: 1 1 auto; min-width: 0; height: 36px; }
+.md-clock-msg-row .md-kit-input { flex: 1 1 auto; min-width: 0; height: 36px; font-size: 13px; line-height: 1.5; }
+.md-clock-msg-row .md-kit-input input { font-size: 13px; line-height: 1.5; }
 .md-clock-msg-row[data-off='true'] .md-kit-input { opacity: .5; }
 .md-clock-msg-remove { flex: 0 0 auto; width: 28px; min-width: 28px; padding: 4px 0; }
 .md-clock-msg-add { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-clock-msg-add .md-kit-input { flex: 1 1 auto; min-width: 0; height: 36px; }
+.md-clock-msg-add .md-kit-input { flex: 1 1 auto; min-width: 0; height: 36px; font-size: 13px; line-height: 1.5; }
+.md-clock-msg-add .md-kit-input input { font-size: 13px; line-height: 1.5; }
 .md-clock-msg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-top: 8px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-clock-msg-note { margin-left: 4px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-clock-msg-file { display: none; }

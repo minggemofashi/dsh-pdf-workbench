@@ -45,9 +45,10 @@ ok('the empty state has one primary action',
 ok('picking a row opens that day', /CustomEvent\(OPEN_JOURNAL_EVENT, \{ detail: \{ day: value \} \}\)/u.test(window))
 ok('the window reuses the settings shell',
   window.includes('md-settings-modal md-insights-modal') && window.includes('md-settings-content md-insights-content'))
-ok('the reminder editor left the window for Settings',
+ok('the reminder editor is not part of this window',
   !window.includes('writeClockMessages') && !window.includes('insightsTabMessages')
-  && settings.includes('writeClockMessages') && settings.includes('md-clock-msg'))
+  && !window.includes('md-clock-msg')
+  && settings.includes('function ClockMessagesRow'))
 ok('both languages label the window and the empty state',
   locale.includes("insightsTitle: '感悟'") && locale.includes("insightsTitle: 'Notes'")
   && locale.includes("insightsSearchPlaceholder: '搜索感悟内容'") && locale.includes("insightsSearchPlaceholder: 'Search note text'")

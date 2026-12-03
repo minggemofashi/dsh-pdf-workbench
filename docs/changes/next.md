@@ -4548,3 +4548,56 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
 - 风险 / 未覆盖：顶栏少一个出口，但返回章节/书架/Esc 仍在；真机重启后看一眼顶栏右端是否对齐（少一个控件后由纸张反色按钮收尾）。
 - 用户可见：PDF 阅读页右上角不再有那个多余的关闭按钮。
 - CHANGELOG 草稿：PDF 阅读页去掉右上角多余的「关闭预览」；返回章节和书架入口仍在。
+
+## T-20261203-SJ1 路 右栏「跳到会话」列出本章全部会话（工作区未提交）
+
+- 用户要求（2026-12-03 22:2x）：「反思逻辑，现在需要你选择模式，那跳到答疑怎么会有好的对应呢？」——要求列出本章全部会话让用户选；`另起` 不列草稿。
+- 根因：`src/client/features/reader/side.js` 的 `findSession(mode)` 只按模式取 `updatedAt` 最新的一条；`另起` 之后同一模式有 `答疑` 与 `答疑·精读（续 2）`，一个「答疑」入口指不回用户想续的那条。
+- 改动：
+  - `src/client/features/reader/side.js`：`findSession(mode)` → `chapterSessions(book, code)`，遍历 `sessionListRef.current.ids`，跳过归档 / `origin === 'subagent'` / `summary.blank === true` / `parseSessionTitle` 为 null 或 mode 为 null / 书章不匹配，返回 `{ id, label, updatedAt }` 并按 `updatedAt` 倒序、标题稳定排序；标签用 `String(summary.title).replace(SESSION_TITLE, '$3')` 去掉 `[book cNN]` 前缀。菜单 children 改为「会话行 × N（点开对应会话）」+ 分隔线 + 四条 `＋ 模式` 新建；没有会话时先给一条 disabled 的「还没有对话」。章节与新建都读 `menuState.current` 的 `bookId/code`，菜单回调不会在换章后指向旧章。
+  - `src/client/shared/locale.js`：新增 `sideSessionsEmpty`（中「还没有对话」/ en "No conversations yet"）。
+- 契约：新增 1 个 locale 键（快照已 `--write`）；菜单 target、路由、存储键不变；`openHostSession` / `requestDeskSession` 的调用方式不变。
+- 验证：`node --check side.js` → 0；`node test/side-jump.test.mjs` 14 条 → 0；`test/*.mjs` 41 个文件 0 失败；`arch-snapshot` 0（110 / 2 / 1384 / 1382 / 50 / 95）。
+- 风险 / 未覆盖：一个章节对话很多时子菜单会很长（没有截断：用户要的是「全部」）；菜单是在打开时构建的，`sessionList` 在菜单打开后才变的要重新打开才看得到；草稿按 `blank` 过滤，宿主若给出无 `blank` 标记的无标题记录也会被 `parseSessionTitle` 挡掉。
+- 用户可见：右栏 ⋯ →「跳到会话」现在列出这一章里的每一个对话（最新的在前），点哪条开哪条；新建仍在下一条分隔线后的「＋ 提取 / 答疑 / 习题 / 导读」。
+- CHANGELOG 草稿：右侧预览的「跳到会话」会列出本章的全部对话，不再按模式猜一个；新建对话的入口还在。
+
+## T-20261203-MS1 路 提醒语录搬进独立浮窗、字号收成 13px（工作区未提交）
+
+- 用户要求（2026-12-03 22:2x，附截图）：「这个字号太不妥了，将来这些话越来越多，也不适合全塞设置页，建议单独给个类似感悟搜索那样的窗口来保证整洁」。
+- 根因：编辑器内联在 设置 → 番茄钟，宿主 `Input` 原语的默认字号明显大于 12px 设置行，整块像表单调试页；列表只给 220px 且越长越挤。
+- 改动：
+  - `src/client/features/insights/messages-window.js`（新）：语录编辑器与窗口本体。复用 `md-settings-modal` / `md-settings-content` 壳，单用途标题「提醒语录」；休息/长时分段、每行 `[勾选][输入][×]`、添加行、格式说明 + 可展开示例、导入/导出/恢复默认（两击确认）；列表 `max-height: 360px` 独立滚动，窗口内容 320–560px 自适应。
+  - `src/client/features/settings/messages.js`：从 230 行编辑器缩成 `ClockMessagesRow` —— 标题 + 12px 说明 + 「编辑」按钮，没有自己的状态与写入。
+  - `src/client/features/settings/clock.js`：`ClockPane(props)` 渲染 `h(ClockMessagesRow, { onOpen: props.onOpenMessages })`。
+  - `src/client/features/settings/dialog.js`：把 `props.onOpenMessages` 传给 `ClockPane`。
+  - `src/client/app/use-workbench.js`：新增 `messagesOpen` / `openMessages()`（先关设置与热力图）/ `closeMessages`，进 `paneProps`；`covered` 把浮窗也算作遮挡。
+  - `src/client/app/panes/dialogs.js`：渲染 `h(MessagesWindow, { onClose: closeMessages })`，并把 `onOpenMessages: openMessages` 传进设置。
+  - `src/client/app/theme.js`：新增 `.md-clock-msg-entry*`（设置入口行）与 `.md-clock-msg-modal/content/body`（窗口壳），列表 `max-height` 220 → 360、`flex: 1 1 auto`，输入字号 13px/行高 36px（`.md-kit-input` 与内层 `input` 各一份）；只用 `--pdf-*`。
+  - `src/client/shared/locale.js`：新增 `clockMessagesEdit`（中「编辑」/ en "Edit"）。
+- 契约：新增 1 个 locale 键（快照已 `--write`）；存储键 `pdfdesk:clock-messages`、事件 `study-clock:messages-changed`、`features/insights/messages.js` 的模型都不动；宿主 `Input` 的 DOM 未改，只加样式。
+- 验证：`node --check` 全部改动文件 → 0；`node test/clock-messages.test.mjs` 35 条 / `test/journal-find.test.mjs` 13 条 → 0；`test/*.mjs` 41 个文件 0 失败；构建 **1655.6 KB**；快照 0（110 / 2 / 1384 / 1382 / 50 / 95）；`check-routes` / `check-keys` / `check-deps` / `host-test` → 全 0。
+  - 静态画廊：`.dsh-scratch/ui-insights/messages-gallery.html`（`?view=rest|long|settings&theme=dark`，真实 CSS + 手写 DOM），可本地打开对照；**无头截图未重拍**（沙箱禁止起浏览器，Edge 提权上一轮被拒）。
+- 风险 / 未覆盖：宿主 `Input` 若用内联字号或更高优先级选择器，13px 可能不生效（画廊用的是同一份 CSS，但宿主 DOM 不同）——真机重启后先看这一条，必要时改成宿主变量或 `!important`；窗口内导入/导出沿旧逻辑（当前分段），两击确认 4 秒；真机未验窗口在 92vw 窄屏下的换行。
+- 用户可见：设置 → 番茄钟只剩一行「提醒语录 · 编辑」；点开是独立窗口，字号和设置行一致，语录再长也在窗口里自己滚。
+- CHANGELOG 草稿：提醒语录改到单独窗口里编辑，字号与设置页一致；设置页只保留一个「编辑」入口。
+
+## T-20261203-RP1 路 右栏打开的 PDF 都计入番茄钟（工作区未提交）
+
+- 用户要求（2026-12-03 22:3x）：「从对话进入的 PDF 右栏，不会在番茄钟里计时，但其实只要那个 PDF 打开，在当前页面，那就应该记」；随后确认口径：**右栏展开且该 PDF 是当前页签就记**。
+- 根因：右侧预览的心跳只在本插件自己的页签里跑，且用 DOM `checkVisibility()` 判断可见性；右栏里由宿主 file 预览打开的同一章 PDF 没有任何本插件组件，阅读上下文永远不会刷新，2 分钟 TTL 后番茄钟把它记成离开。`checkVisibility()` 对 keep-mounted 的页签判断也不可靠（列收起 / 被别的页签挡住时是 false，但宿主已经给出契约字段）。
+- 改动：
+  - `src/client/features/reader/side.js`：心跳的可见性改用 `useTabInfo().tab.visible`（宿主契约：列展开 + 该页签在前），`visible` 进 effect 依赖；没有该字段的旧宿主退回原来的 `checkVisibility()`，DOM 只在每次上报时读。
+  - `src/client/features/reader/presence.js`（新）：插件级守望器。每 15 秒（以及窗口重新聚焦、页面重新可见时）问 `ctx.get('sidebarRight')`：列必须 `isExpanded()`，`active()` 的 `contentId` 必须是本章 PDF —— 自家地址用 `sideTarget` 解析，宿主的 `dsh-resource://file/session/<sid>/<rel>` 用 `catalog.books[].chapters[].pdfPath` 的后缀匹配回书/章（目录索引缓存 60 秒）；页码取章节共享视图，未知时用本机存的上次页。服务晚到会重试 20 次（每次 500ms），不会因为注册次序丢掉整天的心跳。
+  - `src/client/app/plugin.js`：`ctx.effect(() => startReadingPresence(), 'pdfdesk: reading presence')`。
+- 契约：不新增路由，复用 `POST /pdfdesk/reader-page`；不新增存储键与事件；插件首次读取 `sidebarRight` 服务（此前只在创建会话时用过）。口径以宿主的 `tab.visible` 为准（DEC-0024 §阅读在场）。
+- 验证：`node --check side.js / presence.js / plugin.js / client.js` → 0；`node test/reader-presence.test.mjs` 16 条 → 0（地址解析、页码后缀匹配、自家地址、看不到时不报、晚到服务重试）；`test/*.mjs` 41 个文件 0 失败；构建 **1655.6 KB**；`arch-snapshot` 0；`check-routes` / `check-keys` / `check-deps` / `host-test` → 全 0。
+- 风险 / 未覆盖：
+  - 右栏收起、别的页签在前、浏览器页面不可见时不记（按用户确认的口径）。
+  - 浮动面板里的 PDF 不在 `active()` 的口径里，不记。
+  - 关闭 PDF 后没有「清空」信号，仍靠 120 秒 TTL（DEC-0023）。
+  - 宿主 file 预览的 `rel` 依赖会话工作目录与书库一致（`pdf-ref` 就是这么算的）；书库目录不在会话工作目录下时匹配不到，不会误记。
+  - 15 秒一次的内存上报，只在右栏有本章 PDF 时才发；目录索引在首次命中时拉一次 `bootstrap`。
+  - 真机需重启 DSH：开番茄钟 → 从阅读器「跳到对话」把 PDF 留在右栏 → 停在同页 10 分钟，今天净阅读应增长；再从对话里用官方预览打开同一章 PDF，也应继续记。
+- 用户可见：只要右栏里放着这一章的 PDF（自家预览或宿主预览），番茄钟就把它算作阅读，不必翻页；右栏收起或换到别的页签就停。
+- CHANGELOG 草稿：右栏里的本章 PDF 现在都会被番茄钟算作阅读，包括用 DSH 自带预览打开的那份；右栏收起或切到别的页签时不计。

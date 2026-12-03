@@ -239,6 +239,15 @@ import { setSettingsHandler } from './settings-request.js'
         setInsightsOpen(true)
       }, [])
       const closeInsights = useCallback(() => setInsightsOpen(false), [])
+      // The 提醒语录 window: the pomodoro tab holds one row that opens it, and
+      // the settings dialog closes first so two host modals never stack.
+      const [messagesOpen, setMessagesOpen] = useState(false)
+      const openMessages = useCallback(() => {
+        setSettingsOpen(false)
+        setHeatmapOpen(false)
+        setMessagesOpen(true)
+      }, [])
+      const closeMessages = useCallback(() => setMessagesOpen(false), [])
       // Which edge the vertical tool rail sits on; a page reload keeps the choice.
       const [railSide, setRailSide] = useState(() => {
         try {
@@ -1431,7 +1440,7 @@ import { setSettingsHandler } from './settings-request.js'
       // In the narrow overlay the page underneath is covered: it must not take
       // clicks or Tab stops while the drawer is open. The import dialog and the
       // reader are modal at every width, so they cover the page the same way.
-      const covered = (narrow && preview !== null) || picker !== null || reader !== null || digest !== null || shelfName !== null || settingsOpen || heatmapOpen
+      const covered = (narrow && preview !== null) || picker !== null || reader !== null || digest !== null || shelfName !== null || settingsOpen || heatmapOpen || messagesOpen
       // The crumbs render before the catalog arrives; `work` is still null then.
       const librariesView = work !== null && work.view === 'libraries'
       // The crumbs name the open shelf and the shelves above it, so a nested
@@ -1496,6 +1505,7 @@ import { setSettingsHandler } from './settings-request.js'
         closeDigest,
         closeImport,
         closeInsights,
+        closeMessages,
         copyDigest,
         createShelf,
         createWorkspace,
@@ -1517,6 +1527,7 @@ import { setSettingsHandler } from './settings-request.js'
         largeAsk,
         libs,
         marketUpdate,
+        messagesOpen,
         picker,
         pickerCandidates,
         pickWorkspace,
@@ -1575,6 +1586,7 @@ import { setSettingsHandler } from './settings-request.js'
         toggleShowLoose,
         onHeatmapStyle: updateHeatmapStyle,
         openInsights,
+        openMessages,
         translateAsk,
         translateModel,
         updateBusy,
