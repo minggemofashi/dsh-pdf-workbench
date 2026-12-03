@@ -53,6 +53,8 @@ ok('a file from outside the library is not counted',
   matchChapterPath(rows, 'elsewhere/notes.pdf') === null && matchChapterPath(rows, '') === null)
 const foreign = await chapterOf('dsh-resource://file/session/s1/elsewhere/notes.pdf').catch(() => null)
 ok('an unknown file address resolves to no chapter', foreign === null)
+const text = await chapterOf('dsh-resource://file/session/s1/home/me/notes.md').catch(() => null)
+ok('a non-PDF file in the column is not reading', text === null)
 
 /* ----- the preview's own beat ----- */
 

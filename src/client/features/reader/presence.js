@@ -139,7 +139,10 @@ import { readStoredPage } from './state.js'
       const own = sideTarget(contentId)
       if (own !== null) return own
       const rel = fileRel(contentId)
-      if (rel === '') return null
+      // The column can show any file the host can preview; only a PDF of this
+      // library is reading. Checking the suffix here also keeps the catalog
+      // fetch from running for a text or image tab.
+      if (rel === '' || !rel.toLowerCase().endsWith('.pdf')) return null
       return matchChapterPath(await loadChapterRows(), rel)
     }
 
