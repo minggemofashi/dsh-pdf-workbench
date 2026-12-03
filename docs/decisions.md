@@ -676,3 +676,16 @@
 - 具体 PoC 闸门、迁移顺序、风险登记见工作区 `PDF阅读插件-运行时替换-底层计划-2026-12-03.md`；该文档是执行依据，本决策只记方向与边界。
 - 若 S0 的 PoC-1（PDFium 取文字）不通过，本方向作废，回到"现状 + 一次安装"，不投入后续迁移。
 
+### 补充（2026-12-03 复核后修正，证据见计划文档 §3.5）
+
+同日按"从多方了解"重查了方案依赖的五个假设，据此修正三处选型、新增一处前置条件与一处待验项：
+
+1. **PDF 绑定改用 `@embedpdf/pdfium`**（MIT，`pdfium.wasm` 实测 4.43 MB，纯 WASM）。原计划的 `@hyzyla/pdfium` 只导出 `FPDFText_LoadPage / CountChars / GetText / ClosePage`，**拿不到字符框与字号**——而 `pdf_blocks` / `overlay_layout` / `pdf_fontsize` 全都依赖它们。`@embedpdf/pdfium` 实测导出 `FPDFText_GetCharBox` / `GetLooseCharBox` / `GetFontSize` / `GetTextObject`，满足需要。
+2. **排除 `pdfium-native`**：它是 napi 原生插件（`binding.gyp` + `scripts/install.mjs` 安装时下载 PDFium 二进制），会重新引入平台相关二进制与下载，违背"零下载"目标。
+3. **Typst WASM 与现有版本逐位对齐**：`@jsfi/typst-wasm` 0.1.0（Apache-2.0）声明为 Typst **0.15.1**，与 `src/host/typst-install.js` 的 `TYPST_VERSION` 完全一致。"排版不变"由此从假设上升为大概率事实，PoC-3 仍须逐字比对但胜算显著提高。
+4. **新增前置条件——字体**：Typst WASM 只带拉丁字体（DejaVu / Libertinus / NewCM），**没有中文**。编译前必须 `addFont()` 注入中文字体：优先读系统字体（与现状一致），失败再内嵌 Noto CJK 子集（约 +3–5 MB，仅 E-full 需要）。
+5. **新增待验项——TOC**：`tools/split_pdf.py:87` 用 `get_toc()` 取一级标题给拆出的章节命名。PDFium 有 bookmark API，但 `@embedpdf/pdfium` 是否导出、行为是否与 fitz 一致**尚未验证**，列为 PoC 第 5 项。
+
+PoC 由 4 项调整为 5 项（新增"几何重建"与"TOC 章名"），工期估计不变（5–7 天）。**方向与铁律不变，仍是底层计划、寒假开工。**
+
+
