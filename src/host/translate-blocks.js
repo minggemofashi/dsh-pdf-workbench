@@ -21,8 +21,9 @@ function promptFor(target, blocks) {
     // The overlay places one translated block back on one original block, so a
     // merged or split answer silently shifts every box on the page.
     'Translate each block independently: never merge two blocks and never split one block into two entries.',
-    'Every block id must appear exactly once; keep an empty string for a block with nothing to translate.',
-    'Reply with a JSON object only: block id -> translated Markdown string.',
+    'Every block id must appear exactly once; keep the original text (or an empty string) for a block with nothing to translate. Never omit an id, even when the block is only a formula, a number or a page number.',
+    'Reply with a JSON object only: block id -> translated Markdown string. No code fence, no commentary, no other keys.',
+    'Example shape: {"<block id>": "<translated Markdown>"}',
     '',
     'BLOCKS:',
     list,

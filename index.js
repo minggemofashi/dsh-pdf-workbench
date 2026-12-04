@@ -354,6 +354,26 @@ export function apply(ctx, rawConfig) {
    * @param {{ mode?: string, provider?: string, model?: string } | null | undefined} choice - the client's stored choice.
    * @returns {Promise<{ label: string, provider: string, model: string, image: Function, chat: Function }>} the channel.
    */
+  /**
+   * The cheapest reasoning effort the model advertises, for background work that
+   * does not need a thinking pass (page translation). Only an advertised id is
+   * returned: an explicit unsupported effort is rejected before dispatch.
+   * @param {object | null} info - `llm.resolveModelInfo` result.
+   * @returns {string | undefined} the effort id, or undefined to use the default.
+   */
+  function fastReasoningEffort(info) {
+    const efforts = info !== null && info !== undefined && info.reasoning !== undefined
+      && info.reasoning !== null && Array.isArray(info.reasoning.efforts)
+      ? info.reasoning.efforts
+      : []
+    for (const wanted of ['minimal', 'low', 'none', 'off']) {
+      const hit = efforts.find(item => item !== null && typeof item === 'object'
+        && String(item.id).toLowerCase() === wanted)
+      if (hit !== undefined) return hit.id
+    }
+    return undefined
+  }
+
   async function aiTranslate(choice) {
     const llm = ctx.get('llm')
     const attachments = ctx.get('attachments')
@@ -383,6 +403,10 @@ export function apply(ctx, rawConfig) {
     if (!modalities.includes('image')) {
       throw Object.assign(new Error(`翻译模型 ${label} 不能读图，请在 设置 → AI 模型 换一个支持图片的模型`), { code: 'model-cannot-read-image' })
     }
+    // Translation is a transcription task; a full thinking pass per page is the
+    // main cost of a chapter (measured 191k output tokens for 15 pages on
+    // 2026-12-04). Use the model's own cheapest effort when it advertises one.
+    const reasoningEffort = fastReasoningEffort(info)
     return {
       label,
       provider: selection.provider,
@@ -426,6 +450,7 @@ export function apply(ctx, rawConfig) {
             model: selection.model,
             messages,
             temperature: 0.2,
+            ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
             signal: request.signal,
             sessionId: routingId,
           })) {

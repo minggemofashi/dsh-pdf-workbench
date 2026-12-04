@@ -16,7 +16,7 @@ import { pythonCandidates, pythonEnv } from './python-install.js'
 import { translatePage } from './translate.js'
 import { translatePageBlocks } from './translate-blocks.js'
 
-const CONCURRENCY = 3
+const CONCURRENCY = 4
 
 function rasterize(script, source, outDir) {
   return new Promise((resolve, reject) => {

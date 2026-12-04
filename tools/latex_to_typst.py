@@ -165,6 +165,10 @@ ACCENT_COMMANDS = {
     "ddot": "diaer", "dddot": "dot(dot(dot(%s)))",
     "acute": "acute", "grave": "grave", "breve": "breve",
     "check": "caron", "mathring": "circle",
+    # LaTeX \bar is a narrow macron; Typst 0.15 dropped the old `bar` function
+    # and its converter spaces out unknown multi-letter names (`accent` came out
+    # as `a c c e n t`), so the narrow bar maps to the known `overline`.
+    "bar": "overline(%s)",
 }
 
 MATRIX_DELIMS = {

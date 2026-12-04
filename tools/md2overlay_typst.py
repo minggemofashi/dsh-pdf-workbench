@@ -76,7 +76,11 @@ def escape_typst(text):
         if char in "#$[]*_<>@~`":
             out.append("\\" + char)
         elif char == "\\":
-            out.append("#sym.backslash")
+            # A literal backslash must be escaped, not inserted as
+            # `#sym.backslash`: `#sym.backslash` followed by a letter parses as
+            # the identifier `backslashbar`, which Typst rejects (the reported
+            # realign crash on a formula left as source, 2026-12-04).
+            out.append("\\\\")
         else:
             out.append(char)
     return "".join(out)

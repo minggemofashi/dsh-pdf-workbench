@@ -211,3 +211,32 @@
 - **真机手测**（重启 DSH）：N-3 清缓存后按段落重建；N-1/N-2 重翻或重建后看叠加层；N-8 ↑↓、连续滚动、单页切页；N-4 疑问跳转首条消息；N-5 工作区面板；N-6 两条拆分会话；N-7 改名一本后其它书零变化。
 - 上一刀 M2 的「＋答疑」验收（新会话有 `read`/`pwsh`、在书库工作区分组）仍未做。
 - 书 id 迁移（`book-ids.js`）未在真实库上执行；执行前先备份，按现有“唯一候选”规则跑一次报告再确认。
+
+## T-20261204-R1 · 「按段落重建」Typst 崩溃：`\bar` 与反斜杠兜底
+
+- 入口：叠加层渲染 `tools/md2overlay_typst.py` 的公式兜底（`:72` `escape_typst`）；LaTeX 映射 `tools/latex_to_typst.py:162` `ACCENT_COMMANDS`。
+- 原因（用户 2026-12-04 真机报错）：
+  1. `\bar` 没有映射，`convert_latex` 返回失败；失败分支把源码原样放进红色 `#text(...)`；
+  2. `escape_typst` 把反斜杠写成 `#sym.backslash`，紧跟字母时被 Typst 解析成标识符 `backslashbar` →
+     `error: module sym does not contain backslashbar`，整页编译失败。realign 因此中断，已译好的 c02 第 1 页也一直退回整页重排（`overlayReflowPages:[1]`）。
+- 修复：`\bar` 映射为 Typst `overline(...)`（`accent(...)` 会被转换器按未知多字母名拆成 `a c c e n t`，实测后弃用）；`escape_typst` 改用 `\\` 输出字面反斜杠，不再拼出 `#sym.backslash…`。
+- 契约：无；只影响 overlay 渲染结果。
+- 验证：`.dsh-scratch/overlay-typst-source-test.py` → **9 checks**（新增 `\bar`→`overline(z)`、含 `\bar`+未知命令的页能编译、兜底保留字面 `\bar`、仍写出 layout）；用户真实 c02 `page-001.blocks.json`（含 `\bar{z}`）用新脚本重跑 → 12 行 layout、最大基线偏差 **0.01pt**（此前该页无 layout、整页 reflow）；`translate-job-typst-test` → 26 行 layout、基线 0.01pt；`overlay-real-pages` / `overlay-baseline` 仍 0。
+- 风险 / 未覆盖：已存在的 `*_overlay.pdf` 不会自动变好，需要用户重新点「按段落重建」（Python 脚本随用随读，不用重启）；`\bar` 用 overline 视觉上比 LaTeX 的窄横线略宽，属可接受的等价映射。
+- 用户可见：按段落重建不再因 `\bar{z}` 之类公式崩溃；第 1 页会按块对齐而不是整页重排。
+
+## T-20261204-R2 · 翻译慢 / 未按块：降推理、并发 4、提示词收紧
+
+- 入口：Host 翻译通道 `index.js` `aiTranslate()`；章节任务 `src/host/translate-job.js` 的 `CONCURRENCY`；块提示词 `src/host/translate-blocks.js` `promptFor()`。
+- 原因（用户 2026-12-04 反馈 “翻译速度太慢、太容易出现未按块翻译”）：
+  - 真机任务 `tr-mx8ikqma`：15 页耗时约 10 分钟，usage 输出 **191,907 tokens**（约 12.8k/页），说明每页都付了完整思考预算；翻译本身是转写任务，不需要长推理；
+  - 并发只有 3；
+  - 块提示词没有“每个 id 必须出现”的强约束，模型会漏块，缺块页退回整页翻译（不是按块）。
+- 修复：
+  - `aiTranslate` 读取 `resolveModelInfo().reasoning.efforts`，若有 `minimal/low/none/off` 中最便宜的一档就随 `llm.stream` 传入；模型不声明推理能力时不传（避免未支持 effort 被拒绝）。翻译质量不受模型默认推理策略影响，速度/成本按模型能力下降。
+  - `CONCURRENCY` 3 → **4**（15 页从 5 批变 4 批；失败重试逻辑不变）。
+  - 块提示词明确：每个 id 恰好出现一次、公式/数字/页码也不许省略、只返回 JSON 对象、无代码围栏/解释/额外键，并给出一行 JSON 形状示例。
+- 契约：`llm.stream` 仅新增可选 `reasoningEffort`；任务记录、缓存键、产物、路由形状均未变。
+- 验证：`.dsh-scratch/ai-translate-wiring-test.mjs` → **14 checks**（新增“使用最便宜推理档 low”与“无 reasoning 元数据时不传”）；`translate-ai-route-test` → 26 条 + 1 SKIP（/blocks 需 PyMuPDF spawn）；`translate-job-typst-test` → 全过；仓库 `test/*.mjs` 44/44 → 0；`arch-snapshot` / `check-routes` / `check-keys` / `check-deps` → 0。
+- 风险 / 未覆盖：实际提速取决于该模型是否声明 `low/minimal`——`deepseek-v4.1-flash` 若只声明 `high` 则不会变；真机需重启 DSH 后重翻一章观察耗时与块覆盖率；并发 4 在弱网络/供应商限流下可能触发 429，失败页仍按原逻辑记入 `blockErrors` 并重试。
+- 用户可见：整章翻译不再每页做长思考，页数多的章节更快；每页提示模型不许漏块，叠加层缺块/整页重排会减少。
