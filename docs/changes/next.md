@@ -117,3 +117,28 @@
 - 验证：`node .dsh-scratch/workspace-prompt-test.mjs` → `WORKSPACE PROMPT OK (18 checks)`（路径归一 4 条 + 置顶/aria-current/两行/省略号/预填清空/重复禁用/提示/role=alert/记住文案/按路径复用 14 条）；`node scripts/build-client.mjs --out client.js` → 0（1664.8 KB）；`node test/client-build.test.mjs` → 0（16 条）；`node scripts/arch-snapshot.mjs` → 0；`scripts/check-routes.mjs` → 0；`check-keys` / `check-deps` → 0；仓库 `test/*.mjs` 42/42 → 0。
 - 风险：真机视觉（两行高度、长路径省略、描边高亮）与“已有工作区不再弹窗”需重启手测；8.3 短路径/符号链接不做匹配；`workspaces` 在 bootstrap 刷新时会重建 `ensureWorkspaceTarget`，不影响已记住的 target。
 - 用户可见：开新会话时，「需要工作区」先列出书库自己的工作区并高亮；目录已有工作区就不会再让你建第二个；出错时是红色提示而不是一行蓝字。
+
+## T-20261204-N8 · 连续模式滚动：先落低风险三项（①③④⑥），②⑤留待真机 profiling
+
+> N-8 的 ①（↑↓ smooth）已随 T-20261204-N1 提交；本节记录随后落的 ③④⑥，以及没有做的 ②⑤。
+
+- 入口：连续模式页槽 `src/client/features/reader/page.js:112`（缓存窗口）、单页固定框 `src/client/features/reader/view.js:35`（`PlaneBounds`）、纸面/槽位样式 `src/client/app/theme.js:1147`。
+- 原因（交接已定位）：离带即把 canvas 缩成 1×1，滚回来整页重绘（白闪）；单页模式每个滚动帧都用 `setFixedBox` 触发整棵 plane 子树重渲染；`.md-reader-slot` 没有 containment，长列表布局抖动会传导到整列。
+- 修复：
+  - **③ 固定框直写 style**：`fixedBox` state 删除，`boxRef` 直接写 `display/left/top/width/height`；滚动帧不再触发 React 渲染（10 行级的 `useLayoutEffect` 改动，geometry 计算原样保留）。
+  - **④ 缓存窗口 2 → 4 页**：`near = |page - currentPage| <= 4`，最多 9 张 canvas 常驻；离带仍释放，避免整章占内存。
+  - **⑥ 槽位 `contain: layout style`**：只限布局与样式，**不用 paint**（paint containment 会裁掉页外墨迹/放大后的笔迹）。
+  - **①**（上一刀）：`scrollUp/scrollDown` 的 96px 从 `behavior:'auto'` 改 `'smooth'`。
+- 未做（明确留下）：
+  - **② 页绘制串行化（队列 + 一帧一页、当前页优先）**：会改变 pdf.js 渲染调度，正确性只能在真机滚动里验证；没有浏览器 profiling 就上线，风险是“某页一直不画/队列卡住”。等用户手测本批后另开小步。
+  - **⑤ 停滚只量首末槽**：当前按视口顶边找页必须知道各槽顶坐标；只量首末无法在窗口中部定位，需先改成缓存的 `offsetTop` 表，属另一项结构改动。
+- 契约：无（纯客户端渲染/样式）。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（1664.5 KB）；`node test/client-build.test.mjs` → 0（16 条）；新增 `.dsh-scratch/reader-smooth-test.mjs` → `READER SMOOTH OK (8 checks)`（平滑、无 `setFixedBox`、ref 直写四属性、±4、contain 且非 paint）；`.dsh-scratch/continuous-preload-test.mjs` → `CONTINUOUS PRELOAD OK`（断言更新为 4 页窗口 + 兼容构建产物写法，负向对照仍能抓住只按可见性 gate 的回归）；仓库 `test/*.mjs` 42/42 → 0；`scripts/arch-snapshot.mjs` → 0。
+- 风险 / 未覆盖：**全部视觉收益需真机手测**（连续模式 30 页快速滚动、往回滚、反色开/关各一次；单页模式拖动/缩放时虚线框应仍贴页且不抖）。±4 让常驻位图从 5 张变 9 张，低内存机器若掉帧，下一步先回调到 ±3 而不是改回离带即清。解锁拖动缩放后 `boxRef` 直接写的首帧由 `useLayoutEffect` 补，不会闪。
+- 用户可见草稿：连续滚动时上下各多留 4 页已画好的位图，快速往回滚不容易再白一屏；单页模式的虚线纸面框不再每帧重渲染；↑↓ 平滑滚动。
+
+## 附：本批之后仍待做
+
+- N-6（新建拆分对话按钮）、N-7（拆书命名与作用域）未开始。
+- N-8②（绘制队列）、N-8⑤（量槽收敛）按上面的理由留待真机验证后另开。
+- 真机验收清单见本节各条「未覆盖」；M2 的「＋答疑」验收仍未做。

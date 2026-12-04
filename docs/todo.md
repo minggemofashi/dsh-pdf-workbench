@@ -1831,7 +1831,7 @@
 
 ### N-8 · 上下移动 PDF 不丝滑
 
-- **状态（2026-12-04）**：部分完成（① ↑↓ 已改 smooth，待手测；②–⑥ 绘制队列/预取带/量槽/contain 待做）。
+- **状态（2026-12-04）**：部分完成（① ↑↓ smooth、③ 固定框 ref 直写、④ 缓存 ±4、⑥ contain 已落码，待手测；② 绘制队列与 ⑤ 量槽收敛留待真机 profiling 后另开）。
 
 - 主因：页绘制跟着 IntersectionObserver 立即开画、无队列无 rAF（`src/client/features/reader/page.js:122-150`），预取带仅 900px（111% 下一页约 935px）；离带即把 canvas 缩成 1×1（`:116-120`）。次因：每张 canvas 一个 CSS filter + 纸影（`app/theme.js:732-735,1678-1681`）、单页模式每帧 `setFixedBox`（`features/reader/view.js:33-58`）、停滚后一次量 25 槽（`reader.js:2181-2185`）、**↑↓ 是 96px 硬跳**（`panel.js:548-550`）。
 - 修复（按性价比）：① ↑↓ 改 `behavior:'smooth'`；② 页绘制串行化（队列 + 一帧一页，当前页优先）；③ `setFixedBox` 改 ref 直写；④ 离带不清零、near ±4；⑤ 停滚只量首末槽；⑥ `.md-reader-slot` 加 `contain: layout style`。

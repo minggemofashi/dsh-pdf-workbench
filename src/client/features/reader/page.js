@@ -105,12 +105,11 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         return () => observer.disconnect()
       }, [props.onVisible, props.pageNumber, props.rootRef])
 
-      // Keep the bitmaps of the pages on either side of the one being read.
-      // Releasing a page the moment it leaves the prefetch band meant scrolling
-      // back showed a blank page until it repainted — the white flash. Two
-      // pages each way is bounded (five canvases) and matches what the reader
-      // sees at normal zoom.
-      const near = Number.isFinite(props.currentPage) && Math.abs(props.pageNumber - props.currentPage) <= 2
+      // Keep the bitmaps of the pages around the one being read. Releasing a
+      // page the moment it leaves the prefetch band meant scrolling back showed
+      // a blank page until it repainted — the white flash. Four pages each way
+      // is bounded (nine canvases) and covers a fast drag plus the bounce back.
+      const near = Number.isFinite(props.currentPage) && Math.abs(props.pageNumber - props.currentPage) <= 4
       const painted = visible || near
 
       useEffect(() => {

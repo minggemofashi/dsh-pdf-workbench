@@ -29,24 +29,25 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
       const fixed = props.fixed === true
       const anchorRef = props.anchorRef
       const hostRef = props.hostRef
-      const [fixedBox, setFixedBox] = useState(null)
+      // Direct style writes: the fixed box follows every scroll frame, and a
+      // state update per frame re-rendered the whole plane subtree. The element
+      // keeps its coordinates in its own style instead.
+      const boxRef = useRef(null)
       useLayoutEffect(() => {
         if (!fixed) return undefined
         const update = () => {
           const anchor = anchorRef === null || anchorRef === undefined ? null : anchorRef.current
           const host = hostRef === null || hostRef === undefined ? null : hostRef.current
-          if (anchor === null || host === null || typeof anchor.getBoundingClientRect !== 'function') return
+          const node = boxRef.current
+          if (anchor === null || host === null || node === null || typeof anchor.getBoundingClientRect !== 'function') return
           const page = anchor.getBoundingClientRect()
           const frame = host.getBoundingClientRect()
           if (page.width <= 0 || page.height <= 0) return
-          const next = {
-            left: Math.round(page.left - frame.left - margins.left * page.width),
-            top: Math.round(page.top - frame.top - margins.top * page.height),
-            width: Math.round((1 + margins.left + margins.right) * page.width),
-            height: Math.round((1 + margins.top + margins.bottom) * page.height),
-          }
-          setFixedBox(current => (current !== null && current.left === next.left && current.top === next.top
-            && current.width === next.width && current.height === next.height ? current : next))
+          node.style.display = 'block'
+          node.style.left = `${Math.round(page.left - frame.left - margins.left * page.width)}px`
+          node.style.top = `${Math.round(page.top - frame.top - margins.top * page.height)}px`
+          node.style.width = `${Math.round((1 + margins.left + margins.right) * page.width)}px`
+          node.style.height = `${Math.round((1 + margins.top + margins.bottom) * page.height)}px`
         }
         update()
         let frame = 0
@@ -84,13 +85,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
         onPointerDown: event => event.stopPropagation(),
       }, '+')
       const style = fixed
-        ? (fixedBox === null ? { display: 'none' } : {
-          position: 'absolute',
-          left: `${fixedBox.left}px`,
-          top: `${fixedBox.top}px`,
-          width: `${fixedBox.width}px`,
-          height: `${fixedBox.height}px`,
-        })
+        ? { position: 'absolute', display: 'none' }
         : compact ? { inset: 0 } : {
           left: `${-margins.left * 100}%`,
           top: `${-margins.top * 100}%`,
@@ -101,6 +96,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
         className: 'md-plane-bounds',
         'data-fixed': fixed ? 'true' : undefined,
         'data-compact': compact ? 'true' : undefined,
+        ref: boxRef,
         title: format('planeBoundsHint'),
         style,
       },

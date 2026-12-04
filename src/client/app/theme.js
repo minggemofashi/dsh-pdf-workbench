@@ -1144,7 +1144,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-blockbox[data-kind="heading"] { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 95%, transparent); background: transparent; }
 .md-blockbox[data-kind="formula"] { border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 95%, transparent); background: transparent; }
 .md-reader-continuous { display: flex; flex-direction: column; align-items: safe center; gap: 18px; width: 100%; }
-.md-reader-slot { display: flex; flex-direction: column; align-items: safe center; min-height: 240px; position: relative; }
+.md-reader-slot { display: flex; flex-direction: column; align-items: safe center; min-height: 240px; position: relative; contain: layout style; }
 .md-reader-ghost { justify-content: center; opacity: .55; }
 .md-reader-page-no { padding-bottom: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 /* Expanded, the tools fill the top of the reader instead of floating in a corner:
