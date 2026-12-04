@@ -120,10 +120,15 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-workspace-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .md-workspace-item { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 10px; text-align: left; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; }
 .md-workspace-item:hover { border-color: var(--dsw-alias-brand-primary); }
+.md-workspace-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+/* The library's own workspace: first in the list and visibly the current one. */
+.md-workspace-item[aria-current="true"] { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-layer-1)); }
 .md-workspace-item strong { font-size: 12px; }
-.md-workspace-item span { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; }
+.md-workspace-item span { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-workspace-new { display: flex; flex-direction: column; gap: 4px; }
 .md-workspace-new .md-settings-input { width: 100%; box-sizing: border-box; }
+.md-workspace-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.md-workspace-error { margin: 0; font-size: 12px; line-height: 1.5; color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
 .md-head-actions { display: flex; align-items: center; gap: 8px; }
 .md-settings { position: relative; }
 .md-settings-version { padding: 4px 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }

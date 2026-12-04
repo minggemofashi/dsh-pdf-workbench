@@ -1010,6 +1010,7 @@ import { setSettingsHandler } from './settings-request.js'
         workRef,
         workspaceRequest,
         workspaceTarget,
+        workspaces,
         refreshSessions,
         createSession,
         findCurrentSession,

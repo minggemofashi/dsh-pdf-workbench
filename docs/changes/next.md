@@ -97,3 +97,23 @@
 - 验证（全 exit 0）：`node --check`（index、client、`src/host/**` 全部）；仓库 `test/*.mjs` **42/42**；`scripts/arch-snapshot.mjs`（routes=110 / zh=1396 / en=1394 / localStorage=50 / endpoints=95，零 diff）；`scripts/check-routes.mjs`；`test/shelf-tree.test.mjs`（61）；工作区 `check-keys`、`check-deps`、`host-test`；`unimportant-cache-test`、`translate-ai-route-test`、`translation-cache-test`、`overlay-typst-source-test.py`、`overlay-push-test.py`、`overlay-baseline-test.py`、`overlay-real-pages-test.py`、`translate-job-typst-test`（danger-full-access）。
 - 未覆盖 / 需用户手测：① 重启 DSH 后对任一已译章点「清理不重要缓存」→「按段落重建」应 200；② 重新翻译/重建 Serre c02 第 14 页 → 该段贴左 ~23%，全文无 `par(leading`；③ 阅读器连续模式 ↑↓ 手感；④ 上一刀 M2 的验收（「＋答疑」新会话要有 `read`/`pwsh` 且在书库工作区分组）仍未做。
 - 用户可读草稿：修好了四处：清理缓存不再删掉逐页译文（“按段落重建”不会因此失效）、叠加层不再把排版源码印成正文、译文段落不再被挤到页面最右侧、阅读器上下键改为平滑滚动。已经生成过的坏叠加层需要重新翻译或重建一次才会更新。
+
+## T-20261204-N4 · 疑问跳转的首条消息带上章名 / 物理页 / 框选矩形
+
+- 入口：右侧预览创建疑问后的注入（`src/client/features/reader/side.js:1504` → `src/client/features/questions/inject.js:56` `injectQuestionLine`）。
+- 原因：注入模板只有「看到疑问：{name}（第 N 页）」和可选的裁图路径，没有章名与矩形；模型把它当正文线索，去工作区 grep/列举 `.pdfdesk`，实测 2 分 44 秒、11 次工具调用仍未定位。
+- 修复：新增 `chapterLabel()`（`inject.js:16`）从 `GET /pdfdesk/bootstrap` 读「书名 · 章号 章名」；注入正文现在依次给出：本章、物理第 N 页上的框选区域（明确“不要在工作区里搜索”）、归一化矩形 `x, y, w, h`、先调 `pdf_page` 看第 N 页（要找原话再 `pdf_text`/`pdf_find`）；有裁图时给路径并点名 `read_image`。bootstrap 失败只静默少一行，不阻塞注入。
+- 契约：未改路由、locale、存储键；注入文本是模型提示词（原本就是中文硬编码），不是 UI 文案。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0；`node .dsh-scratch/question-ui-test.mjs` → `QUESTION UI OK`（新增章名/页/矩形/不要搜索/pdf_page 与 bootstrap 失败两条断言；原永久化断言改为兼容 esbuild 双引号）；`node .dsh-scratch/question-seed-test.mjs` → `QUESTION SEED OK`（改读构建产物，修好 2026-12-01 切模块后读 `entry.js` 的陈旧断言）；`scripts/arch-snapshot.mjs` → 0（键未变）。
+- 风险：bootstrap 在切换书库后可能短暂返回旧目录，注入的章名最多差一版；矩形是归一化坐标，模型仍需自己换算到像素（已写明比例）。真机手测：新建答疑 → 在右栏框一个疑问 → 首条消息含三行定位，首轮不再 grep 工作区。
+- 用户可见：点「疑问跳转」后，对话里会直接告诉模型是哪本书、哪一页、框在页面的哪个位置，不再满书库找。
+
+## T-20261204-N5 · 「需要工作区」面板：置顶当前项、阻止重复创建、错误可读
+
+- 入口：「需要工作区」弹窗（`src/client/features/env/prompts.js:71`，渲染于 `src/client/app/panes/dialogs.js:545`）；会话目标解析 `src/client/features/sessions/navigation.js:397` `ensureWorkspaceTarget`。
+- 原因：① 选项是宿主 28px 小按钮，一长串 `title · path` 又挤又换行，`.md-workspace-item` 两行布局 CSS 从没被引用（死代码）；② 书库自己的工作区不置顶、不高亮，用户要在一长串里找；③ 「创建并继续」预填书库目录且不查重，最容易的动作就是再建一个同路径 Workspace；④ 错误用蓝色 note、无 `role="alert"`；正文没说会记住；⑤ Host `resolveByPath` 没匹配上（分隔符/大小写/尾斜杠口径）时浏览器也不自己按路径找，于是明明已有工作区还是弹窗。
+- 修复：选项改原生两行按钮（标题 `<strong>` + 路径 `<span>`，CSS 省略号），书库同路径项排第一并带 `aria-current="true"`/高亮描边；预填在发现同路径工作区时清空；路径重复时禁用「创建并继续」并给一句提示；错误改 `role="alert"` + 危险色；正文补「选中后会记住，只对这个书库生效」；`ensureWorkspaceTarget` 在 catalog 没有 target 时按 `samePath()` 比对 bootstrap 的工作区列表，命中就直接复用并记住，不再弹窗。新增共享 `src/client/shared/paths.js`（只做路径相等判断，`\`/`/`、大小写、尾斜杠归一）。
+- 契约：locale 新增一键 `workspaceExistsHint`（zh/en 各 1），`scripts/arch-snapshot.mjs --write` 更新 `test/arch/snapshot.json`：zh 1396→**1397**、en 1394→**1395**，其余计数（routes=110 / localStorage=50 / endpoints=95）不变；未改路由、事件、存储键。
+- 验证：`node .dsh-scratch/workspace-prompt-test.mjs` → `WORKSPACE PROMPT OK (18 checks)`（路径归一 4 条 + 置顶/aria-current/两行/省略号/预填清空/重复禁用/提示/role=alert/记住文案/按路径复用 14 条）；`node scripts/build-client.mjs --out client.js` → 0（1664.8 KB）；`node test/client-build.test.mjs` → 0（16 条）；`node scripts/arch-snapshot.mjs` → 0；`scripts/check-routes.mjs` → 0；`check-keys` / `check-deps` → 0；仓库 `test/*.mjs` 42/42 → 0。
+- 风险：真机视觉（两行高度、长路径省略、描边高亮）与“已有工作区不再弹窗”需重启手测；8.3 短路径/符号链接不做匹配；`workspaces` 在 bootstrap 刷新时会重建 `ensureWorkspaceTarget`，不影响已记住的 target。
+- 用户可见：开新会话时，「需要工作区」先列出书库自己的工作区并高亮；目录已有工作区就不会再让你建第二个；出错时是红色提示而不是一行蓝字。

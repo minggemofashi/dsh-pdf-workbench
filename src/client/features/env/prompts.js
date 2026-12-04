@@ -12,6 +12,7 @@ import React from 'react'
 import { errorText } from '../../shared/api.js'
 import { KitButton, KitInput, KitModal } from '../../shared/kit.js'
 import { format, translate } from '../../shared/locale.js'
+import { samePath } from '../../shared/paths.js'
 import { h, useState } from '../../shared/react.js'
 
     /**
@@ -69,11 +70,23 @@ import { h, useState } from '../../shared/react.js'
      * @returns {import('react').ReactElement} the dialog.
      */
     function WorkspacePrompt(props) {
-      const [path, setPath] = React.useState(props.defaultPath ?? '')
+      const libraryPath = typeof props.defaultPath === 'string' ? props.defaultPath : ''
+      const workspaces = Array.isArray(props.workspaces) ? props.workspaces : []
+      const [path, setPath] = React.useState(libraryPath)
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState('')
+      // The library's own workspace is already in the list: do not prefill its
+      // path again — the old default made "create a duplicate" the easiest click.
+      React.useEffect(() => {
+        setPath(current => current.trim() !== '' && workspaces.some(item => samePath(item.path, current)) ? '' : current)
+      }, [props.workspaces])
+      const isLibrary = item => samePath(item.path, libraryPath)
+      // The library's workspace goes first: it is what the user almost always
+      // means, and the old flat list made them hunt for it.
+      const ordered = workspaces.filter(item => isLibrary(item)).concat(workspaces.filter(item => !isLibrary(item)))
+      const duplicate = workspaces.find(item => samePath(item.path, path))
       const create = async () => {
-        if (busy) return
+        if (busy || duplicate !== undefined) return
         setBusy(true)
         setError('')
         try {
@@ -92,13 +105,19 @@ import { h, useState } from '../../shared/react.js'
           h('p', { className: 'md-env-body' }, format('workspaceBody')),
           h('div', { className: 'md-workspace-list' },
             h('span', { className: 'md-workspace-label' }, format('workspaceSelect')),
-            props.workspaces.length === 0
+            workspaces.length === 0
               ? h('span', { className: 'md-shelf-sub' }, format('workspaceEmpty'))
-              : props.workspaces.map(item => h(KitButton, {
+              : ordered.map(item => h('button', {
                 key: item.id,
-                variant: 'outline',
+                type: 'button',
+                className: isLibrary(item) ? 'md-workspace-item md-workspace-current' : 'md-workspace-item',
+                'aria-current': isLibrary(item) ? 'true' : undefined,
+                title: item.path,
                 onClick: () => props.onPick(item),
-              }, item.title === '' ? item.path : `${item.title} · ${item.path}`))
+              }, [
+                h('strong', { key: 'title' }, item.title === '' ? item.path : item.title),
+                item.title === '' ? null : h('span', { key: 'path' }, item.path),
+              ]))
           ),
           h('div', { className: 'md-workspace-new' },
             h('span', { className: 'md-workspace-label' }, format('workspaceNew')),
@@ -112,16 +131,17 @@ import { h, useState } from '../../shared/react.js'
                 event.preventDefault()
                 void create()
               },
-            })
+            }),
+            duplicate === undefined ? null : h('p', { className: 'md-workspace-hint' }, format('workspaceExistsHint'))
           ),
-          error === '' ? null : h('p', { className: 'md-settings-note' }, error)
+          error === '' ? null : h('p', { className: 'md-workspace-error', role: 'alert' }, error)
         ),
         footer: [
           h(KitButton, { key: 'cancel', variant: 'ghost', onClick: props.onCancel }, format('workspaceCancel')),
           h(KitButton, {
             key: 'create',
             variant: 'primary',
-            disabled: busy || path.trim() === '',
+            disabled: busy || path.trim() === '' || duplicate !== undefined,
             onClick: () => { void create() },
           }, busy ? format('creating') : format('workspaceCreate')),
         ],

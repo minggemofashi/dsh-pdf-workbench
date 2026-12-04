@@ -1799,12 +1799,16 @@
 
 ### N-4 · 「疑问跳转」过度搜索、定位不准
 
+- **状态（2026-12-04）**：待用户验收（注入带章名/物理页/归一化矩形，并明确“不要搜工作区”）。
+
 - 症状：注入「看到疑问：疑问 1（第 4 页）」后模型 grep 全库、读 `.pdfdesk/**`，2 分 44 秒仍未指到框。
 - 根因：疑问只存 `id/name/page/rect/createdAt`（`src/host/stores/questions.js:2-6,101-107`），注入模板只有名字+页码（`src/client/features/questions/inject.js:56-73`），没有章名/矩形/原文/图片；裁图失败时也没有兜底。
 - 修复：`inject.js` 注入三行——物理页 + 归一化矩形 + 「别在工作区搜，先 `pdf_page` 看第 N 页」；章名从 bootstrap 取；crop 成功时带图。
 - 验收：新建答疑后再点「疑问跳转」，首条消息含页码/矩形/章名，模型首轮不再 grep 工作区。
 
 ### N-5 · 「需要工作区」面板 UI
+
+- **状态（2026-12-04）**：待用户验收（同路径工作区置顶/高亮、重复路径禁用创建、按路径自动复用、错误 role=alert）。
 
 - 组件：`src/client/features/env/prompts.js:71-129`，渲染于 `src/client/app/panes/dialogs.js:545-553`。
 - 问题：host 小按钮 28px、路径换行溢出（`.md-workspace-item` 是死代码）；书库自己的工作区不置顶不高亮；「创建并继续」预填书库目录且不查重；错误用蓝色 note 无 `role="alert"`；正文没说「会记住、只用于本库」。另有「已有同路径 Workspace 仍弹窗」的路径：`src/client/features/sessions/navigation.js:398-405` + `index.js:592-593`。

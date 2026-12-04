@@ -11,6 +11,7 @@ import { isSharedBranch, renameSession, writeStoredWorkspace } from './index.js'
 import { beginPrefill, readSessionTier, sessionService } from './state.js'
 import { errorText, request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
+import { samePath } from '../../shared/paths.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback, useEffect } from '../../shared/react.js'
 import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
@@ -78,6 +79,7 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         workRef,
         workspaceRequest,
         workspaceTarget,
+        workspaces,
       } = deps
 
       const openBook = useCallback(id => {
@@ -401,10 +403,25 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         if (catalog !== null && catalog.target !== null && typeof catalog.target.workspaceId === 'string' && catalog.target.workspaceId !== '') {
           return { workspaceId: catalog.target.workspaceId, cwd: typeof catalog.target.cwd === 'string' ? catalog.target.cwd : '' }
         }
+        // The Host matches the library folder by its own path rules; when that
+        // misses (separator/case/trailing-slash spelling), the bootstrap list
+        // still holds the workspace. Reuse it instead of asking the user to
+        // create a second workspace for the same folder.
+        if (catalog !== null && typeof catalog.libraryDir === 'string' && catalog.libraryDir !== '') {
+          const match = (Array.isArray(workspaces) ? workspaces : []).find(item => item !== null && typeof item === 'object'
+            && samePath(item.path, catalog.libraryDir))
+          if (match !== undefined) {
+            const target = { workspaceId: String(match.id), cwd: typeof match.path === 'string' ? match.path : catalog.libraryDir }
+            workspaceTarget.current = target
+            if (library !== null) writeStoredWorkspace(library.id, target)
+            setCatalog(current => current === null ? current : { ...current, target })
+            return target
+          }
+        }
         const request = new Promise(resolve => setWorkspacePrompt({ resolve }))
         workspaceRequest.current = request
         return await request
-      }, [catalog])
+      }, [catalog, library, workspaces])
 
       const createWorkspace = useCallback(async path => {
         const service = clientContext === null || clientContext === undefined ? null : clientContext.get('workspaces')
