@@ -6,8 +6,36 @@
 
 import { beginPrefill, sessionService } from '../sessions/state.js'
 import { readStylePrompt } from '../settings/prefs.js'
+import { request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
 import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
+
+    /**
+     * The chapter's display label (`book title · code title`), read from the
+     * same bootstrap the workbench already loads. Without it the model only sees
+     * a page number and goes looking through the library; the fetch is best
+     * effort and never blocks the announcement.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {Promise<string>} the label, or ''.
+     */
+    async function chapterLabel(bookId, code) {
+      try {
+        const boot = await request('GET', 'bootstrap')
+        const books = Array.isArray(boot === null || boot === undefined ? undefined : boot.books) ? boot.books : []
+        const book = books.find(item => item !== null && typeof item === 'object' && String(item.id) === String(bookId))
+        const chapters = book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : []
+        const chapter = chapters.find(item => item !== null && typeof item === 'object'
+          && String(item.code).toLowerCase() === String(code).toLowerCase())
+        const title = book === null || book === undefined ? '' : String(book.title ?? '').trim()
+        const chapterTitle = chapter === null || chapter === undefined ? '' : String(chapter.title ?? '').trim()
+        const head = title === '' ? String(bookId) : title
+        const tail = chapterTitle === '' ? String(code) : `${String(code)} ${chapterTitle}`
+        return `${head} · ${tail}`
+      } catch {
+        return ''
+      }
+    }
 
     /**
      * Whether a created question should be announced to the open conversation.
@@ -50,7 +78,7 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
      * only: no session is created, opened or sent.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ id: string, name: string, page?: number, image?: string }} question - the created mark.
+     * @param {{ id: string, name: string, page?: number, rect?: { x: number, y: number, w: number, h: number }, image?: string }} question - the created mark.
      * @returns {Promise<boolean>} whether the line was written.
      */
     async function injectQuestionLine(bookId, code, question) {
@@ -62,10 +90,27 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       injectedQuestions.add(key)
       const page = Math.round(Number(question.page))
       const where = Number.isFinite(page) && page > 0 ? `（第 ${page} 页）` : ''
-      const image = typeof question.image === 'string' && question.image !== ''
-        ? `\n图片（框选区域）：${question.image}\n请先 read_image 这张图片，看清框里的内容。`
+      const rect = question === null || question === undefined ? null : question.rect
+      const box = rect !== null && rect !== undefined
+        && [rect.x, rect.y, rect.w, rect.h].every(value => Number.isFinite(Number(value)))
+        ? [rect.x, rect.y, rect.w, rect.h].map(value => Math.round(Number(value) * 1000) / 1000).join(', ')
         : ''
-      const prefill = await beginPrefill(sessionId, `看到疑问：${question.name}${where}${image}`, 'append')
+      const lines = [`看到疑问：${question.name}${where}`]
+      const label = await chapterLabel(bookId, code)
+      if (label !== '') lines.push(`〔本章〕${label}`)
+      if (where !== '') {
+        // The model was grepping the whole workspace because the announcement
+        // never said the mark is a position on the chapter's own PDF.
+        lines.push(`这是本章 PDF 的物理第 ${page} 页上的框选区域，不要在工作区里搜索这本书、这一页或这段文字。`)
+      }
+      if (box !== '') lines.push(`框选区域（页宽/页高的归一化坐标 x, y, w, h）：${box}`)
+      if (where !== '') {
+        lines.push(`先调 pdf_page 看第 ${page} 页（不传页码就是读者此刻那一页）；要找原话再用 pdf_text / pdf_find。`)
+      }
+      if (typeof question.image === 'string' && question.image !== '') {
+        lines.push(`框选区域图片：${question.image}\n用 read_image 打开这张图片，看清框里的内容。`)
+      }
+      const prefill = await beginPrefill(sessionId, lines.join('\n'), 'append')
       if (prefill.reference !== null) {
         try { prefill.reference.release() } catch { /* already released */ }
       }
