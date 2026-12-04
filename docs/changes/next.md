@@ -201,7 +201,7 @@
 - 修复：精确同名优先；否则只接受带分隔符的 `<book>_…` / `<book>-…`（以及反向 `book` 以 `<entry>_/-` 开头），并且必须**恰好一个**候选；歧义或零候选返回空，路由照原样报 404，不猜。
 - 复核未改：`src/host/book-ids.js` 的旧台账投票读的是**本库** `缓存/重命名记录`、映射键是旧目录名、`settleMapping` 已要求“新 id 存在且旧 id 不存在且候选唯一”，跨书误搬的前提不成立；真实库执行仍建议先备份（该入口本来就会写 `backup/`）。本轮不为它加 scope，避免在没有真实样本时引入新行为。
 - 契约：无路由形状 / 存储键变化；`/trash-book` 在“歧义前缀”场景由“猜一个”改为 404（有意收紧）。
-- 验证：新增仓库测试 `test/book-match.test.mjs` → **10 checks**（精确优先、`-2` 后缀、`拓扑学` ≠ `拓扑学白皮书`、歧义拒绝、反向边界、空值/无候选）；仓库 `test/*.mjs` **44/44** → 0；`.dsh-scratch/routes-e2e-test.mjs` → `ROUTES E2E OK`；`.dsh-scratch/host-test.mjs` → 0；`check-keys` → 0；`scripts/arch-snapshot.mjs` / `check-routes.mjs` → 0。
+- 验证：新增仓库测试 `test/book-match.test.mjs` → **10 checks**（精确优先、`-2` 后缀、`拓扑学` ≠ `拓扑学白皮书`、歧义拒绝、反向边界、空值/无候选）；扩展 `test/book-rename.test.mjs` → **33 checks**（新增同名书反例：改 `拓扑学` 后 `拓扑学白皮书` 的章节文件、`_产出` 译文、`.pdfdesk` 标注零变化；改整本 `代数` 不带走 `_产出/代数笔记_translated.pdf`）；仓库 `test/*.mjs` **44/44** → 0；`.dsh-scratch/routes-e2e-test.mjs` → `ROUTES E2E OK`；`.dsh-scratch/host-test.mjs` → 0；`check-keys` → 0；`scripts/arch-snapshot.mjs` / `check-routes.mjs` → 0。
 - 风险 / 未覆盖：文件夹名与 book id 只差空白/标点（没有 `_`/`-` 分隔）的历史书，删除/恢复会改为 404 而不是猜——这是安全取向；真机上若要处理这类书，先在工作台把目录改成带 `-2` 的形式。真实回收站数据未在本次会话操作。
 - 用户可见草稿：删除或恢复同名相近的书时，不再可能把另一本书送进回收站；找不到唯一对应时会明确报“找不到”，而不是猜一个。
 

@@ -135,6 +135,30 @@ try {
   ok('a whole PDF is a book without a directory', whole !== undefined && (whole.dir === undefined || whole.dir === '') && whole.chapters.length === 1, whole)
   await renameBook({ paths, dataDir, catalog: wholeCatalog, bookId: '线性代数', title: '高等代数' })
   ok('a whole PDF is renamed with its translation output', await exists(join(libraryDir, '整本', '高等代数.pdf')) && await exists(join(libraryDir, '整本', '高等代数_translated.pdf')) && !(await exists(join(libraryDir, '整本', '线性代数.pdf'))))
+
+  // The same-prefix trap (N-7): renaming 拓扑学 must not touch 拓扑学白皮书 —
+  // neither its chapter files, its `_产出` outputs, its sidecar data nor its
+  // whole-book-named products. The old bare startsWith(stem) did.
+  const whiteDir = join(fragmentDir, '拓扑学白皮书')
+  const topoDir = join(fragmentDir, '拓扑学')
+  await put(join(topoDir, '拓扑学_c01_第一章_p001-010.pdf'))
+  await put(join(topoDir, '_产出', '拓扑学_c01_第一章_p001-010_translated.pdf'))
+  await put(join(whiteDir, '拓扑学白皮书_c01_第一章_p001-010.pdf'))
+  await put(join(whiteDir, '_产出', '拓扑学白皮书_c01_第一章_p001-010_translated.pdf'))
+  await put(join(libraryDir, '.pdfdesk', 'annotations', '拓扑学白皮书', 'c01.json'), '{}')
+  await put(join(libraryDir, '整本', '代数.pdf'))
+  await put(join(libraryDir, '整本', '_产出', '代数笔记_translated.pdf'))
+  const prefixCatalog = await loadCatalog({ ...paths, name: '库' })
+  await renameBook({ paths, dataDir, catalog: prefixCatalog, bookId: '拓扑学', title: '一般拓扑学' })
+  ok('the renamed book keeps its own chapter and output files',
+    await exists(join(fragmentDir, '一般拓扑学', '一般拓扑学_c01_第一章_p001-010.pdf'))
+    && await exists(join(fragmentDir, '一般拓扑学', '_产出', '一般拓扑学_c01_第一章_p001-010_translated.pdf')))
+  ok('a book whose id extends the old one is untouched', await exists(join(whiteDir, '拓扑学白皮书_c01_第一章_p001-010.pdf')))
+  ok('the longer book keeps its `_产出` outputs', await exists(join(whiteDir, '_产出', '拓扑学白皮书_c01_第一章_p001-010_translated.pdf')))
+  ok('the longer book keeps its sidecar data', await exists(join(libraryDir, '.pdfdesk', 'annotations', '拓扑学白皮书', 'c01.json')))
+  await renameBook({ paths, dataDir, catalog: await loadCatalog({ ...paths, name: '库' }), bookId: '代数', title: '近世代数' })
+  ok('a whole book does not take a same-prefix product with it',
+    await exists(join(libraryDir, '整本', '近世代数.pdf')) && await exists(join(libraryDir, '整本', '_产出', '代数笔记_translated.pdf')))
 } finally {
   await rm(work, { recursive: true, force: true })
 }
