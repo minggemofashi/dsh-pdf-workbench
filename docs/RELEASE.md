@@ -225,14 +225,21 @@ git -C math-desk worktree remove ..\dist\npm-release
 
 ## 3. 插件市场
 
-- 正常 npm 发版后，dsh-market 按 npm 版本自动映射；**版本更新不需要提 PR**。
-- 当前条目把 `tarball` 固定在旧版本（v1.3.0），所以实际上会装旧版。npm 新版本可见后，把 `tarball` 改为：
+- 正常 npm 发版后，dsh-market 按 npm 版本自动映射；**只改版本不需要提 PR**。
+- 当前条目带 `tarball`，市场会优先用它；该字段**必须是 GitHub Release 资产**，目录仓库的 `generate-readme` 会拒绝其它域（2026-12-04 实测：填 `registry.npmjs.org` 会让 `Sync READMEs` 直接失败，报 `"tarball" must be hosted on GitHub releases`）。
+- 所以发版时要把**与 npm 同一份 `.tgz`** 传到该版本的 GitHub Release，再把条目指过去：
 
-```yaml
-tarball: https://registry.npmjs.org/dsh-pdf-workbench/-/dsh-pdf-workbench-X.Y.Z.tgz
+```powershell
+# 拿到 npm 上刚发布的那份包（与 dist-tags 指向的一致）
+Invoke-WebRequest "https://registry.npmjs.org/dsh-pdf-workbench/-/dsh-pdf-workbench-X.Y.Z.tgz" -OutFile ".\dist\dsh-pdf-workbench-X.Y.Z.tgz"
+# 再按 .dsh-scratch/upload-tgz.mjs 的方式上传到 release vX.Y.Z 的 assets
 ```
 
-- 只有改仓库地址、包名、分类、描述或回退 tarball 时才改 `awesome-dsh-plugin` 条目。
+```yaml
+tarball: https://github.com/<owner>/dsh-pdf-workbench/releases/download/vX.Y.Z/dsh-pdf-workbench-X.Y.Z.tgz
+```
+
+- 只有改仓库地址、包名、分类、描述或回退 tarball 时才改 `awesome-dsh-plugin` 条目；改完合并后要看 `Sync READMEs from data/plugins` 这个 workflow 是否 success（失败说明条目没过校验，README 会停在旧数据）。
 - 截图只用仓库里的 `screenshots.json`，不需要为截图提 PR。
 
 ## 4. 一致性检查

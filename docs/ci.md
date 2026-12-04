@@ -116,13 +116,14 @@ npm stage publish --access public --userconfig "<工作区>\.dsh-scratch\npmrc" 
 
 ## 7. 市场索引
 
-- npm 新版本可见后，同步市场条目；当前条目若把 `tarball` 固定在旧版本，必须改成：
+- npm 新版本可见后，同步市场条目。目录仓库（`minggemofashi/awesome-dsh-plugin`）的 `generate-readme` **只接受 GitHub Release 资产**作 `tarball`；填 `registry.npmjs.org` 会让 `Sync READMEs from data/plugins` 失败（2026-12-04 实测，错误原文：`"tarball" must be hosted on GitHub releases (got registry.npmjs.org)`），README 会停在旧数据。
+- 所以顺序是：① 先把与 npm 同一份 `.tgz` 上传到该版本 GitHub Release 的 assets；② 再改条目：
 
 ```yaml
-tarball: https://registry.npmjs.org/dsh-pdf-workbench/-/dsh-pdf-workbench-X.Y.Z.tgz
+tarball: https://github.com/minggemofashi/dsh-pdf-workbench/releases/download/vX.Y.Z/dsh-pdf-workbench-X.Y.Z.tgz
 ```
 
-- 只有仓库地址、包名、分类、描述或回退 tarball 变化时才改市场条目。
+- 改完合并后必须看 `Sync READMEs from data/plugins` 是否 success；只有仓库地址、包名、分类、描述或回退 tarball 变化时才改市场条目。
 - 市场 tarball 未指向新版本时，不算发布完成。
 
 ## 8. 发布后一致性检查
