@@ -50,7 +50,8 @@
   },
   "scripts": {
     "build:host-ui": "node scripts/build-host-ui.mjs",
-    "build:client": "node scripts/build-client.mjs --out client.js"
+    "build:client": "node scripts/build-client.mjs --out client.js",
+    "release:tgz": "node scripts/upload-release-tgz.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",

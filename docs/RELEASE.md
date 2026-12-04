@@ -227,13 +227,14 @@ git -C math-desk worktree remove ..\dist\npm-release
 
 - 正常 npm 发版后，dsh-market 按 npm 版本自动映射；**只改版本不需要提 PR**。
 - 当前条目带 `tarball`，市场会优先用它；该字段**必须是 GitHub Release 资产**，目录仓库的 `generate-readme` 会拒绝其它域（2026-12-04 实测：填 `registry.npmjs.org` 会让 `Sync READMEs` 直接失败，报 `"tarball" must be hosted on GitHub releases`）。
-- 所以发版时要把**与 npm 同一份 `.tgz`** 传到该版本的 GitHub Release，再把条目指过去：
+- 顺序固定：**先跑脚本把 npm 那份 tgz 放进 Release，再改条目**（npm 上 `vX.Y.Z` 可见之后）：
 
 ```powershell
-# 拿到 npm 上刚发布的那份包（与 dist-tags 指向的一致）
-Invoke-WebRequest "https://registry.npmjs.org/dsh-pdf-workbench/-/dsh-pdf-workbench-X.Y.Z.tgz" -OutFile ".\dist\dsh-pdf-workbench-X.Y.Z.tgz"
-# 再按 .dsh-scratch/upload-tgz.mjs 的方式上传到 release vX.Y.Z 的 assets
+$env:GITHUB_TOKEN = '<repo scope 的 token>'
+node scripts/upload-release-tgz.mjs      # 幂等：资产已在且字节数一致就只打印 URL
 ```
+
+脚本做四件事：从 registry 拉 `<name>-<version>.tgz` → 与 Release 里同名资产比字节数（不同就替换）→ 上传 → 探一次 HTTP 并把可直接粘进条目的 URL 打出来。token 只从环境读，不打印、不落盘。
 
 ```yaml
 tarball: https://github.com/<owner>/dsh-pdf-workbench/releases/download/vX.Y.Z/dsh-pdf-workbench-X.Y.Z.tgz

@@ -87,7 +87,16 @@ git tag vX.Y.Z
 2. 沙箱拦截 GCM 凭据管道时，对**同一条 push 命令**申请最小范围升级；不打印 token。
 3. push main；若远程 tag 指向旧提交，确认本地 tag 正确后强制更新。
 4. 创建 `vX.Y.Z` GitHub Release，上传 zip；正文按 `docs/RELEASE.md` 的固定格式，来自 CHANGELOG 的用户可读版本。
-5. 复核：main 最新提交 = 本地 HEAD；tag 指向版本提交；Release 存在且 zip 可下载。
+5. npm 上 `vX.Y.Z` 可见后，把**同一份 tgz** 放进同一个 Release（市场条目要用它，见第 7 节）：
+
+```powershell
+$env:GITHUB_TOKEN = '<repo scope 的 token>'
+node scripts/upload-release-tgz.mjs          # 默认取 package.json 的版本与 repository
+node scripts/upload-release-tgz.mjs --tag vX.Y.Z --repo owner/repo
+```
+
+   脚本会从 registry 下载 `<name>-<version>.tgz`、与已有资产比字节数（相同就跳过，可重跑）、上传后探一次 HTTP，并把可直接粘进市场条目的 URL 打出来。**token 只从环境读，脚本不打印也不写盘。**
+6. 复核：main 最新提交 = 本地 HEAD；tag 指向版本提交；Release 存在且 zip 与 tgz 都可下载。
 
 ## 6. npm
 
@@ -117,7 +126,7 @@ npm stage publish --access public --userconfig "<工作区>\.dsh-scratch\npmrc" 
 ## 7. 市场索引
 
 - npm 新版本可见后，同步市场条目。目录仓库（`minggemofashi/awesome-dsh-plugin`）的 `generate-readme` **只接受 GitHub Release 资产**作 `tarball`；填 `registry.npmjs.org` 会让 `Sync READMEs from data/plugins` 失败（2026-12-04 实测，错误原文：`"tarball" must be hosted on GitHub releases (got registry.npmjs.org)`），README 会停在旧数据。
-- 所以顺序是：① 先把与 npm 同一份 `.tgz` 上传到该版本 GitHub Release 的 assets；② 再改条目：
+- 所以顺序是：① 跑 `node scripts/upload-release-tgz.mjs` 把 npm 那份 tgz 放进 Release（脚本会打印 URL）；② 再把条目指过去：
 
 ```yaml
 tarball: https://github.com/minggemofashi/dsh-pdf-workbench/releases/download/vX.Y.Z/dsh-pdf-workbench-X.Y.Z.tgz
@@ -133,8 +142,9 @@ tarball: https://github.com/minggemofashi/dsh-pdf-workbench/releases/download/vX
 - [ ] `package.json` 版本 = `package-lock.json` 根版本；
 - [ ] 本地 tag、远程 tag、GitHub Release 标题一致，且指向版本提交；
 - [ ] zip 文件名与版本一致，可下载；
+- [ ] Release 里同时有 `<name>-<version>.tgz`（`node scripts/upload-release-tgz.mjs` 跑过），可下载；
 - [ ] npm 页面可见，`npm view` 返回正确版本；
-- [ ] 市场条目 tarball 指向新版本；
+- [ ] 市场条目 tarball 指向新版本，且目录仓库的 `Sync READMEs from data/plugins` 是 success；
 - [ ] README 安装命令与截图没有过期；
 - [ ] CHANGELOG 已包含该版本；
 - [ ] 实验/未实测功能仍如实标记；

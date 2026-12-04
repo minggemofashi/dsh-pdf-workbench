@@ -30,7 +30,7 @@
 3. **构建校验**：按 `docs/ci.md` 跑检查、必要的 UI 构建和分发 zip；确认版本、tag、zip 文件名一致。
 4. **打 tag**：本地提交后创建 `vX.Y.Z` tag；只有用户要求发布时才 push。
 5. **触发 CI 发布**：当前仓库尚未配置 CI 时，按 `docs/ci.md` 手动发布，不得假装 CI 已运行；以后启用 CI / Trusted Publishing 后，按 `docs/ci.md` 对应小节执行。
-6. **GitHub Release**：按 `docs/ci.md` / `docs/RELEASE.md` 的流程创建 Release、上传 zip；正文来自 CHANGELOG 的用户可读版本。
+6. **GitHub Release**：按 `docs/ci.md` / `docs/RELEASE.md` 的流程创建 Release、上传 zip；npm 可见后跑 `node scripts/upload-release-tgz.mjs` 把同一份 tgz 也放进 Release（市场条目要求 tarball 托管在 GitHub releases）；正文来自 CHANGELOG 的用户可读版本。
 7. **npm**：按当前实际流程发布/暂存；Agent 只提供登录或批准网址，用户在浏览器完成 2FA/批准。
 8. **同步验证**：确认 npm 与市场索引同步状态；市场 tarball 必须指向新版本后才能认为完成。
 9. **一致性检查**：package / lock / tag / GitHub Release / npm / README / 市场 / zip 文件名逐项核对。
