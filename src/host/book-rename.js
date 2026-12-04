@@ -177,7 +177,10 @@ export async function planBookRename(input) {
     const productDir = join(dir, DERIVED_DIR)
     const products = await readdir(productDir).catch(() => [])
     for (const name of products) {
-      if (!name.startsWith(layout.stem)) continue
+      // Only this book's own products (`<stem>_translated.pdf` and friends). A
+      // bare startsWith(stem) would also rename a book whose id merely extends
+      // this one (`拓扑学` vs `拓扑学白皮书`).
+      if (!name.startsWith(`${layout.stem}_`)) continue
       await addRename(join(productDir, name), join(productDir, `${nextId}${name.slice(layout.stem.length)}`))
     }
   }

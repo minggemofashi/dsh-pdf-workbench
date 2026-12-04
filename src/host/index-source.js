@@ -41,8 +41,12 @@ const PAGE_RANGE = /^(?<title>.*?)_p(?<from>\d+)-(?<to>\d+)(?<tail>.*)$/i
 /** A parenthetical group, half or full width. */
 const PAREN_GROUP = /[（(]([^（()）]*)[）)]/g
 
-/** Parentheticals containing these are notes, not authors. */
-const NOTE_WORDS = /第|修订|版|卷|册|学习|指导/
+/**
+ * Parentheticals containing these are notes, not authors. 白皮书/蓝皮书 are
+ * edition names that keep two books apart (`拓扑学（白皮书）` vs a plain
+ * `拓扑学`), so they stay in the title instead of being shown as an author.
+ */
+const NOTE_WORDS = /第|修订|版|卷|册|学习|指导|白皮书|蓝皮书/
 
 /**
  * Classify one chapter code.

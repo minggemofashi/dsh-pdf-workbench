@@ -33,10 +33,17 @@ except ImportError:  # pragma: no cover - PyMuPDF is a plugin dependency
 
 
 def safe_title(text, fallback):
-    """A file-name-safe chapter title; the workbench only splits on `_`."""
+    """A file-name-safe chapter title; the workbench only splits on `_`.
+
+    Only whitespace and characters that would break the `<id>_cNN_<title>_pA-B`
+    rule are removed. Words that keep two books apart (上/下/白皮书/第一卷) stay;
+    a title longer than 80 characters is shortened with an ellipsis.
+    """
     cleaned = re.sub(r"[\\/:*?\"<>|\r\n\t_]+", " ", str(text or "")).strip()
     cleaned = re.sub(r"\s+", "", cleaned)
-    return cleaned[:40] if cleaned else fallback
+    if not cleaned:
+        return fallback
+    return cleaned[:79] + "…" if len(cleaned) > 80 else cleaned
 
 
 def parse_ranges(spec, page_count):

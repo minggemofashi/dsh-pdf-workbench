@@ -62,7 +62,10 @@ same('a folder with no chapters has no conflict', splitConflicts(['notes.md']), 
 
 ok('the file prefix mirrors the tool', splitFilePrefix('线代_第一册') === '线代第一册', splitFilePrefix('线代_第一册'))
 ok('a path-hostile stem falls back to book', splitFilePrefix('///') === 'book' && splitFilePrefix('') === 'book')
-ok('a long stem is capped', splitFilePrefix('书'.repeat(60)).length === 40)
+ok('a long stem is capped at 80 with an ellipsis', splitFilePrefix('书'.repeat(100)) === `${'书'.repeat(79)}…`
+  && splitFilePrefix('书'.repeat(100)).length === 80)
+ok('the cap keeps the distinguishing tail words', splitFilePrefix('数学分析 上册') === '数学分析上册'
+  && splitFilePrefix('拓扑学 白皮书') === '拓扑学白皮书')
 
 const exists = path => path.endsWith('已存在')
 const outDir = splitOutputDir('D:\\分片', '书', false)

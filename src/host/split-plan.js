@@ -95,6 +95,9 @@ export function splitOutputDir(fragmentDir, stem, suffixed) {
  * The file-name prefix the Python tool will use, mirrored from its
  * `safe_title`: a path separator, `_` or a control character would break the
  * `<id>_cNN_` rule the catalog parses, so they become spaces and are dropped.
+ * Only whitespace and those illegal characters are removed — words such as 上 /
+ * 下 / 白皮书 / 第一卷 stay, so two books remain distinguishable — and only a
+ * stem longer than 80 characters is shortened (with an ellipsis).
  * @param {string} stem - the whole PDF's file name without `.pdf`.
  * @returns {string} the prefix the written files carry.
  */
@@ -102,6 +105,6 @@ export function splitFilePrefix(stem) {
   const cleaned = String(stem ?? '')
     .replace(/[\\/:*?"<>|\r\n\t_]+/gu, ' ')
     .replace(/\s+/gu, '')
-    .slice(0, 40)
-  return cleaned === '' ? 'book' : cleaned
+  if (cleaned === '') return 'book'
+  return cleaned.length > 80 ? `${cleaned.slice(0, 79)}…` : cleaned
 }

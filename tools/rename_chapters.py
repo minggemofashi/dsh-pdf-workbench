@@ -35,6 +35,33 @@ def chunk_range(p: Path):
     return (1, e) if s == 0 else (s, e)
 
 
+def same_book(book_dir: Path, book: str) -> bool:
+    """Whether this folder belongs to the book the mapping names.
+
+    The splitter writes `<book>` or `<book>-2`, `<book>-3` for "another folder";
+    any other folder name means the mapping could rename an unrelated book's
+    files, so the run is refused instead of guessing.
+    """
+    name = book_dir.name
+    return name == book or name.startswith(book + "-")
+
+
+def target_name(book: str, code: str, label: str, start: int, end: int) -> str:
+    """`<book>_<code>_<label>_pNNN-NNN.pdf`; only an 81+ char file name is shortened.
+
+    The page range is the catalog's key, so it is appended after the label has
+    been trimmed; the ellipsis marks that the label lost its tail.
+    """
+    fixed = f"{book}_{code}_"
+    suffix = f"_p{start:03d}-{end:03d}.pdf"
+    keep = 80 - len(fixed) - len(suffix)
+    if keep < 1:
+        keep = 1
+    if len(label) > keep:
+        label = label[: max(1, keep - 1)] + "…"
+    return f"{fixed}{label}{suffix}"
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     dry = "--dry-run" in sys.argv
@@ -43,6 +70,11 @@ def main():
     spec = json.loads(map_path.read_text(encoding="utf-8"))
     book = spec["book"]
     chapters = spec["chapters"]
+
+    # Scope guard: never rename files in a folder that belongs to another book.
+    if not same_book(book_dir, book):
+        print(f"书目录 {book_dir.name!r} 不属于书 {book!r}；为避免改到别的书，已停止。")
+        return 1
 
     plan, problems = [], []
     for f in sorted(book_dir.glob("*.pdf")):
@@ -58,7 +90,7 @@ def main():
         if not hit:
             problems.append(f"第 {s} 页不在映射表任何区间内：{f.name}")
             continue
-        new = f"{book}_{hit['code']}_{hit['label']}_p{s:03d}-{e:03d}.pdf"
+        new = target_name(book, hit["code"], hit["label"], s, e)
         plan.append((f, new))
 
     targets = {}

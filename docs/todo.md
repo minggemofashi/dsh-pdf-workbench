@@ -1825,6 +1825,8 @@
 
 ### N-7 · 拆分与命名规则更严厉（不误改别的书，保留区分度）
 
+- **状态（2026-12-04）**：部分完成（命名展示/80 字上限/`_` 边界/脚本目录归属已落码并过测试；回收站前缀匹配、book-id 迁移 scope、**安装副本同步**、真机改名零影响验证留待专项会话/用户确认）。
+
 - 风险点：① `tools/rename_chapters.py:48,61` 对整个书目录 glob 所有 PDF、套统一前缀；② `src/host/domain/book-ids.js:63-107,341-351` 读全库旧台账投票并搬目录；③ `src/host/routes/trash.js:131-132,145` 前缀匹配取首个；④ `src/host/book-rename.js:180` `startsWith(stem)` 无 `_` 边界。
 - 清洗链：`src/host/domain/split-plan.js:103-105`＝`tools/split_pdf.py:37-39` 删空格/`_` 并截 40 字（会截掉上/下/白皮书/卷/作者）；`src/host/index-source.js:126-141` 删括号分卷；`:150-153` 保护词白名单缺「白皮书」。
 - 另注：书库里的 `工具\rename_chapters.py` 是**安装副本**，拆书对话实际跑它——规则改动要同步安装包。
