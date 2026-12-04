@@ -20,6 +20,7 @@ import shutil
 import sys
 
 from latex_to_typst import convert_latex
+from block_merge import merge_overlapping_blocks
 from md2tex import cjk_font, sanitize_display_math
 from overlay_layout import (
     align_name,
@@ -55,6 +56,10 @@ DESCENT_RATIO = 0.25342
 
 with open(blocks_path, encoding="utf-8") as handle:
     blocks = json.load(handle)
+# Cached block lists written before the extractor merged overlapping blocks
+# still carry them as separate entries; merge here so a rebuild (no model call)
+# gets the same paragraph too.
+blocks = merge_overlapping_blocks(blocks)
 
 MATH_SPLIT = re.compile(r"(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)")
 LIST_LINE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
@@ -166,6 +171,47 @@ def md_to_typst(md, inline_formulas):
     return re.sub(r"zMt\d+Z", restore, content)
 
 
+def mixed_display_content(text, body_pt, lead_pt, align):
+    """Prose plus display maths: the formula keeps its own line, prose follows.
+
+    Typst drops a display equation placed inside `par(...)` and sets it inline,
+    which is how `$$matrix$$ 因此…` used to become one cramped line. This
+    returns a content block instead: each display formula is a block element,
+    each prose run its own controlled paragraph.
+    """
+    chunks = []
+    prose = []
+
+    def flush():
+        if not prose:
+            return
+        raw = "".join(prose)
+        prose.clear()
+        inner = md_to_typst(raw, False)
+        justify = "true" if align == "justify" else "false"
+        lead = max(0.0, lead_pt - (ASCENT_RATIO + DESCENT_RATIO) * body_pt)
+        chunks.append(
+            "#par(leading: %.3fpt, justify: %s)[#text(size: %.2fpt, top-edge: \"ascender\", bottom-edge: \"descender\")[%s]]"
+            % (lead, justify, body_pt, inner)
+        )
+
+    for part in MATH_SPLIT.split(text):
+        if part == "":
+            continue
+        if part.startswith("$$") and part.endswith("$$") and part.count("$$") >= 2:
+            flush()
+            chunks.append("#text(size: %.2fpt)[%s]" % (body_pt, math_to_typst(part[2:-2].strip(), True)))
+        else:
+            prose.append(part)
+    flush()
+    body = "\n\n".join(chunk for chunk in chunks if chunk.strip() != "")
+    if align == "center":
+        return "align(center)[%s]" % body
+    if align == "right":
+        return "align(right)[%s]" % body
+    return "[%s]" % body
+
+
 def build_page(adjustments):
     """One Typst document: placed textblocks and the boxes reserved for them."""
     font = cjk_font()
@@ -192,19 +238,18 @@ def build_page(adjustments):
         # Even a tightened leading stays a line, not a squeeze.
         lead_pt = max(body_pt * 1.02, lead_pt)
         target = baseline_of(block, page_height, font_pt)
-        y_pt = max(0.0, float(adjustment.get("y", target)))
+        y_pt = max(0.0, float(adjustment.get("y", target)) + float(adjustment.get("shift", 0.0)))
         h_pt = max(6.0, min(room, page_height - y_pt - 4.0))
         base_pt = body_of(block, {}, font_pt, MIN_PT)
         inline_formulas = room < base_pt * 2.6 and "$$" in md
         text = sanitize_display_math(md).strip()
         display_only = (not inline_formulas) and re.fullmatch(r"\$\$[\s\S]*\$\$", text) is not None \
             and text.count("$$") == 2
-        if not display_only and not inline_formulas and "$$" in text:
-            # Typst ignores a block equation placed inside a paragraph, so a
-            # display formula mixed with prose is set inline and reported.
-            warn("display formula inside a paragraph rendered inline")
-        content = md_to_typst(md, inline_formulas or (not display_only and "$$" in text))
-        if content.strip() == "":
+        # A display formula followed by prose cannot live inside `par` (Typst
+        # drops it or inlines it); mixed_display_content keeps it a block.
+        mixed_display = "$$" in text and not display_only and not inline_formulas
+        content = "" if mixed_display else md_to_typst(md, inline_formulas or (not display_only and "$$" in text))
+        if not mixed_display and content.strip() == "":
             continue
         marker_number = len(placed) + 1
         marker = "MD%03d" % marker_number
@@ -219,6 +264,8 @@ def build_page(adjustments):
             # A block equation is a block element: it must not sit inside `par`,
             # which would make Typst drop it. It is centred like the LaTeX one.
             inner = "align(center)[#text(size: %.2fpt)[%s]]" % (body_pt, content)
+        elif mixed_display:
+            inner = mixed_display_content(text, body_pt, lead_pt, align)
         else:
             justify = align == "justify"
             paragraph = "par(leading: %.3fpt, justify: %s)[#text(size: %.2fpt, top-edge: \"ascender\", bottom-edge: \"descender\")[%s]]" % (
@@ -310,6 +357,51 @@ try:
         document, placed = build_page(applied)
         pdf_path = compile_page(document, work, out_path)
         measured = measure_page(pdf_path, placed)
+
+    # Vertical reflow: a translated block taller than the room its printed block
+    # has used to be drawn anyway, overlapping the next paragraph (reported
+    # 2026-12-04). Let each block keep the height its text needs and move the
+    # blocks below it down; the page's bottom margin caps the total move.
+    GAP = 2.0
+    cumulative = 0.0
+    previous_bottom = None
+    base_bottom = 0.0
+    shifts = {}
+    for entry, row in zip(placed, measured):
+        if row is None or row["bounds"] is None:
+            continue
+        height = row["bounds"].height
+        top = entry["y"]
+        base_bottom = top + height
+        if previous_bottom is not None and top + cumulative < previous_bottom + GAP:
+            cumulative = previous_bottom + GAP - top
+        if cumulative > 0:
+            shifts[entry["id"]] = cumulative
+        previous_bottom = top + cumulative + height
+    if shifts and previous_bottom > page_height - 4 and previous_bottom > base_bottom:
+        allowed = max(0.0, page_height - 4 - base_bottom)
+        factor = max(0.0, min(1.0, allowed / (previous_bottom - base_bottom)))
+        for block_id in list(shifts):
+            shifts[block_id] *= factor
+    if shifts:
+        for block_id, shift in shifts.items():
+            current = applied.setdefault(block_id, {})
+            current["shift"] = shift
+        document, placed = build_page(applied)
+        pdf_path = compile_page(document, work, out_path)
+        measured = measure_page(pdf_path, placed)
+        # The block now owns the height its text actually needs: record that in
+        # the sidecar so the reader's boxes and the overflow flag match the page.
+        for entry, row in zip(placed, measured):
+            shift = shifts.get(entry["id"], 0.0)
+            entry["target"] += shift
+            if row is None or row["bounds"] is None:
+                continue
+            height = row["bounds"].height
+            if height > entry["room"] + 0.5:
+                x0, y0, x1, _bottom = entry["rect"]
+                entry["room"] = height + 0.5
+                entry["rect"] = (x0, y0, x1, y0 + entry["room"])
     # Check the compiled page before it replaces a good overlay.
     assert_no_source_leak(pdf_path)
     os.replace(pdf_path, out_path)

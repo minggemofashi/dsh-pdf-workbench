@@ -68,10 +68,16 @@ def room_below(block, blocks, page_height, font_pt):
 
 
 def room_right(block, blocks):
-    """Normalized right edge this block may use when the space beside it is free."""
+    """Normalized right edge this block may use: its own printed right edge.
+
+    This used to default to 98.5% of the page width, which made every translated
+    paragraph run past the book's right margin and look "pushed to the edge"
+    (reported 2026-12-04). The printed block already tells us where the text
+    column ends; keep that, and only shorten it further for a same-line
+    neighbour. The 0.97 cap only protects a bbox that itself runs off the page.
+    """
     x, y, width, height = [float(value) for value in block.get("bbox") or [0, 0, 1, 1]]
-    right = x + width
-    limit = 0.985
+    limit = min(0.97, x + width)
     for other in blocks:
         if other is block:
             continue
@@ -79,7 +85,7 @@ def room_right(block, blocks):
         if not same_line(block, other):
             continue
         start = float(other_box[0])
-        if start > right + 0.005:
+        if start > limit + 0.005:
             limit = min(limit, start - 0.004)
     return max(x + 0.08, limit)
 

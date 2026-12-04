@@ -19,6 +19,8 @@ import sys
 
 import fitz
 
+from block_merge import merge_overlapping_blocks
+
 # The Host picks the engine; the overlay renderer name arrives in the env.
 OVERLAY_SCRIPT = os.environ.get("MATH_DESK_OVERLAY_SCRIPT", "").strip() or "md2overlay.py"
 
@@ -178,6 +180,78 @@ def balance_dense(pairs, width_pt, height_pt, font_pt):
     return result
 
 
+def cached_page_blocks(cache_dir, page_number):
+    """The chapter's own per-block translations, when the page has them.
+
+    A page translated block by block already knows which translation belongs to
+    which printed block. Re-splitting page-NNN.md and pairing it back by index
+    is how page 4's `Then:` (collected last by PyMuPDF) landed on the wrong
+    block and every following paragraph shifted by one (2026-12-04). Prefer the
+    block cache; only whole-page reflow chapters need the segment pairing.
+    """
+    path = os.path.join(cache_dir, "page-%03d.blocks.json" % page_number)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    blocks = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        md = str(item.get("md") or "").strip()
+        bbox = item.get("bbox")
+        if not isinstance(bbox, list) or len(bbox) != 4:
+            continue
+        # A block whose translation came back empty still has printed content.
+        # Dropping it leaves a hole in the rebuilt page; keep the source text.
+        if md == "":
+            md = str(item.get("text") or "").strip()
+        if md == "":
+            continue
+        blocks.append({
+            "id": str(item.get("id") or ""),
+            "page": page_number,
+            "bbox": [float(value) for value in bbox],
+            "size": float(item.get("size") or 1.0),
+            "kind": item.get("kind") or "paragraph",
+            "firstBaseline": item.get("firstBaseline"),
+            "leading": item.get("leading"),
+            "align": item.get("align") or "left",
+            "md": md,
+        })
+    return merge_overlapping_blocks(blocks) if blocks else None
+
+
+def page_from_blocks(page_number, size, blocks, work, tools_dir, font_class):
+    """Render one page from its own block translations; returns the PDF path."""
+    synthetic = []
+    for index, block in enumerate(blocks):
+        synthetic.append({
+            "id": block.get("id") or "r-%04d-%02d" % (page_number, index + 1),
+            "page": page_number,
+            "bbox": block["bbox"],
+            "size": block.get("size", 1.0),
+            "kind": block.get("kind", "paragraph"),
+            "firstBaseline": block.get("firstBaseline"),
+            "leading": block.get("leading"),
+            "align": block.get("align", "left"),
+            "md": block["md"],
+        })
+    blocks_path = os.path.join(work, "page-%03d.blocks.json" % page_number)
+    with open(blocks_path, "w", encoding="utf-8") as handle:
+        json.dump(synthetic, handle, ensure_ascii=False)
+    page_path = os.path.join(work, "page-%03d.pdf" % page_number)
+    subprocess.run(
+        [sys.executable, os.path.join(tools_dir, OVERLAY_SCRIPT), blocks_path, page_path,
+         str(size[0]), str(size[1]), font_class],
+        check=True,
+    )
+    return page_path if os.path.exists(page_path) else None
+
+
 def page_pdf(page_number, size, blocks, segments, font_class, work, tools_dir):
     """Render one page with md2overlay; returns the page PDF path or None."""
     if not segments or not blocks:
@@ -221,11 +295,15 @@ def run(source, cache_dir, out_path, tools_dir):
         for index, page in enumerate(document):
             number = index + 1
             size = [page.rect.width, page.rect.height]
-            segments = segments_of(page_markdown(number, cache_dir))
-            blocks = blocks_for_page(source, number)
-            blocks = drop_fragments(blocks, segments)
-            segments, blocks = align(segments, blocks)
-            page_path = page_pdf(number, size, blocks, segments, font_class, work, tools_dir)
+            cached = cached_page_blocks(cache_dir, number)
+            if cached is not None:
+                page_path = page_from_blocks(number, size, cached, work, tools_dir, font_class)
+            else:
+                segments = segments_of(page_markdown(number, cache_dir))
+                blocks = blocks_for_page(source, number)
+                blocks = drop_fragments(blocks, segments)
+                segments, blocks = align(segments, blocks)
+                page_path = page_pdf(number, size, blocks, segments, font_class, work, tools_dir)
             if page_path is None:
                 merged.new_page(width=size[0], height=size[1])
                 continue

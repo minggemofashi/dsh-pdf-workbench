@@ -240,3 +240,32 @@
 - 验证：`.dsh-scratch/ai-translate-wiring-test.mjs` → **14 checks**（新增“使用最便宜推理档 low”与“无 reasoning 元数据时不传”）；`translate-ai-route-test` → 26 条 + 1 SKIP（/blocks 需 PyMuPDF spawn）；`translate-job-typst-test` → 全过；仓库 `test/*.mjs` 44/44 → 0；`arch-snapshot` / `check-routes` / `check-keys` / `check-deps` → 0。
 - 风险 / 未覆盖：实际提速取决于该模型是否声明 `low/minimal`——`deepseek-v4.1-flash` 若只声明 `high` 则不会变；真机需重启 DSH 后重翻一章观察耗时与块覆盖率；并发 4 在弱网络/供应商限流下可能触发 429，失败页仍按原逻辑记入 `blockErrors` 并重试。
 - 用户可见：整章翻译不再每页做长思考，页数多的章节更快；每页提示模型不许漏块，叠加层缺块/整页重排会减少。
+
+## T-20261204-R3 · 叠加层排版：右边界、公式独占行、块重叠与重建错位
+
+- 入口：`tools/overlay_layout.py` `room_right`；新增 `tools/block_merge.py`；`tools/pdf_blocks.py` 块顺序与合并；`tools/md2overlay_typst.py` 的混合公式与纵向重排；`tools/realign_overlay.py` 的按块重建。
+- 原因（用户 2026-12-04 反馈 “还是顶到最右边、公式换行糟糕、重叠；当前段落块应包含所有译文”）：
+  1. `room_right()` 默认把可用右边界放到页宽 **98.5%**，译文段落因此越过原书右边界、贴到页面最右（实测 c02 多数行的 `box` 右边缘到 0.985）。
+  2. PyMuPDF 会把一个印刷段落拆成两个**上下重叠**的块（行尾公式自成一格）。两段译文各按自己的位置排版，就互相压住、下段被裁；c02 p2 的 `b-0002-11`/`b-0002-12` 是原样。
+  3. `$$公式$$ 后接正文` 被包进 `par(...)`，Typst 会丢掉块级公式或把它排成行内，出现“公式挤在一行、正文从公式右边接写”。
+  4. 降到 9pt 下限仍放不下的块会直接溢出到下一块；`realign_overlay.py` 又按“页 md 段落序号 = 块序号”配对，而 PyMuPDF 的块顺序会把 `Then:` 之类的行排到最后，造成整页后半段错位（c02 p4 重排后文字堆在一起）。
+- 修复：
+  - `room_right` 改为**沿用原块的打印右边界**（只对同行邻块再收窄，`0.97` 仅防止 bbox 越页）；译文回到原书版心。
+  - 新增 `block_merge.merge_overlapping_blocks()`：同列、竖向重叠 ≥30% 小高度、横向重叠 ≥15% 小宽度的块合并为一段（合并 bbox/text/md/首基线）。`pdf_blocks`（新翻译与 realign）和 `md2overlay_typst`（旧缓存重建）都调用。
+  - `pdf_blocks` 在分配 id 前**按阅读顺序 (y, x) 排序**，避免 `Then:` 这类后收集的块排在页尾。
+  - 混合公式走 `mixed_display_content()`：`$$…$$` 作为块级公式独占一行，前后正文各自 `par`，不再塞进一个 `par`。
+  - 纵向重排：测完后若块高于可用空间，保留其实际高度并把后续块整体下移（2pt 间距，受页面下边距封顶）；layout 的 `target/room/box` 同步到新位置，`overflow` 不再误报。
+  - `realign_overlay.py`：页面若存在 `page-NNN.blocks.json`，**直接按块译文重建**（合并+排序+原始 firstBaseline），不再拆页 md 重新配对；只有整页重排的章节仍走原来的段落配对。空译文的块回落原文，避免留洞。
+- 契约：无路由/locale/存储键变化；`page-NNN.layout.json` 字段不变，`id` 仍来自块缓存（合并块保留首个 id）。
+- 验证：
+  - 新增 `.dsh-scratch/overlay-reflow-test.py` → **11 checks**（重叠块合并、无 dst 重叠、无 overflow、右边界 ≤0.94、溢出块下移不压下一块、显示公式独占行、真实 c02 p2 重建无重叠且 b-0002-12 已并入）。
+  - `.dsh-scratch/overlay-push-test.py` 更新为合成复现 + 真实页面零推挤 → 0；`overlay-baseline` / `overlay-real-pages` / `overlay-typst-source` / `realign-test.py` 全 0。
+  - 用真实 c02 15 页缓存逐页重排审计：修复前 **40 行 overflow / 56 对 box 重叠**（旧口径）→ 修复后 **0 overflow / 0 dst 重叠**；真实 `realign_overlay.py` 端到端 15/15 页，p2/p4 截图核对无重叠、无右边缘裁切、矩阵公式独占行。
+  - `translate-job-typst-test` → 17 行（合并后块数减少，符合预期）、基线 0.01pt、字号 ≥9pt；仓库 `test/*.mjs` 44/44、`arch-snapshot` / `check-routes` / `py_compile` 全 0。
+- 风险 / 未覆盖：
+  - 纵向重排为了“不重叠”会让部分块偏离原印刷基线（首段基线仍对齐），页面上部出现的下移会累积；页面下边距不足时会按预算缩小位移，极端页仍可能轻微重叠。
+  - 合并判断是几何启发式（30%/15%）；真实书里若两段本来就上下贴得很近，可能被并成一段（文字内容不丢，但段落间距变小）。
+  - c02 p4 “并令:”与“则:”之间原书可能有一张**图/非文本公式**，`pdf_blocks` 取不到，译文天然缺这一段；不是排版错位。
+  - 需要用户重新点「按段落重建」才会重生成 `_overlay.pdf`（Python 随用随读，不需重启）；旧 `_产出` 文件不会自动替换。
+- 用户可见：叠加层回到原书版心，不再贴着页面最右；矩阵/行间公式单独成行，不再挤在正文里；同一段不会再出现两层重叠的文字；重建后的块内容完整落在自己的段落范围内。
+

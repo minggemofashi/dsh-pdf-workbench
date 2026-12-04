@@ -18,6 +18,8 @@ import sys
 
 import fitz
 
+from block_merge import merge_overlapping_blocks
+
 # Long paragraphs used to be cut at 400 characters, so the model only saw the
 # first part of a paragraph and guessed the tail from the page image. The cap is
 # now only a request-size guard.
@@ -134,6 +136,12 @@ def blocks_for_page(pdf_path, page_number):
             nearest["_fonts"][name] = nearest["_fonts"].get(name, 0) + count
     items = keep
 
+    # Reading order, not PyMuPDF's block order. A formula that sits mid-page can
+    # be emitted last (its glyphs were collected after the paragraph); realign
+    # pairs text to blocks in order, so an out-of-order block shifted every
+    # following translation by one (page 4 pile-up, 2026-12-04).
+    items.sort(key=lambda item: (float(item["bbox"][1]), float(item["bbox"][0])))
+
     ordered = sorted(item["size"] for item in items)
     median = ordered[len(ordered) // 2] if ordered else 1.0
     for index, item in enumerate(items):
@@ -168,7 +176,11 @@ def blocks_for_page(pdf_path, page_number):
         if not (item["bbox"][1] > 0.9 and item["bbox"][3] < 0.03 and item["bbox"][2] < 0.12)
     ]
 
-    return items
+    # One printed paragraph can arrive as two vertically overlapping blocks (a
+    # line ending in a formula gets its formula glyphs as their own block).
+    # Placed separately, the two translations overlap and clip; merge them into
+    # the paragraph they are.
+    return merge_overlapping_blocks(items)
 
 
 def main():
