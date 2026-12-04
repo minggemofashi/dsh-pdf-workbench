@@ -182,9 +182,32 @@
 - 风险：`splitFilePrefix` 从 40 变 80 后，同一本长书名书再次拆分出的文件名前缀会和旧文件不同（目录不变，catalog 仍按 `_cNN_` 解析；旧文件不会被自动改名）。`rename_chapters.py` 的归属校验偏保守：若书目录名与 mapping 的 book 完全无关（例如手工改过目录名），会拒绝执行并提示，而不是猜。Python 侧与 JS 侧上限口径略有差异（JS 限前缀 80 字，Python 限整条文件名 80 字符），两者都只会更短、不会产生非法名。
 - 用户可见草稿：书名里的「白皮书 / 蓝皮书 / 上册 / 第一卷」不会再被当成作者或截掉；长书名最多 80 字才截断；工作台改书 id 不会再误改名称相近的另一本书的产物；拆书脚本事先确认目录属于这本书，指错目录会直接拒绝。
 
+## T-20261204-N8b · N-8 收尾：绘制队列与停滚扫描收敛（②⑤）
+
+- 入口：新增 `src/client/features/reader/paint-queue.js`；`src/client/features/reader/page.js:121` 的绘制 effect 改走队列；`src/client/features/reader/reader.js:2181` 的停滚落点扫描。
+- 原因（交接 N-8 次因，已复现级描述）：① 每个页槽的 effect 一挂上就立刻 `page.render()`，快速滚动时 5–9 张 canvas 同时渲染，当前页的帧被排在后面；② 停滚后一次扫描 **全部已挂载槽（最多 25）** 的 `getBoundingClientRect()`，只为找视口顶边所在页，其中大部分读数无用。
+- 修复：
+  - **② 串行绘制**：`createPaintQueue(schedule)` 单飞队列——等待一个动画帧后再选题（同一滚动 tick 内挂载的页都来得及入队），按「离当前页的距离」升序取，一次只跑一个 `render`，两个 job 之间让出一帧；取消的 job 直接从队列摘掉，job 抛错被吞掉且不阻塞后续。`page.js` 的绘制 effect 变成 `pagePaintQueue.push({priority: distance, run})`，cleanup 同时取消队列项与 render task。
+  - **⑤ 扫描收敛**：槽位按页码排序后顺序扫描，遇到第一个顶边低于视口顶边的槽立即 `break`；典型情况只量 1–2 个槽而不是 25 个。全部在顶边之上时仍回落到最上面的已挂载页（原兜底不变）。
+- 契约：无路由 / locale / 存储键 / 事件变化；队列是客户端内部模块。
+- 验证：新增仓库测试 `test/paint-queue.test.mjs` → **14 checks**（按优先级出队、同一时刻只有 1 个在跑、取消排队 job 不跑也不卡、抛错 job 不阻塞、dispose 丢弃待跑 job、无注入 scheduler 时默认帧/timer 可跑、非法 job 返回 null）；仓库 `test/*.mjs` **44/44** → 0；`test/client-modules.test.mjs` 9 条 → 0（新模块无未声明引用）；`node scripts/build-client.mjs --out client.js` → 0（**1668.2 KB**）；`test/client-build.test.mjs` → 0；`.dsh-scratch/reader-smooth-test.mjs` 扩到 **12 checks** → 0（队列接线、距离优先、break、按页码排序）；`.dsh-scratch/continuous-preload-test.mjs` → `CONTINUOUS PRELOAD OK`；`scripts/arch-snapshot.mjs` → 0。
+- 风险 / 未覆盖：**仍需真机滚动验收**——队列让首屏第一页多等一帧（约 16ms），换来快速滚动时当前页不被离线页抢帧；若某页的 `render.promise` 永不 settle，队列会停在那一个 job（pdf.js 正常路径总会 resolve/reject，本轮没有加超时兜底，避免超时后两个 render 重叠写同一 canvas）。主阅读器与右栏若同时连续模式，共用一个 painter（互不抢占但有先后）。真机重点：连续模式快速滚 30 页无白页、当前页优先清晰、往回滚不闪；单页模式切页仍只画当前页。
+- 用户可见草稿：快速滚动时页面按“离你最近的那页优先”一张一张画，不再几页同时抢渲染；停滚后只量需要的槽位，长章节翻页更跟手。
+
+## T-20261204-N7b · 回收站按书 id 定位改为“精确/边界/唯一”，并复核书 id 迁移
+
+- 入口：新增 `src/host/book-match.js` `pickBookName()`；用于 `src/host/routes/trash.js:114-153` 的分片目录与整本 PDF 查找（删除/恢复书时的 id 解析）。
+- 原因：原逻辑 `entry.name === book || book.startsWith(entry.name) || entry.name.startsWith(book)` 取**第一个**匹配。删除 `拓扑学白皮书` 时，若磁盘上同时有 `拓扑学` 文件夹，`book.startsWith(entry.name)` 会把 `拓扑学` 送进回收站——删错书。
+- 修复：精确同名优先；否则只接受带分隔符的 `<book>_…` / `<book>-…`（以及反向 `book` 以 `<entry>_/-` 开头），并且必须**恰好一个**候选；歧义或零候选返回空，路由照原样报 404，不猜。
+- 复核未改：`src/host/book-ids.js` 的旧台账投票读的是**本库** `缓存/重命名记录`、映射键是旧目录名、`settleMapping` 已要求“新 id 存在且旧 id 不存在且候选唯一”，跨书误搬的前提不成立；真实库执行仍建议先备份（该入口本来就会写 `backup/`）。本轮不为它加 scope，避免在没有真实样本时引入新行为。
+- 契约：无路由形状 / 存储键变化；`/trash-book` 在“歧义前缀”场景由“猜一个”改为 404（有意收紧）。
+- 验证：新增仓库测试 `test/book-match.test.mjs` → **10 checks**（精确优先、`-2` 后缀、`拓扑学` ≠ `拓扑学白皮书`、歧义拒绝、反向边界、空值/无候选）；仓库 `test/*.mjs` **44/44** → 0；`.dsh-scratch/routes-e2e-test.mjs` → `ROUTES E2E OK`；`.dsh-scratch/host-test.mjs` → 0；`check-keys` → 0；`scripts/arch-snapshot.mjs` / `check-routes.mjs` → 0。
+- 风险 / 未覆盖：文件夹名与 book id 只差空白/标点（没有 `_`/`-` 分隔）的历史书，删除/恢复会改为 404 而不是猜——这是安全取向；真机上若要处理这类书，先在工作台把目录改成带 `-2` 的形式。真实回收站数据未在本次会话操作。
+- 用户可见草稿：删除或恢复同名相近的书时，不再可能把另一本书送进回收站；找不到唯一对应时会明确报“找不到”，而不是猜一个。
+
 ## 附：本批之后仍待做（最终）
 
-- N-7 迁移类：`trash.js` 前缀匹配收窄、`book-ids.js` 迁移 scope/报告、安装副本同步、真机改名验证。
-- N-8②（绘制队列）、N-8⑤（量槽收敛）：留待真机滚动 profiling 后另开。
-- 全部真机手测项（重启 DSH）：N-3 清缓存后按段落重建；N-1/N-2 重翻或重建后看叠加层；N-8 ↑↓ 与连续滚动；N-4 疑问跳转首条消息；N-5 工作区面板；N-6 两条拆分会话；N-9? 无。
+- **安装副本同步**（需用户确认 + 工作区外写权限）：`<库根>\工具\rename_chapters.py` 仍是 2026-11-27 版，拆书对话实际跑它。
+- **真机手测**（重启 DSH）：N-3 清缓存后按段落重建；N-1/N-2 重翻或重建后看叠加层；N-8 ↑↓、连续滚动、单页切页；N-4 疑问跳转首条消息；N-5 工作区面板；N-6 两条拆分会话；N-7 改名一本后其它书零变化。
 - 上一刀 M2 的「＋答疑」验收（新会话有 `read`/`pwsh`、在书库工作区分组）仍未做。
+- 书 id 迁移（`book-ids.js`）未在真实库上执行；执行前先备份，按现有“唯一候选”规则跑一次报告再确认。

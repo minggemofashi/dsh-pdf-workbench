@@ -2178,11 +2178,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             const edge = stage.getBoundingClientRect().top + 24
             let best = null
             let first = null
-            slotRefs.current.forEach((node, page) => {
-              if (node === null || node === undefined) return
+            // Slots are registered in page order, so the scan can stop at the
+            // first slot below the viewport's top edge. The old code measured
+            // every mounted slot (up to 25) on each settle even though only the
+            // ones above the edge can matter.
+            const entries = [...slotRefs.current.entries()].sort((left, right) => left[0] - right[0])
+            for (const [page, node] of entries) {
+              if (node === null || node === undefined) continue
               if (first === null) first = page
               if (node.getBoundingClientRect().top <= edge) best = best === null ? page : Math.max(best, page)
-            })
+              else break
+            }
             // A drag far past the mounted window leaves no slot above the edge;
             // fall back to the topmost mounted page so the window can follow.
             const chosen = best === null ? first : best

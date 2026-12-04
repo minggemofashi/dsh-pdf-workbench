@@ -10,6 +10,7 @@ import { mkdir, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { resolveDerived } from '../derived.js'
+import { pickBookName } from '../book-match.js'
 import { fail, isSameOrigin, readJson, sendJson } from '../http.js'
 import { emptyTrash } from '../storage.js'
 import { listTrash, restoreTrashEntry, toTrash } from '../trash-store.js'
@@ -125,12 +126,12 @@ export function createTrashRoutes(context) {
         }
         if (source === '') {
           // The hidden id may be a book title while the folder carries another
-          // suffix: accept a single unambiguous prefix match.
+          // suffix: accept exact or a separator-bounded prefix, and only when it
+          // is unique (a bare prefix would hand `拓扑学白皮书` to `拓扑学`).
           try {
             const entries = await readdir(fragmentRoot, { withFileTypes: true })
-            const match = entries.find(entry => entry.isDirectory()
-              && (entry.name === book || book.startsWith(entry.name) || entry.name.startsWith(book)))
-            if (match !== undefined) source = join(fragmentRoot, match.name)
+            const name = pickBookName(entries.filter(entry => entry.isDirectory()).map(entry => entry.name), book)
+            if (name !== '') source = join(fragmentRoot, name)
           } catch {
             // no fragment root at all: fall through to whole-book lookup
           }
@@ -139,12 +140,10 @@ export function createTrashRoutes(context) {
           for (const sub of ['整本', '']) {
             try {
               const entries = await readdir(join(library.libraryDir, sub), { withFileTypes: true })
-              const match = entries.find(entry => {
-                if (!entry.isFile() || !/\.pdf$/i.test(entry.name)) return false
-                const stem = entry.name.replace(/\.pdf$/i, '')
-                return stem === book || stem.startsWith(book) || book.startsWith(stem)
-              })
-              if (match !== undefined) source = join(library.libraryDir, sub, match.name)
+              const name = pickBookName(entries
+                .filter(entry => entry.isFile() && /\.pdf$/i.test(entry.name))
+                .map(entry => entry.name.replace(/\.pdf$/i, '')), book)
+              if (name !== '') source = join(library.libraryDir, sub, `${name}.pdf`)
             } catch {
               // that folder does not exist
             }

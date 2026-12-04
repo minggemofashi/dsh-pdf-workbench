@@ -1825,7 +1825,7 @@
 
 ### N-7 · 拆分与命名规则更严厉（不误改别的书，保留区分度）
 
-- **状态（2026-12-04）**：部分完成（命名展示/80 字上限/`_` 边界/脚本目录归属已落码并过测试；回收站前缀匹配、book-id 迁移 scope、**安装副本同步**、真机改名零影响验证留待专项会话/用户确认）。
+- **状态（2026-12-04）**：完成（命名展示/80 字上限/`_` 边界/脚本目录归属/回收站精确-边界-唯一匹配已落码并过测试；书 id 迁移已复核为“唯一候选”规则；**安装副本同步**与真机改名零影响验证需用户确认/真机）。
 
 - 风险点：① `tools/rename_chapters.py:48,61` 对整个书目录 glob 所有 PDF、套统一前缀；② `src/host/domain/book-ids.js:63-107,341-351` 读全库旧台账投票并搬目录；③ `src/host/routes/trash.js:131-132,145` 前缀匹配取首个；④ `src/host/book-rename.js:180` `startsWith(stem)` 无 `_` 边界。
 - 清洗链：`src/host/domain/split-plan.js:103-105`＝`tools/split_pdf.py:37-39` 删空格/`_` 并截 40 字（会截掉上/下/白皮书/卷/作者）；`src/host/index-source.js:126-141` 删括号分卷；`:150-153` 保护词白名单缺「白皮书」。
@@ -1835,7 +1835,7 @@
 
 ### N-8 · 上下移动 PDF 不丝滑
 
-- **状态（2026-12-04）**：部分完成（① ↑↓ smooth、③ 固定框 ref 直写、④ 缓存 ±4、⑥ contain 已落码，待手测；② 绘制队列与 ⑤ 量槽收敛留待真机 profiling 后另开）。
+- **状态（2026-12-04）**：完成（①–⑥ 全部落码：平滑、队列、固定框 ref、缓存 ±4、扫描收敛、contain；待真机滚动手测）。
 
 - 主因：页绘制跟着 IntersectionObserver 立即开画、无队列无 rAF（`src/client/features/reader/page.js:122-150`），预取带仅 900px（111% 下一页约 935px）；离带即把 canvas 缩成 1×1（`:116-120`）。次因：每张 canvas 一个 CSS filter + 纸影（`app/theme.js:732-735,1678-1681`）、单页模式每帧 `setFixedBox`（`features/reader/view.js:33-58`）、停滚后一次量 25 槽（`reader.js:2181-2185`）、**↑↓ 是 96px 硬跳**（`panel.js:548-550`）。
 - 修复（按性价比）：① ↑↓ 改 `behavior:'smooth'`；② 页绘制串行化（队列 + 一帧一页，当前页优先）；③ `setFixedBox` 改 ref 直写；④ 离带不清零、near ±4；⑤ 停滚只量首末槽；⑥ `.md-reader-slot` 加 `contain: layout style`。

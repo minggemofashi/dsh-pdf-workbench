@@ -7,6 +7,14 @@
 
 import { request } from '../../shared/api.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { createPaintQueue } from './paint-queue.js'
+
+    /**
+     * One painter for every mounted page: see `paint-queue.js`. Rendering nine
+     * pages at once on a fast scroll made the visible page wait; the queue runs
+     * one render per frame with the current page first.
+     */
+    const pagePaintQueue = createPaintQueue()
 
     /**
      * Paint one page into a canvas; shared by single and continuous mode so the
@@ -121,26 +129,30 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       useEffect(() => {
         if (!painted) return undefined
         let cancelled = false
-        const paint = async () => {
-          try {
-            const page = await props.doc.getPage(props.pageNumber)
-            if (cancelled) return
-            const node = canvas.current
-            if (node === null) return
-            const render = paintPageCanvas(page, node, props.scale)
-            task.current = render
-            await render.promise
-            if (!cancelled) setRendered(true)
-          } catch (error) {
-            if (cancelled) return
-            const name = error !== null && error !== undefined ? String(error.name) : ''
-            if (name === 'RenderingCancelledException' || name === 'AbortException') return
-            props.onError(error)
-          }
-        }
-        void paint()
+        const distance = Number.isFinite(props.currentPage) ? Math.abs(props.pageNumber - props.currentPage) : 0
+        const job = pagePaintQueue.push({
+          priority: distance,
+          run: async () => {
+            try {
+              const page = await props.doc.getPage(props.pageNumber)
+              if (cancelled) return
+              const node = canvas.current
+              if (node === null) return
+              const render = paintPageCanvas(page, node, props.scale)
+              task.current = render
+              await render.promise
+              if (!cancelled) setRendered(true)
+            } catch (error) {
+              if (cancelled) return
+              const name = error !== null && error !== undefined ? String(error.name) : ''
+              if (name === 'RenderingCancelledException' || name === 'AbortException') return
+              props.onError(error)
+            }
+          },
+        })
         return () => {
           cancelled = true
+          pagePaintQueue.cancel(job)
           if (task.current !== null) {
             try { task.current.cancel() } catch { /* already finished */ }
             task.current = null
