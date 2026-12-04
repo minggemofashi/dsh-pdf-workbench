@@ -1763,6 +1763,76 @@
 - **重构（2026-11-27 用户拍板，下一轮）**：先只修 bug，重构不与本轮同批；下轮抽出 `shelfView`（主/自定义/隐藏书架的成员与计数单一来源）和拆分收尾流程（等待刷新、按目录定位拆分书、加入书架、打开拆分会话），纯重构不得改行为，并补回归测试。
   - **状态（2026-11-27）：待用户验收**。已抽出 `shelfView` / `shelfAddBooks` / `splitShelfTarget` / `splitBookIds` / `fileSplitBooks`（`client.js`），行为等价对照与回归测试见 `docs/changes/next.md`；未提交、未发布。
 
+## 下一轮修复清单（2026-12-04 定位，用户 opt-in「都先不改」，代码未动）
+
+> 全部已定位到根因；标注「已复现」的是在本机真跑出来的。排序即建议实施顺序（N-3 必须早于 N-1/N-2）。
+> **2026-12-04 11:5x 用户指示继续开发**：N-3 / N-1 / N-2 / N-8① 已落码并过回归，状态见各单元；记录见 `docs/changes/next.md` T-20261204-N1。其余单元仍待执行。
+
+### N-1 · 叠加层把 Typst 源码当正文印出（已复现）
+
+- **状态（2026-12-04）**：待用户验收（代码与负向对照回归已完成；缓存为空，需重翻/重建后才看得到效果）。
+
+- 症状：叠加层里出现 `par(leading: 1.197pt, justify: false)[…]`。实测 Serre c01/c02/c03/c05/c06/c07 的 `_产出\*_overlay.pdf` 各有 2–5 处，c04（11-26 生成）0 处。
+- 根因：`tools/md2overlay_typst.py:225-228` 把 code 模式的 `par(…) […]`（`:219` 生成）塞进 `align(center)[%s]` / `align(right)[%s]` 的**内容块**（markup 模式），只有 center/right 对齐的块漏。
+- 修复：写 `align(center, %s)` / `align(right, %s)`；并加编译后断言（PDF 文本含 `par(` / `#place(` 即失败）。
+- 验收：用 `align: center|right` 的 3 块造数跑 `md2overlay_typst.py`，抽出文本 `par(` 计数为 0；重建后 c01 p1/p3 不应再有源码。
+- 依赖：已有译文需重建（缓存已空，见 N-3）。
+
+### N-2 · 译文块被推到页面右侧（已复现）
+
+- **状态（2026-12-04）**：待用户验收（c02 p14 `b-0014-08` 实测 0.8743 → 0.2291，c02 全书推挤 4 → 0）。
+
+- 症状：译文段落贴到页宽 87–90%，右侧被裁。
+- 根因：`tools/overlay_layout.py:27-32` 的 `same_line()` 只比 bbox 竖向重叠，上一行含高公式时下一行被判成同一行；`:76-88` `start_x()` 随即 `x = min(0.9, other_right + 0.006)`。实测 Serre c02 p14 `b-0014-08`：0.2291 → 0.8743（PDF 里 x0=0.874、x1=0.985）。全库推挤 368 块（Serre 21 / 卓里奇 347，77 块被 0.9 截断）。
+- 修复：`same_line()` 改比 `firstBaseline`（`tools/pdf_blocks.py:156` 已写），容差 `0.5 × min(块高)`，缺字段回退旧逻辑；`start_x()/room_right()` 传块；再加「邻块宽 < 0.5 才算同行」条件（实测 368 → 65 → 19）。
+- 验收：`pdf_blocks + start_x` 于 c02 p14 得 0.2291；重建后该块首 span `x0≈0.229`。
+
+### N-3 · 「按段落重建」失败：清理缓存把 `page-*.md` 删了
+
+- **状态（2026-12-04）**：待用户验收（清理保留 `page-*.md/.blocks.json/.layout.json`，文案已改）。
+
+- 症状：点「按段落重建」报「还没有可复用的逐页译文」，但本章已翻译、叠加层能显示。
+- 根因：realign 只读 `<库根>\.pdfdesk\translation\<书>\<章>\page-NNN.md`（`src/host/routes/translation.js:265`，缺失 404 `no-cache`），而「清理不重要缓存」删整个目录（`translation.js:82`）。真机 `.pdfdesk\translation` 与 `~\.dsh\pdfdesk\translate-jobs` mtime 同为 2026-12-02 23:54:34。文案「译文 PDF 生成后翻译缓存就没用了」（`src/client/shared/locale.js:1043`）与 realign/rebuild 的依赖矛盾。
+- 修复：清理时保留 `page-*.md` 与 `page-*.blocks.json`（只删 job 记录/大件）；改文案。
+- 验收：对任一已翻译章点「清理不重要缓存」后，`page-*.md` 仍在且「按段落重建」仍 200。
+- 注意：**必须早于 N-1/N-2 的重建**，否则重建一次、清理一次又回到原点。
+
+### N-4 · 「疑问跳转」过度搜索、定位不准
+
+- 症状：注入「看到疑问：疑问 1（第 4 页）」后模型 grep 全库、读 `.pdfdesk/**`，2 分 44 秒仍未指到框。
+- 根因：疑问只存 `id/name/page/rect/createdAt`（`src/host/stores/questions.js:2-6,101-107`），注入模板只有名字+页码（`src/client/features/questions/inject.js:56-73`），没有章名/矩形/原文/图片；裁图失败时也没有兜底。
+- 修复：`inject.js` 注入三行——物理页 + 归一化矩形 + 「别在工作区搜，先 `pdf_page` 看第 N 页」；章名从 bootstrap 取；crop 成功时带图。
+- 验收：新建答疑后再点「疑问跳转」，首条消息含页码/矩形/章名，模型首轮不再 grep 工作区。
+
+### N-5 · 「需要工作区」面板 UI
+
+- 组件：`src/client/features/env/prompts.js:71-129`，渲染于 `src/client/app/panes/dialogs.js:545-553`。
+- 问题：host 小按钮 28px、路径换行溢出（`.md-workspace-item` 是死代码）；书库自己的工作区不置顶不高亮；「创建并继续」预填书库目录且不查重；错误用蓝色 note 无 `role="alert"`；正文没说「会记住、只用于本库」。另有「已有同路径 Workspace 仍弹窗」的路径：`src/client/features/sessions/navigation.js:398-405` + `index.js:592-593`。
+- 修复：选项两行（标题+路径）、同路径项置顶 + `aria-current`、已存在同路径时清空预填、路径重复时禁用「创建并继续」、补一句「选中后会记住」。
+- 验收：书库目录已有 Workspace 时不再弹窗，或弹窗里那一项高亮在首位。
+
+### N-6 · 新增「新建拆分对话」按钮
+
+- 现状：`src/client/features/shelf/libraries.js:368-372` → `src/client/features/sessions/panel.js:54-59` → `readStoredSplitSession`（每库只存一个指针）→ 有则 `openHostSession`，没有才建；无「另起」。
+- 修复：`startSplitSession(options)` 加 `fresh` 跳过重开分支（`panel.js:78-106`）；书库卡同一行加第三个按钮「新建拆分对话」（zh `locale.js:76` / en `:1469`）；`use-workbench.js:1320` 旁加 `onSplitNew`；并让 `findReusableBlank`（`features/sessions/create.js:213-227`）排除拆分会话 id。
+- 验收：同一书库连点两次「新建拆分对话」，得到两条独立会话，标题/指针正确。
+
+### N-7 · 拆分与命名规则更严厉（不误改别的书，保留区分度）
+
+- 风险点：① `tools/rename_chapters.py:48,61` 对整个书目录 glob 所有 PDF、套统一前缀；② `src/host/domain/book-ids.js:63-107,341-351` 读全库旧台账投票并搬目录；③ `src/host/routes/trash.js:131-132,145` 前缀匹配取首个；④ `src/host/book-rename.js:180` `startsWith(stem)` 无 `_` 边界。
+- 清洗链：`src/host/domain/split-plan.js:103-105`＝`tools/split_pdf.py:37-39` 删空格/`_` 并截 40 字（会截掉上/下/白皮书/卷/作者）；`src/host/index-source.js:126-141` 删括号分卷；`:150-153` 保护词白名单缺「白皮书」。
+- 另注：书库里的 `工具\rename_chapters.py` 是**安装副本**，拆书对话实际跑它——规则改动要同步安装包。
+- 修复：书名白名单保留（上/下/中/册、第 N 卷/卷 N、白皮书/蓝皮书、作者「著/编/译」）；清洗只删空白与非法字符、不删词；改名限定「本书自己的分片目录 + 本书记录」，禁跨书 glob；只有超 80 字才尾部截断。
+- 验收：新增 ≥8 条命名测试（含《数学分析 上》《拓扑学 白皮书》《Serre 表示论》同名书反例）；改名一本不应改动任何其它书目录/索引/会话标题。
+
+### N-8 · 上下移动 PDF 不丝滑
+
+- **状态（2026-12-04）**：部分完成（① ↑↓ 已改 smooth，待手测；②–⑥ 绘制队列/预取带/量槽/contain 待做）。
+
+- 主因：页绘制跟着 IntersectionObserver 立即开画、无队列无 rAF（`src/client/features/reader/page.js:122-150`），预取带仅 900px（111% 下一页约 935px）；离带即把 canvas 缩成 1×1（`:116-120`）。次因：每张 canvas 一个 CSS filter + 纸影（`app/theme.js:732-735,1678-1681`）、单页模式每帧 `setFixedBox`（`features/reader/view.js:33-58`）、停滚后一次量 25 槽（`reader.js:2181-2185`）、**↑↓ 是 96px 硬跳**（`panel.js:548-550`）。
+- 修复（按性价比）：① ↑↓ 改 `behavior:'smooth'`；② 页绘制串行化（队列 + 一帧一页，当前页优先）；③ `setFixedBox` 改 ref 直写；④ 离带不清零、near ±4；⑤ 停滚只量首末槽；⑥ `.md-reader-slot` 加 `contain: layout style`。
+- 验收：连续模式 30 页快速滚动无白页闪；↑↓ 平滑；深色反色开/关对比确认 filter 占比。
+
 ## 单元模板
 
 ```markdown

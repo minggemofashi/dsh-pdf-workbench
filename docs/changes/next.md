@@ -52,3 +52,48 @@
   - `attachToWorkspace` 失败会让本次路由失败（会话已建但未挂载），客户端随后退回普通会话；与 DSH 自己的 fork 命令同样不吞这个错误。
 - 用户可读草稿：修好了「答疑/提取/习题会话打不开本章文件」：新建的章节会话现在和普通对话一样带完整的读文件与命令工具，也直接出现在书库的工作区分组里，不再掉进「未分组」。之前留下的坏缓存会自动重建一次。
 
+## T-20261204-N1 · 翻译叠加/重建与阅读滚动的四项根因修复（交接 N 清单第一波）
+
+> 交接来源：工作区根《PDF阅读插件-交接-2026-12-04-翻译叠加与拆分.md》；清单在 `docs/todo.md` §下一轮修复清单。
+> 本批不重翻任何章节：缓存当前为空，叠加层要用户重新翻译/重建后才会更新（见风险）。
+
+### N-3 · 「清理不重要缓存」不再删掉逐页译文
+
+- 入口：设置 → 数据 →「清理不重要缓存」（`src/host/routes/translation.js:100` 起）；文案 `src/client/shared/locale.js:1045,1047`（en `:2443,2445`）。
+- 原因：realign/rebuild 只读 `page-NNN.md`/`page-NNN.blocks.json`，而该按钮把整个 `.pdfdesk/translation` 删光，导致「按段落重建」报 `no-cache`；原文案还声称“译文 PDF 生成后翻译缓存就没用了”，前提是错的。
+- 修复：新增 `pruneTranslationRoot()`（`:30,41`）逐层扫翻译缓存，只保留 `page-NNN.md`、`page-NNN.blocks.json`、`page-NNN.layout.json`（layout 很小但决定阅读器叠加层是文本层还是位图）与 `.migrated-from-global` 迁移标记；任务记录、渲染临时文件、缩略图仍按原逻辑删除，响应字段 `{ ok, removed, skipped, thumbs }` 不变。中英文案同步改成“逐页译文会保留”。
+- 契约：未改路由、locale 键、存储键；`page-*.md/.blocks.json/.layout.json` 本来就是既有 sidecar。
+- 验证：`node .dsh-scratch/unimportant-cache-test.mjs` → 0（新增“逐页译文保留 / 渲染记录被收走 / 文案不再说缓存没用”）；`node .dsh-scratch/translate-ai-route-test.mjs` → 0（26 条，`SKIP` 的 `/blocks` 项要 PyMuPDF spawn）；`node .dsh-scratch/translation-cache-test.mjs` → 0（30 条）；`scripts/arch-snapshot.mjs` → 0（键未变）。
+- 风险：按保留期清理（`/storage/prune`，另一个入口）仍会按“N 天未用”删逐页缓存，属用户主动选择的天数策略，本单元未动；清理后 `.render-version` 被删，下次开双语会重渲染一次译文 PDF（设计内的可重建代价）。
+
+### N-1 · Typst 叠加层不再把自己的源码印成正文
+
+- 入口：叠加层渲染 `tools/md2overlay_typst.py`（`build_page` 的 center/right 分支 `:224-236`、编译后守卫 `:310`）。用户可见于任一重建后的 `*_overlay.pdf`。
+- 原因：`par(…) […]` 是 code 模式表达式，却被塞进 `align(center)[%s]` / `align(right)[%s]` 的**内容块**；内容块是 markup 模式，没有 `#` 的 `par(` 被当正文排版。只有 center/right 块会漏，Serre c01/c02/c03/c05/c06/c07 各有 2–5 处。
+- 修复：改写成 `align(center, %s)` / `align(right, %s)`（纯 code 模式参数）；新增 `assert_no_source_leak()`（`tools/overlay_layout.py:307`）在替换旧 overlay 之前抽取 PDF 文本，命中 `par(` / `#place(` 即报错退出，保留上一份可用产物。
+- 契约：无；`page-NNN.layout.json` 形状不变。
+- 验证：新增 `.dsh-scratch/overlay-typst-source-test.py` → 0（真实 4 对齐块 `par(`/`#place(` 均为 0；负向对照用旧写法确实印出 `par(`，守卫拒绝该 PDF）；`python .dsh-scratch/overlay-baseline-test.py` → 0（26 块基线偏差 ≤0.01pt）；`node .dsh-scratch/translate-job-typst-test.mjs` → 0（需 danger-full-access，26 行 layout 全达标）。
+- 风险：缓存为空，**已有坏叠加层不会自动变好**；需用户重新翻译或重建对应章节（本批不擅自花钱重翻）。
+
+### N-2 · 译文段落不再被推到页面右侧 87–90%
+
+- 入口：`tools/overlay_layout.py` 的 `same_line()`（`:27`）、`start_x()`（`:96`）、`room_right()`（`:73`）；两个引擎共用。
+- 原因：`same_line()` 只比 bbox 竖向重叠；上一行含高公式时下一行被判成同一行，`start_x()` 随即把整段推到 `min(0.9, other_right + 0.006)`。实测 Serre c02 p14 `b-0014-08`：0.2291 → 0.8743。
+- 修复：有 `firstBaseline`（`pdf_blocks` 已写）时改比首基线，容差 `0.5 × min(块高)`；加“邻块宽 < 0.5 才算同行”条件；缺字段回退旧逻辑。`start_x`/`room_right` 改为传整块。
+- 契约：无；`same_line` 是 tools 内部函数。
+- 验证：新增 `.dsh-scratch/overlay-push-test.py` → 0（同一块旧规则 0.8743、新规则 0.2291；c02 全书推挤 4 → 0）；用真实 `pdf_blocks` 数据渲染该页后 layout `box[0]=0.2291`、PDF 首 span `x0=0.2291`；`overlay-real-pages-test.py` → 0（85 块、6 块 overflow 与改前同级、基线 ≤0.67pt）。
+- 风险：第三条“邻块宽 < 0.5”偏保守，真正的“窄栏并排 + 宽邻块”版式可能少推（实测范围内为 0 误判）；旧缓存缺 `firstBaseline` 时仍是旧行为。
+
+### N-8① · 阅读器 ↑↓ 改为平滑滚动
+
+- 入口：阅读器键盘动作 `scrollUp`/`scrollDown`（`src/client/features/reader/panel.js:552`）。
+- 原因：96px 用 `behavior:'auto'` 一帧落地，长页上读作硬跳；N-8 其余项（绘制队列/预取带/量槽）未在本批。
+- 契约：无。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（1659.6 KB）；`node test/client-build.test.mjs` → 0（16 条）；`node --check client.js` → 0。
+- 风险：真机手感需用户手测（键盘连按时浏览器会从当前位置重启动画）；未做连续模式 30 页快速滚动/白页闪的验收，那些属于 N-8②–⑥。
+
+### 本批共同的验证与未覆盖
+
+- 验证（全 exit 0）：`node --check`（index、client、`src/host/**` 全部）；仓库 `test/*.mjs` **42/42**；`scripts/arch-snapshot.mjs`（routes=110 / zh=1396 / en=1394 / localStorage=50 / endpoints=95，零 diff）；`scripts/check-routes.mjs`；`test/shelf-tree.test.mjs`（61）；工作区 `check-keys`、`check-deps`、`host-test`；`unimportant-cache-test`、`translate-ai-route-test`、`translation-cache-test`、`overlay-typst-source-test.py`、`overlay-push-test.py`、`overlay-baseline-test.py`、`overlay-real-pages-test.py`、`translate-job-typst-test`（danger-full-access）。
+- 未覆盖 / 需用户手测：① 重启 DSH 后对任一已译章点「清理不重要缓存」→「按段落重建」应 200；② 重新翻译/重建 Serre c02 第 14 页 → 该段贴左 ~23%，全文无 `par(leading`；③ 阅读器连续模式 ↑↓ 手感；④ 上一刀 M2 的验收（「＋答疑」新会话要有 `read`/`pwsh` 且在书库工作区分组）仍未做。
+- 用户可读草稿：修好了四处：清理缓存不再删掉逐页译文（“按段落重建”不会因此失效）、叠加层不再把排版源码印成正文、译文段落不再被挤到页面最右侧、阅读器上下键改为平滑滚动。已经生成过的坏叠加层需要重新翻译或重建一次才会更新。

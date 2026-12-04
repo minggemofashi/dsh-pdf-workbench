@@ -547,7 +547,9 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
             else readerNext()
           } else if (action === 'scrollUp' || action === 'scrollDown') {
             const node = stage === undefined ? null : stage.current
-            if (node !== null) node.scrollBy({ top: action === 'scrollDown' ? 96 : -96, behavior: 'auto' })
+            // Smooth scrolling: the 96px step used to land in one frame, which
+            // read as a hard jump on a tall page.
+            if (node !== null) node.scrollBy({ top: action === 'scrollDown' ? 96 : -96, behavior: 'smooth' })
           } else if (action === 'zoomIn') readerZoom(1.2)
           else if (action === 'zoomOut') readerZoom(1 / 1.2)
           else if (action === 'fitWidth') readerFit()

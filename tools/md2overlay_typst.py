@@ -23,6 +23,7 @@ from latex_to_typst import convert_latex
 from md2tex import cjk_font, sanitize_display_math
 from overlay_layout import (
     align_name,
+    assert_no_source_leak,
     baseline_of,
     body_of,
     inline_formula,
@@ -223,9 +224,12 @@ def build_page(adjustments):
                 content,
             )
             if align == "center":
-                inner = "align(center)[%s]" % paragraph
+                # Code-mode argument, not a content block: inside `[...]` Typst
+                # is in markup mode, so the leading `par(` of the paragraph
+                # would be printed as text instead of called.
+                inner = "align(center, %s)" % paragraph
             elif align == "right":
-                inner = "align(right)[%s]" % paragraph
+                inner = "align(right, %s)" % paragraph
             else:
                 inner = paragraph
         parts.append("#place(dx: %.2fpt, dy: %.2fpt, block(width: %.2fpt, %s))" % (x_pt, y_pt, w_pt, inner))
@@ -302,6 +306,8 @@ try:
         document, placed = build_page(applied)
         pdf_path = compile_page(document, work, out_path)
         measured = measure_page(pdf_path, placed)
+    # Check the compiled page before it replaces a good overlay.
+    assert_no_source_leak(pdf_path)
     os.replace(pdf_path, out_path)
     write_layout(placed, measured, layout_target(blocks_path, out_path),
                  page_width, page_height, font_pt)

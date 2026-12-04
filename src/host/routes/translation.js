@@ -23,6 +23,52 @@ import { PREFIX } from '../contracts.js'
 import { imageBytesOf } from './covers.js'
 
 /**
+ * Everything the rebuild buttons can read back without a model call. Layout
+ * records are tiny but keep the reader's overlay a text layer instead of a
+ * bitmap, so a cleanup must leave them in place too.
+ */
+const KEPT_PAGE_CACHE = /^page-\d+\.(?:md|blocks\.json|layout\.json)$/
+
+/**
+ * Sweep one translation cache root (`<root>/<book>/<chapter>/…`) and delete
+ * everything except the per-page translation files. Empty book/chapter folders
+ * are removed; a `.migrated-from-global` marker survives because it sits next
+ * to the chapters and is not a cache file.
+ *
+ * @param {string} root - a library's `.pdfdesk/translation` or the legacy root.
+ * @returns {Promise<number>} how many entries were deleted.
+ */
+async function pruneTranslationRoot(root) {
+  let removed = 0
+  const discard = async target => {
+    if (await rm(target, { recursive: true, force: true }).then(() => true, () => false)) removed += 1
+  }
+  for (const book of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    const bookPath = join(root, book.name)
+    if (!book.isDirectory()) {
+      await discard(bookPath)
+      continue
+    }
+    for (const chapter of await readdir(bookPath, { withFileTypes: true }).catch(() => [])) {
+      const chapterPath = join(bookPath, chapter.name)
+      if (!chapter.isDirectory()) {
+        // The migration marker is bookkeeping, not a cache: keep it so a later
+        // start does not try to migrate this book a second time.
+        if (chapter.name !== '.migrated-from-global') await discard(chapterPath)
+        continue
+      }
+      for (const file of await readdir(chapterPath, { withFileTypes: true }).catch(() => [])) {
+        if (file.isFile() && KEPT_PAGE_CACHE.test(file.name)) continue
+        await discard(join(chapterPath, file.name))
+      }
+      if ((await readdir(chapterPath).catch(() => [])).length === 0) await discard(chapterPath)
+    }
+    if ((await readdir(bookPath).catch(() => [])).length === 0) await discard(bookPath)
+  }
+  return removed
+}
+
+/**
  * @param {object} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
@@ -52,36 +98,38 @@ export function createTranslationRoutes(context) {
           let removed = 0
           let skipped = 0
           // Every registered library owns its own cache now; the legacy global
-          // folder is still cleared so a pre-migration leftover cannot linger.
-          const roots = []
+          // folder is still swept so a pre-migration leftover cannot linger.
+          // The per-page text is NOT unimportant: 「按段落重建」and「重建叠加层」
+          // read it back without paying for translation again, so the cleanup
+          // keeps page-NNN.md/.blocks.json/.layout.json and drops only job
+          // records, render scratch files and other rebuildable leftovers.
+          const cacheRoots = []
           const listed = libraries === undefined ? { items: [] } : await libraries.list()
           for (const item of Array.isArray(listed.items) ? listed.items : []) {
             if (item !== null && typeof item === 'object' && typeof item.libraryDir === 'string' && item.libraryDir !== '') {
-              roots.push(translationRoot(item))
+              cacheRoots.push(translationRoot(item))
             }
           }
-          roots.push(legacyTranslationRoot(config.dataDir))
-          roots.push(join(config.dataDir, 'translate-jobs'))
-          for (const root of roots) {
-            const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-            for (const entry of entries) {
-              const target = join(root, entry.name)
-              if (entry.isFile() && entry.name.endsWith('.json')) {
-                let running = false
-                try {
-                  const state = JSON.parse(await readFile(target, 'utf8'))
-                  running = state !== null && typeof state === 'object' && state.status === 'running'
-                } catch {
-                  running = false
-                }
-                if (running) {
-                  skipped += 1
-                  continue
-                }
+          cacheRoots.push(legacyTranslationRoot(config.dataDir))
+          for (const root of cacheRoots) removed += await pruneTranslationRoot(root)
+          const jobRoot = join(config.dataDir, 'translate-jobs')
+          for (const entry of await readdir(jobRoot, { withFileTypes: true }).catch(() => [])) {
+            const target = join(jobRoot, entry.name)
+            if (entry.isFile() && entry.name.endsWith('.json')) {
+              let running = false
+              try {
+                const state = JSON.parse(await readFile(target, 'utf8'))
+                running = state !== null && typeof state === 'object' && state.status === 'running'
+              } catch {
+                running = false
               }
-              await rm(target, { recursive: true, force: true })
-              removed += 1
+              if (running) {
+                skipped += 1
+                continue
+              }
             }
+            await rm(target, { recursive: true, force: true })
+            removed += 1
           }
           // The split panel's thumbnails (240 px) and the double-click preview
           // images (1200 px) are rebuildable too, and this button is the one

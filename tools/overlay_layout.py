@@ -25,11 +25,30 @@ def overlaps_x(left, right):
 
 
 def same_line(first, second):
-    """True when two boxes really share a printed line."""
-    first_top, first_bottom = float(first[1]), float(first[1]) + float(first[3])
-    second_top, second_bottom = float(second[1]), float(second[1]) + float(second[3])
+    """True when two blocks really share a printed line.
+
+    Boxes are tall: a displayed formula makes the following paragraph's bbox
+    overlap the previous line even though they are different lines, and the old
+    "vertical overlap" test then pushed that paragraph to the right edge. When
+    both blocks carry `firstBaseline` (written by `pdf_blocks`), compare those
+    within half the smaller block height; a wide neighbour is a paragraph or a
+    display formula spanning the column, never a box sitting beside this one.
+    Blocks without the field fall back to the old overlap test.
+    """
+    first_box = first.get("bbox") or [0, 0, 1, 1]
+    second_box = second.get("bbox") or [0, 0, 1, 1]
+    first_baseline = first.get("firstBaseline")
+    second_baseline = second.get("firstBaseline")
+    if first_baseline is not None and second_baseline is not None \
+            and float(first_baseline) > 0 and float(second_baseline) > 0:
+        if float(second_box[2]) >= 0.5:
+            return False
+        tolerance = 0.5 * min(float(first_box[3]), float(second_box[3]))
+        return abs(float(first_baseline) - float(second_baseline)) <= tolerance
+    first_top, first_bottom = float(first_box[1]), float(first_box[1]) + float(first_box[3])
+    second_top, second_bottom = float(second_box[1]), float(second_box[1]) + float(second_box[3])
     overlap = min(first_bottom, second_bottom) - max(first_top, second_top)
-    return overlap > 0.5 * min(float(first[3]), float(second[3]))
+    return overlap > 0.5 * min(float(first_box[3]), float(second_box[3]))
 
 
 def room_below(block, blocks, page_height, font_pt):
@@ -57,7 +76,7 @@ def room_right(block, blocks):
         if other is block:
             continue
         other_box = other.get("bbox") or [0, 0, 1, 1]
-        if not same_line(block.get("bbox") or [0, 0, 1, 1], other_box):
+        if not same_line(block, other):
             continue
         start = float(other_box[0])
         if start > right + 0.005:
@@ -80,7 +99,7 @@ def start_x(block, blocks):
         if other is block:
             continue
         other_box = other.get("bbox") or [0, 0, 1, 1]
-        if not same_line(block.get("bbox") or [0, 0, 1, 1], other_box):
+        if not same_line(block, other):
             continue
         other_left, other_right = float(other_box[0]), float(other_box[0]) + float(other_box[2])
         if other_left < x - 0.002 and other_right > x + 0.01:
@@ -283,6 +302,23 @@ def plan_adjustments(placed, measured, font_pt, min_pt):
         if adjustment:
             adjustments[entry["id"]] = adjustment
     return adjustments
+
+
+def assert_no_source_leak(pdf_path):
+    """Fail the page when engine source ended up as printed text.
+
+    A call written inside a content block (`align(center)[par(…)[…]]`) is markup
+    in Typst, so it is typeset instead of run. This guard turns that class of
+    mistake into a loud failure instead of a polluted overlay.
+    """
+    document = fitz.open(pdf_path)
+    try:
+        text = "\n".join(page.get_text("text") for page in document)
+    finally:
+        document.close()
+    for needle in ("par(", "#place("):
+        if needle in text:
+            raise SystemExit("overlay printed engine source (%r); refusing to write %s" % (needle, pdf_path))
 
 
 def write_layout(placed, measured, target, page_width, page_height, font_pt):
