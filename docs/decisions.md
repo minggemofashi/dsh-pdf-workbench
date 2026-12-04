@@ -762,3 +762,16 @@ PoC 由 4 项调整为 5 项（新增"几何重建"与"TOC 章名"），工期�
 - 语录越长越整洁：列表自己滚，设置页不再被撑成表单页。
 - 番茄钟的「阅读」不再依赖本插件组件是否挂载在当前页面：宿主 file 预览看到的同一章 PDF 也算在读。
 - 已知留白：右栏收起或浮动面板时不记；关闭 PDF 后仍靠 120 秒 TTL（DEC-0023 §阅读心跳 3）。
+
+## DEC-0025 · 章节会话必须由插件自己组合 agent preset 并挂进 Workspace（2026-12-04）
+
+**背景。** 共享前缀（隐藏基础会话 + 按模式 fork）在真机上从没跑通过。2026-12-04 复现：Serre表示论 c03 的基础会话被要求读 `text.md` 只回 READY，实际只有 2 个工具，连调 5 次 `load_workspace_dependencies {}` 后回「本会话没有提供读文件或执行命令的工具」，`turn/end` 仍是 completed，于是被记成有效基础会话；当天新建的答疑分支就从这条坏前缀分出，既没有工具也不在任何 Workspace 里（侧栏「未分组」）。
+
+**决定。**
+
+1. **preset 由插件组合，不靠默认值**：DSH 的 `ctx.agents.create` 只在调用方给 `meta.agentPreset` 且在 `setup` 里 `agentPresets.mount()` 时才组合 preset；不给就是「preset-free 组合」，模型只看得到全局注册的工具（`load_workspace_dependencies`、`music_control`），`read` / `pwsh` / `edit` 全没有。章节会话一律走 `chapterComposition()`，用部署默认 preset（与网页新会话同一个：`agentPresets.resolve()`）。
+2. **分支要挂 Workspace**：侧栏按 Workspace 的 `sessionIds` 分组，不属于任何 Workspace 的会话进「未分组」。分支建好后 `attachToWorkspace()` 挂到 `libraryDir` 所属 Workspace（`workspaceRegistry.resolveByPath` + `Workspace.attachSession`），这是 DSH 自己的 fork 命令也会做的一步。
+3. **映射升版即失效**：`CHAPTER_SESSIONS_FORMAT` 2 → 3，旧 `sessions.json` 视为失效、移入 `cache/.stale/`，下次点该章自动重建。
+4. **没有 preset 注册表的组合保持旧行为**：SDK / headless 里 `ctx.get('agentPresets')` 为空，`chapterComposition()` 返回 null，不写 `meta.agentPreset`、不给 `setup`。
+
+**后果。** 新建的提取 / 答疑 / 习题 / 导读会话与普通网页会话同一套工具与 persona，并留在书库的工作区分组里；坏缓存自动重建。已知留白：「读完」判据仍是「有没有一条成功的 tool/result」（`base-session.js`），本轮没有收紧；已污染的旧会话不自动归档，由用户手动归档。

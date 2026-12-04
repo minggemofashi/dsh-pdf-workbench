@@ -536,6 +536,11 @@ export function apply(ctx, rawConfig) {
       agents: ctx.get('agents'),
       query: ctx.get('sessionQuery'),
       workspace: ctx.get('workspaceRegistry'),
+      // A session created without a preset runs preset-free: only the globally
+      // registered tools reach the model, so the hidden base session cannot
+      // open its own chapter file. The registry is the only source of a
+      // composition, and its default is the preset a Web conversation gets.
+      presets: ctx.get('agentPresets'),
       // The hidden chapter-reading base session needs a model like any other
       // session; it runs on the deployment default and never changes it.
       agentOptions: () => resolveChoice(null),

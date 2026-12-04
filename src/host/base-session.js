@@ -85,9 +85,55 @@ export function baseReadPrompt(input) {
 }
 
 /**
+ * The Agent composition every chapter session runs under.
+ *
+ * DSH composes an agent preset only when the Agent's creator mounts one:
+ * `ctx.agents.create` without `meta.agentPreset` and a `setup` that calls
+ * `agentPresets.mount` produces a preset-free Agent whose tool catalog holds
+ * only the globally registered tools — no `read`, no shell, no editor. The
+ * hidden base session created that way could not open its own chapter file and
+ * answered with a refusal, and every branch forked from it inherited the same
+ * blindness (only `load_workspace_dependencies` and `music_control` were
+ * callable). Compositions without a preset registry (SDK / headless) keep the
+ * old behaviour: nothing to mount, nothing recorded.
+ * @param {object | undefined} presets - `ctx.get('agentPresets')`.
+ * @returns {Promise<{ agentPreset: string, setup: (agentCtx: object) => Promise<void> } | null>} the composition, or null.
+ */
+export async function chapterComposition(presets) {
+  if (presets === undefined || presets === null
+    || typeof presets.resolve !== 'function' || typeof presets.mount !== 'function') return null
+  const preset = await presets.resolve()
+  const agentPreset = preset !== null && typeof preset === 'object' ? preset.id : ''
+  if (typeof agentPreset !== 'string' || agentPreset === '') return null
+  return {
+    agentPreset,
+    setup: async agentCtx => { await presets.mount(agentCtx, agentPreset) },
+  }
+}
+
+/**
+ * Put a branch session into the Workspace that owns its directory. The sidebar
+ * groups Sessions by Workspace membership, so a session created straight
+ * through the Agent service — without the workspace attach the session
+ * controller does — is listed under 未分组 even though its cwd is the library.
+ * @param {object | undefined} registry - `ctx.get('workspaceRegistry')`.
+ * @param {string} directory - the session's directory.
+ * @param {string} sessionId - the branch session.
+ * @returns {Promise<boolean>} whether a Workspace took it.
+ */
+export async function attachToWorkspace(registry, directory, sessionId) {
+  if (registry === undefined || registry === null || typeof registry.resolveByPath !== 'function') return false
+  const workspace = await registry.resolveByPath(directory)
+  if (workspace === undefined || workspace === null || typeof workspace.attachSession !== 'function') return false
+  await workspace.attachSession(sessionId)
+  return true
+}
+
+/**
  * Prepare (or reuse) the hidden base session of one chapter.
  * @param {{
- *   agents: object, workspace?: object, libraryDir: string, book: string, code: string,
+ *   agents: object, workspace?: object, sessionQuery?: object, presets?: object,
+ *   libraryDir: string, book: string, code: string,
  *   cwd: string, pdf: { size: number, mtimeMs: number }, textPath: string,
  *   createMessage: (text: string) => object, newId: () => string,
  *   archive?: (id: string) => Promise<void>, bookTitle?: string, chapterTitle?: string,
@@ -112,8 +158,17 @@ export async function ensureBaseSession(options) {
     // would inherit that error instead of the chapter. Refuse before creating.
     throw Object.assign(new Error('基础会话缺少默认模型（provider/model）'), { code: 'no-model' })
   }
+  const composition = await chapterComposition(options.presets)
   const id = options.newId()
-  const handle = await agents.create({ sessionId: id, meta: { cwd: options.cwd }, agentOptions })
+  const handle = await agents.create({
+    sessionId: id,
+    meta: {
+      cwd: options.cwd,
+      ...(composition === null ? {} : { agentPreset: composition.agentPreset }),
+    },
+    agentOptions,
+    ...(composition === null ? {} : { setup: composition.setup }),
+  })
   const agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
   const archive = typeof options.archive === 'function'
     ? options.archive
@@ -181,7 +236,8 @@ export async function ensureBaseSession(options) {
 /**
  * The session one mode should talk in: its existing branch, or a fresh seeded
  * fork of the base at the recorded boundary.
- * @param {{ agents: object, sessionQuery: object, libraryDir: string, book: string, code: string,
+ * @param {{ agents: object, sessionQuery: object, workspace?: object, presets?: object,
+ *   libraryDir: string, book: string, code: string,
  *   cwd: string, manifest: object, mode: string, newId: () => string }} options - the services and the chapter map.
  * @returns {Promise<{ manifest: object, sessionId: string, created: boolean }>} the selected branch.
  */
@@ -200,13 +256,20 @@ export async function ensureBranchSession(options) {
   const boundary = ends.length === 0 ? manifest.base.atSeq : Math.max(...ends.map(event => Number(event.seq)))
   const prefix = events.filter(event => Number(event.seq) <= boundary)
   if (prefix.length === 0) throw Object.assign(new Error('基础会话日志为空'), { code: 'no-seed' })
+  const composition = await chapterComposition(options.presets)
   const sessionId = options.newId()
   await agents.create({
     sessionId,
     seed: prefix,
     inheritedEventCount: prefix.length,
-    meta: { cwd: options.cwd, isSeeded: true },
+    meta: {
+      cwd: options.cwd,
+      isSeeded: true,
+      ...(composition === null ? {} : { agentPreset: composition.agentPreset }),
+    },
+    ...(composition === null ? {} : { setup: composition.setup }),
   })
+  await attachToWorkspace(options.workspace, options.cwd, sessionId)
   const next = withBranchSession(manifest, mode, sessionId)
   await writeChapterSessions(libraryDir, book, code, next)
   return { manifest: next, sessionId, created: true }

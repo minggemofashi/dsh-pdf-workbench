@@ -14,12 +14,13 @@ import { join } from 'node:path'
 export const SESSION_MODES = ['general', 'extract', 'qa', 'exercise']
 
 /**
- * Layout of `sessions.json`. Version 2 means "the base actually read the
- * chapter": maps written before the base got a model and a text path point at
- * sessions whose log is an error turn, so they must be rebuilt instead of
- * reused. Bumping this rebuilds every chapter once, then the old ones stay gone.
+ * Layout of `sessions.json`. Version 3 means "the base and its branches ran
+ * under an agent preset". Version 2 maps point at sessions created before the
+ * Host composed one: those sessions had no file or shell tools, so their base
+ * turn answered with a refusal and every branch inherited that empty prefix.
+ * Bumping this rebuilds every chapter once, then the old ones stay gone.
  */
-export const CHAPTER_SESSIONS_FORMAT = 2
+export const CHAPTER_SESSIONS_FORMAT = 3
 
 /**
  * Where one chapter's session map lives.

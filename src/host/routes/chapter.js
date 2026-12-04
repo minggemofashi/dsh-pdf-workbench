@@ -247,6 +247,7 @@ export function createChapterRoutes(context) {
             agents: services.agents,
             workspace: services.workspace,
             sessionQuery: services.query,
+            presets: services.presets,
             libraryDir: library.libraryDir,
             book,
             code,
@@ -270,6 +271,8 @@ export function createChapterRoutes(context) {
             branch = await ensureBranchSession({
               agents: services.agents,
               sessionQuery: services.query,
+              presets: services.presets,
+              workspace: services.workspace,
               libraryDir: library.libraryDir,
               book,
               code,
