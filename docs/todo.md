@@ -1817,6 +1817,8 @@
 
 ### N-6 · 新增「新建拆分对话」按钮
 
+- **状态（2026-12-04）**：待用户验收（`startSplitSession({fresh:true})` + 书库第三个按钮，中英文案已加、快照已更新）。
+
 - 现状：`src/client/features/shelf/libraries.js:368-372` → `src/client/features/sessions/panel.js:54-59` → `readStoredSplitSession`（每库只存一个指针）→ 有则 `openHostSession`，没有才建；无「另起」。
 - 修复：`startSplitSession(options)` 加 `fresh` 跳过重开分支（`panel.js:78-106`）；书库卡同一行加第三个按钮「新建拆分对话」（zh `locale.js:76` / en `:1469`）；`use-workbench.js:1320` 旁加 `onSplitNew`；并让 `findReusableBlank`（`features/sessions/create.js:213-227`）排除拆分会话 id。
 - 验收：同一书库连点两次「新建拆分对话」，得到两条独立会话，标题/指针正确。

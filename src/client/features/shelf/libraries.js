@@ -31,7 +31,7 @@ import { SplitStart } from '../split/start.js'
     /**
      * The library page: choose/add/switch libraries, read the format manual, and
      * start a split conversation with the toolkit already in the library.
-     * @param {{ libraries: object[], activeId: string, busy: boolean, error: string, libraryDir: string, sample: object | null, sampleBusy: boolean, onUse: Function, onRemove: Function, onAdd: Function, onPick: Function, onSplit: Function, onLoadSample: Function }} props - libraries and handlers.
+     * @param {{ libraries: object[], activeId: string, busy: boolean, error: string, libraryDir: string, sample: object | null, sampleBusy: boolean, onUse: Function, onRemove: Function, onAdd: Function, onPick: Function, onSplit: Function, onSplitNew: Function, onLoadSample: Function }} props - libraries and handlers.
      * @returns {import('react').ReactElement} the page.
      */
     /**
@@ -370,6 +370,11 @@ import { SplitStart } from '../split/start.js'
               disabled: busy || props.workspaceLabel === '',
               onClick: props.onSplit,
             }, busy ? format('libraryBusy') : format('splitToolStart')),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small',
+              disabled: busy || props.workspaceLabel === '',
+              onClick: props.onSplitNew,
+            }, format('splitToolNew')),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small',
               disabled: busy,

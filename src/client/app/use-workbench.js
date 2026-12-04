@@ -1319,6 +1319,7 @@ import { setSettingsHandler } from './settings-request.js'
           onAdd: addLibrary,
           onPick: pickLibraryDir,
           onSplit: startSplitSession,
+          onSplitNew: () => startSplitSession({ fresh: true }),
           onSplitBook: book => setSplitBook(book),
           onImportPdf: () => pdfInput.current?.click(),
           books,

@@ -142,3 +142,19 @@
 - N-6（新建拆分对话按钮）、N-7（拆书命名与作用域）未开始。
 - N-8②（绘制队列）、N-8⑤（量槽收敛）按上面的理由留待真机验证后另开。
 - 真机验收清单见本节各条「未覆盖」；M2 的「＋答疑」验收仍未做。
+
+## T-20261204-N6 · 书库页新增「新建拆分对话」
+
+- 入口：书库 → 拆分工具卡（`src/client/features/shelf/libraries.js:368` 起第三个按钮）；`startSplitSession`（`src/client/features/sessions/panel.js:54`）。
+- 原因：原来只有「打开拆分会话」，每次点击都读每库唯一的 localStorage 指针并重开同一个会话（`split/session.js` 的 `readStoredSplitSession`），没有“另起一条”的入口；用户要并行处理两本书/两种拆法时只能覆盖旧会话。
+- 修复：`startSplitSession(options)` 新增 `options.fresh === true`，为真时跳过“可复用则重开”分支，直接新建会话并写入新指针；`use-workbench.js:1322` 新增 `onSplitNew`；书库卡同一行加第三个按钮「新建拆分对话」（中 `locale.js:76` / 英 `:1476`）。旧会话不在 UI 里消失（会话列表照常可点），但该库的“打开拆分会话”指针改指新会话——这是每库一个指针的既有语义。章节「新建」继续通过 `storedSplitSessionIds()` 排除所有拆分会话，空白拆分会话不会被章节领走（已有单元测试覆盖该行为，本单元未改）。
+- 契约：locale 新增一键 `splitToolNew`（zh/en 各 1），`scripts/arch-snapshot.mjs --write` 更新：zh 1397→**1398**、en 1395→**1396**；未改存储键、路由、事件。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（1665.1 KB）；`node test/client-build.test.mjs` → 0；`.dsh-scratch/split-session-reuse-test.mjs` → `SPLIT SESSION REUSE OK`（新增 fresh 跳过重开、按钮接线、中英文案、章节仍排除拆分 id 四组断言；顺带把两条构建产物引号断言改成兼容写法）；`scripts/arch-snapshot.mjs` → 0；`check-routes` / `check-keys` / `check-deps` → 0；仓库 `test/*.mjs` 42/42 → 0。
+- 风险：真机手测——同一书库连点两次「新建拆分对话」应得到两条独立会话、各自提示词都在、指针指向第二条；再点「打开拆分会话」应打开第二条；会话标题由 DSH 生成，插件不另设标题。`libBusy` 期间按钮禁用，连点仍只建一条。
+- 用户可见：书库页多了一个「新建拆分对话」按钮，可以同时开多条拆分会话，不必覆盖上一条。
+
+## 附：本批之后仍待做（更新）
+
+- N-7（拆书命名与作用域）未开始。
+- N-8②（绘制队列）、N-8⑤（量槽收敛）按上面的理由留待真机验证后另开。
+- 真机验收清单见本节各条「未覆盖」；M2 的「＋答疑」验收仍未做。

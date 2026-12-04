@@ -51,8 +51,12 @@ import { trace } from '../../shared/trace.js'
         showNotice,
       } = deps
 
-      const startSplitSession = useCallback(async () => {
+      const startSplitSession = useCallback(async options => {
         if (libBusy || catalog === null) return false
+        // 「新建拆分对话」passes `fresh`: the toolbar's first button reopens the
+        // remembered conversation, this one always starts a second, independent
+        // one (each click gets its own pointer; the previous one keeps running).
+        const fresh = options !== null && options !== undefined && options.fresh === true
         setLibBusy(true)
         setLibError('')
         try {
@@ -67,13 +71,15 @@ import { trace } from '../../shared/trace.js'
           const archived = workspaces === null || workspaces.list === undefined
             ? new Set()
             : new Set(workspaces.list.getSnapshot().archivedSessionIds ?? [])
-          const stored = readStoredSplitSession(libraryId)
-          if (splitSessionReusable({ stored, target, list, archived, cwd: dir })) {
-            if (openHostSession(stored.sessionId)) {
-              showNotice(format('splitReopened'))
-              return true
+          if (!fresh) {
+            const stored = readStoredSplitSession(libraryId)
+            if (splitSessionReusable({ stored, target, list, archived, cwd: dir })) {
+              if (openHostSession(stored.sessionId)) {
+                showNotice(format('splitReopened'))
+                return true
+              }
+              clearStoredSplitSession(libraryId)
             }
-            clearStoredSplitSession(libraryId)
           }
           try {
             await request('POST', 'toolkit/install', {})
