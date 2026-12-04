@@ -394,10 +394,11 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             ],
           }),
         (() => {
-          const modelOk = translateModel !== null && translateModel !== undefined && translateModel.images === true
           const missingIds = []
+          // One reminder kind: the typesetting engine, the only step a first run
+          // cannot finish quietly. The translate model is chosen on the AI tab
+          // and no longer appears in the environment checklist.
           if (canRender !== true) missingIds.push('render')
-          if (!modelOk) missingIds.push('model')
           const missing = missingIds.length > 0
           if (guideClosed && !guideForced) return null
           // The checklist reminds once per kind of missing capability, plus
@@ -412,8 +413,6 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
           }
           return h(EnvGuide, {
             envTools,
-            modelOk,
-            modelLabel: modelOk ? `${translateModel.provider} / ${translateModel.model}` : format('envNeedTranslateModel'),
             onClose: () => {
               // “知道了” counts as acknowledged: the same set of problems stays
               // silent on the next launch instead of nagging again.

@@ -82,24 +82,36 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-env-guide > .md-shelf-sub:last-child {
   margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2));
 }
-/* Three lights: read / translate / typeset. A lamp is one row: state dot, name,
-   one line of evidence, and the single action that fixes it.
+/* Two ordered steps: the reading toolkit, then the typesetting engine. Only the
+   first unfinished step carries a primary button; a finished one keeps the ✓
+   and one line of evidence instead of an action.
    The settings card is a Host Modal and therefore portals outside .md-root,
    where the --pdf-* tokens are declared; every colour below carries the
-   matching --dsw-* fallback so the dots and the frame still paint there. */
-.md-env-lights {
-  display: flex; flex-direction: column; gap: 8px;
-  margin: 0 0 12px; padding: 12px;
-  border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+   matching --dsw-* fallback so the numbering and the frame still paint there. */
+.md-env-steps { display: flex; flex-direction: column; margin: 4px 0; padding: 0; list-style: none; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-env-step { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-env-step-no { flex: 0 0 auto; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3)); border-radius: 50%; font-size: 12px; font-weight: 600; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
+.md-env-step-done .md-env-step-no { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 55%, transparent); color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-env-step-main { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.md-env-step-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 600; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-env-step-tag { font-size: 12px; font-weight: 400; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-env-step-text { font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-env-step-progress { font-size: 12px; line-height: 1.6; color: var(--pdf-accent, var(--dsw-alias-brand-primary)); font-variant-numeric: tabular-nums; }
+.md-env-step-note { font-size: 12px; line-height: 1.6; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-env-step-error { font-size: 12px; line-height: 1.6; color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
+.md-env-step > .md-btn { flex: 0 0 auto; align-self: center; }
+/* The manual exit: a Python of your own, the two pip packages, the TeX download
+   and the engine preference, folded away so a first run sees two steps. */
+.md-details.md-manual.md-env-advanced {
+  margin: 8px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2));
   border-radius: 10px;
-  background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
+  background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
 }
-.md-env-lamp { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 1.6; }
-.md-env-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-env-lamp-missing .md-env-dot { background: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
-.md-env-lamp-name { flex: 0 0 auto; font-weight: 600; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-.md-env-lamp-text { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.md-env-lamp > .md-btn { flex: 0 0 auto; }
+.md-env-advanced > .md-details-summary { font-size: 12px; font-weight: 550; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-env-advanced[open] > .md-details-summary { margin-bottom: 8px; }
+.md-env-advanced > .md-settings-row > span:first-child { flex: 1 1 auto; min-width: 0; }
 .md-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .md-modal-body { display: flex; flex-direction: column; gap: 12px; }
 .md-modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -120,7 +132,7 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
 .md-typeset-row { flex-wrap: wrap; justify-content: flex-start; }
 .md-typeset-options { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.md-typeset-options .md-btn[aria-pressed='true'] { background: var(--pdf-accent); border-color: var(--pdf-accent); color: var(--dsw-alias-bg-base); }
+.md-typeset-options .md-btn[aria-pressed='true'] { background: var(--pdf-accent, var(--dsw-alias-brand-primary)); border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-bg-base); }
 .md-book-wizard { display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow: auto; }
 .md-settings-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
 /* Editable style prompts: full width, a few lines tall, vertically resizable. */

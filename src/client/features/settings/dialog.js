@@ -9,7 +9,7 @@ error/hint state. A tab only changes what its own rows show.
  */
 
 import React from 'react'
-import { EngineRow, EnvLights, PipPackagesRow, ToolkitRow, TypesetRow, useEngineStatus, usePipPackages, useToolkitStatus } from '../env/env.js'
+import { EngineRow, EnvSteps, PipPackagesRow, TypesetRow, useEngineStatus, usePipPackages, useToolkitStatus } from '../env/env.js'
 import { ClockPane } from './clock.js'
 import { SplitStart } from '../split/start.js'
 import { DEFAULT_SETTINGS_TAB, SETTINGS_TABS } from './tabs.js'
@@ -28,7 +28,7 @@ import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } fro
 import {
   SHORTCUT_ACTIONS, WORKFLOWS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
   readAiChoice, readAiMode, readImportSplitChoice, readPageCacheLimit, readPrefBool, readShortcutBindings,
-  readStylePrompt, refreshXiaolaiFont, resolvedAiModel, usePaperMode, writeAiChoice, writeAiMode,
+  readStylePrompt, refreshXiaolaiFont, usePaperMode, writeAiChoice, writeAiMode,
   writeImportSplitChoice, writePageCacheLimit, writePrefBool, writeShortcutBindings, writeStylePrompt,
 } from './prefs.js'
 
@@ -203,9 +203,9 @@ import {
       const [aiCatalog, setAiCatalog] = useState(null)
       const [aiCatalogError, setAiCatalogError] = useState('')
       useEffect(() => {
-        // The env tab needs the same inventory: its translate light says whether
-        // an image-capable model is chosen.
-        if ((tab !== 'ai' && tab !== 'env') || aiCatalog !== null) return
+        // Only the AI tab reads this inventory: the environment tab shows the
+        // two installers and leaves the model where it is chosen.
+        if (tab !== 'ai' || aiCatalog !== null) return
         loadAiCatalog()
           .then(value => setAiCatalog(value))
           .catch(error => setAiCatalogError(error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)))
@@ -1157,56 +1157,42 @@ import {
       const env = h(React.Fragment, null,
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('envTitle')),
-          // Three lights first: what each capability needs, and the one action
-          // that fixes the missing piece. The detailed rows below stay as the
-          // manual exit and the per-component status.
-          h(EnvLights, {
-            envTools,
-            toolkit,
-            engine,
-            model: aiCatalog === null ? null : resolvedAiModel(aiCatalog, 'translate'),
-            onOpenAi: () => setTab('ai'),
-          }),
-          h('div', { className: 'md-settings-row' },
-            h('span', null, `${format('envPython')}：${envTools.python ? format('envOn') : format('envOff')}（${format('envPythonSize')}）`),
-            // This button used to be labelled with `envDownload` — it read
-            // "下载 TeX Live（约 5 GB）" and opened python.org. The action that
-            // actually fixes a missing interpreter is the toolkit right below;
-            // the official installer stays as the small, explicit alternative
-            // for people who would rather own their Python.
-            envTools.python ? null : h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              disabled: toolkit.busy === true || toolkit.installing === true,
-              onClick: toolkit.start,
-            }, format('envToolkitInstallSize', {
-              size: toolkit.info !== null && toolkit.info !== undefined && typeof toolkit.info.size === 'string' && toolkit.info.size !== ''
-                ? toolkit.info.size
-                : '63 MB',
-            })),
-            envTools.python ? null : h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
-              onClick: () => openLink(PYTHON_URL),
-            }, `${format('envPromptDownloadPython')}（${format('envPythonSize')}）`)
-          ),
-          // The one-click path: portable Python + PyMuPDF + Pillow. The pip row
-          // below stays as the manual exit for machines where it cannot run.
-          h(ToolkitRow, { state: toolkit }),
-          // The two pip packages every bundled tool needs (split, text, raster,
-          // overlay): one click into the Python already on PATH.
-          h(PipPackagesRow, { state: pipPackages, onInstallToolkit: toolkit.start }),
-          h('div', { className: 'md-settings-row' },
-            h('span', null, `${format('envTex')}：${envTools.tex ? format('envOn') : format('envOff')}（${format('envTexSize')}）`),
-            envTools.tex ? null : h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: () => openLink(TEXLIVE_URL) }, format('envDownload'))
-          ),
-          h(EngineRow, { state: engine }),
-          h(TypesetRow, { state: engine }),
-          h('p', { className: 'md-shelf-sub' }, format('envImpact')),
-          h('div', { className: 'md-settings-row' },
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: props.onOpenEnvGuide,
-            }, format('envGuideReopen'))),
-          h('p', { className: 'md-shelf-sub' }, format('envGuideReopenHint'))
+          h('p', { className: 'md-shelf-sub' }, format('envStepsHint')),
+          // Two ordered steps: one primary action for the first gap, a ✓ and a
+          // summary for whatever is already installed.
+          h(EnvSteps, { envTools, toolkit, engine }),
+          h('p', { className: 'md-shelf-sub' }, format('envStepsFoot')),
+          // Everything else is the manual exit, folded away so a first run sees
+          // two steps instead of a row of five buttons.
+          h('details', { className: 'md-details md-manual md-env-advanced' },
+            h('summary', { className: 'md-details-summary' }, format('envAdvanced')),
+            h('div', { className: 'md-settings-row' },
+              h('span', null, `${format('envPython')}：${envTools.python ? format('envOn') : format('envOff')}（${format('envPythonSize')}）`),
+              // Step 1 installs this by itself; the official installer stays for
+              // people who would rather own their Python.
+              envTools.python ? null : h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+                onClick: () => openLink(PYTHON_URL),
+              }, `${format('envPromptDownloadPython')}（${format('envPythonSize')}）`)
+            ),
+            // The two pip packages every bundled tool needs (split, text,
+            // raster, overlay): one click into the Python already on PATH.
+            h(PipPackagesRow, { state: pipPackages, onInstallToolkit: toolkit.start }),
+            h('div', { className: 'md-settings-row' },
+              h('span', null, `${format('envTex')}：${envTools.tex ? format('envOn') : format('envOff')}（${format('envTexSize')}）`),
+              envTools.tex ? null : h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: () => openLink(TEXLIVE_URL) }, format('envDownload'))
+            ),
+            h(EngineRow, { state: engine }),
+            h(TypesetRow, { state: engine }),
+            h('p', { className: 'md-shelf-sub' }, format('envImpact')),
+            h('div', { className: 'md-settings-row' },
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                onClick: props.onOpenEnvGuide,
+              }, format('envGuideReopen'))
+            ),
+            h('p', { className: 'md-shelf-sub' }, format('envGuideReopenHint'))
+          )
         )
       )
       // A prefilled GitHub issue: version + system only, never files or local

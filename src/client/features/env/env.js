@@ -12,20 +12,23 @@ import React from 'react'
 import { request } from '../../shared/api.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
 import { format, translate } from '../../shared/locale.js'
-import { TEXLIVE_URL } from '../../shared/links.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 
     /**
-     * First-run environment guide (A): one checklist of what the plugin needs,
-     * with the state of each item and a jump to the fix. Shown once per kind of
-     * missing capability; the settings page can bring it back.
+     * First-run environment guide (A): the same two steps the settings page
+     * shows, with a jump to the one place that installs them. Shown once per
+     * kind of missing capability; the settings page can bring it back.
      * @param {{ envTools: object, onClose: Function, onOpenSettings: Function }} props - environment and actions.
      * @returns {import('react').ReactElement} the dialog.
      */
     function EnvGuide(props) {
       const [engine, setEngine] = useState(null)
+      // The guide speaks about the same two steps as the settings page, so it
+      // asks the toolkit route itself instead of guessing from Python on PATH.
+      const [toolkit, setToolkit] = useState(null)
       useEffect(() => {
         void request('GET', 'engine').then(setEngine).catch(() => setEngine({ engine: '', source: 'missing' }))
+        void request('GET', 'toolkit').then(setToolkit).catch(() => setToolkit({ ready: false }))
       }, [])
       const row = (label, ok, hint, action) => h('div', {
         className: `md-settings-row md-env-row ${ok ? 'md-env-row-ok' : 'md-env-row-missing'}`,
@@ -33,42 +36,28 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         h('span', null, `${ok ? '✓' : '✗'} ${label}`),
         h('span', { className: 'md-shelf-sub' }, hint),
         action === null ? null : action)
-      const openLink = url => {
-        try {
-          window.open(url, '_blank', 'noopener')
-        } catch {
-          // popup blocked
-        }
-      }
+      const typst = engine !== null && engine.engine === 'typst'
+      const tex = props.envTools.tex === true
+      const toolkitOk = toolkit !== null && toolkit.ready === true
+      const engineName = typst
+        ? format('envEngineTypst', { version: engine.version === '' ? '?' : engine.version })
+        : tex ? format('envLampTex') : format('envLampNone')
+      // The guide points at Settings → 环境 instead of downloading things itself:
+      // one installer, one place, and no second button to get wrong.
+      const jump = h(KitButton, {
+        type: 'button', className: 'md-btn md-btn-small',
+        onClick: props.onOpenSettings,
+      }, format('envGuideSettings'))
       return h(KitModal, {
         title: format('envGuideTitle'),
         className: 'md-env-guide-modal',
         onClose: props.onClose,
         children: h('div', { className: 'md-env-guide' },
           h('p', { className: 'md-shelf-sub' }, format('envGuideIntro')),
-          row(format('envPython'), props.envTools.python === true,
-            `${format('envPythonSize')} · ${format('envGuideWhyPython')}`,
-            props.envTools.python === true ? null : h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: () => openLink('https://www.python.org/downloads/windows/'),
-            }, format('envDownload'))),
-          row(format('envTex'), props.envTools.tex === true,
-            `${format('envTexSize')} · ${format('envGuideWhyTex')}`,
-            props.envTools.tex === true ? null : h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: () => openLink(TEXLIVE_URL),
-            }, format('envDownload'))),
-          row(format('envEngine'), engine !== null && engine.engine === 'typst',
-            `${engine === null ? '…' : engine.engine === 'typst'
-              ? format('envEngineTypst', { version: engine.version === '' ? '?' : engine.version })
-              : format('envEngineMissing')} · ${format('envGuideWhyTypst')}`,
-            null),
-          row(format('aiModels'), props.modelOk === true,
-            `${props.modelLabel} · ${format('envGuideWhyModel')}`,
-            props.modelOk === true ? null : h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: props.onOpenSettings,
-            }, format('envGuideSettings'))),
+          row(format('envToolkit'), toolkitOk,
+            format('envToolkitHint'), toolkitOk ? null : jump),
+          row(format('envEngine'), typst || tex, engineName, typst || tex ? null : jump),
+          h('p', { className: 'md-shelf-sub' }, format('envGuideReadFree')),
           h('p', { className: 'md-shelf-sub' }, format('envGuideAlways'))),
         footer: [
           h(KitButton, { key: 'never', variant: 'outline', onClick: props.onNever }, format('envGuideNever')),
@@ -78,8 +67,8 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * Live typesetting-engine status, shared by the settings row and the three
-     * lights so one screen probes once instead of once per component (DEC-0013).
+     * Live typesetting-engine status, shared by the settings rows and the two
+     * steps so one screen probes once instead of once per component (DEC-0013).
      * @returns {{ info: object | null, engine: string, typst: boolean, version: string, busy: boolean, note: string, error: string, install: Function, reload: Function }} the state.
      */
     function useEngineStatus() {
@@ -468,74 +457,131 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * Three lights for the environment tab: what reading, translation and
-     * typesetting need, and the one action that fixes the missing piece. Reading
-     * is always on — the reader is pdf.js in the bundle and installs nothing.
-     * @param {{ envTools: object, toolkit: object, engine: object, model: object | null, onOpenAi: Function }} props - the states and where to send the user.
+     * The environment tab as two ordered steps: the reading toolkit, then the
+     * typesetting engine. Only the first unfinished step gets the primary
+     * button; once a step is done it keeps a ✓ and a summary instead of an
+     * action, so a first run sees one thing to click instead of five.
+     *
+     * Everything the steps do not need (a Python of your own, the two pip
+     * packages, the TeX download, the engine preference) lives in the folded
+     * block the settings page draws below this list.
+     * @param {{ envTools: object, toolkit: object, engine: object }} props - the states of the three sources.
      * @returns {import('react').ReactElement} the block.
      */
-    function EnvLights(props) {
-      const envTools = props.envTools === undefined ? {} : props.envTools
-      const toolkit = props.toolkit
-      const engine = props.engine
-      const model = props.model === undefined ? null : props.model
-      const typst = engine !== null && engine !== undefined && engine.typst === true
+    function EnvSteps(props) {
+      const envTools = props.envTools === undefined || props.envTools === null ? {} : props.envTools
+      const toolkit = props.toolkit === undefined ? null : props.toolkit
+      const engine = props.engine === undefined ? null : props.engine
+      const toolkitInfo = toolkit === null || toolkit.info === undefined ? null : toolkit.info
+      const engineInfo = engine === null || engine.info === undefined ? null : engine.info
+      const toolkitDone = toolkit !== null && toolkit.ready === true
+      const installing = toolkit !== null && toolkit.installing === true
+      const typst = engine !== null && engine.typst === true
       const tex = envTools.tex === true
-      const typesetOk = typst || tex
-      const modelOk = model !== null && model.images === true
-      const toolkitOk = toolkit !== null && toolkit !== undefined && toolkit.ready === true
-      const installing = toolkit !== null && toolkit !== undefined && toolkit.installing === true
-      const translateOk = toolkitOk && typesetOk && modelOk
-      const engineLabel = typst
-        ? format('envLampTypst', { version: engine.version === '' ? '?' : engine.version })
-        : tex ? format('envLampTex') : format('envLampNone')
-      const toolkitLabel = toolkitOk
-        ? format('envLampToolkit', { python: toolkit.info === null || toolkit.info === undefined || toolkit.info.python === '' ? '?' : toolkit.info.python })
-        : installing ? toolkitProgressText(toolkit) : format('envLampMissingToolkit')
-      const modelLabel = modelOk ? `${model.provider} / ${model.model}` : format('envLampMissingModel')
-      const missing = []
-      if (!toolkitOk) missing.push(installing ? toolkitLabel : format('envLampMissingToolkit'))
-      if (!typesetOk) missing.push(format('envLampMissingEngine'))
-      if (!modelOk) missing.push(format('envLampMissingModel'))
-      const lamp = (key, ok, name, text, action) => h('div', {
-        key,
-        className: `md-env-lamp${ok ? '' : ' md-env-lamp-missing'}`,
+      const engineDone = typst || tex
+      const size = toolkitInfo !== null && typeof toolkitInfo.size === 'string' && toolkitInfo.size !== ''
+        ? toolkitInfo.size
+        : '63 MB'
+      // The engine downloads now but the Host picks it up at start-up, so a
+      // finished download is "install done, restart owed" rather than a ✓ —
+      // unless the engine is pinned by MATH_DESK_ENGINE, where a restart would
+      // change nothing.
+      const restartNeeded = !engineDone && engineInfo !== null && engineInfo.installed === true
+        && engineInfo.source !== 'forced'
+      const preference = engineInfo === null || !['auto', 'latex', 'typst'].includes(engineInfo.preference)
+        ? 'auto'
+        : engineInfo.preference
+      const preferenceLabel = format(preference === 'typst'
+        ? 'settingsTypesetTypst'
+        : preference === 'latex' ? 'settingsTypesetLatex' : 'settingsTypesetAuto')
+      const toolkitText = toolkitDone
+        ? (toolkitInfo === null
+          ? format('envStepDone')
+          : format('envToolkitReady', {
+            python: toolkitInfo.python === '' || toolkitInfo.python === undefined ? '?' : toolkitInfo.python,
+            pymupdf: toolkitInfo.pymupdf === '' || toolkitInfo.pymupdf === undefined ? '?' : toolkitInfo.pymupdf,
+            pillow: toolkitInfo.pillow === '' || toolkitInfo.pillow === undefined ? '?' : toolkitInfo.pillow,
+          }))
+        : format('envStepToolkitBody')
+      const engineText = engineDone
+        ? `${typst
+          ? format('envLampTypst', { version: engine.version === '' ? '?' : engine.version })
+          : format('envLampTex')} · ${preferenceLabel}`
+        : format('envStepEngineBody')
+      // Between the click and the first poll that reports `installing`, say what
+      // is about to happen instead of leaving a dead button and no line.
+      const toolkitProgress = installing
+        ? toolkitProgressText(toolkit)
+        : toolkit !== null && toolkit.busy === true
+          ? format('envToolkitInstalling', { phase: format('envToolkitPhaseDownload') })
+          : ''
+      const toolkitError = toolkit === null || typeof toolkit.error !== 'string' || toolkit.error === ''
+        ? ''
+        : format('envToolkitFailed', { reason: toolkit.error })
+      const engineError = engine === null || typeof engine.error !== 'string' || engine.error === ''
+        ? ''
+        : engine.error
+      const engineNote = engine === null || typeof engine.note !== 'string'
+        ? ''
+        : engine.note !== '' ? engine.note : restartNeeded ? format('envEngineInstalled') : ''
+      // One shape for both steps: the number (or ✓), the title with its size
+      // tag, the evidence line, then the single action on the right.
+      const step = options => h('li', {
+        className: `md-env-step${options.done ? ' md-env-step-done' : ''}`,
       },
-        h('span', { className: 'md-env-dot', 'aria-hidden': true }),
-        h('span', { className: 'md-env-lamp-name' }, name),
-        h('span', { className: 'md-env-lamp-text', title: text }, text),
-        action === null || action === undefined ? null : action)
-      const installToolkit = toolkitOk || installing
+        h('span', { className: 'md-env-step-no', 'aria-hidden': true }, options.done ? '✓' : options.no),
+        h('div', { className: 'md-env-step-main' },
+          h('span', { className: 'md-env-step-title' },
+            options.title,
+            h('span', { className: 'md-env-step-tag' }, options.tag)),
+          h('span', { className: 'md-env-step-text' }, options.text),
+          options.progress === '' ? null : h('span', { className: 'md-env-step-progress' }, options.progress),
+          options.note === '' ? null : h('span', { className: 'md-env-step-note' }, options.note),
+          options.error === '' ? null : h('span', { className: 'md-env-step-error' }, options.error)),
+        options.action)
+      const toolkitAction = toolkitDone
         ? null
         : h(KitButton, {
-          type: 'button', className: 'md-btn md-btn-small',
-          disabled: toolkit.busy === true,
-          onClick: toolkit.start,
-        }, format('envToolkitInstallSize', {
-          size: toolkit.info !== null && toolkit.info !== undefined && typeof toolkit.info.size === 'string' && toolkit.info.size !== ''
-            ? toolkit.info.size
-            : '63 MB',
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-primary',
+          disabled: toolkit === null || toolkit.busy === true || installing,
+          onClick: toolkit === null ? null : toolkit.start,
+        }, installing
+          ? format('envStepInstalling')
+          : toolkitError === '' ? format('envToolkitInstallSize', { size }) : format('envToolkitRetry'))
+      const engineAction = engineDone || restartNeeded
+        ? null
+        : h(KitButton, {
+          type: 'button',
+          className: `md-btn md-btn-small${toolkitDone ? ' md-btn-primary' : ''}`,
+          disabled: engine === null || engine.busy === true,
+          onClick: engine === null ? null : engine.install,
+        }, engine !== null && engine.busy === true ? format('envEngineInstalling') : format('envEngineInstall'))
+      return h('ol', { className: 'md-env-steps' },
+        step({
+          no: '1',
+          done: toolkitDone,
+          title: format('envStepToolkit'),
+          tag: format('envStepToolkitTag'),
+          text: toolkitText,
+          progress: toolkitProgress,
+          // The ✓ line already carries the versions; a second "已就绪" note
+          // would only repeat it.
+          note: '',
+          error: toolkitError,
+          action: toolkitAction,
+        }),
+        step({
+          no: '2',
+          done: engineDone,
+          title: format('envStepEngine'),
+          tag: format('envStepEngineTag'),
+          text: engineText,
+          progress: '',
+          note: engineNote,
+          error: engineError,
+          action: engineAction,
         }))
-      const installEngine = typesetOk
-        ? null
-        : h(KitButton, {
-          type: 'button', className: 'md-btn md-btn-small',
-          disabled: engine.busy === true,
-          onClick: engine.install,
-        }, format('envLampInstallEngine'))
-      const pickModel = modelOk || typeof props.onOpenAi !== 'function'
-        ? null
-        : h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: props.onOpenAi }, format('envLampPickModel'))
-      const translateAction = installToolkit ?? installEngine ?? pickModel
-      return h('div', { className: 'md-env-lights' },
-        lamp('read', true, format('envLampRead'), format('envLampReadText'), null),
-        lamp('translate', translateOk, format('envLampTranslate'),
-          translateOk ? `${toolkitLabel} · ${engineLabel} · ${modelLabel}` : missing.join(' · '),
-          translateOk ? null : translateAction),
-        lamp('typeset', typesetOk, format('envLampTypeset'),
-          typesetOk ? engineLabel : format('envLampNone'),
-          typesetOk ? null : installEngine)
-      )
     }
 
 export {
@@ -544,7 +590,7 @@ export {
   TypesetRow,
   PipPackagesRow,
   ToolkitRow,
-  EnvLights,
+  EnvSteps,
   useEngineStatus,
   usePipPackages,
   useToolkitStatus,

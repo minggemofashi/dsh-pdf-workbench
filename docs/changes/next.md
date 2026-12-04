@@ -4645,3 +4645,72 @@ DSH 的 `attachments` 是 **immutable、content-addressed** 的服务（方法�
 - 市场简介：`package.json` 的 `description` 与 `awesome-dsh-plugin/data/plugins/minggemofashi__dsh-pdf-workbench.yml` 的 zh / en 重写为「读 + 问 + 预设 + 上下文 + 产物」的说法（yml 在工作区另一个目录、不是 git 仓库，需用户自行提 PR）。
 - 验证：`readme_lint.py` → 0/0；README 相对链接 10/10；`build-client` → **1655.7 KB**、`client-build` 16 条 0；`test/*.mjs` **41 个文件 0 失败**；`arch-snapshot` 0（键未变：110 / 2 / 1384 / 1382 / 50 / 95）；`check-keys` / `check-deps` / `host-test` 0。
 - 风险 / 未覆盖：环境页的「三个安装按钮」布局没动（只改了文案），下一步可把「本机 Python」收进折叠区；真机未验新文案长度。
+
+## T-20261204-ES1 · 环境页改成「按顺序两步 + 高级折叠」（工作区未提交）
+
+- 用户要求（2026-12-03 23:5x 确认方案）：新用户打开 设置 → 环境 看到一排并列按钮（装工具包 / 下载 Python / 装进本机 Python / 下载 Typst / TeX 外链），「一上来就想全点」；改成**按顺序的两步**，只让第一个缺口是主按钮，其余全部收进默认收起的「高级 / 手动安装」。另明确：**翻译模型不进环境页**（它已在 设置 → AI 模型），环境页不出现它、也不给跳转按钮。效果图见工作区 `PDF阅读插件-交接-2026-12-04-环境页两步.md` §1。
+- 入口：
+  - `src/client/features/env/env.js`：`EnvLights` → **`EnvSteps`**（`EnvLights` 与 `lamp` 辅助函数删除，`export` 同步换名）；`EnvGuide` 改成**两行**（阅读工具包 / 排版引擎）+ 一句「只阅读不用装」，删掉 Python / TeX / AI 模型三行，行内按钮改为「打开设置」（`onOpenSettings` 仍保留），自己 `GET /toolkit` 判断工具包是否就绪。
+  - `src/client/features/settings/dialog.js`：环境分支改为 `说明句 → h(EnvSteps) → 脚注 → details.md-env-advanced`；Python 行、`PipPackagesRow`、TeX 行、`EngineRow`、`TypesetRow`、`envImpact`、「重新打开环境清单」全部进折叠区；`ToolkitRow` 不再出现在环境页（它的内容就是第 ① 步）；`aiCatalog` 只在 AI 页签加载，`resolvedAiModel` 不再用于环境页。
+  - `src/client/app/theme.js`：新增 `.md-env-steps / -step / -no / -done / -main / -title / -tag / -text / -progress / -note / -error` 与 `.md-details.md-manual.md-env-advanced`；删除 `.md-env-lights` / `.md-env-lamp*` / `.md-env-dot`（无引用）；顺手给 `.md-typeset-options` 选中态补 `--dsw-*` 回退（同一块界面，原规则在宿主 Modal 里解析不出 `--pdf-accent`）。
+  - `src/client/shared/locale.js`：新增 zh/en 各 12 键（`envStepsHint` / `envStepToolkit{,Tag,Body}` / `envStepEngine{,Tag,Body}` / `envStepDone` / `envStepInstalling` / `envStepsFoot` / `envAdvanced` / `envGuideReadFree`），并把 `envGuideIntro` 改为「这两项…点按钮去 设置 → 环境 装」。
+  - `src/client/app/panes/dialogs.js`：首次引导的 `missingIds` 去掉 `model`（环境清单不再谈模型，只有排版引擎会触发提示）；不再给 `EnvGuide` 传 `modelOk` / `modelLabel`。
+  - `test/env-steps.test.mjs`（新）：37 条静态断言——只有两步、主按钮判定、折叠区内容、环境页不出现模型相关键、旧灯类名与 `EnvLights` 已清、样式带回退、中英键成对。
+- 原因：环境页原来把「一次装好 63 MB」和「本机 Python / pip / TeX 外链」平铺成五个同级按钮，没有先后关系，新用户只能靠猜；而真正要按顺序做的是「先工具包、再引擎」。
+- 契约：
+  - locale **只增键 + 改 1 个值**（`envGuideIntro`），键结构不变；`arch-snapshot.mjs --write` 后 zh 1384 → **1396**、en 1382 → **1394**（其余路由 110 / 前缀 2 / localStorage 50 / endpoints 95 零 diff）。
+  - 路由、`/pdfdesk/*`、存储键、事件名、`paneProps` 表面、`SettingsDialog` props、`package.json` 均未改；工具条按钮集合不变。
+  - 未删除旧文案键（`envLamp*` / `envGuideWhyPython` / `envGuideWhyTex` / `envGuideWhyModel` / `envNeedTranslateModel`）：locale 键结构属受保护契约，删除要单独确认；它们现在无人引用，是死字符串。
+- 验证（全部在仓库根 / 上一级工作区执行）：
+  - `node --check`：`env.js` / `dialog.js` / `theme.js` / `locale.js` / `panes/dialogs.js` / `client.js` → 全 0。
+  - `node scripts/build-client.mjs --out client.js` → 0（**1659.4 KB**）；`node test/client-build.test.mjs` → 16 条 0。
+  - `node test/*.mjs` → **42 个文件全 0**（新增 `env-steps` 37 条）；其中 `hook-bindings` 32 条、`panes-render` → `PANES RENDER OK`、`typeset-preference` 仍断言 `h(TypesetRow` 存在（折叠区里）。
+  - `node scripts/arch-snapshot.mjs --write` → 0，复核 → 0；`node scripts/check-routes.mjs` → 0（19 文件 / 36 context 名）。
+  - `node .dsh-scratch/check-keys.mjs` → `missing zh: none` / `missing en: none`；`check-deps.mjs`、`host-test.mjs` → 0。
+  - `node scripts/build-host-ui.mjs` → **沙箱 `EPERM`（esbuild spawn）**，非本轮改动引起（只动客户端源码，未动 `src/client/host-ui-entry.js` 与 vendor CSS）；普通机器上 `npm run build:host-ui` 应照常。
+- 风险 / 未覆盖：
+  - **需重启 DSH 手测**（客户端不能热更）：① 清掉 `%LOCALAPPDATA%\dsh-pdf-workbench\python` 后环境页只有两步、① 是主按钮、折叠默认收起；② 点 ① 按钮变「正在安装…」+ 进度、期间不可重复点、② 仍是次级；③ 装完 ① 变 ✓ + 版本串、② 自动变主按钮，工具包装完不用重启；④ 装 Typst 后 ② 显示「已安装，重启 DSH 生效」且不再给下载按钮，重启后变 ✓ + `Typst 0.15.1 · 自动（Typst 优先）`；⑤ 只有 TeX 的机器 ② 直接 ✓（不给下载按钮）；⑥ 折叠区里 Python / pip / TeX / 引擎偏好 / 重开清单都在，改引擎提示重启；⑦ 首次引导只有两行 + 一句说明。
+  - 环境页在**宿主 Modal** 里（portal 到 `.md-root` 之外），新类名的颜色都写了 `var(--pdf-x, var(--dsw-…))` 双份；真机若不显示圆点边框，先查 token 回退。
+  - 排版引擎下载完成后用 `GET /engine` 的 `installed` 字段判断「装了但没重启」，`MATH_DESK_ENGINE` 强制时不再这样提示（`source === 'forced'`）。
+  - 三步以上的情形（如同时缺 Python 与 pip 包）仍只在折叠区处理，本轮没有再分流；`envLamp*` 等旧键留着未清理。
+  - 未做截图：沙箱禁止起浏览器 / 子进程管道（交接 §6.8），只有静态画廊可看（`.dsh-scratch/ui-env/`）。
+- 用户可见：设置 → 环境 不再是一排按钮，而是「① 阅读工具包 → ② 排版引擎」两步：第一个没装好的那步是蓝色主按钮，装好的那步只留一个 ✓ 和版本号；本机 Python、PyMuPDF/Pillow、TeX Live 下载、排版引擎偏好都收进「高级 / 手动安装」，默认收起。翻译模型不再出现在环境页，去 设置 → AI 模型 选。
+- **CHANGELOG 草稿**：设置 → 环境 改成按顺序两步——先装「阅读工具包」，再装「排版引擎」，只有当前该做的那一步是主按钮，装好的那步只显示 ✓ 和版本；本机 Python、pip 包、TeX Live 下载与引擎偏好收进默认收起的「高级 / 手动安装」；翻译模型的入口不再放在环境页（在 设置 → AI 模型）。
+
+## T-20261204-DOC1 · README 写法要求固化成文档 + 两处删句（工作区未提交）
+
+- 用户要求（2026-12-04 08:0x–08:3x，逐条口述）：
+  1. 开头不再用「不是……是……」先抛结论，直接写具体动作，像真实使用场景；
+  2. 「会话一开始就知道」→「新建会话自动带上」，去拟人、说清机制；
+  3. 「提示词」→「提问模板」；
+  4. 「进门的第一步」「另装的可选件」「工具太碎」这类比喻与内部说法换成功能描述；
+  5. 一句塞多个分号的拆成「痛点 / 页面能力 / 模块边界」三段（给了样稿）；
+  6. 新增「理想形态」段：只留本插件认真读专业书、笔记交给别的软件；读小说名著要尽量和其它阅读器一样好，AI 非必须；
+  7. 删「预期结果：翻页、划一笔……」（太啰嗦）、删「分两件事说清楚：」；
+  8. 「要装 Python 吗」太啰嗦：强调不是必须要本机 Python 3 与 TeX Live，而是可选；必须的是阅读工具包与 Typst；详细展开一律加「注」；
+  9. 零依赖那段不能说「框选问 AI」——框选没有环境给不到模型；
+  10. 常见问题完全没有帮到人，大修。
+- 改动（本轮实际落盘的）：
+  - 新增 `docs/copy/readme-rules.md`：R1–R19 强制条款（开头三段、理想形态段、术语替换、句子与段落「含 R12 主文只写必须/可选、细节进注」、骨架、代码口径）、执行与验收、用户样稿、「现存待改清单」，以及 **§8.1 事实口径表**（阅读零依赖 vs 取正文/截页/框选全要本机 Python 工具、书 id 修复范围、迁移包不能当唯一备份）。
+  - `README.md`：
+    - 删「**预期结果**：…」「分两件事说清楚：」两行；
+    - 「书库目录长这样」下方那句「改名会破坏书库与索引」按 v1.7.0 能力改写：书文件夹改名可用 设置 → 数据 →「书 id 修复」接回书架 / 上次位置 / 会话链接（认不准只报告、改前备份），`索引.json` 旧条目被忽略、书名章名退回按文件名推导；其余目录仍是插件数据、不要改名；
+    - 「要装 Python 吗」整节重写：结论句「不用 + 必须只有阅读工具包与 Typst + 本机 Python / TeX Live 属可选」，删掉两条路表格与「第一/第二条路」两段，细节收进两个 `注：`；「不想要一键安装」那段删除（AGPL 说明已在 `安装与分发.md` 与「许可与致谢」）；
+    - **事实更正**：`只阅读、批注、提问什么都不用装` → `读、标注、白纸` 不用装，新增一条「让模型看到书里的内容（取正文、截某页、框选一块）要装阅读工具包」；环境表里「阅读本身」的零依赖清单去掉「提问」；「零依赖首跑」删掉「框选问 AI」，改成能加书库 / 打开 / 翻页 / 标注 / 白纸 / 封面 + 拆分回退 pdf.js；
+    - 「常见问题」整节重写：13 条偏定位/解释的问答 → 12 条排障向（侧栏没面板、要不要本机 Python、按钮灰、框选看不到、耗时、排版不对、缩略图慢、改名掉书、换机备份、OCR、Mac/Linux、云端），每条一句结论 + 一个可点的入口。
+  - 事实核对依据：框选走 `POST /pdfdesk/question-crop` → `routes/context.js` 的 `renderQuestionCrop` → `tools/crop_question.py`（`features/reader/side.js` 的 `announceQuestionImage` 失败会被 catch 吞掉，模型只剩书名/章名/页码）；取正文与取页同样走 `text-tool.js` / `page-tool.js` 的 Python 工具；书 id 修复见 `src/host/book-ids.js`（`STORE_FILES` = shelves/state/links/pending，`SIDECAR_DIRS` = 产物 + `.pdfdesk/{questions,bookmarks,attachments,cache}`，备份到 `<dataDir>/backup/book-ids-<时间戳>`），路由 `GET/POST /pdfdesk/book-ids(/repair)`，入口在 `settings/dialog.js`。
+- 第二轮（用户在同一会话点名「先改开头三段，然后改它能做什么」，已落盘）：
+  - **开头三段 + 理想形态段**：先按「痛点 / 页面能力 / 模块边界 / 理想形态」四段试写，用户随后指示「开头我已经给过示例，用示例就行」——最终**逐句采用用户样稿**，只补中英文空格、把「用的顺手」改成「用得顺手」；副标题的「提示词」同步改为「提问模板」，「进门的第一步」「另装的可选件」随样稿消失。
+  - **`它能做什么` 去重**：删掉「三件事，主次不同：」和「核心具体省掉了这些事」两层报幕；原来三条定位（核心 / 第一步 / 可选外接）已被开头段说完，只留五条具体动作——框选一块就能问、不用自己搬上下文、不用管会话和产物、一章只读一次、回答从画像起步，并按 R8 拆句、删掉「不只看到页码」「少答非所问、少过度延伸」这类补语。
+- 第三轮（用户：「收掉」）：
+  - `## 问：模型知道你在读哪一页` → `## 问：新建会话自动带上书名、章节和页码`；`### 会话自带上下文` → `### 新建会话带上的上下文`；「新建会话时自动知道」→「自动带上」；引导句「——它已经知道你在哪本书、哪一章、第几页」→「——书名、章名、页码已经在这个会话里」。
+  - `设置 → 环境` 那一行按两步改写：`① 阅读工具包 → ② 排版引擎`，「PDF 排版引擎」（自动 / LaTeX / Typst）与本机 Python、pip 包、TeX Live 都在「高级 / 手动安装」折叠区；装工具包不用重启，装 Typst 或改引擎要重启。
+  - 至此 `readme-rules.md` §8 待改清单清空，只留两处 R7 例外（引用设置项名「风格提示词」）。
+- 第四轮（2026-12-04 08:4x，市场简介）：
+  - `locale/zh.json` 的 `meta.description` 换成**用户改定稿**（读专业书 → 记书名章节页码再截图；本插件把 PDF / 批注 / 提问 / 产物放一处，新建会话自动带上书名、章节和页码，提问模板四类，长文与配图变本章 PDF；阅读与批注零依赖，设置页装「阅读工具包」（约 63 MB）与「Typst」（约 21 MB）即全部可用；番茄钟与热力图可选）。只修了错别字与写法：`Tpyst`→`Typst`、`63M`→`约 63 MB`、括号改全角、`AI` 前后补空格。
+  - `locale/en.json` 的 `meta.description` 按同一结构重写成英文（289→235 字 / 832→724 chars）；`package.json` 的 `description` 去掉 `preset prompts`，改成「每章会话自带书名、章节和页码 + 四类提问模板 + 答案落本章 PDF + 阅读零依赖」。
+  - 契约：只改字符串值，`meta` 键结构与 `detail` 指针不变；`arch-snapshot` 零 diff（110 / 2 / 1396 / 1394 / 50 / 95）。
+  - 未改：`meta.title`（仍是「PDF 阅读 · 随时问答」/「PDF reading · ask as you read」）；社区列表 yml 在仓库外，替换文本已交给用户自己提 PR。
+- 验证：`node -e` 校验两个 locale JSON 与 `package.json` 均可解析；`node scripts/arch-snapshot.mjs` → 0；`node test/*.mjs` → **42 个文件全 0**（纯字符串值改动）。
+- 用户可见：插件市场条目与 npm 描述换成新文案。
+- **CHANGELOG 草稿**：无用户可见功能变化（市场描述文案更新）。

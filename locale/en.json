@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "PDF reading · ask as you read",
-    "description": "A workbench for close reading of full-page PDFs, opened from the “PDF reading” sidebar entry. Libraries and shelves are organised as book → chapter; the reader supports single/continuous pages, ink and marquee annotations, an off-page canvas, bilingual view and translation overlays, with two text-enhancement sets (inverted and day paper). Each chapter can start extract, Q&A, exercise and motivation-note (导读) conversations; artifacts can carry blanks, export PNG and be located in the file manager. Reading needs nothing installed; translation and export offer a one-click reading toolkit (Python + PyMuPDF + Pillow) in Settings, and TeX is not needed once Typst is in place. Libraries and notes stay on this machine; PDFs are never pushed into model context automatically. PPT-to-PDF optionally uses local Office or LibreOffice.",
+    "description": "Reading a professional book (math, say) and wanting to ask AI one question means writing down the title, the chapter and the page, then taking a screenshot. This plugin shortens that loop: the PDF, the ink, the questions and the artifacts sit in one place, every new conversation carries the book, chapter and page, questions come in four presets (extract / Q&A / exercises / guide), and long or illustrated answers are saved as a PDF in that chapter. Reading and annotation need nothing installed; the environment is one visit to Settings — install the reading toolkit (~63 MB) and Typst (~21 MB) and every feature is available. The pomodoro timer and the heat map are optional separate plugins, downloadable from Settings.",
     "detail": "docs/DETAIL.md"
   }
 }
