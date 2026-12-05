@@ -75,6 +75,9 @@ import { SplitStart } from '../split/start.js'
       const [showLocalPath, setShowLocalPath] = useState(false)
       const clickTimer = useRef(null)
       const busy = props.busy
+      // An empty label is the only "no workspace" signal the page gets; the card
+      // says why and offers the picker instead of greying the split button out.
+      const workspaceChosen = props.workspaceLabel !== ''
       const sectionRef = useRef(null)
       const addRef = useRef(null)
       const manualRef = useRef(null)
@@ -363,23 +366,26 @@ import { SplitStart } from '../split/start.js'
           h('h3', { className: 'md-subheading' }, format('splitToolTitle')),
           h('p', { className: 'md-shelf-sub' }, format('splitToolCardHint')),
           h('p', { className: 'md-shelf-sub' }, format('splitStaysWhole')),
-          h('p', { className: 'md-shelf-sub' }, `${format('splitWorkspace')}：${props.workspaceLabel === '' ? format('workspaceNotChosen') : props.workspaceLabel}`),
-          h('div', { className: 'md-library-tools' },
+          h('div', { className: workspaceChosen ? 'md-workspace-line' : 'md-workspace-line md-workspace-missing' },
+            h('span', { className: 'md-workspace-name' },
+              `${format('splitWorkspace')}：${workspaceChosen ? props.workspaceLabel : format('workspaceNotChosen')}`),
+            // The picker sits next to the label it changes: "更改" alone never said
+            // what it changed, and an undiscovered workspace left the card dead.
             h(KitButton, {
-              type: 'button', className: 'md-btn',
-              disabled: busy || props.workspaceLabel === '',
-              onClick: props.onSplit,
-            }, busy ? format('libraryBusy') : format('splitToolStart')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              disabled: busy || props.workspaceLabel === '',
-              onClick: props.onSplitNew,
-            }, format('splitToolNew')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
+              type: 'button', className: 'md-btn md-btn-small md-workspace-button',
               disabled: busy,
               onClick: props.onChooseWorkspace,
-            }, props.workspaceLabel === '' ? format('workspaceChoose') : format('workspaceChange'))
+            }, workspaceChosen ? format('workspaceChange') : format('workspaceChoose')),
+            workspaceChosen ? null : h('span', { className: 'md-workspace-hint' }, format('workspaceMissingHint'))
+          ),
+          h('div', { className: 'md-library-tools' },
+            // 拆分会话是一次性的：一个入口就够，不再区分「打开上一条 / 新建」。
+            // 没有工作区时不再禁用：点开的就是工作区选择器，取消后再给一句提示。
+            h(KitButton, {
+              type: 'button', className: 'md-btn',
+              disabled: busy,
+              onClick: props.onSplit,
+            }, busy ? format('libraryBusy') : format('splitToolStart'))
           )
         ),
         h('div', { className: 'md-tool-card' },

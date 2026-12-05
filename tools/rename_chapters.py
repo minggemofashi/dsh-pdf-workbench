@@ -20,11 +20,16 @@ mapping.json：
 import json
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
 RANGE = re.compile(r"(?:^|[_\-\s（(]|(?<=p))(\d+)\s*[-\u2013\u2014~]\s*(\d+)(?!\d)")
-ROOT = Path(r"D:\数学书库")
+# 回滚记录写在本工具所在库的 缓存\重命名记录\（工具装在 <库>\工具\）。
+# 以前写死 D:\数学书库：库搬到别处后旧路径不存在，改名会在最后一步抛错。
+ROOT = Path(__file__).resolve().parent.parent
+if not ROOT.is_dir():
+    ROOT = Path(r"D:\数学书库")
 
 
 def chunk_range(p: Path):
@@ -119,8 +124,28 @@ def main():
         [{"dir": str(book_dir), "old": f.name, "new": new} for f, new in plan],
         ensure_ascii=False, indent=2), encoding="utf-8")
 
+
+    def rename_with_retry(old, new, tries=6, delay=0.3):
+        """Windows 上刚写完的文件可能被杀毒/阅读器短暂占着，重命名会 WinError 5。
+
+        这种占用通常几百毫秒就释放，所以按 0.3s 退避重试；真占用会重试满后抛出，
+        不会把「占用」当成「权限坏了」。
+        """
+        last = None
+        for attempt in range(tries):
+            try:
+                old.rename(new)
+                return
+            except OSError as error:
+                last = error
+                transient = getattr(error, "winerror", None) in (5, 32) or error.errno in (13, 11)
+                if not transient or attempt == tries - 1:
+                    raise
+                time.sleep(delay)
+        raise last
+
     for f, new in plan:
-        f.rename(f.with_name(new))
+        rename_with_retry(f, f.with_name(new))
     print(f"\n已重命名 {len(plan)} 个；回滚记录：{rec}")
     return 0
 

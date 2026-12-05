@@ -991,6 +991,12 @@ import { SPLIT_PREVIEW_WIDTH, SPLIT_THUMB_WIDTH, paintSplitThumb, splitThumbUrl 
             const opened = typeof props.onOpenConversation === 'function'
               ? await props.onOpenConversation()
               : false
+            // Cancelled the workspace picker: stay here, and do not remember
+            // "opened" — the split result screen is still the user's place.
+            if (opened === null) {
+              setBusy(false)
+              return
+            }
             if (opened === false) {
               setError(format('splitResultOpenFailed'))
               setBusy(false)

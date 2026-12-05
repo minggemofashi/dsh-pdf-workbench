@@ -420,8 +420,12 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         }
         const request = new Promise(resolve => setWorkspacePrompt({ resolve }))
         workspaceRequest.current = request
-        return await request
-      }, [catalog, library, workspaces])
+        const picked = await request
+        // Cancelling is not a failure, but silence made every session entry look
+        // broken. One notice here covers split, chapter and right-column entries.
+        if (picked === null) showNotice(format('workspaceRequired'))
+        return picked
+      }, [catalog, library, showNotice, workspaces])
 
       const createWorkspace = useCallback(async path => {
         const service = clientContext === null || clientContext === undefined ? null : clientContext.get('workspaces')

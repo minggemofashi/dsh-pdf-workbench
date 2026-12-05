@@ -14,7 +14,7 @@ import { isAbsolute, join, relative } from 'node:path'
 import { chapterArtifactDir, resolveChapter } from '../artifacts.js'
 import { resolveDerivedFor } from '../derived.js'
 import { fail, isSameOrigin, readJson, sendBytes, sendJson, sendNotModified } from '../http.js'
-import { artifactPdfPath, chapterPdfPath } from '../pdf-source.js'
+import { MAX_PDF_BYTES, artifactPdfPath, chapterPdfPath } from '../pdf-source.js'
 import { fileEtag, matchesEtag, sendPdfFile } from '../pdf-stream.js'
 import { PREFIX } from '../contracts.js'
 
@@ -169,7 +169,7 @@ export function createPdfRoutes(context) {
           return
         }
         const status = sent.reason === 'too-large' ? 413 : 404
-        fail(response, status, sent.reason, sent.reason === 'too-large' ? '这个 PDF 太大了' : '找不到这个 PDF')
+        fail(response, status, sent.reason, sent.reason === 'too-large' ? '这个 PDF 太大了（上限 ' + Math.round(MAX_PDF_BYTES / 1024 / 1024) + ' MB）' : '找不到这个 PDF')
         return
       },
     },

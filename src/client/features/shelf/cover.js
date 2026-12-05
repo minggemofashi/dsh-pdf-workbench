@@ -566,6 +566,32 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
       }
     }
 
+    /**
+     * The author line on a generated cover: one line, centered, 15px shrunk to
+     * 13px, then ellipsized on a character boundary. No author means no line —
+     * the old `'PDF'` placeholder made every unnamed book look broken.
+     * @param {string} text - the author (may be empty).
+     * @param {CanvasRenderingContext2D} context - the cover context.
+     * @param {number} maxWidth - the width the line may occupy.
+     * @returns {{ text: string, size: number } | null} the line, or null when there is no author.
+     */
+    function coverAuthorLine(text, context, maxWidth) {
+      const clean = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim()
+      if (clean === '') return null
+      for (const size of [15, 13]) {
+        context.font = `400 ${size}px "SimSun", "Songti SC", serif`
+        if (context.measureText(clean).width <= maxWidth) return { text: clean, size }
+      }
+      const characters = Array.from(clean)
+      let cut = characters.length
+      while (cut > 1) {
+        const candidate = `${characters.slice(0, cut).join('')}…`
+        if (context.measureText(candidate).width <= maxWidth) return { text: candidate, size: 13 }
+        cut -= 1
+      }
+      return { text: `${characters[0]}…`, size: 13 }
+    }
+
     /** Paint one recipe at 360×480: flat sentences, fixed title, optional plate. */
     async function paintContentCover(recipe, meta) {
       const width = 360
@@ -605,6 +631,9 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
       const titleLineHeight = titleSize + 7
       const titleFirstBaseline = titleLastBaseline - (titleLines.length - 1) * titleLineHeight
       const titleTop = titleFirstBaseline - titleSize - 4
+      // The author line (when there is one) sits where it always did; the rule
+      // stays on the same row whether or not a book has an author.
+      const authorLine = coverAuthorLine(meta.author, context, width - 80)
       const accentY = titleLastBaseline + 50
 
       // A figure plate is placed before the sentences, so printed lines never
@@ -691,10 +720,12 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
       titleLines.forEach((line, index) => {
         context.fillText(line, width / 2 + 4, titleFirstBaseline + index * titleLineHeight)
       })
-      context.globalAlpha = 0.7
-      context.font = '400 15px "SimSun", "Songti SC", serif'
-      context.fillText(String(meta.author || 'PDF').slice(0, 18), width / 2 + 4, titleLastBaseline + 34)
-      context.globalAlpha = 1
+      if (authorLine !== null) {
+        context.globalAlpha = 0.7
+        context.font = `400 ${authorLine.size}px "SimSun", "Songti SC", serif`
+        context.fillText(authorLine.text, width / 2 + 4, titleLastBaseline + 34)
+        context.globalAlpha = 1
+      }
       context.fillStyle = `rgb(${accent[0]}, ${accent[1]}, ${accent[2]})`
       context.fillRect(width / 2 - 21, accentY, 46, 2)
 
@@ -912,12 +943,24 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
         try {
           const seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0
           const next = await buildCoverRecipe(book, seed)
-          if (next === null) return
+          if (next === null) {
+            // Nothing to sample: say so instead of silently doing nothing.
+            setStudioError('这本书取不到可用的页面，换不了封面')
+            return
+          }
           const url = await paintContentCover(next, coverMetaOf(book))
           setStudioRecipe(next)
           setStudioCover(url)
+          setRecipe(next)
+          setCover(url)
+          setStudioError(Array.isArray(next.sentences) && next.sentences.length === 0
+            ? '这一页没有文字（扫描件），只换了纸色：第 ' + (Number(next.page) || 0) + ' 页'
+            : '已换一张：第 ' + (Number(next.page) || 0) + ' 页 · '
+              + (Array.isArray(next.sentences) ? next.sentences.length : 0) + ' 句')
         } catch (error) {
-          setStudioError(String(error !== null && error !== undefined && error.message ? error.message : error))
+          setStudioError('读不到这本书的页面（'
+            + String(error !== null && error !== undefined && error.message ? error.message : error)
+            + '）')
         } finally {
           setStudioBusy(false)
         }

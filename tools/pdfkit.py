@@ -4,7 +4,8 @@
 pdfkit.py —— 数学课本工作流的 PDF 处理小工具
 
 依赖：poppler（pdftotext / pdftoppm / pdfinfo，已在 PATH）+ Pillow（校验缩略图与分带）
-不联网、不写缓存目录以外的地方。
+不联网、不写缓存目录以外的地方。页数/书签用 pypdf 或 PyMuPDF 兜底：没装 poppler 时
+info / resolve / lookup 照常可用，只有 text / render / sheet / find / split 仍需 poppler。
 
 子命令
   info    <pdf>                              报告页数、页面尺寸、文字层状况、是否扫描版
@@ -62,12 +63,32 @@ def run(cmd, **kw):
 
 
 def pdf_pages(pdf):
-    need("pdfinfo")
-    r = run(["pdfinfo", pdf])
-    m = re.search(r"^Pages:\s+(\d+)", r.stdout or "", re.M)
-    if not m:
-        die(f"pdfinfo 读不到页数：{pdf}（{r.returncode} {r.stderr[:200]}）")
-    return int(m.group(1))
+    # 有 poppler 用 pdfinfo；没装（Windows 上很常见）就用 pypdf / PyMuPDF 数页。
+    # 以前这里直接 need("pdfinfo")，没装 poppler 的机器上 resolve/lookup/info 全废。
+    if shutil.which("pdfinfo") is not None:
+        r = run(["pdfinfo", pdf])
+        match = re.search(r"^Pages:\s+(\d+)", r.stdout or "", re.M)
+        if match:
+            return int(match.group(1))
+    pages = _pages_without_poppler(pdf)
+    if pages is None:
+        die(f"读不到页数：{pdf}（没装 poppler，pypdf/PyMuPDF 也打不开）")
+    return pages
+
+
+def _pages_without_poppler(pdf):
+    """pypdf 优先（DSH 自带的解释器有）、PyMuPDF 兜底（本机 python3.10 有）。"""
+    try:
+        from pypdf import PdfReader
+        return len(PdfReader(str(pdf)).pages)
+    except Exception:
+        pass
+    try:
+        import fitz
+        with fitz.open(str(pdf)) as doc:
+            return int(doc.page_count)
+    except Exception:
+        return None
 
 
 def parse_pages(spec, total):
@@ -159,9 +180,9 @@ def cmd_info(a):
     if not pdf.exists():
         die(f"文件不存在: {pdf}")
     total = pdf_pages(pdf)
-    r = run(["pdfinfo", pdf])
+    r = run(["pdfinfo", pdf]) if shutil.which("pdfinfo") is not None else None
     meta = {}
-    for line in (r.stdout or "").splitlines():
+    for line in ((r.stdout if r is not None else "") or "").splitlines():
         if ":" in line:
             k, v = line.split(":", 1)
             meta[k.strip()] = v.strip()

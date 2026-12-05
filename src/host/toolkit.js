@@ -15,7 +15,9 @@ import { dirname, join } from 'node:path'
 export const TOOLKIT_FILES = [
   'README.md',
   'AGENTS.md',
+  'split-role.md',
   'pdfkit.py',
+  'book_intake.py',
   'auto_chapters.py',
   'rename_chapters.py',
   'dsfile.mjs',

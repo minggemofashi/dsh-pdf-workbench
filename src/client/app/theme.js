@@ -385,6 +385,12 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-library-samples { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 .md-manual-path { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .md-manual-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+/* 书库页的工作区一行：名字和「更换」在同一条线上；没选时先说要紧的那一句。 */
+.md-workspace-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; line-height: 1.6; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-workspace-name { min-width: 0; overflow-wrap: anywhere; }
+.md-workspace-button { margin-left: auto; }
+.md-workspace-missing { padding: 8px 10px; border-left: 3px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); border-radius: 6px; background: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 8%, transparent); }
+.md-workspace-missing .md-workspace-hint { flex: 1 1 100%; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-library-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .md-library-add { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
 /* Library landing: restrained surfaces, blue accents, and a solid sticky toolbar;

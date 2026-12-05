@@ -18,8 +18,13 @@ const SEGMENT = /^[^\\/:*?"<>|]{1,255}$/
 /** A chapter code, canonical form. */
 const CODE = /^c\d{2,3}$/
 
-/** Bytes served for one PDF; the split files are a few MB at most. */
-export const MAX_PDF_BYTES = 64 * 1024 * 1024
+/**
+ * Bytes served for one PDF. Split chapters are a few MB; a whole scanned book
+ * can be far bigger (an 87 MB scan was rejected with HTTP 413), so the cap has
+ * to sit above real books rather than at "a few MB". The route streams ranges,
+ * so this only bounds how large a single file may be.
+ */
+export const MAX_PDF_BYTES = 256 * 1024 * 1024
 
 /**
  * Whether a value can be one directory segment.

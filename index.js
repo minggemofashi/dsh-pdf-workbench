@@ -18,6 +18,7 @@ import { basename, dirname, join } from 'node:path'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { createSplitRoleSection } from './src/host/split-role.js'
 import { resolveConfig } from './src/host/config.js'
 import { readState } from './src/host/stores/state.js'
 import { resolveArticleTypeset, resolveTypeset } from './src/host/engine.js'
@@ -143,6 +144,17 @@ export function apply(ctx, rawConfig) {
       return readingState.value
     },
   })
+
+  // 拆书角色：随插件分发的 `tools/split-role.md`，只注入到开在书库目录里的会话。
+  // 这样拆分会话的身份跟着插件走（任何机器一致），会话里不用再粘一大段提示词。
+  const systemPrompt = ctx.get('systemPrompt')
+  if (systemPrompt !== undefined && systemPrompt !== null && typeof systemPrompt.section === 'function') {
+    systemPrompt.section({
+      name: 'pdfdesk-split-role',
+      order: 12,
+      text: createSplitRoleSection({ toolsDir: config.toolsDir, librariesPath: config.librariesPath }),
+    })
+  }
 
   // The per-page translation cache moved from this data folder into each
   // library (`<libraryDir>/.pdfdesk/translation/`), so two libraries cannot

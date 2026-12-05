@@ -51,36 +51,19 @@ import { trace } from '../../shared/trace.js'
         showNotice,
       } = deps
 
-      const startSplitSession = useCallback(async options => {
+      const startSplitSession = useCallback(async () => {
         if (libBusy || catalog === null) return false
-        // 「新建拆分对话」passes `fresh`: the toolbar's first button reopens the
-        // remembered conversation, this one always starts a second, independent
-        // one (each click gets its own pointer; the previous one keeps running).
-        const fresh = options !== null && options !== undefined && options.fresh === true
         setLibBusy(true)
         setLibError('')
         try {
           const target = await ensureWorkspaceTarget()
-          if (target === null) return false
+          // A cancelled workspace picker is not a failed split: the reason was
+          // already shown, and "false" would make the result dialog blame the open.
+          if (target === null) return null
           const libraryId = library === null ? catalog.libraryId : library.id
           const libraryDir = library === null ? catalog.libraryDir : library.libraryDir
           const dir = typeof libraryDir === 'string' ? libraryDir : ''
-          const sessions = sessionService()
-          const list = sessions === null || sessions.list === undefined ? null : sessions.list.getSnapshot()
-          const workspaces = workspacesService()
-          const archived = workspaces === null || workspaces.list === undefined
-            ? new Set()
-            : new Set(workspaces.list.getSnapshot().archivedSessionIds ?? [])
-          if (!fresh) {
-            const stored = readStoredSplitSession(libraryId)
-            if (splitSessionReusable({ stored, target, list, archived, cwd: dir })) {
-              if (openHostSession(stored.sessionId)) {
-                showNotice(format('splitReopened'))
-                return true
-              }
-              clearStoredSplitSession(libraryId)
-            }
-          }
+          // 拆分会话是一次性的：每次点都新开一条，不再回到上一条。
           try {
             await request('POST', 'toolkit/install', {})
           } catch {
