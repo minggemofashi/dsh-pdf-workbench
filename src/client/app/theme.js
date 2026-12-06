@@ -122,6 +122,8 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .md-modal-body { display: flex; flex-direction: column; gap: 12px; }
 .md-modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* A dialog with no onClose cannot be dismissed; the host Modal still paints its ×. */
+.md-modal-quiet button { display: none; }
 .md-prefix-wait { display: flex; align-items: flex-start; gap: 12px; }
 .md-prefix-wait-spin { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 2px; border: 2px solid color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 30%, transparent); border-top-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); border-radius: 50%; animation: md-desk-spin .8s linear infinite; }
 .md-prefix-wait-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }

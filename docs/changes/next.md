@@ -313,3 +313,14 @@
 - 验证：`node test/branch-brief.test.mjs` → 0（**64 checks**：新增「28 页 = 约 4 批看完」「135 页 = 最多看前 40 页、不出 17 批」两条，原「最多 2 次/16 页」断言删除）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`node --check src/host/base-session.js` → 0；`arch-snapshot` / `check-routes` → 0。
 - 风险：① 40 页的章要 5 次 `pdf_page`（40 张 720px 图），耗时预计 45–60s，会超过原来 30s 的口径；页数越多越慢，换来的是一节不漏。② base 仍是一次性会话，中途卡住会走 `base-failed` 回退，需要重试。③ 已缓存的章节地图不会自动重建（例如基础物理上 c03 的 1112 字地图、代数学基础 c03 的旧地图），要重建需清掉该章 `sessions.json` 的 `scanText`。④ 需重启 DSH 才生效（Host 代码无热更新）。
 - 用户可见：扫描件第一次点导读，模型会把整章从第 1 页翻到最后（≤40 页）再写地图；超过 40 页的章会明确写出哪几页没看，不再用「按体例推断」占位。
+- 复测（2026-12-06 21:12，基础物理上 c04，扫描 **49 页**）：base 总 **58.9s**；`pdf_page` **5 次**、`1-8 / 9-16 / 17-24 / 25-32 / 33-40`，请求 40 页实得 40 页；地图 974 字。p41–49 按「>40 页只看前 40 页」的规则标未看，用户确认「问题不是很大」。要把 49 页的章也覆盖满，把上限从 40 提到 56（7 批，约 75s）即可，待用户定。
+
+## T-20261206-39 · 「正在等待建立本章会话前缀」弹窗的 × 点不动：不可关闭的对话框不再画关闭按钮
+
+- 入口：`src/client/shared/kit.js`（`KitModal`）；`src/client/app/theme.js`（`.md-modal-quiet button`）；产物 `client.js`（重建 1713.0 → 1713.4 KB）。
+- 原因：用户实测该等待弹窗右上角的 × 无效。`prefixWait` 刻意不传 `onClose`（等待不能取消，见 `dialogs.js` 的注释），但宿主 `Modal` 不看 `onClose` 有没有值——它总是画 `<button className={css.close} onClick={onClose}>`（`Modal.tsx:81`），并把 Escape／遮罩点击直接接到 `onClose`（`useModalLayer`）。于是 × 成了空点击，按 Escape 会调用 `undefined` 抛错。
+- 修法：`KitModal` 里判断 `onClose` 不是函数时——① 给宿主 Modal 传一个 no-op `onClose`（Escape 不再抛）；② 给卡片追加 `md-modal-quiet`，样式表加 `.md-modal-quiet button { display: none; }` 把宿主自带的 × 隐藏。可关闭的对话框行为完全不变；无宿主 UI 的 fallback 本来就按 `onClose` 决定画不画 ×，未改。
+- 契约：无（客户端内部）；不改路由 / locale / 存储 / `package.json`；`host-ui.cjs` 151713 / `host-ui.css` 18804 bytes 不变；`arch-snapshot` 零 diff（routes 112 / locale 1424·1422 / localStorage 51 / endpoints 97）。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（1713.4 KB）；`node scripts/build-host-ui.mjs` → 0；`node test/client-build.test.mjs` → 0（16 checks）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` → 0。
+- 风险：① 只在真机上确认：等待弹窗要 350ms 后才出现，需要一个会建前缀的扫描章（40 页以上的章更容易看到），本轮未重启验证。② `.md-modal-quiet button` 会隐藏该卡片里所有按钮；等待弹窗没有按钮，将来若加「取消」要改这个选择器。③ 客户端改动需重启 DSH。
+- 用户可见：「正在等待建立本章会话前缀」的弹窗不再有那个点了没反应的 ×，只留转圈和说明；按 Escape 也不会再报错。

@@ -139,18 +139,27 @@ import { h, useState, useEffect, useRef, useMemo } from './react.js'
     /**
      * Modal adapter: host Modal owns the portal, focus trap, Escape and scrim;
      * the fallback keeps the workbench shell.
+     *
+     * A dialog without `onClose` cannot be dismissed (the shared-prefix wait is
+     * one). The host Modal always paints its close button and hands Escape
+     * straight to `onClose`, so passing nothing used to leave a × that did
+     * nothing and an Escape that threw. Such a dialog is marked `md-modal-quiet`:
+     * the stylesheet hides the button and Escape gets a no-op.
      */
     function KitModal(props) {
       const ui = useHostUi()
       const HostModal = ui !== null && ui !== undefined && typeof ui.Modal === 'function' ? ui.Modal : null
+      const closable = typeof props.onClose === 'function'
       if (HostModal !== null) {
         return h(HostModal, {
           open: true,
-          onClose: props.onClose,
+          onClose: closable ? props.onClose : () => {},
           title: props.title,
           closeLabel: format('modalClose'),
           headless: props.headless === true,
-          className: props.className,
+          className: props.className === undefined
+            ? (closable ? undefined : 'md-modal-quiet')
+            : `${props.className}${closable ? '' : ' md-modal-quiet'}`,
           contentClassName: props.contentClassName,
           children: props.children,
           footer: props.footer,
