@@ -26,7 +26,8 @@
 
 - `c<NN>` 与分片文件名一致（`c02` = 第二章）。
 - 书名、章名照分片文件名写，不加书名号。
-- 中间文件（aux / log / 临时 pdf）只放 `缓存\pdfbuild\<stem>\`；产物目录只留 tex / pdf / md。
+- 中间文件（aux / log / 临时 pdf）只放 `缓存\pdfbuild\<组>\`，`<组>` 写成 `<书名>-c<NN>-习题<X>`（如 `代数学基础-c02-习题一`）；产物目录只留 tex / pdf / md。
+- **文件名不许用通用名**。`handout.tex` / `main.tex` / `doc.pdf` 这类名字会让两个会话的构建目录撞在一起（aux、log 互相覆盖），也会让渲染缓存分不清页图是谁的。tex 与产物同名：`代数学基础 第二章 习题一 解答.tex`。
 - 同名覆盖，不建 v2、不建「修订版」。
 
 ## 3 版式（数值固定）
@@ -44,8 +45,8 @@
 | 页脚 | 居中页码，小号灰字 |
 | 题头 | 三行居中（书名 · 章节／习题X 解答／出处 ｜ 题量）+ 1.1pt 主色横线 |
 | 节标题 | 主色黑体 large，编号 + 0.75em 间距，下接 0.4pt 灰线 |
-| 题干框 | 浅底、左缘 2.2pt 主色竖条、圆角 1.2pt、内边距 7/5pt、段前后 3/7pt |
-| 补注框 | 同题干框，左缘改灰线 |
+| 题干框 | 浅底、左缘 2.2pt 主色竖条、圆角 1.2pt、内边距 7/5pt、段前后 3/7pt；**可跨页**（`breakable`，见 §4） |
+| 补注框 | 同题干框，左缘改灰线；同样**可跨页** |
 | 说明 | 主色黑体「说明」，不套框 |
 | 证明 | 黑体「证明」+ 空隙，结尾右端 □ |
 | 小结 | 三列表（题／关键工具／结论），小号、5pt 列距 |
@@ -55,12 +56,15 @@
 Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[…]`，语义与下面一致。
 
 1. **题头**：`\handouttitle` 五个参数。
-2. **记号段**（可选）：`\noindent\textbf{记号}\quad …`，写符号含义和本章编号口径；没有就整段删掉。
+2. **记号段**（可选）：`\noindent\textbf{记号}\quad{} 符号含义…`，写符号含义和本章编号口径；没有就整段删掉。`\quad` 后紧跟汉字时一律写 `\quad{}`（见 §7.1 第一条）。
 3. **每题一节**：`\sect{中文短题名}` → `stmt` 题干 → `prf` 证明 → `note` 说明 → `aside` 补注（按需）。
    - 题名 ≤ 18 字，点出这题在证什么（「四元域的结构」），不写「第 3 题」。
    - 题干**完整抄书**，一个字不省；多问用（i）（ii），分情况用（a）（b）。
+   - **一题一个 `prf`**。题干有 (a)–(f) 六问也只用一个证明环境，内部用（a）（b）分段；**不要每问一个 `prf`**——否则 □ 变成 6 个，§9 的「□ 数 = 题数」立刻对不上，只能回头合并结构重编重渲。
    - 步骤编号用（1）（2）（3）；证完不写「证毕」——□ 已经说明。
-   - 计算题用 `sol` 环境（黑体「解」，不带 □）。
+   - 计算题用 `sol` 环境（黑体「解」，不带 □）；一题里既有小问又是计算，也只用这一个 `sol`。
+   - 题干长到一页：**让它断页**（模板已带 `breakable`，短题干看起来完全一样），不要为了不断页去改字号、行距、边距。
+   - 补注要跟着题干走：在 `\begin{aside}` 前加 `\Needspace{6\baselineskip}`，避免只剩一两行翻页。
    - 题里有图：按 03 的渲页／网格／裁图流程取图，`\includegraphics` 写死相对路径，宽度 ≤ `0.8\linewidth`。
 4. **要点小结**（≥ 3 题才有）：三列表 + 一段「主线」（2–3 行，把这组题串成一个意思）。
 5. `\end{document}`。
@@ -90,6 +94,8 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 % =====================================================================
 %  习题解答 PDF 通用版式（与《代数学基础》第二章 习题一 解答 逐项一致）
 %  除书名、章名、题量外，不要改本文件里的任何数值。
+%  写作提醒：控制词后紧跟汉字会拼成一个不存在的命令（\quad课本 → \quad课本，
+%  报错 Undefined control sequence）。要断开：`\quad{}课本` 或 `\quad\ 课本`。
 % =====================================================================
 \documentclass[11pt,a4paper]{ctexart}
 \usepackage[left=2.35cm,right=2.35cm,top=2.75cm,bottom=2.3cm,headsep=0.45cm,footskip=0.9cm]{geometry}
@@ -127,8 +133,9 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 
 % ---------- 环境 ----------
 % 题干框：浅底 + 左侧主色竖条
+% breakable：长题干可以跨页；短题干看起来与不跨页完全一样。不要为一个题改版式。
 \newtcolorbox{stmt}{
-  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  enhanced, breakable, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{acc},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
   before skip=3pt, after skip=7pt
@@ -143,8 +150,9 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
   {\par\medskip}
 
 % 补注框：浅底 + 左侧灰竖条（补注 / 延伸 / 易错）
+% breakable 同上；长补注前加 \Needspace{6\baselineskip}，别让它在页底断成孤行。
 \newtcolorbox{aside}{
-  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  enhanced, breakable, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{ln},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
   before skip=4pt, after skip=6pt
@@ -176,7 +184,7 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 }
 ```
 
-**正文骨架**（自包含的一份 `handout.tex`：上面版式头整段在前，下面从这里接着写）：
+**正文骨架**（自包含的一份 `<书名> 第<中文数字>章 习题<中文数字> 解答.tex`：上面版式头整段在前，下面从这里接着写）：
 
 ```latex
 \begin{document}
@@ -251,24 +259,50 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 LaTeX：
 
 ```powershell
-$根 = (Get-Location).Path          # 会话就在书库根上
-$组 = "$根\缓存\pdfbuild\代数学基础-第二章-习题一"
-New-Item -ItemType Directory -Force $组 | Out-Null
-# 把自包含的 handout.tex 写进 $组
+$根 = (Get-Location).Path
+$产 = "$根\产物\代数学基础\c02"
+$组 = "$根\缓存\pdfbuild\代数学基础-c02-习题一"     # aux/log 收这里；组名带书名与题号
+$名 = "代数学基础 第二章 习题一 解答"
+New-Item -ItemType Directory -Force $产, $组 | Out-Null
+# 自包含的 tex 写进 $产：源码和产物放一起，缓存被清也不丢
 
-Push-Location $组
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error handout.tex   # 第 1 遍
-xelatex -interaction=nonstopmode -halt-on-error -file-line-error handout.tex   # 第 2 遍（\eqref 要用）
-Pop-Location
-
-Copy-Item "$组\handout.pdf" "$根\产物\代数学基础\c02\代数学基础 第二章 习题一 解答.pdf" -Force
+& "$根\工具\py.cmd" "$根\工具\pdfkit.py" build "$产\$名.tex" --aux-dir "$组"
 ```
 
-- 有 `latexmk`：`latexmk -xelatex -interaction=nonstopmode handout.tex` 一遍即可（自动重跑）。
-- 只有 `tectonic`：`tectonic handout.tex`（自动重跑；第一次联网拉包）。
-- 报错只看 `.log` 里最后一个以 `!` 开头的行；改 `.tex`，**不改模板**。
+- `build` 一次做完：两遍 `xelatex`、解析日志、返回 `{ok, pages, errors[{line,message,hint}], overfull[]}`；tex 与 pdf 留在 `$产`，aux/log 自动收进 `$组`。
+- **失败时它删掉残片 PDF**，并在 `stale_pdf` 里点名「同名旧 PDF 还在，但那是上一次的」——别把旧文件当本次结果。
+- **`ok: false` 就先改 `errors[].line` 那一行，不要打开 PDF。** TeX 停在报错处时，已经排出的页仍会被写成 PDF——那是一份十几页的残片，看起来正像「内容丢了」，会骗人多查几轮。
+- 页数以 `build` 返回的 `pages` 为准，不要自己点页面数。
+- 只有 `errors` 清空且 `overfull` 为 0 才继续看图核对。
+- 改 `.tex`，**不改模板**（`breakable` 已经在模板里，不算改模板）。
+
+手动兜底（没有 `py.cmd` / 没有 poppler 时）：
+
+```powershell
+Push-Location $产
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error "$名.tex"   # 第 1 遍
+xelatex -interaction=nonstopmode -halt-on-error -file-line-error "$名.tex"   # 第 2 遍（\eqref 要用）
+Pop-Location
+# 退出码非 0：先删掉 "$产\$名.pdf" 再改，不要拿残片当成品；aux/log 事后挪进 $组
+```
+
+- 有 `latexmk`：`latexmk -xelatex -interaction=nonstopmode "$名.tex"` 一遍即可（自动重跑）。
+- 只有 `tectonic`：`tectonic "$名.tex"`（自动重跑；第一次联网拉包）。
+- 报错只看 `.log` 里最后一个以 `!` 开头的行；改 `.tex`，不改模板。
 - 警告要处理：`Overfull \hbox` 调断行或改用 `aligned`，不许带出页面。
 - 编译失败不重裁图、不重排公式结构，只改报错那一行。
+
+### 7.1 报错对照（`build` 的 `hint` 就是按这张表判的）
+
+| 日志里 | 真因 | 改法 |
+| --- | --- | --- |
+| `Undefined control sequence`，跟着 `<recently read> \quad课本` | 控制词把后面的汉字吃进了命令名 | `\quad{}课本` 或 `\quad\ 课本`；**任何** `\命令` 后紧跟汉字同理 |
+| `Undefined control sequence`，跟着 `<recently read> \quadpi` | 少了一个 `\` 或空格 | `\quad\pi` |
+| `Missing $ inserted` | 正文里裸着 `_ ^ & \` | 包进 `$…$` |
+| `File 'xxx.sty' not found` | 缺宏包 | `tlmgr install xxx` |
+| `Missing character: There is no …` | 字体缺这个字形（`□`、`⟨` 最容易缺） | 换命令写法（`\langle`）或换字体 |
+| `Overfull \vbox (N pt too high)`，N 很大 | **一个不可断的盒子比页面还高，超出的部分被直接裁掉** | 题干/补注框要 `breakable`（模板已带）；长表格或超长行间公式拆两段 |
+| 有 `!`，但产物目录里还有 PDF | TeX 只排到出错处，后续页面根本没生成 | 残片：删掉再看报错，不要比对页数 |
 
 ## 8 没有 LaTeX 时：用 Typst（插件现成）
 
@@ -435,8 +469,10 @@ Copy-Item "$组\handout.pdf" "$根\产物\代数学基础\c02\代数学基础 �
 
 ```powershell
 $typst = "$env:LOCALAPPDATA\dsh-pdf-workbench\typst\typst.exe"
-& $typst compile handout.typ "$根\产物\<书名>\c<NN>\<标题>.pdf"   # 一次即可，Typst 自动重跑
+& $typst compile "$组\<书名> 第<中文数字>章 习题<中文数字> 解答.typ" "$根\产物\<书名>\c<NN>\<标题>.pdf"   # 一次即可，Typst 自动重跑
 ```
+
+Typst 不受 §7.1 第一条影响（没有「控制词吃汉字」这回事），但 `#h(1em)` 前后同样要留空格。
 
 字体想换：改模板顶部的 `bodyfont` / `headfont`（默认 SimSun / SimHei，与 LaTeX 版一致）；想跟读版统一用雅黑，就把它们改成 `"Microsoft YaHei"` / `"Microsoft YaHei"`。
 
@@ -450,9 +486,11 @@ TeX Live 已装但缺包：`tlmgr install <包名>`。**不要**退回纯 Markdo
 
 ## 9 自检（交付前逐条）
 
-- [ ] 页数在 3–12 页；超过 12 页考虑拆成「习题一」「习题二」两份。
+- [ ] `pdfkit.py build` 返回 `ok: true` 且 `errors` 为空。**`ok: false` 时绝对不看 PDF**：残片已被删，同名旧 PDF 会在 `stale_pdf` 里点名，别误当成这一版。
+- [ ] 页数在 3–12 页（用 `build` 的 `pages`，不要手点）；超过 12 页考虑拆成「习题一」「习题二」两份。**页数比预期少**先看 log 有没有 `Overfull \vbox`——那是内容被裁，不是渲染缓存串了。
 - [ ] 首页：题头三行 + 1.1pt 横线；第 2 页起有页眉（左书名、右习题名）、页码居中。
-- [ ] 每题的 □ 数与题数一致；没有 `??`（未解析的交叉引用）、没有孤立空行。
+- [ ] **□ 的总数 = 题目数**（不是小问数）。一题一个 `prf` → 一个 □；多问合并成一个 `prf`；计算题用 `sol`，不计 □。
+- [ ] 没有 `??`（未解析的交叉引用）、没有孤立空行、没有首页半页空白（长题干应当正常跨页，不是被挤到下一页）。
 - [ ] `Overfull \hbox` 为 0 或已处理（Typst 版看编译告警里有没有 overflow）。
 - [ ] Typst 版：首页无页眉、第 2 页页码是 2；题干框左缘是主色、补注框左缘是灰线。
-- [ ] 打开 PDF 看首页和最后一页各一眼——这是唯一需要截图核对的步骤。
+- [ ] 看图**只看三页**：首页、公式最密的一页、末页。逐页看完整份是纯浪费；公式错位在 `build` 的 `overfull` 与 `missing_chars` 里已经露头，这三页只用来看版式。

@@ -10,18 +10,22 @@ info / resolve / lookup 照常可用，只有 text / render / sheet / find / spl
 子命令
   info    <pdf>                              报告页数、页面尺寸、文字层状况、是否扫描版
   text    <pdf> --out DIR [--pages 12-14]    逐页导出文字层 txt（定位用，非成品）
-  render  <pdf> --out DIR --pages 12-14 ...  逐页渲染 PNG，可横向分带；已存在则跳过
+  render  <pdf> --out DIR --pages 12-14 ...  逐页渲染 PNG，可横向分带；同参数才跳过
+  crop    <pdf> --page 55 --band .86-.94     局部放大：归一化条带 / 矩形 → 一张长条图
   sheet   <pdf> --out FILE --pages 1-24      缩略图拼版（扫描版快速找页码用）
   find    <pdf> 关键词 [关键词...]            在文字层里检索，返回命中页码
   verify  <文件> [--tex]                     格式自检：禁用结构 / $ 配对 / LaTeX 可编译
+  build   <tex> [--out PDF]                  两遍编译 + 日志解析；失败删残片、不交付 PDF
 """
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -158,12 +162,64 @@ def scratch(*parts):
     return d
 
 
+def _path_fingerprint(pdf):
+    try:
+        real = str(Path(pdf).resolve())
+    except OSError:
+        real = str(Path(pdf).absolute())
+    return hashlib.sha1(real.encode("utf-8")).hexdigest()[:8]
+
+
 def default_out(pdf, kind):
-    """缓存按『书名/用途』分目录。多本书共用一个工作区时，靠这个避免 p0001.png 串书。"""
+    """缓存按『书名词干+源文件路径指纹/用途』分目录。
+
+    以前只按词干分：两个会话都写 `handout.pdf` 时，第二个会直接读到第一个的页图
+    （渲染和文字层都中过这一枪）。加上路径指纹后，同名不同文件永不共享目录。
+    """
     stem = re.sub(r'[<>:"/\\|?*]', "_", Path(pdf).stem).strip() or "book"
-    d = CACHE_ROOT / stem / kind
+    d = CACHE_ROOT / f"{stem}-{_path_fingerprint(pdf)}" / kind
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+# 缓存键：源文件的「路径+大小+修改时间」+ 本次参数。旧实现只看文件在不在，
+# 于是 170dpi 的旧图会被 400dpi 的请求当成已有而跳过，同一个 PDF 改了内容也不重做。
+CACHE_TAG = ".pdfkit-cache.json"
+CACHE_VERSION = 2
+
+
+def cache_key(pdf, **params):
+    p = Path(pdf)
+    try:
+        st = p.stat()
+        sig = f"{st.st_size}|{int(st.st_mtime)}|{p.resolve()}"
+    except OSError:
+        sig = "missing"
+    arg = "|".join(f"{k}={v}" for k, v in sorted(params.items()) if v not in (None, ""))
+    return hashlib.sha1(f"{CACHE_VERSION}|{sig}|{arg}".encode("utf-8")).hexdigest()[:16]
+
+
+def load_cache(d):
+    f = Path(d) / CACHE_TAG
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if data.get("version") == CACHE_VERSION and isinstance(data.get("files"), dict):
+            return data
+    except Exception:
+        pass
+    return {"version": CACHE_VERSION, "files": {}}
+
+
+def save_cache(d, data):
+    f = Path(d) / CACHE_TAG
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def cache_matches(entry, key, path):
+    """产物还在、且当时记下的键和本次一致，才算命中。"""
+    return bool(entry) and entry.get("key") == key and Path(path).exists()
 
 
 def dir_size(p):
@@ -220,18 +276,25 @@ def cmd_text(a):
     pages = parse_pages(a.pages, total)
     outdir = Path(a.out) if a.out else default_out(pdf, "txt")
     outdir.mkdir(parents=True, exist_ok=True)
-    written = []
+    key = cache_key(pdf)
+    cache = load_cache(outdir)
+    written, skipped = [], []
     for p in pages:
         dst = outdir / f"p{p:04d}.txt"
-        if dst.exists() and not a.force:
+        if not a.force and cache_matches(cache["files"].get(dst.name), key, dst):
+            skipped.append(p)
             written.append(str(dst))
             continue
         r = run(["pdftotext", "-layout", "-enc", "UTF-8",
                  "-f", p, "-l", p, pdf, dst])
         if r.returncode != 0 or not dst.exists():
             dst.write_text("", encoding="utf-8")
+        cache["files"][dst.name] = {"key": key, "page": p}
         written.append(str(dst))
-    print(json.dumps({"ok": True, "pages": pages, "files": written},
+    save_cache(outdir, cache)
+    print(json.dumps({"ok": True, "pages": pages, "files": written,
+                      "skipped_existing": skipped, "cache_dir": str(outdir),
+                      "note": "缓存键含源路径/大小/修改时间；源 PDF 换过文件会自动重导，--force 强制重导。"},
                      ensure_ascii=False, indent=2))
 
 
@@ -242,54 +305,184 @@ def cmd_render(a):
     pdf = Path(a.pdf)
     total = pdf_pages(pdf)
     pages = parse_pages(a.pages, total)
-    outdir = Path(a.out) if a.out else default_out(pdf, "pages")
-    outdir.mkdir(parents=True, exist_ok=True)
     bands = max(1, a.bands)
     overlap = min(0.3, max(0.0, a.overlap))
+    out = Path(a.out) if a.out else None
+    single = None
+    if out is not None and out.suffix.lower() == ".png":
+        if len(pages) != 1:
+            die("--out 给了 .png，就只能渲一页；多页请给目录")
+        if bands > 1:
+            die("--out 给了单个 .png，不能同时 --bands>1")
+        single = out
+        outdir = out.parent
+    elif out is not None:
+        outdir = out
+    else:
+        outdir = default_out(pdf, "pages")
+    outdir.mkdir(parents=True, exist_ok=True)
+    key = cache_key(pdf, dpi=a.dpi, bands=bands, overlap=round(overlap, 3),
+                    gray=bool(a.gray))
+    cache = load_cache(outdir)
 
     def targets_for(p):
+        if single is not None:
+            return [single]
         base = outdir / f"p{p:04d}"
         if bands == 1:
             return [outdir / f"p{p:04d}.png"]
         return [outdir / f"p{p:04d}-{i + 1}.png" for i in range(bands)]
 
-    produced, skipped = [], []
+    produced, skipped, dropped = [], [], []
     for p in pages:
         tg = targets_for(p)
-        if all(t.exists() for t in tg) and not a.force:
+        if not a.force and all(cache_matches(cache["files"].get(t.name), key, t)
+                               for t in tg):
             skipped.append(p)
             continue
+        # 参数变了：先清掉这一页上一轮的产物，免得 band 数不同留下孤儿图被误读
+        for old in outdir.glob(f"p{p:04d}*.png"):
+            if old not in tg:
+                old.unlink(missing_ok=True)
+                cache["files"].pop(old.name, None)
+                dropped.append(old.name)
         with_tmp = scratch("render")
         raw = with_tmp / f"raw_p{p:04d}"
         r = run(["pdftoppm", "-r", str(a.dpi), "-f", p, "-l", p,
                  "-png", "-singlefile", pdf, raw])
         if r.returncode != 0 or not raw.with_suffix(".png").exists():
             die(f"第 {p} 页渲染失败: {(r.stderr or '')[:300]}")
-        if bands == 1 and not a.gray:
-            shutil.copyfile(raw.with_suffix(".png"), tg[0])
+        if bands == 1:
+            if a.gray:
+                from PIL import Image
+                Image.open(raw.with_suffix(".png")).convert("L").save(tg[0])
+            else:
+                shutil.copyfile(raw.with_suffix(".png"), tg[0])
             produced.append(str(tg[0]))
-            continue
+        else:
+            from PIL import Image
+            im = Image.open(raw.with_suffix(".png"))
+            if a.gray:
+                im = im.convert("L")
+            w, h = im.size
+            bh = -(-h // bands)
+            ov = int(bh * overlap)
+            for i in range(bands):
+                top = max(0, i * bh - (ov if i else 0))
+                bot = min(h, (i + 1) * bh + (ov if i < bands - 1 else 0))
+                im.crop((0, top, w, bot)).save(tg[i])
+                produced.append(str(tg[i]))
+        for t in tg:
+            cache["files"][t.name] = {"key": key, "page": p, "dpi": a.dpi,
+                                      "bands": bands, "overlap": overlap,
+                                      "gray": bool(a.gray)}
+        save_cache(outdir, cache)
+    print(json.dumps({
+        "ok": True, "dpi": a.dpi, "bands": bands, "overlap": overlap,
+        "cache_dir": str(outdir), "cache_key": key[:12],
+        "produced": produced, "skipped_existing": skipped,
+        "dropped_stale": dropped,
+        "note": "缓存键含源路径/大小/修改时间/dpi/bands：换 dpi 或 bands 会重渲，"
+                "不再拿旧图顶；强制重渲加 --force。bands>1 时按 -1/-2 顺序读图，接缝有重叠。",
+    }, ensure_ascii=False, indent=2))
+
+
+# ---------------------------------------------------------------- crop
+
+def _fmt_frac(v):
+    return f"{int(round(v * 1000)):04d}"
+
+
+def _span(spec, what):
+    """'0.86-0.94' -> (0.86, 0.94)；'0.5' -> (0.5, 0.5)；空 -> None"""
+    if not spec:
+        return None
+    m = re.fullmatch(r"\s*(\d*\.?\d+)\s*(?:[-\u2013\u2014~]\s*(\d*\.?\d+)\s*)?", spec)
+    if not m:
+        die(f"看不懂的 {what} 范围: {spec!r}（写成 0.86-0.94 或 0.5，取值 0..1）")
+    lo = float(m.group(1))
+    hi = float(m.group(2)) if m.group(2) else lo
+    lo, hi = sorted((lo, hi))
+    return max(0.0, min(1.0, lo)), max(0.0, min(1.0, hi))
+
+
+def crop_span(box):
+    x0, y0, x1, y1 = (max(0.0, min(1.0, v)) for v in box)
+    x0, x1 = sorted((x0, x1))
+    y0, y1 = sorted((y0, y1))
+    return x0, y0, x1, y1
+
+
+def cmd_crop(a):
+    """局部放大：把一页的归一化条带/矩形渲成一张图，省掉手写 PIL 裁图。"""
+    need("pdftoppm")
+    pdf = Path(a.pdf)
+    total = pdf_pages(pdf)
+    spec = a.pages or (str(a.page) if a.page else "")
+    if not spec:
+        die("要指定页：--page 55（单页）或 --pages 55,57-58（多页）")
+    pages = parse_pages(spec, total)
+    if a.box:
+        parts = [p for p in re.split(r"[, ]+", a.box.strip()) if p]
+        if len(parts) != 4 or not all(re.fullmatch(r"\d*\.?\d+", p) for p in parts):
+            die("--box 要四个 0..1 的数：x0,y0,x1,y1")
+        x0, y0, x1, y1 = crop_span(float(v) for v in parts)
+    else:
+        ys = _span(a.band, "--band")
+        xs = _span(a.x, "--x")
+        if ys is None and xs is None:
+            die("要给 --band（上下条带，最常用）或 --box（矩形）；整页请用 render")
+        x0, x1 = xs or (0.0, 1.0)
+        y0, y1 = ys or (0.0, 1.0)
+        x0, y0, x1, y1 = crop_span((x0, y0, x1, y1))
+    if x1 - x0 < 0.005 or y1 - y0 < 0.003:
+        die(f"裁剪框太小或为空：x {x0:.3f}-{x1:.3f}, y {y0:.3f}-{y1:.3f}")
+
+    out = Path(a.out) if a.out else None
+    if out is not None and out.suffix.lower() == ".png" and len(pages) > 1:
+        die("--out 指定了 .png 却给了多页；多页请给目录")
+    if out is None:
+        outdir = default_out(pdf, "crops")
+    else:
+        outdir = out.parent if out.suffix.lower() == ".png" else out
+        outdir.mkdir(parents=True, exist_ok=True)
+
+    files = []
+    for p in pages:
+        with_tmp = scratch("crop")
+        raw = with_tmp / f"raw_p{p:04d}"
+        r = run(["pdftoppm", "-r", str(a.dpi), "-f", p, "-l", p,
+                 "-png", "-singlefile", pdf, raw])
+        if r.returncode != 0 or not raw.with_suffix(".png").exists():
+            die(f"第 {p} 页渲染失败: {(r.stderr or '')[:300]}")
         from PIL import Image
         im = Image.open(raw.with_suffix(".png"))
         if a.gray:
             im = im.convert("L")
         w, h = im.size
-        if bands == 1:
-            im.save(tg[0])
-            produced.append(str(tg[0]))
-            continue
-        bh = -(-h // bands)
-        ov = int(bh * overlap)
-        for i in range(bands):
-            top = max(0, i * bh - (ov if i else 0))
-            bot = min(h, (i + 1) * bh + (ov if i < bands - 1 else 0))
-            im.crop((0, top, w, bot)).save(tg[i])
-            produced.append(str(tg[i]))
-    print(json.dumps({
-        "ok": True, "dpi": a.dpi, "bands": bands,
-        "produced": produced, "skipped_existing": skipped,
-        "note": "bands>1 时每页切成上下多带，按 -1/-2 顺序交给读图工具，接缝有重叠。",
-    }, ensure_ascii=False, indent=2))
+        px0, py0 = int(x0 * w), int(y0 * h)
+        px1 = max(px0 + 4, int(x1 * w))
+        py1 = max(py0 + 4, int(y1 * h))
+        piece = im.crop((px0, py0, px1, py1))
+        if out is not None and out.suffix.lower() == ".png":
+            dst = out
+        else:
+            dst = outdir / (f"p{p:04d}_y{_fmt_frac(y0)}-{_fmt_frac(y1)}"
+                            f"_x{_fmt_frac(x0)}-{_fmt_frac(x1)}_d{a.dpi}.png")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        piece.save(dst)
+        files.append({"file": str(dst), "page": p,
+                      "box": [round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4)],
+                      "px": [piece.width, piece.height]})
+    wide = [f for f in files if f["px"][0] > 1600]
+    out_obj = {
+        "ok": True, "dpi": a.dpi, "files": files,
+        "note": "读图工具会把过宽的图缩回去（实测 4961px → 2000px），横向没收窄就等于白加 "
+                "dpi；想看一处小字，用 --x 把这一行左右裁到 1600px 以内。",
+    }
+    if wide:
+        out_obj["too_wide"] = [f["file"] for f in wide]
+    print(json.dumps(out_obj, ensure_ascii=False, indent=2))
 
 
 # ---------------------------------------------------------------- sheet
@@ -498,6 +691,230 @@ def cmd_verify(a):
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(0 if result["ok"] else 1)
+
+
+# ---------------------------------------------------------------- build
+
+FLERR_RE = re.compile(
+    r"^(?:\./)?([^:\r\n]+?\.(?:tex|sty|cls|def|cfg|clo|ldf|fd|aux)):(\d+):\s*(.+)$")
+OVERFULL_RE = re.compile(
+    r"^Overfull \\hbox \(([\d.]+)pt too wide\)\s*(?:in paragraph |detected )?"
+    r"at lines?\s+(\d+)(?:--(\d+))?")
+OVERFULL_VBOX_RE = re.compile(r"^Overfull \\vbox \(([\d.]+)pt too high\)(.*)$")
+MISSING_CHAR_RE = re.compile(
+    r"^Missing character: There is no (.+?) in font (.+?)!$")
+
+
+def _tex_hint(message, detail):
+    """把最常见的几条 TeX 报错翻译成「改哪一行、改成什么」。"""
+    blob = f"{message} {detail}"
+    if "Undefined control sequence" in message:
+        m = re.search(r"\\[A-Za-z@]+[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]", blob)
+        if m:
+            return (f"控制词后面直接跟了汉字，TeX 把汉字当成命令名的一部分"
+                    f"（读成了 {m.group(0)}）。中间断开即可：`\\quad{{}}课本` 或 "
+                    f"`\\quad\\ 课本`；任何 `\\命令` 后紧跟汉字同理。")
+        return ("常见原因是宏名拼错（如 `\\quadpi` 应为 `\\quad\\pi`），"
+                "或用到了没加载的包提供的命令。")
+    if ".sty" in blob and "not found" in blob:
+        m = re.search(r"File `([^']+)' not found", blob)
+        pkg = m.group(1).rsplit(".", 1)[0] if m else "<包名>"
+        return f"缺宏包：`tlmgr install {pkg}`，装完重跑。"
+    if "Missing $ inserted" in message:
+        return "正文里出现了 `_ ^ & \\` 这类数学符号，包进 `$…$`。"
+    if "Font" in message and ("not loadable" in message or "not found" in message):
+        return "字体缺失：换系统里有的字体名，或补装 TeX Live 的 fontsrecommended。"
+    if "Runaway argument" in message:
+        return "花括号 / 环境不配对：多半是 `{$` 或 `}` 漏了一个。"
+    if "Too many unprocessed floats" in message:
+        return "浮动体太多：`\\includegraphics` 不要包 figure 环境，直接排进正文。"
+    return ""
+
+
+def parse_tex_log(logtext):
+    """xelatex 日志 → 带行号的 errors / overfull / missing_chars。"""
+    lines = logtext.splitlines()
+    errors, overfull, missing = [], [], []
+    underfull = 0
+    i, n = 0, len(lines)
+    while i < n:
+        ln = lines[i]
+        m = FLERR_RE.match(ln)
+        if m:
+            detail = []
+            for k in range(i + 1, min(n, i + 10)):
+                nxt = lines[k]
+                if nxt.startswith("<recently read>"):
+                    detail.append(nxt.strip())
+                elif nxt.startswith("l."):
+                    detail.append(nxt.strip())
+                    if k + 1 < n and not lines[k + 1].startswith(("!", "l.")):
+                        detail.append(lines[k + 1].strip()[:140])
+                    break
+                elif nxt.startswith("! "):
+                    break
+            msg = m.group(3).strip()
+            joined = " ".join(detail)
+            errors.append({"file": m.group(1), "line": int(m.group(2)),
+                           "message": msg, "detail": joined[:300],
+                           "hint": _tex_hint(msg, joined)})
+            i += 1
+            continue
+        mo = OVERFULL_RE.match(ln)
+        if mo:
+            overfull.append({"type": "hbox", "line": int(mo.group(2)),
+                             "lines": [int(mo.group(2)), int(mo.group(3) or mo.group(2))],
+                             "amount_pt": float(mo.group(1))})
+            i += 1
+            continue
+        mv = OVERFULL_VBOX_RE.match(ln)
+        if mv:
+            overfull.append({"type": "vbox", "line": None, "lines": [],
+                             "amount_pt": float(mv.group(1))})
+            i += 1
+            continue
+        mc = MISSING_CHAR_RE.match(ln)
+        if mc:
+            missing.append({"char": mc.group(1)[:20], "font": mc.group(2)[:40]})
+            i += 1
+            continue
+        if ln.startswith("Underfull \\hbox"):
+            underfull += 1
+        i += 1
+    # 没有 file:line 形态的硬错误（Emergency stop / 宏包内部崩溃）
+    if not errors:
+        for m in re.finditer(r"^! (.+)$", logtext, re.M):
+            errors.append({"file": "", "line": None, "message": m.group(1).strip(),
+                           "detail": "", "hint": _tex_hint(m.group(1), "")})
+    # 不可断的盒子高过一页时，TeX 不报错，只把超出的部分裁掉：页数变少、内容没了。
+    # 这条必须是硬错误，否则「编译通过 + 页数少了」会被当成内容丢失去翻别的方向。
+    spilled = [o for o in overfull if o["type"] == "vbox" and o["amount_pt"] > 30]
+    if spilled:
+        worst = max(o["amount_pt"] for o in spilled)
+        errors.append({
+            "file": "", "line": None,
+            "message": f"Overfull \\vbox ({worst:.1f}pt too high)：页面内容超出可排高度",
+            "detail": "",
+            "hint": ("超出的部分被直接裁掉了，不是「排版难看」——页数会变少，看起来正像"
+                     "「内容丢了」。长题干/长补注要 breakable（04 §6 模板已带），"
+                     "长表格或超长行间公式拆成两段。"),
+        })
+    return {"errors": errors, "overfull": overfull, "missing_chars": missing,
+            "underfull": underfull}
+
+
+def cmd_build(a):
+    """一次编译体检：两遍 xelatex + 日志解析；失败删残片，绝不交付半成品 PDF。"""
+    tex = Path(a.tex)
+    if not tex.is_file():
+        die(f"文件不存在: {tex}")
+    if a.out:
+        target = Path(a.out)
+        if target.is_dir() or target.suffix.lower() != ".pdf":
+            target = target / (tex.stem + ".pdf")
+    else:
+        target = tex.with_name(tex.stem + ".pdf")
+    workdir = tex.parent.resolve()
+    out = {"ok": False, "tex": str(tex), "pdf": None, "pages": None,
+           "runs": 0, "engine": "xelatex", "errors": [], "overfull": [],
+           "missing_chars": [], "underfull": 0, "log": None}
+    if shutil.which("xelatex") is None:
+        out["reason"] = "本机没有 xelatex：按 04 §8 换 Typst，不要偷偷换引擎。"
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        sys.exit(2)
+
+    # 用 ASCII 临时名编译：文件名带中文/空格在本机可以，但老发行版按本地代码页
+    # 解码中文命令行路径会直接失败。副本与源文件逐字节相同，行号一一对应。
+    tag = f"__pdfkit_build_{os.getpid()}"
+    tag_tex = workdir / f"{tag}.tex"
+    tag_log = workdir / f"{tag}.log"
+    aux_dir = (Path(a.aux_dir) if a.aux_dir else
+               CACHE_ROOT / "pdfbuild" / re.sub(r'[<>:"/\\|?*]', "_", tex.stem))
+    out["aux_dir"] = str(aux_dir)
+    shutil.copyfile(tex, tag_tex)
+    started = time.time()
+    errors = []
+    try:
+        for run_no in range(1, max(1, a.runs) + 1):
+            try:
+                r = run(["xelatex", "-interaction=nonstopmode", "-halt-on-error",
+                         "-file-line-error", f"{tag}.tex"], cwd=workdir,
+                        timeout=a.timeout)
+            except subprocess.TimeoutExpired:
+                errors = [{"file": tex.name, "line": None,
+                           "message": f"xelatex 超过 {a.timeout}s 没结束", "detail": "",
+                           "hint": "多半是宏递归死循环，或字体加载卡住。"}]
+                break
+            out["runs"] = run_no
+            logtext = read_text_any(tag_log) if tag_log.exists() else ""
+            parsed = parse_tex_log(logtext)
+            errors = parsed["errors"]
+            for e in errors:      # 临时 ASCII 名字要换回用户那边的真名
+                if str(e.get("file", "")).endswith(f"{tag}.tex"):
+                    e["file"] = tex.name
+            out["overfull"] = parsed["overfull"][:20]
+            out["missing_chars"] = parsed["missing_chars"][:10]
+            out["underfull"] = parsed["underfull"]
+            if errors:
+                break
+            if r.returncode != 0:
+                errors = [{"file": tex.name, "line": None,
+                           "message": f"xelatex 返回码 {r.returncode}，日志里却没有 ! 行",
+                           "detail": (r.stderr or "")[-300:],
+                           "hint": "看 log 末尾 Transcript 附近。"}]
+                break
+        build_pdf = workdir / f"{tag}.pdf"
+        if not errors and not build_pdf.exists():
+            errors = [{"file": tex.name, "line": None,
+                       "message": "xelatex 返回 0，却没有生成 PDF",
+                       "detail": "", "hint": "看 log 末尾有没有 No pages of output."}]
+        if not errors and build_pdf.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(build_pdf), str(target))
+            out.update({"ok": True, "pdf": str(target), "pages": pdf_pages(target)})
+        elif build_pdf.exists():
+            # -halt-on-error 只是让 TeX 停下，已经排出的页照样被写成 PDF——正是
+            # 「10 页的残缺样本」。必须删掉，否则会被当成「内容丢了」的成品去查。
+            build_pdf.unlink()
+            out["partial_pdf_deleted"] = True
+        out["errors"] = errors
+        if not out["ok"]:
+            if target.exists():
+                out["stale_pdf"] = str(target)
+                out["note"] = ("编译失败。上面这个旧文件是上一次生成的，不是本次结果，"
+                               "别拿它比对页数；先把报错改掉。")
+            else:
+                out["note"] = "编译失败，没有生成 PDF。先改 errors 里的行，不要去看图。"
+    finally:
+        # aux / log / xdv 一律收进缓存构建目录：产物目录只留 tex / pdf / md，
+        # 而 tex 与它的 \includegraphics 相对路径仍在原地（cwd 不动）。
+        try:
+            aux_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            aux_dir = workdir
+        for ext in (".aux", ".log", ".out", ".toc", ".fls", ".xdv", ".lof", ".lot"):
+            src = workdir / f"{tag}{ext}"
+            if not src.exists():
+                continue
+            try:
+                shutil.move(str(src), str(aux_dir / f"{tex.stem}{ext}"))
+            except OSError:
+                pass
+        kept = aux_dir / f"{tex.stem}.log"
+        out["log"] = str(kept) if kept.exists() else None
+        for f in workdir.glob(f"{tag}.*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    out["seconds"] = round(time.time() - started, 1)
+    if out["ok"] and out["overfull"]:
+        out["note"] = (f"编译通过，但有 {len(out['overfull'])} 处 Overfull"
+                       "（hbox 调断行，vbox 看是不是盒子撑破页面）：交付前处理掉。")
+    elif out["ok"]:
+        out["note"] = "编译通过，没有 Overfull。"
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    sys.exit(0 if out["ok"] else 1)
 
 
 # ---------------------------------------------------------------- prune
@@ -879,6 +1296,18 @@ def main():
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_render)
 
+    p = sub.add_parser("crop")
+    p.add_argument("pdf")
+    p.add_argument("--page", type=int, default=0, help="单页页码（与 --pages 二选一）")
+    p.add_argument("--pages", default="", help="多页，如 55,57-58")
+    p.add_argument("--band", default="", help="上下条带（归一化 0..1），如 0.86-0.94")
+    p.add_argument("--x", default="", help="左右范围，如 0.2-0.8（配合 --band 收窄成一行）")
+    p.add_argument("--box", default="", help="矩形 x0,y0,x1,y1（优先于 --band/--x）")
+    p.add_argument("--dpi", type=int, default=600, help="默认 600：读扫描件小字一次到位")
+    p.add_argument("--out", default="", help="输出目录，或 .png 文件名")
+    p.add_argument("--gray", action="store_true")
+    p.set_defaults(fn=cmd_crop)
+
     p = sub.add_parser("sheet")
     p.add_argument("pdf")
     p.add_argument("--out", default="")
@@ -897,6 +1326,15 @@ def main():
     p.add_argument("file")
     p.add_argument("--tex", action="store_true")
     p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("build")
+    p.add_argument("tex")
+    p.add_argument("--out", default="", help="成品 PDF 路径（默认与 tex 同名同目录）")
+    p.add_argument("--aux-dir", default="",
+                   help="aux/log 收进哪里（默认 缓存\\pdfbuild\\<tex 词干>）")
+    p.add_argument("--runs", type=int, default=2, help="编译遍数（默认 2，\\eqref 要用）")
+    p.add_argument("--timeout", type=int, default=600)
+    p.set_defaults(fn=cmd_build)
 
     p = sub.add_parser("prune")
     p.add_argument("--days", type=int, default=0, help="删掉超过 N 天没动过的缓存；0 表示只统计")
