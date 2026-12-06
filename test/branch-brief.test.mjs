@@ -318,6 +318,57 @@ const ctx = () => ({
   }
 }
 
+// 7e. A branch the archive set hides is rebuilt instead of reopened.
+{
+  const dir = await mkdtemp(join(tmpdir(), 'pdfdesk-archived-branch-'))
+  try {
+    const created = []
+    const archivedCalls = []
+    const agents = {
+      create: async options => {
+        created.push(options)
+        await options.setup({ get: () => undefined })
+        return { agent: {} }
+      },
+    }
+    const result = await ensureBranchSession({
+      agents,
+      sessionQuery: { readSession: async () => ({ events: [] }) },
+      workspace: {
+        archivedSessionIds: ['session-old'],
+        archiveSession: async id => { archivedCalls.push(id) },
+      },
+      libraryDir: dir,
+      book: 'book',
+      code: 'c01',
+      cwd: dir,
+      manifest: {
+        format: 3,
+        base: { id: 'session-base', atSeq: 25 },
+        pdf: { size: 1, mtimeMs: 1 },
+        branches: { guide: 'session-old' },
+        sections: { guide: true },
+        scan: true,
+        scanText: '## 8.1 p1-8\n关键定理 24',
+      },
+      mode: 'guide',
+      brief: '本章规则',
+      scan: true,
+      scanMap: '## 8.1 p1-8\n关键定理 24',
+      agentOptions: { provider: 'provider', model: 'model' },
+      newId: () => 'session-fresh',
+    })
+    ok('an archived branch is replaced, not reopened',
+      created.length === 1 && result.sessionId === 'session-fresh', result.sessionId)
+    ok('the replacement branch lands in the manifest',
+      result.manifest.branches.guide === 'session-fresh', result.manifest.branches)
+    ok('the old branch id is archived again (harmlessly)',
+      archivedCalls.includes('session-old'), archivedCalls)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 // 7a. A fresh section branch without a model is refused, not created broken.
 {
   const dir = await mkdtemp(join(tmpdir(), 'pdfdesk-no-model-'))

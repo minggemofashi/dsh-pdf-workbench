@@ -599,6 +599,22 @@ async function branchFatalError(sessionQuery, sessionId) {
 }
 
 /**
+ * Whether the workspace registry already archived one session.
+ *
+ * A chapter's `sessions.json` remembers its branch ids; the registry remembers
+ * which sessions the sidebar hides. The two drift when the blank-session
+ * cleanup archives an unused branch, so a reuse check has to read both.
+ * @param {object | undefined} workspace - `ctx.get('workspaceRegistry')`.
+ * @param {string} sessionId - the branch session.
+ * @returns {boolean} true when the id sits in the archive set.
+ */
+function isArchivedBranch(workspace, sessionId) {
+  if (workspace === undefined || workspace === null || sessionId === '') return false
+  const ids = workspace.archivedSessionIds
+  return Array.isArray(ids) && ids.includes(sessionId)
+}
+
+/**
  * The session one mode should talk in: its existing branch, a fresh seeded
  * fork of the base at the recorded boundary, or — when `section` is requested —
  * a fresh branch whose whole chapter rides in a hidden session-scoped system
@@ -641,7 +657,11 @@ export async function ensureBranchSession(options) {
     // turn; the first scan click after this upgrade replaces it with a clean
     // no-seed map branch. Old branches still forever if we reused them.
     const needsScanRebuild = options.scan === true && !sectionBranch
-    if (fatal === '' && !needsScanRebuild) {
+    // The sidebar's blank cleanup archives a branch nobody ever asked a question
+    // in (it looks like an unused blank). Reopening that id would select a
+    // session the list deliberately hides, so it is rebuilt like a dead branch.
+    const archivedBranch = isArchivedBranch(options.workspace, existing)
+    if (fatal === '' && !needsScanRebuild && !archivedBranch) {
       // A branch created by the section path already carries the section text;
       // an older seeded branch must keep the small brief, or the whole chapter
       // would be duplicated on top of its inherited tool result.

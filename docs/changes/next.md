@@ -356,3 +356,13 @@
 - 风险：① 只在新建分支上生效，已存在的分支保留原 preset（旧 agent 不重挂）。② preset 行将来若失效（DSH 升级改包名），会静默回落 standard：会话仍可用，但省不了 token；诊断看 Plugins 页。③ 新 preset 不带 `agent-instructions`，章节会话不再读书库 AGENTS.md（符合预期，但库级规则也就不进上下文）。④ 工具白名单（T-41）里 `figure_render` 来自 Host 插件、`pdf_*` 也来自 Host，preset 只负责 read/write/edit；若某模式以后要用别的主机工具，仍受白名单限制。
 - 用户可见：章节会话的系统提示少掉一大段通用工具说明；一次导读首轮请求从「工具 38 KB + 提示 9.9 KB」预计降到 **约 6.6 KB + 3–4 KB**（具体数字以下一次真机日志为准）。
 - 真机补记（2026-12-06 21:58，基础物理上 c03 重建）：新 preset 生效后的 base 会话 `request/header` 只有 **1 个工具**（`pdf_page`，base 白名单），system 提示 **2,716 字符**（旧分支同口径 9,868），里面已经没有 `music`、「coding agent」、workflow/subagent 等通用说明，首行是 `You are a reading assistant for one chapter of a book.`。分支（9 个工具）的数字要等该分支发第一条消息后从它的日志读。
+
+## T-20261206-43 · 被归档的分支不再被静默复用：点模式会重建，而不是打开一个看不见的会话
+
+- 入口：`src/host/base-session.js`（`isArchivedBranch`、`ensureBranchSession` 的复用判断）；`test/branch-brief.test.mjs`。
+- 原因：侧栏的空会话清理会把「点了模式但一句话没问」的分支当空会话归档，而 `sessions.json` 仍记着那个 id。`branchFatalError` 只认「无模型」错误、不认归档，于是下次点同一模式会把一个**已归档、侧栏看不见**的会话重新选中。基础物理上 c03 就踩到过（当时是手工清映射绕开的）。
+- 修法：复用分支前再读一次宿主的归档集合——`ctx.get('workspaceRegistry')` 暴露 `get archivedSessionIds()`（`dsh-workspace/src/index.ts:369`）。命中就把这个分支当作死分支处理：照旧 `archiveSession`（对已归档 id 是幂等的），删掉 `branches[mode]`/`sections[mode]`，再新建一个干净分支。
+- 契约：无（只读宿主已有的 getter；不改路由 / locale / 存储 / 快照）。
+- 验证：`node test/branch-brief.test.mjs` → 0（**80 checks**，新增 3 条：归档分支被替换而不是复用、新分支写进 manifest、旧 id 再归档一次是无害的）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` / `check-routes` → 0。
+- 风险：① 归档分支会被替换成新会话，旧的那条仍留在归档里（不删除）；用户若想找回，在 DSH 归档里取消归档即可，但它不会自动接回章节映射。② 只在分支复用路径生效，base 与文字层分支不受影响。③ Host 改动需要 recompose 或重启。
+- 用户可见：点「导读/答疑/习题」时，如果上一轮的会话已经不在了（被当空会话清掉），会直接新建一条可见的对话，而不是弹出一个侧栏里找不到的旧会话。
