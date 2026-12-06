@@ -371,8 +371,8 @@
 
 - 入口：`src/client/features/sessions/create.js`（`settlePending` 的 `force` 分支、等待秒数公式）；`src/client/features/sessions/panel.js`（`startSplitSession` 里「建了空白但没打开」的路径）；`src/client/app/use-workbench.js`（把 `archiveSessionRow` 传给面板）；`cordis.patch.yml`（preset 描述）；产物 `client.js` 1714.9 KB。
 - 原因：① 核对「空会话清理到底清什么」时发现：自动清理只清「pending 记录里的空白」和「带工作台标题的空白」，**未命名且不在 pending 的空白永远不清**；手动「清理空会话」（`force: true`）也走同一条跳过逻辑；拆分会话打开失败时，刚建的空白既不归档也不预填，成为第三条遗留路径。② 等待弹窗按 1.5 s/页估算，15 页估 25s、实测约 30s 跑超；用户要求「尽可能大一些，提前完成更安全」。③ 新 preset 出现在 DSH 的预选列表里，普通对话误选会只剩 read/write/edit。
-- 改法：① `settlePending` 在 `force === true`（用户在设置里显式清理）时也归档未命名空白；自动清理仍保留它们给「新建」复用，避免把用户正要用的输入框清掉。② `startSplitSession` 记住本次创建的会话，`openHostSession` 失败或中途抛错时归档它（打开成功则不碰）。③ 估算改为 `max(30, ceil((20 + 2.2 × 页数) / 10) × 10)` 秒：15 页 → 60s、39 页 → 110s、49 页 → 130s、135 页 → 320s，文案不变。④ preset 描述改为「此模式专门配合 PDF 插件使用，平时请勿误选」。
-- 契约：preset `description` 文字变更（`id`/`plugins` 不变）；`useSessionPanel` 多收一个已有依赖；无路由 / locale / 存储变化；`arch-snapshot` 零 diff。
+- 改法：① `settlePending` 在 `force === true`（用户在设置里显式清理）时也归档未命名空白；自动清理仍保留它们给「新建」复用，避免把用户正要用的输入框清掉。② `startSplitSession` 记住本次创建的会话，`openHostSession` 失败或中途抛错时归档它（打开成功则不碰）。③ 估算改为 `max(30, ceil((20 + 2.2 × 页数) / 10) × 10)` 秒：15 页 → 60s、39 页 → 110s、49 页 → 130s、135 页 → 320s，文案不变。④ preset 描述改为「此模式专门配合 PDF 插件使用，平时请勿误选」。⑤ preset 行加 `disabled: !!js "!ctx.get('agentPresets')"`：没有预设注册表的部署（SDK / headless）不再声明这一行，也不会在 Plugins 页留一条失败诊断。⑥ README 第 117 行的「和普通网页会话用同一套 preset（有 read/pwsh/edit）」已过期，改成 pdf-reader 的实际工具面 + 扫描章整章通读的说明。
+- 契约：preset `description` 文字与一行 `disabled` 表达式（`id`/`plugins` 不变）；`useSessionPanel` 多收一个已有依赖；无路由 / locale / 存储变化；`arch-snapshot` 零 diff。
 - 验证：`build-client` → 0（1714.9 KB）；`build-host-ui` → 0（151713 / 18804 bytes 不变）；`client-build` 16 checks、`client-modules` 9 checks、`hook-bindings` 33 checks；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` / `check-routes` → 0。
 - 风险：① 手动清理在 `force` 下本来就会越过 `sessionIsRetained`，现在连未命名空白一起清——这正是「清理空会话」的显式语义；`keepId`、pending、`pendingDrafts` 三个守卫仍在。② 估算偏大：长章显示「预计 5 分钟」而实际 3 分钟，按用户要求取安全侧；页数未知时仍只显示原句。③ 拆分失败归档只发生在「未打开」的空白上，已打开的会话不受影响。
 - 用户可见：设置里的「清理空会话」能真正清掉未命名的空白会话；建前缀的等待时间宁大勿小；DSH 预选列表里「PDF 阅读」写着专用提示。

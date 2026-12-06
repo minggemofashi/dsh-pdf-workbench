@@ -18,6 +18,9 @@
     # without these packages keeps working.
     - id: preset-pdf-reader
       name: '@deepseek-ai/dsh-agent-preset'
+      # 没有预设注册表的部署（SDK / headless 等）不声明这一行：插件的
+      # chapterComposition 会自动回落默认 preset，章节会话照常可用。
+      disabled: !!js "!ctx.get('agentPresets')"
       config:
         id: pdf-reader
         name: PDF 阅读
