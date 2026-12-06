@@ -167,6 +167,29 @@ export function baseScanPrompt(input) {
 }
 
 /**
+ * The preset this plugin declares in its own `cordis.patch.yml`. Chapter
+ * conversations mount it when the deployment registered it; a deployment that
+ * refused the row (missing packages, older DSH) keeps the default preset.
+ * @type {string}
+ */
+export const PDF_READER_PRESET = 'pdf-reader'
+
+/**
+ * The preset to mount, preferring this plugin's own declaration.
+ * @param {object} presets - `ctx.get('agentPresets')`.
+ * @returns {Promise<object | null | undefined>} the preset, or whatever the deployment resolves as default.
+ */
+async function preferredPreset(presets) {
+  try {
+    const preset = await presets.resolve(PDF_READER_PRESET)
+    if (preset !== null && typeof preset === 'object' && preset.id === PDF_READER_PRESET) return preset
+  } catch {
+    // Not registered here: fall through to the deployment default.
+  }
+  return await presets.resolve()
+}
+
+/**
  * The Agent composition every chapter session runs under.
  *
  * DSH composes an agent preset only when the Agent's creator mounts one:
@@ -184,7 +207,7 @@ export function baseScanPrompt(input) {
 export async function chapterComposition(presets) {
   if (presets === undefined || presets === null
     || typeof presets.resolve !== 'function' || typeof presets.mount !== 'function') return null
-  const preset = await presets.resolve()
+  const preset = await preferredPreset(presets)
   const agentPreset = preset !== null && typeof preset === 'object' ? preset.id : ''
   if (typeof agentPreset !== 'string' || agentPreset === '') return null
   return {

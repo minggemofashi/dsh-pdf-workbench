@@ -344,3 +344,13 @@
 - 验证：`node test/branch-brief.test.mjs` → 0（**71 checks**，新增 6 条：收紧只调用一次、携带导出白名单、保留章节工具、保留 `figure_render` 与文件工具、剔除部署工具、preset-free 分支不收紧）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`node --check src/host/base-session.js` → 0；`arch-snapshot` / `check-routes` → 0。
 - 风险：① 白名单漏工具会让某个模式少能力；已按插件 prompt 的引用挑过，真机发现要用别的再加。② `tools.restrict` 只动工具表、不动 system 提示：DSH 通用说明那 6.2 KB 还在，里面还写着「用 glob / web_search / subagent」等已不可用的工具；要一并砍掉得让插件注册自己的 preset（T-22 方向，契约面），列为下一阶段。③ 子代理 / 定时任务 / 开服之类的能力在这些会话里彻底不可用（本来就是设计目标）。④ Host 改动需重启 DSH。
 - 用户可见：章节会话不再带整机工具（音乐、定时任务、子代理、插件管理、网页搜索、代码执行），首轮请求明显变短；阅读、答疑、习题、产物流程不变。
+
+## T-20261206-42 · 章节会话改挂插件自己的 pdf-reader preset，不再用 standard
+
+- 入口：`cordis.patch.yml`（新增 `preset-pdf-reader` 声明）；`src/host/base-session.js`（新增 `PDF_READER_PRESET`、`preferredPreset`，`chapterComposition` 优先它）；`test/branch-brief.test.mjs`。
+- 原因：T-41 只砍了工具表，system 提示里 DSH 的 **6,214 字符通用说明**还在（read/glob/web/subagent/schedule/present/runtime 的使用指导），因为那段来自 standard preset 挂的插件（bash、fs-search、jobs、schedule、skill、goal、plan、subagent、workflow、web、cordis、present、office、plugin-manager）。用户 2026-12-06 确认「加插件自带的 pdf-reader preset」。
+- 改法：preset 只挂 4 组——`persona`（一句「阅读助手」前缀）、`time-context`、`tool-fs`（read/write/edit，关掉 applyPatch 与 readImage）、`compaction`（basic + tool-result-pruner）。`chapterComposition` 先 `resolve('pdf-reader')`；拿不到（老 DSH / 该行激活失败）就回落部署默认 preset，不会把章节会话弄坏。base 与 branch 共用这个 composition。
+- 契约：`cordis.patch.yml` 新增一条 preset 声明（**受保护文件，用户已确认**）；新增导出 `PDF_READER_PRESET`；无路由 / locale / 存储变化；`arch-snapshot` 零 diff。
+- 验证：`node test/branch-brief.test.mjs` → 0（**76 checks**，新增 5 条：优先 pdf-reader、按 id 挂载、回落 standard、回落仍可挂载、无 registry 返回 null）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` → 0；`plugin_manager list_plugins` 显示 `include:preset-pdf-reader` **active**（行被接受、子插件都能解析）；用 `set_plugin include:pdfdesk` 触发 recompose 生效，**没有重启**。
+- 风险：① 只在新建分支上生效，已存在的分支保留原 preset（旧 agent 不重挂）。② preset 行将来若失效（DSH 升级改包名），会静默回落 standard：会话仍可用，但省不了 token；诊断看 Plugins 页。③ 新 preset 不带 `agent-instructions`，章节会话不再读书库 AGENTS.md（符合预期，但库级规则也就不进上下文）。④ 工具白名单（T-41）里 `figure_render` 来自 Host 插件、`pdf_*` 也来自 Host，preset 只负责 read/write/edit；若某模式以后要用别的主机工具，仍受白名单限制。
+- 用户可见：章节会话的系统提示少掉一大段通用工具说明；一次导读首轮请求从「工具 38 KB + 提示 9.9 KB」预计降到 **约 6.6 KB + 3–4 KB**（具体数字以下一次真机日志为准）。

@@ -12,7 +12,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { BRANCH_TOOL_ALLOW, CHAPTER_TEXT_LIMIT, baseScanPrompt, branchSetup, chapterSectionText, ensureBaseSession, ensureBranchSession, scanSectionText } from '../src/host/base-session.js'
+import { BRANCH_TOOL_ALLOW, CHAPTER_TEXT_LIMIT, PDF_READER_PRESET, baseScanPrompt, branchSetup, chapterComposition, chapterSectionText, ensureBaseSession, ensureBranchSession, scanSectionText } from '../src/host/base-session.js'
 import { formatChapterText, prepareChapterText, textQualityOf } from '../src/host/chapter-text.js'
 import { createChapterLocator } from '../src/host/page-tool.js'
 
@@ -517,6 +517,32 @@ const ctx = () => ({
   const bareCtx = { get: name => name === 'tools' ? { restrict: filter => { bare.push(filter) } } : undefined }
   await branchSetup(null, '本章规则', {})(bareCtx)
   ok('a preset-free branch does not restrict tools', bare.length === 0, bare)
+}
+
+// 10. Chapter sessions mount the plugin's own preset, falling back to the default.
+{
+  const mounts = []
+  const registry = resolve => ({ resolve, mount: async (ctx, id) => { mounts.push(id) } })
+
+  const withPreset = registry(async id => {
+    if (id === PDF_READER_PRESET) return { id: PDF_READER_PRESET }
+    if (id === undefined) return { id: 'standard' }
+    throw new Error('unknown preset')
+  })
+  const composition = await chapterComposition(withPreset)
+  ok('the plugin preset wins when the deployment registers it', composition?.agentPreset === PDF_READER_PRESET, composition)
+  await composition.setup({})
+  ok('the composition mounts that preset', mounts[0] === PDF_READER_PRESET, mounts)
+
+  const withoutPreset = registry(async id => {
+    if (id === undefined) return { id: 'standard' }
+    throw new Error('unknown preset')
+  })
+  const fallback = await chapterComposition(withoutPreset)
+  ok('an unregistered plugin preset falls back to the default', fallback?.agentPreset === 'standard', fallback)
+  ok('the fallback still mounts through the registry', typeof fallback.setup === 'function', fallback)
+
+  ok('a missing preset registry yields no composition', await chapterComposition(undefined) === null)
 }
 
 console.log(`\n${checks} checks`)
