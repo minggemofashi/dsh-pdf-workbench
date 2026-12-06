@@ -5,7 +5,8 @@
  * meant "pages 1 and 2" then wrote `{"pages": 1, 2}` — a JSON syntax error the
  * harness cannot repair — or spelled the same thing as `"1,2"`. Both tools now
  * read one spec, so a page list can be an array, a comma/space separated
- * string, `1-3` ranges, or a single number.
+ * string, `1-3` ranges, a single number, or that array serialized as a string
+ * (`"[1, 2]"`) — a model does write the last one.
  *
  * @module dsh-pdf-workbench/page-spec
  */
@@ -42,9 +43,15 @@ export function readPages(value, max) {
       add(item)
       return
     }
+    // A model sometimes serializes the array it means: `"pages": "[1, 2]"`.
+    // `Number("[1")` and `Number("2]")` are both NaN, so the brackets used to
+    // eat the first and last page of every such call and the tool rendered a
+    // different set than asked, without saying so. Unwrap them first; the
+    // separators below handle the rest.
+    const text = item.trim().replace(/^\[/u, '').replace(/\]$/u, '')
     // "1 - 3" and "1-3" are the same request; drop the padding before splitting
     // so the dash stays inside its range token.
-    for (const token of item.replace(/\s*([-–—~至])\s*/gu, '$1').split(PAGE_SEPARATORS)) {
+    for (const token of text.replace(/\s*([-–—~至])\s*/gu, '$1').split(PAGE_SEPARATORS)) {
       if (token === '') continue
       const range = PAGE_RANGE.exec(token)
       if (range === null) {
