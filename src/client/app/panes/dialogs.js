@@ -366,7 +366,10 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             title: format('prefixWaitTitle'),
             children: h('div', { className: 'md-prefix-wait', role: 'status', 'aria-live': 'polite' },
               h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': true }),
-              h('p', { className: 'md-prefix-wait-hint' }, format('prefixWaitHint'))),
+              h('p', { className: 'md-prefix-wait-hint' },
+                prefixWait.pages > 0
+                  ? `${format('prefixWaitEstimate', { pages: prefixWait.pages, seconds: prefixWait.seconds })}${format('prefixWaitHint')}`
+                  : format('prefixWaitHint'))),
           })
           : null,
         translateAsk === null

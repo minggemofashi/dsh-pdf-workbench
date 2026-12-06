@@ -403,7 +403,9 @@ import { setSettingsHandler } from './settings-request.js'
       const pendingRef = useRef({})
       const [creatingKey, setCreatingKey] = useState('')
       const [creatingMode, setCreatingMode] = useState('')
-      const [prefixWait, setPrefixWait] = useState(false)
+      // `null` when idle; `{ pages, seconds }` while a chapter's prefix is being
+      // built, so the modal can say how long the scan read will take.
+      const [prefixWait, setPrefixWait] = useState(null)
       const [createError, setCreateError] = useState(null)
 
       useEffect(() => { workRef.current = work }, [work])

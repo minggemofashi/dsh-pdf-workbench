@@ -70,7 +70,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
      * @param {*} deps.setCreatingKey - marks which chapter row is being created.
      * @param {*} deps.setCreatingMode - marks which mode is being created.
      * @param {*} deps.setPending - rewrites the pending record.
-     * @param {*} deps.setPrefixWait - shows the "building this chapter's shared prefix" modal.
+     * @param {*} deps.setPrefixWait - shows the "building this chapter's shared prefix" modal (`{pages, seconds}`).
      * @param {*} deps.showNotice - the transient notice line.
      * @returns {object} the seven verbs the page still calls itself:
      *   `createSession`, `findCurrentSession`, `nextContinuation`,
@@ -598,8 +598,12 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // Establishing the chapter's shared prefix reads the whole chapter in a
           // base session, so it can take much longer than a plain session create.
           // Say so on a modal after a short delay (a cache hit stays flash-free);
-          // the finally below removes it however the attempt ends.
-          const waitTimer = window.setTimeout(() => setPrefixWait(true), 350)
+          // the finally below removes it however the attempt ends. A scan is read
+          // page by page at roughly 1.5 s per page, and the split file name carries
+          // the page range, so the wait can state what it is in for.
+          const pageCount = chapterPageCount(chapter)
+          const waitSeconds = pageCount === 0 ? 0 : Math.max(5, Math.round((pageCount * 1.5) / 5) * 5)
+          const waitTimer = window.setTimeout(() => setPrefixWait({ pages: pageCount, seconds: waitSeconds }), 350)
           let branchInfo = null
           try {
             branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief)
@@ -621,7 +625,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             sessionId = ''
           } finally {
             window.clearTimeout(waitTimer)
-            setPrefixWait(false)
+            setPrefixWait(null)
           }
           // A new branch got the brief as a session-scoped system section; an
           // existing branch got it only when its agent was live and upgraded in
@@ -761,4 +765,19 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         seedExistingSession,
         settlePending,
       }
+    }
+
+    /**
+     * Pages a chapter spans, read from the range in its split file name
+     * (`…_p056-104.pdf` → 49). The prefix wait state tells the user how long the
+     * scan read will take, and page count is the only honest input to that.
+     * @param {{ pages?: string }} chapter - the chapter row.
+     * @returns {number} the page count, or 0 when the name carries no range.
+     */
+    function chapterPageCount(chapter) {
+      const match = /(\d+)\s*[-–—~]\s*(\d+)/u.exec(String(chapter === null || chapter === undefined ? '' : chapter.pages ?? ''))
+      if (match === null) return 0
+      const from = Number(match[1])
+      const to = Number(match[2])
+      return Number.isFinite(from) && Number.isFinite(to) ? Math.abs(to - from) + 1 : 0
     }

@@ -324,3 +324,13 @@
 - 验证：`node scripts/build-client.mjs --out client.js` → 0（1713.4 KB）；`node scripts/build-host-ui.mjs` → 0；`node test/client-build.test.mjs` → 0（16 checks）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` → 0。
 - 风险：① 只在真机上确认：等待弹窗要 350ms 后才出现，需要一个会建前缀的扫描章（40 页以上的章更容易看到），本轮未重启验证。② `.md-modal-quiet button` 会隐藏该卡片里所有按钮；等待弹窗没有按钮，将来若加「取消」要改这个选择器。③ 客户端改动需重启 DSH。
 - 用户可见：「正在等待建立本章会话前缀」的弹窗不再有那个点了没反应的 ×，只留转圈和说明；按 Escape 也不会再报错。
+
+## T-20261206-40 · 建前缀的等待弹窗给预期：本章约 N 页、预计 X 秒
+
+- 入口：`src/client/features/sessions/create.js`（`chapterPageCount`、`waitSeconds`、`setPrefixWait({pages, seconds})`）；`src/client/app/use-workbench.js`（`prefixWait` 由 `false` 改为 `null | {pages, seconds}`）；`src/client/app/panes/dialogs.js`（渲染）；`src/client/shared/locale.js`（新增 `prefixWaitEstimate`）；产物 `client.js` 1714.4 KB。
+- 原因：取消 40 页上限后，扫描前缀耗时随页数线性增长（实测 **1.38–1.47 s/页**：c03 15 页 20.7s、c04 40 页 58.9s），而等待弹窗只有一句「每章只需建立一次」，用户不知道要等多久。用户在 2026-12-06 明确要求「不设限制，但是在建前缀的时候就给预期提示」。
+- 改法：从章节 split 文件名里的页码范围算页数（`基础物理上_c04_…_p056-104.pdf` → 49 页，正则容忍空格与 `-–—~`），按 1.5 s/页估时并四舍五入到 5 秒；弹窗文案变成「本章约 {pages} 页，扫描件要逐页翻完再写地图，预计 {seconds} 秒左右。」+ 原「每一章的会话功能只需要建立一次，可以帮助省钱」。页数算不出来（手工改名/没有范围）时只显示原句。
+- 契约：locale 新增键 `prefixWaitEstimate`（zh/en 同步）；`test/arch/snapshot.json` 按 `--write` 重写（locale zh 1424 → **1425**、en 1422 → **1423**，routes 112 / localStorage 51 / endpoints 97 不变）；无路由 / 存储 / `package.json` 变化。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（1714.4 KB）；`node test/client-build.test.mjs` → 0（16 checks）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` 零 diff（1425/1423）；`check-routes` → 0；`.dsh-scratch/check-keys.mjs` → 0（missing zh/en none）。
+- 风险：① 估时是实测均值，单次波动 ±10s，页数越多的章偏差越大（135 页的章预计 200s，实际可能更长）。② 页数只认文件名里的 `56-104` / `056-104` 这类范围；拆书时没带页码或手工改名的章会退回原句。③ 弹窗在 350ms 后才出现，缓存命中的章不会闪。④ 客户端改动需重启 DSH。
+- 用户可见：第一次点某章的导读/答疑、需要建前缀时，等待弹窗会写明这一章多少页、大约要等多少秒。
