@@ -46,11 +46,12 @@ import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
 import { inkHit, inkPointOfFree, inkReach, noteBox, normalizeAngle, shapeAngle, shapeCenter, shapeFromDisplay, shapeRatio, shapeToDisplay } from '../../shared/geometry.js'
 import { KitButton, KitInput, KitSelect } from '../../shared/kit.js'
 import { en, format, translate, zh } from '../../shared/locale.js'
+import { recordNotice } from '../../shared/notices.js'
 import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { MODES } from '../../shared/session-modes.js'
-import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK } from '../../shared/storage-keys.js'
+import { NOTE_CLOSED_PREFIX, TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK } from '../../shared/storage-keys.js'
 import { bumpViewer, readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
     /**
@@ -409,7 +410,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const chapterRef = useRef('')
       chapterRef.current = chapterKey(reader.bookId, reader.code)
       const [translateNote, setTranslateNote] = useState('')
-      // The note line can be closed for the session; a new message reopens it.
+      // The note line can be closed; the dismissal is per chapter and survives a
+      // reload (the Host keeps the failure itself, this only hides the bar).
       const [closedNote, setClosedNote] = useState('')
       // Blank-sheet actions used to be silent: a failed pin looked like a dead
       // button. One short line says what happened.
@@ -461,10 +463,28 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const [rightScale, setRightScale] = useState(null)
       const jobRef = useRef('')
       const noteKey = `pdfdesk:translate-note:${reader.bookId}:${reader.code}`
-      const updateNote = value => {
+      const noteClosedKey = `${NOTE_CLOSED_PREFIX}${reader.bookId}:${reader.code}`
+      // A failure also goes to the Host's log, so closing the bar keeps the
+      // evidence findable (设置 → 数据 → 不重要缓存).
+      const rememberFailure = value => {
+        void recordNotice({ book: reader.name, code: reader.code, page: reader.page, text: value })
+      }
+      const updateNote = (value, failed = false) => {
         setTranslateNote(value)
+        // A fresh message is never swallowed by an older dismissal.
+        setClosedNote('')
         try {
           window.localStorage.setItem(noteKey, value)
+          window.localStorage.removeItem(noteClosedKey)
+        } catch {
+          // storage unavailable
+        }
+        if (failed === true) rememberFailure(value)
+      }
+      const dismissNote = () => {
+        setClosedNote(translateNote)
+        try {
+          window.localStorage.setItem(noteClosedKey, translateNote)
         } catch {
           // storage unavailable
         }
@@ -627,13 +647,22 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
       }, [partialKey])
       useEffect(() => {
+        // Restore the stored bar text without treating it as a fresh message:
+        // a dismissal made last time must still hold after reopening the chapter.
         try {
           const raw = window.localStorage.getItem(noteKey)
-          if (raw !== null) updateNote(raw)
+          if (raw !== null) setTranslateNote(raw)
         } catch {
           // storage unavailable
         }
       }, [noteKey])
+      useEffect(() => {
+        try {
+          setClosedNote(window.localStorage.getItem(noteClosedKey) ?? '')
+        } catch {
+          setClosedNote('')
+        }
+      }, [noteClosedKey])
       const cancelTranslate = () => {
         if (jobRef.current === '') return
         const jobId = jobRef.current
@@ -754,7 +783,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             if (!cancelled) {
               overlaySource.current = ''
               setOverlayNote(overlay ? format('overlayMissing') : '')
-              updateNote(format('translateFailed'))
+              updateNote(format('translateFailed'), true)
               setDual(false)
             }
           }
@@ -1012,7 +1041,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         } catch (error) {
           const message = error !== null && error !== undefined && error.message ? error.message : String(error)
           setOverlayNote(`${format('overlayRealignFailed')}：${message}`)
-          updateNote(`${format('overlayRealignFailed')}：${message}`)
+          updateNote(`${format('overlayRealignFailed')}：${message}`, true)
         } finally {
           setRealigning(false)
         }
@@ -1775,7 +1804,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           seenAnnotRev.current = bumpAnnotRev(reader.bookId, reader.code, 'reader')
         } catch (error) {
           const message = error !== null && error !== undefined && error.message ? String(error.message) : String(error)
-          updateNote(`${format('importAnnotsFailed')}：${message}`)
+          updateNote(`${format('importAnnotsFailed')}：${message}`, true)
           setRetryAction(() => importAnnots)
         }
       }
@@ -1828,7 +1857,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         } catch (error) {
           const message = error !== null && error !== undefined && error.message ? String(error.message) : String(error)
           setExportJob('')
-          updateNote(`${format('exportFailed')}：${message}`)
+          updateNote(`${format('exportFailed')}：${message}`, true)
           setRetryAction(() => exportChapter)
         }
       }
@@ -1857,7 +1886,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (typeof props.onExported === 'function') props.onExported()
         } catch (error) {
           const message = error !== null && error !== undefined && error.message ? String(error.message) : String(error)
-          updateNote(`${format('exportFailed')}：${message}`)
+          updateNote(`${format('exportFailed')}：${message}`, true)
           setRetryAction(() => exportPage)
         }
       }
@@ -1910,7 +1939,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               if (cancelled || !mine()) return
               setDeskStatus('error')
               setTimeout(() => setDeskStatus('idle'), 8000)
-              updateNote(`${format('translateFailed')}：${state.error}`)
+              updateNote(`${format('translateFailed')}：${state.error}`, true)
               return
             }
             if (state.status !== 'running') throw new Error('翻译状态不可用')
@@ -1931,7 +1960,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             if (cancelled || !mine()) return
             setDeskStatus('error')
             setTimeout(() => setDeskStatus('idle'), 8000)
-            updateNote(format('translateFailed'))
+            updateNote(format('translateFailed'), true)
           }
         }
         void tick()
@@ -2298,7 +2327,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             if (mine()) {
               setDeskStatus('error')
               setTimeout(() => setDeskStatus('idle'), 8000)
-              updateNote(`${format('translateFailed')}：${message}`)
+              updateNote(`${format('translateFailed')}：${message}`, true)
             }
           }
         } finally {
@@ -3286,7 +3315,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   askTranslate()
                   // A dead click hides which piece is missing; say it on the page
                   // so the gap is visible even when the env dialog cannot open.
-                  updateNote(format('envMissing'))
+                  updateNote(format('envMissing'), true)
                   return
                 }
                 // Say what the run costs before it starts: tokens on the chosen
@@ -3408,7 +3437,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
             title: format('noticeClose'),
             'aria-label': format('noticeClose'),
-            onClick: () => setClosedNote(translateNote),
+            onClick: dismissNote,
           }, '×')
         )),
         // While a tool is picked in the bilingual view, say where the ink goes:

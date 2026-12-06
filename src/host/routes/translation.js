@@ -15,6 +15,7 @@ import { clearSharedPrefixCache } from '../chapter-sessions.js'
 import { PLUGIN_VERSION } from '../config.js'
 import { ensureDerived, resolveDerived, resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
+import { clearNotices } from '../notices.js'
 import { renderMarkdown } from '../render.js'
 import { translatePage } from '../translate.js'
 import { startChapterJob } from '../translate-job.js'
@@ -142,7 +143,11 @@ export function createTranslationRoutes(context) {
             if (!(await rm(target, { recursive: true, force: true }).then(() => true, () => false))) continue
             thumbs += 1
           }
-          sendJson(response, 200, { ok: true, removed, skipped, thumbs })
+          // The reader's failure log is evidence for a bug report, not data the
+          // reader needs: it sits under the same button as the caches, and the
+          // settings page says so before the user confirms.
+          const notices = await clearNotices(config.dataDir).catch(() => 0)
+          sendJson(response, 200, { ok: true, removed, skipped, thumbs, notices })
         } catch (error) {
           fail(response, 500, 'clear-cache-failed', String(error && error.message ? error.message : error))
         }

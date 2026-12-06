@@ -17,6 +17,7 @@ import { PressurePad } from '../ink/pressure.js'
 import { Shelf } from '../shelf/shelf.js'
 import { ENDPOINT, errorText, request } from '../../shared/api.js'
 import { COLOR_FIELD_SEED, ColorField } from '../../shared/color-field.js'
+import { listNotices } from '../../shared/notices.js'
 import { normalizeHex } from '../../shared/color.js'
 import { HEAT_PALETTES, HEAT_PALETTE_IDS, heatBaseColor } from '../../shared/heat.js'
 import { useHostUi } from '../../shared/host-ui.js'
@@ -31,6 +32,16 @@ import {
   readStylePrompt, refreshXiaolaiFont, usePaperMode, writeAiChoice, writeAiMode,
   writeImportSplitChoice, writePageCacheLimit, writePrefBool, writeShortcutBindings, writeStylePrompt,
 } from './prefs.js'
+
+    /**
+     * A stored notice timestamp as the user's local date and time.
+     * @param {unknown} value - ISO string from the Host log.
+     * @returns {string} display text (the raw value when it cannot be parsed).
+     */
+    function noticeStamp(value) {
+      const stamp = typeof value === 'string' ? Date.parse(value) : Number.NaN
+      return Number.isFinite(stamp) ? new Date(stamp).toLocaleString() : String(value ?? '')
+    }
 
     /** The locale key naming each heat-map palette. */
     const HEATMAP_PALETTE_LABELS = Object.freeze({
@@ -529,6 +540,43 @@ import {
       // beats asking the user to find ~/.dsh/pdfdesk/translation by hand.
       const [cacheBusy, setCacheBusy] = useState(false)
       const [cacheNote, setCacheNote] = useState('')
+      // The reader's failure log, kept by the Host next to the caches: closing a
+      // failure bar must not make the failure unfindable. Read only when the data
+      // tab opens, so the other tabs never pay for it.
+      const [notices, setNotices] = useState(null)
+      const [noticesNote, setNoticesNote] = useState('')
+      useEffect(() => {
+        if (tab !== 'data') return undefined
+        let cancelled = false
+        listNotices().then(list => {
+          if (!cancelled) setNotices(list)
+        })
+        return () => {
+          cancelled = true
+        }
+      }, [tab])
+      const noticeMeta = item => [
+        noticeStamp(item.at),
+        typeof item.book === 'string' ? item.book : '',
+        typeof item.code === 'string' ? item.code : '',
+        Number(item.page) > 0 ? format('dataNoticesPlace', { n: Number(item.page) }) : '',
+      ].filter(part => part !== '').join(' · ')
+      const copyNotices = async () => {
+        const list = Array.isArray(notices) ? notices : []
+        if (list.length === 0) return
+        const text = [
+          format('dataNoticesTitle', { n: list.length }),
+          ...list.map(item => `${noticeMeta(item)}\n${item.text}`),
+        ].join('\n\n')
+        try {
+          const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+          if (clipboard === undefined || typeof clipboard.writeText !== 'function') throw new Error('no-clipboard')
+          await clipboard.writeText(text)
+          setNoticesNote(format('dataNoticesCopied'))
+        } catch {
+          setNoticesNote(format('copyFailed'))
+        }
+      }
       const clearTranslationCache = async () => {
         if (cacheBusy) return
         if (typeof window !== 'undefined' && typeof window.confirm === 'function'
@@ -540,9 +588,14 @@ import {
           const removed = payload !== null && typeof payload === 'object' ? Number(payload.removed) || 0 : 0
           const skipped = payload !== null && typeof payload === 'object' ? Number(payload.skipped) || 0 : 0
           const thumbs = payload !== null && typeof payload === 'object' ? Number(payload.thumbs) || 0 : 0
+          const noticesCleared = payload !== null && typeof payload === 'object' ? Number(payload.notices) || 0 : 0
+          // The button is the one "unimportant cache" entry, and the failure log
+          // lives under it: the list is empty afterwards.
+          setNotices([])
+          setNoticesNote('')
           // `removed` counts translation entries only; the note reports the one
           // total the user cares about and breaks out the thumbnails.
-          setCacheNote(`${format('dataCacheDone', { n: removed + thumbs })}${thumbs > 0 ? `（${format('dataCacheThumbs', { n: thumbs })}）` : ''}${skipped > 0 ? `（${format('dataCacheRunning', { n: skipped })}）` : ''}`)
+          setCacheNote(`${format('dataCacheDone', { n: removed + thumbs })}${thumbs > 0 ? `（${format('dataCacheThumbs', { n: thumbs })}）` : ''}${noticesCleared > 0 ? `（${format('dataCacheNotices', { n: noticesCleared })}）` : ''}${skipped > 0 ? `（${format('dataCacheRunning', { n: skipped })}）` : ''}`)
         } catch (error) {
           setCacheNote(`${format('dataCacheFailed')}${error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)}`)
         } finally {
@@ -1625,6 +1678,31 @@ import {
             cacheNote === ''
               ? null
               : h('span', { className: 'md-settings-note' }, cacheNote)
+          ),
+          // The failure log: closing a bar hides it, not the evidence. Collapsed
+          // by default so the tab keeps the same height it had before.
+          h('details', { className: 'md-settings-notices' },
+            h('summary', null, format('dataNoticesTitle', { n: notices === null ? '…' : notices.length })),
+            h('p', { className: 'md-shelf-sub' }, format('dataNoticesHint')),
+            notices === null
+              ? h('p', { className: 'md-settings-note' }, format('dataNoticesLoading'))
+              : notices.length === 0
+                ? h('p', { className: 'md-settings-note' }, format('dataNoticesEmpty'))
+                : h('div', { className: 'md-notice-log' }, notices.map((item, index) => h('div', {
+                  className: 'md-notice-log-row',
+                  key: `${typeof item.at === 'string' ? item.at : ''}-${index}`,
+                },
+                  h('span', { className: 'md-notice-log-meta' }, noticeMeta(item)),
+                  h('span', { className: 'md-notice-log-text' }, item.text)))),
+            h('div', { className: 'md-settings-row' },
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                disabled: notices === null || notices.length === 0,
+                onClick: () => { void copyNotices() },
+              }, format('dataNoticesCopy')),
+              noticesNote === ''
+                ? null
+                : h('span', { className: 'md-settings-note', role: 'status' }, noticesNote))
           )
         ),
         h('div', { className: 'md-settings-section' },

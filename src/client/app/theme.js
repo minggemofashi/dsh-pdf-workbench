@@ -142,6 +142,16 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-settings-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-settings-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .md-settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+/* The failure log under 不重要缓存: a collapsed summary and a scrollable list.
+   It is a debugging aid, so it stays quiet until opened. */
+.md-settings-notices { display: flex; flex-direction: column; gap: 8px; }
+.md-settings-notices > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.md-settings-notices > summary:hover { color: var(--dsw-alias-brand-primary); }
+.md-notice-log { display: flex; flex-direction: column; max-height: 220px; overflow: auto; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--dsw-alias-bg-base); }
+.md-notice-log-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; font-size: 13px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+.md-notice-log-row + .md-notice-log-row { border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-notice-log-meta { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.md-notice-log-text { word-break: break-word; overflow-wrap: anywhere; }
 .md-typeset-row { flex-wrap: wrap; justify-content: flex-start; }
 .md-typeset-options { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .md-typeset-options .md-btn[aria-pressed='true'] { background: var(--pdf-accent, var(--dsw-alias-brand-primary)); border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-bg-base); }

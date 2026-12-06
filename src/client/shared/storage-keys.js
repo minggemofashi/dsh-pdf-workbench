@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Every `localStorage` key this plugin owns.
  *
  * One table so a renamed or retired key is a one-line change and the guards
@@ -65,6 +65,8 @@
     const RAIL_SIDE_KEY = 'pdfdesk:rail-side'
     /** The hand-drawn (rough.js) line roughness the ink tools use. */
     const ROUGHNESS_KEY = 'pdfdesk:roughness'
+    /** The last reader note the user closed; the suffix is the book and chapter. */
+    const NOTE_CLOSED_PREFIX = 'pdfdesk:note-closed:'
     /** Whether the environment onboarding card has been dismissed. */
     const ENV_ONBOARDED_KEY = 'pdfdesk:env-onboarded'
     /** Whether the reader's diagnostics layer is switched on. */
@@ -121,6 +123,7 @@ export {
   DELETE_NON_PDF_KEY,
   RAIL_SIDE_KEY,
   ROUGHNESS_KEY,
+  NOTE_CLOSED_PREFIX,
   ENV_ONBOARDED_KEY,
   DIAG_KEY,
   SIDE_TOOLBAR_KEY,

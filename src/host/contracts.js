@@ -68,6 +68,7 @@ const LIBRARY_FREE = new Set([
   `${PREFIX}/ai-session`,
   `${PREFIX}/ai-probe`,
   `${PREFIX}/clear-translation-cache`,
+  `${PREFIX}/notices`,
   `${PREFIX}/purge`,
   `${PREFIX}/imports`,
   `${PREFIX}/imports/stage`,
