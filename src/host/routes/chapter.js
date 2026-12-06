@@ -328,6 +328,17 @@ export function createChapterRoutes(context) {
               newId: () => `session-${randomUUID()}`,
             })
           }
+          // A branch whose chapter section did not land falls back to the client's
+          // composer draft: the conversation still works, but every turn pays the
+          // text and the composer is no longer clean. Say why in the support log.
+          if (branch !== null && branch.briefApplied !== true) {
+            try {
+              await appendFile(join(config.dataDir, 'base-session-errors.log'),
+                `${new Date().toISOString()} ${book}/${code}/${mode} branch-brief-missing reason=${branch.briefReason === '' || branch.briefReason === undefined ? 'unknown' : branch.briefReason}\n\n`, 'utf8')
+            } catch {
+              // the log must never mask the response
+            }
+          }
           sendJson(response, 200, {
             ok: true,
             base: { id: base.sessionId, created: base.created },

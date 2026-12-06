@@ -559,14 +559,24 @@ export function branchSetup(composition, brief, outcome) {
     // A chapter conversation needs the chapter tools, not the deployment's whole
     // tool catalog: the preset keeps registering globals, this scope trims them.
     if (composition !== null) restrictAgentTools(agentCtx, BRANCH_TOOL_ALLOW)
-    if (text === '' || agentCtx === null || typeof agentCtx !== 'object') return
+    if (text === '') {
+      if (outcome !== undefined) outcome.reason = 'no-text'
+      return
+    }
+    if (agentCtx === null || typeof agentCtx !== 'object') {
+      if (outcome !== undefined) outcome.reason = 'no-context'
+      return
+    }
     const prompt = promptService(agentCtx)
-    if (prompt === undefined || prompt === null || typeof prompt.section !== 'function') return
+    if (prompt === undefined || prompt === null || typeof prompt.section !== 'function') {
+      if (outcome !== undefined) outcome.reason = 'no-prompt-service'
+      return
+    }
     try {
       prompt.section(briefSection(text))
       if (outcome !== undefined) outcome.applied = true
-    } catch {
-      // The branch still works without the section; the caller keeps the draft.
+    } catch (error) {
+      if (outcome !== undefined) outcome.reason = `section-threw: ${error !== null && error !== undefined && typeof error.message === 'string' ? error.message : String(error)}`
     }
   }
 }
@@ -730,6 +740,7 @@ export async function ensureBranchSession(options) {
       sessionId,
       created: true,
       briefApplied: outcome.applied === true,
+      briefReason: typeof outcome.reason === 'string' ? outcome.reason : '',
     }
   }
   const snapshot = await sessionQuery.readSession(manifest.base.id)
@@ -763,6 +774,7 @@ export async function ensureBranchSession(options) {
     sessionId,
     created: true,
     briefApplied: outcome.applied === true,
+      briefReason: typeof outcome.reason === 'string' ? outcome.reason : '',
   }
 }
 

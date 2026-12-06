@@ -569,6 +569,23 @@ const ctx = () => ({
   const bareCtx = { get: name => name === 'tools' ? { restrict: filter => { bare.push(filter) } } : undefined }
   await branchSetup(null, '本章规则', {})(bareCtx)
   ok('a preset-free branch does not restrict tools', bare.length === 0, bare)
+
+  // The section is the only thing that keeps the composer empty, so a branch
+  // that cannot register it must say why (the route logs it).
+  const noPrompt = {}
+  await branchSetup({ agentPreset: 'standard', setup: async () => {} }, '本章规则', noPrompt)({ get: () => undefined })
+  ok('a missing prompt service is reported, not swallowed',
+    noPrompt.applied === false && noPrompt.reason === 'no-prompt-service', noPrompt)
+
+  const threw = {}
+  const throwingCtx = {
+    get: name => name === 'systemPrompt'
+      ? { section: () => { throw new Error('no room') } }
+      : undefined,
+  }
+  await branchSetup({ agentPreset: 'standard', setup: async () => {} }, '本章规则', threw)(throwingCtx)
+  ok('a failed section registration reports the error',
+    threw.applied === false && typeof threw.reason === 'string' && threw.reason.startsWith('section-threw:'), threw)
 }
 
 // 10. Chapter sessions mount the plugin's own preset, falling back to the default.
