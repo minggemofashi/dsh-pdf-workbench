@@ -8,13 +8,11 @@
  * @module dsh-pdf-workbench/client/features/artifacts/artifacts
  */
 
-import React from 'react'
 import { formatSize, formatDate } from '../../shared/format.js'
 import { KitButton, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
-import { MODES } from '../../shared/session-modes.js'
-import { usePaperInvert } from '../../shared/paper.js'
-import { h, useState } from '../../shared/react.js'
+import { SessionGroupMenu } from '../sessions/dialogs.js'
+import { h, useEffect, useRef, useState } from '../../shared/react.js'
 
     /** Lines the preview renders before it says the view is cut. */
     const MAX_PREVIEW_LINES = 4000
@@ -36,183 +34,345 @@ import { h, useState } from '../../shared/react.js'
      * @param {{ bookId: string, bookTitle: string, code: string, state: object | undefined, counts: object | undefined, onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function, onReveal?: Function, registerRef: Function }} props - book and chapter, the chapter's listing state and counts, open/retry/reveal handlers, row focus refs.
      * @returns {import('react').ReactElement} the block.
      */
+    /** The stem (file name without its extension) that ties a product's formats together. */
+    function productStem(name) {
+      return String(name === null || name === undefined ? '' : name).replace(/\.[^.]+$/u, '')
+    }
+
+    /** Display rank inside one product: Markdown first, then PDF, then anything else. */
+    function productRank(kind) {
+      if (kind === 'text') return 0
+      if (kind === 'pdf') return 1
+      return 2
+    }
+
+    /**
+     * The files of one chapter, folded into products: `<stem>.md` and
+     * `<stem>.pdf` are one product with two formats, which is what the section
+     * groups and what the provenance record is keyed by.
+     * @param {object[]} items - `{ name, kind, size, mtime }` rows from the Host.
+     * @returns {object[]} one row per product, with its files sorted.
+     */
+    function productsOf(items) {
+      const byStem = new Map()
+      for (const item of Array.isArray(items) ? items : []) {
+        if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
+        const stem = productStem(item.name)
+        if (stem === '') continue
+        const product = byStem.get(stem) ?? { stem, files: [] }
+        product.files.push(item)
+        byStem.set(stem, product)
+      }
+      const products = [...byStem.values()]
+      for (const product of products) {
+        product.files.sort((left, right) => productRank(left.kind) - productRank(right.kind) || left.name.localeCompare(right.name))
+        // The PDF is what the user usually wants to look at; a Markdown-only
+        // product opens as text.
+        product.primary = product.files.find(file => file.kind === 'pdf')
+          ?? product.files.find(file => file.kind === 'text')
+          ?? product.files[0]
+        product.markdown = product.files.find(file => /\.md$/i.test(file.name)) ?? null
+        product.mtime = product.files.reduce((max, file) => Math.max(max, Number(file.mtime) || 0), 0)
+        product.size = product.files.reduce((sum, file) => sum + (Number(file.size) || 0), 0)
+      }
+      return products
+    }
+
+    /**
+     * Group products by the session that first published them; products with no
+     * provenance row share one "source unknown" group at the end.
+     * @param {object[]} products - folded products.
+     * @param {Record<string, object>} records - provenance rows by stem.
+     * @returns {{ key: string, source: object | null, products: object[] }[]} the groups, newest source first.
+     */
+    function groupsBySource(products, records) {
+      const byKey = new Map()
+      const groups = []
+      for (const product of products) {
+        const record = records !== null && typeof records === 'object' ? records[product.stem] : undefined
+        const source = record !== null && typeof record === 'object' && typeof record.sessionId === 'string' && record.sessionId !== ''
+          ? record
+          : null
+        const key = source === null ? 'legacy' : `s:${source.sessionId}`
+        let group = byKey.get(key)
+        if (group === undefined) {
+          group = { key, source, products: [] }
+          byKey.set(key, group)
+          groups.push(group)
+        }
+        group.products.push(product)
+      }
+      for (const group of groups) {
+        group.products.sort((left, right) => right.mtime - left.mtime || left.stem.localeCompare(right.stem))
+        group.order = group.source === null
+          ? group.products.reduce((max, product) => Math.max(max, product.mtime), 0)
+          : Number(group.source.updatedAt) || 0
+      }
+      groups.sort((left, right) => {
+        if ((left.key === 'legacy') !== (right.key === 'legacy')) return left.key === 'legacy' ? 1 : -1
+        return right.order - left.order
+      })
+      return groups
+    }
+
+    /** Artifact-owned conversations of one product, by mode. */
+    function sessionsOfProduct(sessionIndex, bookId, code, stem) {
+      if (sessionIndex === undefined || sessionIndex === null || sessionIndex.byArtifact === undefined) return undefined
+      return sessionIndex.byArtifact.get(`${bookId}|${code}|${stem}`)
+    }
+
+    /** How many artifact conversations one product has (guides are chapter-level, not per product). */
+    function artifactSessionCount(groups) {
+      if (groups === undefined) return 0
+      return ['extract', 'qa', 'exercise'].reduce((sum, mode) => sum + (Array.isArray(groups[mode]) ? groups[mode].length : 0), 0)
+    }
+
+    /**
+     * The product row's "more" menu: reveal, render, print and per-format delete.
+     * The popover borrows the session menu's classes so both read as one system.
+     * @param {{ rows: object[], label?: string }} props - the rows and the button label.
+     * @returns {import('react').ReactElement} the wrapper.
+     */
+    function ProductMoreMenu(props) {
+      const [open, setOpen] = useState(false)
+      const [pos, setPos] = useState({ left: 8, top: 8 })
+      const wrapRef = useRef(null)
+      const place = () => {
+        const node = wrapRef.current
+        if (node === null) return
+        const rect = node.getBoundingClientRect()
+        const width = 220
+        const height = 12 + props.rows.length * 33
+        const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+        const top = rect.bottom + 4 + height > window.innerHeight - 8
+          ? Math.max(8, rect.top - height - 4)
+          : rect.bottom + 4
+        setPos({ left, top })
+      }
+      useEffect(() => {
+        if (!open) return undefined
+        const onDown = event => {
+          if (wrapRef.current !== null && !wrapRef.current.contains(event.target)) setOpen(false)
+        }
+        const onKey = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          setOpen(false)
+        }
+        document.addEventListener('mousedown', onDown, true)
+        document.addEventListener('keydown', onKey, true)
+        return () => {
+          document.removeEventListener('mousedown', onDown, true)
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }, [open])
+      return h('div', { className: 'md-product-more-wrap', ref: wrapRef },
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-ghost md-product-more',
+          'aria-haspopup': 'menu',
+          'aria-expanded': open ? 'true' : 'false',
+          title: format('artifactMore'),
+          'aria-label': format('artifactMore'),
+          onClick: () => {
+            if (open) {
+              setOpen(false)
+              return
+            }
+            place()
+            setOpen(true)
+          },
+        }, '⋯'),
+        open
+          ? h('div', { className: 'md-session-menu', role: 'menu', style: { left: `${pos.left}px`, top: `${pos.top}px` } },
+            props.rows.map(row => row.separator
+              ? h('div', { key: row.id, className: 'md-session-menu-sep', role: 'separator' })
+              : h('button', {
+                key: row.id,
+                type: 'button',
+                className: 'md-session-menu-row',
+                role: 'menuitem',
+                onClick: () => {
+                  setOpen(false)
+                  row.run()
+                },
+              }, h('span', { className: 'md-session-menu-label' }, row.label))))
+          : null
+      )
+    }
+
+    /**
+     * The produced files a chapter's sessions wrote, grouped by the session that
+     * published them; every product keeps its own artifact conversations below.
+     * @param {{ bookId: string, bookTitle: string, code: string, state: object | undefined, sessionIndex: object | undefined, canRender?: boolean, mathMode?: boolean, allowNonPdfDelete?: boolean, onEnvRequired?: Function, onArtifactSession?: Function, onOpenSession?: Function, onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function, onReveal?: Function, onRender?: Function, onPrint?: Function, onTrashArtifact?: Function, registerRef: Function }} props - book and chapter, the listing state and every row action.
+     * @returns {import('react').ReactElement} the block.
+     */
     function ChapterArtifacts(props) {
       const state = props.state
       const phase = state === undefined ? 'loading' : state.phase
       const items = state !== undefined && Array.isArray(state.items) ? state.items : []
+      const records = state !== undefined && state.products !== null && typeof state.products === 'object' ? state.products : {}
       const truncated = state !== undefined && state.truncated === true
       // Long chapters get a lot of products; collapse long lists by default.
       const [collapsed, setCollapsed] = useState(true)
-      const [openArtifacts, setOpenArtifacts] = useState(() => new Set())
-      const rowKey = item => `${props.bookId}|${props.code}|${item.name}`
-      const artifactStem = item => String(item.name).replace(/\.(md|pdf)$/i, '')
-      const row = (item, index) => {
-        const groups = item.kind === 'pdf' && props.sessionIndex !== undefined && props.sessionIndex.byArtifact !== undefined
-          ? props.sessionIndex.byArtifact.get(`${props.bookId}|${props.code}|${artifactStem(item)}`)
-          : undefined
+      // One open/closed flag per product for its artifact conversations.
+      const [openProducts, setOpenProducts] = useState(() => new Set())
+      const products = productsOf(items)
+      const groups = groupsBySource(products, records)
+      const rowKey = file => `${props.bookId}|${props.code}|${file.name}`
+      const toggleProduct = stem => setOpenProducts(previous => {
+        const next = new Set(previous)
+        if (next.has(stem)) next.delete(stem)
+        else next.add(stem)
+        return next
+      })
+      const renderMarkdown = file => {
+        if (props.canRender === true && typeof props.onRender === 'function') props.onRender(file, props.code)
+        else if (typeof props.onEnvRequired === 'function') props.onEnvRequired('render')
+      }
+
+      /** One product card: formats, name, size/time, open, more, artifact conversations. */
+      const productCard = product => {
+        const sessions = sessionsOfProduct(props.sessionIndex, props.bookId, props.code, product.stem)
+        const sessionTotal = artifactSessionCount(sessions)
+        const sessionsOpen = openProducts.has(product.stem)
+        const canDelete = file => file.kind === 'pdf' || props.allowNonPdfDelete === true || /_export\.annots\.json$/i.test(file.name)
+        const menuRows = []
+        if (typeof props.onReveal === 'function') {
+          menuRows.push({ id: 'reveal', label: format('revealAction'), run: () => props.onReveal(product.primary, props.code) })
+        }
+        if (product.markdown !== null && typeof props.onRender === 'function') {
+          menuRows.push({ id: 'render', label: format('renderAction'), run: () => renderMarkdown(product.markdown) })
+        }
+        if (product.markdown !== null && typeof props.onPrint === 'function') {
+          menuRows.push({ id: 'print', label: format('printAction'), run: () => props.onPrint(product.markdown, props.code) })
+        }
+        const deletable = product.files.filter(canDelete)
+        if (deletable.length > 0 && typeof props.onTrashArtifact === 'function') {
+          if (menuRows.length > 0) menuRows.push({ id: 'sep', separator: true })
+          for (const file of deletable) {
+            menuRows.push({
+              id: `trash-${file.name}`,
+              label: `${format('trashAction')} ${artifactBadge(file)}`,
+              run: () => props.onTrashArtifact(file, props.code),
+            })
+          }
+        }
         return h('li', {
-          key: `${index}:${item.name}`,
-          className: String(item.name).includes('__') ? 'md-artifact-item md-artifact-child' : 'md-artifact-item',
-        },
-          h(KitButton, {
-            type: 'button',
-            className: 'md-file',
-          onContextMenu: event => {
-            if (/\.md$/i.test(item.name)) {
-              event.preventDefault()
-              if (props.canRender === true) props.onRender(item, props.code)
-              else if (typeof props.onEnvRequired === 'function') props.onEnvRequired('render')
-              return
-            }
-            if (item.kind === 'pdf') {
-              event.preventDefault()
-              props.onTrashArtifact(item, props.code)
-            }
+          key: product.stem,
+          className: 'md-product',
+          ref: node => {
+            for (const file of product.files) props.registerRef(rowKey(file), node)
           },
-          'data-kind': item.kind,
-          title: [
-            item.name,
-            formatSize(item.size),
-            formatDate(item.mtime),
-            item.kind === 'pdf' ? format('openPdf') : item.kind === 'text' ? '' : format('previewUnsupported'),
-          ].filter(Boolean).join(' · '),
-          'aria-label': `${item.name}（${artifactBadge(item)}）`,
-          ref: node => props.registerRef(rowKey(item), node),
-          onClick: () => props.onOpen(item),
         },
-          h('span', { className: 'md-file-kind', 'aria-hidden': true }, artifactBadge(item)),
-          h('span', { className: 'md-file-name' }, item.name),
-          h('span', { className: 'md-file-meta', 'aria-hidden': true },
-            [formatSize(item.size), formatDate(item.mtime)].filter(Boolean).join(' · ')),
-          typeof props.onReveal === 'function'
-            ? h('span', {
-              className: 'md-file-action', role: 'button', tabIndex: 0,
-              title: format('revealHint'),
+          h('div', {
+            className: 'md-product-head',
+            onContextMenu: event => {
+              // Keep the old right-click shortcuts for mouse users: Markdown
+              // renders, a PDF goes to the trash.
+              if (product.markdown !== null) {
+                event.preventDefault()
+                renderMarkdown(product.markdown)
+                return
+              }
+              if (product.primary.kind === 'pdf' && typeof props.onTrashArtifact === 'function') {
+                event.preventDefault()
+                props.onTrashArtifact(product.primary, props.code)
+              }
+            },
+          },
+            h('span', { className: 'md-product-formats', 'aria-hidden': true }, product.files.map(file => h(KitButton, {
+              key: file.name,
+              type: 'button',
+              className: 'md-file-kind md-product-badge',
+              'data-kind': file.kind,
+              title: `${file.name} · ${formatSize(file.size)}`,
               onClick: event => {
                 event.stopPropagation()
-                props.onReveal(item, props.code)
+                props.onOpen(file)
               },
-              onKeyDown: event => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                event.stopPropagation()
-                props.onReveal(item, props.code)
-              },
-            }, format('revealAction'))
-            : null,
-          /\.md$/i.test(item.name)
-            ? h('span', {
-              className: 'md-file-action', role: 'button', tabIndex: 0,
-              title: format('renderActionHint'),
-              onClick: event => {
-                event.stopPropagation()
-                if (props.canRender === true) props.onRender(item, props.code)
-                else if (typeof props.onEnvRequired === 'function') props.onEnvRequired('render')
-              },
-              onKeyDown: event => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                event.stopPropagation()
-                if (props.canRender === true) props.onRender(item, props.code)
-                else if (typeof props.onEnvRequired === 'function') props.onEnvRequired('render')
-              },
-            }, format('renderAction'))
-            : null
+            }, artifactBadge(file)))),
+            h(KitButton, {
+              type: 'button',
+              className: 'md-product-name',
+              title: product.primary.name,
+              onClick: () => props.onOpen(product.primary),
+            }, product.stem),
+            h('span', { className: 'md-product-meta', 'aria-hidden': true }, [formatSize(product.size), formatDate(product.mtime)].filter(Boolean).join(' · ')),
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-product-open',
+              title: format('artifactOpen'),
+              onClick: () => props.onOpen(product.primary),
+            }, format('artifactOpen')),
+            menuRows.length === 0 ? null : h(ProductMoreMenu, { rows: menuRows })
           ),
-          /\.md$/i.test(item.name) && typeof props.onPrint === 'function'
-            ? h('span', {
-              className: 'md-file-action', role: 'button', tabIndex: 0,
-              title: format('printHint'),
-              onClick: event => {
-                event.stopPropagation()
-                props.onPrint(item, props.code)
-              },
-              onKeyDown: event => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                event.stopPropagation()
-                props.onPrint(item, props.code)
-              },
-            }, format('printAction'))
-            : null,
-          (item.kind === 'pdf' || props.allowNonPdfDelete === true || /_export\.annots\.json$/i.test(String(item.name ?? '')))
-            ? h('span', {
-              className: 'md-file-action', role: 'button', tabIndex: 0,
-              title: format('trashFileHint'),
-              onClick: event => {
-                event.stopPropagation()
-                props.onTrashArtifact(item, props.code)
-              },
-            }, format('trashAction'))
-            : null,
-          props.mathMode === true ? h('div', { className: 'md-artifact-modes' },
-            // A guide is chapter-level, not file-level: it has no row here.
-            MODES.filter(mode => mode !== 'guide').map(mode => h(React.Fragment, { key: mode },
+          props.mathMode === true
+            ? h('div', { className: 'md-product-sessions' },
               h(KitButton, {
                 type: 'button',
-                className: 'md-btn md-btn-small md-btn-ghost md-artifact-mode',
-                onClick: event => {
-                  event.stopPropagation()
-                  const rows = groups === undefined ? [] : (Array.isArray(groups[mode]) ? groups[mode] : [])
-                  if (rows.length > 0) {
-                    props.onOpenSession(rows[0])
-                    return
-                  }
-                  props.onArtifactSession(props.chapter, item, mode, 0)
-                },
-              }, format(`mode.${mode}`)),
-              h(KitButton, {
-                type: 'button',
-                className: 'md-btn md-btn-small md-btn-ghost md-artifact-mode',
-                title: format('forceNewHint'),
-                onClick: event => {
-                  event.stopPropagation()
-                  props.onArtifactSession(props.chapter, item, mode, 0)
-                },
-              }, `+ ${format('forceNew')}`)
-            ))
-          ) : null,
-          props.mathMode === true && groups !== undefined
-            ? h(React.Fragment, null,
-              h(KitButton, {
-                type: 'button', className: 'md-artifact-session-toggle',
-                onClick: event => {
-                  event.stopPropagation()
-                  setOpenArtifacts(previous => {
-                    const next = new Set(previous)
-                    if (next.has(item.name)) next.delete(item.name)
-                    else next.add(item.name)
-                    return next
-                  })
-                },
-              }, `${format('sessionsTitle')} ${MODES.reduce((sum, mode) => sum + (Array.isArray(groups[mode]) ? groups[mode].length : 0), 0)} · ${openArtifacts.has(item.name) ? format('artifactsCollapse') : format('artifactsExpand')}`),
-              openArtifacts.has(item.name)
-                ? h('ul', { className: 'md-session-list md-artifact-sessions' },
-                  MODES.flatMap(mode => (Array.isArray(groups[mode]) ? groups[mode] : []).map(entry => h('li', {
-                    key: entry.id, className: 'md-session-row',
-                  },
-                    h(KitButton, {
-                      type: 'button', className: 'md-session',
-                      onClick: () => props.onOpenSession(entry),
-                    }, h('span', { className: 'md-session-name' }, entry.title === '' ? entry.displayTitle : entry.title))
-                  ))))
-                : null
-            )
+                className: 'md-artifact-session-toggle',
+                'aria-expanded': sessionsOpen ? 'true' : 'false',
+                onClick: () => toggleProduct(product.stem),
+              }, `${format('artifactSessions')} ${sessionTotal} · ${sessionsOpen ? format('artifactsCollapse') : format('artifactsExpand')}`),
+              sessionsOpen
+                ? h('div', { className: 'md-product-session-groups' },
+                  ['extract', 'qa', 'exercise'].map(mode => {
+                    const rows = sessions !== undefined && Array.isArray(sessions[mode]) ? sessions[mode] : []
+                    return h('div', { key: mode, className: 'md-session-group' },
+                      h('div', { className: 'md-session-group-head' },
+                        h('span', { className: 'md-session-mode' }, format(`mode.${mode}`)),
+                        typeof props.onArtifactSession === 'function'
+                          ? h(SessionGroupMenu, {
+                            chapter: props.chapter,
+                            mode,
+                            artifact: product.stem,
+                            busy: false,
+                            available: props.sessionIndex !== undefined && props.sessionIndex !== null && props.sessionIndex.loaded === true,
+                            creating: false,
+                            onNewSession: (chapter, sessionMode, options) => props.onArtifactSession(props.chapter, product.stem, sessionMode, options),
+                          })
+                          : null),
+                      rows.length === 0
+                        ? null
+                        : h('ul', { className: 'md-session-list' }, rows.map(entry => h('li', { key: entry.id, className: 'md-session-row' },
+                          h(KitButton, {
+                            type: 'button',
+                            className: 'md-session',
+                            onClick: () => props.onOpenSession(entry.id),
+                          }, h('span', { className: 'md-session-name' }, entry.title === '' ? entry.displayTitle : entry.title)))))
+                    )
+                  }))
+                : null)
             : null
         )
       }
-      const ordered = [...items].sort((left, right) => {
-        // `<parent>__<name>.md` groups under `<parent>` so derived files stay
-        // right below the artifact their session started from.
-        const base = entry => String(entry.name).replace(/\.(md|pdf)$/i, '').split('__')[0]
-        const delta = base(left).localeCompare(base(right))
-        if (delta !== 0) return delta
-        const isChild = entry => String(entry.name).includes('__')
-        if (isChild(left) !== isChild(right)) return isChild(left) ? 1 : -1
-        const rank = entry => (/\.md$/i.test(entry.name) ? 0 : /\.pdf$/i.test(entry.name) ? 1 : 2)
-        const byRank = rank(left) - rank(right)
-        return byRank !== 0 ? byRank : left.name.localeCompare(right.name)
-      })
+
+      /** The producer group's head: mode, session title (opens it), date. */
+      const sourceHead = group => {
+        if (group.source === null) {
+          return h('div', { className: 'md-product-group-head' },
+            h('span', { className: 'md-product-source md-product-source-unknown' }, format('artifactSourceUnknown')))
+        }
+        const source = group.source
+        const known = props.sessionIndex !== undefined && props.sessionIndex !== null
+          && props.sessionIndex.knownIds !== undefined && props.sessionIndex.knownIds.has(source.sessionId)
+        const label = typeof source.title === 'string' && source.title !== '' ? source.title : format('artifactSourceUnnamed')
+        return h('div', { className: 'md-product-group-head' },
+          typeof source.mode === 'string' && source.mode !== ''
+            ? h('span', { className: 'md-session-mode' }, format(`mode.${source.mode}`))
+            : null,
+          known
+            ? h(KitButton, {
+              type: 'button',
+              className: 'md-product-source',
+              title: label,
+              onClick: () => props.onOpenSession(source.sessionId),
+            }, label)
+            : h('span', { className: 'md-product-source', title: format('artifactSourceGone') }, label),
+          h('span', { className: 'md-product-source-time' }, formatDate(source.updatedAt)))
+      }
+
       let body
       if (phase === 'error') {
         const failed = state.error === '' ? format('artifactsFailed') : state.error
@@ -243,7 +403,9 @@ import { h, useState } from '../../shared/react.js'
           h('span', { className: 'md-artifacts-hint' }, format('artifactsScope'))
         )
       } else {
-        body = h('ul', { className: 'md-file-list', 'aria-label': `${format('artifactsTitle')} · ${props.code}` }, ordered.map(row))
+        body = h('div', { className: 'md-product-groups' }, groups.map(group => h('section', { key: group.key, className: 'md-product-group' },
+          sourceHead(group),
+          h('ul', { className: 'md-product-list' }, group.products.map(productCard)))))
       }
       return h('section', {
         className: 'md-artifacts',
@@ -257,7 +419,7 @@ import { h, useState } from '../../shared/react.js'
             onClick: () => setCollapsed(value => !value),
           }, collapsed ? format('artifactsExpand') : format('artifactsCollapse')),
           phase === 'ready' && items.length > 0 && !truncated
-            ? h('span', { className: 'md-session-count' }, format('filesCount', { n: items.length }))
+            ? h('span', { className: 'md-session-count' }, format('artifactProductsCount', { products: products.length, files: items.length }))
             : null,
           phase === 'ready' && truncated
             ? h('span', { className: 'md-session-count' }, format('filesTruncated', { n: items.length }))

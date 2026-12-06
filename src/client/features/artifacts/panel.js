@@ -62,7 +62,6 @@ import { trace } from '../../shared/trace.js'
         closePreview,
         countsRef,
         countsState,
-        createSessionRef,
         digest,
         fileRefs,
         loadArtifacts,
@@ -234,22 +233,6 @@ import { trace } from '../../shared/trace.js'
         setWork(previous => previous === null ? previous : { ...previous, view: 'shelf', bookId: null, activeChapter: null })
         setReloadKey(key => key + 1)
       }, [selected, shelfGroups, showNotice])
-
-      /** New session owned by one artifact file (M7.2). */
-      const newArtifactSession = useCallback((chapter, item, mode, continuation) => {
-        const stem = String(item.name).replace(/\.(md|pdf)$/i, '')
-        const create = createSessionRef.current
-        if (typeof create !== 'function') {
-          showNotice('M7.2: session creator not ready')
-          return
-        }
-        void create(chapter, mode, {
-          jump: true,
-          continuation: Number.isFinite(continuation) && continuation >= 2 ? continuation : 0,
-          artifact: stem,
-          skipPdf: true,
-        })
-      }, [showNotice])
 
       const chapterSessionId = (bookId, code) => {
         const groups = sessionIndex.byChapter.get(`${bookId}|${code}`)
@@ -596,7 +579,6 @@ import { trace } from '../../shared/trace.js'
       }, [reloadKey])
 
       return {
-        newArtifactSession,
         openArtifact,
         printArtifact,
         renderArtifact,

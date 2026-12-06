@@ -43,6 +43,7 @@ const index = buildSessionIndex(list, books, '', {}, new Set(), new Set(), links
 
 const chapter = index.byChapter.get('书|c18')
 ok('a chapter session stays in the chapter groups', chapter !== undefined && chapter.extract.length === 1 && chapter.extract[0].id === 's-extract')
+ok('the index knows every placed session id', index.knownIds.has('s-extract') && index.knownIds.has('s-product') && index.knownIds.has('s-truncated'))
 
 const product = index.byArtifact.get('书|c18|产物甲')
 ok('an artifact session is listed under its product', product !== undefined, [...index.byArtifact.keys()])

@@ -165,8 +165,12 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
     function buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links) {
       const byChapter = new Map()
       const byArtifact = new Map()
+      // Every id the index placed (chapter, product or pending). The product
+      // section uses it to tell an openable producer from a session that is no
+      // longer on this machine.
+      const knownIds = new Set()
       if (list === null || list === undefined || list.phase !== 'ready' || !Array.isArray(list.ids) || list.byId === undefined) {
-        return { byChapter, byArtifact, unresolved: 0, loaded: false, pendingCount: 0 }
+        return { byChapter, byArtifact, knownIds, unresolved: 0, loaded: false, pendingCount: 0 }
       }
       const byId = new Map(books.map(book => [book.id, book]))
       const titleCounts = new Map()
@@ -180,6 +184,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       // added to the mode list must not leave its bucket undefined.
       const emptyGroups = modes => Object.fromEntries(modes.map(mode => [mode, []]))
       const push = (book, code, mode, row, artifact = '') => {
+        knownIds.add(row.id)
         if (artifact !== '') {
           const artifactKey = `${book.id}|${code}|${artifact}`
           const artifactGroups = byArtifact.get(artifactKey) ?? emptyGroups(ALL_MODES)
@@ -297,7 +302,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       for (const groups of byChapter.values()) {
         for (const mode of ALL_MODES) groups[mode].sort((left, right) => right.updatedAt - left.updatedAt)
       }
-      return { byChapter, byArtifact, unresolved, loaded: true, pendingCount }
+      return { byChapter, byArtifact, knownIds, unresolved, loaded: true, pendingCount }
     }
 
     /**

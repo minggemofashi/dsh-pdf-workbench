@@ -40,3 +40,13 @@
 - 验证：`node test/products.test.mjs` → 0（26 条：来由读写/创建者保留/路径拒绝/损坏文件/无临时文件/删除后过滤/标题解析含档位/硬拦且不落文件/章节会话仍可新建/links.artifact 旧形状不变）；`node test/session-artifact.test.mjs` → 0（7 条：产物会话只进 byArtifact、不进章节组、截断标题靠链接归位、带档位标题解析）；仓库 `test/*.test.mjs` 49 条全 0；`node test/client-build.test.mjs` → 0（bundle 1686.5 KB）；`node scripts/arch-snapshot.mjs` 无 diff（routes 111 / localStorage 51 / endpoints 96 / locale 未动）、`check-routes.mjs`、`check-client-modules.mjs` → 0；`node --check` 全部 host/client 文件 → 0。
 - 风险：需重启 DSH 才生效，本轮未做真机重启验收；硬拦只覆盖 `article_pdf`，DSH 自带写文件工具若可在产物目录写入仍能绕过（绕过的文件没有来由，下一轮 UI 会落在「来源未记录」组）；会话被用户改名后标题不再携带产物名，硬拦与归组都会失效（来由记录仍在）；产物名本身含 `·` 或超过标题 80 字上限时依赖链接兜底；界面仍是旧布局，本轮不要据此判断好不看。
 - 用户可见：还没有可见变化（本轮只落数据与规则）；下一轮产物区会按产出会话分组、同名 md+pdf 合成一张卡，届时能看到「由哪个会话产出」。
+
+## T-20261206-04 · 产物区按产出会话重排（界面轮）
+
+- 入口：章节抽屉的「产物」区（`src/client/features/artifacts/artifacts.js` 的 `ChapterArtifacts`）；新的 `⋯` 菜单、产物会话块复用 `SessionGroupMenu`（`src/client/features/sessions/dialogs.js`）；会话索引与加载（`src/client/features/sessions/index.js`、`src/client/app/use-workbench.js`）；locale 与样式（`src/client/shared/locale.js`、`src/client/app/theme.js`）。数据与规则来自 T-20261206-03。
+- 原因：旧产物区是"一个文件一行"的平铺列表：同名 md+pdf 占两行、每行十来个可点区域（打开/所在文件夹/转PDF/打印/删除 + 提取/答疑/习题各带 +另起）、只有 PDF 行显示"会话 N"，且看不出一个产物是哪个会话产出的。产物会话的「另起」还是 v1.7.2 之前的老交互（独立 +另起 按钮），与章节面板统一后的 `SessionGroupMenu`（继续/另起/档位）不一致。
+- 修法：① 同名 `.md`/`.pdf` 折成一个产物，格式做成可点的 MD/PDF chip，主格式（PDF 优先）走「打开」；计数改为「N 个产物 · M 个文件」。② 产物按产出会话分组：组头是 模式 + 会话标题（可点开）+ 时间；没有来由记录的旧产物统一落在最后一组「来源未记录（旧产物）」。③ 行上只留 `打开` + `⋯`；`⋯` 菜单提供 打开所在文件夹 / 转 PDF / 打印 / 按格式删除（删除 PDF、删除 MD 分开），右键快捷方式保留。④ 每个产物下可展开「产物会话 N」：提取/答疑/习题 三组复用章节面板的 `SessionGroupMenu`（继续 / 另起 / 答疑三档），产物的会话在这里续接、另起；导入行在产物作用域里隐藏。⑤ `buildSessionIndex` 增加 `knownIds`，产出会话已不存在/被归档时组头只显示文字并带提示。⑥ 修一个既有 bug：旧产物区把会话对象直接传给 `openSessionRow`（它要 id），"打开已有产物会话"实际是坏的；现在传 id。
+- 契约：无新增接口；`GET /pdfdesk/artifacts` 的 `products` 字段被客户端使用（T-20261206-03 已加）；新增 locale 键 7 个（zh/en 同步，快照 zh 1414 / en 1412）；`SessionGroupMenu` 增加可选 `artifact` 与 `knownIds`（向后的默认值，章节面板行为不变）。用户 2026-12-06 确认：按产出会话实例分组、md+pdf 一张卡、`打开 + ⋯`、按格式删除、复用统一会话菜单。
+- 验证：仓库 `test/*.test.mjs` 49 个文件全 0（`products` 26 条、`session-artifact` 8 条含 `knownIds`）；`node test/client-build.test.mjs` → 0（bundle 1695.8 KB）；`arch-snapshot` 已按 `--write` 更新（routes 111 / localStorage 51 / endpoints 96 / locale 1414/1412）；`check-routes` / `check-client-modules` / `check-keys` → 0；`node --check client.js` → 0。静态画廊（真实 CSS + mock 行，1280/1600/1920 × 明暗 6 张 + 菜单展开 2 张）：3 个产出组、4 个产物、无横向溢出，行高 26px，`⋯` 菜单 236×177。
+- 风险：需重启 DSH 才做真机验收，本轮只过静态画廊，真实 hover/焦点/长名单滚动未点测；会话服务未就绪时产物会话菜单禁用；旧 `parent__child` 派生文件现在各算一个产物（以前只做缩进排序），历史文件会多几行；产物名过长时名称省略、靠 title 查看全名；「来源未记录」组只在有旧产物时出现。
+- 用户可见：产物区按"哪个会话产出的"分组，同名 Markdown/PDF 合成一张卡，只留「打开」和「⋯」；点产出会话的标题能直接回到那个会话；每个产物下的「产物会话」用和上面会话面板一样的「＋ 提取 / ＋ 答疑 / ＋ 习题」菜单续接或另起。

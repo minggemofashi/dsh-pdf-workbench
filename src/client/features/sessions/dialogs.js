@@ -107,7 +107,7 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
      * chooses an answer tier; the other groups keep New / Start new / Import.
      * Hover opens after a short delay, leaving closes after a longer one, and
      * click (touch or keyboard) opens immediately.
-     * @param {{ chapter: object, mode: string, busy: boolean, available: boolean, creating: boolean, onNewSession: Function, onImport: Function }} props - the group and its handlers.
+     * @param {{ chapter: object, mode: string, artifact?: string, busy: boolean, available: boolean, creating: boolean, onNewSession: Function, onImport: Function }} props - the group and its handlers; `artifact` scopes the menu to one product (an imported conversation cannot be placed under a product).
      * @returns {import('react').ReactElement} the button and menu.
      */
     function SessionGroupMenu(props) {
@@ -117,6 +117,7 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
       const openTimer = useRef(null)
       const closeTimer = useRef(null)
       const disabled = props.busy || !props.available
+      const artifact = typeof props.artifact === 'string' ? props.artifact : ''
       const modeLabel = format(`mode.${props.mode}`)
       const clearTimers = () => {
         if (openTimer.current !== null) window.clearTimeout(openTimer.current)
@@ -124,6 +125,10 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
         openTimer.current = null
         closeTimer.current = null
       }
+      // Importing a conversation into a product scope is not supported: the
+      // imported title carries no product, so it would immediately look like a
+      // chapter conversation. Product menus therefore offer New / Start new only.
+      const importAllowed = artifact === '' && typeof props.onImport === 'function'
       const place = () => {
         const node = wrapRef.current
         if (node === null) return
@@ -133,7 +138,7 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
         // the import pair only when the caller offers it.
         const rowCount = props.mode === 'qa' ? 5 : 2
         const height = 12 + rowCount * 45 + (props.mode === 'qa' ? 9 : 0)
-          + (typeof props.onImport === 'function' ? 54 : 0)
+          + (importAllowed ? 54 : 0)
         const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
         const below = rect.bottom + 4
         const top = below + height > window.innerHeight - 8
@@ -178,7 +183,7 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
           document.removeEventListener('keydown', onKey, true)
         }
       }, [open])
-      const importRows = typeof props.onImport === 'function'
+      const importRows = importAllowed
         ? [
           { id: 'sep', separator: true },
           { id: 'import', label: format('importSessions'), run: () => props.onImport(props.chapter, props.mode) },
@@ -192,13 +197,13 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
           id: 'continue',
           label: format('sessionContinue'),
           hint: format('sessionContinueHint'),
-          run: () => props.onNewSession(props.chapter, props.mode, {}),
+          run: () => props.onNewSession(props.chapter, props.mode, artifact === '' ? {} : { artifact }),
         },
         {
           id: 'fresh',
           label: format('sessionStartNew'),
           hint: format('sessionStartNewHint'),
-          run: () => props.onNewSession(props.chapter, props.mode, { forceNew: true }),
+          run: () => props.onNewSession(props.chapter, props.mode, artifact === '' ? { forceNew: true } : { artifact, forceNew: true }),
         },
         ...(props.mode === 'qa'
           ? [
@@ -207,7 +212,9 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
               id: tier,
               label: `${format('sessionSwitchTier')} · ${format(`tier.${tier}`)}`,
               hint: format(`tierHint.${tier}`),
-              run: () => props.onNewSession(props.chapter, props.mode, { tier, forceNew: true }),
+              run: () => props.onNewSession(props.chapter, props.mode, artifact === ''
+                ? { tier, forceNew: true }
+                : { artifact, tier, forceNew: true }),
             })),
           ]
           : []),

@@ -310,8 +310,33 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-artifact-modes { display: flex; gap: 6px; padding: 2px 0 4px 52px; }
 .md-artifact-sessions { padding-left: 52px; }
 .md-artifact-child { padding-left: 40px; }
-.md-artifact-session-toggle { display: block; margin: 0 0 2px 52px; padding: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-secondary); background: none; border: 0; cursor: pointer; }
+.md-artifact-session-toggle { display: block; margin: 0 0 2px 52px; padding: 0; font: inherit; font-size: 12px; text-align: left; color: var(--dsw-alias-label-secondary); background: none; border: 0; cursor: pointer; }
 .md-artifact-session-toggle:hover { color: var(--dsw-alias-label-primary); }
+/* The product section: files folded into products, products grouped by the
+   session that published them, each product's own conversations underneath. */
+.md-product-groups { display: flex; flex-direction: column; gap: 14px; }
+.md-product-group { display: flex; flex-direction: column; gap: 2px; }
+.md-product-group-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.md-product-source { padding: 0; font: inherit; font-size: 12px; color: var(--dsw-alias-label-primary); text-align: left; background: none; border: 0; cursor: pointer; }
+.md-product-source:hover { text-decoration: underline; text-underline-offset: 2px; }
+.md-product-source-unknown { color: var(--dsw-alias-label-secondary); }
+.md-product-source-time { margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-product-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.md-product { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; border-radius: 8px; }
+.md-product:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.md-product-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.md-product-formats { flex: none; display: inline-flex; gap: 4px; }
+.md-product-badge { padding: 1px 5px; background: none; cursor: pointer; }
+.md-product-name { flex: 1 1 auto; min-width: 0; padding: 0; font: inherit; font-size: 13px; color: var(--dsw-alias-label-primary); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; cursor: pointer; }
+.md-product-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.md-product-meta { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.md-product-open { flex: none; }
+.md-product-more-wrap { position: relative; display: inline-flex; flex: none; }
+.md-product-more { padding: 2px 8px; font-size: 14px; line-height: 1; }
+.md-product-sessions { display: flex; flex-direction: column; gap: 2px; padding-left: 48px; }
+.md-product-sessions .md-artifact-session-toggle { margin-left: 0; }
+.md-product-session-groups { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; }
+.md-product-session-groups .md-session-list { padding-left: 0; }
 .md-file-meta { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .md-file-action { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; }
 .md-file-action:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l4); }

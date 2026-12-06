@@ -627,19 +627,22 @@ import { setSettingsHandler } from './settings-request.js'
           artifactsRef.current = { ...artifactsRef.current, [key]: entry }
           setArtifacts(artifactsRef.current)
         }
-        settle({ phase: 'loading', items: [], dir: current === undefined ? '' : current.dir ?? '', truncated: false, error: '' })
+        settle({ phase: 'loading', items: [], products: {}, dir: current === undefined ? '' : current.dir ?? '', truncated: false, error: '' })
         const query = `artifacts?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`
         request('GET', query).then(data => {
           settle({
             phase: 'ready',
             items: Array.isArray(data.artifacts) ? data.artifacts : [],
+            // Provenance rows by product stem: which session first published
+            // each product. The Host already dropped rows whose files are gone.
+            products: data.products !== null && typeof data.products === 'object' ? data.products : {},
             dir: typeof data.dir === 'string' ? data.dir : '',
             missing: data.missing === true,
             truncated: data.truncated === true,
             error: '',
           })
         }).catch(reason => {
-          settle({ phase: 'error', items: [], dir: '', truncated: false, error: errorText(reason) })
+          settle({ phase: 'error', items: [], products: {}, dir: '', truncated: false, error: errorText(reason) })
         })
       }, [])
 
@@ -833,7 +836,6 @@ import { setSettingsHandler } from './settings-request.js'
       const busy = phase === 'loading'
 
       const {
-        newArtifactSession,
         openArtifact,
         printArtifact,
         renderArtifact,
@@ -851,7 +853,6 @@ import { setSettingsHandler } from './settings-request.js'
         closePreview,
         countsRef,
         countsState,
-        createSessionRef,
         digest,
         fileRefs,
         loadArtifacts,
@@ -1374,7 +1375,18 @@ import { setSettingsHandler } from './settings-request.js'
           onRetryRename: retryRename,
           onDigest: generateDigest,
           onOpenArtifact: openArtifact,
-          onArtifactSession: newArtifactSession,
+          // A product-owned conversation: continuing is scoped to the same
+          // product, starting new is one more continuation under it. The
+          // artifact fence in article_pdf keeps that conversation from
+          // publishing a second product.
+          onArtifactSession: (chapter, artifact, mode, opts) => {
+            void resumeOrCreate(chapter, mode, {
+              jumpOnCreate: true,
+              artifact,
+              forceNew: opts !== undefined && opts.forceNew === true,
+              tier: opts !== undefined ? opts.tier : '',
+            })
+          },
           canRender,
           allowNonPdfDelete,
           onRenderArtifact: renderArtifact,
