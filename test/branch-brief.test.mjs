@@ -154,6 +154,7 @@ const ctx = () => ({
   ok('the scan prompt names the page count', prompt.includes('28 页'), prompt.slice(0, 100))
   ok('the scan prompt asks for pdf_page', prompt.includes('pdf_page'))
   ok('the scan prompt carries the PDF path', prompt.includes('/库/分片/书/书_c01_章_p001-028.pdf'))
+  ok('the scan prompt forbids passing path to pdf_page', prompt.includes('不要传 path 参数'), prompt.slice(0, 260))
   ok('the scan prompt reads the whole chapter in batches of eight',
     prompt.includes('每批最多 8 页') && prompt.includes('约 4 批看完') && !prompt.includes('最多 16 页'),
     prompt.slice(0, 200))
