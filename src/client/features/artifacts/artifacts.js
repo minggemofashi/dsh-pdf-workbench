@@ -127,6 +127,39 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return ['extract', 'qa', 'exercise'].reduce((sum, mode) => sum + (Array.isArray(groups[mode]) ? groups[mode].length : 0), 0)
     }
 
+    /** Chapters already asked for one legacy trace during this page visit. */
+    const tracedChapters = new Set()
+
+    /**
+     * Every session id the chapter shows, chapter-owned and product-owned. The
+     * legacy trace scans exactly these logs.
+     * @param {object | undefined} sessionIndex - the workbench index.
+     * @param {string} bookId - catalog book id.
+     * @param {string} code - chapter code.
+     * @returns {string[]} unique ids.
+     */
+    function chapterSessionIds(sessionIndex, bookId, code) {
+      if (sessionIndex === undefined || sessionIndex === null) return []
+      const ids = new Set()
+      const collect = groups => {
+        if (groups === undefined || groups === null) return
+        for (const rows of Object.values(groups)) {
+          if (!Array.isArray(rows)) continue
+          for (const row of rows) {
+            if (row !== null && typeof row === 'object' && typeof row.id === 'string' && row.id !== '') ids.add(row.id)
+          }
+        }
+      }
+      if (sessionIndex.byChapter !== undefined) collect(sessionIndex.byChapter.get(`${bookId}|${code}`))
+      if (sessionIndex.byArtifact !== undefined) {
+        const prefix = `${bookId}|${code}|`
+        for (const [key, groups] of sessionIndex.byArtifact) {
+          if (key.startsWith(prefix)) collect(groups)
+        }
+      }
+      return [...ids]
+    }
+
     /**
      * The product row's "more" menu: reveal, render, print and per-format delete.
      * The popover borrows the session menu's classes so both read as one system.
@@ -204,7 +237,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     /**
      * The produced files a chapter's sessions wrote, grouped by the session that
      * published them; every product keeps its own artifact conversations below.
-     * @param {{ bookId: string, bookTitle: string, code: string, state: object | undefined, sessionIndex: object | undefined, canRender?: boolean, mathMode?: boolean, allowNonPdfDelete?: boolean, onEnvRequired?: Function, onArtifactSession?: Function, onOpenSession?: Function, onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function, onReveal?: Function, onRender?: Function, onPrint?: Function, onTrashArtifact?: Function, registerRef: Function }} props - book and chapter, the listing state and every row action.
+     * @param {{ bookId: string, bookTitle: string, code: string, state: object | undefined, sessionIndex: object | undefined, canRender?: boolean, mathMode?: boolean, allowNonPdfDelete?: boolean, onEnvRequired?: Function, onArtifactSession?: Function, onTraceProducts?: Function, onOpenSession?: Function, onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function, onReveal?: Function, onRender?: Function, onPrint?: Function, onTrashArtifact?: Function, registerRef: Function }} props - book and chapter, the listing state and every row action.
      * @returns {import('react').ReactElement} the block.
      */
     function ChapterArtifacts(props) {
@@ -219,6 +252,20 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const [openProducts, setOpenProducts] = useState(() => new Set())
       const products = productsOf(items)
       const groups = groupsBySource(products, records)
+      // Old products have no provenance row; their sessions still hold the tool
+      // call that wrote the file. Ask the Host to trace them once per chapter
+      // and page visit, then the listing reloads with real groups.
+      useEffect(() => {
+        if (phase !== 'ready' || typeof props.onTraceProducts !== 'function') return
+        const missing = products.some(product => records[product.stem] === undefined)
+        if (!missing) return
+        const key = `${props.bookId}|${props.code}`
+        if (tracedChapters.has(key)) return
+        const ids = chapterSessionIds(props.sessionIndex, props.bookId, props.code)
+        if (ids.length === 0) return
+        tracedChapters.add(key)
+        props.onTraceProducts(props.chapter, ids)
+      }, [phase, products, records, props.sessionIndex, props.bookId, props.code, props.chapter, props.onTraceProducts])
       const rowKey = file => `${props.bookId}|${props.code}|${file.name}`
       const toggleProduct = stem => setOpenProducts(previous => {
         const next = new Set(previous)
@@ -281,7 +328,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
               }
             },
           },
-            h('span', { className: 'md-product-formats', 'aria-hidden': true }, product.files.map(file => h(KitButton, {
+            h('span', { className: 'md-product-formats' }, product.files.map(file => h('button', {
               key: file.name,
               type: 'button',
               className: 'md-file-kind md-product-badge',
@@ -292,7 +339,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
                 props.onOpen(file)
               },
             }, artifactBadge(file)))),
-            h(KitButton, {
+            h('button', {
               type: 'button',
               className: 'md-product-name',
               title: product.primary.name,
@@ -309,7 +356,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           ),
           props.mathMode === true
             ? h('div', { className: 'md-product-sessions' },
-              h(KitButton, {
+              h('button', {
                 type: 'button',
                 className: 'md-artifact-session-toggle',
                 'aria-expanded': sessionsOpen ? 'true' : 'false',
@@ -363,7 +410,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
             ? h('span', { className: 'md-session-mode' }, format(`mode.${source.mode}`))
             : null,
           known
-            ? h(KitButton, {
+            ? h('button', {
               type: 'button',
               className: 'md-product-source',
               title: label,

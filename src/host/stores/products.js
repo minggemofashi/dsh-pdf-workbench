@@ -165,6 +165,12 @@ export function recordProduct(libraryDir, book, code, entry) {
     if (stem === '' || !isSegment(stem)) return null
     const record = sanitizeRecord({ ...input, createdAt: Date.now(), updatedAt: Date.now() })
     if (record === null) return null
+    // A traced legacy product should sit at the time its file was written, not
+    // at the time the record was recovered.
+    const stamp = Number(input.at)
+    const created = Number.isFinite(stamp) && stamp > 0 ? stamp : record.createdAt
+    record.createdAt = created
+    record.updatedAt = Math.max(created, record.updatedAt)
     const current = await readProducts(libraryDir, book, code)
     const previous = current.products[stem]
     const products = {

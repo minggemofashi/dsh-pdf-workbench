@@ -334,6 +334,7 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
             mathMode: props.mathMode,
             onEnvRequired: props.onEnvRequired,
             onArtifactSession: props.onArtifactSession,
+            onTraceProducts: props.onTraceProducts,
             allowNonPdfDelete: props.allowNonPdfDelete,
             onOpenSession: props.onOpenSession,
             state: props.artifacts,

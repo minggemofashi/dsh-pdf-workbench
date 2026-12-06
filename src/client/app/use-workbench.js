@@ -1387,6 +1387,15 @@ import { setSettingsHandler } from './settings-request.js'
               tier: opts !== undefined ? opts.tier : '',
             })
           },
+          // Old products carry no provenance row; their sessions still hold the
+          // tool call that wrote the file. One trace pass per chapter, then the
+          // listing reloads with the recovered groups.
+          onTraceProducts: (chapter, sessionIds) => {
+            if (!Array.isArray(sessionIds) || sessionIds.length === 0) return
+            void request('POST', 'trace-products', { book: book.id, code: chapter.code, sessionIds })
+              .then(() => loadArtifacts(book.id, chapter.code, true))
+              .catch(() => {})
+          },
           canRender,
           allowNonPdfDelete,
           onRenderArtifact: renderArtifact,

@@ -11,9 +11,10 @@ import { join } from 'node:path'
 
 import { chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, productsInListing, readArtifact } from '../artifacts.js'
 import { revealInFileManager } from '../exports.js'
-import { fail, sendJson } from '../http.js'
+import { fail, isSameOrigin, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
+import { traceAndRecord } from '../trace-products.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -73,6 +74,67 @@ export function createArtifactRoutes(context) {
           artifacts: listing.artifacts,
           products,
         })
+        return
+      },
+    },
+    {
+      // Products written before the provenance store have no row yet. Their
+      // sessions still hold the evidence (an `article_pdf` title or the output
+      // path in a tool call), so the page asks for one trace pass and the result
+      // is persisted like a live record.
+      path: `${PREFIX}/trace-products`,
+      async handler(request, response) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const match = findChapter(await catalog(), record.book, record.code)
+        if (match === null) {
+          fail(response, 404, 'unknown-chapter', '书库里没有这一章')
+          return
+        }
+        const services = typeof options.sessionServices === 'function' ? options.sessionServices() : null
+        const query = services !== null && services !== undefined ? services.query : undefined
+        if (query === undefined || query === null || typeof query.readSession !== 'function') {
+          fail(response, 503, 'session-unavailable', '会话服务尚未就绪')
+          return
+        }
+        const sessionIds = Array.isArray(record.sessionIds)
+          ? record.sessionIds.filter(id => typeof id === 'string' && id !== '').slice(0, 40)
+          : []
+        try {
+          const library = await activeLibrary()
+          const listing = await listArtifacts(library, match.book, match.chapter)
+          const provenance = await readProducts(library.libraryDir, match.book.id, match.chapter.code)
+          const titleOf = async id => {
+            try {
+              const title = await query.readTitle(id)
+              return title !== null && title !== undefined && typeof title.title === 'string' ? title.title : ''
+            } catch {
+              return ''
+            }
+          }
+          const result = await traceAndRecord({
+            libraryDir: library.libraryDir,
+            book: match.book.id,
+            code: match.chapter.code,
+            sessionIds,
+            files: listing.artifacts,
+            records: provenance.products,
+            readSession: id => query.readSession(id),
+            titleOf,
+          })
+          sendJson(response, 200, { ok: true, ...result })
+        } catch (error) {
+          fail(response, 500, 'trace-failed', String(error && error.message ? error.message : error))
+        }
         return
       },
     },
