@@ -369,6 +369,50 @@ const ctx = () => ({
   }
 }
 
+// 7f. A section that missed at setup time is retried on the live agent.
+{
+  const dir = await mkdtemp(join(tmpdir(), 'pdfdesk-brief-retry-'))
+  try {
+    const sections = []
+    const live = {
+      ctx: {
+        get: name => (name === 'systemPrompt'
+          ? { section: config => { sections.push(config) } }
+          : undefined),
+      },
+    }
+    const agents = {
+      // The setup runs while the preset is still settling: no systemPrompt yet.
+      create: async options => {
+        await options.setup({ get: () => undefined })
+        return { agent: {} }
+      },
+      get: () => live,
+    }
+    const result = await ensureBranchSession({
+      agents,
+      sessionQuery: { readSession: async () => ({ events: [] }) },
+      libraryDir: dir,
+      book: 'book',
+      code: 'c01',
+      cwd: dir,
+      manifest: { format: 3, base: { id: 'session-base', atSeq: 25 }, pdf: { size: 1, mtimeMs: 1 }, branches: {} },
+      mode: 'guide',
+      brief: '本章规则',
+      scan: true,
+      scanMap: '## 8.1 p1-8\n关键定理 24',
+      agentOptions: { provider: 'provider', model: 'model' },
+      newId: () => 'session-retry',
+    })
+    ok('a section that missed during setup is retried on the live agent',
+      result.briefApplied === true && result.briefReason === '', result)
+    ok('the retry registers the chapter section',
+      sections.length === 1 && sections[0].name === 'pdfdesk:chapter-brief', sections.map(entry => entry.name))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 // 7a. A fresh section branch without a model is refused, not created broken.
 {
   const dir = await mkdtemp(join(tmpdir(), 'pdfdesk-no-model-'))

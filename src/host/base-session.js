@@ -609,6 +609,28 @@ async function branchFatalError(sessionQuery, sessionId) {
 }
 
 /**
+ * Retry the branch's chapter section once the agent exists.
+ *
+ * `branchSetup` registers the section while the agent is being created; a
+ * preset that is still settling can leave `systemPrompt` unreachable at that
+ * instant (2026-12-06: one 导读 branch fell back to a composer draft while a
+ * 答疑 branch created minutes later got its section). The live agent exposes
+ * the same service, so one retry covers the race and also upgrades a reused
+ * branch whose agent is already open.
+ * @param {object} agents - the agent service.
+ * @param {string} sessionId - the branch session.
+ * @param {string} text - the section text.
+ * @param {{ applied?: boolean, reason?: string }} outcome - updated on success.
+ * @returns {void}
+ */
+function settleBriefSection(agents, sessionId, text, outcome) {
+  if (outcome.applied === true || text === '') return
+  if (!applyBriefToAgent(agents, sessionId, text)) return
+  outcome.applied = true
+  outcome.reason = ''
+}
+
+/**
  * Whether the workspace registry already archived one session.
  *
  * A chapter's `sessions.json` remembers its branch ids; the registry remembers
@@ -725,6 +747,10 @@ export async function ensureBranchSession(options) {
       ...(agentOptions === null ? {} : { agentOptions }),
       ...(setup === undefined ? {} : { setup }),
     })
+    // The setup's section registration can miss while a freshly mounted preset
+    // settles (observed once on 2026-12-06: an empty composer draft showed up
+    // instead). Retry from the live agent before falling back to the composer.
+    settleBriefSection(agents, sessionId, sectionText, outcome)
     await attachToWorkspace(options.workspace, options.cwd, sessionId)
     const next = withBranchSession(manifest, mode, sessionId)
     const marked = {
@@ -766,6 +792,7 @@ export async function ensureBranchSession(options) {
     ...(agentOptions === null ? {} : { agentOptions }),
     ...(setup === undefined ? {} : { setup }),
   })
+  settleBriefSection(agents, sessionId, sectionText, outcome)
   await attachToWorkspace(options.workspace, options.cwd, sessionId)
   const next = withBranchSession(manifest, mode, sessionId)
   await writeChapterSessions(libraryDir, book, code, next)
@@ -774,7 +801,7 @@ export async function ensureBranchSession(options) {
     sessionId,
     created: true,
     briefApplied: outcome.applied === true,
-      briefReason: typeof outcome.reason === 'string' ? outcome.reason : '',
+    briefReason: typeof outcome.reason === 'string' ? outcome.reason : '',
   }
 }
 
