@@ -18,6 +18,7 @@ import {
 // for both halves (see docs/REFACTOR-PLAN-2026-12.md §Phase 3).
 import {
   chainOf,
+  chainOfBook,
   childrenOf,
   descendants,
   moveBooks,
@@ -478,6 +479,20 @@ import {
     }
 
     /**
+     * The crumbs for a book page restored from a stored position: the shelf the
+     * book lives in is not part of the stored state, so it is read back from the
+     * shelf document. Without this, leaving for a conversation and returning
+     * dropped every level above the book and the crumb jump with it.
+     * @param {{ hidden?: string[], shelves?: object[] }} groups - stored groups.
+     * @param {string} bookId - the open book.
+     * @param {string} hiddenLabel - localized name of the hidden shelf.
+     * @returns {{ id: string, name: string }[]} root→shelf chain (empty when the book sits on the main shelf).
+     */
+    function shelfChainOfBook(groups, bookId, hiddenLabel) {
+      return chainOfBook(groups === null || groups === undefined ? {} : groups, bookId, hiddenLabel)
+    }
+
+    /**
      * Put books into one shelf. Existing ids keep their order and are not
      * repeated; the caller learns whether anything was added. Filing the
      * selection, an imported PDF and the books a split just wrote all go
@@ -576,6 +591,7 @@ export {
   reorderShelfGroups,
   reorderTopOrder,
   shelfChain,
+  shelfChainOfBook,
   shelfAddBooks,
   shelfAddBooksTo,
   shelfChildShelves,

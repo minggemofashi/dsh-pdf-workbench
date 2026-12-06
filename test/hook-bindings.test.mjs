@@ -140,6 +140,14 @@ const shelfWithoutBody = panes.get(shelfPath).replace(/\n\s*body,/u, '\n')
 const fix1 = checkPaneBindings({ pageText, panes: new Map([[shelfPath, shelfWithoutBody]]) })
 ok('the checker catches the S57-FIX1 regression', fix1.length === 1 && fix1[0].kind === 'free-page-name' && fix1[0].name === 'body', fix1)
 
+// A prop forwarded one hop too few: `onTraceProducts` reached BookSheet but was
+// not passed to ChapterRow, so the artifacts panel read `undefined`, its effect
+// bailed on the first line, and the trace request was never sent — the UI just
+// looked like the feature did nothing. Every hop inside this file must forward.
+const rowText = readFileSync(new URL('../src/client/features/env/diagnostics.js', import.meta.url), 'utf8')
+const forwards = [...rowText.matchAll(/onTraceProducts:\s*props\.onTraceProducts/gu)].length
+ok('the chapter row forwards onTraceProducts to the artifacts panel', forwards === 2, { forwards })
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`HOOK BINDINGS FAILED (${failures})`)

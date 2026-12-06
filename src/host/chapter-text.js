@@ -37,11 +37,54 @@ export function formatChapterText(pages) {
     .join('\n\n')
 }
 
+/** Marker `formatChapterText` writes for a page the extractor could not read. */
+const SCAN_PAGE_MARKER = '（本页无文本，可能是扫描页）'
+
+/** Private-use glyphs are the signature of a broken font encoding, not prose. */
+const PRIVATE_USE = /[\uE000-\uF8FF]/g
+
+/**
+ * Whether the extracted text is usable as model context.
+ *
+ * A PDF can have a text layer that is not readable Chinese/English: scanned
+ * books often carry an OCR layer with a broken font encoding, so every glyph
+ * is a private-use character and the extraction "succeeds" with gibberish.
+ * Feeding that to a branch is worse than no prefix at all. The checks are
+ * deliberately cheap and conservative:
+ *
+ * - more than 0.5% private-use characters → the font's ToUnicode is broken;
+ * - more than 60% of pages have no text → a scanned chapter with a thin layer;
+ * - fewer than 10 characters per page on average → almost no content.
+ *
+ * The threshold is over the whole chapter, so a handful of symbol glyphs in a
+ * normal math text do not trip it.
+ * @param {string} text - the formatted `text.md` content.
+ * @param {number} pageCount - the number of pages.
+ * @returns {'ok' | 'low'} whether the text can be trusted as chapter content.
+ */
+export function textQualityOf(text, pageCount) {
+  if (typeof text !== 'string' || text === '') return 'low'
+  const body = text.replace(/^## 第 \d+ 页$/gm, '')
+  const total = [...body].filter(char => char !== '\n' && char !== '\r').length
+  if (total === 0) return 'low'
+  const privateUse = (body.match(PRIVATE_USE) ?? []).length
+  if (privateUse / total > 0.005) return 'low'
+  const pages = Number.isFinite(pageCount) && pageCount > 0 ? pageCount : (text.match(/^## 第 /gm) ?? []).length
+  if (pages === 0) return 'low'
+  const scanPages = (text.match(new RegExp(`^${SCAN_PAGE_MARKER}$`, 'gm')) ?? []).length
+  if (scanPages / pages > 0.6) return 'low'
+  if (total / pages < 10) return 'low'
+  return 'ok'
+}
+
 /**
  * Extract the chapter's text (or reuse a cached one) and write `text.md`.
  * @param {{ script: string, source: string, libraryDir: string, book: string, code: string,
- *   run: (script: string, args: string[]) => Promise<string>, refresh?: boolean }} options - the PDF, the tool runner and the cache location.
- * @returns {Promise<{ path: string, chars: number, pageCount: number, cached: boolean }>} the file and its size.
+ *   run: (script: string, args: string[]) => Promise<string>, refresh?: boolean,
+ *   allowEmpty?: boolean }} options - the PDF, the tool runner and the cache location.
+ *   `allowEmpty` writes the scan markers instead of throwing `no-text`, so the
+ *   base session can still read the pages with `pdf_page`.
+ * @returns {Promise<{ path: string, chars: number, pageCount: number, cached: boolean, quality: 'ok' | 'low' }>} the file and its size.
  */
 export async function prepareChapterText(options) {
   const { script, source, libraryDir, book, code, run } = options
@@ -52,17 +95,19 @@ export async function prepareChapterText(options) {
     const samePdf = options.pdf === undefined
       || (meta !== null && meta.size === options.pdf.size && meta.mtimeMs === options.pdf.mtimeMs)
     if (typeof cached === 'string' && cached !== '' && samePdf) {
-      return { path, chars: cached.length, pageCount: (cached.match(/^## 第 /gm) ?? []).length, cached: true }
+      const pageCount = (cached.match(/^## 第 /gm) ?? []).length
+      return { path, chars: cached.length, pageCount, cached: true, quality: textQualityOf(cached, pageCount) }
     }
   }
   const stdout = await run(script, [source])
   const parsed = JSON.parse(stdout)
   const pages = Array.isArray(parsed.pages) ? parsed.pages : []
   const chars = typeof parsed.chars === 'number' ? parsed.chars : 0
-  if (pages.length === 0 || chars === 0) {
+  if (pages.length === 0 || (chars === 0 && options.allowEmpty !== true)) {
     throw Object.assign(new Error('这一章没有可提取的文本（可能是扫描件）'), { code: 'no-text' })
   }
   const text = formatChapterText(pages)
+  const quality = textQualityOf(text, pages.length)
   const dir = join(libraryDir, '.pdfdesk', 'cache', book, code)
   await mkdir(dir, { recursive: true })
   const temporary = `${path}.${process.pid}.tmp`
@@ -73,9 +118,10 @@ export async function prepareChapterText(options) {
     mtimeMs: options.pdf === undefined ? null : options.pdf.mtimeMs,
     chars,
     pageCount: pages.length,
+    quality,
   }
   await writeFile(`${path}.meta.json`, `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
-  return { path, chars, pageCount: pages.length, cached: false }
+  return { path, chars, pageCount: pages.length, cached: false, quality }
 }
 
 /**

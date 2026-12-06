@@ -85,6 +85,7 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         picker,
         pickerCandidates,
         pickWorkspace,
+        prefixWait,
         previewPdf,
         printPage,
         questionInject,
@@ -358,6 +359,16 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
               setSettingsOpen(true)
             },
           }),
+        prefixWait
+          ? h(KitModal, {
+            // Deliberately no onClose: the wait cannot be cancelled, and the
+            // creation attempt's finally clears the flag however it ends.
+            title: format('prefixWaitTitle'),
+            children: h('div', { className: 'md-prefix-wait', role: 'status', 'aria-live': 'polite' },
+              h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': true }),
+              h('p', { className: 'md-prefix-wait-hint' }, format('prefixWaitHint'))),
+          })
+          : null,
         translateAsk === null
           ? null
           : h(KitModal, {

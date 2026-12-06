@@ -8,7 +8,7 @@
  * @module dsh-pdf-workbench/routes/chapter
  */
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { appendFile, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { readArtifact, resolveChapter } from '../artifacts.js'
@@ -26,7 +26,7 @@ import { PREFIX } from '../contracts.js'
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createChapterRoutes(context) {
-  const { config, options, catalog, activeLibrary, mutationBody, engineToolEnv, chapterPdf, toolOutput } = context
+  const { config, options, catalog, activeLibrary, mutationBody, engineToolEnv, chapterPdf, toolOutput, pending } = context
 
   return [
     {
@@ -205,11 +205,24 @@ export function createChapterRoutes(context) {
           fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
           return
         }
+        // Declared outside the try: the catch writes the failed request's
+        // chapter identity to the Host log, and a block-scoped const would be
+        // invisible there (the log had never been written because of that).
+        let book = ''
+        let code = ''
+        let mode = ''
         try {
           const body = await readJson(request)
-          const book = typeof body.book === 'string' ? body.book : ''
-          const code = typeof body.code === 'string' ? body.code.toLowerCase() : ''
-          const mode = typeof body.mode === 'string' ? body.mode : ''
+          book = typeof body.book === 'string' ? body.book : ''
+          code = typeof body.code === 'string' ? body.code.toLowerCase() : ''
+          mode = typeof body.mode === 'string' ? body.mode : ''
+          // The chapter brief is registered as a session-scoped system section by
+          // the branch setup; cap it so a bad client cannot stuff the prompt.
+          const brief = typeof body.brief === 'string' ? body.brief.slice(0, 16000) : ''
+          // New branches can carry the whole extracted chapter as a hidden
+          // system section instead of inheriting the base session's READY turn.
+          // Opt-in so an older client keeps the seeded behaviour.
+          const section = body.section === true
           const library = await activeLibrary()
           const source = await chapterPdf(library, book, code)
           if (source === null) {
@@ -225,7 +238,21 @@ export function createChapterRoutes(context) {
             code,
             pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
             run: (script, args) => toolOutput(script, args),
+            // A scan has no reliable text layer; keep the page count and let the
+            // base session read the pages with `pdf_page` instead of refusing.
+            allowEmpty: true,
           })
+          // A broken OCR layer (private-use glyphs) or an empty scan is not a
+          // text prefix; it is a page-image prefix. The base session reads the
+          // PDF itself, exactly like the text chapters read their text file.
+          const scan = text.quality === 'low'
+          if (scan && (pending === undefined || typeof pending.put !== 'function')) {
+            fail(response, 503, 'pending-unavailable', '扫描件前缀需要会话意图服务')
+            return
+          }
+          const chapterText = !scan && section && typeof text.path === 'string' && text.path !== ''
+            ? await readFile(text.path, 'utf8')
+            : ''
           const services = typeof options.sessionServices === 'function' ? options.sessionServices() : null
           if (services === null || services === undefined || services.agents === undefined || services.query === undefined) {
             fail(response, 503, 'session-unavailable', '会话服务尚未就绪')
@@ -251,9 +278,15 @@ export function createChapterRoutes(context) {
             libraryDir: library.libraryDir,
             book,
             code,
-            cwd: library.libraryDir,
+            // A scan base runs in the plugin data dir: the library root has an
+            // AGENTS.md that used to pull it into book_intake/源码调查 (3m45s).
+            cwd: scan ? config.dataDir : library.libraryDir,
             pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
             textPath: text.path,
+            scan,
+            pdfPath: source,
+            pageCount: text.pageCount,
+            pending,
             bookTitle,
             chapterTitle,
             agentOptions,
@@ -266,6 +299,11 @@ export function createChapterRoutes(context) {
             newId: () => `session-${randomUUID()}`,
             atSeqOf: boundarySeq,
           })
+          const scanMap = scan && typeof base.mapText === 'string' ? base.mapText : ''
+          if (scan && scanMap.trim() === '') {
+            fail(response, 502, 'scan-map-missing', '快速浏览没有写出章节地图，请再点一次重试')
+            return
+          }
           let branch = null
           if (mode !== '') {
             branch = await ensureBranchSession({
@@ -279,15 +317,35 @@ export function createChapterRoutes(context) {
               cwd: library.libraryDir,
               manifest: base.manifest,
               mode,
+              brief,
+              // A scan's shared prefix is the quick-browse map (no seed, no
+              // READY turn); a text chapter uses the full extracted text.
+              section: section && !scan,
+              chapterText,
+              scan,
+              scanMap,
+              agentOptions,
               newId: () => `session-${randomUUID()}`,
             })
           }
           sendJson(response, 200, {
             ok: true,
             base: { id: base.sessionId, created: base.created },
-            branch: branch === null ? null : { id: branch.sessionId, created: branch.created },
+            branch: branch === null ? null : { id: branch.sessionId, created: branch.created, briefApplied: branch.briefApplied === true },
           })
         } catch (error) {
+          // A failed shared prefix silently falls back to a plain session, which
+          // hides the reason from everyone. Keep one line per failure where the
+          // support path can read it (`%USERPROFILE%\.dsh\pdfdesk\`).
+          try {
+            const detail = error !== null && error !== undefined && typeof error.stack === 'string'
+              ? error.stack
+              : String(error)
+            await appendFile(join(config.dataDir, 'base-session-errors.log'),
+              `${new Date().toISOString()} ${book}/${code}/${mode} code=${error !== null && error !== undefined ? String(error.code) : ''}\n${detail}\n\n`, 'utf8')
+          } catch {
+            // the log must never mask the original failure
+          }
           const reason = error !== null && error !== undefined ? error.code : ''
           if (reason === 'no-text') {
             fail(response, 422, 'no-text', '这一章没有可提取的文本（可能是扫描件）')

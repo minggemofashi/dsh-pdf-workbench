@@ -8,7 +8,7 @@
  *
  * @module dsh-pdf-workbench/concept-tool
  */
-import { markConcepts, MAX_MARK } from './stores/concepts.js'
+import { markConcepts, MAX_MARK, MAX_MARK_NAMES, unmarkConcepts } from './stores/concepts.js'
 import { createChapterLocator } from './page-tool.js'
 
 /** The registered tool name. */
@@ -37,25 +37,47 @@ export function createConceptTool(deps) {
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
     const chapter = await chapters.chapterCached(sessionId)
     if (chapter === null) {
-      return { ok: false, message: '这段会话不属于某一章，没有可记的概念。', marked: [] }
+      return { ok: false, message: '这段会话不属于某一章，没有可记的概念。', marked: [], forgotten: [] }
     }
-    const list = args !== null && typeof args === 'object' && Array.isArray(args.concepts) ? args.concepts : []
-    if (list.length === 0) return { ok: false, message: '没有给概念。', marked: [] }
+    const record = args !== null && typeof args === 'object' ? args : {}
+    const list = Array.isArray(record.concepts) ? record.concepts : []
+    const forget = Array.isArray(record.forget) ? record.forget.filter(name => typeof name === 'string') : []
+    if (list.length === 0 && forget.length === 0) {
+      return { ok: false, message: '没有给概念（要撤销就给 forget）。', marked: [], forgotten: [] }
+    }
     try {
       const library = await libraries.active()
-      const saved = await markConcepts(library.libraryDir, chapter.book, chapter.code, list, {
-        sessionId,
-        kind: 'answer',
-      })
-      return { ok: true, message: '', book: chapter.book, code: chapter.code, marked: saved.marked }
+      const removed = forget.length === 0
+        ? []
+        : (await unmarkConcepts(library.libraryDir, chapter.book, forget)).removed
+      // A correction call may carry both: drop the wrong name and mark the right one.
+      const saved = list.length === 0
+        ? { marked: [] }
+        : await markConcepts(library.libraryDir, chapter.book, chapter.code, list, {
+          sessionId,
+          kind: 'answer',
+        })
+      return {
+        ok: true,
+        message: '',
+        book: chapter.book,
+        code: chapter.code,
+        marked: saved.marked,
+        forgotten: removed,
+      }
     } catch (error) {
-      return { ok: false, message: String(error !== null && error !== undefined && error.message ? error.message : error), marked: [] }
+      return {
+        ok: false,
+        message: String(error !== null && error !== undefined && error.message ? error.message : error),
+        marked: [],
+        forgotten: [],
+      }
     }
   }
 
   return {
     name: CONCEPT_TOOL_NAME,
-    description: '每讲完一个解释块，把这一块真正讲到的 1 个核心概念记到这本书的画像里（最多 3 个，用书里的原词）。每个解释块调用一次；不要记没讲到的，也不要在回答里复述这个名单。',
+    description: '每讲完一个解释块，把这一块真正讲到的 1 个核心概念记到这本书的画像里（最多 3 个，用书里的原词）。每个解释块调用一次；不要记没讲到的，也不要在回答里复述这个名单。用户说某条标错了或不算，就只传 forget 把那个名字撤掉。',
     parameters: {
       type: 'object',
       properties: {
@@ -78,8 +100,14 @@ export function createConceptTool(deps) {
           },
           description: '最多 3 个，只要这次回答真正讲到的。',
         },
+        forget: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_MARK_NAMES,
+          items: { type: 'string' },
+          description: '要撤销的概念名（用户说「这条标错了 / 不算」时用）：只删不增，写当初记下的那个名字即可；和 concepts 一起给就是「删错的、记对的」。',
+        },
       },
-      required: ['concepts'],
       additionalProperties: false,
     },
     output: {
@@ -99,14 +127,21 @@ export function createConceptTool(deps) {
               additionalProperties: false,
             },
           },
+          forgotten: { type: 'array', items: { type: 'string' } },
         },
-        required: ['ok', 'message', 'marked'],
+        required: ['ok', 'message', 'marked', 'forgotten'],
         additionalProperties: false,
       },
       render: (args, value) => {
         const marked = Array.isArray(value.marked) ? value.marked : []
+        const forgotten = Array.isArray(value.forgotten) ? value.forgotten : []
         if (value.ok !== true) return [{ type: 'text', text: `没有记下概念：${value.message}` }]
-        return [{ type: 'text', text: `已记下：${marked.map(item => `${item.name}（${STATE_LABEL[item.state] ?? item.state}）`).join('、')}` }]
+        const parts = []
+        if (marked.length > 0) {
+          parts.push(`已记下：${marked.map(item => `${item.name}（${STATE_LABEL[item.state] ?? item.state}）`).join('、')}`)
+        }
+        if (forgotten.length > 0) parts.push(`已撤销：${forgotten.join('、')}`)
+        return [{ type: 'text', text: parts.length === 0 ? '没有变化。' : parts.join('；') }]
       },
     },
     execute,

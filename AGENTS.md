@@ -106,6 +106,7 @@ node .dsh-scratch\host-test.mjs
 | 实现一个执行单元 | `docs/todo.md` + `docs/roles/programmer.md` |
 | 新增一个接口 / 设置项 / 存储域 / 工具 / 图类型 / 跨包事件 / 存储键 | `docs/EXTENDING.md`（六张登记表的固定步骤） |
 | 收尾写改动记录（给 ci 审阅） | `docs/changes/README.md` + `docs/changes/next.md` |
+| 收到「要更新 / 发版」指令，先过一遍 | `docs/PREFLIGHT.md`（数据面：新落盘进不进备份；环境面：新命令的依赖自带环境有没有；契约面：schema/快照） |
 | 发布 | `docs/roles/ci.md` + `docs/ci.md` |
 | 查已定架构/被否决方案/隐性契约 | `docs/decisions.md` |
 | 真机验收矩阵（补充） | `docs/TESTING.md` |

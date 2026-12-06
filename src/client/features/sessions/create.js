@@ -17,6 +17,7 @@ import { continuationOf, createSessionId, ensureSharedBranch, renameSession, sam
 import { beginPrefill, parseSessionTitle, readSessionTier, sessionService } from './state.js'
 import { errorText, request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
+import { recordNotice } from '../../shared/notices.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback } from '../../shared/react.js'
 import { GENERAL_MODE, SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-modes.js'
@@ -69,6 +70,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
      * @param {*} deps.setCreatingKey - marks which chapter row is being created.
      * @param {*} deps.setCreatingMode - marks which mode is being created.
      * @param {*} deps.setPending - rewrites the pending record.
+     * @param {*} deps.setPrefixWait - shows the "building this chapter's shared prefix" modal.
      * @param {*} deps.showNotice - the transient notice line.
      * @returns {object} the seven verbs the page still calls itself:
      *   `createSession`, `findCurrentSession`, `nextContinuation`,
@@ -96,6 +98,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         setCreatingKey,
         setCreatingMode,
         setPending,
+        setPrefixWait,
         showNotice,
       } = deps
 
@@ -525,16 +528,114 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // style (see the seed text) — thinking depth itself comes from the DSH
           // model, which this plugin does not override.
           let sessionId = ''
-          try {
-            sessionId = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode)
-          } catch {
-            sessionId = ''
+          // Hoisted out of the branch below: the draft probe needs to know whether
+          // this session was a reused workspace blank, and must be able to start a
+          // genuinely fresh one instead.
+          let reuseId = null
+          const base = target.workspaceId !== null ? { workspaceId: target.workspaceId } : { cwd: target.cwd }
+          // Every new conversation starts knowing which book, chapter and PDF it
+          // belongs to, and where that file sits on disk; a continuation also
+          // starts from the chapter outline. The text is built before the branch
+          // so it can ride along as the session's brief instead of a composer
+          // draft (the input box only says "请输入你的问题").
+          const paths = catalog === null
+            ? null
+            : {
+              libraryDir: typeof catalog.libraryDir === 'string' ? catalog.libraryDir : '',
+              bookDir: typeof catalog.fragmentDir === 'string' && catalog.fragmentDir !== ''
+                && typeof book.dir === 'string' && book.dir !== ''
+                ? `${catalog.fragmentDir}\\${book.dir}`
+                : '',
+              pdfPath: typeof chapter.pdfPath === 'string' ? chapter.pdfPath : '',
+              artifactDir: typeof catalog.artifactDir === 'string' && catalog.artifactDir !== ''
+                ? `${catalog.artifactDir}\\${book.id}\\${chapter.code}\\`
+                : '',
+            }
+          let hasOutline = false
+          const pdfPath = paths === null || typeof paths.pdfPath !== 'string' ? '' : paths.pdfPath
+          const cachePart = ''
+          let brief
+          if (mode === GENERAL_MODE) {
+            // The universal session carries addresses (and the chapter's
+            // attachments): no outline and no purpose prompt.
+            const bookDir = paths !== null && typeof paths.bookDir === 'string' ? paths.bookDir : ''
+            const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
+            brief = [
+              `${format('generalSeedBook')}：${book.title === '' ? book.id : `${book.title}（${book.id}）`}`,
+              `${format('generalSeedLibrary')}：${paths === null ? '' : paths.libraryDir}`,
+              bookDir === '' ? '' : `${format('generalSeedBookDir')}：${bookDir}`,
+              pdfPath === '' ? '' : `${format('generalSeedPdf')}：${pdfPath}`,
+              attachmentsSeed(attachments),
+              cachePart,
+            ].filter(Boolean).join('\n')
+          } else {
+            const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
+            const concepts = await loadChapterConcepts(book.id, chapter.code)
+            const parts = [seedFor(book, chapter, paths, tier, attachments, concepts, mode)]
+            const questionPart = await chapterQuestionsBrief(book.id, chapter.code)
+            if (questionPart !== '') parts.push(questionPart)
+            if (cachePart !== '') parts.push(cachePart)
+            if (artifact !== '') parts.push(artifactSeed(artifact, paths))
+            if (continuation >= 2) {
+              const outline = await loadOutline(book.id, chapter.code)
+              if (outline !== '') {
+                parts.push(outline)
+                hasOutline = true
+              }
+            }
+            // The reader's page is deliberately not poured into the seed any more:
+            // the model reaches for it itself (`pdf_page` with no page argument
+            // answers with the page on screen), which keeps a fresh conversation
+            // cheap and never pins it to a page the user has already left.
+            brief = parts.join('\n\n')
           }
+          // The fallback path still uses the composer: a plain session created
+          // without the shared prefix has no setup hook to register a section,
+          // so its instructions must travel as the first draft.
+          const draft = mode === GENERAL_MODE
+            ? brief
+            : `${brief}\n\n${format('sessionQuestionLead')}`
+          // Establishing the chapter's shared prefix reads the whole chapter in a
+          // base session, so it can take much longer than a plain session create.
+          // Say so on a modal after a short delay (a cache hit stays flash-free);
+          // the finally below removes it however the attempt ends.
+          const waitTimer = window.setTimeout(() => setPrefixWait(true), 350)
+          let branchInfo = null
+          try {
+            branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief)
+            sessionId = branchInfo.id
+          } catch (error) {
+            // The fallback session still works, so this is not fatal; keep the
+            // reason in the console and in 设置 → 数据 → 最近错误 instead of
+            // silently losing the shared prefix (that is how it stayed hidden).
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn('[pdfdesk] base-session failed, falling back to a plain session', error)
+            }
+            const reason = `共享前缀建立失败，已回退普通会话：${errorText(error)}`
+            showNotice(reason)
+            void recordNotice({
+              book: book.id,
+              code: chapter.code,
+              text: reason,
+            })
+            sessionId = ''
+          } finally {
+            window.clearTimeout(waitTimer)
+            setPrefixWait(false)
+          }
+          // A new branch got the brief as a session-scoped system section; an
+          // existing branch got it only when its agent was live and upgraded in
+          // place. Anything else still needs the composer draft or the model
+          // would not know this chapter at all.
+          // Only skip the composer draft when the section really landed. A
+          // created-but-sectionless branch (no systemPrompt service, text too
+          // long, …) still gets the draft, so the model never loses the chapter
+          // rules; `created` alone is not evidence that the model can see them.
+          const briefInSession = branchInfo !== null && branchInfo.briefApplied === true
           if (sessionId === '') {
             // Reuse the workspace blank when there is one; settle everything else.
-            const reuseId = findReusableBlank()
+            reuseId = findReusableBlank()
             await settlePending(reuseId)
-            const base = target.workspaceId !== null ? { workspaceId: target.workspaceId } : { cwd: target.cwd }
             try {
               sessionId = await createSessionId(reuseId === null ? base : { ...base, sessionId: reuseId })
             } catch (error) {
@@ -557,6 +658,28 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
                 })
                 return
               }
+            }
+          }
+          // A blank we did not create may already carry another tool's preset
+          // (`beginPrefill` keeps the split tool's prompt in the composer). Asking
+          // for the draft with `keep` reports 'preserved' when something is already
+          // there: that conversation belongs to someone else, so leave it alone and
+          // start our own instead of appending the chapter seed behind it. Any
+          // refusal falls back to the old behaviour below.
+          let seeded = false
+          if (reuseId !== null && sessionId === reuseId) {
+            try {
+              const probe = await beginPrefill(sessionId, draft, 'keep')
+              if (probe.reference !== null) {
+                try { probe.reference.release() } catch { /* already released */ }
+              }
+              if (probe.status === 'applied') {
+                seeded = true
+              } else if (probe.status === 'preserved') {
+                sessionId = await createSessionId(base)
+              }
+            } catch {
+              // Doubt is not evidence: keep the previous path (append below).
             }
           }
           if (tier !== '') writeSessionTier(sessionId, tier)
@@ -589,75 +712,20 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           }
           refreshSessions()
           showNotice(format('sessionCreated', { title }))
-          // Every new conversation starts knowing which book, chapter and PDF it
-          // belongs to, and where that file sits on disk; a continuation also
-          // starts from the chapter outline.
-          const paths = catalog === null
-            ? null
-            : {
-              libraryDir: typeof catalog.libraryDir === 'string' ? catalog.libraryDir : '',
-              bookDir: typeof catalog.fragmentDir === 'string' && catalog.fragmentDir !== ''
-                && typeof book.dir === 'string' && book.dir !== ''
-                ? `${catalog.fragmentDir}\\${book.dir}`
-                : '',
-              pdfPath: typeof chapter.pdfPath === 'string' ? chapter.pdfPath : '',
-              artifactDir: typeof catalog.artifactDir === 'string' && catalog.artifactDir !== ''
-                ? `${catalog.artifactDir}\\${book.id}\\${chapter.code}\\`
-                : '',
-            }
-          let hasOutline = false
-          // The chapter's shared brief: a ready one replaces reading the PDF
-          // again; otherwise this session is asked to build it. General sessions
-          // take it too, because they are still chapter-scoped.
-          const pdfPath = paths === null || typeof paths.pdfPath !== 'string' ? '' : paths.pdfPath
-          // The shared-prefix base session already read this chapter; no brief is
-          // injected into the conversation any more.
-          const cachePart = ''
-          let draft
-          if (mode === GENERAL_MODE) {
-            // The universal session carries addresses (and the chapter's
-            // attachments): no outline and no purpose prompt.
-            const bookDir = paths !== null && typeof paths.bookDir === 'string' ? paths.bookDir : ''
-            const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
-            draft = [
-              `${format('generalSeedBook')}：${book.title === '' ? book.id : `${book.title}（${book.id}）`}`,
-              `${format('generalSeedLibrary')}：${paths === null ? '' : paths.libraryDir}`,
-              bookDir === '' ? '' : `${format('generalSeedBookDir')}：${bookDir}`,
-              pdfPath === '' ? '' : `${format('generalSeedPdf')}：${pdfPath}`,
-              attachmentsSeed(attachments),
-              cachePart,
-            ].filter(Boolean).join('\n')
-          } else {
-            const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
-            const concepts = await loadChapterConcepts(book.id, chapter.code)
-            const parts = [seedFor(book, chapter, paths, tier, attachments, concepts, mode)]
-            const questionPart = await chapterQuestionsBrief(book.id, chapter.code)
-            if (questionPart !== '') parts.push(questionPart)
-            if (cachePart !== '') parts.push(cachePart)
-            if (artifact !== '') parts.push(artifactSeed(artifact, paths))
-            if (continuation >= 2) {
-              const outline = await loadOutline(book.id, chapter.code)
-              if (outline !== '') {
-                parts.push(outline)
-                hasOutline = true
-              }
-            }
-            // The reader's page is deliberately not poured into the seed any more:
-            // the model reaches for it itself (`pdf_page` with no page argument
-            // answers with the page on screen), which keeps a fresh conversation
-            // cheap and never pins it to a page the user has already left.
-            // End every preset prompt with a lead-in: some hosts mishandle a prompt
-            // that ends without a separator, and this line gives the user a cursor.
-            draft = `${parts.join('\n\n')}\n\n${format('sessionQuestionLead')}`
-          }
           let draftReference = null
-          const prefill = await beginPrefill(sessionId, draft)
+          // The shared-prefix branch carries the chapter brief as a session-scoped
+          // system section; its composer must stay empty. Only the fallback
+          // session (no setup hook of our own) still gets the instructions as a
+          // first draft, or it would not know the chapter at all.
+          const prefill = briefInSession
+            ? { applied: false, reference: null }
+            : seeded ? { applied: true, reference: null } : await beginPrefill(sessionId, draft)
           if (prefill.applied) {
             showNotice(format(hasOutline ? 'sessionWithOutline' : 'sessionWithContext'))
           }
           if (options !== undefined && options.jump === true) {
             draftReference = prefill.reference
-          } else {
+          } else if (!briefInSession) {
             // Without a jump the draft may not survive until the row is opened,
             // so remember it and apply it again when that happens.
             pendingDrafts.current.set(sessionId, draft)
@@ -681,7 +749,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           setCreatingKey('')
           setCreatingMode('')
         }
-      }, [book, catalog, findReusableBlank, flushSave, loadOutline, openPdfInSession, previewPdf, refreshSessions, registerPending, seedFor, settlePending, showNotice])
+      }, [book, catalog, findReusableBlank, flushSave, loadOutline, openPdfInSession, previewPdf, refreshSessions, registerPending, seedFor, setPrefixWait, settlePending, showNotice])
       createSessionRef.current = createSession
 
       return {

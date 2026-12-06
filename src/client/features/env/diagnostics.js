@@ -94,10 +94,100 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
       })
     }
 
+    /**
+     * The translation status pill: a small "已有译文" capsule whose menu names
+     * the translation's language and carries open/delete, so a chapter needs no
+     * dedicated row for one file.
+     * @param {{ target: string, onOpen: Function, onDelete: Function }} props - language and actions.
+     * @returns {import('react').ReactElement} the pill and its menu.
+     */
+    function TranslatedPill(props) {
+      const [open, setOpen] = useState(false)
+      const [pos, setPos] = useState({ left: 8, top: 8 })
+      const wrapRef = useRef(null)
+      const language = props.target === 'zh' || props.target === 'en'
+        ? format('translatedExists', { lang: format(props.target === 'zh' ? 'langZh' : 'langEn') })
+        : format('translatedExistsUnknown')
+      const place = () => {
+        const node = wrapRef.current
+        if (node === null) return
+        const rect = node.getBoundingClientRect()
+        const width = 200
+        const height = 96
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
+        const top = rect.bottom + 4 + height > window.innerHeight - 8
+          ? Math.max(8, rect.top - height - 4)
+          : rect.bottom + 4
+        setPos({ left, top })
+      }
+      useEffect(() => {
+        if (!open) return undefined
+        const onDown = event => {
+          if (wrapRef.current !== null && !wrapRef.current.contains(event.target)) setOpen(false)
+        }
+        const onKey = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          setOpen(false)
+        }
+        // A fixed-position menu would stay put while the chapter list scrolls;
+        // close it on any scroll or resize instead of leaving it detached.
+        const onMove = () => setOpen(false)
+        document.addEventListener('mousedown', onDown, true)
+        document.addEventListener('keydown', onKey, true)
+        window.addEventListener('scroll', onMove, true)
+        window.addEventListener('resize', onMove)
+        return () => {
+          document.removeEventListener('mousedown', onDown, true)
+          document.removeEventListener('keydown', onKey, true)
+          window.removeEventListener('scroll', onMove, true)
+          window.removeEventListener('resize', onMove)
+        }
+      }, [open])
+      return h('span', { className: 'md-translated-wrap', ref: wrapRef },
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-translated-pill',
+          'aria-haspopup': 'menu',
+          'aria-expanded': open ? 'true' : 'false',
+          title: language,
+          onClick: () => {
+            if (open) {
+              setOpen(false)
+              return
+            }
+            place()
+            setOpen(true)
+          },
+        }, `${language} ${open ? '▴' : '▾'}`),
+        open
+          ? h('div', { className: 'md-session-menu md-translated-menu', role: 'menu', style: { left: `${pos.left}px`, top: `${pos.top}px` } },
+            h('div', { className: 'md-session-menu-label md-translated-menu-head' }, language),
+            h('div', { className: 'md-session-menu-sep', role: 'separator' }),
+            h('button', {
+              type: 'button', className: 'md-session-menu-row', role: 'menuitem',
+              onClick: () => {
+                setOpen(false)
+                props.onOpen()
+              },
+            }, h('span', { className: 'md-session-menu-label' }, format('openPdf'))),
+            h('button', {
+              type: 'button', className: 'md-session-menu-row', role: 'menuitem',
+              onClick: () => {
+                setOpen(false)
+                props.onDelete()
+              },
+            }, h('span', { className: 'md-session-menu-label' }, format('translatedDelete'))))
+          : null)
+    }
+
     function ChapterRow(props) {
       const chapter = props.chapter
       const [sessionsOpen, setSessionsOpen] = useState(false)
       const [translatedPdf, setTranslatedPdf] = useState('')
+      // Which language the finished translation is in; empty when the Host
+      // cannot tell (translated before the language sidecar existed).
+      const [translatedTarget, setTranslatedTarget] = useState('')
       // Where the reader last stopped in this chapter; no record means no hint.
       const lastPage = readStoredPage(props.bookId, chapter.code)
       // Attachments: listed once per open, then refreshed after an upload or
@@ -161,12 +251,15 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
       useEffect(() => {
         if (!props.open || chapter.file === '') {
           setTranslatedPdf('')
+          setTranslatedTarget('')
           return undefined
         }
         let cancelled = false
         request('GET', `translated-info?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(chapter.code)}&name=${encodeURIComponent(`${chapter.file}.pdf`)}`)
           .then(payload => {
-            if (!cancelled && payload !== null && payload.exists === true) setTranslatedPdf(String(payload.pdf))
+            if (cancelled || payload === null || payload.exists !== true) return
+            setTranslatedPdf(String(payload.pdf))
+            setTranslatedTarget(payload.target === 'zh' || payload.target === 'en' ? payload.target : '')
           })
           .catch(() => {})
         return () => {
@@ -219,28 +312,24 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-detail-open',
               onClick: () => props.onOpenPdf(chapter),
-            }, format('openPdf'))
-          ),
-          translatedPdf === '' ? null : h('div', { className: 'md-detail-line' },
-            h('span', { className: 'md-detail-key' }, format('translatedLabel')),
-            h('span', { className: 'md-detail-value' }, translatedPdf),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small md-detail-open',
-              onClick: () => props.onOpenPdf(chapter, 'translated'),
             }, format('openPdf')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: async () => {
+            // The translation is a property of this PDF, not a row of its own:
+            // a small status pill opens the language and the two actions.
+            translatedPdf === '' ? null : h(TranslatedPill, {
+              target: translatedTarget,
+              onOpen: () => props.onOpenPdf(chapter, 'translated'),
+              onDelete: async () => {
                 if (typeof window !== 'undefined' && typeof window.confirm === 'function'
                   && !window.confirm(format('translatedDeleteConfirm'))) return
                 try {
                   await request('POST', 'trash-translated', { book: props.bookId, code: chapter.code, name: `${chapter.file}.pdf` })
                   setTranslatedPdf('')
+                  setTranslatedTarget('')
                 } catch (error) {
                   window.alert(error !== null && error !== undefined && error.message ? error.message : String(error))
                 }
               },
-            }, format('translatedDelete'))
+            })
           ),
           h('div', { className: 'md-detail-line md-attach-line' },
             h('span', { className: 'md-detail-key' }, format('attachLabel')),
@@ -415,6 +504,7 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
                 groups: props.sessionIndex.byChapter.get(key),
                 sessionIndex: props.sessionIndex,
                 onArtifactSession: props.onArtifactSession,
+                onTraceProducts: props.onTraceProducts,
                 canRender: props.canRender,
                 mathMode: props.mathMode,
                 onEnvRequired: props.onEnvRequired,

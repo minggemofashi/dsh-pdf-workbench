@@ -178,7 +178,7 @@ export function createTextTools(deps) {
     if (verdict !== undefined && Date.now() - verdict < NO_TEXT_TTL_MS) throw new Error(NO_TEXT_MESSAGE)
     const pdf = info === null ? undefined : { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
     try {
-      await prepareChapterText({
+      const prepared = await prepareChapterText({
         script: join(config.toolsDir, 'pdf_text.py'),
         source: target.path,
         libraryDir: target.library.libraryDir,
@@ -187,6 +187,10 @@ export function createTextTools(deps) {
         pdf,
         run,
       })
+      // The base-session route may have cached a scan's page markers. A text
+      // tool must still tell the model to use pdf_page, not return markers as
+      // if they were the chapter's words.
+      if (prepared.quality === 'low') throw Object.assign(new Error(NO_TEXT_MESSAGE), { code: 'no-text' })
     } catch (error) {
       if (error !== null && typeof error === 'object' && error.code === 'no-text') {
         if (noText.size > 200) noText.clear()

@@ -10,8 +10,8 @@
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** The four conversation modes that can fork from the base session. */
-export const SESSION_MODES = ['general', 'extract', 'qa', 'exercise']
+/** The conversation modes that can fork from the base session (`guide` included). */
+export const SESSION_MODES = ['general', 'extract', 'qa', 'exercise', 'guide']
 
 /**
  * Layout of `sessions.json`. Version 3 means "the base and its branches ran

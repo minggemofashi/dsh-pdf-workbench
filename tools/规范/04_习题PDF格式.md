@@ -19,10 +19,12 @@
 ## 2 放哪、叫什么
 
 ```
-产物\<书名>\c<NN>\<书名> 第<中文数字>章 习题<中文数字> 解答.tex   （或 .typ，用 Typst 时）
-                                        … .pdf
-                                        … .md      （可选：与源文件同内容的 Markdown）
+产物\<书名>\c<NN>\<书名> 第<中文数字>章 习题<中文数字> 解答.pdf
+                                        … .tex     （可选：自包含源码，和 pdf 同目录）
+                                        … .md      （可选：与 PDF 同内容的 Markdown）
 ```
+
+- `.tex` 和 `.md` 都是**可选**的：`.tex` 留着的意义是以后能重编，`.md` 只在要一份可检索文本时才出。c02 那份样板只有 `.md` + `.pdf`，不算违规。
 
 - `c<NN>` 与分片文件名一致（`c02` = 第二章）。
 - 书名、章名照分片文件名写，不加书名号。
@@ -49,7 +51,7 @@
 | 补注框 | 同题干框，左缘改灰线；同样**可跨页** |
 | 说明 | 主色黑体「说明」，不套框 |
 | 证明 | 黑体「证明」+ 空隙，结尾右端 □ |
-| 小结 | 三列表（题／关键工具／结论），小号、5pt 列距 |
+| 小结 | 三列表（题／关键工具／结论），**列宽固定 `c / >{\raggedright\arraybackslash}p{5.0cm} / X`**，小号、5pt 列距 |
 
 ## 4 结构（从上到下）
 
@@ -66,7 +68,8 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
    - 题干长到一页：**让它断页**（模板已带 `breakable`，短题干看起来完全一样），不要为了不断页去改字号、行距、边距。
    - 补注要跟着题干走：在 `\begin{aside}` 前加 `\Needspace{6\baselineskip}`，避免只剩一两行翻页。
    - 题里有图：按 03 的渲页／网格／裁图流程取图，`\includegraphics` 写死相对路径，宽度 ≤ `0.8\linewidth`。
-4. **要点小结**（≥ 3 题才有）：三列表 + 一段「主线」（2–3 行，把这组题串成一个意思）。
+   - **引号写全角**：中文里的引号一律「“…”」；ASCII 的双引号 `"` 在 ctex 里会渲染成两个右引号，编完才发现就只能事后正则修三份文档。
+4. **要点小结**（≥ 3 题才有）：三列表 + 一段「主线」（2–3 行，把这组题串成一个意思）。列宽照 §3 的 `c / p{5.0cm} / X`，**不要自己试宽度**——那是这份版式里唯一需要试的地方，试一次就是一轮重编。
 5. `\end{document}`。
 
 ## 5 答案版（用户只要答案）
@@ -229,7 +232,7 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 \begin{center}
 \small
 \setlength{\tabcolsep}{5pt}
-\begin{tabularx}{\linewidth}{@{}c p{4.9cm} X@{}}
+\begin{tabularx}{\linewidth}{@{}c >{\raggedright\arraybackslash}p{5.0cm} X@{}}
 \toprule
 题 & 关键工具 & 结论\\
 \midrule
@@ -248,6 +251,8 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 
 **先定引擎**：看插件 设置 → 环境 →「PDF 排版引擎」，不要自己按 PATH 猜。
 
+**也不要用别的会话里抄来的绝对路径。** `xelatex` 一律用 PATH 上的那个（`where xelatex` 现查）；`E:\app\latex\…` 这类旧路径早就没了，照抄只会白编一遍。路径变了就重新 `where`，不要猜。
+
 | 设置里是 | 用哪套 |
 | --- | --- |
 | 自动 | `xelatex` 可用就用 LaTeX（第 6 节）；不可用才用 Typst（第 8 节） |
@@ -256,34 +261,41 @@ Typst 版的对应写法在 §8 模板里：`= 题名`、`#stmt[…]`、`#prf[�
 
 这条对**习题**生效；导读走 `article_pdf`（`layout: "handout"`，同一个引擎设置，见 `05_导读.md`）。别再装第二个 TeX 发行版。
 
+**没有 TeX 也能用**：一键安装包不带 TeX，也不承诺装。默认「自动」会在没有 `xelatex` 时走第 8 节 Typst，整条链路可用；LaTeX 只是输出质量更高的一档，不是前提。只有把设置手动选成「LaTeX」而本机又没有 `xelatex` 时，才按上表停下来说明，不要偷偷更换引擎。
+
 LaTeX：
 
 ```powershell
 $根 = (Get-Location).Path
-$产 = "$根\产物\代数学基础\c02"
-$组 = "$根\缓存\pdfbuild\代数学基础-c02-习题一"     # aux/log 收这里；组名带书名与题号
 $名 = "代数学基础 第二章 习题一 解答"
-New-Item -ItemType Directory -Force $产, $组 | Out-Null
-# 自包含的 tex 写进 $产：源码和产物放一起，缓存被清也不丢
 
-& "$根\工具\py.cmd" "$根\工具\pdfkit.py" build "$产\$名.tex" --aux-dir "$组"
+& "$根\工具\py.cmd" "$根\工具\pdfkit.py" build "$根\产物\代数学基础\c02\$名.tex" --book 代数学基础 --chapter 02
 ```
 
-- `build` 一次做完：两遍 `xelatex`、解析日志、返回 `{ok, pages, errors[{line,message,hint}], overfull[]}`；tex 与 pdf 留在 `$产`，aux/log 自动收进 `$组`。
+- `--book` / `--chapter` 决定落点：`产物\<书>\c<NN>\<tex 词干>.pdf`，**不用再 Copy-Item**；`--chapter` 收 `02` 或 `c02`。不给就用 tex 同目录。
+- `build` 一次做完：两遍 `xelatex`、解析日志、跑成品检查，返回 `{ok, deliverable, pages, errors[{line,message,hint}], overfull[], checks, blockers}`。tex 与 pdf 留在产物目录，aux/log 自动收进 `缓存\pdfbuild\<tex 词干>`（`--aux-dir` 可改）。
 - **失败时它删掉残片 PDF**，并在 `stale_pdf` 里点名「同名旧 PDF 还在，但那是上一次的」——别把旧文件当本次结果。
 - **`ok: false` 就先改 `errors[].line` 那一行，不要打开 PDF。** TeX 停在报错处时，已经排出的页仍会被写成 PDF——那是一份十几页的残片，看起来正像「内容丢了」，会骗人多查几轮。
+- **`deliverable: false` 时看 `blockers`**：它列的是「编译过了但还不能交」的成品问题，不用再自己拼版找：
+  | `checks` | 查什么 | 常见改法 |
+  | --- | --- | --- |
+  | `quotes` | 中文里出现 ASCII `"` | 改成「“…”」 |
+  | `squares` | □ 数 ≠ `\begin{prf}` 数 | 多问合并成一个 `prf`；计算题用 `sol` |
+  | `orphan_headings` | 某页最后两三行是节标题 | 标题前加 `\Needspace{7\baselineskip}`（`\sect` 已带）；或在该题开头断开 |
+  | `overfull` | 有 ≥1pt 的 Overfull | 调断行或改用 `aligned` |
+  | `pages` | 不在 3–12 页 | 超过 12 页拆成「习题一」「习题二」（只提示，不拦） |
 - 页数以 `build` 返回的 `pages` 为准，不要自己点页面数。
-- 只有 `errors` 清空且 `overfull` 为 0 才继续看图核对。
 - 改 `.tex`，**不改模板**（`breakable` 已经在模板里，不算改模板）。
 
 手动兜底（没有 `py.cmd` / 没有 poppler 时）：
 
 ```powershell
+$产 = "$根\产物\代数学基础\c02"
 Push-Location $产
 xelatex -interaction=nonstopmode -halt-on-error -file-line-error "$名.tex"   # 第 1 遍
 xelatex -interaction=nonstopmode -halt-on-error -file-line-error "$名.tex"   # 第 2 遍（\eqref 要用）
 Pop-Location
-# 退出码非 0：先删掉 "$产\$名.pdf" 再改，不要拿残片当成品；aux/log 事后挪进 $组
+# 退出码非 0：先删掉 "$产\$名.pdf" 再改，不要拿残片当成品；aux/log 事后挪进 缓存\pdfbuild\
 ```
 
 - 有 `latexmk`：`latexmk -xelatex -interaction=nonstopmode "$名.tex"` 一遍即可（自动重跑）。
@@ -486,11 +498,11 @@ TeX Live 已装但缺包：`tlmgr install <包名>`。**不要**退回纯 Markdo
 
 ## 9 自检（交付前逐条）
 
-- [ ] `pdfkit.py build` 返回 `ok: true` 且 `errors` 为空。**`ok: false` 时绝对不看 PDF**：残片已被删，同名旧 PDF 会在 `stale_pdf` 里点名，别误当成这一版。
+- [ ] `pdfkit.py build` 返回 `ok: true` 且 **`deliverable: true`**（`blockers` 为空）。**`ok: false` 时绝对不看 PDF**：残片已被删，同名旧 PDF 会在 `stale_pdf` 里点名，别误当成这一版。
 - [ ] 页数在 3–12 页（用 `build` 的 `pages`，不要手点）；超过 12 页考虑拆成「习题一」「习题二」两份。**页数比预期少**先看 log 有没有 `Overfull \vbox`——那是内容被裁，不是渲染缓存串了。
 - [ ] 首页：题头三行 + 1.1pt 横线；第 2 页起有页眉（左书名、右习题名）、页码居中。
-- [ ] **□ 的总数 = 题目数**（不是小问数）。一题一个 `prf` → 一个 □；多问合并成一个 `prf`；计算题用 `sol`，不计 □。
+- [ ] **□ 的总数 = 题目数**（不是小问数）。一题一个 `prf` → 一个 □；多问合并成一个 `prf`；计算题用 `sol`，不计 □（`build` 的 `checks.squares` 已经替你数了）。
 - [ ] 没有 `??`（未解析的交叉引用）、没有孤立空行、没有首页半页空白（长题干应当正常跨页，不是被挤到下一页）。
 - [ ] `Overfull \hbox` 为 0 或已处理（Typst 版看编译告警里有没有 overflow）。
 - [ ] Typst 版：首页无页眉、第 2 页页码是 2；题干框左缘是主色、补注框左缘是灰线。
-- [ ] 看图**只看三页**：首页、公式最密的一页、末页。逐页看完整份是纯浪费；公式错位在 `build` 的 `overfull` 与 `missing_chars` 里已经露头，这三页只用来看版式。
+- [ ] 看图**只看三页**：首页、公式最密的一页、末页。逐页看完整份是纯浪费；页底孤儿标题、□ 数、引号、页数都已在 `build` 的 `checks` 里，这三页只用来看版式。

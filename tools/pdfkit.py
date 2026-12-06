@@ -121,12 +121,72 @@ def parse_pages(spec, total):
     return pages
 
 
+def have(tool):
+    return shutil.which(tool) is not None
+
+
+def _fitz():
+    """PyMuPDF，插件「阅读工具包」里就有；本机没装返回 None。"""
+    try:
+        import fitz
+        return fitz
+    except Exception:
+        return None
+
+
+def render_page_image(pdf, page, dpi, out_path):
+    """把一页渲成 PNG：有 poppler 用 pdftoppm，没有就用 PyMuPDF。
+
+    插件能替用户装的只有「便携 CPython + PyMuPDF + Pillow」，不含 poppler；
+    这层兜底让 crop / render / sheet 在只装了插件的机器上也能跑。
+    """
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if have("pdftoppm"):
+        prefix = out_path.with_suffix("")
+        r = run(["pdftoppm", "-r", str(dpi), "-f", page, "-l", page,
+                 "-png", "-singlefile", pdf, prefix])
+        produced = prefix.with_suffix(".png")
+        if r.returncode == 0 and produced.exists():
+            if produced != out_path:
+                shutil.move(str(produced), str(out_path))
+            return
+        # poppler 可能装了但这一页失败：继续走 PyMuPDF 再试一次。
+    fitz = _fitz()
+    if fitz is None:
+        die("既没有 pdftoppm 也没有 PyMuPDF。装 poppler，或在插件 设置 → 环境 →「安装阅读工具包」里装 PyMuPDF。", 3)
+    with fitz.open(str(pdf)) as doc:
+        if page < 1 or page > doc.page_count:
+            die(f"第 {page} 页超出这份 PDF 的 1-{doc.page_count} 页")
+        pix = doc[page - 1].get_pixmap(matrix=fitz.Matrix(dpi / 72.0, dpi / 72.0), alpha=False)
+        pix.save(str(out_path))
+
+
+def _text_with_fitz(pdf):
+    """整本文字层，页与页之间用 \\f 隔开；PyMuPDF 不可用返回 None。"""
+    fitz = _fitz()
+    if fitz is None:
+        return None
+    try:
+        parts = []
+        with fitz.open(str(pdf)) as doc:
+            for page in doc:
+                parts.append(page.get_text("text"))
+        return "\f".join(parts) + "\f"
+    except Exception:
+        return None
+
+
 def whole_text(pdf):
     """整本文字层，按 \\f 切页。无文字层时返回 ['', '', ...]"""
-    need("pdftotext")
-    out = scratch("text") / "all.txt"
-    run(["pdftotext", "-layout", "-enc", "UTF-8", pdf, out])
-    raw = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
+    if have("pdftotext"):
+        out = scratch("text") / "all.txt"
+        run(["pdftotext", "-layout", "-enc", "UTF-8", pdf, out])
+        raw = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
+    else:
+        raw = _text_with_fitz(pdf)
+        if raw is None:
+            die("既没有 pdftotext 也没有 PyMuPDF。装 poppler，或在插件 设置 → 环境 →「安装阅读工具包」里装 PyMuPDF。", 3)
     chunks = raw.split("\f")
     while chunks and not chunks[-1].strip():
         chunks.pop()
@@ -154,6 +214,7 @@ def read_text_any(path):
 # 按进程号隔离，多个窗口并发跑同一个 PDF 也不会互相覆盖。
 CACHE_ROOT = Path(__file__).resolve().parent.parent / "缓存"
 SCRATCH = CACHE_ROOT / "_scratch"
+INDEX_DIR = CACHE_ROOT / "_idx"
 
 
 def scratch(*parts):
@@ -279,16 +340,27 @@ def cmd_text(a):
     key = cache_key(pdf)
     cache = load_cache(outdir)
     written, skipped = [], []
+    # 没有 pdftotext 时整本取一次 PyMuPDF 文字层，再按页切（插件自带环境就是这种）。
+    page_texts = None
+    if not have("pdftotext"):
+        raw = _text_with_fitz(pdf)
+        if raw is None:
+            die("既没有 pdftotext 也没有 PyMuPDF。装 poppler，或在插件 设置 → 环境 →「安装阅读工具包」里装 PyMuPDF。", 3)
+        page_texts = raw.split("\f")
     for p in pages:
         dst = outdir / f"p{p:04d}.txt"
         if not a.force and cache_matches(cache["files"].get(dst.name), key, dst):
             skipped.append(p)
             written.append(str(dst))
             continue
-        r = run(["pdftotext", "-layout", "-enc", "UTF-8",
-                 "-f", p, "-l", p, pdf, dst])
-        if r.returncode != 0 or not dst.exists():
-            dst.write_text("", encoding="utf-8")
+        if page_texts is not None:
+            text = page_texts[p - 1] if p - 1 < len(page_texts) else ""
+            dst.write_text(text, encoding="utf-8")
+        else:
+            r = run(["pdftotext", "-layout", "-enc", "UTF-8",
+                     "-f", p, "-l", p, pdf, dst])
+            if r.returncode != 0 or not dst.exists():
+                dst.write_text("", encoding="utf-8")
         cache["files"][dst.name] = {"key": key, "page": p}
         written.append(str(dst))
     save_cache(outdir, cache)
@@ -301,7 +373,6 @@ def cmd_text(a):
 # ---------------------------------------------------------------- render
 
 def cmd_render(a):
-    need("pdftoppm")
     pdf = Path(a.pdf)
     total = pdf_pages(pdf)
     pages = parse_pages(a.pages, total)
@@ -348,10 +419,7 @@ def cmd_render(a):
                 dropped.append(old.name)
         with_tmp = scratch("render")
         raw = with_tmp / f"raw_p{p:04d}"
-        r = run(["pdftoppm", "-r", str(a.dpi), "-f", p, "-l", p,
-                 "-png", "-singlefile", pdf, raw])
-        if r.returncode != 0 or not raw.with_suffix(".png").exists():
-            die(f"第 {p} 页渲染失败: {(r.stderr or '')[:300]}")
+        render_page_image(pdf, p, a.dpi, raw.with_suffix(".png"))
         if bands == 1:
             if a.gray:
                 from PIL import Image
@@ -415,7 +483,6 @@ def crop_span(box):
 
 def cmd_crop(a):
     """局部放大：把一页的归一化条带/矩形渲成一张图，省掉手写 PIL 裁图。"""
-    need("pdftoppm")
     pdf = Path(a.pdf)
     total = pdf_pages(pdf)
     spec = a.pages or (str(a.page) if a.page else "")
@@ -451,10 +518,7 @@ def cmd_crop(a):
     for p in pages:
         with_tmp = scratch("crop")
         raw = with_tmp / f"raw_p{p:04d}"
-        r = run(["pdftoppm", "-r", str(a.dpi), "-f", p, "-l", p,
-                 "-png", "-singlefile", pdf, raw])
-        if r.returncode != 0 or not raw.with_suffix(".png").exists():
-            die(f"第 {p} 页渲染失败: {(r.stderr or '')[:300]}")
+        render_page_image(pdf, p, a.dpi, raw.with_suffix(".png"))
         from PIL import Image
         im = Image.open(raw.with_suffix(".png"))
         if a.gray:
@@ -488,7 +552,6 @@ def cmd_crop(a):
 # ---------------------------------------------------------------- sheet
 
 def cmd_sheet(a):
-    need("pdftoppm")
     from PIL import Image, ImageDraw
     try:
         from PIL import ImageFont
@@ -503,10 +566,7 @@ def cmd_sheet(a):
     td = scratch("sheet")
     for p in pages:
         raw = td / f"p{p}"
-        r = run(["pdftoppm", "-r", str(a.dpi), "-f", p, "-l", p,
-                 "-png", "-singlefile", pdf, raw])
-        if r.returncode != 0 or not raw.with_suffix(".png").exists():
-            die(f"第 {p} 页渲染失败: {(r.stderr or '')[:300]}")
+        render_page_image(pdf, p, a.dpi, raw.with_suffix(".png"))
         thumbs.append((p, Image.open(raw.with_suffix(".png")).convert("RGB").copy()))
     cw = max(im.width for _, im in thumbs)
     ch = max(im.height for _, im in thumbs)
@@ -532,6 +592,102 @@ def cmd_sheet(a):
         "ok": True, "file": str(out), "pages": pages,
         "size": [W, H], "cell": [cw, ch],
         "note": "低分辨率拼版，只用于辨认页码与章节标题；公式细节务必再 render 高清图。",
+    }, ensure_ascii=False, indent=2))
+
+
+# ---------------------------------------------------------------- index
+
+def index_path(pdf):
+    """索引按『源文件指纹』落盘：同名不同书不会共用一张表。"""
+    stem = re.sub(r'[<>:"/\\|?*]', "_", Path(pdf).stem).strip() or "book"
+    return CACHE_ROOT / "_idx" / f"{stem}-{_path_fingerprint(pdf)}.json"
+
+def read_index(pdf):
+    try:
+        data = json.loads(index_path(pdf).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def cmd_index(a):
+    """扫描版分片的「页 → 节/习题」索引：扫一次、写一次，后续会话 get 直接用。
+
+    没有文字层的章，定位一题要翻整章图；索引把这次扫描的结果变成可复用的一行表。
+    `offset` 同时记下「物理页 = 书页 + offset」，省掉每次重新看页眉反推。
+    """
+    pdf = Path(a.pdf)
+    if not pdf.is_file():
+        die(f"文件不存在: {pdf}")
+    f = index_path(pdf)
+    if a.action == "clear":
+        f.unlink(missing_ok=True)
+        print(json.dumps({"ok": True, "removed": str(f)}, ensure_ascii=False, indent=2))
+        return
+    total = pdf_pages(pdf)
+    if a.action == "get":
+        data = read_index(pdf)
+        if data is None:
+            print(json.dumps({
+                "ok": True, "found": False, "pdf": str(pdf), "pages": total,
+                "advice": "还没有索引：按 03 的「扫描章导航」先扫一遍，再 index set 写进来。",
+            }, ensure_ascii=False, indent=2))
+            return
+        st = pdf.stat()
+        entries = data.get("entries") if isinstance(data.get("entries"), dict) else {}
+        data["found"] = True
+        data["current_pages"] = total
+        data["stale"] = bool(data.get("size") != st.st_size
+                             or int(data.get("mtime") or 0) != int(st.st_mtime))
+        data["missing_pages"] = [p for p in range(1, total + 1) if str(p) not in entries]
+        data["map_text"] = "；".join(
+            f"p{p} {entries[str(p)]}" for p in sorted(int(k) for k in entries if str(k).isdigit()))
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+
+    data = read_index(pdf) or {"version": 1, "pdf": str(pdf), "entries": {}}
+    entries = data.get("entries") if isinstance(data.get("entries"), dict) else {}
+    added = 0
+    for chunk in a.page_map or []:
+        for part in str(chunk).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "=" not in part:
+                die(f"--page-map 要写成 页=标签：{part!r}")
+            key, label = part.split("=", 1)
+            key, label = key.strip(), label.strip()
+            if not key.isdigit():
+                die(f"--page-map 的页号必须是数字：{part!r}")
+            page = int(key)
+            if not 1 <= page <= total:
+                die(f"--page-map 第 {page} 页超出这份 PDF 的 1-{total} 页")
+            if label == "":
+                die(f"--page-map 缺标签：{part!r}")
+            if entries.get(str(page)) != label:
+                added += 1
+            entries[str(page)] = label
+    st = pdf.stat()
+    data.update({
+        "version": 1, "pdf": str(pdf), "pages": total,
+        "size": st.st_size, "mtime": int(st.st_mtime),
+        "entries": entries, "updatedAt": int(time.time()),
+    })
+    if a.offset:
+        data["offset"] = a.offset
+        sign = "+" if a.offset > 0 else "-"
+        data["offset_rule"] = f"物理页 = 书页 {sign} {abs(a.offset)}"
+    if a.note:
+        data["note"] = a.note
+    INDEX_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+    print(json.dumps({
+        "ok": True, "file": str(f), "pages": total, "entries": len(entries),
+        "changed": added, "offset": data.get("offset"),
+        "missing_pages": [p for p in range(1, total + 1) if str(p) not in entries][:40],
+        "note": "同一份 PDF 的索引复用一份；文件被重新切过会标 stale。",
     }, ensure_ascii=False, indent=2))
 
 
@@ -803,8 +959,73 @@ def parse_tex_log(logtext):
             "underfull": underfull}
 
 
+# ---------------------------------------------------------------- build 体检
+
+CJK_RANGE = "\u3400-\u9fff\uf900-\ufaff"
+QUOTE_RE = re.compile(r"[%s]\s*\"|\"\s*[%s]" % (CJK_RANGE, CJK_RANGE))
+HEADING_RE = re.compile(r"^\s*(\d{1,2}(?:\.\d{1,2})?)\s{1,4}([%s].{0,24})$" % CJK_RANGE)
+
+
+def _pdf_pages_text(pdf, total):
+    """逐页文字：有 pdftotext 就用 -layout（保留行结构），没有就用 PyMuPDF 整本一次。"""
+    if have("pdftotext"):
+        out = []
+        for p in range(1, total + 1):
+            r = run(["pdftotext", "-layout", "-enc", "UTF-8",
+                     "-f", str(p), "-l", str(p), str(pdf), "-"])
+            out.append(r.stdout or "" if r.returncode == 0 else "")
+        return out
+    raw = _text_with_fitz(pdf) or ""
+    chunks = raw.split("\f")
+    while chunks and not chunks[-1].strip():
+        chunks.pop()
+    return chunks
+
+
+def check_quotes(text):
+    """中文里的 ASCII 双引号会被 ctex 排成两个右引号；这一条只能从源码查。"""
+    issues = []
+    for i, line in enumerate(text.splitlines(), start=1):
+        if line.strip().startswith("%"):
+            continue
+        if QUOTE_RE.search(line):
+            issues.append({"line": i, "text": line.strip()[:80]})
+    return issues
+
+
+def check_squares(text, page_texts):
+    """□ 的总数 = 题目数：源码数 \\begin{prf}，PDF 文字层数 □。"""
+    expected = len(re.findall(r"\\begin\{prf\}", text))
+    actual = 0
+    for chunk in page_texts:
+        actual += chunk.count("\u25a1")
+    return {"expected": expected, "actual": actual, "ok": expected == actual}
+
+
+def check_orphan_headings(page_texts):
+    """页底孤儿标题：节标题落在页最后两三行里，标题下面几乎没有正文。
+
+    「标题是这一页最后的文字」是硬孤儿；标题后面只剩一行正文是孤行，同样要挪。
+    """
+    pages = []
+    for index, chunk in enumerate(page_texts):
+        lines = [ln.strip() for ln in (chunk or "").splitlines() if ln.strip()]
+        if len(lines) < 2:
+            continue
+        # 只看页尾三行：标题在最末是孤儿，倒数第二行起算孤行。
+        for tail in range(1, 4):
+            if len(lines) < tail:
+                break
+            m = HEADING_RE.match(lines[-tail])
+            if m:
+                pages.append({"page": index + 1, "heading": lines[-tail][:60],
+                              "body_lines_below": tail - 1})
+                break
+    return {"ok": not pages, "pages": pages}
+
+
 def cmd_build(a):
-    """一次编译体检：两遍 xelatex + 日志解析；失败删残片，绝不交付半成品 PDF。"""
+    """一次编译体检：两遍 xelatex + 日志解析 + 四项成品检查；失败删残片。"""
     tex = Path(a.tex)
     if not tex.is_file():
         die(f"文件不存在: {tex}")
@@ -812,12 +1033,18 @@ def cmd_build(a):
         target = Path(a.out)
         if target.is_dir() or target.suffix.lower() != ".pdf":
             target = target / (tex.stem + ".pdf")
+    elif a.book:
+        # 书库根 = 工具\ 的上一级；产物目录与 04 §2 一致。
+        code = a.chapter or ""
+        if re.fullmatch(r"\d+", code):
+            code = f"c{int(code):02d}"
+        target = CACHE_ROOT.parent / "产物" / a.book / code / f"{tex.stem}.pdf"
     else:
         target = tex.with_name(tex.stem + ".pdf")
     workdir = tex.parent.resolve()
-    out = {"ok": False, "tex": str(tex), "pdf": None, "pages": None,
-           "runs": 0, "engine": "xelatex", "errors": [], "overfull": [],
-           "missing_chars": [], "underfull": 0, "log": None}
+    out = {"ok": False, "deliverable": False, "tex": str(tex), "pdf": None,
+           "pages": None, "runs": 0, "engine": "xelatex", "errors": [],
+           "overfull": [], "missing_chars": [], "underfull": 0, "log": None}
     if shutil.which("xelatex") is None:
         out["reason"] = "本机没有 xelatex：按 04 §8 换 Typst，不要偷偷换引擎。"
         print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -832,6 +1059,7 @@ def cmd_build(a):
                CACHE_ROOT / "pdfbuild" / re.sub(r'[<>:"/\\|?*]', "_", tex.stem))
     out["aux_dir"] = str(aux_dir)
     shutil.copyfile(tex, tag_tex)
+    src_text = read_text_any(tex)
     started = time.time()
     errors = []
     try:
@@ -878,6 +1106,37 @@ def cmd_build(a):
             build_pdf.unlink()
             out["partial_pdf_deleted"] = True
         out["errors"] = errors
+        if out["ok"]:
+            blockers = []
+            page_texts = _pdf_pages_text(target, out["pages"] or 0)
+            quotes = check_quotes(src_text)
+            if quotes:
+                lines = "、".join(str(q["line"]) for q in quotes[:5])
+                blockers.append(f"{len(quotes)} 处中文里的 ASCII 双引号（第 {lines} 行）→ 改成「“…”」")
+            squares = check_squares(src_text, page_texts)
+            if not squares["ok"]:
+                blockers.append(f"□ 数 {squares['actual']} ≠ \\begin{{prf}} 数 "
+                                f"{squares['expected']}（一题一个 prf）")
+            orphan = check_orphan_headings(page_texts)
+            if not orphan["ok"]:
+                worst = orphan["pages"][0]
+                pages = "、".join(str(x["page"]) for x in orphan["pages"])
+                tail = ("标题是这一页最后的文字" if worst["body_lines_below"] == 0
+                        else f"标题下面只剩 {worst['body_lines_below']} 行正文")
+                blockers.append(f"页底孤儿标题：第 {pages} 页（{tail}）")
+            big_overfull = [o for o in out["overfull"] if o["amount_pt"] >= 1]
+            if big_overfull:
+                worst = max(o["amount_pt"] for o in big_overfull)
+                blockers.append(f"{len(big_overfull)} 处 Overfull（最大 {worst:.1f}pt）：调断行或 aligned")
+            out["checks"] = {
+                "quotes": {"ok": not quotes, "count": len(quotes), "issues": quotes[:10]},
+                "squares": squares,
+                "orphan_headings": orphan,
+                "pages": {"ok": 3 <= (out["pages"] or 0) <= 12, "count": out["pages"]},
+                "overfull": {"ok": not big_overfull, "count": len(big_overfull)},
+            }
+            out["deliverable"] = not blockers
+            out["blockers"] = blockers
         if not out["ok"]:
             if target.exists():
                 out["stale_pdf"] = str(target)
@@ -908,11 +1167,13 @@ def cmd_build(a):
             except OSError:
                 pass
     out["seconds"] = round(time.time() - started, 1)
-    if out["ok"] and out["overfull"]:
+    if out["ok"] and not out.get("deliverable", False):
+        out["note"] = "编译通过，但成品检查没过（见 blockers）：先改这些，别急着看图。"
+    elif out["ok"] and out["overfull"]:
         out["note"] = (f"编译通过，但有 {len(out['overfull'])} 处 Overfull"
                        "（hbox 调断行，vbox 看是不是盒子撑破页面）：交付前处理掉。")
     elif out["ok"]:
-        out["note"] = "编译通过，没有 Overfull。"
+        out["note"] = "编译通过，成品检查也过了。"
     print(json.dumps(out, ensure_ascii=False, indent=2))
     sys.exit(0 if out["ok"] else 1)
 
@@ -1322,6 +1583,17 @@ def main():
     p.add_argument("--context", type=int, default=0)
     p.set_defaults(fn=cmd_find)
 
+    p = sub.add_parser("index")
+    p.add_argument("action", choices=["get", "set", "clear"],
+                   help="get 读索引 / set 合并写入 / clear 删掉")
+    p.add_argument("pdf")
+    p.add_argument("--page-map", action="append", default=[],
+                   help="页=标签，可重复；一段里用逗号分隔：--page-map 6=习题一,10=习题二")
+    p.add_argument("--offset", type=int, default=0,
+                   help="物理页 = 书页 + offset；负值写 --offset=-110")
+    p.add_argument("--note", default="", help="一句话备注（如章名、扫描批次数）")
+    p.set_defaults(fn=cmd_index)
+
     p = sub.add_parser("verify")
     p.add_argument("file")
     p.add_argument("--tex", action="store_true")
@@ -1330,6 +1602,8 @@ def main():
     p = sub.add_parser("build")
     p.add_argument("tex")
     p.add_argument("--out", default="", help="成品 PDF 路径（默认与 tex 同名同目录）")
+    p.add_argument("--book", default="", help="书名：给了就默认输出到 产物\\<书>\\c<NN>\\")
+    p.add_argument("--chapter", default="", help="章号，c05 或 5")
     p.add_argument("--aux-dir", default="",
                    help="aux/log 收进哪里（默认 缓存\\pdfbuild\\<tex 词干>）")
     p.add_argument("--runs", type=int, default=2, help="编译遍数（默认 2，\\eqref 要用）")

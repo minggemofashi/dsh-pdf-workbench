@@ -28,7 +28,7 @@ import { imageBytesOf } from './covers.js'
  * records are tiny but keep the reader's overlay a text layer instead of a
  * bitmap, so a cleanup must leave them in place too.
  */
-const KEPT_PAGE_CACHE = /^page-\d+\.(?:md|blocks\.json|layout\.json)$/
+const KEPT_PAGE_CACHE = /^(?:page-\d+\.(?:md|blocks\.json|layout\.json)|translation-target\.json)$/
 
 /**
  * Sweep one translation cache root (`<root>/<book>/<chapter>/…`) and delete
@@ -86,6 +86,73 @@ export function createTranslationRoutes(context) {
     toolOutput,
     engineToolEnv,
   } = context
+
+  /**
+   * Guess a translated file's language from its own first page. Old translations
+   * have neither a sidecar nor a surviving job record; the page text (CJK vs
+   * Latin words) still tells the answer, and the guess is cached below.
+   * @param {string} out - the translated PDF path.
+   * @returns {Promise<string>} `zh`, `en`, or an empty string when unclear.
+   */
+  const detectTargetOf = async out => {
+    try {
+      const text = await toolOutput(join(config.toolsDir, 'pdf_blocks.py'), [out, '1'])
+      const cjk = (String(text).match(/[\u4e00-\u9fff]/g) ?? []).length
+      const latin = (String(text).match(/[A-Za-z]{3,}/g) ?? []).length
+      if (cjk >= 20 && cjk > latin * 2) return 'zh'
+      if (latin >= 20 && latin > cjk * 2) return 'en'
+    } catch {
+      // an unreadable first page leaves the language unknown
+    }
+    return ''
+  }
+
+  /**
+   * Which language a chapter's finished translation is in. The sidecar written
+   * at job completion wins; older translations fall back to their newest done
+   * job record, then to the translated page's own text.
+   * @param {object} library - the active library.
+   * @param {string} book - book id.
+   * @param {string} code - chapter code.
+   * @param {string} out - the translated PDF path.
+   * @returns {Promise<string>} `zh`, `en`, or an empty string when unknown.
+   */
+  const translationTargetOf = async (library, book, code, out) => {
+    if (book === '' || code === '') return ''
+    try {
+      const meta = JSON.parse(await readFile(join(chapterCacheDir(library, book, code), 'translation-target.json'), 'utf8'))
+      if (meta !== null && typeof meta === 'object' && (meta.target === 'zh' || meta.target === 'en')) return meta.target
+    } catch {
+      // no sidecar (translated before this release, or the cache was pruned)
+    }
+    let best = null
+    for (const entry of await readdir(join(config.dataDir, 'translate-jobs'), { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
+      try {
+        const state = JSON.parse(await readFile(join(config.dataDir, 'translate-jobs', entry.name), 'utf8'))
+        if (state === null || typeof state !== 'object' || state.status !== 'done') continue
+        if (state.book !== book || state.code !== code) continue
+        if (state.target !== 'zh' && state.target !== 'en') continue
+        const at = Number(state.startedAt) || 0
+        if (best === null || at > best.at) best = { target: state.target, at }
+      } catch {
+        // a half-written or foreign job file: skip it
+      }
+    }
+    if (best !== null) return best.target
+    const detected = await detectTargetOf(out)
+    if (detected !== '') {
+      try {
+        const dir = chapterCacheDir(library, book, code)
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, 'translation-target.json'),
+          JSON.stringify({ format: 1, target: detected, detectedAt: Date.now() }), 'utf8')
+      } catch {
+        // the hint is an optimisation, not a requirement
+      }
+    }
+    return detected
+  }
 
   return [
     {
@@ -524,7 +591,8 @@ export function createTranslationRoutes(context) {
             return
           }
           const library = await activeLibrary()
-          const source = await chapterPdf(library, book, url.searchParams.get('code') ?? '')
+          const code = url.searchParams.get('code') ?? ''
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             sendJson(response, 200, { ok: true, exists: false })
             return
@@ -537,7 +605,8 @@ export function createTranslationRoutes(context) {
           } catch {
             exists = false
           }
-          sendJson(response, 200, { ok: true, exists, pdf: basename(out) })
+          const target = exists ? await translationTargetOf(library, book, code, out) : ''
+          sendJson(response, 200, { ok: true, exists, pdf: basename(out), target })
         } catch (error) {
           fail(response, 500, 'translated-info-failed', String(error && error.message ? error.message : error))
         }

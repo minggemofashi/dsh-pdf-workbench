@@ -15,6 +15,7 @@ import {
   assertAcyclic,
   canMoveShelf,
   chainOf,
+  chainOfBook,
   childrenOf,
   descendants,
   depthOf,
@@ -59,8 +60,29 @@ function tree() {
   })
 }
 
-/* ------------------------------------------------------------- normalizing -- */
-const clean = normalizedGroups(tree())
+// A restored book page: membership is the only evidence of where it came from.
+const restoredTrail = normalizedGroups({
+  hidden: [],
+  main: [],
+  shelves: [
+    { id: 'g-root', name: 'Root', books: ['b-root'] },
+    { id: 'g-child', name: 'Child', books: ['b-child'], parent: 'g-root' },
+    { id: 'g-grand', name: 'Grand', books: ['b-grand'], parent: 'g-child' },
+    { id: 'g-hid', name: 'Hidden', books: ['b-hid'], parent: 'hidden' },
+    { id: 'g-loose', name: 'Loose', books: [] },
+  ],
+})
+const twoShelves = normalizedGroups({
+  hidden: [],
+  main: [],
+  shelves: [
+    { id: 'g-a', name: 'A', books: ['b-both'] },
+    { id: 'g-b', name: 'B', books: [] },
+    { id: 'g-c', name: 'C', books: ['b-both'], parent: 'g-b' },
+  ],
+})
+
+/* ------------------------------------------------------------- normalizing -- */const clean = normalizedGroups(tree())
 same('normalize keeps a valid document unchanged', clean, tree())
 
 const dropped = normalizedGroups({
@@ -183,6 +205,23 @@ same('subtreeBooks of an unknown shelf is empty', subtreeBooks(groups, 'g-gone')
 /* ------------------------------------------------------------------- main -- */
 const mainKept = normalizedGroups({ ...groups, main: ['书-主', '书-根', '书-根'] })
 same('normalize dedupes the main order but keeps shelved ids', mainKept.main, ['书-主', '书-根'])
+
+/* ------------------------------------------------------- restoring a trail -- */
+// The workbench stores the open book but not the shelf it was opened from, so a
+// restored position rebuilds the crumbs from membership. These are the rules
+// that rebuild relies on.
+same('a book on a nested shelf rebuilds its whole trail',
+  chainOfBook(restoredTrail, 'b-grand', 'hidden').map(item => item.id), ['g-root', 'g-child', 'g-grand'])
+same('a book on the main shelf has no trail', chainOfBook(restoredTrail, 'b-loose', 'hidden'), [])
+same('a book under the hidden collection shows the collection first',
+  chainOfBook(restoredTrail, 'b-hid', 'hidden').map(item => item.id), ['hidden', 'g-hid'])
+same('a book filed straight into the hidden collection shows it',
+  chainOfBook(normalizedGroups({ hidden: ['b-direct'], shelves: [] }), 'b-direct', 'hidden')
+    .map(item => item.id), ['hidden'])
+same('an unknown book has no trail', chainOfBook(restoredTrail, '', 'hidden'), [])
+same('a book filed in two shelves shows the shallowest trail',
+  chainOfBook(twoShelves, 'b-both', 'hidden').map(item => item.id), ['g-a'])
+same('a malformed document yields no trail', chainOfBook(null, 'b-grand', 'hidden'), [])
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

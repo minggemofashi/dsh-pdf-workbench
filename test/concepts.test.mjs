@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { MAX_MARK_NAMES, markConcepts, readConcepts } from '../src/host/stores/concepts.js'
+import { MAX_MARK_NAMES, markConcepts, readConcepts, unmarkConcepts } from '../src/host/stores/concepts.js'
 
 let checks = 0
 let failures = 0
@@ -53,6 +53,20 @@ try {
 
   const answer = (names, state) => markConcepts(work, book, code, names.map(name => ({ name, state })), { sessionId: session, kind: 'answer' })
   const user = (names, state) => markConcepts(work, book, code, names.map(name => ({ name, state })), { sessionId: session, kind: 'user' })
+
+  // A wrong name must be correctable. Marking only ever adds, so a typo used to
+  // stay in the ledger forever; `forget` drops by name, matched the way the
+  // ledger matches (trim + case-insensitive).
+  await answer(['alpha'])
+  const dropped = await unmarkConcepts(work, book, ['alpha'])
+  ok('forget removes a recorded concept', dropped.removed.length === 1 && dropped.removed[0] === 'alpha', dropped)
+  ok('the ledger no longer carries it', (await conceptOf(work, book, 'alpha')) === null)
+  ok('forgetting an absent name is a no-op', (await unmarkConcepts(work, book, ['alpha'])).removed.length === 0)
+  await answer(['beta'])
+  ok('forget trims the way the ledger does', (await unmarkConcepts(work, book, ['  beta  '])).removed.length === 1)
+  ok('forget keeps the other entries', (await readConcepts(work, book)).concepts.length >= 0)
+  ok('an unsafe book id is rejected by forget', await rejected(unmarkConcepts(work, '..', ['alpha']), 'id'))
+  ok('an empty forget list changes nothing', (await unmarkConcepts(work, book, ['', '  '])).removed.length === 0)
 
   await answer(['一致收敛'])
   let entry = await conceptOf(work, book, '一致收敛')

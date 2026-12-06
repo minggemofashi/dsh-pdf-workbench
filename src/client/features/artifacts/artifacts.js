@@ -127,8 +127,12 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return ['extract', 'qa', 'exercise'].reduce((sum, mode) => sum + (Array.isArray(groups[mode]) ? groups[mode].length : 0), 0)
     }
 
-    /** Chapters already asked for one legacy trace during this page visit. */
-    const tracedChapters = new Set()
+    /**
+     * Per chapter, the set of unrecorded stems the last trace pass was asked
+     * about. A product written later changes the set, so the panel traces again
+     * instead of staying on the first (possibly empty) pass forever.
+     */
+    const tracedSignatures = new Map()
 
     /**
      * Every session id the chapter shows, chapter-owned and product-owned. The
@@ -250,20 +254,28 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const [collapsed, setCollapsed] = useState(true)
       // One open/closed flag per product for its artifact conversations.
       const [openProducts, setOpenProducts] = useState(() => new Set())
+      // One flag per producer group. Collapsed by default: the artifact area
+      // answers "which session wrote what" first, and the files only on demand.
+      const [openGroups, setOpenGroups] = useState(() => new Set())
       const products = productsOf(items)
       const groups = groupsBySource(products, records)
       // Old products have no provenance row; their sessions still hold the tool
-      // call that wrote the file. Ask the Host to trace them once per chapter
-      // and page visit, then the listing reloads with real groups.
+      // call that wrote the file. Ask the Host to trace them once per set of
+      // unrecorded products, then the listing reloads with real groups. The
+      // signature makes a product written later trigger its own pass.
       useEffect(() => {
         if (phase !== 'ready' || typeof props.onTraceProducts !== 'function') return
-        const missing = products.some(product => records[product.stem] === undefined)
-        if (!missing) return
+        const missing = products
+          .filter(product => records[product.stem] === undefined)
+          .map(product => product.stem)
+          .sort()
+        if (missing.length === 0) return
         const key = `${props.bookId}|${props.code}`
-        if (tracedChapters.has(key)) return
+        const signature = missing.join('|')
+        if (tracedSignatures.get(key) === signature) return
         const ids = chapterSessionIds(props.sessionIndex, props.bookId, props.code)
         if (ids.length === 0) return
-        tracedChapters.add(key)
+        tracedSignatures.set(key, signature)
         props.onTraceProducts(props.chapter, ids)
       }, [phase, products, records, props.sessionIndex, props.bookId, props.code, props.chapter, props.onTraceProducts])
       const rowKey = file => `${props.bookId}|${props.code}|${file.name}`
@@ -271,6 +283,12 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         const next = new Set(previous)
         if (next.has(stem)) next.delete(stem)
         else next.add(stem)
+        return next
+      })
+      const toggleGroup = key => setOpenGroups(previous => {
+        const next = new Set(previous)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
         return next
       })
       const renderMarkdown = file => {
@@ -395,29 +413,30 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         )
       }
 
-      /** The producer group's head: mode, session title (opens it), date. */
-      const sourceHead = group => {
-        if (group.source === null) {
-          return h('div', { className: 'md-product-group-head' },
-            h('span', { className: 'md-product-source md-product-source-unknown' }, format('artifactSourceUnknown')))
-        }
-        const source = group.source
-        const known = props.sessionIndex !== undefined && props.sessionIndex !== null
-          && props.sessionIndex.knownIds !== undefined && props.sessionIndex.knownIds.has(source.sessionId)
-        const label = typeof source.title === 'string' && source.title !== '' ? source.title : format('artifactSourceUnnamed')
-        return h('div', { className: 'md-product-group-head' },
-          typeof source.mode === 'string' && source.mode !== ''
-            ? h('span', { className: 'md-session-mode' }, format(`mode.${source.mode}`))
-            : null,
-          known
-            ? h('button', {
-              type: 'button',
-              className: 'md-product-source',
-              title: label,
-              onClick: () => props.onOpenSession(source.sessionId),
-            }, label)
-            : h('span', { className: 'md-product-source', title: format('artifactSourceGone') }, label),
-          h('span', { className: 'md-product-source-time' }, formatDate(source.updatedAt)))
+      /**
+       * The producer group's head: one row per session that has products. The
+       * whole row is the expand/collapse control; it never opens the session
+       * (that lives in the 会话 list above), and the mode is not repeated here —
+       * the session title already says it, and a mode-first row read as grouping
+       * by type.
+       */
+      const sourceHead = (group, open) => {
+        const count = group.products.length
+        const label = group.source === null
+          ? format('artifactSourceUnknown')
+          : (typeof group.source.title === 'string' && group.source.title !== '' ? group.source.title : format('artifactSourceUnnamed'))
+        return h('button', {
+          type: 'button',
+          className: 'md-product-group-head',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => toggleGroup(group.key),
+        },
+          h('span', { className: 'md-product-group-chevron', 'aria-hidden': true }, open ? '▾' : '▸'),
+          h('span', { className: 'md-product-source-name', title: label }, label),
+          h('span', { className: 'md-product-group-count' }, format('artifactGroupCount', { n: count })),
+          group.source === null
+            ? null
+            : h('span', { className: 'md-product-source-time' }, formatDate(group.source.updatedAt)))
       }
 
       let body
@@ -450,9 +469,12 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           h('span', { className: 'md-artifacts-hint' }, format('artifactsScope'))
         )
       } else {
-        body = h('div', { className: 'md-product-groups' }, groups.map(group => h('section', { key: group.key, className: 'md-product-group' },
-          sourceHead(group),
-          h('ul', { className: 'md-product-list' }, group.products.map(productCard)))))
+        body = h('div', { className: 'md-product-groups' }, groups.map(group => {
+          const open = openGroups.has(group.key)
+          return h('section', { key: group.key, className: 'md-product-group' },
+            sourceHead(group, open),
+            open ? h('ul', { className: 'md-product-list' }, group.products.map(productCard)) : null)
+        }))
       }
       return h('section', {
         className: 'md-artifacts',

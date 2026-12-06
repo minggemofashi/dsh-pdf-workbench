@@ -256,10 +256,10 @@ import { h, useState, useEffect, useRef, useMemo } from './react.js'
         'aria-expanded': open ? 'true' : 'false',
         'aria-haspopup': 'listbox',
       }, label)
-      const HostMenu = ui !== null && ui !== undefined && ui.Menu !== undefined
-        && (typeof ui.Menu === 'function' || (typeof ui.Menu === 'object' && ui.Menu.$$typeof))
-        ? ui.Menu
-        : null
+      const HostMenu = props.local === true || ui === null || ui === undefined || ui.Menu === undefined
+        || !(typeof ui.Menu === 'function' || (typeof ui.Menu === 'object' && ui.Menu.$$typeof))
+        ? null
+        : ui.Menu
       if (HostMenu !== null) {
         return h(HostMenu, {
           open,

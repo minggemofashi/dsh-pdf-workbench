@@ -353,15 +353,30 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
      * @param {string} mode - `general` / `extract` / `qa` / `exercise`.
-     * @returns {Promise<string>} the branch session id.
+     * @param {string} [brief] - the chapter's operating instructions; the Host
+     *   registers them as a session-scoped system section instead of the client
+     *   pasting a draft into the composer.
+     * @returns {Promise<{ id: string, created: boolean, briefApplied: boolean }>} the branch session.
      */
-    async function ensureSharedBranch(bookId, code, mode) {
-      const payload = await request('POST', 'base-session', { book: bookId, code, mode })
+    async function ensureSharedBranch(bookId, code, mode, brief) {
+      // Building the prefix means the base session reads the whole chapter;
+      // the default 12 s budget would abort that and silently fall back to a
+      // fresh session. A scanned chapter is read page by page through
+      // `pdf_page`, so even 120 s is tight; 300 s leaves room for a 30-page
+      // scan. `section` asks the Host for a hidden full-text section on a
+      // fresh branch; the Host ignores it for scans and seeds the page images.
+      const body = { book: bookId, code, mode, section: true }
+      if (typeof brief === 'string' && brief.trim() !== '') body.brief = brief
+      const payload = await request('POST', 'base-session', body, 300000)
       const branch = payload !== null && payload !== undefined ? payload.branch : null
       const id = branch !== null && branch !== undefined ? branch.id : ''
       if (typeof id !== 'string' || id === '') throw new Error('no branch session')
       markSharedBranch(id)
-      return id
+      return {
+        id,
+        created: branch.created === true,
+        briefApplied: branch.briefApplied === true,
+      }
     }
 
     /**

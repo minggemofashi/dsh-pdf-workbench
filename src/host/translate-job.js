@@ -336,6 +336,16 @@ export async function startChapterJob(options) {
       }
       state.status = 'done'
       state.pdf = basename(options.outPath)
+      // The chapter list says which language a translation is in; the PDF name
+      // cannot, and job records are prunable, so keep one small sidecar beside
+      // the per-page cache (the cleanup keeps it with page-NNN.md).
+      if (typeof options.cacheDir === 'string' && options.cacheDir !== '') {
+        await writeFile(
+          join(options.cacheDir, 'translation-target.json'),
+          JSON.stringify({ format: 1, target: options.target, updatedAt: Date.now() }),
+          'utf8',
+        ).catch(() => {})
+      }
     } catch (error) {
       state.status = 'error'
       state.error = String(error !== null && error !== undefined && error.message ? error.message : error)

@@ -24,7 +24,7 @@ import { sideTarget } from '../../shared/side-panel.js'
       erase: 'annotErase',
       text: 'annotText',
       question: 'questionTool',
-      mask: 'overlayToggle',
+      mask: 'translateBox',
       line: 'shapeLine',
       arrow: 'shapeArrow',
       rect: 'shapeRect',

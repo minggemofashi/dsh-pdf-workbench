@@ -277,6 +277,41 @@ export async function markConcepts(libraryDir, book, code, entries, evidence) {
 }
 
 /**
+ * Forget concepts the ledger recorded by mistake.
+ *
+ * `concept_mark` only ever adds: a wrong name (a typo, or a concept the answer
+ * never actually covered) stayed in the ledger forever, and the only remedy was
+ * to mark another one. Removal is by name, matched the way the ledger already
+ * matches (`cleanName` + `nameKey`), and the write stays atomic.
+ *
+ * @param {string} libraryDir - library root.
+ * @param {string} book - book id.
+ * @param {string[]} names - names to drop; unknown names are ignored.
+ * @returns {Promise<{ book: string, removed: string[] }>} the names that were actually dropped.
+ */
+export async function unmarkConcepts(libraryDir, book, names) {
+  if (!isSegment(book)) throw new Error('书 id 不合法')
+  const wanted = new Set()
+  for (const raw of Array.isArray(names) ? names : []) {
+    const name = cleanName(raw)
+    if (name !== '') wanted.add(nameKey(name))
+  }
+  if (wanted.size === 0) return { book, removed: [] }
+  const record = await readConcepts(libraryDir, book)
+  const removed = []
+  const kept = []
+  for (const concept of record.concepts) {
+    if (wanted.has(nameKey(concept.name))) {
+      removed.push(concept.name)
+      continue
+    }
+    kept.push(concept)
+  }
+  if (removed.length > 0) await persist(libraryDir, book, kept)
+  return { book, removed }
+}
+
+/**
  * One chapter's concepts, newest evidence first.
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.

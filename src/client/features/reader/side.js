@@ -108,10 +108,16 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // What the tab was opened with, then what the reader switched to. The
       // chapter's shared view already knows, so the first load is the right
       // file instead of loading the source and reloading a moment later.
+      // Whole-page cover: this preview paints the translated file too. The mode
+      // is local to this pane; the reader publishes no such shared state.
+      const [cover, setCover] = useState(false)
       const [shownVariant, setShownVariant] = useState(() => {
         const shared = bookId === '' || code === '' ? {} : readView(bookId, code)
         return shared.variant === 'translated' || variant === 'translated' ? 'translated' : ''
       })
+      // What this pane actually paints: the cover always asks for the translated
+      // file, while the box view keeps following the reader's variant.
+      const docVariant = cover ? 'translated' : shownVariant
       const [phase, setPhase] = useState('loading')
       const [error, setError] = useState('')
       // A rebuild the reader already announced is part of the first load: the
@@ -160,7 +166,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const plane = createPlane(planeMargins)
       const [sidePan, setSidePan] = useState({ x: 0, y: 0 })
       const [sideExpanded, setSideExpanded] = useState(0)
-      useEffect(() => { setSidePan({ x: 0, y: 0 }); setSideExpanded(0) }, [bookId, code, shownVariant, mode])
+      useEffect(() => { setSidePan({ x: 0, y: 0 }); setSideExpanded(0) }, [bookId, code, docVariant, mode])
       const expandSidePlane = side => {
         expandPlaneMargin(side)
         setSideExpanded(value => value + 1)
@@ -408,7 +414,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             // The chapter's URL is the reader's URL: when the reader still has
             // this file open, the preview joins its document (no second
             // download, no second worker, no second parse).
-            const url = chapterPdfUrl(bookId, code, { variant: shownVariant, rev: docRev })
+            const url = chapterPdfUrl(bookId, code, { variant: docVariant, rev: docRev })
             claim = await sharedDocuments.claim(url, () => lib.getDocument({ url, isEvalSupported: false, ...pdfAssetUrls() }))
             if (cancelled) {
               claim.release()
@@ -422,7 +428,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             // fewer pages must not shrink the chapter's page (the render clamps
             // to what this document actually has). A source file may vouch for
             // the chapter's page count when the reader has not loaded yet.
-            if (shownVariant !== 'translated' && bookId !== '' && code !== '') {
+            if (docVariant !== 'translated' && bookId !== '' && code !== '') {
               setChapterCount(bookId, code, loaded.numPages || 0, 'side')
             }
             setPhase('ready')
@@ -441,7 +447,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             claim = null
           }
         }
-      }, [bookId, code, shownVariant, docRev])
+      }, [bookId, code, docVariant, docRev])
 
       // The page's annotations: the reader's storage is the single source.
       useEffect(() => {
@@ -474,7 +480,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // The boxes reveal the overlay (or translated) page, the same documents the
       // reader uses for the same job. Loaded once per file version, and only when
       // the current page actually has boxes.
-      const wantsMaskDoc = (masks.length > 0 || tool === 'mask') && shownVariant !== 'translated'
+      const wantsMaskDoc = (masks.length > 0 || tool === 'mask') && docVariant !== 'translated'
       useEffect(() => {
         if (!wantsMaskDoc || bookId === '' || code === '') return undefined
         const key = `${bookId}|${code}|${docRev}`
@@ -1330,7 +1336,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // as the reader's overlay layer does. The frame shows as soon as a box
       // exists, even while the translated page is still loading. With the box
       // tool picked the editable copy in the edit layer takes over instead.
-      const masksLayer = masks.length === 0 || shownVariant === 'translated' || tool === 'mask'
+      const masksLayer = masks.length === 0 || docVariant === 'translated' || tool === 'mask'
         ? null
         : h('div', { className: 'md-masks-readonly', 'aria-hidden': true },
           overlayTextReady ? h(OverlayTextLayer, { blocks: overlayTextBlocks, page: overlayPageSize, masks }) : null,
@@ -1700,7 +1706,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               { id: 'hand', label: `${check(state.tool === 'hand')}${format('annotHand')}`, run: () => toggleTool('hand') },
               { id: 'erase', label: `${check(state.tool === 'erase')}${format('annotErase')}`, run: () => toggleTool('erase') },
               { id: 'text', label: `${check(state.tool === 'text')}${format('annotText')}`, run: () => toggleTool('text') },
-              { id: 'mask', label: `${check(state.tool === 'mask')}${format('overlayToggle')}`, disabled: state.overlayUnavailable === true, run: () => toggleTool('mask') },
+              { id: 'mask', label: `${check(state.tool === 'mask')}${format('translateBox')}`, disabled: state.overlayUnavailable === true, run: () => toggleTool('mask') },
               {
                 id: 'undo',
                 label: format('undo'),
@@ -2164,9 +2170,32 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             disabled: overlayUnavailable,
             'aria-pressed': tool === 'mask' ? 'true' : 'false',
             title: format('overlayHint'),
-            'aria-label': format('overlayToggle'),
+            'aria-label': format('translateBox'),
             onClick: () => toggleTool('mask'),
           }, annotIcon('M4 4h16v16H4zM8 4v16M16 4v16')),
+          // The same two choices as the reader's translation menu, minus the
+          // bilingual column this preview does not have.
+          h(KitSelect, {
+            className: 'md-side-translate',
+            value: cover ? 'cover' : tool === 'mask' ? 'box' : '',
+            disabled: overlayUnavailable,
+            local: true,
+            title: format('translateMenuHint'),
+            label: format('translateMenu'),
+            placeholder: format('translateMenu'),
+            options: [
+              { value: 'box', label: format('translateBox') },
+              { value: 'cover', label: format('translateCover') },
+            ],
+            onChange: id => {
+              if (id === 'box') {
+                setCover(false)
+                toggleTool('mask')
+                return
+              }
+              setCover(value => !value)
+            },
+          }),
           h('span', { className: 'md-side-gap' }),
           h(KitButton, {
             type: 'button',
@@ -2228,7 +2257,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             sideRailTool('rect', 'shapeRect', 'M4 5h16v14H4z'),
             sideRailTool('diamond', 'shapeDiamond', 'M12 3 21 12 12 21 3 12z'),
             sideRailTool('ellipse', 'shapeEllipse', 'M12 5c5 0 8 3 8 7s-3 7-8 7-8-3-8-7 3-7 8-7z'),
-            sideRailTool('mask', 'overlayToggle', 'M4 4h16v16H4zM8 4v16M16 4v16', overlayUnavailable),
+            sideRailTool('mask', 'translateBox', 'M4 4h16v16H4zM8 4v16M16 4v16', overlayUnavailable),
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',

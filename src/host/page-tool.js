@@ -16,8 +16,8 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { basename, isAbsolute, join, sep } from 'node:path'
 
 import { resolveChapter } from './artifacts.js'
 import { loadCatalog } from './index-source.js'
@@ -193,6 +193,36 @@ export function createChapterLocator(deps) {
 }
 
 /**
+ * Resolve one PDF the model asked for by path, never outside the library.
+ *
+ * `pdf_page` is also the only way to look at a PDF the workbench just wrote
+ * (a product awaiting a layout check), so a path is allowed — but the model is
+ * answering with content from the user's disk, and a tool that opens any path
+ * would read the whole machine. The library root is the fence: both sides go
+ * through `realpath`, so `..`, a symlink or a junction cannot climb out.
+ *
+ * @param {string} libraryDir - the active library root.
+ * @param {string} raw - what the model passed: relative to the library or absolute.
+ * @returns {Promise<string>} the real path of an existing `.pdf` inside the library.
+ */
+export async function resolveLibraryPdf(libraryDir, raw) {
+  const root = await realpath(libraryDir).catch(() => null)
+  if (root === null) throw new Error('当前书库目录不可用，无法按路径打开 PDF。')
+  const wanted = typeof raw === 'string' ? raw.trim() : ''
+  if (wanted === '') throw new Error('path 是空的。')
+  if (wanted.includes('\u0000')) throw new Error('path 不合法。')
+  const absolute = isAbsolute(wanted) ? wanted : join(root, wanted)
+  const real = await realpath(absolute).catch(() => null)
+  if (real === null) throw new Error(`找不到这个 PDF：${wanted}`)
+  const fence = root.endsWith(sep) ? root : root + sep
+  if (real !== root && !real.startsWith(fence)) throw new Error('只能看当前书库目录里的 PDF。')
+  const info = await stat(real).catch(() => null)
+  if (info === null || !info.isFile()) throw new Error(`这不是一个文件：${wanted}`)
+  if (!/\.pdf$/iu.test(real)) throw new Error(`这不是 PDF：${basename(real)}`)
+  return real
+}
+
+/**
  * Build the tool from the services the plugin already owns.
  * @param {{
  *   config: { dataDir: string, toolsDir: string },
@@ -217,28 +247,44 @@ export function createPageTool(deps) {
    */
   async function execute(args, exec) {
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
-    const chapter = await chapters.chapterCached(sessionId)
-    if (chapter === null) {
-      throw new Error('这个会话没有关联到书库章节，pdf_page 不可用。')
+    const record = args !== null && typeof args === 'object' ? args : {}
+    const wanted = typeof record.path === 'string' ? record.path.trim() : ''
+    // A path asks for one PDF inside this library (a product awaiting a layout
+    // check); no path keeps the old meaning: this session's chapter.
+    let pdfPath = ''
+    let bookLabel = ''
+    let codeLabel = ''
+    if (wanted !== '') {
+      const library = await deps.libraries.active()
+      const libraryDir = library !== null && typeof library === 'object' ? library.libraryDir : ''
+      pdfPath = await resolveLibraryPdf(typeof libraryDir === 'string' ? libraryDir : '', wanted)
+      bookLabel = basename(pdfPath).replace(/\.pdf$/iu, '')
+    } else {
+      const chapter = await chapters.chapterCached(sessionId)
+      if (chapter === null) {
+        throw new Error('这个会话没有关联到书库章节，pdf_page 不可用。')
+      }
+      const target = await chapters.chapterFile(chapter)
+      if (target.ok !== true) throw new Error(target.message)
+      pdfPath = target.path
+      bookLabel = target.book.id
+      codeLabel = target.chapter.code
     }
-    const target = await chapters.chapterFile(chapter)
-    if (target.ok !== true) throw new Error(target.message)
-    const source = { path: target.path }
     const store = typeof attachments === 'function' ? attachments() : undefined
     if (store === undefined || store === null || typeof store.saveImages !== 'function') {
       throw new Error('宿主还没有准备好附件服务。')
     }
-    const detail = normalizeDetail(args !== null && typeof args === 'object' ? args.detail : undefined)
+    const detail = normalizeDetail(record.detail)
     const width = detail === 'scan' ? SCAN_IMAGE_WIDTH : PAGE_IMAGE_WIDTH
-    let pages = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined, detail === 'scan' ? MAX_SCAN_PAGES : MAX_PAGES)
+    let pages = normalizePages(record.pages, detail === 'scan' ? MAX_SCAN_PAGES : MAX_PAGES)
     if (pages.length === 0) {
-      const remembered = getReaderPage(target.book.id, target.chapter.code)
+      const remembered = codeLabel === '' ? 0 : getReaderPage(bookLabel, codeLabel)
       pages = [remembered > 0 ? remembered : 1]
     }
-    const info = await stat(source.path).catch(() => null)
-    if (info === null || !info.isFile()) throw new Error('找不到这一章的 PDF 文件。')
+    const info = await stat(pdfPath).catch(() => null)
+    if (info === null || !info.isFile()) throw new Error('找不到这个 PDF 文件。')
     const key = createHash('sha1')
-      .update(`${source.path}|${info.size}|${Math.floor(info.mtimeMs)}`)
+      .update(`${pdfPath}|${info.size}|${Math.floor(info.mtimeMs)}`)
       .digest('hex')
       .slice(0, 16)
     const script = join(config.toolsDir, 'pdf_thumbs.py')
@@ -249,17 +295,18 @@ export function createPageTool(deps) {
       // One range run when the pages are close, one run per page when the model
       // asks for 3 and 40: the script would otherwise render everything between.
       if (last - first + 1 <= pages.length + 2) {
-        await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(width), String(first), String(last)])
+        await runTool(script, [pdfPath, join(config.dataDir, 'thumbs', key), String(width), String(first), String(last)])
       } else {
         for (const page of pages) {
           if (existsSync(pageFile(config, key, page, width))) continue
-          await runTool(script, [source.path, join(config.dataDir, 'thumbs', key), String(width), String(page), String(page)])
+          await runTool(script, [pdfPath, join(config.dataDir, 'thumbs', key), String(width), String(page), String(page)])
         }
       }
     }
     const files = []
     const shown = []
     const skipped = []
+    const stem = codeLabel === '' ? bookLabel : `${bookLabel}-${codeLabel}`
     for (const page of pages) {
       const file = pageFile(config, key, page, width)
       const data = await readFile(file).catch(() => null)
@@ -267,14 +314,14 @@ export function createPageTool(deps) {
         skipped.push(page)
         continue
       }
-      files.push({ data, mediaType: 'image/jpeg', name: `${target.book.id}-${target.chapter.code}-p${page}.jpg` })
+      files.push({ data, mediaType: 'image/jpeg', name: `${stem}-p${page}.jpg` })
       shown.push(page)
     }
     if (files.length === 0) {
-      throw new Error(`这一章没有第 ${pages.join('、')} 页（或渲染失败）。`)
+      throw new Error(`这个 PDF 没有第 ${pages.join('、')} 页（或渲染失败）。`)
     }
     const images = await store.saveImages(files)
-    return { book: target.book.id, code: target.chapter.code, detail, pages: shown, images, skipped }
+    return { book: bookLabel, code: codeLabel, detail, pages: shown, images, skipped }
   }
 
   return {
@@ -293,6 +340,10 @@ export function createPageTool(deps) {
           type: 'string',
           enum: PAGE_DETAILS,
           description: 'read = 高清（默认，≤4 页）；scan = 低清定位（≤8 页）。',
+        },
+        path: {
+          type: 'string',
+          description: '要看另一份 PDF 时给它的路径（相对书库根，或书库目录里的绝对路径）——比如刚生成的习题解答 PDF，用来核对版式。只接受当前书库目录里的 .pdf；不给就是本章 PDF。',
         },
       },
       additionalProperties: false,
@@ -317,7 +368,7 @@ export function createPageTool(deps) {
         const quality = value.detail === 'scan' ? '（低清定位）' : ''
         const where = pages.length === 0 ? '没有可显示的页' : `第 ${pages.join('、')} 页`
         const missing = skipped.length === 0 ? '' : `；第 ${skipped.join('、')} 页不存在或渲染失败`
-        const blocks = [{ type: 'text', text: `${value.book} · ${value.code} · ${where}${quality}${missing}` }]
+        const blocks = [{ type: 'text', text: `${value.code === '' ? value.book : `${value.book} · ${value.code}`} · ${where}${quality}${missing}` }]
         for (const image of Array.isArray(value.images) ? value.images : []) {
           blocks.push({ type: 'image', attachment: image })
         }

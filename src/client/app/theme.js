@@ -122,6 +122,9 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .md-modal-body { display: flex; flex-direction: column; gap: 12px; }
 .md-modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.md-prefix-wait { display: flex; align-items: flex-start; gap: 12px; }
+.md-prefix-wait-spin { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 2px; border: 2px solid color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 30%, transparent); border-top-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); border-radius: 50%; animation: md-desk-spin .8s linear infinite; }
+.md-prefix-wait-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-workspace-dialog { width: min(520px, 100%); }
 .md-workspace-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
 .md-workspace-label { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
@@ -316,11 +319,15 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
    session that published them, each product's own conversations underneath.
    Hairlines and spacing carry the structure; no boxes around a row. */
 .md-artifacts-head { padding-bottom: 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-artifacts-title { font-size: 13px; font-weight: 600; }
+.md-artifacts-title { font-size: 13px; }
 .md-product-groups { display: flex; flex-direction: column; gap: 0; }
 .md-product-group { display: flex; flex-direction: column; }
 .md-product-group + .md-product-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-product-group-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 0 0 4px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-product-group-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; width: 100%; margin: 0; padding: 2px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: left; cursor: pointer; }
+.md-product-group-head:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-product-group-chevron { flex: 0 0 auto; width: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-product-source-name { max-width: 62%; font-weight: 500; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-product-group-count { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
 .md-product-source { max-width: 62%; padding: 0; font: inherit; font-size: 12px; font-weight: 500; color: var(--pdf-text, var(--dsw-alias-label-primary)); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; cursor: pointer; }
 .md-product-source:hover { text-decoration: underline; text-underline-offset: 2px; }
 .md-product-source-unknown { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-weight: 400; }
@@ -640,6 +647,11 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-attach-del:hover { color: var(--dsw-alias-state-warning-primary, #d9534f); }
 .md-detail-open { margin-left: auto; }
 .md-detail-key { color: var(--dsw-alias-label-secondary); }
+.md-translated-wrap { display: inline-flex; }
+.md-translated-pill { height: 28px; min-height: 28px; padding: 0 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; }
+.md-translated-pill:hover { color: var(--pdf-text, var(--dsw-alias-label-primary)); border-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
+.md-session-menu.md-translated-menu { width: auto; min-width: 180px; max-width: 320px; }
+.md-translated-menu-head { padding: 2px 8px 4px; }
 .md-detail-value { color: var(--dsw-alias-label-primary); word-break: break-all; }
 .md-detail-actions { display: flex; gap: 8px; }
 .md-section-bar { display: flex; align-items: center; gap: 12px; }

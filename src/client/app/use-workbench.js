@@ -16,7 +16,7 @@ import { loadAiCatalog, refreshXiaolaiFont, resolvedAiModel, useWorkflowMode } f
 import { loadPdfjs } from '../shared/pdfjs.js'
 import { ALL_MODES, MODES } from '../shared/session-modes.js'
 import { questionInjectEnabled } from '../features/questions/inject.js'
-import { readShelfAddPdfOff, readShelfFlag, readShelfShown, readShelfTop, readWholeAlways, reorderShelfGroups, reorderTopOrder, shelfChain, shelfChildShelves, shelfView, writeShelfTop } from '../features/shelf/view.js'
+import { readShelfAddPdfOff, readShelfFlag, readShelfShown, readShelfTop, readWholeAlways, reorderShelfGroups, reorderTopOrder, shelfChain, shelfChainOfBook, shelfChildShelves, shelfView, writeShelfTop } from '../features/shelf/view.js'
 import { useHeatmapStyle } from '../features/heatmap/style.js'
 import { sessionService, useSessionList } from '../features/sessions/state.js'
 import { Shelf } from '../features/shelf/shelf.js'
@@ -403,6 +403,7 @@ import { setSettingsHandler } from './settings-request.js'
       const pendingRef = useRef({})
       const [creatingKey, setCreatingKey] = useState('')
       const [creatingMode, setCreatingMode] = useState('')
+      const [prefixWait, setPrefixWait] = useState(false)
       const [createError, setCreateError] = useState(null)
 
       useEffect(() => { workRef.current = work }, [work])
@@ -938,6 +939,7 @@ import { setSettingsHandler } from './settings-request.js'
         setCreatingKey,
         setCreatingMode,
         setPending,
+        setPrefixWait,
         showNotice,
       })
 
@@ -1468,8 +1470,13 @@ import { setSettingsHandler } from './settings-request.js'
       // The crumbs render before the catalog arrives; `work` is still null then.
       const librariesView = work !== null && work.view === 'libraries'
       // The crumbs name the open shelf and the shelves above it, so a nested
-      // shelf shows where it came from: root first, the open shelf last.
-      const crumbChain = shelfChain(shelfGroups, group, hiddenLabel)
+      // shelf shows where it came from: root first, the open shelf last. A book
+      // page restored from the stored position has no shelf in memory, so its
+      // trail is rebuilt from the shelf document (and the crumb jump survives
+      // leaving for a conversation and coming back).
+      const crumbChain = group !== null || book === null
+        ? shelfChain(shelfGroups, group, hiddenLabel)
+        : shelfChainOfBook(shelfGroups, book.id, hiddenLabel)
       const libraryName = library === null || typeof library.name !== 'string' || library.name === ''
         ? format('shelf')
         : library.name
@@ -1555,6 +1562,7 @@ import { setSettingsHandler } from './settings-request.js'
         picker,
         pickerCandidates,
         pickWorkspace,
+        prefixWait,
         previewPdf,
         printPage,
         questionInject,

@@ -26,6 +26,66 @@ import {
 export const BASE_READY_PROMPT = '通读本章全文，只回复 READY，不要回答问题，不要输出摘要。'
 
 /**
+ * The extracted chapter text becomes a session-scoped system section on a
+ * fresh branch: the model gets the whole chapter without inheriting the base
+ * session's READY turn (the Chat UI would otherwise render that turn above the
+ * conversation and there is no public API to hide it). Capped so one enormous
+ * chapter cannot consume the whole context window; the rest stays readable
+ * through `pdf_text`.
+ */
+export const CHAPTER_TEXT_LIMIT = 120000
+
+/** Header before the embedded chapter text. */
+const CHAPTER_TEXT_INTRO = '以下是本章全文（Host 已从 PDF 提取）：'
+
+/** Appended when the chapter exceeds {@link CHAPTER_TEXT_LIMIT}. */
+const CHAPTER_TEXT_TRUNCATED = '（全文过长，已截断；未显示部分请用 pdf_text 按页读取。）'
+
+/**
+ * Compose the system-section text for a fresh branch: the client's chapter
+ * rules first, then the extracted chapter text. The text is literal (the
+ * section sets `interpolate: false`), so braces in LaTeX do not become prompt
+ * variables.
+ * @param {string} brief - the client's chapter rules (paths, reading rules).
+ * @param {string} chapterText - the extracted chapter text.
+ * @returns {string} the section text, or '' when both are empty.
+ */
+export function chapterSectionText(brief, chapterText) {
+  const parts = []
+  const rules = typeof brief === 'string' ? brief.trim() : ''
+  if (rules !== '') parts.push(rules)
+  const text = typeof chapterText === 'string' ? chapterText.trim() : ''
+  if (text !== '') {
+    const clipped = text.length > CHAPTER_TEXT_LIMIT
+      ? `${text.slice(0, CHAPTER_TEXT_LIMIT)}\n\n${CHAPTER_TEXT_TRUNCATED}`
+      : text
+    parts.push(`${CHAPTER_TEXT_INTRO}\n${clipped}`)
+  }
+  return parts.join('\n\n')
+}
+
+/** Header for a scan's quick-browse map (not the whole chapter text). */
+const SCAN_MAP_INTRO = '以下是本章的章节地图（Host 快速浏览所得，不是全文；细节请用 pdf_page 按页查看）：'
+
+/**
+ * Compose the system-section text for a scan branch: the client's chapter rules
+ * plus the quick-browse map the base session wrote. The branch does not inherit
+ * the base's READY turn, so the map is the shared prefix and the branch opens on
+ * a clean composer; page details stay a `pdf_page` call away.
+ * @param {string} brief - the client's chapter rules.
+ * @param {string} map - the base session's Markdown chapter map.
+ * @returns {string} the section text, or '' when both are empty.
+ */
+export function scanSectionText(brief, map) {
+  const parts = []
+  const rules = typeof brief === 'string' ? brief.trim() : ''
+  if (rules !== '') parts.push(rules)
+  const text = typeof map === 'string' ? map.trim() : ''
+  if (text !== '') parts.push(`${SCAN_MAP_INTRO}\n${text.slice(0, CHAPTER_TEXT_LIMIT)}`)
+  return parts.join('\n\n')
+}
+
+/**
  * The `turn/end` reason of one log event. The event carries its payload under
  * `data` (SessionEvent), but older fixtures and projections flatten it, so both
  * shapes are read.
@@ -85,6 +145,24 @@ export function baseReadPrompt(input) {
 }
 
 /**
+ * The prompt for a scanned chapter: there is no usable text layer, so the base
+ * session reads the page images with `pdf_page`. Low-resolution pages cover the
+ * whole chapter cheaply; high-resolution pages are only for symbols that matter.
+ * The pending record the host writes before this turn is what makes `pdf_page`
+ * visible to a session that is not otherwise a reader conversation.
+ * @param {{ pdfPath?: string, bookTitle?: string, chapterTitle?: string, pageCount?: number }} input - the chapter and its PDF.
+ * @returns {string} the prompt.
+ */
+export function baseScanPrompt(input) {
+  const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
+  const path = typeof input.pdfPath === 'string' ? input.pdfPath : ''
+  const pages = Number.isFinite(input.pageCount) && input.pageCount > 0 ? input.pageCount : 0
+  const coverage = pages > 0 ? `全章共 ${pages} 页` : '先看第 1 页确认总页数'
+  const what = title === '' ? '这一章' : `《${title}》`
+  return `请快速浏览${what}。${coverage}，这一章是扫描件。前缀任务只是**快速浏览**：明白这一章大概讲什么、每一节在哪些页、关键定义/定理编号在哪；不要逐页精读，不要抄公式，不要写讲解。\n请用 pdf_page 看页：detail 必须是 "scan"（低清，一次最多 8 页）；**最多调用 2 次、总共最多 16 页**；先看第 1-2 页的目录/节标题，第二次看第 3-10 页（或按目录挑 8 页）。后面的节看不清就按目录/编号推断并标「未核实」，不要为了补页再看第三次。不要用 detail "read"，不要查文字层，不要用 pwsh/read/grep 查工具或源码，不要读 AGENTS.md。\n看完立刻把**章节地图**作为最后一条回复直接输出（Markdown，**≤800 字**；每节一行：节号/标题 → 页码范围 + 关键概念/定理编号；不要写总览/长表；看不清的标「未核实」）。不要写文件，不要回复 READY，不要回答问题，不要输出摘要。\nPDF：${path}`
+}
+
+/**
  * The Agent composition every chapter session runs under.
  *
  * DSH composes an agent preset only when the Agent's creator mounts one:
@@ -138,16 +216,29 @@ export async function attachToWorkspace(registry, directory, sessionId) {
  *   createMessage: (text: string) => object, newId: () => string,
  *   archive?: (id: string) => Promise<void>, bookTitle?: string, chapterTitle?: string,
  *   agentOptions: { provider: string, model: string },
+ *   scan?: boolean, pdfPath?: string, pageCount?: number,
+ *   pending?: { put: Function, remove: Function },
  * }} options - the services, the chapter identity and the model the base runs on.
+ *   `scan` reads the PDF pages through `pdf_page` instead of the extracted text;
+ *   it writes a temporary pending record so that tool is visible to the hidden
+ *   base session.
  *   Rejects with `no-model` when no selection is given and with `base-failed` /
  *   `no-boundary` when the read turn did not complete, so a broken base is never recorded.
- * @returns {Promise<{ manifest: object, created: boolean, sessionId: string }>} the map and the base id.
+ * @returns {Promise<{ manifest: object, created: boolean, sessionId: string, mapText?: string }>} the map, the base id and a scan's quick-browse map.
  */
 export async function ensureBaseSession(options) {
   const { agents, libraryDir, book, code, pdf } = options
   const existing = await readChapterSessions(libraryDir, book, code)
-  if (existing !== null && !chapterSessionsStale(existing, pdf)) {
-    return { manifest: existing, created: false, sessionId: existing.base.id }
+  // A scan base is only reusable when it was created by this quick-browse
+  // path; an older full-read base has no map and must be rebuilt once.
+  const reusableScan = options.scan !== true || (existing !== null && existing.scan === true && typeof existing.scanText === 'string')
+  if (existing !== null && !chapterSessionsStale(existing, pdf) && reusableScan) {
+    return {
+      manifest: existing,
+      created: false,
+      sessionId: existing.base.id,
+      mapText: typeof existing.scanText === 'string' ? existing.scanText : '',
+    }
   }
   if (existing !== null) await staleChapterSessions(libraryDir, book, code)
   const agentOptions = options.agentOptions
@@ -159,6 +250,14 @@ export async function ensureBaseSession(options) {
     throw Object.assign(new Error('基础会话缺少默认模型（provider/model）'), { code: 'no-model' })
   }
   const composition = await chapterComposition(options.presets)
+  const baseSetup = composition === null
+    ? undefined
+    : async agentCtx => {
+      await composition.setup(agentCtx)
+      // The base has exactly one job; without this it wanders into the
+      // workspace instructions and the plugin source (T-20261206-36).
+      restrictBaseTools(agentCtx, options.scan === true ? ['pdf_page'] : ['read'])
+    }
   const id = options.newId()
   const handle = await agents.create({
     sessionId: id,
@@ -167,7 +266,7 @@ export async function ensureBaseSession(options) {
       ...(composition === null ? {} : { agentPreset: composition.agentPreset }),
     },
     agentOptions,
-    ...(composition === null ? {} : { setup: composition.setup }),
+    ...(baseSetup === undefined ? {} : { setup: baseSetup }),
   })
   const agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
   const archive = typeof options.archive === 'function'
@@ -185,12 +284,43 @@ export async function ensureBaseSession(options) {
       // Already gone.
     }
   }
-  const prompt = baseReadPrompt({ textPath: options.textPath ?? chapterTextPath(libraryDir, book, code), bookTitle: options.bookTitle, chapterTitle: options.chapterTitle })
-  agent.followup(options.createMessage(prompt))
-  await agent.whenIdle()
+  const prompt = options.scan === true
+    ? baseScanPrompt({
+      pdfPath: options.pdfPath,
+      bookTitle: options.bookTitle,
+      chapterTitle: options.chapterTitle,
+      pageCount: options.pageCount,
+    })
+    : baseReadPrompt({ textPath: options.textPath ?? chapterTextPath(libraryDir, book, code), bookTitle: options.bookTitle, chapterTitle: options.chapterTitle })
+  // `pdf_page` only exists for sessions that resolve to a chapter. A hidden base
+  // session has no title yet, so a temporary pending record binds it to this
+  // chapter for the turn; it is removed before the base is archived.
+  let boundPending = false
+  if (options.scan === true && options.pending !== undefined && typeof options.pending.put === 'function') {
+    await options.pending.put(id, {
+      title: `[${book} ${code}] 通读`,
+      bookId: book,
+      code,
+      mode: 'qa',
+    })
+    boundPending = true
+  }
+  try {
+    agent.followup(options.createMessage(prompt))
+    await agent.whenIdle()
+  } finally {
+    if (boundPending) {
+      try {
+        await options.pending.remove(id)
+      } catch {
+        // A stale pending record is harmless; the chapter row ignores archived sessions.
+      }
+    }
+  }
   const boundary = agents.turnBoundaryOf(agent.session ?? agent)
   let atSeq = options.atSeqOf(boundary)
   let failure = ''
+  let mapText = ''
   // `lastStepBoundary` can end a step rather than the turn; a branch may only
   // fork at a closed turn, so prefer the log's last `turn/end` when readable.
   // That same event says whether the read happened: a turn that did not complete
@@ -212,6 +342,28 @@ export async function ensureBaseSession(options) {
         const opened = events.some(event => event.type === 'tool/result'
           && (event.data === null || event.data === undefined || event.data.error === undefined))
         if (failure === '' && !opened) failure = '基础会话没有读取章节文件'
+        if (options.scan === true && failure === '') {
+          // The scan base's only deliverable is the last non-empty assistant
+          // text: the quick-browse map. A READY-only answer is a failure.
+          for (let index = events.length - 1; index >= 0; index -= 1) {
+            const event = events[index]
+            if (event === null || typeof event !== 'object' || event.type !== 'assistant/message') continue
+            const content = event.data !== null && typeof event.data === 'object' && event.data.message !== null
+              && typeof event.data.message === 'object' && Array.isArray(event.data.message.content)
+              ? event.data.message.content
+              : []
+            const text = content
+              .filter(block => block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string')
+              .map(block => block.text)
+              .join('\n')
+              .trim()
+            if (text !== '') {
+              mapText = text
+              break
+            }
+          }
+          if (mapText === '' || /^READY[.!]?$/iu.test(mapText)) failure = '基础会话没有写出章节地图'
+        }
       }
     } catch {
       // Keep the boundary value; the branch step will reject an open turn.
@@ -226,29 +378,273 @@ export async function ensureBaseSession(options) {
     await dispose()
     throw Object.assign(new Error('基础会话没有可用的轮次边界'), { code: 'no-boundary' })
   }
-  const manifest = withBaseSession(null, { id, atSeq }, pdf)
+  const baseMap = withBaseSession(null, { id, atSeq }, pdf)
+  const manifest = options.scan === true
+    ? { ...baseMap, scan: true, scanText: mapText }
+    : baseMap
   await writeChapterSessions(libraryDir, book, code, manifest)
   if (archive !== null) await archive(id)
   await dispose()
-  return { manifest, created: true, sessionId: id }
+  return { manifest, created: true, sessionId: id, mapText }
+}
+
+const BRIEF_SECTION = {
+  name: 'pdfdesk:chapter-brief',
+  order: 500,
+  // The section now carries the literal chapter text; `{{…}}` in LaTeX must
+  // not be resolved as prompt variables. This also keeps the small T-22 brief
+  // safe when a path or title happens to contain braces.
+  interpolate: false,
+  retirement: '本期章节说明不再适用。',
 }
 
 /**
- * The session one mode should talk in: its existing branch, or a fresh seeded
- * fork of the base at the recorded boundary.
+ * The system-prompt service for one context, or undefined. Cordis throws when a
+ * context accesses a service it does not expose, so an optional service must be
+ * read through `ctx.get`, never `ctx.<name>`.
+ * @param {object} ctx - the agent or plugin context.
+ * @returns {object | undefined} the service.
+ */
+function promptService(ctx) {
+  if (ctx === null || typeof ctx !== 'object' || typeof ctx.get !== 'function') return undefined
+  try {
+    return ctx.get('systemPrompt')
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Restrict a hidden base session to the tools its one job needs.
+ *
+ * The base used to see the full preset (pwsh, grep, read, …) and, with the
+ * workspace AGENTS.md in context, spent minutes reading the plugin source
+ * instead of the chapter (3m45s for a 40-page scan). The restriction is scoped
+ * to the agent's context; the branch still gets the whole preset.
+ * @param {object} agentCtx - the agent setup context.
+ * @param {string[]} allow - global tool names the base may call.
+ * @returns {void}
+ */
+function restrictBaseTools(agentCtx, allow) {
+  if (agentCtx === null || typeof agentCtx !== 'object' || typeof agentCtx.get !== 'function') return
+  let tools
+  try {
+    tools = agentCtx.get('tools')
+  } catch {
+    return
+  }
+  if (tools === null || tools === undefined || typeof tools.restrict !== 'function') return
+  try {
+    tools.restrict({ allow })
+  } catch {
+    // A host without scoped restrictions keeps the prompt-only guard.
+  }
+}
+
+/**
+ * The section registration object for one brief. The text callback is stable
+ * per setup so assembly sees the same commit across turns.
+ * @param {string} text - the trimmed brief.
+ * @returns {object} the `systemPrompt.section` config.
+ */
+function briefSection(text) {
+  return { ...BRIEF_SECTION, text: () => text }
+}
+
+/**
+ * Register the brief on an already-live branch agent. Existing branches were
+ * created before the section existed; when the session is open, this upgrades
+ * it in place. A branch that is not live is reported as not applied, so the
+ * caller can fall back to the old composer draft.
+ * @param {object} agents - the agent service.
+ * @param {string} sessionId - the branch session id.
+ * @param {string} brief - the chapter instructions.
+ * @returns {boolean} whether a live agent received the section.
+ */
+function applyBriefToAgent(agents, sessionId, brief) {
+  const text = typeof brief === 'string' ? brief.trim() : ''
+  if (text === '' || agents === null || typeof agents !== 'object' || typeof agents.get !== 'function') return false
+  const agent = agents.get(sessionId)
+  const prompt = agent !== null && agent !== undefined ? promptService(agent.ctx) : undefined
+  if (prompt === undefined || prompt === null || typeof prompt.section !== 'function') return false
+  try {
+    prompt.section(briefSection(text))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Wrap the preset composition with the chapter's operating brief, registered as
+ * a session-scoped system-prompt section. The brief used to be pasted into the
+ * composer as a user draft; a section keeps the input box empty while the model
+ * still receives the paths and reading rules. Compositions without the system
+ * prompt service (SDK / headless) simply skip it.
+ * @param {object | null} composition - the preset composition, or null.
+ * @param {string} brief - the chapter instructions.
+ * @param {{ applied?: boolean }} [outcome] - receives whether the section landed.
+ * @returns {((agentCtx: object) => Promise<void>) | undefined} the setup callback.
+ */
+export function branchSetup(composition, brief, outcome) {
+  const text = typeof brief === 'string' ? brief.trim() : ''
+  if (composition === null && text === '') return undefined
+  if (outcome !== undefined) outcome.applied = false
+  return async agentCtx => {
+    if (composition !== null && typeof composition.setup === 'function') await composition.setup(agentCtx)
+    if (text === '' || agentCtx === null || typeof agentCtx !== 'object') return
+    const prompt = promptService(agentCtx)
+    if (prompt === undefined || prompt === null || typeof prompt.section !== 'function') return
+    try {
+      prompt.section(briefSection(text))
+      if (outcome !== undefined) outcome.applied = true
+    } catch {
+      // The branch still works without the section; the caller keeps the draft.
+    }
+  }
+}
+
+/**
+ * The fatal error a branch has already recorded, when it can never answer.
+ * A branch created without a model selection (the fresh `isSeeded:false` path
+ * before T-20261206-34's `agentOptions` fix) has its first turn end with
+ * `has no provider/model`; returning that session on every later click would
+ * keep the mode permanently broken. A branch whose log cannot be read is not
+ * declared broken.
+ * @param {object | undefined} sessionQuery - the session reader.
+ * @param {string} sessionId - the branch session.
+ * @returns {Promise<string>} the fatal message, or '' when the branch is usable.
+ */
+async function branchFatalError(sessionQuery, sessionId) {
+  if (sessionQuery === undefined || sessionQuery === null || typeof sessionQuery.readSession !== 'function') return ''
+  try {
+    const snapshot = await sessionQuery.readSession(sessionId)
+    const events = Array.isArray(snapshot.events) ? snapshot.events : []
+    for (const event of events) {
+      if (event.type !== 'turn/end' || turnEndKind(event) !== 'error') continue
+      const message = turnEndMessage(event)
+      if (/no provider\/model/iu.test(message)) return message
+    }
+  } catch {
+    // Unreadable is not broken; keep the existing branch.
+  }
+  return ''
+}
+
+/**
+ * The session one mode should talk in: its existing branch, a fresh seeded
+ * fork of the base at the recorded boundary, or — when `section` is requested —
+ * a fresh branch whose whole chapter rides in a hidden session-scoped system
+ * section (no inherited READY turn to render).
  * @param {{ agents: object, sessionQuery: object, workspace?: object, presets?: object,
  *   libraryDir: string, book: string, code: string,
- *   cwd: string, manifest: object, mode: string, newId: () => string }} options - the services and the chapter map.
- * @returns {Promise<{ manifest: object, sessionId: string, created: boolean }>} the selected branch.
+ *   cwd: string, manifest: object, mode: string, brief?: string,
+ *   chapterText?: string, scan?: boolean, scanMap?: string,
+ *   section?: boolean, agentOptions?: object,
+ *   newId: () => string }} options - the services and the chapter map.
+ *   `scan` puts the base's quick-browse map into a fresh no-seed branch, so the
+ *   scan prefix is fast and the READY turn never enters the conversation.
+ *   `agentOptions` is required for a fresh (non-seeded) branch: a seeded prefix
+ *   carried the base's request header and model selection, but a fresh branch
+ *   has neither, so the first turn fails with `no provider/model` unless the
+ *   caller supplies the same route the base used.
+ * @returns {Promise<{ manifest: object, sessionId: string, created: boolean, briefApplied: boolean }>} the selected branch.
  */
 export async function ensureBranchSession(options) {
-  const { agents, sessionQuery, libraryDir, book, code, manifest, mode } = options
+  const { agents, sessionQuery, libraryDir, book, code, mode } = options
+  let manifest = options.manifest
   if (!SESSION_MODES.includes(mode)) throw Object.assign(new Error(`未知模式：${mode}`), { code: 'bad-mode' })
   if (manifest === null || typeof manifest !== 'object' || typeof manifest.base !== 'object' || manifest.base === null) {
     throw Object.assign(new Error('本章还没有基础会话'), { code: 'no-base' })
   }
+  const sectionText = options.scan === true
+    ? scanSectionText(options.brief, options.scanMap)
+    : chapterSectionText(options.brief, options.chapterText)
+  const agentOptions = options.agentOptions !== null && typeof options.agentOptions === 'object'
+    && typeof options.agentOptions.provider === 'string' && options.agentOptions.provider !== ''
+    && typeof options.agentOptions.model === 'string' && options.agentOptions.model !== ''
+    ? options.agentOptions
+    : null
   const existing = branchSessionId(manifest, mode)
-  if (existing !== '') return { manifest, sessionId: existing, created: false }
+  if (existing !== '') {
+    const fatal = await branchFatalError(sessionQuery, existing)
+    const sectionBranch = manifest.sections !== null && typeof manifest.sections === 'object'
+      && manifest.sections[mode] === true
+    // A scan branch created before the map path inherited the base's READY
+    // turn; the first scan click after this upgrade replaces it with a clean
+    // no-seed map branch. Old branches still forever if we reused them.
+    const needsScanRebuild = options.scan === true && !sectionBranch
+    if (fatal === '' && !needsScanRebuild) {
+      // A branch created by the section path already carries the section text;
+      // an older seeded branch must keep the small brief, or the whole chapter
+      // would be duplicated on top of its inherited tool result.
+      const applied = applyBriefToAgent(agents, existing, sectionBranch ? sectionText : options.brief)
+      return { manifest, sessionId: existing, created: false, briefApplied: applied }
+    }
+    // The branch can never answer (e.g. it was created without a model before
+    // the agentOptions fix) or is an old scan seed. Archive it and drop the
+    // mapping so this click creates the right branch instead of reopening it.
+    if (options.workspace !== undefined && options.workspace !== null
+      && typeof options.workspace.archiveSession === 'function') {
+      try {
+        await options.workspace.archiveSession(existing, { stopActivity: true })
+      } catch {
+        // Archiving is cleanup; the new branch below is still better than reuse.
+      }
+    }
+    const branches = manifest.branches !== null && typeof manifest.branches === 'object' ? { ...manifest.branches } : {}
+    delete branches[mode]
+    const sections = manifest.sections !== null && typeof manifest.sections === 'object' ? { ...manifest.sections } : {}
+    delete sections[mode]
+    manifest = { ...manifest, branches, sections }
+    await writeChapterSessions(libraryDir, book, code, manifest)
+  }
+  if (options.section === true || options.scan === true) {
+    // The text/scan map is already on disk; no base turn is inherited, so the
+    // branch starts with no inherited history and Chat never shows the READY
+    // exchange. The model still sees the section through the hidden system text.
+    if (sectionText === '') {
+      throw Object.assign(new Error(options.scan === true ? '章节地图为空' : '章节全文为空'), { code: 'no-text' })
+    }
+    if (agentOptions === null) {
+      // A fresh branch has no inherited request header; refusing is better than
+      // creating a session whose first turn can only fail with no provider/model.
+      throw Object.assign(new Error('新分支缺少默认模型（provider/model）'), { code: 'no-model' })
+    }
+    const composition = await chapterComposition(options.presets)
+    const outcome = { applied: false }
+    const setup = branchSetup(composition, sectionText, outcome)
+    const sessionId = options.newId()
+    await agents.create({
+      sessionId,
+      meta: {
+        cwd: options.cwd,
+        isSeeded: false,
+        ...(composition === null ? {} : { agentPreset: composition.agentPreset }),
+      },
+      // A fresh branch has no inherited request header, so the model selection
+      // must come from the caller; without it the first turn fails with
+      // `no provider/model` (session-2cf9e31c, Serre c08 导读).
+      ...(agentOptions === null ? {} : { agentOptions }),
+      ...(setup === undefined ? {} : { setup }),
+    })
+    await attachToWorkspace(options.workspace, options.cwd, sessionId)
+    const next = withBranchSession(manifest, mode, sessionId)
+    const marked = {
+      ...next,
+      sections: {
+        ...(next.sections !== null && typeof next.sections === 'object' ? next.sections : {}),
+        [mode]: true,
+      },
+    }
+    await writeChapterSessions(libraryDir, book, code, marked)
+    return {
+      manifest: marked,
+      sessionId,
+      created: true,
+      briefApplied: outcome.applied === true,
+    }
+  }
   const snapshot = await sessionQuery.readSession(manifest.base.id)
   // Fork through the base's last completed turn, never a step boundary.
   const events = Array.isArray(snapshot.events) ? snapshot.events : []
@@ -257,6 +653,8 @@ export async function ensureBranchSession(options) {
   const prefix = events.filter(event => Number(event.seq) <= boundary)
   if (prefix.length === 0) throw Object.assign(new Error('基础会话日志为空'), { code: 'no-seed' })
   const composition = await chapterComposition(options.presets)
+  const outcome = { applied: false }
+  const setup = branchSetup(composition, sectionText, outcome)
   const sessionId = options.newId()
   await agents.create({
     sessionId,
@@ -267,12 +665,18 @@ export async function ensureBranchSession(options) {
       isSeeded: true,
       ...(composition === null ? {} : { agentPreset: composition.agentPreset }),
     },
-    ...(composition === null ? {} : { setup: composition.setup }),
+    ...(agentOptions === null ? {} : { agentOptions }),
+    ...(setup === undefined ? {} : { setup }),
   })
   await attachToWorkspace(options.workspace, options.cwd, sessionId)
   const next = withBranchSession(manifest, mode, sessionId)
   await writeChapterSessions(libraryDir, book, code, next)
-  return { manifest: next, sessionId, created: true }
+  return {
+    manifest: next,
+    sessionId,
+    created: true,
+    briefApplied: outcome.applied === true,
+  }
 }
 
 /**

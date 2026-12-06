@@ -25,7 +25,7 @@ export const BACKUP_FORMAT = 1
 export const MAX_BACKUP_ENTRY_BYTES = 512 * 1024 * 1024
 
 /** Plugin-state files that travel with a backup (never credentials). */
-export const PLUGIN_STATE_FILES = ['libraries.json', 'state.json', 'pending.json', 'links.json', 'pressure.json', 'shelves.json', 'qa-persona.md']
+export const PLUGIN_STATE_FILES = ['libraries.json', 'state.json', 'pending.json', 'links.json', 'pressure.json', 'shelves.json', 'qa-persona.md', 'typeset.json']
 
 /**
  * Copy one path when it exists.

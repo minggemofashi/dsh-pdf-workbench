@@ -1871,3 +1871,40 @@
 - 报告：`docs/reviews/<ID>.md`（Round N）· `docs/tests/<ID>.md`（Round N）
 - 发布规模：patch / minor / major / 待定
 ```
+
+## 2026-12-06 新需求（用户已确认口径，待拆解 / 待排期）
+
+> 来源：用户 2026-12-06 会话中的明确指令；**本轮只记录，未开工**。
+> 状态列由 programmer 按实际推进更新；拆解、优先级与验收口径仍归队长 / 用户。
+
+| ID | 优先级 | 执行单元 | 影响范围 | 验收来源 | 依赖 | 承接角色 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| T-20261206-20 | P1 | 覆盖翻译：整页译文盖住原文，只按页码对齐，仅阅读时显示（不导出） | `src/client/features/reader/{reader,side,overlay}.js`；translated / overlay 产物的页数判定 | 用户 2026-12-06：「整页译文盖住原文」「只要页码」「只阅读时显示」「主栏和右栏都要」 | 先确认译文 PDF 与原文页数不一致时怎么提示 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-21 | P1 | 翻译入口重组：主栏「叠加」改叫「打开翻译」，下分「框选翻译 / 覆盖翻译」，双语一并纳入；**右栏的框选翻译按钮不变** | `src/client/features/reader/chrome.js`、`reader.js` 工具条、`locale/*.json` | 用户 2026-12-06：「现在的名字还是有点模糊」「双语翻译也统筹进去」「右侧工具条的框选翻译按钮不用变」 | T-20261206-20 的覆盖能力 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-22 | P2 | 会话操作说明改由「角色卡」承载：输入框只剩「请输入你的问题」，且不降质 | `src/host/base-session.js` 的 `chapterComposition`、`src/client/features/sessions/create.js` 的种子注入 | 用户 2026-12-06：「不能存前缀里，那样太粗糙」「模仿角色卡那样」 | T-34 已把新分支改成「无 seed + 全文 system 段」；guide 白名单已修。**概率论 c02 是扫描件、文字层坏（quality=low），不能用来验干净前缀；改用 Serre表示论 c02** | programmer | 待用户验收（T-34，需重启；概率论 c02 会回退并提示） |
+| T-20261206-23 | P2 | LaTeX 定位落文档：一键安装包不含 TeX；没有 TeX 也能用（Typst 档）；TeX 只提升输出质量 | `docs/PREFLIGHT.md`、`tools/规范/04_习题PDF格式.md` | 用户 2026-12-06：「latex 部分本来就是高级功能，没必要加在一键安装包里」 | 无 | programmer | 待用户验收（文档已改，无代码） |
+| T-20261206-24 | P1 | 建共享前缀时给进度提示：转圈 + 「正在等待建立本章会话前缀（每章只需建立一次，可以省钱）」 | `src/client/features/sessions/create.js` 的 `ensureSharedBranch` 调用处、`locale/*.json` | 用户 2026-12-06：「这个过程要有提示…来个经典的转圈，这样不会干等」 | 无 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-25 | P2 | 分支会话不显示「通读本章全文 / READY」那轮前缀 | `src/host/base-session.js` 的 `seed` 构建；依赖宿主是否支持隐藏 seeded 事件 | 用户 2026-12-06：「我只是希望它不要显示出来」 | 已查：DSH 聊天 UI 固定显示继承历史（仅加分隔线），换回 `sessions.fork` 同样不隐藏；无公开隐藏 API。**T-34 文字层正常的新分支不 seed，READY 不再显示**；T-36 扫描分支改为无 seed 章节地图后也不再显示 READY；旧 seed 分支不迁移 | programmer | 待用户验收（文字/扫描的新分支都不显示；旧分支仍显示） |
+| T-20261206-26 | P1 | 翻译入口第二轮反馈：下拉不再右下角弹出、覆盖不改变缩放、章节译文行显示「已有xx译文」、语言选择器用语言名 | `src/client/shared/kit.js`、`reader/{reader,side}.js`、`features/env/diagnostics.js`、`src/host/{translate-job.js,routes/translation.js}`、`locale` | 用户 2026-12-06：「点击打开翻译后会在右下角跳一个弹窗」「会改变当前缩放大小」「显示应一个（已有xx译文即可）」「选语言功能也应该选语言」 | T-20261206-20/21 已落地 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-27 | P1 | 产物追溯补充图片与 Office 格式（旧 PNG 不再进「来源未记录」） | `src/host/trace-products.js`、`test/trace-products.test.mjs` | 用户 2026-12-06：「似乎有一些格式的产物不会被追溯？需要严查」；实测 c06_logic.png 由 pwsh 调用写出但旧规则只认 pdf/md | 无 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-28 | P1 | 产物区按来源会话折叠：默认隐藏产物，点开才显示 | `src/client/features/artifacts/artifacts.js`、`src/client/app/theme.js` | 用户 2026-12-06：「每一个会话底下应当可以折叠隐藏这些产物，默认应当就是隐藏」 | 无 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-29 | P1 | 译文改状态胶囊：胶囊「已有译文」→ 菜单（显示语言）→ 打开/删除 | `src/client/features/env/diagnostics.js`、`src/client/shared/locale.js`、`src/client/app/theme.js` | 用户 2026-12-06：「译文应当类似状态…单独给一条太空洞改成小胶囊」 | T-20261206-26 的译文状态 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-30 | P1 | 第五轮返修：译文菜单随滚动关闭、旧译文识别语言、产物会话行整行展开（去模式芯片/下划线） | `src/client/features/env/diagnostics.js`、`src/client/features/artifacts/artifacts.js`、`src/client/app/theme.js`、`src/client/shared/locale.js`、`src/host/routes/translation.js` | 用户 2026-12-06：「菜单会跟着下滑」「简体中文属性没体现」「下划线误导，点击应当展开」「一个会话一条」 | T-20261206-29 | programmer | 待用户验收（已实现，需重启手测） |
+| T-20261206-32 | P1 | 无文本/坏文字层章（扫描件）点导读/答疑无任何「建前缀」反馈，且每次尝试留下一条空会话 | `src/client/features/sessions/create.js`（no-text/bad-text 分支）、`src/host/routes/chapter.js`、`src/host/chapter-text.js` | 用户 2026-12-06 晚：「这次连建前缀的过程都没了」；notices 18:43 两条 `基础物理下 c01 … 没有可提取的文本`；两个空会话 `ef96531c`/`81089e0d` | T-20261206-33 已修；T-34 已改为扫描件走 `pdf_page` 通读前缀，不再回退；失败时仍有可见提示；空会话复用/清理待做 | programmer | 大部分完成（扫描件前缀已实现，空会话清理待做） |
+| T-20261206-33 | P2 | `base-session` 失败日志从不落盘：catch 里引用了 try 内的 `book/code/mode`（块级作用域），ReferenceError 被内层 catch 吞掉 | `src/host/routes/chapter.js` 的 base-session catch | 本轮排查时 `~/.dsh/pdfdesk/base-session-errors.log` 始终不存在；代码审阅确认作用域错误 | 无 | programmer | 待用户验收（需重启） |
+| T-20261206-34 | P1 | 新分支载体：文字层正常走「无 seed 全文 system 段」；扫描件走「pdf_page 通读」前缀；补 agentOptions、修坏分支回收 | `src/host/base-session.js`、`src/host/routes/chapter.js`、`src/host/chapter-text.js`、`src/host/text-tool.js`、`src/client/features/sessions/{index,create}.js`、`test/branch-brief.test.mjs` | 用户 2026-12-06 晚：扫描件也要存前缀，方法是通读全文；T-25「READY 不要显示」+ T-22「输入框留空」；`session-2cf9e31c` 暴露无 seed 分支缺模型 | T-33；T-31 | programmer | 待用户验收（需重启；文字层用 Serre，扫描件用概率论/基础物理） |
+| T-20261206-35 | P1 | 拆书角色卡泄漏到章节会话：拆书段改为「库内 cwd + 首条用户消息是拆书提示」双条件 | `src/host/split-role.js`、`test/split-role.test.mjs` | 用户 2026-12-06 晚：Serre c08 导读模型自称拆书员 | T-20261206-15 | programmer | 待用户验收（需重启） |
+| T-20261206-36 | P1 | 扫描前缀改为「30 秒快速浏览（2 次/16 页/800 字）→ 章节地图 → 无 seed 分支」；base 限制工具、cwd 避开书库 AGENTS.md、旧扫描分支重建 | `src/host/base-session.js`、`src/host/routes/chapter.js`、`test/branch-brief.test.mjs` | 用户 2026-12-06 晚：前缀等 3m45s 太久；前缀应快速浏览做定位（30s）；READY 又出现 | T-20261206-34 | programmer | 待用户验收（需重启；扫描件 c05/概率论） |
+
+### 口径补充（2026-12-06 追问后确认）
+
+- **T-20 页数不一致**：沿用双语模式现有的按页判定——译文本来就是按页生成的，页数不会不一致；不要新造一套兜底，覆盖模式复用现有判定与提示。
+- **T-21 入口形态**：工具条上**一个按钮 + 下拉菜单**。主栏 PDF 页三项「框选翻译 / 覆盖翻译 / 双语对照」；**右侧预览只有两项**「框选翻译 / 覆盖翻译」（右侧不提供双语）。
+- **T-24 进度提示**：用**弹窗**（符合 `pdfdesk-design-system`，要有高级感），不是行内占位或顶部条；文案含「正在等待建立本章会话前缀」＋「每一章的会话功能只需要建立一次，可以帮助省钱」＋转圈。
+- **T-25 线索**：`git log` 显示分支最早用 `sessions.fork(baseId, atSeq)`（commit 878d849），8361678 改成 `agents.create({ seed: 前缀, inheritedEventCount, meta.isSeeded })` 之后 READY 轮才出现在历史里；用户确认「以前也不会有这种显示」。先查当前 DSH 的 `sessions.fork` 是否还在、是否不显示继承轮次；若在，评估换回 fork（注意 8361678 换掉它可能另有原因：driver / 持久化）。
+- **T-22 角色卡载体**：推荐「注册插件自己的 agent preset」，理由与阻塞点见交接 §2.2；`qa-persona.md` 是全局的，会把每章内容串味，不采用。
+
+### 2026-12-06 宿主能力核查（programmer，只读查源码，未改代码）
+
+- **T-22 可行**：`agents.create({ setup })` 在会话发布前调用 `setup(agent.ctx, agent)`（`dsh-agent-loop` 的 `initializeAgent`），而 `agentCtx.systemPrompt.section({ name, text: () => ... })` 支持**动态文本**回调（`dsh-system-prompt` README「Contribute a prompt section」）。因此可在建分支时按「书/章/模式」闭包注入每章说明，不必把内容塞进输入框草稿；`resume` 后依赖已提交的 system message 保留。工作量：撤 6 个客户端注入点 + 说明文本搬到 Host 侧组织，属独立大单元，建议排在 T-20/21 之后。
+- **T-25 不可行（按现有 DSH）**：分叉/种子会话的继承消息**照常显示**——`dsh-client-ui-chat` README 明确在最后一个 `session/end-seed { inherited: true }` 处显示「以上为继承的历史消息」分隔线；`sessions.fork` 与现有 `agents.create({ seed })` 用同一个继承标记（`dsh-session/lib/types/fork.js` 与 Session 构造器自动补 marker），换回 fork 也藏不掉 READY 轮；没有公开 API 能隐藏聊天消息。若要「不显示」，只能改前缀设计（例如不 seed 通读轮、改为系统提示按需读章），属产品级取舍，待用户拍板。

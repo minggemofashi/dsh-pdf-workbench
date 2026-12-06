@@ -43,9 +43,15 @@ const logs = {
     call(1, 5000, 'pwsh', { command: 'pdfkit.py render /库/产物/书/c18/产物甲.pdf' }),
     call(2, 5100, 'pwsh', { command: 'pdfkit.py render /库/产物/书/c18/作业 10_解析版.pdf' }),
     chat(3, 5200, '这是 别的.pdf 的说明，不是证据。'),
+    // An image copied by a shell call: the file-name rule must know every kind
+    // the chapter list shows, not only PDF/Markdown.
+    call(4, 5300, 'pwsh', { command: "Copy-Item /tmp/rendered.png 'D:\\库\\产物\\书\\c18\\c18_logic.png'" }),
+    // A longer CJK name that merely ends with the stem is not this product.
+    call(5, 5400, 'pwsh', { command: 'render /库/产物/书/c18/总结逻辑图.pdf' }),
   ] },
   's-late': { events: [
     call(1, 4000, 'pwsh', { command: 'render /库/产物/书/c18/产物甲.pdf' }),
+    call(2, 4100, 'pwsh', { command: 'convert /库/产物/书/c18/报告.docx' }),
   ] },
 }
 
@@ -63,7 +69,7 @@ const root = await mkdtemp(join(tmpdir(), 'pdfdesk-trace-'))
 try {
   const rows = await traceProducts({
     sessionIds: ['s-extract', 's-qa', 's-late'],
-    stems: ['产物甲', '作业 10_解析版', '别的', '无主'],
+    stems: ['产物甲', '作业 10_解析版', '别的', '无主', 'c18_logic', '报告', '逻辑图'],
     readSession,
     titleOf,
   })
@@ -73,18 +79,21 @@ try {
   ok('a file name in a tool call is evidence', byStem.get('作业 10_解析版').sessionId === 's-qa', byStem.get('作业 10_解析版'))
   ok('chat text is not evidence', byStem.get('别的') === undefined)
   ok('a product nobody mentions stays unknown', byStem.get('无主') === undefined)
+  ok('an image name in a shell call is evidence', byStem.get('c18_logic')?.sessionId === 's-qa', byStem.get('c18_logic'))
+  ok('an Office document name is evidence', byStem.get('报告')?.sessionId === 's-late', byStem.get('报告'))
+  ok('a longer name ending with the stem is not this product', byStem.get('逻辑图') === undefined, byStem.get('逻辑图'))
 
   const tracked = await traceAndRecord({
     libraryDir: root,
     book: '书',
     code: 'c18',
     sessionIds: ['s-extract', 's-qa', 's-late'],
-    files: [{ name: '产物甲.pdf' }, { name: '产物甲.md' }, { name: '作业 10_解析版.pdf' }],
+    files: [{ name: '产物甲.pdf' }, { name: '产物甲.md' }, { name: '作业 10_解析版.pdf' }, { name: 'c18_logic.png' }, { name: '报告.docx' }],
     records: {},
     readSession,
     titleOf,
   })
-  ok('one trace pass records every product it matched', tracked.traced === 2 && tracked.checked === 2, tracked)
+  ok('one trace pass records every product it matched', tracked.traced === 4 && tracked.checked === 4, tracked)
   const stored = await readProducts(root, '书', 'c18')
   ok('the recovered rows are persisted', stored.products['产物甲'] !== undefined && stored.products['产物甲'].sessionId === 's-extract')
   ok('a recovered row keeps the file time, not the trace time', stored.products['产物甲'].createdAt === 2000, stored.products['产物甲'])

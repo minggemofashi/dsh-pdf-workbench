@@ -24,6 +24,24 @@ const MAX_SESSIONS = 40
 const MIN_STEM = 2
 
 /**
+ * Every file kind the chapter list shows. A tool naming the stem with any of
+ * these extensions is evidence; the old rule only knew `.pdf`/`.md`, so images
+ * and Office documents copied by a shell call stayed "source unknown".
+ */
+const PRODUCT_EXTENSIONS = ['pdf', 'md', 'markdown', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']
+
+/**
+ * One file mention with a real boundary on both sides: `c18_logic` must not
+ * match `c18_logic_v2.png`, and `逻辑图` must not match `总结逻辑图.pdf`.
+ * @param {string} stem - the product stem.
+ * @returns {RegExp} the matcher.
+ */
+function fileMention(stem) {
+  const escaped = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?:^|[\\\\/\\s"'(（])${escaped}\\.(?:${PRODUCT_EXTENSIONS.join('|')})(?![\\w])`, 'i')
+}
+
+/**
  * One tool event as searchable text.
  * @param {object} event - a stored session event.
  * @returns {string} the arguments or result payload.
@@ -57,7 +75,7 @@ function scoreOf(event, stem) {
       // A malformed call cannot be evidence.
     }
   }
-  if (text.includes(`${stem}.pdf`) || text.includes(`${stem}.md`)) return 2
+  if (fileMention(stem).test(text)) return 2
   return 0
 }
 

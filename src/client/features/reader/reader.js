@@ -434,6 +434,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const isSettling = useCallback(() => switchingMode.current || Date.now() < jumpingUntil.current, [])
       const visibleTimer = useRef(null)
       const [dual, setDual] = useState(false)
+      // "Cover" paints the whole translated page over the original: same page
+      // number, no block alignment, display only. One writer (setTranslationMode
+      // below) keeps cover / overlay / dual mutually exclusive.
+      const [cover, setCover] = useState(false)
+      // The translated file has its own page geometry: a pan taken from the
+      // original page no longer applies once it covers the stage.
+      useEffect(() => {
+        setInkPan({ x: 0, y: 0 })
+        setPlaneExpanded(0)
+      }, [cover])
       // Trackpad pinch arrives in Chromium as a wheel with ctrlKey set. The
       // browser would zoom the whole page; inside the page area it should zoom
       // the PDF instead, with the same feel as the +/- buttons.
@@ -686,7 +696,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         saveReaderPage(reader.bookId, reader.code, reader.page)
       }, [reader.bookId, reader.code, reader.page])
       useEffect(() => {
-        if (!dual && !overlay) {
+        if (!dual && !overlay && !cover) {
           overlaySource.current = ''
           setOverlayNote('')
           setOverlayBlocks([])
@@ -783,8 +793,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             if (!cancelled) {
               overlaySource.current = ''
               setOverlayNote(overlay ? format('overlayMissing') : '')
-              updateNote(format('translateFailed'), true)
+              updateNote(format(overlay || cover ? 'overlayMissing' : 'translateFailed'), true)
               setDual(false)
+              setCover(false)
             }
           }
         }
@@ -796,7 +807,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             held = null
           }
         }
-      }, [dual, overlay, reader.bookId, reader.code, docRev])
+      }, [dual, overlay, cover, reader.bookId, reader.code, docRev])
 
 
       // The layout record belongs to one page, so it is fetched on every turn —
@@ -2298,7 +2309,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               updateNote(doneNote(state))
               // One click for the whole chapter: open what the user would open
               // next anyway (they can turn it off in Settings → Data).
-              if (readPrefBool(TRANSLATE_AUTO_OVERLAY, true) && !overlay && !dual) {
+              if (readPrefBool(TRANSLATE_AUTO_OVERLAY, true) && !overlay && !dual && !cover) {
                 if (reader.mode !== 'single') props.onMode('single')
                 setDual(false)
                 setDualDoc(null)
@@ -2336,14 +2347,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (owns()) writeTranslationFacts(bookId, code, { translating: false })
         }
       }
-      // One "叠加" mode change: a single page, no bilingual column, then the
-      // overlay layer whose boxes reveal the translated page. The top button and
-      // the rail's mask tool both need that layer: the rail used to switch only
-      // the tool flag, so picking it mounted no pointer layer and no drag could
-      // start a box (T-09).
-      const toggleOverlay = () => {
+      // One writer for the three translation views: the box reveal ("框选"),
+      // the whole-page cover, and the bilingual columns. Only this function
+      // changes them, so two views can never be on at once.
+      const setTranslationMode = mode => {
         if (reader.variant === 'translated') return
-        if (!overlay && !hasTranslation) {
+        if (mode !== 'off' && !hasTranslation) {
           if (props.canTranslate !== true) {
             askTranslate()
             return
@@ -2354,14 +2363,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           }
           return
         }
-        if (reader.mode !== 'single') props.onMode('single')
-        if (dual) {
-          setDual(false)
-          setDualDoc(null)
-        }
+        if (mode === 'box' && reader.mode !== 'single') props.onMode('single')
+        setOverlay(mode === 'box')
+        setCover(mode === 'cover')
+        setDual(mode === 'dual')
+        // Each view loads its own second document (overlay layer vs whole-page
+        // translation): drop the held one and let the loader fetch the right file.
+        setDualDoc(null)
         setTimeout(bumpViewer, 80)
-        setOverlay(value => !value)
       }
+      // The overlay rail tool still toggles: picking it on opens the box view.
+      const toggleOverlay = () => setTranslationMode(overlay ? 'off' : 'box')
       const label = reader.name === '' ? `${reader.fileName}.pdf` : reader.name
       const ready = reader.phase === 'ready'
       // The page this document can paint. The chapter's page stays the source of
@@ -2371,6 +2383,25 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // when that variant is open; its own count clamps the page it draws.
       const leftCount = reader.variant === 'translated' ? (dualDoc === null ? 0 : dualDoc.numPages || 0) : reader.count
       const leftPage = leftCount > 0 ? Math.min(reader.page, leftCount) : reader.page
+      // The cover paints the translated page at the same page number. Its own
+      // page count only clamps what can be drawn; reader.page stays the chapter's
+      // page, so switching back to the original restores the same position.
+      const coverCount = cover && dualDoc !== null ? (dualDoc.numPages || 0) : 0
+      const coverPage = coverCount > 0 ? Math.min(reader.page, coverCount) : reader.page
+      // What the stage paints: the original document, or the translated page on
+      // top of it in cover mode.
+      const stageDoc = cover && dualDoc !== null ? dualDoc : props.doc
+      const stagePage = cover ? coverPage : visiblePage
+      const stageCount = cover ? coverCount : reader.count
+      // The one translation dropdown: its current value and the re-pick toggle-off.
+      const translationMode = cover ? 'cover' : dual ? 'dual' : overlay ? 'box' : ''
+      const chooseTranslation = mode => setTranslationMode(translationMode === mode ? 'off' : mode)
+      // Cover cannot leave the translated file's last page: the chapter may have
+      // more pages than the translation (whole-page reflow).
+      const nextPage = () => {
+        if (cover && coverCount > 0 && reader.page >= coverCount) return
+        props.onNext()
+      }
       const sub = [reader.bookTitle, `${reader.code} ${reader.title}`].filter(item => typeof item === 'string' && item !== '').join(' · ')
       const modeOf = mode => reader.mode === mode
       // The block button is a toggle: pressed while the page still holds exactly
@@ -3095,7 +3126,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               h(KitInput, {
                 className: 'md-reader-page',
                 ref: pageInput,
-                type: 'number', min: 1, max: reader.count > 0 ? reader.count : undefined,
+                type: 'number', min: 1, max: stageCount > 0 ? stageCount : undefined,
                 value: pageText,
                 title: format('readerPageHint'),
                 'aria-label': format('readerPage'),
@@ -3107,12 +3138,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 },
                 onBlur: commitPage,
               }),
-              h('span', { className: 'md-reader-of' }, format('readerOf', { n: reader.count > 0 ? reader.count : '?' })),
+              h('span', { className: 'md-reader-of' }, format('readerOf', { n: stageCount > 0 ? stageCount : '?' })),
               h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
-                disabled: reader.count === 0 || reader.page >= reader.count,
+                disabled: stageCount === 0 || reader.page >= stageCount,
                 title: format('readerNext'), 'aria-label': format('readerNext'),
-                onClick: props.onNext,
+                onClick: nextPage,
               }, '›')
             ),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
@@ -3231,37 +3262,24 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               title: format('bookmarksHint'),
               onClick: () => { void props.onBookmarks() },
             }, format('bookmarksToggle')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small', 'aria-pressed': dual ? 'true' : 'false',
-              title: format('dualHint'),
-              onClick: () => {
-                if (!hasTranslation) {
-                  if (props.canTranslate !== true) {
-                    askTranslate()
-                    return
-                  }
-                  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-                    && window.confirm(format('dualNeedsTranslation'))) {
-                    void runTranslate()
-                  }
-                  return
-                }
-                setOverlay(false)
-                setTimeout(bumpViewer, 80)
-                setDual(value => {
-                  if (value) {
-                    setDualDoc(null)
-                    setOverlay(false)
-                  }
-                  return !value
-                })
-              },
-            }, format('dualToggle')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small', 'aria-pressed': overlay ? 'true' : 'false',
-              title: format('overlayHint'),
-              onClick: toggleOverlay,
-            }, format('overlayToggle')),
+            // One translation entry: box reveal / whole-page cover / bilingual.
+            // Picking the current one again turns it off; the rail's mask button
+            // stays the shortcut for the box view.
+            h(KitSelect, {
+              className: 'md-reader-lang md-reader-export',
+              value: translationMode,
+              disabled: reader.variant === 'translated',
+              local: true,
+              title: format('translateMenuHint'),
+              label: format('translateMenu'),
+              placeholder: format('translateMenu'),
+              options: [
+                { value: 'box', label: format('translateBox') },
+                { value: 'cover', label: format('translateCover') },
+                { value: 'dual', label: format('translateDual') },
+              ],
+              onChange: chooseTranslation,
+            }),
             overlay
               ? h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small md-blocks-toggle',
@@ -3293,6 +3311,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               value: translateTarget,
               title: format('translateHint'),
               label: format('translateFor'),
+              local: true,
               options: [
                 { value: 'zh', label: format('langZh') },
                 { value: 'en', label: format('langEn') },
@@ -3461,7 +3480,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               }, format('overlayRealign'))
               : null)
           : null,
-        dual && dualDoc === null
+        // Cover aligns by page number only: a translation whose page count
+        // differs was reflowed per page, so say what the user is looking at
+        // instead of letting the last pages silently disappear.
+        cover && coverCount > 0 && reader.count > 0 && coverCount !== reader.count
+          ? h('div', { className: 'md-reader-note md-reader-note-overlay', role: 'status' },
+            format('overlayReflow'))
+          : null,
+        (dual || cover) && dualDoc === null
           ? h('div', { className: 'md-reader-stage' },
             h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
           : dual && dualDoc !== null
@@ -3560,9 +3586,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               : h(PdfViewer, {
                 variant: 'stage',
                 mode: reader.mode,
-                doc: props.doc,
-                page: visiblePage,
-                count: reader.count,
+                doc: stageDoc,
+                page: stagePage,
+                count: stageCount,
                 scale: reader.scale,
                 fitScale: props.fitScale,
                 fitMode: props.fitMode,
@@ -3660,7 +3686,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             railTool('rect', 'shapeRect', 'M4 5h16v14H4z'),
             railTool('diamond', 'shapeDiamond', 'M12 3 21 12 12 21 3 12z'),
             railTool('ellipse', 'shapeEllipse', 'M12 5c5 0 8 3 8 7s-3 7-8 7-8-3-8-7 3-7 8-7z'),
-            railTool('mask', 'overlayToggle', 'M4 4h16v16H4zM8 4v16M16 4v16', overlayUnavailable, () => {
+            railTool('mask', 'translateBox', 'M4 4h16v16H4zM8 4v16M16 4v16', overlayUnavailable, () => {
               if (annotTool === 'mask') {
                 setAnnotTool('')
                 return

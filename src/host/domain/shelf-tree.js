@@ -320,6 +320,40 @@ export function chainOf(groups, group, hiddenLabel) {
 }
 
 /**
+ * The breadcrumb for a book whose shelf was not remembered.
+ *
+ * The workbench stores the open book but not the shelf it was opened from, so a
+ * restored position (open a conversation, come back) lost the shelf levels and
+ * with them the jump back. Membership is stored, so the trail is rebuilt from
+ * it: the hidden collection first, else the shallowest shelf that holds the
+ * book. A book on no shelf answers with the main shelf (an empty chain).
+ *
+ * @param {object} groups - a shelf document.
+ * @param {string} bookId - the open book.
+ * @param {string} hiddenLabel - localized name of the hidden collection.
+ * @returns {{ id: string, name: string }[]} root first; empty when the book sits on the main shelf.
+ */
+export function chainOfBook(groups, bookId, hiddenLabel) {
+  if (typeof bookId !== 'string' || bookId === '') return []
+  const doc = groups !== null && typeof groups === 'object' ? groups : {}
+  const hidden = Array.isArray(doc.hidden) ? doc.hidden : []
+  if (hidden.includes(bookId)) return chainOf(doc, 'hidden', hiddenLabel)
+  let best = null
+  let bestDepth = Number.POSITIVE_INFINITY
+  for (const shelf of shelvesOf(doc)) {
+    if (shelf === null || typeof shelf !== 'object') continue
+    if (!Array.isArray(shelf.books) || !shelf.books.includes(bookId)) continue
+    const depth = depthOf(doc, shelf.id)
+    // Document order breaks a tie, so the same book always shows one trail.
+    if (depth < bestDepth) {
+      best = shelf
+      bestDepth = depth
+    }
+  }
+  return best === null ? [] : chainOf(doc, best.id, hiddenLabel)
+}
+
+/**
  * Add one shelf, refusing to create a cycle, a second root with the same id, or
  * a nesting deeper than {@link MAX_DEPTH}.
  * @param {object} groups - a shelf document.
