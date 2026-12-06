@@ -334,3 +334,13 @@
 - 验证：`node scripts/build-client.mjs --out client.js` → 0（1714.4 KB）；`node test/client-build.test.mjs` → 0（16 checks）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` 零 diff（1425/1423）；`check-routes` → 0；`.dsh-scratch/check-keys.mjs` → 0（missing zh/en none）。
 - 风险：① 估时是实测均值，单次波动 ±10s，页数越多的章偏差越大（135 页的章预计 200s，实际可能更长）。② 页数只认文件名里的 `56-104` / `056-104` 这类范围；拆书时没带页码或手工改名的章会退回原句。③ 弹窗在 350ms 后才出现，缓存命中的章不会闪。④ 客户端改动需重启 DSH。
 - 用户可见：第一次点某章的导读/答疑、需要建前缀时，等待弹窗会写明这一章多少页、大约要等多少秒。
+
+## T-20261206-41 · 章节分支只带阅读要用的工具：40 个工具 / 38 KB schema → 9 个 / 6.6 KB
+
+- 入口：`src/host/base-session.js`（新增 `BRANCH_TOOL_ALLOW`、`restrictAgentTools`；`branchSetup` 在挂完 preset 后收紧工具表；`restrictBaseTools` 改为调用同一个收紧函数）；`test/branch-brief.test.mjs`。
+- 原因：交接文档 1.3。实测一个「[代数学基础 c03] 导读」分支的 `request/header`：**40 个工具，schema 合计 38,002 字符**。与阅读有关的只有 `pdf_page` 873 / `pdf_text` 501 / `pdf_find` 391 / `article_pdf` 907 / `concept_mark` 760 与 `figure_render` 719；其余是 `pwsh` 3495、`workflow` 3389、`plugin_manager` 2691、`schedule_*` 4719、`subagent*` 5306、goals 1731、jobs 1153、`web_*` 566、`music_control` 990 等，**每个分支回合都随请求重发**。同一分支的 system 提示 9,868 字符：DSH 通用说明 6,214、PDF 段落 1,261、章节地图 2,073、身份+音乐 317。用户 2026-12-06 已关掉音乐插件，音乐那段与 `music_control` schema 不再出现。
+- 改法：`branchSetup` 在 preset 挂载后调用 `tools.restrict({ allow: BRANCH_TOOL_ALLOW })`，作用域只限该 agent（与 base 的 `restrictBaseTools` 共用 `restrictAgentTools`，其他会话不受影响）。白名单 9 个：`article_pdf`、`concept_mark`、`edit`、`figure_render`、`pdf_find`、`pdf_page`、`pdf_text`、`read`、`write`。preset-free 的 SDK / headless 分支不收紧。白名单依据是插件自己的 prompt 用到的工具（`pdf_*`、`article_pdf`、`concept_mark`、答疑配图的 `figure_render`）加上产物会话可能用到的读/写/编辑；`pwsh` 不在内——插件明确规定不许用 pwsh 打开 PDF，排版走 `article_pdf`。
+- 契约：无路由 / locale / 存储变化；新增导出常量 `BRANCH_TOOL_ALLOW`（模块内契约，测试据此断言）；`arch-snapshot` 零 diff。
+- 验证：`node test/branch-brief.test.mjs` → 0（**71 checks**，新增 6 条：收紧只调用一次、携带导出白名单、保留章节工具、保留 `figure_render` 与文件工具、剔除部署工具、preset-free 分支不收紧）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`node --check src/host/base-session.js` → 0；`arch-snapshot` / `check-routes` → 0。
+- 风险：① 白名单漏工具会让某个模式少能力；已按插件 prompt 的引用挑过，真机发现要用别的再加。② `tools.restrict` 只动工具表、不动 system 提示：DSH 通用说明那 6.2 KB 还在，里面还写着「用 glob / web_search / subagent」等已不可用的工具；要一并砍掉得让插件注册自己的 preset（T-22 方向，契约面），列为下一阶段。③ 子代理 / 定时任务 / 开服之类的能力在这些会话里彻底不可用（本来就是设计目标）。④ Host 改动需重启 DSH。
+- 用户可见：章节会话不再带整机工具（音乐、定时任务、子代理、插件管理、网页搜索、代码执行），首轮请求明显变短；阅读、答疑、习题、产物流程不变。

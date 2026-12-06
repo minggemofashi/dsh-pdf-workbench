@@ -12,7 +12,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CHAPTER_TEXT_LIMIT, baseScanPrompt, branchSetup, chapterSectionText, ensureBaseSession, ensureBranchSession, scanSectionText } from '../src/host/base-session.js'
+import { BRANCH_TOOL_ALLOW, CHAPTER_TEXT_LIMIT, baseScanPrompt, branchSetup, chapterSectionText, ensureBaseSession, ensureBranchSession, scanSectionText } from '../src/host/base-session.js'
 import { formatChapterText, prepareChapterText, textQualityOf } from '../src/host/chapter-text.js'
 import { createChapterLocator } from '../src/host/page-tool.js'
 
@@ -483,6 +483,40 @@ const ctx = () => ({
   ok('a pending record binds the base to its chapter', chapter !== null && chapter.book === 'book' && chapter.code === 'c01', chapter)
   const unrelated = await locator.chapterCached('session-other')
   ok('a session without a pending/title has no chapter', unrelated === null, unrelated)
+}
+
+// 9. A chapter branch trims the deployment's tool catalog to the chapter tools.
+{
+  // The log of a 导读 branch carried 40 tools / 38 KB of schemas (T-20261206-41):
+  // pwsh, workflow, subagent*, schedule_*, plugin_manager, goals, jobs, web.
+  const restrictions = []
+  const sections = []
+  const agentCtx = {
+    get: name => name === 'tools'
+      ? { restrict: filter => { restrictions.push(filter) } }
+      : name === 'systemPrompt'
+        ? { section: section => { sections.push(section) } }
+        : undefined,
+  }
+  const outcome = {}
+  const setup = branchSetup({ agentPreset: 'standard', setup: async () => {} }, '本章规则', outcome)
+  await setup(agentCtx)
+  ok('a branch restricts the tool catalog once', restrictions.length === 1, restrictions)
+  ok('the restriction carries the exported allow list', restrictions[0]?.allow === BRANCH_TOOL_ALLOW, restrictions[0])
+  const allow = Array.isArray(restrictions[0]?.allow) ? restrictions[0].allow : []
+  ok('the allow list keeps the chapter tools',
+    ['pdf_page', 'pdf_text', 'pdf_find', 'article_pdf', 'concept_mark'].every(name => allow.includes(name)), allow)
+  ok('the allow list keeps the figure renderer and the file tools',
+    ['figure_render', 'read', 'write', 'edit'].every(name => allow.includes(name)), allow)
+  ok('the allow list drops the deployment tools',
+    !allow.some(name => ['pwsh', 'workflow', 'subagent', 'subagent_fork', 'schedule_create', 'plugin_manager', 'music_control', 'web_search', 'skill', 'cordis_inspect'].includes(name)),
+    allow)
+  ok('the branch still lands its brief section', outcome.applied === true && sections.length === 1, outcome)
+  // A host without a preset (SDK / headless) keeps its global catalog.
+  const bare = []
+  const bareCtx = { get: name => name === 'tools' ? { restrict: filter => { bare.push(filter) } } : undefined }
+  await branchSetup(null, '本章规则', {})(bareCtx)
+  ok('a preset-free branch does not restrict tools', bare.length === 0, bare)
 }
 
 console.log(`\n${checks} checks`)

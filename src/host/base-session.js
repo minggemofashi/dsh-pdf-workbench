@@ -419,17 +419,15 @@ function promptService(ctx) {
 }
 
 /**
- * Restrict a hidden base session to the tools its one job needs.
+ * Restrict one agent's tool catalog to the names its job needs.
  *
- * The base used to see the full preset (pwsh, grep, read, …) and, with the
- * workspace AGENTS.md in context, spent minutes reading the plugin source
- * instead of the chapter (3m45s for a 40-page scan). The restriction is scoped
- * to the agent's context; the branch still gets the whole preset.
+ * The restriction is scoped to the agent's context: the deployment preset keeps
+ * registering every global tool, and every other session keeps seeing them.
  * @param {object} agentCtx - the agent setup context.
- * @param {string[]} allow - global tool names the base may call.
+ * @param {string[]} allow - global tool names the agent may call.
  * @returns {void}
  */
-function restrictBaseTools(agentCtx, allow) {
+function restrictAgentTools(agentCtx, allow) {
   if (agentCtx === null || typeof agentCtx !== 'object' || typeof agentCtx.get !== 'function') return
   let tools
   try {
@@ -444,6 +442,45 @@ function restrictBaseTools(agentCtx, allow) {
     // A host without scoped restrictions keeps the prompt-only guard.
   }
 }
+
+/**
+ * Restrict a hidden base session to the tools its one job needs.
+ *
+ * The base used to see the full preset (pwsh, grep, read, …) and, with the
+ * workspace AGENTS.md in context, spent minutes reading the plugin source
+ * instead of the chapter (3m45s for a 40-page scan). The branch still gets the
+ * chapter tools, but no longer the whole deployment preset.
+ * @param {object} agentCtx - the agent setup context.
+ * @param {string[]} allow - global tool names the base may call.
+ * @returns {void}
+ */
+function restrictBaseTools(agentCtx, allow) {
+  restrictAgentTools(agentCtx, allow)
+}
+
+/**
+ * Global tools a chapter conversation may call.
+ *
+ * A branch used to inherit the whole deployment preset: 40 tools and 38 KB of
+ * schemas (T-20261206-41 measured it), of which only the five PDF tools are ever
+ * useful. `pwsh`, `workflow`, `subagent*`, `schedule_*`, `plugin_manager`,
+ * goals, jobs, web and skills were all shipped into every turn. Kept: the PDF
+ * tools, the article writer, the concept marker, the figure renderer (答疑 and
+ * 习题 call it when the reader asks for a figure) and the file tools an
+ * artifact conversation may need to patch a product.
+ * @type {readonly string[]}
+ */
+export const BRANCH_TOOL_ALLOW = Object.freeze([
+  'article_pdf',
+  'concept_mark',
+  'edit',
+  'figure_render',
+  'pdf_find',
+  'pdf_page',
+  'pdf_text',
+  'read',
+  'write',
+])
 
 /**
  * The section registration object for one brief. The text callback is stable
@@ -496,6 +533,9 @@ export function branchSetup(composition, brief, outcome) {
   if (outcome !== undefined) outcome.applied = false
   return async agentCtx => {
     if (composition !== null && typeof composition.setup === 'function') await composition.setup(agentCtx)
+    // A chapter conversation needs the chapter tools, not the deployment's whole
+    // tool catalog: the preset keeps registering globals, this scope trims them.
+    if (composition !== null) restrictAgentTools(agentCtx, BRANCH_TOOL_ALLOW)
     if (text === '' || agentCtx === null || typeof agentCtx !== 'object') return
     const prompt = promptService(agentCtx)
     if (prompt === undefined || prompt === null || typeof prompt.section !== 'function') return
