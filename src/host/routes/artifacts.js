@@ -9,10 +9,11 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, readArtifact } from '../artifacts.js'
+import { chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, productsInListing, readArtifact } from '../artifacts.js'
 import { revealInFileManager } from '../exports.js'
 import { fail, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
+import { readProducts } from '../stores/products.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -56,7 +57,12 @@ export function createArtifactRoutes(context) {
           fail(response, match.status, match.code, match.message)
           return
         }
-        const listing = await listArtifacts(await activeLibrary(), match.book, match.chapter)
+        const library = await activeLibrary()
+        const listing = await listArtifacts(library, match.book, match.chapter)
+        // Provenance rows are only meaningful while at least one format of the
+        // product still exists; a deleted product must not keep a ghost group.
+        const provenance = await readProducts(library.libraryDir, match.book.id, match.chapter.code)
+        const products = productsInListing(provenance.products, listing.artifacts)
         sendJson(response, 200, {
           ok: true,
           book: { id: match.book.id, title: match.book.title },
@@ -65,6 +71,7 @@ export function createArtifactRoutes(context) {
           missing: listing.missing,
           truncated: listing.truncated,
           artifacts: listing.artifacts,
+          products,
         })
         return
       },

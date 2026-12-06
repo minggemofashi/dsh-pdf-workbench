@@ -460,7 +460,8 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
 
       const resumeOrCreate = useCallback(async (chapter, mode, options) => {
         if (book === null || catalog === null || creatingRef.current) return
-        const key = `${book.id}|${chapter.code}|${mode}`
+        const artifact = options !== undefined && typeof options.artifact === 'string' ? options.artifact.trim() : ''
+        const key = `${book.id}|${chapter.code}|${mode}|${artifact}`
         if (inFlightSessions.current.has(key)) return
         inFlightSessions.current.add(key)
         try {
@@ -468,7 +469,7 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         const limit = typeof catalog.resumeRatio === 'number' ? catalog.resumeRatio : 0.85
         const current = options !== undefined && options.forceNew === true
           ? null
-          : findCurrentSession(book.id, chapter.code, mode)
+          : findCurrentSession(book.id, chapter.code, mode, artifact)
         // A continuation keeps the answer style of the conversation it extends,
         // so `答疑·精读` stays `答疑·精读（续 2）` instead of losing the tier word.
         const carriedTier = tier !== '' ? tier : current !== null ? readSessionTier(current.id) : ''
@@ -490,7 +491,7 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
             // A blank session whose draft was deleted gets its address block back.
             // A non-empty draft is preserved because beginPrefill uses `keep`.
             if ((current.pending === true || current.blank === true) && !isSharedBranch(current.id)) {
-              await seedExistingSession(current.id, chapter, mode)
+              await seedExistingSession(current.id, chapter, mode, artifact)
             }
             await flushSave()
             openHostSession(current.id)
@@ -501,7 +502,7 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
             }))
             return
           }
-          const continuation = nextContinuation(book.id, chapter.code, mode)
+          const continuation = nextContinuation(book.id, chapter.code, mode, artifact)
           const target = await ensureWorkspaceTarget()
           if (target === null) return
           showNotice(format('sessionContinued', { pct: Math.round(ratio * 100) }))
@@ -510,6 +511,7 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
             continuation,
             target,
             tier: carriedTier,
+            artifact,
           })
           return
         }
@@ -519,9 +521,10 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         if (target === null) return
         await createSession(chapter, mode, {
           jump: options !== undefined && options.jumpOnCreate === true,
-          continuation: nextContinuation(book.id, chapter.code, mode),
+          continuation: nextContinuation(book.id, chapter.code, mode, artifact),
           target,
           tier: carriedTier,
+          artifact,
         })
         } finally {
           inFlightSessions.current.delete(key)

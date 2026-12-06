@@ -926,6 +926,7 @@ import { setSettingsHandler } from './settings-request.js'
         creatingRef,
         flushSave,
         freshPending,
+        links,
         pendingDrafts,
         pendingRef,
         previewPdf,

@@ -156,6 +156,10 @@ export function createSessionRoutes(context) {
             bookId: match.book.id,
             code: match.chapter.code,
             mode: typeof record.mode === 'string' ? record.mode : 'qa',
+            // Artifact-owned conversations name their product too: the title
+            // carries it, but a long title is truncated and the link is then the
+            // only surviving placement.
+            artifact: typeof record.artifact === 'string' ? record.artifact : '',
           })
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))

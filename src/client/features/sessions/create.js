@@ -23,6 +23,25 @@ import { GENERAL_MODE, SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../share
 import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
 
     /**
+     * The rule block scoping a conversation to one product. It names the two
+     * files, says the conversation may only rewrite them, and tells the model
+     * what to say when the user asks for a *new* product: the plugin's product
+     * area would not store it, so the honest answer is "open a chapter session".
+     * @param {string} artifact - the product stem.
+     * @param {{ artifactDir?: string } | null} paths - the chapter's locations.
+     * @returns {string} the seeded block.
+     */
+    function artifactSeed(artifact, paths) {
+      const dir = paths !== null && paths !== undefined && typeof paths.artifactDir === 'string' ? paths.artifactDir : ''
+      return [
+        `产物：${artifact}（本章产物区里的这个文件，.md 和 .pdf 同名）`,
+        dir === '' ? '' : `产物文件：${dir}${artifact}.md、${dir}${artifact}.pdf`,
+        '本会话是这个产物的专属会话：只修改它（article_pdf 用同一个 title 覆盖，不要改标题），不要新建其它 PDF 或 Markdown。',
+        '如果用户要求新的产物：先说明「新产物不会存进本插件的产物区」，并建议回到本章另开一个会话；不要在产物目录里落新文件。',
+      ].filter(Boolean).join('\n')
+    }
+
+    /**
      * The verbs that create, resume, seed and settle a workbench conversation.
      *
      * The page owns every value below (its state, refs and setters); the hook
@@ -66,6 +85,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         creatingRef,
         flushSave,
         freshPending,
+        links,
         pendingDrafts,
         pendingRef,
         previewPdf,
@@ -229,18 +249,38 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
       }, [catalog])
 
       /**
+       * The product a session's placement names, when its title was truncated
+       * (the Host caps titles at 80 characters, so the link may be the only
+       * surviving evidence).
+       * @param {string} id - session id.
+       * @param {string} bookId - catalog book id.
+       * @param {string} code - chapter code.
+       * @returns {string} the product stem, or ''.
+       */
+      const linkedArtifact = useCallback((id, bookId, code) => {
+        const entries = links !== null && typeof links === 'object' && Array.isArray(links[id]) ? links[id] : []
+        const hit = entries.find(entry => entry !== null && typeof entry === 'object'
+          && entry.bookId === bookId && entry.code === code && typeof entry.artifact === 'string' && entry.artifact !== '')
+        return hit === undefined ? '' : hit.artifact
+      }, [links])
+
+      /**
        * The session a chapter's mode group should continue, if any: the newest
-       * titled session for that chapter and mode, or a pending blank created but
-       * never sent. Linked (imported) placements are deliberately not candidates:
-       * a conversation keeps the chapter its own title names.
+       * titled session for that chapter, mode and (when given) product, or a
+       * pending blank created but never sent. Linked (imported) placements are
+       * deliberately not candidates: a conversation keeps the chapter its own
+       * title names.
        * @param {string} bookId - catalog book id.
        * @param {string} code - chapter code.
        * @param {string} mode - the group.
+       * @param {string} [artifact] - the product the group belongs to, or '' for a chapter conversation.
        * @returns {{ id: string, pending: boolean } | null} the session to continue.
        */
-      const findCurrentSession = useCallback((bookId, code, mode) => {
+      const findCurrentSession = useCallback((bookId, code, mode, artifact = '') => {
         for (const [id, entry] of Object.entries(pendingRef.current ?? {})) {
           if (entry.bookId !== bookId || entry.code !== code || entry.mode !== mode) continue
+          const parsed = parseSessionTitle(entry.title)
+          if ((parsed === null ? '' : parsed.artifact) !== artifact) continue
           const summary = sessionList === null || sessionList.byId === undefined ? undefined : sessionList.byId[id]
           if (summary !== undefined && summary.blank !== true) continue
           if (archivedIds.has(id)) continue
@@ -256,21 +296,26 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           const book = books.find(item => item.id === parsed.bookKey)
             ?? books.find(item => item.title === parsed.bookKey)
           if (book === undefined || book.id !== bookId) continue
+          // A chapter group never continues an artifact conversation, and an
+          // artifact group only continues its own product's conversations.
+          const owns = parsed.artifact !== '' ? parsed.artifact : linkedArtifact(id, bookId, code)
+          if (owns !== artifact) continue
           const updatedAt = typeof summary.updatedAt === 'number' ? summary.updatedAt : 0
           if (best === null || updatedAt > best.updatedAt) best = { id, updatedAt, blank: summary.blank === true }
         }
         return best === null ? null : { id: best.id, pending: false, blank: best.blank }
-      }, [archivedIds, books, sessionList])
+      }, [archivedIds, books, linkedArtifact, sessionList])
 
       /**
-       * The next chain number for one chapter and mode (0 when the first
-       * session is still missing).
+       * The next chain number for one chapter, mode and product (0 when the
+       * first session is still missing).
        * @param {string} bookId - catalog book id.
        * @param {string} code - chapter code.
        * @param {string} mode - the group.
+       * @param {string} [artifact] - the product the group belongs to, or ''.
        * @returns {number} the number a continuation title should carry.
        */
-      const nextContinuation = useCallback((bookId, code, mode) => {
+      const nextContinuation = useCallback((bookId, code, mode, artifact = '') => {
         if (sessionList === null || sessionList === undefined || !Array.isArray(sessionList.ids)) return 0
         let max = 0
         for (const id of sessionList.ids) {
@@ -281,10 +326,12 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           const book = books.find(item => item.id === parsed.bookKey)
             ?? books.find(item => item.title === parsed.bookKey)
           if (book === undefined || book.id !== bookId) continue
+          const owns = parsed.artifact !== '' ? parsed.artifact : linkedArtifact(id, bookId, code)
+          if (owns !== artifact) continue
           max = Math.max(max, continuationOf(summary.title))
         }
         return max === 0 ? 0 : max + 1
-      }, [archivedIds, books, sessionList])
+      }, [archivedIds, books, linkedArtifact, sessionList])
 
       /**
        * Read the chapter outline saved by the digest, if one exists.
@@ -328,9 +375,10 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
        * @param {string} sessionId - the session about to open.
        * @param {object} chapter - catalog chapter row.
        * @param {string} mode - session type.
+       * @param {string} [artifact] - the product this conversation belongs to, or ''.
        * @returns {Promise<void>} completion (best effort).
        */
-      const seedExistingSession = useCallback(async (sessionId, chapter, mode) => {
+      const seedExistingSession = useCallback(async (sessionId, chapter, mode, artifact = '') => {
         if (book === null || catalog === null) return
         const paths = {
           libraryDir: typeof catalog.libraryDir === 'string' ? catalog.libraryDir : '',
@@ -362,7 +410,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             attachmentsSeed(attachments),
             cachePart,
           ].filter(Boolean).join('\n')
-          : [seedFor(book, chapter, paths, tier, attachments, concepts, mode), questionPart, cachePart, format('sessionQuestionLead')].filter(Boolean).join('\n\n')
+          : [seedFor(book, chapter, paths, tier, attachments, concepts, mode), artifact === '' ? '' : artifactSeed(artifact, paths), questionPart, cachePart, format('sessionQuestionLead')].filter(Boolean).join('\n\n')
         const prefill = await beginPrefill(sessionId, draft, 'keep')
         if (prefill.reference !== null) {
           try { prefill.reference.release() } catch { /* already released */ }
@@ -517,7 +565,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // truncates before `cNN] mode` and the title parser cannot place the
           // session. The link keeps it in the chapter list and in the year stats.
           try {
-            await request('POST', 'links', { sessionId, bookId: book.id, code: chapter.code, mode })
+            await request('POST', 'links', { sessionId, bookId: book.id, code: chapter.code, mode, artifact })
           } catch {
             // Without a link the title still places well-formed sessions.
           }
@@ -586,7 +634,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             const questionPart = await chapterQuestionsBrief(book.id, chapter.code)
             if (questionPart !== '') parts.push(questionPart)
             if (cachePart !== '') parts.push(cachePart)
-            if (artifact !== '') parts.push(`产物：${artifact}（本章产物区里的这个文件）`)
+            if (artifact !== '') parts.push(artifactSeed(artifact, paths))
             if (continuation >= 2) {
               const outline = await loadOutline(book.id, chapter.code)
               if (outline !== '') {

@@ -7,12 +7,13 @@
  * @module dsh-pdf-workbench/routes/trash
  */
 import { mkdir, readdir, stat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 
 import { resolveDerived } from '../derived.js'
 import { pickBookName } from '../book-match.js'
 import { fail, isSameOrigin, readJson, sendJson } from '../http.js'
 import { emptyTrash } from '../storage.js'
+import { forgetProduct } from '../stores/products.js'
 import { listTrash, restoreTrashEntry, toTrash } from '../trash-store.js'
 import { PREFIX } from '../contracts.js'
 
@@ -186,6 +187,13 @@ export function createTrashRoutes(context) {
         const trash = join(library.libraryDir, '回收站')
         await mkdir(trash, { recursive: true })
         const moved = await toTrash({ libraryDir: library.libraryDir, source, kind: 'artifact' })
+        // The provenance row belongs to the product, not to one format: it goes
+        // only when the last `<stem>.md`/`<stem>.pdf` left the chapter folder.
+        const dir = join(library.libraryDir, '产物', String(body.book ?? ''), String(body.code ?? ''))
+        const stem = basename(name, extname(name))
+        const siblings = await readdir(dir).catch(() => [])
+        const stillThere = siblings.some(entry => basename(entry, extname(entry)) === stem)
+        if (!stillThere) await forgetProduct(library.libraryDir, String(body.book ?? ''), String(body.code ?? ''), stem).catch(() => false)
         sendJson(response, 200, { ok: true, path: moved.path })
         return
       },

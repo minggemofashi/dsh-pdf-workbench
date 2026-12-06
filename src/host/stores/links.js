@@ -9,11 +9,14 @@
  * name, and the workbench shows it under the union of its title and its links.
  *
  * Links are deliberately tiny: the browser sends `(sessionId, bookId, code,
- * mode)`; the Host validates the chapter against the live catalog before saving.
- * A link whose session disappears is pruned, never fatal.
+ * mode, artifact?)`; the Host validates the chapter against the live catalog
+ * before saving. `artifact` names the product an artifact-owned conversation
+ * belongs to, so a long title that the Host truncates at 80 characters still
+ * lands under its product. A link whose session disappears is pruned, never
+ * fatal.
  *
  * Schema: `{ version: 1, links: { <sessionId>: [ { bookId, code, mode,
- * createdAt } ] } }`, atomic write, a damaged file reads as empty.
+ * artifact?, createdAt } ] } }`, atomic write, a damaged file reads as empty.
  *
  * @module dsh-pdf-workbench/stores/links
  */
@@ -32,6 +35,9 @@ const SESSION_ID = /^[\w-]{1,80}$/
 /** One path-safe book id. */
 const BOOK_ID = /^[^\\/:*?"<>|]{1,200}$/
 
+/** One product stem (a file name without its extension). */
+const ARTIFACT = /^[^\\/:*?"<>|]{1,200}$/
+
 /** A chapter code, canonical form. */
 const CODE = /^c\d{2,3}$/
 
@@ -41,7 +47,7 @@ const MODES = new Set(['general', 'extract', 'qa', 'exercise', 'guide'])
 /**
  * Keep one link if it is usable.
  * @param {unknown} value - stored or submitted link.
- * @returns {{ bookId: string, code: string, mode: string, createdAt: number } | null} the link.
+ * @returns {{ bookId: string, code: string, mode: string, artifact: string, createdAt: number } | null} the link.
  */
 function sanitizeLink(value) {
   if (value === null || typeof value !== 'object') return null
@@ -51,8 +57,12 @@ function sanitizeLink(value) {
   if (!BOOK_ID.test(bookId) || bookId === '.' || bookId === '..') return null
   if (!CODE.test(code)) return null
   if (!MODES.has(mode)) return null
+  const rawArtifact = typeof value.artifact === 'string' ? value.artifact.trim() : ''
+  const artifact = rawArtifact !== '' && ARTIFACT.test(rawArtifact) && rawArtifact !== '.' && rawArtifact !== '..'
+    ? rawArtifact
+    : ''
   const createdAt = typeof value.createdAt === 'number' && Number.isFinite(value.createdAt) ? value.createdAt : 0
-  return { bookId, code, mode, createdAt }
+  return { bookId, code, mode, artifact, createdAt }
 }
 
 /**
@@ -134,10 +144,11 @@ export class LinksStore {
   }
 
   /**
-   * Attach one session to one chapter. An existing entry for the same chapter
-   * is replaced (its mode is updated) instead of duplicated.
+   * Attach one session to one chapter (and optionally one product). An existing
+   * entry for the same chapter is replaced (its mode and product are updated)
+   * instead of duplicated.
    * @param {string} sessionId - the session.
-   * @param {{ bookId: string, code: string, mode: string }} input - the placement.
+   * @param {{ bookId: string, code: string, mode: string, artifact?: string }} input - the placement.
    * @returns {Promise<object[]>} the session's links after the change.
    */
   async add(sessionId, input) {
@@ -148,7 +159,11 @@ export class LinksStore {
     const existing = this.links[sessionId] ?? []
     const key = `${link.bookId}|${link.code}`
     const next = existing.filter(entry => `${entry.bookId}|${entry.code}` !== key)
-    next.push(link)
+    // Chapter links keep their old shape; only an artifact-owned one adds the
+    // field, so an untouched links.json stays byte-identical in spirit.
+    next.push(link.artifact === ''
+      ? { bookId: link.bookId, code: link.code, mode: link.mode, createdAt: link.createdAt }
+      : link)
     this.links = { ...this.links, [sessionId]: next.slice(-MAX_PER_SESSION) }
     this.queue = this.queue.then(() => this.flush()).catch(() => {})
     await this.queue

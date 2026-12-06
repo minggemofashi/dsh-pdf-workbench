@@ -129,6 +129,27 @@ export function chapterArtifactDir(config, bookId, code) {
 }
 
 /**
+ * The provenance rows that still describe a file in the listing. A deleted
+ * product must not keep a ghost group in the browser, so the merge is done here
+ * once instead of in the route and again in the page.
+ * @param {Record<string, object>} products - stored rows by stem.
+ * @param {Array<{ name: string }>} files - the chapter's visible files.
+ * @returns {Record<string, object>} rows whose stem still has a format.
+ */
+export function productsInListing(products, files) {
+  const stems = new Set()
+  for (const file of Array.isArray(files) ? files : []) {
+    if (file === null || typeof file !== 'object' || typeof file.name !== 'string') continue
+    stems.add(file.name.replace(/\.[^.]+$/u, ''))
+  }
+  const kept = {}
+  for (const [stem, record] of Object.entries(products !== null && typeof products === 'object' ? products : {})) {
+    if (stems.has(stem)) kept[stem] = record
+  }
+  return kept
+}
+
+/**
  * Describe one file name for the browser.
  * @param {string} name - file name inside the chapter directory.
  * @returns {{ name: string, kind: 'pdf' | 'text' | 'image' | 'other' }} the descriptor.

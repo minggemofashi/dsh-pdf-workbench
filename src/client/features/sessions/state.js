@@ -133,14 +133,17 @@ import { SESSION_TIER_PREFIX } from '../../shared/storage-keys.js'
       let artifact = ''
       let mode = modeOf(rest)
       if (mode === null) {
-        // Artifact-owned session: `[book cNN] <artifact> · <mode>`.
-        const cut = rest.lastIndexOf('·')
-        if (cut > 0) {
+        // Artifact-owned session: `[book cNN] <product> · <mode>`. The mode may
+        // itself carry a tier (`答疑·精读（续 2）`), so the separator is found by
+        // walking from the right until the tail names a mode, not by taking the
+        // last `·` outright.
+        for (let cut = rest.lastIndexOf('·'); cut > 0; cut = rest.lastIndexOf('·', cut - 1)) {
           const candidate = rest.slice(cut + 1).trim()
           const candidateMode = modeOf(candidate)
           if (candidateMode !== null) {
             artifact = rest.slice(0, cut).trim()
             mode = candidateMode
+            break
           }
         }
       }

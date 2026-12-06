@@ -13,11 +13,12 @@
  *
  * @module dsh-pdf-workbench/article-tool
  */
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { chapterArtifactDir } from './artifacts.js'
 import { createChapterLocator } from './page-tool.js'
+import { recordProduct } from './stores/products.js'
 
 /** The registered tool name. */
 export const ARTICLE_TOOL_NAME = 'article_pdf'
@@ -27,6 +28,83 @@ export const MAX_ARTICLE_CHARS = 200000
 
 /** Longest accepted title. */
 const MAX_TITLE = 80
+
+/** A workbench session title: `[<book> cNN] <mode>` or `[<book> cNN] <product> · <mode>`. */
+const SESSION_TITLE = /^[\[【](.+?)[\s\u3000]+(c\d{2,3})[\]】][\s\u3000]*(.+?)[\s\u3000]*$/i
+
+/** Mode words in a title (Chinese canonical, English alias); `· 精读` etc. may follow. */
+const MODE_OF = [
+  ['会话', 'general'],
+  ['提取', 'extract'],
+  ['答疑', 'qa'],
+  ['习题', 'exercise'],
+  ['导读', 'guide'],
+  ['general', 'general'],
+  ['extract', 'extract'],
+  ['qa', 'qa'],
+  ['exercise', 'exercise'],
+  ['guide', 'guide'],
+]
+
+/**
+ * Map a title's mode text to a mode key.
+ * @param {string} text - the text after the code or product.
+ * @returns {string} the mode key, or '' when it names no known mode.
+ */
+function modeOfText(text) {
+  const value = String(text).trim().toLowerCase()
+  for (const [word, mode] of MODE_OF) {
+    if (value.startsWith(word)) return mode
+  }
+  return ''
+}
+
+/**
+ * The product a session title is scoped to, if any.
+ *
+ * An artifact-owned conversation is titled `[书 cNN] <产物名> · <模式>`; a
+ * chapter conversation is `[书 cNN] <模式>`. The title is the only host-side
+ * evidence (the browser parses the same shape), so this is the guard's input.
+ * @param {unknown} title - durable session title.
+ * @returns {string} the product stem, or '' for a chapter conversation.
+ */
+export function productOwnerOf(title) {
+  if (typeof title !== 'string') return ''
+  const match = SESSION_TITLE.exec(title)
+  if (match === null) return ''
+  const rest = match[3].trim()
+  if (modeOfText(rest) !== '') return ''
+  return splitOwner(rest).artifact
+}
+
+/**
+ * The mode a session title names, for the provenance record.
+ * @param {unknown} title - durable session title.
+ * @returns {string} the mode key, or '' when unknown.
+ */
+export function modeOfTitle(title) {
+  if (typeof title !== 'string') return ''
+  const match = SESSION_TITLE.exec(title)
+  if (match === null) return ''
+  const rest = match[3].trim()
+  const direct = modeOfText(rest)
+  if (direct !== '') return direct
+  return splitOwner(rest).mode
+}
+
+/**
+ * Split `[<product> ·] <mode>`; the mode may carry a tier (`答疑·精读`), so the
+ * separator is found from the right until the tail starts with a mode word.
+ * @param {string} rest - the title text after `[book cNN]`.
+ * @returns {{ artifact: string, mode: string }} the split.
+ */
+function splitOwner(rest) {
+  for (let cut = rest.lastIndexOf('·'); cut > 0; cut = rest.lastIndexOf('·', cut - 1)) {
+    const mode = modeOfText(rest.slice(cut + 1))
+    if (mode !== '') return { artifact: rest.slice(0, cut).trim(), mode }
+  }
+  return { artifact: '', mode: '' }
+}
 
 /**
  * A file-name-safe title, Windows rules.
@@ -71,6 +149,11 @@ export function createArticleTool(deps) {
     }
     const target = await chapters.chapterFile(chapter)
     if (target.ok !== true) throw new Error(target.message)
+    // One title read serves both the layout fallback and the artifact fence.
+    const sessionTitle = typeof titleOf === 'function'
+      ? await titleOf(sessionId).catch(() => '')
+      : ''
+    const owner = productOwnerOf(sessionTitle)
     const markdown = args !== null && typeof args === 'object' && typeof args.markdown === 'string' ? args.markdown : ''
     const body = markdown.trim()
     if (body === '') throw new Error('article_pdf 需要 markdown：长文的正文。')
@@ -86,12 +169,7 @@ export function createArticleTool(deps) {
     if (wanted === '') {
       // 导读会话忘了带 layout 时不再悄悄退回读版式：会话标题里已经写着模式
       // （`[书名 cNN] 导读`），用它兜底。显式传的 layout 仍然优先。
-      try {
-        const sessionTitle = typeof titleOf === 'function' ? await titleOf(sessionId) : ''
-        if (/导读|motivation note|guide/iu.test(String(sessionTitle ?? ''))) layout = 'handout'
-      } catch {
-        // 拿不到标题就按读版式：宁可版式普通，也不让 call 失败。
-      }
+      if (/导读|motivation note|guide/iu.test(String(sessionTitle ?? ''))) layout = 'handout'
     }
     const heading = args !== null && typeof args === 'object' && typeof args.heading === 'string'
       ? args.heading.trim()
@@ -105,6 +183,18 @@ export function createArticleTool(deps) {
       throw new Error(`排版引擎不可用：${reason}。正文没有丢失，可先保存 Markdown。`)
     }
     const dir = chapterArtifactDir({ artifactDir: target.library.artifactDir }, target.book.id, target.chapter.code)
+    // The fence only applies while the product it names still exists. A renamed
+    // chapter conversation may look artifact-shaped; a deleted product must not
+    // block publishing a replacement.
+    if (owner !== '' && title !== owner) {
+      const present = await Promise.all([
+        stat(join(dir, `${owner}.md`)).then(info => info.isFile(), () => false),
+        stat(join(dir, `${owner}.pdf`)).then(info => info.isFile(), () => false),
+      ])
+      if (present[0] || present[1]) {
+        throw new Error(`这个会话只修改产物「${owner}」，不能新建其它产物。新产物不会存进插件的产物区；要新产物，请回到本章另开一个会话。`)
+      }
+    }
     await mkdir(dir, { recursive: true })
     const mdPath = join(dir, `${title}.md`)
     const pdfPath = join(dir, `${title}.pdf`)
@@ -129,6 +219,14 @@ export function createArticleTool(deps) {
       await rm(pdfPath, { force: true }).catch(() => {})
       throw new Error(`排版失败（${typeset.engine}）：${error !== null && error.message !== undefined ? error.message : String(error)}。正文已存为 ${mdPath}`)
     }
+    // The product is the user's; the provenance row is a convenience. Losing it
+    // only hides "who wrote this", so a disk hiccup must not fail the call.
+    await recordProduct(target.library.libraryDir, target.book.id, target.chapter.code, {
+      stem: title,
+      sessionId,
+      title: sessionTitle,
+      mode: modeOfTitle(sessionTitle),
+    }).catch(() => null)
     return {
       book: target.book.id,
       code: target.chapter.code,

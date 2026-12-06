@@ -259,8 +259,8 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
             running: summary.running === true,
             pending: false,
             viaLink: true,
-            link: { bookId: book.id, code: chapter.code, mode: entry.mode },
-          })
+            link: { bookId: book.id, code: chapter.code, mode: entry.mode, artifact: typeof entry.artifact === 'string' ? entry.artifact : '' },
+          }, typeof entry.artifact === 'string' ? entry.artifact : '')
           seen.add(id)
         }
       }

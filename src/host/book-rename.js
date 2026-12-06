@@ -37,6 +37,7 @@ const SIDE_DIRS = [
   ['.pdfdesk', 'attachments'],
   ['.pdfdesk', 'translation'],
   ['.pdfdesk', 'cache'],
+  ['.pdfdesk', 'products'],
 ]
 
 /** Cover image extensions, in the order the shelf tries them. */
