@@ -21,7 +21,7 @@
       config:
         id: pdf-reader
         name: PDF 阅读
-        description: 只带阅读、写作与章节工具的对话
+        description: 此模式专门配合 PDF 插件使用，平时请勿误选
         order: 5
         plugins:
           - id: persona

@@ -366,3 +366,17 @@
 - 验证：`node test/branch-brief.test.mjs` → 0（**80 checks**，新增 3 条：归档分支被替换而不是复用、新分支写进 manifest、旧 id 再归档一次是无害的）；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` / `check-routes` → 0。
 - 风险：① 归档分支会被替换成新会话，旧的那条仍留在归档里（不删除）；用户若想找回，在 DSH 归档里取消归档即可，但它不会自动接回章节映射。② 只在分支复用路径生效，base 与文字层分支不受影响。③ Host 改动需要 recompose 或重启。
 - 用户可见：点「导读/答疑/习题」时，如果上一轮的会话已经不在了（被当空会话清掉），会直接新建一条可见的对话，而不是弹出一个侧栏里找不到的旧会话。
+
+## T-20261206-44 · 空会话清理补两个盲区；等待预估「宁大勿小」；pdf-reader 标为专用
+
+- 入口：`src/client/features/sessions/create.js`（`settlePending` 的 `force` 分支、等待秒数公式）；`src/client/features/sessions/panel.js`（`startSplitSession` 里「建了空白但没打开」的路径）；`src/client/app/use-workbench.js`（把 `archiveSessionRow` 传给面板）；`cordis.patch.yml`（preset 描述）；产物 `client.js` 1714.9 KB。
+- 原因：① 核对「空会话清理到底清什么」时发现：自动清理只清「pending 记录里的空白」和「带工作台标题的空白」，**未命名且不在 pending 的空白永远不清**；手动「清理空会话」（`force: true`）也走同一条跳过逻辑；拆分会话打开失败时，刚建的空白既不归档也不预填，成为第三条遗留路径。② 等待弹窗按 1.5 s/页估算，15 页估 25s、实测约 30s 跑超；用户要求「尽可能大一些，提前完成更安全」。③ 新 preset 出现在 DSH 的预选列表里，普通对话误选会只剩 read/write/edit。
+- 改法：① `settlePending` 在 `force === true`（用户在设置里显式清理）时也归档未命名空白；自动清理仍保留它们给「新建」复用，避免把用户正要用的输入框清掉。② `startSplitSession` 记住本次创建的会话，`openHostSession` 失败或中途抛错时归档它（打开成功则不碰）。③ 估算改为 `max(30, ceil((20 + 2.2 × 页数) / 10) × 10)` 秒：15 页 → 60s、39 页 → 110s、49 页 → 130s、135 页 → 320s，文案不变。④ preset 描述改为「此模式专门配合 PDF 插件使用，平时请勿误选」。
+- 契约：preset `description` 文字变更（`id`/`plugins` 不变）；`useSessionPanel` 多收一个已有依赖；无路由 / locale / 存储变化；`arch-snapshot` 零 diff。
+- 验证：`build-client` → 0（1714.9 KB）；`build-host-ui` → 0（151713 / 18804 bytes 不变）；`client-build` 16 checks、`client-modules` 9 checks、`hook-bindings` 33 checks；仓库 `test/*.test.mjs` **55 个文件 0 失败**；`arch-snapshot` / `check-routes` → 0。
+- 风险：① 手动清理在 `force` 下本来就会越过 `sessionIsRetained`，现在连未命名空白一起清——这正是「清理空会话」的显式语义；`keepId`、pending、`pendingDrafts` 三个守卫仍在。② 估算偏大：长章显示「预计 5 分钟」而实际 3 分钟，按用户要求取安全侧；页数未知时仍只显示原句。③ 拆分失败归档只发生在「未打开」的空白上，已打开的会话不受影响。
+- 用户可见：设置里的「清理空会话」能真正清掉未命名的空白会话；建前缀的等待时间宁大勿小；DSH 预选列表里「PDF 阅读」写着专用提示。
+
+### 记录：为什么 pdf-reader 不带 `agent-instructions`
+
+库根 `AGENTS.md` 是「按意图分发（提取/答疑/导读/习题 → 对应规范）+ 硬规则（用 `工具\py.cmd` 找书、页码换算、公式禁令、`规范/0x` 文件）」。对**单章会话**来说：找书那套要 `pwsh`/`glob`，白名单里没有；规范文件也不该由会话去读。插件自己的 guide/qa/习题契约已经覆盖了模式与排版规则，所以不挂 `agent-instructions` 是刻意的——当初 base 被这份文件带去「找书/拆书」正是 3 分 45 秒事故的原因。若以后要恢复库级规则，应另做「库级 brief」而不是把整份 AGENTS.md 灌进每个章节会话。

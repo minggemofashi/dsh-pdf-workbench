@@ -1148,6 +1148,7 @@ import { setSettingsHandler } from './settings-request.js'
         retryRename,
         startSplitSession,
       } = useSessionPanel({
+        archiveSessionRow,
         book,
         catalog,
         createError,

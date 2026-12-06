@@ -24,6 +24,7 @@ import { trace } from '../../shared/trace.js'
      */
     export function useSessionPanel(deps) {
       const {
+        archiveSessionRow,
         book,
         catalog,
         createError,
@@ -55,6 +56,14 @@ import { trace } from '../../shared/trace.js'
         if (libBusy || catalog === null) return false
         setLibBusy(true)
         setLibError('')
+        // A blank created for this attempt is archived if the attempt never
+        // reaches the screen: otherwise every failed split leaves a corpse.
+        let createdId = ''
+        let opened = false
+        const discardBlank = async () => {
+          if (createdId === '' || opened) return
+          try { await archiveSessionRow(createdId) } catch { /* cleanup only */ }
+        }
         try {
           const target = await ensureWorkspaceTarget()
           // A cancelled workspace picker is not a failed split: the reason was
@@ -71,13 +80,16 @@ import { trace } from '../../shared/trace.js'
           }
           const sessionId = await createSessionId({ workspaceId: target.workspaceId, cwd: target.cwd })
           if (typeof sessionId !== 'string' || sessionId === '') throw new Error('session service returned no id')
+          createdId = sessionId
           const prefill = await beginPrefill(sessionId, format('splitPrompt', { dir }))
           if (!openHostSession(sessionId)) {
             clearStoredSplitSession(libraryId)
             showNotice(format('splitResultOpenFailed'))
             if (prefill.reference !== null) prefill.reference.release()
+            await discardBlank()
             return false
           }
+          opened = true
           // Only a conversation that is actually on screen may be remembered;
           // a failed open must never leave a pointer for later "reopening".
           writeStoredSplitSession(libraryId, sessionId, target.workspaceId, dir)
@@ -94,13 +106,14 @@ import { trace } from '../../shared/trace.js'
           }
           return true
         } catch (reason) {
+          await discardBlank()
           setLibError(`${format('splitFailed')} (${errorText(reason)})`)
           showNotice(format('splitResultOpenFailed'))
           return false
         } finally {
           setLibBusy(false)
         }
-      }, [catalog, ensureWorkspaceTarget, libBusy, library, showNotice])
+      }, [archiveSessionRow, catalog, ensureWorkspaceTarget, libBusy, library, showNotice])
 
       const backToLibraries = useCallback(() => {
         setReader(null)

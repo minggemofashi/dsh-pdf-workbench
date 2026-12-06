@@ -200,7 +200,10 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           if (summary === undefined || summary.blank !== true || summary.origin === 'subagent') continue
           if (pendingDrafts.current.has(id)) continue
           if (typeof summary.cwd === 'string' && summary.cwd !== '' && targetPath !== '' && !sameDirectory(summary.cwd, targetPath)) continue
-          if (parseSessionTitle(summary.title) === null) continue
+          // Untitled blanks are the reusable ones, so the automatic sweep leaves
+          // them alone. An explicit cleanup ("清理空会话") has to take them too:
+          // a blank nobody kept a pending record for would otherwise live forever.
+          if (parseSessionTitle(summary.title) === null && force !== true) continue
           if (force !== true && sessionIsRetained(id)) continue
           if (await archiveSessionRow(id)) archived += 1
         }
@@ -599,10 +602,11 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // base session, so it can take much longer than a plain session create.
           // Say so on a modal after a short delay (a cache hit stays flash-free);
           // the finally below removes it however the attempt ends. A scan is read
-          // page by page at roughly 1.5 s per page, and the split file name carries
-          // the page range, so the wait can state what it is in for.
+          // page by page, and the split file name carries the page range. The
+          // estimate is deliberately generous (measured ≈1.4–2 s/page): finishing
+          // ahead of the number feels safe, overrunning it does not.
           const pageCount = chapterPageCount(chapter)
-          const waitSeconds = pageCount === 0 ? 0 : Math.max(5, Math.round((pageCount * 1.5) / 5) * 5)
+          const waitSeconds = pageCount === 0 ? 0 : Math.max(30, Math.ceil((20 + pageCount * 2.2) / 10) * 10)
           const waitTimer = window.setTimeout(() => setPrefixWait({ pages: pageCount, seconds: waitSeconds }), 350)
           let branchInfo = null
           try {
