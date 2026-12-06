@@ -154,10 +154,16 @@ const ctx = () => ({
   ok('the scan prompt names the page count', prompt.includes('28 页'), prompt.slice(0, 100))
   ok('the scan prompt asks for pdf_page', prompt.includes('pdf_page'))
   ok('the scan prompt carries the PDF path', prompt.includes('/库/分片/书/书_c01_章_p001-028.pdf'))
-  ok('the scan prompt caps the page reads', prompt.includes('最多调用 2 次') && prompt.includes('最多 16 页'))
+  ok('the scan prompt reads the whole chapter in batches of eight',
+    prompt.includes('每批最多 8 页') && prompt.includes('约 4 批看完') && !prompt.includes('最多 16 页'),
+    prompt.slice(0, 200))
+  ok('a long chapter stops at 40 pages',
+    baseScanPrompt({ pageCount: 135 }).includes('最多看前 40 页')
+      && !baseScanPrompt({ pageCount: 135 }).includes('约 17 批'),
+    baseScanPrompt({ pageCount: 135 }).slice(0, 120))
   ok('the scan prompt caps the map length', prompt.includes('≤800 字'))
-  ok('the scan prompt asks for a quick map, not a full read',
-    prompt.includes('快速浏览') && prompt.includes('章节地图') && prompt.includes('不要逐页精读'),
+  ok('the scan prompt asks for a quick pass, not close reading',
+    prompt.includes('通读') && prompt.includes('章节地图') && prompt.includes('不要逐页精读'),
   prompt.slice(0, 160))
   ok('the scan prompt returns the map as the final message, not READY',
     prompt.includes('作为最后一条回复') && prompt.includes('不要回复 READY'),
