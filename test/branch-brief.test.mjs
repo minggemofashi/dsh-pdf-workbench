@@ -157,9 +157,9 @@ const ctx = () => ({
   ok('the scan prompt reads the whole chapter in batches of eight',
     prompt.includes('每批最多 8 页') && prompt.includes('约 4 批看完') && !prompt.includes('最多 16 页'),
     prompt.slice(0, 200))
-  ok('a long chapter stops at 40 pages',
-    baseScanPrompt({ pageCount: 135 }).includes('最多看前 40 页')
-      && !baseScanPrompt({ pageCount: 135 }).includes('约 17 批'),
+  ok('a long chapter is read to the end too, with the batch count spelled out',
+    baseScanPrompt({ pageCount: 135 }).includes('约 17 批看完')
+      && !baseScanPrompt({ pageCount: 135 }).includes('最多看前 40 页'),
     baseScanPrompt({ pageCount: 135 }).slice(0, 120))
   ok('the scan prompt caps the map length', prompt.includes('≤800 字'))
   ok('the scan prompt asks for a quick pass, not close reading',

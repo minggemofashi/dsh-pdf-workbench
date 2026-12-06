@@ -147,8 +147,8 @@ export function baseReadPrompt(input) {
 /**
  * The prompt for a scanned chapter: there is no usable text layer, so the base
  * session reads the page images with `pdf_page`. Low-resolution pages are cheap
- * enough to go through the whole chapter in batches of eight; a chapter longer
- * than 40 pages stops at 40 and says which pages it did not see. The pending
+ * enough to go through the whole chapter in batches of eight, however long it
+ * is; the batch count tells the model how many calls that is. The pending
  * record the host writes before this turn is what makes `pdf_page` visible to a
  * session that is not otherwise a reader conversation.
  * @param {{ pdfPath?: string, bookTitle?: string, chapterTitle?: string, pageCount?: number }} input - the chapter and its PDF.
@@ -161,11 +161,9 @@ export function baseScanPrompt(input) {
   const batches = pages > 0 ? Math.ceil(pages / 8) : 0
   const coverage = pages === 0
     ? '先看第 1 页确认总页数'
-    : pages <= 40
-      ? `全章共 ${pages} 页，约 ${batches} 批看完`
-      : `全章共 ${pages} 页；最多看前 40 页，其余标「未看」`
+    : `全章共 ${pages} 页，约 ${batches} 批看完`
   const what = title === '' ? '这一章' : `《${title}》`
-  return `请通读${what}。${coverage}，这一章是扫描件。前缀任务只是**把这一章过一遍**：明白这一章大概讲什么、每一节在哪些页、关键定义/定理编号在哪；不要逐页精读，不要抄公式，不要写讲解。\n请用 pdf_page 看页：detail 必须是 "scan"（低清，一次最多 8 页）；**从第 1 页开始按顺序分批看，每批最多 8 页**，把整章看完；别跳着抽样，也别为了看目录只读前两页。超过 40 页的章看到第 40 页为止，剩下的在末尾注明「未看」。不要用 detail "read"，不要查文字层，不要用 pwsh/read/grep 查工具或源码，不要读 AGENTS.md。\n看完立刻把**章节地图**作为最后一条回复直接输出（Markdown，**≤800 字**；每节一行：节号/标题 → 页码范围 + 关键概念/定理编号；不要写总览/长表；没看到的标「未核实」）。不要写文件，不要回复 READY，不要回答问题，不要输出摘要。\nPDF：${path}`
+  return `请通读${what}。${coverage}，这一章是扫描件。前缀任务只是**把这一章过一遍**：明白这一章大概讲什么、每一节在哪些页、关键定义/定理编号在哪；不要逐页精读，不要抄公式，不要写讲解。\n请用 pdf_page 看页：detail 必须是 "scan"（低清，一次最多 8 页）；**从第 1 页开始按顺序分批看，每批最多 8 页**，直到把整章看完；别跳着抽样，也别为了看目录只读前两页。不要用 detail "read"，不要查文字层，不要用 pwsh/read/grep 查工具或源码，不要读 AGENTS.md。\n看完立刻把**章节地图**作为最后一条回复直接输出（Markdown，**≤800 字**；每节一行：节号/标题 → 页码范围 + 关键概念/定理编号；不要写总览/长表；没看到的标「未核实」）。不要写文件，不要回复 READY，不要回答问题，不要输出摘要。\nPDF：${path}`
 }
 
 /**
