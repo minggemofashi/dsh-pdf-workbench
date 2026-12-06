@@ -21,22 +21,15 @@ Get-ChildItem $root -Force |
     Where-Object { $_.Name -notin @('.git', 'node_modules', 'dist', '.dsh-scratch') } |
     ForEach-Object { Copy-Item $_.FullName -Destination $pkg -Recurse -Force }
 
-$neutralPatch = @"
-# dsh-pdf-workbench: a book -> chapter workbench in the main column.
-#
-# Optional: point ``libraryDir`` at a split-library root that holds ``分片/``
-# (and optionally ``整本/``, ``索引.json``). Without it the plugin starts neutral:
-# the workbench's 书库 page adds libraries on first use. Example:
-#   - insert:
-#       - id: pdfdesk
-#         name: dsh-pdf-workbench
-#         config:
-#           libraryDir: 'D:\数学书库'
-- insert:
-    - id: pdfdesk
-      name: dsh-pdf-workbench
-"@
-[IO.File]::WriteAllText((Join-Path $pkg 'cordis.patch.yml'), $neutralPatch, [Text.UTF8Encoding]::new($false))
+# The shipped patch must stay path-neutral. The repository's own patch already is
+# (the only library path sits in a comment), so copy it and assert that instead of
+# rebuilding it from a here-string here: PowerShell 5.1 decodes this script with
+# the console codepage, which would garble the Chinese preset text in the package.
+$patchSource = Join-Path $root 'cordis.patch.yml'
+$patchText = [IO.File]::ReadAllText($patchSource, [Text.UTF8Encoding]::new($false))
+if ($patchText -match '(?m)^\s*libraryDir\s*:') { throw 'cordis.patch.yml sets libraryDir; remove it before packaging' }
+if ($patchText -notmatch '(?m)^\s*-\s*id:\s*pdfdesk\s*$') { throw 'cordis.patch.yml is missing the pdfdesk row' }
+[IO.File]::WriteAllText((Join-Path $pkg 'cordis.patch.yml'), $patchText, [Text.UTF8Encoding]::new($false))
 
 # The py.cmd/node.cmd wrappers point at this machine's runtime; never ship them.
 # tools\typst is a local Typst install (52 MB), not part of the package.
