@@ -142,6 +142,8 @@ PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
 \usepackage[hidelinks]{hyperref}
 \setlength{\parindent}{2em}
 \setlength{\parskip}{0.35em}
+\setlength{\intextsep}{8pt}
+\setlength{\textfloatsep}{8pt}
 \linespread{1.32}
 \setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
 %% 步骤编号（1）（2）比题号/小节号浅一号，读的时候不跟题干抢眼。
@@ -176,6 +178,8 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
 \linespread{1.38}
 \setlength{\parindent}{2em}
 \setlength{\parskip}{0.22em}
+\setlength{\intextsep}{8pt}
+\setlength{\textfloatsep}{8pt}
 \allowdisplaybreaks
 \setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
 % 04 的步骤编号用小号灰字，和主色小节号分开。
@@ -311,7 +315,7 @@ def copy_image(path):
     return name
 
 
-def figure_image(alt, src, width="0.9\\linewidth", inline=False):
+def figure_image(alt, src, width="0.8\\linewidth", inline=False):
     """一张图 -> LaTeX 的 figure（或行内 \\includegraphics）。
 
     `MEDIA_DIR` 为空（overlay、单块渲染）时保持老行为：只排图注文字。
@@ -585,21 +589,23 @@ def callout(kind, title, body_lines, layout):
         1, inline(label), plain_text(label) or kind, sequence)
     body = callout_body(body_lines, layout)
     if kind in CALLOUT_PROOF:
-        # 留白层：白底、无内边、无竖条；段落就是正文，末尾右对齐 □。
+        # 分段：步与步之间要能换气，块内段距 0.8em、行距 1.5、左内边 0（与正文对齐）。
         head = "{\\heiti\\color{tiB} %s}\\quad " % kind
-        return ("%s\\par\\vspace{8pt}%s%s\\par\\hfill$\\square$\\par\\vspace{8pt}\n\n"
+        return ("%s\\par\\vspace{8pt}{\\linespread{1.5}\\selectfont\\setlength{\\parskip}{0.8em}%s%s\\par\\hfill$\\square$}\\par\\vspace{8pt}\n\n"
                 % (bookmark, head, body))
     if kind in CALLOUT_PLAIN:
         # 留白层：例子。标题绿色、正文与正文同宽，块前块后各 8pt。
         head = ""
         if heading:
             head = "{\\heiti\\color{tiC} %s}\\par\\nobreak\\vspace{2pt}\n" % title_text(heading)
-        return "%s\\par\\vspace{8pt}%s%s\\par\\vspace{8pt}\n\n" % (bookmark, head, body)
+        return ("%s\\par\\vspace{8pt}{\\setlength{\\parskip}{0.8em}%s%s}\\par\\vspace{8pt}\n\n"
+                % (bookmark, head, body))
     box, title_color, _level = CALLOUT_SLOTS.get(kind, ("boxB", "tiB", 1))
     head = ""
     if heading:
         head = "{\\heiti\\color{%s} %s}\\par\\vspace{2pt}\n" % (title_color, title_text(heading))
-    return "%s\\begin{%s}\n%s%s\\end{%s}\n\n" % (bookmark, box, head, body, box)
+    return "%s\\begin{%s}\n%s{\\setlength{\\parskip}{0.8em}%s}\\end{%s}\n\n" % (
+        bookmark, box, head, body, box)
 
 
 # 04 的节标题默认由 LaTeX 编号；模型若已经在标题里写了「0. 约定」「一、…」，

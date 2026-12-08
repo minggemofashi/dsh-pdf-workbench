@@ -215,7 +215,7 @@ CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：
   inset: (left: 7pt, right: 7pt, top: 5pt, bottom: 5pt),
   stroke: (left: 2.2pt + bar),
   radius: 1.2pt, above: 4pt, below: 4pt,
-  [#set par(first-line-indent: 0em)
+  [#set par(first-line-indent: 0em, spacing: 0.8em)
    #body],
 )
 #let chapter-box(body) = block(
@@ -223,7 +223,7 @@ CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：
   inset: (left: 10pt, right: 10pt, top: 8pt, bottom: 8pt),
   stroke: (top: 1pt + bar-z, bottom: 1pt + bar-z),
   above: 6pt, below: 8pt,
-  [#set par(first-line-indent: 0em)
+  [#set par(first-line-indent: 0em, spacing: 0.8em)
    #body],
 )
 #let formula-box(body) = block(
@@ -231,20 +231,26 @@ CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：
   inset: (left: 8pt, right: 8pt, top: 5pt, bottom: 5pt),
   stroke: 0.8pt + bar-f,
   radius: 1.2pt, above: 4pt, below: 4pt,
-  [#set par(first-line-indent: 0em)
+  [#set par(first-line-indent: 0em, spacing: 0.8em)
    #body],
 )
 // 留白层：例子 / 证明 / 推导不装框，只有标题染色 + 块前块后 8pt（规范 §7）。
 #let plain-layer(body) = block(
   width: 100%, above: 8pt, below: 8pt,
-  [#set par(first-line-indent: 0em)
+  [#set par(first-line-indent: 0em, spacing: 0.8em)
+   #body],
+)
+// 证明 / 推导：行距 1.5（Typst 用 leading 表达），其余同留白层。
+#let proof-layer(body) = block(
+  width: 100%, above: 8pt, below: 8pt,
+  [#set par(first-line-indent: 0em, spacing: 0.8em, leading: 0.85em)
    #body],
 )
 #let hl-band(body) = block(
   width: 100%, breakable: true, fill: hl,
   inset: (left: 7pt, right: 7pt, top: 5pt, bottom: 5pt),
   radius: 1.2pt, above: 4pt, below: 4pt,
-  [#set par(first-line-indent: 0em)
+  [#set par(first-line-indent: 0em, spacing: 0.8em)
    #align(center)[#body]],
 )
 #let callout-title(color, label) = block(below: 2pt)[#text(font: note-font, fill: color)[#label]]
@@ -533,7 +539,7 @@ def copy_image(path):
     return name
 
 
-def figure_image(alt, src, width="100%", inline=False):
+def figure_image(alt, src, width="80%", inline=False):
     """一张图 -> Typst 的 figure（或行内 image）。
 
     `MEDIA_DIR` 为空（overlay、单块渲染）时保持老行为：只排图注文字。
@@ -548,8 +554,11 @@ def figure_image(alt, src, width="100%", inline=False):
     if inline:
         return '#image("%s", width: %s)' % (name, width)
     if alt_text:
-        return '#figure(image("%s", width: %s), caption: [%s])' % (name, width, alt_text)
-    return '#figure(image("%s", width: %s))' % (name, width)
+        figure = '#figure(image("%s", width: %s), caption: [%s])' % (name, width, alt_text)
+    else:
+        figure = '#figure(image("%s", width: %s))' % (name, width)
+    # 规范 §10.8：图与正文前后各 8pt。
+    return "#block(above: 8pt, below: 8pt)[%s]" % figure
 
 
 def inline_image(markup):
@@ -965,7 +974,7 @@ def callout_typst(kind, title, body_lines, line_number, plain=False, layout="art
     if kind in CALLOUT_PROOF:
         return "\n".join([
             bookmark,
-            "#plain-layer[",
+            "#proof-layer[",
             '  #text(font: note-font, fill: ti-b)[%s]#h(0.6em)%s' % (kind, body),
             "  #v(-0.2em)",
             "  #align(right)[□]",

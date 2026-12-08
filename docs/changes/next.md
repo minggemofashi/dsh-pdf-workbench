@@ -222,6 +222,18 @@
 - 未覆盖（需真机）：重跑 4.1 之后跑一次 check 脚本，确认从 FAIL 变 PASS；章首表的节号顺序也顺带看一眼。
 - 回退：单 commit 整体 revert（含 client.js 重建）。
 
+## T-20261208-13 · 分段间距与图宽（P8 转换器部分 + 规范 §10.8）
+
+- 入口：`tools/md2tex.py`（`callout()`、`figure_image()`、两个 preamble）；`tools/md2typst.py`（`CALLOUT_TYPST` 的框、`plain-layer` / `proof-layer`、`figure_image()`）；`tools/规范/04_习题PDF格式.md` §10.8
+- 原因：块内一段到底、证明把 ①②③ 写在一句里——即使去掉框还是一堵墙；插图宽度也一直没收敛（0.9 / 100%）。
+- 改动：
+  - **块内段距 0.8em**（所有框与留白层；原来只有证明块是 0.5em，其余继承正文的 0.22em）。
+  - **证明 / 推导**：行距 1.5 + 段距 0.8em，左内边 0（留白层本来无内边，这里把行距补回来）。
+  - **图**：0.9 → **0.8 行宽**（Typst 100% → 80%），图与正文间距 8pt（LaTeX 设 `\intextsep`/`\textfloatsep`，Typst 用外层 block）。
+- 验证：真机 `4.1 笔记.md` 重编 → exit 0、5 页 / 24 书签；渲图确认框内段距变宽、留白层不变形、例子与正文左右边界对齐。`py_compile` 两个文件 0；`notes-callout` 62 条、`handout-format`、`article-exercise-default` 全 0。
+- 风险：`\parskip` 变成 0.8em 后，同一框内的列表间距也会跟着变宽；视觉上可接受，真机看图再定。
+- 回退：单 commit 整体 revert；不动数据与 Markdown 语法。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
