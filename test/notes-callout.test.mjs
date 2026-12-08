@@ -27,10 +27,11 @@ function ok(name, condition, detail) {
 
 for (const [label, source] of [['md2tex', tex], ['md2typst', typst]]) {
   ok(`${label} parses the callout tag`, source.includes('CALLOUT_TAG_RE'))
-  for (const kind of ['章首', '定义', '定理', '公式', '例子', '情景', '注意', '问题']) {
+  for (const kind of ['章首', '定义', '定理', '公式', '情景', '注意', '问题']) {
     ok(`${label} has a slot for ${kind}`, source.includes(`"${kind}":`), kind)
   }
   ok(`${label} treats 证明 / 推导 as proof blocks`, source.includes('"证明", "推导"'))
+  ok(`${label} puts 例子 on the blank layer`, source.includes('CALLOUT_PLAIN = ("例子",)'))
   ok(`${label} accepts 命题 as an alias of 定理`, source.includes('{"命题": "定理"}'))
   ok(`${label} adds the type prefix to the title`, source.includes('"定义": "定义："'))
 }
@@ -87,11 +88,14 @@ ok('md2tex tables are small with 1.25 row height', tex.includes('arraystretch}{1
 ok('md2typst gives only the longest column 1fr', typst.includes('def cell_plain')
   && typst.includes('"1fr" if column == longest else "auto"'))
 
-// 十种框的定义（LaTeX 侧）。
-for (const env of ['boxA', 'boxB', 'boxC', 'boxD', 'boxE', 'boxZ', 'boxF', 'boxG', 'hlblock', 'prfbox']) {
+// 十种框的定义（LaTeX 侧）：装框的类型 + 荧光 + 留白层不再有框。
+for (const env of ['boxA', 'boxB', 'boxD', 'boxE', 'boxZ', 'boxF', 'boxG', 'hlblock']) {
   ok(`HANDOUT_PREAMBLE defines ${env}`, tex.includes(`\\newtcolorbox{${env}}`), env)
 }
-for (const name of ['note-box', 'chapter-box', 'formula-box', 'proof-box', 'hl-band']) {
+ok('the blank layer has no box', !tex.includes('\\newtcolorbox{boxC}')
+  && !tex.includes('\\newtcolorbox{prfbox}'))
+ok('the blank layer keeps the 8pt rhythm', tex.includes('\\\\par\\\\vspace{8pt}'))
+for (const name of ['note-box', 'chapter-box', 'formula-box', 'plain-layer', 'hl-band']) {
   ok(`Typst preamble defines ${name}`, typst.includes(`#let ${name}(`), name)
 }
 ok('Typst boxes reset the first-line indent',

@@ -77,12 +77,13 @@ CALLOUT_SLOTS = {
     "定义": ("a", "note-box", "ti-a"),
     "定理": ("b", "note-box", "ti-b"),
     "公式": ("f", "formula-box", "ti-f"),
-    "例子": ("c", "note-box", "ti-c"),
     "情景": ("g", "note-box", "ti-g"),
     "注意": ("d", "note-box", "ti-d"),
     "问题": ("e", "note-box", "ti-e"),
 }
 CALLOUT_PROOF = ("证明", "推导")
+# 留白层：例子与证明一样不装框（规范 §7）。
+CALLOUT_PLAIN = ("例子",)
 # 04 的节标题默认自动编号；标题自己写了「0. 约定」「一、…」时不能再加一层。
 MANUAL_SECTION_RE = re.compile(
     r"^\s*(?:\d+(?:\.\d+)*[.、]?|[一二三四五六七八九十百]+[、.]|[（(][一二三四五六七八九十\d]+[）)]|第[\d一二三四五六七八九十百]+[题节])\s"
@@ -233,11 +234,10 @@ CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：
   [#set par(first-line-indent: 0em)
    #body],
 )
-#let proof-box(body) = block(
-  width: 100%, breakable: true,
-  inset: (left: 9pt, right: 8pt, top: 6pt, bottom: 6pt),
-  above: 4pt, below: 4pt,
-  [#set par(justify: false, leading: 0.85em, spacing: 0.5em, first-line-indent: 0em)
+// 留白层：例子 / 证明 / 推导不装框，只有标题染色 + 块前块后 8pt（规范 §7）。
+#let plain-layer(body) = block(
+  width: 100%, above: 8pt, below: 8pt,
+  [#set par(first-line-indent: 0em)
    #body],
 )
 #let hl-band(body) = block(
@@ -965,10 +965,17 @@ def callout_typst(kind, title, body_lines, line_number, plain=False, layout="art
     if kind in CALLOUT_PROOF:
         return "\n".join([
             bookmark,
-            "#proof-box[",
-            '  #text(font: note-font, fill: ti-b)[%s]#h(0.9em)%s' % (kind, body),
+            "#plain-layer[",
+            '  #text(font: note-font, fill: ti-b)[%s]#h(0.6em)%s' % (kind, body),
             "  #v(-0.2em)",
             "  #align(right)[□]",
+            "]",
+        ])
+    if kind in CALLOUT_PLAIN:
+        return "\n".join([
+            bookmark,
+            "#plain-layer[",
+            '  #text(font: note-font, fill: ti-c)[%s]\\\n%s' % (text_block(label, line_number, plain), body),
             "]",
         ])
     slot, box, color = CALLOUT_SLOTS.get(kind, ("b", "note-box", "ti-b"))

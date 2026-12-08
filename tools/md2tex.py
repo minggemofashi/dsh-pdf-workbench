@@ -61,8 +61,6 @@ CALLOUT_PREAMBLE = r"""
 \definecolor{bgB}{RGB}{228,237,251}
 \definecolor{barB}{RGB}{28,52,94}
 \definecolor{tiB}{RGB}{28,52,94}
-\definecolor{bgC}{RGB}{240,248,240}
-\definecolor{barC}{RGB}{86,124,92}
 \definecolor{tiC}{RGB}{52,88,58}
 \definecolor{bgD}{RGB}{252,246,233}
 \definecolor{barD}{RGB}{168,132,58}
@@ -88,12 +86,6 @@ CALLOUT_PREAMBLE = r"""
 \newtcolorbox{boxB}{
   enhanced, breakable, colback=bgB, colframe=bgB, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{barB},
-  left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
-}
-\newtcolorbox{boxC}{
-  enhanced, breakable, colback=bgC, colframe=bgC, boxrule=0pt, arc=1.2pt,
-  borderline west={2.2pt}{0pt}{barC},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
   before skip=4pt, after skip=4pt
 }
@@ -130,12 +122,6 @@ CALLOUT_PREAMBLE = r"""
 \newtcolorbox{hlblock}{
   enhanced, breakable, colback=hl, colframe=hl, boxrule=0pt, arc=1.2pt,
   left=7pt, right=7pt, top=5pt, bottom=5pt, halign=center,
-  before skip=4pt, after skip=4pt
-}
-\newtcolorbox{prfbox}{
-  enhanced, breakable, colback=white, colframe=white, boxrule=0pt, arc=1.2pt,
-  left=9pt, right=8pt, top=6pt, bottom=6pt,
-  fontupper={\raggedright\setlength{\parskip}{0.5em}\linespread{1.5}\selectfont},
   before skip=4pt, after skip=4pt
 }
 % \desktitle{页眉行}{题头首行}{第二行（第X章 导读）}{出处}{说明}
@@ -466,7 +452,6 @@ CALLOUT_SLOTS = {
     "定义": ("boxA", "tiA", 1),
     "定理": ("boxB", "tiB", 1),
     "公式": ("boxF", "tiF", 1),
-    "例子": ("boxC", "tiC", 1),
     "情景": ("boxG", "tiG", 1),
     "注意": ("boxD", "tiD", 1),
     "问题": ("boxE", "tiE", 1),
@@ -476,6 +461,8 @@ CALLOUT_PREFIX = {
     "例子": "例子：", "情景": "情景：", "注意": "注意：", "问题": "问题：",
 }
 CALLOUT_PROOF = ("证明", "推导")
+# 留白层：例子与证明一样不装框（规范 §7），标题染色、正文即正文段落。
+CALLOUT_PLAIN = ("例子",)
 CALLOUT_DIVIDER = ("\\par\\vspace{5pt}\\noindent{\\color{ln}\\rule{\\linewidth}{0.4pt}}"
                    "\\par\\vspace{5pt}\n")
 HIGHLIGHT_RE = re.compile(r"==(.+?)==", re.S)
@@ -581,26 +568,38 @@ def title_text(text):
 
 
 def callout(kind, title, body_lines, layout):
-    """One callout block: a bookmark, then the framed body (spec §1/§2/§4)."""
+    """One callout block: a bookmark, then its body (spec §1/§2/§4/§7).
+
+    Three layers: 定义 / 定理 / 公式 keep a box; 情景 / 注意 / 问题 keep a box
+    too; 例子 / 证明 / 推导 are the 留白 layer — plain paragraphs with a coloured
+    heading, no frame, no tint, no side rule. Without that layer every block
+    competes for attention and the page reads as a wall of boxes.
+    """
     kind = CALLOUT_ALIASES.get(kind, kind)
     _BOOKMARK_SEQ[0] += 1
     sequence = _BOOKMARK_SEQ[0]
-    if kind in CALLOUT_PROOF:
-        # 证明 / 推导：白底、无左边线、行距 1.5、右对齐、末尾 □。
-        return ("\\pdfbookmark[1]{%s}{bkmk%d}\n"
-                "\\begin{prfbox}\n{\\heiti\\color{tiB} %s}\\quad %s\\par\\hfill$\\square$\n\\end{prfbox}\n\n"
-                % (kind, sequence, kind, callout_body(body_lines, layout)))
-    box, title_color, level = CALLOUT_SLOTS.get(kind, ("boxB", "tiB", 1))
     prefix = CALLOUT_PREFIX.get(kind, "")
     heading = (prefix + title) if (prefix and title) else title
     label = heading if heading else kind
     bookmark = "\\pdfbookmark[%d]{\\texorpdfstring{%s}{%s}}{bkmk%d}\n" % (
-        level, inline(label), plain_text(label) or kind, sequence)
+        1, inline(label), plain_text(label) or kind, sequence)
+    body = callout_body(body_lines, layout)
+    if kind in CALLOUT_PROOF:
+        # 留白层：白底、无内边、无竖条；段落就是正文，末尾右对齐 □。
+        head = "{\\heiti\\color{tiB} %s}\\quad " % kind
+        return ("%s\\par\\vspace{8pt}%s%s\\par\\hfill$\\square$\\par\\vspace{8pt}\n\n"
+                % (bookmark, head, body))
+    if kind in CALLOUT_PLAIN:
+        # 留白层：例子。标题绿色、正文与正文同宽，块前块后各 8pt。
+        head = ""
+        if heading:
+            head = "{\\heiti\\color{tiC} %s}\\par\\nobreak\\vspace{2pt}\n" % title_text(heading)
+        return "%s\\par\\vspace{8pt}%s%s\\par\\vspace{8pt}\n\n" % (bookmark, head, body)
+    box, title_color, _level = CALLOUT_SLOTS.get(kind, ("boxB", "tiB", 1))
     head = ""
     if heading:
         head = "{\\heiti\\color{%s} %s}\\par\\vspace{2pt}\n" % (title_color, title_text(heading))
-    return "%s\\begin{%s}\n%s%s\\end{%s}\n\n" % (
-        bookmark, box, head, callout_body(body_lines, layout), box)
+    return "%s\\begin{%s}\n%s%s\\end{%s}\n\n" % (bookmark, box, head, body, box)
 
 
 # 04 的节标题默认由 LaTeX 编号；模型若已经在标题里写了「0. 约定」「一、…」，
