@@ -9,6 +9,7 @@
 
 import { chapterQuestionsBrief } from '../questions/brief.js'
 import { attachmentsSeed, sessionSeedText } from '../questions/inject.js'
+import { markOcrAsked, ocrAsked } from '../ocr/client.js'
 import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapter-data.js'
 import { readAiMode } from '../settings/prefs.js'
 import { storedSplitSessionIds } from '../split/session.js'
@@ -70,6 +71,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
      * @param {*} deps.setCreatingKey - marks which chapter row is being created.
      * @param {*} deps.setCreatingMode - marks which mode is being created.
      * @param {*} deps.setPending - rewrites the pending record.
+     * @param {*} deps.setOcrAsk - opens the once-per-chapter OCR dialog (`{book, code, pages, onClose}`).
      * @param {*} deps.setPrefixWait - shows the shared-prefix modal (`{pages, seconds}` while building; `{pages, seconds, done:true, onConfirm}` after a new base session is ready).
      * @param {*} deps.showNotice - the transient notice line.
      * @returns {object} the seven verbs the page still calls itself:
@@ -98,6 +100,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         setCreatingKey,
         setCreatingMode,
         setPending,
+        setOcrAsk,
         setPrefixWait,
         showNotice,
       } = deps
@@ -649,6 +652,20 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             })
           } else {
             setPrefixWait(null)
+          }
+          // Chapter OCR is asked once, after the prefix, and never assumed: it
+          // bills per recognised page. The dialog owns the status check (a
+          // chapter recognised earlier says so), the price and the progress; the
+          // Host keeps working if the page closes it. A declined chapter is
+          // remembered so the question does not repeat on every new mode.
+          if (options !== undefined && options.jump === true && !ocrAsked(book.id, chapter.code)) {
+            markOcrAsked(book.id, chapter.code)
+            setOcrAsk({
+              book: book.id,
+              code: chapter.code,
+              pages: pageCount,
+              onClose: () => setOcrAsk(null),
+            })
           }
           // A new branch got the brief as a session-scoped system section; an
           // existing branch got it only when its agent was live and upgraded in

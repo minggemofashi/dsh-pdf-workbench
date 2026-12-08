@@ -10,6 +10,7 @@ import { BookImportWizard } from '../../features/split/import-wizard.js'
 import { BookmarkDialog, DigestDialog, PrintDialog, SessionPicker } from '../../features/sessions/dialogs.js'
 import { EnvPrompt, WorkspacePrompt } from '../../features/env/prompts.js'
 import { HeatmapDialog } from '../../features/heatmap/dialog.js'
+import { OcrDialog } from '../../features/ocr/dialog.js'
 import { InsightsWindow } from '../../features/insights/window.js'
 import { MessagesWindow } from '../../features/insights/messages-window.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
@@ -125,6 +126,7 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         libraryName,
         libs,
         marketUpdate,
+        ocrAsk,
         onHeatmapStyle,
         picker,
         pickerCandidates,
@@ -406,6 +408,9 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         prefixWait
           ? h(PrefixWaitDialog, { wait: prefixWait })
           : null,
+        ocrAsk === null || ocrAsk === undefined
+          ? null
+          : h(OcrDialog, { ask: ocrAsk }),
         translateAsk === null
           ? null
           : h(KitModal, {

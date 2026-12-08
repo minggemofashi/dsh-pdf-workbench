@@ -4,6 +4,16 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-02 · 章级 OCR 的入口：建完会话问一次，进度可关、不阻塞
+
+- 入口：新增 `src/client/features/ocr/client.js`（`ocrStatus`/`ocrStart`/`ocrAsked`/`markOcrAsked`）、`src/client/features/ocr/dialog.js`（`OcrDialog`）；`src/client/app/panes/dialogs.js`（渲染 + `ocrAsk` 入参）、`src/client/features/sessions/create.js`（建完成章会话后问一次）、`src/client/app/use-workbench.js`（`ocrAsk` 状态与 `setOcrAsk` 注入）、`src/client/shared/locale.js`、`src/client/shared/storage-keys.js`（`OCR_ASKED_PREFIX`）、`client.js`（重建）。
+- 原因：T-20261208-01 只有 Host 路由，用户没有入口；计划 1.8.0 要求「默认关、建前缀时问一次约 ¥x、不阻塞、失败只提示」。
+- 契约：locale zh **1430→1445** / en **1428→1443**；localStorage **51→52**（`pdfdesk:ocr-asked:<书>:<章>`，问过一次的标记）；未新增路由、工具、页面；复用 `POST /pdfdesk/chapter-ocr`。弹窗只做「问 + 进度」：关闭不取消后台识别，2 分钟后提示可先进入；识别完成后工具在下一次问答自动读到文本。
+- 验证：`node scripts\build-client.mjs --out client.js` → 0（1731.4 KB）；`node test\client-build.test.mjs` → 0（16 checks）；`node test\client-modules.test.mjs` → 0（9 checks）；`node test\hook-bindings.test.mjs` → 0（33 checks）；`node test\panes-render.test.mjs` / `theme-scope` / `settings-tabs` / `tools` / `events` / `shelf-tree` / `shelf-actions` / `stores` → 均 0；`node scripts\arch-snapshot.mjs` → 0（routes=113 / zh=1445 / en=1443 / localStorage=52 / endpoints=97）；`node scripts\check-routes.mjs` → 0；仓库外 `check-keys.mjs` → 0（missing zh/en: none）、`check-deps.mjs` → 0、`host-test.mjs` → 0（inject/routes/effects/tools 列表不变，另有新路由 `/pdfdesk/chapter-ocr` 由快照守住）。
+- 风险：**没有真机点过**——Host 改动要重启 DSH 才挂上路由，客户端要重建后才生效；`ctx.deepseekAuth` 走 DSH 账号/API Key 取凭据这条链路只在 PoC 里用同一个 key 验过，真机第一跑要确认不是 401；弹窗只问一次（localStorage，换浏览器/清站点会再问）；关闭弹窗不取消识别，也没有完成通知；整本（未拆分）书首次建会话时页数由 Host 调 `pdf_pagesizes.py` 数，慢约 100–300 ms。
+- 用户可见：第一次给某一章建会话后会弹一次「这一章要顺便 OCR 吗？约 ¥0.01（7 页）」；点「做 OCR」显示识别进度，随时可关，完成后这一章的 `pdf_text` / `pdf_find` 读识别文本（公式是 LaTeX）；点「不用」以后不再问；不点也能照常阅读。
+- **CHANGELOG 草稿**：章节会话建好后会问一次是否 OCR 这一章（按页计费，默认不做）；做了以后这一章的原文检索（`pdf_text` / `pdf_find`）读识别结果，扫描件的公式以 LaTeX 保存；不做或失败都不影响阅读与页图问答。
+
 ## T-20261208-01 · 章级 OCR 侧车：DeepSeek OCR 写进章节缓存，`pdf_text`/`pdf_find` 读它
 
 - 入口：新增 `src/host/ocr.js`（接口调用、token 解析、sidecar 读写、一章一个任务）、`src/host/routes/ocr.js` 并在 `src/host/routes.js` 注册（`POST /pdfdesk/chapter-ocr`）、`index.js`（`ctx.get('deepseekAuth')` 取 DeepSeek 凭据，插件不存 key）、`src/host/text-tool.js`（有 sidecar 时优先读 OCR）、`src/host/chapter-text.js`（新增 `chapterCacheDir`，与 `chapterTextPath` 同源）。

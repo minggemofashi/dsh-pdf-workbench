@@ -406,6 +406,10 @@ import { setSettingsHandler } from './settings-request.js'
       // `null` when idle; `{ pages, seconds }` while a chapter's prefix is being
       // built, so the modal can say how long the scan read will take.
       const [prefixWait, setPrefixWait] = useState(null)
+      // `null` when idle; `{ book, code, pages, onClose }` while the once-per-
+      // chapter OCR question is open. It bills per page, so it never opens on
+      // its own: the user starts it from the dialog.
+      const [ocrAsk, setOcrAsk] = useState(null)
       const [createError, setCreateError] = useState(null)
 
       useEffect(() => { workRef.current = work }, [work])
@@ -941,6 +945,7 @@ import { setSettingsHandler } from './settings-request.js'
         setCreatingKey,
         setCreatingMode,
         setPending,
+        setOcrAsk,
         setPrefixWait,
         showNotice,
       })
@@ -1562,6 +1567,7 @@ import { setSettingsHandler } from './settings-request.js'
         libs,
         marketUpdate,
         messagesOpen,
+        ocrAsk,
         picker,
         pickerCandidates,
         pickWorkspace,
