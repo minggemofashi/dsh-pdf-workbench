@@ -9,7 +9,7 @@
 
 import { chapterQuestionsBrief } from '../questions/brief.js'
 import { attachmentsSeed, sessionSeedText } from '../questions/inject.js'
-import { ocrStart, ocrStatus } from '../ocr/client.js'
+import { ocrStart, ocrStatus, watchOcr } from '../ocr/client.js'
 import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapter-data.js'
 import { readAiMode } from '../settings/prefs.js'
 import { storedSplitSessionIds } from '../split/session.js'
@@ -651,11 +651,18 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // ahead of the number feels safe, overrunning it does not.
           const pageCount = chapterPageCount(chapter)
           const waitSeconds = pageCount === 0 ? 0 : Math.max(30, Math.ceil((20 + pageCount * 2.2) / 10) * 10)
-          const waitTimer = window.setTimeout(() => setPrefixWait({
-            pages: pageCount,
-            seconds: waitSeconds,
-            ocr: ocrTarget,
-          }), 350)
+          // A cached prefix returns faster than the 350 ms timer, so the modal
+          // (and the OCR line inside it) may never appear; the block below then
+          // reports the recognition through notices instead.
+          let waitShown = false
+          const waitTimer = window.setTimeout(() => {
+            waitShown = true
+            setPrefixWait({
+              pages: pageCount,
+              seconds: waitSeconds,
+              ocr: ocrTarget,
+            })
+          }, 350)
           let branchInfo = null
           let prefixConfirmed = true
           try {
@@ -698,6 +705,19 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             })
           } else {
             setPrefixWait(null)
+          }
+          // The prefix dialog is the only place OCR progress is drawn. When it
+          // never appeared (cached prefix) the user still gets both ends of the
+          // job as notices: it started, and how it ended.
+          if (ocrTarget !== null && !waitShown) {
+            showNotice(format('ocrNoticeRunning', { pages: pageCount }))
+            watchOcr(ocrTarget, pages => {
+              showNotice(format('ocrNoticeDone', { pages }))
+            }, message => {
+              showNotice(format('ocrNoticeFailed', {
+                message: message === '' ? format('ocrUnknownError') : message,
+              }))
+            })
           }
           // A new branch got the brief as a session-scoped system section; an
           // existing branch got it only when its agent was live and upgraded in

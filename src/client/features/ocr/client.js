@@ -55,4 +55,37 @@ import { request } from '../../shared/api.js'
       return request('POST', OCR_PATH, { action: 'cancel', book, code })
     }
 
-export { ocrStatus, ocrStart, ocrCancel, ocrInfo }
+    /**
+     * Follow a running recognition from outside the dialog, for the case where
+     * the prefix was already cached and its progress line never appeared.
+     * Bounded: 60 polls at 2 s, then it simply stops watching.
+     * @param {{ book: string, code: string }} target - the chapter.
+     * @param {(pages: number) => void} onDone - called with the page count.
+     * @param {(message: string) => void} onFailed - called with the reason.
+     * @returns {void}
+     */
+    function watchOcr(target, onDone, onFailed) {
+      let attempts = 0
+      const tick = () => {
+        attempts += 1
+        ocrStatus(target.book, target.code)
+          .then(payload => {
+            if (payload.state === 'done') {
+              onDone(Number(payload.done) || Number(payload.pages) || 0)
+              return
+            }
+            if (payload.state === 'error') {
+              onFailed(String(payload.error || ''))
+              return
+            }
+            if (payload.state === 'cancelled') return
+            if (attempts < 60) window.setTimeout(tick, 2000)
+          })
+          .catch(() => {
+            if (attempts < 60) window.setTimeout(tick, 2000)
+          })
+      }
+      window.setTimeout(tick, 2000)
+    }
+
+export { ocrStatus, ocrStart, ocrCancel, ocrInfo, watchOcr }

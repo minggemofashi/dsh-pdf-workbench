@@ -4,6 +4,17 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-07 · 前缀缓存命中时，用 notice 报 OCR 的起止
+
+- 入口：`src/client/features/sessions/create.js`（`waitShown` 标记；前缀弹窗没出现时用 notice 报起止）、`src/client/features/ocr/client.js`（新增 `watchOcr`：2 秒一次、最多 60 次的有界轮询）、`src/client/shared/locale.js`（`ocrNoticeRunning` / `ocrNoticeDone` / `ocrNoticeFailed`）、`client.js`（重建）。
+- 原因：OCR 进度只画在前缀弹窗里；某一章前缀已缓存时 `ensureSharedBranch` 常在 350 ms 内返回，弹窗根本不出现，用户看不到「识别中/完成」。用户 2026-12-08 要求补一个小提示。
+- 行为：仅当 `ocrTarget !== null && waitShown === false` —— 开始时一条 notice「OCR 已在后台识别这一章（N 页），完成后 pdf_text / pdf_find 可用」，结束后再来一条「OCR 完成（N 页）」或「OCR 失败：原因」。弹窗里已经显示过进度的，不重复提示。
+- 契约：locale zh **1463→1466** / en **1461→1464**；localStorage 51 / routes 113 / endpoints 97 均不变；无新路由。
+- 验证：`node scripts\build-client.mjs --out client.js` → 0（1738.7 KB）；`client-build` → 0（16）；`client-modules` → 0（9）；`hook-bindings` → 0（33）；`panes-render` / `theme-scope` / `settings-tabs` → 均 0；`arch-snapshot` → 0（zh=1466 / en=1464）；`check-routes` → 0；`ocr` 35 / `ocr-route` 15 全 0。
+- 风险：`watchOcr` 只轮询约 2 分钟，超长任务之后不再提示完成（结果仍在，问答时自动用上）；notice 是瞬时提示，错过就看不到；只在创建会话那一次发起，之后不再补提示。
+- 用户可见：前缀已缓存时，开始会话后会看到「OCR 已在后台识别这一章（N 页）…」，识别完成/失败再来一条提示。
+- **CHANGELOG 草稿**：前缀秒开的情况下，OCR 的「已开始 / 已完成 / 失败」会以小提示的形式出现，不再只有进度弹窗一条路。
+
 ## T-20261208-06 · OCR 询问改到建前缀之前，三选项；进度并入前缀弹窗
 
 - 入口：`src/client/features/ocr/dialog.js`（重写：建前缀前问一次，[进行] / [仅建立前缀] / [取消本次行动]）、`src/client/features/ocr/progress.js`（新增：前缀弹窗里的第二行，轮询 `/chapter-ocr` status）、`src/client/app/panes/dialogs.js`（`PrefixWaitDialog` 接 `wait.ocr` 渲染进度行）、`src/client/features/sessions/create.js`（建前缀前先查状态并询问；`ocrTarget` 传进前缀弹窗；选「取消」直接中止本次创建）、`src/client/features/ocr/client.js`（删 `ocrAsked` / `markOcrAsked`）、`src/client/shared/storage-keys.js`（删 `OCR_ASKED_PREFIX`）、`src/client/shared/locale.js`、`client.js`（重建）。**取代 T-20261208-02 的「建完会话再问」流程。**
