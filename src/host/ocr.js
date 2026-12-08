@@ -17,7 +17,8 @@
  *
  * @module dsh-pdf-workbench/ocr
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { chapterCacheDir } from './chapter-text.js'
@@ -55,6 +56,14 @@ export const OCR_MAX_WHOLE_PAGES = 100
 
 /** Client-side ceiling; the API's own 180 s budget is the real limit. */
 export const OCR_TIMEOUT_MS = 200_000
+
+/**
+ * Pages per request. The API answers one call with every page at the end, so a
+ * whole chapter in one request shows 0/N until it finishes; ten pages a call
+ * gives the dialog real steps, keeps each request far under the 180 s cap and
+ * lets a cancel take effect between batches.
+ */
+export const OCR_BATCH_PAGES = 10
 
 /** The two special-token bars (ASCII and fullwidth) both appear in output. */
 const TOKEN_SPAN = /<[｜|](?:ref|box|\/ref|\/box)[｜|]>/gu
@@ -152,7 +161,7 @@ export function toOcrSidecar(body, pdf, meta) {
     job: {
       id: typeof body.id === 'string' ? body.id : '',
       elapsedMs: meta.elapsedMs,
-      requests: 1,
+      requests: Number.isInteger(meta.requests) && meta.requests > 0 ? meta.requests : 1,
       pagesPerRequest: count,
       expectedPages: meta.expectedPages,
     },
@@ -306,6 +315,38 @@ export async function requestOcr(options) {
 }
 
 /**
+ * Merge several per-batch responses into one body, re-basing each page index.
+ * @param {{ from: number, body: object }[]} entries - batches in request order.
+ * @returns {{ id: string, page_count: number, pages: object[], usage: object }} the merged body.
+ */
+export function mergeOcrBodies(entries) {
+  const pages = []
+  const usage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 }
+  let id = ''
+  for (const entry of entries) {
+    const offset = Math.max(0, Number(entry.from) - 1)
+    if (id === '' && entry.body !== null && typeof entry.body === 'object' && typeof entry.body.id === 'string') {
+      id = entry.body.id
+    }
+    const batchPages = entry.body !== null && typeof entry.body === 'object' && Array.isArray(entry.body.pages)
+      ? entry.body.pages
+      : []
+    for (const page of batchPages) {
+      const index = Number.isInteger(page.index) ? page.index : 0
+      pages.push({ ...page, index: offset + index })
+    }
+    const counts = entry.body !== null && typeof entry.body === 'object' ? entry.body.usage : null
+    if (counts !== null && typeof counts === 'object') {
+      usage.input_tokens += Number(counts.input_tokens) || 0
+      usage.output_tokens += Number(counts.output_tokens) || 0
+      usage.total_tokens += Number(counts.total_tokens) || 0
+    }
+  }
+  pages.sort((left, right) => left.index - right.index)
+  return { id, page_count: pages.length, pages, usage }
+}
+
+/**
  * Build the chapter OCR service: one job per chapter, a status read, a cancel.
  *
  * Jobs live in memory. The sidecar is the durable half: after a Host restart a
@@ -404,25 +445,60 @@ export function createOcrService(deps) {
     }
     jobs.set(key, job)
     const mode = input.mode === OCR_PURPOSE_RICH ? OCR_PURPOSE_RICH : OCR_PURPOSE_TEXT
+    // Ten pages a request: the API answers with all pages at once, so batching
+    // is what turns "0/N until the end" into visible progress, and it keeps each
+    // request far under the 180 s cap. A one-batch chapter uploads the file as-is.
+    const batches = []
+    for (let from = 1; from <= input.pages; from += OCR_BATCH_PAGES) {
+      batches.push([from, Math.min(input.pages, from + OCR_BATCH_PAGES - 1)])
+    }
     void (async () => {
-      const clock = withTimeout(controller.signal, OCR_TIMEOUT_MS)
+      let tempDir = null
+      let timedOut = false
       try {
         const headers = await deps.authorize()
         if (headers === null || headers === undefined) {
           throw new OcrError('no-credential', '没有连接 DeepSeek（设置 → 账号），OCR 暂时不可用')
         }
         const startedAt = Date.now()
-        const body = await requestOcr({
-          source: input.source,
-          headers,
-          mode,
-          signal: clock.signal,
-          fetchImpl: deps.fetchImpl,
-        })
+        const bodies = []
+        for (const [from, to] of batches) {
+          if (controller.signal.aborted) throw new OcrError('cancelled', '已取消')
+          let source = input.source
+          if (batches.length > 1) {
+            if (typeof deps.slice !== 'function') {
+              throw new OcrError('slice-unavailable', '这一章需要分批识别，但宿主没有提供分页工具')
+            }
+            if (tempDir === null) tempDir = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-'))
+            source = join(tempDir, `p${from}-${to}.pdf`)
+            await deps.slice(input.source, from, to, source)
+          }
+          const clock = withTimeout(controller.signal, OCR_TIMEOUT_MS)
+          try {
+            const body = await requestOcr({
+              source,
+              headers,
+              mode,
+              signal: clock.signal,
+              fetchImpl: deps.fetchImpl,
+            })
+            bodies.push({ from, body })
+          } catch (error) {
+            if (clock.signal.aborted && !controller.signal.aborted) timedOut = true
+            throw error
+          } finally {
+            clock.dispose()
+          }
+          job.done = to
+          job.cny = Number((to * OCR_CNY_PER_PAGE).toFixed(6))
+          job.elapsedMs = Date.now() - startedAt
+        }
+        const body = batches.length === 1 ? bodies[0].body : mergeOcrBodies(bodies)
         const sidecar = toOcrSidecar(body, input.pdf, {
           mode,
           expectedPages: input.pages,
           elapsedMs: Date.now() - startedAt,
+          requests: bodies.length,
         })
         // A recognition that comes back with no page at all is a failure, not an
         // empty chapter: keep the old text layer and say so.
@@ -437,10 +513,9 @@ export function createOcrService(deps) {
       } catch (error) {
         // A timeout aborts only the composed clock, so the job's own signal is
         // still live; saying "timeout" beats undici's English AbortError.
-        const timedOut = clock.signal.aborted && !controller.signal.aborted
-        fail(job, timedOut ? new OcrError('timeout', `OCR 超时（>${Math.round(OCR_TIMEOUT_MS / 1000)} 秒）；这一章可能太大，先拆分再试`) : error, controller.signal)
+        fail(job, timedOut ? new OcrError('timeout', `OCR 超时（>${Math.round(OCR_TIMEOUT_MS / 1000)} 秒/批）；这一章可能太大，先拆分再试`) : error, controller.signal)
       } finally {
-        clock.dispose()
+        if (tempDir !== null) await rm(tempDir, { recursive: true, force: true }).catch(() => {})
       }
     })()
     return snapshot(job)

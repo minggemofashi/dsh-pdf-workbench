@@ -51,6 +51,9 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
         : wait.pages > 0
           ? `${format('prefixWaitEstimate', { pages: wait.pages, seconds: wait.seconds })}${format('prefixWaitHint')}`
           : format('prefixWaitHint')
+      // Both jobs can be in flight at once; labeling the lines is what keeps
+      // "still reading the chapter" and "still recognising it" apart.
+      const prefixLine = `${format('prefixLineLabel')} · ${hint}`
       return h(KitModal, {
         // Deliberately no onClose: while building it cannot be cancelled;
         // after a new prefix it waits for 确定 before the reader jumps.
@@ -60,7 +63,7 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             ? h('span', { className: 'md-prefix-check', 'aria-hidden': true }, '✓')
             : h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': true }),
           h('div', { className: 'md-prefix-copy' },
-            h('p', { className: 'md-prefix-wait-hint' }, hint),
+            h('p', { className: 'md-prefix-wait-hint' }, prefixLine),
             // OCR runs alongside the prefix, so its progress is the second line
             // of this same modal (a failed recognition never blocks the entry).
             wait.ocr === null || wait.ocr === undefined ? null : h(OcrProgressLine, { target: wait.ocr }),

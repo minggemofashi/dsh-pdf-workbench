@@ -4,6 +4,17 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-08 · OCR 文本标注来源、分批报进度、OCR 行独立转圈
+
+- 入口：`src/host/ocr.js`（`OCR_BATCH_PAGES = 10`，按批切片调用、每批更新 `job.done`、`mergeOcrBodies` 合并页码、临时目录清理）、`tools/pdf_range.py`（新增：按页段切 PDF）、`index.js`（给 OCR 服务注入 `slice`）、`src/host/text-tool.js`（`pdf_text`/`pdf_find` 输出新增 `source: native | ocr`，渲染里明写「OCR 识别文本（这本是扫描件，不是原生文字层）」；`findInPages` 改为同一段只回一条）、`src/client/features/ocr/progress.js`（自带转圈/✓/!，行首 `OCR ·` 标签）、`src/client/app/panes/dialogs.js`（前缀行加 `前缀 ·` 标签）、`src/client/shared/locale.js`、`client.js`（重建）。
+- 原因：真机验收（40 页扫描章）暴露三件事：①OCR 完成后模型把这一章当原生文字层，得出「这本不需要 OCR」的错误结论——工具没有交代文字来源；②`pdf_find`「伽罗瓦」在一个自然段里返回 3 条，limit 被同段占满，看不到第 2 页以后；③进度只显示 `0/40` 直到结束（单请求无法分页上报），OCR 行没有转圈，且和前缀提示没有区分。
+- 行为：>10 页的章按 10 页一批识别（40 页 = 4 个请求），每批回来更新 `done` 与累计费用，取消在批间生效；≤10 页仍直接传原文件。工具结果里的 `source` 与渲染标签让模型知道「这些字是 OCR 来的」。`pdf_find` 每段只列一条命中，limit 还能继续找别的段和别的页。前缀弹窗里两行各自转圈：`前缀 · …`（主转圈）与 `OCR · 识别中：20/40 页（12 秒）`（自己的转圈），完成显示 ✓，失败显示 !。
+- 契约：`pdf_text` / `pdf_find` 的输出 schema 新增 `source`（`native` | `ocr`，required）；locale zh **1466→1468** / en **1464→1466**（`prefixLineLabel` / `ocrLineLabel`）；routes 113 / endpoints 97 / localStorage 51 不变；新增 python 工具 `tools/pdf_range.py`。
+- 验证：`node test\ocr.test.mjs` → 0（41 checks：25 页分 3 个请求、合并后 1..25 页有序且 `job.requests=3`、`pdf_text`/`pdf_find` 的 `source === 'ocr'`、同一段只回一条、limit 仍生效）；`node test\ocr-route.test.mjs` → 0（15）；`node scripts\build-client.mjs --out client.js` → 0（1739.3 KB）；`client-build` / `client-modules` / `hook-bindings` / `panes-render` / `theme-scope` / `settings-tabs` / `tools` → 均 0；`arch-snapshot` → 0（zh=1468 / en=1466）；`check-routes` → 0。`tools\pdf_range.py` 实测：15 Puzzle 取 2–4 页 → 输出 3 页、首行正文正确。
+- 风险：进度以「批」为单位（40 页 4 步），不是逐页；每批 200 秒超时，中途失败不写 sidecar（重跑整章）；分批依赖 PyMuPDF，缺工具包时切片失败会以 `slice-unavailable`/工具错误呈现；**本轮改动未重启真机**，分批在真实接口上的上传/合并只有单测覆盖（`pdf_range.py` 单独实测过），40 页的端到端要等下一次重启。
+- 用户可见：OCR 后的 `pdf_text`/`pdf_find` 会写明「OCR 识别文本（扫描件）」，模型不会再把它当原生文字层；`pdf_find` 不再被同一段刷屏；识别进度会按 10 页一档往前走，OCR 行有自己的转圈和 `OCR` 标签，与 `前缀` 行区分。
+- **CHANGELOG 草稿**：OCR 结果现在会标注来源（扫描件识别 vs 原生文字层），检索不再被同一自然段的重复命中占满；识别进度按批推进（每 10 页一档），前缀与 OCR 两行分开显示、各自转圈。
+
 ## T-20261208-07 · 前缀缓存命中时，用 notice 报 OCR 的起止
 
 - 入口：`src/client/features/sessions/create.js`（`waitShown` 标记；前缀弹窗没出现时用 notice 报起止）、`src/client/features/ocr/client.js`（新增 `watchOcr`：2 秒一次、最多 60 次的有界轮询）、`src/client/shared/locale.js`（`ocrNoticeRunning` / `ocrNoticeDone` / `ocrNoticeFailed`）、`client.js`（重建）。

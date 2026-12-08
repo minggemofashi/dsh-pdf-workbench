@@ -119,7 +119,10 @@ export function snippetAround(text, index, length) {
 }
 
 /**
- * Case-insensitive search over the chapter's pages.
+ * Case-insensitive search over the chapter's pages, one hit per paragraph.
+ *
+ * A paragraph that names a word three times used to fill the whole result with
+ * three snippets from the same place, hiding where else the chapter says it.
  * @param {Map<number, string>} pages - page number → text.
  * @param {string} query - what to look for.
  * @param {number} [limit] - stop after this many hits.
@@ -131,11 +134,16 @@ export function findInPages(pages, query, limit = DEFAULT_FIND_HITS) {
   for (const page of [...pages.keys()].sort((left, right) => left - right)) {
     const text = pages.get(page) ?? ''
     const haystack = text.toLowerCase()
+    const paragraphs = new Set()
     let from = 0
     while (hits.length < limit) {
       const index = haystack.indexOf(needle, from)
       if (index < 0) break
-      hits.push({ page, snippet: snippetAround(text, index, query.length) })
+      const paragraph = text.slice(0, index).split(/\n[ \t]*\n/u).length
+      if (!paragraphs.has(paragraph)) {
+        paragraphs.add(paragraph)
+        hits.push({ page, snippet: snippetAround(text, index, query.length) })
+      }
       from = index + Math.max(1, needle.length)
     }
     if (hits.length >= limit) break
@@ -180,7 +188,7 @@ export function createTextTools(deps) {
     // scanned chapter it is the only text that contains the words at all. A
     // stale sidecar (re-imported PDF) reads as null and falls through.
     const ocr = await loadOcr(target.library.libraryDir, target.book.id, target.chapter.code, pdf)
-    if (ocr !== null) return { target, pages: parsePageText(ocr.markdown) }
+    if (ocr !== null) return { target, pages: parsePageText(ocr.markdown), source: 'ocr' }
     const identity = info === null ? target.path : `${target.path}|${info.size}|${Math.round(info.mtimeMs)}`
     const verdict = noText.get(identity)
     if (verdict !== undefined && Date.now() - verdict < NO_TEXT_TTL_MS) throw new Error(NO_TEXT_MESSAGE)
@@ -207,7 +215,7 @@ export function createTextTools(deps) {
       throw error
     }
     const markdown = await readChapterText(target.library.libraryDir, target.book.id, target.chapter.code)
-    return { target, pages: parsePageText(markdown ?? '') }
+    return { target, pages: parsePageText(markdown ?? ''), source: 'native' }
   }
 
   /**
@@ -218,7 +226,7 @@ export function createTextTools(deps) {
    */
   async function textExecute(args, exec) {
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
-    const { target, pages } = await chapterText(sessionId, TEXT_TOOL_NAME)
+    const { target, pages, source } = await chapterText(sessionId, TEXT_TOOL_NAME)
     let requested = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined)
     if (requested.length === 0) {
       const remembered = getReaderPage(target.book.id, target.chapter.code)
@@ -251,7 +259,7 @@ export function createTextTools(deps) {
     if (shown.length === 0) {
       throw new Error(`第 ${requested.join('、')} 页没有文字（扫描页或超出章范围）；要看图就调 pdf_page。`)
     }
-    return { book: target.book.id, code: target.chapter.code, pages: shown, text, chars, skipped, truncated }
+    return { book: target.book.id, code: target.chapter.code, pages: shown, text, chars, skipped, truncated, source }
   }
 
   /**
@@ -266,9 +274,9 @@ export function createTextTools(deps) {
     if (query.length > MAX_QUERY_CHARS) throw new Error(`查找词太长（最多 ${MAX_QUERY_CHARS} 个字符），换一个更短的词。`)
     const limit = normalizeLimit(args !== null && typeof args === 'object' ? args.limit : undefined)
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
-    const { target, pages } = await chapterText(sessionId, FIND_TOOL_NAME)
+    const { target, pages, source } = await chapterText(sessionId, FIND_TOOL_NAME)
     const hits = findInPages(pages, query, limit)
-    return { book: target.book.id, code: target.chapter.code, query, hits, pages: pages.size }
+    return { book: target.book.id, code: target.chapter.code, query, hits, pages: pages.size, source }
   }
 
   /**
@@ -283,7 +291,7 @@ export function createTextTools(deps) {
 
   const text = {
     name: TEXT_TOOL_NAME,
-    description: '取这一章某些页的文字层（不是图片），用来核对原话、定理编号、页码引用。扫描件没有文字层时会提示改用 pdf_page。一次最多 8 页；不给页码就是读者此刻所在的那页。',
+    description: '取这一章某些页的文字（不是图片），用来核对原话、定理编号、页码引用。扫描件经 OCR 后这里返回识别文本，结果里的 source 会写明是原生文字层还是 OCR；未 OCR 的扫描件会提示改用 pdf_page。一次最多 8 页；不给页码就是读者此刻所在的那页。',
     parameters: {
       type: 'object',
       properties: {
@@ -302,16 +310,18 @@ export function createTextTools(deps) {
           chars: { type: 'integer' },
           skipped: { type: 'array', items: { type: 'integer' } },
           truncated: { type: 'boolean' },
+          source: { type: 'string', enum: ['native', 'ocr'] },
         },
-        required: ['book', 'code', 'pages', 'text', 'chars', 'skipped', 'truncated'],
+        required: ['book', 'code', 'pages', 'text', 'chars', 'skipped', 'truncated', 'source'],
         additionalProperties: false,
       },
       render: (args, value) => {
         const skipped = value.skipped.length === 0 ? '' : `；第 ${value.skipped.join('、')} 页没有文字`
         const cut = value.truncated ? '\n（超出单次上限，后面的页没有显示；需要就再调一次。）' : ''
+        const label = value.source === 'ocr' ? 'OCR 识别文本（这本是扫描件，不是原生文字层）' : '原生文字层'
         return [{
           type: 'text',
-          text: `${value.book} · ${value.code} · 第 ${value.pages.join('、')} 页（文字层）${skipped}\n\n${value.text}${cut}`,
+          text: `${value.book} · ${value.code} · 第 ${value.pages.join('、')} 页（${label}）${skipped}\n\n${value.text}${cut}`,
         }]
       },
     },
@@ -321,7 +331,7 @@ export function createTextTools(deps) {
 
   const find = {
     name: FIND_TOOL_NAME,
-    description: '在这一章的文字层里找词或短语，返回命中的页码和前后文。问「哪里定义 / 第几页讲到 X」时先用它；扫描件没有文字层时会提示改用 pdf_page。',
+    description: '在这一章的文字里找词或短语，返回命中的页码和前后文（同一段只回一条，避免一段占满结果）。问「哪里定义 / 第几页讲到 X」时先用它；扫描件经 OCR 后返回识别文本，source 会写明来源；未 OCR 的扫描件会提示改用 pdf_page。',
     parameters: {
       type: 'object',
       properties: {
@@ -361,21 +371,23 @@ export function createTextTools(deps) {
             },
           },
           pages: { type: 'integer' },
+          source: { type: 'string', enum: ['native', 'ocr'] },
         },
-        required: ['book', 'code', 'query', 'hits', 'pages'],
+        required: ['book', 'code', 'query', 'hits', 'pages', 'source'],
         additionalProperties: false,
       },
       render: (args, value) => {
+        const label = value.source === 'ocr' ? 'OCR 识别文本（这本是扫描件，不是原生文字层）' : '原生文字层'
         if (value.hits.length === 0) {
           return [{
             type: 'text',
-            text: `${value.book} · ${value.code}：文字层里没有找到「${value.query}」。可以换个词，或直接调 pdf_page 看页。`,
+            text: `${value.book} · ${value.code}（${label}）：没有找到「${value.query}」。可以换个词，或直接调 pdf_page 看页。`,
           }]
         }
         const lines = value.hits.map(hit => `第 ${hit.page} 页：${hit.snippet}`)
         return [{
           type: 'text',
-          text: `${value.book} · ${value.code} · 「${value.query}」命中 ${value.hits.length} 处\n\n${lines.join('\n')}`,
+          text: `${value.book} · ${value.code} · 「${value.query}」命中 ${value.hits.length} 处（${label}，同一段只列一条）\n\n${lines.join('\n')}`,
         }]
       },
     },

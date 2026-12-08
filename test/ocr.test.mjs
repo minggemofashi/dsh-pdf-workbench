@@ -26,7 +26,7 @@ import {
   OCR_MAX_PAGES,
   OCR_MAX_WHOLE_PAGES,
 } from '../src/host/ocr.js'
-import { createTextTools } from '../src/host/text-tool.js'
+import { createTextTools, findInPages } from '../src/host/text-tool.js'
 
 let checks = 0
 let failures = 0
@@ -217,6 +217,42 @@ const wholeOk = await factory(transport).start({
 })
 ok('a whole book at the cap is still allowed', wholeOk.state === 'running', wholeOk)
 
+/* ------------------------------------------------------------- batching -- */
+
+let batchCalls = 0
+const batchService = createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  slice: async (source, from, to, out) => {
+    await writeFile(out, Buffer.from(`%PDF slice ${from}-${to}`, 'utf8'))
+  },
+  fetchImpl: async () => {
+    batchCalls += 1
+    // 25 pages in batches of 10: 10, 10, 5 — the merged sidecar must still be
+    // pages 1..25 in order.
+    const count = batchCalls === 3 ? 5 : 10
+    const pages = Array.from({ length: count }, (item, index) => ({
+      index,
+      text: `第 ${index + 1} 行`,
+      finish_reason: 'stop',
+    }))
+    return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'ocr-batch', page_count: count, pages, usage: { input_tokens: 1, output_tokens: 1 } }) }
+  },
+})
+await batchService.start({
+  libraryDir, book: 'book8', code: 'c01', source: pdfFile,
+  pdf: { size: 100, mtimeMs: 500, pages: 25 }, pages: 25,
+})
+await new Promise(resolve => setTimeout(resolve, 120))
+const batched = batchService.status('book8', 'c01')
+ok('a 25-page chapter is recognised in three requests', batchCalls === 3 && batched.state === 'done', { calls: batchCalls, batched })
+const batchedSidecar = await loadOcr(libraryDir, 'book8', 'c01', { size: 100, mtimeMs: 500 })
+ok('the merged sidecar keeps every page in order',
+  batchedSidecar !== null
+    && batchedSidecar.sidecar.pages.length === 25
+    && batchedSidecar.sidecar.pages.every((page, index) => page.n === index + 1)
+    && batchedSidecar.sidecar.job.requests === 3,
+  batchedSidecar?.sidecar.job)
+
 /* ------------------------------------------------------------ text tools read -- */
 
 const { stat } = await import('node:fs/promises')
@@ -263,9 +299,12 @@ const ocrTools = toolsFor('tool', nativeNever)
 const textResult = await ocrTools.text.execute({ pages: [1] }, { agent: { id: 's1' } })
 ok('pdf_text returns the OCR text when a sidecar exists',
   textResult.text.includes('PGL') && textResult.pages.join(',') === '1', textResult.text)
+ok('pdf_text tells the model the words came from OCR, not a native layer',
+  textResult.source === 'ocr', textResult.source)
 const findResult = await ocrTools.find.execute({ query: 'pgl' }, { agent: { id: 's1' } })
 ok('pdf_find searches the OCR text (case-insensitive)',
   findResult.hits.length === 1 && findResult.hits[0].page === 1, findResult.hits)
+ok('pdf_find reports the same OCR provenance', findResult.source === 'ocr', findResult.source)
 
 const stalePaths = ocrPaths(libraryDir, 'stale', 'c01')
 const staleSidecar = toOcrSidecar({
@@ -283,6 +322,19 @@ try {
 }
 ok('a sidecar for another PDF is ignored and the native path decides',
   fallback !== null && /没有文字层/u.test(fallback.message), fallback?.message)
+
+
+/* --------------------------------------------------------- hit dedupe -- */
+
+const pages = new Map([
+  [1, '第一段 伽罗瓦 讲了一次，伽罗瓦 又出现一次，伽罗瓦 还是这句。\n\n第二段 换了个地方说 伽罗瓦。'],
+  [2, '没有这个词。'],
+])
+const deduped = findInPages(pages, '伽罗瓦', 10)
+ok('pdf_find returns one hit per paragraph, not one per repeat',
+  deduped.length === 2 && deduped[0].page === 1 && deduped[1].page === 1, deduped)
+const limited = findInPages(pages, '伽罗瓦', 1)
+ok('the limit still caps the result', limited.length === 1, limited)
 
 await rm(libraryDir, { recursive: true, force: true })
 

@@ -51,22 +51,29 @@ export function OcrProgressLine(props) {
   }, [key])
 
   if (key === '') return null
-  if (job === null) return h('p', { className: 'md-settings-note' }, format('ocrProgressUnknown'))
+  // Its own spinner/check, in the dialog's own row style: the prefix line above
+  // keeps the main spinner, so "which one is still running" is legible at a
+  // glance. The label says OCR even when both lines are moving.
+  const spin = h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': 'true' })
+  const check = h('span', { className: 'md-prefix-check', 'aria-hidden': 'true' }, '✓')
+  const warn = h('span', { className: 'md-prefix-check', 'aria-hidden': 'true' }, '!')
+  const label = format('ocrLineLabel')
+  const row = (icon, text, tone) => h('div', { className: 'md-prefix-wait' },
+    icon,
+    h('div', { className: 'md-prefix-copy' },
+      h('p', { className: 'md-prefix-wait-hint', ...(tone === undefined ? {} : { 'data-tone': tone }) }, `${label} · ${text}`)))
+
+  if (job === null) return row(spin, format('ocrProgressUnknown'))
   if (job.state === 'done') {
-    return h('p', { className: 'md-settings-note', 'data-tone': 'ok' },
-      format('ocrDoneLine', { pages: job.done || job.total }))
+    return row(check, format('ocrDoneLine', { pages: job.done || job.total }), 'ok')
   }
   if (job.state === 'error') {
-    return h('p', { className: 'md-settings-note', 'data-tone': 'bad' },
-      format('ocrFailedLine', { message: job.error === '' ? format('ocrUnknownError') : job.error }))
+    return row(warn, format('ocrFailedLine', { message: job.error === '' ? format('ocrUnknownError') : job.error }), 'bad')
   }
-  if (job.state === 'cancelled') {
-    return h('p', { className: 'md-settings-note' }, format('ocrCancelled'))
-  }
-  return h('p', { className: 'md-settings-note' },
-    format('ocrProgress', {
-      done: job.done,
-      total: job.total,
-      seconds: Math.max(0, Math.round((Date.now() - startedAt.current) / 1000)),
-    }))
+  if (job.state === 'cancelled') return row(warn, format('ocrCancelled'))
+  return row(spin, format('ocrProgress', {
+    done: job.done,
+    total: job.total,
+    seconds: Math.max(0, Math.round((Date.now() - startedAt.current) / 1000)),
+  }))
 }

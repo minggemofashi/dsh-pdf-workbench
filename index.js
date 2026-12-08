@@ -559,6 +559,14 @@ export function apply(ctx, rawConfig) {
         throw new Error(`DeepSeek 凭据不可用：${messageOf(error)}`)
       }
     },
+    // A thick chapter is recognised ten pages at a time; the cut runs through
+    // the same Python the rest of the plugin uses, and only for a batch of one.
+    slice: (source, from, to, out) => runTool(join(config.toolsDir, 'pdf_range.py'), [
+      source,
+      String(from),
+      String(to),
+      out,
+    ]),
   })
   /**
    * Which DeepSeek credential would pay for OCR, without reading it.
