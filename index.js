@@ -560,6 +560,38 @@ export function apply(ctx, rawConfig) {
       }
     },
   })
+  /**
+   * Which DeepSeek credential would pay for OCR, without reading it.
+   *
+   * Settings states the billing source next to the model rows, so the user can
+   * see that recognition comes out of the DeepSeek balance and not out of
+   * whatever chat provider is selected above. `candidates()` only reports
+   * whether a credential is configured; `authorize()` is what reads one.
+   * @returns {Promise<'api-key' | 'account' | null>} the configured kind.
+   */
+  const ocrConfigured = async () => {
+    const auth = ctx.get('deepseekAuth')
+    if (auth === undefined || auth === null || typeof auth.candidates !== 'function') return null
+    let candidates = []
+    try {
+      candidates = auth.candidates({
+        consumer: 'pdfdesk',
+        accepts: ['api-key', 'account'],
+        destination: { url: OCR_API_URL },
+      })
+    } catch {
+      return null
+    }
+    for (const candidate of Array.isArray(candidates) ? candidates : []) {
+      if (candidate === null || typeof candidate !== 'object' || typeof candidate.configured !== 'function') continue
+      try {
+        if (await candidate.configured()) return candidate.kind
+      } catch {
+        // A broken candidate is not a reason to hide the other one.
+      }
+    }
+    return null
+  }
   const handler = createHandler(config, {
     // Mirror every stored reading position for companion plugins; the callback
     // only updates an in-memory cache and can never fail the state write.
@@ -609,6 +641,7 @@ export function apply(ctx, rawConfig) {
     shelves,
     addons,
     ocr,
+    ocrConfigured,
     // Routes that read or write a chapter's translation cache await the move
     // from the old global folder before doing so.
     translationMigration: () => translationMigration,

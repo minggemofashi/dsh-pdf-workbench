@@ -92,7 +92,7 @@ const service = createOcrService({
 let nextBody = null
 const context = {
   config: { toolsDir: join(libraryDir, 'tools') },
-  options: { ocr: service },
+  options: { ocr: service, ocrConfigured: async () => 'api-key' },
   catalog: async () => catalog,
   activeLibrary: async () => library,
   fail,
@@ -141,6 +141,24 @@ ok('a GET is refused with 405', wrongMethod.statusCode === 405 && wrongMethod.js
 
 const badAction = await call('POST', { action: 'dance', book: '15puzzle', code: 'c01' })
 ok('an unknown action is refused with 400', badAction.statusCode === 400 && badAction.json.error.code === 'bad-action', badAction.json)
+
+// Settings reads this without a book: the billing source and the two ceilings.
+const ocrInfoPayload = await call('POST', { action: 'info' })
+ok('info answers without a chapter, naming the credential and the price',
+  ocrInfoPayload.statusCode === 200 && ocrInfoPayload.json.configured === 'api-key'
+    && ocrInfoPayload.json.priceCnyPerPage === 0.0015
+    && ocrInfoPayload.json.maxWholePages === 100 && ocrInfoPayload.json.maxChapterPages === 260,
+  ocrInfoPayload.json)
+
+const noCredentialContext = createOcrRoutes({
+  ...context,
+  options: { ocr: service, ocrConfigured: async () => { throw new Error('boom') } },
+})[0]
+nextBody = { action: 'info' }
+const noCredential = fakeResponse()
+await noCredentialContext.handler({ method: 'POST', headers: {} }, noCredential)
+ok('a broken credential probe reports "not connected" instead of failing settings',
+  noCredential.statusCode === 200 && noCredential.json.configured === null, noCredential.json)
 
 const chapterStatus = await call('POST', { action: 'status', book: '15puzzle', code: 'c01' })
 ok('a split chapter reports its own 260-page ceiling',

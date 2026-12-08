@@ -17,7 +17,7 @@ import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES } from '.
 import { chapterPdfPath } from '../pdf-source.js'
 
 /** Actions the one route accepts. */
-const ACTIONS = new Set(['start', 'status', 'cancel'])
+const ACTIONS = new Set(['start', 'status', 'cancel', 'info'])
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -91,10 +91,6 @@ export function createOcrRoutes(context) {
           fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
           return
         }
-        if (service === null) {
-          fail(response, 503, 'unavailable', 'OCR 服务不可用')
-          return
-        }
         // `mutationBody` is the same-origin fence every other mutation uses; an
         // OCR call spends money, so a cross-site POST is refused before parsing.
         const body = await mutationBody(request, response)
@@ -102,6 +98,27 @@ export function createOcrRoutes(context) {
         const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : 'status'
         if (!ACTIONS.has(action)) {
           fail(response, 400, 'bad-action', `OCR 不认识这个动作：${action}`)
+          return
+        }
+        // Settings asks this without any chapter: which credential bills the
+        // recognition, and what the published price and caps are. It is the one
+        // action that needs neither a library nor a chapter.
+        if (action === 'info') {
+          let configured = null
+          if (typeof options.ocrConfigured === 'function') {
+            configured = await options.ocrConfigured().catch(() => null)
+          }
+          sendJson(response, 200, {
+            ok: true,
+            configured: configured === 'api-key' || configured === 'account' ? configured : null,
+            priceCnyPerPage: OCR_CNY_PER_PAGE,
+            maxWholePages: OCR_MAX_WHOLE_PAGES,
+            maxChapterPages: OCR_MAX_PAGES,
+          })
+          return
+        }
+        if (service === null) {
+          fail(response, 503, 'unavailable', 'OCR 服务不可用')
           return
         }
         const library = await activeLibrary()

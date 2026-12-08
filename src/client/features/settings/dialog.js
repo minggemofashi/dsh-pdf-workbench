@@ -11,6 +11,7 @@ error/hint state. A tab only changes what its own rows show.
 import React from 'react'
 import { EngineRow, EnvSteps, PipPackagesRow, TypesetRow, useEngineStatus, usePipPackages, useToolkitStatus } from '../env/env.js'
 import { ClockPane } from './clock.js'
+import { ocrInfo as loadOcrInfo } from '../ocr/client.js'
 import { SplitStart } from '../split/start.js'
 import { DEFAULT_SETTINGS_TAB, SETTINGS_TABS } from './tabs.js'
 import { PressurePad } from '../ink/pressure.js'
@@ -221,6 +222,17 @@ import {
           .then(value => setAiCatalog(value))
           .catch(error => setAiCatalogError(error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)))
       }, [tab, aiCatalog])
+      // Chapter OCR bills the DeepSeek balance, not the chat model chosen above;
+      // the AI tab states both facts. `info` only reports whether a credential is
+      // configured — it reads none.
+      const [ocrInfo, setOcrInfo] = useState(null)
+      const [ocrInfoError, setOcrInfoError] = useState('')
+      useEffect(() => {
+        if (tab !== 'ai' || ocrInfo !== null || ocrInfoError !== '') return
+        loadOcrInfo()
+          .then(value => setOcrInfo(value))
+          .catch(error => setOcrInfoError(error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)))
+      }, [tab, ocrInfo, ocrInfoError])
       // One stored choice per AI feature, plus the last self-check result.
       const [aiChoices, setAiChoices] = useState(() => ({
         translate: readAiChoice('translate'),
@@ -1995,6 +2007,33 @@ import {
               ),
               h('p', { className: 'md-settings-note' }, format('settingsAiPending'))
             )
+        ),
+        h('div', { className: 'md-settings-section' },
+          h('h4', { className: 'md-settings-heading' }, format('settingsOcrHeading')),
+          h('p', { className: 'md-shelf-sub' }, format('settingsOcrBody')),
+          h('div', { className: 'md-settings-row' },
+            h('span', null, format('settingsOcrBilling')),
+            h('span', { className: 'md-settings-note' }, format('settingsOcrBillingValue'))),
+          h('div', { className: 'md-settings-row' },
+            h('span', null, format('settingsOcrCredential')),
+            h('span', {
+              className: 'md-settings-note',
+              'data-tone': ocrInfo !== null && ocrInfo.configured !== null ? 'ok' : 'bad',
+            }, ocrInfoError !== ''
+              ? `${format('settingsOcrCheckFailed')}${ocrInfoError}`
+              : ocrInfo === null
+                ? format('settingsOcrChecking')
+                : ocrInfo.configured === 'api-key'
+                  ? format('settingsOcrCredentialKey')
+                  : ocrInfo.configured === 'account'
+                    ? format('settingsOcrCredentialAccount')
+                    : format('settingsOcrCredentialMissing'))),
+          h('div', { className: 'md-settings-row' },
+            h('span', null, format('settingsOcrLimits')),
+            h('span', { className: 'md-settings-note' }, ocrInfo === null
+              ? '—'
+              : format('settingsOcrLimitsValue', { whole: ocrInfo.maxWholePages, chapter: ocrInfo.maxChapterPages }))),
+          h('p', { className: 'md-settings-note' }, format('settingsOcrNote'))
         )
       )
       return h(KitModal, {

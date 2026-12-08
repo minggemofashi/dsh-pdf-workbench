@@ -25,6 +25,17 @@ import { OCR_ASKED_PREFIX } from '../../shared/storage-keys.js'
     }
 
     /**
+     * What settings needs to state the OCR contract: which DeepSeek credential
+     * would pay, the published price and the two page ceilings. It reads no
+     * credential.
+     * @returns {Promise<{ configured: 'api-key' | 'account' | null, priceCnyPerPage: number,
+     *   maxWholePages: number, maxChapterPages: number }>} the info payload.
+     */
+    function ocrInfo() {
+      return request('POST', OCR_PATH, { action: 'info' })
+    }
+
+    /**
      * Start recognition. Answers immediately with the running job; the work
      * continues in the Host even if this page closes.
      * @param {string} book - book id.
@@ -83,4 +94,4 @@ import { OCR_ASKED_PREFIX } from '../../shared/storage-keys.js'
       }
     }
 
-export { ocrStatus, ocrStart, ocrCancel, ocrAsked, markOcrAsked, ocrAskedKey }
+export { ocrStatus, ocrStart, ocrCancel, ocrInfo, ocrAsked, markOcrAsked, ocrAskedKey }

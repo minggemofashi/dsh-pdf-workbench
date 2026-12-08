@@ -4,6 +4,16 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-05 · 设置 → AI 模型 里声明「章节 OCR 花的是 DeepSeek 账号的钱」
+
+- 入口：`index.js`（新增 `ocrConfigured`：用 `deepseekAuth.candidates()` 的 `configured()` 判断「有没有凭据」，**不读取** key）、`src/host/routes/ocr.js`（新增 `action: 'info'`，不需要书/章，返回 `{configured, priceCnyPerPage, maxWholePages, maxChapterPages}`）、`src/client/features/ocr/client.js`（`ocrInfo`）、`src/client/features/settings/dialog.js`（AI 页签底部新增「章节 OCR（DeepSeek 官方接口）」一段）、`src/client/shared/locale.js`、`client.js`（重建）。
+- 原因：用户 2026-12-08 要求——AI 模型设置里要有一处**明确声明** OCR 用的是原本 DeepSeek 账号的钱：接口是 DeepSeek 官方的 `/v1/tools/ocr`，按成功页计费，从 DeepSeek 账号余额扣，与上面选的聊天模型 provider 无关。只在弹窗里问一次不够，设置里要能随时查到。
+- 契约：`POST /pdfdesk/chapter-ocr` 新增 `info` 动作（唯一不需要 book/code 的动作，只读）；locale zh **1446→1459** / en **1444→1457**（+13/+13）；路由数、端点快照、localStorage 不变（routes=113 / endpoints=97 / localStorage=52）。
+- 验证：`node test\ocr-route.test.mjs` → 0（15 checks：`info` 无章返回 `api-key` + ¥0.0015/页 + 100/260 上限；凭据探测抛错时返回 `configured:null` 而不是让设置页失败）；`node scripts\build-client.mjs --out client.js` → 0（1736.7 KB）；`client-build` / `client-modules` / `hook-bindings` / `panes-render` / `settings-tabs` / `theme-scope` → 均 0；`node scripts\arch-snapshot.mjs` → 0（zh=1459 / en=1457）；`node scripts\check-routes.mjs` → 0；`node test\ocr.test.mjs` → 0（35 checks）。
+- 风险：`configured()` 只回答「有没有凭据」，不回答「余额够不够」——额度不足要真跑一次才由 402 报出来；设置页每次打开 AI 页签查一次，不轮询；`info` 不触发任何网络请求到 DeepSeek。
+- 用户可见：设置 → AI 模型 最下面多出「章节 OCR（DeepSeek 官方接口）」：写明 **¥1.5 / 1000 页、从 DeepSeek 账号余额直接扣、与聊天模型无关**；显示凭据是「已连接：API Key / 账号」还是「未连接」；显示整本 100 页、单章 260 页上限；并说明默认关、失败不扣费。
+- **CHANGELOG 草稿**：设置 → AI 模型 新增章节 OCR 说明区：标明它走 DeepSeek 官方 OCR 接口、按页从 DeepSeek 账号余额计费（与聊天模型无关），并显示当前凭据状态和页数上限。
+
 ## T-20261208-04 · OCR 路由补同源校验；删除读凭据的 PoC 探针
 
 - 入口：`src/host/routes/ocr.js`（`readJson` → `mutationBody`，与其它花钱/写盘的 mutation 同一道同源闸门）；`.dsh-scratch/ocr-poc/ocr.mjs`、`host-run.mjs` 删除（一次性探针，直读过 `~/.dsh/.credentials.yaml`）；`test/ocr-route.test.mjs` 补 `mutationBody` stub。
