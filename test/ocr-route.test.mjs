@@ -61,9 +61,22 @@ const catalog = {
     dir: '15puzzle',
     title: 'A Modern Treatment of the 15 Puzzle',
     chapters: [{ code: 'c01', title: '1', file: '15puzzle_c01_p1-2', from: 1, to: 2 }],
+  }, {
+    // A whole-book entry: no page range in the name, so the route asks the PDF.
+    id: 'bigbook',
+    dir: 'bigbook',
+    title: 'Big Book',
+    chapters: [{ code: 'c00', title: '', file: 'bigbook', whole: true }],
   }],
 }
 const library = { id: 'lib', libraryDir, fragmentDir }
+
+// The whole-book PDF the splitter never touched.
+const wholeDir = join(libraryDir, '整本')
+await mkdir(wholeDir, { recursive: true })
+await writeFile(join(wholeDir, 'bigbook.pdf'), Buffer.from('%PDF-1.4 whole', 'utf8'))
+// `pdf_pagesizes.py` is stubbed: its array length is the page count.
+let wholePages = 2
 
 const body = JSON.stringify({
   id: 'ocr-route',
@@ -85,7 +98,7 @@ const context = {
   fail,
   sendJson,
   readJson: async () => nextBody,
-  toolOutput: async () => '[1,2]',
+  toolOutput: async () => JSON.stringify(Array.from({ length: wholePages }, () => [600, 800])),
 }
 const route = createOcrRoutes(context)[0]
 ok('the route answers at /pdfdesk/chapter-ocr', route.path === '/pdfdesk/chapter-ocr', route.path)
@@ -126,6 +139,26 @@ ok('a GET is refused with 405', wrongMethod.statusCode === 405 && wrongMethod.js
 
 const badAction = await call('POST', { action: 'dance', book: '15puzzle', code: 'c01' })
 ok('an unknown action is refused with 400', badAction.statusCode === 400 && badAction.json.error.code === 'bad-action', badAction.json)
+
+const chapterStatus = await call('POST', { action: 'status', book: '15puzzle', code: 'c01' })
+ok('a split chapter reports its own 260-page ceiling',
+  chapterStatus.json.maxPages === 260 && chapterStatus.json.tooMany === false, chapterStatus.json)
+
+wholePages = 120
+const wholeStatus = await call('POST', { action: 'status', book: 'bigbook', code: 'c00' })
+ok('a whole book over 100 pages is reported as refused, not offered',
+  wholeStatus.json.pages === 120 && wholeStatus.json.maxPages === 100 && wholeStatus.json.tooMany === true,
+  wholeStatus.json)
+
+wholePages = 8
+const wholeSmall = await call('POST', { action: 'status', book: 'bigbook', code: 'c00' })
+ok('a whole book under the ceiling is still offered', wholeSmall.json.tooMany === false && wholeSmall.json.pages === 8, wholeSmall.json)
+
+wholePages = 120
+const wholeStart = await call('POST', { action: 'start', book: 'bigbook', code: 'c00' })
+ok('starting a refused whole book is a 422 with the split advice',
+  wholeStart.statusCode === 422 && wholeStart.json.error.code === 'too-many-pages'
+    && wholeStart.json.error.message.includes('整本'), wholeStart.json)
 
 const info = await stat(chapterFile)
 ok('the chapter file was never modified by OCR', info.size > 0)

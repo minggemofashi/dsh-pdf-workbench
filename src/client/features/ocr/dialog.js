@@ -41,6 +41,8 @@ export function OcrDialog(props) {
   const [meta, setMeta] = React.useState({
     pages: Number(ask.pages) || 0,
     estimateCny: Number.isFinite(Number(ask.estimateCny)) ? Number(ask.estimateCny) : 0,
+    maxPages: 0,
+    tooMany: false,
   })
   const startedAt = React.useRef(0)
   const closed = React.useRef(false)
@@ -60,6 +62,8 @@ export function OcrDialog(props) {
         setMeta({
           pages: Number(payload.pages) || Number(ask.pages) || 0,
           estimateCny: Number(payload.estimateCny) || 0,
+          maxPages: Number(payload.maxPages) || 0,
+          tooMany: payload.tooMany === true,
         })
         if (payload.state === 'done' || payload.cached === true) {
           setJob({ state: 'done', done: Number(payload.done) || Number(payload.pages) || 0, total: Number(payload.total) || Number(payload.pages) || 0 })
@@ -112,6 +116,9 @@ export function OcrDialog(props) {
   }
 
   const start = async () => {
+    // The button is hidden above the limit; a late status update must not slip
+    // a request past the Host's own refusal either.
+    if (meta.tooMany) return
     setBusy(true)
     setError('')
     startedAt.current = Date.now()
@@ -132,9 +139,13 @@ export function OcrDialog(props) {
   const state = job === null ? 'idle' : job.state
   const lines = []
   if (state === 'idle') {
-    lines.push(cost === ''
-      ? format('ocrAskBodyNoCount')
-      : format('ocrAskBody', { pages, cost }))
+    if (meta.tooMany) {
+      lines.push(format('ocrTooMany', { pages, max: meta.maxPages }))
+    } else {
+      lines.push(cost === ''
+        ? format('ocrAskBodyNoCount')
+        : format('ocrAskBody', { pages, cost }))
+    }
   } else if (state === 'running') {
     lines.push(format('ocrProgress', {
       done: job.done,
@@ -152,13 +163,17 @@ export function OcrDialog(props) {
 
   const buttons = []
   if (state === 'idle') {
-    buttons.push(h(KitButton, {
-      key: 'start',
-      variant: 'primary',
-      disabled: busy,
-      onClick: () => { void start() },
-    }, cost === '' ? format('ocrAskStartNoCount') : format('ocrAskStart', { cost })))
-    buttons.push(h(KitButton, { key: 'skip', variant: 'outline', onClick: close }, format('ocrAskSkip')))
+    if (meta.tooMany) {
+      buttons.push(h(KitButton, { key: 'close', variant: 'primary', onClick: close }, format('ocrClose')))
+    } else {
+      buttons.push(h(KitButton, {
+        key: 'start',
+        variant: 'primary',
+        disabled: busy,
+        onClick: () => { void start() },
+      }, cost === '' ? format('ocrAskStartNoCount') : format('ocrAskStart', { cost })))
+      buttons.push(h(KitButton, { key: 'skip', variant: 'outline', onClick: close }, format('ocrAskSkip')))
+    }
   } else if (state === 'running') {
     buttons.push(h(KitButton, { key: 'close', variant: 'outline', onClick: close }, format('ocrClose')))
   } else if (state === 'error' || state === 'cancelled') {

@@ -24,6 +24,7 @@ import {
   OCR_API_URL,
   OCR_ENGINE,
   OCR_MAX_PAGES,
+  OCR_MAX_WHOLE_PAGES,
 } from '../src/host/ocr.js'
 import { createTextTools } from '../src/host/text-tool.js'
 
@@ -199,7 +200,22 @@ try {
   refusal = error
 }
 ok('a chapter over the page cap is refused before upload',
-  refusal !== null && refusal.code === 'too-many-pages', refusal)
+  refusal !== null && refusal.code === 'too-many-pages' && refusal.message.includes('这一章'), refusal?.message)
+
+let wholeRefusal = null
+try {
+  await thick.start({ libraryDir, book: 'book6', code: 'c02', source: pdfFile, pdf: identity, pages: OCR_MAX_WHOLE_PAGES + 1, whole: true })
+} catch (error) {
+  wholeRefusal = error
+}
+ok('a whole book over its lower cap is refused with the split advice',
+  wholeRefusal !== null && wholeRefusal.code === 'too-many-pages' && wholeRefusal.message.includes('整本'),
+  wholeRefusal?.message)
+
+const wholeOk = await factory(transport).start({
+  libraryDir, book: 'book7', code: 'c00', source: pdfFile, pdf: identity, pages: OCR_MAX_WHOLE_PAGES, whole: true,
+})
+ok('a whole book at the cap is still allowed', wholeOk.state === 'running', wholeOk)
 
 /* ------------------------------------------------------------ text tools read -- */
 

@@ -4,6 +4,16 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-03 · 整本超过 100 页直接拒绝 OCR（不做分批）
+
+- 入口：`src/host/ocr.js`（新增 `OCR_MAX_WHOLE_PAGES = 100`，`start({ whole })` 按整本/章选上限并给出不同措辞）、`src/host/routes/ocr.js`（响应新增 `maxPages` / `tooMany`，`start` 透传 `whole`）、`src/client/features/ocr/dialog.js`（`tooMany` 时只显示原因 + 关闭，不给「做 OCR」按钮）、`src/client/shared/locale.js`（`ocrTooMany`）、`client.js`（重建）。
+- 原因：用户 2026-12-08 决定——**整本 >100 页直接拒绝，不做分批**。理由是 OCR 是「按章学习」的配套，整本一次跑既没有阅读场景，也把 180 秒上限和费用押在一口气上。章的上限仍是 260 页（API 单请求 180 s 的兜底），本次不改。
+- 契约：`POST /pdfdesk/chapter-ocr` 的响应新增 `maxPages`（整本 100 / 章 260）与 `tooMany`；`pages` 仍是本章/本 PDF 的页数。locale zh **1445→1446** / en **1443→1444**；快照 routes=113 / endpoints=97 / localStorage=52 不变；未改存储与工具。
+- 验证：`node test\ocr.test.mjs` → 0（35 checks：新增整本 101 页拒绝、整本 100 页仍放行）；`node test\ocr-route.test.mjs` → 0（13 checks：整本 120 页 `tooMany:true`、8 页 `tooMany:false`、start 被拒 422 + 文案含「整本」、拆分章 `maxPages:260`）；`node scripts\build-client.mjs --out client.js` → 0（1732.2 KB）；`node test\client-build.test.mjs` / `client-modules` / `hook-bindings` / `panes-render` / `theme-scope` → 均 0；`node scripts\arch-snapshot.mjs` → 0（zh=1446 / en=1444）；`node scripts\check-routes.mjs` → 0。
+- 风险：100 页是产品上限、不是接口上限（接口本身 1000 页 / 180 s）；用户若真要整本识别，只能先拆分；`tooMany` 依赖页数，整本页数由 Host 调 `pdf_pagesizes.py` 数出来，数不出来时按 0 处理（会显示「按页计费」而不是拒绝，start 时再由 API 兜底）。
+- 用户可见：整本超过 100 页时，弹窗直接说明「超过 100 页上限，先拆分」，没有「做 OCR」按钮；100 页以内的整本、260 页以内的章照常可做。
+- **CHANGELOG 草稿**：整本 OCR 上限 100 页，超过就直接提示先拆分，不再尝试分批识别；按章 OCR 上限仍是 260 页。
+
 ## T-20261208-02 · 章级 OCR 的入口：建完会话问一次，进度可关、不阻塞
 
 - 入口：新增 `src/client/features/ocr/client.js`（`ocrStatus`/`ocrStart`/`ocrAsked`/`markOcrAsked`）、`src/client/features/ocr/dialog.js`（`OcrDialog`）；`src/client/app/panes/dialogs.js`（渲染 + `ocrAsk` 入参）、`src/client/features/sessions/create.js`（建完成章会话后问一次）、`src/client/app/use-workbench.js`（`ocrAsk` 状态与 `setOcrAsk` 注入）、`src/client/shared/locale.js`、`src/client/shared/storage-keys.js`（`OCR_ASKED_PREFIX`）、`client.js`（重建）。

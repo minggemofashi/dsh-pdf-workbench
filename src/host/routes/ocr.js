@@ -13,7 +13,7 @@ import { join } from 'node:path'
 
 import { resolveChapter } from '../artifacts.js'
 import { PREFIX } from '../contracts.js'
-import { loadOcr, OCR_CNY_PER_PAGE } from '../ocr.js'
+import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES } from '../ocr.js'
 import { chapterPdfPath } from '../pdf-source.js'
 
 /** Actions the one route accepts. */
@@ -73,7 +73,7 @@ export function createOcrRoutes(context) {
       return null
     }
     const pages = await pageCountOf(match, source.path)
-    return { match, source: source.path, info, pages }
+    return { match, source: source.path, info, pages, whole: match.chapter.whole === true }
   }
 
   /**
@@ -117,9 +117,13 @@ export function createOcrRoutes(context) {
           mtimeMs: Math.round(target.info.mtimeMs),
           pages: target.pages,
         }
+        // A whole book has its own, lower ceiling: the browser shows the refusal
+        // instead of offering a button the Host would reject.
+        const maxPages = target.whole ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES
+        const limits = { pages: identity.pages, maxPages, tooMany: identity.pages > maxPages }
         try {
           if (action === 'cancel') {
-            sendJson(response, 200, { ok: true, ...service.cancel(target.match.book.id, target.match.chapter.code) })
+            sendJson(response, 200, { ok: true, ...service.cancel(target.match.book.id, target.match.chapter.code), ...limits })
             return
           }
           if (action === 'status') {
@@ -136,7 +140,7 @@ export function createOcrRoutes(context) {
                   elapsedMs: existing.sidecar.job?.elapsedMs ?? 0,
                   cny: existing.sidecar.cost?.cny ?? 0,
                   error: '',
-                  pages: existing.sidecar.pages.length,
+                  ...limits,
                   estimateCny: estimate(identity.pages),
                 })
                 return
@@ -145,7 +149,7 @@ export function createOcrRoutes(context) {
             sendJson(response, 200, {
               ok: true,
               ...job,
-              pages: identity.pages,
+              ...limits,
               estimateCny: estimate(identity.pages),
             })
             return
@@ -157,9 +161,10 @@ export function createOcrRoutes(context) {
             source: target.source,
             pdf: identity,
             pages: identity.pages,
+            whole: target.whole,
             force: body.force === true,
           })
-          sendJson(response, 200, { ok: true, ...job, pages: identity.pages, estimateCny: estimate(identity.pages) })
+          sendJson(response, 200, { ok: true, ...job, ...limits, estimateCny: estimate(identity.pages) })
         } catch (error) {
           const status = error !== null && typeof error === 'object' && error.code === 'too-many-pages' ? 422 : 502
           fail(response, status, error && error.code ? error.code : 'ocr-failed', String(error && error.message ? error.message : error))

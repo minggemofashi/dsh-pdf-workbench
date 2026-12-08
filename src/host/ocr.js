@@ -44,6 +44,15 @@ export const OCR_CNY_PER_PAGE = 1.5 / 1000
  */
 export const OCR_MAX_PAGES = 260
 
+/**
+ * A whole (unsplit) book is capped lower on purpose: recognition is per chapter
+ * of study, and a whole book is the one case where paying for every page at
+ * once has no reading behind it. Over this, the answer is "split it first"
+ * rather than a batch that runs for minutes without a progress the user asked
+ * for.
+ */
+export const OCR_MAX_WHOLE_PAGES = 100
+
 /** Client-side ceiling; the API's own 180 s budget is the real limit. */
 export const OCR_TIMEOUT_MS = 200_000
 
@@ -349,7 +358,7 @@ export function createOcrService(deps) {
    * Start (or report) one chapter's recognition.
    * @param {{ libraryDir: string, book: string, code: string, source: string,
    *   pdf: { size: number, mtimeMs: number, pages: number }, pages: number,
-   *   mode?: string, force?: boolean }} input - the chapter and its PDF.
+   *   whole?: boolean, mode?: string, force?: boolean }} input - the chapter and its PDF.
    * @returns {Promise<object>} the snapshot.
    */
   async function start(input) {
@@ -375,8 +384,11 @@ export function createOcrService(deps) {
         return snapshot(job, { cached: true })
       }
     }
-    if (input.pages > OCR_MAX_PAGES) {
-      throw new OcrError('too-many-pages', `这一章有 ${input.pages} 页，超过单次 OCR 的 ${OCR_MAX_PAGES} 页上限；先拆分再用`)
+    const cap = input.whole === true ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES
+    if (input.pages > cap) {
+      throw new OcrError('too-many-pages', input.whole === true
+        ? `这是整本、共 ${input.pages} 页，超过整本 OCR 的 ${cap} 页上限；先按章拆分，再对需要的章做 OCR`
+        : `这一章有 ${input.pages} 页，超过单次 OCR 的 ${cap} 页上限；先拆分再用`)
     }
     const controller = new AbortController()
     const job = {
