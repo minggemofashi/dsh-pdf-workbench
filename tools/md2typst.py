@@ -64,6 +64,25 @@ FENCE_RE = re.compile(r"^\s*```")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 # 步骤编号（1）（2）比题号/小节号浅一号；结构化列表和正文里的手写标记都认。
 STEP_MARKER_RE = re.compile(r"^(（\d+）|\(\d+\))\s*")
+# 笔记 callout：`> [!类型] 标题`。十种类型见 `规范/04_习题PDF格式.md`。
+CALLOUT_TAG_RE = re.compile(r"^>\s*\[!([^\]]+)\]\s*(.*)$")
+CALLOUT_ALIASES = {"命题": "定理"}
+CALLOUT_PREFIX = {
+    "定义": "定义：", "定理": "定理：", "公式": "公式：",
+    "例子": "例子：", "情景": "情景：", "注意": "注意：", "问题": "问题：",
+}
+# kind -> (颜色后缀, 框函数, 标题色)
+CALLOUT_SLOTS = {
+    "章首": ("z", "chapter-box", "ti-z"),
+    "定义": ("a", "note-box", "ti-a"),
+    "定理": ("b", "note-box", "ti-b"),
+    "公式": ("f", "formula-box", "ti-f"),
+    "例子": ("c", "note-box", "ti-c"),
+    "情景": ("g", "note-box", "ti-g"),
+    "注意": ("d", "note-box", "ti-d"),
+    "问题": ("e", "note-box", "ti-e"),
+}
+CALLOUT_PROOF = ("证明", "推导")
 # 04 的节标题默认自动编号；标题自己写了「0. 约定」「一、…」时不能再加一层。
 MANUAL_SECTION_RE = re.compile(
     r"^\s*(?:\d+(?:\.\d+)*[.、]?|[一二三四五六七八九十百]+[、.]|[（(][一二三四五六七八九十\d]+[）)]|第[\d一二三四五六七八九十百]+[题节])\s"
@@ -164,6 +183,76 @@ def typst_content(text):
     return out
 
 
+CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：十种块 + 荧光 ----
+#let note-font = ("SimHei", "Microsoft YaHei")
+#let bg-a = rgb("#f3f4f6")
+#let bar-a = rgb("#828791")
+#let ti-a = rgb("#283040")
+#let bg-b = rgb("#e4edfb")
+#let bar-b = rgb("#1c345e")
+#let ti-b = rgb("#1c345e")
+#let bg-c = rgb("#f0f8f0")
+#let bar-c = rgb("#567c5c")
+#let ti-c = rgb("#34583a")
+#let bg-d = rgb("#fcf6e9")
+#let bar-d = rgb("#a8843a")
+#let ti-d = rgb("#765a20")
+#let bg-e = rgb("#f6f1f8")
+#let bar-e = rgb("#76608c")
+#let ti-e = rgb("#523e66")
+#let bg-z = rgb("#e9eff9")
+#let bar-z = rgb("#1c345e")
+#let ti-z = rgb("#1c345e")
+#let bar-f = rgb("#1c345e")
+#let ti-f = rgb("#1c345e")
+#let bg-g = rgb("#fcf0eb")
+#let bar-g = rgb("#aa6e5a")
+#let ti-g = rgb("#8c5037")
+#let hl = rgb("#fff1ad")
+#let note-box(body, fill: bg-a, bar: bar-a) = block(
+  width: 100%, breakable: true, fill: fill,
+  inset: (left: 7pt, right: 7pt, top: 5pt, bottom: 5pt),
+  stroke: (left: 2.2pt + bar),
+  radius: 1.2pt, above: 4pt, below: 4pt,
+  [#set par(first-line-indent: 0em)
+   #body],
+)
+#let chapter-box(body) = block(
+  width: 100%, breakable: true, fill: bg-z,
+  inset: (left: 10pt, right: 10pt, top: 8pt, bottom: 8pt),
+  stroke: (top: 1pt + bar-z, bottom: 1pt + bar-z),
+  above: 6pt, below: 8pt,
+  [#set par(first-line-indent: 0em)
+   #body],
+)
+#let formula-box(body) = block(
+  width: 100%, breakable: true, fill: white,
+  inset: (left: 8pt, right: 8pt, top: 5pt, bottom: 5pt),
+  stroke: 0.8pt + bar-f,
+  radius: 1.2pt, above: 4pt, below: 4pt,
+  [#set par(first-line-indent: 0em)
+   #body],
+)
+#let proof-box(body) = block(
+  width: 100%, breakable: true,
+  inset: (left: 9pt, right: 8pt, top: 6pt, bottom: 6pt),
+  above: 4pt, below: 4pt,
+  [#set par(justify: false, leading: 0.85em, spacing: 0.5em, first-line-indent: 0em)
+   #body],
+)
+#let hl-band(body) = block(
+  width: 100%, breakable: true, fill: hl,
+  inset: (left: 7pt, right: 7pt, top: 5pt, bottom: 5pt),
+  radius: 1.2pt, above: 4pt, below: 4pt,
+  [#set par(first-line-indent: 0em)
+   #align(center)[#body]],
+)
+#let callout-title(color, label) = block(below: 2pt)[#text(font: note-font, fill: color)[#label]]
+// 书签：一颗不可见的 level-5 标题；PDF 书签面板只认 heading。
+#show heading.where(level: 5): it => []
+"""
+
+
 def preamble():
     """Typst 文档设置，对应 md2tex 的 PREAMBLE（观感逐项对齐）。"""
     width, height = paper_size()
@@ -215,7 +304,7 @@ def preamble():
         "#show math.equation.where(block: true): set block(above: 0.8em, below: 0.8em)",
         "#show table: set text(size: 0.95em)",
     ]
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n" + CALLOUT_TYPST
 
 
 def handout_preamble():
@@ -327,7 +416,7 @@ def handout_preamble():
         "#line(length: 100%, stroke: 1.1pt + acc)",
         "#v(3pt)",
     ]
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n" + CALLOUT_TYPST
 
 
 # ------------------------------------------------------------------ 行内排版
@@ -548,6 +637,19 @@ def render_inline(text, line, depth=0, plain=False):
             )
             out.append(piece)
             continue
+        # 荧光：`==内容==` 行内高亮。Typst 的 highlight 本身可断行，比 LaTeX 的
+        # \colorbox 宽松；整段荧光由 callout 层排成色带（见 callout_typst）。
+        if not plain and depth == 0 and text.startswith("==", index):
+            end = text.find("==", index + 2)
+            inner_raw = text[index + 2:end] if end > index + 2 else ""
+            if end > index + 2 and "==" not in inner_raw and inner_raw.strip() != "":
+                flush()
+                lead = " " if inner_raw[:1].isspace() else ""
+                trail = " " if inner_raw[-1:].isspace() else ""
+                inner = render_inline(inner_raw.strip(), line, depth + 1, plain)
+                out.append(lead + "#highlight(fill: hl)[" + inner + "]" + trail)
+                index = end + 2
+                continue
         # 强调只认「内容里没有同类记号、去掉首尾空白后非空」的成对标记（和
         # md2tex 的正则、Typst 的强调边界都一致）：`***粗斜体***`、`2*3*4`
         # 这类含糊写法宁可原样转义，也不要让一个落单的 `*` 去段落末尾找配对。
@@ -649,6 +751,14 @@ def tokenize(lines):
             continue
         if in_code:
             tokens.append(("text", line, line_number, ""))
+            continue
+        if line.lstrip().startswith(">"):
+            # 整块引用（含 `> [!类型]` 笔记块）当一个 token：块里的 `$$` 是块内的
+            # 行间公式，先抽走会把一个 callout 劈成两半（md2tex 同样按整块收）。
+            block_lines = [line]
+            while queue and queue[0][1].lstrip().startswith(">"):
+                block_lines.append(queue.popleft()[1])
+            tokens.append(("quote", block_lines, line_number, ""))
             continue
         line = normalize_math_delimiters(line)
         if "$$" not in line:
@@ -765,6 +875,14 @@ def split_cells(line):
     return cells
 
 
+def cell_plain(text):
+    """单元格的纯文本长度，用来挑最长列（与 md2tex.table_column_spec 同规则）。"""
+    text = re.sub(r"\$\$?(.+?)\$\$?",
+                  lambda m: re.sub(r"\\[a-zA-Z]+|[{}]", "", m.group(1)), text)
+    text = re.sub(r"\*\*?|__|`", "", text)
+    return text.strip()
+
+
 def table_block(tokens, index, plain=False):
     """管道表格 -> Typst table（booktabs 风格横线）；太宽就降级并 warning。"""
     rows = []
@@ -790,9 +908,15 @@ def table_block(tokens, index, plain=False):
         for cells, line in rows:
             paragraphs.append(text_block(" ｜ ".join(cells), line, plain))
         return "\n\n".join(paragraphs), index
+    widths = []
+    for column in range(columns):
+        widths.append(max(len(cell_plain(cells[column])) if column < len(cells) else 0
+                          for cells, _line in rows))
+    longest = widths.index(max(widths)) if widths else 0
+    spec = ", ".join("1fr" if column == longest else "auto" for column in range(columns))
     lines = [
         "#table(",
-        "  columns: (%s)," % ", ".join(["1fr"] * columns),
+        "  columns: (%s)," % spec,
         "  align: left,",
         "  stroke: none,",
         "  inset: (x: 6pt, y: 4pt),",
@@ -811,17 +935,84 @@ def table_block(tokens, index, plain=False):
     return "\n".join(lines), index
 
 
-def quote_block(tokens, index, plain=False):
-    line_number = tokens[index][2]
-    parts = []
-    while index < len(tokens):
-        kind, value, _line, _suffix = tokens[index]
-        if kind != "text" or not value.lstrip().startswith(">"):
-            break
-        parts.append(value.lstrip(">").strip())
-        index += 1
-    text = " ".join(part for part in parts if part)
-    return "#quote(block: true)[%s]" % text_block(text, line_number, plain), index
+def band_paragraphs(body):
+    """整段只有一个 `#highlight` 时排成居中色带（规范 §1 荧光两种形态）。"""
+    fixed = []
+    for chunk in body.split("\n\n"):
+        text = chunk.strip()
+        prefix = "#highlight(fill: hl)["
+        if text.startswith(prefix) and text.endswith("]") \
+                and "#highlight" not in text[len(prefix):-1]:
+            fixed.append("#hl-band[\n  %s\n]" % text[len(prefix):-1])
+            continue
+        fixed.append(chunk)
+    return "\n\n".join(fixed)
+
+
+def callout_typst(kind, title, body_lines, line_number, plain=False, layout="article", state=None):
+    """一个 callout：书签 + 框（规范 §1/§2/§4）。"""
+    kind = CALLOUT_ALIASES.get(kind, kind)
+    body = render_blocks(tokenize(body_lines), plain, layout, state).strip()
+    body = band_paragraphs(body)
+    prefix = CALLOUT_PREFIX.get(kind, "")
+    label = (prefix + title) if (prefix and title) else (title or kind)
+    bookmark = '#heading(level: 5, outlined: true, bookmarked: true, numbering: none)[%s]' % text_block(
+        label, line_number, plain)
+    if kind in CALLOUT_PROOF:
+        return "\n".join([
+            bookmark,
+            "#proof-box[",
+            '  #text(font: note-font, fill: ti-b)[%s]#h(0.9em)%s' % (kind, body),
+            "  #v(-0.2em)",
+            "  #align(right)[□]",
+            "]",
+        ])
+    slot, box, color = CALLOUT_SLOTS.get(kind, ("b", "note-box", "ti-b"))
+    if box == "note-box":
+        open_tag = "#note-box(fill: bg-%s, bar: bar-%s)[" % (slot, slot)
+    elif box == "chapter-box":
+        open_tag = "#chapter-box["
+    else:
+        open_tag = "#formula-box["
+    # 标题与正文同一段（用换行 `\` 而不是独立 block）：分页时标题不会被单独
+    # 留在页底，框里只剩一行标题。
+    head = "#text(font: note-font, fill: %s)[%s]\\\n" % (color, text_block(label, line_number, plain))
+    return "\n".join([bookmark, open_tag, head + body, "]"])
+
+
+def callout_or_quote(raw_lines, line_number, plain=False, layout="article", state=None):
+    """One quote token -> quote text and/or callouts, in source order.
+
+    A tag line opens a new block even when the previous block has no blank `>`
+    line, so one token may hold several adjacent callouts.
+    """
+    state = {"callouts": 0} if state is None else state
+    segments = []
+    for raw in raw_lines:
+        stripped = raw.strip()
+        match = CALLOUT_TAG_RE.match(stripped)
+        if match is not None:
+            segments.append((match, []))
+            continue
+        if not segments:
+            segments.append((None, []))
+        body = stripped[1:]
+        if body.startswith(" "):
+            body = body[1:]
+        segments[-1][1].append(body)
+    rendered = []
+    for tag, lines in segments:
+        if tag is None:
+            text = " ".join(part.strip() for part in lines if part.strip())
+            rendered.append("#quote(block: true)[%s]" % text_block(text, line_number, plain))
+            continue
+        kind = tag.group(1).strip()
+        title = tag.group(2).strip()
+        if state["callouts"] > 0 and CALLOUT_ALIASES.get(kind, kind) in ("定理", "公式"):
+            rendered.append('#v(5pt)\n#line(length: 100%, stroke: 0.4pt + rgb("#afafaf"))\n#v(5pt)')
+        state["callouts"] += 1
+        rendered.append(callout_typst(kind, title, lines, line_number, plain, layout, state))
+    return "\n\n".join(rendered)
 
 
 def add_list_item(levels, lines, indent_text, marker, item, line, plain=False):
@@ -840,7 +1031,9 @@ def add_list_item(levels, lines, indent_text, marker, item, line, plain=False):
     lines.append("  " * depth + ("+" if kind == "ol" else "-") + " " + text_block(item, line, plain))
 
 
-def render_blocks(tokens, plain=False, layout="article"):
+def render_blocks(tokens, plain=False, layout="article", state=None):
+    if state is None:
+        state = {"callouts": 0}
     out = []
     paragraph = []
     paragraph_line = 0
@@ -869,6 +1062,12 @@ def render_blocks(tokens, plain=False, layout="article"):
             flush_paragraph()
             flush_list()
             out.append(formula(value, line, display=True, suffix=suffix))
+            index += 1
+            continue
+        if kind == "quote":
+            flush_paragraph()
+            flush_list()
+            out.append(callout_or_quote(value, line, plain, layout, state))
             index += 1
             continue
         image_match = IMAGE_LINE_RE.match(value)
@@ -939,12 +1138,6 @@ def render_blocks(tokens, plain=False, layout="article"):
             add_list_item(list_levels, list_lines, item.group(1), item.group(2),
                           item.group(3), line, plain)
             index += 1
-            continue
-        if value.lstrip().startswith(">"):
-            flush_paragraph()
-            flush_list()
-            block, index = quote_block(tokens, index, plain)
-            out.append(block)
             continue
         if stripped in RULE_LINES:
             flush_paragraph()

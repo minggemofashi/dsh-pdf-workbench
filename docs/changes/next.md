@@ -50,6 +50,33 @@
 - 用户可见：做过 OCR 的章点「另起」不再弹窗；没做过 / 失败过的章照旧每次问。
 - **CHANGELOG 草稿**：已经 OCR 过的章节，新建会话时不会再问一次（此前内存里残留的失败/取消状态会让它误判成没做过）。
 
+## T-20261208-03 · 笔记 callout 版式（`> [!类型]` → PDF）
+
+- 入口：`tools/md2tex.py`（`convert` 的引用块分支、`callout()` / `callout_body()` / `callout_paragraph()` / `table_column_spec()`、`HANDOUT_PREAMBLE`）；`tools/md2typst.py`（`tokenize` 的 quote token、`callout_or_quote()` / `callout_typst()`、`CALLOUT_TYPST`、`table_block`）；规范 `tools/规范/04_习题PDF格式.md` 第 10 节。
+- 原因：用户在另一窗口定稿《PDF阅读插件-笔记版式规范-v1-2026-12-08》，要求把 Markdown 的 `> [!类型]` 块排成十种带色框的笔记块（导读 / 章笔记用）。旧转换器把整块引用拍平成一段普通 `quote`，十种类型、荧光、书签全无。
+- 契约（新增的是 **Markdown 语法**，不是存储/路由）：
+  - `> [!类型] 标题` + 若干 `> …` 行；十种类型：章首 / 定义 / 定理 / 公式 / 例子 / 情景 / 证明 / 推导 / 注意 / 问题；`命题` 作为 `定理` 的别名，未知类型按定理排。
+  - 相邻两个块之间**可以没有空 `>` 行**：下一行带 `[!…]` 就另起一块（样例里 `情景` 与 `问题` 就是紧挨着的，日志里最初被并成一块）。
+  - 分割线只在 `定理`/`公式` 之前且非全篇第一块。
+  - `==…==`：句内 → 行内荧光（LaTeX 用 `\colorbox`，不可断行）；整段只有一个 → 居中色带（`hlblock` / `hl-band`）。
+  - 表格：最长列独占剩余宽度（`X` / `1fr`），其余自然宽；`\small` + `arraystretch 1.25`。
+  - 书签：每块输出一个（章首 0 级、其余 1 级），名 = `类型：标题`。LaTeX 用 `\pdfbookmark`，Typst 用一颗**不可见**的 level-5 heading（`bookmarked: true`、`show … => []`），否则书签面板拿不到名字。
+  - `HANDOUT_PREAMBLE` 里的 `hyperref[hidelinks]` 早已存在（第 90 行），无需新增。
+  - 旧 `stmt`/`aside`/`prf`/`sol` 环境原样保留，习题版式不受影响（测试里钉住了）。
+- 两份同步：`04_习题PDF格式.md` 仓库与书库副本 `D:\长期文件\数学文件拆分稿\工具\规范\` 均为 `FC41D1D8100ED4865C7EDCB9FF770310AF38B136109AC112D357611704D4C8E4`（改动前 `24232` 字节、两份一致）。书库那份同样不受 git 保护。
+- 验证：
+  - `node test\notes-callout.test.mjs` → 0（55 条：十种类型、分割线、书签、荧光、表格列宽、Typst 隐藏标题、旧环境保留、04 有一节）
+  - `python -m py_compile tools\md2tex.py tools\md2typst.py` → 0
+  - `node test\handout-format.test.mjs` → 0（8）；`md2tex-workdir` → 0（6）；`article-exercise-default` → 0（19）；`typeset-preference` → 0（23）
+  - `node scripts\arch-snapshot.mjs` → 0（routes=113 zh=1468 en=1466，未动结构）；`check-routes` → 0
+  - 真机命令路径（`python tools/md2tex.py <md> <pdf>`，`MATH_DESK_LAYOUT=handout`）编 `风格迭代-2.1/章笔记-样例.md`：LaTeX **3 页 / 15 书签 / log 0 错误 0 overfull**；Typst 同源 **2 页 / 15 书签**。逐页看过 5 张渲染图（两引擎各页），十种框、分割线、荧光、□、表格列宽都对。
+- 风险 / 已知限制：
+  - LaTeX 行内荧光不可断行，长句必须单独成段（规范里已写死；`soul` 在 xelatex+中文下报 `Reconstruction failed`，没采用）。
+  - Typst 与 LaTeX 分页不同（2 页 vs 3 页），属引擎差异，不是结构差异。
+  - Typst 的 callout 标题与正文并成同一段（用换行 `\`），为的是分页时标题不单独留在页底；代价是标题后没有独立段间距。
+  - `mindmap`、自测块、`:--:` 列对齐仍按规范 §9 延期，未做。
+- 回退：单个 commit 整体 `git revert`；只动转换器与规范文本，不动数据；已生成的 PDF 不受影响。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

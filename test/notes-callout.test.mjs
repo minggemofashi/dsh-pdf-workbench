@@ -1,0 +1,94 @@
+/**
+ * 笔记 callout（导读 / 章笔记）：两个转换器必须实现同一套语义。
+ *
+ *   node test/notes-callout.test.mjs
+ *
+ * 契约见 `tools/规范/04_习题PDF格式.md` 第 10 节与
+ * 《PDF阅读插件-笔记版式规范-v1-2026-12-08.md》。这里只钉住源码里的结构性事实：
+ * 十种类型、分割线、书签、荧光、表格列宽、Typst 的隐藏书签标题。
+ */
+import { readFileSync } from 'node:fs'
+
+const tex = readFileSync(new URL('../tools/md2tex.py', import.meta.url), 'utf8')
+const typst = readFileSync(new URL('../tools/md2typst.py', import.meta.url), 'utf8')
+const spec = readFileSync(new URL('../tools/规范/04_习题PDF格式.md', import.meta.url), 'utf8')
+
+let checks = 0
+let failures = 0
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+for (const [label, source] of [['md2tex', tex], ['md2typst', typst]]) {
+  ok(`${label} parses the callout tag`, source.includes('CALLOUT_TAG_RE'))
+  for (const kind of ['章首', '定义', '定理', '公式', '例子', '情景', '注意', '问题']) {
+    ok(`${label} has a slot for ${kind}`, source.includes(`"${kind}":`), kind)
+  }
+  ok(`${label} treats 证明 / 推导 as proof blocks`, source.includes('"证明", "推导"'))
+  ok(`${label} accepts 命题 as an alias of 定理`, source.includes('{"命题": "定理"}'))
+  ok(`${label} adds the type prefix to the title`, source.includes('"定义": "定义："'))
+}
+
+// 分割线：只在定理 / 公式之前（第一个块除外）。
+ok('md2tex draws the divider only before 定理/公式', tex.includes('in ("定理", "公式")')
+  && tex.includes('callout_count > 0'))
+ok('md2typst draws the divider only before 定理/公式', typst.includes('in ("定理", "公式")')
+  && typst.includes('state["callouts"] > 0'))
+
+// 相邻两个块之间没有空 `>` 行时也要分开。
+ok('md2tex starts a new block on the next tag line', tex.includes('if quote and CALLOUT_TAG_RE.match(lines[i])'))
+ok('md2typst splits one quote token into several blocks', typst.includes('segments.append((match, []))'))
+
+// 荧光两种形态。
+ok('md2tex has both highlight forms', tex.includes('HIGHLIGHT_RE') && tex.includes('hlblock')
+  && tex.includes('\\colorbox{hl}'))
+ok('md2typst has both highlight forms', typst.includes('#highlight(fill: hl)')
+  && typst.includes('hl-band'))
+
+// 书签。
+ok('md2tex bookmarks every block before its box', tex.includes('\\pdfbookmark')
+  && tex.includes('\\texorpdfstring'))
+ok('md2tex numbers anchors in ASCII', tex.includes('{bkmk%d}'))
+ok('md2typst hides a level-5 heading for the bookmark', typst.includes('level: 5')
+  && typst.includes('bookmarked: true') && typst.includes('numbering: none'))
+ok('md2typst suppresses the bookmark heading visually',
+  typst.includes('#show heading.where(level: 5): it => []'))
+
+// 表格：最长列独占剩余宽度。
+ok('md2tex gives only the longest column X', tex.includes('def table_column_spec')
+  && tex.includes('"X" if index == longest else "c"'))
+ok('md2tex tables are small with 1.25 row height', tex.includes('arraystretch}{1.25}')
+  && tex.includes('\\\\small\\\\renewcommand'))
+ok('md2typst gives only the longest column 1fr', typst.includes('def cell_plain')
+  && typst.includes('"1fr" if column == longest else "auto"'))
+
+// 十种框的定义（LaTeX 侧）。
+for (const env of ['boxA', 'boxB', 'boxC', 'boxD', 'boxE', 'boxZ', 'boxF', 'boxG', 'hlblock', 'prfbox']) {
+  ok(`HANDOUT_PREAMBLE defines ${env}`, tex.includes(`\\newtcolorbox{${env}}`), env)
+}
+for (const name of ['note-box', 'chapter-box', 'formula-box', 'proof-box', 'hl-band']) {
+  ok(`Typst preamble defines ${name}`, typst.includes(`#let ${name}(`), name)
+}
+ok('Typst boxes reset the first-line indent',
+  (typst.match(/first-line-indent: 0em/g) ?? []).length >= 4)
+
+// 旧环境保留，习题版式不受影响。
+ok('the exercise layouts are untouched', tex.includes('\\newtcolorbox{stmt}')
+  && tex.includes('\\newtcolorbox{aside}') && tex.includes('\\newenvironment{prf}'))
+
+// 规范里要有一节能被模型查到。
+ok('04 spec documents the callouts', spec.includes('## 10 笔记 callout')
+  && spec.includes('章首') && spec.includes('书签'))
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`NOTES CALLOUT FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('notes callout ok')

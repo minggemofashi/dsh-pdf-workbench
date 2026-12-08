@@ -135,6 +135,91 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
 
 \newcommand{\bookline}{}
 \newcommand{\setname}{}
+% 笔记 callout（`规范/04_习题PDF格式.md`「笔记 callout」）：十种块 + 荧光。
+% 视觉参数以 `PDF阅读插件-笔记版式规范-v1-2026-12-08.md` §2 为准。
+\definecolor{bgA}{RGB}{243,244,246}
+\definecolor{barA}{RGB}{130,135,145}
+\definecolor{tiA}{RGB}{40,48,64}
+\definecolor{bgB}{RGB}{228,237,251}
+\definecolor{barB}{RGB}{28,52,94}
+\definecolor{tiB}{RGB}{28,52,94}
+\definecolor{bgC}{RGB}{240,248,240}
+\definecolor{barC}{RGB}{86,124,92}
+\definecolor{tiC}{RGB}{52,88,58}
+\definecolor{bgD}{RGB}{252,246,233}
+\definecolor{barD}{RGB}{168,132,58}
+\definecolor{tiD}{RGB}{118,90,32}
+\definecolor{bgE}{RGB}{246,241,248}
+\definecolor{barE}{RGB}{118,96,140}
+\definecolor{tiE}{RGB}{82,62,102}
+\definecolor{bgZ}{RGB}{233,239,249}
+\definecolor{barZ}{RGB}{28,52,94}
+\definecolor{tiZ}{RGB}{28,52,94}
+\definecolor{barF}{RGB}{28,52,94}
+\definecolor{tiF}{RGB}{28,52,94}
+\definecolor{bgG}{RGB}{252,240,235}
+\definecolor{barG}{RGB}{170,110,90}
+\definecolor{tiG}{RGB}{140,80,55}
+\definecolor{hl}{RGB}{255,241,173}
+\newtcolorbox{boxA}{
+  enhanced, breakable, colback=bgA, colframe=bgA, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{barA},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{boxB}{
+  enhanced, breakable, colback=bgB, colframe=bgB, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{barB},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{boxC}{
+  enhanced, breakable, colback=bgC, colframe=bgC, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{barC},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{boxD}{
+  enhanced, breakable, colback=bgD, colframe=bgD, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{barD},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{boxE}{
+  enhanced, breakable, colback=bgE, colframe=bgE, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{barE},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{boxZ}{
+  enhanced, breakable, colback=bgZ, colframe=bgZ, boxrule=0pt, arc=0pt,
+  borderline north={1.0pt}{0pt}{barZ},
+  borderline south={1.0pt}{0pt}{barZ},
+  left=10pt, right=10pt, top=8pt, bottom=8pt,
+  before skip=6pt, after skip=8pt
+}
+\newtcolorbox{boxF}{
+  enhanced, breakable, colback=white, colframe=barF, boxrule=0.8pt, arc=1.2pt,
+  left=8pt, right=8pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{boxG}{
+  enhanced, breakable, colback=bgG, colframe=bgG, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{barG},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{hlblock}{
+  enhanced, breakable, colback=hl, colframe=hl, boxrule=0pt, arc=1.2pt,
+  left=7pt, right=7pt, top=5pt, bottom=5pt, halign=center,
+  before skip=4pt, after skip=4pt
+}
+\newtcolorbox{prfbox}{
+  enhanced, breakable, colback=white, colframe=white, boxrule=0pt, arc=1.2pt,
+  left=9pt, right=8pt, top=6pt, bottom=6pt,
+  fontupper={\raggedright\setlength{\parskip}{0.5em}\linespread{1.5}\selectfont},
+  before skip=4pt, after skip=4pt
+}
 % \desktitle{页眉行}{题头首行}{第二行（第X章 导读）}{出处}{说明}
 \newcommand{\desktitle}[5]{%
   \renewcommand{\bookline}{#1}%
@@ -362,6 +447,126 @@ def normalize_math_delimiters(text):
     return text
 
 
+# ------------------------------------------------------------ 笔记 callout
+# `> [!类型] 标题` + 若干 `> …` 行。十种类型见 `规范/04_习题PDF格式.md`。
+CALLOUT_TAG_RE = re.compile(r"^>\s*\[!([^\]]+)\]\s*(.*)$")
+# 旧样例里写的是「命题」；它是定理的一种写法，不是第十一种块。
+CALLOUT_ALIASES = {"命题": "定理"}
+CALLOUT_SLOTS = {
+    "章首": ("boxZ", "tiZ", 0),
+    "定义": ("boxA", "tiA", 1),
+    "定理": ("boxB", "tiB", 1),
+    "公式": ("boxF", "tiF", 1),
+    "例子": ("boxC", "tiC", 1),
+    "情景": ("boxG", "tiG", 1),
+    "注意": ("boxD", "tiD", 1),
+    "问题": ("boxE", "tiE", 1),
+}
+CALLOUT_PREFIX = {
+    "定义": "定义：", "定理": "定理：", "公式": "公式：",
+    "例子": "例子：", "情景": "情景：", "注意": "注意：", "问题": "问题：",
+}
+CALLOUT_PROOF = ("证明", "推导")
+CALLOUT_DIVIDER = ("\\par\\vspace{5pt}\\noindent{\\color{ln}\\rule{\\linewidth}{0.4pt}}"
+                   "\\par\\vspace{5pt}\n")
+HIGHLIGHT_RE = re.compile(r"==(.+?)==", re.S)
+_BOOKMARK_SEQ = [0]
+
+
+def plain_text(text):
+    """Strip markup for places that need characters, not LaTeX (bookmarks, widths)."""
+    text = re.sub(r"\$\$?(.+?)\$\$?",
+                  lambda m: re.sub(r"\\[a-zA-Z]+|[{}]", "", m.group(1)), text)
+    text = re.sub(r"\*\*?|__|`", "", text)
+    return text.strip()
+
+
+def table_column_spec(rows, columns):
+    """The longest column takes the leftover width, the rest stay natural (04 §3)."""
+    widths = []
+    for index in range(columns):
+        widths.append(max(len(plain_text(row[index])) if index < len(row) else 0 for row in rows))
+    longest = widths.index(max(widths)) if widths else 0
+    return "".join("X" if index == longest else "c" for index in range(columns))
+
+
+def callout_paragraph(lines, layout):
+    """One paragraph inside a callout, with inline `==…==` as a colour box.
+
+    The highlight is swapped for a placeholder *before* conversion, so an `==`
+    inside `$…$` is never mistaken for markup and the highlighted span still gets
+    bold/emphasis/math handling.
+    """
+    marks = []
+
+    def stash(match):
+        marks.append(match.group(1))
+        return "\x02%d\x02" % (len(marks) - 1)
+
+    masked = HIGHLIGHT_RE.sub(stash, "\n".join(lines))
+    rendered = convert(masked.splitlines(), "", layout=layout)
+    for index, raw in enumerate(marks):
+        rendered = rendered.replace("\x02%d\x02" % index, "\\colorbox{hl}{%s}" % inline(raw))
+    return rendered
+
+
+def callout_body(lines, layout):
+    """Blank `>` lines split paragraphs; a paragraph that is only `==…==` is a band."""
+    parts = []
+    paragraph = []
+
+    def flush():
+        if not paragraph:
+            return
+        text = "\n".join(paragraph).strip()
+        paragraph.clear()
+        if not text:
+            return
+        whole = re.fullmatch(r"==(.+?)==", text, re.S)
+        if whole is not None:
+            parts.append("\\begin{hlblock}\n%s\n\\end{hlblock}\n\n"
+                         % convert(whole.group(1).splitlines(), "", layout=layout))
+            return
+        parts.append(callout_paragraph(text.splitlines(), layout))
+
+    for line in lines:
+        if line.strip() == "":
+            flush()
+        else:
+            paragraph.append(line)
+    flush()
+    return "".join(parts)
+
+
+def title_text(text):
+    """Callout title as LaTeX. ctex drops the space between two CJK characters
+    (「第二章结构」), so spaces become control spaces — same trick as 题头。"""
+    return inline(text).replace(" ", "\\ ")
+
+
+def callout(kind, title, body_lines, layout):
+    """One callout block: a bookmark, then the framed body (spec §1/§2/§4)."""
+    kind = CALLOUT_ALIASES.get(kind, kind)
+    _BOOKMARK_SEQ[0] += 1
+    sequence = _BOOKMARK_SEQ[0]
+    if kind in CALLOUT_PROOF:
+        # 证明 / 推导：白底、无左边线、行距 1.5、右对齐、末尾 □。
+        return ("\\pdfbookmark[1]{%s}{bkmk%d}\n"
+                "\\begin{prfbox}\n{\\heiti\\color{tiB} %s}\\quad %s\\par\\hfill$\\square$\n\\end{prfbox}\n\n"
+                % (kind, sequence, kind, callout_body(body_lines, layout)))
+    box, title_color, level = CALLOUT_SLOTS.get(kind, ("boxB", "tiB", 1))
+    prefix = CALLOUT_PREFIX.get(kind, "")
+    heading = (prefix + title) if (prefix and title) else title
+    label = heading if heading else kind
+    bookmark = "\\pdfbookmark[%d]{\\texorpdfstring{%s}{%s}}{bkmk%d}\n" % (
+        level, inline(label), plain_text(label) or kind, sequence)
+    head = ""
+    if heading:
+        head = "{\\heiti\\color{%s} %s}\\par\\vspace{2pt}\n" % (title_color, title_text(heading))
+    return "%s\\begin{%s}\n%s%s\\end{%s}\n\n" % (
+        bookmark, box, head, callout_body(body_lines, layout), box)
+
+
 # 04 的节标题默认由 LaTeX 编号；模型若已经在标题里写了「0. 约定」「一、…」，
 # 再自动编号就会变成「1 0. 约定」。这里只识别“标题自带编号”的常见写法。
 MANUAL_SECTION_RE = re.compile(
@@ -396,6 +601,7 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
     buffer = []
     list_kind = None
     list_items = []
+    callout_count = 0
 
     def flush_paragraph():
         if buffer:
@@ -455,13 +661,15 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
                 i += 1
             if rows:
                 cols = max(len(row) for row in rows)
-                out.append("\\begin{center}\n\\begin{tabularx}{\\linewidth}{@{}%s@{}}\n\\toprule\n" % ("X" * cols))
+                spec = table_column_spec(rows, cols)
+                out.append("\\begin{center}\n{\\small\\renewcommand{\\arraystretch}{1.25}\n"
+                           "\\begin{tabularx}{\\linewidth}{@{}%s@{}}\n\\toprule\n" % spec)
                 for r_index, row in enumerate(rows):
                     cells = [inline(row[c]) if c < len(row) else "" for c in range(cols)]
                     out.append(" & ".join(cells) + r" \\" + "\n")
                     if r_index == 0:
                         out.append("\\midrule\n")
-                out.append("\\bottomrule\n\\end{tabularx}\n\\end{center}\n\n")
+                out.append("\\bottomrule\n\\end{tabularx}\n}\n\\end{center}\n\n")
             continue
         heading_match = re.match(r"^(#{1,6})\s+(.*)$", raw)
         if heading_match:
@@ -499,11 +707,28 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
         if raw.startswith(">"):
             flush_paragraph()
             flush_list()
+            tag = CALLOUT_TAG_RE.match(raw)
             quote = []
             while i < len(lines) and lines[i].startswith(">"):
-                quote.append(lines[i].lstrip("> ").strip())
+                # A tag line starts a new block even without a blank `>` line
+                # between them — models write adjacent callouts that way.
+                if quote and CALLOUT_TAG_RE.match(lines[i]):
+                    break
+                body_line = lines[i][1:]
+                if body_line.startswith(" "):
+                    body_line = body_line[1:]
+                quote.append(body_line.rstrip())
                 i += 1
-            out.append("\\begin{quote}\n%s\n\\end{quote}\n\n" % inline(" ".join(quote)))
+            if tag is None:
+                out.append("\\begin{quote}\n%s\n\\end{quote}\n\n"
+                           % inline(" ".join(part.strip() for part in quote)))
+            else:
+                kind = tag.group(1).strip()
+                if callout_count > 0 and CALLOUT_ALIASES.get(kind, kind) in ("定理", "公式"):
+                    # 一组命题结束时才画线；第一个块前面不画（规范 §1）。
+                    out.append(CALLOUT_DIVIDER)
+                callout_count += 1
+                out.append(callout(kind, tag.group(2).strip(), quote[1:], layout))
             continue
         if raw.strip() in ("---", "***", "___"):
             flush_paragraph()
