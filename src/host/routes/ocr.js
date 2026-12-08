@@ -160,7 +160,11 @@ export function createOcrRoutes(context) {
           }
           if (action === 'status') {
             const job = service.status(target.match.book.id, target.match.chapter.code)
-            if (job.state === 'idle') {
+            // The sidecar is the durable truth: a chapter recognised earlier must
+            // answer "done" even when the in-memory job is left in `error` or
+            // `cancelled` from an older attempt (and even after a Host restart).
+            // Only a job that is actually running outranks it.
+            if (job.state !== 'running') {
               const existing = await loadOcr(library.libraryDir, target.match.book.id, target.match.chapter.code, identity)
               if (existing !== null) {
                 sendJson(response, 200, {

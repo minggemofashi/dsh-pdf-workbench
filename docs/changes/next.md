@@ -39,6 +39,17 @@
 - 未覆盖：S2a–S2d 试跑（章首 / 三节 / 轻整理拼接 / 重做一节）需真机；本单元只保证 seed 里那行确实在、且只在导读模式出现。
 - 回退：与 S1 分开的独立 commit，`git revert` 整块回退；不动数据、不迁移。
 
+## T-20261208-03 · 已有 OCR 的章再「另起」不再弹询问（1.8.0 后修复）
+
+- 入口：`src/host/routes/ocr.js` 的 `status` 分支、`test/ocr-route.test.mjs`（两条回归）。纯 Host 改动，`client.js` 不用重建。
+- 原因：用户真机反馈——已经做过 OCR 的章，点「另起」建新会话时仍弹「要先 OCR 吗」。根因：`status` 只在内存任务为 `idle` 时才去读 sidecar；而内存里可能残留这个章上一次尝试的 `error` / `cancelled` 状态，于是一直报「没做过」。点「进行」时 `start` 又会命中有效 sidecar 直接返回 `cached`，所以既没扣费也没有报错，症状就成了「白弹一次窗」。
+- 行为：`status` 只有在任务**正在跑**时才回报任务状态（进度优先）；其余任何状态都先看磁盘上的 sidecar，有效即答 `done/cached`。Host 重启后同样成立；PDF 换了（size/mtime 变）sidecar 失效，照旧重新问。
+- 契约：无——`/pdfdesk/chapter-ocr` 的请求/响应字段与快照（routes=113 / endpoints=97 / localStorage=51）不变；未动 locale。
+- 验证：`node test\ocr-route.test.mjs` → 0（**18** checks：新增「宿主重启（无内存任务）时 sidecar 仍答 done」「内存任务是 cancelled 时 sidecar 覆盖它」；原有 info / 页数上限 / 整本拒绝 / 405 / 404 不变）；`node test\ocr.test.mjs` → 0（41）；`node test\client-build.test.mjs` → 0；`client-modules` → 0；`node scripts\arch-snapshot.mjs` → 0；`check-routes` → 0；`node --check src\host\routes\ocr.js` → 0。
+- 风险：某章只有旧的 `error` 任务且从未成功过（没有 sidecar），仍会每次询问——符合预期；正在跑的任务优先于旧 sidecar，`force` 重跑期间界面仍显示 running。
+- 用户可见：做过 OCR 的章点「另起」不再弹窗；没做过 / 失败过的章照旧每次问。
+- **CHANGELOG 草稿**：已经 OCR 过的章节，新建会话时不会再问一次（此前内存里残留的失败/取消状态会让它误判成没做过）。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

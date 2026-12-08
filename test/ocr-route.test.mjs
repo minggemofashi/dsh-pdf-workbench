@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { fail, sendJson } from '../src/host/http.js'
-import { createOcrService } from '../src/host/ocr.js'
+import { createOcrService, formatOcrMarkdown, ocrPaths, toOcrSidecar, writeOcr } from '../src/host/ocr.js'
 import { createOcrRoutes } from '../src/host/routes/ocr.js'
 
 let checks = 0
@@ -62,6 +62,12 @@ const catalog = {
     title: 'A Modern Treatment of the 15 Puzzle',
     chapters: [{ code: 'c01', title: '1', file: '15puzzle_c01_p1-2', from: 1, to: 2 }],
   }, {
+    // A chapter whose last in-memory job was cancelled; the sidecar still counts.
+    id: 'hangs',
+    dir: 'hangs',
+    title: 'Hangs',
+    chapters: [{ code: 'c01', title: '', file: 'hangs_c01_p1-2', from: 1, to: 2 }],
+  }, {
     // A whole-book entry: no page range in the name, so the route asks the PDF.
     id: 'bigbook',
     dir: 'bigbook',
@@ -70,6 +76,11 @@ const catalog = {
   }],
 }
 const library = { id: 'lib', libraryDir, fragmentDir }
+
+const hangDir = join(fragmentDir, 'hangs')
+await mkdir(hangDir, { recursive: true })
+const hangFile = join(hangDir, 'hangs_c01_p1-2.pdf')
+await writeFile(hangFile, Buffer.from('%PDF-1.4 hangs', 'utf8'))
 
 // The whole-book PDF the splitter never touched.
 const wholeDir = join(libraryDir, '整本')
@@ -185,6 +196,52 @@ const wholeStart = await call('POST', { action: 'start', book: 'bigbook', code: 
 ok('starting a refused whole book is a 422 with the split advice',
   wholeStart.statusCode === 422 && wholeStart.json.error.code === 'too-many-pages'
     && wholeStart.json.error.message.includes('整本'), wholeStart.json)
+
+
+/* ------------------------------------------- stale job vs durable sidecar -- */
+
+// A Host restart leaves no jobs at all: the sidecar must still answer "done".
+const freshService = createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  fetchImpl: async () => { throw new Error('a done chapter must not call the API') },
+})
+const freshRoute = createOcrRoutes({ ...context, options: { ocr: freshService, ocrConfigured: async () => 'api-key' } })[0]
+nextBody = { action: 'status', book: '15puzzle', code: 'c01' }
+const freshResponse = fakeResponse()
+await freshRoute.handler({ method: 'POST', headers: {} }, freshResponse)
+ok('a finished sidecar answers done after a Host restart',
+  freshResponse.json.state === 'done' && freshResponse.json.cached === true, freshResponse.json)
+
+// The real bug: an in-memory job left in `cancelled` kept the chapter asking
+// forever even though its sidecar was complete — and starting it again just
+// answered "cached", so no money was spent but the dialog repeated.
+const hangingFetch = (url, init) => new Promise((resolve, reject) => {
+  const onAbort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+  if (init.signal.aborted) {
+    onAbort()
+    return
+  }
+  init.signal.addEventListener('abort', onAbort, { once: true })
+})
+const hangService = createOcrService({ authorize: async () => ({ authorization: 'Bearer test' }), fetchImpl: hangingFetch })
+const hangStat = await stat(hangFile)
+const hangIdentity = { size: hangStat.size, mtimeMs: Math.round(hangStat.mtimeMs), pages: 2 }
+await hangService.start({ libraryDir, book: 'hangs', code: 'c01', source: hangFile, pdf: hangIdentity, pages: 2 })
+hangService.cancel('hangs', 'c01')
+await new Promise(resolve => setTimeout(resolve, 40))
+ok('the job really is cancelled before the sidecar is written', hangService.status('hangs', 'c01').state === 'cancelled')
+const hangSidecar = toOcrSidecar({
+  id: 'ocr-hangs',
+  page_count: 2,
+  pages: [{ index: 0, text: 'a' }, { index: 1, text: 'b' }],
+}, hangIdentity, { mode: 'text_recognition', expectedPages: 2, elapsedMs: 10 })
+await writeOcr(ocrPaths(libraryDir, 'hangs', 'c01'), hangSidecar, formatOcrMarkdown(hangSidecar))
+const hangRoute = createOcrRoutes({ ...context, options: { ocr: hangService, ocrConfigured: async () => 'api-key' } })[0]
+nextBody = { action: 'status', book: 'hangs', code: 'c01' }
+const hangResponse = fakeResponse()
+await hangRoute.handler({ method: 'POST', headers: {} }, hangResponse)
+ok('a completed sidecar outranks a cancelled job, so the dialog stops asking',
+  hangResponse.json.state === 'done' && hangResponse.json.cached === true, hangResponse.json)
 
 const info = await stat(chapterFile)
 ok('the chapter file was never modified by OCR', info.size > 0)
