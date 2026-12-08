@@ -269,6 +269,18 @@
 - 未覆盖：P13 里「`read` 一个目录返回条目」「产物区支持删除/移到 `_test/`」属于 DSH Host 与产物区 UI，不在本插件这一刀里。
 - 回退：单 commit 整体 revert；不动 Markdown 语法与数据。
 
+## T-20261209-02 · 契约：禁用易丢字的标记，改稿先 read 再 edit（P13 文案）
+
+- 入口：`src/client/shared/locale.js` 的 `guideContract` 写法段（zh / en）
+- 原因：P13 的复盘——约 45% 的时间花在反复试排版上，一半来自「标记会不会丢」和「工具为什么会失败」的不确定性；转换器侧已经修了，契约里还要把来源断掉。
+- 契约：只改字符串值。
+  - 正文禁用 `**`、`*`、`①②③`：条件写（i）（ii），步骤写【1】【2】。
+  - 改稿一律先 `read` 同名 `.md`，只 `edit` 要改的那几行，再 `article_pdf(reuse_last: true)`，不要整篇重发。
+  - en 同步。
+- 验证：`build-client` → 0（1740.7 KB）；`client-build` → 0（16 条）；`arch-snapshot` → 0（zh=1454 / en=1452 键未变）；`check-keys` → 0；bundle 内该句 1 处。
+- 未覆盖（需真机）：重跑后验「改一处错字，从 read 到新 PDF ≤2 次调用」。
+- 回退：单 commit 整体 revert（含 client.js 重建）。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
