@@ -105,9 +105,21 @@ ok('Typst boxes reset the first-line indent',
 ok('the exercise layouts are untouched', tex.includes('\\newtcolorbox{stmt}')
   && tex.includes('\\newtcolorbox{aside}') && tex.includes('\\newenvironment{prf}'))
 
-// 规范里要有一节能被模型查到。
+// 04 规范里要有一节能被模型查到。
 ok('04 spec documents the callouts', spec.includes('## 10 笔记 callout')
   && spec.includes('章首') && spec.includes('书签'))
+
+// P10–P13：不许静默丢内容、编号行成段、warning 能被工具结果看到。
+ok('md2tex breaks numbered lines into their own paragraph', tex.includes('NUMBERED_LINE_RE'))
+ok('md2typst breaks numbered lines into their own paragraph', typst.includes('NUMBERED_LINE_RE'))
+ok('md2tex warns on an unknown callout type', tex.includes('unknown callout type'))
+ok('md2typst warns on an unknown callout type', typst.includes('unknown callout type'))
+ok('md2tex maps circled digits to a glyph that exists', tex.includes('CIRCLED_DIGITS')
+  && tex.includes('circled_digit'))
+ok('both converters write a warning sidecar', tex.includes('WARN_PATH') && typst.includes('WARN_PATH'))
+const article = readFileSync(new URL('../src/host/article-tool.js', import.meta.url), 'utf8')
+ok('article_pdf reports the sidecar warnings', article.includes('readWarnings')
+  && article.includes('warningsNote') && article.includes('.warn'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -64,6 +64,10 @@ FENCE_RE = re.compile(r"^\s*```")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 # 步骤编号（1）（2）比题号/小节号浅一号；结构化列表和正文里的手写标记都认。
 STEP_MARKER_RE = re.compile(r"^(（\d+）|\(\d+\))\s*")
+# 编号行要自成一段（P11）：`（i）…（ii）…` 挤在同一段里是「看着密」的第一来源。
+NUMBERED_LINE_RE = re.compile(
+    r"^\s*(?:（[ivxⅰ-ⅹ]{1,4}）|\([ivx]{1,4}\)|（\d{1,2}）|\(\d{1,2}\)|【\d{1,2}】|[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳])"
+)
 # 笔记 callout：`> [!类型] 标题`。十种类型见 `规范/04_习题PDF格式.md`。
 CALLOUT_TAG_RE = re.compile(r"^>\s*\[!([^\]]+)\]\s*(.*)$")
 CALLOUT_ALIASES = {"命题": "定理"}
@@ -99,6 +103,8 @@ IMAGE_LINE_RE = re.compile(r"^\s*" + IMAGE_RE.pattern + r"\s*$")
 # 整章渲染时由 render() 设置；overlay / 单块渲染留空，图片退回「只排图注」的老行为。
 SOURCE_DIR = ""
 MEDIA_DIR = ""
+# 设成 `<输出>.warn` 后，warn() 同时写进这个文件（Host 读它给模型看）。
+WARN_PATH = ""
 
 RULE_LINES = ("---", "***", "___")
 PAGEBREAK_LINES = ("\\newpage", "<!-- pagebreak -->")
@@ -126,8 +132,15 @@ USAGE = (
 
 # ---------------------------------------------------------------- 环境与版式
 def warn(message):
-    """降级路径的唯一出口：stderr + `warning:` 前缀，测试按这个前缀计数。"""
-    print("warning: " + message, file=sys.stderr)
+    """降级路径的唯一出口：stderr + `warning:` 前缀，同时写 `<输出>.warn` 给 Host 读。"""
+    text = "warning: " + message
+    print(text, file=sys.stderr)
+    if WARN_PATH:
+        try:
+            with open(WARN_PATH, "a", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+        except OSError:
+            pass
 
 
 def font_size():
@@ -214,43 +227,43 @@ CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：
   width: 100%, breakable: true, fill: fill,
   inset: (left: 7pt, right: 7pt, top: 5pt, bottom: 5pt),
   stroke: (left: 2.2pt + bar),
-  radius: 1.2pt, above: 4pt, below: 4pt,
-  [#set par(first-line-indent: 0em, spacing: 0.8em)
+  radius: 1.2pt, above: 10pt, below: 10pt,
+  [#set par(first-line-indent: 0em, spacing: 0.6em)
    #body],
 )
 #let chapter-box(body) = block(
   width: 100%, breakable: true, fill: bg-z,
   inset: (left: 10pt, right: 10pt, top: 8pt, bottom: 8pt),
   stroke: (top: 1pt + bar-z, bottom: 1pt + bar-z),
-  above: 6pt, below: 8pt,
-  [#set par(first-line-indent: 0em, spacing: 0.8em)
+  above: 10pt, below: 10pt,
+  [#set par(first-line-indent: 0em, spacing: 0.6em)
    #body],
 )
 #let formula-box(body) = block(
   width: 100%, breakable: true, fill: white,
   inset: (left: 8pt, right: 8pt, top: 5pt, bottom: 5pt),
   stroke: 0.8pt + bar-f,
-  radius: 1.2pt, above: 4pt, below: 4pt,
-  [#set par(first-line-indent: 0em, spacing: 0.8em)
+  radius: 1.2pt, above: 10pt, below: 10pt,
+  [#set par(first-line-indent: 0em, spacing: 0.6em)
    #body],
 )
 // 留白层：例子 / 证明 / 推导不装框，只有标题染色 + 块前块后 8pt（规范 §7）。
 #let plain-layer(body) = block(
   width: 100%, above: 8pt, below: 8pt,
-  [#set par(first-line-indent: 0em, spacing: 0.8em)
+  [#set par(first-line-indent: 0em, spacing: 0.6em)
    #body],
 )
 // 证明 / 推导：行距 1.5（Typst 用 leading 表达），其余同留白层。
 #let proof-layer(body) = block(
   width: 100%, above: 8pt, below: 8pt,
-  [#set par(first-line-indent: 0em, spacing: 0.8em, leading: 0.85em)
+  [#set par(first-line-indent: 0em, spacing: 0.6em, leading: 0.85em)
    #body],
 )
 #let hl-band(body) = block(
   width: 100%, breakable: true, fill: hl,
   inset: (left: 7pt, right: 7pt, top: 5pt, bottom: 5pt),
-  radius: 1.2pt, above: 4pt, below: 4pt,
-  [#set par(first-line-indent: 0em, spacing: 0.8em)
+  radius: 1.2pt, above: 10pt, below: 10pt,
+  [#set par(first-line-indent: 0em, spacing: 0.6em)
    #align(center)[#body]],
 )
 #let callout-title(color, label) = block(below: 2pt)[#text(font: note-font, fill: color)[#label]]
@@ -288,8 +301,8 @@ def preamble():
         "#show heading.where(level: 3): it => block(",
         "  above: 0.9em, below: 0.5em,",
         ")[#text(size: 1.04em, weight: \"bold\", it.body)]",
-        "#set list(indent: 1.4em, body-indent: 0.6em, spacing: 0.45em)",
-        "#set enum(indent: 1.4em, body-indent: 0.6em, spacing: 0.45em)",
+        "#set list(indent: 1.4em, body-indent: 0.6em, spacing: 0.3em)",
+        "#set enum(indent: 1.4em, body-indent: 0.6em, spacing: 0.3em)",
         "#set enum(numbering: n => text(fill: luma(115), size: 10pt, numbering(\"（1）\", n)))",
         "#show quote.where(block: true): it => block(",
         "  width: 100%,",
@@ -971,6 +984,11 @@ def callout_typst(kind, title, body_lines, line_number, plain=False, layout="art
     level = 1 if kind == "章首" else 2
     bookmark = ('\n#place(hide[#heading(level: %d, outlined: true, bookmarked: true, '
                 'numbering: none)[%s]])') % (level, text_block(label, line_number, plain))
+    if kind not in CALLOUT_SLOTS and kind not in CALLOUT_PROOF and kind not in CALLOUT_PLAIN:
+        # 未知类型不静默（P10）：warning + 普通段落，标题保留。
+        warn("unknown callout type '%s'（按普通段落排，标题保留）" % kind)
+        head = '#text(font: note-font, fill: ti-b)[%s]\\\n' % text_block(label, line_number, plain)
+        return "\n".join([bookmark, "#plain-layer[", head + body, "]"])
     if kind in CALLOUT_PROOF:
         return "\n".join([
             bookmark,
@@ -1174,6 +1192,9 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
             out.append("#pagebreak()")
             index += 1
             continue
+        if paragraph and NUMBERED_LINE_RE.match(value):
+            # 编号行另起一段，不并在上一段末尾（P11）。
+            flush_paragraph()
         if list_lines:
             flush_list()
         if not paragraph:
@@ -1259,7 +1280,12 @@ def render(src, out_path, title):
     # 某些受限环境只允许往目标目录写。
     work = target + ".work"
     os.makedirs(work, exist_ok=True)
-    global SOURCE_DIR, MEDIA_DIR
+    global SOURCE_DIR, MEDIA_DIR, WARN_PATH
+    WARN_PATH = target + ".warn"
+    try:
+        open(WARN_PATH, "w", encoding="utf-8").close()
+    except OSError:
+        WARN_PATH = ""
     SOURCE_DIR = os.path.dirname(os.path.abspath(src))
     MEDIA_DIR = work
     typ_path = os.path.join(work, "doc.typ")

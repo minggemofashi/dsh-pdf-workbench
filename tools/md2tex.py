@@ -8,6 +8,8 @@ import subprocess
 import sys
 
 SRC = ""
+# 设成 `<输出>.warn` 后，warn() 同时写进这个文件（Host 读它给模型看）。
+WARN_PATH = ""
 BOOK = "中国剩余定理"
 OUT = os.path.join("samples", "分片", BOOK)
 WORK = os.path.join("build", "tex")
@@ -81,48 +83,48 @@ CALLOUT_PREAMBLE = r"""
   enhanced, breakable, colback=bgA, colframe=bgA, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{barA},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{boxB}{
   enhanced, breakable, colback=bgB, colframe=bgB, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{barB},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{boxD}{
   enhanced, breakable, colback=bgD, colframe=bgD, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{barD},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{boxE}{
   enhanced, breakable, colback=bgE, colframe=bgE, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{barE},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{boxZ}{
   enhanced, breakable, colback=bgZ, colframe=bgZ, boxrule=0pt, arc=0pt,
   borderline north={1.0pt}{0pt}{barZ},
   borderline south={1.0pt}{0pt}{barZ},
   left=10pt, right=10pt, top=8pt, bottom=8pt,
-  before skip=6pt, after skip=8pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{boxF}{
   enhanced, breakable, colback=white, colframe=barF, boxrule=0.8pt, arc=1.2pt,
   left=8pt, right=8pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{boxG}{
   enhanced, breakable, colback=bgG, colframe=bgG, boxrule=0pt, arc=1.2pt,
   borderline west={2.2pt}{0pt}{barG},
   left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 \newtcolorbox{hlblock}{
   enhanced, breakable, colback=hl, colframe=hl, boxrule=0pt, arc=1.2pt,
   left=7pt, right=7pt, top=5pt, bottom=5pt, halign=center,
-  before skip=4pt, after skip=4pt
+  before skip=10pt, after skip=10pt
 }
 % \desktitle{页眉行}{题头首行}{第二行（第X章 导读）}{出处}{说明}
 """
@@ -145,7 +147,7 @@ PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
 \setlength{\intextsep}{8pt}
 \setlength{\textfloatsep}{8pt}
 \linespread{1.32}
-\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+\setlist{itemsep=0.3em,topsep=4pt,leftmargin=2em}
 %% 步骤编号（1）（2）比题号/小节号浅一号，读的时候不跟题干抢眼。
 \setlist[enumerate]{label={\color[gray]{0.45}\small（\arabic*）}}
 \pagestyle{plain}
@@ -181,7 +183,7 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
 \setlength{\intextsep}{8pt}
 \setlength{\textfloatsep}{8pt}
 \allowdisplaybreaks
-\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+\setlist{itemsep=0.3em,topsep=4pt,leftmargin=2em}
 % 04 的步骤编号用小号灰字，和主色小节号分开。
 \setlist[enumerate]{label={\color{dk}\small（\arabic*）}}
 
@@ -225,8 +227,8 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
   \renewcommand{\setname}{#3}%
   \thispagestyle{empty}%
   \begin{center}
-  {\small\color{dk}#2}\\[6pt]
-  {\heiti\LARGE #3}\\[7pt]
+  {\small\color{dk}#2\strut}\\[6pt]
+  {\heiti\LARGE #3\strut}\\[7pt]
   {\small\color{dk}#4\ifx\relax#5\relax\else\quad|\quad #5\fi}
   \end{center}
   \vspace{-2pt}
@@ -235,6 +237,14 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
 }
 \begin{document}
 """
+
+
+CIRCLED_DIGITS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+
+
+def circled_digit(match):
+    """①②③ 在中文 PDF 字体里没有字形（渲成 .notdef）；换成可排的圆圈数字。"""
+    return "\\textcircled{\\scriptsize %d}" % (CIRCLED_DIGITS.index(match.group(0)) + 1)
 
 
 def escape(text):
@@ -250,8 +260,19 @@ MATH = re.compile(r"(\$\$.*?\$\$|\$[^$]+?\$)", re.S)
 
 
 def warn(message):
-    """降级都不会静默：一律带 `warning:` 打到 stderr（与 md2typst 对齐）。"""
-    print("warning: " + str(message), file=sys.stderr, flush=True)
+    """降级都不会静默：打到 stderr，同时写进 `<输出>.warn` 给 article_pdf 读。
+
+    Host 用 `stdio: 'ignore'` 起 Python（沙箱不让管道），stderr 到不了模型；
+    sidecar 是唯一能让作者在 `dry_run` 里看到 warning 的通道（P13）。
+    """
+    text = "warning: " + str(message)
+    print(text, file=sys.stderr, flush=True)
+    if WARN_PATH:
+        try:
+            with open(WARN_PATH, "a", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+        except OSError:
+            pass
 
 
 # 一张图：`![图注](路径 "可选 title")`。整行只有它时排成 figure，混在行里时排成
@@ -343,19 +364,25 @@ def inline_image(markup):
     return figure_image(match.group(1), match.group(2), inline=True)
 
 
-def inline(text):
+def inline(text, depth=0):
     """Escape prose but keep inline/display math exactly as written.
 
     Inline math is stashed behind a private placeholder *before* emphasis is
     matched, so a bold span may contain `$…$` (`** 文字 $x$ 文字 **`) and the
     markers are still consumed instead of leaking. Escaping runs last, then the
     LaTeX slots and the stashed math are restored verbatim.
+
+    Placeholders are one control char + one private-use char. Both are keyed by
+    `depth`: a bold span calls `inline()` again for its core, and sharing one
+    code range made the inner restore eat the outer placeholders (`a*b 与 2*3*4`
+    lost text). 0x800 slots per level, so nesting up to depth 3 is safe.
     """
     pieces = []
+    base = 0xE000 + (depth % 3) * 0x800
 
     def stash(match):
         pieces.append(match.group(0))
-        return "\x00%d\x00" % (len(pieces) - 1)
+        return "\x00" + chr(base + len(pieces) - 1)
 
     masked = MATH.sub(stash, text)
     masked = re.sub(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)",
@@ -365,7 +392,7 @@ def inline(text):
 
     def hold(latex):
         slots.append(latex)
-        return "\x01%d\x01" % (len(slots) - 1)
+        return "\x01" + chr(base + len(slots) - 1)
 
     def wrap(command, inner):
         # 模型常把空格写进标记里（`** 文字 **`）。空格留在外面、内容加粗，
@@ -375,7 +402,7 @@ def inline(text):
             return None
         lead = " " if inner[:1].isspace() else ""
         trail = " " if inner[-1:].isspace() else ""
-        return lead + hold("\\%s{%s}" % (command, inline(core))) + trail
+        return lead + hold("\\%s{%s}" % (command, inline(core, depth + 1))) + trail
 
     def bold(match):
         wrapped = wrap("textbf", match.group(1))
@@ -389,11 +416,25 @@ def inline(text):
     masked = re.sub(r"__([^_]+)__", bold, masked)
     masked = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", emph, masked)
     masked = re.sub(r"`([^`]*)`", lambda m: hold(r"\texttt{%s}" % escape(m.group(1))), masked)
+    # ①②③ 在中文 PDF 字体里没有字形，会渲成 .notdef（文本层是 \\uffff）。
+    masked = re.sub("[" + CIRCLED_DIGITS + "]", lambda m: hold(circled_digit(m)), masked)
     masked = escape(masked)
-    for index, latex in enumerate(slots):
-        masked = masked.replace("\x01%d\x01" % index, latex)
-    for index, raw in enumerate(pieces):
-        masked = masked.replace("\x00%d\x00" % index, raw)
+    # 还原要反复跑到稳定：一个槽的 LaTeX 里可能嵌着更早创建的占位符（强调里套锁定），
+    # 按顺序单遍还原会漏掉它们，把 \\x01 之类漏进 .tex（xelatex 报 invalid character）。
+    for _ in range(len(slots) + len(pieces) + 1):
+        changed = False
+        for index, latex in enumerate(slots):
+            token = "\x01" + chr(base + index)
+            if token in masked:
+                masked = masked.replace(token, latex)
+                changed = True
+        for index, raw in enumerate(pieces):
+            token = "\x00" + chr(base + index)
+            if token in masked:
+                masked = masked.replace(token, raw)
+                changed = True
+        if not changed:
+            break
     return masked
 
 
@@ -588,6 +629,12 @@ def callout(kind, title, body_lines, layout):
     bookmark = "\\pdfbookmark[%d]{\\texorpdfstring{%s}{%s}}{bkmk%d}\n" % (
         1, inline(label), plain_text(label) or kind, sequence)
     body = callout_body(body_lines, layout)
+    if kind not in CALLOUT_SLOTS and kind not in CALLOUT_PROOF and kind not in CALLOUT_PLAIN:
+        # 未知类型不静默：打 warning，按普通段落排，标题保留（P10）。
+        warn("unknown callout type '%s'（按普通段落排，标题保留）" % kind)
+        head = "{\\heiti\\color{dk} %s}\\par\\nobreak\\vspace{3pt}\n" % title_text(label)
+        return ("%s\\par\\vspace{8pt}{\\setlength{\\parskip}{0.6em}%s%s}\\par\\vspace{8pt}\n\n"
+                % (bookmark, head, body))
     if kind in CALLOUT_PROOF:
         # 分段：步与步之间要能换气，块内段距 0.8em、行距 1.5、左内边 0（与正文对齐）。
         head = "{\\heiti\\color{tiB} %s}\\quad " % kind
@@ -597,14 +644,14 @@ def callout(kind, title, body_lines, layout):
         # 留白层：例子。标题绿色、正文与正文同宽，块前块后各 8pt。
         head = ""
         if heading:
-            head = "{\\heiti\\color{tiC} %s}\\par\\nobreak\\vspace{2pt}\n" % title_text(heading)
-        return ("%s\\par\\vspace{8pt}{\\setlength{\\parskip}{0.8em}%s%s}\\par\\vspace{8pt}\n\n"
+            head = "{\\heiti\\color{tiC} %s}\\par\\nobreak\\vspace{3pt}\n" % title_text(heading)
+        return ("%s\\par\\vspace{8pt}{\\setlength{\\parskip}{0.6em}%s%s}\\par\\vspace{8pt}\n\n"
                 % (bookmark, head, body))
     box, title_color, _level = CALLOUT_SLOTS.get(kind, ("boxB", "tiB", 1))
     head = ""
     if heading:
-        head = "{\\heiti\\color{%s} %s}\\par\\vspace{2pt}\n" % (title_color, title_text(heading))
-    return "%s\\begin{%s}\n%s{\\setlength{\\parskip}{0.8em}%s}\\end{%s}\n\n" % (
+        head = "{\\heiti\\color{%s} %s}\\par\\vspace{3pt}\n" % (title_color, title_text(heading))
+    return "%s\\begin{%s}\n%s{\\setlength{\\parskip}{0.6em}%s}\\end{%s}\n\n" % (
         bookmark, box, head, body, box)
 
 
@@ -612,6 +659,11 @@ def callout(kind, title, body_lines, layout):
 # 再自动编号就会变成「1 0. 约定」。这里只识别“标题自带编号”的常见写法。
 MANUAL_SECTION_RE = re.compile(
     r"^\s*(?:\d+(?:\.\d+)*[.、]?|[一二三四五六七八九十百]+[、.]|[（(][一二三四五六七八九十\d]+[）)]|第[\d一二三四五六七八九十百]+[题节])\s"
+)
+
+# 编号行要自成一段（P11）：`（i）…（ii）…` 挤在同一段里是「看着密」的第一来源。
+NUMBERED_LINE_RE = re.compile(
+    r"^\s*(?:（[ivxⅰ-ⅹ]{1,4}）|\([ivx]{1,4}\)|（\d{1,2}）|\(\d{1,2}\)|【\d{1,2}】|[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳])"
 )
 
 
@@ -801,6 +853,9 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
             body = " ".join(block).replace("$$", "").strip()
             out.append("\\[\n%s\n\\]\n\n" % body)
             continue
+        if NUMBERED_LINE_RE.match(raw) and buffer:
+            # 编号行另起一段，不并在上一段末尾（P11）。
+            flush_paragraph()
         buffer.append(raw)
         i += 1
     flush_paragraph()
@@ -1005,6 +1060,11 @@ if __name__ == "__main__":
         # media copy failure used to make every image fall back to its caption.
         work = os.path.abspath(out) + ".work"
         os.makedirs(work, exist_ok=True)
+        WARN_PATH = os.path.abspath(out) + ".warn"
+        try:
+            open(WARN_PATH, "w", encoding="utf-8").close()
+        except OSError:
+            WARN_PATH = ""
         SOURCE_DIR = os.path.dirname(os.path.abspath(src))
         MEDIA_DIR = work
         tex = os.path.join(work, "doc.tex")

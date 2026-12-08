@@ -20,6 +20,35 @@ import { chapterArtifactDir } from './artifacts.js'
 import { createChapterLocator } from './page-tool.js'
 import { recordProduct } from './stores/products.js'
 
+/**
+ * 读转换器的 warning sidecar（`<pdf>.warn`），读完删掉。
+ *
+ * Host 用 `stdio: 'ignore'` 起 Python（沙箱不让管道），stderr 到不了模型；
+ * 转换器把同一批 warning 写进 sidecar，这里转给工具结果。
+ * @param {string} path - sidecar 路径。
+ * @returns {Promise<string[]>} warning 行。
+ */
+async function readWarnings(path) {
+  try {
+    const text = await readFile(path, 'utf8')
+    await rm(path, { force: true }).catch(() => {})
+    return text.split('\n').map(line => line.trim()).filter(line => line !== '')
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 把 warning 拼到工具结果后面；没有就返回空串。
+ * @param {string[]} warnings - warning 行。
+ * @returns {string} 追加文本。
+ */
+function warningsNote(warnings) {
+  const lines = Array.isArray(warnings) ? warnings.filter(line => typeof line === 'string' && line !== '') : []
+  if (lines.length === 0) return ''
+  return `\n⚠ 排版告警（内容没丢，但有一段被降级，建议修标记后 reuse_last 重排）：\n- ${lines.join('\n- ')}`
+}
+
 /** The registered tool name. */
 export const ARTICLE_TOOL_NAME = 'article_pdf'
 
@@ -274,6 +303,8 @@ export function createArticleTool(deps) {
       const focus = first === '' ? '' : `；首个错误：${first}`
       throw new Error(`排版失败（${typeset.engine}）：${detail}${focus}。正文已存为 ${stageMd}；改完再调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`)
     }
+    // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
+    const warnings = await readWarnings(`${stagePdf}.warn`)
     if (dryRun) {
       await rm(stagePdf, { force: true }).catch(() => {})
       await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
@@ -286,6 +317,7 @@ export function createArticleTool(deps) {
         engine: typeset.engine,
         chars: body.length,
         dryRun: true,
+        warnings,
       }
     }
     await mkdir(dir, { recursive: true })
@@ -324,6 +356,7 @@ export function createArticleTool(deps) {
       engine: typeset.engine,
       chars: body.length,
       dryRun: false,
+      warnings,
     }
   }
 
@@ -362,11 +395,11 @@ export function createArticleTool(deps) {
         },
         reuse_last: {
           type: 'boolean',
-          description: '失败后重排：不传 markdown，复用这个会话上次暂存的同名正文（也可用已发布的同名 .md）。改完稿再调一次即可，不用重发全文。',
+          description: '改稿重排：不传 markdown，复用这个会话上次暂存的同名正文（也可用已发布的同名 .md）。正确用法：先 `read` 同名 `.md` → 只 `edit` 要改的那几行 → 再调一次本工具（reuse_last: true）；不要整篇重发。',
         },
         dry_run: {
           type: 'boolean',
-          description: '只试排，不发布：编译通过后返回结果但不在产物区留下 md/pdf；适合先验证版式或公式。失败时正文仍暂存，可 reuse_last 重试。',
+          description: '只试排，不发布：编译通过后返回结果但不在产物区留下 md/pdf；适合先验证版式或公式。失败时正文仍暂存，可 reuse_last 重试。试排同样会报告排版告警（被降级的 callout 类型等）。',
         },
       },
       // 正文可以来自 markdown，也可以来自 reuse_last；具体在 execute 里校验，
@@ -385,15 +418,17 @@ export function createArticleTool(deps) {
           engine: { type: 'string' },
           chars: { type: 'integer' },
           dryRun: { type: 'boolean' },
+          warnings: { type: 'array', items: { type: 'string' } },
         },
         required: ['book', 'code', 'title', 'name', 'path', 'engine', 'chars', 'dryRun'],
         additionalProperties: false,
       },
       render: (args, value) => [{
         type: 'text',
-        text: value.dryRun === true
+        text: (value.dryRun === true
           ? `试排通过（${value.engine}，${value.chars} 字符），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
-          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符）\n路径：${value.path}\n对话里只留三行（钩子 / 结论 / 文件）。`,
+          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符）\n路径：${value.path}\n对话里只留三行（钩子 / 结论 / 文件）。`)
+          + warningsNote(value.warnings),
       }],
     },
     execute,

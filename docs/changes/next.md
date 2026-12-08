@@ -248,6 +248,27 @@
 - 未覆盖（需真机）：重跑后看「最长段落 ≤4 行」「证明里 ①②③ 各自成段」「至少一处 情景 + 图」。
 - 回退：单 commit 整体 revert（含 client.js 重建）。
 
+## T-20261209-01 · 不丢内容、编号行成段、三档间距、warning 回报（P10–P13 转换器侧）
+
+- 入口：`tools/md2tex.py`（`inline()` 占位符、`callout()` 未知类型、`NUMBERED_LINE_RE`、`warn()`/`WARN_PATH`、间距常量）；`tools/md2typst.py`（同四项）；`src/host/article-tool.js`（`readWarnings()`、工具结果回报）；`tools/规范/04_习题PDF格式.md` §10.8
+- 原因（真机复盘）：
+  - **P10** `①–⑳` 在中文 PDF 字体里没有字形，渲成 `.notdef`（文本层是 `\uffff`）——读起来就是「字丢了」；未知 callout 类型（`[!例]`）静默降级，没有 warning。
+  - 排查时又挖出两个真 bug：`inline()` 的占位符是 `\x01`+数字，正文里的数字（`a*b 与 2*3*4`）会把它拼坏；强调内部再调 `inline()` 时内外用了同一段码位，内层还原会把外层占位符吃掉——两种都会让 `.tex` 里漏进控制字符，xelatex 直接报 `invalid character`。粗体/斜体本身没丢字（LaTeX 与 Typst 都验证过），丢的是 ①–⑳。
+  - **P11** `（i）…（ii）…` 挤在同一段。
+  - **P12** 行间、段间、块间几乎一样，页面看着密。
+  - **P13** Host 用 `stdio: 'ignore'` 起 Python，转换器的 stderr 到不了模型，作者只能靠试。
+- 改动：
+  - `①–⑳` → `\textcircled{\scriptsize N}`（LaTeX）；Typst 原样能排，不动。
+  - 占位符改成「控制符 + 私有区字符」，按 `inline()` 递归深度分命名空间（每层 0x800 个码位），还原改成循环到稳定。
+  - 未知类型：`warning: unknown callout type '例'（按普通段落排，标题保留）`，正文按留白层排、标题保留。
+  - 编号行（（i）/（1）/①/【1】）另起一段（两个引擎都做）。
+  - 间距：块内段距 0.8 → **0.6em**；块间 4 → **10pt**；标题与正文 2 → **3pt**；列表项 2pt → **0.3em**；行距仍 1.5（证明块）；留白块 8pt 不变。
+  - warning sidecar：转换器把 warning 写 `<pdf>.warn`；`article_pdf` 读它、删它，并在结果后附「⚠ 排版告警…」（`dry_run` 同样回报）。
+  - `reuse_last` / `dry_run` 的说明补上正确用法（read → edit → reuse_last）。
+- 验证：`notes-callout` **69 条**（新增 7 条：编号行×2、未知类型×2、圆圈数字、sidecar×2）；`handout-format` / `md2tex-workdir` / `article-exercise-default`（19）/ `client-build`（16）/ `arch-snapshot` / `check-routes` / `check-keys` 全 0。真机 4.1 重编：exit 0、6 页、24 书签、**warn 0 行**；探针 PDF 文本层里 `①②③` 已是圆圈数字、粗体/斜体字都在；`[!例]` 触发 warning 且按普通段落排。`04` 同步 `6E90C849…`。
+- 未覆盖：P13 里「`read` 一个目录返回条目」「产物区支持删除/移到 `_test/`」属于 DSH Host 与产物区 UI，不在本插件这一刀里。
+- 回退：单 commit 整体 revert；不动 Markdown 语法与数据。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
