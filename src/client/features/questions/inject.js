@@ -122,12 +122,15 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
      * and PDF it belongs to. The reader's page is deliberately **not** injected:
      * a session covers the whole chapter, and a page number would make the model
      * answer about one screenful and go stale as soon as the reader turns a page.
-     * The page stays a UI-only value used for jumping. With `paths`, the block
+     * The page stays a UI-only value used for jumping. The one exception is a
+     * guide session, where the page is the range the note was asked for, not a
+     * cursor: `sessionSeedText` states it once (see the `mode === 'guide'` branch).
+     * With `paths`, the block
      * also names the library, the chapter's folder and the exact PDF, so the model
      * never has to search for the book.
      * @param {{ title: string }} bookRow - catalog book row.
      * @param {{ code: string, title: string, file: string }} chapter - catalog chapter row.
-     * @param {{ pdf: string, page: number, mode: string } | null} position - the open reader when it is this chapter; only its PDF name is used.
+     * @param {{ pdf: string, page: number, mode: string } | null} position - the open reader when it is this chapter; its PDF name is used, and a guide session also uses its page.
      * @param {{ libraryDir: string, bookDir: string, pdfPath: string, artifactDir: string } | null} [paths] - the chapter's absolute locations.
      * @param {string} [tier] - the Q&A answer tier: `quick`, `close`, `long`, or ''.
      * @param {{ name: string, path: string }[]} [attachments] - the chapter's own files as absolute paths.
@@ -179,6 +182,13 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
         // A guide is its own deliverable (map + motivation, PDF by default);
         // the Q&A house style and its tiers do not apply to it.
         lines.push(format('guideContract'))
+        // A guide is written for the place the reader opened it, so its page is
+        // a creation-time range, not the live cursor the block comment rules out
+        // for Q&A. It is stated once here and never refreshed.
+        const page = position === null || position === undefined ? NaN : Math.round(Number(position.page))
+        if (Number.isFinite(page) && page > 0) {
+          lines.push(`读者此刻在第 ${page} 页（PDF 物理页；这是本次会话创建时的位置）：按它定位读者所在的一节，不要反问读者在哪一页。`)
+        }
       }
       const hasPaths = paths !== null && paths !== undefined
       if (hasPaths) {

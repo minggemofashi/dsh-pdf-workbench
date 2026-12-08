@@ -26,6 +26,19 @@
 - 回退：本单元就是一个 commit（`feat(guide): 导读改为章首 + 节笔记 + 拼接（S1）`，含 5 个文件），`git revert` 它即可整块回退；纯文案 + 纯规范文本，无数据/schema 影响；已生成的产物 PDF/MD 不动，不覆盖旧导读。
 - 用户可见：导读不再是一页地图，而是按节写的复习笔记——定义、定理陈述、具体例子、关键一步与条件清单、缺口、页码；章末可拼成一份章笔记。
 
+## T-20261208-02 · 导读会话带上读者当前页（S2 前置）
+
+- 入口：导读会话 seed（`src/client/features/questions/inject.js` 的 `mode === 'guide'` 分支）；`guideContract`（`src/client/shared/locale.js:1390` zh / `:2859` en）
+- 原因：契约第一条是「默认写读者此刻所在的一节」，而 `inject.js` 里「当前页不注入」是条有理由的旧决定（怕答疑会话盯着一屏、翻页就过期）。两者叠起来就是：第一次点「＋导读」直接发送时，模型既不知道你在哪一页、也不会问——这个「默认」是假的。三条手测都点名了节号，所以测不出来。
+- 契约：**未新增 locale 键**，沿用 `inject.js` 里其它 seed 行的内联中文，locale 键结构未动（zh=1468 / en=1466）。只给 `guideContract` 补半句：有「读者此刻在第 N 页」就据此定位；没有这句（不是在阅读器里开的会话）先问一句是哪一节。en 同步。
+- 行为：**只有导读模式**多一行，
+  `读者此刻在第 87 页（PDF 物理页；这是本次会话创建时的位置）：按它定位读者所在的一节，不要反问读者在哪一页。`
+  - page 取 `create.js` 里的 `position.page`（读者停在同一章时才有值）；`null` / `NaN` / `0` 都不出这一行。
+  - 答疑、习题、普通会话一条都不多——原来那条决定不变，只是给导读开了口子：这是「创建时的范围」，不是「活光标」。
+- 验证：`node test\seed-guide-page.test.mjs` → 0（12 条：只在导读出现 / 只出现一次 / 三种模式没有 / 三种坏 page 不出行 / 契约有兜底）；`node test\seed-attachments.test.mjs` → 0（7 条）；`node scripts\build-client.mjs` → 0（1741.0 KB）；`node test\client-build.test.mjs` → 0（16 条）；`node scripts\arch-snapshot.mjs` → 0（zh=1468 en=1466，键未变）；`check-routes` → 0；`client-modules` → 0（9 条）；`check-keys` → 0。
+- 未覆盖：S2a–S2d 试跑（章首 / 三节 / 轻整理拼接 / 重做一节）需真机；本单元只保证 seed 里那行确实在、且只在导读模式出现。
+- 回退：与 S1 分开的独立 commit，`git revert` 整块回退；不动数据、不迁移。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
