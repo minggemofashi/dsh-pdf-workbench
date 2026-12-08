@@ -40,7 +40,7 @@ import { installToolkit } from './src/host/toolkit.js'
 import { purgeArchivedBlanks } from './src/host/purge.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
-import { createOcrService, OCR_API_URL } from './src/host/ocr.js'
+import { createOcrService, ocrSliceArgs, OCR_API_URL } from './src/host/ocr.js'
 
 /** Cordis plugin name. */
 export const name = 'pdfdesk'
@@ -561,12 +561,9 @@ export function apply(ctx, rawConfig) {
     },
     // A thick chapter is recognised ten pages at a time; the cut runs through
     // the same Python the rest of the plugin uses, and only for a batch of one.
-    slice: (source, from, to, out) => runTool(join(config.toolsDir, 'pdf_range.py'), [
-      source,
-      String(from),
-      String(to),
-      out,
-    ]),
+    // `ocrSliceArgs` owns the argument order: `pdf_range.py` takes
+    // `<in> <out> <from> <to>`, which is not the order this callback receives.
+    slice: (source, from, to, out) => runTool(join(config.toolsDir, 'pdf_range.py'), ocrSliceArgs(source, from, to, out)),
   })
   /**
    * Which DeepSeek credential would pay for OCR, without reading it.

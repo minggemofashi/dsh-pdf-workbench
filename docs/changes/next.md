@@ -141,6 +141,17 @@
 - 未覆盖（需真机）：重启后分别说「生成本章导读」和「拼接一下」，看是否先 read 05、走对动作。
 - 回退：单 commit 整体 revert（含 client.js 重建）。
 
+## T-20261208-04 · 分批 OCR 的切片参数顺序修正（1.8.0 后修复）
+
+- 入口：`index.js`（`slice` 改用 `ocrSliceArgs()` 组 argv）、`src/host/ocr.js`（新增 `ocrSliceArgs`；切片失败只保留最后一行原因）、`test/ocr.test.mjs`（两条：argv 顺序、失败文案）。
+- 原因：真机做 40 页章的 OCR 报 `ValueError: invalid literal for int() with base 10: '…\p1-10.pdf'`。`tools/pdf_range.py` 的用法是 `<in> <out> <from> <to>`，而 `index.js` 把服务回调的 `(source, from, to, out)` 原样当成 argv，脚本于是把输出路径当页数 `int()`。**1.8.0 里超过 10 页的章都会撞上**（≤10 页只发一个请求、不切片，所以之前 7 页的测试没暴露）。
+- 行为：参数顺序收敛到 `ocrSliceArgs(source, from, to, out)` 一处并由测试钉住；切片失败不再把整段 Python traceback 写进 OCR 行，只显示「这一章要分批识别，但按页切分失败：ValueError: …」。
+- 契约：无——`/pdfdesk/chapter-ocr` 的字段、路由快照（routes=113 / endpoints=97 / localStorage=51）与 locale 均未变。
+- 验证：`node test\ocr.test.mjs` → 0（**43** checks：新增 `ocrSliceArgs('chapter.pdf', 11, 20, 'slice.pdf') === ['chapter.pdf','slice.pdf','11','20']`、切片失败文案含「按页切分失败」且不含 `Traceback`）；`node test\ocr-route.test.mjs` → 0（18）；`node scripts\arch-snapshot.mjs` → 0；`check-routes` → 0；`node --check index.js` / `src\host\ocr.js` → 0；实跑 `python tools\pdf_range.py <in> <out> 2 4` → 退出码 0、输出 3 页。
+- 风险：修复要重启 DSH 生效；切片仍依赖 PyMuPDF（缺工具包时按「按页切分失败」提示）；旧版本已经因这个错误中断的章没有 sidecar，重启后会重新询问。
+- 用户可见：超过 10 页的章再做 OCR 不再弹 Python 报错，识别按 10 页一批推进。
+- **CHANGELOG 草稿**：修复 1.8.0 中超过 10 页的章节做 OCR 时报 Python 参数错误的问题；分批识别恢复可用，切片失败时只提示一行原因。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

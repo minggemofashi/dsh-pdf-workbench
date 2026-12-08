@@ -347,6 +347,22 @@ export function mergeOcrBodies(entries) {
 }
 
 /**
+ * The argv one `pdf_range.py` call needs, in the order that script documents
+ * (`<in> <out> <from> <to>`). The service hands its `slice` callback
+ * `(source, from, to, out)`, so the swap lives here and is pinned by a test:
+ * passing the callback's order straight through made the tool parse the output
+ * path as a page number.
+ * @param {string} source - the chapter PDF.
+ * @param {number} from - first page, 1-based.
+ * @param {number} to - last page, inclusive.
+ * @param {string} out - where the slice goes.
+ * @returns {string[]} the tool arguments.
+ */
+export function ocrSliceArgs(source, from, to, out) {
+  return [source, out, String(from), String(to)]
+}
+
+/**
  * Build the chapter OCR service: one job per chapter, a status read, a cancel.
  *
  * Jobs live in memory. The sidecar is the durable half: after a Host restart a
@@ -471,7 +487,18 @@ export function createOcrService(deps) {
             }
             if (tempDir === null) tempDir = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-'))
             source = join(tempDir, `p${from}-${to}.pdf`)
-            await deps.slice(input.source, from, to, source)
+            try {
+              await deps.slice(input.source, from, to, source)
+            } catch (error) {
+              // A Python traceback in the dialog says nothing to the user: keep
+              // the last line, which is the actual reason.
+              const detail = String(error && error.message ? error.message : error)
+                .trim()
+                .split(/\r?\n/u)
+                .filter(Boolean)
+                .pop() ?? ''
+              throw new OcrError('slice-failed', `这一章要分批识别，但按页切分失败${detail === '' ? '' : `：${detail}`}`)
+            }
           }
           const clock = withTimeout(controller.signal, OCR_TIMEOUT_MS)
           try {

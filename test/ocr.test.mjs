@@ -25,6 +25,7 @@ import {
   OCR_ENGINE,
   OCR_MAX_PAGES,
   OCR_MAX_WHOLE_PAGES,
+  ocrSliceArgs,
 } from '../src/host/ocr.js'
 import { createTextTools, findInPages } from '../src/host/text-tool.js'
 
@@ -217,6 +218,15 @@ const wholeOk = await factory(transport).start({
 })
 ok('a whole book at the cap is still allowed', wholeOk.state === 'running', wholeOk)
 
+/* ------------------------------------------------------------ slice argv -- */
+
+// `pdf_range.py` documents `<in> <out> <from> <to>`; the service callback is
+// `(source, from, to, out)`. Passing the callback order straight through made
+// the tool read the output path as a page number ("invalid literal for int()").
+const sliceArgs = ocrSliceArgs('chapter.pdf', 11, 20, 'slice.pdf')
+ok('the slice tool gets <in> <out> <from> <to>, not the callback order',
+  sliceArgs.join('|') === 'chapter.pdf|slice.pdf|11|20', sliceArgs)
+
 /* ------------------------------------------------------------- batching -- */
 
 let batchCalls = 0
@@ -252,6 +262,27 @@ ok('the merged sidecar keeps every page in order',
     && batchedSidecar.sidecar.pages.every((page, index) => page.n === index + 1)
     && batchedSidecar.sidecar.job.requests === 3,
   batchedSidecar?.sidecar.job)
+
+// A broken slicer must read as one sentence, not a Python traceback.
+const sliceFails = createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  slice: async () => {
+    throw new Error("Traceback (most recent call last):\n  File \"pdf_range.py\", line 18, in main\nValueError: invalid literal for int() with base 10: 'slice.pdf'")
+  },
+  fetchImpl: async () => { throw new Error('must not upload when the slice failed') },
+})
+await sliceFails.start({
+  libraryDir, book: 'book9', code: 'c01', source: pdfFile,
+  pdf: { size: 100, mtimeMs: 600, pages: 25 }, pages: 25,
+})
+await new Promise(resolve => setTimeout(resolve, 80))
+const sliceFailure = sliceFails.status('book9', 'c01')
+ok('a failed slice reports the last line, not a traceback',
+  sliceFailure.state === 'error'
+    && sliceFailure.error.includes('按页切分失败')
+    && sliceFailure.error.includes('ValueError')
+    && !sliceFailure.error.includes('Traceback'),
+  sliceFailure)
 
 /* ------------------------------------------------------------ text tools read -- */
 
