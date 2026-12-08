@@ -77,6 +77,17 @@
   - `mindmap`、自测块、`:--:` 列对齐仍按规范 §9 延期，未做。
 - 回退：单个 commit 整体 `git revert`；只动转换器与规范文本，不动数据；已生成的 PDF 不受影响。
 
+## T-20261208-04 · Typst 书签分级 + 表格字号
+
+- 入口：`tools/md2typst.py`（`callout_typst()` 的书签、`table_block()`）
+- 原因：同一份 `章笔记-样例.md` 编出两份 PDF 对照时，Typst 版两个真缺陷：15 条书签全是同一级（LaTeX 版是章首一级、其余二级），章首表格字号 11pt（LaTeX 是 `\small` 10pt）。规范 §3/§4 要求分级与「字号小一号」。
+- 修法：
+  - 书签：原来用一颗不可见 level-5 标题，Typst 的 outline 只按标题级别嵌套，所以扁平。改成 **章首 level 1、其余 level 2**，并用 `#place(hide[…])` 包住这颗标题——`hide` 单用会占版面留空行，用 show 规则隐藏整级又会误伤真实的 `##` 标题（handout 里它就是 level 1）。
+  - 表格：输出外面套 `#[#set text(size: 0.9em) …]`，`inset` 的 y 从 4pt 提到 5pt。
+- 验证：`fitz.get_toc()` 级别 = `[1, 2, 2, …]`（15 条）；章首表单元格字号 9.9pt（11 × 0.9）；`node test\notes-callout.test.mjs` → 0（55 条，其中两条改为钉住 `place(hide[…])` 与 level 1/2）；`handout-format` / `md2tex-workdir` / `arch-snapshot` / `check-routes` → 0。页数仍 2，版面无新增空行（渲图核对）。
+- 风险：书签 level 1 与真实 `##`（handout 布局里也是 level 1）同级——这是期望结构：真实小节与章首平级，callout 挂在小节下。笔记里若写了 `##` 小节，书签里会看到「章首 + 小节」两个同级项，不是 bug。
+- 回退：单 commit 整体 revert；只改转换器，已生成 PDF 不受影响。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

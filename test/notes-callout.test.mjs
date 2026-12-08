@@ -55,10 +55,10 @@ ok('md2typst has both highlight forms', typst.includes('#highlight(fill: hl)')
 ok('md2tex bookmarks every block before its box', tex.includes('\\pdfbookmark')
   && tex.includes('\\texorpdfstring'))
 ok('md2tex numbers anchors in ASCII', tex.includes('{bkmk%d}'))
-ok('md2typst hides a level-5 heading for the bookmark', typst.includes('level: 5')
-  && typst.includes('bookmarked: true') && typst.includes('numbering: none'))
-ok('md2typst suppresses the bookmark heading visually',
-  typst.includes('#show heading.where(level: 5): it => []'))
+ok('md2typst bookmarks the chapter opening at level 1', typst.includes("level = 1 if kind == \"章首\" else 2"))
+ok('md2typst keeps the bookmark heading out of the layout',
+  typst.includes('#place(hide[#heading(') && typst.includes('bookmarked: true')
+  && typst.includes('numbering: none'))
 
 // 表格：最长列独占剩余宽度。
 ok('md2tex gives only the longest column X', tex.includes('def table_column_spec')

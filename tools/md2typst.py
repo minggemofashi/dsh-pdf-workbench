@@ -248,8 +248,6 @@ CALLOUT_TYPST = r"""// ---- 笔记 callout（规范/04「笔记 callout」）：
    #align(center)[#body]],
 )
 #let callout-title(color, label) = block(below: 2pt)[#text(font: note-font, fill: color)[#label]]
-// 书签：一颗不可见的 level-5 标题；PDF 书签面板只认 heading。
-#show heading.where(level: 5): it => []
 """
 
 
@@ -919,7 +917,7 @@ def table_block(tokens, index, plain=False):
         "  columns: (%s)," % spec,
         "  align: left,",
         "  stroke: none,",
-        "  inset: (x: 6pt, y: 4pt),",
+        "  inset: (x: 6pt, y: 5pt),",
         "  table.hline(stroke: 0.7pt),",
     ]
     for row_index, (cells, line) in enumerate(rows):
@@ -932,7 +930,8 @@ def table_block(tokens, index, plain=False):
             lines.append("  %s," % rendered)
     lines.append("  table.hline(stroke: 0.7pt),")
     lines.append(")")
-    return "\n".join(lines), index
+    # 规范 §3：表格字号比正文小一号（LaTeX 侧是 \small）。
+    return "#[#set text(size: 0.9em)\n%s\n]" % "\n".join(lines), index
 
 
 def band_paragraphs(body):
@@ -956,8 +955,13 @@ def callout_typst(kind, title, body_lines, line_number, plain=False, layout="art
     body = band_paragraphs(body)
     prefix = CALLOUT_PREFIX.get(kind, "")
     label = (prefix + title) if (prefix and title) else (title or kind)
-    bookmark = '#heading(level: 5, outlined: true, bookmarked: true, numbering: none)[%s]' % text_block(
-        label, line_number, plain)
+    # 书签分级（规范 §4）：章首 level 1、其余 level 2 —— Typst 的 outline 只按
+    # 标题级别嵌套，所以不能像原来那样全用同一颗 level 5 标题（那样是扁平的）。
+    # `place(hide[…])` 让这颗标题不进版面、却仍参与书签：直接 hide 会留出空行，
+    # 用 show 规则隐藏整级又会误伤真实的 `##` 标题。
+    level = 1 if kind == "章首" else 2
+    bookmark = ('\n#place(hide[#heading(level: %d, outlined: true, bookmarked: true, '
+                'numbering: none)[%s]])') % (level, text_block(label, line_number, plain))
     if kind in CALLOUT_PROOF:
         return "\n".join([
             bookmark,
