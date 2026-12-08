@@ -74,9 +74,15 @@ const library = { id: 'lib', libraryDir, fragmentDir }
 // The whole-book PDF the splitter never touched.
 const wholeDir = join(libraryDir, '整本')
 await mkdir(wholeDir, { recursive: true })
-await writeFile(join(wholeDir, 'bigbook.pdf'), Buffer.from('%PDF-1.4 whole', 'utf8'))
-// `pdf_pagesizes.py` is stubbed: its array length is the page count.
+const wholePath = join(wholeDir, 'bigbook.pdf')
+await writeFile(wholePath, Buffer.from('%PDF-1.4 whole', 'utf8'))
+// `pdf_pagesizes.py` is stubbed: its array length is the page count. The route
+// caches the count per file identity, so changing the count re-writes the file.
 let wholePages = 2
+async function setWholePages(count) {
+  wholePages = count
+  await writeFile(wholePath, Buffer.from(`%PDF whole ${count}`, 'utf8'))
+}
 
 const body = JSON.stringify({
   id: 'ocr-route',
@@ -164,17 +170,17 @@ const chapterStatus = await call('POST', { action: 'status', book: '15puzzle', c
 ok('a split chapter reports its own 260-page ceiling',
   chapterStatus.json.maxPages === 260 && chapterStatus.json.tooMany === false, chapterStatus.json)
 
-wholePages = 120
+await setWholePages(120)
 const wholeStatus = await call('POST', { action: 'status', book: 'bigbook', code: 'c00' })
 ok('a whole book over 100 pages is reported as refused, not offered',
   wholeStatus.json.pages === 120 && wholeStatus.json.maxPages === 100 && wholeStatus.json.tooMany === true,
   wholeStatus.json)
 
-wholePages = 8
+await setWholePages(8)
 const wholeSmall = await call('POST', { action: 'status', book: 'bigbook', code: 'c00' })
 ok('a whole book under the ceiling is still offered', wholeSmall.json.tooMany === false && wholeSmall.json.pages === 8, wholeSmall.json)
 
-wholePages = 120
+await setWholePages(120)
 const wholeStart = await call('POST', { action: 'start', book: 'bigbook', code: 'c00' })
 ok('starting a refused whole book is a 422 with the split advice',
   wholeStart.statusCode === 422 && wholeStart.json.error.code === 'too-many-pages'

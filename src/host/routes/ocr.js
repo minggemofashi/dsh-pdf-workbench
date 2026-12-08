@@ -28,6 +28,13 @@ export function createOcrRoutes(context) {
   const service = options !== null && options !== undefined && options.ocr !== null && typeof options.ocr === 'object'
     ? options.ocr
     : null
+  /**
+   * Page counts for whole-book entries, keyed by the PDF identity. A progress
+   * poll runs several times a second; without this it would spawn PyMuPDF every
+   * time just to answer "how many pages".
+   * @type {Map<string, number>}
+   */
+  const pageCounts = new Map()
 
   /**
    * A chapter's page count: the catalog range when the splitter wrote one, else
@@ -35,18 +42,29 @@ export function createOcrRoutes(context) {
    * name is exactly what the 260-page guard must not do.
    * @param {{ book: object, chapter: object }} match - the catalog match.
    * @param {string} source - absolute PDF path.
+   * @param {{ size: number, mtimeMs: number } | null} [info] - the file's stat.
    * @returns {Promise<number>} the page count (0 when unknown).
    */
-  async function pageCountOf(match, source) {
+  async function pageCountOf(match, source, info) {
     const from = Number(match.chapter.from)
     const to = Number(match.chapter.to)
     if (Number.isFinite(from) && Number.isFinite(to) && to >= from && from > 0) return to - from + 1
+    const key = info === null || info === undefined
+      ? source
+      : `${source}\u0000${info.size}\u0000${Math.round(info.mtimeMs)}`
+    if (pageCounts.has(key)) return pageCounts.get(key)
+    let count = 0
     try {
       const sizes = JSON.parse(await toolOutput(join(config.toolsDir, 'pdf_pagesizes.py'), [source]))
-      return Array.isArray(sizes) ? sizes.length : 0
+      count = Array.isArray(sizes) ? sizes.length : 0
     } catch {
-      return 0
+      count = 0
     }
+    if (count > 0) {
+      if (pageCounts.size > 100) pageCounts.clear()
+      pageCounts.set(key, count)
+    }
+    return count
   }
 
   /**
@@ -72,7 +90,7 @@ export function createOcrRoutes(context) {
       fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
       return null
     }
-    const pages = await pageCountOf(match, source.path)
+    const pages = await pageCountOf(match, source.path, info)
     return { match, source: source.path, info, pages, whole: match.chapter.whole === true }
   }
 
