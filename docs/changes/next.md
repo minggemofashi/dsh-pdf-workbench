@@ -117,6 +117,17 @@
 - 风险：读版页窄、单栏，框的视觉参数沿用 handout，会比 handout 里更局促；不影响阅读，暂不为读版单独调参。
 - 回退：单 commit 整体 revert；不动数据、不动 Markdown 语法。
 
+## T-20261208-07 · 习题契约明确不用 callout
+
+- 入口：`src/client/shared/locale.js` 的 `exerciseContract`（zh / en）
+- 原因：`04_习题PDF格式.md` §10 写「习题仍用 `stmt`/`prf`/`note`/`aside`，两套不混用」，但转换器不区分会话模式——模型在习题里写 `> [!定理]` 会真的排成笔记框。用户决定**维持两套**，用文案隔离而不是加模式开关。
+- 契约：只改字符串值，不动键结构。
+  - zh 末尾补：版式用 04 的题框（stmt/prf/note/aside），不要写 `> [!…]` callout——那是导读/章笔记的写法。
+  - en 同义：Use the 04 boxes (stmt/prf/note/aside); do not write `> [!…]` callouts.
+- 验证：`node scripts\build-client.mjs` → 0（1742.2 KB）；`client-build` → 0（16 条）；`arch-snapshot` → 0（zh=1468 en=1466 键未变）；`check-keys` → 0；bundle 内核对到该句 1 处。
+- 未覆盖（需真机）：`locale.js` 进 bundle，要重启实例；「习题会话里真的不再写 callout」要看一次试跑。
+- 回退：单 commit 整体 revert（含 client.js 重建）。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
