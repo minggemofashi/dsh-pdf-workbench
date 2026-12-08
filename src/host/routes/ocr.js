@@ -12,6 +12,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { resolveChapter } from '../artifacts.js'
+import { prepareChapterText } from '../chapter-text.js'
 import { PREFIX } from '../contracts.js'
 import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES } from '../ocr.js'
 import { chapterPdfPath } from '../pdf-source.js'
@@ -35,6 +36,13 @@ export function createOcrRoutes(context) {
    * @type {Map<string, number>}
    */
   const pageCounts = new Map()
+  /**
+   * `ok` (native text layer) / `low` (scan or broken layer) per chapter and PDF
+   * identity. The client needs this to decide whether OCR is mandatory, and a
+   * progress poll must not re-run the extractor to answer it.
+   * @type {Map<string, 'ok' | 'low'>}
+   */
+  const nativeVerdicts = new Map()
 
   /**
    * A chapter's page count: the catalog range when the splitter wrote one, else
@@ -65,6 +73,59 @@ export function createOcrRoutes(context) {
       pageCounts.set(key, count)
     }
     return count
+  }
+
+  /**
+   * Whether this chapter has a trustworthy native text layer.
+   *
+   * The same extractor the base session uses decides it (`textQualityOf`), and
+   * its `text.md` is cached beside the library, so a second call is two file
+   * reads. The verdict is memoized per PDF identity: a re-import changes it.
+   * @param {{ book: object, chapter: object }} match - the catalog match.
+   * @param {object} library - the active library.
+   * @param {string} source - absolute PDF path.
+   * @param {{ size: number, mtimeMs: number }} identity - the PDF identity.
+   * @returns {Promise<'ok' | 'low' | 'unknown'>} the verdict.
+   */
+  async function nativeOf(match, library, source, identity) {
+    const key = `${match.book.id}\u0000${match.chapter.code}\u0000${identity.size}\u0000${identity.mtimeMs}`
+    if (nativeVerdicts.has(key)) return nativeVerdicts.get(key)
+    // Two independent probes, OR-ed: a chapter is a scan when its text layer is
+    // unusable *or* when most pages are one full-page image (a scanned book with
+    // a decent OCR layer is still a scan).
+    let quality = 'unknown'
+    let imageRatio = 0
+    try {
+      const prepared = await prepareChapterText({
+        script: join(config.toolsDir, 'pdf_text.py'),
+        source,
+        libraryDir: library.libraryDir,
+        book: match.book.id,
+        code: match.chapter.code,
+        pdf: { size: identity.size, mtimeMs: identity.mtimeMs },
+        run: (script, args) => toolOutput(script, args),
+        allowEmpty: true,
+      })
+      quality = prepared.quality === 'low' ? 'low' : 'ok'
+    } catch {
+      quality = 'unknown'
+    }
+    try {
+      const scan = JSON.parse(await toolOutput(join(config.toolsDir, 'pdf_scan.py'), [source]))
+      imageRatio = Number(scan !== null && typeof scan === 'object' ? scan.imageRatio : 0) || 0
+    } catch {
+      imageRatio = 0
+    }
+    const verdict = quality === 'low' || imageRatio >= 0.5
+      ? 'low'
+      : quality === 'ok'
+        ? 'ok'
+        : 'unknown'
+    if (verdict !== 'unknown') {
+      if (nativeVerdicts.size > 100) nativeVerdicts.clear()
+      nativeVerdicts.set(key, verdict)
+    }
+    return verdict
   }
 
   /**
@@ -182,10 +243,18 @@ export function createOcrRoutes(context) {
                 return
               }
             }
+            // A finished or absent job also tells the browser whether this
+            // chapter is a scan at all: OCR is automatic for scans and skipped
+            // for a native text layer, so the decision belongs here, not in the
+            // browser. The verdict is memoized per PDF identity.
+            const native = job.state === 'running'
+              ? 'unknown'
+              : await nativeOf(target.match, library, target.source, identity)
             sendJson(response, 200, {
               ok: true,
               ...job,
               ...limits,
+              native,
               estimateCny: estimate(identity.pages),
             })
             return

@@ -1,10 +1,11 @@
 /**
- * Chapter OCR from the browser half: start it, poll it, and remember that the
- * question was already asked for a chapter.
+ * Chapter OCR from the browser half: the status probe, the automatic start, and
+ * the entry gate that waits for it.
  *
- * The price question is the point of this module: recognition bills per page,
- * so nothing here starts on its own. `ocrAsked` keeps a declined chapter from
- * asking again on every new mode.
+ * Recognition is no longer a question: the Host decides whether a chapter is a
+ * scan, and the browser starts it before the prefix so both jobs run together.
+ * `waitOcrSettled` is what holds the conversation back until the recognition has
+ * finished — a failure releases it too, so nobody is locked out.
  * @module dsh-pdf-workbench/client/features/ocr/client
  */
 import { request } from '../../shared/api.js'
@@ -14,7 +15,7 @@ import { request } from '../../shared/api.js'
 
     /**
      * One chapter's OCR state: `idle` / `running` / `done` / `cancelled` /
-     * `error`, plus `pages`, `estimateCny` and the counters to show.
+     * `error`, plus `pages`, `native`, `estimateCny` and the counters to show.
      * @param {string} book - book id.
      * @param {string} code - chapter code.
      * @returns {Promise<object>} the status payload.
@@ -46,46 +47,51 @@ import { request } from '../../shared/api.js'
     }
 
     /**
-     * Ask a running recognition to stop. Pages already recognised are billed.
-     * @param {string} book - book id.
-     * @param {string} code - chapter code.
-     * @returns {Promise<object>} the job snapshot.
-     */
-    function ocrCancel(book, code) {
-      return request('POST', OCR_PATH, { action: 'cancel', book, code })
-    }
-
-    /**
-     * Follow a running recognition from outside the dialog, for the case where
-     * the prefix was already cached and its progress line never appeared.
-     * Bounded: 60 polls at 2 s, then it simply stops watching.
+     * Wait for one recognition to settle, polling the status route.
+     *
+     * This is the entry gate: the conversation must not open until the
+     * recognition has finished (done, error or cancelled). A job that vanished
+     * (Host restart) settles at once as an error; a very long job settles at the
+     * timeout so nobody is locked out.
      * @param {{ book: string, code: string }} target - the chapter.
-     * @param {(pages: number) => void} onDone - called with the page count.
-     * @param {(message: string) => void} onFailed - called with the reason.
-     * @returns {void}
+     * @param {number} [timeoutMs] - give up waiting after this long.
+     * @returns {Promise<{ state: string, error: string, pages: number }>} how it ended.
      */
-    function watchOcr(target, onDone, onFailed) {
-      let attempts = 0
-      const tick = () => {
-        attempts += 1
-        ocrStatus(target.book, target.code)
-          .then(payload => {
-            if (payload.state === 'done') {
-              onDone(Number(payload.done) || Number(payload.pages) || 0)
-              return
-            }
-            if (payload.state === 'error') {
-              onFailed(String(payload.error || ''))
-              return
-            }
-            if (payload.state === 'cancelled') return
-            if (attempts < 60) window.setTimeout(tick, 2000)
-          })
-          .catch(() => {
-            if (attempts < 60) window.setTimeout(tick, 2000)
-          })
-      }
-      window.setTimeout(tick, 2000)
+    function waitOcrSettled(target, timeoutMs = 600000) {
+      const startedAt = Date.now()
+      return new Promise(resolve => {
+        const tick = () => {
+          ocrStatus(target.book, target.code)
+            .then(payload => {
+              const state = typeof payload.state === 'string' ? payload.state : 'idle'
+              if (state === 'done' || state === 'error' || state === 'cancelled') {
+                resolve({
+                  state,
+                  error: String(payload.error || ''),
+                  pages: Number(payload.done) || Number(payload.pages) || 0,
+                })
+                return
+              }
+              if (state === 'idle') {
+                resolve({ state: 'error', error: '', pages: 0 })
+                return
+              }
+              if (Date.now() - startedAt >= timeoutMs) {
+                resolve({ state: 'timeout', error: '', pages: Number(payload.done) || 0 })
+                return
+              }
+              window.setTimeout(tick, 1500)
+            })
+            .catch(() => {
+              if (Date.now() - startedAt >= timeoutMs) {
+                resolve({ state: 'timeout', error: '', pages: 0 })
+                return
+              }
+              window.setTimeout(tick, 1500)
+            })
+        }
+        tick()
+      })
     }
 
-export { ocrStatus, ocrStart, ocrCancel, ocrInfo, watchOcr }
+export { ocrStatus, ocrStart, ocrInfo, waitOcrSettled }

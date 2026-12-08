@@ -90,6 +90,9 @@ await writeFile(wholePath, Buffer.from('%PDF-1.4 whole', 'utf8'))
 // `pdf_pagesizes.py` is stubbed: its array length is the page count. The route
 // caches the count per file identity, so changing the count re-writes the file.
 let wholePages = 2
+// Share of pages that are one full-page image; the OCR gate ORs this with the
+// text-layer verdict.
+let scanRatio = 0
 async function setWholePages(count) {
   wholePages = count
   await writeFile(wholePath, Buffer.from(`%PDF whole ${count}`, 'utf8'))
@@ -117,7 +120,22 @@ const context = {
   readJson: async () => nextBody,
   // The real route uses the shared same-origin body reader; the test stubs it.
   mutationBody: async () => nextBody,
-  toolOutput: async () => JSON.stringify(Array.from({ length: wholePages }, () => [600, 800])),
+  toolOutput: async script => {
+    if (script.endsWith('pdf_scan.py')) {
+      return JSON.stringify({
+        pages: wholePages,
+        imagePages: Math.round(wholePages * scanRatio),
+        imageRatio: scanRatio,
+      })
+    }
+    if (script.endsWith('pdf_pagesizes.py')) {
+      return JSON.stringify(Array.from({ length: wholePages }, () => [600, 800]))
+    }
+    // pdf_text.py: enough text to pass `textQualityOf` (>= 10 chars per page),
+    // so the chapter reads as a native layer.
+    const text = '这一段正文足够长，用来让文字层质量检查判定为可用文字层。'
+    return JSON.stringify({ pages: [{ page: 1, text }], chars: text.length, pageCount: 1 })
+  },
 }
 const route = createOcrRoutes(context)[0]
 ok('the route answers at /pdfdesk/chapter-ocr', route.path === '/pdfdesk/chapter-ocr', route.path)
@@ -182,14 +200,20 @@ ok('a split chapter reports its own 260-page ceiling',
   chapterStatus.json.maxPages === 260 && chapterStatus.json.tooMany === false, chapterStatus.json)
 
 await setWholePages(120)
+scanRatio = 1
 const wholeStatus = await call('POST', { action: 'status', book: 'bigbook', code: 'c00' })
 ok('a whole book over 100 pages is reported as refused, not offered',
   wholeStatus.json.pages === 120 && wholeStatus.json.maxPages === 100 && wholeStatus.json.tooMany === true,
   wholeStatus.json)
+ok('a page-image book is a scan even when its text layer parses',
+  wholeStatus.json.native === 'low', wholeStatus.json.native)
 
 await setWholePages(8)
+scanRatio = 0
 const wholeSmall = await call('POST', { action: 'status', book: 'bigbook', code: 'c00' })
 ok('a whole book under the ceiling is still offered', wholeSmall.json.tooMany === false && wholeSmall.json.pages === 8, wholeSmall.json)
+ok('a chapter with a usable text layer and no page images is native, so OCR is skipped',
+  wholeSmall.json.native === 'ok', wholeSmall.json.native)
 
 await setWholePages(120)
 const wholeStart = await call('POST', { action: 'start', book: 'bigbook', code: 'c00' })

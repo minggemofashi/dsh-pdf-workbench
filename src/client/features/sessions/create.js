@@ -9,7 +9,7 @@
 
 import { chapterQuestionsBrief } from '../questions/brief.js'
 import { attachmentsSeed, sessionSeedText } from '../questions/inject.js'
-import { ocrStart, ocrStatus, watchOcr } from '../ocr/client.js'
+import { ocrStart, ocrStatus, waitOcrSettled } from '../ocr/client.js'
 import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapter-data.js'
 import { readAiMode } from '../settings/prefs.js'
 import { storedSplitSessionIds } from '../split/session.js'
@@ -71,7 +71,6 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
      * @param {*} deps.setCreatingKey - marks which chapter row is being created.
      * @param {*} deps.setCreatingMode - marks which mode is being created.
      * @param {*} deps.setPending - rewrites the pending record.
-     * @param {*} deps.setOcrAsk - opens the pre-prefix OCR question (`{book, code, pages, onResult}`); the answer is `ocr` / `prefix` / `cancel`.
      * @param {*} deps.setPrefixWait - shows the shared-prefix modal (`{pages, seconds}` while building; `{pages, seconds, done:true, onConfirm}` after a new base session is ready).
      * @param {*} deps.showNotice - the transient notice line.
      * @returns {object} the seven verbs the page still calls itself:
@@ -100,7 +99,6 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         setCreatingKey,
         setCreatingMode,
         setPending,
-        setOcrAsk,
         setPrefixWait,
         showNotice,
       } = deps
@@ -529,11 +527,11 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         setCreatingMode(mode)
         setCreateError(null)
         try {
-          // Chapter OCR is decided before the prefix starts: recognition runs
-          // alongside it, and this is the last moment nothing has been spent
-          // yet. A chapter with no result — or whose last attempt failed — asks
-          // every time; a finished one never asks again, which is also how a
-          // chapter recognised in an older version stops asking.
+          // OCR is not a choice any more: a scanned chapter is recognised before
+          // the conversation opens, a native text layer is left alone. The Host
+          // decides which one this is (text-layer quality OR page-image ratio),
+          // so the browser never guesses from a file name. A chapter that already
+          // has a result, or one whose recognition is running, needs no start.
           let ocrTarget = null
           if (options !== undefined && options.jump === true) {
             let ocrStatusNow = null
@@ -548,25 +546,18 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             if (ocrStatusNow !== null && ocrStatusNow.state === 'running') {
               ocrTarget = { book: book.id, code: chapter.code }
             } else if (ocrStatusNow !== null && !finished) {
-              const choice = await new Promise(resolve => {
-                setOcrAsk({
-                  book: book.id,
-                  code: chapter.code,
-                  pages: chapterPageCount(chapter),
-                  onResult: value => {
-                    setOcrAsk(null)
-                    resolve(value)
-                  },
-                })
-              })
-              if (choice === 'cancel') return
-              if (choice === 'ocr') {
+              const native = ocrStatusNow.native === 'ok' ? 'ok' : ocrStatusNow.native === 'low' ? 'low' : 'unknown'
+              if (native === 'low') {
                 try {
                   await ocrStart(book.id, chapter.code)
                   ocrTarget = { book: book.id, code: chapter.code }
                 } catch (reason) {
                   showNotice(`${format('ocrStartFailed')}${errorText(reason)}`)
                 }
+              } else if (native === 'unknown') {
+                // Both probes failed (usually a missing reading toolkit). Saying
+                // so beats silently treating a scan as native.
+                showNotice(format('ocrQualityUnknown'))
               }
             }
           }
@@ -651,12 +642,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // ahead of the number feels safe, overrunning it does not.
           const pageCount = chapterPageCount(chapter)
           const waitSeconds = pageCount === 0 ? 0 : Math.max(30, Math.ceil((20 + pageCount * 2.2) / 10) * 10)
-          // A cached prefix returns faster than the 350 ms timer, so the modal
-          // (and the OCR line inside it) may never appear; the block below then
-          // reports the recognition through notices instead.
-          let waitShown = false
           const waitTimer = window.setTimeout(() => {
-            waitShown = true
             setPrefixWait({
               pages: pageCount,
               seconds: waitSeconds,
@@ -686,39 +672,44 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           } finally {
             window.clearTimeout(waitTimer)
           }
-          // A new base session is the only time this chapter pays for the
-          // prefix. Say what it cost and wait for 确定 before leaving the
-          // reader: the old flow jumped away as soon as the branch existed.
-          if (branchInfo !== null && branchInfo.baseCreated === true && options !== undefined && options.jump === true) {
+          // Entering the conversation is gated on both jobs: the chapter prefix
+          // (new or reused) and — when the user asked for it — the OCR run. The
+          // gate is why a cached prefix no longer jumps straight in with OCR
+          // still going: the dialog stays up, shows both lines, and only offers
+          // 确定 once the recognition has settled. A failed or timed-out OCR
+          // still releases the entry; it never becomes a lock-out.
+          const gateOnOcr = ocrTarget !== null && options !== undefined && options.jump === true
+          const showEntryDialog = options !== undefined && options.jump === true
+            && ((branchInfo !== null && branchInfo.baseCreated === true) || gateOnOcr)
+          if (showEntryDialog) {
             prefixConfirmed = await new Promise(resolve => {
               setPrefixWait({
                 pages: pageCount,
                 seconds: waitSeconds,
                 done: true,
-                usage: branchInfo.usage ?? null,
+                cached: branchInfo === null || branchInfo.baseCreated !== true,
+                usage: branchInfo !== null && branchInfo.baseCreated === true ? branchInfo.usage ?? null : null,
                 ocr: ocrTarget,
+                awaitingOcr: gateOnOcr,
                 onConfirm: () => {
                   setPrefixWait(null)
                   resolve(true)
                 },
               })
+              if (gateOnOcr) {
+                void waitOcrSettled(ocrTarget).then(result => {
+                  setPrefixWait(previous => previous === null
+                    ? null
+                    : { ...previous, awaitingOcr: false, ocrResult: result })
+                  if (result.state === 'timeout') showNotice(format('ocrGateTimeout'))
+                })
+              }
             })
           } else {
             setPrefixWait(null)
           }
-          // The prefix dialog is the only place OCR progress is drawn. When it
-          // never appeared (cached prefix) the user still gets both ends of the
-          // job as notices: it started, and how it ended.
-          if (ocrTarget !== null && !waitShown) {
-            showNotice(format('ocrNoticeRunning', { pages: pageCount }))
-            watchOcr(ocrTarget, pages => {
-              showNotice(format('ocrNoticeDone', { pages }))
-            }, message => {
-              showNotice(format('ocrNoticeFailed', {
-                message: message === '' ? format('ocrUnknownError') : message,
-              }))
-            })
-          }
+          // No gate (a plain session create): nothing waits for OCR, and the
+          // dialog never opened, so the job simply runs on in the background.
           // A new branch got the brief as a session-scoped system section; an
           // existing branch got it only when its agent was live and upgraded in
           // place. Anything else still needs the composer draft or the model

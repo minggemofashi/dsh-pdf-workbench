@@ -152,6 +152,20 @@
 - 用户可见：超过 10 页的章再做 OCR 不再弹 Python 报错，识别按 10 页一批推进。
 - **CHANGELOG 草稿**：修复 1.8.0 中超过 10 页的章节做 OCR 时报 Python 参数错误的问题；分批识别恢复可用，切片失败时只提示一行原因。
 
+## T-20261208-05 · OCR 改为扫描件强制、原生层跳过；前缀与 OCR 都完成才放行
+
+- 入口：`src/host/routes/ocr.js`（`status` 新增 `native` 判定：文字层质量 **或** 整页图占比，任一为扫描即 `low`；新增 `nativeOf` 与 `nativeVerdicts` 缓存）、新增 `tools/pdf_scan.py`（整页图占比）、`src/client/features/sessions/create.js`（删掉三选项询问，扫描件自动 `start`；放行门：前缀与 OCR 都结束才出「确定」）、`src/client/features/ocr/client.js`（新增 `waitOcrSettled`，删除 `watchOcr`/`ocrCancel`）、`src/client/features/ocr/progress.js`、`src/client/app/panes/dialogs.js`、`src/client/app/use-workbench.js`（删 `ocrAsk` 状态）、**删除** `src/client/features/ocr/dialog.js`、`src/client/shared/locale.js`、`client.js`（重建）。
+- 原因：用户 2026-12-08 决定——OCR 不再可选：**是扫描件就必须 OCR，不是扫描件就不 OCR**；并且「只有前缀和 OCR 都完成才放行」，不能前缀一好就直接进会话。判定口径用户选了「两者取或」：文字层不可用 **或** 页面以整页图片为主，都算扫描件（15 Puzzle、Serre 这类“有可用文字层的扫描件”也会识别）。
+- 行为：
+  - 建章会话（带跳转）先 `status`：已完成 → 不问不跑；正在跑 → 直接挂进度；`native === 'low'` → **自动开始**，不再弹询问；`native === 'ok'` → 不 OCR；`unknown`（两个探针都失败，通常是没装阅读工具包）→ 跳过并提示。
+  - 放行门：OCR 跑着时弹窗常驻（前缀已缓存也弹），前缀行显示「前缀 · …」，OCR 行显示「OCR · 识别中 n/N」；两边都结束后才出现「确定」。OCR 失败/超时/没凭据/整本超限 **照常放行**（显示原因），不会把人锁在外面。
+  - 进度仍按 10 页一批推进；`pdf_text`/`pdf_find` 的 `source` 标注不变。
+- 契约：`/pdfdesk/chapter-ocr` 的 `status` 响应新增 `native`（`ok` | `low` | `unknown`）；locale zh **1468→1454** / en **1466→1452**（删 16 个询问相关键，新增 `ocrGateTimeout` / `ocrQualityUnknown`；`settingsOcrNote` 改写为“自动”）；routes 113 / endpoints 97 / localStorage 51 不变；新增 python 工具 `tools/pdf_scan.py`。
+- 验证：`node test\ocr-route.test.mjs` → 0（**20** checks：新增「文字层可用且无整页图 → native=ok」「整页图书即使文字层能解析 → native=low」）；`node test\ocr.test.mjs` → 0（43）；`node scripts\build-client.mjs` → 0（1737.2 KB）；`client-build` / `client-modules` / `hook-bindings` / `panes-render` / `settings-tabs` / `theme-scope` / `tools` / `events` → 均 0；`arch-snapshot` → 0（zh=1454 / en=1452）；`check-routes` → 0。`tools\pdf_scan.py` 实测：伽罗瓦 40/40 整页图、Serre c01 7/7、15 Puzzle 7/8。
+- 风险：**未真机点过**（本轮只过构建与架构测试）；扫描件判定依赖 PyMuPDF（缺工具包时两个探针都失败 → `unknown` → 不 OCR，只提示）；整页图阈值 0.5 是拍的，若某本原生书插图过多会误判成扫描件（可调 `nativeOf`）；OCR 没完成时最长等 10 分钟，超时放行并提示；放行后识别仍可能继续（结果照常可用）。
+- 用户可见：打开一个扫描章建会话时不再问「要不要 OCR」，直接开始识别；弹窗里前缀与 OCR 两行同时转圈，**两者都完成才出现「确定」**；原生文字层章节行为不变；OCR 失败会说明原因并放行。
+- **CHANGELOG 草稿**：扫描件在建立章节会话时会自动做一次 OCR，原生文字层不做；前缀与 OCR 都完成后才进入会话，失败也会放行并说明原因；不再需要手动选择是否 OCR。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
