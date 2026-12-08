@@ -8,7 +8,6 @@
  * @module dsh-pdf-workbench/client/features/ocr/client
  */
 import { request } from '../../shared/api.js'
-import { OCR_ASKED_PREFIX } from '../../shared/storage-keys.js'
 
     /** The route suffix under `/pdfdesk/`. */
     const OCR_PATH = 'chapter-ocr'
@@ -56,42 +55,4 @@ import { OCR_ASKED_PREFIX } from '../../shared/storage-keys.js'
       return request('POST', OCR_PATH, { action: 'cancel', book, code })
     }
 
-    /**
-     * The localStorage key for "this chapter was already asked about OCR".
-     * @param {string} book - book id.
-     * @param {string} code - chapter code.
-     * @returns {string} the key.
-     */
-    function ocrAskedKey(book, code) {
-      return `${OCR_ASKED_PREFIX}${book}:${code}`
-    }
-
-    /**
-     * Whether this chapter's question was already answered in this browser.
-     * @param {string} book - book id.
-     * @param {string} code - chapter code.
-     * @returns {boolean} true when the dialog must not open again.
-     */
-    function ocrAsked(book, code) {
-      try {
-        return window.localStorage.getItem(ocrAskedKey(book, code)) === '1'
-      } catch {
-        return false
-      }
-    }
-
-    /**
-     * Remember that the question was answered, so it is asked once per chapter.
-     * @param {string} book - book id.
-     * @param {string} code - chapter code.
-     * @returns {void}
-     */
-    function markOcrAsked(book, code) {
-      try {
-        window.localStorage.setItem(ocrAskedKey(book, code), '1')
-      } catch {
-        // A full or blocked storage only means the question may repeat.
-      }
-    }
-
-export { ocrStatus, ocrStart, ocrCancel, ocrInfo, ocrAsked, markOcrAsked, ocrAskedKey }
+export { ocrStatus, ocrStart, ocrCancel, ocrInfo }

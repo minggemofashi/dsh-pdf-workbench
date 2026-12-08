@@ -67,8 +67,6 @@
     const ROUGHNESS_KEY = 'pdfdesk:roughness'
     /** The last reader note the user closed; the suffix is the book and chapter. */
     const NOTE_CLOSED_PREFIX = 'pdfdesk:note-closed:'
-    /** Whether the once-per-chapter OCR question was already answered; suffix is book:chapter. */
-    const OCR_ASKED_PREFIX = 'pdfdesk:ocr-asked:'
     /** Whether the environment onboarding card has been dismissed. */
     const ENV_ONBOARDED_KEY = 'pdfdesk:env-onboarded'
     /** Whether the reader's diagnostics layer is switched on. */
@@ -126,7 +124,6 @@ export {
   RAIL_SIDE_KEY,
   ROUGHNESS_KEY,
   NOTE_CLOSED_PREFIX,
-  OCR_ASKED_PREFIX,
   ENV_ONBOARDED_KEY,
   DIAG_KEY,
   SIDE_TOOLBAR_KEY,

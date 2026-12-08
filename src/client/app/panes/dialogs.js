@@ -11,6 +11,7 @@ import { BookmarkDialog, DigestDialog, PrintDialog, SessionPicker } from '../../
 import { EnvPrompt, WorkspacePrompt } from '../../features/env/prompts.js'
 import { HeatmapDialog } from '../../features/heatmap/dialog.js'
 import { OcrDialog } from '../../features/ocr/dialog.js'
+import { OcrProgressLine } from '../../features/ocr/progress.js'
 import { InsightsWindow } from '../../features/insights/window.js'
 import { MessagesWindow } from '../../features/insights/messages-window.js'
 import { KitButton, KitModal } from '../../shared/kit.js'
@@ -60,6 +61,9 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             : h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': true }),
           h('div', { className: 'md-prefix-copy' },
             h('p', { className: 'md-prefix-wait-hint' }, hint),
+            // OCR runs alongside the prefix, so its progress is the second line
+            // of this same modal (a failed recognition never blocks the entry).
+            wait.ocr === null || wait.ocr === undefined ? null : h(OcrProgressLine, { target: wait.ocr }),
             done
               ? h('div', { className: 'md-prefix-actions' },
                 h(KitButton, {

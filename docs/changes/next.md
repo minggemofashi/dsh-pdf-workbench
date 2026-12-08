@@ -4,6 +4,17 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-06 · OCR 询问改到建前缀之前，三选项；进度并入前缀弹窗
+
+- 入口：`src/client/features/ocr/dialog.js`（重写：建前缀前问一次，[进行] / [仅建立前缀] / [取消本次行动]）、`src/client/features/ocr/progress.js`（新增：前缀弹窗里的第二行，轮询 `/chapter-ocr` status）、`src/client/app/panes/dialogs.js`（`PrefixWaitDialog` 接 `wait.ocr` 渲染进度行）、`src/client/features/sessions/create.js`（建前缀前先查状态并询问；`ocrTarget` 传进前缀弹窗；选「取消」直接中止本次创建）、`src/client/features/ocr/client.js`（删 `ocrAsked` / `markOcrAsked`）、`src/client/shared/storage-keys.js`（删 `OCR_ASKED_PREFIX`）、`src/client/shared/locale.js`、`client.js`（重建）。**取代 T-20261208-02 的「建完会话再问」流程。**
+- 原因：用户 2026-12-08 要求——询问挪到「建立前缀」的通知之前，并写明「将与前缀同步进行；没有 OCR 或此前失败的章每次都会弹」，选项为「进行 / 仅建立前缀 / 取消本次行动」。这样旧章（这条功能之前建的）和失败过的章都会被补上；去掉了「只问一次」的 localStorage 标记，也就不需要手动重开的入口。
+- 行为：建章会话（带跳转）时先 `status`——`done/cached` 不问；`running` 不问、前缀弹窗里直接显示进度；其余弹三选项。「进行」先 `start`（Host 立即返回）再照常建前缀，失败只 toast、不拦会话；「仅建立前缀」不 OCR，下次再问；「取消本次行动」不建会话、不留 pending，`finally` 清掉创建状态。前建完之后，done 态与进度行同在一个弹窗里，2 分钟不再单独提示（前缀本身有自己的等待预估）。
+- 契约：locale zh **1459→1463** / en **1457→1461**（新增 `ocrAskCancel`/`ocrAskCredential*`/`ocrAskEveryTime`/`ocrStartFailed` 等，删 `ocrClose`/`ocrRetry`/`ocrLate`/`ocrRunningHint`/`ocrAskStartNoCount`）；localStorage **52→51**（`pdfdesk:ocr-asked:*` 删除）；路由 113 / 端点 97 不变，`/pdfdesk/chapter-ocr` 未改。
+- 验证：`node scripts\build-client.mjs --out client.js` → 0（1736.9 KB）；`node test\client-build.test.mjs` → 0（16 checks）；`client-modules` → 0（9）；`hook-bindings` → 0（33）；`panes-render` / `settings-tabs` / `theme-scope` / `tools` / `events` / `shelf-tree` → 均 0；`node scripts\arch-snapshot.mjs` → 0（zh=1463 / en=1461 / localStorage=51 / routes=113 / endpoints=97）；`check-routes` → 0；`node test\ocr.test.mjs` → 0（35）；`node test\ocr-route.test.mjs` → 0（15）。
+- 风险：前缀已缓存且 350 ms 内返回时，前缀弹窗可能根本不出现，OCR 进度就看不到（识别仍在后台，下一次问答会用上）；「取消本次行动」只中止这次创建，不改已有会话；询问前多一次 `status` 请求（~几十毫秒，状态里带页数/费用/凭据/上限）。**未真机点过**：本轮只过了构建与架构测试。
+- 用户可见：点开始会话时先弹「要先 OCR 这一章吗？」——写清页数、约多少钱（从 DeepSeek 账号余额扣）、连接状态，以及「没做过或上次失败的章每次都会问」；选「进行」后 OCR 与章节前缀同时跑，进度显示在前缀弹窗里；选「仅建立前缀」只建前缀；选「取消本次行动」什么都不建。
+- **CHANGELOG 草稿**：建章节会话时会先问要不要顺带 OCR（三个选项：进行 / 仅建立前缀 / 取消），并写明按页计费、从 DeepSeek 账号余额扣；选进行后识别与章节前缀同时进行，进度和前缀在同一个弹窗里；没做过或失败过的章每次都会问。
+
 ## T-20261208-05 · 设置 → AI 模型 里声明「章节 OCR 花的是 DeepSeek 账号的钱」
 
 - 入口：`index.js`（新增 `ocrConfigured`：用 `deepseekAuth.candidates()` 的 `configured()` 判断「有没有凭据」，**不读取** key）、`src/host/routes/ocr.js`（新增 `action: 'info'`，不需要书/章，返回 `{configured, priceCnyPerPage, maxWholePages, maxChapterPages}`）、`src/client/features/ocr/client.js`（`ocrInfo`）、`src/client/features/settings/dialog.js`（AI 页签底部新增「章节 OCR（DeepSeek 官方接口）」一段）、`src/client/shared/locale.js`、`client.js`（重建）。
