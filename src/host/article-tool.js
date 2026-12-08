@@ -13,7 +13,7 @@
  *
  * @module dsh-pdf-workbench/article-tool
  */
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { chapterArtifactDir } from './artifacts.js'
@@ -28,6 +28,25 @@ export const MAX_ARTICLE_CHARS = 200000
 
 /** Longest accepted title. */
 const MAX_TITLE = 80
+
+/**
+ * The first real TeX error line from a failed build's log.
+ *
+ * `render.js` runs the Python tool with `stdio: 'ignore'` (the sandbox forbids
+ * pipes), so the Host never sees xelatex's stdout. The LaTeX tool leaves
+ * `<out>.work/doc.log`, which is enough to answer "what line, what error"
+ * without pasting hundreds of lines into the tool result.
+ * @param {string} workDir - the failed build's work directory.
+ * @returns {Promise<string>} a short first error, or ''.
+ */
+async function firstTexError(workDir) {
+  const log = await readFile(join(workDir, 'doc.log'), 'utf8').catch(() => null)
+  if (log === null) return ''
+  const lines = log.split(/\r?\n/u)
+  const at = lines.findIndex(line => line.startsWith('!'))
+  if (at < 0) return ''
+  return lines.slice(at, at + 3).join(' ').replace(/\s+/gu, ' ').trim().slice(0, 300)
+}
 
 /** A workbench session title: `[<book> cNN] <mode>` or `[<book> cNN] <product> · <mode>`. */
 const SESSION_TITLE = /^[\[【](.+?)[\s\u3000]+(c\d{2,3})[\]】][\s\u3000]*(.+?)[\s\u3000]*$/i
@@ -132,7 +151,7 @@ export function safeArticleTitle(value) {
  * @returns {object} a ToolDefinition plus an `applies` predicate for registration.
  */
 export function createArticleTool(deps) {
-  const { config, renderMarkdown, typeset, titleOf } = deps
+  const { renderMarkdown, typeset, titleOf } = deps
   const chapters = deps.chapters ?? createChapterLocator(deps)
 
   /**
@@ -155,11 +174,6 @@ export function createArticleTool(deps) {
       : ''
     const owner = productOwnerOf(sessionTitle)
     const markdown = args !== null && typeof args === 'object' && typeof args.markdown === 'string' ? args.markdown : ''
-    const body = markdown.trim()
-    if (body === '') throw new Error('article_pdf 需要 markdown：长文的正文。')
-    if (body.length > MAX_ARTICLE_CHARS) {
-      throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
-    }
     const proposed = args !== null && typeof args === 'object' && typeof args.title === 'string' ? args.title.trim() : ''
     const title = proposed === ''
       ? safeArticleTitle(`${target.book.id} ${target.chapter.code} 长文`)
@@ -167,13 +181,19 @@ export function createArticleTool(deps) {
     const wanted = args !== null && typeof args === 'object' && typeof args.layout === 'string' ? args.layout.trim() : ''
     let layout = wanted === 'handout' ? 'handout' : 'article'
     if (wanted === '') {
-      // 导读会话忘了带 layout 时不再悄悄退回读版式：会话标题里已经写着模式
-      // （`[书名 cNN] 导读`），用它兜底。显式传的 layout 仍然优先。
-      if (/导读|motivation note|guide/iu.test(String(sessionTitle ?? ''))) layout = 'handout'
+      // 习题和导读都是交付型会话，默认就该出 04 版式；会话标题里已经写着
+      // 模式（`[书名 cNN] 习题` / `[书名 cNN] 导读`），不需要模型记得传。
+      // 显式传的 layout 仍然优先。
+      const mode = modeOfTitle(sessionTitle)
+      if (mode === 'guide' || mode === 'exercise' || /导读|motivation note|guide/iu.test(String(sessionTitle ?? ''))) {
+        layout = 'handout'
+      }
     }
     const heading = args !== null && typeof args === 'object' && typeof args.heading === 'string'
       ? args.heading.trim()
       : ''
+    const reuseLast = args !== null && typeof args === 'object' && args.reuse_last === true
+    const dryRun = args !== null && typeof args === 'object' && args.dry_run === true
     if (typeset.available === false) {
       const reason = typeset.reason === 'typst-missing'
         ? '设置里选的是 Typst，但没有找到可用的 Typst（%LOCALAPPDATA%\\dsh-pdf-workbench\\typst 或 MATH_DESK_TYPST）'
@@ -195,30 +215,98 @@ export function createArticleTool(deps) {
         throw new Error(`这个会话只修改产物「${owner}」，不能新建其它产物。新产物不会存进插件的产物区；要新产物，请回到本章另开一个会话。`)
       }
     }
-    await mkdir(dir, { recursive: true })
-    const mdPath = join(dir, `${title}.md`)
-    const pdfPath = join(dir, `${title}.pdf`)
-    await writeFile(mdPath, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
+    // The Markdown and the PDF are built outside the product folder. A failed
+    // compile therefore cannot leave a half-product behind (the old path wrote
+    // `<title>.md` first and kept it, which is how failed test runs became
+    // products). The staging file is also what `reuse_last` recompiles.
+    const sessionKey = String(sessionId).replace(/[^A-Za-z0-9_-]/gu, '') || 'anonymous'
+    // Inside the library rather than the plugin's data dir: the conversation's
+    // cwd is the library, so the model can open and `edit` the staged Markdown
+    // before calling again. `.pdfdesk` is invisible to the product listing.
+    const stageDir = join(target.library.libraryDir, '.pdfdesk', 'article-stage', sessionKey)
+    const stageMd = join(stageDir, `${title}.md`)
+    const stagePdf = join(stageDir, `${title}.pdf`)
+    let body = markdown.trim()
+    if (body === '' && reuseLast) {
+      const fromStage = await readFile(stageMd, 'utf8').catch(() => null)
+      const fromProduct = fromStage === null
+        ? await readFile(join(dir, `${title}.md`), 'utf8').catch(() => null)
+        : null
+      body = String(fromStage ?? fromProduct ?? '').trim()
+    }
+    if (body === '') {
+      throw new Error(reuseLast
+        ? `没有可复用的正文：找不到 ${stageMd}，也没有同名产物 Markdown。请先传 markdown，或确认 title 与上次一致。`
+        : 'article_pdf 需要 markdown：长文的正文。')
+    }
+    if (body.length > MAX_ARTICLE_CHARS) {
+      throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
+    }
+    await mkdir(stageDir, { recursive: true })
+    await writeFile(stageMd, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
     const env = { ...(typeset.env ?? {}) }
     if (layout === 'handout') {
       // 04 习题版式：题头两行由本章元数据拼出来，正文的 H1 由转换器丢掉。
+      // 习题：title 是文件名也是题头大字，heading 只当小字；导读保持旧行为
+      //（heading 作大字），避免这次修复顺手改掉已经验收过的导读版式。
       const line = `${target.book.id} · ${target.chapter.title}`
+      const sessionMode = modeOfTitle(sessionTitle)
       env.MATH_DESK_LAYOUT = 'handout'
       env.MATH_DESK_HANDOUT_BOOKLINE = line
-      env.MATH_DESK_HANDOUT_HEADLINE = line
-      env.MATH_DESK_HANDOUT_TITLE = heading === '' ? title : heading
+      env.MATH_DESK_HANDOUT_HEADLINE = sessionMode === 'exercise' && heading !== '' ? heading : line
+      env.MATH_DESK_HANDOUT_TITLE = sessionMode === 'exercise'
+        ? title
+        : heading === '' ? title : heading
     } else if (/^#[ \t]/.test(body)) {
       // 读版：正文自带 `# 标题` 时，别再叠一个文件名标题（否则标题印两遍）。
       env.MATH_DESK_NO_TITLE = '1'
     }
     try {
-      await renderMarkdown(typeset.readingScript, mdPath, pdfPath, env)
+      await renderMarkdown(typeset.readingScript, stageMd, stagePdf, env)
     } catch (error) {
-      // The Markdown is the article: keep it, but do not leave a missing PDF
-      // looking like a success.
-      await rm(pdfPath, { force: true }).catch(() => {})
-      throw new Error(`排版失败（${typeset.engine}）：${error !== null && error.message !== undefined ? error.message : String(error)}。正文已存为 ${mdPath}`)
+      const first = await firstTexError(`${stagePdf}.work`)
+      await rm(stagePdf, { force: true }).catch(() => {})
+      await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+      const raw = error !== null && error.message !== undefined ? String(error.message) : String(error)
+      // Hundreds of log lines are useless in a tool result: keep one headline,
+      // then the first real TeX error when the work log has one.
+      const detail = first === '' ? raw.replace(/\s+/gu, ' ').slice(0, 500) : '命令退出码非 0'
+      const focus = first === '' ? '' : `；首个错误：${first}`
+      throw new Error(`排版失败（${typeset.engine}）：${detail}${focus}。正文已存为 ${stageMd}；改完再调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`)
     }
+    if (dryRun) {
+      await rm(stagePdf, { force: true }).catch(() => {})
+      await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+      return {
+        book: target.book.id,
+        code: target.chapter.code,
+        title,
+        name: '',
+        path: '',
+        engine: typeset.engine,
+        chars: body.length,
+        dryRun: true,
+      }
+    }
+    await mkdir(dir, { recursive: true })
+    const mdPath = join(dir, `${title}.md`)
+    const pdfPath = join(dir, `${title}.pdf`)
+    try {
+      await copyFile(stageMd, mdPath)
+      await copyFile(stagePdf, pdfPath)
+    } catch (error) {
+      // Do not leave one format in the product folder when the other copy
+      // failed: that is the same half-product the staging area exists to avoid.
+      await rm(mdPath, { force: true }).catch(() => {})
+      await rm(pdfPath, { force: true }).catch(() => {})
+      await rm(stagePdf, { force: true }).catch(() => {})
+      await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+      const detail = error !== null && error.message !== undefined ? String(error.message) : String(error)
+      throw new Error(`产物写入失败（${detail}）。正文仍在暂存 ${stageMd}；可修正后 reuse_last 重试。`)
+    }
+    await rm(stagePdf, { force: true }).catch(() => {})
+    await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+    await rm(stageMd, { force: true }).catch(() => {})
     // The product is the user's; the provenance row is a convenience. Losing it
     // only hides "who wrote this", so a disk hiccup must not fail the call.
     await recordProduct(target.library.libraryDir, target.book.id, target.chapter.code, {
@@ -235,6 +323,7 @@ export function createArticleTool(deps) {
       path: pdfPath,
       engine: typeset.engine,
       chars: body.length,
+      dryRun: false,
     }
   }
 
@@ -244,35 +333,44 @@ export function createArticleTool(deps) {
   const engineNote = typeset.available === false
     ? '当前设置的引擎不可用，调用会报错并提示安装。'
     : `当前排版引擎：${engineLabel}；由 设置 → 环境 的「PDF 排版引擎」决定（改后重启 DSH 生效）。`
-  const layoutNote = '版式：`article`（默认，读版：居中标题 + 小节）或 `handout`（04 习题版式：题头「书名 · 第X章 章名」+「第X章 导读」+ 编号节 + 页眉页码）。导读用 `handout`，导读会话即使不传 layout 也按 handout 排。'
+  const layoutNote = '版式：`article`（默认，读版：居中标题 + 小节）或 `handout`（04 习题版式：题头「书名 · 第X章 章名」+ 题头大字 + 编号节 + 页眉页码）。习题和导读默认 `handout`；习题会话即使不传 layout 也按 handout 排。'
   return {
     name: ARTICLE_TOOL_NAME,
-    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}长文档写完后调用一次；对话里只留「钩子 / 结论 / 文件」三行，不要贴全文。不要手写 tex 或反复生成预览图改版式。`,
+    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；改完那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`。长文档写完后调用一次；对话里只留「钩子 / 结论 / 文件」三行，不要贴全文。不要手写 tex 或反复生成预览图改版式。`,
     parameters: {
       type: 'object',
       properties: {
         markdown: {
           type: 'string',
           minLength: 1,
-          description: '长文的完整正文（Markdown），含标题行与公式；不要包含“以下是全文”之类的前言。',
+          description: '长文的完整正文（Markdown），含标题行与公式；不要包含“以下是全文”之类的前言。失败后改稿重排可省略，改用 reuse_last。',
         },
         title: {
           type: 'string',
           maxLength: 120,
-          description: '标题，用作产物文件名（例如「拉格朗日定理为什么重要」）。省略时用“书名 章号 长文”。',
+          description: '标题，用作产物文件名，也是 handout 题头的大标题（例如「Homework 11 解答：傅里叶变换与泊松积分」）。省略时用“书名 章号 长文”。',
         },
         layout: {
           type: 'string',
           enum: ['article', 'handout'],
-          description: '版式：article = 读版（默认）；handout = 04 习题版式（题头 + 编号节 + 页眉页码），导读用它。',
+          description: '版式：article = 读版（默认）；handout = 04 习题版式（题头 + 编号节 + 页眉页码），习题和导读用它。',
         },
         heading: {
           type: 'string',
           maxLength: 60,
-          description: 'handout 版式题头第二行，例如「第三章 导读」；省略时用标题。',
+          description: '可选：handout 题头的小字（默认「书名 · 章名」），例如「第十八章 习题 解答」。大标题始终用 title，不要用 heading 顶替标题。',
+        },
+        reuse_last: {
+          type: 'boolean',
+          description: '失败后重排：不传 markdown，复用这个会话上次暂存的同名正文（也可用已发布的同名 .md）。改完稿再调一次即可，不用重发全文。',
+        },
+        dry_run: {
+          type: 'boolean',
+          description: '只试排，不发布：编译通过后返回结果但不在产物区留下 md/pdf；适合先验证版式或公式。失败时正文仍暂存，可 reuse_last 重试。',
         },
       },
-      required: ['markdown'],
+      // 正文可以来自 markdown，也可以来自 reuse_last；具体在 execute 里校验，
+      // 这样 schema 不会把“只改一行再编译”挡在调用前。
       additionalProperties: false,
     },
     output: {
@@ -286,13 +384,16 @@ export function createArticleTool(deps) {
           path: { type: 'string' },
           engine: { type: 'string' },
           chars: { type: 'integer' },
+          dryRun: { type: 'boolean' },
         },
-        required: ['book', 'code', 'title', 'name', 'path', 'engine', 'chars'],
+        required: ['book', 'code', 'title', 'name', 'path', 'engine', 'chars', 'dryRun'],
         additionalProperties: false,
       },
       render: (args, value) => [{
         type: 'text',
-        text: `长文已排版：${value.name}（${value.engine}，${value.chars} 字符）\n路径：${value.path}\n对话里只留三行（钩子 / 结论 / 文件）。`,
+        text: value.dryRun === true
+          ? `试排通过（${value.engine}，${value.chars} 字符），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
+          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符）\n路径：${value.path}\n对话里只留三行（钩子 / 结论 / 文件）。`,
       }],
     },
     execute,

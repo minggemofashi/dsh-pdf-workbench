@@ -4,7 +4,62 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261207-01 · 产物 PDF 的笔迹不再串到章节 PDF
+
+- 入口：阅读器打开产物 PDF（`src/client/features/reader/reader.js:544`）；笔迹/框的存储键（`src/client/features/ink/state.js:133-138`）。
+- 原因：笔迹键只有 `书:章:页`，打开产物 PDF 时虽然换了文件（`reader.name`），键仍落在同一章；同一章所有 PDF 共用一套笔迹，镜像也写回章节。现在产物 PDF 的键多一维文档名，章节旧键原样保留；产物不写章节镜像、不参与章节同步。
+- 契约：新增局部键形态 `pdfdesk:{annots|masks}:<书>:<章>:<页>:doc:<产物文件名>` 与对应的 `pdfdesk:history:...:doc:...`；章节旧键不变，旧笔迹无需迁移；新键只在本机 localStorage，不写 Host 镜像（产物笔迹暂不跨机器）。用户已确认本单元。
+- 验证：`node test\ink-document-scope.test.mjs` → 退出码 0（10 checks，含章节旧键不变、产物初始为空、保存不串键、reader 传文档名）；`node test\client-build.test.mjs` → 0；`node test\client-modules.test.mjs` → 0；`node test\hook-bindings.test.mjs` → 0；`node test\theme-scope.test.mjs` / `reader-note` / `reader-presence` / `side-jump` / `session-artifact` / `panes-render` → 0；`node scripts\arch-snapshot.mjs` → 0（localStorage=51，键模板未被静态快照捕获）；`node --check client.js/index.js/src\host\*.js` → 0。
+- 风险：产物笔迹只在当前浏览器保存，换机器或清站点数据会丢；同一产物改名后旧笔迹不再关联。阅读器仍会把产物 PDF 的“最后页码”写进章节位置（本轮未改，属另一问题）。
+- 用户可见：在习题/导读产物 PDF 上画的笔迹只留在那份 PDF 上，回到章节 PDF 不会串页；章节原有笔迹原样保留。
+- **CHANGELOG 草稿**：产物 PDF 的笔迹现在跟着文件走，打开任何产物都不会再显示当前章节的勾画；章节原有笔迹保持不变。
+
+## T-20261207-02 · 习题会话默认出 PDF，handout 不再重复编号
+
+- 入口：习题会话种子（`src/client/features/questions/inject.js:174`）；`article_pdf` 的默认版式与题头（`src/host/article-tool.js:167`）；两个 handout 转换器（`tools/md2tex.py`、`tools/md2typst.py`）。
+- 原因：习题模式此前没有自己的写法契约（只有 qa/guide 有），模型会先把解答写进对话；`article_pdf` 只有导读会自动选 `handout`。进到 handout 后又叠了三个 bug：`\sect`/`heading(numbering:"1")` 给手写编号再加一层（`1 0. 约定`）；`md2tex` 用 `utf-8` 读，BOM 让 `# 标题` 原样印出；`sanitize_display_math` 把 `\\[2mm]` 当成 `\[` 替换，直接破坏 `cases/array`，也是上一轮三次编译失败里两次的根因。`title` 还被 `heading` 顶掉，产物标题不显示。
+- 契约：locale 新增 `exerciseContract`（zh/en，快照 zh=1429 / en=1427）；`article_pdf` 对 `习题` 会话默认 `layout:"handout"`；习题 handout 的 `title` 固定为题头大字、`heading` 只作小字（导读保持原行为）；未改路由/存储键。用户已确认本单元。
+- 验证：`node test\article-exercise-default.test.mjs` → 0（19 checks：习题/导读默认 handout、title/heading 分离、导读 headings 不变、失败不落产物、reuse_last、dry_run）；`node test\handout-format.test.mjs` → 0（4 checks）；真实探针：`python tools\md2tex.py` 排 `## 0. 约定` + BOM 稿 → 退出码 0，文本为 `0. 约定`/`1. 第二节`，无 `#` 标题；`\\[2mm]` 的 cases 稿 → 0；`python tools\md2typst.py` 同两稿 → 0，文本同样无重复编号；`node scripts\arch-snapshot.mjs` → 0；`node --check client.js/index.js/src\host\*.js` → 0；`check-keys` → 0。
+- 风险：Markdown 的 handout 只保证题头/编号节/页眉页码，04 的 `stmt`/`prf`/`aside` 题框仍需模型走 `.tex` 模板；`md2typst` 的题头线间距从 -1pt 调到 10pt，肉眼已不压字，但未做 04 样板的逐像素对比；`article_pdf` 的默认版式变化只影响之后新建/未显式传 layout 的会话。
+- 用户可见：说「做习题」时解答直接出 PDF（04 题头与编号节），对话只留路径；手写 `## 0. 约定` 不会再变成 `1 0. 约定`；产物大标题用会话标题，`heading` 只作小字；`cases` 里的 `\\[2mm]` 不会再让编译失败。
+- **CHANGELOG 草稿**：习题解答现在默认直接生成 PDF，并按 04 习题版式排；小节标题已有手写编号时不再重复加号，产物标题不会再被小标题顶掉。带 `\\[2mm]` 的 `cases/array` 和带 BOM 的 Markdown 也能正常编译。
+
+## T-20261207-03 · 新建章节前缀时提示 token，点「确定」后才进会话
+
+- 入口：base 回合的 usage 汇总（`src/host/base-session.js` 的 `sumSessionUsage`）、`/pdfdesk/base-session` 响应（`src/host/routes/chapter.js`）、`ensureSharedBranch`（`src/client/features/sessions/index.js:361`）、创建流程（`src/client/features/sessions/create.js:610`）、前缀弹窗（`src/client/app/panes/dialogs.js` 的 `PrefixWaitDialog`）、文案与样式（`src/client/shared/locale.js`、`src/client/app/theme.js`）。
+- 原因：等待弹窗只说「每章一次、可以省钱」，没有说会消耗 token；`ensureSharedBranch` 只返回 branch.created，分不清“这一章第一次建 base”与“已有 base、只是新建该模式分支”；base 一建成客户端就自动 `openHostSession`，用户来不及看成本。
+- 契约：`ensureBaseSession` 汇总 base 回合每一步 `assistant/message` 的 usage（`input/output/total/cacheRead`）；`/pdfdesk/base-session` 的 `base` 多返回 `usage`；`ensureSharedBranch` 把 `baseCreated` 与 `usage` 一起交给创建流程；locale 新增 `prefixDoneBodyUnknown`；`.md-modal-quiet` 只隐藏宿主关闭按钮，不再隐藏弹窗自己的「确定」。未改存储键。用户已确认本单元。
+- 验证：`node test\prefix-confirm.test.mjs` → 0（12 checks：base.created、base.usage 汇总、路由返回、客户端透传、done 状态、确定动作、token 文案、quiet 弹窗按钮）；`node test\base-usage.test.mjs` → 0（5 checks：多步求和、输入/输出/缓存分项、无 usage 回 null、非 assistant 事件忽略）；`client-build`、`theme-scope`、`hook-bindings`、`panes-render` → 0；`check-keys` → 0；`arch-snapshot` → 0（zh=1430 / en=1428 / localStorage=51）。
+- 风险：`total` 是各步 `totalTokens` 之和，含缓存命中，适合回答“这一次花了多少 token”，不是账单金额；provider 没回 usage 时显示“未能统计出具体数量”；仍没有「取消」按钮；只有 `base.created === true` 才出现，旧缓存 base 不重算。另一个实现坑：`KitButton` 在真实宿主下会渲染 host Button 并丢掉 `md-btn` 类，quiet 弹窗的按钮选择器必须落到 `button` 元素，不能写 `.md-btn`（已由 prefix-confirm 测试守住）。
+- 用户可见：第一次建某一章的前缀时，等待弹窗会说明会消耗 token；建完后显示**本次实际 token 总数**，并出现「确定」按钮，点它才进入会话；之后同一章再开别的模式不再弹。
+- **CHANGELOG 草稿**：新建章节会话前缀时会显示本次实际消耗的 token 数，并在建完后点「确定」才进入会话；同一章只建一次，后续模式直接复用。
+
+## T-20261207-04 · article_pdf 失败不再污染产物区，可只改稿重排
+
+- 入口：`article_pdf` 的 `execute`、工具参数与输出（`src/host/article-tool.js`）。
+- 原因：旧流程先把 `<标题>.md` 写进产物目录再编译，失败时保留 md。一次失败的测试就留下一个只有 md 的“产物”（上一轮 c18 的 `cases-test2.md` 就是这样来的），也让用户以为产物区出现了莫名其妙的文件；每次失败还必须重发全文。`article_pdf` 也没有“只试排”的入口。
+- 契约：`article_pdf` 新增可选参数 `reuse_last`、`dry_run`，输出新增 `dryRun`；正文/PDF 先写到 `<库>/.pdfdesk/article-stage/<session>/<标题>.{md,pdf}`，编译成功才复制进 `<库>/产物/...`；失败只留暂存 md，并提示用 `article_pdf({ title, reuse_last: true })` 重排；LaTeX 失败时从 `doc.log` 取第一条 `!` 错误回给模型；未改路由/存储 schema。用户已确认本单元。
+- 验证：`node test\article-exercise-default.test.mjs` → 0（19 checks，含失败不落产物、暂存 md、首条 TeX 错误、reuse_last 发布、dry_run 不发布、dry_run 保留暂存）；`node --check src\host\article-tool.js` → 0；`node test\tools.test.mjs` → 0；`host-test` → 0；`git diff --check` → 0。
+- 风险：`reuse_last` 要求 title 与上次一致；暂存目录不会自动清理已放弃的会话（在 `.pdfdesk` 下，产物列表不可见，后续可加清理）；`markdown_path` 未实现（当前 `reuse_last` 已覆盖“改稿再编译”路径）；`render.js` 仍用 `stdio:ignore`，LaTeX 只回 `doc.log` 的第一条错误，Typst 的完整 stderr 仍未结构化。
+- 用户可见：排版失败时产物区不会再多出半成品；错误提示会先给第一条 TeX 错误和暂存 Markdown 路径，改完那一行再调一次 `article_pdf`（`reuse_last: true`）即可，不用重发全文；想先验证版式/公式可用 `dry_run: true`。
+- **CHANGELOG 草稿**：PDF 排版失败时不再往产物区塞一个只有 Markdown 的半成品；正文会暂存，改完那一行再重排即可，不用整篇重发。新增「只试排」参数，验证版式不会留下产物。
+
+## T-20261207-05 · 步骤编号改浅灰，和题号/小节号分开
+
+- 入口：handout/读版的列表与段落渲染（`tools/md2tex.py`、`tools/md2typst.py`）。
+- 原因：`（1）（2）` 这类步骤标记和题号、小节号、正文同色，长解答里难一眼区分；04 的节标题是主色，步骤只是过程标记，应该退到次要层。
+- 契约：无路由/存储/locale 变化，只改生成的 PDF 版式。LaTeX 的 `enumerate` 标签改为小号 `dk` 灰（读版用 45% 灰）；Typst 的 `enum` 用同样的小号灰 `（1）`；正文行首手写的 `（1）` 也单独染色，行内引用不动。
+- 验证：`node test\handout-format.test.mjs` → 0（8 checks，含灰 label、正文手写标记、Typst 手动标题不被当 enum）；真实探针：handout 的 `steps.md`（`（1）` + `1.` 列表）LaTeX/Typst 均退出码 0，PyMuPDF span 显示步骤为 `0x5a5a5a`/`0x595a59`，小节号仍为主色 `0x1c345e`；读版 `steps.md` LaTeX/Typst 均 0，步骤为 `0x858585`/`0x727372`；BOM 稿、`\\[2mm]` cases 稿仍 0。`node --check` 两转换器 0。
+- 风险：只影响新生成的 PDF，已出 PDF 不重排；正文中段引用的 `（1）` 不染色（只认行首），避免误伤普通引用；所有有序列表（不只步骤）都会变灰，如果某篇把有序列表当正文编号会略淡。
+- 用户可见：PDF 里的 `（1）（2）` 步骤号变成浅灰、略小；题号和小节标题仍是深色主色，层次更清楚。
+- **CHANGELOG 草稿**：生成的 PDF 里，步骤编号 `（1）（2）` 改为浅灰小字，和题号、小节标题分开，长解答更好扫读。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
 - 市场 PR #21278 合入后，确认上游 `Sync READMEs from data/plugins` 为 success。
+- `article_pdf` 的 `markdown_path`（让模型直接指一个已写好的 `.md`）尚未实现；当前 `reuse_last` 覆盖了“失败后改暂存稿再排”，但没有任意路径入口。
+- 编译错误的结构化摘要：LaTeX 已从 `doc.log` 回第一条 `!` 错误；Typst 的 stderr 仍受沙箱 `stdio:'ignore'` 限制，需要让 Python 工具写 `.err` sidecar 才能对齐。
+- 全局「默认输出 chat / pdf / both」设置尚未做；本轮只把习题/导读会话默认成 PDF。
+- Markdown 版 handout 还排不出 04 的 `stmt`/`prf`/`aside` 题框，需要模型走 `.tex` 模板；若要让 `article_pdf` 全包，需要给 Markdown 增加题干/证明约定。
+- 扫描件页面缓存/OCR（反馈里的 P1 可选项）未做；当前扫描页仍按需渲染。

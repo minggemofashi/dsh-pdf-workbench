@@ -235,6 +235,30 @@ export async function attachToWorkspace(registry, directory, sessionId) {
 }
 
 /**
+ * Sum the token usage of one base session's assistant steps.
+ *
+ * The session log records `usage` on every `assistant/message`; the prefix cost
+ * is the sum of those steps, not just the last response. `totalTokens` already
+ * includes the cached input, so it is the number shown to the user; input and
+ * output are kept for the tooltip/details.
+ * @param {object[]} events - the session snapshot's events.
+ * @returns {{ input: number, output: number, total: number, cacheRead: number } | null} the sum, or null when the log has no usage.
+ */
+export function sumSessionUsage(events) {
+  const sum = { input: 0, output: 0, total: 0, cacheRead: 0 }
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event === null || typeof event !== 'object' || event.type !== 'assistant/message') continue
+    const usage = event.data !== null && typeof event.data === 'object' ? event.data.usage : null
+    if (usage === null || typeof usage !== 'object') continue
+    sum.input += Math.max(0, Number(usage.inputTokens) || 0)
+    sum.output += Math.max(0, Number(usage.outputTokens) || 0)
+    sum.total += Math.max(0, Number(usage.totalTokens) || 0)
+    sum.cacheRead += Math.max(0, Number(usage.cacheReadTokens) || 0)
+  }
+  return sum.total > 0 ? sum : null
+}
+
+/**
  * Prepare (or reuse) the hidden base session of one chapter.
  * @param {{
  *   agents: object, workspace?: object, sessionQuery?: object, presets?: object,
@@ -251,7 +275,7 @@ export async function attachToWorkspace(registry, directory, sessionId) {
  *   base session.
  *   Rejects with `no-model` when no selection is given and with `base-failed` /
  *   `no-boundary` when the read turn did not complete, so a broken base is never recorded.
- * @returns {Promise<{ manifest: object, created: boolean, sessionId: string, mapText?: string }>} the map, the base id and a scan's quick-browse map.
+ * @returns {Promise<{ manifest: object, created: boolean, sessionId: string, mapText?: string, usage?: object | null }>} the map, the base id, a scan's quick-browse map, and the base turn's token usage.
  */
 export async function ensureBaseSession(options) {
   const { agents, libraryDir, book, code, pdf } = options
@@ -348,6 +372,7 @@ export async function ensureBaseSession(options) {
   let atSeq = options.atSeqOf(boundary)
   let failure = ''
   let mapText = ''
+  let usage = null
   // `lastStepBoundary` can end a step rather than the turn; a branch may only
   // fork at a closed turn, so prefer the log's last `turn/end` when readable.
   // That same event says whether the read happened: a turn that did not complete
@@ -392,6 +417,7 @@ export async function ensureBaseSession(options) {
           if (mapText === '' || /^READY[.!]?$/iu.test(mapText)) failure = '基础会话没有写出章节地图'
         }
       }
+      usage = sumSessionUsage(events.filter(event => Number(event.seq) <= atSeq))
     } catch {
       // Keep the boundary value; the branch step will reject an open turn.
     }
@@ -412,7 +438,7 @@ export async function ensureBaseSession(options) {
   await writeChapterSessions(libraryDir, book, code, manifest)
   if (archive !== null) await archive(id)
   await dispose()
-  return { manifest, created: true, sessionId: id, mapText }
+  return { manifest, created: true, sessionId: id, mapText, usage }
 }
 
 const BRIEF_SECTION = {

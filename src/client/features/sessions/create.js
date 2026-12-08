@@ -70,7 +70,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
      * @param {*} deps.setCreatingKey - marks which chapter row is being created.
      * @param {*} deps.setCreatingMode - marks which mode is being created.
      * @param {*} deps.setPending - rewrites the pending record.
-     * @param {*} deps.setPrefixWait - shows the "building this chapter's shared prefix" modal (`{pages, seconds}`).
+     * @param {*} deps.setPrefixWait - shows the shared-prefix modal (`{pages, seconds}` while building; `{pages, seconds, done:true, onConfirm}` after a new base session is ready).
      * @param {*} deps.showNotice - the transient notice line.
      * @returns {object} the seven verbs the page still calls itself:
      *   `createSession`, `findCurrentSession`, `nextContinuation`,
@@ -609,6 +609,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           const waitSeconds = pageCount === 0 ? 0 : Math.max(30, Math.ceil((20 + pageCount * 2.2) / 10) * 10)
           const waitTimer = window.setTimeout(() => setPrefixWait({ pages: pageCount, seconds: waitSeconds }), 350)
           let branchInfo = null
+          let prefixConfirmed = true
           try {
             branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief)
             sessionId = branchInfo.id
@@ -629,6 +630,24 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             sessionId = ''
           } finally {
             window.clearTimeout(waitTimer)
+          }
+          // A new base session is the only time this chapter pays for the
+          // prefix. Say what it cost and wait for 确定 before leaving the
+          // reader: the old flow jumped away as soon as the branch existed.
+          if (branchInfo !== null && branchInfo.baseCreated === true && options !== undefined && options.jump === true) {
+            prefixConfirmed = await new Promise(resolve => {
+              setPrefixWait({
+                pages: pageCount,
+                seconds: waitSeconds,
+                done: true,
+                usage: branchInfo.usage ?? null,
+                onConfirm: () => {
+                  setPrefixWait(null)
+                  resolve(true)
+                },
+              })
+            })
+          } else {
             setPrefixWait(null)
           }
           // A new branch got the brief as a session-scoped system section; an
@@ -743,7 +762,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           }
           // The reader's New buttons leave for the new conversation directly, and
           // take the PDF with them into the session's right column.
-          if (options !== undefined && options.jump === true) {
+          if (options !== undefined && options.jump === true && prefixConfirmed) {
             await flushSave()
             openHostSession(sessionId)
             if (previewPdf) void openPdfInSession(sessionId)
@@ -756,6 +775,9 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           creatingRef.current = false
           setCreatingKey('')
           setCreatingMode('')
+          // The wait modal may still be up when a later step fails; never leave
+          // it covering the reader.
+          setPrefixWait(null)
         }
       }, [book, catalog, findReusableBlank, flushSave, loadOutline, openPdfInSession, previewPdf, refreshSessions, registerPending, seedFor, setPrefixWait, settlePending, showNotice])
       createSessionRef.current = createSession

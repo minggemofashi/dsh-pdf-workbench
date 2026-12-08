@@ -356,7 +356,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * @param {string} [brief] - the chapter's operating instructions; the Host
      *   registers them as a session-scoped system section instead of the client
      *   pasting a draft into the composer.
-     * @returns {Promise<{ id: string, created: boolean, briefApplied: boolean }>} the branch session.
+     * @returns {Promise<{ id: string, created: boolean, baseCreated: boolean, briefApplied: boolean, usage: object | null }>} the branch session.
      */
     async function ensureSharedBranch(bookId, code, mode, brief) {
       // Building the prefix means the base session reads the whole chapter;
@@ -369,13 +369,25 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       if (typeof brief === 'string' && brief.trim() !== '') body.brief = brief
       const payload = await request('POST', 'base-session', body, 300000)
       const branch = payload !== null && payload !== undefined ? payload.branch : null
+      const base = payload !== null && payload !== undefined ? payload.base : null
       const id = branch !== null && branch !== undefined ? branch.id : ''
       if (typeof id !== 'string' || id === '') throw new Error('no branch session')
       markSharedBranch(id)
       return {
         id,
         created: branch.created === true,
+        // `created` is this mode's first branch; the prefix cost is paid only
+        // when the chapter's base session was created, which is `base.created`.
+        baseCreated: base !== null && base !== undefined && base.created === true,
         briefApplied: branch.briefApplied === true,
+        usage: base !== null && base !== undefined && base.usage !== null && typeof base.usage === 'object'
+          ? {
+            input: Number(base.usage.input) || 0,
+            output: Number(base.usage.output) || 0,
+            total: Number(base.usage.total) || 0,
+            cacheRead: Number(base.usage.cacheRead) || 0,
+          }
+          : null,
       }
     }
 

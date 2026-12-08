@@ -65,6 +65,8 @@ PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
 \setlength{\parskip}{0.35em}
 \linespread{1.32}
 \setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+%% 步骤编号（1）（2）比题号/小节号浅一号，读的时候不跟题干抢眼。
+\setlist[enumerate]{label={\color[gray]{0.45}\small（\arabic*）}}
 \pagestyle{plain}
 \begin{document}
 """
@@ -97,6 +99,8 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
 \setlength{\parskip}{0.22em}
 \allowdisplaybreaks
 \setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+% 04 的步骤编号用小号灰字，和主色小节号分开。
+\setlist[enumerate]{label={\color{dk}\small（\arabic*）}}
 
 \pagestyle{fancy}
 \fancyhf{}
@@ -127,6 +131,7 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
 \newenvironment{sol}{\noindent{\heiti 解}\quad\ignorespaces}{\par\medskip}
 \newcommand{\note}[1]{\par\smallskip\noindent{\heiti\color{acc}说明}\quad #1\par}
 \newcommand{\sect}[1]{\Needspace{7\baselineskip}\section{#1}}
+\newcommand{\sectstar}[1]{\Needspace{7\baselineskip}\section*{#1}}
 
 \newcommand{\bookline}{}
 \newcommand{\setname}{}
@@ -313,6 +318,24 @@ def heading(text, level):
     return "\\%s*{%s}\n" % (command, inline(text))
 
 
+STEP_MARKER_RE = re.compile(r"^(（\d+）|\(\d+\))\s*")
+
+
+def prose(text, layout):
+    """Paragraph text, with a leading step marker in the lighter colour.
+
+    The model often writes steps as `（1）…` inside a paragraph instead of a
+    Markdown list. `enumerate` labels are already grey; this covers the literal
+    form without touching numbered section headings or inline references.
+    """
+    match = STEP_MARKER_RE.match(text)
+    if match is None:
+        return inline(text)
+    marker = inline(match.group(1))
+    colored = ("\\textcolor{dk}{\\small %s}" if layout == "handout" else "\\textcolor[gray]{0.45}{\\small %s}") % marker
+    return colored + inline(text[match.end():])
+
+
 def split_groups(lines):
     starts = []
     for index, line in enumerate(lines):
@@ -337,6 +360,13 @@ def normalize_math_delimiters(text):
     text = re.sub(r"(?<!\\)\\\[", "$$", text)
     text = re.sub(r"(?<!\\)\\\]", "$$", text)
     return text
+
+
+# 04 的节标题默认由 LaTeX 编号；模型若已经在标题里写了「0. 约定」「一、…」，
+# 再自动编号就会变成「1 0. 约定」。这里只识别“标题自带编号”的常见写法。
+MANUAL_SECTION_RE = re.compile(
+    r"^\s*(?:\d+(?:\.\d+)*[.、]?|[一二三四五六七八九十百]+[、.]|[（(][一二三四五六七八九十\d]+[）)]|第[\d一二三四五六七八九十百]+[题节])\s"
+)
 
 
 def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
@@ -371,7 +401,7 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
         if buffer:
             text = " ".join(p.strip() for p in buffer if p.strip())
             if text:
-                out.append(inline(text) + "\n\n")
+                out.append(prose(text, layout) + "\n\n")
             buffer.clear()
 
     def flush_list():
@@ -441,8 +471,12 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
             title_text = heading_match.group(2).strip()
             if layout == "handout":
                 # 04 版式：`##` 是编号节（带横线），`###` 起才降级。
+                # 标题已自带编号（「0. 约定」「一、…」）时不再让 LaTeX 加号。
                 if marks <= 2:
-                    out.append("\\sect{%s}\n" % inline(title_text))
+                    if MANUAL_SECTION_RE.match(title_text):
+                        out.append("\\sectstar{%s}\n" % inline(title_text))
+                    else:
+                        out.append("\\sect{%s}\n" % inline(title_text))
                 elif marks == 3:
                     out.append("\\subsection*{%s}\n" % inline(title_text))
                 else:
@@ -573,9 +607,15 @@ def sanitize_display_math(text):
     puts prose after the closing `$$` on the same line, which makes XeLaTeX
     abort with "Display math should end with $$". Display blocks are rebuilt on
     their own lines, with inner single `$` removed; trailing prose stays prose.
+
+    `\\[2mm]` is valid row spacing inside cases/array: the backslash before the
+    bracket belongs to the row break. Only a standalone `\\[` starts display
+    math, so the replacement must not fire when a backslash precedes it.
     """
-    text = text.replace("\\[", "$$").replace("\\]", "$$")
-    text = text.replace("\\(", "$").replace("\\)", "$")
+    text = re.sub(r"(?<!\\)\\\[", "$$", text)
+    text = re.sub(r"(?<!\\)\\\]", "$$", text)
+    text = re.sub(r"(?<!\\)\\\(", "$", text)
+    text = re.sub(r"(?<!\\)\\\)", "$", text)
     parts = text.split("$$")
     if len(parts) % 2 == 0:
         parts.append("")
@@ -594,7 +634,7 @@ def main():
     if os.path.isdir(WORK):
         shutil.rmtree(WORK)
     os.makedirs(WORK, exist_ok=True)
-    with open(SRC, encoding="utf-8") as handle:
+    with open(SRC, encoding="utf-8-sig") as handle:
         lines = handle.read().split("\n")
     groups = split_groups(lines)
     made = []
@@ -665,7 +705,7 @@ if __name__ == "__main__":
             title = ""
         else:
             title = os.path.splitext(os.path.basename(src))[0]
-        with open(src, encoding="utf-8") as handle:
+        with open(src, encoding="utf-8-sig") as handle:
             lines = sanitize_display_math(handle.read()).split("\n")
         # The work dir sits next to the output, not in the system temp: a
         # confined Host may not be able to write a fresh temp directory, and a

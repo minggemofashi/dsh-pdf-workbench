@@ -538,8 +538,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // Unsaved edits, one per page. They are deliberately not annotations: they
       // never reach the store, the disk or an export.
       const pageDrafts = useMemo(() => createPageDraftStore(), [reader.bookId, reader.code, reader.name, reader.variant])
-      // Page marks live in the shared store: the side preview writes the same keys.
-      const inkStore = useMemo(() => createAnnotationStore(reader.bookId, reader.code, 'reader'), [reader.bookId, reader.code])
+      // Page marks live in the shared store: the side preview writes the same
+      // keys. A produced PDF is a document of its own, so its ink carries the
+      // file name; the chapter PDF keeps the existing chapter-wide keys.
+      const documentKey = reader.name === '' ? '' : reader.name
+      const inkStore = useMemo(
+        () => createAnnotationStore(reader.bookId, reader.code, 'reader', documentKey),
+        [reader.bookId, reader.code, documentKey],
+      )
       // One editing state for the page ink: the lists, the in-progress drafts,
       // the selection, the note being typed and the history. The write path is
       // inside the hook, so the reader and the preview cannot diverge.
@@ -602,6 +608,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       strokesRef.current = strokes
       masksRef.current = masks
       useEffect(() => {
+        if (documentKey !== '') return undefined
         seenAnnotRev.current = Number(readView(reader.bookId, reader.code).annotRev) || 0
         return subscribeView(reader.bookId, reader.code, state => {
           if (state.origin !== 'side') return
@@ -611,7 +618,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           annotPrefetch.current.clear()
           setRemoteAnnotRev(value => value + 1)
         })
-      }, [reader.bookId, reader.code])
+      }, [reader.bookId, reader.code, documentKey])
       // Every edit goes through the shared store: state, storage, the library
       // mirror and the announcement stay in step, and a page's own load never
       // writes anything back. Each commit first files the page as it was, so the
@@ -619,6 +626,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // Reconcile with the library mirror on open: a cleared browser gets its
       // pages back, a browser that predates the mirror hands them over.
       useEffect(() => {
+        if (documentKey !== '') return undefined
         let cancelled = false
         void (async () => {
           const result = await syncChapterAnnotations(reader.bookId, reader.code)
@@ -627,7 +635,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           setRemoteAnnotRev(value => value + 1)
         })()
         return () => { cancelled = true }
-      }, [reader.bookId, reader.code])
+      }, [reader.bookId, reader.code, documentKey])
       useEffect(() => {
         if (docRev === 0) return
         syncView(reader.bookId, reader.code, { docRev }, 'reader')

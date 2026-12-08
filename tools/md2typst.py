@@ -62,6 +62,12 @@ LEADING_EM = 0.87
 
 FENCE_RE = re.compile(r"^\s*```")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+# 步骤编号（1）（2）比题号/小节号浅一号；结构化列表和正文里的手写标记都认。
+STEP_MARKER_RE = re.compile(r"^(（\d+）|\(\d+\))\s*")
+# 04 的节标题默认自动编号；标题自己写了「0. 约定」「一、…」时不能再加一层。
+MANUAL_SECTION_RE = re.compile(
+    r"^\s*(?:\d+(?:\.\d+)*[.、]?|[一二三四五六七八九十百]+[、.]|[（(][一二三四五六七八九十\d]+[）)]|第[\d一二三四五六七八九十百]+[题节])\s"
+)
 LIST_RE = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+(.*)$")
 ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
 SEPARATOR_CELLS_RE = re.compile(r"^[\s:|-]+$")
@@ -191,6 +197,7 @@ def preamble():
         ")[#text(size: 1.04em, weight: \"bold\", it.body)]",
         "#set list(indent: 1.4em, body-indent: 0.6em, spacing: 0.45em)",
         "#set enum(indent: 1.4em, body-indent: 0.6em, spacing: 0.45em)",
+        "#set enum(numbering: n => text(fill: luma(115), size: 10pt, numbering(\"（1）\", n)))",
         "#show quote.where(block: true): it => block(",
         "  width: 100%,",
         "  stroke: (left: 2pt + luma(180)),",
@@ -263,6 +270,8 @@ def handout_preamble():
         ")",
         "#set math.equation(numbering: none)",
         "#set heading(numbering: \"1\")",
+        "#set enum(numbering: n => text(fill: dk, size: 10pt, numbering(\"（1）\", n)))",
+        "#show heading: set par(first-line-indent: 0em)",
         "#show heading.where(level: 1): it => context {",
         "  let num = if it.numbering != none {",
         "    numbering(it.numbering, ..counter(heading).get())",
@@ -314,7 +323,7 @@ def handout_preamble():
         "  #text(size: 17.5pt, weight: \"bold\", font: headfont)[#setname] \\",
     ] + title_note + [
         "]",
-        "#v(-1pt)",
+        "#v(10pt)",
         "#line(length: 100%, stroke: 1.1pt + acc)",
         "#v(3pt)",
     ]
@@ -593,6 +602,16 @@ def text_block(text, line, plain=False):
     return rendered
 
 
+def prose(text, line, plain=False, layout="article"):
+    """Paragraph text, with a literal leading `（1）` in the lighter colour."""
+    match = STEP_MARKER_RE.match(text)
+    if match is None:
+        return text_block(text, line, plain)
+    marker = text_block(match.group(1), line, plain)
+    fill = "dk" if layout == "handout" else "luma(115)"
+    return "#text(fill: %s, size: 10pt)[%s]%s" % (fill, marker, text_block(text[match.end():], line, plain))
+
+
 # -------------------------------------------------------------- 数学定界归一
 def normalize_math_delimiters(line):
     """把模型爱用的 \\(…\\) 和 \\[…\\] 归一成 $…$ 和 $$…$$（同 md2tex）。"""
@@ -834,7 +853,7 @@ def render_blocks(tokens, plain=False, layout="article"):
             text = " ".join(part.strip() for part in paragraph if part.strip())
             paragraph = []
             if text:
-                out.append(text_block(text, paragraph_line, plain))
+                out.append(prose(text, paragraph_line, plain, layout))
 
     def flush_list():
         nonlocal list_lines, list_levels
@@ -891,12 +910,27 @@ def render_blocks(tokens, plain=False, layout="article"):
             flush_list()
             # md2tex 的层级映射：`#`/`##` 都是 section，`###` 起往下才细分。
             marks = len(heading.group(1))
+            heading_text = heading.group(2).strip()
             if layout == "handout":
-                # 04 版式：`##` 是编号节，`###` 起降级。
+                # 04 版式：`##` 是编号节，`###` 起降级。标题自带编号时用
+                # 不编号的 heading，避免变成「1 0. 约定」。
                 level = 1 if marks <= 2 else min(marks - 1, 3)
+                manual = MANUAL_SECTION_RE.match(heading_text)
+                if level == 1 and manual is not None:
+                    # Typst would parse a body starting with `0.` as an enum
+                    # item (our enum label then adds `（0）`). Wrap the marker
+                    # in a literal string so the heading keeps `0. 约定`.
+                    marker = heading_text[:manual.end()].strip()
+                    rest = heading_text[manual.end():]
+                    body = "#text(%s)" % typst_string(marker)
+                    if rest:
+                        body += " " + text_block(rest, line, plain)
+                    out.append("#heading(level: 1, numbering: none)[%s]" % body)
+                else:
+                    out.append("=" * level + " " + text_block(heading_text, line, plain))
             else:
                 level = min(max(marks - 1, 1), 3)
-            out.append("=" * level + " " + text_block(heading.group(2).strip(), line, plain))
+                out.append("=" * level + " " + text_block(heading_text, line, plain))
             index += 1
             continue
         item = LIST_RE.match(value)

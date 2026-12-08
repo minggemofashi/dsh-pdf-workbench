@@ -29,6 +29,50 @@ import { readPrefBool, writeImportSplitChoice, writePrefBool, writeWorkflowMode 
 import { shelfChildShelves } from '../../features/shelf/view.js'
 
     /**
+     * The shared-prefix wait: a spinner while the base reads the chapter, then
+     * a done state with the token note and one 确定 action. The done state is
+     * why the reader does not jump away before the user has read the cost.
+     * @param {{ wait: { pages: number, seconds: number, done?: boolean, onConfirm?: Function } }} props - the wait record.
+     * @returns {import('react').ReactElement} the modal.
+     */
+    function PrefixWaitDialog(props) {
+      const wait = props.wait
+      const done = wait.done === true
+      const usage = done && wait.usage !== null && typeof wait.usage === 'object' ? wait.usage : null
+      const used = usage === null
+        ? 0
+        : Number(usage.total) || (Number(usage.input) || 0) + (Number(usage.output) || 0)
+      const hint = done
+        ? used > 0
+          ? format('prefixDoneBody', { tokens: used.toLocaleString() })
+          : format('prefixDoneBodyUnknown')
+        : wait.pages > 0
+          ? `${format('prefixWaitEstimate', { pages: wait.pages, seconds: wait.seconds })}${format('prefixWaitHint')}`
+          : format('prefixWaitHint')
+      return h(KitModal, {
+        // Deliberately no onClose: while building it cannot be cancelled;
+        // after a new prefix it waits for 确定 before the reader jumps.
+        title: format(done ? 'prefixDoneTitle' : 'prefixWaitTitle'),
+        children: h('div', { className: 'md-prefix-wait', role: 'status', 'aria-live': 'polite' },
+          done
+            ? h('span', { className: 'md-prefix-check', 'aria-hidden': true }, '✓')
+            : h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': true }),
+          h('div', { className: 'md-prefix-copy' },
+            h('p', { className: 'md-prefix-wait-hint' }, hint),
+            done
+              ? h('div', { className: 'md-prefix-actions' },
+                h(KitButton, {
+                  type: 'button',
+                  className: 'md-btn md-btn-primary',
+                  onClick: () => {
+                    if (typeof wait.onConfirm === 'function') wait.onConfirm()
+                  },
+                }, format('prefixDoneConfirm')))
+              : null)),
+      })
+    }
+
+    /**
      * Render every dialog the page can open over the shelf or the reader.
      *
      * `display: contents` keeps this wrapper out of layout: its children sit
@@ -360,17 +404,7 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
             },
           }),
         prefixWait
-          ? h(KitModal, {
-            // Deliberately no onClose: the wait cannot be cancelled, and the
-            // creation attempt's finally clears the flag however it ends.
-            title: format('prefixWaitTitle'),
-            children: h('div', { className: 'md-prefix-wait', role: 'status', 'aria-live': 'polite' },
-              h('span', { className: 'md-prefix-wait-spin', 'aria-hidden': true }),
-              h('p', { className: 'md-prefix-wait-hint' },
-                prefixWait.pages > 0
-                  ? `${format('prefixWaitEstimate', { pages: prefixWait.pages, seconds: prefixWait.seconds })}${format('prefixWaitHint')}`
-                  : format('prefixWaitHint'))),
-          })
+          ? h(PrefixWaitDialog, { wait: prefixWait })
           : null,
         translateAsk === null
           ? null

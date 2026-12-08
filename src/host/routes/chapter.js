@@ -341,7 +341,7 @@ export function createChapterRoutes(context) {
           }
           sendJson(response, 200, {
             ok: true,
-            base: { id: base.sessionId, created: base.created },
+            base: { id: base.sessionId, created: base.created, usage: base.usage ?? null },
             branch: branch === null ? null : { id: branch.sessionId, created: branch.created, briefApplied: branch.briefApplied === true },
           })
         } catch (error) {

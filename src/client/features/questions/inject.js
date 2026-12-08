@@ -171,6 +171,10 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
         // tier only changes the length, so an untiered Q&A still gets the shape.
         lines.push(format('qaContract'))
         if (typeof tier === 'string' && tier !== '') lines.push(format(`tierSeed.${tier}`))
+      } else if (mode === 'exercise') {
+        // Exercise sessions are PDF-first: the solution goes straight into the
+        // chapter product with the 04 handout layout, not into the chat first.
+        lines.push(format('exerciseContract'))
       } else if (mode === 'guide') {
         // A guide is its own deliverable (map + motivation, PDF by default);
         // the Q&A house style and its tiers do not apply to it.

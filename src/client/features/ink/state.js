@@ -124,11 +124,20 @@ import { h, useRef, useState } from '../../shared/react.js'
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
      * @param {'reader'|'side'} origin - which end reports its edits.
+     * @param {string} [documentKey] - the produced PDF's own name; empty for the
+     *   chapter PDF. A produced PDF is a document of its own, so its ink must
+     *   not appear on the chapter: the key carries this one extra dimension
+     *   while the chapter's existing keys stay exactly as they were.
      * @returns {{ historyKeyOf: Function, readList: Function, load: Function, save: Function, restore: Function, undo: Function, redo: Function, depth: Function }} the store.
      */
-    function createAnnotationStore(bookId, code, origin) {
-      const storageKey = (kind, page) => `pdfdesk:${kind}:${bookId}:${code}:${page}`
-      const historyKeyOf = page => `pdfdesk:history:${bookId}:${code}:${page}`
+    function createAnnotationStore(bookId, code, origin, documentKey) {
+      const document = typeof documentKey === 'string' ? documentKey.trim() : ''
+      const storageKey = (kind, page) => document === ''
+        ? `pdfdesk:${kind}:${bookId}:${code}:${page}`
+        : `pdfdesk:${kind}:${bookId}:${code}:${page}:doc:${document}`
+      const historyKeyOf = page => document === ''
+        ? `pdfdesk:history:${bookId}:${code}:${page}`
+        : `pdfdesk:history:${bookId}:${code}:${page}:doc:${document}`
       const readList = (kind, page) => {
         try {
           const raw = window.localStorage.getItem(storageKey(kind, page))
@@ -145,7 +154,9 @@ import { h, useRef, useState } from '../../shared/react.js'
           // storage unavailable: the edit stays on screen only
         }
       }
-      const announce = () => bumpAnnotRev(bookId, code, origin)
+      // A produced PDF has no chapter mirror and no chapter-wide revision: its
+      // ink stays on this browser, keyed by the document it was drawn on.
+      const announce = () => document === '' ? bumpAnnotRev(bookId, code, origin) : 0
       return {
         storageKey,
         historyKeyOf,
@@ -171,7 +182,7 @@ import { h, useRef, useState } from '../../shared/react.js'
           if (sameList(next, current[kind])) return null
           recordHistory(historyKeyOf(page), snapshotOf(current.annots, current.masks))
           writeList(kind, page, next)
-          mirrorPageAnnotations(bookId, code, page)
+          if (document === '') mirrorPageAnnotations(bookId, code, page)
           return announce()
         },
         /**
@@ -183,7 +194,7 @@ import { h, useRef, useState } from '../../shared/react.js'
         restore(page, snapshot) {
           writeList('annots', page, snapshot.annots)
           writeList('masks', page, snapshot.masks)
-          mirrorPageAnnotations(bookId, code, page)
+          if (document === '') mirrorPageAnnotations(bookId, code, page)
           return announce()
         },
         undo(page, current) {

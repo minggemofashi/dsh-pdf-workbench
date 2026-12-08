@@ -124,8 +124,14 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-modal-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 /* A dialog with no onClose cannot be dismissed; the host Modal still paints its ×. */
 .md-modal-quiet button { display: none; }
+/* ...but the quiet dialog's own action (the prefix 确定) must stay visible.
+   The host Button drops the md-btn class from its DOM, so target the element. */
+.md-modal-quiet .md-prefix-actions button { display: inline-flex; align-items: center; }
 .md-prefix-wait { display: flex; align-items: flex-start; gap: 12px; }
 .md-prefix-wait-spin { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 2px; border: 2px solid color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 30%, transparent); border-top-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); border-radius: 50%; animation: md-desk-spin .8s linear infinite; }
+.md-prefix-copy { display: grid; gap: 8px; min-width: 0; }
+.md-prefix-check { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 2px; display: inline-grid; place-items: center; color: var(--pdf-accent, var(--dsw-alias-brand-primary)); font-size: 14px; line-height: 1; }
+.md-prefix-actions { display: flex; justify-content: flex-end; }
 .md-prefix-wait-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-workspace-dialog { width: min(520px, 100%); }
 .md-workspace-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
