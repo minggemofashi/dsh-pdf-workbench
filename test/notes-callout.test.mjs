@@ -50,6 +50,19 @@ ok('md2tex has both highlight forms', tex.includes('HIGHLIGHT_RE') && tex.includ
   && tex.includes('\\colorbox{hl}'))
 ok('md2typst has both highlight forms', typst.includes('#highlight(fill: hl)')
   && typst.includes('hl-band'))
+// 按引擎特性：LaTeX 的 colorbox 不能断行，超过阈值的行内荧光改排成色带；
+// Typst 的 highlight 能断行，保持行内。
+ok('LaTeX re-sets a long inline highlight as a band',
+  tex.includes('HIGHLIGHT_INLINE_MAX') && tex.includes('plain_text(match.group(1))'))
+ok('Typst keeps long inline highlights inline',
+  !typst.includes('HIGHLIGHT_INLINE_MAX') && typst.includes('#highlight(fill: hl)'))
+
+// 读版（article）也要能排 callout：定义抽成共用常量，写文件时插到正文之前。
+ok('the callout definitions are one shared constant',
+  tex.includes('CALLOUT_PREAMBLE = r"""') && tex.includes('""" + CALLOUT_PREAMBLE + r"""'))
+ok('the article preamble loads tcolorbox', tex.includes('\\usepackage[most]{tcolorbox}'))
+ok('the article writer injects the callout definitions',
+  tex.includes('CALLOUT_PREAMBLE + "\\\\begin{document}"'))
 
 // 书签。
 ok('md2tex bookmarks every block before its box', tex.includes('\\pdfbookmark')

@@ -102,6 +102,21 @@
 - 未覆盖（需真机）：`locale.js` 进了 bundle，**不像转换器那样改完即生效**——要重启实例、开新导读会话，再看产物 md 里有没有 `> [!定义]` / `> [!定理]`。
 - 回退：单 commit 整体 revert（含 client.js 重建）；不动数据、不迁移。
 
+## T-20261208-06 · 读版也能排 callout + LaTeX 长荧光自动改排色带
+
+- 入口：`tools/md2tex.py`（新常量 `CALLOUT_PREAMBLE`、`PREAMBLE` 补 `tcolorbox`、`write_tex()` 注入、`callout_paragraph()` 阈值）；`tools/规范/04_习题PDF格式.md` §10.4
+- 原因：
+  1. 上一轮的 callout 定义只写进了 `HANDOUT_PREAMBLE`，而 `convert()` 是两个布局共用的 → 读版 / 长文 / 答疑的 PDF（`layout=article`）里只要出现 `> [!定理]`，LaTeX 就 `Environment boxB undefined`、整份编译失败。实测退出码 1、`No pages of output`。
+  2. 用户拍板：荧光按引擎特性处理——LaTeX 的长句自动改排成居中色带，Typst 保持行内荧光，生成时不必数汉字。
+- 契约：**Markdown 语法不变**；读版与 handout 现在共用同一套框（同一份 md 两个布局都能出框）。LaTeX 的阈值是 25 字（按纯文本长度算）。
+- 验证：
+  - 读版探针（`MATH_DESK_LAYOUT` 为空 + `> [!定理]`）：修前退出码 1，修后 0。
+  - 长荧光探针：LaTeX 产物里长的那条变成 `\begin{hlblock}…\end{hlblock}`、短的那条仍是 `\colorbox{hl}{三字符}`；同一份 md 走 Typst 仍是 `#highlight(fill: hl)`（两份 PDF 渲图核对过）。
+  - `node test\notes-callout.test.mjs` → 0（60 条，新增 4 条：共用常量、读版 tcolorbox、写入时注入、长荧光阈值）；`handout-format` / `article-exercise-default` → 0。
+  - `04_习题PDF格式.md` 两份同步：`520C36209A1CB7995FFE9B659BE4B34C440E695A4E8D3CE77AC4D17788459B38`（改动前 `FC41D1D8…`）。
+- 风险：读版页窄、单栏，框的视觉参数沿用 handout，会比 handout 里更局促；不影响阅读，暂不为读版单独调参。
+- 回退：单 commit 整体 revert；不动数据、不动 Markdown 语法。
+
 ## 附：本批之后仍待做
 
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

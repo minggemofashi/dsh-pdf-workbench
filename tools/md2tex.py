@@ -50,91 +50,9 @@ def cjk_font():
     return raw if raw != "" else "Microsoft YaHei"
 
 
-PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
-\usepackage[%s]{geometry}
-\usepackage{fontspec}
-\setCJKmainfont{%s}
-\usepackage{amsmath,amssymb}
-\usepackage{graphicx}
-\usepackage{booktabs,tabularx,array}
-\usepackage{fancyvrb}
-\usepackage{enumitem}
-\usepackage{xcolor}
-\usepackage[hidelinks]{hyperref}
-\setlength{\parindent}{2em}
-\setlength{\parskip}{0.35em}
-\linespread{1.32}
-\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
-%% 步骤编号（1）（2）比题号/小节号浅一号，读的时候不跟题干抢眼。
-\setlist[enumerate]{label={\color[gray]{0.45}\small（\arabic*）}}
-\pagestyle{plain}
-\begin{document}
-"""
-
-# 04 版式（`规范/04_习题PDF格式.md` 第 6 节的版式头）：题头三行 + 1.1pt 横线、
-# 页眉（首页隐藏）、页码、编号节标题、灰底框。导读 / 长文用 `MATH_DESK_LAYOUT=handout`
-# 选它；习题仍由模型整段照抄 04 模板，不经过这里。
-# 字体沿用 ctex 默认（正文宋体、标题黑体），与 04 逐项一致。
-HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
-\usepackage[left=2.35cm,right=2.35cm,top=2.75cm,bottom=2.3cm,headsep=0.45cm,footskip=0.9cm]{geometry}
-\usepackage{amsmath,amssymb,amsthm,mathtools}
-\usepackage{booktabs,tabularx,array}
-\usepackage{graphicx}
-\usepackage{fancyvrb}
-\usepackage{xcolor}
-\usepackage{fancyhdr}
-\usepackage{titlesec}
-\usepackage[most]{tcolorbox}
-\usepackage{enumitem}
-\usepackage{needspace}
-\usepackage[hidelinks]{hyperref}
-
-\definecolor{acc}{RGB}{28,52,94}
-\definecolor{soft}{RGB}{244,244,241}
-\definecolor{ln}{RGB}{175,175,175}
-\definecolor{dk}{RGB}{90,90,90}
-
-\linespread{1.38}
-\setlength{\parindent}{2em}
-\setlength{\parskip}{0.22em}
-\allowdisplaybreaks
-\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
-% 04 的步骤编号用小号灰字，和主色小节号分开。
-\setlist[enumerate]{label={\color{dk}\small（\arabic*）}}
-
-\pagestyle{fancy}
-\fancyhf{}
-\fancyhead[L]{\footnotesize\color{dk}\bookline}
-\fancyhead[R]{\footnotesize\color{dk}\setname}
-\renewcommand{\headrulewidth}{0.4pt}
-\renewcommand{\headrule}{\hbox to\headwidth{\color{ln}\leaders\hrule height \headrulewidth\hfill}}
-\fancyfoot[C]{\footnotesize\color{dk}\thepage}
-
-\titleformat{\section}{\color{acc}\heiti\large}{\thesection}{0.75em}{}%
-  [\vspace{-0.35em}{\color{ln}\rule{\linewidth}{0.4pt}}]
-\titlespacing*{\section}{0pt}{1.15em plus .2em minus .1em}{0.55em}
-
-\newtcolorbox{stmt}{
-  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
-  borderline west={2.2pt}{0pt}{acc},
-  left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=3pt, after skip=7pt
-}
-\newtcolorbox{aside}{
-  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
-  borderline west={2.2pt}{0pt}{ln},
-  left=7pt, right=7pt, top=5pt, bottom=5pt,
-  before skip=4pt, after skip=6pt
-}
-\newenvironment{prf}{\noindent{\heiti 证明}\quad\ignorespaces}%
-  {\unskip\nobreak\hspace{0.6em}\hfill$\square$\par\medskip}
-\newenvironment{sol}{\noindent{\heiti 解}\quad\ignorespaces}{\par\medskip}
-\newcommand{\note}[1]{\par\smallskip\noindent{\heiti\color{acc}说明}\quad #1\par}
-\newcommand{\sect}[1]{\Needspace{7\baselineskip}\section{#1}}
-\newcommand{\sectstar}[1]{\Needspace{7\baselineskip}\section*{#1}}
-
-\newcommand{\bookline}{}
-\newcommand{\setname}{}
+# 笔记 callout 的 LaTeX 定义：两个布局共用（读版也要能排 `> [!类型]`）。
+# 读版没有 tcolorbox，PREAMBLE 里补了 tcolorbox 宏包。
+CALLOUT_PREAMBLE = r"""
 % 笔记 callout（`规范/04_习题PDF格式.md`「笔记 callout」）：十种块 + 荧光。
 % 视觉参数以 `PDF阅读插件-笔记版式规范-v1-2026-12-08.md` §2 为准。
 \definecolor{bgA}{RGB}{243,244,246}
@@ -221,6 +139,97 @@ HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
   before skip=4pt, after skip=4pt
 }
 % \desktitle{页眉行}{题头首行}{第二行（第X章 导读）}{出处}{说明}
+"""
+
+
+PREAMBLE = r"""\documentclass[UTF8,11pt,a4paper]{ctexart}
+\usepackage[%s]{geometry}
+\usepackage{fontspec}
+\setCJKmainfont{%s}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,array}
+\usepackage{fancyvrb}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.35em}
+\linespread{1.32}
+\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+%% 步骤编号（1）（2）比题号/小节号浅一号，读的时候不跟题干抢眼。
+\setlist[enumerate]{label={\color[gray]{0.45}\small（\arabic*）}}
+\pagestyle{plain}
+\begin{document}
+"""
+
+# 04 版式（`规范/04_习题PDF格式.md` 第 6 节的版式头）：题头三行 + 1.1pt 横线、
+# 页眉（首页隐藏）、页码、编号节标题、灰底框。导读 / 长文用 `MATH_DESK_LAYOUT=handout`
+# 选它；习题仍由模型整段照抄 04 模板，不经过这里。
+# 字体沿用 ctex 默认（正文宋体、标题黑体），与 04 逐项一致。
+HANDOUT_PREAMBLE = r"""\documentclass[11pt,a4paper]{ctexart}
+\usepackage[left=2.35cm,right=2.35cm,top=2.75cm,bottom=2.3cm,headsep=0.45cm,footskip=0.9cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs,tabularx,array}
+\usepackage{graphicx}
+\usepackage{fancyvrb}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[most]{tcolorbox}
+\usepackage{enumitem}
+\usepackage{needspace}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{acc}{RGB}{28,52,94}
+\definecolor{soft}{RGB}{244,244,241}
+\definecolor{ln}{RGB}{175,175,175}
+\definecolor{dk}{RGB}{90,90,90}
+
+\linespread{1.38}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0.22em}
+\allowdisplaybreaks
+\setlist{itemsep=2pt,topsep=4pt,leftmargin=2em}
+% 04 的步骤编号用小号灰字，和主色小节号分开。
+\setlist[enumerate]{label={\color{dk}\small（\arabic*）}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{dk}\bookline}
+\fancyhead[R]{\footnotesize\color{dk}\setname}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{ln}\leaders\hrule height \headrulewidth\hfill}}
+\fancyfoot[C]{\footnotesize\color{dk}\thepage}
+
+\titleformat{\section}{\color{acc}\heiti\large}{\thesection}{0.75em}{}%
+  [\vspace{-0.35em}{\color{ln}\rule{\linewidth}{0.4pt}}]
+\titlespacing*{\section}{0pt}{1.15em plus .2em minus .1em}{0.55em}
+
+\newtcolorbox{stmt}{
+  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{acc},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=3pt, after skip=7pt
+}
+\newtcolorbox{aside}{
+  enhanced, colback=soft, colframe=soft, boxrule=0pt, arc=1.2pt,
+  borderline west={2.2pt}{0pt}{ln},
+  left=7pt, right=7pt, top=5pt, bottom=5pt,
+  before skip=4pt, after skip=6pt
+}
+\newenvironment{prf}{\noindent{\heiti 证明}\quad\ignorespaces}%
+  {\unskip\nobreak\hspace{0.6em}\hfill$\square$\par\medskip}
+\newenvironment{sol}{\noindent{\heiti 解}\quad\ignorespaces}{\par\medskip}
+\newcommand{\note}[1]{\par\smallskip\noindent{\heiti\color{acc}说明}\quad #1\par}
+\newcommand{\sect}[1]{\Needspace{7\baselineskip}\section{#1}}
+\newcommand{\sectstar}[1]{\Needspace{7\baselineskip}\section*{#1}}
+
+\newcommand{\bookline}{}
+\newcommand{\setname}{}
+""" + CALLOUT_PREAMBLE + r"""
+
 \newcommand{\desktitle}[5]{%
   \renewcommand{\bookline}{#1}%
   \renewcommand{\setname}{#3}%
@@ -470,6 +479,9 @@ CALLOUT_PROOF = ("证明", "推导")
 CALLOUT_DIVIDER = ("\\par\\vspace{5pt}\\noindent{\\color{ln}\\rule{\\linewidth}{0.4pt}}"
                    "\\par\\vspace{5pt}\n")
 HIGHLIGHT_RE = re.compile(r"==(.+?)==", re.S)
+# 行内荧光放不进一行的门槛（约 25 汉字）：LaTeX 的 \colorbox 不能断行，超过就
+# 改排成居中色带（Typst 的 highlight 能断行，不受这条限制）。
+HIGHLIGHT_INLINE_MAX = 25
 _BOOKMARK_SEQ = [0]
 
 
@@ -491,23 +503,47 @@ def table_column_spec(rows, columns):
 
 
 def callout_paragraph(lines, layout):
-    """One paragraph inside a callout, with inline `==…==` as a colour box.
+    """One paragraph inside a callout, with `==…==` handled by length.
 
-    The highlight is swapped for a placeholder *before* conversion, so an `==`
-    inside `$…$` is never mistaken for markup and the highlighted span still gets
-    bold/emphasis/math handling.
+    A short highlight stays inline as a colour box; one long enough to wrap is
+    re-set as a centred band. `\\colorbox` cannot break a line in xelatex with
+    CJK (`soul` fails with `Reconstruction failed`), and a long box would stretch
+    the whole line. Typst's highlight does break, so that side keeps it inline.
     """
-    marks = []
+    text = "\n".join(lines)
+    parts = []
+    buffer = []
+    consumed = 0
 
-    def stash(match):
-        marks.append(match.group(1))
-        return "\x02%d\x02" % (len(marks) - 1)
+    def flush_text():
+        chunk = "".join(buffer).strip()
+        buffer.clear()
+        if not chunk:
+            return
+        marks = []
 
-    masked = HIGHLIGHT_RE.sub(stash, "\n".join(lines))
-    rendered = convert(masked.splitlines(), "", layout=layout)
-    for index, raw in enumerate(marks):
-        rendered = rendered.replace("\x02%d\x02" % index, "\\colorbox{hl}{%s}" % inline(raw))
-    return rendered
+        def stash(match):
+            marks.append(match.group(1))
+            return "\x02%d\x02" % (len(marks) - 1)
+
+        masked = HIGHLIGHT_RE.sub(stash, chunk)
+        rendered = convert(masked.splitlines(), "", layout=layout)
+        for index, raw in enumerate(marks):
+            rendered = rendered.replace("\x02%d\x02" % index, "\\colorbox{hl}{%s}" % inline(raw))
+        parts.append(rendered)
+
+    for match in HIGHLIGHT_RE.finditer(text):
+        if len(plain_text(match.group(1))) <= HIGHLIGHT_INLINE_MAX:
+            continue
+        buffer.append(text[consumed:match.start()])
+        flush_text()
+        inner = match.group(1).strip()
+        parts.append("\\begin{hlblock}\n%s\n\\end{hlblock}\n\n"
+                     % convert(inner.splitlines(), "", layout=layout))
+        consumed = match.end()
+    buffer.append(text[consumed:])
+    flush_text()
+    return "".join(parts)
 
 
 def callout_body(lines, layout):
@@ -772,7 +808,10 @@ def write_tex(path, body, layout="article"):
         if layout == "handout":
             handle.write(HANDOUT_PREAMBLE)
         else:
-            handle.write(PREAMBLE.replace("11pt", font_size(), 1) % (page_options(), cjk_font()))
+            head = PREAMBLE.replace("11pt", font_size(), 1) % (page_options(), cjk_font())
+            # 读版也要能排 `> [!类型]`：callout 的定义两个布局共用，插在正文之前。
+            # 放在这里而不是模板里，是因为 PREAMBLE 走 %-格式化，定义里的 `%` 会被吃掉。
+            handle.write(head.replace("\\begin{document}", CALLOUT_PREAMBLE + "\\begin{document}", 1))
         handle.write(body)
         handle.write("\\end{document}\n")
 
