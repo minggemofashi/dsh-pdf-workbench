@@ -40,6 +40,7 @@ import { installToolkit } from './src/host/toolkit.js'
 import { purgeArchivedBlanks } from './src/host/purge.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
+import { createOcrService, OCR_API_URL } from './src/host/ocr.js'
 
 /** Cordis plugin name. */
 export const name = 'pdfdesk'
@@ -539,6 +540,26 @@ export function apply(ctx, rawConfig) {
     packagesDir: join(dirname(fileURLToPath(import.meta.url)), 'packages'),
     pluginManager: () => ctx.get('pluginManager'),
   })
+  // Chapter OCR is optional and never automatic: it needs a DeepSeek
+  // credential, and the browser asks before spending anything. The Host
+  // resolves that credential through the same account the rest of DSH uses, so
+  // this plugin stores no key of its own.
+  const ocr = createOcrService({
+    authorize: async () => {
+      const auth = ctx.get('deepseekAuth')
+      if (auth === undefined || auth === null || typeof auth.authorize !== 'function') return null
+      try {
+        const granted = await auth.authorize({
+          consumer: 'pdfdesk',
+          accepts: ['api-key', 'account'],
+          destination: { url: OCR_API_URL },
+        })
+        return granted === undefined || granted === null ? null : granted.headers
+      } catch (error) {
+        throw new Error(`DeepSeek 凭据不可用：${messageOf(error)}`)
+      }
+    },
+  })
   const handler = createHandler(config, {
     // Mirror every stored reading position for companion plugins; the callback
     // only updates an in-memory cache and can never fail the state write.
@@ -587,6 +608,7 @@ export function apply(ctx, rawConfig) {
     libraries,
     shelves,
     addons,
+    ocr,
     // Routes that read or write a chapter's translation cache await the move
     // from the old global folder before doing so.
     translationMigration: () => translationMigration,

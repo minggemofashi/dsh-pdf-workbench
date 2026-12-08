@@ -1,0 +1,170 @@
+/**
+ * Chapter OCR: start / poll / cancel one chapter's recognition.
+ *
+ * The browser asks once before spending money, then polls this route while the
+ * chapter prefix is being built in parallel; the recognition itself is owned by
+ * the Host so closing the reader does not cancel it. Nothing here writes to the
+ * PDF — the result is the `ocr.json`/`ocr.md` sidecar `pdf_text` already reads.
+ *
+ * @module dsh-pdf-workbench/routes/ocr
+ */
+import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { resolveChapter } from '../artifacts.js'
+import { PREFIX } from '../contracts.js'
+import { loadOcr, OCR_CNY_PER_PAGE } from '../ocr.js'
+import { chapterPdfPath } from '../pdf-source.js'
+
+/** Actions the one route accepts. */
+const ACTIONS = new Set(['start', 'status', 'cancel'])
+
+/**
+ * @param {object} context - the route context built by `routes.js`.
+ * @returns {{ path: string, handler: Function }[]} this domain's routes.
+ */
+export function createOcrRoutes(context) {
+  const { config, options, catalog, activeLibrary, fail, readJson, sendJson, toolOutput } = context
+  const service = options !== null && options !== undefined && options.ocr !== null && typeof options.ocr === 'object'
+    ? options.ocr
+    : null
+
+  /**
+   * A chapter's page count: the catalog range when the splitter wrote one, else
+   * the file itself. A whole-book entry has no range, and guessing from the file
+   * name is exactly what the 260-page guard must not do.
+   * @param {{ book: object, chapter: object }} match - the catalog match.
+   * @param {string} source - absolute PDF path.
+   * @returns {Promise<number>} the page count (0 when unknown).
+   */
+  async function pageCountOf(match, source) {
+    const from = Number(match.chapter.from)
+    const to = Number(match.chapter.to)
+    if (Number.isFinite(from) && Number.isFinite(to) && to >= from && from > 0) return to - from + 1
+    try {
+      const sizes = JSON.parse(await toolOutput(join(config.toolsDir, 'pdf_pagesizes.py'), [source]))
+      return Array.isArray(sizes) ? sizes.length : 0
+    } catch {
+      return 0
+    }
+  }
+
+  /**
+   * The chapter a request names, resolved against the live catalog.
+   * @param {object} library - the active library.
+   * @param {unknown} book - the body's book id.
+   * @param {unknown} code - the body's chapter code.
+   * @returns {Promise<object | null>} `{ match, source, info, pages }`, or null after answering.
+   */
+  async function resolveTarget(response, library, book, code) {
+    const match = resolveChapter(await catalog(), typeof book === 'string' ? book : '', typeof code === 'string' ? code.toLowerCase() : '')
+    if (match.ok !== true) {
+      fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+      return null
+    }
+    const source = chapterPdfPath(library, match.book, match.chapter)
+    if (source.ok !== true) {
+      fail(response, 400, source.reason, '这个文件不能作为 PDF 打开')
+      return null
+    }
+    const info = await stat(source.path).catch(() => null)
+    if (info === null || !info.isFile()) {
+      fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+      return null
+    }
+    const pages = await pageCountOf(match, source.path)
+    return { match, source: source.path, info, pages }
+  }
+
+  /**
+   * What one chapter's OCR costs at the published rate.
+   * @param {number} pages - page count.
+   * @returns {number} CNY.
+   */
+  const estimate = pages => Number((Math.max(0, pages) * OCR_CNY_PER_PAGE).toFixed(4))
+
+  return [
+    {
+      path: `${PREFIX}/chapter-ocr`,
+      async handler(request, response) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        if (service === null) {
+          fail(response, 503, 'unavailable', 'OCR 服务不可用')
+          return
+        }
+        let body
+        try {
+          body = await readJson(request)
+        } catch (error) {
+          fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
+          return
+        }
+        const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : 'status'
+        if (!ACTIONS.has(action)) {
+          fail(response, 400, 'bad-action', `OCR 不认识这个动作：${action}`)
+          return
+        }
+        const library = await activeLibrary()
+        const book = body !== null && typeof body === 'object' ? body.book : ''
+        const code = body !== null && typeof body === 'object' ? body.code : ''
+        const target = await resolveTarget(response, library, book, code)
+        if (target === null) return
+        const identity = {
+          size: target.info.size,
+          mtimeMs: Math.round(target.info.mtimeMs),
+          pages: target.pages,
+        }
+        try {
+          if (action === 'cancel') {
+            sendJson(response, 200, { ok: true, ...service.cancel(target.match.book.id, target.match.chapter.code) })
+            return
+          }
+          if (action === 'status') {
+            const job = service.status(target.match.book.id, target.match.chapter.code)
+            if (job.state === 'idle') {
+              const existing = await loadOcr(library.libraryDir, target.match.book.id, target.match.chapter.code, identity)
+              if (existing !== null) {
+                sendJson(response, 200, {
+                  ok: true,
+                  state: 'done',
+                  cached: true,
+                  done: existing.sidecar.pages.length,
+                  total: existing.sidecar.pages.length,
+                  elapsedMs: existing.sidecar.job?.elapsedMs ?? 0,
+                  cny: existing.sidecar.cost?.cny ?? 0,
+                  error: '',
+                  pages: existing.sidecar.pages.length,
+                  estimateCny: estimate(identity.pages),
+                })
+                return
+              }
+            }
+            sendJson(response, 200, {
+              ok: true,
+              ...job,
+              pages: identity.pages,
+              estimateCny: estimate(identity.pages),
+            })
+            return
+          }
+          const job = await service.start({
+            libraryDir: library.libraryDir,
+            book: target.match.book.id,
+            code: target.match.chapter.code,
+            source: target.source,
+            pdf: identity,
+            pages: identity.pages,
+            force: body.force === true,
+          })
+          sendJson(response, 200, { ok: true, ...job, pages: identity.pages, estimateCny: estimate(identity.pages) })
+        } catch (error) {
+          const status = error !== null && typeof error === 'object' && error.code === 'too-many-pages' ? 422 : 502
+          fail(response, status, error && error.code ? error.code : 'ocr-failed', String(error && error.message ? error.message : error))
+        }
+      },
+    },
+  ]
+}

@@ -1,0 +1,274 @@
+/**
+ * Chapter OCR (1.8.0): token parsing, sidecar identity, and the one-job-per-
+ * chapter lifecycle. Plain Node, no Host and no network:
+ *
+ *   node test/ocr.test.mjs
+ *
+ * The API is replaced by a fake transport, so this freezes the request shape
+ * (`purpose` + `file`), the sidecar the tools read back, and every failure the
+ * browser has to show (no credential, no balance, cancel, too thick a chapter).
+ */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  createOcrService,
+  formatOcrMarkdown,
+  loadOcr,
+  ocrPaths,
+  parseOcrPage,
+  requestOcr,
+  toOcrSidecar,
+  writeOcr,
+  OCR_API_URL,
+  OCR_ENGINE,
+  OCR_MAX_PAGES,
+} from '../src/host/ocr.js'
+import { createTextTools } from '../src/host/text-tool.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/* ------------------------------------------------------------ token parsing -- */
+
+const REF = '<｜ref｜>Lemma 2<｜/ref｜><｜box｜>[[52, 40, 948, 96]]<｜/box｜>'
+const ASCII = '<|ref|>Wilson<|/ref|>'
+const parsed = parseOcrPage(`前一行\n${REF}\n中间 ${ASCII}\n后一行`)
+ok('ref/box tokens are stripped from the readable text',
+  !parsed.text.includes('ref｜') && !parsed.text.includes('<|ref|>') && parsed.text.includes('Lemma 2') && parsed.text.includes('Wilson'),
+  parsed.text)
+ok('a token with a box keeps its normalised bbox',
+  parsed.blocks.length === 2 && parsed.blocks[0].bbox.join(',') === '52,40,948,96',
+  parsed.blocks)
+ok('a token without a box has no geometry', parsed.blocks[1].bbox === null, parsed.blocks[1])
+ok('empty ref labels are dropped', parseOcrPage('<|ref|>  <|/ref|>').blocks.length === 0)
+
+const sidecar = toOcrSidecar({
+  id: 'ocr-1',
+  page_count: 2,
+  pages: [
+    { index: 0, text: '第一页正文', finish_reason: 'stop' },
+    { index: 1, text: '第二页', finish_reason: 'length' },
+  ],
+  usage: { input_tokens: 10, output_tokens: 5 },
+}, { size: 100, mtimeMs: 200, pages: 2 }, { mode: 'text_recognition', expectedPages: 2, elapsedMs: 1200 })
+
+ok('pages are numbered from 1 in body order', sidecar.pages.map(page => page.n).join(',') === '1,2', sidecar.pages)
+ok('a truncated page lands in needsReview', sidecar.quality.needsReview.join(',') === '2', sidecar.quality)
+ok('coverage counts pages with text', sidecar.quality.coverage === 1, sidecar.quality)
+ok('billing follows the page count at ¥1.5/1000', sidecar.cost.cny === 0.003, sidecar.cost)
+ok('the sidecar records its engine', sidecar.engine.id === OCR_ENGINE && sidecar.version === 1, sidecar.engine)
+ok('the markdown view uses the page headings the tools split on',
+  formatOcrMarkdown(sidecar).split('\n').filter(line => line.startsWith('## 第 ')).length === 2,
+  formatOcrMarkdown(sidecar))
+
+/* --------------------------------------------------------------- sidecar IO -- */
+
+const libraryDir = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-'))
+const paths = ocrPaths(libraryDir, 'book', 'c01')
+ok('the sidecar sits beside text.md in the chapter cache',
+  paths.json.endsWith(join('.pdfdesk', 'cache', 'book', 'c01', 'ocr.json')) && paths.markdown.endsWith('ocr.md'),
+  paths)
+ok('a chapter without a sidecar reads as null', (await loadOcr(libraryDir, 'book', 'c01', { size: 100, mtimeMs: 200 })) === null)
+
+await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
+const loaded = await loadOcr(libraryDir, 'book', 'c01', { size: 100, mtimeMs: 200 })
+ok('a matching sidecar loads', loaded !== null && loaded.sidecar.pages.length === 2, loaded)
+ok('a re-imported PDF (different mtime) reads as stale', (await loadOcr(libraryDir, 'book', 'c01', { size: 100, mtimeMs: 201 })) === null)
+ok('the markdown view is what the tools parse', loaded.markdown.includes('## 第 2 页') && loaded.markdown.includes('第二页'), loaded.markdown)
+
+await writeFile(paths.json, '{ not json', 'utf8')
+ok('a corrupt sidecar reads as null instead of throwing', (await loadOcr(libraryDir, 'book', 'c01', null)) === null)
+
+/* ------------------------------------------------------------------ requests -- */
+
+const pdfFile = join(libraryDir, 'chapter.pdf')
+await writeFile(pdfFile, Buffer.from('%PDF-1.4 test', 'utf8'))
+let seen = null
+const echo = async (url, init) => {
+  seen = { url, init }
+  return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'ocr-2', page_count: 1, pages: [{ index: 0, text: 'x' }] }) }
+}
+await requestOcr({ source: pdfFile, headers: { authorization: 'Bearer test' }, mode: 'text_recognition', fetchImpl: echo })
+ok('the endpoint is the documented one', seen.url === OCR_API_URL, seen.url)
+ok('the request is multipart with purpose and file',
+  seen.init.body instanceof FormData
+    && seen.init.body.get('purpose') === 'text_recognition'
+    && seen.init.body.get('file') instanceof Blob,
+  seen.init.body)
+ok('the credential header is passed through', seen.init.headers.authorization === 'Bearer test', seen.init.headers)
+
+/* --------------------------------------------------------------------- jobs -- */
+
+const identity = { size: 100, mtimeMs: 300, pages: 2 }
+const created = []
+const factory = transport => createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  fetchImpl: transport,
+})
+
+const goodBody = JSON.stringify({
+  id: 'ocr-3',
+  page_count: 2,
+  pages: [
+    { index: 0, text: '第一页', finish_reason: 'stop' },
+    { index: 1, text: '第二页', finish_reason: 'stop' },
+  ],
+  usage: { input_tokens: 1, output_tokens: 2 },
+})
+const transport = async () => ({ ok: true, status: 200, text: async () => goodBody })
+const service = factory(transport)
+created.push(service)
+
+const first = await service.start({
+  libraryDir, book: 'book2', code: 'c01', source: pdfFile, pdf: identity, pages: 2,
+})
+ok('a start returns the running job immediately', first.state === 'running' && first.total === 2, first)
+ok('a second start while running is the same job', (await service.start({
+  libraryDir, book: 'book2', code: 'c01', source: pdfFile, pdf: identity, pages: 2,
+})).state === 'running')
+
+await new Promise(resolve => setTimeout(resolve, 80))
+const done = service.status('book2', 'c01')
+ok('the job finishes with the sidecar written', done.state === 'done' && done.done === 2, done)
+ok('the finished job reports its cost', done.cny === 0.003, done)
+ok('the sidecar is readable afterwards', (await loadOcr(libraryDir, 'book2', 'c01', identity)) !== null)
+
+const cached = await service.start({
+  libraryDir, book: 'book2', code: 'c01', source: pdfFile, pdf: identity, pages: 2,
+})
+ok('starting an already recognised chapter is free and cached', cached.state === 'done' && cached.cached === true, cached)
+
+const noCredential = createOcrService({ authorize: async () => null, fetchImpl: transport })
+created.push(noCredential)
+await noCredential.start({ libraryDir, book: 'book3', code: 'c01', source: pdfFile, pdf: identity, pages: 2 })
+await new Promise(resolve => setTimeout(resolve, 40))
+const missing = noCredential.status('book3', 'c01')
+ok('no credential is a readable error, not a crash',
+  missing.state === 'error' && missing.error.includes('没有连接 DeepSeek'), missing)
+
+const noBalance = createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  fetchImpl: async () => ({ ok: false, status: 402, text: async () => JSON.stringify({ error: { message: 'Insufficient balance' } }) }),
+})
+created.push(noBalance)
+await noBalance.start({ libraryDir, book: 'book4', code: 'c01', source: pdfFile, pdf: identity, pages: 2 })
+await new Promise(resolve => setTimeout(resolve, 40))
+const poor = noBalance.status('book4', 'c01')
+ok('402 becomes "余额不足"', poor.state === 'error' && poor.error.includes('余额不足'), poor)
+
+const slow = createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  fetchImpl: (url, init) => new Promise((resolve, reject) => {
+    const onAbort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+    // A cancel that lands before the upload started still has to settle: a real
+    // fetch rejects at once for an already-aborted signal.
+    if (init.signal.aborted) {
+      onAbort()
+      return
+    }
+    init.signal.addEventListener('abort', onAbort, { once: true })
+  }),
+})
+created.push(slow)
+await slow.start({ libraryDir, book: 'book5', code: 'c01', source: pdfFile, pdf: identity, pages: 2 })
+const cancelled = slow.cancel('book5', 'c01')
+await new Promise(resolve => setTimeout(resolve, 40))
+const after = slow.status('book5', 'c01')
+ok('cancel answers immediately', cancelled.state === 'running', cancelled)
+ok('a cancelled job settles as cancelled', after.state === 'cancelled', after)
+
+const thick = factory(transport)
+created.push(thick)
+let refusal = null
+try {
+  await thick.start({ libraryDir, book: 'book6', code: 'c01', source: pdfFile, pdf: identity, pages: OCR_MAX_PAGES + 1 })
+} catch (error) {
+  refusal = error
+}
+ok('a chapter over the page cap is refused before upload',
+  refusal !== null && refusal.code === 'too-many-pages', refusal)
+
+/* ------------------------------------------------------------ text tools read -- */
+
+const { stat } = await import('node:fs/promises')
+const realInfo = await stat(pdfFile)
+const toolIdentity = { size: realInfo.size, mtimeMs: Math.round(realInfo.mtimeMs), pages: 2 }
+const toolSidecar = toOcrSidecar({
+  id: 'ocr-tool',
+  page_count: 2,
+  pages: [
+    { index: 0, text: '第 1 页的 OCR 文本，含有 PGL 这个记号', finish_reason: 'stop' },
+    { index: 1, text: '第 2 页的 OCR 文本', finish_reason: 'stop' },
+  ],
+}, toolIdentity, { mode: 'text_recognition', expectedPages: 2, elapsedMs: 100 })
+const toolPaths = ocrPaths(libraryDir, 'tool', 'c01')
+await writeOcr(toolPaths, toolSidecar, formatOcrMarkdown(toolSidecar))
+
+/**
+ * The two tools over one stubbed locator; `run` is the native extractor.
+ */
+function toolsFor(book, run) {
+  return createTextTools({
+    config: { toolsDir: join(libraryDir, 'tools') },
+    libraries: { active: async () => ({ libraryDir }) },
+    pending: { get: async () => null },
+    titleOf: async () => '',
+    run,
+    chapters: {
+      chapterCached: async () => ({ book, code: 'c01' }),
+      chapterFile: async () => ({
+        ok: true,
+        path: pdfFile,
+        library: { libraryDir },
+        book: { id: book },
+        chapter: { code: 'c01' },
+      }),
+    },
+  })
+}
+
+const nativeNever = async () => {
+  throw new Error('native extraction must not run when OCR exists')
+}
+const ocrTools = toolsFor('tool', nativeNever)
+const textResult = await ocrTools.text.execute({ pages: [1] }, { agent: { id: 's1' } })
+ok('pdf_text returns the OCR text when a sidecar exists',
+  textResult.text.includes('PGL') && textResult.pages.join(',') === '1', textResult.text)
+const findResult = await ocrTools.find.execute({ query: 'pgl' }, { agent: { id: 's1' } })
+ok('pdf_find searches the OCR text (case-insensitive)',
+  findResult.hits.length === 1 && findResult.hits[0].page === 1, findResult.hits)
+
+const stalePaths = ocrPaths(libraryDir, 'stale', 'c01')
+const staleSidecar = toOcrSidecar({
+  id: 'ocr-stale',
+  page_count: 2,
+  pages: [{ index: 0, text: '旧文件第 1 页' }, { index: 1, text: '旧文件第 2 页' }],
+}, { ...toolIdentity, mtimeMs: toolIdentity.mtimeMs + 1 }, { mode: 'text_recognition', expectedPages: 2, elapsedMs: 100 })
+await writeOcr(stalePaths, staleSidecar, formatOcrMarkdown(staleSidecar))
+const noTextTools = toolsFor('stale', async () => JSON.stringify({ pages: [], chars: 0, pageCount: 0 }))
+let fallback = null
+try {
+  await noTextTools.text.execute({ pages: [1] }, { agent: { id: 's1' } })
+} catch (error) {
+  fallback = error
+}
+ok('a sidecar for another PDF is ignored and the native path decides',
+  fallback !== null && /没有文字层/u.test(fallback.message), fallback?.message)
+
+await rm(libraryDir, { recursive: true, force: true })
+
+console.log(`\n${checks - failures}/${checks} checks passed`)
+process.exit(failures === 0 ? 0 : 1)

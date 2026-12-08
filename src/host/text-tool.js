@@ -19,6 +19,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { prepareChapterText, readChapterText } from './chapter-text.js'
+import { loadOcr } from './ocr.js'
 import { createChapterLocator } from './page-tool.js'
 import { pagesSchema, readPages } from './page-spec.js'
 import { getReaderPage } from './reader-page.js'
@@ -173,10 +174,16 @@ export function createTextTools(deps) {
     const target = await chapters.chapterFile(chapter)
     if (target.ok !== true) throw new Error(target.message)
     const info = await stat(target.path).catch(() => null)
+    const pdf = info === null ? undefined : { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+    // A chapter that was OCR'd is read from that sidecar even when its own text
+    // layer parses: the user asked for the recognition and paid for it, and on a
+    // scanned chapter it is the only text that contains the words at all. A
+    // stale sidecar (re-imported PDF) reads as null and falls through.
+    const ocr = await loadOcr(target.library.libraryDir, target.book.id, target.chapter.code, pdf)
+    if (ocr !== null) return { target, pages: parsePageText(ocr.markdown) }
     const identity = info === null ? target.path : `${target.path}|${info.size}|${Math.round(info.mtimeMs)}`
     const verdict = noText.get(identity)
     if (verdict !== undefined && Date.now() - verdict < NO_TEXT_TTL_MS) throw new Error(NO_TEXT_MESSAGE)
-    const pdf = info === null ? undefined : { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
     try {
       const prepared = await prepareChapterText({
         script: join(config.toolsDir, 'pdf_text.py'),

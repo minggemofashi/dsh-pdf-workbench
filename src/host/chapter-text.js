@@ -12,6 +12,19 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
+ * One chapter's derived-data folder. `text.md`, its `.meta.json` and the OCR
+ * sidecar (`ocr.json` + `ocr.md`) all live here; deleting the folder only costs
+ * a re-extraction.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {string} the absolute directory.
+ */
+export function chapterCacheDir(libraryDir, book, code) {
+  return join(libraryDir, '.pdfdesk', 'cache', book, code)
+}
+
+/**
  * Where one chapter's extracted text lives.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
@@ -19,7 +32,7 @@ import { join } from 'node:path'
  * @returns {string} the absolute `text.md` path.
  */
 export function chapterTextPath(libraryDir, book, code) {
-  return join(libraryDir, '.pdfdesk', 'cache', book, code, 'text.md')
+  return join(chapterCacheDir(libraryDir, book, code), 'text.md')
 }
 
 /**
@@ -108,7 +121,7 @@ export async function prepareChapterText(options) {
   }
   const text = formatChapterText(pages)
   const quality = textQualityOf(text, pages.length)
-  const dir = join(libraryDir, '.pdfdesk', 'cache', book, code)
+  const dir = chapterCacheDir(libraryDir, book, code)
   await mkdir(dir, { recursive: true })
   const temporary = `${path}.${process.pid}.tmp`
   await writeFile(temporary, `${text}\n`, 'utf8')

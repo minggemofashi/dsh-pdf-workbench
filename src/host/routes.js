@@ -31,6 +31,7 @@ import { createImportRoutes } from './routes/imports.js'
 import { createLibraryRoutes } from './routes/library.js'
 import { createNoteRoutes } from './routes/notes.js'
 import { createNoticeLogRoutes } from './routes/notices.js'
+import { createOcrRoutes } from './routes/ocr.js'
 import { createPdfRoutes, createVendorRoute } from './routes/pdf.js'
 import { createRouteTable } from './routes/router.js'
 import { createSessionRoutes } from './routes/sessions.js'
@@ -60,6 +61,7 @@ export function createHandler(config, options = {}) {
   router.add(createBootstrapRoutes(context))
   router.add(createCoverRoutes(context))
   router.add(createChapterRoutes(context))
+  router.add(createOcrRoutes(context))
   router.add(createTranslationRoutes(context))
   router.add(createNoteRoutes(context))
   router.add(createNoticeLogRoutes(context))

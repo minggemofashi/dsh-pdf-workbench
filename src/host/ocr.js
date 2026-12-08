@@ -1,0 +1,462 @@
+/**
+ * Chapter OCR: DeepSeek's OCR API as an optional, chapter-level sidecar.
+ *
+ * A scanned chapter has no usable text layer, so `pdf_text`/`pdf_find` could
+ * only point the model at page images. The host can now recognise one chapter
+ * through `POST https://api.deepseek.com/v1/tools/ocr` (multipart: `file` +
+ * `purpose`), which returns one text per page — formulas come back as LaTeX,
+ * so a search for a symbol can still find its page.
+ *
+ * Everything here is derived data: the result lives next to `text.md` as
+ * `ocr.json` + `ocr.md`, keyed by the PDF's size and mtime. Deleting it costs
+ * one recognition, never user content; a re-imported PDF invalidates it.
+ *
+ * The API is charged per successfully recognised page (¥1.5 / 1000 pages) and
+ * caps one request at 180 seconds, so a chapter is one request and a very thick
+ * chapter is refused with a readable error instead of a half-written cache.
+ *
+ * @module dsh-pdf-workbench/ocr
+ */
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+
+import { chapterCacheDir } from './chapter-text.js'
+
+/** The one OCR endpoint; the client never spells it again. */
+export const OCR_API_URL = 'https://api.deepseek.com/v1/tools/ocr'
+
+/** Provider id recorded in the sidecar; a different engine invalidates it. */
+export const OCR_ENGINE = 'deepseek-ocr'
+
+/** Plain text per page: what search and quoting need, and the fast mode. */
+export const OCR_PURPOSE_TEXT = 'text_recognition'
+
+/** Layout-aware mode: same price, ~4× slower, keeps `<|ref|>`/`<|box|>` spans. */
+export const OCR_PURPOSE_RICH = 'rich_layout_recognition'
+
+/** Billing unit (CNY): ¥1.5 per 1000 recognised pages. */
+export const OCR_CNY_PER_PAGE = 1.5 / 1000
+
+/**
+ * One request is capped at 180 seconds end-to-end. At the measured ~0.56 s per
+ * page that is ~300 pages; 260 leaves headroom for a slower day while still
+ * refusing a book-sized file before it is uploaded.
+ */
+export const OCR_MAX_PAGES = 260
+
+/** Client-side ceiling; the API's own 180 s budget is the real limit. */
+export const OCR_TIMEOUT_MS = 200_000
+
+/** The two special-token bars (ASCII and fullwidth) both appear in output. */
+const TOKEN_SPAN = /<[｜|](?:ref|box|\/ref|\/box)[｜|]>/gu
+
+/** A `<|ref|>label<|/ref|>` optionally followed by its `<|box|>[[x1,y1,x2,y2]]<|/box|>`. */
+const REF_SPAN = /<[｜|]ref[｜|]>([\s\S]*?)<[｜|]\/ref[｜|]>(?:<[｜|]box[｜|]>\[\[([-\d.,\s]+)\]\]<[｜|]\/box[｜|]>)?/gu
+
+/**
+ * One error the route or the service can show without a stack trace.
+ */
+export class OcrError extends Error {
+  /**
+   * @param {string} code - stable machine code (`no-credential`, `too-many-pages`, …).
+   * @param {string} message - the text a person reads.
+   */
+  constructor(code, message) {
+    super(message)
+    this.name = 'OcrError'
+    this.code = code
+  }
+}
+
+/**
+ * The two files one chapter's OCR result lives in.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {{ dir: string, json: string, markdown: string }} absolute paths.
+ */
+export function ocrPaths(libraryDir, book, code) {
+  const dir = chapterCacheDir(libraryDir, book, code)
+  return { dir, json: join(dir, 'ocr.json'), markdown: join(dir, 'ocr.md') }
+}
+
+/**
+ * Split one page's model output into readable text plus positioned blocks.
+ *
+ * `text_recognition` usually returns plain markdown, but a page that produced
+ * spans still carries the tokens; stripping them keeps the searchable text
+ * clean while `blocks` keeps the geometry for a later page model.
+ * @param {string} raw - one page's `text`.
+ * @returns {{ text: string, blocks: { kind: string, bbox: number[] | null, text: string }[] }} parsed page.
+ */
+export function parseOcrPage(raw) {
+  const source = typeof raw === 'string' ? raw : ''
+  const blocks = []
+  let text = ''
+  let cursor = 0
+  for (const match of source.matchAll(REF_SPAN)) {
+    text += source.slice(cursor, match.index)
+    const label = match[1].trim()
+    if (label !== '') {
+      const box = match[2] === undefined
+        ? null
+        : match[2].split(',').map(value => Number(value.trim())).filter(value => Number.isFinite(value))
+      text += label
+      blocks.push({ kind: 'text', bbox: box, text: label })
+    }
+    cursor = match.index + match[0].length
+  }
+  text += source.slice(cursor)
+  return {
+    text: text.replace(TOKEN_SPAN, '').replace(/\n{3,}/gu, '\n\n').trim(),
+    blocks,
+  }
+}
+
+/**
+ * Turn the API body into the sidecar this plugin reads back.
+ * @param {object} body - the parsed OCR response.
+ * @param {{ size: number, mtimeMs: number, pages: number }} pdf - source identity.
+ * @param {{ mode: string, expectedPages: number, elapsedMs: number }} meta - request facts.
+ * @returns {object} sidecar v1.
+ */
+export function toOcrSidecar(body, pdf, meta) {
+  const rawPages = Array.isArray(body.pages) ? body.pages : []
+  const pages = rawPages
+    .map((entry, index) => {
+      const parsed = parseOcrPage(entry.text)
+      return {
+        n: Number.isInteger(entry.index) ? Number(entry.index) + 1 : index + 1,
+        text: parsed.text,
+        blocks: parsed.blocks,
+        finish: typeof entry.finish_reason === 'string' ? entry.finish_reason : 'stop',
+        chars: parsed.text.length,
+      }
+    })
+    .sort((left, right) => left.n - right.n)
+  const count = Number.isInteger(body.page_count) && body.page_count > 0 ? body.page_count : pages.length
+  const filled = pages.filter(page => page.chars > 0).length
+  return {
+    version: 1,
+    engine: { id: OCR_ENGINE, mode: meta.mode, api: 'v1/tools/ocr' },
+    pdf: { size: pdf.size, mtimeMs: pdf.mtimeMs, pages: pdf.pages },
+    job: {
+      id: typeof body.id === 'string' ? body.id : '',
+      elapsedMs: meta.elapsedMs,
+      requests: 1,
+      pagesPerRequest: count,
+      expectedPages: meta.expectedPages,
+    },
+    quality: {
+      text: 'ocr',
+      coverage: count === 0 ? 0 : filled / count,
+      needsReview: pages.filter(page => page.finish !== 'stop').map(page => page.n),
+    },
+    pages,
+    usage: body.usage !== null && typeof body.usage === 'object' ? body.usage : null,
+    cost: { pages: count, cny: Number((count * OCR_CNY_PER_PAGE).toFixed(6)) },
+    generatedAt: Date.now(),
+  }
+}
+
+/**
+ * The `text.md`-shaped view: `## 第 N 页` is what `parsePageText` splits on.
+ * @param {object} sidecar - the sidecar.
+ * @returns {string} markdown.
+ */
+export function formatOcrMarkdown(sidecar) {
+  const pages = Array.isArray(sidecar.pages) ? sidecar.pages : []
+  return pages
+    .map(page => `## 第 ${page.n} 页\n\n${page.text === '' ? '（本页无文本）' : page.text}`)
+    .join('\n\n')
+}
+
+/**
+ * Write both files atomically; a crash never leaves half a cache to be read.
+ * @param {{ dir: string, json: string, markdown: string }} paths - target files.
+ * @param {object} sidecar - the sidecar.
+ * @param {string} markdown - the text view.
+ * @returns {Promise<void>}
+ */
+export async function writeOcr(paths, sidecar, markdown) {
+  await mkdir(paths.dir, { recursive: true })
+  const jsonTemp = `${paths.json}.${process.pid}.tmp`
+  const markdownTemp = `${paths.markdown}.${process.pid}.tmp`
+  await writeFile(jsonTemp, `${JSON.stringify(sidecar, null, 2)}\n`, 'utf8')
+  await writeFile(markdownTemp, `${markdown}\n`, 'utf8')
+  await rename(jsonTemp, paths.json)
+  await rename(markdownTemp, paths.markdown)
+}
+
+/**
+ * The chapter's OCR result, when it belongs to this exact PDF.
+ *
+ * A file re-imported, a chapter re-split or a newer engine all make the
+ * sidecar stale rather than wrong, so the answer is `null` and the caller
+ * falls back to the native text layer.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ size: number, mtimeMs: number } | null} [pdf] - the PDF identity to match.
+ * @returns {Promise<{ sidecar: object, markdown: string } | null>} the result, or null.
+ */
+export async function loadOcr(libraryDir, book, code, pdf) {
+  const paths = ocrPaths(libraryDir, book, code)
+  let sidecar
+  try {
+    sidecar = JSON.parse(await readFile(paths.json, 'utf8'))
+  } catch {
+    return null
+  }
+  if (sidecar === null || typeof sidecar !== 'object') return null
+  if (sidecar.version !== 1) return null
+  if (sidecar.engine === null || typeof sidecar.engine !== 'object' || sidecar.engine.id !== OCR_ENGINE) return null
+  if (!Array.isArray(sidecar.pages) || sidecar.pages.length === 0) return null
+  if (pdf !== undefined && pdf !== null) {
+    if (sidecar.pdf === null || typeof sidecar.pdf !== 'object') return null
+    if (sidecar.pdf.size !== pdf.size || sidecar.pdf.mtimeMs !== pdf.mtimeMs) return null
+  }
+  const markdown = await readFile(paths.markdown, 'utf8').catch(() => formatOcrMarkdown(sidecar))
+  return { sidecar, markdown }
+}
+
+/**
+ * Compose an abort signal that also fires after `ms`, without requiring
+ * `AbortSignal.any` (the plugin runs on several Node majors).
+ * @param {AbortSignal | undefined} parent - the caller's signal.
+ * @param {number} ms - the timeout.
+ * @returns {{ signal: AbortSignal, dispose: () => void }} the composed signal.
+ */
+function withTimeout(parent, ms) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('OCR 请求超时')), ms)
+  const forward = () => controller.abort(parent?.reason)
+  if (parent !== undefined) {
+    if (parent.aborted) forward()
+    else parent.addEventListener('abort', forward, { once: true })
+  }
+  return {
+    signal: controller.signal,
+    dispose() {
+      clearTimeout(timer)
+      parent?.removeEventListener('abort', forward)
+    },
+  }
+}
+
+/**
+ * Map one failed OCR response to a message a person can act on.
+ * @param {number} status - HTTP status.
+ * @param {string} detail - the API's own message, when it sent one.
+ * @returns {OcrError} the error.
+ */
+function httpError(status, detail) {
+  const suffix = detail === '' ? '' : `（${detail}）`
+  if (status === 402) return new OcrError('no-balance', `DeepSeek 余额不足，OCR 不可用${suffix}`)
+  if (status === 400) return new OcrError('bad-file', `这个文件无法识别${suffix}`)
+  if (status === 408) return new OcrError('upload-timeout', `上传或识别超时，请稍后重试${suffix}`)
+  if (status === 413) return new OcrError('too-large', `文件太大，OCR 只收 100 MiB 以内${suffix}`)
+  if (status === 429) return new OcrError('busy', `同时在跑的 OCR 太多（上限 15 个），稍后再试${suffix}`)
+  if (status === 503) return new OcrError('unavailable', `OCR 服务繁忙，稍后再试${suffix}`)
+  if (status === 504) return new OcrError('gateway-timeout', `OCR 没在时限内完成${suffix}`)
+  return new OcrError('api-error', `OCR 失败（HTTP ${status}）${suffix}`)
+}
+
+/**
+ * One recognition request for one chapter.
+ * @param {{ source: string, headers: Record<string, string>, mode: string,
+ *   signal?: AbortSignal, fetchImpl?: typeof fetch }} options - the request.
+ * @returns {Promise<object>} the parsed body.
+ */
+export async function requestOcr(options) {
+  const call = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
+  const bytes = await readFile(options.source)
+  const form = new FormData()
+  // The documented order is purpose first, then file.
+  form.append('purpose', options.mode)
+  form.append('file', new Blob([bytes], { type: 'application/pdf' }), basename(options.source))
+  const response = await call(OCR_API_URL, {
+    method: 'POST',
+    headers: { ...options.headers },
+    body: form,
+    signal: options.signal,
+  })
+  const raw = await response.text()
+  let body
+  try {
+    // The service keeps the connection alive with leading newlines.
+    body = JSON.parse(raw)
+  } catch {
+    throw new OcrError('api-response', `OCR 返回的不是 JSON（HTTP ${response.status}）：${raw.slice(0, 200)}`)
+  }
+  const detail = body !== null && typeof body === 'object' && body.error !== null && typeof body.error === 'object'
+    ? String(body.error.message ?? '')
+    : ''
+  if (!response.ok || detail !== '') throw httpError(response.status, detail)
+  return body
+}
+
+/**
+ * Build the chapter OCR service: one job per chapter, a status read, a cancel.
+ *
+ * Jobs live in memory. The sidecar is the durable half: after a Host restart a
+ * finished chapter still answers from it, and an interrupted one is simply
+ * started again (nothing partial was written).
+ * @param {{ authorize: () => Promise<Record<string, string> | null>, fetchImpl?: typeof fetch }} deps - credential source and transport.
+ * @returns {{ start: Function, status: Function, cancel: Function }} the service.
+ */
+export function createOcrService(deps) {
+  /** @type {Map<string, object>} */
+  const jobs = new Map()
+  const keyOf = (book, code) => `${book}\u0000${code}`
+
+  /**
+   * What the route may return; never the inner controller.
+   * @param {object | undefined} job - the job record.
+   * @param {{ cached?: boolean, file?: object }} [extra] - extra fields for this read.
+   * @returns {object} the snapshot.
+   */
+  const snapshot = (job, extra = {}) => {
+    if (job === undefined) return { state: 'idle', done: 0, total: 0, elapsedMs: 0, cny: 0, error: '', ...extra }
+    return {
+      state: job.state,
+      done: job.done,
+      total: job.total,
+      elapsedMs: job.elapsedMs,
+      cny: job.cny,
+      error: job.error,
+      ...extra,
+    }
+  }
+
+  /**
+   * Record one failure on a job.
+   * @param {object} job - the job.
+   * @param {unknown} error - the thrown value.
+   * @param {AbortSignal} signal - the job's signal.
+   * @returns {void}
+   */
+  function fail(job, error, signal) {
+    const aborted = signal.aborted && job.cancelled === true
+    job.state = aborted ? 'cancelled' : 'error'
+    job.error = aborted ? '已取消' : String(error && error.message ? error.message : error)
+    job.elapsedMs = Date.now() - job.startedAt
+    job.controller = null
+    if (job.state === 'error') job.done = 0
+  }
+
+  /**
+   * Start (or report) one chapter's recognition.
+   * @param {{ libraryDir: string, book: string, code: string, source: string,
+   *   pdf: { size: number, mtimeMs: number, pages: number }, pages: number,
+   *   mode?: string, force?: boolean }} input - the chapter and its PDF.
+   * @returns {Promise<object>} the snapshot.
+   */
+  async function start(input) {
+    const key = keyOf(input.book, input.code)
+    const running = jobs.get(key)
+    if (running !== undefined && running.state === 'running') return snapshot(running)
+    const paths = ocrPaths(input.libraryDir, input.book, input.code)
+    if (input.force !== true) {
+      const existing = await loadOcr(input.libraryDir, input.book, input.code, input.pdf)
+      if (existing !== null) {
+        const job = {
+          state: 'done',
+          done: existing.sidecar.job?.pagesPerRequest ?? existing.sidecar.pages.length,
+          total: existing.sidecar.pages.length,
+          elapsedMs: existing.sidecar.job?.elapsedMs ?? 0,
+          cny: existing.sidecar.cost?.cny ?? 0,
+          error: '',
+          startedAt: Date.now(),
+          controller: null,
+          cancelled: false,
+        }
+        jobs.set(key, job)
+        return snapshot(job, { cached: true })
+      }
+    }
+    if (input.pages > OCR_MAX_PAGES) {
+      throw new OcrError('too-many-pages', `这一章有 ${input.pages} 页，超过单次 OCR 的 ${OCR_MAX_PAGES} 页上限；先拆分再用`)
+    }
+    const controller = new AbortController()
+    const job = {
+      state: 'running',
+      done: 0,
+      total: input.pages,
+      elapsedMs: 0,
+      cny: 0,
+      error: '',
+      startedAt: Date.now(),
+      controller,
+      cancelled: false,
+    }
+    jobs.set(key, job)
+    const mode = input.mode === OCR_PURPOSE_RICH ? OCR_PURPOSE_RICH : OCR_PURPOSE_TEXT
+    void (async () => {
+      const clock = withTimeout(controller.signal, OCR_TIMEOUT_MS)
+      try {
+        const headers = await deps.authorize()
+        if (headers === null || headers === undefined) {
+          throw new OcrError('no-credential', '没有连接 DeepSeek（设置 → 账号），OCR 暂时不可用')
+        }
+        const startedAt = Date.now()
+        const body = await requestOcr({
+          source: input.source,
+          headers,
+          mode,
+          signal: clock.signal,
+          fetchImpl: deps.fetchImpl,
+        })
+        const sidecar = toOcrSidecar(body, input.pdf, {
+          mode,
+          expectedPages: input.pages,
+          elapsedMs: Date.now() - startedAt,
+        })
+        // A recognition that comes back with no page at all is a failure, not an
+        // empty chapter: keep the old text layer and say so.
+        if (sidecar.pages.length === 0) throw new OcrError('empty-result', 'OCR 没有返回任何页面')
+        await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
+        job.state = 'done'
+        job.done = sidecar.pages.length
+        job.total = sidecar.pages.length
+        job.elapsedMs = sidecar.job.elapsedMs
+        job.cny = sidecar.cost.cny
+        job.controller = null
+      } catch (error) {
+        // A timeout aborts only the composed clock, so the job's own signal is
+        // still live; saying "timeout" beats undici's English AbortError.
+        const timedOut = clock.signal.aborted && !controller.signal.aborted
+        fail(job, timedOut ? new OcrError('timeout', `OCR 超时（>${Math.round(OCR_TIMEOUT_MS / 1000)} 秒）；这一章可能太大，先拆分再试`) : error, controller.signal)
+      } finally {
+        clock.dispose()
+      }
+    })()
+    return snapshot(job)
+  }
+
+  /**
+   * The job's current state.
+   * @param {string} book - book id.
+   * @param {string} code - chapter code.
+   * @returns {object} the snapshot.
+   */
+  function status(book, code) {
+    return snapshot(jobs.get(keyOf(book, code)))
+  }
+
+  /**
+   * Ask a running job to stop; the API may still finish and bill the pages.
+   * @param {string} book - book id.
+   * @param {string} code - chapter code.
+   * @returns {object} the snapshot after the request.
+   */
+  function cancel(book, code) {
+    const job = jobs.get(keyOf(book, code))
+    if (job === undefined || job.state !== 'running' || job.controller === null) return snapshot(job)
+    job.cancelled = true
+    job.controller.abort(new Error('cancelled'))
+    return snapshot(job)
+  }
+
+  return { start, status, cancel }
+}

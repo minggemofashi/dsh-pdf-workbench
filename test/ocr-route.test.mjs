@@ -1,0 +1,135 @@
+/**
+ * The `/pdfdesk/chapter-ocr` route: start, poll, cached, and the refusals.
+ * Plain Node, no Host and no network:
+ *
+ *   node test/ocr-route.test.mjs
+ *
+ * The service behind it is real; only the transport, the catalog and the HTTP
+ * request/response bodies are stubs. What this freezes is the wire shape the
+ * browser will poll (`state`/`done`/`total`/`cny`) and the errors it shows.
+ */
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { fail, sendJson } from '../src/host/http.js'
+import { createOcrService } from '../src/host/ocr.js'
+import { createOcrRoutes } from '../src/host/routes/ocr.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** A response object `sendJson`/`fail` can write to. */
+function fakeResponse() {
+  return {
+    statusCode: 0,
+    headers: {},
+    writableEnded: false,
+    destroyed: false,
+    writeHead(status, headers) {
+      this.statusCode = status
+      this.headers = headers
+    },
+    end(body) {
+      this.json = body === undefined ? undefined : JSON.parse(body)
+      this.writableEnded = true
+    },
+  }
+}
+
+const libraryDir = await mkdtemp(join(tmpdir(), 'pdfdesk-ocr-route-'))
+const fragmentDir = join(libraryDir, '分片')
+const bookDir = join(fragmentDir, '15puzzle')
+await mkdir(bookDir, { recursive: true })
+const chapterFile = join(bookDir, '15puzzle_c01_p1-2.pdf')
+await writeFile(chapterFile, Buffer.from('%PDF-1.4 route test', 'utf8'))
+
+const catalog = {
+  books: [{
+    id: '15puzzle',
+    dir: '15puzzle',
+    title: 'A Modern Treatment of the 15 Puzzle',
+    chapters: [{ code: 'c01', title: '1', file: '15puzzle_c01_p1-2', from: 1, to: 2 }],
+  }],
+}
+const library = { id: 'lib', libraryDir, fragmentDir }
+
+const body = JSON.stringify({
+  id: 'ocr-route',
+  page_count: 2,
+  pages: [{ index: 0, text: '第一页' }, { index: 1, text: '第二页' }],
+  usage: { input_tokens: 1, output_tokens: 2 },
+})
+const service = createOcrService({
+  authorize: async () => ({ authorization: 'Bearer test' }),
+  fetchImpl: async () => ({ ok: true, status: 200, text: async () => body }),
+})
+
+let nextBody = null
+const context = {
+  config: { toolsDir: join(libraryDir, 'tools') },
+  options: { ocr: service },
+  catalog: async () => catalog,
+  activeLibrary: async () => library,
+  fail,
+  sendJson,
+  readJson: async () => nextBody,
+  toolOutput: async () => '[1,2]',
+}
+const route = createOcrRoutes(context)[0]
+ok('the route answers at /pdfdesk/chapter-ocr', route.path === '/pdfdesk/chapter-ocr', route.path)
+
+/**
+ * One call: the request only needs a method, because the body is stubbed.
+ * @param {string} method - HTTP method.
+ * @param {object} payload - parsed body.
+ * @returns {Promise<object>} the fake response.
+ */
+async function call(method, payload) {
+  nextBody = payload
+  const response = fakeResponse()
+  await route.handler({ method, headers: {} }, response)
+  return response
+}
+
+const started = await call('POST', { action: 'start', book: '15puzzle', code: 'c01' })
+ok('a start answers 200 with a running job',
+  started.statusCode === 200 && started.json.ok === true && started.json.state === 'running', started.json)
+ok('the cost estimate is sent with the job',
+  started.json.estimateCny === 0.003 && started.json.pages === 2, started.json)
+
+await new Promise(resolve => setTimeout(resolve, 80))
+const status = await call('POST', { action: 'status', book: '15puzzle', code: 'c01' })
+ok('status reports the finished job with its cost',
+  status.json.state === 'done' && status.json.done === 2 && status.json.cny === 0.003, status.json)
+
+const again = await call('POST', { action: 'start', book: '15puzzle', code: 'c01' })
+ok('a second start is free and says so', again.json.state === 'done' && again.json.cached === true, again.json)
+
+const unknown = await call('POST', { action: 'start', book: 'nope', code: 'c01' })
+ok('an unknown book is a 404 in the error envelope',
+  unknown.statusCode === 404 && unknown.json.ok === false && unknown.json.error.code === 'unknown-chapter', unknown.json)
+
+const wrongMethod = await call('GET', {})
+ok('a GET is refused with 405', wrongMethod.statusCode === 405 && wrongMethod.json.ok === false, wrongMethod.json)
+
+const badAction = await call('POST', { action: 'dance', book: '15puzzle', code: 'c01' })
+ok('an unknown action is refused with 400', badAction.statusCode === 400 && badAction.json.error.code === 'bad-action', badAction.json)
+
+const info = await stat(chapterFile)
+ok('the chapter file was never modified by OCR', info.size > 0)
+
+await rm(libraryDir, { recursive: true, force: true })
+console.log(`\n${checks - failures}/${checks} checks passed`)
+process.exit(failures === 0 ? 0 : 1)

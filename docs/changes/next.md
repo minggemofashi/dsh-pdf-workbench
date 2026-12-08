@@ -4,6 +4,16 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-01 · 章级 OCR 侧车：DeepSeek OCR 写进章节缓存，`pdf_text`/`pdf_find` 读它
+
+- 入口：新增 `src/host/ocr.js`（接口调用、token 解析、sidecar 读写、一章一个任务）、`src/host/routes/ocr.js` 并在 `src/host/routes.js` 注册（`POST /pdfdesk/chapter-ocr`）、`index.js`（`ctx.get('deepseekAuth')` 取 DeepSeek 凭据，插件不存 key）、`src/host/text-tool.js`（有 sidecar 时优先读 OCR）、`src/host/chapter-text.js`（新增 `chapterCacheDir`，与 `chapterTextPath` 同源）。
+- 原因：扫描章没有可用文字层，`pdf_text`/`pdf_find` 只能让模型翻页图，「哪里定义 / 第几页讲到」问不了。计划 1.8.0 要求按章、按需 OCR，结果只给工具检索，`pdf_page` 仍是视觉核对。引擎选型先做了插件外 PoC（`.dsh-scratch/ocr-poc/`）：DeepSeek OCR 官方接口 8 页 4.48 s、560 ms/页、¥0.012，公式出 LaTeX（`$PGL_2(\mathbb{Z}/5\mathbb{Z})$`、`$\langle(1,2,\ldots,n-1)\rangle$`），原生文字层同位置是 `n :?: 3`/`A w` 这类乱码。
+- 契约：新增路由 `/pdfdesk/chapter-ocr`（只收 POST，body `{ action: 'start'|'status'|'cancel', book, code, force? }`，返回 `{ ok, state, done, total, elapsedMs, cny, error, pages, estimateCny, cached? }`）；新增 sidecar `<库>/.pdfdesk/cache/<书>/<章>/ocr.json` + `ocr.md`（`version:1`、`engine.id:'deepseek-ocr'`、按 PDF `size`+`mtimeMs` 失效，`ocr.md` 用 `## 第 N 页` 供现有解析器读）；`arch-snapshot` routes **112→113**、endpoints **96→97**（只用 `--write` 更新这一项）。未改现有路由、存储键、locale、工具名；`text-tool.js` 只在有 sidecar 时改数据来源，没有 sidecar 的章节行为与 1.7.5 完全一致。
+- 验证：`node test\ocr.test.mjs` → 退出码 0（33 checks：ref/box 两种竖线都剥离、页号/finish_reason/计费、过期 sidecar 读 null、坏 JSON 不抛、multipart 的 `purpose`+`file`、start→done→cached、无凭据/402/取消/超页数四种失败、`pdf_text` 读到 OCR 文本、`pdf_find` 命中、过期 sidecar 退回原生路径）；`node test\ocr-route.test.mjs` → 0（9 checks：start 返回 running+cost、status 返回 done+cny、二次 start cached、未知书 404、GET 405、未知动作 400、章节 PDF 未被改写）；`node scripts\arch-snapshot.mjs` → 0（routes=113 / endpoints=97）；`node scripts\check-routes.mjs` → 0（21 文件、36 个 context 名）；`node test\tools.test.mjs`、`test\events.test.mjs`、`test\shelf-tree.test.mjs`、`test\client-modules.test.mjs` → 均 0；`node --check index.js` 与 `src\host\*.js`、`src\host\routes\*.js` → 0。真实探针（插件外脚本直接调 `createOcrService` + `loadOcr`）：15 Puzzle 8 页 → `state:"done"`、4593 ms、¥0.012、`parsePageText` 解出 8 页、`pdf_find` 语义的 `PGL`→第 8 页、`3-cycles`→第 5/6 页；二次 start 返回 `cached:true` 且不再请求。
+- 风险：任务只在内存（Host 重启丢任务；已完成的结果走 sidecar，重跑一次即可）；凭据走 DSH 账号，没连 DeepSeek / 余额不足 / 服务繁忙都在 `error` 里给中文原因，不写半成品缓存；单次请求上限 260 页（官方 180 s、1000 页），更厚的章要求先拆分；`rich_layout_recognition` 只留了常量与解析，未接 UI（2.0 的 `source.json` 才需要块坐标）；`pdf_text` 一旦有 sidecar 就优先 OCR（用户付过费才产生），若 OCR 质量差需手动删 `<库>/.pdfdesk/cache/<书>/<章>/ocr.json` 回退。**本单元还没有浏览器入口**：UI（成本询问、两行进度、2 分钟超时）是下一单元，重启 DSH 后路由才可用。
+- 用户可见：暂无按钮；`POST /pdfdesk/chapter-ocr` 可用，章节 OCR 完成后会话里的 `pdf_text`/`pdf_find` 会返回识别文本（含公式的 LaTeX），`pdf_page` 不变。
+- **CHANGELOG 草稿**：扫描章节可按章调用 DeepSeek OCR，识别结果写进章节缓存；`pdf_text` / `pdf_find` 能查到 OCR 文本（公式以 LaTeX 保存，可搜索），原生文字层章节行为不变。OCR 只按成功页计费（¥1.5/1000 页），失败不留缓存。
+
 ## T-20261207-01 · 产物 PDF 的笔迹不再串到章节 PDF
 
 - 入口：阅读器打开产物 PDF（`src/client/features/reader/reader.js:544`）；笔迹/框的存储键（`src/client/features/ink/state.js:133-138`）。

@@ -29,6 +29,7 @@
     "/pdfdesk/book-rename",
     "/pdfdesk/bookmarks",
     "/pdfdesk/bootstrap",
+    "/pdfdesk/chapter-ocr",
     "/pdfdesk/chapter-text",
     "/pdfdesk/clear-translation-cache",
     "/pdfdesk/concepts",
