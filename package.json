@@ -1,6 +1,6 @@
 {
   "name": "dsh-pdf-workbench",
-  "version": "1.7.5",
+  "version": "1.8.0",
   "private": false,
   "type": "module",
   "description": "DSH plugin for reading a PDF and asking about the chapter you are on: every conversation carries the book, chapter and page, with four question presets and answers saved as chapter PDFs. Reading needs nothing installed.",
