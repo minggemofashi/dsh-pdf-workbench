@@ -864,6 +864,12 @@ def cover_tex():
     )
 
 
+def _quote_prefix(line):
+    """`> ` / `>> ` 这类块引用前缀；不是引用返回空串。"""
+    match = re.match(r"^(\s*(?:>\s*)+)", line)
+    return "" if match is None else match.group(1)
+
+
 def sanitize_display_math(text):
     """Normalize display math before conversion.
 
@@ -872,8 +878,13 @@ def sanitize_display_math(text):
     abort with "Display math should end with $$". Display blocks are rebuilt on
     their own lines, with inner single `$` removed; trailing prose stays prose.
 
-    `\\[2mm]` is valid row spacing inside cases/array: the backslash before the
-    bracket belongs to the row break. Only a standalone `\\[` starts display
+    A `$$` inside a blockquote keeps its `>` prefix on every rebuilt line: the
+    callout collector needs consecutive `>` lines, and dropping the prefix made
+    the block end at the formula — the rest of the definition fell out of the
+    box as a plain `quote` (S2 真机 4.1/4.3 的定义块).
+
+    `\\\\[2mm]` is valid row spacing inside cases/array: the backslash before the
+    bracket belongs to the row break. Only a standalone `\\\\[` starts display
     math, so the replacement must not fire when a backslash precedes it.
     """
     text = re.sub(r"(?<!\\)\\\[", "$$", text)
@@ -885,11 +896,24 @@ def sanitize_display_math(text):
         parts.append("")
     rebuilt = []
     for index, part in enumerate(parts):
-        if index % 2 == 1:
-            body = part.replace("$", "")
-            rebuilt.append("\n\n$$\n" + body.strip() + "\n$$\n\n")
-        else:
+        if index % 2 == 0:
             rebuilt.append(part)
+            continue
+        body = part.replace("$", "").strip()
+        before = parts[index - 1]
+        head = before[before.rfind("\n") + 1:]
+        marker = _quote_prefix(head)
+        if marker == "":
+            rebuilt.append("\n\n$$\n" + body + "\n$$\n\n")
+            continue
+        block = "\n".join(marker + line for line in ["$$"] + body.split("\n") + ["$$"])
+        if head[len(marker):].strip() == "":
+            # 这一行原本只有前缀（`> $$…$$`）：整行换成带前缀的公式行。
+            rebuilt[-1] = rebuilt[-1][:len(rebuilt[-1]) - len(head)]
+            rebuilt.append(block)
+        else:
+            # 公式跟在文字后面：先换行，再起公式行，两行都留在引用里。
+            rebuilt.append("\n" + block)
     return "".join(rebuilt)
 
 

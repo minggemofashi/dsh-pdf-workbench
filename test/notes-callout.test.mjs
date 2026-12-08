@@ -64,6 +64,12 @@ ok('the article preamble loads tcolorbox', tex.includes('\\usepackage[most]{tcol
 ok('the article writer injects the callout definitions',
   tex.includes('CALLOUT_PREAMBLE + "\\\\begin{document}"'))
 
+// `$$` 不再截断 callout：sanitize 必须保住 `>` 前缀（S2 真机 4.1/4.3 的定义块）。
+ok('display math keeps its blockquote prefix', tex.includes('def _quote_prefix')
+  && tex.includes('_quote_prefix(head)'))
+ok('rebuilt display math lines carry the prefix',
+  tex.includes('marker + line for line in ["$$"]'))
+
 // 书签。
 ok('md2tex bookmarks every block before its box', tex.includes('\\pdfbookmark')
   && tex.includes('\\texorpdfstring'))
