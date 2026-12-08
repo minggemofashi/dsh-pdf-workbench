@@ -24,7 +24,7 @@ const ACTIONS = new Set(['start', 'status', 'cancel'])
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createOcrRoutes(context) {
-  const { config, options, catalog, activeLibrary, fail, readJson, sendJson, toolOutput } = context
+  const { config, options, catalog, activeLibrary, fail, mutationBody, sendJson, toolOutput } = context
   const service = options !== null && options !== undefined && options.ocr !== null && typeof options.ocr === 'object'
     ? options.ocr
     : null
@@ -95,13 +95,10 @@ export function createOcrRoutes(context) {
           fail(response, 503, 'unavailable', 'OCR 服务不可用')
           return
         }
-        let body
-        try {
-          body = await readJson(request)
-        } catch (error) {
-          fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
-          return
-        }
+        // `mutationBody` is the same-origin fence every other mutation uses; an
+        // OCR call spends money, so a cross-site POST is refused before parsing.
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
         const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : 'status'
         if (!ACTIONS.has(action)) {
           fail(response, 400, 'bad-action', `OCR 不认识这个动作：${action}`)

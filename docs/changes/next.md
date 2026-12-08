@@ -4,6 +4,16 @@
 >
 > 上一批记录：docs/changes/v1.7.5.md（2026-12-06）。
 
+## T-20261208-04 · OCR 路由补同源校验；删除读凭据的 PoC 探针
+
+- 入口：`src/host/routes/ocr.js`（`readJson` → `mutationBody`，与其它花钱/写盘的 mutation 同一道同源闸门）；`.dsh-scratch/ocr-poc/ocr.mjs`、`host-run.mjs` 删除（一次性探针，直读过 `~/.dsh/.credentials.yaml`）；`test/ocr-route.test.mjs` 补 `mutationBody` stub。
+- 原因：OCR 是唯一「一次请求就花钱」的接口，跨站 POST 应在解析前拒绝；PoC 之后不该再留一条读凭据文件的路径。插件本身从不读凭据文件：只向 `ctx.get('deepseekAuth')` 要一次请求头，请求头发给 `api.deepseek.com` 后即丢弃，不进客户端、不进日志、不进 sidecar。
+- 契约：无（`/pdfdesk/chapter-ocr` 的请求/响应与快照 routes=113 / endpoints=97 不变）；仓库内不存在读取 `credentials.yaml` 的代码。
+- 验证：`node test\ocr-route.test.mjs` → 0（13 checks）；`node scripts\check-routes.mjs` → 0（21 文件 / 36 context 名，`mutationBody` 已登记）；`node scripts\arch-snapshot.mjs` → 0；`grep -r "credentials" src/ index.js` 只剩备份模块的注释。
+- 风险：无新增。仍要提醒：页面会以用户的一次点击为前提上传**这一章的 PDF** 到 DeepSeek，这是计划里已接受的隐私边界；不做后台自动上传。
+- 用户可见：无。
+- **CHANGELOG 草稿**：（不发版，内部加固）
+
 ## T-20261208-03 · 整本超过 100 页直接拒绝 OCR（不做分批）
 
 - 入口：`src/host/ocr.js`（新增 `OCR_MAX_WHOLE_PAGES = 100`，`start({ whole })` 按整本/章选上限并给出不同措辞）、`src/host/routes/ocr.js`（响应新增 `maxPages` / `tooMany`，`start` 透传 `whole`）、`src/client/features/ocr/dialog.js`（`tooMany` 时只显示原因 + 关闭，不给「做 OCR」按钮）、`src/client/shared/locale.js`（`ocrTooMany`）、`client.js`（重建）。

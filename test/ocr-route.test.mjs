@@ -98,6 +98,8 @@ const context = {
   fail,
   sendJson,
   readJson: async () => nextBody,
+  // The real route uses the shared same-origin body reader; the test stubs it.
+  mutationBody: async () => nextBody,
   toolOutput: async () => JSON.stringify(Array.from({ length: wholePages }, () => [600, 800])),
 }
 const route = createOcrRoutes(context)[0]
