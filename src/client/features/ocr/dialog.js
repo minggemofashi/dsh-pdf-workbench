@@ -55,7 +55,9 @@ export function OcrDialog(props) {
   const cost = estimate > 0 ? estimate.toFixed(4) : ''
   const tooMany = status !== null && status.tooMany === true
   const configured = info === null ? null : info.configured
-  const blocked = tooMany || configured === null
+  // Only a known absence blocks the button: while the probe is still running (or
+  // failed) the user may still try, and the Host answers with the real reason.
+  const blocked = tooMany || (info !== null && configured === null)
   const maxPages = status !== null ? Number(status.maxPages) : 0
 
   const lines = [cost === ''
