@@ -9,7 +9,7 @@
  */
 
 import React from 'react'
-import { BlankPane, BlankPicker, BlankView, SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
+import { BlankView, SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
 import { ColorFieldButton, ColumnInk, HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { roughReady } from '../ink/rough.js'
@@ -37,7 +37,6 @@ import { TOOL_SHORTCUTS, shortcutActionOf } from '../settings/shortcuts.js'
 import { forgetStoredJob, ownsStoredJob, readStoredJob, readTranslateTarget, refreshTranslationFacts, translationJobKey, useTranslationFacts, writeTranslateTarget, writeTranslationFacts } from '../translation/facts.js'
 import { request } from '../../shared/api.js'
 import { requestDeskOpen } from '../sessions/host.js'
-import { readBlankSplit, writeBlankSplit } from './view-prefs.js'
 import { chapterKey, chapterPdfUrl } from '../../shared/chapter.js'
 import { deskStatus, setDeskStatus } from '../../shared/desk.js'
 import { sharedDocuments } from '../../shared/documents.js'
@@ -68,16 +67,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const paper = usePaperMode()
       const inverted = paper.inverted
       const [enhance, setEnhance] = useChapterEnhance(reader.bookId, reader.code)
-      // The blank sheet belongs to one chapter: opening another PDF must not
-      // keep the previous chapter's sheet beside it. This sits with the view
-      // rather than the pane so panes stay hook-free (the render probe calls
-      // them as plain functions).
-      useEffect(() => {
-        const blank = props.blankPane
-        if (blank === null || blank === undefined) return
-        if (blank.bookId === reader.bookId && blank.code === reader.code) return
-        if (typeof props.onCloseBlank === 'function') props.onCloseBlank()
-      }, [props.blankPane, reader.bookId, reader.code, props.onCloseBlank])
       // The chapter's shared state, for the diagnostic overlay: the page box and
       // the annotation key are read from the same record the preview uses.
       const storeView = useChapterView(reader.bookId, reader.code)
@@ -240,47 +229,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // stroke's width, so a thin line was harder to erase than a thick one and
       // the user could not make the eraser bigger.
       const [annotEraseSize, setAnnotEraseSize] = useState(14)
-      // How much of the reader the blank pane takes when a sheet is open beside
-      // the PDF; dragged by the split grip and remembered across sessions.
-      const [blankSplit, setBlankSplit] = useState(readBlankSplit)
-      // The 导入白纸 dialog: which sheet from this chapter's pile goes onto the
-      // page being read. Null while closed.
-      const [blankPick, setBlankPick] = useState(false)
-      const blankShell = useRef(null)
-      const blankDrag = useRef(null)
-      const applyBlankSplit = ratio => {
-        const shell = blankShell.current
-        if (shell !== null) shell.style.setProperty('--md-blank-pane', `${(ratio * 100).toFixed(1)}%`)
-        return ratio
-      }
-      const beginBlankSplit = event => {
-        if (event.button !== 0) return
-        event.preventDefault()
-        if (typeof event.currentTarget.setPointerCapture === 'function') {
-          try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* capture is a nicety */ }
-        }
-        blankDrag.current = { ratio: blankSplit }
-      }
-      const moveBlankSplit = event => {
-        if (blankDrag.current === null) return
-        const shell = blankShell.current
-        if (shell === null) return
-        const box = shell.getBoundingClientRect()
-        if (box.width <= 0) return
-        blankDrag.current.ratio = applyBlankSplit(Math.min(0.75, Math.max(0.25, (box.right - event.clientX) / box.width)))
-      }
-      const endBlankSplit = () => {
-        const drag = blankDrag.current
-        blankDrag.current = null
-        if (drag === null) return
-        setBlankSplit(drag.ratio)
-        writeBlankSplit(drag.ratio)
-      }
-      const resetBlankSplit = () => {
-        setBlankSplit(0.5)
-        writeBlankSplit(0.5)
-        applyBlankSplit(0.5)
-      }
       // The pen's highlighter form: same tool, thick translucent marker.
       const [annotHighlight, setAnnotHighlight] = useState(false)
       const [annotHighlightColor, setAnnotHighlightColor] = useState(HIGHLIGHT_COLORS[0])
@@ -3114,9 +3062,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // per edge. The right preview renders the same component, so both panes
       // show the same plane and the same handles.
       /**
-       * Create a fresh sheet and open it in the right column. Unlike the pin
-       * button this always makes a new sheet, which is what a scratchpad needs:
-       * a clean page to write on right now.
+       * Open the chapter's blank sheet in a split pane (P1.5b). Unlike the old
+       * beside-the-PDF pane this always asks the workbench, which puts the sheet
+       * in the right pane and switches the chapter to the split layout; only a
+       * chapter with no sheet at all creates one first.
        * @returns {Promise<void>} completion.
        */
       const newBlankHere = useCallback(async () => {
@@ -3136,9 +3085,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           const id = created.blank !== null && created.blank !== undefined && typeof created.blank.id === 'string' ? created.blank.id : ''
           window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
           if (id === '') return
-          // The page's card layer owns the editor modal (a card click opens the
-          // same one); ask it to open this fresh sheet. The reader stays on the
-          // page it is showing, so the sheet lands beside that page.
+          // The blank tab names the chapter rather than a file, so the id is the
+          // signal that a sheet is wanted; the split pane then loads the newest.
           requestDeskOpen(bookId, code, reader.page, id)
           notifyBlank(format('blankNewDone'))
         } catch (error) {
@@ -3474,18 +3422,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 onNewSession: (chapter, modeId, opts) => props.onNewSession(modeId, opts),
               })),
               h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
-              // Pin a sheet from here: the page is the place a blank is wanted,
-              // so the action lives in the reading toolbar instead of the
-              // chapter's blank list. It opens the pile instead of guessing —
-              // the toolbar used to pin "the newest free sheet", which made the
-              // choice invisible and was the only way back after a right-click.
-              h(KitButton, {
-                type: 'button', className: 'md-btn md-btn-small',
-                disabled: reader.page < 1,
-                title: format('blankImportHint', { page: reader.page }),
-                'aria-label': format('blankPinButton'),
-                onClick: () => setBlankPick(true),
-              }, format('blankPinButton')),
+              // One sheet per chapter: the entry opens the chapter's sheet in a
+              // split pane beside the PDF, creating the first one if needed.
               h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
                 title: format('blankNewHint'),
@@ -3999,68 +3937,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             }, format('selectionDelete'))
           )
       ))
-      // The blank sheet is a second pane beside the PDF, never a modal: the
-      // reader keeps its page visible and the grip shares the width.
-      const blankTarget = props.blankPane === null || props.blankPane === undefined ? null : props.blankPane
-      return h('div', {
-        className: 'md-reader-shell',
-        'data-blank': blankTarget === null ? undefined : 'open',
-        style: blankTarget === null ? undefined : { '--md-blank-pane': `${Math.round(blankSplit * 100)}%` },
-        ref: blankShell,
-      },
-        readerPane,
-        blankTarget === null
-          ? null
-          : h('div', {
-            key: 'blank-grip',
-            className: 'md-blank-grip',
-            role: 'separator',
-            'aria-orientation': 'vertical',
-            'aria-label': format('blankSplitLabel'),
-            title: format('blankSplitLabel'),
-            onPointerDown: beginBlankSplit,
-            onPointerMove: moveBlankSplit,
-            onPointerUp: endBlankSplit,
-            onPointerCancel: endBlankSplit,
-            onDoubleClick: resetBlankSplit,
-          }),
-        blankTarget === null
-          ? null
-          : h('div', { key: 'blank-pane', className: 'md-blank-pane' },
-            // Only the narrow layout shows this: below 760px the sheet takes
-            // the reader's place and this is the way back to the PDF.
-            h('div', { className: 'md-blank-back-row' },
-              h(KitButton, {
-                type: 'button',
-                className: 'md-btn md-btn-small md-blank-back',
-                title: format('blankBackToPdf'),
-                'aria-label': format('blankBackToPdf'),
-                onClick: () => {
-                  if (typeof props.onCloseBlank === 'function') props.onCloseBlank()
-                },
-              }, `‹ ${format('blankBackToPdf')}`)),
-            h(BlankPane, {
-              bookId: blankTarget.bookId,
-              code: blankTarget.code,
-              id: blankTarget.id,
-              onClose: () => {
-                if (typeof props.onCloseBlank === 'function') props.onCloseBlank()
-              },
-            })),
-        // The sheet picker is a dialog, not a pane: it must not share the split
-        // width, or opening it would squeeze the PDF it is choosing for.
-        blankPick
-          ? h(BlankPicker, {
-            bookId: reader.bookId,
-            code: reader.code,
-            page: Math.max(1, Math.round(Number(reader.page) || 1)),
-            onClose: () => setBlankPick(false),
-            onPicked: () => {
-              setBlankPick(false)
-              notifyBlank(format('blankPinDone', { page: Math.max(1, Math.round(Number(reader.page) || 1)) }))
-            },
-          })
-          : null)
+      // The blank sheet is a split-pane tab now (P1.5b): the single reader only
+      // owns the PDF column, so the shell no longer hosts a second column.
+      return h('div', { className: 'md-reader-shell' }, readerPane)
     }
 
 export {

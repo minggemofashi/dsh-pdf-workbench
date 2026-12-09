@@ -21,8 +21,7 @@ import { useHeatmapStyle } from '../features/heatmap/style.js'
 import { sessionService, useSessionList } from '../features/sessions/state.js'
 import { Shelf } from '../features/shelf/shelf.js'
 import { SHELF_HEATMAP_KEY, SHOW_HIDDEN_KEY, SHOW_LOOSE_KEY, SHOW_WHOLE_KEY, PREVIEW_PDF_KEY, DELETE_NON_PDF_KEY, RAIL_SIDE_KEY, ROUGHNESS_KEY } from '../shared/storage-keys.js'
-import { PANEL_ID, useArchivedIds } from '../features/sessions/host.js'
-import { clientContext } from '../shared/plugin-context.js'
+import { useArchivedIds } from '../features/sessions/host.js'
 import { journalEnabled, writeJournalEnabled } from '../features/journal/journal.js'
 import { useAddons } from '../features/settings/addons.js'
 import { useArtifactPanel } from '../features/artifacts/panel.js'
@@ -142,32 +141,6 @@ import { setSettingsHandler } from './settings-request.js'
       const countsState = useRef({ pending: new Set(), tried: new Set() })
       const [preview, setPreview] = useState(null)
       const [reader, setReader] = useState(null)
-      // The blank sheet shown beside the PDF: `{ bookId, code, id }` or null.
-      // The editor lives in the reader's right column, so the PDF stays visible.
-      const [blankPane, setBlankPane] = useState(null)
-      const closeBlankPane = useCallback(() => setBlankPane(null), [])
-      const openBlankPane = useCallback(pane => {
-        if (pane === null || pane === undefined || typeof pane.id !== 'string' || pane.id === '') return
-        setBlankPane({ bookId: String(pane.bookId ?? ''), code: String(pane.code ?? ''), id: pane.id })
-      }, [])
-      // Clicking this plugin's entry in the host sidebar is a request for the
-      // PDF, not a request to return to whatever sheet happened to be open: the
-      // page stays mounted while another panel is in front, so its own state
-      // would put the blank sheet back in front of the reader. Only a real
-      // switch *into* this panel resets it — the sheet picker and the card
-      // layer call `selectPanel` themselves, but they are already here.
-      useEffect(() => {
-        const layout = clientContext === null ? null : clientContext.get('layout')
-        const info = layout === null || layout === undefined ? null : layout.panelInfo
-        if (info === null || info === undefined || typeof info.subscribe !== 'function') return undefined
-        let last = info.getSnapshot().activePanelId
-        const listener = () => {
-          const active = info.getSnapshot().activePanelId
-          if (active === PANEL_ID && last !== PANEL_ID) setBlankPane(null)
-          last = active
-        }
-        return info.subscribe(listener)
-      }, [])
       const readerRef = useRef(null)
       const readerDoc = useRef(null)
       const [viewToken, setViewToken] = useState(0)
@@ -989,7 +962,6 @@ import { setSettingsHandler } from './settings-request.js'
         pendingFocus,
         pendingRef,
         picker,
-        openBlankPane,
         previewPdf,
         previewRef,
         previewToken,
@@ -1524,9 +1496,6 @@ import { setSettingsHandler } from './settings-request.js'
         addons,
         allowNonPdfDelete,
         artifacts,
-        blankPane,
-        closeBlankPane,
-        openBlankPane,
         answerLargePdf,
         askSkipTick,
         bookmarkItems,

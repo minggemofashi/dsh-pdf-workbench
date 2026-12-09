@@ -1,5 +1,6 @@
 /**
- * New blank from the reader toolbar: the sheet opens beside the page being read.
+ * New blank from the reader toolbar: the sheet opens in the split's right pane
+ * (P1.5b), creating the chapter's first sheet only when it has none.
  *
  *   node test/blank-open.test.mjs
  *

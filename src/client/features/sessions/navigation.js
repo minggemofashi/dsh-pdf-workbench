@@ -9,6 +9,7 @@
 import { deskOpenListeners, deskSessionListeners, openHostSession, pendingDeskOpen, pendingDeskSession, setPendingDeskOpen, setPendingDeskSession } from './host.js'
 import { isSharedBranch, renameSession, writeStoredWorkspace } from './index.js'
 import { beginPrefill, readSessionTier, sessionService } from './state.js'
+import { blankTabActions, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey } from '../workspace/layout.js'
 import { errorText, request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
 import { samePath } from '../../shared/paths.js'
@@ -43,7 +44,6 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         library,
         loadArtifacts,
         nextContinuation,
-        openBlankPane,
         openPdfInSession,
         openReader,
         pendingDrafts,
@@ -194,12 +194,13 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
           page: target.page,
         })
         // A blank sheet asked to be opened with its PDF: the page is up now, so
-        // the workbench can put the editor beside it.
-        if (typeof target.blankId === 'string' && target.blankId !== ''
-          && typeof openBlankPane === 'function') {
-          openBlankPane({ bookId: target.bookId, code: chapter.code, id: target.blankId })
+        // the sheet opens as the split's right-hand tab (P1.5b). The tab names
+        // the chapter, not one file: the pane always shows the newest sheet.
+        if (typeof target.blankId === 'string' && target.blankId !== '') {
+          const key = layoutKey(target.bookId, chapter.code)
+          for (const action of blankTabActions(chapterLayout(getWorkspace(), key), key)) dispatchWorkspace(action)
         }
-      }, [catalog, openBlankPane, openBook, openReader, showNotice])
+      }, [catalog, openBook, openReader, showNotice])
 
       // The right column's 在工作台打开 arrives here; a request made while the
       // catalog was still loading is replayed once it lands.

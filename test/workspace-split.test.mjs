@@ -16,7 +16,8 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, reduceWorkspace } from '../src/client/features/workspace/layout.js'
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
+import { showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   bilingualActions,
   exitTargetOf,
@@ -60,6 +61,12 @@ const readerText = source('features/reader/reader.js')
 const paneText = source('app/panes/reader.js')
 const themeText = source('app/theme.js')
 const localeText = source('shared/locale.js')
+const tabsText = source('features/workspace/tabs.js')
+const layoutText = source('features/workspace/layout.js')
+const workbenchText = source('app/use-workbench.js')
+const navigationText = source('features/sessions/navigation.js')
+const prefsText = source('features/reader/view-prefs.js')
+const eventsText = source('shared/events.js')
 
 /* --------------------------------------------------------- divider drag -- */
 ok('the default ratio is a half', DEFAULT_RATIO === 0.5, DEFAULT_RATIO)
@@ -174,11 +181,50 @@ ok('the preset ends on the left pane', (() => {
 })(), bilingualActions(splitRecord([readerTab], []), KEY))
 ok('an empty chapter key is a no-op', bilingualActions(splitRecord([readerTab], []), '').length === 0, true)
 
+/* ----------------------------------------------------- the blank tab set -- */
+const singleRecord = (left, right, focus = 0) => ({
+  layout: 'single',
+  ratio: 0.5,
+  focus,
+  panes: [{ tabs: left, active: 0 }, { tabs: right, active: 0 }],
+})
+const leftBlank = singleRecord([{ kind: 'blank' }, readerTab], [noteTab])
+const fromLeftBlank = applyActions(leftBlank, blankTabActions(leftBlank, KEY))
+ok('the blank preset closes a blank tab the left pane was holding',
+  fromLeftBlank.panes[0].tabs.every(tab => tab.kind !== 'blank'), fromLeftBlank.panes[0])
+ok('the blank preset puts the sheet in the right pane',
+  fromLeftBlank.panes[1].tabs.some(tab => tab.kind === 'blank')
+  && fromLeftBlank.panes[1].active === fromLeftBlank.panes[1].tabs.length - 1,
+  fromLeftBlank.panes[1])
+ok('the blank preset focuses the right pane', fromLeftBlank.focus === 1, fromLeftBlank.focus)
+ok('the blank preset switches the chapter to split', fromLeftBlank.layout === 'split', fromLeftBlank.layout)
+const blankRight = splitRecord([readerTab], [{ kind: 'blank' }])
+const alreadyRightBlank = applyActions(blankRight, blankTabActions(blankRight, KEY))
+ok('an existing right-pane sheet is reused, not duplicated',
+  alreadyRightBlank.panes[1].tabs.filter(tab => tab.kind === 'blank').length === 1
+  && alreadyRightBlank.panes[1].active === 0,
+  alreadyRightBlank.panes[1])
+ok('a blank preset without a chapter key is a no-op', blankTabActions(splitRecord([readerTab], []), '').length === 0, true)
+ok('a blank preset tolerates a chapter with no panes', blankTabActions({ panes: [] }, KEY).length > 0, blankTabActions({ panes: [] }, KEY))
+
+/* ------------------------------------------------ single-strip filtering -- */
+const showable = tab => tab.kind !== 'blank'
+ok('the single strip skips a hidden active tab',
+  showableIndex([readerTab, { kind: 'blank' }, noteTab], 1, showable) === 2,
+  showableIndex([readerTab, { kind: 'blank' }, noteTab], 1, showable))
+ok('the single strip falls back to the left',
+  showableIndex([noteTab, { kind: 'blank' }], 1, showable) === 0,
+  showableIndex([noteTab, { kind: 'blank' }], 1, showable))
+ok('a pane holding only hidden tabs has no strip target',
+  showableIndex([{ kind: 'blank' }], 0, showable) === -1,
+  showableIndex([{ kind: 'blank' }], 0, showable))
+
 /* ------------------------------------------------------------- the seams -- */
 ok('the reader pane mounts the split workspace', /import \{ SplitWorkspace/u.test(paneText), paneText.slice(0, 200))
 ok('the reader pane picks the layout from the chapter record', /chapter\.layout === LAYOUT_SPLIT/u.test(paneText), true)
 ok('entering the split keeps the open document', /const tab = layoutTabOfDocument\(\{ name: reader\.name, variant: reader\.variant \}\)/u.test(paneText) && /type: 'openTab', chapter: key, pane: 0, tab \}/u.test(paneText), true)
-ok('entering the split closes the retired blank pane', /closeBlankPane\(\)[\s\S]{0,240}type: 'openTab'/u.test(paneText), true)
+ok('entering the split no longer closes a beside-the-PDF sheet',
+  !/closeBlankPane/u.test(paneText) && !/blankPane/u.test(paneText), true)
 ok('leaving the split hands the reader its target', /onExit: exitSplit/u.test(paneText) && /if \(target !== null\) openReader\(target\)/u.test(paneText), true)
 ok('the view switch is wired to the layout', /onPick: switchView/u.test(paneText), true)
 ok('the split keeps one instance per tab', /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}`/u.test(splitText), true)
@@ -195,6 +241,33 @@ ok('the stylesheet defines the split chrome', ['.md-split {', '.md-split-bar {',
   .every(selector => themeText.includes(selector)), true)
 const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer']
 ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+
+/* ------------------------------------------------- blank tab (P1.5b) seams -- */
+ok('a blank tab renders the sheet editor instead of a viewer',
+  /tab\.kind === 'blank'/u.test(splitText) && /h\(BlankPane, \{/u.test(splitText)
+  && /from '\.\.\/blanks\/blanks\.js'/u.test(splitText), true)
+ok('the pane menu offers the chapter blank sheet',
+  /onBlank: \(\) => props\.onOpenBlank\(props\.index\)/u.test(splitText)
+  && /format\('blankNew'\)/u.test(splitText), true)
+ok('the split wires the blank tab opener',
+  /const openBlank = useCallback\(index => openInPane\(index, \{ kind: 'blank' \}\), \[openInPane\]\)/u.test(splitText)
+  && (splitText.match(/onOpenBlank: openBlank/gu) ?? []).length === 2, true)
+const retired = ['blankPane', 'closeBlankPane', 'openBlankPane', 'md-blank-pane', 'beginBlankSplit', 'readBlankSplit', 'writeBlankSplit']
+ok('the beside-the-PDF blank pane is retired',
+  retired.every(name => !readerText.includes(name) && !paneText.includes(name) && !workbenchText.includes(name)),
+  retired.filter(name => readerText.includes(name) || paneText.includes(name) || workbenchText.includes(name)))
+ok('a blank request opens the split blank tab',
+  /blankTabActions\(chapterLayout\(getWorkspace\(\), key\), key\)/u.test(navigationText), true)
+ok('the old blank split ratio is only a seed',
+  !/readBlankSplit|writeBlankSplit/u.test(prefsText) && /readBlankSplitSeed/u.test(layoutText), true)
+ok('the blank cards and their CSS are gone',
+  !/BlankCards/u.test(splitText)
+  && !/md-blank-card|md-blank-grip|--md-blank-pane/u.test(themeText)
+  && !/pdfdesk:edit-blank|EDIT_BLANK_EVENT/u.test(eventsText), true)
+ok('the single strip hides split-only tabs',
+  /const showable = tab => layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
+  && /filter\(entry => showable\(entry\.tab\)\)/u.test(tabsText)
+  && /showableIndex\(nextPane\.tabs, nextPane\.active, showable\)/u.test(tabsText), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

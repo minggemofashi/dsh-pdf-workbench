@@ -1,7 +1,9 @@
 /**
  * The split workspace (P1 1.3): a thin global bar over two panes, each with its
- * own tab strip and one `SidePdfView`, plus a draggable divider whose ratio is
- * remembered per chapter.
+ * own tab strip and its content, plus a draggable divider whose ratio is
+ * remembered per chapter. A PDF tab is the right column's `SidePdfView` in
+ * `pane` mode; a blank tab (P1.5b) is the chapter's sheet editor, which owns no
+ * document at all.
  *
  * The layout record (`features/workspace/layout.js`) is the only stored truth:
  * which tabs each pane has, which one is lit, which pane has the focus and how
@@ -19,6 +21,7 @@
  */
 
 import { SidePdfView, usePaneInfo } from '../reader/side.js'
+import { BlankPane } from '../blanks/blanks.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
@@ -204,13 +207,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
-     * The `＋` menu of one pane: the chapter PDF and every produced PDF of the
-     * chapter. A produced PDF is read-only in this slice, so the row is the
-     * only door it has.
+     * The `＋` menu of one pane: the chapter PDF, the chapter's blank sheet and
+     * every produced PDF of the chapter. A produced PDF is read-only in this
+     * slice, so the row is the only door it has.
      * @param {{
      *   products: Array<{ name: string }>,
      *   translation: { exists: boolean | null, translating: boolean },
-     *   onReader: Function, onProduct: Function, onTranslated: Function,
+     *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -224,6 +227,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           role: 'menuitem',
           onClick: () => props.onReader(),
         }, format('workspacePaneAddReader')),
+        h('button', {
+          type: 'button',
+          className: 'md-view-row',
+          role: 'menuitem',
+          title: format('blankNewHint'),
+          onClick: () => props.onBlank(),
+        }, format('blankNew')),
         h('button', {
           type: 'button',
           className: 'md-view-row',
@@ -304,7 +314,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   products: Array<object>, addOpen: boolean,
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function,
-     *   onAdd: Function, onOpenReader: Function, onOpenProduct: Function,
+     *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -316,6 +326,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         products: props.products,
         translation: props.translation,
         onReader: () => props.onOpenReader(props.index),
+        onBlank: () => props.onOpenBlank(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
       })
@@ -347,23 +358,32 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             }, '＋'),
             h('span', { className: 'md-pane-empty-hint' }, format('workspacePaneEmpty')))
           : h('div', { className: 'md-split-doc' },
-            h(SidePdfView, {
-              // One instance per tab: switching documents must not carry the
-              // old file's page, drafts or zoom into the new one.
-              key: `${props.index}|${layoutTabId(tab)}`,
-              // The viewer asks for its tab hook either way; a pane has no host
-              // tab, so it hands in the constant empty record.
-              useTabInfo: usePaneInfo,
-              pane: {
+            tab.kind === 'blank'
+              // One sheet per chapter: the tab carries no id, and the loader
+              // shows the newest sheet (or a 新建 button when there is none).
+              ? h(BlankPane, {
+                key: `${props.index}|${layoutTabId(tab)}`,
                 bookId: props.bookId,
                 code: props.code,
-                name: tab.kind === 'note' ? tab.name : '',
-                variant: tab.kind === 'translated' ? 'translated' : '',
-                page: props.pageOf(props.index, tab),
-                focus: focused,
-                onPage: page => props.onPageChange(props.index, tab, page),
-              },
-            })))
+                onClose: () => props.onClose(props.index, pane.active),
+              })
+              : h(SidePdfView, {
+                // One instance per tab: switching documents must not carry the
+                // old file's page, drafts or zoom into the new one.
+                key: `${props.index}|${layoutTabId(tab)}`,
+                // The viewer asks for its tab hook either way; a pane has no host
+                // tab, so it hands in the constant empty record.
+                useTabInfo: usePaneInfo,
+                pane: {
+                  bookId: props.bookId,
+                  code: props.code,
+                  name: tab.kind === 'note' ? tab.name : '',
+                  variant: tab.kind === 'translated' ? 'translated' : '',
+                  page: props.pageOf(props.index, tab),
+                  focus: focused,
+                  onPage: page => props.onPageChange(props.index, tab, page),
+                },
+              })))
     }
 
     /**
@@ -470,6 +490,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       }, [key])
 
       const openReader = useCallback(index => openInPane(index, { kind: 'reader' }), [openInPane])
+      const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
 
@@ -581,6 +602,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onClose: close,
             onAdd: index => setAddPane(current => (current === index ? -1 : index)),
             onOpenReader: openReader,
+            onOpenBlank: openBlank,
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
           }),
@@ -608,6 +630,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onClose: close,
             onAdd: index => setAddPane(current => (current === index ? -1 : index)),
             onOpenReader: openReader,
+            onOpenBlank: openBlank,
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
           })))

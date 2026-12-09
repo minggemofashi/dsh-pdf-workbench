@@ -833,6 +833,53 @@
 - 用户可见：窗口/面板变窄时，分栏自动回到整页阅读；拉宽后分栏回来，布局不用重设。
 - **CHANGELOG 草稿**：面板窄于 900px 时自动使用整页阅读，拉宽后恢复分栏。
 
+## T-20261209-27 · P1.5b-2 白纸成为分栏 tab；退役旧「白纸并排」与「导入白纸」
+
+- 入口（文件 + 函数）：
+  - `src/client/features/workspace/layout.js`：新增 `blankTabActions(chapter, key)`（纯函数：左 pane 若占着 blank 先关掉 → `openTab` 右 pane `{ kind: 'blank' }` → `focusPane` 右 → `setLayout: split`），导出。
+  - `src/client/features/workspace/split.js`：`PaneAddMenu` 新增「白纸」行（`onBlank`）；`SplitPane` 遇到 `tab.kind === 'blank'` 时渲染 `BlankPane`（不挂 `SidePdfView`），`onClose` 关该 tab；`SplitWorkspace` 新增 `openBlank` 并传给两个 pane。
+  - `src/client/features/blanks/blanks.js`：`BlankPane` 改为「本章最新白纸」加载器（tab 无 id：先 GET 列表取最新，再按 id 取 marks；无纸时给「＋ 白纸」新建；已有纸但读取失败只报错、不再提供新建，避免长第二张）；删 `BlankCards`、`BlankPicker` 及其导出。
+  - `src/client/features/reader/reader.js`：删旧并排的 `blankPane` 校验、`blankSplit` 状态/拖拽、`--md-blank-pane` 渲染、`BlankPane`/`BlankPicker` 渲染与「导入白纸」按钮；`newBlankHere` 仍负责「有纸取最新、无纸新建」，然后经 `requestDeskOpen` 交给工作台开成右 pane 的 blank tab。
+  - `src/client/features/reader/view-prefs.js`：删 `readBlankSplit`/`writeBlankSplit`；`pdfdesk:blankSplit` 只保留 `layout.js` 的「首次读作 defaultRatio」。
+  - `src/client/features/sessions/navigation.js`：`openBlankPane` 分支换成 `blankTabActions(chapterLayout(getWorkspace(), key), key)` 派发；章节白纸列表、右栏白纸 tab、工具栏＋白纸三个入口都落到分栏右 pane。
+  - `src/client/app/use-workbench.js`：删 `blankPane`/`closeBlankPane`/`openBlankPane` 状态与「切回本面板清空白纸」的 `panelInfo` 订阅；`paneProps` 与导航依赖同步收口。
+  - `src/client/app/panes/reader.js`：删 `blankPane`/`closeBlankPane` 的透传与两处「进分栏先关旧白纸」调用。
+  - `src/client/features/workspace/tabs.js`：100% 的 tab 条只显示有 reader target 的 tab（`blank`/`chat` 隐藏但保留在记录里）；关掉当前 tab 时用 `showableIndex` 跳到最近的可显示 tab，找不到才退出阅读器。
+  - `src/client/app/theme.js`：删 `.md-blank-card*`、`--md-blank-pane`/`.md-blank-pane`、`.md-blank-grip`、`.md-blank-back-row` 与 760px 白纸全屏规则。
+  - `src/client/shared/events.js`：退役 `EDIT_BLANK_EVENT`（`pdfdesk:edit-blank`，唯一监听者 `BlankCards` 已删、已无发送方；boss 拍板）。
+  - `src/client/shared/locale.js`：只改值 `blankNewHint`（去掉「A4」，因为 P1.5a 已去掉 A4 纸）。
+- 原因：P1.5 切片 spec §2（P1.5b-2）——白纸是分栏里的一个 tab，每章一张、取最新；「＋白纸」切分栏并开进右 pane；旧「白纸并排」整套退役。旧「导入白纸」仍在写 placement 而卡片层已删，点完无可见效果，经 boss 确认一并退役。
+- 行为：
+  - 100% 工具栏「＋ 白纸」：本章有纸 → 直接切分栏、右 pane 开「白纸」tab 并聚焦；没有纸 → 先建一张再打开（P1.5a 的每章一张语义不变）。
+  - 分栏里每个 pane 的 `＋` 菜单新增「白纸」行；无纸的空章在 tab 里显示「＋ 白纸」+「还没有白纸」，点一下即建。
+  - 章页面白纸列表「打开」、右侧栏白纸 tab 也走同一入口，落点从旧的右侧并排改为分栏右 pane。
+  - 100% 的 tab 条不再显示白纸/会话 tab；回到 100% 后再进分栏，白纸 tab 仍在（布局记录不丢）。
+  - 阅读区 ≤900px 仍按 P1.5b-1 回落整页，白纸 tab 随之隐藏；拉宽自动回分栏。
+  - 旧「导入白纸」按钮与 `BlankPicker` 消失；`BlankCards` 与全部旧并排 CSS 删除。
+- 契约影响：
+  - locale 键结构、数量未变（zh 1468 / en 1466，只改 `blankNewHint` 的值）；localStorage 键仍 52；路由 113 / 前缀 2 / endpoints 97 不变；`/pdfdesk/*`、`src/host/**`、`package.json`、`cordis.patch.yml` 未动。
+  - 事件登记表少 1 条（`pdfdesk:edit-blank`），`events` 守卫 19 条仍全 0；boss 已确认该事件无发送方、属历史僵尸。
+  - `pdfdesk:workspace` 的 `blank` tab 形状不变（`{ kind: 'blank' }`，无 id）；旧 `pdfdesk:blankSplit` 仍只作 `defaultRatio` 种子，不写。
+  - 浏览器端内部组件 `BlankPane` 的入参从 `{ id }` 改为「无 id、取最新」；`BlankPicker` 导出删除；均不在公开包接口。
+  - `client.js` 重建 **1783.8 KB**（上一提交 1793.4 KB）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node test\workspace-split.test.mjs` → 0（**80**：新增 blank 预设 7 条、100% 过滤 3 条、旧并排退役/菜单/接线/事件退役 8 条；原「进入分栏关旧白纸」1 条改为断言其不再存在）。
+  - `node test\workspace-layout.test.mjs` → 0（**81**，新增 `blankTabActions` 6 条）；`blank-open` 3、`blank-export` 10、`blank-modal-fit` 7/7、`events` 19、`client-modules` 9、`client-build` 16、`hook-bindings` 33、`panes-render`、`theme-scope` 7 → 全 0。
+  - 全套 `test/*.test.mjs`（共 68 个文件）仍只有 `prefix-confirm.test.mjs` 红（既有陈旧断言，未动 sessions）。
+  - `node scripts\build-client.mjs --out client.js` → 0；`node --check client.js` / `node --check index.js` → 0；`src/host/**` 逐个 `node --check` → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 zh=1468 en=1466 localStorage=52 endpoints=97`，无 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 names）；`check-keys` / `check-deps` → 0。
+  - `node scripts\build-host-ui.mjs` → 0（`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；受限沙箱下 spawn EPERM，放行一次后通过）。
+  - 删除 `test/blank-narrow.test.mjs`（它断言的 760px 白纸全屏规则随旧并排一起退役）。
+- 风险 / 未覆盖：
+  - **真机未验**（`client.js` 是装载产物，必须重启 DSH；不承诺 HMR）：①工具栏＋白纸 → 分栏右 pane 出现白纸 tab 且可写；②分栏 `＋ → 白纸`、空章「＋ 白纸」新建；③章列表/右侧栏白纸入口的落点；④白纸 tab 里保存/关 tab/再打开看笔迹；⑤100% 条不显示白纸 tab；⑥≤900px 回落整页后白纸 tab 隐藏、拉宽回来。
+  - 多张旧白纸的章：blank tab 永远取最新一张（spec §2.1），章列表里点旧纸也只会打开最新那张——旧纸仍可导出/删除，但没有「按 id 打开」的入口；需要时另开「历史白纸」。
+  - 「导入白纸」退役后，旧 `placement` 字段仍只读兼容；locale 里 `blankPin*` / `blankBackToPdf` / `blankSplitLabel` 等键保留但已无界面引用（删键属契约变更，未做）。
+  - 分栏里白纸与 PDF 同时开着时的滚动/焦点/窄 pane 观感未目视；白纸 tab 与译文/产物 tab 混排时的宽度未目视。
+  - 白纸 tab 不随 `BLANKS_CHANGED_EVENT` 热刷新（旧 `BlankPane` 也没有此行为）；在别处删掉本章白纸后，已开着的 tab 仍显示旧内容，重开 tab 才刷新。
+- 回退：单 commit 整体 revert（含 `client.js` 重建、测试与删除的 `blank-narrow`）；不迁移、不删任何白纸数据；回退后旧并排/`BlankPicker` 回归，`pdfdesk:edit-blank` 需随 events 表一起恢复。
+- 用户可见：白纸现在开在分栏的右栏里，是一个「白纸」标签；点「＋ 白纸」自动切到分栏并打开它，本章已有白纸就直接用那张；分栏每个栏的「＋」里也能加白纸；原来的「导入白纸」和页面上的白纸卡片都不见了。
+- **CHANGELOG 草稿**：白纸改成阅读器分栏里的一个标签页，点「＋白纸」直接开在右栏，每章一张、打开最近的一张；不再有「导入白纸」和页面上的白纸卡片。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

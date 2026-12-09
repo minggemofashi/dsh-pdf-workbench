@@ -44,12 +44,10 @@ import { h, useRef } from '../../shared/react.js'
       const {
         artifacts,
         backToShelf,
-        blankPane,
         book,
         busy,
         canExport,
         canTranslate,
-        closeBlankPane,
         closeReader,
         creatingKey,
         fitScale,
@@ -106,9 +104,8 @@ import { h, useRef } from '../../shared/react.js'
         const key = layoutKey(reader.bookId, reader.code)
         if (mode === LAYOUT_SPLIT) {
           if (chapter.layout === LAYOUT_SPLIT) return
-          // The old white-paper side-by-side occupies the same screen area;
-          // the split takes it over (the old entry itself is unchanged).
-          closeBlankPane()
+          // The split takes over the whole reader area; the open document goes
+          // into the left pane first (the old blank side-by-side is retired).
           const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
           dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab })
           dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
@@ -131,7 +128,6 @@ import { h, useRef } from '../../shared/react.js'
       const openBilingual = () => {
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
-        closeBlankPane()
         for (const action of bilingualActions(chapter, key)) dispatchWorkspace(action)
         dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
       }
@@ -191,11 +187,9 @@ import { h, useRef } from '../../shared/react.js'
           canTranslate,
           canExport,
           mathMode,
-          blankPane,
           tabStrip,
           viewMenu,
           onBilingual: openBilingual,
-          onCloseBlank: closeBlankPane,
           onEnvRequired: setEnvPrompt,
           onTranslateConfirm: setTranslateAsk,
           onGeneralSession: openGeneralSession,

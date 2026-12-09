@@ -119,6 +119,34 @@ import { BLANK_SPLIT_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys
     }
 
     /**
+     * The store actions that open the chapter's blank sheet as a split tab
+     * (P1.5b, 2026-12-09). A blank tab names the chapter, not one file: the
+     * contract carries no id, and the pane always shows the newest sheet.
+     *
+     * The sheet belongs in the right pane and the chapter switches to the split
+     * layout. A blank tab the left pane is still holding is closed first,
+     * because the store keeps one copy of a content per chapter and would
+     * otherwise focus the left pane instead of opening the right one.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function blankTabActions(chapter, key) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const left = panes[0] ?? { tabs: [], active: 0 }
+      const actions = []
+      const leftBlank = left.tabs.findIndex(tab => tab.kind === 'blank')
+      if (leftBlank >= 0) actions.push({ type: 'closeTab', chapter: key, pane: 0, index: leftBlank })
+      actions.push({ type: 'openTab', chapter: key, pane: 1, tab: { kind: 'blank' } })
+      // The openTab may be a no-op when the right pane already had the blank tab
+      // lit; focusing it anyway makes the sheet the one that receives input.
+      actions.push({ type: 'focusPane', chapter: key, pane: 1 })
+      actions.push({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+      return actions
+    }
+
+    /**
      * One empty pane.
      * @returns {{ tabs: Array<object>, active: number }} the pane.
      */
@@ -439,6 +467,7 @@ export {
   layoutTabId,
   layoutTabOfDocument,
   layoutTabTarget,
+  blankTabActions,
   emptyChapter,
   emptyLayout,
   readLayout,

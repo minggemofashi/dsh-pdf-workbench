@@ -736,20 +736,7 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-viewport[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
 .md-blank-viewport[data-tool="text"], .md-blank-viewport[data-tool="line"], .md-blank-viewport[data-tool="arrow"],
 .md-blank-viewport[data-tool="rect"], .md-blank-viewport[data-tool="diamond"], .md-blank-viewport[data-tool="ellipse"] { cursor: crosshair; }
-/* A pinned sheet on a PDF page is an entry card, not ink: it must sit above
-   the annotation layer and stop the press before a stroke starts underneath. */
-.md-blank-card { position: absolute; z-index: 30; pointer-events: auto; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; box-sizing: border-box; padding: 8px; overflow: hidden; text-align: left; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3)); border-radius: 8px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); cursor: pointer; touch-action: none; }
-.md-blank-card:hover { border-color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
-/* A white sheet on white paper is hard to notice; a faint accent edge and a
-   lifted shadow say "this is a card you can open". */
-.md-blank-card { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-alias-brand-primary)) 45%, var(--pdf-border-strong, var(--dsw-alias-border-l3))); }
-.md-blank-card-dragging { opacity: .92; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
-.md-blank-card-resize { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none; }
-.md-blank-card-resize::after { content: ''; position: absolute; right: 3px; bottom: 3px; width: 6px; height: 6px; border-right: 2px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); border-bottom: 2px solid var(--pdf-accent, var(--dsw-alias-brand-primary)); border-radius: 1px; opacity: .75; }
 .md-blank-close { margin-left: 4px; }
-.md-blank-card-paper { position: relative; flex: 1 1 auto; min-height: 24px; border-radius: 4px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); overflow: hidden; }
-.md-blank-card-thumb { position: absolute; inset: 2px; width: calc(100% - 4px); height: calc(100% - 4px); object-fit: contain; display: block; pointer-events: none; }
-.md-blank-card-title { flex: none; font-size: 11px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-blank-side { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .md-blank-inline { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; padding: 8px; }
 .md-blank-inline .md-blank-body { flex: 1 1 auto; min-height: 0; }
@@ -862,16 +849,9 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 /* The measured reader area (1.5): the single reader and the split both fill it,
    and its width decides whether the split may show at all (<900px → single). */
 .md-reader-area { position: absolute; inset: 0; }
-/* The blank sheet opens beside the PDF, never on top of it: one shell holds the
-   reader and the sheet, and the grip between them shares the width. */
+/* The single reader fills the measured reader area. The blank sheet is a
+   split-pane tab (P1.5b), so this shell no longer hosts a second column. */
 .md-reader-shell { position: absolute; inset: 0; }
-.md-reader-shell[data-blank="open"] .md-reader { right: calc(var(--md-blank-pane, 50%) + 8px); }
-.md-blank-pane { position: absolute; top: 0; right: 0; bottom: 0; width: var(--md-blank-pane, 50%); display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-left: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); }
-.md-blank-pane > .md-blank-inline { flex: 1 1 auto; min-height: 0; }
-/* Shown only by the narrow-window rule below: the sheet has taken the page. */
-.md-blank-back-row { display: none; flex: none; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-blank-grip { position: absolute; top: 0; bottom: 0; right: var(--md-blank-pane, 50%); width: 8px; z-index: 12; cursor: col-resize; touch-action: none; background: transparent; }
-.md-blank-grip:hover, .md-blank-grip:focus-visible { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 22%, transparent); }
 .md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; padding: 8px 16px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 /* The bar is a flex item of the reader, so z-index applies without positioning:
    the edge rail (z 40) spans the whole reader height and must not take the
@@ -1518,12 +1498,6 @@ html[data-platform='darwin'] .md-head { padding-top: calc(var(--dsh-frame-top-cl
   .md-preview { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: min(94%, 460px); margin: 0; padding: 14px 16px 20px 18px; background: var(--dsw-alias-bg-base); border-left: 1px solid var(--dsw-alias-border-l3); }
   .md-preview-backdrop { display: block; position: absolute; inset: 0; z-index: 4; background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent); }
   .md-preview-body { border-radius: 10px; }
-  /* A blank sheet beside a PDF cannot fit this width: the sheet takes the
-     reader's place and the back row/× give the PDF back. */
-  .md-reader-shell[data-blank="open"] .md-reader { display: none; }
-  .md-reader-shell[data-blank="open"] .md-blank-pane { left: 0; width: 100%; border-left: 0; }
-  .md-reader-shell[data-blank="open"] .md-blank-grip { display: none; }
-  .md-reader-shell[data-blank="open"] .md-blank-back-row { display: flex; }
 }
 @container pdfdesk (max-width: 620px) {
   .md-file-meta { display: none; }

@@ -9,7 +9,6 @@
  * @module dsh-pdf-workbench/client/features/blanks/blanks
  */
 
-import React from 'react'
 import { ColorFieldButton, NOTE_SIZES, NoteEditor, inkEraseReach, isMonoInk, penPalette, sameList } from '../ink/controls.js'
 import { InkMarks, NOTE_FONTS, ShapeMark, paperInkColor } from '../ink/marks.js'
 import { ERASER_ICON, annotIcon } from '../reader/icons.js'
@@ -21,8 +20,8 @@ import { KitButton, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { NOTE_FONT_KEY } from '../../shared/storage-keys.js'
-import { blankBounds, blankThumb, exportBlankPng } from './export.js'
-import { BLANKS_CHANGED_EVENT, EDIT_BLANK_EVENT } from '../../shared/events.js'
+import { blankBounds, exportBlankPng } from './export.js'
+import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
 import { blankSideTarget, sideAddress } from '../../shared/side-panel.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { requestDeskOpen } from '../sessions/host.js'
@@ -206,330 +205,6 @@ import { requestDeskOpen } from '../sessions/host.js'
             },
           })
       )
-    }
-
-    /**
-     * The pinned blank-sheet cards on one PDF page. A card is a button, not an
-     * annotation: it never joins the marks or undo stack, and it sits above the
-     * ink layer so clicking it cannot draw underneath.
-     *
-     * **Retired (2026-12-09, boss)**: a sheet is no longer pinned to a page, so
-     * nothing mounts this component any more. It stays exported until the old
-     * blank side-by-side is retired (P1.5b), which deletes it with its CSS.
-     * @param {{ bookId: string, code: string, page: number }} props - the chapter and the page.
-     * @returns {import('react').ReactElement | null} the cards and their fallback editor.
-     */
-    function BlankCards(props) {
-      const [items, setItems] = useState([])
-      const [fallback, setFallback] = useState(null)
-      // Card thumbnails: the list is metadata only, so a pinned card loads its
-      // own marks once and draws a cropped SVG of them.
-      const [previews, setPreviews] = useState({})
-      // Card dragging: `drag` is what the dragged card currently shows (page
-      // fractions), `dragRef` keeps the gesture that survives a re-render.
-      const [drag, setDrag] = useState(null)
-      const dragRef = useRef(null)
-      const listPath = `blanks?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(props.code)}`
-      useEffect(() => {
-        let cancelled = false
-        const load = () => {
-          void request('GET', listPath).then(payload => {
-            if (!cancelled) setItems(Array.isArray(payload.items) ? payload.items : [])
-          }).catch(() => {
-            if (!cancelled) setItems([])
-          })
-        }
-        load()
-        window.addEventListener(BLANKS_CHANGED_EVENT, load)
-        // The reader's New blank button creates a sheet and asks this layer to
-        // open it, because the editor modal lives here (a card click uses the
-        // same path).
-        const openRequested = event => {
-          const detail = event !== null && event !== undefined && event.detail !== null && event.detail !== undefined
-            ? event.detail
-            : null
-          const id = detail !== null && typeof detail.id === 'string' ? detail.id : ''
-          if (id === '') return
-          void request('GET', `${listPath}&id=${encodeURIComponent(id)}`).then(payload => {
-            if (!cancelled && payload.blank !== null && typeof payload.blank === 'object') setFallback(payload.blank)
-          }).catch(() => {})
-        }
-        window.addEventListener(EDIT_BLANK_EVENT, openRequested)
-        return () => {
-          cancelled = true
-          window.removeEventListener(BLANKS_CHANGED_EVENT, load)
-          window.removeEventListener(EDIT_BLANK_EVENT, openRequested)
-        }
-      }, [listPath])
-
-      // One thumbnail source per card on this page. `updatedAt` is part of the
-      // cache key so a saved stroke refreshes the little SVG.
-      useEffect(() => {
-        const shown = items.filter(item => item.placement !== null && item.placement !== undefined
-          && Number(item.placement.page) === Number(props.page))
-        const missing = shown.filter(item => previews[item.id] === undefined || previews[item.id].updatedAt !== item.updatedAt)
-        if (missing.length === 0) return undefined
-        let cancelled = false
-        void Promise.all(missing.map(item => request('GET', `${listPath}&id=${encodeURIComponent(item.id)}`)
-          .then(payload => ({
-            id: item.id,
-            updatedAt: item.updatedAt,
-            elements: payload.blank !== null && payload.blank !== undefined && Array.isArray(payload.blank.elements) ? payload.blank.elements : [],
-          }))
-          .catch(() => ({ id: item.id, updatedAt: item.updatedAt, elements: [] })))).then(loaded => {
-          if (cancelled) return
-          setPreviews(current => {
-            const next = { ...current }
-            for (const row of loaded) next[row.id] = row
-            return next
-          })
-        })
-        return () => { cancelled = true }
-      }, [items, previews, listPath, props.page])
-
-      const cards = items.filter(item => item.placement !== null && item.placement !== undefined
-        && Number(item.placement.page) === Number(props.page))
-      const open = item => {
-        // The sheet opens beside the PDF: the workbench switches to the reader
-        // (leaving any conversation page) and puts the editor in its right
-        // column. The card's page is the one the sheet is pinned to.
-        const pinned = Number(item.placement === null || item.placement === undefined ? 0 : item.placement.page)
-        requestDeskOpen(props.bookId, props.code, pinned > 0 ? pinned : Number(props.page) || 1, item.id)
-      }
-      if (cards.length === 0 && fallback === null) return null
-      // A pinned card can be dragged and resized: the placement is a fraction of
-      // the page, so the pointer delta is divided by the overlay's own size. The
-      // move is written back on release (one request per drag, not per frame); a
-      // press that never moved still opens the sheet. Cards are deliberately not
-      // clamped to the paper: the annotation plane extends past the page and a
-      // sheet is allowed to sit in the margin.
-      const dragState = drag
-      const clamp = (value, low, high) => Math.min(high, Math.max(low, value))
-      const beginDrag = (item, event, mode) => {
-        // Only the primary button drags. A right-click removes the card, and
-        // without this guard its pointerdown/pointerup pair would also count as
-        // a click-without-drag and open the sheet on the way out.
-        if (event.button !== 0) return
-        event.stopPropagation()
-        event.preventDefault()
-        try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* capture is a nicety */ }
-        const overlay = event.currentTarget.closest('.md-annot') ?? event.currentTarget.parentElement
-        const rect = overlay === null || overlay === undefined ? null : overlay.getBoundingClientRect()
-        if (rect === null || rect.width <= 0 || rect.height <= 0) return
-        dragRef.current = { item, mode, startX: event.clientX, startY: event.clientY, rect, overlay, moved: false }
-      }
-      const moveDrag = event => {
-        const current = dragRef.current
-        if (current === null) return
-        // Measure the sheet again on every move: a scrollbar appearing, the pane
-        // being resized or the page being re-fitted can move it under the card,
-        // and a stale rect made the card chase the page (the "flicker" when a
-        // card is dragged past the paper edge).
-        const fresh = current.overlay !== null && current.overlay !== undefined
-          && typeof current.overlay.getBoundingClientRect === 'function'
-          ? current.overlay.getBoundingClientRect()
-          : current.rect
-        if (fresh.width <= 0 || fresh.height <= 0) return
-        const dx = (event.clientX - current.startX) / fresh.width
-        const dy = (event.clientY - current.startY) / fresh.height
-        if (current.moved !== true
-          && Math.abs(event.clientX - current.startX) < 3
-          && Math.abs(event.clientY - current.startY) < 3) return
-        current.moved = true
-        const placement = current.item.placement
-        if (current.mode === 'resize') {
-          // Damped: a full 1:1 delta felt twitchy in the narrow column, so the
-          // card grows at 60% of the pointer movement.
-          const gain = 0.6
-          setDrag({
-            id: current.item.id,
-            x: placement.x,
-            y: placement.y,
-            w: clamp(placement.w + dx * gain, 0.06, 1.6),
-            h: clamp(placement.h + dy * gain, 0.06, 1.6),
-          })
-        } else {
-          setDrag({
-            id: current.item.id,
-            x: clamp(placement.x + dx, -0.6, 1.4),
-            y: clamp(placement.y + dy, -0.4, 1.4),
-            w: placement.w,
-            h: placement.h,
-          })
-        }
-        event.stopPropagation()
-      }
-      const endDrag = event => {
-        const current = dragRef.current
-        if (current === null) return
-        dragRef.current = null
-        const shown = drag
-        setDrag(null)
-        event.stopPropagation()
-        if (current.moved !== true || shown === null) {
-          open(current.item)
-          return
-        }
-        void request('PUT', 'blanks', {
-          book: props.bookId,
-          code: props.code,
-          id: current.item.id,
-          placement: { ...current.item.placement, x: shown.x, y: shown.y, w: shown.w, h: shown.h },
-        }).then(() => {
-          window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
-        }).catch(() => { /* the card snaps back to its stored spot */ })
-      }
-      const cancelDrag = event => {
-        dragRef.current = null
-        setDrag(null)
-        event.stopPropagation()
-      }
-      // Right-click takes the sheet off this page but keeps the sheet: the
-      // strokes are the reader's work, and the reading toolbar's 导入白纸 puts it
-      // back. Deleting a sheet stays in the chapter's blank list, where it is an
-      // explicit × beside the title.
-      const unpin = item => {
-        void request('PUT', 'blanks', {
-          book: props.bookId,
-          code: props.code,
-          id: item.id,
-          placement: null,
-        }).then(() => {
-          window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
-        }).catch(() => { /* the card stays where it is */ })
-      }
-      return h(React.Fragment, null,
-        cards.map(item => {
-          const live = dragState !== null && dragState.id === item.id ? dragState : item.placement
-          const preview = previews[item.id]
-          const thumb = preview !== undefined ? blankThumb(preview.elements, BLANK_UNIT) : ''
-          return h('button', {
-            key: item.id,
-            type: 'button',
-            className: dragState !== null && dragState.id === item.id ? 'md-blank-card md-blank-card-dragging' : 'md-blank-card',
-            title: `${item.title === '' ? format('blankTitle') : item.title} · ${format('blankCardHint')}`,
-            'aria-label': `${format('blankOpen')}：${item.title === '' ? format('blankTitle') : item.title}`,
-            style: {
-              left: `${live.x * 100}%`,
-              top: `${live.y * 100}%`,
-              width: `${live.w * 100}%`,
-              height: `${live.h * 100}%`,
-            },
-            onPointerDown: event => beginDrag(item, event, 'move'),
-            onPointerMove: moveDrag,
-            onPointerUp: endDrag,
-            onPointerCancel: cancelDrag,
-            onContextMenu: event => {
-              event.preventDefault()
-              event.stopPropagation()
-              unpin(item)
-            },
-            onDoubleClick: event => event.stopPropagation(),
-          },
-            h('span', { className: 'md-blank-card-paper', 'aria-hidden': true },
-              thumb === ''
-                ? null
-                : h('img', {
-                  className: 'md-blank-card-thumb',
-                  src: thumb,
-                  alt: '',
-                  draggable: false,
-                })),
-            h('span', { className: 'md-blank-card-title' }, item.title === '' ? format('blankTitle') : item.title),
-            h('span', {
-              className: 'md-blank-card-resize',
-              'aria-hidden': true,
-              onPointerDown: event => beginDrag(item, event, 'resize'),
-              onPointerMove: moveDrag,
-              onPointerUp: endDrag,
-              onPointerCancel: cancelDrag,
-            }))
-        }),
-        fallback === null
-          ? null
-          : h(BlankView, {
-            blank: fallback,
-            bookId: props.bookId,
-            code: props.code,
-            onClose: () => setFallback(null),
-          }))
-    }
-
-    /**
-     * Pick one sheet from this chapter's pile and pin it to the page being read.
-     *
-     * The reading toolbar used to pin "the newest unpinned sheet, or a freshly
-     * created one", which put an arbitrary sheet on the page and made the choice
-     * invisible: after a right-click takes a card away there was no way to say
-     * *which* sheet comes back. This dialog is that choice.
-     * @param {{ bookId: string, code: string, page: number, onClose: Function, onPicked: Function }} props - the chapter, the page and the callbacks.
-     * @returns {import('react').ReactElement} the dialog.
-     */
-    function BlankPicker(props) {
-      const [items, setItems] = useState(null)
-      const [error, setError] = useState('')
-      const [busy, setBusy] = useState('')
-      const listPath = `blanks?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(props.code)}`
-      useEffect(() => {
-        let cancelled = false
-        void request('GET', listPath).then(payload => {
-          if (cancelled) return
-          setItems(Array.isArray(payload.items) ? payload.items : [])
-        }).catch(reason => {
-          if (cancelled) return
-          setItems([])
-          setError(errorText(reason))
-        })
-        return () => { cancelled = true }
-      }, [listPath])
-      const label = item => (item.title === '' ? format('blankCardName', { time: formatTime(item.createdAt) }) : item.title)
-      const pin = item => {
-        if (busy !== '') return
-        setBusy(item.id)
-        setError('')
-        void request('PUT', 'blanks', {
-          book: props.bookId,
-          code: props.code,
-          id: item.id,
-          // The same placement the chapter's blank list sends: one default spot
-          // per page, draggable afterwards.
-          placement: { page: props.page, x: 0.62, y: 0.12, w: 0.26, h: 0.36 },
-        }).then(() => {
-          window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
-          if (typeof props.onPicked === 'function') props.onPicked(item)
-        }).catch(reason => {
-          setBusy('')
-          setError(`${format('blankPlaceFailed')}${errorText(reason)}`)
-        })
-      }
-      return h(KitModal, {
-        title: format('blankPinButton'),
-        onClose: props.onClose,
-      },
-        h('p', { className: 'md-session-state' }, format('blankImportHint', { page: props.page })),
-        error === '' ? null : h(NoticeBar, { className: 'md-alert md-alert-inline', role: 'alert', resetKey: error },
-          h('span', { className: 'md-alert-text' }, error)),
-        items === null
-          ? h('p', { className: 'md-session-state' }, format('loading'))
-          : items.length === 0
-            ? h('p', { className: 'md-session-state' }, format('blanksEmpty'))
-            : h('ul', { className: 'md-session-list md-blank-list', style: { maxHeight: '46vh', overflowY: 'auto' } },
-              items.map(item => {
-                const pinned = item.placement !== null && item.placement !== undefined
-                return h('li', { key: item.id, className: 'md-session-row' },
-                  h(KitButton, {
-                    type: 'button',
-                    className: 'md-session',
-                    title: format('blankPinHint', { page: props.page }),
-                    'aria-label': `${format('blankPinButton')}：${label(item)}`,
-                    disabled: busy !== '' && busy !== item.id,
-                    onClick: () => pin(item),
-                  },
-                    h('span', { className: 'md-session-name' }, label(item)),
-                    h('span', { className: 'md-session-time', 'aria-hidden': true },
-                      pinned ? format('blankPinned', { page: item.placement.page }) : format('blankNotPinned'))
-                  ))
-              })))
     }
 
     /**
@@ -1264,31 +939,91 @@ import { requestDeskOpen } from '../sessions/host.js'
     }
 
     /**
-     * The blank-sheet pane beside the PDF: loads one sheet and renders the
-     * editor inline. The reader owns the split, so this is only the loader.
-     * @param {{ bookId: string, code: string, id: string, onClose?: Function }} props - the sheet and its chapter.
-     * @returns {import('react').ReactElement} the editor, or a loading/error row.
+     * The chapter's blank sheet as a split-pane tab (P1.5b, 2026-12-09).
+     *
+     * One sheet per chapter, so the tab carries no id: this loader always shows
+     * the newest sheet the Host lists. A chapter with no sheet yet shows one
+     * 新建 button instead of an editor.
+     * @param {{ bookId: string, code: string, onClose?: Function }} props - the chapter and how to close its tab.
+     * @returns {import('react').ReactElement} the editor, an empty state, or a loading/error row.
      */
     function BlankPane(props) {
       const [blank, setBlank] = useState(null)
+      const [loaded, setLoaded] = useState(false)
+      // Whether the chapter has a sheet at all: a failed fetch of an existing
+      // sheet may not offer 新建, or the chapter would grow a second one.
+      const [hasSheet, setHasSheet] = useState(false)
       const [error, setError] = useState('')
+      const [creating, setCreating] = useState(false)
+      const listPath = `blanks?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(props.code)}`
       useEffect(() => {
         let cancelled = false
-        setBlank(null)
-        setError('')
-        void request('GET', `blanks?book=${encodeURIComponent(props.bookId)}&code=${encodeURIComponent(props.code)}&id=${encodeURIComponent(props.id)}`)
-          .then(payload => {
+        const load = async () => {
+          setBlank(null)
+          setLoaded(false)
+          setHasSheet(false)
+          setError('')
+          try {
+            const listed = await request('GET', listPath)
+            const items = Array.isArray(listed.items) ? listed.items : []
+            const latest = items[0]
+            const id = latest !== null && latest !== undefined && typeof latest.id === 'string' ? latest.id : ''
             if (cancelled) return
-            if (payload.blank !== null && payload.blank !== undefined && typeof payload.blank === 'object') setBlank(payload.blank)
-            else setError(format('blankLoadFailed'))
-          })
-          .catch(reason => {
-            if (!cancelled) setError(`${format('blankLoadFailed')}：${errorText(reason)}`)
-          })
+            setHasSheet(id !== '')
+            if (id !== '') {
+              const payload = await request('GET', `${listPath}&id=${encodeURIComponent(id)}`)
+              if (cancelled) return
+              if (payload.blank !== null && typeof payload.blank === 'object') setBlank(payload.blank)
+              else setError(format('blankLoadFailed'))
+            }
+            if (!cancelled) setLoaded(true)
+          } catch (reason) {
+            if (cancelled) return
+            setLoaded(true)
+            setError(`${format('blankLoadFailed')}：${errorText(reason)}`)
+          }
+        }
+        void load()
         return () => { cancelled = true }
-      }, [props.bookId, props.code, props.id])
+      }, [listPath])
+      const create = async () => {
+        if (creating) return
+        setCreating(true)
+        setError('')
+        try {
+          const payload = await request('POST', 'blanks', { book: props.bookId, code: props.code })
+          if (payload.blank !== null && payload.blank !== undefined && typeof payload.blank === 'object') {
+            setHasSheet(true)
+            setBlank(payload.blank)
+            window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
+          } else {
+            setError(format('blankLoadFailed'))
+          }
+        } catch (reason) {
+          setError(`${format('blankCreateFailed')}${errorText(reason)}`)
+        } finally {
+          setCreating(false)
+        }
+      }
+      if (!loaded) {
+        return h('div', { className: 'md-reader-state', role: 'status' }, format('loading'))
+      }
       if (blank === null) {
-        return h('div', { className: 'md-reader-state', role: error === '' ? 'status' : 'alert' }, error === '' ? format('loading') : error)
+        // An existing sheet that failed to load keeps its error and offers no
+        // second sheet; only a chapter with no sheet at all gets 新建.
+        if (hasSheet) {
+          return h('div', { className: 'md-reader-state', role: 'alert' }, error === '' ? format('blankLoadFailed') : error)
+        }
+        return h('div', { className: 'md-pane-empty' },
+          error === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, error),
+          h('button', {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            disabled: creating,
+            title: format('blankNewHint'),
+            onClick: () => { void create() },
+          }, creating ? format('creating') : `＋ ${format('blankNew')}`),
+          error === '' ? h('span', { className: 'md-pane-empty-hint' }, format('blanksEmpty')) : null)
       }
       return h(BlankView, {
         blank,
@@ -1488,9 +1223,7 @@ import { requestDeskOpen } from '../sessions/host.js'
 export {
   BLANK_HISTORY_LIMIT,
   ChapterBlanks,
-  BlankCards,
   BlankPane,
-  BlankPicker,
   BlankSideTitle,
   BlankSideView,
   BlankView,

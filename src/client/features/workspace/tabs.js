@@ -47,9 +47,37 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
     }
 
     /**
+     * The tab a strip should light after the active one closes when some tabs
+     * cannot be shown in the single layout (`blank`, `chat`): the reducer's
+     * choice when it can be shown, otherwise the nearest showable tab to its
+     * right, then the nearest to its left.
+     * @param {Array<object>} tabs - the pane's tabs.
+     * @param {number} active - the index the reducer chose.
+     * @param {Function} showable - whether one tab can be shown here.
+     * @returns {number} the index, or -1 when none can be shown.
+     */
+    function showableIndex(tabs, active, showable) {
+      if (!Array.isArray(tabs) || tabs.length === 0) return -1
+      const wanted = Math.min(Math.max(0, Number.isInteger(active) ? active : 0), tabs.length - 1)
+      if (showable(tabs[wanted])) return wanted
+      for (let index = wanted + 1; index < tabs.length; index += 1) {
+        if (showable(tabs[index])) return index
+      }
+      for (let index = wanted - 1; index >= 0; index -= 1) {
+        if (showable(tabs[index])) return index
+      }
+      return -1
+    }
+
+    /**
      * The tab strip under the reader's top bar: one entry per open document of
      * the focused pane, with the active one lit. Clicking a tab opens that
      * document; `×` closes it. Closing the last tab leaves the reader.
+     *
+     * Only tabs with a reader target are shown: `blank` and `chat` describe
+     * split-pane content (P1.5b/P2), and the single layout has no place for
+     * them. They stay in the stored record, so entering the split brings them
+     * back.
      * @param {{
      *   bookId: string, code: string, title: string, bookTitle: string,
      *   name: string, variant: string, page: number,
@@ -85,6 +113,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         title: props.title,
         bookTitle: props.bookTitle,
       }
+      // A blank/chat tab has no reader target, so the single layout cannot show
+      // it; it stays stored for the split (P1.5b).
+      const showable = tab => layoutTabTarget(tab, base) !== null
+      const shown = pane.tabs
+        .map((tab, index) => ({ tab, index }))
+        .filter(entry => showable(entry.tab))
+      const shownActive = pane.tabs[pane.active] === undefined || !showable(pane.tabs[pane.active]) ? -1 : pane.active
       // Rebuild the callbacks when the chapter or the open document changes,
       // not on every render: the strip is a child of the scrolling reader.
       const identity = `${props.bookId}|${props.code}|${props.title}|${props.bookTitle}`
@@ -113,11 +148,12 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         // The reducer already picked the neighbour; open whatever is lit now.
         const after = chapterLayout(getWorkspace(), key)
         const nextPane = after.panes[paneIndex]
-        const nextTab = nextPane.tabs[nextPane.active]
-        if (nextTab === undefined) {
+        const nextIndex = showableIndex(nextPane.tabs, nextPane.active, showable)
+        if (nextIndex < 0) {
           if (typeof props.onCloseReader === 'function') props.onCloseReader()
           return
         }
+        const nextTab = nextPane.tabs[nextIndex]
         const target = layoutTabTarget(nextTab, base)
         if (target === null) {
           // A kind this slice cannot show (blank/chat are P1/P3): leaving the
@@ -130,11 +166,11 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         if (typeof saved === 'number' && saved > 0) target.page = saved
         props.onOpen(target)
       }, [identity, key, pane, paneIndex])
-      if (pane.tabs.length === 0) return null
+      if (shown.length === 0) return null
       return h('div', { className: 'md-workspace-tabs', role: 'tablist', 'aria-label': format('workspaceTabs') },
-        pane.tabs.map((tab, index) => {
+        shown.map(({ tab, index }) => {
           const label = tabLabel(tab, props.title)
-          const active = index === pane.active
+          const active = index === shownActive
           return h('div', { key: layoutTabId(tab), className: 'md-workspace-tab', 'data-on': active ? 'true' : 'false' },
             h('button', {
               type: 'button',
@@ -230,6 +266,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 export {
   useChapterLayout,
   tabLabel,
+  showableIndex,
   WorkspaceTabs,
   ViewMenu,
 }

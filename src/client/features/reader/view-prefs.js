@@ -6,38 +6,7 @@
 
 import { deskStatus } from '../../shared/desk.js'
 import { useEffect, useState } from '../../shared/react.js'
-import { BLANK_SPLIT_KEY, WIDTH_PREFIX } from '../../shared/storage-keys.js'
-
-    /** The blank pane's share of the split, kept between 25% and 75%. */
-    const BLANK_SPLIT_DEFAULT = 0.5
-
-    /**
-     * The blank pane's share of the reader's width (0.25..0.75).
-     * @returns {number} the stored ratio, or 0.5 when never set.
-     */
-    function readBlankSplit() {
-      try {
-        const raw = window.localStorage.getItem(BLANK_SPLIT_KEY)
-        const ratio = Number(raw)
-        if (!Number.isFinite(ratio) || ratio < 0.25 || ratio > 0.75) return BLANK_SPLIT_DEFAULT
-        return ratio
-      } catch {
-        return BLANK_SPLIT_DEFAULT
-      }
-    }
-
-    /**
-     * Remember the blank pane's share.
-     * @param {number} ratio - 0.25..0.75.
-     * @returns {void}
-     */
-    function writeBlankSplit(ratio) {
-      try {
-        window.localStorage.setItem(BLANK_SPLIT_KEY, String(ratio))
-      } catch {
-        // storage unavailable: the split keeps its session value
-      }
-    }
+import { WIDTH_PREFIX } from '../../shared/storage-keys.js'
 
     /**
      * The page width one book was last read at. `scale: null` means "fit the
@@ -129,8 +98,6 @@ export {
   useNarrow,
   readBookScale,
   writeBookScale,
-  readBlankSplit,
-  writeBlankSplit,
   READER_ACTIONS,
   useDeskStatus,
 }

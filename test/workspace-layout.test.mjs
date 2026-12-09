@@ -21,6 +21,7 @@ import {
   RATIO_MAX,
   RATIO_MIN,
   WORKSPACE_VERSION,
+  blankTabActions,
   chapterLayout,
   clampRatio,
   dispatchWorkspace,
@@ -149,6 +150,27 @@ const closeLast = reduceWorkspace(middle, { type: 'closeTab', chapter: key, pane
 ok('closing the active last tab lights the previous one', closeLast.chapters[key].panes[0].active === 1 && closeLast.chapters[key].panes[0].tabs.length === 2, closeLast.chapters[key].panes[0])
 ok('an unknown action is a no-op', reduceWorkspace(openNote, { type: 'explode', chapter: key }) === openNote, true)
 ok('an action without a chapter is a no-op', reduceWorkspace(openNote, { type: 'openTab', chapter: '', pane: 0, tab: { kind: 'reader' } }) === openNote, true)
+
+/* ---------------------------------------------------- blank tab actions -- */
+const blankPreset = blankTabActions(split.chapters[key], key)
+ok('the blank preset opens the sheet in the right pane',
+  blankPreset.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.kind === 'blank'), blankPreset)
+ok('the blank preset focuses the right pane',
+  blankPreset.some(action => action.type === 'focusPane' && action.pane === 1), blankPreset)
+ok('the blank preset switches the chapter to split',
+  blankPreset.some(action => action.type === 'setLayout' && action.layout === LAYOUT_SPLIT), blankPreset)
+ok('a blank preset without a chapter key is a no-op', blankTabActions(split.chapters[key], '').length === 0, true)
+const withLeftBlank = reduceWorkspace(empty, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'blank' } })
+const leftBlankActions = blankTabActions(withLeftBlank.chapters[key], key)
+ok('a blank tab the left pane holds is closed first',
+  leftBlankActions[0].type === 'closeTab' && leftBlankActions[0].pane === 0, leftBlankActions)
+let moved = withLeftBlank
+for (const action of leftBlankActions) moved = reduceWorkspace(moved, action)
+ok('the sheet ends up only in the right pane',
+  moved.chapters[key].panes[0].tabs.every(tab => tab.kind !== 'blank')
+  && moved.chapters[key].panes[1].tabs.filter(tab => tab.kind === 'blank').length === 1
+  && moved.chapters[key].focus === 1,
+  moved.chapters[key])
 
 /* ----------------------------------------------------------- validation -- */
 ok('null reads as the empty layout', JSON.stringify(readLayout(null)) === JSON.stringify(emptyLayout()), readLayout(null))
