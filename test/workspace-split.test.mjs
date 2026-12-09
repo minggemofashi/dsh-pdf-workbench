@@ -352,6 +352,26 @@ ok('the stylesheet styles the product toggle without a new colour literal',
   /\.md-pane-menu-toggle \{/u.test(themeText) && /\.md-pane-menu-caret \{/u.test(themeText)
   && !/\.md-pane-menu-title \{/u.test(themeText), true)
 
+/* ------------------------------------ the pane chrome (P1.5b 收尾，第二轮) -- */
+// The focused pane reads as a neutral surface (Edge-like tab) instead of an
+// accent-blue block (boss 22:2x), and the pane toolbar follows the right
+// column's global hide preference with the same ⋯ way back.
+ok('the focused tab is a neutral surface, not an accent',
+  /\.md-workspace-tab\[data-on='true'\] \{ border-color: var\(--pdf-border, var\(--dsw-alias-border-l2\)\); background: var\(--pdf-bg-sub, var\(--dsw-alias-bg-layer-1\)\); \}/u.test(themeText), true)
+ok('the focused pane marks itself with a neutral edge',
+  /\.md-split-pane\[data-focus='true'\] \.md-split-tabs \{ box-shadow: inset 0 2px 0 var\(--pdf-border-strong, var\(--dsw-alias-border-l3\)\); \}/u.test(themeText), true)
+ok('a pane toolbar follows the right column preference',
+  /const hideTools = toolsHidden\b/u.test(sideText), true)
+ok('a hidden pane toolbar keeps the ⋯ way back',
+  /hideTools[\s\S]{0,400}md-side-handle/u.test(sideText), true)
+ok('a pane opens the same menu on right-click', /onContextMenu: openSideMenu/u.test(sideText), true)
+ok('a pane menu drops chapter-only rows',
+  /item\.id === 'sessions'\) return mathMode && !paneMode/u.test(sideText)
+  && /paneMode && item\.id === 'desk'\) return false/u.test(sideText)
+  && /paneReadOnly && item\.id === 'tools'\) return false/u.test(sideText), true)
+ok('a pane menu offers no column close row',
+  /item\.id === 'preview'[\s\S]{0,160}child\.id !== 'close'/u.test(sideText), true)
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`WORKSPACE SPLIT FAILED (${failures})`)

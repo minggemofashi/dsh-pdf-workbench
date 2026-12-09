@@ -1948,9 +1948,23 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               },
             ],
           },
-        ].filter(item => mathMode || item.id !== 'sessions')
+        ]
+          // A pane is a document viewer, not the chapter's column: its menu
+          // must not offer chapter conversations, 在桌面打开 (that opens the
+          // chapter PDF, not the pane's document) or closing the column's tab
+          // (the pane's tab strip closes it). A produced PDF draws no ink, so
+          // its menu keeps no tools either.
+          .filter(item => {
+            if (item.id === 'sessions') return mathMode && !paneMode
+            if (paneMode && item.id === 'desk') return false
+            if (paneReadOnly && item.id === 'tools') return false
+            return true
+          })
+          .map(item => (paneMode && item.id === 'preview'
+            ? { ...item, children: item.children.filter(child => child.id !== 'close') }
+            : item))
         // The action bodies read `menuState`, so only the constructors matter.
-      }, [fitToColumn, goPage, mathMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
+      }, [fitToColumn, goPage, mathMode, paneMode, paneReadOnly, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
 
       const openSideMenu = useCallback(event => {
         if (event !== null && event !== undefined) {
@@ -2105,9 +2119,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               }),
             })
 
-      // A pane always keeps its own toolbar: the column's hide preference is
-      // about the right column, and a pane without a toolbar cannot turn pages.
-      const hideTools = toolsHidden && !paneMode
+      // A split pane follows the right column's toolbar preference (P1.5b 收尾):
+      // hiding is about looks, not about one surface, and the pane keeps the ⋯
+      // menu as its way back.
+      const hideTools = toolsHidden
 
       return h(PaperInvertProvider, { value: inverted }, h('div', {
         className: 'md-side',
@@ -2117,7 +2132,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         'data-toolbar': hideTools ? 'hidden' : 'shown',
         'data-paper': inverted ? 'invert' : undefined,
         'data-enh': enhActive(sideEnhance) ? sideEnhance : undefined,
-        onContextMenu: paneMode ? undefined : openSideMenu,
+        onContextMenu: openSideMenu,
       },
         h(EnhanceDefs, { key: 'enh-defs' }),
         hideTools

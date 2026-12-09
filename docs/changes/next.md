@@ -1008,6 +1008,28 @@
 - 用户可见：`＋` 菜单不再被一长串产物撑开，点「本章产物」才展开；分栏里的白纸工具栏不再重复一个 ×。
 - **CHANGELOG 草稿**：分栏 `＋` 菜单的「本章产物」改为默认折叠、点开才列出；白纸分栏 tab 去掉了多余的关闭按钮。
 
+## T-20261209-33 · 聚焦高亮改中性灰 + 分栏 pane 工具栏跟随右侧栏隐藏逻辑（boss 22:2x）
+
+- 入口：`src/client/app/theme.js`（`.md-workspace-tab[data-on='true']`、`.md-split-pane[data-focus='true'] .md-split-tabs`）；`src/client/features/reader/side.js`（`hideTools`、pane 的 `onContextMenu`、`menuActions` 的 pane 过滤）
+- 原因：boss 22:2x —— ①活动 tab 与聚焦 pane 的纯蓝高亮太显眼，改成像 Edge 标签那样的灰；②分栏的工具栏也要能隐藏、跟主栏（右侧栏）的逻辑一致。
+- 行为：
+  - 活动 tab：蓝边 + 10% 蓝底 → `--pdf-border` 描边 + `--pdf-bg-sub` 浅灰底；100% 与分栏共用同一规则（都变灰）。
+  - 聚焦 pane：tab 条顶部 2px 蓝线 → `--pdf-border-strong` 中性线。
+  - 分栏 pane 的工具栏复用右侧栏的全局偏好 `pdfdesk:side-toolbar`：隐藏时 pane 不再强制显示工具条，各自出现 ⋯ 手柄，点开同一套菜单（菜单里「显示工具条」可恢复）；pane 里右键也能打开该菜单（此前 pane 右键被禁用）。
+  - pane 菜单按场景裁剪：分栏里不出现「会话」「在桌面打开」「关闭右侧栏 tab」，产物 pane（只读）不出现画笔记工具组；其余翻页/缩放/模式/纸张/增强/重载/工具条开关照旧。
+- 契约：无新增/删除 locale 键、路由、事件、存储键；未新增 localStorage 键（复用 `pdfdesk:side-toolbar`）。`arch-snapshot` 计数不变。
+- 验证：
+  - `workspace-split` → 0（**104**，新增 7 条：活动 tab 中性色、聚焦 pane 中性线、pane 跟随全局偏好、⋯ 手柄、右键菜单、pane 菜单裁剪、无右侧栏关闭行）
+  - `client-build` 16、`client-modules` 9、`workspace-layout` 96、`theme-scope` 7、`hook-bindings` 33、`panes-render`、`reader-note` 16、`side-jump`、`question-document-scope`、`ink-document-scope`、`blank-open` 3、`blank-export` 10、`blank-modal-fit` 7、`events` 19、`empty-shelf` → 均 0
+  - `arch-snapshot` → 0；`node scripts\build-client.mjs --out client.js` → 0（1792.1 → **1792.4 KB**）；`node --check client.js` → 0
+- 风险 / 未覆盖：
+  - **真机未验**（客户端改动要重启 DSH）：灰高亮在浅色/深色下的观感；隐藏工具条后 ⋯ 手柄能否在 pane 里点开菜单；pane 右键菜单是否与指针手势冲突。
+  - 隐藏偏好是全局的：在分栏里隐藏会同时隐藏右侧栏的工具栏（同一偏好，符合「跟随主栏」）；如果希望分开，另开一片。
+  - 视图下拉里选中半区的蓝框（③）按拍板未改。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）。
+- 用户可见：分栏的活动 tab 与聚焦标记不再是一块蓝色，而是浅灰；分栏里也能像右侧栏一样隐藏工具条，隐藏后点 ⋯ 找回。
+- **CHANGELOG 草稿**：分栏导航改用中性的灰色选中态；分栏的工具栏可以隐藏，跟随右侧栏的同一个开关。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
