@@ -6,7 +6,7 @@
 
 import { ReaderView } from '../../features/reader/reader.js'
 import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, dispatchWorkspace, layoutKey, layoutTabOfDocument } from '../../features/workspace/layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, dispatchWorkspace, layoutKey, layoutTabOfDocument, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { format } from '../../shared/locale.js'
 import { h, useRef } from '../../shared/react.js'
@@ -93,31 +93,20 @@ import { h, useRef } from '../../shared/react.js'
       const tooNarrow = useTooNarrow(areaRef)
 
       /**
-       * The `视图` pick. Entering the split first writes the open document into
-       * the left pane (the split only stores descriptions); leaving it is the
-       * split's own hand-over, which knows the focused pane's page. The split
-       * thumbnail has one region per pane, so `pane` says which half was
-       * clicked: switching from 100% focuses that pane; inside the split it only
-       * moves the focus.
+       * The `视图` pick. The split picture's halves are placement targets: the
+       * document the reader is showing goes into the clicked pane (the split
+       * used to put it on the left and only move the focus). One store action
+       * list does both the 100% → split move and the split-internal move.
        * @param {'single'|'split'} mode - the layout picked.
-       * @param {number} [pane] - the pane half of the split thumbnail (0 or 1).
+       * @param {number} [pane] - the pane half of the split picture (0 or 1).
        * @returns {void}
        */
       const switchView = (mode, pane) => {
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
-        const focusPane = pane === 0 || pane === 1 ? pane : -1
         if (mode === LAYOUT_SPLIT) {
-          if (chapter.layout === LAYOUT_SPLIT) {
-            if (focusPane >= 0) dispatchWorkspace({ type: 'focusPane', chapter: key, pane: focusPane })
-            return
-          }
-          // The split takes over the whole reader area; the open document goes
-          // into the left pane first (the old blank side-by-side is retired).
           const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
-          dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab })
-          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
-          if (focusPane >= 0) dispatchWorkspace({ type: 'focusPane', chapter: key, pane: focusPane })
+          for (const action of placeTabActions(chapter, key, tab, pane)) dispatchWorkspace(action)
           return
         }
         if (chapter.layout === LAYOUT_SINGLE) return

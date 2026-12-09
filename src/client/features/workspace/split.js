@@ -34,6 +34,7 @@ import {
   layoutTabId,
   layoutTabOfDocument,
   layoutTabTarget,
+  placeTabActions,
 } from './layout.js'
 import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
@@ -583,8 +584,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 exit()
                 return
               }
-              // Already split: the thumbnail's halves only move the focus.
-              if (pane === 0 || pane === 1) focus(pane)
+              if (pane !== 0 && pane !== 1) return
+              // The split picture is a placement control: the focused pane's
+              // active document moves to the clicked half. The store keeps one
+              // copy per content, so the old pane loses it.
+              const source = chapter.panes[chapter.focus === 1 ? 1 : 0]
+              const tab = source === undefined ? undefined : source.tabs[source.active]
+              for (const action of placeTabActions(chapter, key, tab, pane)) dispatchWorkspace(action)
             },
           })),
         h('div', {

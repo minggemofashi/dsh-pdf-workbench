@@ -222,7 +222,9 @@ ok('a pane holding only hidden tabs has no strip target',
 /* ------------------------------------------------------------- the seams -- */
 ok('the reader pane mounts the split workspace', /import \{ SplitWorkspace/u.test(paneText), paneText.slice(0, 200))
 ok('the reader pane picks the layout from the chapter record', /chapter\.layout === LAYOUT_SPLIT/u.test(paneText), true)
-ok('entering the split keeps the open document', /const tab = layoutTabOfDocument\(\{ name: reader\.name, variant: reader\.variant \}\)/u.test(paneText) && /type: 'openTab', chapter: key, pane: 0, tab \}/u.test(paneText), true)
+ok('entering the split places the open document',
+  /const tab = layoutTabOfDocument\(\{ name: reader\.name, variant: reader\.variant \}\)/u.test(paneText)
+  && /placeTabActions\(chapter, key, tab, pane\)/u.test(paneText), true)
 ok('entering the split no longer closes a beside-the-PDF sheet',
   !/closeBlankPane/u.test(paneText) && !/blankPane/u.test(paneText), true)
 ok('leaving the split hands the reader its target', /onExit: exitSplit/u.test(paneText) && /if \(target !== null\) openReader\(target\)/u.test(paneText), true)
@@ -258,12 +260,15 @@ ok('the view switch is two pictures with three click targets',
   && /half\(0, 'workspaceViewSplitLeft'\)/u.test(tabsText)
   && /half\(1, 'workspaceViewSplitRight'\)/u.test(tabsText)
   && /md-view-figure-split/u.test(tabsText), true)
-ok('a split half selects and focuses that pane',
+ok('a split half places the document in that pane',
   /pick\(LAYOUT_SPLIT, pane\)/u.test(tabsText)
-  && /type: 'focusPane', chapter: key, pane/u.test(tabsText), true)
-ok('the split bar focuses the clicked pane', /if \(pane === 0 \|\| pane === 1\) focus\(pane\)/u.test(splitText), true)
-ok('the 100% view switch focuses the clicked pane',
-  /const switchView = \(mode, pane\) =>/u.test(paneText) && /pane: focusPane/u.test(paneText), true)
+  && /placeTabActions\(chapter, key, tab, pane\)/u.test(splitText)
+  && /placeTabActions\(chapter, key, tab, pane\)/u.test(paneText), true)
+ok('the split bar moves the focused tab to the clicked half',
+  /const source = chapter\.panes\[chapter\.focus === 1 \? 1 : 0\]/u.test(splitText), true)
+ok('the chapter page always enters in the single layout',
+  /chapterLayout\(getWorkspace\(\), key\)\.layout === LAYOUT_SPLIT/u.test(navigationText)
+  && /type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE/u.test(navigationText), true)
 
 /* ------------------------------------------------- blank tab (P1.5b) seams -- */
 ok('a blank tab renders the sheet editor instead of a viewer',

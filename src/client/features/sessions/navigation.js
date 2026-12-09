@@ -9,7 +9,7 @@
 import { deskOpenListeners, deskSessionListeners, openHostSession, pendingDeskOpen, pendingDeskSession, setPendingDeskOpen, setPendingDeskSession } from './host.js'
 import { isSharedBranch, renameSession, writeStoredWorkspace } from './index.js'
 import { beginPrefill, readSessionTier, sessionService } from './state.js'
-import { blankTabActions, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey } from '../workspace/layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, blankTabActions, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey } from '../workspace/layout.js'
 import { errorText, request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
 import { samePath } from '../../shared/paths.js'
@@ -135,6 +135,14 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
             activeChapter: chapter.code,
             expandedByBook: { ...work.expandedByBook, [work.bookId]: current.concat([chapter.code]) },
           })
+        }
+        // The chapter page's 打开 PDF / 继续阅读 always enters in the single
+        // layout (2026-12-09, boss): a chapter left in split must not reopen
+        // split from here. Inside the reader the split still persists until the
+        // next chapter-page open.
+        const key = layoutKey(work.bookId, chapter.code)
+        if (chapterLayout(getWorkspace(), key).layout === LAYOUT_SPLIT) {
+          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
         }
         openReader({
           bookId: work.bookId,

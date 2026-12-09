@@ -935,6 +935,32 @@
 - 用户可见：分栏默认回到左右各一半，拖过分隔条的章仍记得自己的比例；「视图」变成两张小布局图——点整页切 100%，点分栏图的左半/右半切分栏并聚焦那一栏。
 - **CHANGELOG 草稿**：分栏默认 50/50，旧白纸并排留下的比例会一次性重置；「视图」改成两张布局示意图：整页一张，分栏一张分左右两半，点哪半就进分栏并聚焦哪栏。
 
+## T-20261209-30 · P1.5b-2 第三轮：分栏图半区改成「放置当前文档」；章节页进入强制单栏
+
+- 入口（文件 + 函数）：
+  - `src/client/features/workspace/layout.js`：新增 `placeTabActions(chapter, key, tab, pane)`（纯函数）：把一份 tab 放到指定 pane；若它还在另一 pane，先 `closeTab` 那边再 `openTab` 目标 pane，然后 `focusPane` + `setLayout: split`；tab 为 null 时只聚焦 + 切分栏。
+  - `src/client/app/panes/reader.js`：`switchView(mode, pane)` 不再固定把文档放左 pane；100% 里点分栏图哪半，就把当前 reader 文档（`layoutTabOfDocument`）放到哪半，另一半留空。
+  - `src/client/features/workspace/split.js`：分栏全局栏的 `ViewMenu.onPick` 把焦点 pane 的当前 tab 移到点的那半（store 一份内容只能在一个 pane，原 pane 失去它）。
+  - `src/client/features/sessions/navigation.js`：`openPdf`（章节页「打开 PDF」「继续阅读」「已有译文」都走它）在 `openReader` 前若该章记录是 split，先 `setLayout: single`——从章节页进入一律单栏。
+  - 测试：`workspace-layout` 新增 8 条 `placeTabActions` 断言；`workspace-split` 把「进分栏保持文档」「半区只切焦点」两条改成放置断言，新增章节页强制单栏断言。
+- 原因（2026-12-09 21:3x boss 第三轮手测）：点「分栏图」左/右半目前只是把焦点切过去，文档仍固定在左 pane；boss 要的是**点哪半就把当前 PDF/白纸/译文/产物放到哪半**。并确认：从章节页点「打开 PDF」进入时永远单栏，即使这章上次是分栏（分栏只在阅读器里手动切）。
+- 行为：
+  - 100% 阅读中：视图 → 点分栏图左半 → 当前文档在左、右空；点右半 → 当前文档在右、左空。
+  - 分栏中：视图 → 点另一侧半区 → 焦点栏的当前 tab 移到那侧（原栏失去它，内容不复制）；点同侧只聚焦。
+  - 章节页「打开 PDF / 继续阅读 / 已有简体中文译文」：即使该章上次是分栏，也先切回单栏再打开；已存的 pane/tab 不丢，之后在阅读器里再切分栏会恢复。
+- 契约影响：无——locale 键、localStorage 键、`pdfdesk:workspace` schema、路由、事件表均未动；`client.js` 重建 **1791.1 KB**；快照仍 `113/1470/1468/51/97`。
+- 验证：
+  - `workspace-layout` → 0（**94**：新增放置/移动/空 tab/白纸/产物 8 条）；`workspace-split` → 0（**87**：半区放置 + 分栏栏移动 + 章节页强制单栏）；`client-modules` 9、`client-build` 16、`theme-scope` 7、`hook-bindings` 33、`events` 19、`blank-open` 3 等全 0。
+  - 全套 `test/*.test.mjs`（68 个文件）仍只有 `prefix-confirm` 红（既有）。
+  - `arch-snapshot` → 0；`check-routes` / `check-keys` / `check-deps` → 0；`build-host-ui` 0（151713 / 18804 字节，未变；EPERM 放行一次）。
+- 风险 / 未覆盖：
+  - **真机未验**：100% 点左/右半的落点、分栏中点另一侧把当前 tab 搬过去、从章节页进入始终单栏、再手动切分栏能恢复之前的 pane/tab。
+  - 「放置」是**移动**不是复制（store 契约一份内容只在一个 pane）；如果目标 pane 已有同内容，不会新增第二份。
+  - 章节页强制单栏只影响章节页入口；阅读器内的「视图」/右侧栏「在工作台打开」仍按原逻辑，不主动改单栏。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据迁移。
+- 用户可见：视图 → 分栏图，点左半就把你正在看的 PDF/白纸放到左栏，点右半就放到右栏；从章节页打开 PDF 永远先进单栏，想并排再手动切分栏。
+- **CHANGELOG 草稿**：分栏的左右半现在用于放置当前文档：点哪半就放到哪半；从章节页打开 PDF 总是先进入单栏，分栏改为阅读器内手动切换。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

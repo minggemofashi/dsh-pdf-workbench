@@ -32,6 +32,7 @@ import {
   layoutTabOfDocument,
   layoutTabTarget,
   migrateSeededRatio,
+  placeTabActions,
   readLayout,
   readWorkspaceStorage,
   reduceWorkspace,
@@ -172,6 +173,38 @@ ok('the sheet ends up only in the right pane',
   && moved.chapters[key].panes[1].tabs.filter(tab => tab.kind === 'blank').length === 1
   && moved.chapters[key].focus === 1,
   moved.chapters[key])
+
+/* ----------------------------------------------------- placing one tab -- */
+const placeNoTab = placeTabActions(split.chapters[key], key, null, 1)
+ok('placing nothing only focuses the clicked pane',
+  placeNoTab.every(action => action.type === 'focusPane' || action.type === 'setLayout'), placeNoTab)
+ok('placing nothing still switches the chapter to split',
+  placeNoTab.some(action => action.type === 'setLayout' && action.layout === LAYOUT_SPLIT), placeNoTab)
+const placeReaderRight = placeTabActions(split.chapters[key], key, { kind: 'reader' }, 1)
+ok('a tab held by the other pane is closed there first',
+  placeReaderRight[0].type === 'closeTab' && placeReaderRight[0].pane === 0, placeReaderRight)
+let placed = split
+for (const action of placeReaderRight) placed = reduceWorkspace(placed, action)
+ok('the document ends up in the clicked pane',
+  placed.chapters[key].panes[0].tabs.length === 0
+  && placed.chapters[key].panes[1].tabs.length === 1
+  && placed.chapters[key].panes[1].tabs[0].kind === 'reader'
+  && placed.chapters[key].focus === 1,
+  placed.chapters[key])
+const placeReaderLeft = placeTabActions(split.chapters[key], key, { kind: 'reader' }, 0)
+ok('placing into the pane that already holds the tab closes nothing',
+  placeReaderLeft.every(action => action.type !== 'closeTab'), placeReaderLeft)
+const placeNote = placeTabActions(split.chapters[key], key, { kind: 'note', name: 'a.pdf' }, 1)
+ok('a produced PDF can be placed in the clicked pane',
+  placeNote.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.name === 'a.pdf'), placeNote)
+ok('placing one tab without a chapter key is a no-op',
+  placeTabActions(split.chapters[key], '', { kind: 'reader' }, 1).length === 0, true)
+const leftBlankChapter = reduceWorkspace(empty, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'blank' } })
+const moveBlank = placeTabActions(leftBlankChapter.chapters[key], key, { kind: 'blank' }, 1)
+ok('a blank tab can be placed in the clicked pane',
+  moveBlank[0].type === 'closeTab' && moveBlank[0].pane === 0
+  && moveBlank.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.kind === 'blank'),
+  moveBlank)
 
 /* ----------------------------------------------------------- validation -- */
 ok('null reads as the empty layout', JSON.stringify(readLayout(null)) === JSON.stringify(emptyLayout()), readLayout(null))

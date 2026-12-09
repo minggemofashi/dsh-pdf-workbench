@@ -147,6 +147,45 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The store actions that put one document into a chosen pane (P1.5b-2
+     * follow-up, 2026-12-09). The view switch's split picture is a placement
+     * control, not a focus switch: the document being read goes to the half
+     * that was clicked.
+     *
+     * The store keeps one copy of a content per chapter, so a tab that still
+     * lives in the other pane is closed there first and reopened on the target.
+     * A null tab only focuses the target (there is nothing to place).
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {{ kind: string, name?: string } | null | undefined} tab - the content to place.
+     * @param {number} pane - the target pane (0 or 1).
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function placeTabActions(chapter, key, tab, pane) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const target = pane === 1 ? 1 : 0
+      const source = validTab(tab)
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const actions = []
+      if (source !== null) {
+        const id = layoutTabId(source)
+        for (let index = 0; index < panes.length; index += 1) {
+          if (index === target) continue
+          const tabs = Array.isArray(panes[index].tabs) ? panes[index].tabs : []
+          const found = tabs.findIndex(item => layoutTabId(item) === id)
+          if (found >= 0) {
+            actions.push({ type: 'closeTab', chapter: key, pane: index, index: found })
+            break
+          }
+        }
+        actions.push({ type: 'openTab', chapter: key, pane: target, tab: source })
+      }
+      actions.push({ type: 'focusPane', chapter: key, pane: target })
+      actions.push({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+      return actions
+    }
+
+    /**
      * One empty pane.
      * @returns {{ tabs: Array<object>, active: number }} the pane.
      */
@@ -488,6 +527,7 @@ export {
   layoutTabOfDocument,
   layoutTabTarget,
   blankTabActions,
+  placeTabActions,
   emptyChapter,
   emptyLayout,
   readLayout,
