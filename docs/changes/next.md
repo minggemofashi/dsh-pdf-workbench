@@ -361,10 +361,11 @@
   - 契约：**图默认不画**，只有域塔 / 包含链（F ⊆ L ⊆ E、次数相乘）且不画说不清时才画 1 张，正文定稿后再补；明确 `figure_render` 的 `width` 是**像素**（160–1600），不要传 0.8。
   - 契约：篇幅 2–4 页（定理 ≥5 个可到 5 页），超了**压句子，不许删例子 / 删图 / 砍条件**；`article_pdf` 成功即交付，不要反复把 PDF 渲成页面看版式（最多首页一次）；改错走 read → edit → `reuse_last`。
   - `article-tool.js`：新增每会话 `lastTitle` 记忆，`reuse_last` 不带 `title` 时复用本会话上一次暂存的标题（上限 100 条 LRU），不再拼 `<book> <code> 长文`。
+  - `article-tool.js`：`article_pdf` 结果新增 **`pages`**（从 `doc.log` 的 `Output written on … (N pages)` 读），结果文本写「…字符，N 页」；工具说明里点明「核对篇幅用它，不要把 PDF 渲成页面数页数」。真机那 8 次渲页就是为了数页数看版式。
   - `04 §10.8` / `05 §插图` 同步口径：例子「每个定理一个、连贯叙述」；图「默认不画、width 是像素」。
 - 契约：只改字符串值与规范文本，locale 键结构未动（zh=1454 / en=1452）；`/pdfdesk/*` 路由与存储未动；`article_pdf` 的入参/出参未变（只是缺省 `title` 时的解析更准）。
 - 两份同步：`04` = `9BD701DE…`（原 `392E672E…`）、`05` = `DD75191B…`（原 `9C4F9E60…`），仓库与书库副本逐字节一致。
-- 验证：`build-client` → 0（**1744.2 KB**）；`client-build` → 0（16）；`arch-snapshot` → 0（routes=113 zh=1454 en=1452 localStorage=51 endpoints=97）；`check-routes` → 0；`client-modules` → 0（9）；`notes-callout` → 0（69）；`branch-brief` → 0（88）；`article-exercise-default` → 0（**20** 条，新增「`reuse_last` 不带 title 复用本会话上一次标题」）；`node --check` 全 0；`check-keys` / `check-deps` → 0。
+- 验证：`build-client` → 0（**1744.2 KB**）；`client-build` → 0（16）；`arch-snapshot` → 0（routes=113 zh=1454 en=1452 localStorage=51 endpoints=97）；`check-routes` → 0；`client-modules` → 0（9）；`notes-callout` → 0（69）；`branch-brief` → 0（88）；`article-exercise-default` → 0（**21** 条，新增「`reuse_last` 不带 title 复用本会话上一次标题」「结果里的 `pages` 取自 TeX 日志」）；`node --check` 全 0；`check-keys` / `check-deps` → 0。
 - 未覆盖（需真机）：契约与 tool 修复都要重启；重跑 4.1 看**6 个定理是否各有一个例子**、`【N】` 编号是否降到个位数、页数是否 ≤5；重跑 4.2 看是否只画一张域塔图；再试一次「改一处错字」看是否 2 次调用（read→edit→reuse_last 无 title）。**例子是否「在例子上真的把证明跑通」仍需人眼判断**，没有自动判据。
 - 回退：单 commit 整体 revert（含 client.js 重建）；`04` / `05` 两份回退到 `392E672E…` / `9C4F9E60…`。
 

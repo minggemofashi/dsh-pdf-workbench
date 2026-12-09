@@ -39,6 +39,33 @@ async function readWarnings(path) {
 }
 
 /**
+ * `xelatex` 日志里报的页数。
+ *
+ * 模型原来的做法是排版完再调 `pdf_page` 把 PDF 渲成页面来数页数、看版式——一次
+ * 交付为此多花 8 次调用（2026-12-09 真机）。日志里就有页数，直接报给模型。
+ * @param {string} stagePdf - 刚编译出来的 PDF（它的 `.work` 里有 `doc.log`）。
+ * @returns {Promise<number>} 页数；日志里没有这一行时返回 0。
+ */
+async function pageCountOf(stagePdf) {
+  try {
+    const log = await readFile(join(`${stagePdf}.work`, 'doc.log'), 'utf8')
+    const match = /Output written on [^\n]*?\((\d+) pages?/u.exec(log)
+    return match === null ? 0 : Number(match[1])
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * 页数后缀：`，6 页`；Typst 日志里没有页数时返回空串。
+ * @param {number} pages - 编译出来的页数。
+ * @returns {string} 拼进结果文本的片段。
+ */
+function sizeNote(pages) {
+  return typeof pages === 'number' && pages > 0 ? `，${pages} 页` : ''
+}
+
+/**
  * 把 warning 拼到工具结果后面；没有就返回空串。
  * @param {string[]} warnings - warning 行。
  * @returns {string} 追加文本。
@@ -328,6 +355,7 @@ export function createArticleTool(deps) {
     }
     // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
     const warnings = await readWarnings(`${stagePdf}.warn`)
+    const pages = await pageCountOf(stagePdf)
     if (dryRun) {
       await rm(stagePdf, { force: true }).catch(() => {})
       await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
@@ -339,6 +367,7 @@ export function createArticleTool(deps) {
         path: '',
         engine: typeset.engine,
         chars: body.length,
+        pages,
         dryRun: true,
         warnings,
       }
@@ -378,6 +407,7 @@ export function createArticleTool(deps) {
       path: pdfPath,
       engine: typeset.engine,
       chars: body.length,
+      pages,
       dryRun: false,
       warnings,
     }
@@ -392,7 +422,7 @@ export function createArticleTool(deps) {
   const layoutNote = '版式：`article`（默认，读版：居中标题 + 小节）或 `handout`（04 习题版式：题头「书名 · 第X章 章名」+ 题头大字 + 编号节 + 页眉页码）。习题和导读默认 `handout`；习题会话即使不传 layout 也按 handout 排。'
   return {
     name: ARTICLE_TOOL_NAME,
-    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；改完那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`。长文档写完后调用一次；对话里只留「钩子 / 结论 / 文件」三行，不要贴全文。不要手写 tex 或反复生成预览图改版式。`,
+    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；改完那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`。长文档写完后调用一次；对话里只留「钩子 / 结论 / 文件」三行，不要贴全文。不要手写 tex 或反复生成预览图改版式；返回里的 \`pages\` 就是实际页数，核对篇幅用它，不要为此把 PDF 渲成页面。`,
     parameters: {
       type: 'object',
       properties: {
@@ -440,6 +470,7 @@ export function createArticleTool(deps) {
           path: { type: 'string' },
           engine: { type: 'string' },
           chars: { type: 'integer' },
+          pages: { type: 'integer' },
           dryRun: { type: 'boolean' },
           warnings: { type: 'array', items: { type: 'string' } },
         },
@@ -449,8 +480,8 @@ export function createArticleTool(deps) {
       render: (args, value) => [{
         type: 'text',
         text: (value.dryRun === true
-          ? `试排通过（${value.engine}，${value.chars} 字符），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
-          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符）\n路径：${value.path}\n对话里只留三行（钩子 / 结论 / 文件）。`)
+          ? `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
+          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）\n路径：${value.path}\n篇幅用这个页数核对，不要再把 PDF 渲成页面数页数；对话里只留三行（钩子 / 结论 / 文件）。`)
           + warningsNote(value.warnings),
       }],
     },

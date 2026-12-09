@@ -53,6 +53,11 @@ const renderMarkdown = async (script, mdPath, outPath, env) => {
     throw new Error('xelatex failed')
   }
   await writeFile(outPath, '%PDF-1.4\n', 'binary')
+  // xelatex reports the page count in its log; the tool passes it back so the
+  // model can check the length without rendering the PDF (2026-12-09 真机).
+  const workDir = `${outPath}.work`
+  await mkdir(workDir, { recursive: true })
+  await writeFile(join(workDir, 'doc.log'), 'Output written on doc.pdf (6 pages, 2048 bytes).\n', 'utf8')
   return outPath
 }
 const tool = createArticleTool({
@@ -71,6 +76,7 @@ ok('the small line falls back to book · chapter', seenEnv?.MATH_DESK_HANDOUT_HE
 ok('the Markdown and PDF land in the chapter product folder',
   exercise?.path === join(artifactDir, 'book', 'c18', 'Homework 11 解答.pdf')
   && (await readFile(join(artifactDir, 'book', 'c18', 'Homework 11 解答.md'), 'utf8')).includes('## 0. 约定'))
+ok('the tool reports the page count from the TeX log', exercise?.pages === 6, exercise?.pages)
 
 await tool.execute({ markdown: body, title: 'Homework 11 解答', heading: '第十八章 习题 解答' }, { agent: { id: 'session-test' } })
 ok('heading only changes the small line', seenEnv?.MATH_DESK_HANDOUT_TITLE === 'Homework 11 解答', seenEnv)
