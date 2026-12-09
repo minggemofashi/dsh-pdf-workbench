@@ -13,7 +13,7 @@
  *
  * @module dsh-pdf-workbench/article-tool
  */
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { chapterArtifactDir } from './artifacts.js'
@@ -96,10 +96,51 @@ async function pdfToc(stagePdf, deps) {
   if (typeof run !== 'function' || typeof toolsDir !== 'string' || toolsDir === '') return { pages: 0, blocks: [] }
   try {
     const data = JSON.parse(String(await run(join(toolsDir, 'pdf_toc.py'), [stagePdf])))
-    return { pages: Number(data.pages) || 0, blocks: Array.isArray(data.blocks) ? data.blocks : [] }
+    const blocks = (Array.isArray(data.blocks) ? data.blocks : [])
+      .filter(block => block !== null && typeof block === 'object' && typeof block.title === 'string')
+      .map(block => ({ level: Number(block.level) || 1, title: block.title, page: Number(block.page) || 0 }))
+    return { pages: Number(data.pages) || 0, blocks }
   } catch {
     return { pages: 0, blocks: [] }
   }
+}
+
+/**
+ * 编译失败时定位到块：日志里 `!` 后面的 `l.<N>` 是 `doc.tex` 行号；往回找最近的
+ * `\pdfbookmark` 就知道是第几个块。2026-12-09 真机：`\tag` 重复只报 LaTeX 原话，
+ * 作者只能通读两百行按块找。
+ * @param {string} workDir - `<pdf>.work`。
+ * @returns {Promise<{ ordinal: number, title: string, line: number } | null>} 出错块。
+ */
+async function locateErrorBlock(workDir) {
+  const log = await readFile(join(workDir, 'doc.log'), 'utf8').catch(() => null)
+  const tex = await readFile(join(workDir, 'doc.tex'), 'utf8').catch(() => null)
+  if (log === null || tex === null) return null
+  const lines = log.split(/\r?\n/u)
+  const at = lines.findIndex(line => line.startsWith('!'))
+  if (at < 0) return null
+  let lineNumber = 0
+  for (const line of lines.slice(at, at + 12)) {
+    const match = /^l\.(\d+)/u.exec(line)
+    if (match !== null) {
+      lineNumber = Number(match[1])
+      break
+    }
+  }
+  if (lineNumber <= 0) return null
+  const texLines = tex.split(/\r?\n/u)
+  const upto = Math.min(lineNumber, texLines.length)
+  let ordinal = 0
+  let last = ''
+  for (let index = 0; index < upto; index += 1) {
+    if (texLines[index].startsWith('\\pdfbookmark')) {
+      ordinal += 1
+      last = texLines[index]
+    }
+  }
+  if (ordinal === 0) return null
+  const title = /\}?\\texorpdfstring\{(.*?)\}\{/u.exec(last)
+  return { ordinal, title: title === null ? '' : title[1], line: lineNumber }
 }
 
 /**
@@ -144,6 +185,15 @@ function pageMap(blocks) {
   return `\n分页：${parts.join(' / ')}（共 ${blocks.length} 块；框里的表格不能跨页，整块被推页就出在这里）`
 }
 
+/**
+ * 拼接说明：`（拼接自 4 个文件）`。一眼能看出这份产物不是新写的。
+ * @param {string[] | undefined} included - 参与拼接的标题。
+ * @returns {string} 拼进结果文本的片段。
+ */
+function stitchedNote(included) {
+  return Array.isArray(included) && included.length > 0 ? `（拼接自 ${included.length} 个已发布文件）` : ''
+}
+
 /** 装框的 callout 类型：连续出现就是「一堵框」。 */
 const BOXED_TYPES = new Set(['章首', '定义', '定理', '公式', '情景', '注意', '问题'])
 const CALLOUT_LINE = /^>\s*\[!([^\]]+)\]/
@@ -165,16 +215,20 @@ function lintArticle(body) {
   if (/[\u2460-\u2473]/u.test(body)) warnings.push('lint: 正文出现 ①②③（字体缺字形，改用（i）（ii）或【1】【2】）')
   const lines = body.split('\n')
   let tableInCallout = false
-  let boxes = 0
+  let previous = ''
+  let run = 0
   for (const line of lines) {
     const match = CALLOUT_LINE.exec(line)
     if (match !== null) {
       const kind = match[1].trim()
       if (BOXED_TYPES.has(kind)) {
-        boxes += 1
-        if (boxes === 3) warnings.push('lint: 连续 3 个以上的框（记得书里同页连续定义可以例外），契约要求连续框 ≤2')
+        run = previous === kind ? run + 1 : 1
+        previous = kind
+        if (run === 3) warnings.push(`lint: 「${kind}」框连续 3 个（同类型连续 ≤2；书里同页连续定义可以例外）`)
       } else {
-        boxes = 0
+        // 例子 / 证明 / 推导是留白层：既不算是框，也会打断「同类型的框」计数。
+        run = 0
+        previous = ''
       }
       continue
     }
@@ -370,6 +424,10 @@ export function createArticleTool(deps) {
     const markdown = args !== null && typeof args === 'object' && typeof args.markdown === 'string' ? args.markdown : ''
     const reuseLast = args !== null && typeof args === 'object' && args.reuse_last === true
     const dryRun = args !== null && typeof args === 'object' && args.dry_run === true
+    const include = args !== null && typeof args === 'object' && Array.isArray(args.include)
+      ? args.include.filter(name => typeof name === 'string' && name.trim() !== '').map(name => name.trim()).slice(0, 20)
+      : []
+    let included = []
     const proposed = args !== null && typeof args === 'object' && typeof args.title === 'string' ? args.title.trim() : ''
     // `reuse_last` without a title reuses what this session staged last; only a
     // session that never staged anything falls back to the derived name.
@@ -424,6 +482,22 @@ export function createArticleTool(deps) {
     const stageMd = join(stageDir, `${title}.md`)
     const stagePdf = join(stageDir, `${title}.pdf`)
     let body = markdown.trim()
+    // `include`：按标题把已发布的分节笔记原样拼起来再排（章笔记 = 章首 + 各节）。
+    // 2026-12-09 真机：作者要重打 58 KB 才能拼一章，改一个符号要改两处。
+    if (body === '' && include.length > 0) {
+      const pieces = []
+      for (const name of include) {
+        const text = await readFile(join(dir, `${safeArticleTitle(name)}.md`), 'utf8').catch(() => null)
+        if (text === null) {
+          const available = await readdir(dir).catch(() => [])
+          const names = available.filter(entry => entry.endsWith('.md')).map(entry => entry.slice(0, -3))
+          throw new Error(`include 里找不到「${name}.md」。本章产物区现有的 md：${names.length === 0 ? '（没有）' : names.join('、')}`)
+        }
+        pieces.push(text.trim())
+      }
+      body = pieces.join('\n\n')
+      included = include.map(name => safeArticleTitle(name))
+    }
     if (body === '' && reuseLast) {
       const fromStage = await readFile(stageMd, 'utf8').catch(() => null)
       const fromProduct = fromStage === null
@@ -434,7 +508,7 @@ export function createArticleTool(deps) {
     if (body === '') {
       throw new Error(reuseLast
         ? `没有可复用的正文：找不到 ${stageMd}，也没有同名产物 Markdown。请先传 markdown，或确认 title 与上次一致。`
-        : 'article_pdf 需要 markdown：长文的正文。')
+        : 'article_pdf 需要 markdown：长文的正文（或者用 include: [已发布的标题…] 拼接）。')
     }
     if (body.length > MAX_ARTICLE_CHARS) {
       throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
@@ -470,7 +544,11 @@ export function createArticleTool(deps) {
       // then the first real TeX error when the work log has one.
       const detail = first === '' ? raw.replace(/\s+/gu, ' ').slice(0, 500) : '命令退出码非 0'
       const focus = first === '' ? '' : `；首个错误：${first}`
-      throw new Error(`排版失败（${typeset.engine}）：${detail}${focus}。正文已存为 ${stageMd}；改完再调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`)
+      const located = await locateErrorBlock(`${stagePdf}.work`)
+      const where = located === null
+        ? ''
+        : `；出错处最近的块：第 ${located.ordinal} 块${located.title === '' ? '' : `「${located.title}」`}（doc.tex 第 ${located.line} 行）`
+      throw new Error(`排版失败（${typeset.engine}）：${detail}${focus}${where}。正文已存为 ${stageMd}；按块数到出错的块改那一行，再调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`)
     }
     // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
     const converterWarnings = await readWarnings(`${stagePdf}.warn`)
@@ -491,6 +569,7 @@ export function createArticleTool(deps) {
         chars: body.length,
         pages,
         blocks: toc.blocks,
+        included,
         dryRun: true,
         warnings,
       }
@@ -532,6 +611,7 @@ export function createArticleTool(deps) {
       chars: body.length,
       pages,
       blocks: toc.blocks,
+      included,
       dryRun: false,
       warnings,
     }
@@ -574,6 +654,12 @@ export function createArticleTool(deps) {
           type: 'boolean',
           description: '改稿重排：不传 markdown，复用这个会话上次暂存的同名正文（也可用已发布的同名 .md）。正确用法：先 `read` 同名 `.md` → 只 `edit` 要改的那几行 → 再调一次本工具（reuse_last: true）；不要整篇重发。',
         },
+        include: {
+          type: 'array',
+          maxItems: 20,
+          items: { type: 'string' },
+          description: '拼接：按标题把本章产物区里已发布的 `.md` 原样拼起来再排版（例如章笔记 = ["…第十八章 导读", "…第十八章 第一节 笔记", "…第二节 笔记", "…第三节 笔记"]）。给了 include 就不用传 markdown；顺序就是你给的顺序，工具不改写内容。',
+        },
         dry_run: {
           type: 'boolean',
           description: '只试排，不发布：编译通过后返回结果但不在产物区留下 md/pdf；适合先验证版式或公式。失败时正文仍暂存，可 reuse_last 重试。试排同样会报告排版告警（被降级的 callout 类型等）。',
@@ -595,13 +681,21 @@ export function createArticleTool(deps) {
           engine: { type: 'string' },
           chars: { type: 'integer' },
           pages: { type: 'integer' },
+          included: { type: 'array', items: { type: 'string' } },
           blocks: {
             type: 'array',
+            // 调试信息，不是契约：字段只增不减，多出来的键不能让整次调用校验失败
+            //（2026-12-09 真机：`level` 未声明 → 每个带 callout 的产物都报
+            // `value.blocks[0].level is not a declared property`，文件其实已写盘）。
             items: {
               type: 'object',
-              properties: { title: { type: 'string' }, page: { type: 'integer' } },
+              properties: {
+                level: { type: 'integer' },
+                title: { type: 'string' },
+                page: { type: 'integer' },
+              },
               required: ['title', 'page'],
-              additionalProperties: false,
+              additionalProperties: true,
             },
           },
           dryRun: { type: 'boolean' },
@@ -614,7 +708,7 @@ export function createArticleTool(deps) {
         type: 'text',
         text: (value.dryRun === true
           ? `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
-          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）${pageMap(value.blocks)}\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
+          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）${stitchedNote(value.included)}${pageMap(value.blocks)}\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
           + warningsNote(value.warnings),
       }],
     },

@@ -481,6 +481,27 @@
 - 未覆盖（需真机）：契约进 bundle 要重启；「章首不再读 05 也能按三块写」只能看一次真实运行。
 - 回退：单 commit 整体 revert（含 client.js 重建）。
 
+## T-20261209-14 · 修 article_pdf 返回值校验（A1/A2）、编译错误定位到块（A3）、include 拼接（A7）、条件与连续框口径（B1/B2）
+
+- 入口：`src/host/article-tool.js`（`blocks` schema、`pdfToc()` 归一化、`locateErrorBlock()`、`include` 入参与 `included` 出参、`lintArticle()`）；`src/client/shared/locale.js`（条件句、硬约束 ④）；`tools/规范/04_习题PDF格式.md` §10.3 / §10.8；`test/article-exercise-default.test.mjs`
+- 原因（2026-12-09 11:0x 真机反馈，卓里奇第十八章）：
+  - **A1【P0，上一轮引入的回归】** 任何带 callout 的产物都报 `invalid output: value.blocks[0].level is not a declared property`。`pdf_toc.py` 的书签带 `level`，而我把 `blocks` 的 item 写成了 `additionalProperties: false`——文件已写盘，返回值却被校验拦掉，块越多报错越长（152 块）。
+  - **A2【P1】** 校验失败后拿不到 `file` / `pages`，交付契约断掉。
+  - **A3【P1】** 编译错误只说 LaTeX 原话（`Multiple \tag`），不说是第几个块，只能通读两百行。
+  - **A7【P1 新功能】** 没有拼接接口，章笔记要重打 58 KB。
+  - **B1** 「条件两列表格」与「callout 不放表格」两条规范互斥；**B2** 「连续框 ≤2」按任意类型算是把「定理→例子→证明」也算进去。
+- 改动：
+  - `blocks` 的 item 显式声明 `level`，并改成 `additionalProperties: true`：**调试信息不能把整次调用弄失败**；`pdfToc()` 同时把条目归一化成 `{level,title,page}` 三个已声明字段。
+  - 编译失败时附上出错块：从日志 `l.<N>` 取 `doc.tex` 行号，往回找最近的 `\pdfbookmark`，报「第 N 块「标题」（doc.tex 第 M 行）」，并提示「按块数到出错块改那一行」。
+  - 新增 `include: [标题…]`（最多 20）：按标题读本章产物区里已发布的 `.md` 原样拼接再排版；找不到时把现有 `.md` 列出来。结果多 `included` 数组，正文加「（拼接自 N 个已发布文件）」。
+  - **B1**：契约与 `04 §10.8` 改回「条件逐行、每条一行（（i）（ii）或清单），**不放进表格**；表格只用在章级正文（章首结构表）」——冲突消失。
+  - **B2**：契约硬约束 ④ 与 `04 §10.3` 改成「**同类型**的框连续 ≤2（例子/证明/推导是留白层，不算框；书里同页连续 ≥3 个定义除外）」；lint 也按同类型连排计数。
+- 契约：`/pdfdesk/*` 路由与存储未动；`article_pdf` 入参新增可选 `include`、出参新增 `included` 与 `blocks[].level`（都向后兼容）；locale 键结构未动（zh=1454 / en=1452）。
+- 两份同步：`04` = `3BFAD131…`（原 `272AD17C…`）；`05` 未动（`70C92EA4…`）。
+- 验证：`article-exercise-default` → 0（**28** 条：新增「书签带 `level` 不再让调用失败」「`include` 按标题拼接两份已发布 md」）；`build-client` → 0（**1747.6 KB**）；`client-build` 16、`arch-snapshot`（113/1454/1452/51/97）、`check-routes`、`client-modules` 9、`notes-callout` 72、`branch-brief` 88、`tools` 13、`chapter-index` 10、`seed-guide-page` 全 0；`node --check` 全 0。
+- 未覆盖（需真机）：A1 的修复要用**新会话**才生效（工具定义在会话创建时装配）；`include` 只拼标题，不改写内容、也不重排页码——**拼接后块标题里的 `（p.N）` 是否要改，仍待用户定**（见下方「仍待做」）。
+- 回退：单 commit 整体 revert（含 client.js 重建）；`blocks` 回到不带 `level` 会重新触发 A1，所以回退要连 `pdf_toc.py` 一起退。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。

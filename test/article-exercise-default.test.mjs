@@ -93,12 +93,26 @@ ok('the result carries a paste-ready file line (forward slashes, angle brackets)
   renderedText)
 ok('the result reports where each block landed', exercise?.blocks?.length === 2
   && renderedText.includes('分页：p1=1 / p2=1'), renderedText)
+// 2026-12-09 真机回归：`pdf_toc.py` 的书签带 `level`，schema 未声明时整次调用报
+// `value.blocks[0].level is not a declared property`——文件已写盘，返回值却没了。
+ok('the block list carries the bookmark level without failing the call',
+  exercise?.blocks?.[0]?.level === 1, exercise?.blocks)
+
+// A7：按标题拼接已发布的 md（章笔记 = 章首 + 各节），不再重打全文。
+await writeFile(join(artifactDir, 'book', 'c18', '第一节 笔记.md'), '# 第一节\n\n第一段。\n', 'utf8')
+await writeFile(join(artifactDir, 'book', 'c18', '第二节 笔记.md'), '# 第二节\n\n第二段。\n', 'utf8')
+const stitched = await tool.execute({ include: ['第一节 笔记', '第二节 笔记'], title: '拼接测试' }, { agent: { id: 'session-test' } })
+ok('include stitches the published markdown files',
+  stitched?.included?.length === 2
+  && (await readFile(join(artifactDir, 'book', 'c18', '拼接测试.md'), 'utf8')).includes('第一段。')
+  && (await readFile(join(artifactDir, 'book', 'c18', '拼接测试.md'), 'utf8')).includes('第二段。'),
+  stitched?.included)
 
 // 机械硬约束必须在工具侧报出来（2026-12-09：靠模型自查，漏一次就多一轮编译）。
 const linted = await tool.execute({
   markdown: '**粗体** 与 ① 都在正文\n\n'
     + '> [!定理] T（p.1）\n> 正文\n>\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n\n'
-    + '> [!定义] D1（p.1）\n> x\n\n> [!定义] D2（p.1）\n> y\n\n> [!注意] N1（p.1）\n> z\n',
+    + '> [!定义] D1（p.1）\n> x\n\n> [!定义] D2（p.1）\n> y\n\n> [!定义] D3（p.1）\n> z\n',
   title: 'lint 测试',
   dry_run: true,
 }, { agent: { id: 'session-test' } })
