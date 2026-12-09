@@ -517,6 +517,8 @@ export function createArticleTool(deps) {
     await writeFile(stageMd, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
     rememberTitle(sessionId, title)
     const env = { ...(typeset.env ?? {}) }
+    const pageStart = Number(args !== null && typeof args === 'object' ? args.page_start : 0)
+    if (Number.isFinite(pageStart) && pageStart >= 2) env.MATH_DESK_PAGE_START = String(Math.floor(pageStart))
     if (layout === 'handout') {
       // 04 习题版式：题头两行由本章元数据拼出来，正文的 H1 由转换器丢掉。
       // 习题：title 是文件名也是题头大字，heading 只当小字；导读保持旧行为
@@ -659,6 +661,11 @@ export function createArticleTool(deps) {
           maxItems: 20,
           items: { type: 'string' },
           description: '拼接：按标题把本章产物区里已发布的 `.md` 原样拼起来再排版（例如章笔记 = ["…第十八章 导读", "…第十八章 第一节 笔记", "…第二节 笔记", "…第三节 笔记"]）。给了 include 就不用传 markdown；顺序就是你给的顺序，工具不改写内容。',
+        },
+        page_start: {
+          type: 'integer',
+          minimum: 1,
+          description: '起始页码（默认 1）。分节笔记填这一节在章节 PDF 里的首页码（如第二节填 24），页脚就接得上；拼接出来的章笔记留 1，页脚从 1 连续编。只影响页脚，不改块标题里的（p.N）。',
         },
         dry_run: {
           type: 'boolean',

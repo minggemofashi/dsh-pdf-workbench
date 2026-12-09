@@ -502,6 +502,18 @@
 - 未覆盖（需真机）：A1 的修复要用**新会话**才生效（工具定义在会话创建时装配）；`include` 只拼标题，不改写内容、也不重排页码——**拼接后块标题里的 `（p.N）` 是否要改，仍待用户定**（见下方「仍待做」）。
 - 回退：单 commit 整体 revert（含 client.js 重建）；`blocks` 回到不带 `level` 会重新触发 A1，所以回退要连 `pdf_toc.py` 一起退。
 
+## T-20261209-15 · 分节笔记接上章节页码（`page_start`）
+
+- 入口：`tools/md2tex.py`（`page_start()`、`write_tex()`）；`src/host/article-tool.js`（`page_start` 入参 → `MATH_DESK_PAGE_START`）；`test/article-exercise-default.test.mjs`
+- 原因：2026-12-09 用户追加——「拼接之后，笔记的页码不会更新」；澄清后是：**块标题里的（p.N）保持章节 PDF 页不变（选 1），但页脚要跟内容走**——分节笔记的页脚要接上章节页码（§2 从 24 起），拼接出来的章笔记是一份完整笔记，页脚从 1 连续编。
+- 改动：`article_pdf` 新增可选 `page_start`（整数，默认 1）。转换器读 `MATH_DESK_PAGE_START`，在 `\begin{document}` 之后写 `\setcounter{page}{N-1}`（handout 的题头页 `\thispagestyle{empty}` 不印页码，算作 N-1，**第一张正文页印 N**）；读版布局没有题头页，直接写 N。只影响页脚，不动块标题里的 `（p.N）`。
+- 契约：`/pdfdesk/*` 路由未动；`article_pdf` 入参新增可选 `page_start`（向后兼容）；locale 键未动。
+- 验证：
+  - 真编译探针：`MATH_DESK_LAYOUT=handout` + `MATH_DESK_PAGE_START=24` → 生成的 `doc.tex` 在 `\begin{document}` 后有 `\setcounter{page}{23}`，`md2tex` exit 0。
+  - `article-exercise-default` → 0（**30** 条：新增「`page_start` 传到排版引擎」「不传时页脚不动」）；`notes-callout` 72、`client-build` 16、`arch-snapshot`（113/1454/1452/51/97）、`check-routes`、`client-modules` 9、`branch-brief` 88、`tools` 13、`chapter-index` 10 全 0；`build-client` 1747.6 KB；`py_compile` 两转换器 0。
+- 未覆盖（需真机）：Typst 侧没做页码偏移（当前引擎是 LaTeX）；`page_start` 只是印页码，不改变 PDF 书签的页序号，也不改 `（p.N）`。
+- 回退：单 commit 整体 revert；不传 `page_start` 时行为与之前完全一致。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。

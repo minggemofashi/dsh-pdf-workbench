@@ -902,15 +902,38 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
     return "".join(out)
 
 
+def page_start():
+    """起始页码（`MATH_DESK_PAGE_START`）；没设或不是正整数就不动页脚。
+
+    2026-12-09：分节笔记的页脚要接上章节的页码（§2 从 24 起），而拼接出来的
+    章笔记要从 1 起——同一份内容，页码取决于它是不是「完整笔记」。
+    """
+    raw = os.environ.get("MATH_DESK_PAGE_START", "").strip()
+    if raw == "":
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return value if value >= 1 else 0
+
+
 def write_tex(path, body, layout="article"):
+    start = page_start()
     with open(path, "w", encoding="utf-8") as handle:
         if layout == "handout":
-            handle.write(HANDOUT_PREAMBLE)
+            head = HANDOUT_PREAMBLE
         else:
             head = PREAMBLE.replace("11pt", font_size(), 1) % (page_options(), cjk_font())
             # 读版也要能排 `> [!类型]`：callout 的定义两个布局共用，插在正文之前。
             # 放在这里而不是模板里，是因为 PREAMBLE 走 %-格式化，定义里的 `%` 会被吃掉。
-            handle.write(head.replace("\\begin{document}", CALLOUT_PREAMBLE + "\\begin{document}", 1))
+            head = head.replace("\\begin{document}", CALLOUT_PREAMBLE + "\\begin{document}", 1)
+        if start > 1:
+            # handout 的题头页不带页码（`\thispagestyle{empty}`），所以把它算作
+            # start-1：第一张正文页才印 start。读版没有题头页，第一页就是 start。
+            counter = start - 1 if layout == "handout" else start
+            head = head.replace("\\begin{document}", "\\begin{document}\n\\setcounter{page}{%d}" % counter, 1)
+        handle.write(head)
         handle.write(body)
         handle.write("\\end{document}\n")
 

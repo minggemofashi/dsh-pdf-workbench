@@ -108,6 +108,13 @@ ok('include stitches the published markdown files',
   && (await readFile(join(artifactDir, 'book', 'c18', '拼接测试.md'), 'utf8')).includes('第二段。'),
   stitched?.included)
 
+// 分节笔记要接上章节页码：第二节从 24 起，拼接出来的章笔记留 1。
+await tool.execute({ markdown: body, title: '分节页码', page_start: 24 }, { agent: { id: 'session-test' } })
+ok('page_start reaches the typesetter', seenEnv?.MATH_DESK_PAGE_START === '24', seenEnv?.MATH_DESK_PAGE_START)
+await tool.execute({ markdown: body, title: '不分节页码' }, { agent: { id: 'session-test' } })
+ok('without page_start the footer numbering is untouched',
+  seenEnv?.MATH_DESK_PAGE_START === undefined, seenEnv?.MATH_DESK_PAGE_START)
+
 // 机械硬约束必须在工具侧报出来（2026-12-09：靠模型自查，漏一次就多一轮编译）。
 const linted = await tool.execute({
   markdown: '**粗体** 与 ① 都在正文\n\n'
