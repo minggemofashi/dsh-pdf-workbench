@@ -66,6 +66,14 @@ const tool = createArticleTool({
   renderMarkdown,
   titleOf: async () => title,
   typeset: { engine: 'latex', readingScript: 'md2tex.py', available: true, env: {} },
+  // 分页明细来自 `tools/pdf_toc.py` 的 stdout（这里直接给 JSON）。
+  run: async () => JSON.stringify({
+    pages: 6,
+    blocks: [
+      { level: 1, title: '章首：结构', page: 1 },
+      { level: 1, title: '定义：x（p.111）', page: 2 },
+    ],
+  }),
 })
 
 const body = '# 测试\n\n## 0. 约定\n\n正文。\n'
@@ -83,6 +91,20 @@ ok('the result carries a paste-ready file line (forward slashes, angle brackets)
   renderedText.includes('文件：[Homework 11 解答.pdf](<') && renderedText.includes('/book/c18/Homework 11 解答.pdf>)')
   && !renderedText.includes('\\'),
   renderedText)
+ok('the result reports where each block landed', exercise?.blocks?.length === 2
+  && renderedText.includes('分页：p1=1 / p2=1'), renderedText)
+
+// 机械硬约束必须在工具侧报出来（2026-12-09：靠模型自查，漏一次就多一轮编译）。
+const linted = await tool.execute({
+  markdown: '**粗体** 与 ① 都在正文\n\n'
+    + '> [!定理] T（p.1）\n> 正文\n>\n> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n\n'
+    + '> [!定义] D1（p.1）\n> x\n\n> [!定义] D2（p.1）\n> y\n\n> [!注意] N1（p.1）\n> z\n',
+  title: 'lint 测试',
+  dry_run: true,
+}, { agent: { id: 'session-test' } })
+ok('lint flags `**` and ①②③', linted.warnings.some(line => line.includes('`**`')), linted.warnings)
+ok('lint flags a table inside a callout', linted.warnings.some(line => line.includes('callout 里有表格')), linted.warnings)
+ok('lint flags three boxed blocks in a row', linted.warnings.some(line => line.includes('连续 3 个')), linted.warnings)
 
 await tool.execute({ markdown: body, title: 'Homework 11 解答', heading: '第十八章 习题 解答' }, { agent: { id: 'session-test' } })
 ok('heading only changes the small line', seenEnv?.MATH_DESK_HANDOUT_TITLE === 'Homework 11 解答', seenEnv)

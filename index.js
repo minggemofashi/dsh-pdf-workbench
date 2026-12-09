@@ -748,6 +748,7 @@ export function apply(ctx, rawConfig) {
     renderMarkdown,
     typeset: articleTypeset,
     chapters,
+    run: (script, args) => toolOutput(script, args),
   })
   // `concept_mark` writes the per-book concept ledger: only what an answer says
   // it covered, so the next answer can start at the reader's real level.

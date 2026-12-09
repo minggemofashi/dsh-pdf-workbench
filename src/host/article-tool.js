@@ -82,6 +82,109 @@ function fileLine(value) {
 }
 
 /**
+ * 分页明细：读刚编译出的 PDF 书签（`tools/pdf_toc.py`），拿到每块落在第几页。
+ *
+ * 2026-12-09 真机：初稿 12 行表格排成 2 页，模型压到 9 行仍是 2 页，渲低清才发现
+ * 根因是「callout 里的表格不能跨页」。给它分页明细，它就不用靠试排猜。
+ * @param {string} stagePdf - 刚编译出来的 PDF。
+ * @param {object} deps - 工具依赖（`run` 与 `config.toolsDir`）。
+ * @returns {Promise<{ pages: number, blocks: Array<{ title: string, page: number }> }>} 分页。
+ */
+async function pdfToc(stagePdf, deps) {
+  const run = deps !== null && deps !== undefined ? deps.run : undefined
+  const toolsDir = deps !== null && deps !== undefined && deps.config !== undefined ? deps.config.toolsDir : ''
+  if (typeof run !== 'function' || typeof toolsDir !== 'string' || toolsDir === '') return { pages: 0, blocks: [] }
+  try {
+    const data = JSON.parse(String(await run(join(toolsDir, 'pdf_toc.py'), [stagePdf])))
+    return { pages: Number(data.pages) || 0, blocks: Array.isArray(data.blocks) ? data.blocks : [] }
+  } catch {
+    return { pages: 0, blocks: [] }
+  }
+}
+
+/**
+ * 块顺序检查：按标题里的书页页码判非降序，只看带页码的块。
+ *
+ * 章首 / 笔记的节末块没有页码，不计；带页码的块少于 3 个时不下结论。
+ * @param {Array<{ title: string, page: number }>} blocks - 书签。
+ * @returns {string[]} warning 行。
+ */
+function orderWarnings(blocks) {
+  const page = /[pP]\.\s*(\d+)/u
+  const marked = []
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    const match = page.exec(String(block.title ?? ''))
+    if (match !== null) marked.push({ title: String(block.title), page: Number(match[1]) })
+  }
+  if (marked.length < 3) return []
+  let last = null
+  const problems = []
+  for (const item of marked) {
+    if (last !== null && item.page < last.page) problems.push(`${item.title}（p.${item.page}）排在 ${last.title}（p.${last.page}）之后`)
+    last = item
+  }
+  if (problems.length === 0) return []
+  return [`lint: 块顺序倒置 ${problems.length} 处（第一处：${problems[0]}）`]
+}
+
+/**
+ * 分页示意：`p1=3 / p2=1`。块被整块推页时，一眼能看出是哪一页出了事。
+ * @param {Array<{ page?: number }>} blocks - 书签。
+ * @returns {string} 拼进结果文本的片段；没有分页信息时为空串。
+ */
+function pageMap(blocks) {
+  if (!Array.isArray(blocks) || blocks.length === 0) return ''
+  const counts = new Map()
+  for (const block of blocks) {
+    const page = Number(block !== null && block !== undefined ? block.page : 0) || 0
+    if (page > 0) counts.set(page, (counts.get(page) ?? 0) + 1)
+  }
+  if (counts.size === 0) return ''
+  const parts = [...counts.entries()].sort((left, right) => left[0] - right[0]).map(([page, n]) => `p${page}=${n}`)
+  return `\n分页：${parts.join(' / ')}（共 ${blocks.length} 块；框里的表格不能跨页，整块被推页就出在这里）`
+}
+
+/** 装框的 callout 类型：连续出现就是「一堵框」。 */
+const BOXED_TYPES = new Set(['章首', '定义', '定理', '公式', '情景', '注意', '问题'])
+const CALLOUT_LINE = /^>\s*\[!([^\]]+)\]/
+const TABLE_ROW = /^>\s*\|.*\|\s*$/
+
+/**
+ * 发布前的机械检查：只查**能机检**的硬约束（契约里那六条）。
+ *
+ * 2026-12-09 真机：`**`、callout 里的表格、连续框都靠模型自查，漏一次就多一轮
+ * 编译；这些是字符串层面的确定性检查，放进工具结果比写进契约可靠。
+ * 段落行数、每节页数、例子长度是偏好，**不查**。
+ * @param {string} body - 待排版的 Markdown。
+ * @returns {string[]} warning 行。
+ */
+function lintArticle(body) {
+  const warnings = []
+  // 只查 `**`：数学里的 `*` 是乘号（`$a*b$`），机器分不清强调与乘法，别误报。
+  if (/\*\*/u.test(body)) warnings.push('lint: 正文出现 `**`（契约要求不写：条件写（i）（ii），步骤写【1】【2】）')
+  if (/[\u2460-\u2473]/u.test(body)) warnings.push('lint: 正文出现 ①②③（字体缺字形，改用（i）（ii）或【1】【2】）')
+  const lines = body.split('\n')
+  let tableInCallout = false
+  let boxes = 0
+  for (const line of lines) {
+    const match = CALLOUT_LINE.exec(line)
+    if (match !== null) {
+      const kind = match[1].trim()
+      if (BOXED_TYPES.has(kind)) {
+        boxes += 1
+        if (boxes === 3) warnings.push('lint: 连续 3 个以上的框（记得书里同页连续定义可以例外），契约要求连续框 ≤2')
+      } else {
+        boxes = 0
+      }
+      continue
+    }
+    if (TABLE_ROW.test(line)) tableInCallout = true
+  }
+  if (tableInCallout) warnings.push('lint: callout 里有表格（框不能跨页，整块会被推到下一页）')
+  return warnings
+}
+
+/**
  * 把 warning 拼到工具结果后面；没有就返回空串。
  * @param {string[]} warnings - warning 行。
  * @returns {string} 追加文本。
@@ -370,8 +473,11 @@ export function createArticleTool(deps) {
       throw new Error(`排版失败（${typeset.engine}）：${detail}${focus}。正文已存为 ${stageMd}；改完再调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`)
     }
     // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
-    const warnings = await readWarnings(`${stagePdf}.warn`)
+    const converterWarnings = await readWarnings(`${stagePdf}.warn`)
     const pages = await pageCountOf(stagePdf)
+    const toc = await pdfToc(stagePdf, deps)
+    // 机械硬约束 + 分页顺序，和转换器的告警走同一个通道（模型已经在看 ⚠ 排版告警）。
+    const warnings = [...converterWarnings, ...lintArticle(body), ...orderWarnings(toc.blocks)]
     if (dryRun) {
       await rm(stagePdf, { force: true }).catch(() => {})
       await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
@@ -384,6 +490,7 @@ export function createArticleTool(deps) {
         engine: typeset.engine,
         chars: body.length,
         pages,
+        blocks: toc.blocks,
         dryRun: true,
         warnings,
       }
@@ -424,6 +531,7 @@ export function createArticleTool(deps) {
       engine: typeset.engine,
       chars: body.length,
       pages,
+      blocks: toc.blocks,
       dryRun: false,
       warnings,
     }
@@ -487,6 +595,15 @@ export function createArticleTool(deps) {
           engine: { type: 'string' },
           chars: { type: 'integer' },
           pages: { type: 'integer' },
+          blocks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { title: { type: 'string' }, page: { type: 'integer' } },
+              required: ['title', 'page'],
+              additionalProperties: false,
+            },
+          },
           dryRun: { type: 'boolean' },
           warnings: { type: 'array', items: { type: 'string' } },
         },
@@ -497,7 +614,7 @@ export function createArticleTool(deps) {
         type: 'text',
         text: (value.dryRun === true
           ? `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
-          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
+          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）${pageMap(value.blocks)}\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
           + warningsNote(value.warnings),
       }],
     },
