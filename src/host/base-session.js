@@ -65,7 +65,7 @@ export function chapterSectionText(brief, chapterText) {
 }
 
 /** Header for a scan's quick-browse map (not the whole chapter text). */
-const SCAN_MAP_INTRO = '以下是本章的章节地图（Host 快速浏览所得，不是全文；细节请用 pdf_page 按页查看）：'
+const SCAN_MAP_INTRO = '以下是本章的章节地图（Host 快速浏览所得，不是全文）。本章已做过 OCR：正文用 pdf_text 按页读识别文本；只有公式或符号对不上时才用 pdf_page 取那一两页高清（一次 ≤2 页），不要整节通读高清：'
 
 /**
  * Compose the system-section text for a scan branch: the client's chapter rules
