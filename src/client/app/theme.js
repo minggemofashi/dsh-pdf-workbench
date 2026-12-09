@@ -715,6 +715,9 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-body { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
 .md-blank-rail { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-blank-rail .md-rail-btn[data-on="true"] { background: var(--dsw-alias-interactive-bg-active); }
+/* One export button, two formats (P1.5c 收尾): the sheet's own file and a PNG. */
+.md-blank-export-wrap { position: relative; display: inline-flex; }
+.md-blank-export-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 60; min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
 .md-blank-colors { display: flex; align-items: center; gap: 4px; padding: 0 4px; }
 .md-blank-colors .md-note-color { width: 16px; height: 16px; min-width: 16px; }
 .md-blank-width { gap: 6px; }
@@ -943,7 +946,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-pane-menu-empty { padding: 2px 8px 6px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-split-divider { z-index: 20; cursor: col-resize; touch-action: none; background: var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-split-divider:hover, .md-split-divider:focus-visible { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 24%, transparent); }
-.md-split-doc { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.md-split-doc { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 .md-split-doc > .md-side { flex: 1 1 auto; min-height: 0; }
 .md-pane-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-pane-empty-add { width: 44px; min-width: 44px; height: 44px; font-size: 20px; border-radius: 10px; }
@@ -1463,7 +1466,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-diag { display: flex; flex-direction: column; gap: 4px; margin-top: 28px; padding-top: 14px; border-top: 1px dashed var(--dsw-alias-border-l2); }
 .md-diag-line { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
 /* The right column's chapter preview: the reader's stage, in a narrow pane. */
-.md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
+.md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
 .md-side-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .md-side-bar .md-btn { white-space: nowrap; flex: 0 0 auto; padding: 3px 8px; font-size: 12px; }
 .md-side-pager { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
@@ -1487,6 +1490,9 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 /* With the toolbar hidden, the handle fades in on hover and sits in the stage's
    top padding so it never covers the page itself. */
 .md-side-handle { position: absolute; top: 6px; right: 8px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
+/* A split pane has no host tab strip around it, so its way back to a hidden
+   toolbar is always visible instead of only on hover. */
+.md-side[data-pane='true'] .md-side-handle { opacity: 1; }
 .md-side:hover .md-side-handle, .md-side-handle:focus-visible { opacity: 1; }
 .md-side[data-toolbar='hidden'] .md-side-body .md-reader-stage { padding-top: 32px; }
 .md-side-gap { flex: 1 1 auto; }

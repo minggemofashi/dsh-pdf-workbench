@@ -311,6 +311,7 @@ import { requestDeskOpen } from '../sessions/host.js'
       const [imageDrag, setImageDrag] = useState(null)
       const [imageResize, setImageResize] = useState(null)
       const [importing, setImporting] = useState(false)
+      const [exportOpen, setExportOpen] = useState(false)
       const [notice, setNotice] = useState('')
       const fileInputRef = useRef(null)
       const imageMoveRef = useRef(null)
@@ -785,6 +786,27 @@ import { requestDeskOpen } from '../sessions/host.js'
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
       }, [selectedImage])
+      // The export menu closes on a press elsewhere or Escape, like the pane's
+      // add menu.
+      useEffect(() => {
+        if (!exportOpen || typeof document === 'undefined') return undefined
+        const onPointerDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-blank-export-wrap') !== null) return
+          setExportOpen(false)
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          setExportOpen(false)
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [exportOpen])
       // The last edit goes out on unmount too: the sheet closes, the ink stays.
       useEffect(() => () => {
         if (saveTimer.current !== null) {
@@ -1055,14 +1077,41 @@ import { requestDeskOpen } from '../sessions/host.js'
               title: format('annotClearHint'), 'aria-label': format('annotClear'),
               onClick: clearAll,
             }, annotIcon('M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14')),
-            h(KitButton, {
-              type: 'button', className: 'md-rail-btn',
-              title: format('blankExport'), 'aria-label': format('blankExport'),
-              onClick: () => {
-                void exportBlankPng({ ...blank, size: blank.size }, elementsRef.current, blank.title === '' ? format('blankTitle') : blank.title)
-                  .catch(reason => setSaveError(`${format('blankExportFailed')}${errorText(reason)}`))
-              },
-            }, annotIcon('M12 3v12M7 10l5 5 5-5M4 19h16')),
+            h('span', { className: 'md-blank-export-wrap' },
+              h(KitButton, {
+                type: 'button', className: 'md-rail-btn',
+                title: format('blankExport'), 'aria-label': format('blankExport'),
+                'aria-haspopup': 'menu',
+                'aria-expanded': exportOpen ? 'true' : 'false',
+                onClick: () => setExportOpen(open => !open),
+              }, annotIcon('M12 3v12M7 10l5 5 5-5M4 19h16')),
+              exportOpen
+                ? h('div', { className: 'md-blank-export-menu', role: 'menu', 'aria-label': format('blankExport') },
+                  h('button', {
+                    type: 'button',
+                    className: 'md-view-row',
+                    role: 'menuitem',
+                    onClick: () => {
+                      setExportOpen(false)
+                      void exportBlankPng({ ...blank, size: blank.size }, elementsRef.current, blank.title === '' ? format('blankTitle') : blank.title)
+                        .catch(reason => setSaveError(`${format('blankExportFailed')}${errorText(reason)}`))
+                    },
+                  }, format('blankExport')),
+                  h('button', {
+                    type: 'button',
+                    className: 'md-view-row',
+                    role: 'menuitem',
+                    title: format('blankExportFileHint'),
+                    onClick: () => {
+                      setExportOpen(false)
+                      try {
+                        exportSheetJson(blank, elementsRef.current)
+                      } catch (reason) {
+                        setSaveError(`${format('blankExportFailed')}${errorText(reason)}`)
+                      }
+                    },
+                  }, format('blankExportFile')))
+                : null),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
               disabled: importing,
@@ -1071,17 +1120,6 @@ import { requestDeskOpen } from '../sessions/host.js'
                 if (fileInputRef.current !== null) fileInputRef.current.click()
               },
             }, annotIcon('M12 21V9M7 14l5-5 5 5M4 4h16')),
-            h(KitButton, {
-              type: 'button', className: 'md-rail-btn',
-              title: format('blankExportFileHint'), 'aria-label': format('blankExportFile'),
-              onClick: () => {
-                try {
-                  exportSheetJson(blank, elementsRef.current)
-                } catch (reason) {
-                  setSaveError(`${format('blankExportFailed')}${errorText(reason)}`)
-                }
-              },
-            }, annotIcon('M5 3h9l5 5v13H5zM14 3v5h5')),
             h('input', {
               key: 'blank-file',
               ref: fileInputRef,

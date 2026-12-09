@@ -363,7 +363,7 @@ ok('the focused pane marks itself with a neutral edge',
 ok('a pane toolbar follows the right column preference',
   /const hideTools = toolsHidden\b/u.test(sideText), true)
 ok('a hidden pane toolbar keeps the ⋯ way back',
-  /hideTools[\s\S]{0,400}md-side-handle/u.test(sideText), true)
+  /hideTools[\s\S]{0,900}md-side-handle/u.test(sideText), true)
 ok('a pane opens the same menu on right-click', /onContextMenu: openSideMenu/u.test(sideText), true)
 ok('a pane menu drops chapter-only rows',
   /item\.id === 'sessions'\) return mathMode && !paneMode/u.test(sideText)
@@ -371,6 +371,18 @@ ok('a pane menu drops chapter-only rows',
   && /paneReadOnly && item\.id === 'tools'\) return false/u.test(sideText), true)
 ok('a pane menu offers no column close row',
   /item\.id === 'preview'[\s\S]{0,160}child\.id !== 'close'/u.test(sideText), true)
+// A pane is narrower than the right column and its toolbar is wide: without
+// min-width it takes its content width and spills into the neighbour (boss
+// screenshot, 22:5x), which also swallowed the clicks on the overflow.
+ok('a pane shrinks instead of spilling into its neighbour',
+  /\.md-side \{ position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%;/u.test(themeText)
+  && /\.md-split-doc \{ position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; \}/u.test(themeText), true)
+ok('a pane toolbar can be hidden from a visible button',
+  /\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-icon-btn',\s*\n\s*title: format\('sideHideToolbar'\)/u.test(sideText)
+  && /onClick: \(\) => toggleTools\(\)/u.test(sideText), true)
+ok('a hidden pane toolbar keeps its way back visible',
+  /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
+  && /onClick: event => \(paneMode \? toggleTools\(\) : openSideMenu\(event\)\)/u.test(sideText), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -8,6 +8,8 @@
  * `.pdfdesk/blanks/` must still import its marks, and anything malformed must be
  * dropped before it can be rendered — an imported file is untrusted input.
  */
+import { readFileSync } from 'node:fs'
+
 import {
   MAX_IMAGE_CHARS,
   imageBox,
@@ -91,6 +93,27 @@ ok('a wide image stays inside 0.6 sheets on both axes', wide.w <= 0.6 && wide.h 
 const tall = imageBox(1000, 2000, 0, 0)
 ok('a tall image is limited by height', Math.abs(tall.h - 0.6) < 1e-9 && tall.w < 0.6, tall)
 ok('an unreadable image has no box', imageBox(0, 100, 0.5, 0.5) === null && imageBox(NaN, 100, 0.5, 0.5) === null, true)
+
+/* ------------------------------------------------------------- the toolbar -- */
+// One export button with the original download icon opens both formats; the
+// separate sheet-file button was a second "导出白纸" on the rail (boss 22:5x).
+const blankText = readFileSync(new URL('../src/client/features/blanks/blanks.js', import.meta.url), 'utf8')
+const themeText = readFileSync(new URL('../src/client/app/theme.js', import.meta.url), 'utf8')
+ok('one export button drives both formats',
+  (blankText.match(/M12 3v12M7 10l5 5 5-5M4 19h16/gu) ?? []).length === 1
+  && /md-blank-export-menu/u.test(blankText)
+  && /exportSheetJson\(blank, elementsRef\.current\)/u.test(blankText)
+  && /exportBlankPng\(/u.test(blankText), true)
+ok('the export menu offers the PNG and the sheet file',
+  /role: 'menu'[\s\S]{0,400}format\('blankExport'\)/u.test(blankText)
+  && /format\('blankExportFile'\)/u.test(blankText), true)
+ok('the second rail export button is gone',
+  !/aria-label': format\('blankExportFile'\)/u.test(blankText), true)
+ok('the export menu closes on an outside press',
+  /closest\('\.md-blank-export-wrap'\)/u.test(blankText), true)
+ok('the export menu is styled with the shared tokens',
+  /\.md-blank-export-wrap \{ position: relative; display: inline-flex; \}/u.test(themeText)
+  && /\.md-blank-export-menu \{ position: absolute;/u.test(themeText), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

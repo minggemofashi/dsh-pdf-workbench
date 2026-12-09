@@ -2137,15 +2137,17 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         h(EnhanceDefs, { key: 'enh-defs' }),
         hideTools
           // The way back to the toolbar: a handle that appears when the pointer
-          // is over the preview, without taking any layout space.
+          // is over the preview, without taking any layout space. A pane has no
+          // host tab strip, so it shows the handle always and the handle itself
+          // restores the toolbar (right-click still opens the full menu).
           ? h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-side-handle',
             title: format('sideShowToolbar'),
             'aria-label': format('sideShowToolbar'),
-            'aria-haspopup': 'menu',
+            'aria-haspopup': paneMode ? undefined : 'menu',
             disabled: target === null,
-            onClick: event => openSideMenu(event),
+            onClick: event => (paneMode ? toggleTools() : openSideMenu(event)),
           }, '⋯')
           : null,
         hideTools ? null : h('div', { className: 'md-side-bar' },
@@ -2378,6 +2380,17 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             'aria-label': format('paperInvert'),
             onClick: () => paper.setMode(inverted ? 'off' : 'on'),
           }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)),
+          // A split pane has no host tab strip around it, so the hide action
+          // gets a visible button next to ⋯ (the ⋯ menu keeps its own row).
+          paneMode
+            ? h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-icon-btn',
+              title: format('sideHideToolbar'),
+              'aria-label': format('sideHideToolbar'),
+              onClick: () => toggleTools(),
+            }, annotIcon('M4 15l8-8 8 8M5 20h14'))
+            : null,
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-side-more',
