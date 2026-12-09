@@ -1139,6 +1139,35 @@
 - 用户可见：没有变化——「双语对照」还是原来的入口和分栏效果；只是插件内部少了一整套第二阅读视图。
 - **CHANGELOG 草稿**：移除旧的双语两栏视图（双语对照仍走分栏预设），本版无可见变化。
 
+## T-20261209-38 · 分栏 pane 去掉无用的 ⋯ 与右键菜单；双语对照进 pane 的「打开翻译」（boss 23:3x）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/side.js`：
+    - pane 模式不再渲染工具条末尾的 ⋯（`md-side-more`），只在右侧栏渲染；pane 工具条末尾仍是可见的「隐藏工具条」按钮。
+    - `onContextMenu` 在 pane 模式改为新加的 `blockSideMenu`（只 `preventDefault`/`stopPropagation`，不弹菜单、也不放行浏览器菜单）；隐藏工具条后的 ⋯ 恢复手柄保留。
+    - 翻译下拉（`md-side-translate`）在 `paneMode && typeof props.onBilingual === 'function'` 时多一项「双语对照」，选中时先 `setCover(false)` 再调 `props.onBilingual()`。
+    - 删掉 `menuActions` 里只服务于 pane 的行裁剪（`sessions`/`desk`/`tools`/`close`）——pane 已不打开菜单，右栏菜单恢复完整行。
+  - `src/client/features/workspace/split.js`：新增纯函数 `bilingualPaneActions(chapter, key, index)`——按菜单所在 pane 的当前 tab（`reader`/`translated`）把另一半文档用 `placeTabActions` 放进另一个 pane，最后 `focusPane` 回当前 pane；`SplitWorkspace` 新增 `openBilingualInPane`，经 `SplitPane` → `SidePdfView.onBilingual` 透传。
+  - `test/workspace-split.test.mjs`：+5 条（左 pane 原文→右 pane 译文、焦点留在原 pane、右 pane 译文→左 pane 原文、产物/白纸 pane 无动作、空 pane/缺章无动作）；右栏菜单的 3 条旧断言改为「pane 无右键菜单」「⋯ 只属于右栏」「pane 翻译菜单含双语」。
+- 原因：boss 23:3x 指出两件事——①分栏 PDF 页工具条末尾的 ⋯ 没有用，右键也没有用；②双语既然已经是分栏预设，就应该能直接在分栏 pane 的「打开翻译」里选。根因：pane 从不注册 `sideMenuProviders`（P1.5b 收尾时有意避开右栏的菜单槽），所以 pane 的 ⋯/右键打开的是右侧栏的菜单行或干脆没有反应；而 pane 的翻译下拉 P1.4 之后仍只列框选/覆盖两项。
+- 行为：
+  - 分栏 pane：工具条没有 ⋯；右键不再弹菜单；隐藏工具条后右上角 ⋯ 手柄仍可一键恢复。
+  - 分栏 pane 的「打开翻译」多一项「双语对照」：当前 pane 显示原文 → 译文进另一半；当前显示译文 → 原文进另一半；焦点留在操作的这个 pane（与 100% 顶栏预设「左原文右译文」不同，按 pane 就地配对）。产物 pane 只读，整条下拉仍禁用。
+  - 100% 整页顶栏的「打开翻译 → 双语对照」**保留**（boss 选「两处都保留」）。
+- 契约：无——没有新增/删除 locale 键（复用 `translateDual`、`translateMenuHint`），存储、路由、端点、快照均不变（113/1474/1472/50/97）；`SidePdfView` 新增可选 `onBilingual` 入参，属浏览器端内部组件 API。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node test\workspace-split.test.mjs` → 0（**116**）；`client-build` 16、`client-modules` 9、`hook-bindings` 33、`reader-note` 16、`reader-presence` 17、`panes-render`、`theme-scope` 7、`ink-document-scope` 19 全 0。
+  - 全套 `test/*.test.mjs` 69 个文件：仍只有 `prefix-confirm.test.mjs` 红（既有陈旧断言）。
+  - `node scripts\build-client.mjs --out client.js` → 0（**1796.5 → 1798.2 KB**）；`node --check client.js` → 0；`arch-snapshot` → 0（`113/1474/1472/50/97`）；`check-routes` → 0；`check-keys`/`check-deps`/`host-test` → 0；`build-host-ui` → 0（151713 / 18804 字节未变，EPERM 放行一次）。
+  - 阅读器/右侧栏 scratch（`reader-ui-geometry`、`t05-toolbar`、`paper-invert`、`ui-polish`、`issue6-*`）的失败在改动前 HEAD 上逐条复跑同样失败，范围外只记录，本片未加深。
+- 风险 / 未覆盖：
+  - **真机未验**（要重启 DSH）：①分栏 pane 工具条没有 ⋯、右键无菜单、隐藏后 ⋯ 手柄恢复；②pane「打开翻译 → 双语对照」在原文/译文两种 pane 都能配对，产物 pane 下拉仍禁用；③右栏预览的 ⋯ 菜单行恢复完整（不再缺会话/在桌面打开/关闭 tab）。
+  - 双语从 pane 打开时的左右顺序**跟着 pane 走**（不强制原文在左）；若要一律「左原文右译文」需再拍板。
+  - pane 右键现在被吞掉（不弹浏览器菜单）——如果希望右键有原生菜单，需要另定。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据/存储变化。
+- 用户可见：分栏里每个 PDF 页的 ⋯ 和右键菜单去掉了（工具条上的「隐藏工具条」和隐藏后的 ⋯ 恢复手柄还在）；分栏里点「打开翻译」可以直接选「双语对照」，把原文和译文配到左右两半。
+- **CHANGELOG 草稿**：分栏阅读时，每个 PDF 页的翻译菜单新增「双语对照」，可直接把原文与译文配到两栏；同时去掉了分栏页上无用的 ⋯ 与右键菜单。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -21,6 +21,7 @@ import { showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   PaneAddMenu,
   bilingualActions,
+  bilingualPaneActions,
   exitTargetOf,
   paneStartPage,
   productPdfs,
@@ -185,6 +186,25 @@ ok('the preset ends on the left pane', (() => {
   return last.type === 'focusPane' && last.pane === 0
 })(), bilingualActions(splitRecord([readerTab], []), KEY))
 ok('an empty chapter key is a no-op', bilingualActions(splitRecord([readerTab], []), '').length === 0, true)
+// P2 x (boss 23:3x): the same pair is reachable from a pane's translation menu.
+const inReaderPane = applyActions(splitRecord([readerTab], []), bilingualPaneActions(splitRecord([readerTab], []), KEY, 0))
+ok('bilingual from the left reader pane fills the right with the translation',
+  inReaderPane.panes[1].tabs.some(tab => tab.kind === 'translated') && inReaderPane.panes[1].active === 0,
+  inReaderPane.panes)
+ok('bilingual from a pane keeps the focus there', inReaderPane.focus === 0, inReaderPane.focus)
+const inTranslatedPane = applyActions(
+  splitRecord([readerTab], [{ kind: 'translated' }], 1),
+  bilingualPaneActions(splitRecord([readerTab], [{ kind: 'translated' }], 1), KEY, 1),
+)
+ok('bilingual from the right translated pane opens the original next to it',
+  inTranslatedPane.panes[0].tabs.some(tab => tab.kind === 'reader') && inTranslatedPane.focus === 1,
+  inTranslatedPane)
+ok('bilingual from a product or blank pane does nothing',
+  bilingualPaneActions(splitRecord([noteTab], []), KEY, 1).length === 0
+  && bilingualPaneActions(splitRecord([{ kind: 'blank' }], []), KEY, 0).length === 0, true)
+ok('bilingual from an empty pane or a missing chapter does nothing',
+  bilingualPaneActions({ panes: [{ tabs: [], active: 0 }, { tabs: [], active: 0 }], focus: 0 }, KEY, 1).length === 0
+  && bilingualPaneActions(null, KEY, 0).length === 0, true)
 
 /* ----------------------------------------------------- the blank tab set -- */
 const singleRecord = (left, right, focus = 0) => ({
@@ -369,7 +389,7 @@ ok('the stylesheet styles the product toggle without a new colour literal',
 /* ------------------------------------ the pane chrome (P1.5b 收尾，第二轮) -- */
 // The focused pane reads as a neutral surface (Edge-like tab) instead of an
 // accent-blue block (boss 22:2x), and the pane toolbar follows the right
-// column's global hide preference with the same ⋯ way back.
+// column's global hide preference with a visible way back.
 ok('the focused tab is a neutral surface, not an accent',
   /\.md-workspace-tab\[data-on='true'\] \{ border-color: var\(--pdf-border, var\(--dsw-alias-border-l2\)\); background: var\(--pdf-bg-sub, var\(--dsw-alias-bg-layer-1\)\); \}/u.test(themeText), true)
 ok('the focused pane marks itself with a neutral edge',
@@ -378,13 +398,14 @@ ok('a pane toolbar follows the right column preference',
   /const hideTools = toolsHidden\b/u.test(sideText), true)
 ok('a hidden pane toolbar keeps the ⋯ way back',
   /hideTools[\s\S]{0,900}md-side-handle/u.test(sideText), true)
-ok('a pane opens the same menu on right-click', /onContextMenu: openSideMenu/u.test(sideText), true)
-ok('a pane menu drops chapter-only rows',
-  /item\.id === 'sessions'\) return mathMode && !paneMode/u.test(sideText)
-  && /paneMode && item\.id === 'desk'\) return false/u.test(sideText)
-  && /paneReadOnly && item\.id === 'tools'\) return false/u.test(sideText), true)
-ok('a pane menu offers no column close row',
-  /item\.id === 'preview'[\s\S]{0,160}child\.id !== 'close'/u.test(sideText), true)
+ok('a pane opens no chapter menu on right-click',
+  /onContextMenu: paneMode \? blockSideMenu : openSideMenu/u.test(sideText), true)
+ok('the ⋯ menu button belongs to the right column only',
+  (sideText.match(/md-side-more/gu) ?? []).length === 1
+  && /: h\(KitButton, \{[\s\S]{0,120}md-side-more/u.test(sideText), true)
+ok('the pane translation menu offers bilingual',
+  /\.\.\.\(paneMode && typeof props\.onBilingual === 'function'/u.test(sideText)
+  && /props\.onBilingual\(\)/u.test(sideText), true)
 // A pane is narrower than the right column and its toolbar is wide: without
 // min-width it takes its content width and spills into the neighbour (boss
 // screenshot, 22:5x), which also swallowed the clicks on the overflow.

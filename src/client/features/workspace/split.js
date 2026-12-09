@@ -209,6 +209,37 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * The store actions for "双语对照" picked in one split pane's translation
+     * menu (boss 23:3x). The other half of the pair opens in the other pane and
+     * the menu's own pane keeps the focus: the pair is arranged around the
+     * document the user is looking at, unlike the 100% preset which always puts
+     * the original on the left.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {number} index - the pane whose menu was used (0 or 1).
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function bilingualPaneActions(chapter, key, index) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      if (index !== 0 && index !== 1) return []
+      const pane = Array.isArray(chapter.panes) ? chapter.panes[index] : undefined
+      if (pane === null || pane === undefined) return []
+      const tab = Array.isArray(pane.tabs) ? pane.tabs[pane.active] : undefined
+      if (tab === null || tab === undefined) return []
+      const counterpart = tab.kind === 'reader'
+        ? { kind: 'translated' }
+        : tab.kind === 'translated' ? { kind: 'reader' } : null
+      if (counterpart === null) return []
+      const other = index === 0 ? 1 : 0
+      return [
+        ...placeTabActions(chapter, key, counterpart, other),
+        // The menu lives on this pane: filling the other half must not move the
+        // keyboard, the page memory or the next gesture over there.
+        { type: 'focusPane', chapter: key, pane: index },
+      ]
+    }
+
+    /**
      * The `＋` menu of one pane: the chapter PDF, the chapter's blank sheet and
      * every produced PDF of the chapter. A produced PDF is read-only in this
      * slice, so the row is the only door it has.
@@ -330,6 +361,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
+     *   onOpenTranslated: Function, onOpenBilingual: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -399,6 +431,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   focus: focused,
                   onPage: page => props.onPageChange(props.index, tab, page),
                 },
+                // 双语对照 lives in this pane's translation menu; the workspace
+                // puts the other document in the other half.
+                onBilingual: () => props.onOpenBilingual(props.index),
               })))
     }
 
@@ -513,6 +548,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
+      // 双语对照 from a pane's translation menu: fill the other half and leave
+      // the focus where the menu was.
+      const openBilingualInPane = useCallback(index => {
+        for (const action of bilingualPaneActions(chapter, key, index)) dispatchWorkspace(action)
+      }, [chapter, key])
 
       // Ask the Host once whether this chapter has a translation, so the `＋`
       // menu can offer the translated variant (or say it does not exist yet).
@@ -635,6 +675,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenBlank: openBlank,
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
+            onOpenBilingual: openBilingualInPane,
           }),
           h('div', {
             className: 'md-split-divider',
@@ -663,6 +704,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenBlank: openBlank,
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
+            onOpenBilingual: openBilingualInPane,
           })))
     }
 
@@ -675,6 +717,7 @@ export {
   paneStartPage,
   exitTargetOf,
   bilingualActions,
+  bilingualPaneActions,
   PaneAddMenu,
   PaneTabStrip,
   SplitPane,
