@@ -1523,6 +1523,7 @@ import { setSettingsHandler } from './settings-request.js'
         addonError,
         addons,
         allowNonPdfDelete,
+        artifacts,
         blankPane,
         closeBlankPane,
         openBlankPane,

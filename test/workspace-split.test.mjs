@@ -1,0 +1,154 @@
+/**
+ * Split workspace (P1 1.3):
+ *
+ *   node test/workspace-split.test.mjs
+ *
+ * Two halves, both plain Node:
+ *   1. the pure helpers the split adds (divider ratio, `＋` menu rows, the page
+ *      a pane starts at, and the document the split hands back to the reader);
+ *   2. the seams — the split is only useful if the reader pane actually mounts
+ *      it, the viewer keeps each pane's page to itself, a product pane is
+ *      read-only and the new chrome exists in the stylesheet and the locale.
+ *      These are static on purpose: no browser is available here.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/workspace-split
+ */
+import { readFileSync } from 'node:fs'
+
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN } from '../src/client/features/workspace/layout.js'
+import {
+  exitTargetOf,
+  paneStartPage,
+  productPdfs,
+  ratioFromDrag,
+} from '../src/client/features/workspace/split.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** A fake `window.localStorage` backed by a Map. */
+function fakeStorage(initial = {}) {
+  const store = new Map(Object.entries(initial))
+  return {
+    store,
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: key => store.delete(key),
+  }
+}
+
+const storage = fakeStorage()
+globalThis.window = { localStorage: storage }
+
+const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
+const splitText = source('features/workspace/split.js')
+const sideText = source('features/reader/side.js')
+const paneText = source('app/panes/reader.js')
+const themeText = source('app/theme.js')
+const localeText = source('shared/locale.js')
+
+/* --------------------------------------------------------- divider drag -- */
+ok('the default ratio is a half', DEFAULT_RATIO === 0.5, DEFAULT_RATIO)
+ok('dragging right widens the left pane', ratioFromDrag(0.5, 100, 200, 400) === 0.75, ratioFromDrag(0.5, 100, 200, 400))
+ok('dragging left narrows the left pane', ratioFromDrag(0.5, 400, 100, 400) === 0.25, ratioFromDrag(0.5, 400, 100, 400))
+ok('the ratio never leaves the contract', ratioFromDrag(0.5, 0, 4000, 400) <= RATIO_MAX && ratioFromDrag(0.5, 4000, 0, 400) >= RATIO_MIN, [
+  ratioFromDrag(0.5, 0, 4000, 400), ratioFromDrag(0.5, 4000, 0, 400),
+])
+ok('a zero-width body keeps the ratio', ratioFromDrag(0.5, 100, 300, 0) === 0.5, ratioFromDrag(0.5, 100, 300, 0))
+ok('the drag rounds to three decimals', String(ratioFromDrag(0.5, 0, 123, 400)).length <= 5, ratioFromDrag(0.5, 0, 123, 400))
+
+/* ---------------------------------------------------------- add menu rows -- */
+const items = [
+  { name: 'b 笔记.pdf', kind: 'pdf' },
+  { name: 'a 笔记.pdf', kind: 'pdf' },
+  { name: 'a 笔记.pdf', kind: 'pdf' },
+  { name: 'b 笔记.md', kind: 'text' },
+  { name: 'c.png', kind: 'image' },
+]
+const products = productPdfs({ items })
+ok('only PDFs become pane documents', products.length === 2, products)
+ok('the add menu sorts by name', products[0].name === 'a 笔记.pdf' && products[1].name === 'b 笔记.pdf', products)
+ok('duplicate rows collapse', products.filter(item => item.name === 'a 笔记.pdf').length === 1, products)
+ok('a missing listing is an empty menu', productPdfs(undefined).length === 0, productPdfs(undefined))
+ok('a malformed listing is an empty menu', productPdfs({ items: [null, 1, {}] }).length === 0, productPdfs({ items: [null, 1, {}] }))
+
+/* --------------------------------------------------------- pane start page -- */
+storage.setItem('pdfdesk:page:book:c04', '12')
+const readerTab = { kind: 'reader' }
+const noteTab = { kind: 'note', name: 'a 笔记.pdf' }
+const base = { bookId: 'book', code: 'c04', paneIndex: 0, reader: null }
+ok('a remembered page wins', paneStartPage(readerTab, { ...base, remembered: 7 }) === 7, paneStartPage(readerTab, { ...base, remembered: 7 }))
+ok('the left pane continues the stored page', paneStartPage(readerTab, base) === 12, paneStartPage(readerTab, base))
+ok('the right pane starts at page one', paneStartPage(readerTab, { ...base, paneIndex: 1 }) === 1, paneStartPage(readerTab, { ...base, paneIndex: 1 }))
+ok('a produced PDF starts at page one', paneStartPage(noteTab, { ...base, paneIndex: 1 }) === 1, paneStartPage(noteTab, { ...base, paneIndex: 1 }))
+const sameDoc = { name: '', variant: '', page: 9 }
+ok('the open document hands its page to the pane', paneStartPage(readerTab, { ...base, reader: sameDoc }) === 9, paneStartPage(readerTab, { ...base, reader: sameDoc }))
+ok('a bad remembered page falls back', paneStartPage(readerTab, { ...base, remembered: -3 }) === 12, paneStartPage(readerTab, { ...base, remembered: -3 }))
+
+/* ------------------------------------------------------- exit hand-over -- */
+const chapterOf = (focus, left, right) => ({
+  layout: 'split',
+  ratio: 0.5,
+  focus,
+  panes: [{ tabs: left, active: 0 }, { tabs: right, active: 0 }],
+})
+const chapterBase = { bookId: 'book', code: 'c04', title: '第四章', bookTitle: '代数学基础' }
+const pageOf = (index, tab) => (index === 0 && tab.kind === 'reader' ? 33 : 1)
+const rightNote = exitTargetOf(chapterOf(1, [readerTab], [noteTab]), chapterBase, pageOf)
+ok('the focused pane decides what the reader shows', rightNote !== null && rightNote.name === 'a 笔记.pdf', rightNote)
+ok('a produced PDF carries no chapter page', rightNote !== null && rightNote.page === undefined, rightNote)
+const leftChapter = exitTargetOf(chapterOf(1, [readerTab], []), chapterBase, pageOf)
+ok('an empty focused pane falls back to the left pane', leftChapter !== null && leftChapter.name === '', leftChapter)
+ok('the chapter page travels with the target', leftChapter !== null && leftChapter.page === 33, leftChapter)
+ok('two empty panes hand nothing back', exitTargetOf(chapterOf(0, [], []), chapterBase, pageOf) === null, exitTargetOf(chapterOf(0, [], []), chapterBase, pageOf))
+ok('a kind without a reader target is skipped', exitTargetOf(chapterOf(0, [{ kind: 'blank' }], []), chapterBase, pageOf) === null, exitTargetOf(chapterOf(0, [{ kind: 'blank' }], []), chapterBase, pageOf))
+
+/* ------------------------------------------------------------- the viewer -- */
+ok('the split mounts the right column viewer', /import \{ SidePdfView, usePaneInfo \} from '\.\.\/reader\/side\.js'/u.test(splitText), splitText.slice(0, 200))
+ok('a pane is told its document', /useTabInfo: usePaneInfo,\s*\n\s*pane: \{/u.test(splitText), splitText.slice(0, 200))
+ok('a pane reports its own page', /onPage: page => props\.onPageChange/u.test(splitText), true)
+ok('the pane mode owns its page', /const pane = props\.pane \?\? null/u.test(sideText) && /if \(paneMode\) \{[\s\S]{0,400}setPage\(next\)/u.test(sideText), true)
+ok('a pane never writes the chapter page', /if \(paneMode\) \{[\s\S]{0,400}return\s*\}[\s\S]{0,80}setChapterPage\(bookId, code, 'side'/u.test(sideText), true)
+ok('a pane never reports the chapter page', /if \(paneMode\) \{[\s\S]{0,200}return\s*\}[\s\S]{0,80}reportChapterPage\(bookId, code, 'side'/u.test(sideText), true)
+ok('a pane publishes no page to the shared view', /if \(paneMode \|\| !started/u.test(sideText), true)
+ok('a pane keeps the ink revisions', /if \(paneMode\) \{\s*\n\s*const ink = Number\(state\.annotRev\)/u.test(sideText), true)
+ok('only the focused pane answers keys', (sideText.match(/if \(!paneFocused\) return/gu) ?? []).length === 2, (sideText.match(/if \(!paneFocused\) return/gu) ?? []).length)
+ok('a product pane is read-only', /const paneReadOnly = paneMode && paneName !== ''/u.test(sideText) && /paneReadOnly \? \[\] :/u.test(sideText), true)
+ok('a product pane disables the drawing tools', (sideText.match(/disabled: paneReadOnly/gu) ?? []).length >= 5, (sideText.match(/disabled: paneReadOnly/gu) ?? []).length)
+ok('a product pane loads no chapter questions', /if \(paneReadOnly\) return undefined/u.test(sideText), true)
+ok('a pane takes no shared menu slot', /if \(paneMode \|\| bookId === '' \|\| code === ''\) return undefined/u.test(sideText), true)
+
+/* ------------------------------------------------------------- the seams -- */
+ok('the reader pane mounts the split workspace', /import \{ SplitWorkspace \}/u.test(paneText), paneText.slice(0, 200))
+ok('the reader pane picks the layout from the chapter record', /chapter\.layout === LAYOUT_SPLIT/u.test(paneText), true)
+ok('entering the split keeps the open document', /const tab = layoutTabOfDocument\(\{ name: reader\.name, variant: reader\.variant \}\)/u.test(paneText) && /type: 'openTab', chapter: key, pane: 0, tab \}/u.test(paneText), true)
+ok('entering the split closes the retired blank pane', /closeBlankPane\(\)[\s\S]{0,240}type: 'openTab'/u.test(paneText), true)
+ok('leaving the split hands the reader its target', /onExit: exitSplit/u.test(paneText) && /if \(target !== null\) openReader\(target\)/u.test(paneText), true)
+ok('the view switch is wired to the layout', /onPick: switchView/u.test(paneText), true)
+ok('the split keeps one instance per tab', /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}`/u.test(splitText), true)
+ok('the split divider writes the ratio on release', /type: 'setRatio', chapter: key, ratio: current\.ratioNow/u.test(splitText), true)
+ok('the split loads the chapter products', /props\.loadArtifacts\(props\.bookId, props\.code\)/u.test(splitText), true)
+ok('the split global bar keeps the shared controls only', /md-split-bar/u.test(splitText) && /readerShelf/u.test(splitText) && /readerBack/u.test(splitText) && /ViewMenu/u.test(splitText), true)
+ok('the stylesheet defines the split chrome', ['.md-split {', '.md-split-bar {', '.md-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
+  .every(selector => themeText.includes(selector)), true)
+const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneResizer']
+ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`WORKSPACE SPLIT FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('workspace split ok')

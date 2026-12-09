@@ -236,7 +236,7 @@ const localeText = readFileSync(new URL('../src/client/shared/locale.js', import
 const prefsText = readFileSync(new URL('../src/client/features/settings/prefs.js', import.meta.url), 'utf8')
 
 ok('the reader pane imports the workspace strip', paneText.includes("from '../../features/workspace/tabs.js'"), true)
-ok('the reader pane passes the strip and the view switch', /tabStrip,\s*\n\s*viewMenu:/.test(paneText), paneText.slice(0, 120))
+ok('the reader pane passes the strip and the view switch', /tabStrip,\s*\n\s*viewMenu,/u.test(paneText), paneText.slice(0, 120))
 ok('the reader renders the strip under its top bar', readerText.includes('className: \'md-workspace-tabrow\', ref: tabsRef') && readerText.includes('props.tabStrip'), true)
 ok('the reader places the view menu in its top bar', readerText.includes('props.viewMenu'), true)
 ok('the stylesheet defines the strip, the tab and the view menu', ['.md-workspace-tabrow {', '.md-workspace-tab-label {', '.md-view-menu {'].every(selector => themeText.includes(selector)), true)

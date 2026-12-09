@@ -1,0 +1,531 @@
+/**
+ * The split workspace (P1 1.3): a thin global bar over two panes, each with its
+ * own tab strip and one `SidePdfView`, plus a draggable divider whose ratio is
+ * remembered per chapter.
+ *
+ * The layout record (`features/workspace/layout.js`) is the only stored truth:
+ * which tabs each pane has, which one is lit, which pane has the focus and how
+ * wide the panes are. Pages, zoom and the reading mode are *not* stored: they
+ * belong to the pane that is reading, so this module keeps them in memory and
+ * only uses them when the user leaves the split — the focused pane's document
+ * and page are handed to `openReader`, exactly like the one-page layout would
+ * have kept them.
+ *
+ * A pane's PDF is the right column's `SidePdfView` in `pane` mode (plan §8: one
+ * pane, one instance), not a third viewer. That mode owns its document (the
+ * chapter, a translated variant or a produced PDF), its page and its zoom, and
+ * it publishes nothing to the chapter's shared view link.
+ * @module dsh-pdf-workbench/client/features/workspace/split
+ */
+
+import { SidePdfView, usePaneInfo } from '../reader/side.js'
+import { readStoredPage, saveReaderPage } from '../reader/state.js'
+import { KitButton } from '../../shared/kit.js'
+import { format, useT } from '../../shared/locale.js'
+import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import {
+  clampRatio,
+  dispatchWorkspace,
+  layoutKey,
+  layoutTabId,
+  layoutTabOfDocument,
+  layoutTabTarget,
+} from './layout.js'
+import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
+
+    /** The divider's width in CSS pixels; the body's grid and the drag share it. */
+    const SPLIT_DIVIDER_PX = 8
+
+    /**
+     * The ratio a divider drag asks for: where the border was when the press
+     * started, plus the distance the pointer has travelled over the panes'
+     * width. The result is always inside the contract's `[0.25, 0.75]`.
+     * @param {number} startRatio - the chapter's ratio when the drag began.
+     * @param {number} startX - the pointer's x at the press.
+     * @param {number} currentX - the pointer's x now.
+     * @param {number} width - the two panes' combined width.
+     * @returns {number} the clamped ratio.
+     */
+    function ratioFromDrag(startRatio, startX, currentX, width) {
+      const span = Number(width)
+      if (!(span > 0)) return clampRatio(startRatio)
+      const moved = (Number(currentX) - Number(startX)) / span
+      return clampRatio(Number(startRatio) + moved)
+    }
+
+    /**
+     * The chapter's produced PDFs, as `＋` menu rows. The Host lists every
+     * produced file; only a PDF can be a pane document here.
+     * @param {{ items?: object[] } | undefined} entry - one chapter's artifact listing.
+     * @returns {Array<{ name: string }>} the PDF files, one entry per name.
+     */
+    function productPdfs(entry) {
+      const items = entry !== null && entry !== undefined && Array.isArray(entry.items) ? entry.items : []
+      const seen = new Set()
+      const found = []
+      for (const item of items) {
+        if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
+        if (!/\.pdf$/iu.test(item.name)) continue
+        if (seen.has(item.name)) continue
+        seen.add(item.name)
+        found.push({ name: item.name })
+      }
+      found.sort((left, right) => left.name.localeCompare(right.name))
+      return found
+    }
+
+    /**
+     * The page a pane's document starts at when nothing was read there yet.
+     *
+     * The left pane continues what the reader was showing; the right pane is a
+     * fresh pane and starts at page 1 (slice §3.1). A produced PDF has its own
+     * pages and no chapter position, so it starts at 1 unless the reader was
+     * already showing that same file.
+     * @param {{ kind: string, name?: string }} tab - the pane's active tab.
+     * @param {{ bookId: string, code: string, paneIndex: number, reader: object|null, remembered?: number }} context - where the pane lives.
+     * @returns {number} a page number of at least 1.
+     */
+    function paneStartPage(tab, context) {
+      const remembered = Number(context.remembered)
+      if (Number.isFinite(remembered) && remembered > 0) return Math.round(remembered)
+      const reader = context.reader
+      if (reader !== null && reader !== undefined) {
+        const open = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
+        const page = Number(reader.page)
+        if (layoutTabId(open) === layoutTabId(tab) && Number.isFinite(page) && page > 0) return Math.round(page)
+      }
+      if (tab.kind === 'reader' || tab.kind === 'translated') {
+        if (context.paneIndex === 1) return 1
+        const stored = readStoredPage(context.bookId, context.code)
+        return stored !== null && stored > 0 ? stored : 1
+      }
+      return 1
+    }
+
+    /**
+     * The document the reader should show when the split is left (slice §3.2):
+     * the focused pane's active tab; when that pane has nothing to show, the
+     * left pane's; when neither has, null (the reader keeps what it had).
+     *
+     * A chapter document carries its pane's page into the target; a produced
+     * PDF does not (its page is not persisted in this slice).
+     * @param {object} chapter - the chapter layout.
+     * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around the tabs.
+     * @param {Function} [pageOf] - `(paneIndex, tab) => page`.
+     * @returns {object|null} an `openReader` target, or null.
+     */
+    function exitTargetOf(chapter, base, pageOf) {
+      if (chapter === null || typeof chapter !== 'object') return null
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const order = chapter.focus === 1 ? [1, 0] : [0, 1]
+      for (const index of order) {
+        const pane = panes[index]
+        if (pane === null || pane === undefined || !Array.isArray(pane.tabs) || pane.tabs.length === 0) continue
+        const tab = pane.tabs[pane.active]
+        if (tab === undefined) continue
+        const target = layoutTabTarget(tab, base)
+        // `blank`/`chat` have no reader target in this slice: fall through to
+        // the other pane instead of leaving the reader on a document the tab
+        // strip does not show.
+        if (target === null) continue
+        if (tab.kind === 'reader' || tab.kind === 'translated') {
+          const page = typeof pageOf === 'function' ? Number(pageOf(index, tab)) : NaN
+          if (Number.isFinite(page) && page > 0) target.page = Math.round(page)
+        }
+        return target
+      }
+      return null
+    }
+
+    /**
+     * The `＋` menu of one pane: the chapter PDF and every produced PDF of the
+     * chapter. A produced PDF is read-only in this slice, so the row is the
+     * only door it has.
+     * @param {{
+     *   products: Array<{ name: string }>,
+     *   onReader: Function, onProduct: Function,
+     * }} props - the menu entries and what picking one does.
+     * @returns {import('react').ReactElement} the menu.
+     */
+    function PaneAddMenu(props) {
+      return h('div', { className: 'md-pane-menu', role: 'menu', 'aria-label': format('workspacePaneAdd') },
+        h('button', {
+          type: 'button',
+          className: 'md-view-row',
+          role: 'menuitem',
+          onClick: () => props.onReader(),
+        }, format('workspacePaneAddReader')),
+        h('div', { className: 'md-pane-menu-title' }, format('workspacePaneAddProducts')),
+        props.products.length === 0
+          ? h('span', { className: 'md-pane-menu-empty' }, format('workspacePaneNoProducts'))
+          : props.products.map(item => h('button', {
+            key: item.name,
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            title: item.name,
+            onClick: () => props.onProduct(item.name),
+          }, item.name.replace(/\.pdf$/iu, ''))))
+    }
+
+    /**
+     * One pane's tab strip: the chapter's tabs for this pane, with the lit one,
+     * `×` on each and the `＋` that opens the add menu.
+     * @param {{
+     *   pane: object, focus: boolean, title: string,
+     *   onActivate: Function, onClose: Function, onAdd: Function, addOpen: boolean,
+     * }} props - the pane and its verbs.
+     * @returns {import('react').ReactElement} the strip.
+     */
+    function PaneTabStrip(props) {
+      return h('div', {
+        className: 'md-split-tabs',
+        role: 'tablist',
+        'aria-label': format('workspaceTabs'),
+        'data-focus': props.focus ? 'true' : 'false',
+      },
+        props.pane.tabs.map((tab, index) => {
+          const label = tabLabel(tab, props.title)
+          const active = index === props.pane.active
+          return h('div', { key: layoutTabId(tab), className: 'md-workspace-tab', 'data-on': active ? 'true' : 'false' },
+            h('button', {
+              type: 'button',
+              role: 'tab',
+              className: 'md-workspace-tab-label',
+              title: label,
+              'aria-selected': active ? 'true' : 'false',
+              'data-on': active ? 'true' : 'false',
+              onClick: () => props.onActivate(index),
+            }, label),
+            h('button', {
+              type: 'button',
+              className: 'md-workspace-tab-close',
+              title: format('workspaceTabClose'),
+              'aria-label': `${format('workspaceTabClose')}：${label}`,
+              onClick: event => {
+                event.stopPropagation()
+                props.onClose(index)
+              },
+            }, '×'))
+        }),
+        h('span', { className: 'md-pane-add-wrap' },
+          h('button', {
+            type: 'button',
+            className: 'md-pane-add',
+            title: format('workspacePaneAdd'),
+            'aria-label': format('workspacePaneAdd'),
+            'aria-haspopup': 'menu',
+            'aria-expanded': props.addOpen ? 'true' : 'false',
+            onClick: () => props.onAdd(),
+          }, '＋')))
+    }
+
+    /**
+     * One pane: its tab strip and either the document or the empty state.
+     * @param {{
+     *   chapter: object, index: number, bookId: string, code: string, title: string,
+     *   products: Array<object>, addOpen: boolean,
+     *   pageOf: Function, onPageChange: Function,
+     *   onFocus: Function, onActivate: Function, onClose: Function,
+     *   onAdd: Function, onOpenReader: Function, onOpenProduct: Function,
+     * }} props - the pane and everything around it.
+     * @returns {import('react').ReactElement} the pane.
+     */
+    function SplitPane(props) {
+      const pane = props.chapter.panes[props.index]
+      const focused = props.chapter.focus === props.index
+      const tab = pane.tabs[pane.active]
+      const menu = h(PaneAddMenu, {
+        products: props.products,
+        onReader: () => props.onOpenReader(props.index),
+        onProduct: name => props.onOpenProduct(props.index, name),
+      })
+      return h('div', {
+        className: 'md-split-pane',
+        'data-pane': String(props.index),
+        'data-focus': focused ? 'true' : 'false',
+        onPointerDownCapture: () => props.onFocus(props.index),
+      },
+        h(PaneTabStrip, {
+          pane,
+          focus: focused,
+          title: props.title,
+          onActivate: index => props.onActivate(props.index, index),
+          onClose: index => props.onClose(props.index, index),
+          onAdd: () => props.onAdd(props.index),
+          addOpen: props.addOpen,
+        }),
+        props.addOpen ? menu : null,
+        tab === undefined
+          ? h('div', { className: 'md-pane-empty' },
+            h('button', {
+              type: 'button',
+              className: 'md-pane-empty-add md-pane-add',
+              title: format('workspacePaneAdd'),
+              'aria-label': format('workspacePaneAdd'),
+              'aria-haspopup': 'menu',
+              onClick: () => props.onAdd(props.index),
+            }, '＋'),
+            h('span', { className: 'md-pane-empty-hint' }, format('workspacePaneEmpty')))
+          : h('div', { className: 'md-split-doc' },
+            h(SidePdfView, {
+              // One instance per tab: switching documents must not carry the
+              // old file's page, drafts or zoom into the new one.
+              key: `${props.index}|${layoutTabId(tab)}`,
+              // The viewer asks for its tab hook either way; a pane has no host
+              // tab, so it hands in the constant empty record.
+              useTabInfo: usePaneInfo,
+              pane: {
+                bookId: props.bookId,
+                code: props.code,
+                name: tab.kind === 'note' ? tab.name : '',
+                variant: tab.kind === 'translated' ? 'translated' : '',
+                page: props.pageOf(props.index, tab),
+                focus: focused,
+                onPage: page => props.onPageChange(props.index, tab, page),
+              },
+            })))
+    }
+
+    /**
+     * The split layout: the thin global bar (shelf / back / title / view), two
+     * panes and the divider that remembers its ratio.
+     * @param {{
+     *   bookId: string, code: string, title: string, bookTitle: string,
+     *   reader: object|null, artifacts: object, loadArtifacts: Function,
+     *   onExit: Function, onShelf: Function, onBack: Function,
+     * }} props - the chapter, the pane document list and the reader's verbs.
+     * @returns {import('react').ReactElement} the workspace.
+     */
+    function SplitWorkspace(props) {
+      useT()
+      const chapter = useChapterLayout(props.bookId, props.code)
+      const key = layoutKey(props.bookId, props.code)
+      const base = useMemo(() => ({
+        bookId: props.bookId,
+        code: props.code,
+        title: props.title,
+        bookTitle: props.bookTitle,
+      }), [props.bookId, props.code, props.title, props.bookTitle])
+      const products = productPdfs(props.artifacts === undefined || props.artifacts === null
+        ? undefined
+        : props.artifacts[`${props.bookId}|${props.code}`])
+      const bodyRef = useRef(null)
+      // What each tab was last reading. Not stored, not state: only the exit
+      // hand-over and a tab switch read it, and neither needs a render.
+      const pages = useRef(new Map())
+      const drag = useRef(null)
+      const [addPane, setAddPane] = useState(-1)
+
+      // One chapter's page memory does not belong to the next chapter.
+      useEffect(() => { pages.current = new Map() }, [key])
+
+      // The `＋` menu needs the chapter's produced files; the page's listing is
+      // shared with the shelf's artifact panel and cached per chapter.
+      useEffect(() => {
+        if (props.bookId === '' || props.code === '') return
+        if (typeof props.loadArtifacts === 'function') props.loadArtifacts(props.bookId, props.code)
+      }, [props.bookId, props.code, props.loadArtifacts])
+
+      // The add menu closes on a press elsewhere or Escape, like the view menu.
+      useEffect(() => {
+        if (addPane < 0 || typeof document === 'undefined') return undefined
+        const onPointerDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-pane-add, .md-pane-menu') !== null) return
+          setAddPane(-1)
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          setAddPane(-1)
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [addPane])
+
+      const pageOf = useCallback((index, tab) => {
+        const remembered = pages.current.get(`${index}|${layoutTabId(tab)}`)
+        return paneStartPage(tab, {
+          bookId: props.bookId,
+          code: props.code,
+          paneIndex: index,
+          reader: props.reader,
+          remembered: remembered === undefined ? NaN : Number(remembered),
+        })
+      }, [props.bookId, props.code, props.reader])
+
+      const rememberPage = useCallback((index, tab, page) => {
+        const value = Math.round(Number(page))
+        if (!Number.isFinite(value) || value < 1) return
+        pages.current.set(`${index}|${layoutTabId(tab)}`, value)
+      }, [])
+
+      const focus = useCallback(index => {
+        dispatchWorkspace({ type: 'focusPane', chapter: key, pane: index })
+      }, [key])
+
+      const activate = useCallback((index, tabIndex) => {
+        dispatchWorkspace({ type: 'activateTab', chapter: key, pane: index, index: tabIndex })
+      }, [key])
+
+      const close = useCallback((index, tabIndex) => {
+        const pane = chapter.panes[index]
+        const tab = pane === undefined ? undefined : pane.tabs[tabIndex]
+        if (tab !== undefined) pages.current.delete(`${index}|${layoutTabId(tab)}`)
+        dispatchWorkspace({ type: 'closeTab', chapter: key, pane: index, index: tabIndex })
+      }, [chapter, key])
+
+      const openInPane = useCallback((index, tab) => {
+        setAddPane(-1)
+        dispatchWorkspace({ type: 'openTab', chapter: key, pane: index, tab })
+      }, [key])
+
+      const openReader = useCallback(index => openInPane(index, { kind: 'reader' }), [openInPane])
+      const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
+
+      const exit = useCallback(() => {
+        const target = exitTargetOf(chapter, base, (index, tab) => pageOf(index, tab))
+        // A chapter document hands its pane's page back to the chapter's stored
+        // position before the reader opens it; a produced PDF has no chapter
+        // page to write (slice §3.2).
+        if (target !== null && target.name === '') saveReaderPage(props.bookId, props.code, target.page)
+        props.onExit(target)
+      }, [chapter, base, pageOf, props.onExit, props.bookId, props.code])
+
+      // The divider is dragged with window listeners and writes the CSS
+      // variable straight onto the grid: a re-render per pointermove would
+      // repaint both PDFs while dragging.
+      const startDrag = event => {
+        if (event !== null && event !== undefined && event.button !== undefined && event.button !== 0) return
+        const body = bodyRef.current
+        if (body === null || typeof window === 'undefined') return
+        if (event !== null && event !== undefined && typeof event.preventDefault === 'function') event.preventDefault()
+        const total = body.getBoundingClientRect().width
+        const width = Math.max(1, total - SPLIT_DIVIDER_PX)
+        drag.current = { startX: event.clientX, ratio: chapter.ratio, width, ratioNow: chapter.ratio }
+        const previousUserSelect = document.body.style.userSelect
+        const previousCursor = document.body.style.cursor
+        document.body.style.userSelect = 'none'
+        document.body.style.cursor = 'col-resize'
+        const onMove = move => {
+          const current = drag.current
+          if (current === null) return
+          const next = ratioFromDrag(current.ratio, current.startX, move.clientX, current.width)
+          current.ratioNow = next
+          body.style.setProperty('--md-split-ratio', String(next))
+        }
+        const onUp = () => {
+          const current = drag.current
+          drag.current = null
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
+          document.body.style.userSelect = previousUserSelect
+          document.body.style.cursor = previousCursor
+          if (current === null) return
+          dispatchWorkspace({ type: 'setRatio', chapter: key, ratio: current.ratioNow })
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+      }
+
+      return h('section', {
+        className: 'md-split',
+        role: 'group',
+        'aria-label': format('workspaceViewSplit'),
+        'data-focus': String(chapter.focus),
+      },
+        h('div', { className: 'md-split-bar' },
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-btn-ghost',
+            title: format('readerShelfHint'),
+            'aria-label': format('readerShelf'),
+            onClick: props.onShelf,
+          }, `⌂ ${format('readerShelf')}`),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-btn-ghost',
+            title: format('readerBackHint'),
+            'aria-label': format('readerBack'),
+            onClick: props.onBack,
+          }, `‹ ${format('readerBack')}`),
+          h('div', { className: 'md-split-titles' },
+            h('span', { className: 'md-reader-name', title: props.title === '' ? format('pdfLabel') : props.title },
+              props.title === '' ? format('pdfLabel') : props.title),
+            props.bookTitle === '' ? null : h('span', { className: 'md-reader-sub', title: props.bookTitle }, props.bookTitle)),
+          h(ViewMenu, {
+            bookId: props.bookId,
+            code: props.code,
+            onPick: mode => {
+              if (mode === 'single') exit()
+            },
+          })),
+        h('div', {
+          className: 'md-split-body',
+          ref: bodyRef,
+          style: { '--md-split-ratio': String(chapter.ratio) },
+        },
+          h(SplitPane, {
+            chapter,
+            index: 0,
+            bookId: props.bookId,
+            code: props.code,
+            title: props.title,
+            products,
+            addOpen: addPane === 0,
+            pageOf,
+            onPageChange: rememberPage,
+            onFocus: focus,
+            onActivate: activate,
+            onClose: close,
+            onAdd: index => setAddPane(current => (current === index ? -1 : index)),
+            onOpenReader: openReader,
+            onOpenProduct: openProduct,
+          }),
+          h('div', {
+            className: 'md-split-divider',
+            role: 'separator',
+            'aria-orientation': 'vertical',
+            'aria-label': format('workspacePaneResizer'),
+            title: format('workspacePaneResizer'),
+            onPointerDown: startDrag,
+          }),
+          h(SplitPane, {
+            chapter,
+            index: 1,
+            bookId: props.bookId,
+            code: props.code,
+            title: props.title,
+            products,
+            addOpen: addPane === 1,
+            pageOf,
+            onPageChange: rememberPage,
+            onFocus: focus,
+            onActivate: activate,
+            onClose: close,
+            onAdd: index => setAddPane(current => (current === index ? -1 : index)),
+            onOpenReader: openReader,
+            onOpenProduct: openProduct,
+          })))
+    }
+
+export {
+  SPLIT_DIVIDER_PX,
+  ratioFromDrag,
+  productPdfs,
+  paneStartPage,
+  exitTargetOf,
+  PaneAddMenu,
+  PaneTabStrip,
+  SplitPane,
+  SplitWorkspace,
+}

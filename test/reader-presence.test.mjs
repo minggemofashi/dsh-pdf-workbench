@@ -63,7 +63,7 @@ ok('the preview gates its beat on the tab contract',
   side.includes("const hostVisible = typeof info.tab.visible === 'boolean' ? info.tab.visible : null")
   && side.includes("phase !== 'ready' || hostVisible === false"))
 ok('the beat follows the visibility flag',
-  side.includes('}, [bookId, code, page, phase, hostVisible])'))
+  side.includes('}, [bookId, code, page, phase, hostVisible, paneMode])'))
 ok('an older host without the flag falls back to the DOM measurement',
   side.includes('if (hostVisible !== null) return hostVisible')
   && side.includes('node.checkVisibility()'))

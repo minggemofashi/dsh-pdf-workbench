@@ -901,6 +901,33 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-view-row:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
 .md-view-row[data-active='true'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); font-weight: 600; }
 .md-view-row[data-disabled='true'] { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: not-allowed; }
+/* Split workspace (1.3): a thin global bar over two panes and the divider. The
+   only dynamic value is the ratio: the drag rewrites the CSS variable on the
+   grid so no pointermove goes through React. */
+.md-split { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; }
+.md-split-bar { flex: none; z-index: 41; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-split-bar > .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
+.md-split-titles { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }
+.md-split-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, calc((100% - 8px) * var(--md-split-ratio, 0.5))) 8px minmax(0, 1fr); }
+.md-split-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-split-pane[data-focus='true'] .md-split-tabs { box-shadow: inset 0 2px 0 var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-split-tabs { flex: none; position: relative; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 4px 8px; overflow-x: auto; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); scrollbar-width: thin; }
+.md-split-tabs .md-workspace-tab { max-width: 200px; }
+.md-split-tabs .md-workspace-tab-label { max-width: 168px; }
+.md-pane-add-wrap { display: inline-flex; flex: 0 0 auto; }
+.md-pane-add { box-sizing: border-box; width: 26px; min-width: 26px; height: 26px; padding: 0; border: 1px dashed var(--pdf-border-strong, var(--dsw-alias-border-l3)); border-radius: 6px; background: transparent; font: inherit; font-size: 13px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
+.md-pane-add:hover { color: var(--pdf-text, var(--dsw-alias-label-primary)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-pane-add[aria-expanded='true'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-pane-menu { position: absolute; top: 36px; left: 8px; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
+.md-pane-menu-title { padding: 6px 8px 2px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-pane-menu-empty { padding: 2px 8px 6px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-split-divider { z-index: 20; cursor: col-resize; touch-action: none; background: var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-split-divider:hover, .md-split-divider:focus-visible { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 24%, transparent); }
+.md-split-doc { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.md-split-doc > .md-side { flex: 1 1 auto; min-height: 0; }
+.md-pane-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-pane-empty-add { width: 44px; min-width: 44px; height: 44px; font-size: 20px; border-radius: 10px; }
+.md-pane-empty-hint { font-size: 12px; }
 /* One control height across the reader chrome: every button, group member and
    picker is 32px and shares one baseline. The three groups used to be boxes with
    their own padding and border, which made them 42px tall next to 36px loose

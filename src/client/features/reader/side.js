@@ -49,11 +49,33 @@ import { trace } from '../../shared/trace.js'
 import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
     /**
+     * What a split pane tells `SidePdfView` through its tab hook: nothing. The
+     * right column reads its document from the host tab; a pane is told by
+     * `props.pane` instead, and both roles still call the same hook slot so the
+     * hook order inside the viewer never depends on how it was mounted.
+     */
+    const PANE_TAB_INFO = { 'tab': { contentId: '', navigation: {}, visible: true } }
+
+    /**
+     * The tab hook a split pane passes in: a constant, hook-free record.
+     * @returns {{ tab: { contentId: string, navigation: object, visible: boolean } }} the empty tab.
+     */
+    function usePaneInfo() {
+      return PANE_TAB_INFO
+    }
+
+    /**
      * One chapter in the right column: the same document the workbench reader
      * shows, with the reader's page and reading mode, and the page's freehand
      * annotations drawn read-only. Zoom stays local because the column is much
      * narrower than the page.
-     * @param {{ useTabInfo: Function }} props - the slot's tab information hook.
+     *
+     * A split pane (P1.3) mounts the same viewer with `props.pane` instead of a
+     * host tab: it names its own document (chapter, translated or produced PDF),
+     * keeps its page and zoom to itself, and never publishes them to the
+     * chapter's shared view. A produced PDF is read-only here; product ink
+     * arrives with P2 2.2.
+     * @param {{ useTabInfo: Function, pane?: object }} props - the slot's tab information hook, or the pane's document.
      * @returns {import('react').ReactElement} the preview.
      */
     function SidePdfView(props) {
@@ -61,12 +83,39 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const paper = usePaperMode()
       const inverted = paper.inverted
       const mathMode = useWorkflowMode() === 'math'
+      // A split pane names its document; the right column's preview reads it
+      // from the host tab. One viewer, two ways to be told what to open.
+      const pane = props.pane ?? null
+      const paneMode = pane !== null
       const info = props.useTabInfo()
-      const target = sideTarget(info.tab.contentId)
+      const target = paneMode
+        ? { bookId: String(pane.bookId ?? ''), code: String(pane.code ?? '') }
+        : sideTarget(info.tab.contentId)
       // A restored tab record may carry no navigation yet.
-      const navigation = info.tab.navigation ?? {}
-      const params = navigation.params
-      const variant = params !== null && typeof params === 'object' && params.variant === 'translated' ? 'translated' : ''
+      const navigation = paneMode ? {} : info.tab.navigation ?? {}
+      const params = paneMode ? null : navigation.params
+      const paneName = paneMode && typeof pane.name === 'string' ? pane.name : ''
+      const paneVariant = paneMode && pane.variant === 'translated' ? 'translated' : ''
+      const paneKey = paneMode ? `${paneName}|${paneVariant}` : ''
+      // A produced PDF is a document of its own: 1.3 shows it view-only (P2 2.2
+      // brings product ink), so it draws no marks and opens no drawing tools.
+      const paneReadOnly = paneMode && paneName !== ''
+      // Keyboard shortcuts belong to the focused pane only; two viewers must not
+      // both answer Ctrl+Z or Delete.
+      const paneFocused = paneMode ? pane.focus !== false : true
+      // A pane tells its tab strip where it is: the strip keeps the page per tab
+      // so switching documents and coming back lands where the reader was.
+      const notifyPanePage = page => {
+        if (!paneMode) return
+        if (typeof pane.onPageChange === 'function') {
+          pane.onPageChange(page)
+          return
+        }
+        if (typeof pane.onPage === 'function') pane.onPage(page)
+      }
+      const variant = paneMode
+        ? paneVariant
+        : params !== null && typeof params === 'object' && params.variant === 'translated' ? 'translated' : ''
       const bookId = target === null ? '' : target.bookId
       const code = target === null ? '' : target.code
       const [sideEnhance, setSideEnhance] = useChapterEnhance(bookId, code)
@@ -74,7 +123,12 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const storeView = useChapterView(bookId, code)
       const diag = useDiag()
       // Page marks live in one shared store: the reader writes the same keys.
-      const inkStore = useMemo(() => createAnnotationStore(bookId, code, 'side'), [bookId, code])
+      // A produced PDF keeps its ink under its own document key (v1.8.0 rule);
+      // a read-only product pane never writes, but the key is still the file's.
+      const inkStore = useMemo(
+        () => createAnnotationStore(bookId, code, 'side', paneName),
+        [bookId, code, paneName],
+      )
       const revision = navigation.revision ?? 0
       // The chapter's conversations, for the 提取/答疑/习题 jumps.
       const sessionList = useSessionList()
@@ -89,10 +143,12 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const modeAdopted = useRef(null)
       // One writer for the reading mode: the global preference follows every
       // change, so single/continuous is the same in the reader and this column.
+      // A split pane keeps its own mode: two panes may read differently, and
+      // neither may rewrite the other's preference.
       const changeMode = next => {
         if (next !== 'single' && next !== 'continuous') return
         modeAdopted.current = next
-        writeGlobalMode(next)
+        if (!paneMode) writeGlobalMode(next)
         setMode(next)
       }
       // Zoom: the column auto-fits by default and follows its own width. A manual
@@ -379,8 +435,17 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       archivedRef.current = archivedIds
 
       // Start where the reader is; the opener's page is the fallback for a tab
-      // restored before either end has published anything.
+      // restored before either end has published anything. A split pane starts
+      // where its own tab left off: pages never travel through the chapter's
+      // shared view there, so the pane is the only owner of its page.
       useEffect(() => {
+        if (paneMode) {
+          const wanted = Number(pane.page)
+          setPage(Number.isFinite(wanted) && wanted > 0 ? Math.round(wanted) : 1)
+          setJump(value => value + 1)
+          setStarted(true)
+          return
+        }
         const shared = bookId === '' || code === '' ? {} : readView(bookId, code)
         const wanted = params !== null && typeof params === 'object' ? Number(params.page) : NaN
         const fromBus = typeof shared.page === 'number' && shared.page > 0 ? shared.page : NaN
@@ -394,7 +459,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         if (typeof shared.docRev === 'number' && shared.docRev > 0) setDocRev(shared.docRev)
         setShownVariant(shared.variant === 'translated' || variant === 'translated' ? 'translated' : '')
         setStarted(true)
-      }, [revision, bookId, code])
+      }, [revision, bookId, code, paneMode, paneKey])
 
       // The document itself: the reader's route, the reader's revision.
       useEffect(() => {
@@ -414,7 +479,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             // The chapter's URL is the reader's URL: when the reader still has
             // this file open, the preview joins its document (no second
             // download, no second worker, no second parse).
-            const url = chapterPdfUrl(bookId, code, { variant: docVariant, rev: docRev })
+            const url = chapterPdfUrl(bookId, code, { name: paneName, variant: docVariant, rev: docRev })
             claim = await sharedDocuments.claim(url, () => lib.getDocument({ url, isEvalSupported: false, ...pdfAssetUrls() }))
             if (cancelled) {
               claim.release()
@@ -427,8 +492,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             // The page is the chapter's, not this file's: a translated file with
             // fewer pages must not shrink the chapter's page (the render clamps
             // to what this document actually has). A source file may vouch for
-            // the chapter's page count when the reader has not loaded yet.
-            if (docVariant !== 'translated' && bookId !== '' && code !== '') {
+            // the chapter's page count when the reader has not loaded yet; a
+            // split pane's document is its own, so it must not publish a count
+            // into the chapter's shared view.
+            if (!paneMode && docVariant !== 'translated' && bookId !== '' && code !== '') {
               setChapterCount(bookId, code, loaded.numPages || 0, 'side')
             }
             setPhase('ready')
@@ -447,7 +514,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             claim = null
           }
         }
-      }, [bookId, code, docVariant, docRev])
+      }, [bookId, code, docVariant, docRev, paneName])
 
       // The page's annotations: the reader's storage is the single source.
       useEffect(() => {
@@ -820,10 +887,18 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           return
         }
       }
-      const toggleTool = name => setTool(current => (current === name ? '' : name))
+      const toggleTool = name => {
+        // A read-only product pane has no marks to draw on: its pages are the
+        // file's own and product ink arrives with P2 2.2.
+        if (paneReadOnly) return
+        setTool(current => (current === name ? '' : name))
+      }
       useEffect(() => {
         if (selection === null) return undefined
         const onKeyDown = event => {
+          // Only the focused pane answers: two viewers in one window must not
+          // both delete their own selection.
+          if (!paneFocused) return
           if (event.key !== 'Backspace' && event.key !== 'Delete') return
           const target = event.target
           if (target !== null && target !== undefined && typeof target.tagName === 'string'
@@ -835,7 +910,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [selection])
+      }, [selection, paneFocused])
 
       // Every conversation one chapter has, newest first. One entry per mode
       // could not name the exact session once "另起" created several per mode,
@@ -1065,15 +1140,29 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       }, [])
       const goPage = useCallback(number => {
         if (bookId === '' || code === '') return
+        if (paneMode) {
+          // The pane owns its page: clamp to this document and keep it local.
+          const wanted = Math.max(1, Math.round(Number(number) || 1))
+          const next = count > 0 ? Math.min(count, wanted) : wanted
+          setPage(next)
+          setJump(value => value + 1)
+          notifyPanePage(next)
+          return
+        }
         // The chapter owns the page: this end only asks for the move.
         setChapterPage(bookId, code, 'side', number, 'navigate')
-      }, [bookId, code])
+      }, [bookId, code, paneMode, pane, count])
       // One way for this preview to report the page it is on: the scroll listener
       // below and the column's own far-scroll follower both use it.
       const reportSide = useCallback(page => {
         if (bookId === '' || code === '') return
+        if (paneMode) {
+          setPage(page)
+          notifyPanePage(page)
+          return
+        }
         reportChapterPage(bookId, code, 'side', page)
-      }, [bookId, code])
+      }, [bookId, code, paneMode, pane])
       // The Host also needs to know this preview is reading: `pdf_page` defaults
       // to the page on screen, and the study clock treats a fresh report as
       // "still reading". A page turn reports once; while the tab stays visible a
@@ -1085,7 +1174,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // An older host that does not publish the flag keeps the DOM measurement.
       const hostVisible = typeof info.tab.visible === 'boolean' ? info.tab.visible : null
       useEffect(() => {
-        if (bookId === '' || code === '' || phase !== 'ready' || hostVisible === false) return undefined
+        // A split pane is not the workbench reader: its page is not the one
+        // `pdf_page` should default to, so it reports nothing to the Host.
+        if (paneMode || bookId === '' || code === '' || phase !== 'ready' || hostVisible === false) return undefined
         // A contract flag answers immediately; the DOM only stands in for hosts
         // that predate it, and it is read per report because it changes without
         // a render.
@@ -1109,7 +1200,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           window.clearTimeout(timer)
           window.clearInterval(beat)
         }
-      }, [bookId, code, page, phase, hostVisible])
+      }, [bookId, code, page, phase, hostVisible, paneMode])
       // While this preview scrolls itself to a page, its places on the way are
       // not where the reader is: the far-scroll follower stays quiet.
       const isSettling = useCallback(() => jumping.current, [])
@@ -1200,16 +1291,32 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // Where this preview is, for the reader; its zoom never travels back. The
       // page does not travel this way: it moves through setChapterPage. A
       // preview always shows one page, so it never publishes a mode of its own.
+      // A split pane publishes nothing: its page and mode belong to the pane.
       useEffect(() => {
-        if (!started || bookId === '' || code === '') return
+        if (paneMode || !started || bookId === '' || code === '') return
         syncView(bookId, code, { mode }, 'side')
-      }, [started, bookId, code, mode])
+      }, [started, bookId, code, mode, paneMode])
 
       // The reader's page and mode come back here; its zoom never does. A page
       // the reader moved to carries a jump, so this column scrolls there.
+      // A split pane shares marks with the chapter, never a position: only the
+      // ink and question revisions travel into it.
       useEffect(() => {
         if (bookId === '' || code === '') return undefined
         return subscribeView(bookId, code, state => {
+          if (paneMode) {
+            const ink = Number(state.annotRev) || 0
+            if (ink > seenAnnotRev.current) {
+              seenAnnotRev.current = ink
+              setAnnotRev(ink)
+            }
+            const marks = Number(state.questionRev) || 0
+            if (marks > seenQuestionRev.current) {
+              seenQuestionRev.current = marks
+              setQuestionRev(value => value + 1)
+            }
+            return
+          }
           if (typeof state.page === 'number') {
             const jumpTo = state.cause === 'navigate' || state.cause === 'load' || state.origin !== 'side'
             const wanted = Math.max(1, Math.round(state.page))
@@ -1235,7 +1342,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             setQuestionRev(value => value + 1)
           }
         })
-      }, [bookId, code])
+      }, [bookId, code, paneMode])
 
       useEffect(() => () => {
         if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
@@ -1475,8 +1582,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             }))
 
       // The chapter's question marks: loaded here, saved here, shared with the
-      // reader through the chapter's view link.
+      // reader through the chapter's view link. A produced PDF has no chapter
+      // questions (T-16): a read-only product pane loads none.
       useEffect(() => {
+        if (paneReadOnly) return undefined
         let cancelled = false
         void loadChapterQuestions(bookId, code).then(payload => {
           if (cancelled) return
@@ -1487,7 +1596,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           // A chapter with no readable questions file simply has none.
         })
         return () => { cancelled = true }
-      }, [bookId, code, questionRev])
+      }, [bookId, code, questionRev, paneReadOnly])
       const questionCommitting = createQuestionCommitting({
         bookId,
         code,
@@ -1576,7 +1685,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       useEffect(() => {
         const onKeyDown = event => {
           // With the full reader open, its handler owns Ctrl+Z/Y; this one only
-          // serves the standalone right-column preview.
+          // serves the standalone right-column preview. In split mode there is
+          // no reader, so the focused pane is the one that answers.
+          if (!paneFocused) return
           if (typeof document !== 'undefined' && document.querySelector('.md-reader') !== null) return
           if (!(event.ctrlKey === true || event.metaKey === true) || event.altKey === true) return
           const key = String(event.key).toLowerCase()
@@ -1594,7 +1705,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [undoCount, redoCount])
+      }, [undoCount, redoCount, paneFocused])
 
       const questionLayer = h(QuestionMarks, {
         // Annotations read by the chapter page too; the displayed page may be
@@ -1882,14 +1993,16 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       }, [fallbackMenu])
 
       useEffect(() => {
-        if (bookId === '' || code === '') return undefined
+        // The shared menu is one provider per chapter, contributed by the right
+        // column's preview. A pane must not take that slot over.
+        if (paneMode || bookId === '' || code === '') return undefined
         const key = `${bookId}:${code}`
         const provider = () => menuActions()
         sideMenuProviders.set(key, provider)
         return () => {
           if (sideMenuProviders.get(key) === provider) sideMenuProviders.delete(key)
         }
-      }, [bookId, code, menuActions])
+      }, [bookId, code, menuActions, paneMode])
 
       // The top bar's "叠加" frames the translated page, so it needs this
       // chapter's translation facts. It reads the shared per-chapter cache and,
@@ -1960,16 +2073,18 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               // A pinned sheet must be reachable from this column too: the card
               // is the door to the editor, and the reader may show the preview
               // while the main pane is elsewhere.
-              children: [masksLayer, annotLayer, editLayer, questionLayer,
+              // A read-only product pane draws no chapter marks: its pages are
+              // the file's own, and chapter ink belongs to the chapter's pages.
+              children: paneReadOnly ? [] : [masksLayer, annotLayer, editLayer, questionLayer,
                 h(BlankCards, { key: 'side-blanks', bookId, code, page: displayPage })].filter(Boolean),
               // Continuous mode has no single page box: the same layers ride on
               // the page being read, so drawing and boxes work there too.
-              overlay: [sideBounds, masksLayer, annotLayer, editLayer, questionLayer,
+              overlay: paneReadOnly ? [] : [sideBounds, masksLayer, annotLayer, editLayer, questionLayer,
                 h(BlankCards, { key: 'side-blanks', bookId, code, page: displayPage })].filter(Boolean),
               overlayPage: displayPage,
               // Neighbour pages carry their own committed marks, exactly like
               // the reader, so panning the preview shows the same plane.
-              overlayFor: page => h(StaticInk, {
+              overlayFor: paneReadOnly ? undefined : page => h(StaticInk, {
                 key: `side-ink-${page}`,
                 bookId,
                 code,
@@ -1978,17 +2093,22 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               }),
             })
 
+      // A pane always keeps its own toolbar: the column's hide preference is
+      // about the right column, and a pane without a toolbar cannot turn pages.
+      const hideTools = toolsHidden && !paneMode
+
       return h(PaperInvertProvider, { value: inverted }, h('div', {
         className: 'md-side',
         ref: sideRoot,
         'data-mode': mode,
-        'data-toolbar': toolsHidden ? 'hidden' : 'shown',
+        'data-pane': paneMode ? 'true' : undefined,
+        'data-toolbar': hideTools ? 'hidden' : 'shown',
         'data-paper': inverted ? 'invert' : undefined,
         'data-enh': enhActive(sideEnhance) ? sideEnhance : undefined,
-        onContextMenu: openSideMenu,
+        onContextMenu: paneMode ? undefined : openSideMenu,
       },
         h(EnhanceDefs, { key: 'enh-defs' }),
-        toolsHidden
+        hideTools
           // The way back to the toolbar: a handle that appears when the pointer
           // is over the preview, without taking any layout space.
           ? h(KitButton, {
@@ -2001,7 +2121,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             onClick: event => openSideMenu(event),
           }, '⋯')
           : null,
-        toolsHidden ? null : h('div', { className: 'md-side-bar' },
+        hideTools ? null : h('div', { className: 'md-side-bar' },
           h('div', { className: 'md-side-pager' },
           h(KitButton, {
             type: 'button',
@@ -2119,6 +2239,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
+            disabled: paneReadOnly,
             'aria-pressed': tool === 'select' ? 'true' : 'false',
             title: format('annotSelect'),
             'aria-label': format('annotSelect'),
@@ -2135,6 +2256,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
+            disabled: paneReadOnly,
             'aria-pressed': tool === 'pen' ? 'true' : 'false',
             title: format('annotHint'),
             'aria-label': format('annotPen'),
@@ -2143,6 +2265,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
+            disabled: paneReadOnly,
             'aria-pressed': tool === 'erase' ? 'true' : 'false',
             title: format('annotEraseHint'),
             'aria-label': format('annotErase'),
@@ -2151,6 +2274,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
+            disabled: paneReadOnly,
             'aria-pressed': tool === 'text' ? 'true' : 'false',
             title: format('annotTextHint'),
             'aria-label': format('annotText'),
@@ -2159,6 +2283,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
+            disabled: paneReadOnly,
             'aria-pressed': tool === 'question' ? 'true' : 'false',
             title: format('questionTool'),
             'aria-label': format('questionTool'),
@@ -2167,7 +2292,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: overlayUnavailable,
+            disabled: overlayUnavailable || paneReadOnly,
             'aria-pressed': tool === 'mask' ? 'true' : 'false',
             title: format('overlayHint'),
             'aria-label': format('translateBox'),
@@ -2178,7 +2303,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitSelect, {
             className: 'md-side-translate',
             value: cover ? 'cover' : tool === 'mask' ? 'box' : '',
-            disabled: overlayUnavailable,
+            disabled: overlayUnavailable || paneReadOnly,
             local: true,
             title: format('translateMenuHint'),
             label: format('translateMenu'),
@@ -2200,7 +2325,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: undoCount === 0,
+            disabled: paneReadOnly || undoCount === 0,
             title: format('undoHint'),
             'aria-label': format('undo'),
             onClick: () => undoOne(),
@@ -2208,7 +2333,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: redoCount === 0,
+            disabled: paneReadOnly || redoCount === 0,
             title: format('redoHint'),
             'aria-label': format('redo'),
             onClick: () => redoOne(),
@@ -2353,4 +2478,5 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
 export {
   SidePdfView,
+  usePaneInfo,
 }

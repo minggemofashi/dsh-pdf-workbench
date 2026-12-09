@@ -715,6 +715,51 @@
 - 用户可见：新开的导读 / 章笔记会话里，模型会按「引理 / 推论 / 例」写块、证明标题记陈述页、缺口写本节起始页、出处列页码；界面本身没有变化。
 - **CHANGELOG 草稿**：导读与章笔记的写作契约已同步：支持 `[!引理]`、`[!推论]`、`[!例]`，证明块页码写定理陈述页（证明在别页时正文注「证明见 p.N」），缺口/出处页码规则与排序检查一致。无需用户手动操作，重启后新会话生效。
 
+## T-20261209-23 · P1.3 分栏：视图切换、两个 pane、各自 tab、比例与空 pane
+
+- 入口（文件 + 函数）：
+  - 新增 `src/client/features/workspace/split.js`：`ratioFromDrag`、`productPdfs`、`paneStartPage`、`exitTargetOf`、`PaneAddMenu`、`PaneTabStrip`、`SplitPane`、`SplitWorkspace`。
+  - `src/client/features/workspace/tabs.js`：`ViewMenu` 改成吃 `{ bookId, code, onPick }`，两行都可点、当前布局高亮（无 `onPick` 时仍只写 store）。
+  - `src/client/features/reader/side.js`：`SidePdfView` 新增可选 `props.pane`（pane 模式）与 `usePaneInfo`；pane 模式的页码/缩放/单页连续都留在 pane 内，不写 `viewLink`；键盘只让焦点 pane 响应；产物 pane 只读。
+  - `src/client/app/panes/reader.js`：`ReaderPane` 拆成无 hook 的外壳 + `ReaderPaneBody`（渲染探针仍可直接调用）；按本章 `layout` 渲染 `ReaderView` 或 `SplitWorkspace`；`switchView` 负责进分栏，`exitSplit` 接 `SplitWorkspace` 交回的文档与页码。
+  - `src/client/app/use-workbench.js`：`paneProps` 补 `artifacts`（分栏 `＋` 菜单要列本章产物）。
+  - `src/client/app/theme.js`：`.md-split*` / `.md-pane-*` 样式（只用既有 `--pdf-*` token）。
+  - `src/client/shared/locale.js`：6 个新键（zh 第 183 行附近 / en 第 1651 行附近）。
+  - 测试：新增 `test/workspace-split.test.mjs`（48 条）；`test/workspace-layout.test.mjs` 一条接线断言改成简写属性；`test/reader-presence.test.mjs` 的依赖数组补 `paneMode`；`test/arch/snapshot.json` 由 `--write` 更新。
+- 原因：P1.3 按冻结的 P0 §5 切片、方案 §1.2/§2/§3/§4/§7/§8。1.2 只做了 100% 与禁用的「分栏」项；这一片把分栏做成可用的两个 pane。
+- 行为：
+  - 「视图」两项都可用。100%→分栏：先把当前文档写进左 pane（`openTab`）、关掉旧「白纸并排」（`closeBlankPane`，避免两套并排抢同一块宽度），再 `setLayout: split`。
+  - 分栏→100%：`exitTargetOf` 取焦点 pane 的活动 tab（该 pane 空则退左 pane，都空则不动 reader）；章节/译文文档带上该 pane 的页码写回 `pdfdesk:page:<书>:<章>` 再 `openReader`，产物 PDF 不带页码（本片不持久化产物页码）。
+  - 每个 pane 一条 tab 条（读 `panes[i]`）：点 tab 切文档、`×` 关闭、`＋` 打开「本章 PDF / 本章产物」；空 pane 显示 `＋` 与提示。同一内容仍只在一个 pane（store 已保证）。
+  - 分隔条可拖：`ratioFromDrag` 夹在 `[0.25, 0.75]`，拖动期间只改 CSS 变量 `--md-split-ratio`（不逐帧 setState），松手 `setRatio` 落盘；刷新/切回恢复。
+  - 每个 pane 一个 `SidePdfView` 实例（方案 §8），按 tab 加 key，切文档不串页/串缩放。pane 模式：不写 `setChapterPage/reportChapterPage/setChapterCount`、不 `syncView`、不向 Host 报 `reader-page`、不注册右键菜单 provider、不写全局阅读模式；只有 `annotRev`/`questionRev` 仍从章节总线同步（标注/框选共享）。
+  - 焦点：点 pane 或它的 tab 即 `focusPane`，焦点 pane 的 tab 条有强调线；`Backspace/Delete` 与 `Ctrl+Z/Y` 只作用于焦点 pane。
+  - **产物 pane 只读**（拍板 B，2026-12-09 18:11）：不画章节墨迹/疑问/空白卡，禁用笔/橡皮/文本/框选/疑问/框选翻译/撤销重做，保留翻页/缩放/适应/单页连续。产物标注随 P2 2.2 的 `product:<id>:<page>`。
+  - **白纸 tab 不做**（拍板 B）：放 1.5，与旧「白纸并排」退役、窄面板/恢复/失败矩阵一起。
+  - 右侧会话预览保持现状：仍读 `viewLink` 的章节页码，不跟 pane，不新增跨视图同步。
+- 契约影响：
+  - 新增 6 个 locale 键 ×2：`workspacePaneAdd` / `workspacePaneEmpty` / `workspacePaneAddReader` / `workspacePaneAddProducts` / `workspacePaneNoProducts` / `workspacePaneResizer`；只加不改，zh 1460→**1466**、en 1458→**1464**。`arch-snapshot --write` 的 diff 恰好只有这两组新键。
+  - localStorage 键仍 52（`pdfdesk:workspace` 早就在，schema 未动）；路由 113 / 前缀 2 / endpoints 97 不变；`/pdfdesk/*`、`src/host/**`、`package.json`、`cordis.patch.yml` 一行未改。
+  - `SidePdfView` 新增可选 `pane` 入参、`ViewMenu` 入参变化——都是浏览器端内部组件 API，不在公开包接口里。
+  - `client.js` 重建 **1798.8 KB**（上一提交 1771.8 KB）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node test\workspace-split.test.mjs` → 0（**48** 条：分隔条夹紧与取整、`＋` 菜单只列 PDF/去重/排序、pane 起始页、退出交接、pane 模式不写共享页、键盘门控、产物只读、接线与样式/文案存在）。
+  - `node test\workspace-layout.test.mjs` → 0（75）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）；`node test\hook-bindings.test.mjs` → 0（33）；`node test\panes-render.test.mjs` → 0；`node test\theme-scope.test.mjs` → 0（7）。
+  - 阅读器回归：`reader-note`（16）、`reader-presence`（17）、`side-jump`、`ink-document-scope`（10）、`question-document-scope`（11）、`blank-open`（3）、`stores`（104）、`branch-brief`（88）→ 全 0。
+  - `node scripts\build-client.mjs --out client.js` → 0（1798.8 KB）；`node --check client.js` → 0；`node scripts\arch-snapshot.mjs` → 0（`routes=113 zh=1466 en=1464 localStorage=52 endpoints=97`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node ..\.dsh-scratch\check-keys.mjs` → 0；`check-deps` → 0。
+  - `node scripts\build-host-ui.mjs` → 0（`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；该脚本经 esbuild 服务进程建管道，默认沙箱下会 EPERM，需放行一次）。
+  - 全套 `test/*.test.mjs` 只有 `prefix-confirm.test.mjs` 仍是红：它断言 `usage: branchInfo.usage ?? null`，而 `4129122` 起 create.js 是 `branchInfo.baseCreated === true ? branchInfo.usage ?? null : null`——**既有陈旧断言，本片未动 sessions**。
+- 风险 / 未覆盖：
+  - **真机未验**（`client.js` 是装载产物，必须重启 DSH；不承诺 HMR）：①视图→分栏，两 pane 各自翻页/缩放不互相带动；②右 pane `＋` 开产物 PDF（只读、无笔）；③拖分隔条、刷新后比例还在；④分栏→整页，焦点 pane 的文档与页码接上；⑤切章 c05 单栏、回 c04 恢复分栏；⑥<900px 时「视图」按钮仍隐藏。
+  - 分栏在 <900px **不会**自动回 100%（1.5 的窄面板矩阵）；窄 pane 里侧栏工具条换行、tab 条省略号未目视。
+  - 右侧会话预览在分栏时不跟 pane（已知限制，1.5 再收）。
+  - 同一章 PDF 两个 pane 各开一页（对照）仍不做（P1）。
+  - 旧「白纸并排」入口行为未改，但进分栏会被关掉；退出分栏不会自动恢复它。
+  - 三个 `SidePdfView`（两 pane + 右栏预览）同时开着时的内存/滚动表现未测。
+- 回退：本单元独立 commit（含 `client.js` 重建与快照），`git revert` 整块回退。回退后旧代码不认 `layout: split`（会按单栏读），用户 localStorage 里的布局记录是惰性数据，不报错、不迁移。
+- 用户可见：阅读器顶栏的「视图」现在能真正切到分栏——左右两个 PDF 栏，各有自己的标签与工具条，中间分隔条可拖、宽度记得住；空栏点 `＋` 可以放本章 PDF 或本章产物 PDF。分栏里的两个 PDF 各自翻页、各自缩放，互不带动；产物 PDF 在分栏里暂时只能看、不能画。
+- **CHANGELOG 草稿**：阅读器新增分栏视图：一屏并排两个 PDF，左右各自翻页、缩放与切换标签，分隔条可拖动并记住宽度；从分栏切回整页时保留你正在看的那一栏与页码。分栏里可以打开本章的产物 PDF（这一版只看不画）。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

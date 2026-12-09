@@ -10,7 +10,7 @@
  * @module dsh-pdf-workbench/client/features/workspace/tabs
  */
 
-import { chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace } from './layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace } from './layout.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -156,14 +156,22 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
     }
 
     /**
-     * The `视图` button: a placeholder for the P1 layout switch. The single
-     * layout is the current one; split arrives with 1.3, so it is shown disabled
-     * with the reason in its title instead of pretending to work.
+     * The `视图` switch: one row per layout, the current one lit.
+     *
+     * Choosing the other layout is the caller's move, not a store write: going
+     * from one page to the split has to put the open document in the left pane
+     * first, and coming back has to hand the focused pane's document (and its
+     * page) to the reader. This component reports the pick and leaves that
+     * hand-over to `app/panes/reader.js`; without a caller it only stores the
+     * choice.
+     * @param {{ bookId: string, code: string, onPick?: Function }} props - the
+     *   chapter whose layout this switch edits, and the hand-over.
      * @returns {import('react').ReactElement} the button and its menu.
      */
-    function ViewMenu() {
+    function ViewMenu(props) {
       useT()
       const [open, setOpen] = useState(false)
+      const chapter = useChapterLayout(props.bookId, props.code)
       useEffect(() => {
         if (!open) return undefined
         const onPointerDown = event => {
@@ -185,6 +193,23 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           document.removeEventListener('keydown', onKeyDown, true)
         }
       }, [open])
+      const pick = mode => {
+        setOpen(false)
+        if (mode === chapter.layout) return
+        if (typeof props.onPick === 'function') {
+          props.onPick(mode)
+          return
+        }
+        dispatchWorkspace({ type: 'setLayout', chapter: layoutKey(props.bookId, props.code), layout: mode })
+      }
+      const row = (mode, labelKey) => h('button', {
+        type: 'button',
+        className: 'md-view-row',
+        role: 'menuitemradio',
+        'aria-checked': chapter.layout === mode ? 'true' : 'false',
+        'data-active': chapter.layout === mode ? 'true' : undefined,
+        onClick: () => pick(mode),
+      }, format(labelKey))
       return h('span', { className: 'md-view-control' },
         h(KitButton, {
           type: 'button',
@@ -197,23 +222,8 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         }, format('workspaceView')),
         open
           ? h('div', { className: 'md-view-menu', role: 'menu', 'aria-label': format('workspaceView') },
-            h('button', {
-              type: 'button',
-              className: 'md-view-row',
-              role: 'menuitemradio',
-              'aria-checked': 'true',
-              'data-active': 'true',
-              onClick: () => setOpen(false),
-            }, format('workspaceViewSingle')),
-            h('button', {
-              type: 'button',
-              className: 'md-view-row',
-              role: 'menuitemradio',
-              'aria-checked': 'false',
-              'data-disabled': 'true',
-              title: format('workspaceViewSplitHint'),
-              disabled: true,
-            }, format('workspaceViewSplit')))
+            row(LAYOUT_SINGLE, 'workspaceViewSingle'),
+            row(LAYOUT_SPLIT, 'workspaceViewSplit'))
           : null)
     }
 

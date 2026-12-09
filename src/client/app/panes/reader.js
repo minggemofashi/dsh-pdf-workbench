@@ -1,22 +1,49 @@
 /**
- * The reader panel: hands the reader state and verbs to `ReaderView`.
+ * The reader panel: hands the reader state and verbs to `ReaderView`, or the
+ * split workspace when this chapter's layout is `split`.
  * @module dsh-pdf-workbench/client/app/panes/reader
  */
 
 import React from 'react'
 import { ReaderView } from '../../features/reader/reader.js'
-import { ViewMenu, WorkspaceTabs } from '../../features/workspace/tabs.js'
+import { SplitWorkspace } from '../../features/workspace/split.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, dispatchWorkspace, layoutKey, layoutTabOfDocument } from '../../features/workspace/layout.js'
+import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { format } from '../../shared/locale.js'
 import { h } from '../../shared/react.js'
 
     /**
-     * Render the reader half of the page (nothing while the shelf is showing).
+     * The reader half of the page, or nothing while the shelf is showing.
      *
+     * The layout decision needs the chapter's stored record, which is a hook,
+     * so the shell itself stays hook-free: it only guards the closed reader and
+     * mounts the body. That keeps `ReaderPane` callable as a plain function by
+     * the render probe (`test/panes-render.test.mjs`).
      * @param {object} paneProps - the page's state, setters and verbs.
      * @returns {import('react').ReactElement|null} the reader node.
      */
     export function ReaderPane(paneProps) {
+      const reader = paneProps.reader
+      if (reader === null || reader === undefined) return null
+      return h(ReaderPaneBody, paneProps)
+    }
+
+    /**
+     * Render the reader half of the page.
+     *
+     * One chapter has one layout at a time: `single` is the existing
+     * `ReaderView` (with its 1.2 tab strip), `split` is the two-pane workspace.
+     * The split replaces the reader instead of hiding it, so the two page
+     * structures never run at once. Switching layouts is the only place that
+     * changes which document the reader owns; inside the split, tabs switch
+     * only the pane.
+     *
+     * @param {object} paneProps - the page's state, setters and verbs.
+     * @returns {import('react').ReactElement|null} the reader node.
+     */
+    function ReaderPaneBody(paneProps) {
       const {
+        artifacts,
         backToShelf,
         blankPane,
         book,
@@ -57,22 +84,87 @@ import { h } from '../../shared/react.js'
         translateModel,
       } = paneProps
 
-      // The workspace strip (1.2): one tab per open document of this chapter
-      // under the reader's top bar, and the `视图` switch beside the tools. Both
-      // only exist while a document is open; the split layout itself is 1.3.
-      const tabStrip = reader === null
-        ? null
-        : h(WorkspaceTabs, {
-          bookId: reader.bookId,
-          code: reader.code,
+      const bookId = reader === null ? '' : reader.bookId
+      const code = reader === null ? '' : reader.code
+      // One hook for both layouts: the chapter record decides what renders, and
+      // it is read even while the reader is closed so the strip can follow it.
+      const chapter = useChapterLayout(bookId, code)
+
+      /**
+       * The `视图` pick. Entering the split first writes the open document into
+       * the left pane (the split only stores descriptions); leaving it is the
+       * split's own hand-over, which knows the focused pane's page.
+       * @param {'single'|'split'} mode - the layout picked.
+       * @returns {void}
+       */
+      const switchView = mode => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        if (mode === LAYOUT_SPLIT) {
+          if (chapter.layout === LAYOUT_SPLIT) return
+          // The old white-paper side-by-side occupies the same screen area;
+          // the split takes it over (the old entry itself is unchanged).
+          closeBlankPane()
+          const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
+          dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab })
+          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+          return
+        }
+        if (chapter.layout === LAYOUT_SINGLE) return
+        // The split usually leaves through its own global bar (it owns the
+        // focused pane's page); this keeps the menu honest if it is ever picked
+        // from elsewhere.
+        dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
+      }
+
+      /**
+       * Leaving the split: the workspace hands back the reader target it chose
+       * (slice §3.2), already carrying the chapter page when there is one.
+       * @param {object|null} target - an `openReader` target, or null to keep the reader as it was.
+       * @returns {void}
+       */
+      const exitSplit = target => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        if (target !== null) openReader(target)
+        dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
+      }
+
+      if (reader === null) return null
+
+      const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
+
+      if (chapter.layout === LAYOUT_SPLIT) {
+        return h(SplitWorkspace, {
+          bookId,
+          code,
           title: reader.title,
           bookTitle: reader.bookTitle,
-          name: reader.name,
-          variant: reader.variant,
-          page: reader.page,
-          onOpen: openReader,
-          onCloseReader: closeReader,
+          reader,
+          artifacts,
+          loadArtifacts,
+          onExit: exitSplit,
+          onShelf: () => {
+            closeReader()
+            backToShelf()
+          },
+          onBack: closeReader,
         })
+      }
+
+      // The workspace strip (1.2): one tab per open document of this chapter
+      // under the reader's top bar.
+      const tabStrip = h(WorkspaceTabs, {
+        bookId,
+        code,
+        title: reader.title,
+        bookTitle: reader.bookTitle,
+        name: reader.name,
+        variant: reader.variant,
+        page: reader.page,
+        onOpen: openReader,
+        onCloseReader: closeReader,
+      })
 
       return h(React.Fragment, null,
         reader === null
@@ -86,7 +178,7 @@ import { h } from '../../shared/react.js'
             mathMode,
             blankPane,
             tabStrip,
-            viewMenu: h(ViewMenu),
+            viewMenu,
             onCloseBlank: closeBlankPane,
             onEnvRequired: setEnvPrompt,
             onTranslateConfirm: setTranslateAsk,
