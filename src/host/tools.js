@@ -16,7 +16,7 @@
 import { ARTICLE_TOOL_NAME } from './article-tool.js'
 import { CONCEPT_TOOL_NAME } from './concept-tool.js'
 import { PAGE_TOOL_NAME } from './page-tool.js'
-import { FIND_TOOL_NAME, TEXT_TOOL_NAME } from './text-tool.js'
+import { FIND_TOOL_NAME, INDEX_TOOL_NAME, TEXT_TOOL_NAME } from './text-tool.js'
 
 /**
  * Every tool this package registers, in the order it registers them.
@@ -26,6 +26,7 @@ export const TOOLS = Object.freeze([
   Object.freeze({ name: PAGE_TOOL_NAME, effect: 'pdfdesk: pdf_page tool' }),
   Object.freeze({ name: TEXT_TOOL_NAME, effect: 'pdfdesk: pdf_text tool' }),
   Object.freeze({ name: FIND_TOOL_NAME, effect: 'pdfdesk: pdf_find tool' }),
+  Object.freeze({ name: INDEX_TOOL_NAME, effect: 'pdfdesk: chapter_index tool' }),
   Object.freeze({ name: ARTICLE_TOOL_NAME, effect: 'pdfdesk: article_pdf tool' }),
   Object.freeze({ name: CONCEPT_TOOL_NAME, effect: 'pdfdesk: concept_mark tool' }),
 ])

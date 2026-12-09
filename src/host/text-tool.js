@@ -15,9 +15,10 @@
  *
  * @module dsh-pdf-workbench/text-tool
  */
-import { stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { chapterArtifactDir } from './artifacts.js'
 import { prepareChapterText, readChapterText } from './chapter-text.js'
 import { loadOcr } from './ocr.js'
 import { createChapterLocator } from './page-tool.js'
@@ -27,6 +28,39 @@ import { getReaderPage } from './reader-page.js'
 /** The registered tool names. */
 export const TEXT_TOOL_NAME = 'pdf_text'
 export const FIND_TOOL_NAME = 'pdf_find'
+export const INDEX_TOOL_NAME = 'chapter_index'
+
+/** 章节索引里每节最多列几个编号条目。 */
+const INDEX_ITEMS_PER_SECTION = 12
+
+/** 节号：`§4.1`（OCR 偶尔断成 `§ 4.1`）。 */
+const SECTION_RE = /§\s*(\d+(?:\.\d+)?)/u
+
+/** 页首常印「书页号 + 书名」：`126 代数学基础（下册）`。 */
+const HEADER_PAGE_RE = /^\s*(\d{1,4})\s+\S/u
+
+/** 定理/定义一类的编号条目：`定理 4.1.1`、`例 3`。 */
+const ITEM_RE = /^(定理|定义|引理|推论|命题|公理|公式|例)\s*([\d.]+)/u
+
+/**
+ * 压缩一页文字：页首行 + 编号条目 + 节标题，砍掉叙述与推导。
+ *
+ * 2026-12-09 真机：一次 `pdf_text [54–58]` 把例 3 的整段积分都送了回来，作者
+ * 真正要的只有「定义 1 的公式、f̂ 的归一因子、(21)(22) 编号」。
+ * @param {string} body - 一页的文本。
+ * @returns {string} 骨架文本。
+ */
+export function skeletonOf(body) {
+  const lines = String(body).split('\n').map(line => line.trim()).filter(line => line !== '')
+  if (lines.length === 0) return ''
+  const picked = [lines[0]]
+  for (const line of lines.slice(1)) {
+    if (!SECTION_RE.test(line) && !ITEM_RE.test(line) && !/^[（(]\s*\d+\s*[）)]/u.test(line)) continue
+    picked.push(line.length > 70 ? `${line.slice(0, 70)}…` : line)
+    if (picked.length >= 14) break
+  }
+  return picked.join('\n')
+}
 
 /** One `pdf_text` call may return this many pages. */
 export const MAX_TEXT_PAGES = 8
@@ -227,6 +261,7 @@ export function createTextTools(deps) {
   async function textExecute(args, exec) {
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
     const { target, pages, source } = await chapterText(sessionId, TEXT_TOOL_NAME)
+    const skeleton = args !== null && typeof args === 'object' && args.mode === 'skeleton'
     let requested = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined)
     if (requested.length === 0) {
       const remembered = getReaderPage(target.book.id, target.chapter.code)
@@ -243,7 +278,8 @@ export function createTextTools(deps) {
         skipped.push(page)
         continue
       }
-      let piece = `第 ${page} 页\n${body}`
+      const content = skeleton ? skeletonOf(body) : body
+      let piece = `第 ${page} 页\n${content}`
       if (piece.length > MAX_TEXT_CHARS) {
         piece = `${piece.slice(0, MAX_TEXT_CHARS)}\n（这一页太长，后面截掉了）`
         truncated = true
@@ -259,7 +295,7 @@ export function createTextTools(deps) {
     if (shown.length === 0) {
       throw new Error(`第 ${requested.join('、')} 页没有文字（扫描页或超出章范围）；要看图就调 pdf_page。`)
     }
-    return { book: target.book.id, code: target.chapter.code, pages: shown, text, chars, skipped, truncated, source }
+    return { book: target.book.id, code: target.chapter.code, pages: shown, text, chars, skipped, truncated, source, skeleton }
   }
 
   /**
@@ -280,6 +316,72 @@ export function createTextTools(deps) {
   }
 
   /**
+   * The chapter's own index: one table for every section, plus the products.
+   *
+   * 2026-12-09 真机复盘：作者为了「这章有几节、每节起始页、本章做过导读没有」
+   * 花了 5 次往返（先猜产物路径 read 报错，再取 4 页核对节标题）。这些都能从
+   * 已经缓存好的 `text.md` / OCR 文本里数出来，一次调用给出。
+   * @param {unknown} args - the model's arguments (none yet).
+   * @param {{ agent?: { id: string } }} exec - the calling context.
+   * @returns {Promise<object>} the index value rendered by `output.render`.
+   */
+  async function indexExecute(args, exec) {
+    const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
+    const { target, pages, source } = await chapterText(sessionId, INDEX_TOOL_NAME)
+    const sections = []
+    const byCode = new Map()
+    const mismatches = []
+    let expected = 0
+    const ordered = [...pages.keys()].sort((left, right) => left - right)
+    for (const page of ordered) {
+      const lines = String(pages.get(page) ?? '').split('\n').map(line => line.trim()).filter(line => line !== '')
+      if (lines.length === 0) continue
+      const headerPage = HEADER_PAGE_RE.exec(lines[0])
+      const bookPage = headerPage === null ? 0 : Number(headerPage[1])
+      let current = sections.length === 0 ? null : sections[sections.length - 1]
+      for (const line of lines) {
+        const section = SECTION_RE.exec(line)
+        if (section !== null && !byCode.has(section[1])) {
+          const title = line.replace(SECTION_RE, '').replace(/^[\s·:：、.-]+/u, '').slice(0, 40)
+          current = { code: section[1], title, page, bookPage, items: [] }
+          sections.push(current)
+          byCode.set(section[1], current)
+          const numeric = Number(section[1].split('.')[0] || 0) + (section[1].includes('.') ? Number(section[1].split('.')[1]) / 100 : 0)
+          if (expected > 0 && numeric < expected - 0.0001) {
+            mismatches.push({ page, code: section[1], previous: sections[sections.length - 2]?.code ?? '' })
+          }
+          expected = Math.max(expected, numeric)
+          continue
+        }
+        const item = ITEM_RE.exec(line)
+        if (item !== null && current !== null && current.items.length < INDEX_ITEMS_PER_SECTION) {
+          current.items.push(`${item[1]} ${item[2]}`)
+        }
+      }
+    }
+    // 产物区：文件名 + 大小 + 修改时间；有没有导读/笔记一眼可见。
+    const dir = chapterArtifactDir({ artifactDir: target.library.artifactDir }, target.book.id, target.chapter.code)
+    const products = []
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isFile()) continue
+      const info = await stat(join(dir, entry.name)).catch(() => null)
+      if (info === null) continue
+      products.push({ name: entry.name, bytes: info.size, updatedAt: new Date(info.mtimeMs).toISOString().slice(0, 16).replace('T', ' ') })
+    }
+    products.sort((left, right) => left.name.localeCompare(right.name, 'zh'))
+    return {
+      book: target.book.id,
+      code: target.chapter.code,
+      pages: pages.size,
+      source,
+      sections,
+      mismatches,
+      products,
+      hasGuide: products.some(item => item.name.includes('导读')),
+    }
+  }
+
+  /**
    * Whether both tools should be visible in one session. Each tool definition
    * carries it: `index.js` registers every row with `tool.applies(id)`, and
    * DSH resolves that condition per step, so a predicate on the wrapper alone
@@ -291,11 +393,16 @@ export function createTextTools(deps) {
 
   const text = {
     name: TEXT_TOOL_NAME,
-    description: '取这一章某些页的文字（不是图片），用来核对原话、定理编号、页码引用。扫描件经 OCR 后这里返回识别文本，结果里的 source 会写明是原生文字层还是 OCR；未 OCR 的扫描件会提示改用 pdf_page。一次最多 8 页；不给页码就是读者此刻所在的那页。',
+    description: '取这一章某些页的文字（不是图片），用来核对原话、定理编号、页码引用。扫描件经 OCR 后这里返回识别文本，结果里的 source 会写明是原生文字层还是 OCR；未 OCR 的扫描件会提示改用 pdf_page。一次最多 8 页；不给页码就是读者此刻所在的那页。要「这章有哪些定理/定义、每页讲什么」这种骨架时传 mode:"skeleton"，只回页首行与编号条目，省 token。',
     parameters: {
       type: 'object',
       properties: {
         pages: pagesSchema({ max: MAX_TEXT_PAGES, what: '取文字', unit: '页' }),
+        mode: {
+          type: 'string',
+          enum: ['full', 'skeleton'],
+          description: 'full（默认）= 整页文字；skeleton = 每页只留页首行 + 定理/定义/引理/推论/公式/例 的编号行，用来快速定位。',
+        },
       },
       additionalProperties: false,
     },
@@ -310,6 +417,7 @@ export function createTextTools(deps) {
           chars: { type: 'integer' },
           skipped: { type: 'array', items: { type: 'integer' } },
           truncated: { type: 'boolean' },
+          skeleton: { type: 'boolean' },
           source: { type: 'string', enum: ['native', 'ocr'] },
         },
         required: ['book', 'code', 'pages', 'text', 'chars', 'skipped', 'truncated', 'source'],
@@ -319,9 +427,10 @@ export function createTextTools(deps) {
         const skipped = value.skipped.length === 0 ? '' : `；第 ${value.skipped.join('、')} 页没有文字`
         const cut = value.truncated ? '\n（超出单次上限，后面的页没有显示；需要就再调一次。）' : ''
         const label = value.source === 'ocr' ? 'OCR 识别文本（这本是扫描件，不是原生文字层）' : '原生文字层'
+        const shape = value.skeleton === true ? '，骨架：页首行 + 编号条目' : ''
         return [{
           type: 'text',
-          text: `${value.book} · ${value.code} · 第 ${value.pages.join('、')} 页（${label}）${skipped}\n\n${value.text}${cut}`,
+          text: `${value.book} · ${value.code} · 第 ${value.pages.join('、')} 页（${label}${shape}）${skipped}\n\n${value.text}${cut}`,
         }]
       },
     },
@@ -395,9 +504,101 @@ export function createTextTools(deps) {
     applies,
   }
 
+  const index = {
+    name: INDEX_TOOL_NAME,
+    description: '一次给出本章索引：每节的编号、页首标题、PDF 页、书上印的页码、该节的定理/定义编号，以及本章产物区里已有哪些文件（有没有导读、哪些笔记）。要判断「这章有几节 / 某节从第几页起 / 本章做过导读没有」时先用它：不要靠猜路径 read，也不要为了核对节标题去取页。',
+    parameters: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          book: { type: 'string' },
+          code: { type: 'string' },
+          pages: { type: 'integer' },
+          source: { type: 'string', enum: ['native', 'ocr'] },
+          hasGuide: { type: 'boolean' },
+          sections: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                code: { type: 'string' },
+                title: { type: 'string' },
+                page: { type: 'integer' },
+                bookPage: { type: 'integer' },
+                items: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['code', 'title', 'page', 'bookPage', 'items'],
+              additionalProperties: false,
+            },
+          },
+          mismatches: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                page: { type: 'integer' },
+                code: { type: 'string' },
+                previous: { type: 'string' },
+              },
+              required: ['page', 'code', 'previous'],
+              additionalProperties: false,
+            },
+          },
+          products: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                bytes: { type: 'integer' },
+                updatedAt: { type: 'string' },
+              },
+              required: ['name', 'bytes', 'updatedAt'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['book', 'code', 'pages', 'source', 'hasGuide', 'sections', 'mismatches', 'products'],
+        additionalProperties: false,
+      },
+      render: (args, value) => {
+        const label = value.source === 'ocr' ? 'OCR 识别文本' : '原生文字层'
+        const lines = [`${value.book} · ${value.code} · ${value.pages} 页（${label}）`]
+        if (value.sections.length === 0) {
+          lines.push('小节：没有识别出 §x.y 标记（扫描件的 OCR 可能丢了节号）；用 pdf_find 找一个节名，或调 pdf_page 看目录页。')
+        } else {
+          lines.push(`小节（${value.sections.length}）：`)
+          for (const section of value.sections.slice(0, 20)) {
+            const book = section.bookPage > 0 ? `书页 ${section.bookPage}` : '书页未印/未识别'
+            const items = section.items.length === 0 ? '' : ` — ${section.items.join('、')}`
+            lines.push(`  §${section.code} ${section.title} — PDF p${section.page} / ${book}${items}`)
+          }
+        }
+        if (value.mismatches.length > 0) {
+          const first = value.mismatches[0]
+          lines.push(`⚠ 页首节号与章内顺序不一致：p${first.page} 出现 §${first.code}，上一节是 §${first.previous}（书本身可能印错，引用页码前先核一页）。`)
+        }
+        const list = value.products.length === 0
+          ? '本章还没有产物。'
+          : `${value.products.length} 个：${value.products.slice(0, 12).map(item => `${item.name}（${Math.round(item.bytes / 1024)} KB，${item.updatedAt}）`).join('；')}`
+        lines.push(`产物：${list}`)
+        lines.push(value.hasGuide ? '本章已经有导读（章首）。' : '本章还没有导读（章首）。')
+        return [{ type: 'text', text: lines.join('\n') }]
+      },
+    },
+    execute: indexExecute,
+    applies,
+  }
+
   return {
     text,
     find,
+    index,
     /** The same predicate, for callers that build both tools at once. */
     applies,
   }

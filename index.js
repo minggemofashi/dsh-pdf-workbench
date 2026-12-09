@@ -759,6 +759,7 @@ export function apply(ctx, rawConfig) {
       [pageTool.name, pageTool],
       [textTools.text.name, textTools.text],
       [textTools.find.name, textTools.find],
+      [textTools.index.name, textTools.index],
       [articleTool.name, articleTool],
       [conceptTool.name, conceptTool],
     ])

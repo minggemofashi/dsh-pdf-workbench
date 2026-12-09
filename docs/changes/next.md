@@ -450,6 +450,27 @@
 - 未覆盖（需真机）：分页明细只在 LaTeX 引擎有（Typst 侧 `pdf_toc.py` 也读书签，但页数/块表尚未对 Typst 产物验）；lint 是字符串级检查，`**` 与表格的判定边界（例如代码块里的 `|`）可能有误报；**章首表在 callout 外**，不会被「callout 内表格」误伤，但结构表跨页仍无解（要动 tcolorbox `breakable`，未做）。
 - 回退：单 commit 整体 revert（含 client.js 重建）；`tools/pdf_toc.py` 删除即回到没有分页明细的状态，`article_pdf` 会退化为只报 `pages`。
 
+## T-20261209-12 · 新工具 `chapter_index`（节表 + 产物清单）与 `pdf_text mode:"skeleton"`
+
+- 入口：`src/host/text-tool.js`（`INDEX_TOOL_NAME`、`indexExecute`、`skeletonOf`、`pdf_text` 的 `mode`）；`src/host/tools.js`（登记表第 4 行）；`index.js`（注册 `textTools.index`）；`src/host/base-session.js`（`BRANCH_TOOL_ALLOW` 加 `chapter_index`）；`src/client/features/questions/inject.js`（seed 的「看书」段）；`test/tools.test.mjs` / 新增 `test/chapter-index.test.mjs`；README
+- 原因（2026-12-09 卓里奇第十八章章首复盘，18 次工具往返）：
+  1. **定位信息应当一次拿到**：作者先猜产物路径 `read` 报错（1 次）；又为核对节标题取 `[5,6,51,52]` 再 `pdf_find` 两次——五分之一次往返都花在「这章有几节、每节起于第几页、本章做过导读没有」上。这些数据在已缓存的 `text.md` / OCR 文本里就有。
+  2. **`pdf_text` 返回太胖**：一次 `pdf_text [54–58]` 把例 3 的整段积分与引理 1 的证明都送了回来，真正要的只有三行编号。
+- 改动：
+  - 新工具 **`chapter_index`**（无参数）：读本章已缓存文本，返回 `sections`（每节 `§x.y`、页首标题、PDF 页、书上印的页码、该节出现的定理/定义/引理/推论/公式/例 编号，每节最多 12 条）、`mismatches`（页首节号与章内顺序不一致时点名）、`products`（本章产物区的文件 + 大小 + 修改时间）、`hasGuide`（有没有导读）。渲染成一张表；没有节号（OCR 丢了）时明说改走 `pdf_find` / `pdf_page`。
+  - **`pdf_text` 加 `mode:"skeleton"`**：每页只留页首行 + 编号条目（最多 14 行），其余砍掉；结果多一个 `skeleton` 标记，标题里写「骨架：页首行 + 编号条目」。
+  - seed 的「看书」段补两句：要节表/产物清单先调 `chapter_index`（不取页）；定位时 `pdf_text` 传 `mode:"skeleton"` 省 token。
+- 契约：`/pdfdesk/*` 路由与存储未动；locale 键结构未动（zh=1454 / en=1452）；**工具登记表与白名单各加一行**（`TOOLS` 顺序：`pdf_page, pdf_text, pdf_find, chapter_index, article_pdf, concept_mark`），`test/tools.test.mjs` 的冻结名单同步更新——这是模型可见契约的显式变更。
+- 验证：
+  - 新增 `test\chapter-index.test.mjs` → 0（**10** 条：节表按书序、PDF 页 + 书页、节内编号条目、无产物时明说、有产物时列出、`hasGuide`、骨架保留页首与编号、骨架丢掉推导、`pdf_text` 骨架模式回报自身）；用临时 OCR sidecar（`ocr.json` + `ocr.md`）喂数据，不依赖真书。
+  - `tools` → 0（13，冻结名单已含 `chapter_index`）；`client-build` → 0（16）；`seed-guide-page` / `seed-attachments` → 0；`arch-snapshot` → 0（113/1454/1452/51/97）；`check-routes` / `client-modules`（9）/ `notes-callout`（72）/ `branch-brief`（88）/ `article-exercise-default`（26）→ 0；`build-client` → 0（**1747.0 KB**）；`node --check` 全 0。
+- 风险 / 未覆盖：
+  - **真机未验**：`chapter_index` 依赖 OCR/文本缓存里的 `§x.y` 与编号行；真书上节号缺失或断行时 `sections` 会为空（此时渲染会提示改走 `pdf_find`），这条只能在真书上验。
+  - 书上印的页码靠「页首行以数字开头」识别（`126 代数学基础（下册）`），OCR 把页眉吃掉时 `bookPage` 为 0。
+  - `products` 只列文件，不解析产物内容（哪份是笔记、哪份是导读靠文件名与 `hasGuide`）。
+  - 白名单新增了一个工具，旧会话（已建）的分支 agent 不会热更新工具集，要新会话或重启。
+- 回退：单 commit 整体 revert（含 client.js 重建）；`TOOLS` 少一行、`BRANCH_TOOL_ALLOW` 少一项即回到旧工具面，`chapter_index` 不再注册，`pdf_text` 的 `mode` 参数被忽略（默认 full）。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。

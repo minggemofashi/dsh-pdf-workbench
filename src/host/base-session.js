@@ -521,6 +521,7 @@ function restrictBaseTools(agentCtx, allow) {
  */
 export const BRANCH_TOOL_ALLOW = Object.freeze([
   'article_pdf',
+  'chapter_index',
   'concept_mark',
   'edit',
   'figure_render',
