@@ -37,6 +37,34 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     /** The divider's width in CSS pixels; the body's grid and the drag share it. */
     const SPLIT_DIVIDER_PX = 8
 
+    /** Panel width under which the split falls back to the single layout (plan §1.2). */
+    const SPLIT_MIN_WIDTH = 900
+
+    /**
+     * Whether the reader area is too narrow for two panes. Below the contract's
+     * 900px the split shows the single layout instead (the stored record is not
+     * rewritten, so widening the panel brings the two panes back).
+     * @param {{ current: Element | null }} ref - the reader area.
+     * @returns {boolean} true while the area is at or below {@link SPLIT_MIN_WIDTH}.
+     */
+    function useTooNarrow(ref) {
+      const [tooNarrow, setTooNarrow] = useState(false)
+      useEffect(() => {
+        const node = ref.current
+        if (node === null || typeof ResizeObserver !== 'function') return undefined
+        const apply = width => setTooNarrow(width > 0 && width <= SPLIT_MIN_WIDTH)
+        const observer = new ResizeObserver(entries => {
+          apply(entries[0] !== undefined && entries[0].contentRect !== undefined
+            ? entries[0].contentRect.width
+            : node.clientWidth)
+        })
+        observer.observe(node)
+        apply(node.clientWidth)
+        return () => observer.disconnect()
+      }, [ref])
+      return tooNarrow
+    }
+
     /**
      * The ratio a divider drag asks for: where the border was when the press
      * started, plus the distance the pointer has travelled over the panes'
@@ -587,6 +615,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 
 export {
   SPLIT_DIVIDER_PX,
+  SPLIT_MIN_WIDTH,
+  useTooNarrow,
   ratioFromDrag,
   productPdfs,
   paneStartPage,

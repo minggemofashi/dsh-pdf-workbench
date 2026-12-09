@@ -4,13 +4,12 @@
  * @module dsh-pdf-workbench/client/app/panes/reader
  */
 
-import React from 'react'
 import { ReaderView } from '../../features/reader/reader.js'
-import { SplitWorkspace, bilingualActions } from '../../features/workspace/split.js'
+import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, dispatchWorkspace, layoutKey, layoutTabOfDocument } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { format } from '../../shared/locale.js'
-import { h } from '../../shared/react.js'
+import { h, useRef } from '../../shared/react.js'
 
     /**
      * The reader half of the page, or nothing while the shelf is showing.
@@ -89,6 +88,11 @@ import { h } from '../../shared/react.js'
       // One hook for both layouts: the chapter record decides what renders, and
       // it is read even while the reader is closed so the strip can follow it.
       const chapter = useChapterLayout(bookId, code)
+      // The reader area is measured, not assumed: the right preview can make it
+      // narrower than the panel. Below 900px the split shows the single layout
+      // (plan §1.2) without rewriting the stored record.
+      const areaRef = useRef(null)
+      const tooNarrow = useTooNarrow(areaRef)
 
       /**
        * The `视图` pick. Entering the split first writes the open document into
@@ -149,24 +153,6 @@ import { h } from '../../shared/react.js'
 
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
 
-      if (chapter.layout === LAYOUT_SPLIT) {
-        return h(SplitWorkspace, {
-          bookId,
-          code,
-          title: reader.title,
-          bookTitle: reader.bookTitle,
-          reader,
-          artifacts,
-          loadArtifacts,
-          onExit: exitSplit,
-          onShelf: () => {
-            closeReader()
-            backToShelf()
-          },
-          onBack: closeReader,
-        })
-      }
-
       // The workspace strip (1.2): one tab per open document of this chapter
       // under the reader's top bar.
       const tabStrip = h(WorkspaceTabs, {
@@ -181,68 +167,83 @@ import { h } from '../../shared/react.js'
         onCloseReader: closeReader,
       })
 
-      return h(React.Fragment, null,
-        reader === null
-          ? null
-          : h(ReaderView, {
-            reader,
-            railSide,
-            roughness,
-            canTranslate,
-            canExport,
-            mathMode,
-            blankPane,
-            tabStrip,
-            viewMenu,
-            onBilingual: openBilingual,
-            onCloseBlank: closeBlankPane,
-            onEnvRequired: setEnvPrompt,
-            onTranslateConfirm: setTranslateAsk,
-            onGeneralSession: openGeneralSession,
-            translateModel,
-            doc: readerDoc.current,
-            busy: creatingKey !== '',
-            wholeBook: book !== null && book.whole === true,
-            fitScale,
-            fitMode: readerFitMode,
-            onRefit: readerFit,
-            onScale: readerScale,
-            stageRef: readerStage,
-            paneRef: readerPane,
-            onBack: closeReader,
-            onShelf: () => {
-              closeReader()
-              backToShelf()
-            },
-            onPrev: readerPrev,
-            onNext: readerNext,
-            onPage: readerPage,
-            onZoomIn: () => readerZoom(1.2),
-            onZoomOut: () => readerZoom(1 / 1.2),
-            onZoomBy: readerZoom,
-            onFit: readerFit,
-            onMode: readerMode,
-            onNewSession: (mode, opts) => readerNewSession(
-              mode,
-              opts !== undefined && opts.forceNew === true,
-              opts !== undefined ? opts.tier : '',
-            ),
-            onVisible: readerVisible,
-            onBookmarks: openBookmarks,
-            historyBack: historyEdge.back,
-            historyForward: historyEdge.forward,
-            onHistoryBack: readerHistoryBack,
-            onHistoryForward: readerHistoryForward,
-            onError: readerError,
-            onRetry: () => openReader({
-              bookId: reader.bookId,
-              code: reader.code,
-              title: reader.title,
-              fileName: reader.fileName,
-              name: reader.name,
-              bookTitle: reader.bookTitle,
-            }, true),
-            onExported: () => { void loadArtifacts(reader.bookId, reader.code, true) },
-          }),
-      )
+      const showSplit = chapter.layout === LAYOUT_SPLIT && !tooNarrow
+      const content = showSplit
+        ? h(SplitWorkspace, {
+          bookId,
+          code,
+          title: reader.title,
+          bookTitle: reader.bookTitle,
+          reader,
+          artifacts,
+          loadArtifacts,
+          onExit: exitSplit,
+          onShelf: () => {
+            closeReader()
+            backToShelf()
+          },
+          onBack: closeReader,
+        })
+        : h(ReaderView, {
+          reader,
+          railSide,
+          roughness,
+          canTranslate,
+          canExport,
+          mathMode,
+          blankPane,
+          tabStrip,
+          viewMenu,
+          onBilingual: openBilingual,
+          onCloseBlank: closeBlankPane,
+          onEnvRequired: setEnvPrompt,
+          onTranslateConfirm: setTranslateAsk,
+          onGeneralSession: openGeneralSession,
+          translateModel,
+          doc: readerDoc.current,
+          busy: creatingKey !== '',
+          wholeBook: book !== null && book.whole === true,
+          fitScale,
+          fitMode: readerFitMode,
+          onRefit: readerFit,
+          onScale: readerScale,
+          stageRef: readerStage,
+          paneRef: readerPane,
+          onBack: closeReader,
+          onShelf: () => {
+            closeReader()
+            backToShelf()
+          },
+          onPrev: readerPrev,
+          onNext: readerNext,
+          onPage: readerPage,
+          onZoomIn: () => readerZoom(1.2),
+          onZoomOut: () => readerZoom(1 / 1.2),
+          onZoomBy: readerZoom,
+          onFit: readerFit,
+          onMode: readerMode,
+          onNewSession: (mode, opts) => readerNewSession(
+            mode,
+            opts !== undefined && opts.forceNew === true,
+            opts !== undefined ? opts.tier : '',
+          ),
+          onVisible: readerVisible,
+          onBookmarks: openBookmarks,
+          historyBack: historyEdge.back,
+          historyForward: historyEdge.forward,
+          onHistoryBack: readerHistoryBack,
+          onHistoryForward: readerHistoryForward,
+          onError: readerError,
+          onRetry: () => openReader({
+            bookId: reader.bookId,
+            code: reader.code,
+            title: reader.title,
+            fileName: reader.fileName,
+            name: reader.name,
+            bookTitle: reader.bookTitle,
+          }, true),
+          onExported: () => { void loadArtifacts(reader.bookId, reader.code, true) },
+        })
+
+      return h('div', { className: 'md-reader-area', ref: areaRef }, content)
     }

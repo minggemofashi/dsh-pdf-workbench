@@ -189,6 +189,8 @@ ok('the split asks the Host about the translation', /useTranslationFacts\(props\
 ok('the reader sends bilingual to the split preset', /if \(mode === 'dual'\) \{[\s\S]{0,400}props\.onBilingual\(\)/u.test(readerText), true)
 ok('the reader pane computes the preset actions', /bilingualActions\(chapter, key\)/u.test(paneText) && /onBilingual: openBilingual/u.test(paneText), true)
 ok('the split global bar keeps the shared controls only', /md-split-bar/u.test(splitText) && /readerShelf/u.test(splitText) && /readerBack/u.test(splitText) && /ViewMenu/u.test(splitText), true)
+ok('the split falls back to single below 900px', /SPLIT_MIN_WIDTH = 900/u.test(splitText) && /useTooNarrow/u.test(splitText) && /const showSplit = chapter\.layout === LAYOUT_SPLIT && !tooNarrow/u.test(paneText), true)
+ok('the reader area is measured, not assumed', /className: 'md-reader-area', ref: areaRef/u.test(paneText) && themeText.includes('.md-reader-area {'), true)
 ok('the stylesheet defines the split chrome', ['.md-split {', '.md-split-bar {', '.md-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
   .every(selector => themeText.includes(selector)), true)
 const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer']

@@ -859,6 +859,9 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
   opacity: .72;
 }
 .md-reader { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; container-name: pdfdesk-reader; }
+/* The measured reader area (1.5): the single reader and the split both fill it,
+   and its width decides whether the split may show at all (<900px → single). */
+.md-reader-area { position: absolute; inset: 0; }
 /* The blank sheet opens beside the PDF, never on top of it: one shell holds the
    reader and the sheet, and the grip between them shares the width. */
 .md-reader-shell { position: absolute; inset: 0; }
@@ -903,7 +906,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 /* Split workspace (1.3): a thin global bar over two panes and the divider. The
    only dynamic value is the ratio: the drag rewrites the CSS variable on the
    grid so no pointermove goes through React. */
-.md-split { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; }
+.md-split { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; container-name: pdfdesk-reader; }
 .md-split-bar { flex: none; z-index: 41; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
 .md-split-bar > .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
 .md-split-titles { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }
@@ -956,7 +959,8 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    view switch is the first control to leave the bar there: it joins the pager,
    zoom and tools only once the bar has room for all of them. */
 @container pdfdesk-reader (max-width: 900px) {
-  .md-reader-bar .md-view-control { display: none; }
+  .md-reader-bar .md-view-control,
+  .md-split-bar .md-view-control { display: none; }
 }
 @container pdfdesk-reader (max-width: 740px) {
   .md-reader-bar .md-reader-first,
