@@ -1030,6 +1030,36 @@
 - 用户可见：分栏的活动 tab 与聚焦标记不再是一块蓝色，而是浅灰；分栏里也能像右侧栏一样隐藏工具条，隐藏后点 ⋯ 找回。
 - **CHANGELOG 草稿**：分栏导航改用中性的灰色选中态；分栏的工具栏可以隐藏，跟随右侧栏的同一个开关。
 
+## T-20261209-34 · 白纸导入（图片 / 白纸文件）+ 另存白纸文件（P1.5c）
+
+- 入口：新增 `src/client/features/blanks/sheet-file.js`（文件格式、导入校验、图片落点）；`src/client/features/blanks/blanks.js`（`BlankView` 的导入按钮/隐藏 file input/图片层/拖动/缩放/删除/键盘）、`src/client/features/blanks/export.js`（`exportSheetJson`、`blankBounds` 与 `blankSvg` 支持 `<image>`、`px`→`sheetPx`）、`src/client/app/theme.js`（图片层与选中框、`.md-blank-notice`）、`src/client/shared/locale.js`（zh/en 各 +10 键）、`src/host/stores/blanks.js`（`sanitizeImage`、`MAX_IMAGE_CHARS`、`kind: 'image'`）
+- 原因：boss 22:2x —— 白纸只有导出（PNG）没有导入；要求允许导入图片和白纸文件，「像贴在白纸上一样」；后期还要做「从当前 PDF 页提取」（另开一片）。拍板（22:2x）：白纸文件 = JSON，导入追加到当前白纸；图片 png/jpeg/webp 内嵌 data URL，居中、可拖动/等比缩放/删除、一步撤销。
+- 行为：
+  - 白纸工具栏新增「导入图片/白纸」（hidden `<input type="file" multiple>`）与「另存白纸文件」；导出 PNG 仍原样保留。
+  - 图片：先缩到长边 ≤1400px（PNG 保透明、其余 JPEG 0.82；data URL 超 4 MB 再降质），内嵌进章节白纸 JSON；贴当前视图中心、单轴 ≤0.6 张 A4、保持像素比例。手型工具下可拖动/右下角等比缩放/选中后 Delete·Backspace 或 × 删除，每次操作一步撤销；选画笔时图片不接收指针事件，可直接在图片上画。
+  - 白纸文件：`<标题>.白纸.json` = `{ version: 1, kind: 'pdfdesk-blank', title, size, elements }`。导入把元素追加到当前白纸（一步撤销）；同时接受 `.pdfdesk/blanks/<书>/<章>.json`（取第一张有内容的）与裸 elements 数组。元素先过客户端白名单：坐标夹在 ±1000；图片只收 png/jpeg/webp 的 data URL；text/shape/stroke 保留已知字段，畸形条目丢弃。
+  - 导出：`blankBounds`/裁剪框把图片算进去；`blankSvg` 先画 `<image>` 再画笔迹（与编辑器「图在墨下」一致），PNG/卡片缩略图都带上贴图。
+- 契约：
+  - **存储 schema 扩展（要素级）**：白纸 `elements` 新增 `kind: 'image' { x, y, w, h, src, opacity? }`，`src` 仅收 `data:image/(png|jpeg|webp);base64`，单张 ≤ `MAX_IMAGE_CHARS`（4,000,000 字符，路由 8 MiB body 内）。旧版插件读到未知 kind 会丢弃，**若旧版打开再保存会把图片删掉**——回退/降级时注意。
+  - 路由、事件名、存储键、localStorage 键均未变（`routes=113` / `endpoints=97` / `localStorage=51`）。
+  - locale：zh 1470 → **1480**、en 1468 → **1478**（两表同步；新增 `blankImport` / `blankFileImportHint` / `blankImportDone` / `blankImportFailed` / `blankImportEmpty` / `blankExportFile` / `blankExportFileHint` / `blankImageHint` / `blankImageDelete` / `blankImageResize`；旧退役键 `blankImportHint` 未动，新键特意改名为 `blankFileImportHint` 避免覆盖）。`arch-snapshot --write` 已更新（测试里说明了理由）。
+  - 为让 `check-client-modules` 正确解析 `export.js`（它不识别正则字面量里的引号，此前把整个文件当字符串跳过），`esc` 的字符类改为 `\u0022\u0027`、`px()` 改名 `sheetPx()`，行为完全等价；这不是顺手重构，否则新增的导入/导出声明会被守卫误报。
+- 验证：
+  - 新增 `test/blank-sheet-file.test.mjs` → 0（**22** checks：文件往返/章节文件/裸数组、畸形丢弃、坐标夹紧、4000 上限、图片 4 MB 上限、图片落点保持比例与居中）
+  - `blank-export` → 0（**16**，新增 5 条：图片扩大裁剪框、SVG 含 `<image>`、图在墨下、图框尺寸、带图缩略图）；`stores` → 0（**109**，新增 5 条：图片读回、remote URL/非图片 data URL/零面积图片丢弃、上限常量）
+  - `client-modules` 9、`client-build` 16、`workspace-split` 104、`workspace-layout` 96、`theme-scope` 7、`hook-bindings` 33、`panes-render`、`blank-open` 3、`blank-modal-fit` 7、`events` 19、`reader-note` 16、`side-jump`、`ink-document-scope`、`question-document-scope`、`empty-shelf` → 均 0
+  - `node scripts\build-client.mjs --out client.js` → 0（**1792.4 → 1817.1 KB**）；`build-host-ui` → 0（151713 / 18804 字节，未变；EPERM 放行一次）；`node --check client.js` / 新模块 → 0
+  - `arch-snapshot` / `check-routes` / workspace 级 `check-keys`（missing zh/en: none）/ `check-deps`（forward references: none） → 0
+- 风险 / 未覆盖：
+  - **真机未验**（客户端改动要重启 DSH）：导入 PNG/JPEG/WebP、白纸 JSON、拖动/缩放/删除/撤销、导出 PNG 带图、深色模式下的选中框与手柄；缩放后手柄大小（手柄随画布缩放，未做反缩放）。
+  - 大图：导入前压到 1400px，但**多张大图 + 大量笔迹**仍可能触到 8 MiB 请求上限（会保存失败并提示）；未做总量预警。
+  - 旧版插件打开含图白纸再保存会丢图（schema 前向不兼容）；扩展备份会变大（图片内嵌）。
+  - 白纸文件里的笔迹按原坐标追加，导入的图/字若在视口外需手动平移；同名文件重复导入不去重。
+  - 「从当前 PDF 页提取」本片未做（老板说的后期功能），但图片元素与落点函数可直接复用。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与 `arch/snapshot.json` 回退）；已落盘的含图白纸在旧代码下仍能读（图片被丢弃），不会报错。
+- 用户可见：白纸里可以贴图片、导入别的白纸文件，也能把当前白纸另存成文件；导出的 PNG 现在包含贴图。
+- **CHANGELOG 草稿**：白纸支持贴图与导入/导出白纸文件（图片和笔迹都能带到另一张白纸）；导出的白纸 PNG 也会带上贴图。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

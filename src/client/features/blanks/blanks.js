@@ -20,7 +20,8 @@ import { KitButton, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { NOTE_FONT_KEY } from '../../shared/storage-keys.js'
-import { blankBounds, exportBlankPng } from './export.js'
+import { blankBounds, exportBlankPng, exportSheetJson } from './export.js'
+import { MAX_IMAGE_CHARS, imageBox, sanitizeImported, sheetElementsOf } from './sheet-file.js'
 import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
 import { blankSideTarget, sideAddress } from '../../shared/side-panel.js'
 import { clientContext } from '../../shared/plugin-context.js'
@@ -304,6 +305,16 @@ import { requestDeskOpen } from '../sessions/host.js'
       const [status, setStatus] = useState('')
       const [saveError, setSaveError] = useState('')
       const [historyTick, setHistoryTick] = useState(0)
+      // Pasted images are sheet elements like ink, but they can be moved and
+      // resized, so the editor tracks which one is selected (P1.5c).
+      const [selectedImage, setSelectedImage] = useState(-1)
+      const [imageDrag, setImageDrag] = useState(null)
+      const [imageResize, setImageResize] = useState(null)
+      const [importing, setImporting] = useState(false)
+      const [notice, setNotice] = useState('')
+      const fileInputRef = useRef(null)
+      const imageMoveRef = useRef(null)
+      const imageResizeRef = useRef(null)
       const pageRef = useRef(null)
       const strokeDraftRef = useRef(null)
       const shapeDraftRef = useRef(null)
@@ -454,6 +465,7 @@ import { requestDeskOpen } from '../sessions/host.js'
         setElements(next)
         schedule()
         setHistoryTick(value => value + 1)
+        setNotice('')
       }
       const apply = next => {
         elementsRef.current = next
@@ -540,6 +552,239 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (noteEditRef.current !== null) setNoteEdit(null)
         if (typeof props.onClose === 'function') props.onClose()
       }
+      /** The canvas point at the middle of the visible pane (A4 fractions). */
+      const centerOfView = () => {
+        const node = viewportRef.current
+        const current = viewRef.current
+        if (node === null || current === null) return { x: 0.5, y: 0.5 }
+        return {
+          x: BLANK_WORLD.u0 + ((node.clientWidth / 2 + current.x) / current.zoom) / BLANK_UNIT.width,
+          y: BLANK_WORLD.v0 + ((node.clientHeight / 2 + current.y) / current.zoom) / BLANK_UNIT.height,
+        }
+      }
+      /**
+       * Read one image file into a data URL, shrinking it first: a sheet is
+       * stored inside the chapter's JSON, and the route caps one write at 8 MiB.
+       * @param {File} file - the picked image.
+       * @returns {Promise<{ src: string, width: number, height: number }>} the encoded image.
+       */
+      const readImage = file => new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file)
+        const image = new Image()
+        image.onload = () => {
+          try {
+            const scale = Math.min(1, 1400 / Math.max(image.naturalWidth, image.naturalHeight))
+            const width = Math.max(1, Math.round(image.naturalWidth * scale))
+            const height = Math.max(1, Math.round(image.naturalHeight * scale))
+            const canvas = document.createElement('canvas')
+            canvas.width = width
+            canvas.height = height
+            const context = canvas.getContext('2d')
+            if (context === null) throw new Error(format('blankImportFailed'))
+            context.drawImage(image, 0, 0, width, height)
+            // A PNG keeps transparency; photos become JPEG. If even that is too
+            // big for one sheet, fall back to a smaller JPEG rather than failing.
+            const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
+            let src = canvas.toDataURL(type, type === 'image/jpeg' ? 0.82 : undefined)
+            if (src.length > MAX_IMAGE_CHARS) src = canvas.toDataURL('image/jpeg', 0.72)
+            if (src.length > MAX_IMAGE_CHARS) throw new Error(format('blankImportFailed'))
+            resolve({ src, width, height })
+          } catch (reason) {
+            reject(reason)
+          } finally {
+            URL.revokeObjectURL(url)
+          }
+        }
+        image.onerror = () => {
+          URL.revokeObjectURL(url)
+          reject(new Error(format('blankImportFailed')))
+        }
+        image.src = url
+      })
+      /**
+       * Import picked files into the current sheet: images are pasted in the
+       * middle of the view, a sheet file's marks are appended where they were
+       * saved. One undo step for the whole batch.
+       * @param {FileList | File[]} files - the picked files.
+       * @returns {Promise<void>} completion after the marks are committed.
+       */
+      const importFiles = async files => {
+        if (importing) return
+        setImporting(true)
+        setNotice('')
+        setSaveError('')
+        const additions = []
+        let rejected = 0
+        for (const file of Array.from(files)) {
+          try {
+            if (file.type === 'application/json' || /\.json$/iu.test(file.name)) {
+              const kept = sanitizeImported(sheetElementsOf(JSON.parse(await file.text())))
+              if (kept.length === 0) rejected += 1
+              else additions.push(...kept)
+              continue
+            }
+            if (file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp') {
+              const shot = await readImage(file)
+              const center = centerOfView()
+              const box = imageBox(shot.width, shot.height, center.x, center.y)
+              if (box === null) {
+                rejected += 1
+                continue
+              }
+              additions.push({ kind: 'image', ...box, src: shot.src })
+              continue
+            }
+            rejected += 1
+          } catch (reason) {
+            rejected += 1
+            setSaveError(format('blankImportFailed'))
+          }
+        }
+        if (additions.length > 0) {
+          const base = elementsRef.current.length
+          const firstImage = additions.findIndex(entry => entry.kind === 'image')
+          record()
+          commit([...elementsRef.current, ...additions])
+          if (firstImage >= 0) setSelectedImage(base + firstImage)
+          setNotice(format('blankImportDone', { count: additions.length }))
+        }
+        if (rejected > 0 && additions.length === 0) setSaveError(format('blankImportEmpty'))
+        setImporting(false)
+      }
+      /** Remove one pasted image; its own undo step. */
+      const removeImage = index => {
+        const entry = elementsRef.current[index]
+        if (entry === undefined || entry.kind !== 'image') return
+        record()
+        commit(elementsRef.current.filter((item, at) => at !== index))
+        setSelectedImage(-1)
+      }
+      /** The image's box, including the position a live drag shows. */
+      const imageBoxOf = (entry, index) => {
+        if (imageDrag !== null && imageDrag.index === index) return { ...entry, x: imageDrag.x, y: imageDrag.y }
+        if (imageResize !== null && imageResize.index === index) return { ...entry, w: imageResize.w, h: imageResize.h }
+        return entry
+      }
+      /**
+       * Drag one pasted image. The moved box lives in state while the pointer is
+       * down; the sheet is written once on release, as one undo step.
+       * @param {number} index - the image's element index.
+       * @param {PointerEvent} event - the press.
+       * @returns {void}
+       */
+      const beginImageMove = (index, event) => {
+        if (tool !== '' || event.button !== 0) return
+        const entry = elementsRef.current[index]
+        const current = viewRef.current
+        if (entry === undefined || current === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        setSelectedImage(index)
+        const state = {
+          index,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          x: Number(entry.x) || 0,
+          y: Number(entry.y) || 0,
+          zoom: current.zoom,
+          nextX: Number(entry.x) || 0,
+          nextY: Number(entry.y) || 0,
+          moved: false,
+        }
+        imageMoveRef.current = state
+        const onMove = moveEvent => {
+          const live = imageMoveRef.current
+          if (live === null) return
+          live.nextX = live.x + (moveEvent.clientX - live.startClientX) / live.zoom / BLANK_UNIT.width
+          live.nextY = live.y + (moveEvent.clientY - live.startClientY) / live.zoom / BLANK_UNIT.height
+          if (Math.abs(moveEvent.clientX - live.startClientX) + Math.abs(moveEvent.clientY - live.startClientY) > 2) live.moved = true
+          setImageDrag({ index: live.index, x: live.nextX, y: live.nextY })
+        }
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          const live = imageMoveRef.current
+          imageMoveRef.current = null
+          setImageDrag(null)
+          if (live === null || !live.moved) return
+          record()
+          commit(elementsRef.current.map((item, at) => (at === live.index
+            ? { ...item, x: live.nextX, y: live.nextY }
+            : item)))
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+      }
+      /**
+       * Resize one pasted image from its corner: the two fractions scale by the
+       * same factor, so the picture keeps its aspect ratio.
+       * @param {number} index - the image's element index.
+       * @param {PointerEvent} event - the press on the corner handle.
+       * @returns {void}
+       */
+      const beginImageResize = (index, event) => {
+        if (tool !== '' || event.button !== 0) return
+        const entry = elementsRef.current[index]
+        const current = viewRef.current
+        if (entry === undefined || current === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        setSelectedImage(index)
+        const state = {
+          index,
+          startClientX: event.clientX,
+          startW: Math.max(0.0001, Number(entry.w) || 0.1),
+          startH: Math.max(0.0001, Number(entry.h) || 0.1),
+          zoom: current.zoom,
+          nextW: Math.max(0.0001, Number(entry.w) || 0.1),
+          nextH: Math.max(0.0001, Number(entry.h) || 0.1),
+        }
+        imageResizeRef.current = state
+        const onMove = moveEvent => {
+          const live = imageResizeRef.current
+          if (live === null) return
+          const dw = (moveEvent.clientX - live.startClientX) / live.zoom / BLANK_UNIT.width
+          const w = Math.min(8, Math.max(0.03, live.startW + dw))
+          const factor = w / live.startW
+          live.nextW = w
+          live.nextH = Math.min(8, Math.max(0.02, live.startH * factor))
+          setImageResize({ index: live.index, w: live.nextW, h: live.nextH })
+        }
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          const live = imageResizeRef.current
+          imageResizeRef.current = null
+          setImageResize(null)
+          if (live === null) return
+          if (live.nextW === live.startW && live.nextH === live.startH) return
+          record()
+          commit(elementsRef.current.map((item, at) => (at === live.index
+            ? { ...item, w: live.nextW, h: live.nextH }
+            : item)))
+        }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+      }
+      // Delete (or Escape) acts on the selected image only, and never while the
+      // user is typing in the text editor.
+      useEffect(() => {
+        if (selectedImage < 0) return undefined
+        const onKey = event => {
+          if (event.key === 'Escape') {
+            setSelectedImage(-1)
+            return
+          }
+          if (event.key !== 'Delete' && event.key !== 'Backspace') return
+          const node = event.target
+          if (node !== null && node !== undefined
+            && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.isContentEditable === true)) return
+          event.preventDefault()
+          removeImage(selectedImage)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [selectedImage])
       // The last edit goes out on unmount too: the sheet closes, the ink stays.
       useEffect(() => () => {
         if (saveTimer.current !== null) {
@@ -667,6 +912,9 @@ import { requestDeskOpen } from '../sessions/host.js'
       const down = event => {
         if (event.button !== 0) return
         if (tool === '') {
+          // A press on the bare canvas clears the image selection; the image
+          // itself stops its own presses before they reach here.
+          setSelectedImage(-1)
           beginPan(event)
           return
         }
@@ -815,6 +1063,41 @@ import { requestDeskOpen } from '../sessions/host.js'
                   .catch(reason => setSaveError(`${format('blankExportFailed')}${errorText(reason)}`))
               },
             }, annotIcon('M12 3v12M7 10l5 5 5-5M4 19h16')),
+            h(KitButton, {
+              type: 'button', className: 'md-rail-btn',
+              disabled: importing,
+              title: format('blankFileImportHint'), 'aria-label': format('blankImport'),
+              onClick: () => {
+                if (fileInputRef.current !== null) fileInputRef.current.click()
+              },
+            }, annotIcon('M12 21V9M7 14l5-5 5 5M4 4h16')),
+            h(KitButton, {
+              type: 'button', className: 'md-rail-btn',
+              title: format('blankExportFileHint'), 'aria-label': format('blankExportFile'),
+              onClick: () => {
+                try {
+                  exportSheetJson(blank, elementsRef.current)
+                } catch (reason) {
+                  setSaveError(`${format('blankExportFailed')}${errorText(reason)}`)
+                }
+              },
+            }, annotIcon('M5 3h9l5 5v13H5zM14 3v5h5')),
+            h('input', {
+              key: 'blank-file',
+              ref: fileInputRef,
+              type: 'file',
+              accept: 'image/png,image/jpeg,image/webp,application/json,.json',
+              multiple: true,
+              style: { display: 'none' },
+              onChange: event => {
+                const files = event.target.files === null || event.target.files === undefined
+                  ? []
+                  : Array.from(event.target.files)
+                // Reset first, so picking the same file twice imports twice.
+                event.target.value = ''
+                if (files.length > 0) void importFiles(files)
+              },
+            }),
             h('span', { className: 'md-blank-status', role: 'status', 'data-state': status === '' ? undefined : status }, statusText),
             // Inline (right column) has no modal chrome to close it, so the rail
             // carries its own close button.
@@ -827,6 +1110,7 @@ import { requestDeskOpen } from '../sessions/host.js'
               : null
           ),
           saveError === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, saveError),
+          notice === '' ? null : h('p', { className: 'md-blank-notice', role: 'status' }, notice),
           h('div', { className: 'md-blank-stage' },
             h('div', {
               className: 'md-blank-viewport',
@@ -849,6 +1133,51 @@ import { requestDeskOpen } from '../sessions/host.js'
                     transform: `translate(${-view.x}px, ${-view.y}px) scale(${view.zoom})`,
                   },
                 },
+                  // Pasted images sit under the ink, like a printed picture the
+                  // user wrote over. Selecting one shows its move/resize frame.
+                  elements.some(entry => entry !== null && typeof entry === 'object' && entry.kind === 'image')
+                    ? h('div', { className: 'md-blank-images' }, elements.map((entry, index) => {
+                      if (entry === null || typeof entry !== 'object' || entry.kind !== 'image') return null
+                      const box = imageBoxOf(entry, index)
+                      const selected = selectedImage === index
+                      return h('div', {
+                        key: `blank-image-${index}`,
+                        className: 'md-blank-image',
+                        'data-selected': selected ? 'true' : undefined,
+                        style: {
+                          left: `${(box.x - BLANK_WORLD.u0) * BLANK_UNIT.width}px`,
+                          top: `${(box.y - BLANK_WORLD.v0) * BLANK_UNIT.height}px`,
+                          width: `${box.w * BLANK_UNIT.width}px`,
+                          height: `${box.h * BLANK_UNIT.height}px`,
+                        },
+                        title: tool === '' ? format('blankImageHint') : undefined,
+                        onPointerDown: event => beginImageMove(index, event),
+                      },
+                        h('img', { src: entry.src, alt: '', draggable: false }),
+                        selected
+                          ? h('span', { className: 'md-blank-image-tools' },
+                            h('button', {
+                              key: 'delete',
+                              type: 'button',
+                              className: 'md-blank-image-delete',
+                              title: format('blankImageDelete'),
+                              'aria-label': format('blankImageDelete'),
+                              onPointerDown: event => event.stopPropagation(),
+                              onClick: event => {
+                                event.stopPropagation()
+                                removeImage(index)
+                              },
+                            }, '×'),
+                            h('span', {
+                              key: 'resize',
+                              className: 'md-blank-image-resize',
+                              title: format('blankImageResize'),
+                              'aria-hidden': true,
+                              onPointerDown: event => beginImageResize(index, event),
+                            }))
+                          : null)
+                    }))
+                    : null,
                   // No paper: the blank is one endless canvas (2026-12-09, boss).
                   // Ink keeps its stored coordinates; the A4 page it used to sit
                   // on is no longer drawn, so nothing frames the drawing.

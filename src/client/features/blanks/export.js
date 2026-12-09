@@ -12,6 +12,7 @@
 
 import { noteBox } from '../../shared/geometry.js'
 import { NOTE_FONTS } from '../ink/marks.js'
+import { sheetFileText } from './sheet-file.js'
 
     /** The XML-safe text of one attribute or text node. */
     const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
@@ -21,7 +22,7 @@ import { NOTE_FONTS } from '../ink/marks.js'
      * @returns {string} XML-safe text.
      */
     function esc(value) {
-      return String(value ?? '').replace(/[&<>"']/gu, character => ESCAPES[character])
+      return String(value ?? '').replace(/[&<>\u0022\u0027]/gu, character => ESCAPES[character])
     }
 
     /**
@@ -41,7 +42,7 @@ import { NOTE_FONTS } from '../ink/marks.js'
      * @param {number} size - export width or height.
      * @returns {number} the pixel coordinate.
      */
-    function px(value, size) {
+    function sheetPx(value, size) {
       return Math.round(num(value) * size * 100) / 100
     }
 
@@ -56,8 +57,8 @@ import { NOTE_FONTS } from '../ink/marks.js'
       const angle = num(entry.angle)
       if (angle === 0) return ''
       const line = entry.shape === 'line' || entry.shape === 'arrow'
-      const cx = line ? (px(entry.x0, width) + px(entry.x1, width)) / 2 : px(entry.x, width) + px(entry.w, width) / 2
-      const cy = line ? (px(entry.y0, height) + px(entry.y1, height)) / 2 : px(entry.y, height) + px(entry.h, height) / 2
+      const cx = line ? (sheetPx(entry.x0, width) + sheetPx(entry.x1, width)) / 2 : sheetPx(entry.x, width) + sheetPx(entry.w, width) / 2
+      const cy = line ? (sheetPx(entry.y0, height) + sheetPx(entry.y1, height)) / 2 : sheetPx(entry.y, height) + sheetPx(entry.h, height) / 2
       return ` transform="rotate(${Math.round((angle * 180) / Math.PI * 100) / 100} ${cx} ${cy})"`
     }
 
@@ -76,10 +77,10 @@ import { NOTE_FONTS } from '../ink/marks.js'
       const common = `fill="${fill}" stroke="${stroke}" stroke-width="${sw}" opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"${dash}`
       const rotate = rotationAttr(entry, width, height)
       if (entry.shape === 'line' || entry.shape === 'arrow') {
-        const x0 = px(entry.x0, width)
-        const y0 = px(entry.y0, height)
-        const x1 = px(entry.x1, width)
-        const y1 = px(entry.y1, height)
+        const x0 = sheetPx(entry.x0, width)
+        const y0 = sheetPx(entry.y0, height)
+        const x1 = sheetPx(entry.x1, width)
+        const y1 = sheetPx(entry.y1, height)
         let body = `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" ${common}/>`
         if (entry.shape === 'arrow') {
           const angle = Math.atan2(y1 - y0, x1 - x0)
@@ -90,10 +91,10 @@ import { NOTE_FONTS } from '../ink/marks.js'
         }
         return rotate === '' ? body : `<g${rotate}>${body}</g>`
       }
-      const x = px(entry.x, width)
-      const y = px(entry.y, height)
-      const boxW = px(entry.w, width)
-      const boxH = px(entry.h, height)
+      const x = sheetPx(entry.x, width)
+      const y = sheetPx(entry.y, height)
+      const boxW = sheetPx(entry.w, width)
+      const boxH = sheetPx(entry.h, height)
       let body = ''
       if (entry.shape === 'rect') body = `<rect x="${x}" y="${y}" width="${boxW}" height="${boxH}" ${common}/>`
       else if (entry.shape === 'ellipse') body = `<ellipse cx="${x + boxW / 2}" cy="${y + boxH / 2}" rx="${Math.abs(boxW) / 2}" ry="${Math.abs(boxH) / 2}" ${common}/>`
@@ -110,11 +111,11 @@ import { NOTE_FONTS } from '../ink/marks.js'
      * @returns {string} the text SVG.
      */
     function textSvg(entry, width, height) {
-      const x = px(entry.x, width)
-      const y = px(entry.y, height)
+      const x = sheetPx(entry.x, width)
+      const y = sheetPx(entry.y, height)
       const size = num(entry.fontSize, 14)
       const align = entry.textAlign === 'center' ? 'middle' : entry.textAlign === 'right' ? 'end' : 'start'
-      const anchorX = align === 'middle' ? x + px(entry.w, width) / 2 : align === 'end' ? x + px(entry.w, width) : x
+      const anchorX = align === 'middle' ? x + sheetPx(entry.w, width) / 2 : align === 'end' ? x + sheetPx(entry.w, width) : x
       const family = NOTE_FONTS[entry.fontFamily] ?? NOTE_FONTS.normal
       const weight = entry.fontWeight === 'bold' ? 'bold' : 'normal'
       const style = entry.fontStyle === 'italic' ? 'italic' : 'normal'
@@ -139,7 +140,10 @@ import { NOTE_FONTS } from '../ink/marks.js'
       for (const entry of Array.isArray(elements) ? elements : []) {
         if (entry === null || typeof entry !== 'object') continue
         let rect = null
-        if (entry.kind === 'text') rect = noteBox(entry)
+        if (entry.kind === 'image') {
+          if (!Number.isFinite(entry.x) || !Number.isFinite(entry.y)) continue
+          rect = { x: entry.x, y: entry.y, w: Math.max(0.001, Number(entry.w) || 0.001), h: Math.max(0.001, Number(entry.h) || 0.001) }
+        } else if (entry.kind === 'text') rect = noteBox(entry)
         else if (entry.kind === 'shape') {
           const xs = [entry.x, entry.x0].filter(value => Number.isFinite(value))
           const ys = [entry.y, entry.y0].filter(value => Number.isFinite(value))
@@ -200,6 +204,20 @@ import { NOTE_FONTS } from '../ink/marks.js'
     }
 
     /**
+     * One pasted image as an SVG `<image>`. The editor draws images under the
+     * ink; the export keeps that order (see {@link blankSvg}).
+     * @param {object} entry - the image element.
+     * @param {number} width - export width in pixels.
+     * @param {number} height - export height in pixels.
+     * @returns {string} the image SVG.
+     */
+    function imageSvg(entry, width, height) {
+      const src = esc(entry.src)
+      const opacity = num(entry.opacity, 1)
+      return `<image x="${sheetPx(entry.x, width)}" y="${sheetPx(entry.y, height)}" width="${sheetPx(entry.w, width)}" height="${sheetPx(entry.h, height)}" preserveAspectRatio="none" opacity="${opacity}" href="${src}" xlink:href="${src}"/>`
+    }
+
+    /**
      * Build one standalone SVG for a blank sheet, cropped to its content.
      * @param {object} blank - the sheet (only `size` is used).
      * @param {object[]} elements - the sheet's marks.
@@ -208,8 +226,14 @@ import { NOTE_FONTS } from '../ink/marks.js'
     function blankSvg(blank, elements) {
       const page = blankExportBox(blank, elements)
       const frame = { x: page.x, y: page.y, w: page.w, h: page.h }
-      const body = (Array.isArray(elements) ? elements : []).map(entry => {
+      const marks = Array.isArray(elements) ? elements : []
+      // Images are the background layer, exactly as the editor stacks them
+      // under the ink.
+      const ordered = marks.filter(entry => entry !== null && typeof entry === 'object' && entry.kind === 'image')
+        .concat(marks.filter(entry => !(entry !== null && typeof entry === 'object' && entry.kind === 'image')))
+      const body = ordered.map(entry => {
         if (entry === null || typeof entry !== 'object') return ''
+        if (entry.kind === 'image') return imageSvg(entry, page.width, page.height)
         if (entry.kind === 'text') return textSvg(entry, page.width, page.height)
         if (entry.kind === 'shape') return shapeSvg(entry, page.width, page.height)
         const points = Array.isArray(entry.points) ? entry.points : []
@@ -217,10 +241,10 @@ import { NOTE_FONTS } from '../ink/marks.js'
         const stroke = esc(entry.color ?? '#1f1f1f')
         const sw = num(entry.width, 2)
         const opacity = num(entry.opacity, 1)
-        const polyline = points.map(point => `${px(point[0], page.width)},${px(point[1], page.height)}`).join(' ')
+        const polyline = points.map(point => `${sheetPx(point[0], page.width)},${sheetPx(point[1], page.height)}`).join(' ')
         return `<polyline points="${polyline}" fill="none" stroke="${stroke}" stroke-width="${sw}" opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"/>`
       }).join('')
-      return `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.w}" height="${frame.h}" viewBox="${frame.x} ${frame.y} ${frame.w} ${frame.h}"><rect x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}" fill="#ffffff"/>${body}</svg>`
+      return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${frame.w}" height="${frame.h}" viewBox="${frame.x} ${frame.y} ${frame.w} ${frame.h}"><rect x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}" fill="#ffffff"/>${body}</svg>`
     }
 
     /**
@@ -278,10 +302,31 @@ import { NOTE_FONTS } from '../ink/marks.js'
       }
     }
 
+    /**
+     * Download one sheet as a JSON file another sheet can import. The file is
+     * self-contained: pasted images travel inside it as data URLs.
+     * @param {object} blank - the sheet (`title` becomes the file name).
+     * @param {object[]} elements - its marks.
+     * @returns {void}
+     */
+    function exportSheetJson(blank, elements) {
+      if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+        throw new Error('export unavailable')
+      }
+      const blob = new Blob([sheetFileText(blank, elements)], { type: 'application/json' })
+      const link = document.createElement('a')
+      const safe = String(blank?.title ?? '').replace(/[\\/:*?\u0022<>|]+/gu, '-').slice(0, 60) || 'blank'
+      link.href = URL.createObjectURL(blob)
+      link.download = `${safe}.白纸.json`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 2000)
+    }
+
 export {
   blankBounds,
   blankExportBox,
   blankSvg,
   blankThumb,
   exportBlankPng,
+  exportSheetJson,
 }

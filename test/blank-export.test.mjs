@@ -49,6 +49,19 @@ const thumb = blankThumb(outside)
 ok('the card thumbnail is a data URI', thumb.startsWith('data:image/svg+xml;charset=utf-8,'), thumb.slice(0, 40))
 ok('an empty sheet has no thumbnail', blankThumb([]) === '')
 
+/* ------------------------------------------------------------ pasted images -- */
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const image = { kind: 'image', x: 2, y: 2, w: 0.3, h: 0.2, src: PNG }
+const imageBox = blankExportBox(blank, [image])
+ok('an image past the paper edge widens the crop', imageBox.x + imageBox.w >= 2.3 * 794, imageBox)
+ok('an image below the paper edge heightens the crop', imageBox.y + imageBox.h >= 2.2 * 1123, imageBox)
+
+const imageSvg = blankSvg(blank, [{ ...inside[0] }, image])
+ok('the SVG embeds the pasted image', imageSvg.includes('<image x="') && imageSvg.includes(`href="${PNG}"`), imageSvg.slice(-300))
+ok('the image is drawn under the ink', imageSvg.indexOf('<image') < imageSvg.indexOf('<polyline'), imageSvg.slice(-300))
+ok('the image keeps its box', imageSvg.includes(`width="${Math.round(0.3 * 794 * 100) / 100}"`), imageSvg.slice(-300))
+ok('a thumb with an image is still a data URI', blankThumb([image]).startsWith('data:image/svg+xml;charset=utf-8,'), blankThumb([image]).slice(0, 40))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`BLANK EXPORT FAILED (${failures})`)

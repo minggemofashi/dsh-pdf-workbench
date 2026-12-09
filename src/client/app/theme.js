@@ -730,6 +730,19 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-viewport .md-annot-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
 .md-blank-viewport .md-annot-text { pointer-events: none; }
 .md-blank-viewport[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }
+/* Pasted pictures (P1.5c): a sheet element under the ink, movable and
+   resizable while the hand tool is active; with a drawing tool they are
+   transparent to the pointer so the pen draws over them. */
+.md-blank-images { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.md-blank-image { position: absolute; pointer-events: none; user-select: none; }
+.md-blank-viewport[data-tool=""] .md-blank-image { pointer-events: auto; cursor: move; }
+.md-blank-image > img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+.md-blank-image[data-selected='true'] { outline: 2px solid var(--annot-ui-ink, var(--pdf-accent, var(--dsw-static-blue-600))); outline-offset: 2px; }
+.md-blank-image-tools { position: absolute; inset: 0; pointer-events: none; }
+.md-blank-image-delete { position: absolute; top: -10px; right: -10px; width: 20px; height: 20px; padding: 0; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 999px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; pointer-events: auto; }
+.md-blank-image-delete:hover { background: var(--pdf-danger, var(--dsw-alias-state-error-primary)); color: var(--dsw-alias-label-primary-foreground); }
+.md-blank-image-resize { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 3px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); cursor: nwse-resize; pointer-events: auto; }
+.md-blank-notice { margin: 0 0 8px; font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-note-editor-host { position: absolute; }
 .md-blank-zoom { width: auto; min-width: 44px; padding: 0 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
 .md-blank-viewport[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }

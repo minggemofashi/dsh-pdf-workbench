@@ -13,7 +13,8 @@
  *
  * One file per chapter keeps the list one read away and the file diffable. The
  * element array reuses the reader's annotation shape (`stroke` / `shape` /
- * `text`), so the same renderer draws a blank's ink and a page's ink.
+ * `text`) and adds one sheet-only kind, `image`: a pasted picture stored as an
+ * inline `data:` URL, because a sheet travels with its library.
  *
 Schema: `format: 1`, `{ book, code, blanks: [{ id, title, size, view, elements, placement? … }] }`, book-scoped under `.pdfdesk/blanks/<书>/<章>.json`. `elements` are A4 fractions (1 = one sheet width/height) but not limited to 0..1: a sheet is an endless canvas and the ink keeps its sign. `view` is the canvas viewport `{ x, y, zoom }` (canvas pixels at zoom 1, zoom 0.2..4). `placement` is optional: `{ page, x, y, w, h }` with page fractions, written when the sheet is pinned to a PDF page.
  *
@@ -37,6 +38,9 @@ export const MAX_POINTS = 6000
 /** Longest accepted text box body. */
 export const MAX_TEXT = 2000
 
+/** Longest accepted embedded image (its data URL, base64 included). */
+export const MAX_IMAGE_CHARS = 4_000_000
+
 /** Longest accepted blank title. */
 export const MAX_TITLE = 60
 
@@ -57,6 +61,9 @@ const SHAPES = new Set(['line', 'arrow', 'rect', 'ellipse', 'diamond'])
 
 /** A stored ink colour. */
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
+
+/** An embedded raster image the sheet can carry (one data URL, no file paths). */
+const DATA_IMAGE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/u
 
 /** A note font key, as the client names it. */
 const FAMILY = /^[a-z-]{1,20}$/
@@ -323,6 +330,36 @@ function sanitizeText(source) {
 }
 
 /**
+ * Keep one pasted image.
+ *
+ * An image is stored inline as a `data:` URL: a sheet travels with the library
+ * (and the extension backup), so it must not point at a file outside it. The
+ * size cap keeps one sheet inside the route's 8 MiB body limit.
+ * @param {object} source - stored entry.
+ * @returns {object | null} the image, or null when unusable.
+ */
+function sanitizeImage(source) {
+  const src = typeof source.src === 'string' ? source.src : ''
+  if (!DATA_IMAGE.test(src) || src.length > MAX_IMAGE_CHARS) return null
+  const x = coord(source.x)
+  const y = coord(source.y)
+  // Unlike `span`'s 0.0005 floor, a picture with no area is not a picture.
+  if (!(Number(source.w) > 0) || !(Number(source.h) > 0)) return null
+  const w = span(source.w)
+  const h = span(source.h)
+  if (x === null || y === null || w === null || h === null) return null
+  return {
+    kind: 'image',
+    x,
+    y,
+    w,
+    h,
+    src,
+    opacity: opacityOf(source.opacity),
+  }
+}
+
+/**
  * Keep one stored mark.
  * @param {unknown} value - stored entry.
  * @returns {object | null} the mark, or null when unusable.
@@ -331,6 +368,7 @@ function sanitizeElement(value) {
   if (value === null || typeof value !== 'object') return null
   if (value.kind === 'text') return sanitizeText(value)
   if (value.kind === 'shape') return sanitizeShape(value)
+  if (value.kind === 'image') return sanitizeImage(value)
   if (value.kind === 'stroke' || Array.isArray(value.points)) return sanitizeStroke(value)
   return null
 }

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { BOOKMARKS_FORMAT, bookmarksFile, readBookmarks, writeBookmarks } from '../src/host/stores/bookmarks.js'
-import { BLANKS_FORMAT, blanksFile, createBlank, readBlanks } from '../src/host/stores/blanks.js'
+import { BLANKS_FORMAT, MAX_IMAGE_CHARS, blanksFile, createBlank, readBlanks } from '../src/host/stores/blanks.js'
 import { CONCEPTS_FORMAT, conceptsFile, markConcepts, readConcepts } from '../src/host/stores/concepts.js'
 import { journalDir, journalFile, listJournalDays, readJournal, writeJournal } from '../src/host/stores/journal.js'
 import { LinksStore } from '../src/host/stores/links.js'
@@ -213,6 +213,34 @@ same('a legacy blank keeps its marks', legacyBlanks.blanks[0].elements[0].points
 same('a legacy blank gets the default viewport', legacyBlanks.blanks[0].view, { x: 0, y: 0, zoom: 1 })
 same('a legacy blank keeps its placement', legacyBlanks.blanks[0].placement.page, 1)
 same('a legacy blank keeps the file format', legacyBlanks.format, BLANKS_FORMAT)
+
+// A pasted image is an inline data URL: no file paths in a sheet, and an
+// external URL (or a non-image data URL) must be dropped on the way in.
+const pngData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+same('the image cap is 4 MB', MAX_IMAGE_CHARS, 4_000_000)
+await writeFile(blanksPath, JSON.stringify({
+  format: 1,
+  book: '数学分析',
+  code: 'c01',
+  blanks: [{
+    id: 'b-image',
+    title: '贴图',
+    createdAt: 1,
+    updatedAt: 2,
+    size: { width: 794, height: 1123 },
+    elements: [
+      { kind: 'image', x: 0.1, y: 0.2, w: 0.4, h: 0.3, src: pngData },
+      { kind: 'image', x: 0.1, y: 0.2, w: 0.4, h: 0.3, src: 'https://example.com/a.png' },
+      { kind: 'image', x: 0.1, y: 0.2, w: 0.4, h: 0.3, src: 'data:text/html;base64,AAAA' },
+      { kind: 'image', x: 0.1, y: 0.2, w: 0, h: 0.3, src: pngData },
+    ],
+  }],
+}), 'utf8')
+const imageBlanks = await readBlanks(join(root, 'library'), '数学分析', 'c01')
+same('a pasted image survives a read', imageBlanks.blanks[0].elements.length, 1)
+same('the image keeps its data URL', imageBlanks.blanks[0].elements[0].src, pngData)
+same('the image keeps its box', [imageBlanks.blanks[0].elements[0].x, imageBlanks.blanks[0].elements[0].w], [0.1, 0.4])
+ok('a remote image URL is dropped', imageBlanks.blanks[0].elements.every(entry => entry.src === pngData))
 
 /* ------------------------------------------------------------------ concepts -- */
 const conceptsPath = conceptsFile(join(root, 'library'), '数学分析')
