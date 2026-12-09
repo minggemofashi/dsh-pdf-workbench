@@ -525,6 +525,45 @@ def plain_text(text):
     return text.strip()
 
 
+def split_table_row(line):
+    """Split one Markdown table row on `|`, but never inside math.
+
+    A cell like `$\\tilde\\varphi|_R=\\varphi$` is one cell: the `|` belongs to the
+    LaTeX. The naive `split("|")` moved `_R` out of math mode and the compile
+    died (2026-12-09 真机，一次失败排掉了五六次调用). `\\|` stays one cell too.
+    """
+    text = line.strip().strip("|")
+    cells = []
+    current = []
+    in_math = False
+    index = 0
+    while index < len(text):
+        if text.startswith("\\|", index):
+            current.append("\\|")
+            index += 2
+            continue
+        if text.startswith("$$", index):
+            in_math = not in_math
+            current.append("$$")
+            index += 2
+            continue
+        char = text[index]
+        if char == "$":
+            in_math = not in_math
+            current.append(char)
+            index += 1
+            continue
+        if char == "|" and not in_math:
+            cells.append("".join(current).strip())
+            current = []
+            index += 1
+            continue
+        current.append(char)
+        index += 1
+    cells.append("".join(current).strip())
+    return cells
+
+
 def table_column_spec(rows, columns):
     """The longest column takes the leftover width, the rest stay natural (04 §3)."""
     widths = []
@@ -748,7 +787,7 @@ def convert(lines, chapter_title, drop_leading_heading=True, layout="article"):
             flush_list()
             rows = []
             while i < len(lines) and re.match(r"^\s*\|.*\|\s*$", lines[i]):
-                cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                cells = split_table_row(lines[i])
                 if not re.match(r"^[\s:|-]+$", "".join(cells)):
                     rows.append(cells)
                 i += 1

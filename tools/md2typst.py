@@ -868,6 +868,11 @@ def code_block(tokens, index):
 
 
 def split_cells(line):
+    """按 `|` 切表格单元格，但不切数学模式里的竖线。
+
+    `$\\tilde\\varphi|_R=\\varphi$` 是一格：竖线属于公式。原来只处理了 `\\|`，
+    不认 `$…$`，于是这行被切成两半、`_R` 掉出数学模式（2026-12-09 真机）。
+    """
     text = line.strip()
     if text.startswith("|"):
         text = text[1:]
@@ -876,21 +881,38 @@ def split_cells(line):
     cells = []
     current = []
     escaped = False
-    for char in text:
+    in_math = False
+    index = 0
+    while index < len(text):
+        char = text[index]
         if escaped:
             # `\|` 原样留在单元格里：数学里的 \| 是范数记号，不能当表格分隔符。
             current.append(char)
             escaped = False
+            index += 1
             continue
         if char == "\\":
             current.append(char)
             escaped = True
+            index += 1
             continue
-        if char == "|":
+        if text.startswith("$$", index):
+            in_math = not in_math
+            current.append("$$")
+            index += 2
+            continue
+        if char == "$":
+            in_math = not in_math
+            current.append(char)
+            index += 1
+            continue
+        if char == "|" and not in_math:
             cells.append("".join(current).strip())
             current = []
+            index += 1
             continue
         current.append(char)
+        index += 1
     cells.append("".join(current).strip())
     return cells
 

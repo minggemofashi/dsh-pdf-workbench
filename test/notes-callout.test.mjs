@@ -87,6 +87,13 @@ ok('md2tex tables are small with 1.25 row height', tex.includes('arraystretch}{1
   && tex.includes('\\\\small\\\\renewcommand'))
 ok('md2typst gives only the longest column 1fr', typst.includes('def cell_plain')
   && typst.includes('"1fr" if column == longest else "auto"'))
+// 2026-12-09 真机：单元格里的 `$a|b$` 被竖线切开，`_R` 掉出数学模式、编译失败。
+// 两侧切分器都必须跳过数学模式里的竖线。
+ok('md2tex keeps a `|` inside math in one table cell', tex.includes('def split_table_row')
+  && tex.includes('in_math'))
+ok('md2tex splits table rows through the math-aware helper', tex.includes('cells = split_table_row(lines[i])'))
+ok('md2typst keeps a `|` inside math in one table cell', typst.includes('def split_cells')
+  && typst.includes('in_math') && typst.includes('text.startswith("$$", index)'))
 
 // 十种框的定义（LaTeX 侧）：装框的类型 + 荧光 + 留白层不再有框。
 for (const env of ['boxA', 'boxB', 'boxD', 'boxE', 'boxZ', 'boxF', 'boxG', 'hlblock']) {
