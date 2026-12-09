@@ -259,6 +259,20 @@ ok('the book-split dialog keeps its own md-split classes and grid',
 const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer', 'workspaceViewSplitLeft', 'workspaceViewSplitRight']
 ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
 
+/* ----------------------------------------------- the old dual view is gone -- */
+// P1.4b: bilingual is the split preset, so the reader no longer draws a second
+// column of its own. Nothing may grow back into a third page state.
+const controlsText = source('features/ink/controls.js')
+ok('the bilingual column ink layer is deleted',
+  !/ColumnInk/u.test(readerText) && !/ColumnInk/u.test(controlsText), true)
+ok('the bilingual two-column markup and styles are deleted',
+  !/md-reader-dual|md-reader-col(?:umn|head|title)/u.test(readerText)
+  && !/md-reader-dual|md-reader-col(?:umn|head|title)/u.test(themeText), true)
+ok('the bilingual dropdown keeps its one entry to the preset',
+  /value: 'dual', label: format\('translateDual'\)/u.test(readerText), true)
+ok('the dead dual locale keys are deleted', ['dualToggle', 'dualHint', 'dualOriginal', 'dualTranslated', 'dualPage', 'annotDualHint']
+  .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 0), true)
+
 /* --------------------------------------------- the view switch pictures -- */
 ok('the view switch is two pictures with three click targets',
   /className: 'md-view-thumb'/u.test(tabsText)

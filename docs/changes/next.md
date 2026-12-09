@@ -1106,6 +1106,39 @@
 - 用户可见：白纸的工具栏也能收起，画布更大；收起后右上角有按钮可以再展开。
 - **CHANGELOG 草稿**：白纸的工具栏可以收起和展开。
 
+## T-20261209-37 · P1.4b：删掉 `dual` 双栏视图与 `ColumnInk`（双语只剩分栏预设一条路）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/reader.js`：
+    - 删 `dual` 状态与整套双栏实现：`dualLeft/dualRight` 容器、`rightSlots/registerRightSlot`、`dualRightPage`、`dualFit`（逐栏 ResizeObserver 自适应）、`dualLeftScale`、`rightScale`、`rightInk` + `onRightReady/onRightHistory/onRightActivate`、`activeSide` 与双栏回滚栈选择、进双栏的两次滚动定位、`notifyVisible`（只给左栏用）、工具栏缩放按钮上的 `md-hidden` 条件、双栏载入占位分支、`annotDualHint` 提示、`diag` 里的 `dual` 行。
+    - `dualDoc` 改名 `translatedDoc`：它不是双栏专用——框选叠加与整页覆盖一直共用它加载译文 PDF；改名后注释写明「不是第二个阅读器视图」。
+    - **保留** `setTranslationMode('dual')` 分支：下拉里的「双语对照」仍是进入分栏预设的唯一入口（调 `props.onBilingual()`，实现落在 `app/panes/reader.js`）。
+  - `src/client/features/ink/controls.js`：删 `ColumnInk`（300+ 行，双语译文栏自己的墨迹层，写 `…:<page>:right`），导出表同步删掉；顺带删掉只被它使用的 `InkMarks`、`inkHit`、`inkPointOf`、`inkStrokeHits`、`noteBox` import。
+  - `src/client/app/theme.js`：删 `.md-reader-dual`、`.md-reader-column`、`.md-reader-colhead`（含 `:hover` / `> :not(.md-reader-coltitle)` / `:focus-within`）与 `.md-reader-coltitle`。
+  - `src/client/shared/locale.js`：删 6 个只剩双栏用的键 ×2——`dualToggle`、`dualHint`（P1.4 起已无引用）、`dualOriginal`、`dualTranslated`、`dualPage`、`annotDualHint`。**保留** `dualNeedsTranslation`（没有译文时的确认提示，框选/覆盖也在用）与 `translateDual`（下拉选项名）。
+  - 测试：`test/workspace-split.test.mjs` +4 条（ColumnInk 不存在、双栏 DOM/CSS 不存在、下拉仍保留 `dual`→预设入口、6 个死键不存在）；`.dsh-scratch/column-ink-test.mjs` 随组件退役删除；`.dsh-scratch/overlay-reflow-test.mjs` 的源码正则 `dualDoc`→`translatedDoc`；`.dsh-scratch/ink-geometry-test.mjs` 去掉只测 `inkPointOf` 的一段（该函数已随 ColumnInk 离开 bundle）。
+- 原因：P1.4（2026-12-09 19:10 合并、22:10 boss 手测通过）把双语改成「分栏预设」后，`ReaderView` 里的 `dual` 模式已不可达，但代码、CSS、locale 键还留着，等于仍然存在第三份页状态/第二套墨迹层。P1.4b 按状态文件 §4 一次性删净；P1.4 手测通过即解锁。
+- 行为：**无用户可见变化**。顶栏「打开翻译 → 双语对照」仍切到分栏（左原文、右译文）；框选/覆盖、译文墨迹（`doc:translated` 新键 + 旧 `:right` 只读回退）都不动。删掉的只是再也走不到的双栏渲染。
+- 契约影响：
+  - locale 键结构：zh **1480→1474**、en **1478→1472**（各删 6 个死键，键值两边同步）；`arch-snapshot --write` 的 diff 只有这 12 行 + 下面一条。
+  - localStorage 键：**51→50**——被去掉的是 `pdfdesk:annots:${}:${}:${}:${}`（四段式，`…:<page>:right`），全仓库只有 `ColumnInk` 会写它；旧 `:right` 数据仍由 `reader.js` / `side.js` 的 legacyInk 只读回退读出，**保留、不迁移、不删除**。
+  - 路由 113 / endpoints 97 / 前缀 2 不变；`/pdfdesk/*`、`src/host/**`、`package.json`、`cordis.patch.yml` 一行未改。
+  - `client.js` 重建 **1821.2 → 1796.5 KB**（-24.7 KB）。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node test\workspace-split.test.mjs` → 0（**111**，原 107 + 4）；`client-modules` 9、`client-build` 16、`theme-scope` 7、`hook-bindings` 33、`ink-document-scope` 19、`reader-note` 16、`reader-presence` 17、`panes-render`、`events` 19 全 0。
+  - 全套 `test/*.test.mjs` 69 个文件：只有 `prefix-confirm.test.mjs` 红（**既有陈旧断言**，本片未动 sessions，按约定不在功能片里顺手改）。
+  - `node scripts\build-client.mjs --out client.js` → 0（1796.5 KB）；`node --check client.js` → 0；`node scripts\arch-snapshot.mjs` → 0（`routes=113 zh=1474 en=1472 localStorage=50 endpoints=97`）；`check-routes` → 0（21 files / 36 context names）；`.dsh-scratch\check-keys` / `check-deps` → 0；`host-test` → 0。
+  - `node scripts\build-host-ui.mjs` → 0（`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；该脚本经 esbuild 服务进程建管道，默认沙箱下 EPERM，已按约定放行一次重试；未改构建链）。
+  - 阅读器相关 scratch：`ink-geometry` → 0；`dual-overlay`（测试桩缺 `useCallback`）、`ink-gestures`（`reader + preview 3 !== 2`）、`reader-history`（3 条）、`overlay-reflow`（3 条）在改动前的 HEAD bundle 上就已同样失败，本片未加深，按「范围外只记录」处理。
+- 风险 / 未覆盖：
+  - **真机未验**（`client.js` 要重启 DSH 才装载）：①顶栏「双语对照」仍进分栏；②分栏里关闭右 pane 后回到整页正常；③框选/覆盖、整页覆盖的译文页码夹取不变；④旧双语右栏（`:right`）标注在分栏译文 pane 仍显示，第一次编辑后写入 `doc:translated` 新键。
+  - `inkPointOf`（`shared/geometry.js` 的钳位版指针映射）从此没有调用方，已由构建 tree-shake 掉，但源码里仍导出；删它属于另一小片，本片不动。
+  - `reader.js` 的 `side` 参数保留：笔记草稿仍按「打开它的图层」门控，单图层下恒为 `main`；为不碰笔记编辑链路，本片不改这条。
+  - `docs/features.md` / README 里仍有「双语两栏 / 两栏共享页码」的旧描述，属文档面，本片未改。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与快照）；locale 键与 localStorage 计数随之恢复；`:right` 旧数据从未被删，回退后 ColumnInk 读得到。
+- 用户可见：没有变化——「双语对照」还是原来的入口和分栏效果；只是插件内部少了一整套第二阅读视图。
+- **CHANGELOG 草稿**：移除旧的双语两栏视图（双语对照仍走分栏预设），本版无可见变化。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

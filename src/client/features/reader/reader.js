@@ -1,7 +1,7 @@
 /**
  * The reader body: one chapter's page box, the tool rail, the session panel and
  * every mark layer over the page (ink, notes, questions, masks, the translated
- * text layer), in single, continuous, dual and overlay modes.
+ * text layer), in single, continuous and overlay modes.
  *
  * Page state comes from `./state.js` (one writer), so this component only reads
  * `useChapterView()` and calls the three writers.
@@ -10,7 +10,7 @@
 
 import React from 'react'
 import { BlankView, SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
-import { ColorFieldButton, ColumnInk, HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
+import { ColorFieldButton, HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { roughReady } from '../ink/rough.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, sameMasks, useInkEditorState } from '../ink/state.js'
@@ -220,9 +220,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         window.addEventListener('keydown', walk)
         return () => window.removeEventListener('keydown', walk)
       }, [props.onHistoryBack, props.onHistoryForward])
-      // Which column the undo/redo buttons act on: the original layer or the
-      // translated column's own ink (see ColumnInk).
-      const [activeSide, setActiveSide] = useState('main')
       const [annotColor, setAnnotColor] = useState('#1f1f1f')
       const [annotWidth, setAnnotWidth] = useState(2)
       // The eraser's own pad size in page pixels. It used to borrow each
@@ -392,10 +389,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // Same question for the continuous column's far-scroll follower.
       const isSettling = useCallback(() => switchingMode.current || Date.now() < jumpingUntil.current, [])
       const visibleTimer = useRef(null)
-      const [dual, setDual] = useState(false)
       // "Cover" paints the whole translated page over the original: same page
       // number, no block alignment, display only. One writer (setTranslationMode
-      // below) keeps cover / overlay / dual mutually exclusive.
+      // below) keeps cover / overlay mutually exclusive.
       const [cover, setCover] = useState(false)
       // The translated file has its own page geometry: a pan taken from the
       // original page no longer applies once it covers the stage.
@@ -415,11 +411,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (target === null || target === undefined || typeof target.closest !== 'function') return
           if (target.closest('.md-reader-stage') === null) return
           if (target.closest('.md-note-editor, .md-rail-panel') !== null) return
-          // Even in dual mode the gesture must not zoom the DSH shell; there is
-          // simply no single page scale to apply it to.
           event.preventDefault()
           event.stopPropagation()
-          if (dual) return
           const delta = event.deltaMode === 1
             ? event.deltaY * 16
             : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY
@@ -428,8 +421,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
         node.addEventListener('wheel', onWheel, { passive: false, capture: true })
         return () => node.removeEventListener('wheel', onWheel, { capture: true })
-      }, [props.paneRef, props.onZoomBy, dual])
-      const [rightScale, setRightScale] = useState(null)
+      }, [props.paneRef, props.onZoomBy])
       const jobRef = useRef('')
       const noteKey = `pdfdesk:translate-note:${reader.bookId}:${reader.code}`
       const noteClosedKey = `${NOTE_CLOSED_PREFIX}${reader.bookId}:${reader.code}`
@@ -669,16 +661,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         setDeskStatus('idle')
         updateNote(format('translateCancelled'))
       }
-      const [dualDoc, setDualDoc] = useState(null)
+      // The translated document the box reveal and the whole-page cover paint;
+      // it is not a second reader view (bilingual is the split preset, P1.4).
+      const [translatedDoc, setTranslatedDoc] = useState(null)
       const rebuilt = useRef(new Set())
-      const dualLeft = useRef(null)
-      const dualRight = useRef(null)
       useEffect(() => setPageText(String(reader.page)), [reader.page])
       useEffect(() => {
         saveReaderPage(reader.bookId, reader.code, reader.page)
       }, [reader.bookId, reader.code, reader.page])
       useEffect(() => {
-        if (!dual && !overlay && !cover) {
+        if (!overlay && !cover) {
           overlaySource.current = ''
           setOverlayNote('')
           setOverlayBlocks([])
@@ -749,7 +741,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             }
             held = next
             setOverlayNote(notice)
-            setDualDoc(doc)
+            setTranslatedDoc(doc)
             if (doc !== null && overlay && notice === '' && !cancelled) {
               // Two-column pages position poorly: say so instead of pretending
               // the boxes line up. A later release can reflow by column.
@@ -776,7 +768,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               overlaySource.current = ''
               setOverlayNote(overlay ? format('overlayMissing') : '')
               updateNote(format(overlay || cover ? 'overlayMissing' : 'translateFailed'), true)
-              setDual(false)
               setCover(false)
             }
           }
@@ -789,7 +780,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             held = null
           }
         }
-      }, [dual, overlay, cover, reader.bookId, reader.code, docRev])
+      }, [overlay, cover, reader.bookId, reader.code, docRev])
 
 
       // The layout record belongs to one page, so it is fetched on every turn —
@@ -848,15 +839,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       useEffect(() => {
         // The DOM text layer needs no bitmap: rasterising the typeset page here
         // would only add a 1400px JPEG the reader never shows.
-        if (!overlay || dualDoc === null || overlayTextReady) {
+        if (!overlay || translatedDoc === null || overlayTextReady) {
           setTranslatedImage('')
           setOverlayReflow(false)
           return undefined
         }
         let cancelled = false
         void (async () => {
-          const pageNumber = Math.min(reader.page, dualDoc.numPages || 1)
-          const rendered = await maskPageImage(dualDoc, pageNumber, 1400)
+          const pageNumber = Math.min(reader.page, translatedDoc.numPages || 1)
+          const rendered = await maskPageImage(translatedDoc, pageNumber, 1400)
           if (cancelled) return
           // A page with no text means the overlay PDF has nothing to reveal
           // there. Say it out loud: a blank reveal would just look English.
@@ -876,7 +867,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             // A page-by-page reflow keeps the same page count, so the file alone
             // cannot be told apart from a positioned overlay; the last
             // translation's reflow list is the other half of the answer.
-            const reflow = dualDoc.numPages !== reader.count
+            const reflow = translatedDoc.numPages !== reader.count
               || readOverlayReflow(reader.bookId, reader.code).length > 0
             setOverlayReflow(reflow)
             if (!rendered.hasText) setOverlayNote(format('overlayEmpty'))
@@ -889,7 +880,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         return () => {
           cancelled = true
         }
-      }, [overlay, dualDoc, reader.page, overlayTextReady])
+      }, [overlay, translatedDoc, reader.page, overlayTextReady])
 
       const pointOf = event => {
         const node = overlayLayer.current
@@ -1366,8 +1357,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         setSelection({ index: toFront ? list.length - 1 : 0, kind: entry.kind === 'text' ? 'text' : entry.kind === 'shape' ? 'shape' : 'stroke' })
       }
       const clearAnnots = () => {
-        if (dual && activeSide === 'right' && rightInk.current !== null) rightInk.current.clear()
-        else savePageAnnots([])
+        savePageAnnots([])
         setSelection(null)
       }
       /**
@@ -1473,8 +1463,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           // The single page always writes on the page it shows.
           loadPageAnnots(reader.page)
         }
-        // The main layer is the original page (single view or the left column).
-        setActiveSide('main')
         // Freeze the page box for this gesture: pointermove must not re-measure it.
         captureGestureRect()
         const point = annotPoint(event)
@@ -1988,133 +1976,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         for (const delay of [80, 240, 600, 1000]) window.setTimeout(jump, delay)
       }, [props.stageRef])
 
-      // The same callback instance for every page: a new one on each render
-      // recreated every IntersectionObserver and made scrolling jittery.
-      const notifyVisible = useCallback(page => {
-        if (switchingMode.current) return
-        if (Date.now() < jumpingUntil.current) return
-        if (visibleTimer.current !== null) clearTimeout(visibleTimer.current)
-        visibleTimer.current = setTimeout(() => { props.onVisible(page) }, 350)
-      }, [props.onVisible])
-      // The translated column is independent: it keeps its own page (so the two
-      // columns may sit on different pages) and its own ink, and never drives
-      // the reader's page. Page numbers are not synchronised.
-      const rightSlots = useRef(new Map())
-      const registerRightSlot = useCallback((page, node) => { rightSlots.current.set(page, node) }, [])
-      const [dualRightPage, setDualRightPage] = useState(reader.page)
-      // Per-column fit: in the bilingual view each column is its own viewport, so
-      // "auto" must fit both the width and the height of that column, not the
-      // whole stage (which made 100% pages overflow sideways).
-      const [dualFit, setDualFit] = useState({ left: null, right: null })
-      // Auto fit is **width only**: the page fills the column's width and the rest
-      // scrolls vertically. Each column keeps its own zoom (null = automatic), so
-      // the two columns never share a scale and the button is just "back to auto".
-      const [dualLeftScale, setDualLeftScale] = useState(null)
-      useEffect(() => {
-        if (!dual || dualDoc === null) return undefined
-        const leftDoc = reader.variant === 'translated' ? dualDoc : props.doc
-        const rightDoc = reader.variant === 'translated' ? props.doc : dualDoc
-        if (leftDoc === null || leftDoc === undefined || rightDoc === null || rightDoc === undefined) return undefined
-        let cancelled = false
-        let observer = null
-        let leftBase = null
-        let rightBase = null
-        const fitOf = (column, base) => {
-          if (column === null || base === null || base.width === 0) return null
-          return Math.max(0.15, Math.min(3, (column.clientWidth - 24) / base.width))
-        }
-        const measure = () => {
-          if (cancelled) return
-          setDualFit(current => {
-            const next = {
-              left: fitOf(dualLeft.current, leftBase),
-              right: fitOf(dualRight.current, rightBase),
-            }
-            return current.left === next.left && current.right === next.right ? current : next
-          })
-        }
-        void (async () => {
-          try {
-            const [leftPage, rightPage] = await Promise.all([leftDoc.getPage(1), rightDoc.getPage(1)])
-            if (cancelled) return
-            leftBase = leftPage.getViewport({ scale: 1 })
-            rightBase = rightPage.getViewport({ scale: 1 })
-            measure()
-            if (typeof ResizeObserver === 'function') {
-              observer = new ResizeObserver(measure)
-              if (dualLeft.current !== null) observer.observe(dualLeft.current)
-              if (dualRight.current !== null) observer.observe(dualRight.current)
-            }
-          } catch {
-            // keep 1:1 when the page cannot be measured
-          }
-        })()
-        return () => {
-          cancelled = true
-          if (observer !== null) observer.disconnect()
-        }
-      }, [dual, dualDoc, reader.variant, props.doc])
-      // The columns always start automatic; toggling the bilingual view resets any
-      // manual zoom so a fresh open fits the width again.
-      useEffect(() => {
-        setDualLeftScale(null)
-        setRightScale(null)
-      }, [dual])
-      useEffect(() => {
-        setDualRightPage(reader.page)
-        // The right column starts on the reader's page but then keeps its own; it
-        // deliberately does not watch reader.page, or scrolling the left column
-        // would drag it along.
-      }, [reader.bookId, reader.code, dual])
-      const onVisibleRight = useCallback(page => {
-        setDualRightPage(current => (current === page ? current : page))
-      }, [])
-      // Undo/redo for the translated column is local to that column; the toolbar
-      // targets whichever column was used last.
-      const rightInk = useRef(null)
-      const [rightHistory, setRightHistory] = useState({ undo: 0, redo: 0, count: 0 })
-      const onRightReady = useCallback(api => { rightInk.current = api }, [])
-      const onRightHistory = useCallback(counts => {
-        setRightHistory(current => (
-          current.undo === counts.undo && current.redo === counts.redo && current.count === counts.count
-            ? current
-            : counts
-        ))
-      }, [])
-      const onRightActivate = useCallback(() => { setActiveSide('right') }, [])
-      // Entering the bilingual view lands both columns on the page being read
-      // (a one-time jump, not synchronised scrolling): the page's ink layer only
-      // exists on that page, and the columns start at the top otherwise.
-      useEffect(() => {
-        if (!dual || dualDoc === null) return undefined
-        const jump = () => {
-          const pairs = [[dualLeft.current, slotRefs.current], [dualRight.current, rightSlots.current]]
-          for (const [column, slots] of pairs) {
-            if (column === null) continue
-            const node = slots.get(reader.page)
-            if (node === null || node === undefined) continue
-            const top = node.getBoundingClientRect().top - column.getBoundingClientRect().top + column.scrollTop
-            if (Math.abs(column.scrollTop - top) > 4) column.scrollTop = Math.max(0, top)
-          }
-        }
-        jump()
-        const timers = [120, 420, 900].map(ms => setTimeout(jump, ms))
-        return () => timers.forEach(timer => clearTimeout(timer))
-        // reader.page is read at entry; later scrolling stays independent.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [dual, dualDoc])
-      // The pager and the page box still move the original column; the translated
-      // column keeps its own position, so the two stay independent after entry.
-      useEffect(() => {
-        if (!dual || dualDoc === null) return
-        const column = dualLeft.current
-        const node = slotRefs.current.get(reader.page)
-        if (column === null || node === null || node === undefined) return
-        const top = node.getBoundingClientRect().top - column.getBoundingClientRect().top + column.scrollTop
-        if (Math.abs(column.scrollTop - top) > 4) column.scrollTop = Math.max(0, top)
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [reader.jump])
-
       // A jump scrolls the column programmatically. The pages it crosses in
       // between must not report themselves as "where the reader is", or the
       // preview would drag the reader back to the page it just left.
@@ -2292,10 +2153,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               updateNote(doneNote(state))
               // One click for the whole chapter: open what the user would open
               // next anyway (they can turn it off in Settings → Data).
-              if (readPrefBool(TRANSLATE_AUTO_OVERLAY, true) && !overlay && !dual && !cover) {
+              if (readPrefBool(TRANSLATE_AUTO_OVERLAY, true) && !overlay && !cover) {
                 if (reader.mode !== 'single') props.onMode('single')
-                setDual(false)
-                setDualDoc(null)
+                setTranslatedDoc(null)
                 setTimeout(bumpViewer, 80)
                 setOverlay(true)
               }
@@ -2330,9 +2190,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           if (owns()) writeTranslationFacts(bookId, code, { translating: false })
         }
       }
-      // One writer for the three translation views: the box reveal ("框选"),
-      // the whole-page cover, and the bilingual columns. Only this function
-      // changes them, so two views can never be on at once.
+      // One writer for the reader's own translation views: the box reveal
+      // ("框选") and the whole-page cover. Bilingual is not one of them any more
+      // (P1.4): it hands the chapter to the split preset and leaves the reader.
+      // Only this function changes the two views, so they never overlap.
       const setTranslationMode = mode => {
         if (reader.variant === 'translated') return
         if (mode !== 'off' && !hasTranslation) {
@@ -2347,10 +2208,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           return
         }
         if (mode === 'dual') {
-          // Bilingual is the split preset now (P1.4): the reader hands the
-          // chapter over to the two-pane workspace (left original, right
-          // translated) instead of drawing a second column inside itself. The
-          // old `dual` view stays in this build until the preset is accepted.
+          // Bilingual is the split preset (P1.4): the reader hands the chapter
+          // over to the two-pane workspace (left original, right translated)
+          // instead of drawing a second column inside itself. The dropdown keeps
+          // the "双语对照" value as the one entry to that preset.
           if (typeof props.onBilingual === 'function') props.onBilingual()
           return
         }
@@ -2359,7 +2220,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         setCover(mode === 'cover')
         // Each view loads its own second document (overlay layer vs whole-page
         // translation): drop the held one and let the loader fetch the right file.
-        setDualDoc(null)
+        setTranslatedDoc(null)
         setTimeout(bumpViewer, 80)
       }
       // The overlay rail tool still toggles: picking it on opens the box view.
@@ -2369,22 +2230,18 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // The page this document can paint. The chapter's page stays the source of
       // truth; a translated file with a different page count only clamps here.
       const visiblePage = reader.count > 0 ? Math.min(reader.page, reader.count) : reader.page
-      // The bilingual left column paints the original, or the translated file
-      // when that variant is open; its own count clamps the page it draws.
-      const leftCount = reader.variant === 'translated' ? (dualDoc === null ? 0 : dualDoc.numPages || 0) : reader.count
-      const leftPage = leftCount > 0 ? Math.min(reader.page, leftCount) : reader.page
       // The cover paints the translated page at the same page number. Its own
       // page count only clamps what can be drawn; reader.page stays the chapter's
       // page, so switching back to the original restores the same position.
-      const coverCount = cover && dualDoc !== null ? (dualDoc.numPages || 0) : 0
+      const coverCount = cover && translatedDoc !== null ? (translatedDoc.numPages || 0) : 0
       const coverPage = coverCount > 0 ? Math.min(reader.page, coverCount) : reader.page
       // What the stage paints: the original document, or the translated page on
       // top of it in cover mode.
-      const stageDoc = cover && dualDoc !== null ? dualDoc : props.doc
+      const stageDoc = cover && translatedDoc !== null ? translatedDoc : props.doc
       const stagePage = cover ? coverPage : visiblePage
       const stageCount = cover ? coverCount : reader.count
       // The one translation dropdown: its current value and the re-pick toggle-off.
-      const translationMode = cover ? 'cover' : dual ? 'dual' : overlay ? 'box' : ''
+      const translationMode = cover ? 'cover' : overlay ? 'box' : ''
       const chooseTranslation = mode => setTranslationMode(translationMode === mode ? 'off' : mode)
       // Cover cannot leave the translated file's last page: the chapter may have
       // more pages than the translation (whole-page reflow).
@@ -2401,22 +2258,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // translation artifact. The preview computes the very same condition from
       // the same per-chapter facts, so the two buttons cannot disagree.
       const overlayUnavailable = !hasTranslation || translating
-      // In the bilingual view the translated column keeps its own undo stack;
-      // the toolbar acts on the column that was used last. Question marks share
-      // one chapter-wide stack, and the last kind of edit picks the stack: a
-      // deleted mark comes back from the question stack, a stroke from ink.
+      // Question marks share one chapter-wide stack, and the last kind of edit
+      // picks the stack: a deleted mark comes back from the question stack, a
+      // stroke from ink.
       const editKey = chapterKey(reader.bookId, reader.code)
       const [, bumpQuestionEdits] = useState(0)
       const questionUndoCount = questionUndoDepth(editKey)
       const questionRedoCount = questionRedoDepth(editKey)
       const questionKindActive = chapterDocument
         && (annotTool === 'question' || (chapterEditKind.get(editKey) ?? 'ink') === 'question')
-      const undoAvailable = dual
-        ? (activeSide === 'right' ? rightHistory.undo : historyCounts.undo)
-        : questionKindActive ? questionUndoCount : historyCounts.undo
-      const redoAvailable = dual
-        ? (activeSide === 'right' ? rightHistory.redo : historyCounts.redo)
-        : questionKindActive ? questionRedoCount : historyCounts.redo
+      const undoAvailable = questionKindActive ? questionUndoCount : historyCounts.undo
+      const redoAvailable = questionKindActive ? questionRedoCount : historyCounts.redo
       const undoEither = () => {
         if (questionKindActive && questionUndoCount > 0) {
           const snapshot = undoQuestionEdit(editKey, { questions: questionsRef.current, next: questionsNext.current })
@@ -2425,8 +2277,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             return
           }
         }
-        if (dual && activeSide === 'right' && rightInk.current !== null) rightInk.current.undo()
-        else undoPage()
+        undoPage()
       }
       const redoEither = () => {
         if (questionKindActive && questionRedoCount > 0) {
@@ -2436,8 +2287,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             return
           }
         }
-        if (dual && activeSide === 'right' && rightInk.current !== null) rightInk.current.redo()
-        else redoPage()
+        redoPage()
       }
       // Standard editor shortcuts for annotation history. Inputs and the note
       // editor keep their native text undo.
@@ -2459,18 +2309,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [undoAvailable, redoAvailable, activeSide, dual])
+      }, [undoAvailable, redoAvailable])
       // Each mask paints the translated page into its own canvas, sized as a
       // whole page and shifted by -mask origin. The canvas has no width/height
       // style of its own, so the browser scales the bitmap to exactly the page
       // box: no aspect guess, no SVG clip path, no stretched text.
       // Freehand layer: SVG in page coordinates, above the masks. It only takes
       // pointer events while a tool is picked, so masks and the page stay usable.
-      // One layer per view: the single page uses "main", the bilingual columns
-      // use one each. The left column edits the page's shared notes; the
-      // translated column has its own store (ColumnInk), so a note made beside
-      // the translation does not travel back to the original. The draft
-      // remembers which column opened it and only that column shows the editor.
+      // One layer for the one page the reader shows. The draft still remembers
+      // which layer opened it (`side`, always "main" since bilingual left the
+      // reader in P1.4), so a note editor is only drawn by the layer that owns
+      // the draft.
       // Notes are edited where they sit; the canvas captures pointers on a
       // stage-sized layer, so both entry points share this one double-click.
       const editNoteAt = (event, side) => {
@@ -3172,21 +3021,21 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             ),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
-              type: 'button', className: `md-btn md-btn-small${dual ? ' md-hidden' : ''}`, disabled: !ready,
+              type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
               title: format('readerZoomOut'), 'aria-label': format('readerZoomOut'),
               onClick: props.onZoomOut,
             }, '−'),
             h(KitButton, {
-              type: 'button', className: `md-btn md-btn-small md-reader-fit${dual ? ' md-hidden' : ''}`, disabled: !ready,
+              type: 'button', className: 'md-btn md-btn-small md-reader-fit', disabled: !ready,
               title: format('readerFit'),
               onClick: props.onFit,
             }, format('readerFit')),
             h(KitButton, {
-              type: 'button', className: `md-btn md-btn-small${dual ? ' md-hidden' : ''}`, disabled: !ready,
+              type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
               title: format('readerZoomIn'), 'aria-label': format('readerZoomIn'),
               onClick: props.onZoomIn,
             }, '＋'),
-            h('span', { className: `md-reader-scale${dual ? ' md-hidden' : ''}`, 'aria-hidden': true }, `${Math.round((reader.scale ?? 1) * 100)}%`)
+            h('span', { className: 'md-reader-scale', 'aria-hidden': true }, `${Math.round((reader.scale ?? 1) * 100)}%`)
           ),
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-tools-toggle',
@@ -3480,13 +3329,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             onClick: dismissNote,
           }, '×')
         )),
-        // While a tool is picked in the bilingual view, say where the ink goes:
-        // both columns write the same page, so a note stays with that page.
-        dual && annotTool !== '' && noteEdit === null
-          ? h('div', { className: 'md-reader-note' }, format('annotDualHint'))
-          : annotTool === 'text' && noteEdit === null
-            ? h('div', { className: 'md-reader-note' }, format('annotTextActiveHint'))
-            : null,
+        annotTool === 'text' && noteEdit === null
+          ? h('div', { className: 'md-reader-note' }, format('annotTextActiveHint'))
+          : null,
         blankNotice === '' ? null : h('div', { className: 'md-reader-note', role: 'status' }, blankNotice),
         overlay && (overlayNote !== '' || (!overlayTextReady && translatedImage === ''))
           ? h('div', { className: 'md-reader-note md-reader-note-overlay', role: 'status' },
@@ -3508,92 +3353,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           ? h('div', { className: 'md-reader-note md-reader-note-overlay', role: 'status' },
             format('overlayReflow'))
           : null,
-        (dual || cover) && dualDoc === null
+        cover && translatedDoc === null
           ? h('div', { className: 'md-reader-stage' },
             h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
-          : dual && dualDoc !== null
-          ? h('div', { className: 'md-reader-stage' },
-            h('div', { className: 'md-reader-dual' },
-              h('div', { className: 'md-reader-column', ref: dualLeft },
-                h('div', { className: 'md-reader-colhead' },
-                  h('span', { className: 'md-reader-coltitle' }, format('dualOriginal')),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    onClick: () => setDualLeftScale(value => Math.max(0.2, (value ?? dualFit.left ?? 1) / 1.2)),
-                  }, '−'),
-                  h('span', { className: 'md-reader-scale' }, String(Math.round((dualLeftScale ?? dualFit.left ?? 1) * 100)) + '%'),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    onClick: () => setDualLeftScale(value => Math.min(3, (value ?? dualFit.left ?? 1) * 1.2)),
-                  }, '+'),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    onClick: () => setDualLeftScale(null),
-                  }, format('readerFitScreen'))
-                ),
-                h(ContinuousView, {
-                  doc: reader.variant === 'translated' ? dualDoc : props.doc,
-                  showBlocks,
-                  bookId: reader.bookId,
-                  code: reader.code,
-                  count: reader.variant === 'translated' ? (dualDoc === null ? 0 : dualDoc.numPages || 0) : reader.count,
-                  page: leftPage,
-                  scale: dualLeftScale ?? dualFit.left ?? 1,
-                  rootRef: dualLeft,
-                  onVisible: notifyVisible,
-                  registerSlot,
-                  onError: props.onError,
-                  overlay: annotLayer('left'),
-                  overlayPage: leftPage,
-                })
-              ),
-              h('div', { className: 'md-reader-column', ref: dualRight },
-                h('div', { className: 'md-reader-colhead' },
-                  h('span', { className: 'md-reader-coltitle' }, format('dualTranslated')),
-                  h('span', { className: 'md-reader-scale' }, format('dualPage', { n: dualRightPage })),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    onClick: () => setRightScale(value => Math.max(0.5, (value ?? dualFit.right ?? 1) - 0.1)),
-                  }, '−'),
-                  h('span', { className: 'md-reader-scale' }, String(Math.round((rightScale ?? dualFit.right ?? 1) * 100)) + '%'),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    onClick: () => setRightScale(value => Math.min(3, (value ?? dualFit.right ?? 1) + 0.1)),
-                  }, '+'),
-                  h(KitButton, {
-                    type: 'button', className: 'md-btn md-btn-small',
-                    onClick: () => setRightScale(null),
-                  }, format('readerFitScreen'))
-                ),
-                h(ContinuousView, {
-                  doc: reader.variant === 'translated' ? props.doc : dualDoc,
-                  showBlocks: false,
-                  bookId: reader.bookId,
-                  code: reader.code,
-                  count: reader.variant === 'translated' ? reader.count : (dualDoc.numPages || 0),
-                  page: dualRightPage,
-                  scale: rightScale ?? dualFit.right ?? 1,
-                  rootRef: dualRight,
-                  onVisible: onVisibleRight,
-                  registerSlot: registerRightSlot,
-                  onError: props.onError,
-                  overlay: h(ColumnInk, {
-                    bookId: reader.bookId,
-                    code: reader.code,
-                    page: dualRightPage,
-                    store: 'right',
-                    tool: annotTool,
-                    color: annotColor,
-                    width: annotWidth,
-                    onReady: onRightReady,
-                    onHistory: onRightHistory,
-                    onActivate: onRightActivate,
-                  }),
-                  overlayPage: dualRightPage,
-                })
-              )
-            ))
-            : reader.phase === 'loading'
+          : reader.phase === 'loading'
             ? h('div', { className: 'md-reader-stage' },
               h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
             : reader.phase === 'error'
@@ -3678,7 +3441,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               `view   ${reader.variant === 'translated' ? 'translated' : 'source'} · ${reader.mode} · ${reader.phase}`,
               `page   ${reader.page} / ${reader.count} · jump ${reader.jump ?? 0} · ${Math.round((reader.scale ?? 1) * 100)}%`,
               `shared ${storeView.page ?? '—'} / ${storeView.count ?? '—'} · jump ${storeView.jump ?? 0} · ${storeView.cause ?? '—'} @${storeView.origin ?? '—'}`,
-              `dual   right ${dualRightPage} · tool ${annotTool || '—'} · side ${activeSide}`,
+              `mode   ${translationMode || 'off'} · tool ${annotTool || '—'}`,
               `annot  ${annotKey}`,
             ],
           })

@@ -1275,31 +1275,12 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-mask[data-hover='true'] .md-mask-grip, .md-mask-active .md-mask-grip, .md-annot-edit .md-mask-grip { opacity: 1; pointer-events: auto; }
 .md-mask-grip .md-icon { width: 12px; height: 12px; }
 .md-mask-draft { border-style: solid; background: color-mix(in srgb, var(--annot-ui-ink) 16%, transparent); }
-.md-reader-dual { display: flex; gap: 12px; width: 100%; height: 100%; }
-.md-reader-column { flex: 1 1 0; min-width: 0; overflow: auto; }
-.md-reader-colhead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: color-mix(in srgb, var(--dsw-alias-bg-base) 82%, transparent); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); opacity: .82; transition: opacity .18s ease; }
-.md-reader-colhead:hover { opacity: 1; }
-/* The zoom controls and the page hint only appear when the header is hovered (or
-   focused from the keyboard); the title stays so the column is identifiable. */
-.md-reader-colhead > :not(.md-reader-coltitle) {
-  opacity: 0;
-  transform: translateY(-3px);
-  pointer-events: none;
-  transition: opacity .18s ease, transform .18s ease;
-}
-.md-reader-colhead:hover > :not(.md-reader-coltitle),
-.md-reader-colhead:focus-within > :not(.md-reader-coltitle) {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
 .md-hidden { display: none; }
 .md-desk-mark { position: absolute; right: -4px; top: -2px; width: 7px; height: 7px; border-radius: 50%; }
 .md-desk-done { background: var(--dsw-alias-state-success-primary); }
 .md-desk-error { background: var(--dsw-alias-state-error-primary); }
 .md-desk-spin { background: transparent; border: 2px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 35%, transparent); border-top-color: var(--dsw-alias-brand-primary); width: 8px; height: 8px; animation: md-desk-spin .8s linear infinite; }
 @keyframes md-desk-spin { to { transform: rotate(360deg); } }
-.md-reader-coltitle { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-right: auto; }
 .md-reader-page-wrap { position: relative; display: inline-block; max-width: 100%; }
 .md-blocklayer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .md-blockbox { position: absolute; box-sizing: border-box; border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-error-primary) 85%, transparent); background: transparent; }
