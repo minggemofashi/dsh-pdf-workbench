@@ -114,6 +114,15 @@ ok('the export menu closes on an outside press',
 ok('the export menu is styled with the shared tokens',
   /\.md-blank-export-wrap \{ position: relative; display: inline-flex; \}/u.test(themeText)
   && /\.md-blank-export-menu \{ position: absolute;/u.test(themeText), true)
+// The drawing rail folds away like the PDF pane's toolbar (boss 23:0x).
+ok('the sheet rail has a fold and a restore button',
+  /const \[railHidden, setRailHidden\] = useState\(false\)/u.test(blankText)
+  && /className: 'md-btn md-btn-small md-blank-rail-handle'/u.test(blankText)
+  && /setExportOpen\(false\)\s*\n\s*setRailHidden\(true\)/u.test(blankText)
+  && /onClick: \(\) => setRailHidden\(false\)/u.test(blankText), true)
+ok('the folded sheet rail leaves a floating handle on the canvas',
+  /\.md-blank-body \{ position: relative;/u.test(themeText)
+  && /\.md-blank-rail-handle \{ position: absolute; top: 4px; right: 4px; z-index: 8;/u.test(themeText), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -712,7 +712,11 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-content { flex: 1 1 auto; min-height: 0; }
 .md-blank-content > div:last-child { flex: 1 1 auto; min-height: 0; }
 .md-blank-modal .md-modal-body { flex: 1 1 auto; min-height: 0; }
-.md-blank-body { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
+.md-blank-body { position: relative; display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; }
+/* The folded drawing rail leaves this floating handle; it sits on the canvas
+   corner and never takes layout space. */
+.md-blank-rail-handle { position: absolute; top: 4px; right: 4px; z-index: 8; opacity: .92; background: color-mix(in srgb, var(--pdf-surface, var(--dsw-alias-bg-layer-2)) 92%, transparent); }
+.md-blank-rail-handle:hover { opacity: 1; }
 .md-blank-rail { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-blank-rail .md-rail-btn[data-on="true"] { background: var(--dsw-alias-interactive-bg-active); }
 /* One export button, two formats (P1.5c 收尾): the sheet's own file and a PNG. */

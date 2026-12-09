@@ -1085,8 +1085,30 @@
 - 用户可见：白纸的导出只占一个按钮，点开选 PNG 或白纸文件；分栏里可以直接隐藏/显示 PDF 工具栏；分栏的 PDF 工具栏不再压到右边一栏、点得动了。
 - **CHANGELOG 草稿**：白纸导出合并为一个按钮（PNG / 白纸文件）；分栏的 PDF 工具栏可以直接隐藏和恢复，并修掉工具栏溢出到隔壁栏、点不到的问题。
 
+## T-20261209-36 · 白纸工具栏可折叠（收齐上一片漏掉的按钮）
+
+- 入口：`src/client/features/blanks/blanks.js`（`railHidden`、rail 末尾的「隐藏工具条」按钮、`.md-blank-rail-handle` 恢复按钮）；`src/client/app/theme.js`（`.md-blank-body` 定位 + `.md-blank-rail-handle`）
+- 原因：boss 复测 `0927536` 后指出——PDF pane 的工具栏有隐藏按钮了，但**白纸的绘画工具栏仍然没有**（上一片只改了 `SidePdfView` 的 `md-side-bar`，白纸用的是自己的 `md-blank-rail`）。
+- 行为：
+  - 白纸 rail 末尾新增「隐藏工具条」按钮（收起图标）；隐藏后整条 rail 消失、画布向上占满，右上角出现**常显**的浮动「显示工具条」按钮，点一下恢复。
+  - 隐藏时顺手关掉导出菜单（`setExportOpen(false)`），避免恢复后菜单自己弹回来。
+  - 白纸模态与右侧栏白纸共用同一套；隐藏状态只在本张白纸打开期间有效（切 tab/重开恢复显示），不写 localStorage。
+- 契约：无——复用既有的 `sideHideToolbar` / `sideShowToolbar` 两个 locale 键，未新增/删除键（zh 1480 / en 1478 不变）。
+- 验证：
+  - `blank-sheet-file` → 0（**29**，新增 2 条：rail 的折叠/恢复按钮、浮动手柄样式）
+  - `workspace-split` 107、`client-modules` 9、`client-build` 16、`theme-scope` 7、`hook-bindings` 33、`blank-export` 16、`blank-open` 3、`blank-modal-fit` 7、`arch-snapshot`（113/1480/1478/51/97）→ 均 0
+  - `node scripts\build-client.mjs --out client.js` → 0（**1820.1 → 1821.2 KB**）；`node --check client.js` → 0
+- 风险 / 未覆盖：
+  - **真机未验**：折叠/恢复按钮的位置、浮动按钮是否压到画布内容（压在右上角，必要时拖动画布避开）。
+  - 不记忆折叠状态：关闭白纸或切 tab 后重开会重新显示工具栏；如果要「记得上次收起」需再写一个偏好键（属新 localStorage 键，需拍板）。
+  - 右栏白纸折叠后仍可用浮动按钮恢复；关闭右栏白纸的 × 在 rail 里，收起时不可见（该入口本来就是过渡用）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）。
+- 用户可见：白纸的工具栏也能收起，画布更大；收起后右上角有按钮可以再展开。
+- **CHANGELOG 草稿**：白纸的工具栏可以收起和展开。
+
 ## 附：本批之后仍待做
 
+- **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
 - 市场 PR #21278 合入后，确认上游 `Sync READMEs from data/plugins` 为 success。

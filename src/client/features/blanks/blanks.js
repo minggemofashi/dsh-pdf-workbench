@@ -312,6 +312,9 @@ import { requestDeskOpen } from '../sessions/host.js'
       const [imageResize, setImageResize] = useState(null)
       const [importing, setImporting] = useState(false)
       const [exportOpen, setExportOpen] = useState(false)
+      // The drawing rail can be folded away for a full sheet; the floating
+      // handle is the way back (P1.5c 收尾, boss 23:0x).
+      const [railHidden, setRailHidden] = useState(false)
       const [notice, setNotice] = useState('')
       const fileInputRef = useRef(null)
       const imageMoveRef = useRef(null)
@@ -1008,7 +1011,15 @@ import { requestDeskOpen } from '../sessions/host.js'
         ? format('blankSaving')
         : status === 'saved' ? format('blankSaved') : status === 'error' ? format('blankSaveFailed') : ''
       const content = h('div', { className: 'md-blank-body' },
-          h('div', { className: 'md-blank-rail', role: 'toolbar', 'aria-label': format('annotTools') },
+          railHidden
+            ? h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-blank-rail-handle',
+              title: format('sideShowToolbar'),
+              'aria-label': format('sideShowToolbar'),
+              onClick: () => setRailHidden(false),
+            }, annotIcon('M4 9l8 8 8-8M5 4h14'))
+            : h('div', { className: 'md-blank-rail', role: 'toolbar', 'aria-label': format('annotTools') },
             tools.map(item => h(KitButton, {
               key: item[0] === '' ? 'hand' : item[0],
               type: 'button',
@@ -1137,6 +1148,14 @@ import { requestDeskOpen } from '../sessions/host.js'
               },
             }),
             h('span', { className: 'md-blank-status', role: 'status', 'data-state': status === '' ? undefined : status }, statusText),
+            h(KitButton, {
+              type: 'button', className: 'md-rail-btn',
+              title: format('sideHideToolbar'), 'aria-label': format('sideHideToolbar'),
+              onClick: () => {
+                setExportOpen(false)
+                setRailHidden(true)
+              },
+            }, annotIcon('M4 15l8-8 8 8M5 20h14')),
             // Inline (right column) has no modal chrome to close it, so the rail
             // carries its own close button.
             props.inline === true && typeof props.onClose === 'function'
