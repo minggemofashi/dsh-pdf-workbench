@@ -652,7 +652,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           let branchInfo = null
           let prefixConfirmed = true
           try {
-            branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief)
+            branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief, continuation >= 2)
             sessionId = branchInfo.id
           } catch (error) {
             // The fallback session still works, so this is not fatal; keep the

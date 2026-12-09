@@ -369,6 +369,74 @@ const ctx = () => ({
   }
 }
 
+// 7g. 另起 asks for a new conversation: `fresh` must not reopen the healthy
+// branch (reopening renames it and drags its whole history along).
+{
+  const dir = await mkdtemp(join(tmpdir(), 'pdfdesk-fresh-branch-'))
+  try {
+    const created = []
+    const agents = {
+      get: () => undefined,
+      create: async options => {
+        created.push(options)
+        await options.setup({
+          get: name => (name === 'systemPrompt' ? { section: () => undefined } : undefined),
+        })
+        return { agent: {} }
+      },
+    }
+    const manifest = {
+      format: 3,
+      base: { id: 'session-base', atSeq: 25 },
+      pdf: { size: 1, mtimeMs: 1 },
+      branches: { guide: 'session-old' },
+      sections: { guide: true },
+      scan: true,
+      scanText: '## 8.1 p1-8\n关键定理 24',
+    }
+    const reused = await ensureBranchSession({
+      agents,
+      sessionQuery: { readSession: async () => ({ events: [] }) },
+      libraryDir: dir,
+      book: 'book',
+      code: 'c01',
+      cwd: dir,
+      manifest,
+      mode: 'guide',
+      brief: '本章规则',
+      scan: true,
+      scanMap: '## 8.1 p1-8\n关键定理 24',
+      agentOptions: { provider: 'provider', model: 'model' },
+      newId: () => 'session-second',
+    })
+    ok('without fresh a healthy branch is still reused (no new agent)',
+      reused.created === false && reused.sessionId === 'session-old' && created.length === 0, reused)
+    const fresh = await ensureBranchSession({
+      agents,
+      sessionQuery: { readSession: async () => ({ events: [] }) },
+      libraryDir: dir,
+      book: 'book',
+      code: 'c01',
+      cwd: dir,
+      manifest: reused.manifest,
+      mode: 'guide',
+      brief: '本章规则',
+      scan: true,
+      scanMap: '## 8.1 p1-8\n关键定理 24',
+      fresh: true,
+      agentOptions: { provider: 'provider', model: 'model' },
+      newId: () => 'session-second',
+    })
+    ok('fresh creates a new session instead of reopening the old one',
+      fresh.created === true && fresh.sessionId === 'session-second' && created.length === 1, fresh)
+    ok('the chapter mapping moves to the new session',
+      fresh.manifest.branches.guide === 'session-second' && fresh.manifest.sections.guide === true, fresh.manifest)
+    ok('the fresh branch registers the brief on its own agent', fresh.briefApplied === true, fresh)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 // 7f. A section that missed at setup time is retried on the live agent.
 {
   const dir = await mkdtemp(join(tmpdir(), 'pdfdesk-brief-retry-'))

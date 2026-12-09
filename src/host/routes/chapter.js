@@ -223,6 +223,10 @@ export function createChapterRoutes(context) {
           // system section instead of inheriting the base session's READY turn.
           // Opt-in so an older client keeps the seeded behaviour.
           const section = body.section === true
+          // 另起 asks for a new conversation even though the mode has a healthy
+          // branch; without this flag the Host renames and reopens that branch,
+          // leaving its history in place (2026-12-09 真机).
+          const fresh = body.fresh === true
           const library = await activeLibrary()
           const source = await chapterPdf(library, book, code)
           if (source === null) {
@@ -318,6 +322,7 @@ export function createChapterRoutes(context) {
               manifest: base.manifest,
               mode,
               brief,
+              fresh,
               // A scan's shared prefix is the quick-browse map (no seed, no
               // READY turn); a text chapter uses the full extracted text.
               section: section && !scan,

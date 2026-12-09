@@ -299,6 +299,32 @@
 - 未覆盖（需真机）：契约文本进 bundle，**要重启实例**才生效；「改一处错字 read→edit→reuse_last ≤2 次」仍是待测项。
 - 回退：单 commit 整体 revert（含 client.js 重建），并把 `04` 两份回退到 `6E90C849…`。
 
+## T-20261209-04 · 「另起」真的另起：不再改名续用旧会话（真机 bug）
+
+- 入口：`src/client/features/sessions/create.js`（`ensureSharedBranch` 调用处）、`src/client/features/sessions/index.js`（`ensureSharedBranch`）、`src/host/routes/chapter.js`（`POST /pdfdesk/base-session`）、`src/host/base-session.js`（`ensureBranchSession`）、`test/branch-brief.test.mjs`
+- 原因（2026-12-09 08:02 真机，用户报「另起按钮导致该情况」）：点「另起」后，导读会话标题变成「导读（续 2）」→ 17 秒后又变「（续 3）」，而**对话内容、63 步历史原封不动**，并且**整份 `guideContract` 被塞进了输入框**。取证链：
+  - 章节清单 `.pdfdesk/cache/代数学基础/c04/sessions.json`：`branches.guide = session-5a9fbe6a…`（就是那个会话），`sections.guide = true` —— 一个模式只有一条分支。
+  - 该会话日志只有两条 `session/title`（08:01:56 续 2、08:02:18 续 3），没有新一轮、没有新会话目录：**另起没有开新会话**。
+  - 代码链：`dialogs.js` 的「另起一个」→ `forceNew:true` → `navigation.js` `resumeOrCreate` → `createSession(continuation ≥ 2)` → `ensureSharedBranch` → Host `ensureBranchSession` **只看 `branches[mode]` 健康就返回它**（`created:false`），不区分是不是另起。
+  - 契约落不进会话：复用分支时 Host 调 `applyBriefToAgent`，它要求 agent 还活着（`agents.get`）；会话没打开 → `briefApplied:false` → 客户端按 `create.js:721/809` 退回「把 brief 塞进 composer」，导读的 brief 就是整份契约。
+  - `续 2` 的来历：`continuationOf('…导读')` 无「续」时返回 1，`nextContinuation` 再加一。
+- 行为：
+  - 客户端在 `continuation ≥ 2`（另起 / 上下文满后自动续）时给 `base-session` 加 `fresh: true`；其它创建路径不带，行为不变。
+  - Host `ensureBranchSession`：`fresh === true` 时**跳过复用已有分支**，直接按原路径建新分支（扫描件走快速浏览 map 段，文本章走全文段），并把 `branches[mode]` / `sections[mode]` 指到新会话。旧会话保留在会话列表与「跳到会话」里（DEC-0024 的前提），不再被复用。
+  - 新分支在 `setup` 里挂 chapter-brief 段，所以输入框为空；只有注册失败时才回退旧的 composer 草稿，并把原因写进 `~/.dsh/pdfdesk/base-session-errors.log`。
+- 契约：`/pdfdesk/base-session` 请求体**新增可选字段 `fresh`（boolean）**，老客户端不带时行为完全不变；路由/端点/存储键/locale 键未动——`arch-snapshot` 仍 `routes=113 zh=1454 en=1452 localStorage=51 endpoints=97`。
+- 验证：
+  - `node test\branch-brief.test.mjs` → 0（**88** checks；新增 4 条：`fresh` 时新建而不是复用、映射迁到新会话、新分支自己挂上 brief；对照组「不带 fresh 仍复用且不建 agent」）
+  - `node scripts\build-client.mjs --out client.js` → 0（1740.9 KB）；`client-build` → 0（16 条）；`arch-snapshot` / `check-routes` → 0；`client-modules` → 0（9 条）；`hook-bindings` → 0（33 条）
+  - `node --check client.js` / `index.js` / `src\host\**` → 0
+- 风险 / 未覆盖：
+  - **真机未验**（需重启后点「另起」看是否出现新会话、输入框为空）。
+  - 另起后旧会话仍在列表里（这是期望行为），但两个会话标题只差「（续 N）」，`跳到会话` 里要靠时间区分。
+  - 自动续会话（上下文 ≥85%）也走同一条 `fresh` 路径，同样未真机验。
+  - 若 `fresh` 分支的 section 注册失败，仍会退回 composer 草稿——那是旧的兜底，本轮未改。
+- 回退：单 commit 整体 revert（含 client.js 重建）；manifest 里被指向的新 id 不影响旧会话可用性，回退后点模式会继续用 `branches[mode]` 当前值。
+- **CHANGELOG 草稿**：修复「另起」只是把旧会话改名续用的问题——现在会真正开一个新会话；同时不再把内部提示词（导读契约）塞进输入框。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。

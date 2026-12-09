@@ -689,6 +689,8 @@ function isArchivedBranch(workspace, sessionId) {
  *   carried the base's request header and model selection, but a fresh branch
  *   has neither, so the first turn fails with `no provider/model` unless the
  *   caller supplies the same route the base used.
+ *   `fresh` skips the existing branch even when it is healthy, so 另起 gets a
+ *   new conversation instead of a renamed old one.
  * @returns {Promise<{ manifest: object, sessionId: string, created: boolean, briefApplied: boolean }>} the selected branch.
  */
 export async function ensureBranchSession(options) {
@@ -706,7 +708,10 @@ export async function ensureBranchSession(options) {
     && typeof options.agentOptions.model === 'string' && options.agentOptions.model !== ''
     ? options.agentOptions
     : null
-  const existing = branchSessionId(manifest, mode)
+  // `fresh` is the reader's 另起 (start a new conversation): this mode already
+  // has a healthy branch, and reusing it would rename that conversation and
+  // carry its whole history along — the opposite of what the button says.
+  const existing = options.fresh === true ? '' : branchSessionId(manifest, mode)
   if (existing !== '') {
     const fatal = await branchFatalError(sessionQuery, existing)
     const sectionBranch = manifest.sections !== null && typeof manifest.sections === 'object'

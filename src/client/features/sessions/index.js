@@ -356,9 +356,11 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * @param {string} [brief] - the chapter's operating instructions; the Host
      *   registers them as a session-scoped system section instead of the client
      *   pasting a draft into the composer.
+     * @param {boolean} [fresh] - ask for a new conversation even when this mode
+     *   already has a healthy branch (the reader's 另起).
      * @returns {Promise<{ id: string, created: boolean, baseCreated: boolean, briefApplied: boolean, usage: object | null }>} the branch session.
      */
-    async function ensureSharedBranch(bookId, code, mode, brief) {
+    async function ensureSharedBranch(bookId, code, mode, brief, fresh = false) {
       // Building the prefix means the base session reads the whole chapter;
       // the default 12 s budget would abort that and silently fall back to a
       // fresh session. A scanned chapter is read page by page through
@@ -367,6 +369,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       // fresh branch; the Host ignores it for scans and seeds the page images.
       const body = { book: bookId, code, mode, section: true }
       if (typeof brief === 'string' && brief.trim() !== '') body.brief = brief
+      if (fresh === true) body.fresh = true
       const payload = await request('POST', 'base-session', body, 300000)
       const branch = payload !== null && payload !== undefined ? payload.branch : null
       const base = payload !== null && payload !== undefined ? payload.base : null
