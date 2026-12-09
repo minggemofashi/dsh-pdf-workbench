@@ -405,12 +405,16 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // The `＋` menu offers the translated variant only when the Host says the
       // chapter has one; asking on mount is what the reader does for 叠加 too.
       const translation = useTranslationFacts(props.bookId, props.code)
+      // The chapter's file name travels with the exit target: without it the
+      // reader rebuilt from a pane would show a file name of "-.pdf".
+      const readerFileName = props.reader === null || props.reader === undefined ? '' : (props.reader.fileName ?? '')
       const base = useMemo(() => ({
         bookId: props.bookId,
         code: props.code,
         title: props.title,
         bookTitle: props.bookTitle,
-      }), [props.bookId, props.code, props.title, props.bookTitle])
+        fileName: readerFileName,
+      }), [props.bookId, props.code, props.title, props.bookTitle, readerFileName])
       const products = productPdfs(props.artifacts === undefined || props.artifacts === null
         ? undefined
         : props.artifacts[`${props.bookId}|${props.code}`])

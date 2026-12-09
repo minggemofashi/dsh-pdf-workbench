@@ -112,8 +112,8 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      */
     function layoutTabTarget(tab, base) {
       if (tab === null || typeof tab !== 'object') return null
-      if (tab.kind === 'reader') return { ...base, fileName: '', name: '' }
-      if (tab.kind === 'translated') return { ...base, fileName: '', name: '', variant: 'translated' }
+      if (tab.kind === 'reader') return { ...base, fileName: base.fileName ?? '', name: '' }
+      if (tab.kind === 'translated') return { ...base, fileName: base.fileName ?? '', name: '', variant: 'translated' }
       if (tab.kind === 'note') return { ...base, fileName: '', name: tab.name ?? '' }
       return null
     }

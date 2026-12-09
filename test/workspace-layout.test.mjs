@@ -105,6 +105,13 @@ const noteTarget = layoutTabTarget({ kind: 'note', name: 'a.pdf' }, base)
 ok('a note tab opens its produced PDF', noteTarget.name === 'a.pdf' && noteTarget.title === '第4章', noteTarget)
 const translatedTarget = layoutTabTarget({ kind: 'translated' }, base)
 ok('a translated tab opens the translated variant', translatedTarget.variant === 'translated' && translatedTarget.name === '', translatedTarget)
+const namedBase = { ...base, fileName: 'serre.pdf' }
+ok('a reader target keeps the chapter file name',
+  layoutTabTarget({ kind: 'reader' }, namedBase).fileName === 'serre.pdf',
+  layoutTabTarget({ kind: 'reader' }, namedBase))
+ok('a translated target keeps the chapter file name',
+  layoutTabTarget({ kind: 'translated' }, namedBase).fileName === 'serre.pdf',
+  layoutTabTarget({ kind: 'translated' }, namedBase))
 ok('a blank tab has no reader target yet', layoutTabTarget({ kind: 'blank' }, base) === null, layoutTabTarget({ kind: 'blank' }, base))
 
 /* -------------------------------------------------------------- reducer -- */

@@ -211,7 +211,7 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
             claim = null
           }
         }
-      }, [reader === null ? '' : `${reader.bookId}|${reader.code}|${reader.name}|${reader.attempt}`])
+      }, [reader === null ? '' : `${reader.bookId}|${reader.code}|${reader.name}|${reader.variant}|${reader.attempt}`])
 
       /**
        * The scale that fits one page to the stage, clamped to sane zoom levels.

@@ -66,6 +66,7 @@ const layoutText = source('features/workspace/layout.js')
 const workbenchText = source('app/use-workbench.js')
 const navigationText = source('features/sessions/navigation.js')
 const prefsText = source('features/reader/view-prefs.js')
+const panelText = source('features/reader/panel.js')
 const eventsText = source('shared/events.js')
 
 /* --------------------------------------------------------- divider drag -- */
@@ -121,6 +122,8 @@ ok('a produced PDF carries no chapter page', rightNote !== null && rightNote.pag
 const leftChapter = exitTargetOf(chapterOf(1, [readerTab], []), chapterBase, pageOf)
 ok('an empty focused pane falls back to the left pane', leftChapter !== null && leftChapter.name === '', leftChapter)
 ok('the chapter page travels with the target', leftChapter !== null && leftChapter.page === 33, leftChapter)
+const fileChapter = exitTargetOf(chapterOf(0, [readerTab], []), { ...chapterBase, fileName: 'serre.pdf' }, pageOf)
+ok('the exit target keeps the chapter file name', fileChapter !== null && fileChapter.fileName === 'serre.pdf', fileChapter)
 ok('two empty panes hand nothing back', exitTargetOf(chapterOf(0, [], []), chapterBase, pageOf) === null, exitTargetOf(chapterOf(0, [], []), chapterBase, pageOf))
 ok('a kind without a reader target is skipped', exitTargetOf(chapterOf(0, [{ kind: 'blank' }], []), chapterBase, pageOf) === null, exitTargetOf(chapterOf(0, [{ kind: 'blank' }], []), chapterBase, pageOf))
 
@@ -269,6 +272,8 @@ ok('the split bar moves the focused tab to the clicked half',
 ok('the chapter page always enters in the single layout',
   /chapterLayout\(getWorkspace\(\), key\)\.layout === LAYOUT_SPLIT/u.test(navigationText)
   && /type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE/u.test(navigationText), true)
+ok('the reader reloads when only the document variant changes',
+  /\$\{reader\.bookId\}\|\$\{reader\.code\}\|\$\{reader\.name\}\|\$\{reader\.variant\}\|\$\{reader\.attempt\}/u.test(panelText), true)
 
 /* ------------------------------------------------- blank tab (P1.5b) seams -- */
 ok('a blank tab renders the sheet editor instead of a viewer',

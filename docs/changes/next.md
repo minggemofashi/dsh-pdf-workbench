@@ -961,6 +961,33 @@
 - 用户可见：视图 → 分栏图，点左半就把你正在看的 PDF/白纸放到左栏，点右半就放到右栏；从章节页打开 PDF 永远先进单栏，想并排再手动切分栏。
 - **CHANGELOG 草稿**：分栏的左右半现在用于放置当前文档：点哪半就放到哪半；从章节页打开 PDF 总是先进入单栏，分栏改为阅读器内手动切换。
 
+## T-20261209-31 · P1.5b-2 第四轮：分栏→主栏的「正在载入 PDF…」卡死；退出交接丢文件名
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/panel.js`：`useReaderPanel` 的文档加载 effect 依赖键从 `bookId|code|name|attempt` 改为 `bookId|code|name|variant|attempt`。
+  - `src/client/features/workspace/layout.js`：`layoutTabTarget` 对 `reader` / `translated` 保留 `base.fileName`（以前强制置空，退出分栏重建 reader 时顶部文件名变成 `-.pdf`）。
+  - `src/client/features/workspace/split.js`：`SplitWorkspace` 的 `base` 增加 `fileName`（取 `props.reader.fileName`），让 `exitTargetOf` 交回的 target 带上章节文件名。
+  - 测试：`workspace-layout` 加 2 条 `layoutTabTarget` 文件名保留；`workspace-split` 加 2 条（退出 target 带文件名、panel 加载键含 variant）。
+- 原因（2026-12-09 21:5x boss 截图）：从分栏切回主栏时停在「正在载入 PDF…」，顶部是 `-.pdf`、页码 `1 / ?`。根因两层：
+  1. 加载 effect 的 key 不含 `variant`。原文件与译文共用 `name: ''`、`attempt` 在切换时又归 0，所以从译文/原文件互相切换时 `reader` 状态被重建为 `phase:'loading'`，但 effect 的 key 没变、**不会去加载**，永远停在载入中；同一份文档的正常分栏→主栏也会被这类状态污染。
+  2. `exitTargetOf` 交回的 target 没有 `fileName`（`layoutTabTarget` 强制置空），重建 reader 后顶部显示 `-.pdf`。
+- 行为：
+  - 同一份文档（同 name + variant）从分栏回主栏：不重建 reader，直接复用已解析的 `readerDoc`，不出现载入态。
+  - 原文 ↔ 译文切换（或退出到另一份文档）：加载 effect 按 variant 重新加载正确文件；分栏里刚看过的译文/原文仍走 `sharedDocuments` 的 30 秒 linger，通常直接复用已解析文档，只有必要的短暂加载。
+  - 退出交接保留章节文件名，顶部不再出现 `-.pdf`。
+- 契约影响：无——locale、localStorage、路由、事件表均未动；`client.js` 重建 **1791.3 KB**；快照仍 `113/1470/1468/51/97`。
+- 验证：
+  - `workspace-layout` → 0（**96**）；`workspace-split` → 0（**89**）；`client-modules` 9、`client-build` 16、`theme-scope` 7、`hook-bindings` 33、`events` 19、`blank-open` 3 等全 0。
+  - 全套 `test/*.test.mjs`（68 个文件）仍只有 `prefix-confirm` 红（既有）。
+  - `arch-snapshot` / `check-routes` / `check-keys` / `check-deps` → 0；`build-host-ui` 0（151713 / 18804 字节，未变；EPERM 放行一次）。
+- 风险 / 未覆盖：
+  - **真机未验**：分栏→主栏不再出现常驻「正在载入 PDF…」；原文↔译文切换能加载正确文件；顶部文件名正常；同一文档回主栏无闪载入。
+  - 原文↔译文这种**不同文件**的切换仍需一次加载（缓存命中时很快），不是 bug；同一文档不应再加载。
+  - 加载 effect 的 key 现在多了 variant；若其它地方依赖旧 key 的“不重载”行为（例如切译文但想保留原文档），会改成正确重载。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）。
+- 用户可见：从分栏切回主栏不再卡在「正在载入 PDF…」，顶部也不再显示 `-.pdf`；原文和译文来回切会加载正确的文件。
+- **CHANGELOG 草稿**：修复分栏切回主栏时的载入卡死与 `-.pdf` 文件名；原文/译文切换现在会加载正确的文档。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
