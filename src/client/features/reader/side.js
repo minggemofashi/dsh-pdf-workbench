@@ -10,7 +10,7 @@ import React from 'react'
 import { SHAPE_TOOLS, createInkGestures, writeNoteFont, BlankCards } from '../blanks/blanks.js'
 import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
-import { createAnnotationStore, useInkEditorState } from '../ink/state.js'
+import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
 import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
@@ -122,13 +122,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // The chapter's shared state, for the diagnostic overlay.
       const storeView = useChapterView(bookId, code)
       const diag = useDiag()
-      // Page marks live in one shared store: the reader writes the same keys.
-      // A produced PDF keeps its ink under its own document key (v1.8.0 rule);
-      // a read-only product pane never writes, but the key is still the file's.
-      const inkStore = useMemo(
-        () => createAnnotationStore(bookId, code, 'side', paneName),
-        [bookId, code, paneName],
-      )
       const revision = navigation.revision ?? 0
       // The chapter's conversations, for the 提取/答疑/习题 jumps.
       const sessionList = useSessionList()
@@ -174,6 +167,27 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // What this pane actually paints: the cover always asks for the translated
       // file, while the box view keeps following the reader's variant.
       const docVariant = cover ? 'translated' : shownVariant
+      // Page marks live in one shared store: the reader writes the same keys.
+      // A produced PDF keeps its ink under its own document key (v1.8.0 rule),
+      // and so does the translated variant: it reflows, so its page N is not the
+      // chapter's page N. The document key follows what this pane actually
+      // paints (`docVariant`), not just how the tab was opened. Marks made before
+      // this rule (`:right` from the old bilingual column, or chapter keys from
+      // the translated view) are read as a fallback; the first edit lands on the
+      // document's own key.
+      const inkDocument = paneMode
+        ? (paneVariant === 'translated' ? TRANSLATED_DOCUMENT : paneName)
+        : (docVariant === 'translated' ? TRANSLATED_DOCUMENT : '')
+      const inkLegacy = useMemo(() => {
+        if (inkDocument !== TRANSLATED_DOCUMENT) return undefined
+        return (kind, page) => (kind === 'annots'
+          ? [`pdfdesk:annots:${bookId}:${code}:${page}:right`, `pdfdesk:annots:${bookId}:${code}:${page}`]
+          : [`pdfdesk:masks:${bookId}:${code}:${page}`])
+      }, [inkDocument, bookId, code])
+      const inkStore = useMemo(
+        () => createAnnotationStore(bookId, code, 'side', inkDocument, inkLegacy),
+        [bookId, code, inkDocument, inkLegacy],
+      )
       const [phase, setPhase] = useState('loading')
       const [error, setError] = useState('')
       // A rebuild the reader already announced is part of the first load: the

@@ -16,8 +16,9 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN } from '../src/client/features/workspace/layout.js'
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 import {
+  bilingualActions,
   exitTargetOf,
   paneStartPage,
   productPdfs,
@@ -55,6 +56,7 @@ globalThis.window = { localStorage: storage }
 const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
 const splitText = source('features/workspace/split.js')
 const sideText = source('features/reader/side.js')
+const readerText = source('features/reader/reader.js')
 const paneText = source('app/panes/reader.js')
 const themeText = source('app/theme.js')
 const localeText = source('shared/locale.js')
@@ -130,8 +132,50 @@ ok('a product pane disables the drawing tools', (sideText.match(/disabled: paneR
 ok('a product pane loads no chapter questions', /if \(paneReadOnly\) return undefined/u.test(sideText), true)
 ok('a pane takes no shared menu slot', /if \(paneMode \|\| bookId === '' \|\| code === ''\) return undefined/u.test(sideText), true)
 
+/* ------------------------------------------------------ bilingual preset -- */
+const KEY = 'book|c04'
+/** Apply an action list to one chapter with the real reducer. */
+function applyActions(chapter, actions) {
+  let layout = { version: 1, defaultRatio: 0.5, chapters: { [KEY]: chapter } }
+  for (const action of actions) layout = reduceWorkspace(layout, action)
+  return layout.chapters[KEY]
+}
+const splitRecord = (left, right, focus = 0) => ({
+  layout: 'split',
+  ratio: 0.5,
+  focus,
+  panes: [{ tabs: left, active: 0 }, { tabs: right, active: 0 }],
+})
+const plain = applyActions(splitRecord([readerTab], []), bilingualActions(splitRecord([readerTab], []), KEY))
+ok('the preset lights the chapter PDF on the left',
+  plain.panes[0].tabs.length === 1 && plain.panes[0].tabs[0].kind === 'reader' && plain.panes[0].active === 0,
+  plain.panes[0])
+ok('the preset puts the translation on the right',
+  plain.panes[1].tabs.length === 1 && plain.panes[1].tabs[0].kind === 'translated' && plain.panes[1].active === 0,
+  plain.panes[1])
+ok('the preset starts reading on the original', plain.focus === 0, plain.focus)
+const fromTranslated = applyActions(splitRecord([{ kind: 'translated' }], []), bilingualActions(splitRecord([{ kind: 'translated' }], []), KEY))
+ok('a translated tab in the left pane moves to the right',
+  fromTranslated.panes[0].tabs.every(tab => tab.kind !== 'translated')
+  && fromTranslated.panes[1].tabs.some(tab => tab.kind === 'translated'),
+  fromTranslated.panes)
+ok('the left pane gets the chapter PDF back', fromTranslated.panes[0].tabs[0].kind === 'reader', fromTranslated.panes[0])
+const alreadyRight = applyActions(
+  splitRecord([readerTab], [{ kind: 'note', name: 'a.pdf' }, { kind: 'translated' }]),
+  bilingualActions(splitRecord([readerTab], [{ kind: 'note', name: 'a.pdf' }, { kind: 'translated' }]), KEY),
+)
+ok('an existing translation is lit, not duplicated',
+  alreadyRight.panes[1].tabs.length === 2 && alreadyRight.panes[1].tabs[alreadyRight.panes[1].active].kind === 'translated',
+  alreadyRight.panes[1])
+ok('the preset ends on the left pane', (() => {
+  const actions = bilingualActions(splitRecord([readerTab], []), KEY)
+  const last = actions[actions.length - 1]
+  return last.type === 'focusPane' && last.pane === 0
+})(), bilingualActions(splitRecord([readerTab], []), KEY))
+ok('an empty chapter key is a no-op', bilingualActions(splitRecord([readerTab], []), '').length === 0, true)
+
 /* ------------------------------------------------------------- the seams -- */
-ok('the reader pane mounts the split workspace', /import \{ SplitWorkspace \}/u.test(paneText), paneText.slice(0, 200))
+ok('the reader pane mounts the split workspace', /import \{ SplitWorkspace/u.test(paneText), paneText.slice(0, 200))
 ok('the reader pane picks the layout from the chapter record', /chapter\.layout === LAYOUT_SPLIT/u.test(paneText), true)
 ok('entering the split keeps the open document', /const tab = layoutTabOfDocument\(\{ name: reader\.name, variant: reader\.variant \}\)/u.test(paneText) && /type: 'openTab', chapter: key, pane: 0, tab \}/u.test(paneText), true)
 ok('entering the split closes the retired blank pane', /closeBlankPane\(\)[\s\S]{0,240}type: 'openTab'/u.test(paneText), true)
@@ -140,10 +184,14 @@ ok('the view switch is wired to the layout', /onPick: switchView/u.test(paneText
 ok('the split keeps one instance per tab', /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}`/u.test(splitText), true)
 ok('the split divider writes the ratio on release', /type: 'setRatio', chapter: key, ratio: current\.ratioNow/u.test(splitText), true)
 ok('the split loads the chapter products', /props\.loadArtifacts\(props\.bookId, props\.code\)/u.test(splitText), true)
+ok('the pane menu offers the translation only when it exists', /disabled: !translated/u.test(splitText) && /workspacePaneAddTranslated/u.test(splitText), true)
+ok('the split asks the Host about the translation', /useTranslationFacts\(props\.bookId, props\.code\)/u.test(splitText) && /refreshTranslationFacts\(props\.bookId, props\.code\)/u.test(splitText), true)
+ok('the reader sends bilingual to the split preset', /if \(mode === 'dual'\) \{[\s\S]{0,400}props\.onBilingual\(\)/u.test(readerText), true)
+ok('the reader pane computes the preset actions', /bilingualActions\(chapter, key\)/u.test(paneText) && /onBilingual: openBilingual/u.test(paneText), true)
 ok('the split global bar keeps the shared controls only', /md-split-bar/u.test(splitText) && /readerShelf/u.test(splitText) && /readerBack/u.test(splitText) && /ViewMenu/u.test(splitText), true)
 ok('the stylesheet defines the split chrome', ['.md-split {', '.md-split-bar {', '.md-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
   .every(selector => themeText.includes(selector)), true)
-const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneResizer']
+const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer']
 ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
 
 console.log(`\n${checks} checks`)

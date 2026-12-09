@@ -760,6 +760,42 @@
 - 用户可见：阅读器顶栏的「视图」现在能真正切到分栏——左右两个 PDF 栏，各有自己的标签与工具条，中间分隔条可拖、宽度记得住；空栏点 `＋` 可以放本章 PDF 或本章产物 PDF。分栏里的两个 PDF 各自翻页、各自缩放，互不带动；产物 PDF 在分栏里暂时只能看、不能画。
 - **CHANGELOG 草稿**：阅读器新增分栏视图：一屏并排两个 PDF，左右各自翻页、缩放与切换标签，分隔条可拖动并记住宽度；从分栏切回整页时保留你正在看的那一栏与页码。分栏里可以打开本章的产物 PDF（这一版只看不画）。
 
+## T-20261209-24 · P1.4 双语对照改为分栏预设；译文成为独立文档（墨迹键）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/reader.js`：`setTranslationMode()` 的 `dual` 分支改为调用 `props.onBilingual()`（不再在阅读器内画第二栏）；`documentKey` 对 `reader.variant === 'translated'` 取 `TRANSLATED_DOCUMENT`，新增 `legacyInk` 回退；`createAnnotationStore` 多传 `legacyInk`。
+  - `src/client/features/reader/side.js`：pane 模式的 `inkDocument`（`translated` → `TRANSLATED_DOCUMENT`，产物 → 文件名）、`inkLegacy`（旧 `:right` 优先、章节键其次）；墨迹 store 移到 `docVariant` 之后，非 pane 预览也按「实际画的是哪份文件」取键。
+  - `src/client/features/ink/state.js`：导出 `TRANSLATED_DOCUMENT = 'translated'`；`createAnnotationStore(bookId, code, origin, documentKey, legacyKeys?)` 新增只读回退（自己的键存在就赢，哪怕是空数组——清空的一页不会被旧数据复活）。
+  - `src/client/features/workspace/split.js`：新增 `bilingualActions(chapter, key)`（纯函数，按 store 动作顺序算出「左章 PDF、右译文」的预设；左 pane 里残留的译文 tab 先关掉，因为 store 一份内容只放一个 pane）；`PaneAddMenu` 新增「译文」行（只有 Host 确认本章有译文才可点）；`SplitWorkspace` 用 `useTranslationFacts` / `refreshTranslationFacts` 取本章译文状态。
+  - `src/client/app/panes/reader.js`：`openBilingual()`（关旧白纸并排 → 按 `bilingualActions` 派动作 → `setLayout: split`），并作为 `onBilingual` 传给 `ReaderView`。
+  - `src/client/shared/locale.js`：新增 `workspacePaneAddTranslated`、`workspacePaneNoTranslation`（zh/en）。
+  - 测试：`test/workspace-split.test.mjs` 加 8 条（预设用真实 reducer 应用、译文 tab 搬家、已存在不重复、焦点回左、菜单/接线）；`test/ink-document-scope.test.mjs` 加 8 条（译文键、历史键、`:right` 优先、章节键回退、清空不复活、框回退、不参与章节 revision）。
+- 原因：P1.4 按方案 §5——双语不再是 `ReaderView` 里的 `dual` 模式，而是分栏的一个预设；两边是不同文档，各自一套 ink；页码不同步（2026-12-09 已拍板）。
+- 行为：
+  - 100% 顶栏翻译菜单选「双语对照」：有译文 → 切分栏（左章 PDF、右译文，焦点回左）；没译文 → 仍走原来的提示/翻译流程。
+  - 分栏里 pane 的 `＋` → 「译文」：本章有译文时把译文开进该 pane；没有时灰显并提示先在阅读器翻译。
+  - 译文的墨迹：新键 `pdfdesk:<annots|masks>:<书>:<章>:<页>:doc:translated`；读的时候先看新键，没有再依次看旧双语右栏 `:right`、章节键（只读兼容）；写入只进新键。阅读器 100% 的译文视图也用同一新键，所以同一份译文在两个视图里墨迹一致。
+  - 页码仍不同步：左右各自翻页/缩放；退出双语 = 切回整页或关掉右 pane（不是持久 mode）。
+  - `dual` 模式与 `ColumnInk` **本片未删**：入口已不再进入 dual，代码暂留（不可达），等预设手测通过后另开 P1.4b 删除。
+- 契约影响：
+  - locale：新增 2 个键 ×2（zh 1466→**1468**、en 1464→**1466**）；`arch-snapshot --write` 的 diff 只有这两组。
+  - 存储：localStorage 键数仍 52；新增的是既有 `:doc:` 约定的取值 `doc:translated`（不是新键族）。旧键只读、不迁移、不删除。
+  - 内部 API：`createAnnotationStore` 多一个可选第 5 参（默认行为不变）。
+  - `/pdfdesk/*`、`src/host/**`、`package.json`、`cordis.patch.yml` 未动；`client.js` 重建 **1803.7 KB**。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node test\workspace-split.test.mjs` → 0（**60**）；`node test\ink-document-scope.test.mjs` → 0（**19**）。
+  - `workspace-layout` 75、`client-modules` 9、`client-build` 16、`hook-bindings` 33、`panes-render`、`theme-scope` 7、`reader-note` 16、`reader-presence` 17、`side-jump` 14、`question-document-scope` 11、`blank-open` 3、`stores` 104、`branch-brief` 88 → 全 0。
+  - `build-client --out client.js` → 0（1803.7 KB）；`node --check client.js` → 0；`arch-snapshot` → 0（`routes=113 zh=1468 en=1466 localStorage=52 endpoints=97`）；`check-routes` → 0；`check-keys` / `check-deps` → 0；`build-host-ui` → 0（151713 / 18804 字节，未变）。
+  - 全套 `test/*.test.mjs` 仍只有 `prefix-confirm.test.mjs` 红（既有陈旧断言，未动 sessions）。
+- 风险 / 未覆盖：
+  - **真机未验**（要重启 DSH）：①顶栏「双语对照」→ 进分栏、左原文右译文；②两栏各自翻页/缩放；③在译文栏画笔/文本框，切回整页打开译文仍能看到；④旧双语右栏（`:right`）标注在译文栏仍显示，但第一次编辑后写入新键；⑤`＋ → 译文` 在有/无译文两章的行为。
+  - `dual` 未删：入口已不可达，但 `dualDoc`/`ColumnInk` 代码与 CSS 仍在；P1.4b 删除需手测后进行。
+  - 译文页数与章页数不同时页码各自独立（预期，不是 bug）；书签/疑问仍按章页号，译文栏上的疑问标记沿用旧行为。
+  - 分栏里没有「开始翻译」入口（只有 100% 顶栏菜单会给提示）；本章没译文时 pane 菜单只灰显。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与快照）；新键是惰性数据，旧键未动，回退后译文视图回到章节键读法。
+- 用户可见：顶栏翻译菜单里的「双语对照」现在会打开分栏——左边原文、右边译文，两栏各自翻页缩放；译文有了自己的标注层，不会和原文串页；以前双语右栏里的标注仍然看得到。
+- **CHANGELOG 草稿**：双语对照改为分栏视图：原文与译文并排，各自翻页缩放；译文的标注独立保存，旧的双语标注仍然保留。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

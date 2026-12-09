@@ -13,7 +13,7 @@ import { BlankCards, BlankPane, BlankPicker, BlankView, SHAPE_TOOLS, createInkGe
 import { ColorFieldButton, ColumnInk, HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { roughReady } from '../ink/rough.js'
-import { createAnnotationStore, sameMasks, useInkEditorState } from '../ink/state.js'
+import { TRANSLATED_DOCUMENT, createAnnotationStore, sameMasks, useInkEditorState } from '../ink/state.js'
 import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
@@ -551,15 +551,26 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const pageDrafts = useMemo(() => createPageDraftStore(), [reader.bookId, reader.code, reader.name, reader.variant])
       // Page marks live in the shared store: the side preview writes the same
       // keys. A produced PDF is a document of its own, so its ink carries the
-      // file name; the chapter PDF keeps the existing chapter-wide keys.
-      const documentKey = reader.name === '' ? '' : reader.name
+      // file name; the chapter PDF keeps the existing chapter-wide keys. The
+      // translated variant is a document of its own too (it reflows, so its
+      // page N is not the chapter's): it gets the translated key, and marks made
+      // before this rule are read as a fallback (see `legacyInk`).
+      const documentKey = reader.name !== ''
+        ? reader.name
+        : reader.variant === 'translated' ? TRANSLATED_DOCUMENT : ''
+      const legacyInk = useMemo(() => {
+        if (documentKey !== TRANSLATED_DOCUMENT) return undefined
+        return (kind, page) => (kind === 'annots'
+          ? [`pdfdesk:annots:${reader.bookId}:${reader.code}:${page}:right`, `pdfdesk:annots:${reader.bookId}:${reader.code}:${page}`]
+          : [`pdfdesk:masks:${reader.bookId}:${reader.code}:${page}`])
+      }, [documentKey, reader.bookId, reader.code])
       // Questions are chapter marks (the model is told the page number in the
       // chapter PDF), not marks of one file. A produced PDF has its own pages,
       // so the chapter's question boxes must not be painted on it.
       const chapterDocument = reader.name === ''
       const inkStore = useMemo(
-        () => createAnnotationStore(reader.bookId, reader.code, 'reader', documentKey),
-        [reader.bookId, reader.code, documentKey],
+        () => createAnnotationStore(reader.bookId, reader.code, 'reader', documentKey, legacyInk),
+        [reader.bookId, reader.code, documentKey, legacyInk],
       )
       // One editing state for the page ink: the lists, the in-progress drafts,
       // the selection, the note being typed and the history. The write path is
@@ -2387,10 +2398,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           }
           return
         }
+        if (mode === 'dual') {
+          // Bilingual is the split preset now (P1.4): the reader hands the
+          // chapter over to the two-pane workspace (left original, right
+          // translated) instead of drawing a second column inside itself. The
+          // old `dual` view stays in this build until the preset is accepted.
+          if (typeof props.onBilingual === 'function') props.onBilingual()
+          return
+        }
         if (mode === 'box' && reader.mode !== 'single') props.onMode('single')
         setOverlay(mode === 'box')
         setCover(mode === 'cover')
-        setDual(mode === 'dual')
         // Each view loads its own second document (overlay layer vs whole-page
         // translation): drop the held one and let the loader fetch the right file.
         setDualDoc(null)

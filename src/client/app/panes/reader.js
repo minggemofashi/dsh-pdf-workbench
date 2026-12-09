@@ -6,7 +6,7 @@
 
 import React from 'react'
 import { ReaderView } from '../../features/reader/reader.js'
-import { SplitWorkspace } from '../../features/workspace/split.js'
+import { SplitWorkspace, bilingualActions } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, dispatchWorkspace, layoutKey, layoutTabOfDocument } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { format } from '../../shared/locale.js'
@@ -118,6 +118,21 @@ import { h } from '../../shared/react.js'
       }
 
       /**
+       * The bilingual preset (P1.4): the chapter on the left, its translation on
+       * the right, each pane reading independently. The actions are computed
+       * from the stored record so a translated tab already sitting in the left
+       * pane moves out of the way instead of being focused there.
+       * @returns {void}
+       */
+      const openBilingual = () => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        closeBlankPane()
+        for (const action of bilingualActions(chapter, key)) dispatchWorkspace(action)
+        dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+      }
+
+      /**
        * Leaving the split: the workspace hands back the reader target it chose
        * (slice §3.2), already carrying the chapter page when there is one.
        * @param {object|null} target - an `openReader` target, or null to keep the reader as it was.
@@ -179,6 +194,7 @@ import { h } from '../../shared/react.js'
             blankPane,
             tabStrip,
             viewMenu,
+            onBilingual: openBilingual,
             onCloseBlank: closeBlankPane,
             onEnvRequired: setEnvPrompt,
             onTranslateConfirm: setTranslateAsk,

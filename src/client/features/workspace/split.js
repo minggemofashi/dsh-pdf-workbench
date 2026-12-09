@@ -32,6 +32,7 @@ import {
   layoutTabTarget,
 } from './layout.js'
 import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
+import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 
     /** The divider's width in CSS pixels; the body's grid and the drag share it. */
     const SPLIT_DIVIDER_PX = 8
@@ -138,16 +139,56 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
     }
 
     /**
+     * The store actions that turn one chapter's record into the bilingual
+     * preset (P1.4): the chapter PDF lit in the left pane, the translated
+     * variant lit in the right. A translated tab the left pane is still holding
+     * moves out of the way first, because the store keeps one copy of a document
+     * per chapter and would otherwise focus it there instead of opening the
+     * right pane's copy.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function bilingualActions(chapter, key) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const left = panes[0] ?? { tabs: [], active: 0 }
+      const right = panes[1] ?? { tabs: [], active: 0 }
+      const idOf = tab => `${tab.kind}|${tab.name ?? ''}`
+      const translatedId = 'translated|'
+      const actions = []
+      const leftTranslated = left.tabs.findIndex(tab => idOf(tab) === translatedId)
+      let readerIndex = left.tabs.findIndex(tab => idOf(tab) === 'reader|')
+      if (leftTranslated >= 0) {
+        actions.push({ type: 'closeTab', chapter: key, pane: 0, index: leftTranslated })
+        // Closing a tab before the chapter's shifts its index by one.
+        if (readerIndex > leftTranslated) readerIndex -= 1
+      }
+      if (readerIndex >= 0) actions.push({ type: 'activateTab', chapter: key, pane: 0, index: readerIndex })
+      else actions.push({ type: 'openTab', chapter: key, pane: 0, tab: { kind: 'reader' } })
+      const rightTranslated = right.tabs.findIndex(tab => idOf(tab) === translatedId)
+      if (rightTranslated >= 0) actions.push({ type: 'activateTab', chapter: key, pane: 1, index: rightTranslated })
+      else actions.push({ type: 'openTab', chapter: key, pane: 1, tab: { kind: 'translated' } })
+      // Both panes are set up; reading starts on the original, so the left pane
+      // keeps the focus (the last openTab/activateTab moved it right).
+      actions.push({ type: 'focusPane', chapter: key, pane: 0 })
+      return actions
+    }
+
+    /**
      * The `＋` menu of one pane: the chapter PDF and every produced PDF of the
      * chapter. A produced PDF is read-only in this slice, so the row is the
      * only door it has.
      * @param {{
      *   products: Array<{ name: string }>,
-     *   onReader: Function, onProduct: Function,
+     *   translation: { exists: boolean | null, translating: boolean },
+     *   onReader: Function, onProduct: Function, onTranslated: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
     function PaneAddMenu(props) {
+      const translated = props.translation !== null && props.translation !== undefined
+        && props.translation.exists === true
       return h('div', { className: 'md-pane-menu', role: 'menu', 'aria-label': format('workspacePaneAdd') },
         h('button', {
           type: 'button',
@@ -155,6 +196,14 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
           role: 'menuitem',
           onClick: () => props.onReader(),
         }, format('workspacePaneAddReader')),
+        h('button', {
+          type: 'button',
+          className: 'md-view-row',
+          role: 'menuitem',
+          disabled: !translated,
+          title: translated ? format('workspacePaneAddTranslated') : format('workspacePaneNoTranslation'),
+          onClick: () => props.onTranslated(),
+        }, format('workspacePaneAddTranslated')),
         h('div', { className: 'md-pane-menu-title' }, format('workspacePaneAddProducts')),
         props.products.length === 0
           ? h('span', { className: 'md-pane-menu-empty' }, format('workspacePaneNoProducts'))
@@ -237,7 +286,9 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
       const tab = pane.tabs[pane.active]
       const menu = h(PaneAddMenu, {
         products: props.products,
+        translation: props.translation,
         onReader: () => props.onOpenReader(props.index),
+        onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
       })
       return h('div', {
@@ -301,6 +352,9 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
       useT()
       const chapter = useChapterLayout(props.bookId, props.code)
       const key = layoutKey(props.bookId, props.code)
+      // The `＋` menu offers the translated variant only when the Host says the
+      // chapter has one; asking on mount is what the reader does for 叠加 too.
+      const translation = useTranslationFacts(props.bookId, props.code)
       const base = useMemo(() => ({
         bookId: props.bookId,
         code: props.code,
@@ -389,6 +443,15 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
 
       const openReader = useCallback(index => openInPane(index, { kind: 'reader' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
+      const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
+
+      // Ask the Host once whether this chapter has a translation, so the `＋`
+      // menu can offer the translated variant (or say it does not exist yet).
+      useEffect(() => {
+        if (props.bookId === '' || props.code === '') return
+        if (translation.known) return
+        void refreshTranslationFacts(props.bookId, props.code)
+      }, [props.bookId, props.code, translation.known])
 
       const exit = useCallback(() => {
         const target = exitTargetOf(chapter, base, (index, tab) => pageOf(index, tab))
@@ -481,6 +544,7 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
             code: props.code,
             title: props.title,
             products,
+            translation,
             addOpen: addPane === 0,
             pageOf,
             onPageChange: rememberPage,
@@ -490,6 +554,7 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
             onAdd: index => setAddPane(current => (current === index ? -1 : index)),
             onOpenReader: openReader,
             onOpenProduct: openProduct,
+            onOpenTranslated: openTranslated,
           }),
           h('div', {
             className: 'md-split-divider',
@@ -506,6 +571,7 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
             code: props.code,
             title: props.title,
             products,
+            translation,
             addOpen: addPane === 1,
             pageOf,
             onPageChange: rememberPage,
@@ -515,6 +581,7 @@ import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
             onAdd: index => setAddPane(current => (current === index ? -1 : index)),
             onOpenReader: openReader,
             onOpenProduct: openProduct,
+            onOpenTranslated: openTranslated,
           })))
     }
 
@@ -524,6 +591,7 @@ export {
   productPdfs,
   paneStartPage,
   exitTargetOf,
+  bilingualActions,
   PaneAddMenu,
   PaneTabStrip,
   SplitPane,

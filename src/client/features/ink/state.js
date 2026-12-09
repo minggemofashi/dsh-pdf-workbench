@@ -117,6 +117,14 @@ import { h, useRef, useState } from '../../shared/react.js'
     }
 
     /**
+     * The document key of a chapter's translated PDF. The translation is a
+     * document of its own (it reflows, so its page N is not the chapter's page
+     * N): its ink lives under this key instead of the chapter's. A real produced
+     * file name can never collide with it because file names end in `.pdf`.
+     */
+    const TRANSLATED_DOCUMENT = 'translated'
+
+    /**
      * One chapter's page marks: where a page's ink and boxes live, what
      * "before this edit" means, and the one revision counter both ends read.
      * The reader and the right column edit the same pages, so these rules live
@@ -128,9 +136,13 @@ import { h, useRef, useState } from '../../shared/react.js'
      *   chapter PDF. A produced PDF is a document of its own, so its ink must
      *   not appear on the chapter: the key carries this one extra dimension
      *   while the chapter's existing keys stay exactly as they were.
+     * @param {Function} [legacyKeys] - `(kind, page) => string[]`: older keys to
+     *   read when this document's own key was never written (the bilingual
+     *   column's `:right` marks, a translated page's chapter-keyed marks). Reads
+     *   only: the first edit lands on the document's own key.
      * @returns {{ historyKeyOf: Function, readList: Function, load: Function, save: Function, restore: Function, undo: Function, redo: Function, depth: Function }} the store.
      */
-    function createAnnotationStore(bookId, code, origin, documentKey) {
+    function createAnnotationStore(bookId, code, origin, documentKey, legacyKeys) {
       const document = typeof documentKey === 'string' ? documentKey.trim() : ''
       const storageKey = (kind, page) => document === ''
         ? `pdfdesk:${kind}:${bookId}:${code}:${page}`
@@ -138,14 +150,33 @@ import { h, useRef, useState } from '../../shared/react.js'
       const historyKeyOf = page => document === ''
         ? `pdfdesk:history:${bookId}:${code}:${page}`
         : `pdfdesk:history:${bookId}:${code}:${page}:doc:${document}`
-      const readList = (kind, page) => {
+      const readRaw = key => {
         try {
-          const raw = window.localStorage.getItem(storageKey(kind, page))
+          return window.localStorage.getItem(key)
+        } catch {
+          return null
+        }
+      }
+      const parseList = raw => {
+        try {
           const parsed = raw === null ? [] : JSON.parse(raw)
           return Array.isArray(parsed) ? parsed : []
         } catch {
           return []
         }
+      }
+      const readList = (kind, page) => {
+        const own = readRaw(storageKey(kind, page))
+        // A key that exists wins even when it holds an empty list: the user may
+        // have erased every mark, and the old key must not bring them back.
+        if (own !== null) return parseList(own)
+        if (typeof legacyKeys !== 'function') return []
+        const legacy = legacyKeys(kind, page)
+        for (const key of Array.isArray(legacy) ? legacy : []) {
+          const raw = readRaw(key)
+          if (raw !== null) return parseList(raw)
+        }
+        return []
       }
       const writeList = (kind, page, list) => {
         try {
@@ -381,6 +412,7 @@ import { h, useRef, useState } from '../../shared/react.js'
 
 export {
   HISTORY_LIMIT,
+  TRANSLATED_DOCUMENT,
   pageHistory,
   snapshotOf,
   sameMasks,
