@@ -3100,13 +3100,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
           if (id === '') return
           // The page's card layer owns the editor modal (a card click opens the
-          // same one); ask it to open this fresh sheet.
-          requestDeskOpen(bookId, code, page, id)
+          // same one); ask it to open this fresh sheet. The reader stays on the
+          // page it is showing, so the sheet lands beside that page.
+          requestDeskOpen(bookId, code, reader.page, id)
           notifyBlank(format('blankNewDone'))
         } catch (error) {
           notifyBlank(`${format('blankCreateFailed')}${error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)}`)
         }
-      }, [reader.bookId, reader.code, notifyBlank])
+      }, [reader.bookId, reader.code, reader.page, notifyBlank])
       const planeBoundsLayer = h(PlaneBounds, { margins: planeMargins, onExpand: expandPlane })
       const readerPane = h(PaperInvertProvider, { value: inverted }, h('section', {
         className: 'md-reader',

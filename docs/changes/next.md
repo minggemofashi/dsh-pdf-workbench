@@ -529,6 +529,20 @@
 - 用户可见：打开产物 PDF 时不会再看到章节的疑问框，也不能在产物上改章节的疑问；章节 PDF 的疑问标记原样保留。
 - **CHANGELOG 草稿**：修复打开产物 PDF 时会出现章节的疑问框：产物有自己的一套页面，疑问标记只在章节 PDF 上显示和编辑；叠加/框选框不受影响。
 
+## T-20261209-17 · 阅读器「＋ 白纸」真正新建并打开白纸（page is not defined）
+
+- 入口：阅读器工具条「＋ 白纸」（`src/client/features/reader/reader.js:3100` 的 `newBlankHere`）。
+- 原因：v1.7.0 起该回调里写的是 `requestDeskOpen(bookId, code, page, id)`，`page` 是未声明标识符（只在 idea 里存在）。`POST /pdfdesk/blanks` 已经成功建纸，随后抛 `ReferenceError: page is not defined`，被 catch 报成「新建白纸失败」，编辑器不打开。2026-12-09 11:54 用户截图复现；书库 `.pdfdesk/blanks/卓里奇数分二/c18.json` 里同时留下 11:53:57–11:54:28 的 4 张 0 笔迹空纸，证明请求成功、只有打开路径坏了。
+- 改动：改传 `reader.page`（当前阅读页），并把 `reader.page` 加进 `useCallback` 依赖；注释说明新纸落在当前页旁。未改路由、存储、locale、工具名。
+- 契约：无。
+- 验证：
+  - `node test\blank-open.test.mjs` → 退出码 0（**3** checks：回调传 `reader.page`、旧的裸 `page` 已消失、依赖含 `reader.page`）。
+  - `node test\blank-export.test.mjs` / `blank-modal-fit` / `blank-narrow` → 全 0；`node test\question-document-scope.test.mjs` → 0（11）；`node test\ink-document-scope.test.mjs` → 0（10）；`node test\client-build.test.mjs` → 0（16）；`node scripts\arch-snapshot.mjs` → 0（113/1454/1452/51/97）；`node scripts\check-routes.mjs` → 0；`node test\client-modules.test.mjs` → 0（9）；`node test\hook-bindings.test.mjs` → 0（33）；`node test\reader-note / reader-presence / panes-render / side-jump / theme-scope / session-artifact / stores` → 全 0；`node --check client.js/index.js` → 0；`npm run build:client` → 0（**1748.0 KB**）。
+- 风险：点击后阅读器会切到章节 PDF 的当前页并在右栏打开新纸（原本就是这个意图）；用户在修复前点出的 4 张空纸已留在 c18 的白纸列表里，需要手动删除。产物 PDF 上点「＋ 白纸」也会切回章节同页——白纸归属章节，这是合理行为。
+- 未覆盖（需真机）：重启后点「＋ 白纸」应看到新纸在右栏打开、不再报错；再点一次确认只新增一张；删掉修复前留下的 4 张空纸。
+- 用户可见：阅读器里的「＋ 白纸」现在真的会新建并打开白纸，不再提示 `page is not defined`。
+- **CHANGELOG 草稿**：修复阅读器「新建白纸」报 `page is not defined`、纸建了却不打开的问题。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。
