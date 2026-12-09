@@ -880,6 +880,27 @@
 - 用户可见：白纸现在开在分栏的右栏里，是一个「白纸」标签；点「＋ 白纸」自动切到分栏并打开它，本章已有白纸就直接用那张；分栏每个栏的「＋」里也能加白纸；原来的「导入白纸」和页面上的白纸卡片都不见了。
 - **CHANGELOG 草稿**：白纸改成阅读器分栏里的一个标签页，点「＋白纸」直接开在右栏，每章一张、打开最近的一张；不再有「导入白纸」和页面上的白纸卡片。
 
+## T-20261209-28 · P1.5b-2 手测返修：分栏布局被书卷拆分 CSS 劫持 + 视图菜单被标签条压住
+
+- 入口（文件 + 函数）：
+  - `src/client/app/theme.js`：分栏工作区的容器类 `.md-split` / `.md-split-body` 改名 `.md-workspace-split` / `.md-workspace-split-body`（规则本身不变）；`.md-reader-bar` 的 `z-index` 41 → **42**（`.md-reader-subbar` 与 `.md-workspace-tabrow` 仍 41）。
+  - `src/client/features/workspace/split.js`：`SplitWorkspace` 的 `section` 与 body 改用新类名；其余 `.md-split-bar` / `.md-split-pane` / `.md-split-tabs` / `.md-split-divider` / `.md-split-doc` 不动。
+  - `test/workspace-split.test.mjs`：样式断言改用新类名，新增两条回归（不借用书卷拆分对话框的类名；顶栏 z-index 高于标签条）。
+- 原因（2026-12-09 20:2x boss 手测）：①分栏挤在右上角、顶栏掉到中间；②点「视图」下拉被上方标签条盖住。
+- 根因：
+  1. **类名撞车**：书卷拆分对话框（`features/split/dialog.js`）用 `.md-split`（`display:grid; grid-template-columns: 1fr 280px`）和 `.md-split-body`（`padding:14px 16px`），P1.3 的工作区分栏也用了同名类。对话框规则在样式表更后面，同优先级后来者赢，于是工作区的 `position:absolute/inset:0/flex-column` 被覆盖成 grid：全局栏落进第一列并垂直居中，两个 pane 落进 280px 的右列——正是截图里的「挤在右上角」。反过来，对话框也吃到了工作区的 `position:absolute` 与 3 列 grid，自 P1.3 起同样坏掉；改名后两边各归各。
+  2. **层级**：`.md-reader-bar` 与 `.md-workspace-tabrow` 都是 `z-index:41` 的 flex item，标签条在 DOM 里更靠后，所以「视图」下拉（虽在 bar 的 z 60 里）整个被标签条盖住。顶栏抬到 42 即可。
+- 契约影响：无（纯浏览器端 CSS/类名；locale、localStorage、路由、事件表均未动）；`client.js` 重建 **1784.3 KB**。
+- 验证：
+  - `node test\workspace-split.test.mjs` → 0（**83**，新增 3 条回归：不借用书卷拆分对话框的类名、顶栏 z-index 高于标签条、拆卷对话框仍保留自己的 `.md-split` 与 grid）；`workspace-layout` 81、`client-build` 16、`client-modules` 9、`hook-bindings` 33、`panes-render`、`theme-scope` 7、`events` 19、`blank-open` 3 等全 0。
+  - 全套 `test/*.test.mjs`（68 个文件）仍只有 `prefix-confirm` 红（既有陈旧断言）。
+  - `build-client` 0；`node --check client.js` 0；`arch-snapshot` → 0（`113/1468/1466/52/97`，无 diff）；`build-host-ui` → 0（151713 / 18804 字节，未变；受限沙箱 EPERM，放行一次后通过）。
+  - 静态 CSS 探针（`.dsh-scratch/p15b2/probe.mjs`，真实 `theme.js` CSS + 组件的真实类名，无头 Edge 1440×900）→ 通过：`.md-workspace-split` 盒 = 阅读区 1440×900；顶栏 1440×53 在顶；body 从 y=53 起、高 847；两 pane 各 716 + 8px 分隔条；「视图」菜单与标签条重叠处 `elementFromPoint` 命中的是 `md-view-row`（菜单在标签条之上），顶栏 z=42 / 标签条 z=41。
+- 风险 / 未覆盖：真机未验——重启 DSH 后确认分栏铺满、全局栏在顶、两个 pane 左右并排、拖分隔条仍可用、「视图」下拉不再被标签条盖住；书卷拆分对话框（拆卷）也需顺手看一眼是否恢复原样（本片只改类名，未动其逻辑）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 CSS/类名，无数据。
+- 用户可见：分栏恢复为一整块：全局栏在顶部，左右两个 pane 平铺；点「视图」下拉能正常露出。
+- **CHANGELOG 草稿**：修复分栏视图的布局：两栏铺满阅读区、顶部栏不再掉到中间，「视图」下拉不再被标签条遮挡；拆卷对话框的版式也一并恢复。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

@@ -550,7 +550,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       }
 
       return h('section', {
-        className: 'md-split',
+        className: 'md-workspace-split',
         role: 'group',
         'aria-label': format('workspaceViewSplit'),
         'data-focus': String(chapter.focus),
@@ -582,7 +582,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             },
           })),
         h('div', {
-          className: 'md-split-body',
+          className: 'md-workspace-split-body',
           ref: bodyRef,
           style: { '--md-split-ratio': String(chapter.ratio) },
         },

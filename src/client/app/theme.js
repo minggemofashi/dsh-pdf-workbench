@@ -855,8 +855,10 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; padding: 8px 16px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 /* The bar is a flex item of the reader, so z-index applies without positioning:
    the edge rail (z 40) spans the whole reader height and must not take the
-   pointer over the bar's right-hand controls (close, paper). */
-.md-reader-bar { z-index: 41; }
+   pointer over the bar's right-hand controls (close, paper). The tab row below
+   is also a z-indexed flex item; the bar must outrank it, or the 视图 dropdown
+   opens behind the tab strip (same z-index, later sibling wins). */
+.md-reader-bar { z-index: 42; }
 .md-reader-subbar { z-index: 41; }
 /* Workspace tabs (1.2): one chrome row between the top bar and the tool row.
    It never takes part in the page's scrolling plane; a long tab list scrolls
@@ -885,12 +887,16 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-view-row[data-disabled='true'] { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: not-allowed; }
 /* Split workspace (1.3): a thin global bar over two panes and the divider. The
    only dynamic value is the ratio: the drag rewrites the CSS variable on the
-   grid so no pointermove goes through React. */
-.md-split { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; container-name: pdfdesk-reader; }
+   grid so no pointermove goes through React.
+   The md-workspace-split* names are deliberate: the book-split dialog already
+   owns .md-split / .md-split-body (grid 1fr+280px), and sharing the class
+   made each feature consume the other's layout (P1.5b-2 hand test: the split
+   collapsed into the dialog's two-column grid at the top right). */
+.md-workspace-split { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; container-name: pdfdesk-reader; }
 .md-split-bar { flex: none; z-index: 41; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
 .md-split-bar > .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
 .md-split-titles { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }
-.md-split-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, calc((100% - 8px) * var(--md-split-ratio, 0.5))) 8px minmax(0, 1fr); }
+.md-workspace-split-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, calc((100% - 8px) * var(--md-split-ratio, 0.5))) 8px minmax(0, 1fr); }
 .md-split-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
 .md-split-pane[data-focus='true'] .md-split-tabs { box-shadow: inset 0 2px 0 var(--pdf-accent, var(--dsw-static-blue-600)); }
 .md-split-tabs { flex: none; position: relative; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 4px 8px; overflow-x: auto; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); scrollbar-width: thin; }

@@ -237,8 +237,18 @@ ok('the reader pane computes the preset actions', /bilingualActions\(chapter, ke
 ok('the split global bar keeps the shared controls only', /md-split-bar/u.test(splitText) && /readerShelf/u.test(splitText) && /readerBack/u.test(splitText) && /ViewMenu/u.test(splitText), true)
 ok('the split falls back to single below 900px', /SPLIT_MIN_WIDTH = 900/u.test(splitText) && /useTooNarrow/u.test(splitText) && /const showSplit = chapter\.layout === LAYOUT_SPLIT && !tooNarrow/u.test(paneText), true)
 ok('the reader area is measured, not assumed', /className: 'md-reader-area', ref: areaRef/u.test(paneText) && themeText.includes('.md-reader-area {'), true)
-ok('the stylesheet defines the split chrome', ['.md-split {', '.md-split-bar {', '.md-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
+ok('the stylesheet defines the split chrome', ['.md-workspace-split {', '.md-split-bar {', '.md-workspace-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
   .every(selector => themeText.includes(selector)), true)
+ok('the split workspace does not borrow the book-split dialog classes',
+  /className: 'md-workspace-split'/u.test(splitText) && /className: 'md-workspace-split-body'/u.test(splitText)
+  && !/className: 'md-split'/u.test(splitText) && !/className: 'md-split-body'/u.test(splitText), true)
+ok('the top bar outranks the tab row so the view menu is not covered',
+  /\.md-reader-bar \{ z-index: 42; \}/u.test(themeText)
+  && /\.md-workspace-tabrow \{ flex: none; z-index: 41;/u.test(themeText), true)
+ok('the book-split dialog keeps its own md-split classes and grid',
+  /className: 'md-split'/u.test(source('features/split/dialog.js'))
+  && /className: 'md-split-body'/u.test(source('features/split/dialog.js'))
+  && /\.md-split \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 280px;/u.test(themeText), true)
 const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer']
 ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
 
