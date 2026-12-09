@@ -27,12 +27,13 @@ function ok(name, condition, detail) {
 
 for (const [label, source] of [['md2tex', tex], ['md2typst', typst]]) {
   ok(`${label} parses the callout tag`, source.includes('CALLOUT_TAG_RE'))
-  for (const kind of ['章首', '定义', '定理', '公式', '情景', '注意', '问题']) {
+  for (const kind of ['章首', '定义', '定理', '引理', '推论', '公式', '情景', '注意', '问题']) {
     ok(`${label} has a slot for ${kind}`, source.includes(`"${kind}":`), kind)
   }
   ok(`${label} treats 证明 / 推导 as proof blocks`, source.includes('"证明", "推导"'))
   ok(`${label} puts 例子 on the blank layer`, source.includes('CALLOUT_PLAIN = ("例子",)'))
-  ok(`${label} accepts 命题 as an alias of 定理`, source.includes('{"命题": "定理"}'))
+  ok(`${label} accepts 命题 as 定理 and 例 as 例子`,
+    source.includes('"命题": "定理"') && source.includes('"例": "例子"'))
   ok(`${label} adds the type prefix to the title`, source.includes('"定义": "定义："'))
 }
 
@@ -75,10 +76,24 @@ ok('rebuilt display math lines carry the prefix',
 ok('md2tex bookmarks every block before its box', tex.includes('\\pdfbookmark')
   && tex.includes('\\texorpdfstring'))
 ok('md2tex numbers anchors in ASCII', tex.includes('{bkmk%d}'))
-ok('md2typst bookmarks the chapter opening at level 1', typst.includes("level = 1 if kind == \"章首\" else 2"))
+const bookmarkLevel = /def bookmark_level\(kind\):([\s\S]*?)\ndef callout\(/u.exec(tex)?.[1] ?? ''
+ok('md2tex gives the bookmark a level by block type',
+  bookmarkLevel.includes('return 0') && bookmarkLevel.includes('return 2')
+  && bookmarkLevel.includes('CALLOUT_PROOF') && bookmarkLevel.includes('CALLOUT_PLAIN')
+  && tex.includes('bookmark_level(kind)'))
+ok('md2typst bookmarks three levels (章首 1 / 框 2 / 留白 3)',
+  typst.includes('level = 1 if kind == "章首" else (3 if kind in CALLOUT_PROOF or kind in CALLOUT_PLAIN else 2)'))
 ok('md2typst keeps the bookmark heading out of the layout',
   typst.includes('#place(hide[#heading(') && typst.includes('bookmarked: true')
   && typst.includes('numbering: none'))
+// 2026-12-09 真机：标题里的 `$U(-\sqrt k,\sqrt k)$` 被“空格→`\ `”改写弄成
+// `\sqrt\ k`，xelatex 报 `Missing { inserted`（同一串在正文里没事）。标题里的
+// 数学必须先占位、改写完再还原。
+const titleText = /def title_text\(text\):([\s\S]*?)\ndef callout\(/u.exec(tex)?.[1] ?? ''
+ok('md2tex stashes callout-title math before rewriting spaces',
+  titleText.includes('MATH.sub(stash, text)') && !titleText.includes('inline(text).replace'))
+ok('md2tex restores callout-title math after the rewrite',
+  titleText.includes('rendered.replace("\\x03%d\\x03" % index, raw)'))
 
 // 表格：最长列独占剩余宽度。
 ok('md2tex gives only the longest column X', tex.includes('def table_column_spec')
@@ -124,9 +139,19 @@ ok('md2typst warns on an unknown callout type', typst.includes('unknown callout 
 ok('md2tex maps circled digits to a glyph that exists', tex.includes('CIRCLED_DIGITS')
   && tex.includes('circled_digit'))
 ok('both converters write a warning sidecar', tex.includes('WARN_PATH') && typst.includes('WARN_PATH'))
+ok('both converters write an error sidecar on failure',
+  tex.includes('ERR_PATH') && typst.includes('ERR_PATH')
+  && tex.includes('write_error(error)') && typst.includes('write_error(error)'))
 const article = readFileSync(new URL('../src/host/article-tool.js', import.meta.url), 'utf8')
 ok('article_pdf reports the sidecar warnings', article.includes('readWarnings')
   && article.includes('warningsNote') && article.includes('.warn'))
+ok('article_pdf reports the error sidecar', article.includes('readErrorSidecar')
+  && article.includes('.err') && article.includes('转换器报错'))
+// 证明 / 推导是陈述页的回声，缺口 / 出处是节末标记：article_pdf 的顺序 lint 也必须跳过，
+// 否则合规的 4.1 / 4.3 会被自己的工具报「块顺序倒置」。
+ok('article_pdf skips proof and end blocks in the order lint',
+  article.includes('FOLLOW_BLOCK') && article.includes('END_BLOCK')
+  && article.includes('if (END_BLOCK.test(title) || FOLLOW_BLOCK.test(title)) continue'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

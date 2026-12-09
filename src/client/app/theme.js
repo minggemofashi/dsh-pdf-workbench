@@ -876,6 +876,31 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    pointer over the bar's right-hand controls (close, paper). */
 .md-reader-bar { z-index: 41; }
 .md-reader-subbar { z-index: 41; }
+/* Workspace tabs (1.2): one chrome row between the top bar and the tool row.
+   It never takes part in the page's scrolling plane; a long tab list scrolls
+   sideways inside its own row. */
+.md-workspace-tabrow { flex: none; z-index: 41; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-workspace-tabs { display: flex; align-items: stretch; gap: 4px; padding: 4px 16px 6px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.md-workspace-tabs:hover { scrollbar-color: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 70%, transparent) transparent; }
+.md-workspace-tabs::-webkit-scrollbar { height: 6px; }
+.md-workspace-tabs::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.md-workspace-tabs:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 55%, transparent); }
+.md-workspace-tab { display: inline-flex; align-items: stretch; flex: 0 0 auto; max-width: 260px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: transparent; overflow: hidden; }
+.md-workspace-tab[data-on='true'] { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 55%, transparent); background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 10%, transparent); }
+.md-workspace-tab-label { box-sizing: border-box; height: 26px; min-height: 26px; max-width: 220px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; font: inherit; font-size: 12px; line-height: 1.2; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.md-workspace-tab-label:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-workspace-tab[data-on='true'] .md-workspace-tab-label { color: var(--pdf-text, var(--dsw-alias-label-primary)); font-weight: 600; }
+.md-workspace-tab-close { box-sizing: border-box; width: 24px; min-width: 24px; height: 26px; min-height: 26px; padding: 0; border: 0; border-left: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 0; background: transparent; font: inherit; font-size: 12px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
+.md-workspace-tab-close:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+/* The view switch: single layout is current; split stays a disabled row with
+   the reason in its title until the split panes land (1.3). */
+.md-view-control { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
+.md-reader .md-reader-bar .md-view-toggle { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
+.md-view-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 128px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
+.md-view-row { display: flex; align-items: center; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 12px; text-align: left; color: var(--pdf-text, var(--dsw-alias-label-primary)); cursor: pointer; }
+.md-view-row:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-view-row[data-active='true'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); font-weight: 600; }
+.md-view-row[data-disabled='true'] { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: not-allowed; }
 /* One control height across the reader chrome: every button, group member and
    picker is 32px and shares one baseline. The three groups used to be boxes with
    their own padding and border, which made them 42px tall next to 36px loose
@@ -901,6 +926,12 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    window) cannot hold the first-page / fit / scale controls without pushing the
    tool row onto a second line. They are dropped from the bar there; Home, F and
    the page input still reach them, and zoom in/out stay in the bar. */
+/* A narrow panel forces the single layout anyway (plan §1.2: <900px), so the
+   view switch is the first control to leave the bar there: it joins the pager,
+   zoom and tools only once the bar has room for all of them. */
+@container pdfdesk-reader (max-width: 900px) {
+  .md-reader-bar .md-view-control { display: none; }
+}
 @container pdfdesk-reader (max-width: 740px) {
   .md-reader-bar .md-reader-first,
   .md-reader-bar .md-reader-fit,

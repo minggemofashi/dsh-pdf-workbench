@@ -14,7 +14,7 @@ import { PAPER_MODE_EVENT, WORKFLOW_EVENT } from '../../shared/events.js'
 import { format, translate } from '../../shared/locale.js'
 import { useCallback, useEffect, useState } from '../../shared/react.js'
 import { DEFAULT_STYLE } from '../../shared/note-style.js'
-import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE } from '../../shared/storage-keys.js'
+import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /** The optional handwriting face is installed on demand, not shipped. */
     const XIAOLAI_STYLE_ID = 'pdfdesk-xiaolai-face'
@@ -602,6 +602,10 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
      */
     function isPortableSetting(key) {
       if (typeof key !== 'string' || !key.startsWith('pdfdesk:')) return false
+      // The workspace layout names this device's open documents (and the
+      // produced PDFs on this disk); the plan keeps it out of backups and
+      // migration packs, so it must not ride along with the settings blob.
+      if (key === WORKSPACE_LAYOUT_KEY) return false
       return !/^pdfdesk:(masks|annots|page|partial|translate-job|shared-branch|diag|debug|dev-mode)\b/.test(key)
     }
 

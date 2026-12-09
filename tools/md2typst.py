@@ -68,9 +68,10 @@ STEP_MARKER_RE = re.compile(r"^(（\d+）|\(\d+\))\s*")
 NUMBERED_LINE_RE = re.compile(
     r"^\s*(?:（[ivxⅰ-ⅹ]{1,4}）|\([ivx]{1,4}\)|（\d{1,2}）|\(\d{1,2}\)|【\d{1,2}】|[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳])"
 )
-# 笔记 callout：`> [!类型] 标题`。十种类型见 `规范/04_习题PDF格式.md`。
+# 笔记 callout：`> [!类型] 标题`。类型见 `规范/04_习题PDF格式.md`。
 CALLOUT_TAG_RE = re.compile(r"^>\s*\[!([^\]]+)\]\s*(.*)$")
-CALLOUT_ALIASES = {"命题": "定理"}
+# 模型也常把「例」写成 `[!例]`；按 `例子` 排，不另立一种块。
+CALLOUT_ALIASES = {"命题": "定理", "例": "例子"}
 CALLOUT_PREFIX = {
     "定义": "定义：", "定理": "定理：", "公式": "公式：",
     "例子": "例子：", "情景": "情景：", "注意": "注意：", "问题": "问题：",
@@ -80,6 +81,10 @@ CALLOUT_SLOTS = {
     "章首": ("z", "chapter-box", "ti-z"),
     "定义": ("a", "note-box", "ti-a"),
     "定理": ("b", "note-box", "ti-b"),
+    # 引理 / 推论与定理同一种蓝框（2026-12-09 P0）；标题照写「引理 4.1.2 …」，
+    # 不再补「引理：」前缀，避免「引理：引理 4.1.2」。
+    "引理": ("b", "note-box", "ti-b"),
+    "推论": ("b", "note-box", "ti-b"),
     "公式": ("f", "formula-box", "ti-f"),
     "情景": ("g", "note-box", "ti-g"),
     "注意": ("d", "note-box", "ti-d"),
@@ -105,6 +110,8 @@ SOURCE_DIR = ""
 MEDIA_DIR = ""
 # 设成 `<输出>.warn` 后，warn() 同时写进这个文件（Host 读它给模型看）。
 WARN_PATH = ""
+# 设成 `<输出>.err` 后，编译失败的分支把报错写进这个文件（Host 读它给模型看）。
+ERR_PATH = ""
 
 RULE_LINES = ("---", "***", "___")
 PAGEBREAK_LINES = ("\\newpage", "<!-- pagebreak -->")
@@ -138,6 +145,21 @@ def warn(message):
     if WARN_PATH:
         try:
             with open(WARN_PATH, "a", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+        except OSError:
+            pass
+
+
+def write_error(message):
+    """编译失败的报错写进 `<输出>.err` sidecar（Host 读它回报给模型）。
+
+    Host 用 `stdio: 'ignore'` 起 Python，stderr 拿不到；没有这个文件，Typst 的
+    原话只会留在被删掉的 `.work` 里（2026-12-09 P0）。
+    """
+    text = str(message).strip() or "转换器失败（没有错误信息）"
+    if ERR_PATH:
+        try:
+            with open(ERR_PATH, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text + "\n")
         except OSError:
             pass
@@ -999,11 +1021,12 @@ def callout_typst(kind, title, body_lines, line_number, plain=False, layout="art
     body = band_paragraphs(body)
     prefix = CALLOUT_PREFIX.get(kind, "")
     label = (prefix + title) if (prefix and title) else (title or kind)
-    # 书签分级（规范 §4）：章首 level 1、其余 level 2 —— Typst 的 outline 只按
-    # 标题级别嵌套，所以不能像原来那样全用同一颗 level 5 标题（那样是扁平的）。
+    # 书签分级（规范 04 §10.6）：章首 1、参考/辅助层 2、留白层 3。
+    # Typst 的 outline 只按标题级别嵌套；LaTeX 侧从 0 起（章首 0、框 1、留白 2），
+    # 两边语义一致、只是编号起点差一。
     # `place(hide[…])` 让这颗标题不进版面、却仍参与书签：直接 hide 会留出空行，
     # 用 show 规则隐藏整级又会误伤真实的 `##` 标题。
-    level = 1 if kind == "章首" else 2
+    level = 1 if kind == "章首" else (3 if kind in CALLOUT_PROOF or kind in CALLOUT_PLAIN else 2)
     bookmark = ('\n#place(hide[#heading(level: %d, outlined: true, bookmarked: true, '
                 'numbering: none)[%s]])') % (level, text_block(label, line_number, plain))
     if kind not in CALLOUT_SLOTS and kind not in CALLOUT_PROOF and kind not in CALLOUT_PLAIN:
@@ -1349,6 +1372,7 @@ def render(src, out_path, title):
 
 
 def main(argv):
+    global ERR_PATH
     if len(argv) < 3:
         print(USAGE, file=sys.stderr)
         return 2
@@ -1360,9 +1384,19 @@ def main(argv):
         title = ""
     else:
         title = os.path.splitext(os.path.basename(src))[0]
-    if not os.path.isfile(src):
-        raise SystemExit("找不到输入文件：%s" % src)
-    render(src, out, title)
+    # 上一次失败留下的 `.err` 不能当成这一次的报错；先删，再在失败分支重写。
+    ERR_PATH = os.path.abspath(out) + ".err"
+    try:
+        os.remove(ERR_PATH)
+    except OSError:
+        pass
+    try:
+        if not os.path.isfile(src):
+            raise SystemExit("找不到输入文件：%s" % src)
+        render(src, out, title)
+    except (SystemExit, Exception) as error:
+        write_error(error)
+        raise
     print(out)
     return 0
 

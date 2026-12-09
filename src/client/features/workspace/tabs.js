@@ -1,0 +1,225 @@
+/**
+ * The workspace tab strip and the view switch.
+ *
+ * 1.2 keeps the single-column reader exactly as it was and adds two pieces of
+ * chrome below its top bar: one tab per open document of this chapter (the
+ * chapter PDF, produced PDFs) and a `视图` button that will switch to the split
+ * layout in 1.3. The tab strip reads the per-chapter layout from
+ * `features/workspace/layout.js`; page, zoom and scroll stay with the reader
+ * that is showing the document.
+ * @module dsh-pdf-workbench/client/features/workspace/tabs
+ */
+
+import { chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace } from './layout.js'
+import { KitButton } from '../../shared/kit.js'
+import { format, useT } from '../../shared/locale.js'
+import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
+
+    /**
+     * One chapter's layout, re-read whenever any part of the workspace changes.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {object} the chapter layout (the empty chapter when unknown).
+     */
+    function useChapterLayout(bookId, code) {
+      const key = layoutKey(bookId, code)
+      const [chapter, setChapter] = useState(() => chapterLayout(getWorkspace(), key))
+      useEffect(() => {
+        setChapter(chapterLayout(getWorkspace(), key))
+        return subscribeWorkspace(next => setChapter(chapterLayout(next, key)))
+      }, [key])
+      return chapter
+    }
+
+    /**
+     * The name a tab shows. The chapter tab is the chapter title; a produced PDF
+     * drops its extension; the rest use the reader's own words for them.
+     * @param {{ kind: string, name?: string }} tab - the tab.
+     * @param {string} title - the chapter title.
+     * @returns {string} the label.
+     */
+    function tabLabel(tab, title) {
+      if (tab.kind === 'reader') return title === '' ? format('pdfLabel') : title
+      if (tab.kind === 'translated') return format('translatedLabel')
+      if (tab.kind === 'blank') return format('blankTitle')
+      if (tab.kind === 'chat') return tab.name ?? ''
+      return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.pdf$/iu, '')
+    }
+
+    /**
+     * The tab strip under the reader's top bar: one entry per open document of
+     * the focused pane, with the active one lit. Clicking a tab opens that
+     * document; `×` closes it. Closing the last tab leaves the reader.
+     * @param {{
+     *   bookId: string, code: string, title: string, bookTitle: string,
+     *   name: string, variant: string, page: number,
+     *   onOpen: Function, onCloseReader: Function,
+     * }} props - the open document and the reader's verbs.
+     * @returns {import('react').ReactElement} the strip.
+     */
+    function WorkspaceTabs(props) {
+      useT()
+      const chapter = useChapterLayout(props.bookId, props.code)
+      const key = layoutKey(props.bookId, props.code)
+      const paneIndex = chapter.focus === 1 ? 1 : 0
+      const pane = chapter.panes[paneIndex]
+      // Pages of documents the reader is not showing right now. This is the
+      // pane's own memory (the contract keeps pages out of the layout), so a
+      // switch back lands where it was read; unset documents fall back to the
+      // chapter's stored page. The chapter is part of the key: one reader tab
+      // id must not carry c04's page into c05.
+      const pages = useRef(new Map())
+      const documentTab = layoutTabOfDocument({ name: props.name, variant: props.variant })
+      const documentId = layoutTabId(documentTab)
+      const pageKey = tab => `${props.bookId}|${props.code}|${layoutTabId(tab)}`
+      // Keep the open document in the strip. A restored reader or a jump from
+      // the right column also opens a document without touching the tabs, so
+      // the strip follows the reader instead of the other way round.
+      useEffect(() => {
+        if (key === '') return
+        dispatchWorkspace({ type: 'openTab', chapter: key, pane: paneIndex, tab: documentTab })
+      }, [key, paneIndex, documentTab.kind, documentTab.name])
+      const base = {
+        bookId: props.bookId,
+        code: props.code,
+        title: props.title,
+        bookTitle: props.bookTitle,
+      }
+      // Rebuild the callbacks when the chapter or the open document changes,
+      // not on every render: the strip is a child of the scrolling reader.
+      const identity = `${props.bookId}|${props.code}|${props.title}|${props.bookTitle}`
+      const activate = useCallback(index => {
+        if (index === pane.active) return
+        const tab = pane.tabs[index]
+        if (tab === undefined) return
+        const target = layoutTabTarget(tab, base)
+        if (target === null) return
+        // Light the tab before the reader swaps documents, so the strip does
+        // not show the old tab while the new one loads.
+        dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
+        pages.current.set(pageKey(documentTab), props.page)
+        const saved = pages.current.get(pageKey(tab))
+        if (typeof saved === 'number' && saved > 0) target.page = saved
+        props.onOpen(target)
+      }, [identity, key, paneIndex, documentId, pane, props.page])
+      const close = useCallback((event, index) => {
+        if (event !== null && event !== undefined && typeof event.stopPropagation === 'function') event.stopPropagation()
+        const tab = pane.tabs[index]
+        if (tab === undefined) return
+        const wasActive = index === pane.active
+        if (wasActive) pages.current.delete(pageKey(tab))
+        dispatchWorkspace({ type: 'closeTab', chapter: key, pane: paneIndex, index })
+        if (!wasActive) return
+        // The reducer already picked the neighbour; open whatever is lit now.
+        const after = chapterLayout(getWorkspace(), key)
+        const nextPane = after.panes[paneIndex]
+        const nextTab = nextPane.tabs[nextPane.active]
+        if (nextTab === undefined) {
+          if (typeof props.onCloseReader === 'function') props.onCloseReader()
+          return
+        }
+        const target = layoutTabTarget(nextTab, base)
+        if (target === null) {
+          // A kind this slice cannot show (blank/chat are P1/P3): leaving the
+          // closed document on screen would lie about the strip, so leave the
+          // reader instead.
+          if (typeof props.onCloseReader === 'function') props.onCloseReader()
+          return
+        }
+        const saved = pages.current.get(pageKey(nextTab))
+        if (typeof saved === 'number' && saved > 0) target.page = saved
+        props.onOpen(target)
+      }, [identity, key, pane, paneIndex])
+      if (pane.tabs.length === 0) return null
+      return h('div', { className: 'md-workspace-tabs', role: 'tablist', 'aria-label': format('workspaceTabs') },
+        pane.tabs.map((tab, index) => {
+          const label = tabLabel(tab, props.title)
+          const active = index === pane.active
+          return h('div', { key: layoutTabId(tab), className: 'md-workspace-tab', 'data-on': active ? 'true' : 'false' },
+            h('button', {
+              type: 'button',
+              role: 'tab',
+              className: 'md-workspace-tab-label',
+              title: label,
+              'aria-selected': active ? 'true' : 'false',
+              'data-on': active ? 'true' : 'false',
+              onClick: () => activate(index),
+            }, label),
+            h('button', {
+              type: 'button',
+              className: 'md-workspace-tab-close',
+              title: format('workspaceTabClose'),
+              'aria-label': `${format('workspaceTabClose')}：${label}`,
+              onClick: event => close(event, index),
+            }, '×'))
+        }))
+    }
+
+    /**
+     * The `视图` button: a placeholder for the P1 layout switch. The single
+     * layout is the current one; split arrives with 1.3, so it is shown disabled
+     * with the reason in its title instead of pretending to work.
+     * @returns {import('react').ReactElement} the button and its menu.
+     */
+    function ViewMenu() {
+      useT()
+      const [open, setOpen] = useState(false)
+      useEffect(() => {
+        if (!open) return undefined
+        const onPointerDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-view-control') !== null) return
+          setOpen(false)
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [open])
+      return h('span', { className: 'md-view-control' },
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-ghost md-view-toggle',
+          title: format('workspaceView'),
+          'aria-label': format('workspaceView'),
+          'aria-haspopup': 'menu',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => setOpen(value => !value),
+        }, format('workspaceView')),
+        open
+          ? h('div', { className: 'md-view-menu', role: 'menu', 'aria-label': format('workspaceView') },
+            h('button', {
+              type: 'button',
+              className: 'md-view-row',
+              role: 'menuitemradio',
+              'aria-checked': 'true',
+              'data-active': 'true',
+              onClick: () => setOpen(false),
+            }, format('workspaceViewSingle')),
+            h('button', {
+              type: 'button',
+              className: 'md-view-row',
+              role: 'menuitemradio',
+              'aria-checked': 'false',
+              'data-disabled': 'true',
+              title: format('workspaceViewSplitHint'),
+              disabled: true,
+            }, format('workspaceViewSplit')))
+          : null)
+    }
+
+export {
+  useChapterLayout,
+  tabLabel,
+  WorkspaceTabs,
+  ViewMenu,
+}

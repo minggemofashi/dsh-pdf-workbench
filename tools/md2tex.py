@@ -10,6 +10,8 @@ import sys
 SRC = ""
 # 设成 `<输出>.warn` 后，warn() 同时写进这个文件（Host 读它给模型看）。
 WARN_PATH = ""
+# 设成 `<输出>.err` 后，编译失败的分支把报错写进这个文件（Host 读它给模型看）。
+ERR_PATH = ""
 BOOK = "中国剩余定理"
 OUT = os.path.join("samples", "分片", BOOK)
 WORK = os.path.join("build", "tex")
@@ -60,6 +62,11 @@ CALLOUT_PREAMBLE = r"""
 \definecolor{bgA}{RGB}{243,244,246}
 \definecolor{barA}{RGB}{130,135,145}
 \definecolor{tiA}{RGB}{40,48,64}
+% 未知 callout 的标题用 dk（副字灰）；定理/公式前的分割线用 ln（线灰）。读版模板
+% 没有这两个颜色，callout 层补上，否则 article 布局会在 warning 后编译失败
+% （2026-12-09 P0 回归取证：`[!未知]` 报 dk，`[!定理]` 前的分割线报 ln）。
+\definecolor{dk}{RGB}{90,90,90}
+\definecolor{ln}{RGB}{175,175,175}
 \definecolor{bgB}{RGB}{228,237,251}
 \definecolor{barB}{RGB}{28,52,94}
 \definecolor{tiB}{RGB}{28,52,94}
@@ -270,6 +277,21 @@ def warn(message):
     if WARN_PATH:
         try:
             with open(WARN_PATH, "a", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+        except OSError:
+            pass
+
+
+def write_error(message):
+    """编译失败的报错写进 `<输出>.err` sidecar（Host 读它回报给模型）。
+
+    和 warn 同一条通道：Host 用 `stdio: 'ignore'` 起 Python，stderr 拿不到；
+    没有这个文件，Typst/XeLaTeX 的原话只会留在被删掉的 `.work` 里。
+    """
+    text = str(message).strip() or "转换器失败（没有错误信息）"
+    if ERR_PATH:
+        try:
+            with open(ERR_PATH, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(text + "\n")
         except OSError:
             pass
@@ -488,14 +510,20 @@ def normalize_math_delimiters(text):
 
 
 # ------------------------------------------------------------ 笔记 callout
-# `> [!类型] 标题` + 若干 `> …` 行。十种类型见 `规范/04_习题PDF格式.md`。
+# `> [!类型] 标题` + 若干 `> …` 行。类型见 `规范/04_习题PDF格式.md`。
 CALLOUT_TAG_RE = re.compile(r"^>\s*\[!([^\]]+)\]\s*(.*)$")
-# 旧样例里写的是「命题」；它是定理的一种写法，不是第十一种块。
-CALLOUT_ALIASES = {"命题": "定理"}
+# 旧样例里写的是「命题」；它是定理的一种写法；「例」是「例子」的简写。
+# 两类都映射到既有块，不另立新框。
+# 模型也常把「例」写成 `[!例]`；按 `例子` 排，不另立一种块。
+CALLOUT_ALIASES = {"命题": "定理", "例": "例子"}
 CALLOUT_SLOTS = {
     "章首": ("boxZ", "tiZ", 0),
     "定义": ("boxA", "tiA", 1),
     "定理": ("boxB", "tiB", 1),
+    # 引理 / 推论与定理同一种蓝框（2026-12-09 P0）；标题照写「引理 4.1.2 …」，
+    # 不再补「引理：」前缀，避免「引理：引理 4.1.2」。
+    "引理": ("boxB", "tiB", 1),
+    "推论": ("boxB", "tiB", 1),
     "公式": ("boxF", "tiF", 1),
     "情景": ("boxG", "tiG", 1),
     "注意": ("boxD", "tiD", 1),
@@ -647,8 +675,37 @@ def callout_body(lines, layout):
 
 def title_text(text):
     """Callout title as LaTeX. ctex drops the space between two CJK characters
-    (「第二章结构」), so spaces become control spaces — same trick as 题头。"""
-    return inline(text).replace(" ", "\\ ")
+    (「第二章结构」), so prose spaces become control spaces — same trick as 题头。
+
+    Math is stashed first: a space inside `$U(-\\sqrt k,\\sqrt k)$` is already
+    insignificant, and rewriting it turned `\\sqrt k` into `\\sqrt\\ k`, which
+    xelatex rejects with `Missing { inserted`（2026-12-09 真机，第七章导读：
+    同一串放在正文里没事，因为正文不走这条空格改写）。
+    """
+    pieces = []
+
+    def stash(match):
+        pieces.append(match.group(0))
+        return "\x03%d\x03" % (len(pieces) - 1)
+
+    masked = MATH.sub(stash, text)
+    rendered = inline(masked).replace(" ", "\\ ")
+    for index, raw in enumerate(pieces):
+        rendered = rendered.replace("\x03%d\x03" % index, raw)
+    return rendered
+
+
+def bookmark_level(kind):
+    """书签层级（规范 04 §10.6）：章首 0、参考/辅助层 1、留白层 2。
+
+    与 Typst 侧的三级一致（那边用 heading level 1/2/3，LaTeX 少一级从 0 起）。
+    证明 / 推导也算留白层：书签是「陈述页」的回声，盖在它所服务的块下面。
+    """
+    if kind == "章首":
+        return 0
+    if kind in CALLOUT_PROOF or kind in CALLOUT_PLAIN:
+        return 2
+    return 1
 
 
 def callout(kind, title, body_lines, layout):
@@ -666,7 +723,7 @@ def callout(kind, title, body_lines, layout):
     heading = (prefix + title) if (prefix and title) else title
     label = heading if heading else kind
     bookmark = "\\pdfbookmark[%d]{\\texorpdfstring{%s}{%s}}{bkmk%d}\n" % (
-        1, inline(label), plain_text(label) or kind, sequence)
+        bookmark_level(kind), inline(label), plain_text(label) or kind, sequence)
     body = callout_body(body_lines, layout)
     if kind not in CALLOUT_SLOTS and kind not in CALLOUT_PROOF and kind not in CALLOUT_PLAIN:
         # 未知类型不静默：打 warning，按普通段落排，标题保留（P10）。
@@ -1115,26 +1172,36 @@ if __name__ == "__main__":
             title = ""
         else:
             title = os.path.splitext(os.path.basename(src))[0]
-        with open(src, encoding="utf-8-sig") as handle:
-            lines = sanitize_display_math(handle.read()).split("\n")
-        # The work dir sits next to the output, not in the system temp: a
-        # confined Host may not be able to write a fresh temp directory, and a
-        # media copy failure used to make every image fall back to its caption.
-        work = os.path.abspath(out) + ".work"
-        os.makedirs(work, exist_ok=True)
-        WARN_PATH = os.path.abspath(out) + ".warn"
+        # 上一次失败留下的 `.err` 不能当成这一次的报错；先删，再在失败分支重写。
+        ERR_PATH = os.path.abspath(out) + ".err"
         try:
-            open(WARN_PATH, "w", encoding="utf-8").close()
+            os.remove(ERR_PATH)
         except OSError:
-            WARN_PATH = ""
-        SOURCE_DIR = os.path.dirname(os.path.abspath(src))
-        MEDIA_DIR = work
-        tex = os.path.join(work, "doc.tex")
-        body = convert(lines, title, layout="handout" if layout == "handout" else "article")
-        if layout == "handout":
-            body = handout_title(os.path.splitext(os.path.basename(out))[0]) + body
-        write_tex(tex, body, "handout" if layout == "handout" else "article")
-        compile_tex(tex, out)
-        print(out)
+            pass
+        try:
+            with open(src, encoding="utf-8-sig") as handle:
+                lines = sanitize_display_math(handle.read()).split("\n")
+            # The work dir sits next to the output, not in the system temp: a
+            # confined Host may not be able to write a fresh temp directory, and a
+            # media copy failure used to make every image fall back to its caption.
+            work = os.path.abspath(out) + ".work"
+            os.makedirs(work, exist_ok=True)
+            WARN_PATH = os.path.abspath(out) + ".warn"
+            try:
+                open(WARN_PATH, "w", encoding="utf-8").close()
+            except OSError:
+                WARN_PATH = ""
+            SOURCE_DIR = os.path.dirname(os.path.abspath(src))
+            MEDIA_DIR = work
+            tex = os.path.join(work, "doc.tex")
+            body = convert(lines, title, layout="handout" if layout == "handout" else "article")
+            if layout == "handout":
+                body = handout_title(os.path.splitext(os.path.basename(out))[0]) + body
+            write_tex(tex, body, "handout" if layout == "handout" else "article")
+            compile_tex(tex, out)
+            print(out)
+        except (SystemExit, Exception) as error:
+            write_error(error)
+            raise
     else:
         main()

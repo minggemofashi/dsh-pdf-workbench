@@ -47,7 +47,9 @@ try {
   ok('a product records its creating session', first !== null && first.sessionId === 'sess-owner' && first.mode === 'extract', first)
   const stored = await readProducts(libraryDir, '书', 'c01')
   ok('the record is readable by stem', stored.products['产物甲'] !== undefined)
-  ok('the file is the documented shape', (await readFile(productsFile(libraryDir, '书', 'c01'), 'utf8')).includes('"format": 1'))
+  const file = JSON.parse(await readFile(productsFile(libraryDir, '书', 'c01'), 'utf8'))
+  ok('the file is the documented shape', file.format === 2 && file.products['产物甲'].id === '书|c01|产物甲', file)
+  ok('the record carries its source', file.products['产物甲'].source.sessionId === 'sess-owner', file.products['产物甲'])
 
   const created = stored.products['产物甲'].createdAt
   const rewritten = await recordProduct(libraryDir, '书', 'c01', {

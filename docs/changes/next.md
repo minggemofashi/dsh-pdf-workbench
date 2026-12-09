@@ -543,15 +543,184 @@
 - 用户可见：阅读器里的「＋ 白纸」现在真的会新建并打开白纸，不再提示 `page is not defined`。
 - **CHANGELOG 草稿**：修复阅读器「新建白纸」报 `page is not defined`、纸建了却不打开的问题。
 
+## T-20261209-18 · 导读/笔记：callout 标题能写公式了；编译错误报到 md 行；试排不再覆盖暂存稿
+
+- 入口：`tools/md2tex.py`（`title_text()`）；`src/host/article-tool.js`（`calloutLine()`、`locateErrorBlock()`、`firstTexError()`、试排暂存路径）；`test/article-exercise-default.test.mjs`、`test/notes-callout.test.mjs`
+- 原因（2026-12-09 16:10–16:50 真机，概率论第七章导读/笔记；用户反馈 41 分钟里约 25 分钟耗在这两处）：
+  - **P0 标题里的数学被空格改写弄坏**：`title_text()` 为保住 CJK 之间的空格，把标题里**所有**空格换成 `\ `；`[!例子] 命题 7.4.3 在 $U(-\sqrt k,\sqrt k)$ 列上` 因此变成 `$U(-\sqrt\ k,\sqrt\ k)$`，xelatex 报 `! Missing { inserted. <to be read again> \`。同一串放在正文里没事，因为正文走 `inline()`，不走这条改写。复现日志：`l.156 ... $U(-\sqrt\ k,...`。
+  - **P0 报错不带位置**：`firstTexError()` 只取 `!` 后 3 行；TeX 把 `l.156` 放在 `<to be read again>` 和它的续行之后（第 4 行），所以永远读不到行号。作者把 2.6 万字切块重排 7 次才定位到块。
+  - **P1 试排稿会覆盖正式暂存稿**：`dry_run` 与正式排版共用 `stageMd`，`reuse_last` 又优先读它。现场：16:14 用同一标题试排 298 字章首 → 16:18 `reuse_last` 把片段当整篇导读发布；叠加 A1 返回值校验失败（模型看不到「文件：」行），误判被放大。
+  - **A1/A2 已在 `00428b0` 修好，但当前 DSH 进程 10:33 启动、早于 11:12 的提交**：真机仍在跑旧代码，工具定义在会话创建时装配；重启 DSH + 新会话后才会加载 `blocks` 的 `level`/`additionalProperties: true`。
+- 改动：
+  - `title_text()` 先把 `$…$` 占位，`inline()` 与「空格→`\ `」只作用于正文，最后还原数学；加粗里套公式、①–⑳ 等既有路径不变。
+  - `firstTexError()` 扫 `!` 后 30 行找 `l.<N>`，带回 `doc.tex` 行号与出错行两半拼出的原文；`locateErrorBlock()` 由该行回找最近的 `\pdfbookmark` 得第几块，`calloutLine()` 由块序数数出 md 里第几条 `> [!…]`。报错形如「doc.tex 第 156 行；第 4 块「…」；md 第 47 行」+「出错行：…」。`include` 拼接的正文不报 md 行（行号不属于任何分节文件），改报块并提示重回分节 md。
+  - `dry_run` 改走 `<title>.trial.md` / `.trial.pdf`，**不写** `stageMd`，也不进 `lastTitle`；成功后删试排稿，失败时保留供查看，但报错明确「不会被 reuse_last 发布」。正式稿发布后顺手清掉同名试排文件。
+  - 工具描述、`dry_run` 结果文案同步：发布要把正文再传一次；`reuse_last` 明确「试排稿不会被复用」。
+- 契约：`/pdfdesk/*` 路由、存储键、locale 结构、工具名、入参 schema 均未动；`article_pdf` 的 `dry_run` 语义按用户 2026-12-09 选 A 收窄（试排不再可发布）；`blocks` 输出 schema 沿用 `00428b0` 的 `level` + `additionalProperties: true`。
+- 验证：
+  - 真编译：`python math-desk\tools\md2tex.py .dsh-scratch\probe-title.md <out>`（`MATH_DESK_LAYOUT=handout`）→ 退出码 0；修复前同一输入退出码 1、`! Missing { inserted`、`l.156` 指向 `$U(-\sqrt\ k,...`；修复后 `\sqrt k` 原样进 tex。
+  - `python -m py_compile tools\md2tex.py tools\md2typst.py` → 0；`node --check src\host\article-tool.js` → 0。
+  - `node test\article-exercise-default.test.mjs` → 0（**36** 条：新增「schema 声明 level 且块对象开放」「失败报 md 第 6 行/第 2 块/出错行」「试排不覆盖暂存稿」「reuse_last 不发布试排稿」）。
+  - `node test\notes-callout.test.mjs` → 0（**82** 条：标题数学先占位后还原；T-21 同步了别名/书签断言）。
+  - `node scripts\arch-snapshot.mjs` → 0（113/1454/1452/51/97）；`node scripts\check-routes.mjs` → 0；`node test\shelf-tree.test.mjs` → 0（68）；`node test\tools.test.mjs` → 0（13）；`node test\chapter-index.test.mjs` → 0（10）；`node test\client-build.test.mjs` → 0（16）；`node --check client.js/index.js/src\host\*.js/src\host\routes\*.js` 全 0。
+- 风险/未覆盖：
+  - **同批落地**：本条与 T-19–T-22 同一工作树、同一个提交；T-21 已同步 callout 别名/书签断言，`notes-callout` 82 条、`article-exercise-default` 36 条当前全 0。ci 审阅时按 `next.md` 的五条分别对照 diff。
+  - **真机必须重启 DSH**（Host 模块与工具 schema 在进程启动时装配），再开新会话；不重启会继续看到旧报错。A1/A2 的修复不依赖新会话之外的状态，但旧进程不会热更新。
+  - 试排稿不再可发布：试排通过后要发布必须再传一次正文；这是用户选的 A 方案，用一次重发换掉「片段覆盖整篇」。
+  - md 行号按「第 N 条 `> [!…]`」映射；模型若把 callout 写在行首空格后（转换器本来也不认），映射退回只报块和 doc.tex 行。
+  - 未做：`<!-- … -->` 多行注释屏蔽（转换器不支持，二分请改按内容切块）；`## 全章缺口清单` 自动不编号（规范已要求用块）。
+- 用户可见：导读/笔记的 callout 标题里可以写公式；排版失败时直接指出第几块、md 第几行和出错的那一行；试排不会再悄悄覆盖已发布或已暂存的稿子。
+- **CHANGELOG 草稿**：修复导读/笔记里「callout 标题含公式导致排版失败」和「编译报错不指位置」；试排不再覆盖正式稿，试排后发布需重新提交正文。
+
+## T-20261209-19 · P2 2.1：产物目录改为 `ProductRecord` + 三种旧来源只读适配
+
+- 入口（文件 + 函数）：
+  - `src/host/stores/products.js`：`PRODUCTS_FORMAT`（1→2）、`upsertProduct` / `removeProduct`（唯一写入口）、`readProductRecords`（新读法）、`readProducts`（旧扁平投影，2.2 后删）、`toProductRecord`（唯一适配点）、`adaptLegacyProducts` / `adaptDirectoryFiles` / `adaptTracedProducts`（三种旧来源）、`productInkKey` / `legacyProductInkKeys`；`recordProduct` / `forgetProduct` 保留为兼容 shim（签名与返回值不变）。
+  - `src/host/stores/registry.js`：products 行的 `format` 改写为 format 2 的描述。
+  - `test/stores.test.mjs`：新增 products 段；`test/products.test.mjs`：format 断言 1→2，并加 id / source 断言。
+- 原因：P0 契约 §3.2 冻结 `ProductRecord`（id / stem / book / code / files / source / createdAt / updatedAt），P2 2.1 要求一个写入口 + 旧数据适配。本轮不做 UI、文件页签与笔迹迁移（2.2 / 2.3）。
+- 行为：
+  - 磁盘：`<库根>/.pdfdesk/products/<书>/<章>.json` 路径与文件名不变，`format: 2`，每个 stem 一条 `ProductRecord`；原子写（临时文件 + rename），坏文件读空，超过 500 条按 `updatedAt` 保留最新。
+  - `id = book|code|stem` 每次读写重算（`|` 不是合法文件名字符，三部分都进不来），不信任磁盘上的 id；`files[].kind` 只取契约词汇 `md` / `pdf` / `image` / `office`，其余扩展名丢弃。
+  - `upsertProduct`：重复 upsert 保留首个写者的 `source.sessionId` 与 `createdAt`，只推进 `updatedAt`；传了 `files` 才替换文件表，没传就保留——发布方只知道来由时不会抹掉别的扫描记录的格式。空 session 的记录照旧拒绝（这条 store 只记「谁发布的」）。
+  - 旧数据：format 1（`{ sessionId, title, mode, createdAt, updatedAt }`）在**读**时适配成 `ProductRecord`（`files: []`，因为旧文件不知道格式），**不写回、不迁移文件**；`readProducts` 再把记录投影回旧的扁平行，所以 artifacts 路由、客户端来源分组、`traceAndRecord` 在 2.1 里行为零变化。2.1 写出的记录 `files` 也是空的（发布方只报来由、不报文件表），2.2 由目录扫描补齐——目录始终是权威，`files` 只是快照。
+  - 三个适配器都不落盘：目录扫描按 stem 折叠（`<stem>.md` + `<stem>.pdf` 是同一个产物，`.png` / `.docx` 各算一个，`tex` 等构建中间物丢弃；没有来源，时间取文件 mtime 的最小/最大）；trace 行只映射成记录（trace 从此只读，2.2 收口落盘）。
+  - 笔迹键：`productInkKey(record, page)` → `product:<id>:<page>`；`legacyProductInkKeys` 给出 v1.8.0–P1 的旧键 `pdfdesk:<annots|masks|history>:<书>:<章>:<页>:doc:<stem>`（只读说明）；更早写在 `书:章:页` 上的产物笔迹无法归因到某个产物，留在原处不迁移。
+- 契约影响：`.pdfdesk/products` 的 sidecar schema 1→2（受保护存储结构，按 P0 契约 §3.2 与用户批准的 P0→P2 执行）；路径、文件名未变。`recordProduct` / `forgetProduct` 的调用点（`article-tool.js`、`routes/trash.js`、`trace-products.js`）一行未改；`/pdfdesk/*` 路由、locale 键、localStorage 键、客户端文件、`article-tool` 发布流程均未动。
+  - **契约偏差（需 lead / 用户知悉）**：`ProductRecord` 上多留一个可选 `title`（发布会话标题的显示缓存）。当前客户端的来源分组头读 `record.title`（`src/client/features/artifacts/artifacts.js:427`，经 `readProducts` 投影），不保留会让 2.1 立刻显示「来源未命名」。P3 `SessionRecord` 接管标题、2.3 改接线后删除该字段。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node --check src\host\stores\products.js` → 0；`src\host\*.js` + `src\host\routes\*.js` + `src\host\stores\*.js` + `src\host\domain\*.js` 逐个 `node --check` → 0；`node --check index.js` → 0。
+  - `node test\stores.test.mjs` → 0（**104** checks；本轮新增 45 条：三种旧产物 md+pdf / png / office、同名 stem（md+pdf 折叠、同 stem 跨章不同 id）、缺文件、坏 JSON、重复 upsert、format 1 只读适配、ink key 与旧键、按 id 删除、适配器不落盘、磁盘 id 重算、不可识别文件丢弃）。
+  - `node test\products.test.mjs` → 0（**27**；format 断言改 2，新增 id / source 断言）；`node test\trace-products.test.mjs` → 0（12）；`node test\book-rename.test.mjs` → 0（33）；`node test\chapter-index.test.mjs` → 0（10）。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=113 source=modules zh=1460 en=1458 localStorage=52 endpoints=97）。注意：本轮第一次跑时它是 1，diff 只有并行 P1 单元的 `workspaceTabs` / `workspaceView*` locale 键与 `pdfdesk:workspace` localStorage 键；随后该单元自己 `--write` 更新了 `test/arch/snapshot.json`（zh 1454→1460、localStorage 51→52），本单元没改 locale / localStorage / 路由，也没动该快照文件。
+- 风险 / 未覆盖：
+  - **降级**：format 2 文件被旧版插件读到时，旧 `sanitizeRecord` 找不到顶层 `sessionId` 会丢掉整条记录——产物仍能由目录扫描列出，但「来源」显示为未记录，直到再 trace 一次；磁盘文件不动。回退 revert 本 commit 即可，不需要恢复备份。
+  - format 1 文件只在**被写**时才升级（`article_pdf` 发布 / trace 回填 / 删除）；纯只读场景永远原样。
+  - 未做（属 2.2 / 2.3 / 2.4）：没把 `article-tool.js` 的 `recordProduct` 换 `upsertProduct`、没让 `traceAndRecord` 停止落盘、没让 artifacts 路由与客户端改读 `readProductRecords`、没做产物笔迹从旧键的读取或迁移、没动备份。
+  - 未覆盖：真机上「旧库（format 1）打开产物区」的目视确认；`files` 与磁盘的实时一致性（目录是权威，`files` 是快照，2.2 落「目录只校验」）。
+- 回退：本单元独立 commit，`git revert` 即回到 format 1 读法（新写出的 format 2 文件见上「降级」）；没有文件迁移、没有删除、没有重命名。
+- 用户可感知：无变化（本轮只换存储层与读法；产物列表、来源分组、追溯、删除与之前一致）。
+- **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：产物目录改为结构化记录 `ProductRecord`（`book|code|stem`），旧 products 文件只读适配，产物笔迹键统一为 `product:<id>:<page>`。
+
+## T-20261209-20 · P1 1.1 + 1.2：`WorkspaceLayout` store、100% tab 条与「视图」占位
+
+- 入口（文件 + 函数）：
+  - 新增 `src/client/features/workspace/layout.js`：纯函数 `clampRatio`（:42）、`layoutKey`（:55）、`validTab`（:67）、`layoutTabOfDocument`（:96）、`layoutTabTarget`（:113）、`readLayout`（:218 校验）、`readWorkspaceStorage`（:250，含旧 `blankSplit` 一次性种子）、`chapterLayout`（:286）、`reduceWorkspace`（:304，六个动作）、`getWorkspace` / `subscribeWorkspace` / `dispatchWorkspace`（:382 / :392 / :403，唯一写入口）、`resetWorkspace`（:424，仅测试）。
+  - 新增 `src/client/features/workspace/tabs.js`：`useChapterLayout`（:24）、`tabLabel`（:41）、`WorkspaceTabs`（:60，tab 条）、`ViewMenu`（:164，视图占位）。
+  - `src/client/shared/storage-keys.js:19` 新增 `WORKSPACE_LAYOUT_KEY = 'pdfdesk:workspace'`（注意与既有 `WORKSPACE_STORAGE = 'pdfdesk:workspace:'` 不是同一个键）。
+  - `src/client/shared/locale.js:177-182`（zh）/ `:1639-1644`（en）新增 6 个键：`workspaceTabs`、`workspaceTabClose`、`workspaceView`、`workspaceViewSingle`、`workspaceViewSplit`、`workspaceViewSplitHint`。
+  - `src/client/features/reader/reader.js:112/115/127/137`（rail 顶距把 tab 条高度算进去）、`:3223`（把 `props.viewMenu` 放进顶栏「工具」右侧）、`:3235-3237`（顶栏下方渲染 `md-workspace-tabrow`）。
+  - `src/client/app/panes/reader.js:8/63-75/88-89`：把 `WorkspaceTabs`（书/章/当前文档/翻页目标/打开与关闭回调）和 `ViewMenu` 交给 `ReaderView`。
+  - `src/client/features/reader/panel.js:523-527`：视图菜单打开时吃掉 Esc（否则窗口级捕获的 `closeReader` 会先把整个阅读器关掉）；沿用 `.md-session-menu` / `.md-reader-subbar` 的既有放行规则。
+  - `src/client/features/settings/prefs.js:17/603-609`：`isPortableSetting()` 排除 `pdfdesk:workspace`，让布局不随「设置」进备份/迁移包（方案 §7「不进书库、不进备份、不进迁移包」）。这是 1.1 的存储边界，不是顺手改。
+  - `src/client/app/theme.js:882-903`（tab 条与视图菜单样式）、`:930-936`（≤900px 容器隐藏视图按钮，与「窄面板强制 100%」同一条线；≤740px 仍沿现有规则隐藏首页/适应/比例）。
+  - 新增 `test/workspace-layout.test.mjs`（75 条：schema、六个 reducer 动作、坏数据校验、存储读写、订阅/去重写、6 条「1.2 真的接上了」静态接线断言、1 条备份排除断言）。
+- 原因：P0 契约 §3.1 与方案 §1.1/§4/§7 已冻结——100% 单栏要有一条 tab 条（章节 PDF / 产物 PDF），顶栏要有「视图」；布局按 `book|code` 记忆，页码/缩放/滚动不进来。本轮只做 1.1 + 1.2，分栏/双语/聊天不做。
+- 行为：
+  - 布局 JSON 与契约同形：`{ version: 1, defaultRatio, chapters: { 'book|code': { layout, ratio, focus, panes: [{ tabs, active }] } } }`；`ratio` 夹在 `[0.25, 0.75]`；`single` 只用 `panes[0]`，`panes[1]` 保留（1.3 切回分栏时恢复）。
+  - 校验：版本不是 1、坏 JSON、非对象、未知 tab 类型、`note`/`chat` 缺文件名、重复 tab、`active` 越界、缺 `panes` 的记录，全部读成可用的默认值（未知记录 → 单栏 + 章节 PDF），不抛异常；坏 JSON 不覆盖磁盘，下一次用户动作才重写。
+  - 首次启用且没有该键时，把旧 `pdfdesk:blankSplit` 读一次作 `defaultRatio`（方案 §7 的迁移项）；已有该键后不再读。布局不进书库、不进备份、不进迁移包：`isPortableSetting()` 明确排除它（否则备份的「设置」段会带上这台机器打开的产物 PDF 名）。
+  - tab 条：打开章节 PDF 或产物 PDF 都会经阅读器当前文档落到本章的 tab（`openTab` 去重并按内容聚焦）；点 tab 切换文档，`×` 关闭；关闭活动 tab 后自动打开相邻 tab，关掉最后一个 tab 则按阅读器「返回章节」退出。页码不进布局：每个 tab 的页码由 tab 条实例内存记着（切回来落回原页），章节 PDF 仍用既有的 `pdfdesk:page:`。
+  - 「视图」：点开只有两项——「整页」（当前，选中态）与「分栏」（禁用，title 写“分栏将在下一片实现”）；不做任何布局切换。菜单打开时点外部或按 Esc 只关菜单，不关阅读器（`panel.js` 的放行规则）。
+  - `blank` / `chat` 已是合法 tab 类型（契约预留），但 `layoutTabTarget` 返回 null，本轮不会创建它们；万一从未来版本读到，点它不会切文档，关闭到它则退出阅读器，避免屏幕与 tab 条不一致。
+- 契约影响（**已按 EXTENDING §1 用 `--write` 更新快照**）：
+  - 新增 localStorage 键 `pdfdesk:workspace`（受保护存储键；P0 §3.1 与用户批准的 P0→P2 范围内）。`localStorage=51 → 52`。
+  - 新增 6 个 locale 键（zh 1454→1460、en 1452→1458），全部是新增值，未改任何既有键名/层级/占位符。
+  - 路由 113 / 前缀 2 / endpoints 97 未变；Host、`/pdfdesk/*`、`package.json`、`cordis.patch.yml`、`SidePdfView`（`side.js`）一行未改；没有第二套页面状态（阅读器 `reader` 仍是唯一文档状态，布局只存描述）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node test\workspace-layout.test.mjs` → 0（**75** checks）。
+  - `node scripts\build-client.mjs --out client.js` → 0（**1771.2 KB**；HEAD 的 client.js 为 1747.9 KB，本次 +23.3 KB：两个新模块 + 6 条文案 + 样式）。
+  - `node --check client.js` / `node --check index.js` → 0；改动过的 `src/client/**` 逐文件 `node --check` → 0。
+  - `node test\client-build.test.mjs` → 0（16）；`node test\client-modules.test.mjs` → 0（9）；`node test\hook-bindings.test.mjs` → 0（33）；`node test\panes-render.test.mjs` → 0；`node test\theme-scope.test.mjs` → 0（7）。
+  - `node scripts\arch-snapshot.mjs` → 1，diff 恰好是上面三类新增（`localStorageKeys: added pdfdesk:workspace`；`localeKeys.zh/en: added workspaceTabClose, workspaceTabs, workspaceView, workspaceViewSingle, workspaceViewSplit, workspaceViewSplitHint`）；`--write` 后 `node scripts\arch-snapshot.mjs` → 0（`routes=113 zh=1460 en=1458 localStorage=52 endpoints=97`）。**这是本轮唯一一处 `--write`**，理由见「契约影响」。
+  - `node scripts\check-routes.mjs` → 0；`node ..\.dsh-scratch\check-keys.mjs` → 0（`missing zh/en: none`）；`node ..\.dsh-scratch\check-deps.mjs` → 0（`forward references: none`）。
+  - 阅读器回归：`reader-note`（16）、`reader-presence`、`blank-open`、`blank-narrow`、`blank-modal-fit`、`blank-export`、`ink-document-scope`、`question-document-scope`、`side-jump`、`session-artifact`（8）、`stores` → 全 0。
+  - 额外 SSR 探针（不进测试套件，`react-dom/server` 只是传递依赖）：用假 localStorage 喂一条「章节 + 笔记、active=笔记」的布局，`renderToStaticMarkup` 两个组件 → 0（7 条）；markup 里两个 tab、活动态在笔记、标签去掉 `.pdf`、每个 tab 有 `aria-label="关闭标签：…"`、`role="tablist"`、视图按钮文字「视图」。
+- 风险 / 未覆盖：
+  - **真机未验**：界面没有在运行的 DSH 里看过（`client.js` 是装载产物，改完必须重启实例才生效；不承诺 HMR）。tab 条高度/省略号/深色模式/窄栏下隐藏视图按钮这些视觉项都只有静态与 SSR 证据，需要用户重启后目视。
+  - 产物被删除或改名后，旧 tab 不会自动消失（点它会显示阅读器的「PDF 打不开」）；方案 §7 要求「产物不存在 → 去 tab + 提示」属 P2 2.3，本轮未做。
+  - 同一章 PDF 在两个 pane 各开一份是 1.3 之后的对照能力；`openTab` 现在按内容去重，不会重复。
+  - 关闭 tab 会调用 `openReader` 切文档，因此也会像现有「打开产物」一样关掉右侧预览；阅读器本身占满页面时无感知，若将来右侧预览与阅读器同屏需复核。
+  - `isPortableSetting` 只排除了**精确键** `pdfdesk:workspace`；同前缀的 `pdfdesk:workspace:<libraryId>`（会话工作区选择）仍按原行为进备份，不受影响。
+  - `docs/todo.md` 未动（P1 切片登记在 P0 计划文档里，不在这份 todo 队列）。
+  - 快照是在**多个并行单元未提交的工作树**上写的：本单元只新增上述键，但若别的单元随后也改 locale/localStorage，合并时需再跑一次 `--write` 收口（Programmer C 的 T-20261209-19 记录里也已注明这一点）。
+- 回退：本单元是独立 commit（含 `client.js` 重建与快照），`git revert` 整块回退。回退后旧代码不读 `pdfdesk:workspace`，留在用户 localStorage 里的这条键是惰性数据，不会报错也不需要迁移；没有 Host 改动、没有数据迁移、没有删除/重命名。
+- 用户可见：阅读器顶栏下方多一条标签栏——章节 PDF 与生成的产物 PDF 各占一个标签，点标签切换、点 × 关闭；顶栏「工具」旁多一个「视图」按钮，目前只能看到「整页」与灰色的「分栏（下一片实现）」。单栏其余界面与之前一致。
+- **CHANGELOG 草稿**：阅读器新增文档标签栏：章节 PDF 与生成的产物 PDF 可以在顶部标签之间切换、关闭；顶栏新增「视图」入口（分栏视图将在后续版本提供）。
+
+## T-20261209-21 · P0 内容收口：callout 类型、页码规则、书签层级、Typst `.err`
+
+- 入口（文件 + 函数）：
+  - `tools/md2tex.py`：`CALLOUT_ALIASES`（`例`→`例子`）、`CALLOUT_SLOTS`（`引理`/`推论`→`boxB`）、`bookmark_level()`（书签 0/1/2）、`write_error()` + CLI 的 `.err` 分支；
+  - `tools/md2typst.py`：同样的类型表、`callout_typst()` 的 `level = 1/2/3`、`write_error()` + `main()` 的 `.err` 分支；
+  - `tools/check_block_order.py`：`block_type()` + 证明/推导、缺口/出处跳过降序；
+  - `src/host/article-tool.js`：`readErrorSidecar()`、排版失败 catch（回报 `转换器报错：…`）、`orderWarnings()` 同步跳过；
+  - `tools/规范/04_习题PDF格式.md` §10.2 / §10.6 / §10.7 / §10.8；`tools/规范/05_导读.md` 新增「块与页码」；
+  - 测试：`test/notes-callout.test.mjs`、`test/article-exercise-default.test.mjs`（旧断言写死了单层书签/旧别名，按新行为更新）。
+- 原因（2026-12-09 重编 S2 产物取证 + P0 §7）：
+  1. `4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）；它们落成普通段落，与定理的蓝框不同源。
+  2. `4.3` 的 `check_block_order.py` 有 2 处倒序：证明块把证明实际所在页写进标题（`p.124 习题三 1`），而它服务的推论在 p.121；`4.1` 写陈述页就 PASS——缺的是「证明块页码记陈述页」的规则。
+  3. `缺口` / `出处` 没有页码写法：前者是本节要补的点，后者是出处清单，都不该按书页位置参与降序。
+  4. `md2tex` 的书签层级写死 1，Typst 只有章首/其余两级，面板是扁的。
+  5. Typst 编译失败时 stderr 被 Host 的 `stdio: 'ignore'` 吞掉，模型只看到「命令退出码非 0」。
+- 改动：
+  - 类型：`引理`/`推论` 挂到 `boxB`（与定理同一种蓝框）；`例` 并到 `例子`；标题照写「引理 4.1.2 …」，**不再补**「引理：」「推论：」前缀（避免「引理：引理 4.1.2」）。其它未知类型照旧 warning，不静默。
+  - 页码规则写进 04 §10.7 与 05「块与页码」：所有块标题带书页 `（p.N）`；`证明`/`推导` 标题记**陈述页**，证明在别页时正文写「证明见 p.N」；`缺口` 写**本节起始页**；`出处` **列页码**（可范围）。`check_block_order.py` 要求普通块非降序；证明/推导、缺口/出处跳过降序但仍必须有页码。
+  - 书签层级：LaTeX `章首 0 / 定义·定理·引理·推论·公式·情景·注意·问题 1 / 例子·例·证明·推导 2`；Typst 隐藏 heading 用 `1/2/3`（编号起点差 1，面板嵌套一致）。
+  - `.err` sidecar：两份转换器在失败分支写 `<产物>.err`（先删旧文件）；`article_pdf` 失败时读它，Typst 没有 `doc.log` 时用 `转换器报错：…` 回报；`orderWarnings` 按新规则跳过证明/推导、缺口/出处，避免合规笔记被自己的工具报「块顺序倒置」。
+  - 联带修复（本轮测试读版布局时暴露的既有缺口）：`CALLOUT_PREAMBLE` 补 `dk` / `ln` 两个颜色定义。读版模板（`PREAMBLE`）没有这两个颜色，但未知类型标题用 `dk`、定理/公式前的分割线用 `ln`，所以读版里只要出现 callout 就可能 `Undefined color` 编译失败；补在共用的 callout 层后，读版与 04 版式一致。
+- 契约影响：`/pdfdesk/*` 路由、locale 键、存储键、工具名/入参 schema、`package.json` 均未动；`article_pdf` 失败文案多带 `.err` 原话；PDF 书签层级是用户可见变化（面板从平铺变三级）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `python -m py_compile tools\md2tex.py tools\md2typst.py tools\check_block_order.py` → 0；`node --check src\host\article-tool.js` → 0；`node --check index.js` + `src\host\*.js` / `routes\*.js` / `stores\*.js` 逐个 → 0。
+  - `node test\notes-callout.test.mjs` → 0（**82** checks：新增 引理/推论 slot、`例` 别名、md2tex 三级书签、`.err`、article_pdf 回报 `.err`、orderWarnings 跳过）；`node test\article-exercise-default.test.mjs` → 0（**36**，新增「Typst 式失败回报 `.err` sidecar」）；`node test\handout-format.test.mjs` → 0（8）；`node test\md2tex-workdir.test.mjs` → 0（6）。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node scripts\arch-snapshot.mjs` → 0（routes=113 zh=1460 en=1458 localStorage=52 endpoints=97）。
+  - 真编译（样本在 `.dsh-scratch/p0-content/`，xelatex + `MATH_DESK_LAYOUT=handout`）：`4.1` 重编 → 0，`check_block_order.py` → 0（27 块，8 块按规则跳过：证明 6、缺口 1、出处 1）；`4.3` 重编 → 0，checker → 0（16 块，跳过 6：证明 4、缺口 1、出处 1）。
+  - 旧 `4.3` 产物（规则前）→ `check_block_order.py` 退出 1，但**倒序从 2 处降到 0**，只剩 2 个缺页码（缺口/出处）——证明块不再被误判。
+  - 书签层级探针（`.dsh-scratch/p0-content/probe.pdf`，LaTeX 与 Typst 各一份）：`pdf_toc.py` 两边都返回 `1/2/2/2/3/3/2`（章首、定义、引理、推论、例、证明、未知），面板嵌套一致；未知类型仍写 `warning: unknown callout type '未知'`。
+  - 读版（article）布局探针：`probe.md`（含未知类型）与 `4.1.md` 不带 `MATH_DESK_LAYOUT` 编译 → 均退出 0（修复前 `Undefined color 'dk'` / `'ln'`）；未知类型仍写 warning，不再 warning 后编译失败。
+  - `.err` 探针：md2tex / md2typst 缺输入 → 退出 1 且 `<out>.err` 有原文；`MATH_DESK_TYPST` 指向一个失败程序 → `.err` 含 `typst failed: ERROR: …`；`article-exercise-default` 的假 Typst 失败断言 `转换器报错` + `unknown variable` 通过。
+- 风险 / 未覆盖：
+  - 运行时提示词（`guideContract`）已在 T-20261209-22 同步；本单元的 04/05 规则与提示词现在一致。
+  - `引理`/`推论` 不自动加「引理：」前缀，依赖作者把编号写进标题；只写短名时块上没有类型字样。`例` 仍按 `例子：` 补前缀，`[!例] 例（p.111）` 会排成「例子：例（p.111）」——是否去掉重复需另拍板。
+  - checker 用标题关键词认「缺口/出处」；普通块标题里恰好含这两个词会被跳过降序（概率低，已用「前面是 ：/空格/行首、后面是（/空格/行尾」收窄）。证明/推导按标题前缀认；若模型把证明标题写成「定理 4.1.1（p.111）」而不带「证明」，仍按普通块参与降序（页码=陈述页时不会倒序）；证明/推导只要求有页码并跳过降序，不校验它是否等于陈述页（这条靠 04/05 与运行时提示词约束）。
+  - 章级块（`章首` / `记号约定`）在现有真实章首产物里没有 `（p.N）`，`check_block_order.py` 仍会点名；04 §10.7 要求每块带页码、05 的章首示例没带——这是既有的规范冲突，不在本单元扩大处理；本单元的 checker 证据是节笔记（4.1 / 4.3）。
+  - `.err` 只在 Python 进程起来之后写；Python 找不到/无法启动时仍只有 `execFile` 的原始错误。
+  - 未在运行中的 DSH 真机验证（Host 代码需重启、新会话；PDF 书签面板需重启后打开新产物看）；未在真实书库产物区重编 4.1/4.3，样本都在 `.dsh-scratch`。
+- 回退：本单元改动都是局部；`git revert` 本单元（含测试）即可。回退后书签回到全 1 级、`[!引理]`/`[!推论]`/`[!例]` 回到 warning、`.err` 不再生成；没有数据迁移、没有路由/存储变化。无 `src/client/` 改动，不需要重建 `client.js`。
+- 用户可见：导读/笔记 PDF 的书签面板变成三级（章首 → 定义/定理/引理/推论/公式/情景/注意/问题 → 例子/证明/推导）；`[!引理]`/`[!推论]` 现在排成与定理相同的蓝框，`[!例]` 与 `[!例子]` 同版式；Typst 排版失败时错误里会带 Typst 原话，而不是只说「命令退出码非 0」。
+- **CHANGELOG 草稿**：导读与章笔记支持 `[!引理]`、`[!推论]`、`[!例]`（引理/推论用定理同款蓝框，例用例子版式）；PDF 书签按「章首 → 定义/定理 → 例子/证明」三级排列；证明块的页码改为标注定理陈述页（证明在别页时正文写「证明见 p.N」），缺口/出处不再被顺序检查误报；Typst 排版失败时直接显示转换器报错。
+
+## T-20261209-22 · 纯文案：`guideContract` 对齐 P0 页码与类型规则
+
+- 入口：`src/client/shared/locale.js` 的 `guideContract`（zh 第 1382 行、en 第 2843 行附近；同一份提示词的两种语言）。
+- 原因：T-20261209-21 改了 04/05、两份转换器和 `check_block_order.py`，但节笔记模型实际读的是 `guideContract`。旧值仍写「缺口 / 出处是节末块：页码只写本节最后一页」「例子/证明/推导页码写所服务的定理」，类型列表也没有引理/推论/例；不改这条，模型会继续按旧口径写，第 2/3 项在真机上等于没生效。
+- 改动（只改两个字符串值，key / 层级 / 占位符 / 其它文案未动；共 8 处子串，每处 Node `replace` 断言恰好命中 1 次）：
+  1. 跟随块：页码写所服务定理的**陈述页**；证明 / 推导的标题也记陈述页，证明在别页时正文写「证明见 p.N（有编号时写编号）」，不把证明页写进标题；
+  2. 缺口 / 出处：`缺口` 写**本节起始页**，`出处` **列页码**（可写范围，如 `p.121–124`），不再只写本节最后一页；
+  3. 类型列表两处（正文「版式」段 + 硬约束 ②）：补「引理 / 推论 / 例子（`例` 同义）」，与转换器 `CALLOUT_SLOTS` / `CALLOUT_PLAIN` / `CALLOUT_ALIASES` 实际接受的类型一致。
+  - 示例用通用写法「证明见 p.N（有编号时写编号）」，不把某本书的「习题三 1」写进通用契约；04/05 的规则示例同步改成通用写法（4.3 真机证据里的书名保留）。
+- 契约影响：locale 键结构、数量、占位符未变（zh=1460、en=1458）；只改值，属于纯文案通道。`client.js` 重建（**1771.8 KB**），因为 locale 是浏览器端装载产物的一部分；`/pdfdesk/*` 路由、存储键、`article_pdf` 入参 schema 均未动。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - Node 断言：8 处原文均恰好命中 1 次，写回后 175169 字符；最终文本包含「陈述页」「本节起始页」「列页码」「引理、推论、例子」「a type from 章首 / 定义 / 定理 / 引理 / 推论」，且不再包含「习题三」。
+  - `node --check src\client\shared\locale.js` → 0。
+  - `node scripts\build-client.mjs --out client.js` → 0（**1771.8 KB**）；`node test\client-build.test.mjs` → 0（**16**）。
+  - `node ..\.dsh-scratch\check-keys.mjs` → 0（`missing zh: none` / `missing en: none`）；`node scripts\arch-snapshot.mjs` → 0（`routes=113 zh=1460 en=1458 localStorage=52 endpoints=97`，locale 键数不变，无 locale diff，未 `--write`）。
+  - `node test\notes-callout.test.mjs` → 0（**82**）；`node test\article-exercise-default.test.mjs` → 0（**36**）；`node test\handout-format.test.mjs` → 0（**8**）。
+- 风险 / 未覆盖：
+  - 提示词是模型行为输入，**真机必须重启 DSH + 开新会话**才生效（旧会话在创建时已装配旧提示词）；不能承诺 HMR。
+  - 只做了文本级验证，没有真机跑一份新导读确认模型确实按「陈述页 / 缺口起始页 / 出处列页码」写；需要用户重启后生成一节笔记目视书签与标题。
+  - `client.js` 是在多个并行单元未提交的工作树上重建的（含 P1 的 workspace 文案与组件）；`client-build` 与 `arch-snapshot` 已过，但合并时若别的单元再改 `src/client/`，需要再重建一次 `client.js`。
+- 回退：`git revert` 本单元 + 用 `node scripts\build-client.mjs --out client.js` 重建 `client.js`（或整体回退到上一个含 `client.js` 的 commit）。locale 键未变，没有数据迁移；回退后模型回到旧口径，不会报错。
+- 用户可见：新开的导读 / 章笔记会话里，模型会按「引理 / 推论 / 例」写块、证明标题记陈述页、缺口写本节起始页、出处列页码；界面本身没有变化。
+- **CHANGELOG 草稿**：导读与章笔记的写作契约已同步：支持 `[!引理]`、`[!推论]`、`[!例]`，证明块页码写定理陈述页（证明在别页时正文注「证明见 p.N」），缺口/出处页码规则与排序检查一致。无需用户手动操作，重启后新会话生效。
+
 ## 附：本批之后仍待做
 
-- **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。
-- **顺序判定与「证明跟随定理」冲突**：`4.3` 重编后 `check_block_order.py` 仍 FAIL——2 处倒序，根因是模型把「证明块」的页码写成证明实际所在的页（`p.124 习题三 1`），而它服务的推论在 `p.121`；`4.1` 写成陈述页（`p.111`）就 PASS。差的不是模型排错，是「证明块的页码该记陈述页还是证明页」没有规定。
-- **缺口 / 出处块没有页码**：`check_block_order.py` 对 `4.1`/`4.3` 都点名这两块。规范 §10.7 说「没有页码的块视为不合格」，但这两块本来就是「本节要自己补的点」与「出处清单」，页码该不该写、写哪一段，需要一条明确的写法。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
 - 市场 PR #21278 合入后，确认上游 `Sync READMEs from data/plugins` 为 success。
 - `article_pdf` 的 `markdown_path`（让模型直接指一个已写好的 `.md`）尚未实现；当前 `reuse_last` 覆盖了“失败后改暂存稿再排”，但没有任意路径入口。
-- 编译错误的结构化摘要：LaTeX 已从 `doc.log` 回第一条 `!` 错误；Typst 的 stderr 仍受沙箱 `stdio:'ignore'` 限制，需要让 Python 工具写 `.err` sidecar 才能对齐。
+- 编译错误的结构化摘要：LaTeX 已从 `doc.log` 回第一条 `!` 错误并定位到块 / md 行；Typst 现在经 `.err` sidecar 回报原话（T-20261209-21），但还没有 LaTeX 那样的「块 / md 行」映射（Typst 报的是 `doc.typ` 行），需要单独做。
 - 全局「默认输出 chat / pdf / both」设置尚未做。
 - Markdown 版 handout 还排不出 04 的 `stmt`/`prf`/`aside` 题框，需要模型走 `.tex` 模板。

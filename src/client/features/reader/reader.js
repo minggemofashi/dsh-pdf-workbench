@@ -58,7 +58,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * The full-page PDF reader: one page or a continuous column, page
      * navigation, zoom, reading-mode switch, and the chapter's three New
      * buttons (which start a session and leave for it).
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onNewSession: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function }} props - the open reader and its handlers.
+     * `tabStrip` (the workspace tabs, 1.2) and `viewMenu` (the `视图` switch)
+     * are rendered by the page and placed here; the reader does not own them.
+     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onNewSession: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode }} props - the open reader and its handlers.
      * @returns {import('react').ReactElement} the reader.
      */
     function ReaderView(props) {
@@ -104,6 +106,13 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const [toolsOpen, setToolsOpen] = useState(false)
       const barRef = useRef(null)
       const subbarRef = useRef(null)
+      // The workspace tab strip (1.2) sits between the bar and the tool row.
+      // Its height belongs in the rail's lane too, or the rail starts under the
+      // bar and overlaps the tabs.
+      const tabsRef = useRef(null)
+      // Whether the strip exists (not its element identity: that changes on
+      // every render and would rebuild the observer for nothing).
+      const hasTabs = props.tabStrip !== null && props.tabStrip !== undefined
       // The edge rail is centred down the reader, but the bar and its tool row
       // come first: on a narrow reader the tool row wraps to two or three lines
       // and a centred rail ran underneath it. Publish the real height of both
@@ -115,6 +124,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           // The tools band takes layout space when open and none when closed, so
           // the rail's lane follows whatever is actually above the page.
           const top = (barRef.current === null ? 0 : barRef.current.offsetHeight)
+            + (tabsRef.current === null ? 0 : tabsRef.current.offsetHeight)
             + (subbarRef.current === null ? 0 : subbarRef.current.offsetHeight)
           node.style.setProperty('--pdf-reader-rail-top', `${top}px`)
         }
@@ -124,10 +134,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         }
         const observer = new ResizeObserver(measure)
         if (barRef.current !== null) observer.observe(barRef.current)
+        if (tabsRef.current !== null) observer.observe(tabsRef.current)
         if (subbarRef.current !== null) observer.observe(subbarRef.current)
         measure()
         return () => observer.disconnect()
-      }, [props.paneRef, toolsOpen])
+      }, [props.paneRef, toolsOpen, hasTabs])
 
       // The tool panel is a popover now, not a second row: one press outside it,
       // or Escape, puts it away. Escape is stopped here so the same press does
@@ -3209,6 +3220,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             'aria-haspopup': 'true', 'aria-expanded': toolsOpen ? 'true' : 'false',
             onClick: () => setToolsOpen(value => !value),
           }, `${toolsOpen ? '⌃' : '⌄'} ${format('readerTools')}`),
+          props.viewMenu === undefined || props.viewMenu === null ? null : props.viewMenu,
           h('span', { className: 'md-paper-control' },
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-icon-btn md-paper-toggle',
@@ -3217,6 +3229,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               onClick: () => paper.setMode(inverted ? 'off' : 'on'),
             }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)))
         ),
+        // The workspace tab strip (1.2): one row under the top bar, above the
+        // tool row. The reader keeps its single-column layout; the strip only
+        // chooses which document the reader shows.
+        hasTabs
+          ? h('div', { className: 'md-workspace-tabrow', ref: tabsRef }, props.tabStrip)
+          : null,
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionAnnot') },
           h('span', { className: 'md-reader-drawbar' },

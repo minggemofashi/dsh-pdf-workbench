@@ -30,7 +30,7 @@ export const STORES = /** @type {StoreEntry[]} */ ([
   { id: 'concepts', module: './concepts.js', scope: 'library', format: 'format 1: { book, concepts: [ { name, state, seenAt, … } ] }' },
   { id: 'attachments', module: './attachments.js', scope: 'library', format: 'files under .pdfdesk/attachments/<书>/<章>/ (name + size rules, no version field)' },
   { id: 'annotations', module: './annotations.js', scope: 'library', format: 'format 1: { book, code, pages: { <page>: { marks, masks } }, updatedAt }' },
-  { id: 'products', module: './products.js', scope: 'library', format: 'format 1: { book, code, products: { <stem>: { sessionId, title, mode, createdAt, updatedAt } } }' },
+  { id: 'products', module: './products.js', scope: 'library', format: 'format 2: { book, code, products: { <stem>: { id, stem, book, code, files: [{ name, kind }], source: { sessionId, mode }, createdAt, updatedAt, title } } } }; format 1 rows are adapted on read' },
 ])
 
 /** The store ids, for a quick membership check. */

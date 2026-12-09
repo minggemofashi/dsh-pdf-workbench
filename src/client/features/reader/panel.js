@@ -520,6 +520,11 @@ import { readView, syncView, subscribeView } from '../../shared/viewer-bus.js'
           // here first (both listen on window, and this one was registered first).
           const tools = document.querySelector('.md-reader-subbar')
           if (action === 'closeReader' && tools !== null && tools.getClientRects().length > 0) return
+          // And for the view menu: Escape there means "close the menu", not
+          // "leave the reader". The menu listens on document, which fires after
+          // this window listener, so the press has to be left alone here.
+          const viewMenu = document.querySelector('.md-view-menu')
+          if (action === 'closeReader' && viewMenu !== null && viewMenu.getClientRects().length > 0) return
           const typing = target !== null && target !== undefined
             && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true)
           if (typing && action !== 'closeReader') return

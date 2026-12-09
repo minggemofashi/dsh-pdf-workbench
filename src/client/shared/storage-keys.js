@@ -11,6 +11,12 @@
     const SESSION_TIER_PREFIX = 'pdfdesk:tier:'
     const WORKFLOW_STORAGE = 'pdfdesk:workflow'
     const WORKSPACE_STORAGE = 'pdfdesk:workspace:'
+    /**
+     * The workbench layout (P0 §3.1): `version`, `defaultRatio` and one
+     * `panes`/`ratio`/`focus` record per `book|code`. Not the same key as
+     * `WORKSPACE_STORAGE` above, which remembers a chapter's DSH workspace.
+     */
+    const WORKSPACE_LAYOUT_KEY = 'pdfdesk:workspace'
     const SPLIT_SESSION_STORAGE = 'pdfdesk:split-session:'
     /** Whether the shelf shows whole, unsplit books. */
     const SHOW_WHOLE_KEY = 'pdfdesk:show-whole'
@@ -84,6 +90,7 @@ export {
   SESSION_TIER_PREFIX,
   WORKFLOW_STORAGE,
   WORKSPACE_STORAGE,
+  WORKSPACE_LAYOUT_KEY,
   SPLIT_SESSION_STORAGE,
   SHOW_WHOLE_KEY,
   SHOW_LOOSE_KEY,

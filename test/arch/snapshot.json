@@ -1573,8 +1573,14 @@
       "workspacePath",
       "workspaceRequired",
       "workspaceSelect",
+      "workspaceTabClose",
+      "workspaceTabs",
       "workspaceTitle",
-      "workspaceUnavailable"
+      "workspaceUnavailable",
+      "workspaceView",
+      "workspaceViewSingle",
+      "workspaceViewSplit",
+      "workspaceViewSplitHint"
     ],
     "en": [
       "aboutCopyright",
@@ -3027,8 +3033,14 @@
       "workspacePath",
       "workspaceRequired",
       "workspaceSelect",
+      "workspaceTabClose",
+      "workspaceTabs",
       "workspaceTitle",
-      "workspaceUnavailable"
+      "workspaceUnavailable",
+      "workspaceView",
+      "workspaceViewSingle",
+      "workspaceViewSplit",
+      "workspaceViewSplitHint"
     ],
     "meta": {
       "zh": [
@@ -3088,6 +3100,7 @@
     "pdfdesk:translate-note:${}:${}",
     "pdfdesk:translate-target",
     "pdfdesk:workflow",
+    "pdfdesk:workspace",
     "storageKey(kind",
     "study-clock:settings",
     "translationJobKey(bookId"

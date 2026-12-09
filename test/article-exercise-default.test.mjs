@@ -40,6 +40,7 @@ const target = {
 let title = '[book c18] 习题'
 let seenEnv = null
 let failRender = false
+let failNoLog = false
 const chapters = {
   chapterCached: async () => ({ book: 'book', code: 'c18' }),
   chapterFile: async () => target,
@@ -47,9 +48,26 @@ const chapters = {
 const renderMarkdown = async (script, mdPath, outPath, env) => {
   seenEnv = { ...env }
   if (failRender) {
+    if (failNoLog) {
+      // Typst 没有 doc.log：转换器只能把原话写进 `<pdf>.err`。
+      await writeFile(`${outPath}.err`, 'error: unknown variable: x\n  ┌─ doc.typ:12:3\n', 'utf8')
+      throw new Error('typst failed')
+    }
     const work = `${outPath}.work`
     await mkdir(work, { recursive: true })
-    await writeFile(join(work, 'doc.log'), '! Undefined control sequence.\nl.12 \\\\foo\n', 'utf8')
+    // The real log puts the message, a `<to be read again>` line, and only
+    // then `l.N`; the old 3-line slice never reached the line number.
+    await writeFile(join(work, 'doc.tex'), [
+      '\\sectstar{7.4}',
+      '\\pdfbookmark[1]{\\texorpdfstring{定义：第一个（p.1）}{定义：第一个（p.1）}}{bkmk1}',
+      '\\par 正文',
+      '\\pdfbookmark[1]{\\texorpdfstring{例子：第二个（p.2）}{例子：第二个（p.2）}}{bkmk2}',
+      '\\par {\\heiti\\color{tiC} 例子：第二个（p.2）}',
+    ].join('\n'), 'utf8')
+    await writeFile(join(work, 'doc.log'),
+      '! Missing { inserted.\n<to be read again> \n                   \\ \n'
+      + 'l.5 ...i\\color{tiC} 例子：第二个（p.2）}\n'
+      + '                                                  \\par...\n', 'utf8')
     throw new Error('xelatex failed')
   }
   await writeFile(outPath, '%PDF-1.4\n', 'binary')
@@ -77,6 +95,7 @@ const tool = createArticleTool({
 })
 
 const body = '# 测试\n\n## 0. 约定\n\n正文。\n'
+const badBody = '# 测试\n\n> [!定义] 第一个（p.1）\n> 正文\n\n> [!例子] 第二个（p.2）\n> 正文\n'
 const exercise = await tool.execute({ markdown: body, title: 'Homework 11 解答' }, { agent: { id: 'session-test' } })
 ok('an exercise session defaults to handout', seenEnv?.MATH_DESK_LAYOUT === 'handout', seenEnv)
 ok('the product title is the large handout title', seenEnv?.MATH_DESK_HANDOUT_TITLE === 'Homework 11 解答', seenEnv)
@@ -97,6 +116,10 @@ ok('the result reports where each block landed', exercise?.blocks?.length === 2
 // `value.blocks[0].level is not a declared property`——文件已写盘，返回值却没了。
 ok('the block list carries the bookmark level without failing the call',
   exercise?.blocks?.[0]?.level === 1, exercise?.blocks)
+const blockSchema = tool.output.schema.properties.blocks.items
+ok('the output schema declares `level` and keeps block objects open',
+  blockSchema.additionalProperties === true && blockSchema.properties.level?.type === 'integer',
+  blockSchema)
 
 // A7：按标题拼接已发布的 md（章笔记 = 章首 + 各节），不再重打全文。
 await writeFile(join(artifactDir, 'book', 'c18', '第一节 笔记.md'), '# 第一节\n\n第一段。\n', 'utf8')
@@ -147,13 +170,20 @@ ok('guide keeps heading as its large title',
 failRender = true
 let failure = ''
 try {
-  await tool.execute({ markdown: body, title: '失败测试' }, { agent: { id: 'session-test' } })
+  await tool.execute({ markdown: badBody, title: '失败测试' }, { agent: { id: 'session-test' } })
 } catch (error) {
   failure = String(error?.message ?? error)
 }
 ok('a failed compile tells the model to reuse the staged source', failure.includes('reuse_last: true'), failure)
 ok('a failed compile points at the first TeX error',
-  failure.includes('首个错误') && failure.includes('Undefined control sequence.'), failure)
+  failure.includes('首个错误') && failure.includes('Missing { inserted'), failure)
+// 2026-12-09 真机：`! Missing { inserted. <to be read again> \` 只回两行，作者
+// 切了七次稿才定位到出错块。报错必须带 doc.tex 行号、第几块和 md 行号。
+ok('a failed compile names the block and the Markdown line to edit',
+  failure.includes('doc.tex 第 5 行') && failure.includes('第 2 块')
+  && failure.includes('md 第 6 行'), failure)
+ok('a failed compile shows the offending TeX line',
+  failure.includes('出错行：') && failure.includes('color{tiC}'), failure)
 ok('a failed compile leaves no product',
   !existsSync(join(artifactDir, 'book', 'c18', '失败测试.md'))
   && !existsSync(join(artifactDir, 'book', 'c18', '失败测试.pdf')))
@@ -172,13 +202,50 @@ ok('reuse_last without a title reuses the title this session staged last',
   reusedUntitled?.title === '失败测试' && existsSync(join(artifactDir, 'book', 'c18', '失败测试.pdf')),
   reusedUntitled?.title)
 
-const dry = await tool.execute({ markdown: body, title: '试排测试', dry_run: true }, { agent: { id: 'session-test' } })
+// Typst 编译失败没有 doc.log：转换器把原话写进 `<pdf>.err`，article_pdf 必须回报。
+failRender = true
+failNoLog = true
+let sidecarFailure = ''
+try {
+  await tool.execute({ markdown: badBody, title: 'Typst 失败' }, { agent: { id: 'session-test' } })
+} catch (error) {
+  sidecarFailure = String(error?.message ?? error)
+}
+failNoLog = false
+failRender = false
+ok('a Typst-style failure reports the .err sidecar',
+  sidecarFailure.includes('转换器报错') && sidecarFailure.includes('unknown variable'),
+  sidecarFailure)
+
+// 2026-12-09 真机：先发布过导读，又用同一标题 dry_run 试排了一段章首；试排稿
+// 覆盖暂存槽，随后 reuse_last 把片段当整篇发布。试排稿必须走独立槽。
+const stageFile = join(root, '.pdfdesk', 'article-stage', 'session-test', '试排保护.md')
+failRender = true
+try {
+  await tool.execute({ markdown: '# 真实稿\n\n这一版会被发布。\n', title: '试排保护' }, { agent: { id: 'session-test' } })
+} catch {
+  // 暂存成功、编译失败，正是 dry_run 想误用的现场。
+}
+failRender = false
+const stagedBefore = await readFile(stageFile, 'utf8')
+const dry = await tool.execute({
+  markdown: '# 试排片段\n\n这一版只该用来试排。\n',
+  title: '试排保护',
+  dry_run: true,
+}, { agent: { id: 'session-test' } })
 ok('dry_run reports itself', dry?.dryRun === true)
 ok('dry_run publishes nothing',
-  !existsSync(join(artifactDir, 'book', 'c18', '试排测试.md'))
-  && !existsSync(join(artifactDir, 'book', 'c18', '试排测试.pdf')))
-ok('dry_run keeps the staged source for the real run',
-  existsSync(join(root, '.pdfdesk', 'article-stage', 'session-test', '试排测试.md')))
+  !existsSync(join(artifactDir, 'book', 'c18', '试排保护.md'))
+  && !existsSync(join(artifactDir, 'book', 'c18', '试排保护.pdf')))
+ok('dry_run leaves the reusable staged body untouched',
+  (await readFile(stageFile, 'utf8')) === stagedBefore)
+ok('dry_run leaves no trial file behind',
+  !existsSync(join(root, '.pdfdesk', 'article-stage', 'session-test', '试排保护.trial.md')))
+const reuseAfterDry = await tool.execute({ title: '试排保护', reuse_last: true }, { agent: { id: 'session-test' } })
+ok('reuse_last publishes the real draft, not the dry run',
+  (await readFile(join(artifactDir, 'book', 'c18', '试排保护.md'), 'utf8')).includes('真实稿')
+  && !(await readFile(join(artifactDir, 'book', 'c18', '试排保护.md'), 'utf8')).includes('试排片段'),
+  reuseAfterDry?.title)
 
 const inject = await readFile(new URL('../src/client/features/questions/inject.js', import.meta.url), 'utf8')
 const locale = await readFile(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')

@@ -1,0 +1,252 @@
+/**
+ * WorkspaceLayout store (P1 1.1):
+ *
+ *   node test/workspace-layout.test.mjs
+ *
+ * The layout rules are pure, so this runs in plain Node with a fake
+ * `localStorage`: the schema/P0 §3.1 shape, the reducer's six actions, the
+ * validation that turns bad stored JSON into the empty layout, and the one
+ * writer that persists and notifies.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/workspace-layout
+ */
+import { readFileSync } from 'node:fs'
+
+import { BLANK_SPLIT_KEY, WORKSPACE_LAYOUT_KEY } from '../src/client/shared/storage-keys.js'
+import {
+  DEFAULT_RATIO,
+  LAYOUT_SINGLE,
+  LAYOUT_SPLIT,
+  RATIO_MAX,
+  RATIO_MIN,
+  WORKSPACE_VERSION,
+  chapterLayout,
+  clampRatio,
+  dispatchWorkspace,
+  emptyLayout,
+  getWorkspace,
+  layoutKey,
+  layoutTabId,
+  layoutTabOfDocument,
+  layoutTabTarget,
+  readLayout,
+  readWorkspaceStorage,
+  reduceWorkspace,
+  resetWorkspace,
+  subscribeWorkspace,
+  validTab,
+  writeWorkspaceStorage,
+} from '../src/client/features/workspace/layout.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** A fake `window.localStorage` backed by a Map. */
+function fakeStorage(initial = {}) {
+  const store = new Map(Object.entries(initial))
+  return {
+    store,
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: key => store.delete(key),
+  }
+}
+
+globalThis.window = { localStorage: fakeStorage() }
+
+/* --------------------------------------------------------- schema shape -- */
+ok('the storage key is pdfdesk:workspace', WORKSPACE_LAYOUT_KEY === 'pdfdesk:workspace', WORKSPACE_LAYOUT_KEY)
+ok('the retired blank split key is unchanged', BLANK_SPLIT_KEY === 'pdfdesk:blankSplit', BLANK_SPLIT_KEY)
+
+const empty = emptyLayout()
+ok('an empty layout is version 1', empty.version === WORKSPACE_VERSION && WORKSPACE_VERSION === 1, empty.version)
+ok('an empty layout defaults the ratio to 0.5', empty.defaultRatio === DEFAULT_RATIO && DEFAULT_RATIO === 0.5, empty.defaultRatio)
+ok('an empty layout starts with no chapters', Object.keys(empty.chapters).length === 0, Object.keys(empty.chapters))
+
+const chapter = chapterLayout(empty, 'book|c04')
+ok('a new chapter is single column', chapter.layout === LAYOUT_SINGLE, chapter.layout)
+ok('a new chapter has the chapter PDF tab lit', JSON.stringify(chapter.panes[0]) === JSON.stringify({ tabs: [{ kind: 'reader' }], active: 0 }), chapter.panes[0])
+ok('a new chapter keeps an empty right pane', JSON.stringify(chapter.panes[1]) === JSON.stringify({ tabs: [], active: 0 }), chapter.panes[1])
+ok('a new chapter focuses the left pane', chapter.focus === 0, chapter.focus)
+ok('a chapter key is book|code', layoutKey('book', 'c04') === 'book|c04', layoutKey('book', 'c04'))
+ok('a chapter key needs both halves', layoutKey('book', '') === '' && layoutKey('', 'c04') === '', [layoutKey('book', ''), layoutKey('', 'c04')])
+
+/* ------------------------------------------------------------ tab rules -- */
+ok('a reader tab is valid', JSON.stringify(validTab({ kind: 'reader' })) === JSON.stringify({ kind: 'reader' }), validTab({ kind: 'reader' }))
+ok('a note tab needs its file name', validTab({ kind: 'note' }) === null, validTab({ kind: 'note' }))
+ok('a note tab keeps its file name', JSON.stringify(validTab({ kind: 'note', name: 'a.pdf' })) === JSON.stringify({ kind: 'note', name: 'a.pdf' }), validTab({ kind: 'note', name: 'a.pdf' }))
+ok('a chat tab (P3) is already a valid kind', JSON.stringify(validTab({ kind: 'chat', name: '答疑' })) === JSON.stringify({ kind: 'chat', name: '答疑' }), validTab({ kind: 'chat', name: '答疑' }))
+ok('an unknown tab kind is dropped', validTab({ kind: 'video' }) === null, validTab({ kind: 'video' }))
+ok('a blank tab carries no name', JSON.stringify(validTab({ kind: 'blank', name: 'x' })) === JSON.stringify({ kind: 'blank' }), validTab({ kind: 'blank', name: 'x' }))
+ok('note tabs are identified by file name', layoutTabId({ kind: 'note', name: 'a.pdf' }) !== layoutTabId({ kind: 'note', name: 'b.pdf' }), [layoutTabId({ kind: 'note', name: 'a.pdf' }), layoutTabId({ kind: 'note', name: 'b.pdf' })])
+ok('the chapter PDF is the reader tab', layoutTabOfDocument({ name: '' }).kind === 'reader', layoutTabOfDocument({ name: '' }))
+ok('a produced PDF is a note tab', JSON.stringify(layoutTabOfDocument({ name: 'a.pdf' })) === JSON.stringify({ kind: 'note', name: 'a.pdf' }), layoutTabOfDocument({ name: 'a.pdf' }))
+ok('a translated document is a translated tab', layoutTabOfDocument({ name: '', variant: 'translated' }).kind === 'translated', layoutTabOfDocument({ name: '', variant: 'translated' }))
+
+const base = { bookId: 'b', code: 'c04', title: '第4章', bookTitle: '代数学基础' }
+const readerTarget = layoutTabTarget({ kind: 'reader' }, base)
+ok('a reader tab opens the chapter PDF', readerTarget.name === '' && readerTarget.fileName === '' && readerTarget.bookId === 'b', readerTarget)
+const noteTarget = layoutTabTarget({ kind: 'note', name: 'a.pdf' }, base)
+ok('a note tab opens its produced PDF', noteTarget.name === 'a.pdf' && noteTarget.title === '第4章', noteTarget)
+const translatedTarget = layoutTabTarget({ kind: 'translated' }, base)
+ok('a translated tab opens the translated variant', translatedTarget.variant === 'translated' && translatedTarget.name === '', translatedTarget)
+ok('a blank tab has no reader target yet', layoutTabTarget({ kind: 'blank' }, base) === null, layoutTabTarget({ kind: 'blank' }, base))
+
+/* -------------------------------------------------------------- reducer -- */
+const key = 'book|c04'
+const openNote = reduceWorkspace(empty, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: '笔记.pdf' } })
+ok('openTab appends and activates the new tab', JSON.stringify(openNote.chapters[key].panes[0].tabs) === JSON.stringify([{ kind: 'reader' }, { kind: 'note', name: '笔记.pdf' }]) && openNote.chapters[key].panes[0].active === 1, openNote.chapters[key].panes[0])
+ok('openTab leaves the original layout untouched', empty.chapters[key] === undefined && openNote !== empty, empty.chapters)
+
+const reopen = reduceWorkspace(openNote, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: '笔记.pdf' } })
+ok('opening the same tab again is a no-op', reopen === openNote, reopen === openNote)
+
+const inRight = reduceWorkspace(openNote, { type: 'openTab', chapter: key, pane: 1, tab: { kind: 'note', name: '笔记.pdf' } })
+ok('the same content focuses the pane that already has it', inRight.chapters[key].focus === 0 && inRight.chapters[key].panes[0].active === 1 && inRight.chapters[key].panes[1].tabs.length === 0, inRight.chapters[key])
+
+const split = reduceWorkspace(empty, { type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+ok('setLayout switches to split', split.chapters[key].layout === LAYOUT_SPLIT, split.chapters[key].layout)
+const rightOpen = reduceWorkspace(split, { type: 'openTab', chapter: key, pane: 1, tab: { kind: 'note', name: 'n.pdf' } })
+ok('openTab writes into the right pane when asked', rightOpen.chapters[key].panes[1].active === 0 && rightOpen.chapters[key].focus === 1, rightOpen.chapters[key])
+const backToSingle = reduceWorkspace(rightOpen, { type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
+ok('switching back to single keeps the right pane', backToSingle.chapters[key].panes[1].tabs.length === 1 && backToSingle.chapters[key].layout === LAYOUT_SINGLE, backToSingle.chapters[key])
+
+const ratio = reduceWorkspace(empty, { type: 'setRatio', chapter: key, ratio: 0.9 })
+ok('setRatio clamps to 0.75', ratio.chapters[key].ratio === RATIO_MAX, ratio.chapters[key].ratio)
+ok('setRatio clamps up to 0.25', reduceWorkspace(empty, { type: 'setRatio', chapter: key, ratio: 0.1 }).chapters[key].ratio === RATIO_MIN, RATIO_MIN)
+ok('setRatio ignores a non-number', reduceWorkspace(openNote, { type: 'setRatio', chapter: key, ratio: 'wide' }).chapters[key].ratio === DEFAULT_RATIO, DEFAULT_RATIO)
+ok('clampRatio rounds to three decimals', clampRatio(0.456789) === 0.457, clampRatio(0.456789))
+
+const focusRight = reduceWorkspace(empty, { type: 'focusPane', chapter: key, pane: 1 })
+ok('focusPane moves focus to the right pane', focusRight.chapters[key].focus === 1, focusRight.chapters[key].focus)
+const activateReader = reduceWorkspace(openNote, { type: 'activateTab', chapter: key, pane: 0, index: 0 })
+ok('activateTab selects the tab', activateReader.chapters[key].panes[0].active === 0 && activateReader.chapters[key].focus === 0, activateReader.chapters[key].panes[0])
+ok('activateTab ignores an out-of-range index', reduceWorkspace(openNote, { type: 'activateTab', chapter: key, pane: 0, index: 9 }) === openNote, true)
+
+const closeFirst = reduceWorkspace(openNote, { type: 'closeTab', chapter: key, pane: 0, index: 0 })
+ok('closing an inactive tab keeps the active one', closeFirst.chapters[key].panes[0].active === 0 && JSON.stringify(closeFirst.chapters[key].panes[0].tabs) === JSON.stringify([{ kind: 'note', name: '笔记.pdf' }]), closeFirst.chapters[key].panes[0])
+const closeActive = reduceWorkspace(closeFirst, { type: 'closeTab', chapter: key, pane: 0, index: 0 })
+ok('closing the last tab leaves an empty pane', closeActive.chapters[key].panes[0].tabs.length === 0 && closeActive.chapters[key].panes[0].active === 0, closeActive.chapters[key].panes[0])
+ok('closing a tab out of range is a no-op', reduceWorkspace(openNote, { type: 'closeTab', chapter: key, pane: 0, index: 5 }) === openNote, true)
+
+const three = reduceWorkspace(openNote, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: '导读.pdf' } })
+const middle = reduceWorkspace(three, { type: 'activateTab', chapter: key, pane: 0, index: 1 })
+const closeMiddle = reduceWorkspace(middle, { type: 'closeTab', chapter: key, pane: 0, index: 1 })
+ok('closing the active middle tab lights the next one', closeMiddle.chapters[key].panes[0].active === 1 && closeMiddle.chapters[key].panes[0].tabs[1].name === '导读.pdf', closeMiddle.chapters[key].panes[0])
+const closeLast = reduceWorkspace(middle, { type: 'closeTab', chapter: key, pane: 0, index: 2 })
+ok('closing the active last tab lights the previous one', closeLast.chapters[key].panes[0].active === 1 && closeLast.chapters[key].panes[0].tabs.length === 2, closeLast.chapters[key].panes[0])
+ok('an unknown action is a no-op', reduceWorkspace(openNote, { type: 'explode', chapter: key }) === openNote, true)
+ok('an action without a chapter is a no-op', reduceWorkspace(openNote, { type: 'openTab', chapter: '', pane: 0, tab: { kind: 'reader' } }) === openNote, true)
+
+/* ----------------------------------------------------------- validation -- */
+ok('null reads as the empty layout', JSON.stringify(readLayout(null)) === JSON.stringify(emptyLayout()), readLayout(null))
+ok('a future version reads as the empty layout', Object.keys(readLayout({ version: 2, chapters: { 'b|c': {} } }).chapters).length === 0, readLayout({ version: 2 }).chapters)
+
+const corrupt = readLayout({
+  version: 1,
+  defaultRatio: 0.5,
+  chapters: {
+    'b|c04': {
+      layout: 'grid',
+      ratio: 0.99,
+      focus: 7,
+      panes: [
+        {
+          tabs: [
+            { kind: 'note' },
+            { kind: 'note', name: 'a.pdf' },
+            { kind: 'note', name: 'a.pdf' },
+            { kind: 'video' },
+            'nope',
+          ],
+          active: 9,
+        },
+        { tabs: [] },
+      ],
+    },
+  },
+})
+const cleaned = corrupt.chapters['b|c04']
+ok('an unknown layout reads as single', cleaned.layout === LAYOUT_SINGLE, cleaned.layout)
+ok('a stored ratio is clamped', cleaned.ratio === RATIO_MAX, cleaned.ratio)
+ok('an out-of-range focus reads as 0', cleaned.focus === 0, cleaned.focus)
+ok('unnamed and unknown tabs are dropped, duplicates collapse', JSON.stringify(cleaned.panes[0].tabs) === JSON.stringify([{ kind: 'note', name: 'a.pdf' }]), cleaned.panes[0].tabs)
+ok('an out-of-range active is clamped', cleaned.panes[0].active === 0, cleaned.panes[0].active)
+ok('a chapter with no panes falls back to the chapter PDF', JSON.stringify(readLayout({ version: 1, chapters: { 'b|c': {} } }).chapters['b|c'].panes[0]) === JSON.stringify({ tabs: [{ kind: 'reader' }], active: 0 }), readLayout({ version: 1, chapters: { 'b|c': {} } }).chapters['b|c'].panes)
+ok('a bad defaultRatio falls back to 0.5', readLayout({ version: 1, defaultRatio: 'wide', chapters: {} }).defaultRatio === DEFAULT_RATIO, readLayout({ version: 1, defaultRatio: 'wide' }).defaultRatio)
+
+/* --------------------------------------------------------------- storage -- */
+const storage = fakeStorage()
+globalThis.window = { localStorage: storage }
+writeWorkspaceStorage(openNote)
+ok('writeWorkspaceStorage writes the pdfdesk:workspace key', storage.store.has(WORKSPACE_LAYOUT_KEY), [...storage.store.keys()])
+const stored = JSON.parse(storage.store.get(WORKSPACE_LAYOUT_KEY))
+ok('the stored record carries the version', stored.version === WORKSPACE_VERSION, stored.version)
+ok('the stored chapter keeps both tabs', stored.chapters['book|c04'].panes[0].tabs.length === 2, stored.chapters['book|c04'].panes[0].tabs)
+ok('the stored chapter is read back the same', JSON.stringify(readWorkspaceStorage().chapters['book|c04']) === JSON.stringify(openNote.chapters['book|c04']), readWorkspaceStorage().chapters['book|c04'])
+
+globalThis.window = { localStorage: fakeStorage({ [WORKSPACE_LAYOUT_KEY]: '{not json' }) }
+ok('a broken stored record reads as the empty layout', JSON.stringify(readWorkspaceStorage()) === JSON.stringify(emptyLayout()), readWorkspaceStorage())
+
+globalThis.window = { localStorage: fakeStorage({ [BLANK_SPLIT_KEY]: '0.4' }) }
+const seeded = readWorkspaceStorage()
+ok('the retired blank split seeds defaultRatio once', seeded.defaultRatio === 0.4, seeded.defaultRatio)
+ok('a seeded chapter starts at the seeded ratio', chapterLayout(seeded, 'b|c').ratio === 0.4, chapterLayout(seeded, 'b|c').ratio)
+
+const truthy = fakeStorage()
+globalThis.window = { localStorage: truthy }
+resetWorkspace()
+const notifications = []
+const unsubscribe = subscribeWorkspace(next => notifications.push(next))
+dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: 'a.pdf' } })
+ok('dispatch persists the change', JSON.parse(truthy.store.get(WORKSPACE_LAYOUT_KEY)).chapters[key].panes[0].tabs.length === 2, truthy.store.get(WORKSPACE_LAYOUT_KEY))
+ok('dispatch notifies subscribers once', notifications.length === 1, notifications.length)
+ok('a subscriber can unsubscribe', (() => {
+  unsubscribe()
+  dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: 'b.pdf' } })
+  return notifications.length === 1
+})(), notifications.length)
+ok('a no-op dispatch does not notify', (() => {
+  dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: 'b.pdf' } })
+  return notifications.length === 1
+})(), notifications.length)
+ok('getWorkspace reflects the last dispatch', getWorkspace().chapters[key].panes[0].tabs.length === 3, getWorkspace().chapters[key].panes[0].tabs.length)
+resetWorkspace()
+ok('resetWorkspace re-reads storage', getWorkspace().chapters[key].panes[0].tabs.length === 3, getWorkspace().chapters[key].panes[0].tabs.length)
+
+/* ------------------------------------------------------------- wiring -- */
+// The store is only useful if 1.2 actually renders it. These are static on
+// purpose: no browser is available here, and the seams are one line each.
+const paneText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
+const readerText = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
+const themeText = readFileSync(new URL('../src/client/app/theme.js', import.meta.url), 'utf8')
+const localeText = readFileSync(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')
+const prefsText = readFileSync(new URL('../src/client/features/settings/prefs.js', import.meta.url), 'utf8')
+
+ok('the reader pane imports the workspace strip', paneText.includes("from '../../features/workspace/tabs.js'"), true)
+ok('the reader pane passes the strip and the view switch', /tabStrip,\s*\n\s*viewMenu:/.test(paneText), paneText.slice(0, 120))
+ok('the reader renders the strip under its top bar', readerText.includes('className: \'md-workspace-tabrow\', ref: tabsRef') && readerText.includes('props.tabStrip'), true)
+ok('the reader places the view menu in its top bar', readerText.includes('props.viewMenu'), true)
+ok('the stylesheet defines the strip, the tab and the view menu', ['.md-workspace-tabrow {', '.md-workspace-tab-label {', '.md-view-menu {'].every(selector => themeText.includes(selector)), true)
+ok('both locale tables carry the six new keys', ['workspaceTabs', 'workspaceTabClose', 'workspaceView', 'workspaceViewSingle', 'workspaceViewSplit', 'workspaceViewSplitHint']
+  .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+ok('the workspace layout stays out of backup settings', /key === WORKSPACE_LAYOUT_KEY\) return false/u.test(prefsText), true)
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`WORKSPACE LAYOUT FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('workspace layout ok')

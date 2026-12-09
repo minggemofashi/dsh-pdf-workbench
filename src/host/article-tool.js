@@ -39,6 +39,24 @@ async function readWarnings(path) {
 }
 
 /**
+ * 读转换器的错误 sidecar（`<pdf>.err`），读完删掉。
+ *
+ * 排版失败时 stderr 同样被 `stdio: 'ignore'` 吞掉；转换器把 XeLaTeX / Typst 的
+ * 原话写进 `.err`，这里取出来拼进工具报错，模型才能按行号改稿（2026-12-09 P0）。
+ * @param {string} path - sidecar 路径。
+ * @returns {Promise<string>} 报错文本；没有 sidecar 时为空串。
+ */
+async function readErrorSidecar(path) {
+  try {
+    const text = await readFile(path, 'utf8')
+    await rm(path, { force: true }).catch(() => {})
+    return text.trim()
+  } catch {
+    return ''
+  }
+}
+
+/**
  * `xelatex` 日志里报的页数。
  *
  * 模型原来的做法是排版完再调 `pdf_page` 把 PDF 渲成页面来数页数、看版式——一次
@@ -106,28 +124,39 @@ async function pdfToc(stagePdf, deps) {
 }
 
 /**
- * 编译失败时定位到块：日志里 `!` 后面的 `l.<N>` 是 `doc.tex` 行号；往回找最近的
- * `\pdfbookmark` 就知道是第几个块。2026-12-09 真机：`\tag` 重复只报 LaTeX 原话，
- * 作者只能通读两百行按块找。
- * @param {string} workDir - `<pdf>.work`。
- * @returns {Promise<{ ordinal: number, title: string, line: number } | null>} 出错块。
+ * 第 `ordinal` 个 callout 在 Markdown 里的行号（1 起）。
+ *
+ * 转换器按源文件顺序给每个 `> [!类型]` 写一条 `\pdfbookmark`，所以 `doc.tex`
+ * 里出错块前面有几条书签，就对应 Markdown 里第几个 callout——这正是作者要改的
+ * 那一行。2026-12-09 真机：`Missing { inserted` 只回两行时，作者把 2.6 万字切了
+ * 七次才找到块，缺的就是这个映射。
+ * @param {string} body - 产生 `doc.tex` 的 Markdown。
+ * @param {number} ordinal - 第几个块（1 起）。
+ * @returns {number} Markdown 行号；找不到时返回 0。
  */
-async function locateErrorBlock(workDir) {
-  const log = await readFile(join(workDir, 'doc.log'), 'utf8').catch(() => null)
-  const tex = await readFile(join(workDir, 'doc.tex'), 'utf8').catch(() => null)
-  if (log === null || tex === null) return null
-  const lines = log.split(/\r?\n/u)
-  const at = lines.findIndex(line => line.startsWith('!'))
-  if (at < 0) return null
-  let lineNumber = 0
-  for (const line of lines.slice(at, at + 12)) {
-    const match = /^l\.(\d+)/u.exec(line)
-    if (match !== null) {
-      lineNumber = Number(match[1])
-      break
-    }
+function calloutLine(body, ordinal) {
+  let seen = 0
+  const lines = String(body ?? '').split(/\r?\n/u)
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/^>\s*\[![^\]]+\]/u.test(lines[index])) continue
+    seen += 1
+    if (seen === ordinal) return index + 1
   }
-  if (lineNumber <= 0) return null
+  return 0
+}
+
+/**
+ * 编译失败时定位到块：`doc.tex` 第 N 行往回找最近的 `\pdfbookmark`，知道是第几块；
+ * 再按块序号回 Markdown 找对应 `> [!…]` 行。2026-12-09 真机：`\tag` 重复只报
+ * LaTeX 原话，作者只能通读两百行按块找。
+ * @param {string} workDir - `<pdf>.work`。
+ * @param {number} lineNumber - `doc.log` 里 `l.<N>` 给出的 `doc.tex` 行号。
+ * @param {string} body - 产生 `doc.tex` 的 Markdown。
+ * @returns {Promise<{ ordinal: number, title: string, markdownLine: number } | null>} 出错块。
+ */
+async function locateErrorBlock(workDir, lineNumber, body) {
+  const tex = await readFile(join(workDir, 'doc.tex'), 'utf8').catch(() => null)
+  if (tex === null) return null
   const texLines = tex.split(/\r?\n/u)
   const upto = Math.min(lineNumber, texLines.length)
   let ordinal = 0
@@ -140,13 +169,25 @@ async function locateErrorBlock(workDir) {
   }
   if (ordinal === 0) return null
   const title = /\}?\\texorpdfstring\{(.*?)\}\{/u.exec(last)
-  return { ordinal, title: title === null ? '' : title[1], line: lineNumber }
+  return {
+    ordinal,
+    title: title === null ? '' : title[1],
+    markdownLine: calloutLine(body, ordinal),
+  }
 }
 
+/** 证明 / 推导的书签页码是「陈述页」的回声，不推进书页顺序（规范 04 §10.7）。 */
+const FOLLOW_BLOCK = /^\s*(?:证明|推导)(?:[：:\s（(]|$)/u
+/** 缺口 / 出处是节末标记：缺口写本节起始页，出处列页码，都不参与降序。 */
+const END_BLOCK = /(?:^|[：:\s])(?:缺口|出处)(?:[（(\s：:]|$)/u
+
 /**
- * 块顺序检查：按标题里的书页页码判非降序，只看带页码的块。
+ * 块顺序检查：按标题里的书页页码判非降序。
  *
- * 章首 / 笔记的节末块没有页码，不计；带页码的块少于 3 个时不下结论。
+ * 章首等普通块参与；证明 / 推导（回声）与缺口 / 出处（节末）跳过降序——
+ * 它们仍必须有页码，但页码小不算倒序（4.3 真机：证明写陈述页 p.121，
+ * 排在 p.124 的例子后面；缺口写本节起始页 p.121）。
+ * 带页码的块少于 3 个时不下结论。
  * @param {Array<{ title: string, page: number }>} blocks - 书签。
  * @returns {string[]} warning 行。
  */
@@ -154,8 +195,10 @@ function orderWarnings(blocks) {
   const page = /[pP]\.\s*(\d+)/u
   const marked = []
   for (const block of Array.isArray(blocks) ? blocks : []) {
-    const match = page.exec(String(block.title ?? ''))
-    if (match !== null) marked.push({ title: String(block.title), page: Number(match[1]) })
+    const title = String(block.title ?? '')
+    if (END_BLOCK.test(title) || FOLLOW_BLOCK.test(title)) continue
+    const match = page.exec(title)
+    if (match !== null) marked.push({ title, page: Number(match[1]) })
   }
   if (marked.length < 3) return []
   let last = null
@@ -259,22 +302,59 @@ export const MAX_ARTICLE_CHARS = 200000
 const MAX_TITLE = 80
 
 /**
- * The first real TeX error line from a failed build's log.
+ * The first real TeX error, located down to the Markdown line.
  *
- * `render.js` runs the Python tool with `stdio: 'ignore'` (the sandbox forbids
- * pipes), so the Host never sees xelatex's stdout. The LaTeX tool leaves
- * `<out>.work/doc.log`, which is enough to answer "what line, what error"
- * without pasting hundreds of lines into the tool result.
- * @param {string} workDir - the failed build's work directory.
- * @returns {Promise<string>} a short first error, or ''.
+ * `doc.log` writes the `!` line, a `<to be read again>` line, that line's
+ * continuation, and only then `l.<N>` — so the old three-line slice never saw
+ * the line number (2026-12-09 真机：`! Missing { inserted. <to be read again> \`
+ * 只回两行，作者把 2.6 万字切了七次才找到 callout 标题里的数学). `l.<N>` is a
+ * `doc.tex` line; the nearest `\pdfbookmark` before it names the block, and the
+ * block ordinal maps back to the N-th `> [!…]` line of the Markdown.
+ *
+ * `render.js` starts the Python tool with `stdio: 'ignore'` (the sandbox forbids
+ * pipes), so this log is the only source of the TeX message.
+ * @param {string} workDir - the failed build's `<pdf>.work`.
+ * @param {string} body - the Markdown that produced `doc.tex`.
+ * @returns {Promise<{ first: string, line: number, snippet: string, ordinal: number, title: string, markdownLine: number } | null>}
+ *   the first error with its location, or null when the log has no `!`.
  */
-async function firstTexError(workDir) {
+async function firstTexError(workDir, body) {
   const log = await readFile(join(workDir, 'doc.log'), 'utf8').catch(() => null)
-  if (log === null) return ''
+  if (log === null) return null
   const lines = log.split(/\r?\n/u)
   const at = lines.findIndex(line => line.startsWith('!'))
-  if (at < 0) return ''
-  return lines.slice(at, at + 3).join(' ').replace(/\s+/gu, ' ').trim().slice(0, 300)
+  if (at < 0) return null
+  const first = lines[at].replace(/\s+/gu, ' ').trim().slice(0, 240)
+  let line = 0
+  let snippet = ''
+  // The `l.N` line can sit far below the message: TeX repeats the offending
+  // source in two halves, with the second half indented by the error position.
+  for (let index = at + 1; index < Math.min(at + 30, lines.length); index += 1) {
+    const match = /^l\.(\d+)(.*)$/u.exec(lines[index])
+    if (match === null) continue
+    line = Number(match[1])
+    snippet = `${match[2]} ${lines[index + 1] ?? ''}`.replace(/\s+/gu, ' ').trim().slice(0, 240)
+    break
+  }
+  const located = line > 0 ? await locateErrorBlock(workDir, line, body) : null
+  return {
+    first,
+    line,
+    snippet,
+    ordinal: located === null ? 0 : located.ordinal,
+    title: located === null ? '' : located.title,
+    markdownLine: located === null ? 0 : located.markdownLine,
+  }
+}
+
+/**
+ * A bookmark title as plain text for the tool result: `\ ` is just the space
+ * the converter escaped, not something the author typed.
+ * @param {string} title - the `\texorpdfstring` first argument.
+ * @returns {string} display text.
+ */
+function displayTitle(title) {
+  return String(title).replace(/\\ /gu, ' ').replace(/\\([{}])/gu, '$1').trim()
 }
 
 /** A workbench session title: `[<book> cNN] <mode>` or `[<book> cNN] <product> · <mode>`. */
@@ -481,7 +561,15 @@ export function createArticleTool(deps) {
     const stageDir = join(target.library.libraryDir, '.pdfdesk', 'article-stage', sessionKey)
     const stageMd = join(stageDir, `${title}.md`)
     const stagePdf = join(stageDir, `${title}.pdf`)
+    // 试排稿走独立文件：它只用于编译，永远不进 `reuse_last` 的可复用槽。
+    // 2026-12-09 真机：同一标题下先发布过导读、又用 dry_run 试排了一段章首，
+    // 试排稿覆盖暂存槽，随后 `reuse_last` 把 298 字的片段当成整篇导读发布。
+    const trialMd = join(stageDir, `${title}.trial.md`)
+    const trialPdf = join(stageDir, `${title}.trial.pdf`)
+    const sourceMd = dryRun ? trialMd : stageMd
+    const workPdf = dryRun ? trialPdf : stagePdf
     let body = markdown.trim()
+    let bodyFrom = body === '' ? '' : 'markdown'
     // `include`：按标题把已发布的分节笔记原样拼起来再排（章笔记 = 章首 + 各节）。
     // 2026-12-09 真机：作者要重打 58 KB 才能拼一章，改一个符号要改两处。
     if (body === '' && include.length > 0) {
@@ -496,6 +584,7 @@ export function createArticleTool(deps) {
         pieces.push(text.trim())
       }
       body = pieces.join('\n\n')
+      bodyFrom = 'include'
       included = include.map(name => safeArticleTitle(name))
     }
     if (body === '' && reuseLast) {
@@ -504,6 +593,7 @@ export function createArticleTool(deps) {
         ? await readFile(join(dir, `${title}.md`), 'utf8').catch(() => null)
         : null
       body = String(fromStage ?? fromProduct ?? '').trim()
+      bodyFrom = fromStage !== null ? 'stage' : fromProduct !== null ? 'product' : ''
     }
     if (body === '') {
       throw new Error(reuseLast
@@ -514,8 +604,9 @@ export function createArticleTool(deps) {
       throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
     }
     await mkdir(stageDir, { recursive: true })
-    await writeFile(stageMd, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
-    rememberTitle(sessionId, title)
+    await writeFile(sourceMd, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
+    // 只记真实稿的标题：试排标题不参与 `reuse_last` 的默认标题推断。
+    if (!dryRun) rememberTitle(sessionId, title)
     const env = { ...(typeset.env ?? {}) }
     const pageStart = Number(args !== null && typeof args === 'object' ? args.page_start : 0)
     if (Number.isFinite(pageStart) && pageStart >= 2) env.MATH_DESK_PAGE_START = String(Math.floor(pageStart))
@@ -536,31 +627,47 @@ export function createArticleTool(deps) {
       env.MATH_DESK_NO_TITLE = '1'
     }
     try {
-      await renderMarkdown(typeset.readingScript, stageMd, stagePdf, env)
+      await renderMarkdown(typeset.readingScript, sourceMd, workPdf, env)
     } catch (error) {
-      const first = await firstTexError(`${stagePdf}.work`)
-      await rm(stagePdf, { force: true }).catch(() => {})
-      await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+      const failure = await firstTexError(`${workPdf}.work`, body)
+      // Typst 没有 doc.log：转换器把原话写进 `<pdf>.err`，这里是唯一通道。
+      const converterError = await readErrorSidecar(`${workPdf}.err`)
+      await rm(workPdf, { force: true }).catch(() => {})
+      await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
       const raw = error !== null && error.message !== undefined ? String(error.message) : String(error)
-      // Hundreds of log lines are useless in a tool result: keep one headline,
-      // then the first real TeX error when the work log has one.
-      const detail = first === '' ? raw.replace(/\s+/gu, ' ').slice(0, 500) : '命令退出码非 0'
-      const focus = first === '' ? '' : `；首个错误：${first}`
-      const located = await locateErrorBlock(`${stagePdf}.work`)
-      const where = located === null
+      // Hundreds of log lines are useless in a tool result: keep the first TeX
+      // error, its doc.tex line, the block and the Markdown line to edit.
+      const sidecar = converterError.replace(/\s+/gu, ' ').slice(0, 1200)
+      const detail = failure === null
+        ? (sidecar === '' ? raw.replace(/\s+/gu, ' ').slice(0, 500) : `转换器报错：${sidecar}`)
+        : `首个错误：${failure.first}`
+      // `include` 拼出来的是临时正文，行号不属于任何一份分节文件；只报块。
+      const mdLine = failure !== null && failure.markdownLine > 0 && bodyFrom !== 'include' ? failure.markdownLine : 0
+      const where = failure === null || failure.line === 0
         ? ''
-        : `；出错处最近的块：第 ${located.ordinal} 块${located.title === '' ? '' : `「${located.title}」`}（doc.tex 第 ${located.line} 行）`
-      throw new Error(`排版失败（${typeset.engine}）：${detail}${focus}${where}。正文已存为 ${stageMd}；按块数到出错的块改那一行，再调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`)
+        : `（doc.tex 第 ${failure.line} 行${failure.ordinal === 0
+          ? ''
+          : `；第 ${failure.ordinal} 块${failure.title === '' ? '' : `「${displayTitle(failure.title)}」`}${mdLine > 0 ? `；md 第 ${mdLine} 行` : ''}`}）`
+      const snippet = failure === null || failure.snippet === '' ? '' : `\n出错行：${failure.snippet}`
+      const advice = dryRun
+        ? (bodyFrom === 'stage'
+          ? `试排没有改动暂存稿 ${stageMd}；按上面的行号改完可直接 reuse_last。`
+          : `试排稿存为 ${trialMd}，它不会被 reuse_last 发布；改完再传一次正文（可直接排，或先再试排一次）。`)
+        : bodyFrom === 'include'
+          ? '按块标题回到对应的分节 md 改那一行，再重新调用 include 拼接。'
+          : `改 ${mdLine > 0 ? `md 第 ${mdLine} 行` : '出错的那一行'}后调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`
+      throw new Error(`排版失败（${typeset.engine}）：${detail}${where}${snippet}。\n${advice}`)
     }
     // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
-    const converterWarnings = await readWarnings(`${stagePdf}.warn`)
-    const pages = await pageCountOf(stagePdf)
-    const toc = await pdfToc(stagePdf, deps)
+    const converterWarnings = await readWarnings(`${workPdf}.warn`)
+    const pages = await pageCountOf(workPdf)
+    const toc = await pdfToc(workPdf, deps)
     // 机械硬约束 + 分页顺序，和转换器的告警走同一个通道（模型已经在看 ⚠ 排版告警）。
     const warnings = [...converterWarnings, ...lintArticle(body), ...orderWarnings(toc.blocks)]
     if (dryRun) {
-      await rm(stagePdf, { force: true }).catch(() => {})
-      await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+      await rm(workPdf, { force: true }).catch(() => {})
+      await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
+      await rm(trialMd, { force: true }).catch(() => {})
       return {
         book: target.book.id,
         code: target.chapter.code,
@@ -580,21 +687,24 @@ export function createArticleTool(deps) {
     const mdPath = join(dir, `${title}.md`)
     const pdfPath = join(dir, `${title}.pdf`)
     try {
-      await copyFile(stageMd, mdPath)
-      await copyFile(stagePdf, pdfPath)
+      await copyFile(sourceMd, mdPath)
+      await copyFile(workPdf, pdfPath)
     } catch (error) {
       // Do not leave one format in the product folder when the other copy
       // failed: that is the same half-product the staging area exists to avoid.
       await rm(mdPath, { force: true }).catch(() => {})
       await rm(pdfPath, { force: true }).catch(() => {})
-      await rm(stagePdf, { force: true }).catch(() => {})
-      await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+      await rm(workPdf, { force: true }).catch(() => {})
+      await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
       const detail = error !== null && error.message !== undefined ? String(error.message) : String(error)
       throw new Error(`产物写入失败（${detail}）。正文仍在暂存 ${stageMd}；可修正后 reuse_last 重试。`)
     }
-    await rm(stagePdf, { force: true }).catch(() => {})
-    await rm(`${stagePdf}.work`, { recursive: true, force: true }).catch(() => {})
+    await rm(workPdf, { force: true }).catch(() => {})
+    await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
     await rm(stageMd, { force: true }).catch(() => {})
+    await rm(trialMd, { force: true }).catch(() => {})
+    await rm(trialPdf, { force: true }).catch(() => {})
+    await rm(`${trialPdf}.work`, { recursive: true, force: true }).catch(() => {})
     // The product is the user's; the provenance row is a convenience. Losing it
     // only hides "who wrote this", so a disk hiccup must not fail the call.
     await recordProduct(target.library.libraryDir, target.book.id, target.chapter.code, {
@@ -628,7 +738,7 @@ export function createArticleTool(deps) {
   const layoutNote = '版式：`article`（默认，读版：居中标题 + 小节）或 `handout`（04 习题版式：题头「书名 · 第X章 章名」+ 题头大字 + 编号节 + 页眉页码）。习题和导读默认 `handout`；习题会话即使不传 layout 也按 handout 排。'
   return {
     name: ARTICLE_TOOL_NAME,
-    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；改完那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`。长文档写完后调用一次；对话里只留「一句范围 + 返回里的『文件：』那一行」（那一行原样贴，正斜杠和尖括号都不要改，不要自己拼路径），不要贴全文。不要手写 tex 或反复生成预览图改版式；返回里的 \`pages\` 就是实际页数，核对篇幅用它，不要为此把 PDF 渲成页面。`,
+    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；报错里带 doc.tex 行号、第几块和 md 行号，改那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`（试排稿只编译，不写暂存槽，也永远不会被 reuse_last 发布）。长文档写完后调用一次；对话里只留「一句范围 + 返回里的『文件：』那一行」（那一行原样贴，正斜杠和尖括号都不要改，不要自己拼路径），不要贴全文。不要手写 tex 或反复生成预览图改版式；返回里的 \`pages\` 就是实际页数，核对篇幅用它，不要为此把 PDF 渲成页面。`,
     parameters: {
       type: 'object',
       properties: {
@@ -654,7 +764,7 @@ export function createArticleTool(deps) {
         },
         reuse_last: {
           type: 'boolean',
-          description: '改稿重排：不传 markdown，复用这个会话上次暂存的同名正文（也可用已发布的同名 .md）。正确用法：先 `read` 同名 `.md` → 只 `edit` 要改的那几行 → 再调一次本工具（reuse_last: true）；不要整篇重发。',
+          description: '改稿重排：不传 markdown，复用这个会话上次暂存的同名正文（也可用已发布的同名 .md；试排稿不会被复用）。正确用法：先 `read` 同名 `.md` → 只 `edit` 要改的那几行 → 再调一次本工具（reuse_last: true）；不要整篇重发。',
         },
         include: {
           type: 'array',
@@ -669,7 +779,7 @@ export function createArticleTool(deps) {
         },
         dry_run: {
           type: 'boolean',
-          description: '只试排，不发布：编译通过后返回结果但不在产物区留下 md/pdf；适合先验证版式或公式。失败时正文仍暂存，可 reuse_last 重试。试排同样会报告排版告警（被降级的 callout 类型等）。',
+          description: '只试排，不发布、也不写暂存稿：编译通过后返回结果，产物区不留 md/pdf，reuse_last 也不会复用它。适合先验证版式或公式（小片段优先用 test-xxx 这类一次性标题）。失败时试排稿留在本章 .pdfdesk 暂存区供查看；发布要把正文再传一次。试排同样会报告排版告警（被降级的 callout 类型等）。',
         },
       },
       // 正文可以来自 markdown，也可以来自 reuse_last；具体在 execute 里校验，
@@ -714,7 +824,7 @@ export function createArticleTool(deps) {
       render: (args, value) => [{
         type: 'text',
         text: (value.dryRun === true
-          ? `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区。需要发布时再调一次；可复用上次正文（reuse_last: true）。`
+          ? `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区，也没有改暂存稿。要发布时把正文再传给 article_pdf（不带 dry_run）。`
           : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）${stitchedNote(value.included)}${pageMap(value.blocks)}\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
           + warningsNote(value.warnings),
       }],

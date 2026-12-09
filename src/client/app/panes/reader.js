@@ -5,6 +5,7 @@
 
 import React from 'react'
 import { ReaderView } from '../../features/reader/reader.js'
+import { ViewMenu, WorkspaceTabs } from '../../features/workspace/tabs.js'
 import { format } from '../../shared/locale.js'
 import { h } from '../../shared/react.js'
 
@@ -56,6 +57,23 @@ import { h } from '../../shared/react.js'
         translateModel,
       } = paneProps
 
+      // The workspace strip (1.2): one tab per open document of this chapter
+      // under the reader's top bar, and the `视图` switch beside the tools. Both
+      // only exist while a document is open; the split layout itself is 1.3.
+      const tabStrip = reader === null
+        ? null
+        : h(WorkspaceTabs, {
+          bookId: reader.bookId,
+          code: reader.code,
+          title: reader.title,
+          bookTitle: reader.bookTitle,
+          name: reader.name,
+          variant: reader.variant,
+          page: reader.page,
+          onOpen: openReader,
+          onCloseReader: closeReader,
+        })
+
       return h(React.Fragment, null,
         reader === null
           ? null
@@ -67,6 +85,8 @@ import { h } from '../../shared/react.js'
             canExport,
             mathMode,
             blankPane,
+            tabStrip,
+            viewMenu: h(ViewMenu),
             onCloseBlank: closeBlankPane,
             onEnvRequired: setEnvPrompt,
             onTranslateConfirm: setTranslateAsk,

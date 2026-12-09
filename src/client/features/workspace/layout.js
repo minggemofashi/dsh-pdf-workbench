@@ -1,0 +1,453 @@
+/**
+ * WorkspaceLayout: the workbench layout the reader remembers per chapter.
+ *
+ * Contract (P0 §3.1, frozen 2026-12-09): one record per `book|code` holding the
+ * layout (`single` | `split`), the split ratio, which pane has focus, and each
+ * pane's tabs. Only descriptions live here; the page, zoom and scroll belong to
+ * the pane that is reading. Stored JSON is UI metadata — a bad or unknown
+ * record reads as the empty layout (single column, just the chapter PDF) and
+ * never as an exception.
+ *
+ * `reduceWorkspace` is pure so the rules are testable without a browser, and it
+ * returns the same object when an action changes nothing. `dispatchWorkspace`
+ * is the one writer: it applies the reducer, persists and notifies.
+ * @module dsh-pdf-workbench/client/features/workspace/layout
+ */
+
+import { BLANK_SPLIT_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
+
+    /** Schema version of `pdfdesk:workspace`. */
+    const WORKSPACE_VERSION = 1
+    /** Split ratio used before any chapter or the retired blank split has one. */
+    const DEFAULT_RATIO = 0.5
+    /** The contract's clamp: a pane may take a quarter to three quarters. */
+    const RATIO_MIN = 0.25
+    const RATIO_MAX = 0.75
+    /** Left then right. `single` shows pane 0 only, and keeps pane 1 for later. */
+    const PANE_COUNT = 2
+    const LAYOUT_SINGLE = 'single'
+    const LAYOUT_SPLIT = 'split'
+    /** Content kinds the contract names. `chat` is P3 but already a valid tab. */
+    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat'])
+    /** Kinds whose tab names one file; the others are the chapter itself. */
+    const NAMED_KINDS = new Set(['note', 'chat'])
+
+    /**
+     * A ratio inside `[0.25, 0.75]`, rounded to three decimals so a drag cannot
+     * grow the stored JSON without bound.
+     * @param {*} value - the wanted ratio.
+     * @param {number} [fallback] - value to use when the input is not a number.
+     * @returns {number} the clamped ratio.
+     */
+    function clampRatio(value, fallback = DEFAULT_RATIO) {
+      const ratio = Number(value)
+      if (!Number.isFinite(ratio)) return fallback
+      const clamped = Math.min(RATIO_MAX, Math.max(RATIO_MIN, ratio))
+      return Math.round(clamped * 1000) / 1000
+    }
+
+    /**
+     * The storage key of one chapter: `<bookId>|<code>`.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {string} the key, or '' when either half is missing.
+     */
+    function layoutKey(bookId, code) {
+      if (typeof bookId !== 'string' || typeof code !== 'string') return ''
+      if (bookId === '' || code === '') return ''
+      return `${bookId}|${code}`
+    }
+
+    /**
+     * A tab as it is allowed to be stored: a known kind, and a name for the
+     * kinds that identify a file.
+     * @param {*} tab - the candidate.
+     * @returns {{ kind: string, name?: string } | null} the cleaned tab, or null.
+     */
+    function validTab(tab) {
+      if (tab === null || typeof tab !== 'object') return null
+      const kind = typeof tab.kind === 'string' ? tab.kind : ''
+      if (!TAB_KINDS.has(kind)) return null
+      const name = typeof tab.name === 'string' ? tab.name : ''
+      if (NAMED_KINDS.has(kind)) return name === '' ? null : { kind, name }
+      // `reader`, `blank` and `translated` describe the chapter itself; a stray
+      // name on them is dropped rather than stored.
+      return { kind }
+    }
+
+    /**
+     * The identity of a tab: two tabs with the same id are the same content.
+     * @param {{ kind: string, name?: string }} tab - a valid tab.
+     * @returns {string} the id.
+     */
+    function layoutTabId(tab) {
+      return `${tab.kind}|${tab.name ?? ''}`
+    }
+
+    /**
+     * The tab that describes one open document.
+     *
+     * A chapter PDF is `reader`, its translated file is `translated`, and a
+     * produced PDF is `note` under its file name. The reader state is the only
+     * truth about what is open; this translates it into the stored description.
+     * @param {{ name?: string, variant?: string }} doc - the reader's document.
+     * @returns {{ kind: string, name?: string }} the tab.
+     */
+    function layoutTabOfDocument(doc) {
+      const variant = doc !== null && doc !== undefined && doc.variant === 'translated' ? 'translated' : ''
+      if (variant !== '') return { kind: 'translated' }
+      const name = doc !== null && doc !== undefined && typeof doc.name === 'string' ? doc.name : ''
+      return name === '' ? { kind: 'reader' } : { kind: 'note', name }
+    }
+
+    /**
+     * The `openReader` target a tab names.
+     *
+     * `reader` and `translated` are the chapter itself, so only the variant
+     * changes. A `note` tab names one produced PDF. `blank` and `chat` have no
+     * reader target yet (P1/P3), so the caller must not switch to them.
+     * @param {{ kind: string, name?: string }} tab - a valid tab.
+     * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around it.
+     * @returns {object | null} an `openReader` target, or null when unsupported.
+     */
+    function layoutTabTarget(tab, base) {
+      if (tab === null || typeof tab !== 'object') return null
+      if (tab.kind === 'reader') return { ...base, fileName: '', name: '' }
+      if (tab.kind === 'translated') return { ...base, fileName: '', name: '', variant: 'translated' }
+      if (tab.kind === 'note') return { ...base, fileName: '', name: tab.name ?? '' }
+      return null
+    }
+
+    /**
+     * One empty pane.
+     * @returns {{ tabs: Array<object>, active: number }} the pane.
+     */
+    function emptyPane() {
+      return { tabs: [], active: 0 }
+    }
+
+    /**
+     * The panes of a chapter that has no stored record: just the chapter PDF on
+     * the left, an empty right pane.
+     * @returns {Array<{ tabs: Array<object>, active: number }>} two panes.
+     */
+    function emptyPanes() {
+      return [
+        { tabs: [{ kind: 'reader' }], active: 0 },
+        emptyPane(),
+      ]
+    }
+
+    /**
+     * A chapter with no stored record: single column, the chapter PDF.
+     * @param {number} [ratio] - the split ratio to remember (clamped).
+     * @returns {object} the chapter layout.
+     */
+    function emptyChapter(ratio) {
+      return {
+        layout: LAYOUT_SINGLE,
+        ratio: clampRatio(ratio),
+        focus: 0,
+        panes: emptyPanes(),
+      }
+    }
+
+    /**
+     * The whole stored record with no chapters.
+     * @param {number} [seedRatio] - the ratio new chapters start at (clamped).
+     * @returns {{ version: number, defaultRatio: number, chapters: object }} the layout.
+     */
+    function emptyLayout(seedRatio) {
+      return {
+        version: WORKSPACE_VERSION,
+        defaultRatio: clampRatio(seedRatio),
+        chapters: {},
+      }
+    }
+
+    /**
+     * Read one pane from storage: unknown tabs dropped, duplicates dropped, the
+     * active index clamped into the surviving list.
+     * @param {*} raw - the stored pane.
+     * @returns {{ tabs: Array<object>, active: number }} the cleaned pane.
+     */
+    function readPane(raw) {
+      if (raw === null || typeof raw !== 'object') return emptyPane()
+      const tabs = []
+      const seen = new Set()
+      const source = Array.isArray(raw.tabs) ? raw.tabs : []
+      for (const candidate of source) {
+        const tab = validTab(candidate)
+        if (tab === null) continue
+        const id = layoutTabId(tab)
+        if (seen.has(id)) continue
+        seen.add(id)
+        tabs.push(tab)
+      }
+      const wanted = Number.isInteger(raw.active) ? raw.active : 0
+      const active = tabs.length === 0 ? 0 : Math.min(Math.max(0, wanted), tabs.length - 1)
+      return { tabs, active }
+    }
+
+    /**
+     * Read one chapter from storage.
+     * @param {*} raw - the stored chapter.
+     * @param {number} defaultRatio - the record's default ratio.
+     * @returns {object} the cleaned chapter.
+     */
+    function readChapter(raw, defaultRatio) {
+      if (raw === null || typeof raw !== 'object') return emptyChapter(defaultRatio)
+      const ratio = clampRatio(raw.ratio, defaultRatio)
+      const layout = raw.layout === LAYOUT_SPLIT ? LAYOUT_SPLIT : LAYOUT_SINGLE
+      const focus = raw.focus === 1 ? 1 : 0
+      const stored = Array.isArray(raw.panes) ? raw.panes : []
+      // A record with no panes is as unusable as a missing one: fall back to
+      // the chapter PDF rather than an empty strip the reader cannot escape.
+      if (stored.length === 0) return { layout, ratio, focus, panes: emptyPanes() }
+      const panes = []
+      for (let index = 0; index < PANE_COUNT; index += 1) panes.push(index < stored.length ? readPane(stored[index]) : emptyPane())
+      return { layout, ratio, focus, panes }
+    }
+
+    /**
+     * Validate one parsed `pdfdesk:workspace` value. Anything this build cannot
+     * understand becomes the empty layout instead of an exception.
+     * @param {*} raw - the parsed JSON (or anything else).
+     * @returns {{ version: number, defaultRatio: number, chapters: object }} the layout.
+     */
+    function readLayout(raw) {
+      if (raw === null || typeof raw !== 'object') return emptyLayout()
+      if (raw.version !== WORKSPACE_VERSION) return emptyLayout()
+      const layout = emptyLayout(raw.defaultRatio)
+      const chapters = raw.chapters !== null && typeof raw.chapters === 'object' ? raw.chapters : {}
+      for (const [key, value] of Object.entries(chapters)) {
+        if (key === '') continue
+        layout.chapters[key] = readChapter(value, layout.defaultRatio)
+      }
+      return layout
+    }
+
+    /**
+     * The ratio the retired blank split last used, so a reader who dragged it
+     * does not have to drag the same divider again. Read once, at first use.
+     * @returns {number} the seed ratio (0.5 when there was none).
+     */
+    function readBlankSplitSeed() {
+      try {
+        const raw = window.localStorage.getItem(BLANK_SPLIT_KEY)
+        if (raw === null || raw === '') return DEFAULT_RATIO
+        return clampRatio(raw)
+      } catch {
+        return DEFAULT_RATIO
+      }
+    }
+
+    /**
+     * Read `pdfdesk:workspace`. A missing key seeds a fresh layout; a broken one
+     * reads as the empty layout.
+     * @returns {object} the layout.
+     */
+    function readWorkspaceStorage() {
+      let raw
+      try {
+        raw = window.localStorage.getItem(WORKSPACE_LAYOUT_KEY)
+      } catch {
+        return emptyLayout()
+      }
+      if (raw === null || raw === '') return emptyLayout(readBlankSplitSeed())
+      try {
+        return readLayout(JSON.parse(raw))
+      } catch {
+        return emptyLayout()
+      }
+    }
+
+    /**
+     * Write `pdfdesk:workspace`. A storage failure is nothing the caller can
+     * act on: the in-memory layout still works for this session.
+     * @param {object} layout - the layout to store.
+     * @returns {void}
+     */
+    function writeWorkspaceStorage(layout) {
+      try {
+        window.localStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify(layout))
+      } catch {
+        // storage unavailable or full: keep the session value
+      }
+    }
+
+    /**
+     * One pane of a chapter, falling back to the empty chapter when the record
+     * has none. Never mutates the stored layout.
+     * @param {object} layout - the layout.
+     * @param {string} key - the `book|code` key.
+     * @returns {object} the chapter.
+     */
+    function chapterLayout(layout, key) {
+      if (key === '') return emptyChapter(layout.defaultRatio)
+      const stored = layout.chapters[key]
+      return stored === undefined ? emptyChapter(layout.defaultRatio) : stored
+    }
+
+    /**
+     * Apply one action, returning a new layout (or the same object when the
+     * action changes nothing).
+     *
+     * Actions: `setLayout` (chapter `layout`), `setRatio` (chapter `ratio`),
+     * `openTab` (`pane`, `tab`), `closeTab` (`pane`, `index`), `activateTab`
+     * (`pane`, `index`) and `focusPane` (`pane`). Every action names its
+     * `chapter`, the `book|code` key.
+     * @param {object} layout - the layout.
+     * @param {object} action - the action.
+     * @returns {object} the next layout.
+     */
+    function reduceWorkspace(layout, action) {
+      if (layout === null || typeof layout !== 'object') return layout
+      if (action === null || typeof action !== 'object') return layout
+      const key = typeof action.chapter === 'string' ? action.chapter : ''
+      if (key === '') return layout
+      const current = chapterLayout(layout, key)
+      const next = reduceChapter(current, action)
+      if (next === current) return layout
+      return { ...layout, chapters: { ...layout.chapters, [key]: next } }
+    }
+
+    /**
+     * Apply one action to one chapter.
+     * @param {object} chapter - the chapter layout.
+     * @param {object} action - the action.
+     * @returns {object} the next chapter (the same object when nothing changed).
+     */
+    function reduceChapter(chapter, action) {
+      const pane = action.pane === 1 ? 1 : 0
+      if (action.type === 'setLayout') {
+        const mode = action.layout === LAYOUT_SPLIT ? LAYOUT_SPLIT : LAYOUT_SINGLE
+        return chapter.layout === mode ? chapter : { ...chapter, layout: mode }
+      }
+      if (action.type === 'setRatio') {
+        const ratio = clampRatio(action.ratio, chapter.ratio)
+        return chapter.ratio === ratio ? chapter : { ...chapter, ratio }
+      }
+      if (action.type === 'focusPane') {
+        return chapter.focus === pane ? chapter : { ...chapter, focus: pane }
+      }
+      if (action.type === 'activateTab') {
+        const target = chapter.panes[pane]
+        const index = Number.isInteger(action.index) ? action.index : -1
+        if (index < 0 || index >= target.tabs.length) return chapter
+        if (chapter.focus === pane && target.active === index) return chapter
+        const panes = chapter.panes.map((item, position) => (position === pane ? { ...item, active: index } : item))
+        return { ...chapter, focus: pane, panes }
+      }
+      if (action.type === 'openTab') {
+        const tab = validTab(action.tab)
+        if (tab === null) return chapter
+        const id = layoutTabId(tab)
+        for (let position = 0; position < chapter.panes.length; position += 1) {
+          const found = chapter.panes[position].tabs.findIndex(item => layoutTabId(item) === id)
+          if (found < 0) continue
+          // The same content lives in one pane only: opening it again focuses
+          // that pane and its tab instead of adding a second copy.
+          if (chapter.focus === position && chapter.panes[position].active === found) return chapter
+          const panes = chapter.panes.map((item, index) => (index === position ? { ...item, active: found } : item))
+          return { ...chapter, focus: position, panes }
+        }
+        const target = chapter.panes[pane]
+        const tabs = [...target.tabs, tab]
+        const panes = chapter.panes.map((item, position) => (position === pane ? { tabs, active: tabs.length - 1 } : item))
+        return { ...chapter, focus: pane, panes }
+      }
+      if (action.type === 'closeTab') {
+        const target = chapter.panes[pane]
+        const index = Number.isInteger(action.index) ? action.index : -1
+        if (index < 0 || index >= target.tabs.length) return chapter
+        const tabs = target.tabs.filter((item, position) => position !== index)
+        let active = target.active
+        if (index < active) active -= 1
+        else if (index === active) active = Math.min(index, tabs.length - 1)
+        active = tabs.length === 0 ? 0 : Math.max(0, active)
+        const panes = chapter.panes.map((item, position) => (position === pane ? { tabs, active } : item))
+        return { ...chapter, panes }
+      }
+      return chapter
+    }
+
+    /** The live layout and its subscribers; the storage read happens once. */
+    const workspace = { layout: null, listeners: new Set() }
+
+    /**
+     * The current layout, read from storage on first use.
+     * @returns {object} the layout.
+     */
+    function getWorkspace() {
+      if (workspace.layout === null) workspace.layout = readWorkspaceStorage()
+      return workspace.layout
+    }
+
+    /**
+     * Listen for layout changes.
+     * @param {Function} listener - receives the new layout.
+     * @returns {Function} the disposer.
+     */
+    function subscribeWorkspace(listener) {
+      workspace.listeners.add(listener)
+      return () => { workspace.listeners.delete(listener) }
+    }
+
+    /**
+     * The one writer: reduce, persist, notify. A no-op action neither writes nor
+     * wakes the readers, so a render that re-states the open document is free.
+     * @param {object} action - see {@link reduceWorkspace}.
+     * @returns {object} the layout after the action.
+     */
+    function dispatchWorkspace(action) {
+      const current = getWorkspace()
+      const next = reduceWorkspace(current, action)
+      if (next === current) return current
+      workspace.layout = next
+      writeWorkspaceStorage(next)
+      for (const listener of [...workspace.listeners]) {
+        try {
+          listener(next)
+        } catch {
+          // one broken subscriber must not stop the others
+        }
+      }
+      return next
+    }
+
+    /**
+     * Drop the in-memory copy so the next read goes to storage again. Tests use
+     * this; nothing in the app does.
+     * @returns {void}
+     */
+    function resetWorkspace() {
+      workspace.layout = null
+      workspace.listeners.clear()
+    }
+
+export {
+  WORKSPACE_VERSION,
+  DEFAULT_RATIO,
+  RATIO_MIN,
+  RATIO_MAX,
+  LAYOUT_SINGLE,
+  LAYOUT_SPLIT,
+  clampRatio,
+  layoutKey,
+  validTab,
+  layoutTabId,
+  layoutTabOfDocument,
+  layoutTabTarget,
+  emptyChapter,
+  emptyLayout,
+  readLayout,
+  readWorkspaceStorage,
+  writeWorkspaceStorage,
+  chapterLayout,
+  reduceWorkspace,
+  getWorkspace,
+  subscribeWorkspace,
+  dispatchWorkspace,
+  resetWorkspace,
+}

@@ -27,6 +27,19 @@ import { ShelfGroups } from '../src/host/stores/shelves.js'
 import { defaultState, readState, sanitizeState, writeState } from '../src/host/stores/state.js'
 import { QUESTIONS_FORMAT, questionsFile, readQuestions, writeQuestions } from '../src/host/stores/questions.js'
 import { ANNOTATION_FORMAT, readAnnotations, writeAnnotations } from '../src/host/stores/annotations.js'
+import {
+  PRODUCTS_FORMAT,
+  adaptDirectoryFiles,
+  adaptLegacyProducts,
+  adaptTracedProducts,
+  legacyProductInkKeys,
+  productInkKey,
+  productsFile,
+  readProductRecords,
+  readProducts,
+  removeProduct,
+  upsertProduct,
+} from '../src/host/stores/products.js'
 import { STORES, STORE_IDS } from '../src/host/stores/registry.js'
 
 let checks = 0
@@ -227,6 +240,133 @@ ok('annotations read back the page', annotationsBack.pages['3'] !== undefined, O
 ok('annotations write returns an update time', typeof annotationsWritten.updatedAt === 'number', annotationsWritten)
 await writeFile(annotationsPath, 'nope', 'utf8')
 same('damaged annotations read as empty', (await readAnnotations(join(root, 'library'), '数学分析', 'c01')).pages, {})
+
+/* ------------------------------------------------------------------ products -- */
+// P2 2.1: one `ProductRecord` per product (`book|code|stem`), the three read-only
+// adapters that fold the old sources into it, and the product ink key. The old
+// format-1 file must stay untouched by a read.
+const productsLibrary = join(root, 'products-library')
+const productStem = '第一章 笔记'
+const created = await upsertProduct(productsLibrary, '数学分析', 'c01', {
+  stem: productStem,
+  sessionId: 'sess-publish',
+  title: '[数学分析 c01] 第一章 笔记 · 提取',
+  mode: 'extract',
+  files: [
+    { name: '第一章 笔记.md', kind: 'md' },
+    { name: '第一章 笔记.pdf', kind: 'pdf' },
+  ],
+})
+ok('a product gets the contract id', created !== null && created.id === '数学分析|c01|第一章 笔记', created)
+same('the record keeps its files', created.files.map(file => file.kind), ['md', 'pdf'])
+same('the record nests its source', created.source, { sessionId: 'sess-publish', mode: 'extract' })
+const productsJson = JSON.parse(await readFile(productsFile(productsLibrary, '数学分析', 'c01'), 'utf8'))
+same('products file format is 2', productsJson.format, PRODUCTS_FORMAT)
+same('the file holds the record by stem', productsJson.products[productStem].id, '数学分析|c01|第一章 笔记')
+await noTempFiles(join(productsLibrary, '.pdfdesk', 'products', '数学分析'), 'products.json')
+
+const rewritten = await upsertProduct(productsLibrary, '数学分析', 'c01', {
+  stem: productStem,
+  sessionId: 'sess-other',
+  title: '[数学分析 c01] 第一章 笔记 · 答疑',
+  mode: 'qa',
+})
+same('a repeat upsert keeps the creator', rewritten.source.sessionId, 'sess-publish')
+same('a repeat upsert keeps createdAt and moves updatedAt', [rewritten.createdAt, rewritten.updatedAt >= created.updatedAt], [created.createdAt, true])
+same('a repeat upsert keeps one record', Object.keys((await readProductRecords(productsLibrary, '数学分析', 'c01')).products), [productStem])
+same('an upsert without files keeps the known files', rewritten.files.map(file => file.name), ['第一章 笔记.md', '第一章 笔记.pdf'])
+same('the flat read projects the old row', (await readProducts(productsLibrary, '数学分析', 'c01')).products[productStem].sessionId, 'sess-publish')
+
+same('an upsert without a session is refused', await upsertProduct(productsLibrary, '数学分析', 'c01', { stem: '无主' }), null)
+same('an upsert with a path-ish stem is refused', await upsertProduct(productsLibrary, '数学分析', 'c01', { stem: '../坏', sessionId: 'sess-1' }), null)
+same('an upsert into a non-chapter code is refused', await upsertProduct(productsLibrary, '数学分析', 'ch01', { stem: '甲', sessionId: 'sess-1' }), null)
+
+/* ------------------------------------------------------------- adapters -- */
+const scanned = adaptDirectoryFiles('数学分析', 'c01', [
+  { name: '第一章 笔记.md', mtime: 1000 },
+  { name: '第一章 笔记.pdf', mtime: 2000 },
+  { name: 'c01_logic.png', mtime: 1500 },
+  { name: '作业 10_解析版.docx', mtime: 3000 },
+  { name: 'doc.tex' },
+])
+same('the scan folds md + pdf of one stem into one product', scanned['第一章 笔记'].files.map(file => file.kind), ['md', 'pdf'])
+same('a picture is a product of its own', scanned.c01_logic.files, [{ name: 'c01_logic.png', kind: 'image' }])
+same('an office document is a product of its own', scanned['作业 10_解析版'].files, [{ name: '作业 10_解析版.docx', kind: 'office' }])
+ok('a build intermediate is not a product file', scanned.doc === undefined, Object.keys(scanned))
+same('a scanned product has no source', scanned['第一章 笔记'].source, { sessionId: '', mode: '' })
+same('a scanned product takes its file times', [scanned['第一章 笔记'].createdAt, scanned['第一章 笔记'].updatedAt], [1000, 2000])
+same('a product with only one format lists only that file', adaptDirectoryFiles('数学分析', 'c01', ['缺 md 的产物.pdf'])['缺 md 的产物'].files.map(file => file.name), ['缺 md 的产物.pdf'])
+const otherChapter = adaptDirectoryFiles('数学分析', 'c02', [{ name: '第一章 笔记.pdf' }])
+ok('the same stem in another chapter is another product', otherChapter['第一章 笔记'].id === '数学分析|c02|第一章 笔记' && otherChapter['第一章 笔记'].id !== scanned['第一章 笔记'].id)
+
+await writeFile(productsFile(productsLibrary, '数学分析', 'c02'), JSON.stringify({
+  format: 1,
+  book: '数学分析',
+  code: 'c02',
+  products: {
+    '旧产物': { sessionId: 'sess-old', title: '[数学分析 c02] 旧产物 · 提取', mode: 'extract', createdAt: 111, updatedAt: 222 },
+  },
+}), 'utf8')
+const legacy = (await readProductRecords(productsLibrary, '数学分析', 'c02')).products['旧产物']
+same('a format-1 row becomes a ProductRecord', [legacy.id, legacy.source.sessionId, legacy.source.mode], ['数学分析|c02|旧产物', 'sess-old', 'extract'])
+same('a format-1 record claims no files it cannot see', legacy.files, [])
+same('a format-1 record keeps its times', [legacy.createdAt, legacy.updatedAt], [111, 222])
+same('a read leaves the old file on format 1', JSON.parse(await readFile(productsFile(productsLibrary, '数学分析', 'c02'), 'utf8')).format, 1)
+same('the legacy adapter maps a bare row', adaptLegacyProducts('数学分析', 'c02', { 旧产物: { sessionId: 'sess-old', mode: 'extract', at: 42 } })['旧产物'].createdAt, 42)
+const traced = adaptTracedProducts('数学分析', 'c01', [
+  { stem: '追溯产物', sessionId: 'sess-trace', title: '[数学分析 c01] 追溯产物 · 答疑', mode: 'qa', at: 5000 },
+])
+same('a traced row becomes a ProductRecord', [traced['追溯产物'].id, traced['追溯产物'].source.mode, traced['追溯产物'].createdAt], ['数学分析|c01|追溯产物', 'qa', 5000])
+same('a traced row is not written by the adapter', (await readProductRecords(productsLibrary, '数学分析', 'c01')).products['追溯产物'], undefined)
+ok('the adapters never create a store file', existsSync(productsFile(productsLibrary, '数学分析', 'c05')) === false)
+
+await writeFile(productsFile(productsLibrary, '数学分析', 'c03'), '{"format":2,"products":', 'utf8')
+same('damaged products read as empty', (await readProductRecords(productsLibrary, '数学分析', 'c03')).products, {})
+same('the flat read of a damaged file is empty too', (await readProducts(productsLibrary, '数学分析', 'c03')).products, {})
+
+/* -------------------------------------------------------------- ink keys -- */
+same('the ink key is product:<id>:<page>', productInkKey(created, 7), 'product:数学分析|c01|第一章 笔记:7')
+same('a format-1 record yields the same ink key', productInkKey(legacy, 3), 'product:数学分析|c02|旧产物:3')
+ok('the same stem in two chapters gets two ink keys', productInkKey({ book: '数学分析', code: 'c01', stem: '同名' }, 1) !== productInkKey({ book: '数学分析', code: 'c02', stem: '同名' }, 1))
+same('a page below 1 has no key', productInkKey(created, 0), '')
+same('a record with no stem has no key', productInkKey({ book: '数学分析', code: 'c01' }, 1), '')
+same('the old keys are the document-scoped ones', legacyProductInkKeys(created, 7), {
+  annots: 'pdfdesk:annots:数学分析:c01:7:doc:第一章 笔记',
+  masks: 'pdfdesk:masks:数学分析:c01:7:doc:第一章 笔记',
+  history: 'pdfdesk:history:数学分析:c01:7:doc:第一章 笔记',
+})
+same('a record without a stem has no old keys', legacyProductInkKeys({ book: '数学分析', code: 'c01' }, 7), { annots: '', masks: '', history: '' })
+
+/* ------------------------------------------------------------ stored ids -- */
+// A record's id is derived, never trusted: a hand-edited file (or a copy from
+// another chapter) cannot claim an ink key, and a file the product vocabulary
+// cannot open never enters `files`.
+await writeFile(productsFile(productsLibrary, '数学分析', 'c04'), JSON.stringify({
+  format: 2,
+  book: '数学分析',
+  code: 'c04',
+  products: {
+    '越权': {
+      id: '别的书|c99|越权',
+      stem: '越权',
+      book: '数学分析',
+      code: 'c04',
+      files: [{ name: '越权.pdf', kind: 'pdf' }, { name: 'doc.tex', kind: 'md' }],
+      source: { sessionId: 'sess-2', mode: 'qa' },
+      createdAt: 1,
+      updatedAt: 2,
+    },
+  },
+}), 'utf8')
+const sealed = (await readProductRecords(productsLibrary, '数学分析', 'c04')).products['越权']
+same('a stored id is recomputed, never trusted', sealed.id, '数学分析|c04|越权')
+same('a file the product vocabulary cannot open is dropped', sealed.files, [{ name: '越权.pdf', kind: 'pdf' }])
+
+/* ---------------------------------------------------------------- delete -- */
+same('removing an unknown product is a no-op', await removeProduct(productsLibrary, '数学分析', 'c01', '没有这个'), false)
+same('an id for another chapter removes nothing', await removeProduct(productsLibrary, '数学分析', 'c01', '数学分析|c02|第一章 笔记'), false)
+ok('a product can be removed by id', await removeProduct(productsLibrary, '数学分析', 'c01', '数学分析|c01|第一章 笔记'))
+same('the removed product is gone', (await readProductRecords(productsLibrary, '数学分析', 'c01')).products['第一章 笔记'], undefined)
 
 await rm(root, { recursive: true, force: true })
 
