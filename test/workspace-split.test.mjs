@@ -141,6 +141,10 @@ ok('a pane publishes no page to the shared view', /if \(paneMode \|\| !started/u
 ok('a pane keeps the ink revisions', /if \(paneMode\) \{\s*\n\s*const ink = Number\(state\.annotRev\)/u.test(sideText), true)
 ok('only the focused pane answers keys', (sideText.match(/if \(!paneFocused\) return/gu) ?? []).length === 2, (sideText.match(/if \(!paneFocused\) return/gu) ?? []).length)
 ok('a product pane is read-only', /const paneReadOnly = paneMode && paneName !== ''/u.test(sideText) && /paneReadOnly \? \[\] :/u.test(sideText), true)
+ok('a product pane greys its whole tool rail',
+  /disabled: disabled === true \|\| paneReadOnly/u.test(sideText)
+  && /disabled: paneReadOnly \|\| undoCount === 0/u.test(sideText)
+  && /disabled: paneReadOnly \|\| redoCount === 0/u.test(sideText), true)
 ok('a product pane disables the drawing tools', (sideText.match(/disabled: paneReadOnly/gu) ?? []).length >= 5, (sideText.match(/disabled: paneReadOnly/gu) ?? []).length)
 ok('a product pane loads no chapter questions', /if \(paneReadOnly\) return undefined/u.test(sideText), true)
 ok('a pane takes no shared menu slot', /if \(paneMode \|\| bookId === '' \|\| code === ''\) return undefined/u.test(sideText), true)

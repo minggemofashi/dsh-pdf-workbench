@@ -97,8 +97,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const paneName = paneMode && typeof pane.name === 'string' ? pane.name : ''
       const paneVariant = paneMode && pane.variant === 'translated' ? 'translated' : ''
       const paneKey = paneMode ? `${paneName}|${paneVariant}` : ''
-      // A produced PDF is a document of its own: 1.3 shows it view-only (P2 2.2
-      // brings product ink), so it draws no marks and opens no drawing tools.
+      // A produced PDF is a document of its own and stays view-only: product ink
+      // is parked (boss 23:5x), so it draws no marks, opens no drawing tools and
+      // greys its whole rail.
       const paneReadOnly = paneMode && paneName !== ''
       // Keyboard shortcuts belong to the focused pane only; two viewers must not
       // both answer Ctrl+Z or Delete.
@@ -329,7 +330,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const sideRailTool = (id, labelKey, path, disabled) => h(KitButton, {
         type: 'button',
         className: 'md-rail-btn',
-        disabled: disabled === true,
+        // A produced PDF has no ink (P2 2.2 parked, boss 23:5x): its whole rail
+        // stays grey instead of offering tools that cannot draw.
+        disabled: disabled === true || paneReadOnly,
         'aria-pressed': tool === id ? 'true' : 'false',
         title: format(labelKey),
         'aria-label': format(labelKey),
@@ -2433,13 +2436,13 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
-              disabled: undoCount === 0,
+              disabled: paneReadOnly || undoCount === 0,
               title: format('undoHint'), 'aria-label': format('undo'),
               onClick: () => undoOne(),
             }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
-              disabled: redoCount === 0,
+              disabled: paneReadOnly || redoCount === 0,
               title: format('redoHint'), 'aria-label': format('redo'),
               onClick: () => redoOne(),
             }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3'))

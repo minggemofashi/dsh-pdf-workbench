@@ -1168,6 +1168,18 @@
 - 用户可见：分栏里每个 PDF 页的 ⋯ 和右键菜单去掉了（工具条上的「隐藏工具条」和隐藏后的 ⋯ 恢复手柄还在）；分栏里点「打开翻译」可以直接选「双语对照」，把原文和译文配到左右两半。
 - **CHANGELOG 草稿**：分栏阅读时，每个 PDF 页的翻译菜单新增「双语对照」，可直接把原文与译文配到两栏；同时去掉了分栏页上无用的 ⋯ 与右键菜单。
 
+## T-20261209-39 · 产物 pane 的右侧工具条整条变灰（产物 PDF 保持只读，P2 2.2 标注暂停）
+
+- 入口：`src/client/features/reader/side.js`：`sideRailTool()` 的 `disabled` 增加 `|| paneReadOnly`（select/hand/pen/erase/text/question/mask/线条/箭头/矩形/菱形/椭圆整条 rail）；rail 末尾的撤销/重做按钮 `disabled` 增加 `paneReadOnly`；更新 pane 只读注释。
+- 原因：boss 23:5x 当面——产物 PDF 的标注继续禁止（P2 2.2a 的「可标注」部分暂停），右侧工具条也要一起「变灰」，以后有需要再改回来。此前顶部工具条的绘图按钮已按 `paneReadOnly` 置灰，但右侧 rail 仍是亮的，看起来还能画。
+- 行为：分栏里产物 PDF pane 的右侧工具条整条置灰、不可点（含撤销/重做）；顶部工具条的绘图按钮、翻译下拉原本就禁；翻页、缩放、适应、纸色、隐藏工具条仍然可用。**没有新增 CSS**，用的是既有 `.md-rail-btn:disabled { opacity: .35 }`。
+- 契约：无——不改 locale 键、存储键、路由/端点；快照仍是 113/1474/1472/50/97；`client.js` 1798.2 → **1798.4 KB**。
+- 验证：`workspace-split` → 0（**117**，新增 1 条「产物 pane 的整条 rail 置灰」）；全套 69 个 `test/*.test.mjs` 仍只有 `prefix-confirm` 红（既有）；`client-build`、`client-modules`、`hook-bindings` 全 0；`arch-snapshot` / `check-routes` / `check-keys` / `check-deps` / `host-test` 0；`build-host-ui` 151713/18804 未变（EPERM 放行一次）。
+- 风险 / 未覆盖：**真机未验**（重启 DSH 后看产物 pane 的 rail 是否整条灰、顶部翻页/缩放仍可用）。置灰只是视觉+禁用，未改绘制链路。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）。
+- 用户可见：分栏里打开产物 PDF 时，右侧那排绘图工具的图标整条变灰，点不动；翻页和缩放不受影响。
+- **CHANGELOG 草稿**：产物 PDF 只读时，右侧绘图工具整条置灰。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
