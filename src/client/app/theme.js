@@ -721,13 +721,12 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-width input[type="range"] { width: 64px; }
 .md-blank-status { margin-left: auto; font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-blank-status[data-state="error"] { color: var(--pdf-danger, var(--dsw-alias-state-error-primary)); }
-.md-blank-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; padding: 0; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-radius: 10px; }
+.md-blank-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; padding: 0; background: var(--pdf-paper, var(--dsw-static-neutral-bluish-50)); border-radius: 10px; }
 /* The sheet is an endless canvas: one viewport, one scaled world layer. The A4
    paper is only a shadow at the origin, so old ink keeps a reference. */
 .md-blank-viewport { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
 .md-blank-viewport:active { cursor: grabbing; }
 .md-blank-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.md-blank-paper { position: absolute; box-sizing: border-box; width: 794px; height: 1123px; background: #fff; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 4px; box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
 .md-blank-viewport .md-annot-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
 .md-blank-viewport .md-annot-text { pointer-events: none; }
 .md-blank-viewport[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }

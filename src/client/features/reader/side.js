@@ -7,7 +7,7 @@
  */
 
 import React from 'react'
-import { SHAPE_TOOLS, createInkGestures, writeNoteFont, BlankCards } from '../blanks/blanks.js'
+import { SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
 import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
@@ -2089,12 +2089,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               // while the main pane is elsewhere.
               // A read-only product pane draws no chapter marks: its pages are
               // the file's own, and chapter ink belongs to the chapter's pages.
-              children: paneReadOnly ? [] : [masksLayer, annotLayer, editLayer, questionLayer,
-                h(BlankCards, { key: 'side-blanks', bookId, code, page: displayPage })].filter(Boolean),
+              children: paneReadOnly ? [] : [masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
               // Continuous mode has no single page box: the same layers ride on
               // the page being read, so drawing and boxes work there too.
-              overlay: paneReadOnly ? [] : [sideBounds, masksLayer, annotLayer, editLayer, questionLayer,
-                h(BlankCards, { key: 'side-blanks', bookId, code, page: displayPage })].filter(Boolean),
+              overlay: paneReadOnly ? [] : [sideBounds, masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
               overlayPage: displayPage,
               // Neighbour pages carry their own committed marks, exactly like
               // the reader, so panning the preview shows the same plane.

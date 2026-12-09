@@ -796,6 +796,31 @@
 - 用户可见：顶栏翻译菜单里的「双语对照」现在会打开分栏——左边原文、右边译文，两栏各自翻页缩放；译文有了自己的标注层，不会和原文串页；以前双语右栏里的标注仍然看得到。
 - **CHANGELOG 草稿**：双语对照改为分栏视图：原文与译文并排，各自翻页缩放；译文的标注独立保存，旧的双语标注仍然保留。
 
+## T-20261209-25 · P1.5a 白纸：每章一张、去掉 A4 纸、不再钉页
+
+- 入口（文件 + 函数）：
+  - `src/client/features/blanks/blanks.js`：`BlankView` 不再渲染 `.md-blank-paper`（纸面/纸边/阴影去掉，墨迹坐标不变）；`ChapterBlanks` 去掉「贴/撤」按钮与 placement 时间标签，`create` 在已有白纸时直接打开那一张（不再新建）；`place` 变成只读兼容的占位；`BlankCards` 标记为退役（导出保留，P1.5b 与旧并排一起删）。
+  - `src/client/features/reader/reader.js`：`newBlankHere` 先 `GET blanks`，本章已有白纸就打开最新那张，没有才 `POST`；页面图层不再挂 `BlankCards`。
+  - `src/client/features/reader/side.js`：预览图层不再挂 `BlankCards`。
+  - `src/client/app/theme.js`：`.md-blank-stage` 背景改用纸色 token（`--pdf-paper`，深色模式下也保持纸面，墨迹可见）；删除 `.md-blank-paper` 规则。
+- 原因：2026-12-09 19:2x boss 拍板——以后**每章只有一张统一白纸**；**去掉中间 A4 纸**，变成纯净的无限画布；旧的多张**只显示最新一张**（其余留盘不显示、不合并）；**不再钉页**。spec：`PDF阅读插件-P1.5-白纸-切片spec-2026-12-09.md`。
+- 行为：
+  - 白纸打开后是一张无纸边、无纸影的均匀画布（纸色底），墨迹位置与之前完全一致（既有 A4 分数坐标当隐形网格，不搬数据）。
+  - 「＋ 白纸」：本章已有白纸 → 打开最新那张（白纸文件条数不变）；没有 → 新建第一张。
+  - PDF 页上不再出现白纸卡片；白纸列表里不再有「贴/撤」，时间显示改为更新时间；删除/导出保留。
+  - 旧数据：`placement` 字段仍在磁盘里、仍能读，客户端不再写；旧的多张白纸不删不合并，界面只显示最新一张。
+- 契约影响：无——locale 键、localStorage 键（52）、路由/端点、`/pdfdesk/blanks` 请求与 schema 都没变；`placement` 只是客户端不再写。`BlankCards` 仍导出但无人挂载（esbuild 因此从 bundle 里裁掉，client.js 1803.7 → **1792.5 KB**）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `blank-open` 3、`blank-export`、`blank-modal-fit`、`blank-narrow` → 0；`workspace-split` 60、`workspace-layout` 75、`client-modules` 9、`client-build` 16、`panes-render`、`hook-bindings` 33、`theme-scope` 7 → 0。
+  - `build-client --out client.js` → 0（1792.5 KB）；`node --check client.js` → 0；`arch-snapshot` → 0（`113/1468/1466/52/97`，无 diff）；`check-routes` / `check-keys` → 0；全套 `test/*.test.mjs` 仍只有 `prefix-confirm` 红（既有）。
+- 风险 / 未覆盖：
+  - **真机未验**：白纸打开后的观感（无纸边、纸色底、按内容居中）、深色模式、旧的多张白纸章只显示最新一张。
+  - 白纸 tab 与旧「白纸并排」退役、<900px 强制 100% 属于 **P1.5b**；本刀白纸仍从「＋白纸」/右侧栏入口打开。
+  - 旧的多张白纸没有找回入口（拍板：只显示最新）；需要时后续加「历史白纸」。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；不迁移、不删除任何白纸数据，回退后旧行为立即恢复。
+- 用户可见：白纸变成一张没有 A4 边框的纯净画布，每章只有一张；点「＋白纸」打开的就是这张，不会越点越多；PDF 页上不再出现白纸卡片。
+- **CHANGELOG 草稿**：白纸改为每章一张的无限画布：去掉中间的 A4 纸面与页面卡片，「＋白纸」打开本章已有的那张，不再每点一次多一张。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

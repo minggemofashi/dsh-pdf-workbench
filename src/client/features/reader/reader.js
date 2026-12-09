@@ -9,7 +9,7 @@
  */
 
 import React from 'react'
-import { BlankCards, BlankPane, BlankPicker, BlankView, SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
+import { BlankPane, BlankPicker, BlankView, SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
 import { ColorFieldButton, ColumnInk, HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { roughReady } from '../ink/rough.js'
@@ -3124,6 +3124,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         const code = reader.code
         if (bookId === '' || code === '') return
         try {
+          // One sheet per chapter (2026-12-09, boss): the entry opens the sheet
+          // this chapter already has; only a chapter with none creates the first.
+          const listed = await request('GET', `blanks?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`)
+          const existing = Array.isArray(listed.items) ? listed.items[0] : undefined
+          if (existing !== null && existing !== undefined && typeof existing.id === 'string' && existing.id !== '') {
+            requestDeskOpen(bookId, code, reader.page, existing.id)
+            return
+          }
           const created = await request('POST', 'blanks', { book: bookId, code })
           const id = created.blank !== null && created.blank !== undefined && typeof created.blank.id === 'string' ? created.blank.id : ''
           window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
@@ -3702,7 +3710,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   masksLayer,
                   annotLayer('main'),
                   questionLayer,
-                  h(BlankCards, { key: 'blanks', bookId: reader.bookId, code: reader.code, page: reader.page }),
                   h(BlockOverlay, { key: 'blocks', bookId: reader.bookId, code: reader.code, pageNumber: reader.page, show: showBlocks }),
                 ],
                 // The editing page owns the interactive layer. In continuous
@@ -3713,9 +3720,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 // leaves a page bare.
                 overlay: (masksLayer === null
                   ? [planeBoundsLayer, annotLayer('main'), questionLayer]
-                  : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer]).concat([
-                  h(BlankCards, { key: 'blanks', bookId: reader.bookId, code: reader.code, page: inkPage }),
-                ]),
+                  : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer]),
                 // Every other page keeps a read-only copy of its own marks, so a
                 // page turn never shows a page bare or drags the previous page's
                 // ink onto it for a frame.

@@ -78,6 +78,13 @@ import { requestDeskOpen } from '../sessions/host.js'
       const label = item => (item.title === '' ? format('blankCardName', { time: formatTime(item.createdAt) }) : item.title)
       const create = async () => {
         if (creating) return
+        // One sheet per chapter (2026-12-09, boss): the button opens the sheet
+        // this chapter already has instead of piling up a second one. Only a
+        // chapter with no sheet at all creates one.
+        if (items.length > 0) {
+          openBlank(items[0])
+          return
+        }
         setCreating(true)
         setError('')
         try {
@@ -133,21 +140,11 @@ import { requestDeskOpen } from '../sessions/host.js'
         }
       }
       const place = async (item, pin) => {
-        setError('')
-        try {
-          await request('PUT', 'blanks', {
-            book: props.bookId,
-            code: props.code,
-            id: item.id,
-            placement: pin
-              ? { page: currentPage, x: 0.62, y: 0.12, w: 0.26, h: 0.36 }
-              : null,
-          })
-          setRevision(value => value + 1)
-          window.dispatchEvent(new Event(BLANKS_CHANGED_EVENT))
-        } catch (reason) {
-          setError(`${format('blankPlaceFailed')}${errorText(reason)}`)
-        }
+        // Pinning is retired (2026-12-09): a sheet belongs to the chapter, not
+        // to one page. The function stays only because the Host still accepts a
+        // placement on old data; nothing in this build writes one.
+        void item
+        void pin
       }
       return h('div', { className: 'md-session-group md-blank-group' },
         h('div', { className: 'md-session-group-head' },
@@ -177,9 +174,7 @@ import { requestDeskOpen } from '../sessions/host.js'
                 },
                   h('span', { className: 'md-session-name' }, label(item)),
                   h('span', { className: 'md-session-time', 'aria-hidden': true },
-                    item.placement === null || item.placement === undefined
-                      ? formatTime(item.updatedAt)
-                      : format('blankPinned', { page: item.placement.page }))
+                    formatTime(item.updatedAt))
                 ),
                 h('span', { className: 'md-session-actions' },
                   h(KitButton, {
@@ -189,17 +184,6 @@ import { requestDeskOpen } from '../sessions/host.js'
                     'aria-label': `${format('blankExport')}：${label(item)}`,
                     onClick: () => exportItem(item),
                   }, '⤓'),
-                  h(KitButton, {
-                    type: 'button',
-                    className: 'md-icon-btn',
-                    title: item.placement === null || item.placement === undefined
-                      ? format('blankPinHint', { page: currentPage })
-                      : format('blankUnpinHint'),
-                    'aria-label': item.placement === null || item.placement === undefined
-                      ? format('blankPin')
-                      : format('blankUnpin'),
-                    onClick: () => place(item, item.placement === null || item.placement === undefined),
-                  }, item.placement === null || item.placement === undefined ? '贴' : '撤'),
                   h(KitButton, {
                     type: 'button',
                     className: 'md-icon-btn',
@@ -228,6 +212,10 @@ import { requestDeskOpen } from '../sessions/host.js'
      * The pinned blank-sheet cards on one PDF page. A card is a button, not an
      * annotation: it never joins the marks or undo stack, and it sits above the
      * ink layer so clicking it cannot draw underneath.
+     *
+     * **Retired (2026-12-09, boss)**: a sheet is no longer pinned to a page, so
+     * nothing mounts this component any more. It stays exported until the old
+     * blank side-by-side is retired (P1.5b), which deletes it with its CSS.
      * @param {{ bookId: string, code: string, page: number }} props - the chapter and the page.
      * @returns {import('react').ReactElement | null} the cards and their fallback editor.
      */
@@ -1186,16 +1174,9 @@ import { requestDeskOpen } from '../sessions/host.js'
                     transform: `translate(${-view.x}px, ${-view.y}px) scale(${view.zoom})`,
                   },
                 },
-                  // The old A4 sheet stays visible as a faint paper shadow so the
-                  // user keeps a reference; the canvas itself is endless.
-                  h('div', {
-                    className: 'md-blank-paper',
-                    'aria-hidden': true,
-                    style: {
-                      left: `${(0 - BLANK_WORLD.u0) * BLANK_UNIT.width}px`,
-                      top: `${(0 - BLANK_WORLD.v0) * BLANK_UNIT.height}px`,
-                    },
-                  }),
+                  // No paper: the blank is one endless canvas (2026-12-09, boss).
+                  // Ink keeps its stored coordinates; the A4 page it used to sit
+                  // on is no longer drawn, so nothing frames the drawing.
                   h(InkMarks, {
                     entries: elements,
                     paperInvert: false,
