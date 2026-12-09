@@ -471,6 +471,16 @@
   - 白名单新增了一个工具，旧会话（已建）的分支 agent 不会热更新工具集，要新会话或重启。
 - 回退：单 commit 整体 revert（含 client.js 重建）；`TOOLS` 少一行、`BRANCH_TOOL_ALLOW` 少一项即回到旧工具面，`chapter_index` 不再注册，`pdf_text` 的 `mode` 参数被忽略（默认 full）。
 
+## T-20261209-13 · 章首的三块细节折进会话契约（省掉每次 read 05）
+
+- 入口：`src/client/shared/locale.js` 的 `guideContract`「章级动作」段（zh / en）
+- 原因：2026-12-09 章首复盘第 4 条——`05_导读.md` 70 行 + 会话契约两处都有硬约束（三块、表四列、每行 ≤30 字、记号约定 ≤8 行、不进 callout），作者每次要 `read` 一遍再脑内对照。
+- 改动：契约的章级动作句补齐细节：`> [!章首]` 块内「引出 ≤3 句 / 作用 ≤2 句 / 一句读法」、结构表**四列**（节 / 标题 / 起始页 / 这一节建立什么，每行 ≤30 字）、表不进 callout、`[!注意] 记号约定` ≤8 行且只列跨节复用符号、**章首长度按内容自然收（不要求压到一页）**。`05_导读.md` 仍是完整流程（章首 / 轻整理 / 拼接），不再需要为「章首长什么样」去读。
+- 契约：只改字符串值；locale 键结构未动（zh=1454 / en=1452）；`05` 本轮未再改（`70C92EA4…`）。
+- 验证：`build-client` → 0（**1747.3 KB**）；`client-build` 16、`arch-snapshot`（113/1454/1452/51/97）、`check-routes`、`client-modules` 9、`notes-callout` 72、`branch-brief` 88、`article-exercise-default` 26、`tools` 13、`chapter-index` 10、`seed-guide-page`、`seed-attachments` 全 0；`check-keys` → 0。
+- 未覆盖（需真机）：契约进 bundle 要重启；「章首不再读 05 也能按三块写」只能看一次真实运行。
+- 回退：单 commit 整体 revert（含 client.js 重建）。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。
