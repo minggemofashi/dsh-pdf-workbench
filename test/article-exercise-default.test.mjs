@@ -110,6 +110,13 @@ const reused = await tool.execute({ title: '失败测试', reuse_last: true }, {
 ok('reuse_last publishes without a new markdown argument',
   reused?.dryRun === false && existsSync(join(artifactDir, 'book', 'c18', '失败测试.pdf')))
 
+// The model forgets `title` on the retry (2026-12-09 真机): `reuse_last` alone
+// must reuse what this session staged last, not a derived `<book> <code> 长文`.
+const reusedUntitled = await tool.execute({ reuse_last: true }, { agent: { id: 'session-test' } })
+ok('reuse_last without a title reuses the title this session staged last',
+  reusedUntitled?.title === '失败测试' && existsSync(join(artifactDir, 'book', 'c18', '失败测试.pdf')),
+  reusedUntitled?.title)
+
 const dry = await tool.execute({ markdown: body, title: '试排测试', dry_run: true }, { agent: { id: 'session-test' } })
 ok('dry_run reports itself', dry?.dryRun === true)
 ok('dry_run publishes nothing',

@@ -182,6 +182,25 @@ export function safeArticleTitle(value) {
 export function createArticleTool(deps) {
   const { renderMarkdown, typeset, titleOf } = deps
   const chapters = deps.chapters ?? createChapterLocator(deps)
+  /**
+   * The title each session staged last.
+   *
+   * `reuse_last` used to fall back to `<book> <code> 长文`, a name no stage ever
+   * used, so the call failed with 「找不到暂存稿」 and the model had to resend the
+   * whole article with the title it had forgotten (2026-12-09 真机). Remembering
+   * the last title keeps `reuse_last: true` alone sufficient.
+   */
+  const lastTitle = new Map()
+  const rememberTitle = (session, value) => {
+    if (session === '') return
+    lastTitle.delete(session)
+    lastTitle.set(session, value)
+    while (lastTitle.size > 100) {
+      const oldest = lastTitle.keys().next()
+      if (oldest.done === true) break
+      lastTitle.delete(oldest.value)
+    }
+  }
 
   /**
    * Typeset the article and publish it in the chapter's products.
@@ -203,10 +222,15 @@ export function createArticleTool(deps) {
       : ''
     const owner = productOwnerOf(sessionTitle)
     const markdown = args !== null && typeof args === 'object' && typeof args.markdown === 'string' ? args.markdown : ''
+    const reuseLast = args !== null && typeof args === 'object' && args.reuse_last === true
+    const dryRun = args !== null && typeof args === 'object' && args.dry_run === true
     const proposed = args !== null && typeof args === 'object' && typeof args.title === 'string' ? args.title.trim() : ''
-    const title = proposed === ''
-      ? safeArticleTitle(`${target.book.id} ${target.chapter.code} 长文`)
-      : safeArticleTitle(proposed)
+    // `reuse_last` without a title reuses what this session staged last; only a
+    // session that never staged anything falls back to the derived name.
+    const remembered = reuseLast && proposed === '' ? lastTitle.get(sessionId) ?? '' : ''
+    const title = proposed !== ''
+      ? safeArticleTitle(proposed)
+      : safeArticleTitle(remembered !== '' ? remembered : `${target.book.id} ${target.chapter.code} 长文`)
     const wanted = args !== null && typeof args === 'object' && typeof args.layout === 'string' ? args.layout.trim() : ''
     let layout = wanted === 'handout' ? 'handout' : 'article'
     if (wanted === '') {
@@ -221,8 +245,6 @@ export function createArticleTool(deps) {
     const heading = args !== null && typeof args === 'object' && typeof args.heading === 'string'
       ? args.heading.trim()
       : ''
-    const reuseLast = args !== null && typeof args === 'object' && args.reuse_last === true
-    const dryRun = args !== null && typeof args === 'object' && args.dry_run === true
     if (typeset.available === false) {
       const reason = typeset.reason === 'typst-missing'
         ? '设置里选的是 Typst，但没有找到可用的 Typst（%LOCALAPPDATA%\\dsh-pdf-workbench\\typst 或 MATH_DESK_TYPST）'
@@ -273,6 +295,7 @@ export function createArticleTool(deps) {
     }
     await mkdir(stageDir, { recursive: true })
     await writeFile(stageMd, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
+    rememberTitle(sessionId, title)
     const env = { ...(typeset.env ?? {}) }
     if (layout === 'handout') {
       // 04 习题版式：题头两行由本章元数据拼出来，正文的 H1 由转换器丢掉。
