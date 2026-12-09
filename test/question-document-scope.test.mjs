@@ -1,0 +1,84 @@
+/**
+ * A produced PDF is not the chapter: its pages are its own, so the chapter's
+ * question marks must not be painted (or created) on it.
+ *
+ *   node test/question-document-scope.test.mjs
+ *
+ * v1.8.0 scoped ink and masks by document name; question marks stayed
+ * chapter-scoped and the reader loaded them for every document opened under the
+ * same book+code. Opening e.g. `Homework 11 解答.pdf` at page 13 therefore drew
+ * the chapter's `疑问 1` (chapter page 13) on that product page. The reader now
+ * only arms/loads/draws questions for the chapter's own PDF.
+ */
+import { readFileSync } from 'node:fs'
+
+import { createAnnotationStore } from '../src/client/features/ink/state.js'
+
+let checks = 0
+let failures = 0
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** The smallest localStorage the store talks to. */
+const memory = new Map()
+globalThis.window = {
+  localStorage: {
+    getItem: key => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => { memory.set(key, String(value)) },
+    removeItem: key => { memory.delete(key) },
+    key: index => [...memory.keys()][index] ?? null,
+    get length() { return memory.size },
+  },
+}
+
+const chapter = createAnnotationStore('book', 'c18', 'reader')
+const product = createAnnotationStore('book', 'c18', 'reader', 'Homework 11 解答.pdf')
+
+ok('the chapter mask key is unchanged',
+  chapter.storageKey('masks', 5) === 'pdfdesk:masks:book:c18:5',
+  chapter.storageKey('masks', 5))
+ok('the product mask key carries the document name',
+  product.storageKey('masks', 5) === 'pdfdesk:masks:book:c18:5:doc:Homework 11 解答.pdf',
+  product.storageKey('masks', 5))
+memory.set(chapter.storageKey('masks', 5), JSON.stringify([{ id: 'chapter-box' }]))
+ok('a product starts with no chapter overlay boxes', product.readList('masks', 5).length === 0)
+
+const reader = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
+/** The source from `marker` up to the next line that closes the block, bounded. */
+const around = (marker, length = 320) => {
+  const at = reader.indexOf(marker)
+  return at < 0 ? '' : reader.slice(at, at + length)
+}
+
+ok('the reader knows which document is the chapter',
+  reader.includes("const chapterDocument = reader.name === ''"))
+const load = around('if (!chapterDocument) {')
+ok('questions are only loaded for the chapter document',
+  load.includes('setQuestions([])') && load.includes('loadChapterQuestions'))
+ok('the question layer is only mounted for the chapter document',
+  reader.includes('const questionLayer = chapterDocument'))
+const create = around('const createQuestion = rect =>', 220)
+ok('creating a question is refused on a produced PDF',
+  create.includes('if (!chapterDocument) return'))
+ok('the sub-bar question tool is disabled on a produced PDF',
+  /readerDrawTool\('question', 'questionTool',[\s\S]{0,180}!chapterDocument\)/.test(reader))
+ok('the rail question tool is disabled on a produced PDF',
+  /railTool\('question', 'questionTool',[\s\S]{0,180}!chapterDocument\)/.test(reader))
+ok('the question shortcut is ignored on a produced PDF',
+  reader.includes("if (tool === 'question' && !chapterDocument) return"))
+ok('question undo/redo stays off the chapter stack on a produced PDF',
+  reader.includes('const questionKindActive = chapterDocument'))
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`QUESTION DOCUMENT SCOPE FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('question document scope ok')

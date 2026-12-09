@@ -514,6 +514,21 @@
 - 未覆盖（需真机）：Typst 侧没做页码偏移（当前引擎是 LaTeX）；`page_start` 只是印页码，不改变 PDF 书签的页序号，也不改 `（p.N）`。
 - 回退：单 commit 整体 revert；不传 `page_start` 时行为与之前完全一致。
 
+## T-20261209-16 · 产物 PDF 上不再出现章节的疑问框（叠加/框选框已按文档隔离）
+
+- 入口：阅读器打开产物 PDF（`src/client/features/reader/reader.js:548` 的 `chapterDocument`；疑问加载 / 图层 / 工具 / 快捷键 / 撤销）；产物打开入口 `src/client/features/artifacts/panel.js:246`。
+- 原因：产物 PDF 在阅读器里用 `reader.name` 打开，页数是产物自己的；疑问标记属于章节 PDF（存储键只有 `书:章`，注入给模型的也是章节页号），阅读器却用 `loadChapterQuestions(bookId, code)` 无条件加载，并按当前页画在产物页上。v1.8.0 只给**笔迹/框**的 localStorage 键加了 `:doc:<文件名>`，疑问没加——于是打开 `卓里奇数分二 第十八章 笔记.pdf` 第 13 页时，章节的「疑问 1」（章节第 13 页）被画在笔记第 13 页上；在产物上新建/改名/删除疑问也会写到章节页号。`~/.dsh/pdfdesk/state.json` 的现场（reader.name=笔记 PDF、page=13）与 `.pdfdesk/questions/卓里奇数分二/c18.json`（疑问 1 page=13）对应。
+- 改动：新增 `chapterDocument = reader.name === ''`。非章节文档时：不加载疑问并清空列表；不挂载疑问层；`createQuestion` 直接返回；`questionKindActive` 为 false（撤销/重做不碰章节疑问栈）；两处疑问工具按钮禁用；忽略 `Q` 快捷键与 `questionFocus` 高亮。疑问跳转因列表为空自动禁用。未改存储键、路由、locale 键、工具名。
+- 契约：无（`reader.name` 是既有字段；没有新增 storage key / locale / route）。叠加/框选的键在 v1.8.0 已是 `:doc:` 形式，产物上本来就不会出现章节的框；本次未动。
+- 验证：
+  - `node test\question-document-scope.test.mjs` → 退出码 0（**11** checks：章节键不变、产物 masks 键带文档名、产物起始无章节框、疑问只在章节文档加载/挂载、创建被拒、两处按钮禁用、快捷键与撤销栈门控）。
+  - `node test\ink-document-scope.test.mjs` → 0（既有 10 条，确认框/笔迹仍按文档隔离）。
+  - `node test\client-build.test.mjs` → 0（16，`client.js: 1748.3 KB`）；`node scripts\arch-snapshot.mjs` → 0（113/1454/1452/51/97）；`node scripts\check-routes.mjs` → 0；`node test\client-modules.test.mjs` → 0（9）；`node test\hook-bindings.test.mjs` → 0（33）；`node test\stores.test.mjs` → 0；`node --check client.js/index.js/src\host\*.js/src\host\routes\*.js` 全 0；`npm run build:client` → 0（1748.3 KB）。
+- 风险：产物 PDF 上的疑问按钮现在灰显（沿用「叠加」无译文时的禁用样式），没有新增文案解释；疑问跳转在产物上显示「本章没有疑问」。章节 PDF（含译文变体）的疑问行为不变；旧数据无需迁移。
+- 未覆盖（需真机）：重启 DSH 后打开 c18 的「第十八章 笔记.pdf」第 13 页，确认「疑问 1」框不再出现、两处疑问按钮灰显；再打开章节 PDF 同页确认框仍在；产物上「打开翻译 / 框选翻译」仍可用（本次只确认它不串章节框，是否要在产物上禁用翻译入口另行决定）。
+- 用户可见：打开产物 PDF 时不会再看到章节的疑问框，也不能在产物上改章节的疑问；章节 PDF 的疑问标记原样保留。
+- **CHANGELOG 草稿**：修复打开产物 PDF 时会出现章节的疑问框：产物有自己的一套页面，疑问标记只在章节 PDF 上显示和编辑；叠加/框选框不受影响。
+
 ## 附：本批之后仍待做
 
 - **callout 类型表缺「引理 / 推论 / 例」**（2026-12-09 重编 S2 产物取证）：`4.1` 9 条、`4.3` 5 条 `unknown callout type`，全是模型写的 `[!例]`（6+3）、`[!引理]`（2+1）、`[!推论]`（2+1）。这些类型现在落成「普通段落 + 告警」，与 `定理` 的蓝框不同源；要么在 `CALLOUT_SLOTS` 里把 `引理`/`推论` 挂到 `boxB`、`例` 并成 `例子`，要么在契约里明说「引理/推论 用 `[!定理]` 写」。两者都改行为/文案口径，需要拍板。

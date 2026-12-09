@@ -542,6 +542,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // keys. A produced PDF is a document of its own, so its ink carries the
       // file name; the chapter PDF keeps the existing chapter-wide keys.
       const documentKey = reader.name === '' ? '' : reader.name
+      // Questions are chapter marks (the model is told the page number in the
+      // chapter PDF), not marks of one file. A produced PDF has its own pages,
+      // so the chapter's question boxes must not be painted on it.
+      const chapterDocument = reader.name === ''
       const inkStore = useMemo(
         () => createAnnotationStore(reader.bookId, reader.code, 'reader', documentKey),
         [reader.bookId, reader.code, documentKey],
@@ -1422,8 +1426,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // The top sub-bar repeats the drawing tools with the same icons and the same
       // action source as the rail and the preview bar (DEC-0003): one `annotTool`
       // state, no second tool store.
-      const readerDrawTool = (id, labelKey, path) => h(KitButton, {
+      const readerDrawTool = (id, labelKey, path, disabled) => h(KitButton, {
         type: 'button', className: 'md-btn md-btn-small md-icon-btn',
+        disabled: disabled === true,
         'aria-pressed': annotTool === id ? 'true' : 'false',
         title: format(labelKey), 'aria-label': format(labelKey),
         onClick: () => setAnnotTool(value => (value === id ? '' : id)),
@@ -2427,7 +2432,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const [, bumpQuestionEdits] = useState(0)
       const questionUndoCount = questionUndoDepth(editKey)
       const questionRedoCount = questionRedoDepth(editKey)
-      const questionKindActive = annotTool === 'question' || (chapterEditKind.get(editKey) ?? 'ink') === 'question'
+      const questionKindActive = chapterDocument
+        && (annotTool === 'question' || (chapterEditKind.get(editKey) ?? 'ink') === 'question')
       const undoAvailable = dual
         ? (activeSide === 'right' ? rightHistory.undo : historyCounts.undo)
         : questionKindActive ? questionUndoCount : historyCounts.undo
@@ -2892,12 +2898,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           }
           const tool = TOOL_SHORTCUTS[action]
           if (tool === undefined) return
+          // The question tool writes chapter marks; a produced PDF has other
+          // pages, so the shortcut must not arm it there either.
+          if (tool === 'question' && !chapterDocument) return
           event.preventDefault()
           setAnnotTool(current => (current === tool ? '' : tool))
         }
         window.addEventListener('keydown', onKeyDown, true)
         return () => window.removeEventListener('keydown', onKeyDown, true)
-      }, [props.paneRef])
+      }, [props.paneRef, chapterDocument])
 
       // Question marks: page positions shared with the right preview and the
       // chapter's question list. `questionsNext` is the number the next default
@@ -2910,6 +2919,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const seenQuestionRev = useRef(0)
       questionsRef.current = questions
       useEffect(() => {
+        // Only the chapter PDF carries the chapter's question marks. A produced
+        // PDF is another document; loading the chapter's list here would draw
+        // (and allow editing) boxes at the wrong pages.
+        if (!chapterDocument) {
+          questionsRef.current = []
+          questionsNext.current = 1
+          setQuestions([])
+          return undefined
+        }
         let cancelled = false
         void loadChapterQuestions(reader.bookId, reader.code).then(payload => {
           if (cancelled) return
@@ -2920,7 +2938,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           // A chapter with no readable questions file simply has none.
         })
         return () => { cancelled = true }
-      }, [reader.bookId, reader.code, questionRev])
+      }, [reader.bookId, reader.code, reader.name, questionRev, chapterDocument])
       useEffect(() => {
         seenQuestionRev.current = Number(readView(reader.bookId, reader.code).questionRev) || 0
         return subscribeView(reader.bookId, reader.code, state => {
@@ -2934,12 +2952,19 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // A chapter-list click asks the reader to show one mark: jump happens in
       // the workbench, the highlight lives here for a moment.
       useEffect(() => {
+        if (!chapterDocument) return undefined
         const focus = typeof reader.questionFocus === 'string' ? reader.questionFocus : ''
         if (focus === '') return undefined
         setQuestionFlash(focus)
         const timer = window.setTimeout(() => setQuestionFlash(''), 1800)
         return () => window.clearTimeout(timer)
-      }, [reader.questionFocus])
+      }, [reader.questionFocus, chapterDocument])
+      // A produced PDF disables the question tool; do not leave it armed on the
+      // page after switching documents (the buttons show pressed otherwise).
+      useEffect(() => {
+        if (chapterDocument) return
+        setAnnotTool(current => (current === 'question' ? '' : current))
+      }, [chapterDocument])
       /**
        * Replace the chapter's marks, on screen first and on disk right after.
        * @param {object[]} list - the marks to keep.
@@ -2958,6 +2983,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       })
       const commitQuestions = (list, next, record = true) => { questionCommitting.commit(list, next, record) }
       const createQuestion = rect => {
+        // A produced PDF has its own pages; a mark made here would claim a
+        // chapter page that the user never looked at.
+        if (!chapterDocument) return
         // Fill the smallest free number: deleting 疑问 1 makes the next mark
         // 疑问 1 again instead of continuing at a later number.
         const number = nextQuestionNumber(questionsRef.current)
@@ -3015,17 +3043,19 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         )
         : null
       const pageQuestions = questions.filter(item => Number(item.page) === inkPage)
-      const questionLayer = h(QuestionMarks, {
-        questions: pageQuestions,
-        active: annotTool === 'question',
-        create: annotTool === 'question',
-        reading: annotTool === '',
-        flash: questionFlash,
-        onCreate: rect => createQuestion(rect),
-        onCommit: (id, rect) => commitQuestionRect(id, rect),
-        onDelete: id => deleteQuestion(id),
-        onRename: (id, name) => renameQuestion(id, name),
-      })
+      const questionLayer = chapterDocument
+        ? h(QuestionMarks, {
+          questions: pageQuestions,
+          active: annotTool === 'question',
+          create: annotTool === 'question',
+          reading: annotTool === '',
+          flash: questionFlash,
+          onCreate: rect => createQuestion(rect),
+          onCommit: (id, rect) => commitQuestionRect(id, rect),
+          onDelete: id => deleteQuestion(id),
+          onRename: (id, name) => renameQuestion(id, name),
+        })
+        : null
       // Both views let a mark start outside the page: a stage-sized layer takes
       // the pointers while a mark tool is picked, and the point is measured
       // against the page being read (continuous mode keeps the page association
@@ -3192,7 +3222,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             readerDrawTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
             readerDrawTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
             readerDrawTool('erase', 'annotErase', ERASER_ICON),
-            readerDrawTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01'),
+            readerDrawTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01', !chapterDocument),
             readerDrawTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
@@ -3688,7 +3718,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             railTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
             railTool('erase', 'annotErase', ERASER_ICON),
             railTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
-            railTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01'),
+            railTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01', !chapterDocument),
             railTool('line', 'shapeLine', 'M4 20 20 4'),
             railTool('arrow', 'shapeArrow', 'M4 20 20 4M10 4h10v10'),
             railTool('rect', 'shapeRect', 'M4 5h16v14H4z'),
