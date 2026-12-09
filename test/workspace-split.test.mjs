@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs'
 import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 import { showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
+  PaneAddMenu,
   bilingualActions,
   exitTargetOf,
   paneStartPage,
@@ -68,6 +69,7 @@ const navigationText = source('features/sessions/navigation.js')
 const prefsText = source('features/reader/view-prefs.js')
 const panelText = source('features/reader/panel.js')
 const eventsText = source('shared/events.js')
+const blankText = source('features/blanks/blanks.js')
 
 /* --------------------------------------------------------- divider drag -- */
 ok('the default ratio is a half', DEFAULT_RATIO === 0.5, DEFAULT_RATIO)
@@ -303,6 +305,52 @@ ok('the single strip hides split-only tabs',
   /const showable = tab => layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
   && /filter\(entry => showable\(entry\.tab\)\)/u.test(tabsText)
   && /showableIndex\(nextPane\.tabs, nextPane\.active, showable\)/u.test(tabsText), true)
+
+/* ------------------------------------ the ＋ menu finishing touches (P1.5b) -- */
+// The product group starts folded (boss 22:10): a chapter with many produced
+// PDFs made the menu longer than the pane. The menu unmounts when it closes, so
+// a fresh open always starts folded again.
+let renderToStaticMarkup = null
+try {
+  ({ renderToStaticMarkup } = await import('react-dom/server'))
+} catch {
+  console.log('SKIP  react-dom/server is not installed; the add-menu render check is skipped')
+}
+if (renderToStaticMarkup !== null) {
+  const { createElement } = await import('react')
+  const menuHtml = renderToStaticMarkup(createElement(PaneAddMenu, {
+    products: [{ name: 'a 笔记.pdf' }, { name: 'b 笔记.pdf' }],
+    translation: { exists: true, translating: false },
+    onReader() {},
+    onBlank() {},
+    onProduct() {},
+    onTranslated() {},
+  }))
+  ok('the add menu opens with the product group folded',
+    /aria-expanded="false"/u.test(menuHtml) && menuHtml.includes('workspacePaneAddProducts'), menuHtml)
+  ok('a folded product group shows no product rows',
+    !menuHtml.includes('a 笔记') && !menuHtml.includes('b 笔记'), menuHtml)
+  ok('a folded product group keeps its empty text out of the menu',
+    !menuHtml.includes('workspacePaneNoProducts'), menuHtml)
+}
+ok('the product toggle is the only handler that opens the group',
+  /const \[productsOpen, setProductsOpen\] = useState\(false\)/u.test(splitText)
+  && /setProductsOpen\(open => !open\)/u.test(splitText)
+  && /className: 'md-pane-menu-toggle'/u.test(splitText), true)
+
+// The pane's tab strip closes a tab; the sheet in a pane must not draw a
+// second × on its toolbar (boss 22:10).
+const blankCallStart = splitText.indexOf('h(BlankPane, {')
+const blankCall = blankCallStart < 0 ? '' : splitText.slice(blankCallStart, splitText.indexOf('})', blankCallStart))
+ok('a pane blank sheet is handed no close verb', blankCallStart >= 0 && !blankCall.includes('onClose'), blankCall)
+const blankPaneStart = blankText.indexOf('function BlankPane(')
+const blankPaneText = blankPaneStart < 0 ? '' : blankText.slice(blankPaneStart, blankText.indexOf('function readNoteFont('))
+ok('the pane sheet editor draws no rail close button',
+  blankPaneStart >= 0 && !blankPaneText.includes('onClose'), blankPaneText.slice(0, 200))
+ok('the right-column editor keeps its own rail close button', /md-blank-close/u.test(blankText), true)
+ok('the stylesheet styles the product toggle without a new colour literal',
+  /\.md-pane-menu-toggle \{/u.test(themeText) && /\.md-pane-menu-caret \{/u.test(themeText)
+  && !/\.md-pane-menu-title \{/u.test(themeText), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

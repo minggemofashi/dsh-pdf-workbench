@@ -943,8 +943,9 @@ import { requestDeskOpen } from '../sessions/host.js'
      *
      * One sheet per chapter, so the tab carries no id: this loader always shows
      * the newest sheet the Host lists. A chapter with no sheet yet shows one
-     * 新建 button instead of an editor.
-     * @param {{ bookId: string, code: string, onClose?: Function }} props - the chapter and how to close its tab.
+     * 新建 button instead of an editor. The pane's tab strip owns closing, so
+     * the sheet draws no close button here.
+     * @param {{ bookId: string, code: string }} props - the chapter.
      * @returns {import('react').ReactElement} the editor, an empty state, or a loading/error row.
      */
     function BlankPane(props) {
@@ -1031,9 +1032,6 @@ import { requestDeskOpen } from '../sessions/host.js'
         code: props.code,
         inline: true,
         onSaved: next => setBlank(next),
-        onClose: () => {
-          if (typeof props.onClose === 'function') props.onClose()
-        },
       })
     }
 

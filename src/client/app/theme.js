@@ -923,7 +923,10 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-pane-add:hover { color: var(--pdf-text, var(--dsw-alias-label-primary)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
 .md-pane-add[aria-expanded='true'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
 .md-pane-menu { position: absolute; top: 36px; left: 8px; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
-.md-pane-menu-title { padding: 6px 8px 2px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-pane-menu-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 12px; text-align: left; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
+.md-pane-menu-toggle:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-pane-menu-toggle[aria-expanded='true'] { color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-pane-menu-caret { display: inline-flex; width: 12px; justify-content: center; }
 .md-pane-menu-empty { padding: 2px 8px 6px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-split-divider { z-index: 20; cursor: col-resize; touch-action: none; background: var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-split-divider:hover, .md-split-divider:focus-visible { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 24%, transparent); }

@@ -220,6 +220,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * @returns {import('react').ReactElement} the menu.
      */
     function PaneAddMenu(props) {
+      // A chapter with many produced PDFs made this menu long, so the product
+      // group starts folded (P1.5b 收尾, boss 22:10) and opens on demand. The
+      // menu unmounts when it closes, so every open starts folded again.
+      const [productsOpen, setProductsOpen] = useState(false)
       const translated = props.translation !== null && props.translation !== undefined
         && props.translation.exists === true
       return h('div', { className: 'md-pane-menu', role: 'menu', 'aria-label': format('workspacePaneAdd') },
@@ -244,17 +248,26 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           title: translated ? format('workspacePaneAddTranslated') : format('workspacePaneNoTranslation'),
           onClick: () => props.onTranslated(),
         }, format('workspacePaneAddTranslated')),
-        h('div', { className: 'md-pane-menu-title' }, format('workspacePaneAddProducts')),
-        props.products.length === 0
-          ? h('span', { className: 'md-pane-menu-empty' }, format('workspacePaneNoProducts'))
-          : props.products.map(item => h('button', {
-            key: item.name,
-            type: 'button',
-            className: 'md-view-row',
-            role: 'menuitem',
-            title: item.name,
-            onClick: () => props.onProduct(item.name),
-          }, item.name.replace(/\.pdf$/iu, ''))))
+        h('button', {
+          type: 'button',
+          className: 'md-pane-menu-toggle',
+          'aria-expanded': productsOpen ? 'true' : 'false',
+          onClick: () => setProductsOpen(open => !open),
+        },
+          h('span', { className: 'md-pane-menu-caret', 'aria-hidden': true }, productsOpen ? '▾' : '▸'),
+          h('span', null, format('workspacePaneAddProducts'))),
+        productsOpen
+          ? props.products.length === 0
+            ? h('span', { className: 'md-pane-menu-empty' }, format('workspacePaneNoProducts'))
+            : props.products.map(item => h('button', {
+              key: item.name,
+              type: 'button',
+              className: 'md-view-row',
+              role: 'menuitem',
+              title: item.name,
+              onClick: () => props.onProduct(item.name),
+            }, item.name.replace(/\.pdf$/iu, '')))
+          : null)
     }
 
     /**
@@ -363,11 +376,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             tab.kind === 'blank'
               // One sheet per chapter: the tab carries no id, and the loader
               // shows the newest sheet (or a 新建 button when there is none).
+              // The tab strip already closes the tab, so the sheet draws no
+              // close button of its own.
               ? h(BlankPane, {
                 key: `${props.index}|${layoutTabId(tab)}`,
                 bookId: props.bookId,
                 code: props.code,
-                onClose: () => props.onClose(props.index, pane.active),
               })
               : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the

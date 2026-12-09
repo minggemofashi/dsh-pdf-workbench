@@ -988,6 +988,26 @@
 - 用户可见：从分栏切回主栏不再卡在「正在载入 PDF…」，顶部也不再显示 `-.pdf`；原文和译文来回切会加载正确的文件。
 - **CHANGELOG 草稿**：修复分栏切回主栏时的载入卡死与 `-.pdf` 文件名；原文/译文切换现在会加载正确的文档。
 
+## T-20261209-32 · 分栏「＋」产物组默认折叠 + 白纸 pane 去掉栏内 ×（P1.5b 收尾）
+
+- 入口：`src/client/features/workspace/split.js` 的 `PaneAddMenu`（CSS `.md-pane-menu-toggle` / `.md-pane-menu-caret`，旧 `.md-pane-menu-title` 删除）、`SplitPane` 的 `BlankPane` 调用；`src/client/features/blanks/blanks.js` 的 `BlankPane`（不再转发 `onClose`）
+- 原因：boss 2026-12-09 22:10 手测提的两条收尾——①章产物多时 `＋` 菜单过长，产物组应可折叠且默认折叠；②白纸 pane 工具栏上的 × 与 tab 条上的 × 重复。
+- 行为：
+  - `＋` 菜单里「本章产物」变成一行可展开的分组标题（`aria-expanded`，箭头 ▸/▾），**每次打开菜单都是折叠态**（菜单关闭即卸载，状态自然复位）；展开后才渲染产物行，没有产物时展开显示「暂无产物」。
+  - 白纸 tab 不再给 `BlankPane` 传 `onClose`，`BlankView` 的栏内 × 因此只在右侧栏（`BlankSideView`）出现；分栏里关白纸只用 tab 条的 ×。
+- 契约：无——未新增/删除 locale 键（zh=1470 / en=1468），未动路由、事件、存储键；`arch-snapshot` routes=113 zh=1470 en=1468 localStorage=51 endpoints=97 零 diff。
+- 验证：
+  - `node test\workspace-split.test.mjs` → 0（**97**，新增 8 条：SSR 渲染 `PaneAddMenu` 默认折叠、无产物行/无空态、toggle 只有一处、白纸 pane 不收盘 verb、栏内 × 只在右侧栏、新 CSS 类存在且旧 `.md-pane-menu-title` 已删）
+  - `node test\workspace-layout.test.mjs` / `blank-open` / `blank-export` / `blank-modal-fit` / `client-modules` / `client-build` / `theme-scope` / `hook-bindings` / `panes-render` / `events` → 均 0
+  - `node scripts\arch-snapshot.mjs` → 0；`node scripts\build-client.mjs --out client.js` → 0（1791.3 → **1792.1 KB**）；`node scripts\build-host-ui.mjs` → 0（151713 / 18804 字节，未变；沙箱 EPERM 后放行一次）；`node --check client.js` → 0
+- 风险 / 未覆盖：
+  - **真机未验**（客户端改动要重启 DSH）：菜单展开/折叠的观感、白纸 pane 工具栏是否真的不再出现 ×。
+  - 右侧栏的 `BlankSideView` 仍保留栏内 ×（它是右侧栏的关闭动作，不是 pane）；如也想统一去掉，另行拍板。
+  - 产物分组折叠状态不持久化（每次打开菜单都折叠）——这是「默认折叠」的直接结果。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）。
+- 用户可见：`＋` 菜单不再被一长串产物撑开，点「本章产物」才展开；分栏里的白纸工具栏不再重复一个 ×。
+- **CHANGELOG 草稿**：分栏 `＋` 菜单的「本章产物」改为默认折叠、点开才列出；白纸分栏 tab 去掉了多余的关闭按钮。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
