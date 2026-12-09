@@ -229,23 +229,30 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           document.removeEventListener('keydown', onKeyDown, true)
         }
       }, [open])
-      const pick = mode => {
+      const pick = (mode, pane) => {
         setOpen(false)
-        if (mode === chapter.layout) return
+        const same = mode === chapter.layout
+        if (same && pane === undefined) return
         if (typeof props.onPick === 'function') {
-          props.onPick(mode)
+          props.onPick(mode, pane)
           return
         }
-        dispatchWorkspace({ type: 'setLayout', chapter: layoutKey(props.bookId, props.code), layout: mode })
+        const key = layoutKey(props.bookId, props.code)
+        if (!same) dispatchWorkspace({ type: 'setLayout', chapter: key, layout: mode })
+        if (mode === LAYOUT_SPLIT && (pane === 0 || pane === 1)) {
+          dispatchWorkspace({ type: 'focusPane', chapter: key, pane })
+        }
       }
-      const row = (mode, labelKey) => h('button', {
+      const splitActive = chapter.layout === LAYOUT_SPLIT
+      const focusedPane = splitActive ? chapter.focus : -1
+      const half = (pane, labelKey) => h('button', {
         type: 'button',
-        className: 'md-view-row',
-        role: 'menuitemradio',
-        'aria-checked': chapter.layout === mode ? 'true' : 'false',
-        'data-active': chapter.layout === mode ? 'true' : undefined,
-        onClick: () => pick(mode),
-      }, format(labelKey))
+        className: 'md-view-half',
+        'data-focus': focusedPane === pane ? 'true' : undefined,
+        title: `${format('workspaceViewSplit')} · ${format(labelKey)}`,
+        'aria-label': `${format('workspaceViewSplit')} · ${format(labelKey)}`,
+        onClick: () => pick(LAYOUT_SPLIT, pane),
+      }, h('span', { className: 'md-view-page', 'aria-hidden': true }))
       return h('span', { className: 'md-view-control' },
         h(KitButton, {
           type: 'button',
@@ -258,8 +265,33 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         }, format('workspaceView')),
         open
           ? h('div', { className: 'md-view-menu', role: 'menu', 'aria-label': format('workspaceView') },
-            row(LAYOUT_SINGLE, 'workspaceViewSingle'),
-            row(LAYOUT_SPLIT, 'workspaceViewSplit'))
+            h('div', { className: 'md-view-thumbs' },
+              h('button', {
+                type: 'button',
+                className: 'md-view-thumb',
+                role: 'menuitemradio',
+                'aria-checked': chapter.layout === LAYOUT_SINGLE ? 'true' : 'false',
+                'data-active': chapter.layout === LAYOUT_SINGLE ? 'true' : undefined,
+                title: format('workspaceViewSingle'),
+                'aria-label': format('workspaceViewSingle'),
+                onClick: () => pick(LAYOUT_SINGLE),
+              },
+                h('span', { className: 'md-view-figure', 'aria-hidden': true },
+                  h('span', { className: 'md-view-page' })),
+                h('span', { className: 'md-view-caption' }, format('workspaceViewSingle'))),
+              // One picture, two click regions: the left and right pane of the
+              // split. Clicking a half switches to the split and focuses it.
+              h('div', {
+                className: 'md-view-thumb md-view-thumb-split',
+                role: 'group',
+                title: format('workspaceViewSplitHint'),
+                'aria-label': format('workspaceViewSplit'),
+                'data-active': splitActive ? 'true' : undefined,
+              },
+                h('span', { className: 'md-view-figure md-view-figure-split' },
+                  half(0, 'workspaceViewSplitLeft'),
+                  half(1, 'workspaceViewSplitRight')),
+                h('span', { className: 'md-view-caption' }, format('workspaceViewSplit')))))
           : null)
     }
 

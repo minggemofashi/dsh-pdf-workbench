@@ -880,7 +880,23 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    the reason in its title until the split panes land (1.3). */
 .md-view-control { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
 .md-reader .md-reader-bar .md-view-toggle { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
-.md-view-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 128px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
+.md-view-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 196px; padding: 6px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
+/* The view switch is two layout pictures, not two text rows: the whole-page
+   picture is one target, the split picture is two targets (left/right pane).
+   Clicking a split half switches to the split and focuses that pane. */
+.md-view-thumbs { display: flex; align-items: flex-start; gap: 10px; }
+.md-view-thumb { box-sizing: border-box; width: 84px; margin: 0; padding: 4px; display: flex; flex-direction: column; align-items: stretch; gap: 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; -webkit-appearance: none; appearance: none; font: inherit; font-size: 12px; line-height: 1.3; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: center; cursor: pointer; }
+.md-view-thumb:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-view-thumb[data-active='true'] { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 55%, transparent); background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 10%, transparent); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-view-thumb-split { cursor: default; }
+.md-view-figure { box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 3px; height: 52px; padding: 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-view-page { display: block; box-sizing: border-box; width: 58%; height: 100%; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 2px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-view-figure-split { padding: 3px; }
+.md-view-half { flex: 1 1 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; height: 100%; margin: 0; padding: 2px; border: 1px solid transparent; border-radius: 4px; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.md-view-half:hover { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 12%, transparent); }
+.md-view-half[data-focus='true'] { border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 55%, transparent); background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 10%, transparent); }
+.md-view-half .md-view-page { width: 72%; height: 100%; }
+.md-view-caption { display: block; }
 .md-view-row { display: flex; align-items: center; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 12px; text-align: left; color: var(--pdf-text, var(--dsw-alias-label-primary)); cursor: pointer; }
 .md-view-row:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
 .md-view-row[data-active='true'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); font-weight: 600; }

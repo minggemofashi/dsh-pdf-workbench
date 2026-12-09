@@ -48,7 +48,8 @@
     const SHORTCUTS_KEY = 'pdfdesk:shortcuts'
     /** Colours saved from the custom-colour picker, JSON array (newest first). */
     const CUSTOM_COLORS_KEY = 'pdfdesk:customColors'
-    /** The blank pane's share of the reader width when the blank is open beside the PDF. */
+    /** Retired (P1.5b-2): the old blank pane's share. Kept so old data can be
+     * recognized by tools; nothing reads it any more (the split starts 50/50). */
     const BLANK_SPLIT_KEY = 'pdfdesk:blankSplit'
     const HIGHLIGHT_WIDTH_KEY = 'pdfdesk:highlight-width'
     const NOTE_FONT_KEY = 'pdfdesk:note-font'

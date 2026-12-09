@@ -31,6 +31,7 @@ import {
   layoutTabId,
   layoutTabOfDocument,
   layoutTabTarget,
+  migrateSeededRatio,
   readLayout,
   readWorkspaceStorage,
   reduceWorkspace,
@@ -222,10 +223,31 @@ ok('the stored chapter is read back the same', JSON.stringify(readWorkspaceStora
 globalThis.window = { localStorage: fakeStorage({ [WORKSPACE_LAYOUT_KEY]: '{not json' }) }
 ok('a broken stored record reads as the empty layout', JSON.stringify(readWorkspaceStorage()) === JSON.stringify(emptyLayout()), readWorkspaceStorage())
 
+// P1.5b-2 follow-up: the old blank-pane share is not a split ratio. A fresh
+// record starts at 50/50, and a record still carrying the 0.382 seed is
+// migrated once; a chapter the user dragged keeps its own ratio.
 globalThis.window = { localStorage: fakeStorage({ [BLANK_SPLIT_KEY]: '0.4' }) }
-const seeded = readWorkspaceStorage()
-ok('the retired blank split seeds defaultRatio once', seeded.defaultRatio === 0.4, seeded.defaultRatio)
-ok('a seeded chapter starts at the seeded ratio', chapterLayout(seeded, 'b|c').ratio === 0.4, chapterLayout(seeded, 'b|c').ratio)
+const fresh = readWorkspaceStorage()
+ok('the retired blank split no longer seeds a new layout', fresh.defaultRatio === DEFAULT_RATIO, fresh.defaultRatio)
+
+const seededRecord = {
+  version: WORKSPACE_VERSION,
+  defaultRatio: 0.382,
+  chapters: {
+    'b|seeded': { layout: 'split', ratio: 0.382, focus: 0, panes: [{ tabs: [{ kind: 'reader' }], active: 0 }, { tabs: [], active: 0 }] },
+    'b|dragged': { layout: 'split', ratio: 0.62, focus: 0, panes: [{ tabs: [{ kind: 'reader' }], active: 0 }, { tabs: [], active: 0 }] },
+    'b|missing': { layout: 'single', panes: [{ tabs: [{ kind: 'reader' }], active: 0 }, { tabs: [], active: 0 }] },
+  },
+}
+const seededStorage = fakeStorage({ [WORKSPACE_LAYOUT_KEY]: JSON.stringify(seededRecord) })
+globalThis.window = { localStorage: seededStorage }
+const migrated = readWorkspaceStorage()
+ok('a legacy seeded defaultRatio returns to the 50/50 default', migrated.defaultRatio === DEFAULT_RATIO, migrated.defaultRatio)
+ok('a chapter still carrying the seeded ratio returns to 50/50', migrated.chapters['b|seeded'].ratio === DEFAULT_RATIO, migrated.chapters['b|seeded'].ratio)
+ok('a chapter with no stored ratio follows the migrated default', migrated.chapters['b|missing'].ratio === DEFAULT_RATIO, migrated.chapters['b|missing'].ratio)
+ok('a chapter the user dragged keeps its ratio', migrated.chapters['b|dragged'].ratio === 0.62, migrated.chapters['b|dragged'].ratio)
+ok('the ratio migration is written back', JSON.parse(seededStorage.store.get(WORKSPACE_LAYOUT_KEY)).defaultRatio === DEFAULT_RATIO, seededStorage.store.get(WORKSPACE_LAYOUT_KEY))
+ok('the ratio migration is idempotent', migrateSeededRatio(migrated) === migrated, true)
 
 const truthy = fakeStorage()
 globalThis.window = { localStorage: truthy }

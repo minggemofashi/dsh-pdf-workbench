@@ -249,8 +249,21 @@ ok('the book-split dialog keeps its own md-split classes and grid',
   /className: 'md-split'/u.test(source('features/split/dialog.js'))
   && /className: 'md-split-body'/u.test(source('features/split/dialog.js'))
   && /\.md-split \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 280px;/u.test(themeText), true)
-const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer']
+const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer', 'workspaceViewSplitLeft', 'workspaceViewSplitRight']
 ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+
+/* --------------------------------------------- the view switch pictures -- */
+ok('the view switch is two pictures with three click targets',
+  /className: 'md-view-thumb'/u.test(tabsText)
+  && /half\(0, 'workspaceViewSplitLeft'\)/u.test(tabsText)
+  && /half\(1, 'workspaceViewSplitRight'\)/u.test(tabsText)
+  && /md-view-figure-split/u.test(tabsText), true)
+ok('a split half selects and focuses that pane',
+  /pick\(LAYOUT_SPLIT, pane\)/u.test(tabsText)
+  && /type: 'focusPane', chapter: key, pane/u.test(tabsText), true)
+ok('the split bar focuses the clicked pane', /if \(pane === 0 \|\| pane === 1\) focus\(pane\)/u.test(splitText), true)
+ok('the 100% view switch focuses the clicked pane',
+  /const switchView = \(mode, pane\) =>/u.test(paneText) && /pane: focusPane/u.test(paneText), true)
 
 /* ------------------------------------------------- blank tab (P1.5b) seams -- */
 ok('a blank tab renders the sheet editor instead of a viewer',
@@ -268,8 +281,10 @@ ok('the beside-the-PDF blank pane is retired',
   retired.filter(name => readerText.includes(name) || paneText.includes(name) || workbenchText.includes(name)))
 ok('a blank request opens the split blank tab',
   /blankTabActions\(chapterLayout\(getWorkspace\(\), key\), key\)/u.test(navigationText), true)
-ok('the old blank split ratio is only a seed',
-  !/readBlankSplit|writeBlankSplit/u.test(prefsText) && /readBlankSplitSeed/u.test(layoutText), true)
+ok('the old blank split ratio no longer seeds the split',
+  !/readBlankSplit|writeBlankSplit/u.test(prefsText)
+  && !/readBlankSplitSeed/u.test(layoutText)
+  && /migrateSeededRatio/u.test(layoutText), true)
 ok('the blank cards and their CSS are gone',
   !/BlankCards/u.test(splitText)
   && !/md-blank-card|md-blank-grip|--md-blank-pane/u.test(themeText)

@@ -901,6 +901,40 @@
 - 用户可见：分栏恢复为一整块：全局栏在顶部，左右两个 pane 平铺；点「视图」下拉能正常露出。
 - **CHANGELOG 草稿**：修复分栏视图的布局：两栏铺满阅读区、顶部栏不再掉到中间，「视图」下拉不再被标签条遮挡；拆卷对话框的版式也一并恢复。
 
+## T-20261209-29 · P1.5b-2 手测第二轮：分栏初始比例回到 50/50；视图改成两张图三个点击区
+
+- 入口（文件 + 函数）：
+  - `src/client/features/workspace/layout.js`：删 `readBlankSplitSeed()`（不再读 `pdfdesk:blankSplit`）；新增 `migrateSeededRatio(layout)`：`defaultRatio !== 0.5` 时把 `defaultRatio` 和仍等于它的章节 `ratio` 一次性归到 0.5，其它章节保留用户拖过的比例；`readWorkspaceStorage()` 迁移后立即写回；导出 `migrateSeededRatio`。
+  - `src/client/features/workspace/tabs.js`：`ViewMenu` 的下拉从两行文字改为**两张布局图**：整页图（1 个按钮）+ 分栏图（左/右两个半区按钮）；`pick(mode, pane)`；当前布局的图高亮，分栏图里当前焦点半区高亮；无 `onPick` 时自己 dispatch `setLayout` / `focusPane`。
+  - `src/client/app/panes/reader.js`：`switchView(mode, pane)` 接受半区；从 100% 进分栏后按点击的半区 `focusPane`；已在分栏时只切焦点。
+  - `src/client/features/workspace/split.js`：分栏全局栏的 `ViewMenu.onPick` 也接半区，点分栏图左/右只切焦点；补 `LAYOUT_SINGLE` import。
+  - `src/client/app/theme.js`：`.md-view-menu` 宽度 128→196；新增 `.md-view-thumbs` / `.md-view-thumb` / `.md-view-figure` / `.md-view-page` / `.md-view-half` / `.md-view-caption` 与选中/焦点样式。
+  - `src/client/shared/locale.js`：新增 `workspaceViewSplitLeft` / `workspaceViewSplitRight`；`workspaceViewSplitHint` 值从「分栏将在下一片实现」改为「分栏：点左/右栏聚焦该栏」。
+  - `src/client/shared/storage-keys.js`：`BLANK_SPLIT_KEY` 仅保留为退役常量（注释标明不再读）。
+  - `test/workspace-layout.test.mjs`：删旧 seed 断言，新增 6 条迁移断言；`test/workspace-split.test.mjs`：新增 4 条视图图/三热区/焦点/迁移断言，更新 1 条旧 seed 断言；`test/arch/snapshot.json` 用 `--write` 更新。
+- 原因（2026-12-09 21:0x boss 手测）：①分栏不是 50/50，左侧明显小；拖分隔条会变，说明比例来源是旧值。查 boss 真实 localStorage 得到 `defaultRatio=0.382`、`c01.ratio=0.382`——正是旧「白纸并排」的 `pdfdesk:blankSplit` 被当成了新分栏的种子。②「视图」仍是两行文字，boss 要的是两张布局图、三个点击区（整页图 + 分栏图左/右半）。
+- 行为：
+  - 新记录 / 仍带旧种子的记录：分栏从 **50/50** 开始（`0.382` 这类旧值一次性归 0.5，并写回）；用户拖过的章节比例不动。
+  - 视图下拉：左「整页」图点一下切 100%；右「分栏」图分成左右两个半区，点哪半就切到分栏并聚焦哪栏；已在分栏时点半区只换焦点；当前布局/焦点有高亮。
+- 契约影响：
+  - locale：新增 2 键 ×2（zh 1468→**1470**、en 1466→**1468**），`workspaceViewSplitHint` 只改值；`arch-snapshot --write` 的 diff 只有这三处。
+  - localStorage：键数 52→**51**——`pdfdesk:blankSplit` 不再被读取（常量保留，旧值不影响），这是本次迁移的必然结果；`pdfdesk:workspace` schema 未变（仍是 version 1）。
+  - `/pdfdesk/*`、`src/host/**`、`package.json`、`cordis.patch.yml` 未动；`client.js` 重建 **1789.9 KB**。
+- 验证：
+  - `workspace-layout` → 0（**86**：6 条迁移/幂等/写回 + 原 reducer/校验）；`workspace-split` → 0（**87**：2 图 3 热区、半区 pick、100%/分栏两侧 focus、迁移接线）；`client-build` 16、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7、`events` 19、`blank-open` 3、`blank-export` 10、`blank-modal-fit` 7/7 → 全 0。
+  - 全套 `test/*.test.mjs`（68 个文件）仍只有 `prefix-confirm` 红（既有陈旧断言）。
+  - `arch-snapshot` → 0（`113/1470/1468/51/97`）；`check-routes` 21 files / 36 names；`check-keys` / `check-deps` 0；`build-host-ui` 0（151713 / 18804 字节，未变；EPERM 放行一次）。
+  - 无头 Edge 挂载**真实 `ViewMenu`**（React + 真实 CSS）探针 `.dsh-scratch/p15b2/view-probe.mjs`：旧记录 `0.382` → 读后 `defaultRatio=0.5`、`c01.ratio=0.5` 且已写回；菜单 2 个缩略图、2 个半区；点击半区分别回调 `['split',0]` / `['split',1]`，点整页回调 `['single',null]`，点后菜单关闭；分栏图 active、焦点半区有高亮。
+  - `.dsh-scratch/tester-u1/view-menu.png`（真实组件截图，已注入 zh：图下是「整页 / 分栏」，分栏图左半有焦点框）。
+- 风险 / 未覆盖：
+  - **真机未验**：重启后 c01 应从 50/50 开始（旧的 0.382 被迁移）；拖分隔条后比例仍记在本章；视图两张图的三热区/高亮在真实 host 字体与缩略尺寸下目视一次。
+  - 迁移只做一次：旧记录里 `defaultRatio` 不是 0.5 的，都会归 0.5；如果用户曾把某章拖到**恰好等于**旧默认值（0.382），那章也会被归 0.5（本次 boss 的 c01 就是这种情况，符合预期）。之后任何拖拽都不会再触发迁移。
+  - localStorage 键数 52→51 是「不再读 `blankSplit`」的计数变化，不是删除用户数据；旧键若还在磁盘上不会被清理。
+  - 视图缩略图在 1280 / 1600 / 1920 三档宽度与深色模式下的观感未目视（组件截图只跑了 1440 亮色）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建、snapshot 与测试）；回退后旧 `blankSplit` 种子恢复、视图回到文字行；不迁移/不删除任何白纸数据。
+- 用户可见：分栏默认回到左右各一半，拖过分隔条的章仍记得自己的比例；「视图」变成两张小布局图——点整页切 100%，点分栏图的左半/右半切分栏并聚焦那一栏。
+- **CHANGELOG 草稿**：分栏默认 50/50，旧白纸并排留下的比例会一次性重置；「视图」改成两张布局示意图：整页一张，分栏一张分左右两半，点哪半就进分栏并聚焦哪栏。
+
 ## 附：本批之后仍待做
 
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。

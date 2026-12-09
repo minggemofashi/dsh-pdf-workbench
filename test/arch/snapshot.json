@@ -1588,7 +1588,9 @@
       "workspaceView",
       "workspaceViewSingle",
       "workspaceViewSplit",
-      "workspaceViewSplitHint"
+      "workspaceViewSplitHint",
+      "workspaceViewSplitLeft",
+      "workspaceViewSplitRight"
     ],
     "en": [
       "aboutCopyright",
@@ -3056,7 +3058,9 @@
       "workspaceView",
       "workspaceViewSingle",
       "workspaceViewSplit",
-      "workspaceViewSplitHint"
+      "workspaceViewSplitHint",
+      "workspaceViewSplitLeft",
+      "workspaceViewSplitRight"
     ],
     "meta": {
       "zh": [
@@ -3082,7 +3086,6 @@
     "pdfdesk:ai-session-host",
     "pdfdesk:annots:${}:${}:${}",
     "pdfdesk:annots:${}:${}:${}:${}",
-    "pdfdesk:blankSplit",
     "pdfdesk:clock-messages",
     "pdfdesk:cover-cache:v3",
     "pdfdesk:covers",

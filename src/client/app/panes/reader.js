@@ -95,20 +95,29 @@ import { h, useRef } from '../../shared/react.js'
       /**
        * The `视图` pick. Entering the split first writes the open document into
        * the left pane (the split only stores descriptions); leaving it is the
-       * split's own hand-over, which knows the focused pane's page.
+       * split's own hand-over, which knows the focused pane's page. The split
+       * thumbnail has one region per pane, so `pane` says which half was
+       * clicked: switching from 100% focuses that pane; inside the split it only
+       * moves the focus.
        * @param {'single'|'split'} mode - the layout picked.
+       * @param {number} [pane] - the pane half of the split thumbnail (0 or 1).
        * @returns {void}
        */
-      const switchView = mode => {
+      const switchView = (mode, pane) => {
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
+        const focusPane = pane === 0 || pane === 1 ? pane : -1
         if (mode === LAYOUT_SPLIT) {
-          if (chapter.layout === LAYOUT_SPLIT) return
+          if (chapter.layout === LAYOUT_SPLIT) {
+            if (focusPane >= 0) dispatchWorkspace({ type: 'focusPane', chapter: key, pane: focusPane })
+            return
+          }
           // The split takes over the whole reader area; the open document goes
           // into the left pane first (the old blank side-by-side is retired).
           const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
           dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab })
           dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+          if (focusPane >= 0) dispatchWorkspace({ type: 'focusPane', chapter: key, pane: focusPane })
           return
         }
         if (chapter.layout === LAYOUT_SINGLE) return

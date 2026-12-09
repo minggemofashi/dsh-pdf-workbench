@@ -27,6 +27,7 @@ import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import {
+  LAYOUT_SINGLE,
   clampRatio,
   dispatchWorkspace,
   layoutKey,
@@ -577,8 +578,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           h(ViewMenu, {
             bookId: props.bookId,
             code: props.code,
-            onPick: mode => {
-              if (mode === 'single') exit()
+            onPick: (mode, pane) => {
+              if (mode === LAYOUT_SINGLE) {
+                exit()
+                return
+              }
+              // Already split: the thumbnail's halves only move the focus.
+              if (pane === 0 || pane === 1) focus(pane)
             },
           })),
         h('div', {

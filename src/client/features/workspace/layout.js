@@ -14,7 +14,7 @@
  * @module dsh-pdf-workbench/client/features/workspace/layout
  */
 
-import { BLANK_SPLIT_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
+import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /** Schema version of `pdfdesk:workspace`. */
     const WORKSPACE_VERSION = 1
@@ -256,23 +256,36 @@ import { BLANK_SPLIT_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys
     }
 
     /**
-     * The ratio the retired blank split last used, so a reader who dragged it
-     * does not have to drag the same divider again. Read once, at first use.
-     * @returns {number} the seed ratio (0.5 when there was none).
+     * Take a record seeded from the retired blank split back to the 50/50
+     * default (P1.5b-2 follow-up, 2026-12-09).
+     *
+     * `defaultRatio` used to be read once from `pdfdesk:blankSplit`, the share
+     * the old blank pane had. That number is not a split ratio (0.382 in the
+     * boss's profile): using it made the left pane look much narrower than the
+     * right. A chapter that still carries the seed is reset to 50/50; a chapter
+     * the user has dragged keeps its own ratio. The migration is idempotent and
+     * self-limiting: after the first read `defaultRatio` is 0.5, so it never
+     * runs again.
+     * @param {object} layout - the layout read from storage.
+     * @returns {object} the same layout when clean, else a migrated copy.
      */
-    function readBlankSplitSeed() {
-      try {
-        const raw = window.localStorage.getItem(BLANK_SPLIT_KEY)
-        if (raw === null || raw === '') return DEFAULT_RATIO
-        return clampRatio(raw)
-      } catch {
-        return DEFAULT_RATIO
+    function migrateSeededRatio(layout) {
+      if (layout === null || typeof layout !== 'object') return layout
+      if (layout.defaultRatio === DEFAULT_RATIO) return layout
+      const seeded = layout.defaultRatio
+      const chapters = {}
+      for (const [key, chapter] of Object.entries(layout.chapters ?? {})) {
+        chapters[key] = chapter !== null && typeof chapter === 'object' && chapter.ratio === seeded
+          ? { ...chapter, ratio: DEFAULT_RATIO }
+          : chapter
       }
+      return { ...layout, defaultRatio: DEFAULT_RATIO, chapters }
     }
 
     /**
-     * Read `pdfdesk:workspace`. A missing key seeds a fresh layout; a broken one
-     * reads as the empty layout.
+     * Read `pdfdesk:workspace`. A missing key starts a fresh 50/50 layout; a
+     * broken one reads as the empty layout; a record seeded from the retired
+     * blank split is migrated once and written back.
      * @returns {object} the layout.
      */
     function readWorkspaceStorage() {
@@ -282,12 +295,19 @@ import { BLANK_SPLIT_KEY, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys
       } catch {
         return emptyLayout()
       }
-      if (raw === null || raw === '') return emptyLayout(readBlankSplitSeed())
-      try {
-        return readLayout(JSON.parse(raw))
-      } catch {
-        return emptyLayout()
+      let layout
+      if (raw === null || raw === '') {
+        layout = emptyLayout()
+      } else {
+        try {
+          layout = readLayout(JSON.parse(raw))
+        } catch {
+          layout = emptyLayout()
+        }
       }
+      const migrated = migrateSeededRatio(layout)
+      if (migrated !== layout) writeWorkspaceStorage(migrated)
+      return migrated
     }
 
     /**
@@ -472,6 +492,7 @@ export {
   emptyLayout,
   readLayout,
   readWorkspaceStorage,
+  migrateSeededRatio,
   writeWorkspaceStorage,
   chapterLayout,
   reduceWorkspace,
