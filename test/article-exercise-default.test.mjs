@@ -77,6 +77,12 @@ ok('the Markdown and PDF land in the chapter product folder',
   exercise?.path === join(artifactDir, 'book', 'c18', 'Homework 11 解答.pdf')
   && (await readFile(join(artifactDir, 'book', 'c18', 'Homework 11 解答.md'), 'utf8')).includes('## 0. 约定'))
 ok('the tool reports the page count from the TeX log', exercise?.pages === 6, exercise?.pages)
+const rendered = tool.output.render({}, exercise)
+const renderedText = Array.isArray(rendered) ? rendered.map(part => part.text ?? '').join('\n') : ''
+ok('the result carries a paste-ready file line (forward slashes, angle brackets)',
+  renderedText.includes('文件：[Homework 11 解答.pdf](<') && renderedText.includes('/book/c18/Homework 11 解答.pdf>)')
+  && !renderedText.includes('\\'),
+  renderedText)
 
 await tool.execute({ markdown: body, title: 'Homework 11 解答', heading: '第十八章 习题 解答' }, { agent: { id: 'session-test' } })
 ok('heading only changes the small line', seenEnv?.MATH_DESK_HANDOUT_TITLE === 'Homework 11 解答', seenEnv)
