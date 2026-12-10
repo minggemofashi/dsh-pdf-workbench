@@ -22,6 +22,7 @@
 
 import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
+import { ChatPocPane, chatPocEnabled } from '../chat/poc.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
@@ -247,6 +248,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   products: Array<{ name: string }>,
      *   translation: { exists: boolean | null, translating: boolean },
      *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
+     *   onChat: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -298,6 +300,17 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
               title: item.name,
               onClick: () => props.onProduct(item.name),
             }, item.name.replace(/\.pdf$/iu, '')))
+          : null,
+        // P3 PoC-0: dev-only, only when sessionStorage carries the flag. This
+        // is an ordinary row below the product group; the tab itself is the
+        // read-only chat, not the chapter PDF.
+        chatPocEnabled()
+          ? h('button', {
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            onClick: () => props.onChat(),
+          }, '聊天（PoC）')
           : null)
     }
 
@@ -357,11 +370,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * One pane: its tab strip and either the document or the empty state.
      * @param {{
      *   chapter: object, index: number, bookId: string, code: string, title: string,
-     *   products: Array<object>, addOpen: boolean,
+     *   products: Array<object>, addOpen: boolean, bookTitle: string,
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
-     *   onOpenTranslated: Function, onOpenBilingual: Function,
+     *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenChat: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -376,6 +389,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         onBlank: () => props.onOpenBlank(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
+        onChat: () => props.onOpenChat(props.index),
       })
       return h('div', {
         className: 'md-split-pane',
@@ -415,7 +429,18 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 bookId: props.bookId,
                 code: props.code,
               })
-              : h(SidePdfView, {
+              // P3 PoC-0: a chat tab is the read-only compact chat, never the
+              // chapter PDF. `layoutTabTarget` keeps returning null for it, so
+              // the single layout still has no place to show it.
+              : tab.kind === 'chat'
+                ? h(ChatPocPane, {
+                  key: `${props.index}|${layoutTabId(tab)}`,
+                  bookId: props.bookId,
+                  code: props.code,
+                  title: props.title,
+                  bookTitle: props.bookTitle,
+                })
+                : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
                 // old file's page, drafts or zoom into the new one.
                 key: `${props.index}|${layoutTabId(tab)}`,
@@ -548,6 +573,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
+      // P3 PoC-0: the dev-only chat tab. The store keeps one copy per chapter,
+      // so opening it in either pane focuses that tab instead of adding another.
+      const openChat = useCallback(index => openInPane(index, { kind: 'chat', name: 'chat' }), [openInPane])
       // 双语对照 from a pane's translation menu: fill the other half and leave
       // the focus where the menu was.
       const openBilingualInPane = useCallback(index => {
@@ -662,6 +690,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             bookId: props.bookId,
             code: props.code,
             title: props.title,
+            bookTitle: props.bookTitle,
             products,
             translation,
             addOpen: addPane === 0,
@@ -676,6 +705,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
             onOpenBilingual: openBilingualInPane,
+            onOpenChat: openChat,
           }),
           h('div', {
             className: 'md-split-divider',
@@ -691,6 +721,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             bookId: props.bookId,
             code: props.code,
             title: props.title,
+            bookTitle: props.bookTitle,
             products,
             translation,
             addOpen: addPane === 1,
@@ -705,6 +736,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
             onOpenBilingual: openBilingualInPane,
+            onOpenChat: openChat,
           })))
     }
 

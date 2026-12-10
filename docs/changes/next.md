@@ -1350,6 +1350,34 @@
 - 用户可见：分栏里打开的产物 PDF 现在可以画笔记（手写、文本、形状、框选、橡皮，撤销/重做），与 100% 阅读器里同一个产物的笔记是同一份；连续模式下，产物/译文的邻页只显示自己的笔迹，不再混入章节 PDF 的笔迹（整页阅读器的产物视图也一并修正）；疑问与翻译仍未开放。
 - **CHANGELOG 草稿**：分栏里的产物 PDF 恢复笔记——可以直接在产物上写字、画形状与框选，笔记与整页阅读器中的同一产物互通；产物上的疑问与翻译仍暂不开放；连续模式翻页时，产物/译文页的邻页不再出现章节 PDF 的笔迹。
 
+## T-20261210-07 · P3 PoC-0：只读聊天 tab（dev-only）
+
+- 入口：分栏任一 pane 的 `＋` 菜单新增「聊天（PoC）」一行（`src/client/features/workspace/split.js` 的 `PaneAddMenu`，`chatPocEnabled()` 为真才渲染；`SplitPane` 在 `tab.kind === 'chat'` 时渲染 `src/client/features/chat/poc.js` 的 `ChatPocPane`，不落到 `SidePdfView`）。开关：`sessionStorage.setItem('pdfdesk:chat-poc','1')` 后刷新；未置位时菜单/渲染与现在一致。
+- 原因：P3 切片 spec §5（PoC-0）先证明 `sessions.retain` 后的 `eventSource` 会持续 append，而不是只拿到初始历史窗口。先做只读 dev 入口：不发送、不默认显示、不改产品默认行为，事件流那一步留给 boss 真机点一次。
+- 行为：
+  - 会话下拉用 `useSessionList` + `buildSessionIndex` 列出当前章 qa/guide/extract/general/exercise 会话（空态「没有可读会话」）；也支持手输 sessionId（Enter 或「读取」才 retain，避免逐字符 retain）。
+  - 选中后 `sessionService().retain(id, { source: 'controllerOperation' })` → `await ref.ready` → 订阅 `binding.eventSource` 与 `binding.session`；卸载、切会话、`ready` reject 都 `release()`；同一会话不重复 retain。
+  - 消息只取 `entry.type==='event'` 的 `user/message`/`assistant/message` 的 text 块；`transient assistant/live-chunk` 按 attempt 合并为「生成中…」行，最终 `assistant/message` 优先并去掉对应流式行。`replace` / `prepend` / `append` / `settle-assistant` 都有处理；空窗口、坏窗口、未知 chunk 不崩，未知 chunk 退化为「生成中…」。
+  - 诊断条显示 `sessionId`、`openState`、`running`、消息条数、`retainInfo(id).getSnapshot().referenceCount`、最近事件类型与 `change.kind`；无发送框、无 `prompt`/`cancel`、不自动 `openHostSession`。
+  - 无新配色/样式文件：inline 只用现有 `--pdf-*` token；无新 locale 键（PoC 文案内联中文）；未改 `layout.js`、`tabs.js` 与 `src/client/features/sessions/*`。
+- 契约：无——不新增路由/端点/locale 键/localStorage 键（新开关是 sessionStorage，快照不统计）；`arch-snapshot` 零 diff（113/1475/1473/50/97）。`layoutTabTarget` 对 chat 仍返回 null（100% 不显示），`tabs.js` 的 `validTab`/`tabLabel` 形状不变。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1792.8 → 1812.0 KB**）；`node --check client.js` / `node --check index.js` → 0；`node --check src\client\features\chat\poc.js` / `split.js` → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 source=modules prefix=2 zh=1475 en=1473 localStorage=50 endpoints=97`，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\chat-poc.test.mjs` → 0（**57** 条：归约 35 + 开关 4 + 本章会话 9 + 静态只读/入口 9）；`node test\workspace-split.test.mjs` → 0（**127**）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）。
+  - 相邻回归：`node test\workspace-layout.test.mjs` → 0（96）；`node test\panes-render.test.mjs` → 0；`node test\hook-bindings.test.mjs` → 0（33）。
+  - `node scripts\build-host-ui.mjs` → **0（lead 放行一次）**：`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；本轮未改 `src/client/host-ui-entry.js` 或 vendor 资源。
+  - 全套 73 个 `test/*.test.mjs` 由 lead 复跑：仅 `test/prefix-confirm.test.mjs` 既有陈旧红（与本片无关），其余 0。
+- 风险 / 未覆盖：
+  - **真机未验**（`client.js` 要重启 DSH 才装载）：①设 `sessionStorage['pdfdesk:chat-poc']='1'` 后刷新，`＋` 菜单出现「聊天（PoC）」并可在左/右 pane 打开；②先在本章原生会话发一条长任务，趁生成中打开 chat tab，看 `assistant/live-chunk`/新 `assistant/message` 是否持续出现；③关闭 tab 后 `retainInfo(id).referenceCount` 回到打开前；④`openState:'error'`/`running`/`promptError`/`lastAgentError` 至少各造一例可见、不崩。
+  - 只读窗口是初始历史窗口（契约至少 ~50 条/两轮）；`hasMore` 只显示「更早在原生页查看」，不做 `loadOlder` 分页。
+  - 会话下拉不列产物会话（`byArtifact` 未接；手输 sessionId 仍可读），且 PoC 传入空 `archivedIds`，若列表里带归档会话可能出现在下拉里。
+  - tab 标签沿用 `tabLabel` 的 `tab.name`，当前显示 `chat`（未新增 locale 键、未动 `tabs.js`；dev-only 外观）。
+  - 切到别的 tab 会卸载 chat 并释放 retain，切回重新 retain/加载；同一时间仍只允许一章一个 chat tab（layout 去重）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无存储/数据迁移，无新键。
+- 用户可见：默认无变化。仅开发者设置 `sessionStorage['pdfdesk:chat-poc']='1'` 后，分栏 `＋` 菜单多一个「聊天（PoC）」只读 tab。
+- **CHANGELOG 草稿**：开发调试用：打开 `pdfdesk:chat-poc` 开关后，分栏的 `＋` 菜单可打开只读聊天 tab，用来确认会话事件流是否持续；默认界面与行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
