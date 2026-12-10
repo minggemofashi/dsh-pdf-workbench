@@ -5,7 +5,7 @@
  * @module dsh-pdf-workbench/client/features/env/diagnostics
  */
 
-import { ChapterArtifacts } from '../artifacts/artifacts.js'
+import { ChapterFiles } from '../artifacts/artifacts.js'
 import { readStoredPage } from '../reader/state.js'
 import { ChapterSessions } from '../sessions/dialogs.js'
 import { request } from '../../shared/api.js'
@@ -413,7 +413,7 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
             onCommitRename: props.onCommitRename,
             onCancelRename: props.onCancelRename,
           })),
-          h(ChapterArtifacts, {
+          h(ChapterFiles, {
             bookId: props.bookId,
             bookTitle: props.bookTitle,
             chapter,

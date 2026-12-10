@@ -1,12 +1,14 @@
 /**
- * Product sessions (P2 2.2b): a product's provenance row names the conversation
- * that published it, and the product's "more" menu opens that conversation.
+ * Product files (P2 2.2b/2.3): a product's provenance row names the conversation
+ * that published it, the flat file list offers that conversation from each
+ * file's "more" menu, and the panel is now one read-only file list with no
+ * by-session grouping.
  *
  *   node test/artifact-source-session.test.mjs
  *
  * Two halves: the pure `sourceSessionState` rule (what the row may do when the
  * session index has not loaded yet, knows the session, or proves it is gone) and
- * the seams into the product card / menu / locale.
+ * the seams into the file list / menu / locale.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/artifact-source-session
@@ -18,7 +20,6 @@ import { sourceSessionState } from '../src/client/features/artifacts/artifacts.j
 const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
 const artifactsText = source('features/artifacts/artifacts.js')
 const localeText = source('shared/locale.js')
-const themeText = source('app/theme.js')
 
 let checks = 0
 let failures = 0
@@ -63,14 +64,24 @@ ok('the row is disabled when the session is gone',
 ok('the popover honours a disabled row',
   /disabled: row\.disabled === true/.test(artifactsText)
   && /if \(row\.disabled === true\) return/.test(artifactsText), true)
-ok('the source group row opens the conversation that published the products',
-  /md-product-group-open/.test(artifactsText)
-  && /props\.onOpenSession\(sourceState\.sessionId\)/.test(artifactsText), true)
-ok('the group row keeps the expand toggle and the action side by side',
-  /\.md-product-group-row \{ display: flex/.test(themeText)
-  && /\.md-product-group-row > \.md-product-group-head \{ flex: 1 1 auto;/.test(themeText), true)
+
+// P2 2.3: the panel is a flat, read-only file list — no session grouping and no
+// artifact-conversation lists; the source conversation lives in the row menu.
+ok('the panel renders one flat file list',
+  /function ChapterFiles\(props\)/.test(artifactsText)
+  && !/function ChapterArtifacts\(props\)/.test(artifactsText), true)
+ok('the old grouping and conversation lists are gone',
+  !/groupsBySource/.test(artifactsText)
+  && !/SessionGroupMenu/.test(artifactsText)
+  && !/md-product-group/.test(artifactsText)
+  && !/artifactSessions/.test(artifactsText), true)
+ok('a file row opens through the page action',
+  /props\.onOpen\(file\)/.test(artifactsText)
+  && /className: 'md-product-head'/.test(artifactsText), true)
 const openCount = (localeText.match(/^\s{6}artifactSourceOpen:/gmu) ?? []).length
 ok('both locale tables carry the open label', openCount === 2, openCount)
+const filesCount = (localeText.match(/^\s{6}artifactFilesCount:/gmu) ?? []).length
+ok('both locale tables carry the file count', filesCount === 2, filesCount)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

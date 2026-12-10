@@ -321,29 +321,10 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-artifact-modes { display: flex; gap: 6px; padding: 2px 0 4px 52px; }
 .md-artifact-sessions { padding-left: 52px; }
 .md-artifact-child { padding-left: 40px; }
-.md-artifact-session-toggle { display: block; margin: 0 0 2px 52px; padding: 0; font: inherit; font-size: 12px; text-align: left; color: var(--dsw-alias-label-secondary); background: none; border: 0; cursor: pointer; }
-.md-artifact-session-toggle:hover { color: var(--dsw-alias-label-primary); }
-/* The product section: files folded into products, products grouped by the
-   session that published them, each product's own conversations underneath.
+/* The files section (P2 2.3): one flat, read-only row per produced file.
    Hairlines and spacing carry the structure; no boxes around a row. */
 .md-artifacts-head { padding-bottom: 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-artifacts-title { font-size: 13px; }
-.md-product-groups { display: flex; flex-direction: column; gap: 0; }
-.md-product-group { display: flex; flex-direction: column; }
-.md-product-group + .md-product-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-product-group-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; width: 100%; margin: 0; padding: 2px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: left; cursor: pointer; }
-.md-product-group-head:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
-/* The source row pairs the expand toggle with "open the source conversation"
-   (P2 2.2b): the head keeps its full width, the action sits beside it. */
-.md-product-group-row { display: flex; align-items: center; gap: 4px; }
-.md-product-group-row > .md-product-group-head { flex: 1 1 auto; min-width: 0; width: auto; }
-.md-product-group-chevron { flex: 0 0 auto; width: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
-.md-product-source-name { max-width: 62%; font-weight: 500; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.md-product-group-count { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
-.md-product-source { max-width: 62%; padding: 0; font: inherit; font-size: 12px; font-weight: 500; color: var(--pdf-text, var(--dsw-alias-label-primary)); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none; border: 0; cursor: pointer; }
-.md-product-source:hover { text-decoration: underline; text-underline-offset: 2px; }
-.md-product-source-unknown { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-weight: 400; }
-.md-product-source-time { margin-left: auto; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .md-product-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .md-product { display: flex; flex-direction: column; border-radius: 6px; }
 .md-product + .md-product { border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
@@ -359,11 +340,6 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-product-open:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .md-product-more-wrap { position: relative; display: inline-flex; flex: none; }
 .md-product-more { padding: 2px 8px; font-size: 15px; line-height: 1; border: 0; }
-.md-product-sessions { padding: 0 4px 7px 74px; }
-.md-product-sessions .md-artifact-session-toggle { margin: 0; padding: 0; font: inherit; font-size: 12px; text-align: left; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); background: none; border: 0; cursor: pointer; }
-.md-product-sessions .md-artifact-session-toggle:hover { color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-.md-product-session-groups { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 2px; padding-left: 10px; border-left: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-product-session-groups .md-session-list { padding-left: 0; }
 .md-file-meta { flex: none; font-size: 12px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .md-file-action { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); cursor: pointer; }
 .md-file-action:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-border-l4); }

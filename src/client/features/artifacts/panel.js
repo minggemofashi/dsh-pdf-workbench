@@ -16,6 +16,7 @@ import { format } from '../../shared/locale.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback, useEffect } from '../../shared/react.js'
 import { trace } from '../../shared/trace.js'
+import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey } from '../workspace/layout.js'
 
     /**
      * Which view a bootstrap response opens.
@@ -142,6 +143,12 @@ import { trace } from '../../shared/trace.js'
         if (!window.confirm(format('trashFileConfirm', { name: item.name }))) return
         try {
           await request('POST', 'trash-artifact', { book: work.bookId, code, name: item.name })
+          // P2 2.3: a deleted product must not leave a split tab pointing at a
+          // file that is gone; close it wherever it sits.
+          const key = layoutKey(work.bookId, code)
+          for (const action of closeDocumentTabActions(chapterLayout(getWorkspace(), key), key, item.name)) {
+            dispatchWorkspace(action)
+          }
           showNotice(format('trashDone'))
           await reloadArtifacts(code)
         } catch (error) {
@@ -246,12 +253,18 @@ import { trace } from '../../shared/trace.js'
       const openArtifact = useCallback((chapter, item) => {
         if (book === null) return
         if (item.kind === 'pdf') {
+          // P2 2.3: a produced PDF opens beside the chapter, not in the 100%
+          // reader. The focused pane receives it; a chapter still in the single
+          // layout opens its right pane, and the chapter file stays put.
+          const key = layoutKey(book.id, chapter.code)
+          const tab = { kind: 'note', name: item.name }
+          for (const action of documentOpenActions(chapterLayout(getWorkspace(), key), key, tab)) dispatchWorkspace(action)
           openReader({
             bookId: book.id,
             code: chapter.code,
             title: chapter.title,
-            fileName: '',
-            name: item.name,
+            fileName: typeof chapter.file === 'string' ? chapter.file : '',
+            name: '',
             bookTitle: book.title,
           })
           return

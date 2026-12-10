@@ -1213,6 +1213,37 @@
 - 用户可见：产物卡片和「按来源分组」的行上出现了「打开来源会话」——点一下就能回到当初产出这个产物的那次对话继续聊；产出它的会话不在这台机器上时，按钮会变灰并说明。
 - **CHANGELOG 草稿**：产物现在可以直接打开产出它的来源会话；来源会话不在本机或已归档时会明确提示。
 
+## T-20261210-02 · P2.3 产物区降为文件页签：只读列表 + 打开进分栏 + 删除后清 tab
+
+- 入口（文件 + 函数）：
+  - `src/client/features/artifacts/artifacts.js`：`ChapterArtifacts` 换成 `ChapterFiles`——每章一个**平铺、只读的文件列表**（一行一个文件：格式徽标 / 文件名 / 大小·时间 / 打开 / ⋯），标题栏保留折叠与「N 个文件」。删掉 `productsOf`/`productRank`/`groupsBySource`/`sessionsOfProduct`/`artifactSessionCount`、产物卡片与按来源分组、产物会话展开列表；行内 `⋯` 菜单保留 打开所在文件夹 / 渲染 / 打印 / **打开来源会话**（2.2b）/ 删除，删除规则与原来一致（PDF、`allowNonPdfDelete`、`_export.annots.json`）。旧产物的 trace 补齐逻辑保留。
+  - `src/client/features/env/diagnostics.js`：书页的 `ChapterArtifacts` 改为 `ChapterFiles`。
+  - `src/client/features/artifacts/panel.js`：`openArtifact` 的 PDF 分支不再把产物塞进 100% 阅读器——先按工作区记录 dispatch 分栏动作，再 `openReader` 打开**本章 PDF**；`trashArtifact` 成功后用 `closeDocumentTabActions` 关掉两个 pane 里指向该文件的 tab。
+  - `src/client/features/workspace/layout.js`：新增两个纯函数 `documentOpenActions(chapter, key, tab)`（分栏时进当前焦点 pane，单栏时进右 pane）与 `closeDocumentTabActions(chapter, key, name)`（两个 pane 里同名 note tab，索引高到低）。
+  - `src/client/app/theme.js`：删掉只服务于旧分组的 CSS（`.md-product-group*`、`.md-product-source*`、`.md-product-sessions`、`.md-artifact-session-toggle`、`.md-product-groups`），保留文件行用的 `.md-product-list/.md-product-head/...`。
+  - `src/client/shared/locale.js`：新增 `artifactFilesCount`（zh「{n} 个文件」/ en「{n} files」）。
+  - 测试：`test/workspace-split.test.mjs` +7（单栏开产物→右 pane、分栏焦点左/右、缺记录、删除 tab 双 pane、别家产物不动、空参数）；`test/artifact-source-session.test.mjs` 改为校验平铺列表与来源菜单。
+- 原因：P2.3（P0 §2.3：产物区降为文件页签，只读列表 + 打开进 pane；计划 §P2.3；2026-12-10 08:0x boss 拍板：平铺文件列表 + 打开进当前焦点 pane）。
+- 行为：
+  - 书页里每章的「产物」是一列文件，不再按来源会话分组、不再嵌产物会话列表；每行的 `⋯` 还有「打开来源会话」。
+  - 在产物区点一个产物 PDF：切到该章的分栏，产物放进当前焦点 pane（单栏时放右 pane），另一 pane 保持本章 PDF；不再打开 100% 阅读器里的产物视图。
+  - 删除一个产物后，分栏里指向它的 tab（哪个 pane 都算）自动关闭。
+  - 文本产物仍进预览抽屉；Office 仍走 DSH 文档预览。
+- 契约：locale **+1 键 ×2**（zh 1475→**1476**、en 1473→**1474**）；localStorage 键仍 50；路由/端点不变（113/97/前缀 2）。旧分组用的 `artifactSessions`/`artifactProductsCount`/`artifactSourceUnknown`/`artifactSourceUnnamed`/`artifactGroupCount` 暂无引用，按契约保留（删键另议）。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node test\workspace-split.test.mjs` → 0（**124**）；`node test\artifact-source-session.test.mjs` → 0（**15**）。
+  - 全套 70 个 `test/*.test.mjs`：只有 `prefix-confirm.test.mjs` 红（既有陈旧断言）。
+  - `node scripts\build-client.mjs --out client.js` → 0（1800.9 → **1790.3 KB**）；`node --check client.js` → 0；`client-build` 16、`client-modules` 9。
+  - `arch-snapshot` → 0（`113/1476/1474/50/97`）；`check-routes` → 0；`check-keys` / `check-deps` / `host-test` → 0；`build-host-ui` → 0（151713 / 18804 未变，EPERM 放行一次）。
+- 风险 / 未覆盖：
+  - **真机未验**（重启 DSH 后）：①书页产物变平铺文件列表、标题栏计数；②点产物 PDF 切分栏并落在焦点 pane，另一 pane 仍是章 PDF；③删除产物后旧 tab 消失；④`⋯` 里的来源会话/渲染/打印/打开文件夹仍可用；⑤窄面板下文件行不溢出。
+  - 旧分组 UI 按拍板移除；`ChapterArtifacts` 的按会话分组/产物会话入口不再存在（2.2b 的「打开来源会话」改为行内菜单）。
+  - 打开产物会先切分栏再打开本章；若窗口 <900px，仍按 P1.5b-1 显示整页阅读器（已知限制）。
+  - 未做「重命名产物后 tab 跟着改名」——文件改名后旧 tab 按新名字找不到文件，本片只处理删除；改名属后续。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与快照）；无存储/数据迁移。
+- 用户可见：产物区变成一列文件；点产物 PDF 会直接和本章 PDF 并排出现在分栏里；删掉产物后，它开着的页签会跟着关掉。
+- **CHANGELOG 草稿**：产物区改为文件列表；产物 PDF 直接打开到分栏；删除产物会关闭它的页签。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

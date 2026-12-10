@@ -186,6 +186,47 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The actions that open one produced document beside the chapter (P2 2.3):
+     * the split's focused pane receives it, and a chapter still in the single
+     * layout opens its right pane. The chapter PDF stays where it is.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {{ kind: string, name?: string } | null | undefined} tab - the document to open.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function documentOpenActions(chapter, key, tab) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const pane = chapter.layout === LAYOUT_SPLIT && chapter.focus === 0 ? 0 : 1
+      return placeTabActions(chapter, key, tab, pane)
+    }
+
+    /**
+     * The actions that close every tab of one deleted document (P2 2.3): a
+     * produced PDF may sit in either pane, and a stale tab would open a file
+     * that no longer exists. Indices are emitted high-to-low per pane, so
+     * applying them in order stays valid.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {string} name - the document's file name.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function closeDocumentTabActions(chapter, key, name) {
+      if (key === '' || typeof name !== 'string' || name === '' || chapter === null || typeof chapter !== 'object') return []
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const actions = []
+      for (let pane = 0; pane < panes.length; pane += 1) {
+        const tabs = Array.isArray(panes[pane].tabs) ? panes[pane].tabs : []
+        for (let index = tabs.length - 1; index >= 0; index -= 1) {
+          const tab = tabs[index]
+          if (tab !== null && typeof tab === 'object' && tab.kind === 'note' && tab.name === name) {
+            actions.push({ type: 'closeTab', chapter: key, pane, index })
+          }
+        }
+      }
+      return actions
+    }
+
+    /**
      * One empty pane.
      * @returns {{ tabs: Array<object>, active: number }} the pane.
      */
@@ -528,6 +569,8 @@ export {
   layoutTabTarget,
   blankTabActions,
   placeTabActions,
+  documentOpenActions,
+  closeDocumentTabActions,
   emptyChapter,
   emptyLayout,
   readLayout,

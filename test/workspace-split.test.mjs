@@ -27,6 +27,7 @@ import {
   productPdfs,
   ratioFromDrag,
 } from '../src/client/features/workspace/split.js'
+import { closeDocumentTabActions, documentOpenActions } from '../src/client/features/workspace/layout.js'
 
 let checks = 0
 let failures = 0
@@ -209,6 +210,41 @@ ok('bilingual from a product or blank pane does nothing',
 ok('bilingual from an empty pane or a missing chapter does nothing',
   bilingualPaneActions({ panes: [{ tabs: [], active: 0 }, { tabs: [], active: 0 }], focus: 0 }, KEY, 1).length === 0
   && bilingualPaneActions(null, KEY, 0).length === 0, true)
+
+/* ------------------------------------------- product files open in a pane -- */
+// P2 2.3: a produced PDF opens beside the chapter, not in the 100% reader.
+const singleChapter = {
+  layout: 'single',
+  ratio: 0.5,
+  focus: 0,
+  panes: [{ tabs: [readerTab], active: 0 }, { tabs: [], active: 0 }],
+}
+const openedSingle = applyActions(singleChapter, documentOpenActions(singleChapter, KEY, noteTab))
+ok('a product from a single chapter opens the right pane',
+  openedSingle.layout === 'split'
+  && openedSingle.panes[1].tabs.some(tab => tab.kind === 'note' && tab.name === 'a 笔记.pdf')
+  && openedSingle.focus === 1, openedSingle)
+const splitLeft = splitRecord([readerTab], [], 0)
+const openedLeft = applyActions(splitLeft, documentOpenActions(splitLeft, KEY, noteTab))
+ok('a product from the focused left pane stays left',
+  openedLeft.panes[0].tabs.some(tab => tab.kind === 'note') && openedLeft.focus === 0, openedLeft.panes)
+const splitRight = splitRecord([readerTab], [], 1)
+const openedRight = applyActions(splitRight, documentOpenActions(splitRight, KEY, noteTab))
+ok('a product from the focused right pane stays right',
+  openedRight.panes[1].tabs.some(tab => tab.kind === 'note') && openedRight.focus === 1, openedRight.panes)
+ok('a missing layout opens nothing', documentOpenActions(null, KEY, noteTab).length === 0, true)
+const withDeleted = splitRecord([readerTab, { kind: 'note', name: 'a 笔记.pdf' }], [{ kind: 'note', name: 'a 笔记.pdf' }])
+const afterDelete = applyActions(withDeleted, closeDocumentTabActions(withDeleted, KEY, 'a 笔记.pdf'))
+ok('a deleted product loses its tab in either pane',
+  afterDelete.panes.every(pane => pane.tabs.every(tab => !(tab.kind === 'note' && tab.name === 'a 笔记.pdf')))
+  && afterDelete.panes[0].tabs.some(tab => tab.kind === 'reader'), afterDelete.panes)
+const otherProduct = splitRecord([readerTab], [{ kind: 'note', name: 'b 笔记.pdf' }])
+const untouched = applyActions(otherProduct, closeDocumentTabActions(otherProduct, KEY, 'a 笔记.pdf'))
+ok('deleting one product leaves another product tab alone',
+  untouched.panes[1].tabs.some(tab => tab.kind === 'note' && tab.name === 'b 笔记.pdf'), untouched.panes)
+ok('deleting without a name or chapter does nothing',
+  closeDocumentTabActions(withDeleted, KEY, '').length === 0
+  && closeDocumentTabActions(withDeleted, '', 'a 笔记.pdf').length === 0, true)
 
 /* ----------------------------------------------------- the blank tab set -- */
 const singleRecord = (left, right, focus = 0) => ({
