@@ -445,6 +445,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
+     *   bookChapters?: Array<object>,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -552,6 +553,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   workspaceTarget,
                   workspaceLabel,
                   onChooseWorkspace,
+                  // C4: the whole book's chapters (the current one included)
+                  // group the chat's session panel; a pick in another chapter
+                  // opens that chapter's PDF in the pane the chat is not in.
+                  bookChapters: props.bookChapters,
+                  onOpenChatChapter: item => props.onOpenChapter(props.index === 0 ? 1 : 0, item),
                 })
                 : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
@@ -591,6 +597,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
+     *   bookChapters?: Array<object>,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -898,6 +905,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             workspaceTarget,
             workspaceLabel,
             onChooseWorkspace,
+            bookChapters: props.bookChapters,
             addOpen: addPane === 0,
             pageOf,
             onPageChange: rememberPage,
@@ -946,6 +954,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             workspaceTarget,
             workspaceLabel,
             onChooseWorkspace,
+            bookChapters: props.bookChapters,
             addOpen: addPane === 1,
             pageOf,
             onPageChange: rememberPage,

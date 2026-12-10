@@ -19,9 +19,14 @@ import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } fr
 import { OcrProgressLine } from '../ocr/progress.js'
 import { annotIcon } from '../reader/icons.js'
 import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
+import { request } from '../../shared/api.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
 import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { chatContextQuery, useChatContext } from './context.js'
+import { bookSessionGroups } from './session-groups.js'
+import { ChatSessionPanel } from './session-panel.js'
+import { ChatStatusBar, chatStatusData } from './status-bar.js'
 
     /**
      * The text blocks of one message content.
@@ -294,6 +299,14 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     const CHAT_DEFAULT_SLOT = 'qa'
 
     /**
+     * C4: how many rows of the conversation's own chapter get a one-shot
+     * context-usage lookup when the session panel opens.
+     */
+    const SESSION_CONTEXT_LIMIT = 20
+    /** C4: the most context reads in flight at once. */
+    const SESSION_CONTEXT_CONCURRENCY = 3
+
+    /**
      * One empty value per slot, keyed by mode. The slot's session pick and its
      * draft share this shape, so switching to a mode never drops another one's
      * value.
@@ -564,6 +577,9 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     // Inline only, with the same token names the rest of the pane chrome uses:
     // no new palette, no new stylesheet rules.
     const BOX_STYLE = {
+      // The session panel is `position:absolute; inset:0`, so the pane itself
+      // must be the positioning context instead of the split container.
+      position: 'relative',
       display: 'flex',
       flexDirection: 'column',
       flex: '1 1 auto',
@@ -629,8 +645,16 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       borderColor: 'transparent',
     }
     const MUTED_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px' }
+    // The chosen conversation's title in the switcher row: one line, cut with an
+    // ellipsis before it can push the button out of a narrow pane.
+    const SESSION_TITLE_STYLE = {
+      ...MUTED_STYLE,
+      minWidth: 0,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    }
     const ERROR_STYLE = { color: 'var(--pdf-danger)', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
-    const STATUS_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
     const COMPOSER_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px', flex: '0 0 auto' }
     const INPUT_STYLE = { minHeight: '56px', resize: 'vertical', font: 'inherit', boxSizing: 'border-box' }
 
@@ -679,7 +703,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * session and the per-chapter slot memories never leak into the next
      * workspace chapter. Switching the conversation's chapter inside one body
      * (P3 W3) keeps each chapter's own memory.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -698,7 +722,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * artifacts and the five slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function }} props - the chapter and the workspace's chapter surfaces.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function }} props - the chapter and the workspace's chapter surfaces.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -747,6 +771,19 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         () => Object.fromEntries(ALL_MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),
         [sessions],
       )
+      // C4: the session panel's own open flag and controlled search text.
+      const [sessionPanelOpen, setSessionPanelOpen] = useState(false)
+      const [sessionPanelQuery, setSessionPanelQuery] = useState('')
+      // Bumped after a context read lands so the panel re-renders its per-row
+      // percentage without polling or asking again on every render.
+      const [contextRevision, setContextRevision] = useState(0)
+      // C4: the session panel's tree — every listed conversation of this book,
+      // grouped chapter → mode. The book id is the authoritative fourth
+      // argument: chapter codes repeat across books.
+      const sessionGroups = useMemo(
+        () => bookSessionGroups(props.sessionRecords, props.bookChapters, sessionPanelQuery, props.bookId),
+        [props.sessionRecords, props.bookChapters, sessionPanelQuery, props.bookId],
+      )
       const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
       // P3 W3: picks and drafts are remembered per chapter and then per slot:
       // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the five
@@ -769,6 +806,13 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       // that chapter, and `onCreated` must write the new session under the same
       // key even if the pane moved on while the create was in flight.
       const createKeyRef = useRef(chatKey)
+      // C4: the chapter a panel pick just named. The follow effect lets that one
+      // chapter through while the split is still opening its PDF, instead of
+      // bouncing the conversation back to an already-open chapter.
+      const pickedChapterRef = useRef(null)
+      // C4: sessionId → `{ percent, text }` for the panel's context column. A
+      // ref, not state: the values are only read while the panel is open.
+      const contextCache = useRef(new Map())
 
       // The chapter's shared prefix gates this pane (P3-2c): while it is
       // unknown, missing or being built the composer shows one placeholder
@@ -807,6 +851,8 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         const bookId = typeof request.bookId === 'string' ? request.bookId : ''
         const code = typeof request.code === 'string' ? request.code : ''
         if (bookId === '' || code === '') return
+        // A manual chapter switch spends any pending panel-pick pass.
+        pickedChapterRef.current = null
         setChatChapter({
           bookId,
           code,
@@ -827,7 +873,18 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         if (open.length === 0) return
         const listed = open.some(item => item !== null && typeof item === 'object'
           && item.bookId === chatChapter.bookId && item.code === chatChapter.code)
-        if (listed) return
+        if (listed) {
+          // C4: the chapter a panel pick named has reached the panes; the
+          // one-shot pass is spent.
+          if (pickedChapterRef.current === `${chatChapter.bookId}|${chatChapter.code}`) {
+            pickedChapterRef.current = null
+          }
+          return
+        }
+        // C4: a panel pick may name a chapter the split is still opening. Let
+        // that one chapter through instead of bouncing straight back to an open
+        // one; a manual chapter switch clears the ref above.
+        if (pickedChapterRef.current === `${chatChapter.bookId}|${chatChapter.code}`) return
         const fallback = chatChapterFallback(open, baseChapter)
         if (fallback === null) return
         setChatChapter(fallback)
@@ -838,6 +895,60 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       useEffect(() => {
         if (typeof props.loadArtifacts === 'function') props.loadArtifacts(chatChapter.bookId, chatChapter.code)
       }, [chatChapter.bookId, chatChapter.code, props.loadArtifacts])
+
+      // C4: the session panel's context column. One bounded, one-shot read of
+      // the conversation chapter's rows when the panel opens; results land in a
+      // ref cache so a render (or a search keystroke) never asks again. The
+      // ordering is fixed: at most three reads in flight, at most twenty rows.
+      // A failed read stays silent — the chooser still works without a
+      // percentage, and the status line keeps its own last good value.
+      useEffect(() => {
+        if (sessionPanelOpen !== true) return undefined
+        const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+        const code = typeof chatChapter.code === 'string' ? chatChapter.code : ''
+        if (bookId === '' || code === '') return undefined
+        // Search text is deliberately not part of this read: the lookup covers
+        // the chapter's rows, not the current filter.
+        const tree = bookSessionGroups(props.sessionRecords, props.bookChapters, '', bookId)
+        const group = tree.groups.find(item => item.code === code)
+        const ids = []
+        if (group !== undefined) {
+          for (const modeGroup of group.modes) {
+            if (ids.length >= SESSION_CONTEXT_LIMIT) break
+            for (const row of modeGroup.rows) {
+              if (ids.length >= SESSION_CONTEXT_LIMIT) break
+              if (typeof row.sessionId !== 'string' || row.sessionId === '') continue
+              ids.push(row.sessionId)
+            }
+          }
+        }
+        if (ids.length === 0) return undefined
+        let cancelled = false
+        let painted = false
+        const queue = ids.slice()
+        const readOne = async () => {
+          while (cancelled !== true && queue.length > 0) {
+            const id = queue.shift()
+            try {
+              const payload = await request('GET', chatContextQuery(id))
+              if (cancelled) return
+              const view = chatStatusData(payload)
+              contextCache.current.set(id, { percent: Math.round(view.ratio * 100), text: '' })
+              painted = true
+            } catch {
+              // Silent: a missing percentage is better than an error in a chooser.
+            }
+          }
+        }
+        const workers = []
+        for (let index = 0; index < Math.min(SESSION_CONTEXT_CONCURRENCY, queue.length); index += 1) {
+          workers.push(readOne())
+        }
+        void Promise.all(workers).then(() => {
+          if (cancelled !== true && painted === true) setContextRevision(value => value + 1)
+        })
+        return () => { cancelled = true }
+      }, [sessionPanelOpen, chatChapter.bookId, chatChapter.code, props.bookId])
 
       const activeSlot = CHAT_SLOTS.some(item => item.mode === slot) ? slot : CHAT_DEFAULT_SLOT
       const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
@@ -879,15 +990,43 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       const draft = draftValues[activeSlot] ?? ''
       const scrollKey = `${chatKey}|${activeSlot}|${effectiveId}`
 
-      // P3 W3: a pick and a draft belong to the chapter they were made in, so
-      // a switch never overwrites the other chapter's memory.
-      const pickSlot = (mode, value) => {
-        const key = chatKey
-        setPicked(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: value } }))
-      }
+      // P3 W3: a draft belongs to the chapter it was made in, so a switch never
+      // overwrites the other chapter's memory.
       const writeDraft = (mode, value) => {
         const key = chatKey
         setDrafts(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: value } }))
+      }
+      // C4: picking a panel row switches the conversation to the row's chapter
+      // first, then retains the session under that chapter's key. A chapter
+      // that is not open yet is opened in the other pane (when the split offers
+      // the verb), and the one-shot ref below keeps the follow effect from
+      // bouncing the conversation back before the layout lists it.
+      const pickSessionFromPanel = (row, chapter) => {
+        if (row === null || typeof row !== 'object') return
+        if (chapter === null || typeof chapter !== 'object') return
+        const code = typeof chapter.code === 'string' ? chapter.code : ''
+        const mode = typeof row.mode === 'string' ? row.mode : ''
+        const sessionId = typeof row.sessionId === 'string' ? row.sessionId : ''
+        if (code === '' || mode === '' || sessionId === '' || !ALL_MODES.includes(mode)) return
+        if (typeof props.bookId !== 'string' || props.bookId === '') return
+        const bookId = props.bookId
+        const title = typeof chapter.title === 'string' && chapter.title !== '' ? chapter.title : code
+        const nextKey = `${props.bookId}|${code}`
+        const open = Array.isArray(props.openChapters) ? props.openChapters : []
+        const alreadyOpen = open.some(item => item !== null && typeof item === 'object'
+          && item.bookId === bookId && item.code === code)
+        pickedChapterRef.current = nextKey
+        if (alreadyOpen !== true && typeof props.onOpenChatChapter === 'function') {
+          props.onOpenChatChapter({ bookId, code, title })
+        }
+        setPicked(previous => ({
+          ...previous,
+          [nextKey]: { ...(previous[nextKey] ?? EMPTY_SLOT_VALUES), [row.mode]: row.sessionId },
+        }))
+        setChatChapter({ bookId, code, title })
+        setTargetKey(chatTargetKey(chapterTarget(bookId, code)))
+        setSlot(row.mode)
+        setSessionPanelOpen(false)
       }
 
       useEffect(() => {
@@ -1032,8 +1171,18 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       }
 
       const running = face !== null && face !== undefined && face.running === true
-      const statusRunning = running || (face === null && sessionRow !== null && sessionRow.running === true)
-      const statusTitle = sessionRow === null ? '' : (sessionRow.title === '' ? sessionRow.id : sessionRow.title)
+      // C3: the status line's numbers. The hook is unconditional (empty ids are
+      // handled inside it) and polls only while this turn is running.
+      const chatStatus = useChatContext(effectiveId, running)
+      // C4: the panel's per-row context lookup reads the ref cache only; the
+      // revision makes a landed read repaint the open panel once.
+      const contextOf = useMemo(() => sessionId => {
+        if (typeof sessionId !== 'string' || sessionId === '') return null
+        return contextCache.current.get(sessionId) ?? null
+      }, [contextRevision])
+      // C4: the conversation shown in the switcher row; the full title is in its
+      // `title` attribute, the visible one is ellipsised by the pane width.
+      const currentSessionTitle = sessionRow === null ? '' : (sessionRow.title === '' ? sessionRow.id : sessionRow.title)
       const statusError = openErrorOf(face)
       const promptFailure = face !== null && face !== undefined && face.promptError !== null
         && typeof face.promptError === 'object' && face.promptError.op === 'send'
@@ -1064,6 +1213,8 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
                 onChange: event => {
                   const chosen = chapterOptions.find(item => `${item.bookId}|${item.code}` === event.target.value)
                   if (chosen === undefined) return
+                  // A manual switch spends any pending panel-pick pass.
+                  pickedChapterRef.current = null
                   setChatChapter({ ...chosen })
                   setTargetKey(chatTargetKey(chapterTarget(chosen.bookId, chosen.code)))
                 },
@@ -1085,22 +1236,39 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
               value: chatTargetKey(item),
             }, chatTargetLabel(item)))))))
 
-      const sessionPicker = rows.length === 0
-        ? h('div', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
-        : h('label', { style: BAR_STYLE },
-          h('span', { style: MUTED_STYLE }, format('chatPickSession')),
-          h('select', {
-            className: 'md-settings-input',
-            'aria-label': format('chatPickSession'),
-            value: effectiveId,
-            style: { flex: '1 1 160px', minWidth: 0 },
-            onChange: event => pickSlot(activeSlot, event.target.value),
-          }, rows.map(row => h('option', { key: row.id, value: row.id },
-            `${row.running ? `${format('running')} · ` : ''}${row.title === '' ? row.id : row.title}`))))
+      // C4: the session panel's entry row. The old native select only listed the
+      // active slot's sessions of one chapter; one button now opens the book's
+      // whole chapter → mode tree, with the current conversation named beside it.
+      const sessionSwitcher = h('div', { style: BAR_STYLE },
+        h('button', {
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-ghost',
+          title: format('chatSelectSession'),
+          'aria-label': format('chatSelectSession'),
+          'aria-expanded': sessionPanelOpen ? 'true' : 'false',
+          onClick: () => setSessionPanelOpen(true),
+        }, format('chatSelectSession')),
+        currentSessionTitle === '' ? null : h('span', {
+          style: SESSION_TITLE_STYLE,
+          title: currentSessionTitle,
+        }, currentSessionTitle),
+        rows.length === 0
+          ? h('span', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
+          : null)
 
-      const status = h('div', { style: STATUS_STYLE },
-        statusTitle === '' ? null : h('span', { style: MUTED_STYLE, title: statusTitle }, statusTitle),
-        statusRunning ? h('span', { style: MUTED_STYLE }, format('running')) : null)
+      // C3: one status line: this turn's steps and rate, the session's token
+      // total and cache share, and the context ring. The old title/运行中 row is
+      // gone on purpose — the title lives in the switcher row above.
+      const status = h(ChatStatusBar, {
+        data: chatStatus,
+        running,
+        labels: {
+          steps: format('chatStatusSteps'),
+          tokens: format('chatStatusTokens'),
+          cache: format('chatStatusCache'),
+          context: format('chatStatusContext'),
+        },
+      })
 
       // The fixed placeholder answers "why can't I send": a missing/stale
       // prefix (which also explains the one-time cost), a build in progress, a
@@ -1309,16 +1477,45 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
                   onClick: () => { void sendDraft() },
                 }, format('chatSend'))))
 
+      // C4: the overlay is the pane's last child, so it paints over the
+      // conversation without a portal. `open !== true` renders nothing; the
+      // search is controlled here so every keystroke re-groups `sessionGroups`.
+      const sessionPanel = h(ChatSessionPanel, {
+        open: sessionPanelOpen,
+        groups: sessionGroups,
+        query: sessionPanelQuery,
+        current: effectiveId,
+        labels: {
+          title: format('chatSelectSession'),
+          search: format('chatSessionSearch'),
+          close: format('close'),
+          empty: format('chatSessionEmpty'),
+          running: format('running'),
+          modes: {
+            general: format('mode.general'),
+            extract: format('mode.extract'),
+            qa: format('mode.qa'),
+            exercise: format('mode.exercise'),
+            guide: format('mode.guide'),
+          },
+        },
+        contextOf,
+        onQuery: value => setSessionPanelQuery(value),
+        onPick: pickSessionFromPanel,
+        onClose: () => setSessionPanelOpen(false),
+      })
+
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
         head,
-        sessionPicker,
+        sessionSwitcher,
         status,
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
         shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
         agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),
         view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
         messageList,
-        composer)
+        composer,
+        sessionPanel)
     }
 
 export {

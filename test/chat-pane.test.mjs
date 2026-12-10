@@ -445,6 +445,9 @@ const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta
 const splitText = source('features/workspace/split.js')
 const tabsText = source('features/workspace/tabs.js')
 const paneText = source('features/chat/pane.js')
+const chatStatusText = source('features/chat/status-bar.js')
+const chatContextText = source('features/chat/context.js')
+const chatPanelText = source('features/chat/session-panel.js')
 
 ok('the split imports the chat pane', /import \{ ChatPane \} from '\.\.\/chat\/pane\.js'/u.test(splitText))
 ok('the add menu offers the chat row unless the pane already shows the chat',
@@ -664,6 +667,70 @@ ok('另起 is offered only once the slot has a conversation and creates fresh',
 ok('the composer tool row carries the mode picker, both chips and 另起',
   /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip,[\s\S]{0,80}newSessionButton\)/u.test(paneText))
 
+/* --------------------------------------------- C3/C4: status / panel -- */
+// C3: the status line is the module's bar, fed by the context hook. C4: the
+// native one-chapter select became a button opening the whole-book panel.
+ok('the pane imports the C3 status bar and its data hook',
+  /import \{ ChatStatusBar, chatStatusData \} from \u0027\.\/status-bar\.js\u0027/u.test(paneText)
+  && /import \{ chatContextQuery, useChatContext \} from \u0027\.\/context\.js\u0027/u.test(paneText))
+ok('the pane imports the C4 session tree and panel',
+  /import \{ bookSessionGroups \} from \u0027\.\/session-groups\.js\u0027/u.test(paneText)
+  && /import \{ ChatSessionPanel \} from \u0027\.\/session-panel\.js\u0027/u.test(paneText))
+ok('the status hook runs unconditionally right after the running flag',
+  /const running = face !== null[\s\S]{0,400}const chatStatus = useChatContext\(effectiveId, running\)/u.test(paneText))
+ok('the status bar replaces the old title/running row',
+  /h\(ChatStatusBar, \{\s*data: chatStatus,\s*running,\s*labels: \{/u.test(paneText)
+  && !/statusRunning/u.test(paneText) && !/statusTitle/u.test(paneText))
+ok('the status bar gets the four localised labels',
+  [['steps', 'chatStatusSteps'], ['tokens', 'chatStatusTokens'], ['cache', 'chatStatusCache'], ['context', 'chatStatusContext']]
+    .every(([slot, key]) => paneText.includes(`${slot}: format(\u0027${key}\u0027)`)))
+ok('the pane owns the panel open/query state and groups the whole book',
+  /const \[sessionPanelOpen, setSessionPanelOpen\] = useState\(false\)/u.test(paneText)
+  && /const \[sessionPanelQuery, setSessionPanelQuery\] = useState\(\u0027\u0027\)/u.test(paneText)
+  && /bookSessionGroups\(props\.sessionRecords, props\.bookChapters, sessionPanelQuery, props\.bookId\)/u.test(paneText))
+ok('the session panel is the last child and the pane is its positioning context',
+  /position: \u0027relative\u0027/u.test(paneText)
+  && /composer,\s*sessionPanel\)/u.test(paneText))
+ok('the panel is wired with open/current/labels and the three verbs',
+  /h\(ChatSessionPanel, \{[\s\S]{0,1000}open: sessionPanelOpen,[\s\S]{0,160}groups: sessionGroups,[\s\S]{0,160}query: sessionPanelQuery,[\s\S]{0,160}current: effectiveId,/u.test(paneText)
+  && /onQuery: value => setSessionPanelQuery\(value\)/u.test(paneText)
+  && /onPick: pickSessionFromPanel/u.test(paneText)
+  && /onClose: \(\) => setSessionPanelOpen\(false\)/u.test(paneText))
+const pickBlock = paneText.slice(
+  paneText.indexOf('const pickSessionFromPanel'),
+  paneText.indexOf('useEffect(', paneText.indexOf('const pickSessionFromPanel')),
+)
+ok('a cross-chapter pick writes the row under its chapter key first',
+  pickBlock.includes('const nextKey = `${props.bookId}|${code}`')
+  && /setPicked\(previous => \(\{[\s\S]{0,260}\[nextKey\]: \{[\s\S]{0,120}\[row\.mode\]: row\.sessionId/u.test(pickBlock))
+ok('a cross-chapter pick switches chapter, target and slot, then closes the panel',
+  pickBlock.indexOf('setChatChapter({ bookId, code, title })') >= 0
+  && pickBlock.indexOf('setChatChapter({ bookId, code, title })') < pickBlock.indexOf('setTargetKey(')
+  && pickBlock.indexOf('setTargetKey(') < pickBlock.indexOf('setSlot(row.mode)')
+  && pickBlock.indexOf('setSlot(row.mode)') < pickBlock.indexOf('setSessionPanelOpen(false)'))
+ok('a chapter that is not open asks the split to open it',
+  /if \(alreadyOpen !== true && typeof props\.onOpenChatChapter === \u0027function\u0027\)/u.test(pickBlock)
+  && /props\.onOpenChatChapter\(\{ bookId, code, title \}\)/u.test(pickBlock))
+ok('exactly one picked chapter is let through the follow effect',
+  /pickedChapterRef\.current === `\$\{chatChapter\.bookId\}\|\$\{chatChapter\.code\}`/u.test(paneText)
+  && /pickedChapterRef\.current = null/u.test(paneText))
+ok('the panel context lookup is one-shot, capped and cached',
+  /const SESSION_CONTEXT_LIMIT = 20/u.test(paneText)
+  && /const SESSION_CONTEXT_CONCURRENCY = 3/u.test(paneText)
+  && /if \(sessionPanelOpen !== true\) return undefined/u.test(paneText)
+  && /request\(\u0027GET\u0027, chatContextQuery\(id\)\)/u.test(paneText)
+  && /contextCache\.current\.set\(id, \{ percent: Math\.round\(view\.ratio \* 100\), text: \u0027\u0027 \}\)/u.test(paneText)
+  && /Math\.min\(SESSION_CONTEXT_CONCURRENCY, queue\.length\)/u.test(paneText)
+  && !/contextOf[\s\S]{0,200}request\(/u.test(paneText))
+ok('the status, context and panel modules write no storage key',
+  [chatStatusText, chatContextText, chatPanelText].every(text => !/localStorage\s*\./u.test(text)))
+ok('the reader hands the whole book\u0027s chapters (current included) to the split',
+  /bookChapters: book !== null && book !== undefined && Array\.isArray\(book\.chapters\) \? book\.chapters : \[\]/u.test(readerText))
+ok('the three split surfaces forward the whole-book chapter list',
+  (splitText.match(/bookChapters: props\.bookChapters,/gu) ?? []).length === 3)
+ok('a cross-chapter chat pick opens that chapter in the pane the chat is not in',
+  /h\(ChatPane,[\s\S]{0,2000}bookChapters: props\.bookChapters,[\s\S]{0,200}onOpenChatChapter: item => props\.onOpenChapter\(props\.index === 0 \? 1 : 0, item\)/u.test(splitText))
+
 /* ------------------------------------------------ prefix UI (P3-2c) -- */
 const prefixText = source('features/chat/prefix.js')
 ok('the pane imports the prefix state machine and its hook',
@@ -769,6 +836,16 @@ if (renderToStaticMarkup !== null) {
       !html.includes('chatPrefixMissing') && !html.includes('chatPrefixReadyNoSession'), html.slice(0, 400))
     ok('the visible pane shows none of the old diagnostics',
       !html.includes('retain:') && !html.includes('change:') && !html.includes('最近事件'), html.slice(0, 400))
+    // C3: the status line renders before any read lands (zeroes and dashes).
+    ok('the status bar renders on the first paint',
+      html.includes('md-chat-status') && html.includes('data-block="steps"')
+      && html.includes('chatStatusSteps') && html.includes('chatStatusTokens')
+      && html.includes('chatStatusCache') && html.includes('chatStatusContext'), html.slice(0, 900))
+    // C4: the entry row is a button; the overlay itself stays closed.
+    ok('the session entry row shows the choose-session button closed',
+      html.includes('chatSelectSession') && /aria-expanded="false"/u.test(html), html.slice(0, 900))
+    ok('the session panel itself renders nothing while closed',
+      !html.includes('md-chat-session-panel') && !html.includes('chatSessionSearch'), html.slice(0, 900))
 
     // C2b: the model/workspace chips and 另起 must degrade, not throw, when the
     // page passes nothing at all (an older caller or a bare render).

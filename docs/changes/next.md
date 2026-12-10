@@ -2180,6 +2180,81 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建、locale 3 键与快照、测试、文档）；无数据/存储迁移、无 Host 改动；回退即恢复旧 composer（无 chip/另起）与 `.md-split-bar` 的 `z-index: 41`。
 - **CHANGELOG 草稿**：聊天面板新增模型选择和工作区入口——模型可在聊天里直接切换（只影响之后新建的会话，已开的会话不变），首次新建会话时会要求先选工作区；该模式已有会话时多一个「另起」，新建续会话并保留旧会话。分栏顶部「视图」菜单不再被右侧工具条遮挡。
 
+## T-20261210-35 · 聊天 C3 模块层：Host additive 用量字段 + 状态条 + 上下文 hook
+
+- 入口：`src/host/session-usage.js`（`sessionUsageOf(events)`）、`src/host/routes/sessions.js` 的 `GET /pdfdesk/context` 分支、`src/client/features/chat/status-bar.js`（`chatStatusData` / `chatRingGeometry` / `ChatStatusBar`）、`src/client/features/chat/context.js`（`chatContextQuery` / `useChatContext` / `CHAT_CONTEXT_POLL_MS`）；测试 `test/session-usage.test.mjs`、`test/chat-status-bar.test.mjs`。模块提交 `c85be62`（`feat(chat): C3/C4 模块层…`）。
+- 原因：旧状态行只有会话标题和「运行中」；用户要的是本轮步数 / 生成速度 / 会话总 tok / 缓存命中 / 上下文占用。`context` 路由原本只答 tokens/window/ratio，缺的三个数都能从持久化 `SessionEvent[]` 推导，因此不新增计数器、不新增路由、不写第二份存储。
+- 契约（additive）：
+  - `GET /pdfdesk/context` 响应新增 `usage`（`{input,output,total,cacheRead}` 或 `null`）、`steps`（当前 turn 的 assistant 步数，无 `turn/start` 时回退为全部 assistant 消息）、`tokPerSec`（最后一条 assistant 的 output / 耗时，未知为 `null`）；原有 `context.tokens/window/ratio/source` 不变。
+  - 日志读取失败被 Host 吞掉、状态行照常返回（`status` 为 null → `usage:null`、`steps:0`、`tokPerSec:null`），旧客户端忽略新字段。
+  - `usage` 与 `sumSessionUsage` 同一口径，前缀弹窗与状态条不会对「总用量」各说一套。
+  - 模块 API 固定：`ChatStatusBar({ data, running, labels })` 的 labels 只认 `steps/tokens/cache/context`；不显示轮数；`useChatContext(sessionId, running)` 在 session 变化时读一次、`running` 时 2s 轮询、卸载/切换停止，迟到响应丢弃。
+  - 本模块提交**未新增**路由（routes=114）、未新增 localStorage 键（localStorage=50）、未动 locale 键（zh=1509 / en=1507）。
+- 验证（本次集成片复跑）：`node test\session-usage.test.mjs` → 0（24 checks）；`node test\chat-status-bar.test.mjs` → 0（39 checks）；`node --check index.js` / `client.js` / host 84 文件 → 0；`node scripts\arch-snapshot.mjs` → 0（复用 C3/C4 模块层的 routes=114 / endpoints=97）。
+- 风险 / 未覆盖：
+  - Host 每次 `GET /pdfdesk/context` 都从头读整份 session 日志（`sessionQuery.readSession`），长会话/高频轮询有 CPU+IO 成本；C3 刻意不做缓存，避免与 Host 会话日志的写入时序打架。
+  - `tokPerSec` 用事件时间估算，日志缺 `time`、时钟回拨或最后一条无 usage 时显示「—」；不补算、不猜。
+  - `steps` 只数当前 turn；旧投影无 `turn/start` 时数整段，属口径降级，已在测试里钉住。
+  - 未真机截图；状态条在真实长会话上的数字需要用户手测核对。
+- 回退：模块提交 `c85be62` 单 commit 整体 revert（含 4 个客户端模块 + Host 两个文件 + 4 个测试）；无数据/存储/schema 迁移；状态行回到旧版由本片的回退一起覆盖。
+- **CHANGELOG 草稿**：聊天状态行现在显示本轮步数与生成速度、会话总 token 与缓存命中、上下文占用环形；数据从既有会话日志推导，旧会话也能显示。
+
+## T-20261210-36 · 聊天 C4 模块层：全书章节 × 模式分组 + 会话总面板
+
+- 入口：`src/client/features/chat/session-groups.js`（`bookSessionGroups(records, chapters, query, bookId?)` / `flattenSessionGroups`）、`src/client/features/chat/session-panel.js`（`ChatSessionPanel`）；测试 `test/chat-session-groups.test.mjs`、`test/chat-session-panel.test.mjs`。模块提交 `c85be62`。
+- 原因：旧的会话选择器是原生 `<select>`，只列「当前章、当前槽」的会话；用户需要一次看到全书各章、各模式（会话/提取/答疑/习题/导读）的会话，并能搜索和跨章切换。
+- 契约：
+  - `bookSessionGroups` 只收 `listed === true && artifact === ''` 的 Record，并按调用方章节顺序与 `ALL_MODES` 分组；**第 4 参 `bookId` 必须传**——章节 code 跨书不唯一，不传会把另一本书的 `c01` 混进来。
+  - 行字段固定 7 个：`sessionId/mode/title/displayTitle/running/updatedAt/modeText`；空章节/空模式不输出；同一 session 每章只保留一行；搜索是标题/显示名/模式词/章标题/模式 id 的大小写不敏感子串。
+  - `ChatSessionPanel` 纯展示：`open !== true` 返回 null；`labels` 只认 `title/search/close/empty/running?/modes?`；`onPick(row, chapter)` 第二参是该行所在章 `{code,title}`（additive，老调用 `onPick(row)` 仍可用）；点行**不自动关**，关闭由集成层决定；Escape 关闭；覆盖层是 pane 内 `position:absolute; inset:0` 的 `.md-chat-session-panel`。
+  - 面板不 import locale/theme、不写存储、不发请求；`contextOf` 是可选注入口，由集成层节流。
+  - 未新增路由/端点/localStorage/locale 键（模块提交保持 zh=1509 / en=1507）。
+- 验证（本次集成片复跑）：`node test\chat-session-groups.test.mjs` → 0（55 checks）；`node test\chat-session-panel.test.mjs` → 0（55 checks）；`node test\client-modules.test.mjs` → 0（9 checks，模块边界无环、无漏 import）。
+- 风险 / 未覆盖：
+  - 每次搜索输入都会对 `records` 全量重分组（O(n)）；当前书规模可接受，超大 sessionIndex 需要以后再谈缓存。
+  - 面板按章节/模式全量渲染行，窄 pane 上靠自身滚动；未做虚拟列表。
+  - 面板内的 `contextOf` 百分比来自集成层的缓存快照，不是实时轮询；含义是「打开面板时的一次读数」。
+  - 未真机看视觉/键盘操作；关闭按钮与 Escape 的逻辑由模块测试覆盖，实际点击需手测。
+- 回退：模块提交 `c85be62` 单 commit 整体 revert；无数据/存储迁移；本片集成代码一起回退即恢复旧选择器。
+- **CHANGELOG 草稿**：聊天里新增「选择会话」总面板，按章节与模式列出本书全部会话，支持搜索和跨章切换。
+
+## T-20261210-37 · 聊天 C3/C4 集成：状态条 + 会话总面板 + 跨章 pick + 上下文节流
+
+- 入口：
+  - `src/client/features/chat/pane.js`：`ChatPaneBody` 接入 `ChatStatusBar` / `useChatContext` / `bookSessionGroups` / `ChatSessionPanel`；新增 `sessionPanelOpen` / `sessionPanelQuery` / `contextRevision` / `pickedChapterRef` / `contextCache`；`pickSessionFromPanel(row, chapter)`；面板作为 `md-chat-pane` 最后一个子节点。
+  - `src/client/features/workspace/split.js`：`SplitPane` 的 ChatPane props 末尾新增 `bookChapters` 与 `onOpenChatChapter`（在两个 SplitPane 实例上同样透传 `bookChapters`）。
+  - `src/client/app/panes/reader.js`：`SplitWorkspace` 新增 `bookChapters: book.chapters`（含当前章）。
+  - `src/client/shared/locale.js`：新增 7 对键；`test/chat-pane.test.mjs`、`test/chat-chapter.test.mjs`、`test/workspace-pane-chapters.test.mjs`、`test/arch/snapshot.json`、`client.js`（重建）。
+- 原因：C3/C4 的模块已提交但未接线；旧状态行还显示标题与「运行中」；原生 `<select>` 只能选当前章当前槽；跨章 pick 会被 pane 的 `openChapters` 回退 effect 打回，必须先开章并放行一次目标章。
+- 行为：
+  - 状态条无条件挂 `const chatStatus = useChatContext(effectiveId, running)`（hook 顺序固定，空 id 由 hook 内部处理）；用 `h(ChatStatusBar, { data, running, labels: { steps: format('chatStatusSteps'), … } })` 替换旧 `status` 行，旧标题/「运行中」文字不再出现；当前会话标题改在下方切换行显示。
+  - 会话入口：按钮「选择会话」（`chatSelectSession`）+ 当前会话标题（`title` 属性保留全文，窄栏省略号截断）+ 当前槽无会话时的 `chatNoSessions` 提示；点击打开面板。
+  - 面板：pane 根 `BOX_STYLE` 加 `position:'relative'`，`ChatSessionPanel` 是根内最后一个子节点，absolute 覆盖 pane；`open/query/current/labels/contextOf/onQuery/onPick/onClose` 全部受控。搜索每次输入重算 `bookSessionGroups`，不触发网络请求。
+  - 跨章 pick 顺序（严格按此）：`nextKey = `${props.bookId}|${chapter.code}`` → `setPicked` 写 `{...prev[nextKey], [row.mode]: row.sessionId}` → `setChatChapter({bookId: props.bookId, code: chapter.code, title})` → `setTargetKey(chatTargetKey(chapterTarget(...)))` → `setSlot(row.mode)` → `setSessionPanelOpen(false)`。未打开的目标章先调 `props.onOpenChatChapter`（split 用既有 `onOpenChapter`/`openTab` 把该章 PDF 开在**聊天不在的那个 pane**），同时 `pickedChapterRef` 在回退 effect 里放行这一次目标章；进入 `openChapters` 或手动切章/消费开始聊天请求后清 ref。没有开章回调时也保留 ref（聊天仍可停留在该章，不会闪回），但不会凭空生成 PDF。
+  - 面板上下文：`contextOf` 只读 `Map<sessionId,{percent,text}>` ref 缓存；面板打开时对**当前会话章**的行（上限 20）用 `request('GET', chatContextQuery(id))` 拉一次，并发 ≤3，失败静默；`contextRevision` 只在有结果落地时 bump 一次，搜索/重渲染不重复请求、不轮询。`running` 点仍由行数据自带。
+- 契约：
+  - **additive，无破坏**：`/pdfdesk/context` 新字段、`onPick(row, chapter)` 第二参、`bookChapters`/`onOpenChatChapter` 新 props；`pane.js` 的既有 props 顺序未动（`onChatRequest` 仍在原位置），`workspace-pane-chapters` 的 1400 字符窗口断言未放宽。
+  - **无新路由/端点/localStorage**：routes=114、prefix=2、localStorage=50、endpoints=97 与 HEAD 一致。
+  - **locale**：zh 1509→**1516**、en 1507→**1514**（新增 `chatStatusSteps/chatStatusTokens/chatStatusCache/chatStatusContext` 与 `chatSelectSession/chatSessionSearch/chatSessionEmpty`；`close`/`running`/`mode.*` 沿用既有键）。
+  - `client.js` 是重建产物，无手改。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,976,712 B（1930.4 KB）**（HEAD `c85be62` 1,943,049 B，+33,663 B）；`node --check client.js` → 0；`node --check index.js` → 0；`src\host\*.js` + `src\host\routes\*.js` **84 文件**逐个 `node --check` → 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（routes=114 source=modules prefix=2 **zh=1516 en=1514** localStorage=50 endpoints=97）；复跑 `node scripts\arch-snapshot.mjs` → 0（零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - 受影响测试（全部 0）：`chat-pane` **267**、`chat-chapter` **86**、`chat-prefix` 56、`chat-create-inline` 9、`chat-status-bar` 39、`chat-session-groups` 55、`chat-session-panel` 55、`session-usage` 24、`workspace-split` 184、`workspace-pane-chapters` **59**、`session-record` 50、`theme-scope` 7、`client-modules` 9、`client-build` 16、`hook-bindings` 33、`panes-render`（PANES RENDER OK）、`side-jump` 14、`reader-presence` 17、`ink-document-scope` 26。
+  - **全套 `test/*.test.mjs` 85 个**：**84 个 exit 0 + 唯一既有红** `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，HEAD `c85be62` 基线同样红，未修）。
+  - 上级 `node .dsh-scratch\check-keys.mjs` → 0（missing zh/en: none，declarations tracked: 7）、`node .dsh-scratch\check-deps.mjs` → 0（forward references: none）。
+  - `git ls-files --eol`：改动文件（`client.js`、`reader.js`、`pane.js`、`split.js`、`locale.js`、3 个测试、`snapshot.json`、本文件）均 `i/lf w/lf`。
+- 风险 / 未覆盖：
+  - **未真机、未截图**（按指令不重启 DSH）。重启后重点手测：① 状态条数字与真实会话一致、运行中转点/2s 刷新、停止后不再轮询；② 「选择会话」打开/搜索/点行/×/Escape；③ 跨章 pick 到未打开章时 PDF 在另一 pane 打开且聊天不闪回；④ 同一章内 pick 不换章、不重置其它槽的草稿/滚动。
+  - **Host 全日志成本**：状态条的 `usage/steps/tokPerSec` 每次 `GET /pdfdesk/context` 都重读整份日志；长会话 + running 轮询会放大。C3 未加缓存是刻意的（时序正确性优先），若真机卡顿再单开单元做 Host 侧缓存。
+  - **跨章闪回**：`pickedChapterRef` 只放行一次；若 `onOpenChatChapter` 因布局拒绝/无 PDF 而没真正开章，聊天会继续停留在该章（不再自动回退），需要手动切章。这是「不闪回」优先的取舍。
+  - **面板 O(n)**：搜索每次按键全量重分组并渲染全部行；面板未做虚拟列表，大书 + 窄 pane 需要真机看性能。
+  - **窄 pane**：切换行沿用 `BAR_STYLE` flex-wrap；按钮+长标题+无会话提示在 ~300px 会换行，标题会截断，未改布局策略。
+  - **SSR**：无 `bookChapters`/`sessionRecords` 时面板为空、状态条显示 0/—；首次渲染无上下文读数，均不抛错。
+  - **上下文缓存**：同一 session 的百分比只在面板打开时刷新一次；再次打开会重拉当前章（≤20），其它章的行没有读数（按设计只读当前章）。
+- 回退：本片未提交，由 lead 复核后整体 commit；回退时 `git revert` 该 commit 并重建 `client.js`（或 `git checkout -- client.js` 后重跑 build），locale 7 键与快照随之回退；无数据/存储迁移、无 Host 逻辑改动（Host 字段来自 `c85be62`，回退 C3 模块才需要另做）。
+- **CHANGELOG 草稿**：聊天面板新增一条状态行（本轮步数/生成速度、总 token/缓存命中、上下文占用环形）和「选择会话」总面板（按章节与模式浏览、搜索、跨章切换）；切换会话时会同时打开对应章节的 PDF，不再被自动回退打回。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

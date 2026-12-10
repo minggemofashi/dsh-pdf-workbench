@@ -216,6 +216,12 @@ ok('the start-chat loop is unchanged (it still places the chat in the other pane
 ok('both panes receive the chat request and its clear verb',
   (splitText.match(/\n\s*chatRequest,\n\s*onChatRequest: \(\) => setChatRequest\(null\),/gu) ?? []).length === 2,
   (splitText.match(/\n\s*chatRequest,\n\s*onChatRequest: \(\) => setChatRequest\(null\),/gu) ?? []).length)
+ok('the whole-book chapter list reaches both panes and their chat',
+  (splitText.match(/\n\s*bookChapters: props\.bookChapters,/gu) ?? []).length === 3,
+  (splitText.match(/\n\s*bookChapters: props\.bookChapters,/gu) ?? []).length)
+ok('a cross-chapter chat pick opens the chapter in the pane the chat is not in',
+  /onOpenChatChapter: item => props\.onOpenChapter\(props\.index === 0 \? 1 : 0, item\)/u.test(splitText),
+  splitText.slice(splitText.indexOf('onOpenChatChapter'), splitText.indexOf('onOpenChatChapter') + 200))
 ok('the chat pane is handed W3\'s chapter list and its product listing',
   /h\(ChatPane,[\s\S]{0,1400}openChapters: props\.openChapters/u.test(splitText)
   && /h\(ChatPane,[\s\S]{0,1400}productsFor: props\.productsFor/u.test(splitText)

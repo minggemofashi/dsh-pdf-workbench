@@ -202,7 +202,8 @@ ok('the fallback effect waits for an outstanding chat request',
 ok('an empty open list keeps the current chapter',
   fallbackBlock.includes('if (open.length === 0) return'))
 ok('a chapter still listed is left alone',
-  /const listed = open\.some\(/u.test(fallbackBlock) && /if \(listed\) return/u.test(fallbackBlock))
+  /const listed = open\.some\(/u.test(fallbackBlock) && /if \(listed\) \{/u.test(fallbackBlock)
+  && /if \(listed\) \{[\s\S]{0,400}return/u.test(fallbackBlock))
 ok('a chapter that left the panes uses chatChapterFallback with the workspace chapter',
   fallbackBlock.includes('chatChapterFallback(open, baseChapter)'))
 ok('the fallback switches the chapter and resets its target',
@@ -239,12 +240,22 @@ ok('loadArtifacts follows the conversation chapter',
 ok('picks and drafts are read through the chapter key',
   paneText.includes('const pickedValues = picked[chatKey] ?? EMPTY_SLOT_VALUES')
   && paneText.includes('const draftValues = drafts[chatKey] ?? EMPTY_SLOT_VALUES'))
-ok('the pick writer nests under the captured chapter key',
-  /setPicked\(previous => \(\{ \.\.\.previous, \[key\]: \{ \.\.\.\(previous\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: value \} \}\)\)/u.test(paneText))
+ok('the panel pick writer nests under the row\'s chapter key',
+  /const nextKey = `\$\{props\.bookId\}\|\$\{code\}`/u.test(paneText)
+  && /setPicked\(previous => \(\{[\s\S]{0,200}\[nextKey\]: \{[\s\S]{0,120}\[row\.mode\]: row\.sessionId/u.test(paneText))
+ok('a created session is written under the captured chapter key',
+  /setPicked\(previous => \(\{ \.\.\.previous, \[key\]: \{ \.\.\.\(previous\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: id \} \}\)\)/u.test(paneText))
 ok('the draft writer nests under the captured chapter key',
   /setDrafts\(previous => \(\{ \.\.\.previous, \[key\]: \{ \.\.\.\(previous\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: value \} \}\)\)/u.test(paneText))
-ok('the session picker writes through the pick helper',
-  /onChange: event => pickSlot\(activeSlot, event\.target\.value\)/u.test(paneText))
+ok('the pane opens the session panel instead of a native session select',
+  /const \[sessionPanelOpen, setSessionPanelOpen\] = useState\(false\)/u.test(paneText)
+  && !/format\(\u0027chatPickSession\u0027\)/u.test(paneText))
+ok('a panel pick switches chapter, target, slot and closes the panel',
+  /const pickSessionFromPanel = \(row, chapter\) => \{/u.test(paneText)
+  && /setChatChapter\(\{ bookId, code, title \}\)/u.test(paneText)
+  && /setTargetKey\(chatTargetKey\(chapterTarget\(bookId, code\)\)\)/u.test(paneText)
+  && /setSlot\(row\.mode\)/u.test(paneText)
+  && /setSessionPanelOpen\(false\)/u.test(paneText))
 ok('the draft textarea writes through the draft helper',
   /writeDraft\(activeSlot, value\)/u.test(paneText))
 ok('the scroll key names the chapter too',
@@ -261,8 +272,18 @@ ok('a created session is stored under the chapter that started the create',
   paneText.includes('const createKeyRef = useRef(chatKey)')
   && /createKeyRef\.current = `\$\{bookId\}\|\$\{code\}`/u.test(paneText)
   && /const key = createKeyRef\.current/u.test(paneText))
+// Two explicit user actions change the slot: the mode picker and a panel pick.
+// Neither chapter switching nor the auto-fallback resets it to 答疑.
+const setSlotCalls = paneText.match(/setSlot\(/gu) ?? []
+ok('the slot changes only through explicit user actions',
+  setSlotCalls.length === 2
+  && /onChange: value => setSlot\(value\)/u.test(paneText)
+  && /setSlot\(row\.mode\)/u.test(paneText), setSlotCalls)
 ok('switching chapters does not reset the slot to qa',
-  (paneText.match(/setSlot\(/gu) ?? []).length === 1 && /onChange: value => setSlot\(value\)/u.test(paneText))
+  setSlotCalls.length === 2
+  && !/setSlot\(CHAT_DEFAULT_SLOT\)/u.test(paneText)
+  && !/setChatChapter\(\{ \.\.\.chosen \}\)[\s\S]{0,200}setSlot\(/u.test(paneText)
+  && !/setChatChapter\(fallback\)[\s\S]{0,200}setSlot\(/u.test(paneText))
 
 // The outside contract stays: one body per workspace chapter, and the
 // conversation chapter must not be part of that key (it would drop the

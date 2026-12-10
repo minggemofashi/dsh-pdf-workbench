@@ -212,6 +212,10 @@ import { h, useRef } from '../../shared/react.js'
           workspaceTarget: paneProps.workspaceTarget,
           workspaceLabel: paneProps.workspaceLabel,
           onChooseWorkspace: paneProps.onChooseWorkspace,
+          // C4: the whole book's chapters (the current one included) group the
+          // chat's session panel; the split reads the same list the `＋` menu
+          // offers so a cross-chapter pick can open its PDF.
+          bookChapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],
           onExit: exitSplit,
           onShelf: () => {
             closeReader()
