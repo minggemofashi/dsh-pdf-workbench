@@ -2110,6 +2110,36 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + 测试 + 文档，无数据/存储迁移、无 Host 改动；回退即恢复 T-30 的六组平铺。
 - **CHANGELOG 草稿**：分栏 PDF 与右栏预览的顶部工具条重排为两行：上排保留翻页与问句，并把阅读、翻译、撤销、显示收成四个可点击展开的组盒（一次只开一个，点外部或 Esc 收起；展开内容是工具条下方的一条整宽浮层，窄栏也不会被裁）；下排是常用的六个标注工具。单页/连续/居中改为图标，隐藏工具条按钮与右栏 `⋯` 常显在最右。
 
+## T-20261210-33 · 聊天 C2a：五模式下拉 + 圆头像/左右气泡
+
+- 入口：右栏/分栏的聊天页签（`src/client/features/chat/pane.js`：`ChatPaneBody`、`CHAT_SLOTS`、`slotSwitch`、`ChatAvatar`、`ChatBubble`、`messageList`、`prefixMessage`、`composer`）。
+- 改动：
+  - 槽位从 `MODES`（4）扩到 `ALL_MODES`（general→extract→qa→exercise→guide，共 5）；`CHAT_DEFAULT_SLOT` 仍 `qa`；`emptySlotValues`/`EMPTY_SLOT_VALUES`、`slotSessions`、picks/drafts/scroll 全部按五槽记录；`activeSlot` 的有效值改为五槽（原来用 `MODES.includes` 会把 general 打回 qa）。
+  - 原四个 `md-btn` 槽位按钮收成 composer 上方工具行里的一个 `KitSelect`（host Menu + 本地 fallback）：可见标签「选择模式」= `chatChooseMode`，当前值 `activeSlot`，options 是 `CHAT_SLOTS`，`onChange` 只调 `setSlot`（全文件 `setSlot(` 仍 1 次）；`data-slot` 根属性/`slot` 状态保持。下拉位于消息列表之后、textarea 之前，不再夹在 head 与消息之间。
+  - 消息行改为仿微信的「圆头像 + 左右气泡」：`ChatAvatar` 为 20px 纯色无字母圆点（assistant `--pdf-accent`，user `--pdf-text-sub`，`aria-hidden` + `title` 用现有 `chatRoleUser`/`chatRoleAssistant`）；`ChatBubble` 行 flex + gap 8，用户行 `row-reverse`（头像在右），气泡 maxWidth 78% / padding 8 / 圆角 10 / AI `--pdf-surface` + 1px `--pdf-border` / 用户 `--pdf-bg-sub` / 正文 13px/1.65；`<li data-role>` 保留，去掉「我 / AI」文字前缀；streaming 仍沿用尾部「生成中…」。
+  - 前缀固定占位 `prefixMessage` 用同一个 assistant 气泡包一层，`data-prefix`、`data-role="assistant"` 与 `OcrProgressLine` 的 `building + scan` 条件原样保留。
+  - 只动聊天 pane + 两个聊天测试 + locale（1 个新键 + 2 处文案值）+ 快照 + `client.js`；`head`/`sessionPicker`/`status`/发送/停止/前缀门控/retain-release 未改；未加模型/工作区 chip、状态条、会话总面板。
+  - 新增 locale 键 `chatChooseMode`（zh「选择模式」/ en「Choose mode」）。`mode.general` 键已存在，按 boss 口径把值统一为「会话 / Session」（zh 通用→会话、en General→Session）；键与计数不变，其他使用 `mode.*` 的界面（阅读器＋菜单、会话对话框、导航）同步显示「会话」。
+  - `chatPrefixMissing` 文案补第五模式：zh「本章还没有共享前缀与 OCR。建立一次后，会话 / 提取 / 答疑 / 习题 / 导读共用。」、en「This chapter has no shared prefix or OCR yet. Build it once; session, extract, Q&A, exercise and guide all reuse it.」；同步 `test/chat-pane.test.mjs` 的 zh/en 期望值。
+- 原因：C2a 要求聊天面板向微信式视觉靠拢，并把四个模式按钮从头部收进输入区上方的「选择模式」，空出头部/消息区；同时把 Host 早已接受的 `general` 模式接进 UI 槽位，避免第五模式只能从会话面板进入。
+- 契约：locale 新增 1 个键（zh 1505→1506、en 1503→1504，`arch-snapshot --write` 已记录）；`mode.general` / `chatPrefixMissing` 仅改字符串值，键数与快照不变（zh=1506 / en=1504）。`chatChooseMode` 为显示文案，无占位符。未改 Host、路由、事件名、存储键、`/pdfdesk/*`、`package.json`。UI 仍只用 `--pdf-*` token（含既有 `--dsw-*` 的 kit 样式），没有新 CSS 规则/新依赖。
+- 验证（仓库根，全部记录退出码）：
+  - `node scripts\build-client.mjs --out client.js` → 0；client.js **1887.9 KB / 1,933,203 B**（HEAD 1,931,862 B，+1,341 B）。
+  - `node --check client.js`、`node --check index.js`、`src\host\*.js` + `src\host\routes\*.js`（83 文件）→ 均 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（routes=114 source=modules prefix=2 **zh=1506 en=1504** localStorage=50 endpoints=97）；文案改完复跑 `node scripts\arch-snapshot.mjs` → 0（**零 diff**，键数 zh=1506 / en=1504 不变）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `chat-pane` 0（**220** checks）、`chat-chapter` 0（**83**）、`chat-prefix` 0（55）、`chat-create-inline` 0（9）、`session-record` 0（50）、`workspace-pane-chapters` 0（57）、`theme-scope` 0（7）、`client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`panes-render` 0。
+  - 文案轮复跑（locale 值变更后）：`chat-pane` 0（220）、`chat-chapter` 0（83）、`chat-prefix` 0（55）、`client-build` 0（16）、`client-modules` 0（9）、`arch-snapshot` 0（零 diff）、`check-routes` 0；上级 `check-keys` 0、`check-deps` 0。
+  - 全套 `test/*.test.mjs` 81 个：**80 个 exit 0 + 唯一既有红** `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红，未修）。
+  - 上级 `node .dsh-scratch\check-keys.mjs` → 0（missing zh/en: none）、`check-deps.mjs` → 0（forward references: none）。
+  - `git ls-files --eol`：本次改动文件（`client.js`、`pane.js`、`locale.js`、两个测试、`snapshot.json`、`next.md`）均 `i/lf w/lf`。
+- 风险 / 未覆盖：
+  - **未真机 / 未截图**：按指令不重启 DSH、不截图。重点手测：右栏窄宽（约 300/360）下用户/AI 气泡 78% 与 20px 头像是否换行/遮挡；长英文/公式串在 `pre-wrap + break-word` 下的断行。
+  - **深色模式**未目测：只用 `--pdf-accent` / `--pdf-text-sub` / `--pdf-surface` / `--pdf-border` / `--pdf-bg-sub`，理论上随 `--dsw-*` 切换。
+  - **KitSelect 本地 fallback 的菜单裁切**：host UI 正常时为 portal；无 host UI 时 fallback 菜单从 composer 上方向下展开，聊天 pane 根有 `overflow:hidden`，极端矮 pane 可能被裁掉底部选项；host 路径不受影响，属既有 kit fallback 行为，未在本片改 kit。
+  - 未做 C2b（模型/工作区 chip）、C3（状态条）、C4（会话总面板）；未改 Host。
+- 回退：单 commit 整体 revert（含 `client.js` 重建、locale 键与快照）；不改数据/存储/路由；回退即恢复四槽按钮与旧消息行。
+- **CHANGELOG 草稿**：聊天面板改成微信式对话：消息带头像和左右气泡，「提取 / 答疑 / 习题 / 导读」四个模式按钮收进输入框上方的「选择模式」下拉，并把通用会话并入选择模式（显示为「会话」，默认仍是答疑）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

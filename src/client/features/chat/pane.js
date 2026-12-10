@@ -2,10 +2,11 @@
  * P3: the chat tab of one chapter, the compact conversation view inside a split
  * pane (visible by default).
  *
- * v1 keeps one conversation per slot (`提取` / `答疑` / `习题` / `导读`, in the
- * shared MODES order) and one explicit target PDF chip: the stop is always the
- * chapter's own sessions, the target only says which open document the
- * questions refer to (a produced PDF still asks through the chapter's session).
+ * v1 keeps one conversation per slot (`会话` / `提取` / `答疑` / `习题` / `导读`,
+ * in the shared ALL_MODES order) and one explicit target PDF chip: the stop is
+ * always the chapter's own sessions, the target only says which open document
+ * the questions refer to (a produced PDF still asks through the chapter's
+ * session).
  * The pane lists the slot's chapter sessions, retains the chosen one, renders
  * the event window and sends text through the session face; it never opens the
  * native session page or creates sessions.
@@ -16,8 +17,9 @@ import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { OcrProgressLine } from '../ocr/progress.js'
-import { ALL_MODES, MODES, TITLE_MODE } from '../../shared/session-modes.js'
+import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
+import { KitSelect } from '../../shared/kit.js'
 import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 
     /**
@@ -284,8 +286,8 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       return errorTextOf(face.openError)
     }
 
-    /** The four conversations a chat pane switches between (their locale keys already exist). */
-    const CHAT_SLOTS = MODES.map(mode => ({ mode, labelKey: `mode.${mode}` }))
+    /** The five conversations a chat pane switches between (their locale keys already exist). */
+    const CHAT_SLOTS = ALL_MODES.map(mode => ({ mode, labelKey: `mode.${mode}` }))
 
     /** The slot a fresh chat opens on: Q&A is the common case. */
     const CHAT_DEFAULT_SLOT = 'qa'
@@ -297,7 +299,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * @returns {Record<string, string>} every mode mapped to ''.
      */
     function emptySlotValues() {
-      return Object.fromEntries(MODES.map(mode => [mode, '']))
+      return Object.fromEntries(ALL_MODES.map(mode => [mode, '']))
     }
 
     /**
@@ -485,10 +487,11 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * The chapter sessions one slot may show: only its own mode. General
-     * conversations and the sessions of the other modes stay out.
+     * The chapter sessions one slot may show: only its own mode. The general
+     * conversation only appears in the general slot; the four purpose modes
+     * keep their own sessions.
      * @param {Array<object>} options - `chapterSessionOptions` rows.
-     * @param {string} mode - the slot mode (one of {@link MODES}).
+     * @param {string} mode - the slot mode (one of {@link ALL_MODES}).
      * @returns {Array<object>} the rows of that mode.
      */
     function sessionsForSlot(options, mode) {
@@ -559,21 +562,81 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       flexDirection: 'column',
       gap: '8px',
     }
-    const ROW_STYLE = {
+    // WeChat-style rows: a round avatar next to a bubble. The user row is
+    // mirrored (avatar on the right) and every bubble caps at 78% of the pane,
+    // so a long answer still wraps inside a narrow split pane.
+    const MESSAGE_ROW_STYLE = {
+      display: 'flex',
+      alignItems: 'flex-start',
+      gap: '8px',
+      width: '100%',
+    }
+    const MESSAGE_ROW_USER_STYLE = { ...MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' }
+    const AVATAR_STYLE = {
+      width: '20px',
+      height: '20px',
+      borderRadius: '50%',
+      flex: '0 0 auto',
+    }
+    const AVATAR_ASSISTANT_STYLE = { ...AVATAR_STYLE, background: 'var(--pdf-accent)' }
+    const AVATAR_USER_STYLE = { ...AVATAR_STYLE, background: 'var(--pdf-text-sub)' }
+    const BUBBLE_STYLE = {
+      maxWidth: '78%',
+      minWidth: 0,
+      boxSizing: 'border-box',
+      padding: '8px',
+      border: '1px solid var(--pdf-border)',
+      borderRadius: '10px',
+      background: 'var(--pdf-surface)',
+      fontSize: '13px',
+      lineHeight: 1.65,
       whiteSpace: 'pre-wrap',
       wordBreak: 'break-word',
-      lineHeight: 1.6,
-      border: '1px solid var(--pdf-border)',
-      borderRadius: '6px',
-      background: 'var(--pdf-bg)',
-      padding: '8px 12px',
+    }
+    const BUBBLE_USER_STYLE = {
+      ...BUBBLE_STYLE,
+      background: 'var(--pdf-bg-sub)',
+      borderColor: 'transparent',
     }
     const MUTED_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px' }
     const ERROR_STYLE = { color: 'var(--pdf-danger)', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
     const STATUS_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
     const COMPOSER_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px', flex: '0 0 auto' }
-    const ROLE_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px', marginRight: '8px', userSelect: 'none' }
     const INPUT_STYLE = { minHeight: '56px', resize: 'vertical', font: 'inherit', boxSizing: 'border-box' }
+
+    /**
+     * One round, letterless role marker (20px): accent for the assistant,
+     * secondary text colour for the user. Pure markup, no image or font icon.
+     * @param {{ role: string }} props - `user` or `assistant`.
+     * @returns {import('react').ReactElement} the circle.
+     */
+    function ChatAvatar(props) {
+      const user = props.role === 'user'
+      return h('span', {
+        'aria-hidden': 'true',
+        title: user ? format('chatRoleUser') : format('chatRoleAssistant'),
+        style: user ? AVATAR_USER_STYLE : AVATAR_ASSISTANT_STYLE,
+      })
+    }
+
+    /**
+     * One message row: avatar plus bubble. The assistant row reads left to
+     * right; the user row reverses so the avatar sits on the right. A streaming
+     * row keeps the existing trailing `生成中…` note. `children` is only for the
+     * fixed prefix placeholder, which needs the custom bubble body plus the OCR
+     * progress line.
+     * @param {{ role: string, text?: string, streaming?: boolean, children?: any }} props - the row.
+     * @returns {import('react').ReactElement} the row.
+     */
+    function ChatBubble(props) {
+      const user = props.role === 'user'
+      const streaming = props.streaming === true && props.text !== STREAMING_TEXT
+      return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
+        h(ChatAvatar, { role: props.role }),
+        h('div', { style: user ? BUBBLE_USER_STYLE : BUBBLE_STYLE },
+          props.children === undefined ? props.text : props.children,
+          streaming ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`) : null))
+    }
 
     /**
      * The chat tab. A workspace chapter change remounts the body: the retained
@@ -588,15 +651,15 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * The chat tab body: one target PDF, four conversation slots, the slot's
+     * The chat tab body: one target PDF, five conversation slots, the slot's
      * messages and a composer. Each slot keeps its own session, draft and
-     * scroll, so switching between `提取` / `答疑` / `习题` / `导读` loses
+     * scroll, so switching between `会话` / `提取` / `答疑` / `习题` / `导读` loses
      * nothing; retaining is per session and released on unmount, slot switch or
      * session switch. A fresh chat starts on `答疑`.
      *
      * P3 W3: the conversation may switch to any chapter PDF the panes have
      * open. A switch changes only `bookId`/`code` (sessions, targets, prefix,
-     * artifacts and the four slot memories are re-read for the new chapter);
+     * artifacts and the five slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
      * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function }} props - the chapter and the workspace's chapter surfaces.
@@ -645,12 +708,12 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         [records, chatChapter.bookId, chatChapter.code],
       )
       const slotSessions = useMemo(
-        () => Object.fromEntries(MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),
+        () => Object.fromEntries(ALL_MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),
         [sessions],
       )
       const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
       // P3 W3: picks and drafts are remembered per chapter and then per slot:
-      // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the four
+      // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the five
       // modes mean the same thing in every chapter, and switching chapters does
       // not reset it to 答疑.
       const [picked, setPicked] = useState(() => ({}))
@@ -676,7 +739,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       // action instead of send, and the draft stays editable. The placeholder
       // never enters the conversation and never starts a model turn. P3-2f
       // splits the build in two: the prefix button only builds the base (the
-      // four slots stay empty), and each slot's own button forks its branch.
+      // five slots stay empty), and each slot's own button forks its branch.
       const prefix = useChatPrefix({
         bookId: chatChapter.bookId,
         code: chatChapter.code,
@@ -740,7 +803,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         if (typeof props.loadArtifacts === 'function') props.loadArtifacts(chatChapter.bookId, chatChapter.code)
       }, [chatChapter.bookId, chatChapter.code, props.loadArtifacts])
 
-      const activeSlot = MODES.includes(slot) ? slot : CHAT_DEFAULT_SLOT
+      const activeSlot = CHAT_SLOTS.some(item => item.mode === slot) ? slot : CHAT_DEFAULT_SLOT
       const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
       const rows = slotSessions[activeSlot] ?? []
       // One placeholder action for the whole pane. It is `none` only when the
@@ -986,15 +1049,18 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
               value: chatTargetKey(item),
             }, chatTargetLabel(item)))))))
 
+      // The mode picker lives in the composer's tool row (rendered below, above
+      // the textarea), not between the header and the messages. One KitSelect
+      // replaces the old four-button switch; `data-slot` on the root still
+      // names the active conversation.
       const slotSwitch = h('div', { style: BAR_STYLE },
-        CHAT_SLOTS.map(item => h('button', {
-          key: item.mode,
-          type: 'button',
-          className: item.mode === activeSlot ? 'md-btn md-btn-small' : 'md-btn md-btn-small md-btn-ghost',
-          'data-slot': item.mode,
-          'aria-pressed': item.mode === activeSlot ? 'true' : 'false',
-          onClick: () => setSlot(item.mode),
-        }, format(item.labelKey))))
+        h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
+        h(KitSelect, {
+          value: activeSlot,
+          label: format('chatChooseMode'),
+          options: CHAT_SLOTS.map(item => ({ value: item.mode, label: format(item.labelKey) })),
+          onChange: value => setSlot(value),
+        }))
 
       const sessionPicker = rows.length === 0
         ? h('div', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
@@ -1033,12 +1099,12 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
               : ''
       const prefixMessage = prefixAction === 'none' || placeholderText === ''
         ? null
-        : h('li', { 'data-prefix': prefixAction, 'data-role': 'assistant', style: ROW_STYLE },
-          h('span', { style: ROLE_STYLE }, format('chatRoleAssistant')),
-          h('span', null, placeholderText),
-          prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
-            ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
-            : null)
+        : h('li', { 'data-prefix': prefixAction, 'data-role': 'assistant' },
+          h(ChatBubble, { role: 'assistant' },
+            h('span', null, placeholderText),
+            prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
+              ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
+              : null))
 
       const messageList = h('ul', {
         style: LIST_STYLE,
@@ -1051,15 +1117,12 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
           : view.messages.map(message => h('li', {
             key: message.key,
             'data-role': message.role,
-            style: message.role === 'user'
-              ? { ...ROW_STYLE, alignSelf: 'flex-end', maxWidth: '92%', background: 'var(--pdf-bg-sub)' }
-              : ROW_STYLE,
           },
-            h('span', { style: ROLE_STYLE }, message.role === 'user' ? format('chatRoleUser') : format('chatRoleAssistant')),
-            h('span', null, message.text),
-            message.streaming === true && message.text !== STREAMING_TEXT
-              ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`)
-              : null)))
+            h(ChatBubble, {
+              role: message.role,
+              text: message.text,
+              streaming: message.streaming,
+            }))))
 
       // While the prefix gate is on, the send/stop slot becomes one build
       // action: 新建前缀与 OCR (shared base only) / 新建<模式>会话 (this slot's
@@ -1087,6 +1150,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
             : format('chatPrefixCreate'))
 
       const composer = h('div', { style: COMPOSER_STYLE },
+        slotSwitch,
         h('textarea', {
           className: 'md-settings-input',
           value: draft,
@@ -1133,7 +1197,6 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
         head,
-        slotSwitch,
         sessionPicker,
         status,
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
@@ -1159,5 +1222,7 @@ export {
   chatTargetsOf,
   chatPromptText,
   sessionsForSlot,
+  ChatAvatar,
+  ChatBubble,
   ChatPane,
 }

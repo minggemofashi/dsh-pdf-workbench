@@ -9,7 +9,7 @@
  *   2. the chapter session list and its per-slot mode filter;
  *   3. the target PDF list (chapter / translation / produced PDFs, deduped);
  *   4. locale pairs for the existing and the new chat keys;
- *   5. the pane's static contract: target chip, the four modes, prompt/cancel,
+ *   5. the pane's static contract: target chip, the five modes, prompt/cancel,
  *      Enter/Shift+Enter, and no native-session open / session creation;
  *   6. a server render proving the tab renders with no flag set.
  *
@@ -21,6 +21,8 @@ import { readFileSync } from 'node:fs'
 import {
   CHAT_DEFAULT_SLOT,
   CHAT_SLOTS,
+  ChatAvatar,
+  ChatBubble,
   ChatPane,
   chapterSessionOptions,
   chatMessages,
@@ -296,6 +298,12 @@ ok('the extract slot lists only extract sessions',
 const exerciseRows = sessionsForSlot(rows, 'exercise')
 ok('the exercise slot lists only exercise sessions',
   exerciseRows.length === 1 && exerciseRows[0].id === 's-exercise', exerciseRows)
+const generalRow = chapterRecord('s-general', 'c01', 'general', 80, { title: '[book-1 c01] 会话' })
+const generalRows = chapterSessionOptions([generalRow], 'book-1', 'c01')
+ok('the general slot lists general sessions with the 会话 title word',
+  generalRows.length === 1 && generalRows[0].mode === 'general' && generalRows[0].modeText === '会话', generalRows)
+ok('general sessions stay out of the four purpose slots',
+  ['extract', 'qa', 'exercise', 'guide'].every(mode => sessionsForSlot(generalRows, mode).length === 0), generalRows)
 ok('every slot filters by its own mode',
   CHAT_SLOTS.every(slot => sessionsForSlot(rows, slot.mode).every(row => row.mode === slot.mode)), CHAT_SLOTS)
 ok('a missing list or a missing mode is empty',
@@ -376,6 +384,7 @@ ok('empty or blank text is never sent',
 // formatting placeholders: one visible string in zh and in en.
 const CHAT_KEYS = {
   chatTabLabel: ['聊天', 'Chat'],
+  chatChooseMode: ['选择模式', 'Choose mode'],
   chatStart: ['开始聊天', 'Start chat'],
   chatReadonly: ['只读预览；发送与流式下一步做', 'Read-only preview; sending and streaming come next'],
   chatPickSession: ['选择本章会话', 'Choose a chapter conversation'],
@@ -394,8 +403,8 @@ const CHAT_KEYS = {
   chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
   chatRoleUser: ['我', 'You'],
   chatRoleAssistant: ['AI', 'AI'],
-  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，提取 / 答疑 / 习题 / 导读共用。',
-    'This chapter has no shared prefix or OCR yet. Build it once; extract, Q&A, exercise and guide all reuse it.'],
+  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，会话 / 提取 / 答疑 / 习题 / 导读共用。',
+    'This chapter has no shared prefix or OCR yet. Build it once; session, extract, Q&A, exercise and guide all reuse it.'],
   chatPrefixReadyNoSession: ['本章前缀已建立，这个模式还没有会话。',
     'The chapter prefix is ready; this mode has no conversation yet.'],
   chatPrefixCreate: ['新建前缀与 OCR', 'New prefix and OCR'],
@@ -448,22 +457,45 @@ ok('the tab label uses the localized key',
 ok('the pane reads the chapter layout for the chapter the conversation is on',
   /import \{ useChapterLayout \} from '\.\.\/workspace\/tabs\.js'/u.test(paneText)
   && /useChapterLayout\(chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
-ok('the pane offers the four modes with their existing locale keys',
-  CHAT_SLOTS.map(item => item.mode).join('|') === 'extract|qa|exercise|guide'
+ok('the pane offers the five modes with their existing locale keys',
+  CHAT_SLOTS.map(item => item.mode).join('|') === 'general|extract|qa|exercise|guide'
+  && CHAT_SLOTS.length === 5
   && CHAT_SLOTS.every(item => item.labelKey === `mode.${item.mode}`), CHAT_SLOTS)
 ok('the pane defaults to the qa slot', CHAT_DEFAULT_SLOT === 'qa'
   && /useState\(CHAT_DEFAULT_SLOT\)/u.test(paneText), CHAT_DEFAULT_SLOT)
-ok('the pane initialises picks and drafts per chapter and slot',
+ok('the pane initialises picks and drafts per chapter and each of the five slots',
   /const EMPTY_SLOT_VALUES = emptySlotValues\(\)/u.test(paneText)
   && /const \[picked, setPicked\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
   && /const \[drafts, setDrafts\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
-  && /Object\.fromEntries\(MODES\.map\(mode => \[mode, ''\]\)\)/u.test(paneText))
+  && /Object\.fromEntries\(ALL_MODES\.map\(mode => \[mode, ''\]\)\)/u.test(paneText))
 ok('the pane keeps one slot view per mode',
-  /Object\.fromEntries\(MODES\.map\(mode => \[mode, sessionsForSlot\(sessions, mode\)\]\)\)/u.test(paneText))
+  /Object\.fromEntries\(ALL_MODES\.map\(mode => \[mode, sessionsForSlot\(sessions, mode\)\]\)\)/u.test(paneText))
 ok('the target chip uses the target keys',
   paneText.includes("format('chatTarget')") && paneText.includes("format('chatTargetChapter')"))
+ok('the mode picker is one KitSelect in the composer above the textarea, not a button row',
+  /import \{ KitSelect \} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
+  && /h\(KitSelect, \{[\s\S]{0,220}value: activeSlot,/u.test(paneText)
+  && /onChange: value => setSlot\(value\)/u.test(paneText)
+  && /const composer = h\('div', \{ style: COMPOSER_STYLE \},\s*slotSwitch,\s*h\('textarea'/u.test(paneText)
+  && !/'aria-pressed': item\.mode === activeSlot/u.test(paneText), paneText.slice(0, 200))
+ok('the picker offers the five slots through CHAT_SLOTS and the choose-mode key',
+  /options: CHAT_SLOTS\.map\(item => \(\{ value: item\.mode, label: format\(item\.labelKey\) \}\)\)/u.test(paneText)
+  && paneText.includes("format('chatChooseMode')"))
+ok('the message row is a round, letterless avatar plus a bubble',
+  /function ChatAvatar\(props\)/u.test(paneText)
+  && /function ChatBubble\(props\)/u.test(paneText)
+  && /'aria-hidden': 'true',[\s\S]{0,120}title: user \? format\('chatRoleUser'\) : format\('chatRoleAssistant'\)/u.test(paneText)
+  && /borderRadius: '50%'/u.test(paneText))
+ok('the user row is mirrored and both bubbles cap at 78%',
+  /MESSAGE_ROW_USER_STYLE = \{ \.\.\.MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' \}/u.test(paneText)
+  && /maxWidth: '78%'/u.test(paneText))
+ok('the message list keeps one data-role li and renders a ChatBubble inside',
+  /h\('li', \{\s*key: message\.key,\s*'data-role': message\.role,\s*\},[\s\S]{0,120}h\(ChatBubble,/u.test(paneText))
+ok('the fixed prefix placeholder uses the assistant bubble and keeps its attributes',
+  /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant' \}/u.test(paneText))
 const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
-  'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant']
+  'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant',
+  'chatChooseMode']
 ok('the pane renders every new locale key',
   NEW_CHAT_KEYS.every(key => paneText.includes(`format('${key}'`)),
   NEW_CHAT_KEYS.filter(key => !paneText.includes(`format('${key}'`)))
@@ -486,6 +518,8 @@ ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))
 ok('the pane still exports the reducer and its pure helpers',
   /\bchatMessages,\n/u.test(paneText) && /\bchatTargetsOf,\n/u.test(paneText)
   && /\bchatPromptText,\n/u.test(paneText) && /\bsessionsForSlot,\n/u.test(paneText))
+ok('the pane exports the two presentational row helpers',
+  /\bChatAvatar,\n/u.test(paneText) && /\bChatBubble,\n/u.test(paneText))
 
 /* ------------------------------------------------ create wiring (P3-2b) -- */
 const pageText = source('app/use-workbench.js')
@@ -638,8 +672,12 @@ if (renderToStaticMarkup !== null) {
       html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
     ok('the target chip lists a produced PDF that is not open',
       html.includes('value="book-1|c01|note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
-    ok('the chat tab shows all four slots',
-      ['mode.extract', 'mode.qa', 'mode.exercise', 'mode.guide'].every(key => html.includes(key)), html.slice(0, 400))
+    ok('the chat tab shows the five-mode picker on the qa default',
+      html.includes('aria-label="chatChooseMode"') && html.includes('md-kit-select')
+      && html.includes('mode.qa') && html.includes('data-slot="qa"'), html.slice(0, 400))
+    ok('the mode picker sits above the textarea, below the messages',
+      html.indexOf('sideSessionsEmpty') < html.indexOf('aria-label="chatChooseMode"')
+      && html.indexOf('aria-label="chatChooseMode"') < html.indexOf('<textarea'), html.slice(0, 600))
     ok('an empty slot says there is no conversation yet',
       html.includes('chatNoSessions'), html.slice(0, 400))
     // P3-2c: the first paint has no status yet (the effect cannot run in a
@@ -654,6 +692,22 @@ if (renderToStaticMarkup !== null) {
       !html.includes('chatPrefixMissing') && !html.includes('chatPrefixReadyNoSession'), html.slice(0, 400))
     ok('the visible pane shows none of the old diagnostics',
       !html.includes('retain:') && !html.includes('change:') && !html.includes('最近事件'), html.slice(0, 400))
+
+    const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
+    const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
+    const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
+    ok('the avatar is an empty 20px circle using the assistant token',
+      avatar.includes('aria-hidden="true"') && avatar.includes('width:20px')
+      && avatar.includes('border-radius:50%') && avatar.includes('background:var(--pdf-accent)')
+      && /<span[^>]*><\/span>/u.test(avatar), avatar)
+    ok('the user bubble row is mirrored with a round avatar and a 78% bubble',
+      userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:50%')
+      && userRow.includes('max-width:78%') && userRow.includes('你好')
+      && /<span aria-hidden="true" title="chatRoleUser"[^>]*><\/span>/u.test(userRow), userRow)
+    ok('the assistant bubble is a bordered surface bubble with the streaming note',
+      assistantRow.includes('background:var(--pdf-surface)')
+      && assistantRow.includes('border:1px solid var(--pdf-border)')
+      && assistantRow.includes('答案') && assistantRow.includes('生成中…'), assistantRow)
   } finally {
     globalThis.window = originalWindow
   }
