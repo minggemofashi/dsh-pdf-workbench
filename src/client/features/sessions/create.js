@@ -515,6 +515,16 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           return
         }
         creatingRef.current = true
+        // P3-2b adds a second entry point (the chat slot) to this one create
+        // path. All three switches default off, so every existing caller keeps
+        // the exact old path: `inline` builds the prefix without the wait modal
+        // (the chat draws its own placeholder), `ensureOcr` probes/starts the
+        // scan without a jump (the chat never jumps), and `requirePrefix`
+        // refuses the plain-session fallback (a chat slot is locked until the
+        // prefix exists, and the user retries).
+        const inline = options !== undefined && options.inline === true
+        const ensureOcr = options !== undefined && options.ensureOcr === true
+        const requirePrefix = options !== undefined && options.requirePrefix === true
         const continuation = options !== undefined && Number(options.continuation) >= 2 ? Number(options.continuation) : 0
         const artifact = options !== undefined && typeof options.artifact === 'string' ? options.artifact.trim() : ''
         const tier = mode === 'qa' && options !== undefined && SESSION_TIERS.includes(options.tier) ? options.tier : ''
@@ -533,7 +543,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // so the browser never guesses from a file name. A chapter that already
           // has a result, or one whose recognition is running, needs no start.
           let ocrTarget = null
-          if (options !== undefined && options.jump === true) {
+          if (options !== undefined && (options.jump === true || ensureOcr)) {
             let ocrStatusNow = null
             try {
               ocrStatusNow = await ocrStatus(book.id, chapter.code)
@@ -642,19 +652,34 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // ahead of the number feels safe, overrunning it does not.
           const pageCount = chapterPageCount(chapter)
           const waitSeconds = pageCount === 0 ? 0 : Math.max(30, Math.ceil((20 + pageCount * 2.2) / 10) * 10)
-          const waitTimer = window.setTimeout(() => {
-            setPrefixWait({
-              pages: pageCount,
-              seconds: waitSeconds,
-              ocr: ocrTarget,
-            })
-          }, 350)
+          // The chat shows the same progress in its own placeholder, so an
+          // inline create registers no modal timer at all.
+          let waitTimer = null
+          if (!inline) {
+            waitTimer = window.setTimeout(() => {
+              setPrefixWait({
+                pages: pageCount,
+                seconds: waitSeconds,
+                ocr: ocrTarget,
+              })
+            }, 350)
+          }
           let branchInfo = null
           let prefixConfirmed = true
           try {
             branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief, continuation >= 2)
             sessionId = branchInfo.id
           } catch (error) {
+            // A chat slot asked for the prefix itself (boss: 失败锁死、不自动
+            // 回退、不跳过): keep the reason in the console — never a notice,
+            // never 设置 → 数据 — and throw so the chat turns its placeholder
+            // into 重试 instead of opening a plain session behind the user.
+            if (requirePrefix === true) {
+              if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+                console.warn('[pdfdesk] base-session failed; the chat keeps its prefix gate', error)
+              }
+              throw error
+            }
             // The fallback session still works, so this is not fatal; keep the
             // reason in the console and in 设置 → 数据 → 最近错误 instead of
             // silently losing the shared prefix (that is how it stayed hidden).
@@ -670,7 +695,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             })
             sessionId = ''
           } finally {
-            window.clearTimeout(waitTimer)
+            if (waitTimer !== null) window.clearTimeout(waitTimer)
           }
           // Entering the conversation is gated on both jobs: the chapter prefix
           // (new or reused) and — when the user asked for it — the OCR run. The
@@ -679,7 +704,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           // 确定 once the recognition has settled. A failed or timed-out OCR
           // still releases the entry; it never becomes a lock-out.
           const gateOnOcr = ocrTarget !== null && options !== undefined && options.jump === true
-          const showEntryDialog = options !== undefined && options.jump === true
+          const showEntryDialog = !inline && options !== undefined && options.jump === true
             && ((branchInfo !== null && branchInfo.baseCreated === true) || gateOnOcr)
           if (showEntryDialog) {
             prefixConfirmed = await new Promise(resolve => {
@@ -798,7 +823,9 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             }
           }
           refreshSessions()
-          showNotice(format('sessionCreated', { title }))
+          // The chat shows its own state in the placeholder; a global notice
+          // over the conversation would be noise there. Old paths keep it.
+          if (!inline) showNotice(format('sessionCreated', { title }))
           let draftReference = null
           // The shared-prefix branch carries the chapter brief as a session-scoped
           // system section; its composer must stay empty. Only the fallback

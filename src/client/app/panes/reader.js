@@ -161,6 +161,13 @@ import { h, useRef } from '../../shared/react.js'
 
       if (reader === null) return null
 
+      // P3-2b: the chat's chapter session list reads the page's one model
+      // (`sessionIndex.records`) instead of synthesising an index from the
+      // list, and gets the page's create verb; 2c consumes the verb, this slice
+      // only threads it through.
+      const sessionRecords = paneProps.sessionIndex !== null && paneProps.sessionIndex !== undefined
+        && Array.isArray(paneProps.sessionIndex.records) ? paneProps.sessionIndex.records : []
+
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
 
       // The workspace strip (1.2): one tab per open document of this chapter
@@ -187,6 +194,8 @@ import { h, useRef } from '../../shared/react.js'
           reader,
           artifacts,
           loadArtifacts,
+          sessionRecords,
+          onCreateChatSession: paneProps.createChatSession,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()

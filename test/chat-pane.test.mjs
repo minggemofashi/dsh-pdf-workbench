@@ -215,43 +215,72 @@ for (const [name, value] of [
 }
 
 /* --------------------------------------------------------- session list -- */
-const list = {
-  phase: 'ready',
-  ids: ['s-qa', 's-guide', 's-other', 's-artifact', 's-old-title', 's-exercise', 's-extract'],
-  byId: {
-    's-qa': { title: '[book-1 c01] 答疑·精读', displayTitle: '', updatedAt: 20, running: false },
-    's-guide': { title: '[book-1 c01] 导读', displayTitle: '', updatedAt: 30, running: true },
-    's-other': { title: '[book-1 c02] 答疑', displayTitle: '', updatedAt: 40, running: false },
-    's-artifact': { title: '[book-1 c01] 笔记 · 答疑', displayTitle: '', updatedAt: 50, running: false },
-    's-old-title': { title: '[代数学基础 c01] 提取', displayTitle: '', updatedAt: 10, running: false },
-    's-exercise': { title: '[book-1 c01] 习题', displayTitle: '', updatedAt: 60, running: false },
-    's-extract': { title: '[book-1 c01] 提取', displayTitle: '', updatedAt: 5, running: false },
-  },
-}
-const rows = chapterSessionOptions(list, 'book-1', '代数学基础', 'c01')
+// P3-2b: the list is the page's `sessionIndex.records` (one Record per
+// session/chapter/artifact). Each row already carries the book id the model
+// resolved from the title (old book-title sessions included) and the chapter.
+const chapterRecord = (sessionId, code, mode, updatedAt, extra = {}) => ({
+  sessionId,
+  bookId: 'book-1',
+  code,
+  artifact: '',
+  mode,
+  listed: true,
+  displayTitle: '',
+  title: `[book-1 ${code}] ${mode}`,
+  running: false,
+  updatedAt,
+  ...extra,
+})
+const records = [
+  chapterRecord('s-qa', 'c01', 'qa', 20, { title: '[book-1 c01] 答疑·精读' }),
+  chapterRecord('s-guide', 'c01', 'guide', 30, { title: '[book-1 c01] 导读', running: true }),
+  chapterRecord('s-other', 'c02', 'qa', 40, { title: '[book-1 c02] 答疑' }),
+  chapterRecord('s-artifact', 'c01', 'qa', 50, { artifact: '笔记', title: '[book-1 c01] 笔记 · 答疑' }),
+  chapterRecord('s-old-title', 'c01', 'extract', 10, { title: '[代数学基础 c01] 提取' }),
+  chapterRecord('s-exercise', 'c01', 'exercise', 60, { title: '[book-1 c01] 习题' }),
+  chapterRecord('s-extract', 'c01', 'extract', 5, { title: '[book-1 c01] 提取' }),
+]
+const rows = chapterSessionOptions(records, 'book-1', 'c01')
 ok('only the current chapter is listed', rows.length === 5, rows)
 ok('the newest session comes first', rows[0].id === 's-exercise', rows.map(row => row.id))
 ok('another chapter is not listed', !rows.some(row => row.id === 's-other'), rows.map(row => row.id))
 ok('an artifact session stays out of the chapter list', !rows.some(row => row.id === 's-artifact'), rows.map(row => row.id))
-ok('an old title-based session is still found', rows.some(row => row.id === 's-old-title'), rows.map(row => row.id))
+ok('a record whose title carries the old book title is still found', rows.some(row => row.id === 's-old-title'), rows.map(row => row.id))
 ok('the running flag reaches the row', rows.find(row => row.id === 's-guide')?.running === true, rows)
 ok('the mode word reaches the row', rows.find(row => row.id === 's-qa')?.modeText === '答疑', rows)
-ok('a missing list is an empty chapter', chapterSessionOptions(null, 'book-1', '代数学基础', 'c01').length === 0)
-ok('a missing chapter is an empty list', chapterSessionOptions(list, 'book-1', '代数学基础', '').length === 0)
+ok('a missing record list is an empty chapter', chapterSessionOptions(null, 'book-1', 'c01').length === 0)
+ok('a missing chapter is an empty list', chapterSessionOptions(records, 'book-1', '').length === 0)
+
+// A pending intent is a real row: it is the session the chat just asked for,
+// and it must be visible while the prefix/OCR is still being built.
+const pendingRow = chapterRecord('s-pending', 'c01', 'qa', 70, { pending: true, title: '[book-1 c01] 答疑' })
+const withPending = chapterSessionOptions([...records, pendingRow], 'book-1', 'c01')
+ok('a pending record appears in the chapter list',
+  withPending[0]?.id === 's-pending' && withPending.filter(row => row.id === 's-pending').length === 1,
+  withPending.map(row => row.id))
+
+// A listed Record that belongs to a product of this chapter (artifact !== '')
+// stays out even when it is the newest one.
+const productRow = chapterRecord('s-product', 'c01', 'qa', 90, { artifact: '讲义' })
+const withProduct = chapterSessionOptions([...records, productRow], 'book-1', 'c01')
+ok('an artifact record is excluded',
+  !withProduct.some(row => row.id === 's-product') && withProduct.length === 5, withProduct.map(row => row.id))
+
+// The same session can be recorded twice (a title claim plus a link, a stale
+// duplicate after a rename); it is still one row.
+const duplicated = chapterSessionOptions([...records, chapterRecord('s-qa', 'c01', 'qa', 25)], 'book-1', 'c01')
+ok('a duplicated session id is one row',
+  duplicated.length === 5 && duplicated.filter(row => row.id === 's-qa').length === 1, duplicated.map(row => row.id))
 
 // The model keeps the old order: one pass per mode in ALL_MODES (visible on a
 // tie) and newest first overall; product sessions stay out of the chapter list.
-const tieList = {
-  phase: 'ready',
-  ids: ['s-tie-qa', 's-tie-guide', 's-tie-extract', 's-tie-artifact'],
-  byId: {
-    's-tie-qa': { title: '[book-1 c01] 答疑', displayTitle: '', updatedAt: 100, running: false },
-    's-tie-guide': { title: '[book-1 c01] 导读', displayTitle: '', updatedAt: 100, running: false },
-    's-tie-extract': { title: '[book-1 c01] 提取', displayTitle: '', updatedAt: 200, running: false },
-    's-tie-artifact': { title: '[book-1 c01] 笔记 · 答疑', displayTitle: '', updatedAt: 300, running: false },
-  },
-}
-const tieRows = chapterSessionOptions(tieList, 'book-1', '', 'c01')
+const tieRecords = [
+  chapterRecord('s-tie-qa', 'c01', 'qa', 100),
+  chapterRecord('s-tie-guide', 'c01', 'guide', 100),
+  chapterRecord('s-tie-extract', 'c01', 'extract', 200),
+  chapterRecord('s-tie-artifact', 'c01', 'qa', 300, { artifact: '笔记' }),
+]
+const tieRows = chapterSessionOptions(tieRecords, 'book-1', 'c01')
 ok('the chapter list keeps the mode order on a tie, newest first, and drops product sessions',
   tieRows.map(row => row.id).join('|') === 's-tie-extract|s-tie-qa|s-tie-guide'
   && !tieRows.some(row => row.id === 's-tie-artifact'), tieRows)
@@ -435,6 +464,47 @@ ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))
 ok('the pane still exports the reducer and its pure helpers',
   /\bchatMessages,\n/u.test(paneText) && /\bchatTargetsOf,\n/u.test(paneText)
   && /\bchatPromptText,\n/u.test(paneText) && /\bsessionsForSlot,\n/u.test(paneText))
+
+/* ------------------------------------------------ create wiring (P3-2b) -- */
+const pageText = source('app/use-workbench.js')
+const createText = source('features/sessions/create.js')
+const readerText = source('app/panes/reader.js')
+// The chat list is the page's one Record model; the pane no longer synthesises
+// a one-chapter index from `useSessionList` (the title→book resolution already
+// happened upstream, so no bookTitle is needed here either).
+ok('the pane list reads the page records instead of a synthetic index',
+  /Array\.isArray\(props\.sessionRecords\)/u.test(paneText)
+  && /chapterSessionOptions\(records, props\.bookId, props\.code\)/u.test(paneText)
+  && !/useSessionList/u.test(paneText) && !/sessionRecords\(/u.test(paneText)
+  && !/props\.bookTitle/u.test(paneText), paneText.slice(0, 300))
+// The chat create verb is the page's (no native open, no jump) and it asks
+// createSession for all four switches this slice adds.
+ok('the page exposes a chat create verb with inline prefix, OCR and no fallback',
+  /const createChatSession = useCallback\(async \(bookId, code, mode\)[\s\S]{0,900}createSession\(chapter, mode, \{[\s\S]{0,160}jump: false,[\s\S]{0,80}inline: true,[\s\S]{0,80}ensureOcr: true,[\s\S]{0,80}requirePrefix: true/u.test(pageText),
+  pageText.slice(0, 400))
+ok('paneProps carries the chat create verb', /^        createChatSession,$/mu.test(pageText))
+ok('the chat create verb never opens or jumps to the session',
+  /const createChatSession = useCallback\([\s\S]{0,1200}\n      \}, \[book, catalog, createSession\]\)/u.test(pageText)
+  && !/const createChatSession = useCallback\([\s\S]{0,1200}openHostSession/u.test(pageText))
+ok('the reader hands the records and the create verb to the split workspace',
+  /const sessionRecords = paneProps\.sessionIndex !== null && paneProps\.sessionIndex !== undefined[\s\S]{0,120}Array\.isArray\(paneProps\.sessionIndex\.records\)/u.test(readerText)
+  && /h\(SplitWorkspace, \{[\s\S]{0,500}\bsessionRecords,\n\s*onCreateChatSession: paneProps\.createChatSession/u.test(readerText),
+  readerText.slice(0, 300))
+ok('the split hands both props down to the chat pane',
+  /h\(ChatPane,[\s\S]{0,600}\bsessionRecords,\n[\s\S]{0,120}onCreateChatSession,/u.test(splitText))
+// create.js: all three switches default off (old callers keep the old path) and
+// each one really changes its step.
+ok('createSession reads the three switches as opt-in',
+  /const inline = options !== undefined && options\.inline === true/u.test(createText)
+  && /const ensureOcr = options !== undefined && options\.ensureOcr === true/u.test(createText)
+  && /const requirePrefix = options !== undefined && options\.requirePrefix === true/u.test(createText))
+ok('an inline create registers no prefix wait timer and shows no created notice',
+  /let waitTimer = null[\s\S]{0,40}if \(!inline\) \{/u.test(createText)
+  && /if \(!inline\) showNotice\(format\('sessionCreated'/u.test(createText)
+  && /const showEntryDialog = !inline && options !== undefined/u.test(createText))
+ok('ensureOcr probes without a jump and requirePrefix throws instead of falling back',
+  /options !== undefined && \(options\.jump === true \|\| ensureOcr\)/u.test(createText)
+  && /if \(requirePrefix === true\) \{[\s\S]{0,320}throw error/u.test(createText))
 
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render

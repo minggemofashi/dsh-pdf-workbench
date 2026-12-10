@@ -12,8 +12,7 @@
  * @module dsh-pdf-workbench/client/features/chat/pane
  */
 
-import { useSessionList, sessionService } from '../sessions/state.js'
-import { sessionRecords } from '../sessions/record.js'
+import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
 import { ALL_MODES, MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
@@ -217,42 +216,28 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     /**
      * The current chapter's sessions, as `{ id, mode, modeText, title, running, updatedAt }`.
      *
-     * P3-1b reads the one model directly: `sessionRecords` gets a synthetic
-     * one-chapter book (titles carry the book id in the current create path,
-     * and the book title for older ones), the same way the legacy index was
-     * fed before. Only this chapter's listed chapter Records are kept: a
-     * product session has `artifact !== ''` and deliberately does not appear
-     * here. Rows keep the old order — one pass per mode in `ALL_MODES`, newest
-     * first inside a mode, one row per session id, then newest first overall.
-     * @param {object|null} list - `SessionListState` from `useSessionList`.
+     * P3-2b reads the page's one model (`sessionIndex.records`) directly, so
+     * the title→book resolution that needed a synthetic one-chapter book has
+     * already happened upstream. Only this chapter's listed chapter Records
+     * are kept: a product session has `artifact !== ''` and deliberately does
+     * not appear here, while a pending intent (`pending === true`) does — that
+     * is how the session being created shows up while it is built. Rows keep
+     * the old order — one pass per mode in `ALL_MODES`, newest first inside a
+     * mode, one row per session id, then newest first overall.
+     * @param {Array<object>} records - the page's `SessionRecord[]` (`sessionIndex.records`).
      * @param {string} bookId - current book id.
-     * @param {string} bookTitle - current book title (old titles), may be ''.
      * @param {string} code - current chapter code.
      * @returns {Array<{ id: string, mode: string, modeText: string, title: string, running: boolean, updatedAt: number }>} rows, newest first.
      */
-    function chapterSessionOptions(list, bookId, bookTitle, code) {
+    function chapterSessionOptions(records, bookId, code) {
       if (typeof bookId !== 'string' || bookId === '' || typeof code !== 'string' || code === '') return []
-      const titles = []
-      if (bookId !== '') titles.push(bookId)
-      if (typeof bookTitle === 'string' && bookTitle !== '' && bookTitle !== bookId) titles.push(bookTitle)
-      const books = titles.map(title => ({ id: bookId, title, chapters: [{ code, title: '' }] }))
-      const model = sessionRecords({
-        list,
-        books,
-        targetPath: '',
-        pending: {},
-        archivedIds: new Set(),
-        freshIds: new Set(),
-        links: {},
-        isRetained: () => false,
-        tierOf: () => '',
-      })
-      const records = model.records.filter(record => record.listed === true
-        && record.artifact === '' && record.bookId === bookId && record.code === code)
+      if (!Array.isArray(records)) return []
+      const listed = records.filter(record => record !== null && typeof record === 'object'
+        && record.listed === true && record.artifact === '' && record.bookId === bookId && record.code === code)
       const rows = []
       const seen = new Set()
       for (const mode of ALL_MODES) {
-        const bucket = records.filter(record => record.mode === mode)
+        const bucket = listed.filter(record => record.mode === mode)
         bucket.sort((left, right) => right.updatedAt - left.updatedAt)
         for (const record of bucket) {
           if (typeof record.sessionId !== 'string' || record.sessionId === '') continue
@@ -501,7 +486,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * The chat tab. A chapter change remounts the body: drafts, the retained
      * session, the target pick and the scroll memory never leak into the next
      * chapter.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }> }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -514,20 +499,20 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * scroll, so switching between `提取` / `答疑` / `习题` / `导读` loses
      * nothing; retaining is per session and released on unmount, slot switch or
      * session switch. A fresh chat starts on `答疑`.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }> }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
       useT()
-      const list = useSessionList()
+      const records = Array.isArray(props.sessionRecords) ? props.sessionRecords : []
       const chapter = useChapterLayout(props.bookId, props.code)
       const targets = useMemo(
         () => chatTargetsOf(chapter, props.products, props.bookId, props.code),
         [chapter, props.products, props.bookId, props.code],
       )
       const sessions = useMemo(
-        () => chapterSessionOptions(list, props.bookId, props.bookTitle, props.code),
-        [list, props.bookId, props.bookTitle, props.code],
+        () => chapterSessionOptions(records, props.bookId, props.code),
+        [records, props.bookId, props.code],
       )
       const slotSessions = useMemo(
         () => Object.fromEntries(MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),

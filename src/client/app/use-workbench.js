@@ -921,6 +921,36 @@ import { setSettingsHandler } from './settings-request.js'
         showNotice,
       })
 
+      /**
+       * Create a chat slot's session (P3-2b). The chat has no jump, so it asks
+       * `createSession` for the OCR probe itself, keeps the shared-prefix
+       * progress inline (the pane draws its own placeholder) and refuses the
+       * plain-session fallback: a failure must surface as 重试 in the pane, not
+       * as a silent second-best conversation. Nothing is opened or jumped to
+       * here — the pane retains the returned id when it wants the messages.
+       * @param {string} bookId - the chapter's book id (must be the open book).
+       * @param {string} code - the chapter code.
+       * @param {string} mode - one of the four chat modes.
+       * @returns {Promise<string>} the new session id.
+       */
+      const createChatSession = useCallback(async (bookId, code, mode) => {
+        if (book === null || catalog === null || book.id !== bookId) {
+          throw new Error(format('sessionCreateFailed'))
+        }
+        const chapters = book.chapters
+        if (!Array.isArray(chapters)) throw new Error(format('sessionCreateFailed'))
+        const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
+        if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
+        const sessionId = await createSession(chapter, mode, {
+          jump: false,
+          inline: true,
+          ensureOcr: true,
+          requirePrefix: true,
+        })
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error(format('sessionCreateFailed'))
+        return sessionId
+      }, [book, catalog, createSession])
+
       const {
         backToShelf,
         cancelRename,
@@ -1514,6 +1544,7 @@ import { setSettingsHandler } from './settings-request.js'
         closeInsights,
         closeMessages,
         copyDigest,
+        createChatSession,
         createShelf,
         createWorkspace,
         digest,

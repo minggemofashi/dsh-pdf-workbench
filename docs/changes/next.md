@@ -1640,6 +1640,39 @@
 - 用户可见：无变化——本片没有 UI 消费者，聊天/阅读器界面与之前一样。
 - **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：新增只读 GET `/pdfdesk/chapter-prefix`，一次返回本章前缀（ready/missing/stale）、是否扫描件、base/branches 与 OCR 状态，供聊天判断「有没有前缀」；不建会话、不写前缀/OCR、不计费。
 
+## T-20261210-17 · P3-2b 聊天创建接线（createSession 三选项 + createChatSession + 列表改读 Record）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/sessions/create.js`：`createSession(chapter, mode, options)` 顶部新增三个**默认关闭**的选项（`const inline = options !== undefined && options.inline === true`，`ensureOcr` / `requirePrefix` 同形）。
+    - `inline`：不注册 350 ms 的 prefix 等待弹窗 timer（`let waitTimer = null`，仅 `!inline` 时 `window.setTimeout`；内层 `finally` 改成 `waitTimer !== null` 才 `clearTimeout`）；`showEntryDialog` 增加 `!inline &&`；成功后的全局 `sessionCreated` 提示在 inline 时跳过（其余 `showNotice` 未动）。
+    - `ensureOcr`：OCR 探测/启动条件由 `options !== undefined && options.jump === true` 改为 `options !== undefined && (options.jump === true || ensureOcr)`；探测/启动/失败提示逻辑本身未改。
+    - `requirePrefix`：`ensureSharedBranch` 的 `catch` 最前加分支——先 `console.warn('[pdfdesk] base-session failed; the chat keeps its prefix gate', error)`，再 `throw error`；不 `showNotice`、不 `recordNotice`、不 `sessionId = ''`、不进入普通会话 fallback。外层 `finally` 仍清 `creatingRef` / `creatingKey` / `creatingMode` / `setPrefixWait(null)`。
+  - `src/client/app/use-workbench.js`：`useSessionFactory(...)` 之后新增 `const createChatSession = useCallback(async (bookId, code, mode) => {...}, [book, catalog, createSession])`：`book === null || catalog === null || book.id !== bookId`、`book.chapters` 非数组、找不到 `chapter.code === code`、`createSession` 返回非非空字符串 → 抛 `new Error(format('sessionCreateFailed'))`；否则调 `createSession(chapter, mode, { jump:false, inline:true, ensureOcr:true, requirePrefix:true })` 并返回 id。不 `openHostSession`、不 jump。`paneProps` 新增 `createChatSession`（`sessionIndex` 原本就在 `paneProps`，未动）。
+  - `src/client/app/panes/reader.js`：`ReaderPaneBody` 新增 `const sessionRecords = paneProps.sessionIndex !== null && paneProps.sessionIndex !== undefined && Array.isArray(paneProps.sessionIndex.records) ? paneProps.sessionIndex.records : []`；`h(SplitWorkspace, …)` 传 `sessionRecords` 与 `onCreateChatSession: paneProps.createChatSession`。
+  - `src/client/features/workspace/split.js`：`SplitWorkspace` 与 `SplitPane` 解构 `sessionRecords` / `onCreateChatSession`（大括号解构同时避开 `check-client-modules` 对裸对象键 `sessionRecords` 的误报），两处 `h(SplitPane, …)` 与 `SplitPane` 里的 `h(ChatPane, …)` 都传同一对 prop；两处 JSDoc `@param` 同步。菜单/布局/`onStartChat` 等逻辑未动。
+  - `src/client/features/chat/pane.js`：`chapterSessionOptions(records, bookId, code)` 改为直读 `sessionIndex.records`（删掉合成单章 books 与 `sessionRecords(...)` 调用，不再 import `useSessionList` / `sessionRecords`）；过滤 `record.listed === true && record.artifact === '' && record.bookId/bookId 与 record.code/code 匹配`，`ALL_MODES` 分桶、桶内 `updatedAt` 降序、按 `sessionId` 去重、整体再 `updatedAt` 降序；行字段 `{id,mode,modeText,title,running,updatedAt}` 与 title 优先 `displayTitle` 逐项不变。`ChatPaneBody` 用 `const records = Array.isArray(props.sessionRecords) ? props.sessionRecords : []`，`sessions` memo 依赖改为 `[records, props.bookId, props.code]`；`onCreateChatSession` 只接住不调用（2c 用）；`ChatPane` / `ChatPaneBody` 的 JSDoc props 补两键。
+  - `test/chat-pane.test.mjs`：会话列表 fixture 由 `SessionListState` 改为 Record 数组（每条 `sessionId/bookId/code/artifact:''/mode/listed:true/displayTitle/title/running/updatedAt`），直测 `chapterSessionOptions(records, 'book-1', 'c01')`；原 9 条列表断言全部保留（只本章 / 最新优先 / 别章排除 / 产物会话排除 / 旧书名标题仍找到 / running / modeText / 空 Record 列表 / 空章 code）；新增 3 条（pending Record 出现在本章列表且排第一、`artifact !== ''` 的 listed Record 排除、同一 `sessionId` 重复两次只出一行）。静态段新增 9 条接线断言（列表读 `props.sessionRecords` 且不再 `useSessionList`、`createChatSession` 四选项、`paneProps` 带该键、不 open/jump、reader/split 逐层传参、`create.js` 三选项与 inline/requirePrefix 分支）。
+- 原因：P3-2c 的聊天占位 +「新建前缀与 OCR」按钮需要一条**没有 jump、不弹全局等待弹窗、失败不回退普通会话**的创建路径（spec §12.3/§12.4），并且会话列表要能出现刚建的 pending 行。本片只做接线：不改聊天占位/按钮/进度、不新增 locale、不改 UI 文案。
+- 行为：**零可见变化**。没有 UI 调用 `createChatSession`（`ChatPane` 只接住 prop，2c 才调用），所以页面上不会出现新建会话、不会新增 pending 行；聊天四槽的下拉列表来源换成同一份 Record 后，条目、顺序、标题、running 与之前一致；章节页 / 右栏 / 另起 / 译文 / 产物等旧入口仍走 `createSession` 的旧路径（三选项默认 false，逐行等价）。
+- 契约影响：无新 locale 键、无新 localStorage/存储键、无新路由/端点/事件；未动 Host、存储、`package.json`、`cordis.patch.yml`、`test/arch/snapshot.json`。接口变化只有：`createSession` 的 `options` 新增三个默认关闭的可选键；`paneProps` 新增 `createChatSession`（hook-bindings 169 props，旧 panes 不读即无影响）；`chapterSessionOptions` 的签名改为 `(records, bookId, code)`（模块内 + 测试使用，无外部调用方）；`SplitWorkspace`/`SplitPane`/`ChatPane` 新增两个可选 prop。聊天会话列表改读 `sessionIndex.records`：**pending 行会出现在列表里**（目前只在 2c 真正调用创建后出现），`artifact !== ''` 的产物会话仍被过滤，`listed !== true` 的 Record 仍不列出。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`Get-ChildItem src\host\*.js, src\host\routes\*.js | ForEach-Object { node --check $_.FullName }` → 0 个失败。
+  - `node test\chat-pane.test.mjs` → 0（**158** checks：原 146 条覆盖保留，新增 12 条 = 3 条 Record 列表行为 + 9 条源码接线；render/静态断言未放宽）。
+  - `node test\session-record.test.mjs` → 0（50）；`node test\session-artifact.test.mjs` → 0（8）；`node test\chapter-prefix.test.mjs` → 0（36/36）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）；`node test\shelf-tree.test.mjs` → 0（68）；`node test\stores.test.mjs` → 0（109）。
+  - `node test\prefix-confirm.test.mjs` → **1**（预期既有陈旧红：12 checks 中仅 `the client forwards the token total to the modal` 失败，与改动前一致，本片未碰该文件）。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=114 source=modules prefix=2 zh=1494 en=1492 localStorage=50 endpoints=97`，零 diff，未 `--write`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node scripts\check-hook-bindings.mjs` → 0（11 hooks / 102 names / 3 panes / **169** props）。
+  - 全套 `test/*.test.mjs` **75** 个文件：仅 `test\prefix-confirm.test.mjs` 既有 1 红，其余 74 个全 0。
+  - `node scripts\build-client.mjs --out client.js` → 0（1,881,098 → **1,883,086 B**（1839.0 KB），+1,988 B）；连跑两次 sha256 一致 `451C21CAFC6DDA2914250BD980A057BA56BD7898E5A77FB9E938FC46E491AF7B`。`git diff client.js` 为 355/326 行：其中 ~298 行是 `record.js` 模块块因 import 边变化被 esbuild 挪位，其余是本片改动；`client-build`（重编译比对 sha）通过即为准。
+- 风险 / 未覆盖：
+  - **pending 行可见性**：聊天会话列表现在直接读 `sessionIndex.records`，`pending:true` 的 Record 会作为一行出现（含 `listed:true` 的产物 pending 会被 `artifact === ''` 过滤）。本片没有调用方，所以页面上看不到；2c 接线后，新建期间会先出现 pending 行——这是 spec §12.3 期望的「新 pending Record 出现后自动选中」。
+  - **`createSession` 改动回归面**：三选项默认 false，旧入口逐行等价（OCR 条件、timer、catch、finally、弹窗、`sessionCreated` 提示都已按 `inline/ensureOcr/requirePrefix === false` 逐条核对）；未覆盖的是 `requirePrefix:true` 与 `inline:true` 组合的真实 Host 失败路径——本片没有 UI 调用方，留待 2c 真机手测（重启 DSH）。
+  - **inline 只跳过 `sessionCreated`**：OCR 启动失败 / 质量未知、以及 `briefInSession === false` 时 `beginPrefill` 成功后的 `sessionWithContext`/`sessionWithOutline` 仍会走全局 `showNotice`。2c 若要聊天内零全局提示，需要在那时再定（本片按任务书只跳过 `sessionCreated`）。
+  - **单飞仍靠 `creatingRef`**：`createChatSession` 沿用页面既有的 `creatingRef`（同时只建一个）；`createSession` 在 `creatingRef.current` 为真时静默 `return undefined`，此时 `createChatSession` 会抛 `sessionCreateFailed`——2c 需自己保证四槽 `creatingRef` 单飞后再调用。
+  - **未真机验证**（`client.js` 需重启 DSH 才装载；本片不承诺 HMR）；聊天列表里的旧书名会话依赖 `buildSessionIndex` 已按 title/书名解析出 `bookId`（T-13/T-14 的 parity 已覆盖），本片未改该路径。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯客户端内部接线，无数据/存储迁移、无新键，旧行为随 revert 直接恢复。
+- 用户可见：无变化——聊天面板的四个模式、会话下拉、参照 PDF 下拉、发送/流式都与之前一样；聊天内部改为从工作台唯一的会话 Record 里取本章列表，并为 2c 准备了「新建前缀会话」的回调。
+- **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：`createSession` 支持「内联建前缀 / 无 jump 也跑 OCR / 前缀失败不回退」三个默认关闭的选项；工作台新增 `createChatSession(bookId, code, mode)`；聊天本章会话列表改读工作台的 `sessionIndex.records`（pending 行会出现）；`createChatSession` 与本片新增的两个 pane prop 目前没有 UI 调用方。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
