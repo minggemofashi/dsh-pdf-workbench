@@ -3043,7 +3043,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             'aria-label': format('toolsToggle'), title: format('toolsToggle'),
             'aria-haspopup': 'true', 'aria-expanded': toolsOpen ? 'true' : 'false',
             onClick: () => setToolsOpen(value => !value),
-          }, annotIcon('M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6')),
+          }, annotIcon('M4 7h16M4 10h16M4 13h16M4 16h16')),
           props.viewMenu === undefined || props.viewMenu === null ? null : props.viewMenu,
           h('span', { className: 'md-paper-control' },
             h(KitButton, {
@@ -3069,61 +3069,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             }))
           : null,
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },
-          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionAnnot') },
-          h('span', { className: 'md-reader-drawbar' },
-            readerDrawTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
-            readerDrawTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
-            readerDrawTool('erase', 'annotErase', ERASER_ICON),
-            readerDrawTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01', !chapterDocument),
-            readerDrawTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
-            h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small md-icon-btn',
-              disabled: undoAvailable <= 0,
-              title: format('undoHint'), 'aria-label': format('undo'),
-              onClick: undoEither,
-            }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small md-icon-btn',
-              disabled: redoAvailable <= 0,
-              title: format('redoHint'), 'aria-label': format('redo'),
-              onClick: redoEither,
-            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
-            h('span', { className: 'md-reader-sep', 'aria-hidden': true })
-          )),
-          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionSession') },
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small',
-            disabled: props.busy,
-            title: format('generalSessionHint'),
-            onClick: () => {
-              if (typeof props.onGeneralSession === 'function') props.onGeneralSession()
-            },
-          }, format('generalSession')),
-          h(KitSelect, {
-            className: 'md-question-jump',
-            value: '',
-            label: format('questionJump'),
-            placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
-            title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
-            disabled: questions.length === 0,
-            options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
-            onChange: id => {
-              const found = questionsRef.current.find(item => item.id === id)
-              if (found === undefined) return
-              props.onPage(found.page)
-              setQuestionFlash(found.id)
-            },
-          })),
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionRead') },
           h('span', { className: 'md-reader-modes', role: 'group', 'aria-label': format('readerMode') },
             h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small', 'aria-pressed': modeOf('single') ? 'true' : 'false',
+              type: 'button', className: 'md-btn md-btn-small md-subbar-btn', 'aria-pressed': modeOf('single') ? 'true' : 'false',
               title: format('readerModeSingleHint'),
               onClick: () => props.onMode('single'),
             }, format('readerModeSingle')),
             h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small', 'aria-pressed': modeOf('continuous') ? 'true' : 'false',
+              type: 'button', className: 'md-btn md-btn-small md-subbar-btn', 'aria-pressed': modeOf('continuous') ? 'true' : 'false',
               title: format('readerModeContinuousHint'),
               onClick: () => props.onMode('continuous'),
             }, format('readerModeContinuous')),
@@ -3143,12 +3097,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               },
             }, format('canvasCenter')),
             h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small', 'aria-pressed': showBlocks ? 'true' : 'false',
+              type: 'button', className: 'md-btn md-btn-small md-subbar-btn', 'aria-pressed': showBlocks ? 'true' : 'false',
               title: format('blocksHint'),
               onClick: () => setShowBlocks(value => !value),
             }, format('blocksToggle')),
             h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
+              type: 'button', className: 'md-btn md-btn-small md-subbar-btn',
               title: format('bookmarksHint'),
               onClick: () => { void props.onBookmarks() },
             }, format('bookmarksToggle')),
@@ -3156,7 +3110,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             // Picking the current one again turns it off; the rail's mask button
             // stays the shortcut for the box view.
             h(KitSelect, {
-              className: 'md-reader-lang md-reader-export',
+              className: 'md-reader-lang md-reader-export md-subbar-btn',
               value: translationMode,
               disabled: reader.variant === 'translated',
               local: true,
@@ -3172,14 +3126,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             }),
             overlay
               ? h(KitButton, {
-                type: 'button', className: 'md-btn md-btn-small md-blocks-toggle',
+                type: 'button', className: 'md-btn md-btn-small md-blocks-toggle md-subbar-btn',
                 'aria-pressed': autoBoxed ? 'true' : 'false',
                 title: format(autoBoxed ? 'overlayBlocksCancelHint' : 'overlayBlocksHint'),
                 onClick: () => { void maskAllBlocks() },
               }, autoBoxed ? format('overlayBlocksCancel') : format('overlayBlocks'))
               : null,
             h(KitSelect, {
-              className: `md-reader-lang md-reader-export${props.canExport === true ? '' : ' md-btn-unavailable'}`,
+              className: `md-reader-lang md-reader-export md-subbar-btn${props.canExport === true ? '' : ' md-btn-unavailable'}`,
               value: '',
               title: props.canExport === true ? format('exportGroupHint') : format('envToolkitHint'),
               label: format('exportGroup'),
@@ -3197,7 +3151,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             }),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitSelect, {
-              className: 'md-reader-lang',
+              className: 'md-reader-lang md-subbar-btn',
               value: translateTarget,
               title: format('translateHint'),
               label: format('translateFor'),
@@ -3213,7 +3167,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             }),
             h(KitButton, {
               type: 'button',
-              className: `md-btn md-btn-small${props.canTranslate === true ? '' : ' md-btn-unavailable'}`,
+              className: `md-btn md-btn-small md-subbar-btn${props.canTranslate === true ? '' : ' md-btn-unavailable'}`,
               disabled: translating || reader.phase !== 'ready',
               // Grayed but still clickable: the dialog it opens is the install
               // guide, so the button says why it looks off instead of going dead.
@@ -3263,6 +3217,30 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               ? h('span', { className: 'md-reader-hint' }, format('envInlineMissing'))
               : null
           )),
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionSession') },
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small md-subbar-btn',
+            disabled: props.busy,
+            title: format('generalSessionHint'),
+            onClick: () => {
+              if (typeof props.onGeneralSession === 'function') props.onGeneralSession()
+            },
+          }, format('generalSession')),
+          h(KitSelect, {
+            className: 'md-question-jump md-subbar-btn',
+            value: '',
+            label: format('questionJump'),
+            placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
+            title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
+            disabled: questions.length === 0,
+            options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
+            onChange: id => {
+              const found = questionsRef.current.find(item => item.id === id)
+              if (found === undefined) return
+              props.onPage(found.page)
+              setQuestionFlash(found.id)
+            },
+          })),
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionView') },
           h('span', { className: 'md-reader-enh' },
             h('span', { className: 'md-reader-lang-label' }, format('paperEnhance')),
@@ -3273,7 +3251,29 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               title: inverted ? format('paperEnhanceHint') : format('paperEnhanceDayHint'),
               onChange: event => setEnhance(event.target.value),
             }, [['off', 'paperEnhanceOff'], ['soft', 'paperEnhanceSoft'], ['clear', 'paperEnhanceClear'], ['ink', 'paperEnhanceInk']].map(([value, key]) =>
-              h('option', { key: value, value }, format(key))))))
+              h('option', { key: value, value }, format(key)))))),
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionAnnot') },
+          h('span', { className: 'md-reader-drawbar' },
+            readerDrawTool('hand', 'annotHand', 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15'),
+            readerDrawTool('pen', 'annotPen', 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
+            readerDrawTool('erase', 'annotErase', ERASER_ICON),
+            readerDrawTool('question', 'questionTool', 'M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01', !chapterDocument),
+            readerDrawTool('text', 'annotText', 'M4 6h16M12 6v13M9 19h6'),
+            h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-icon-btn',
+              disabled: undoAvailable <= 0,
+              title: format('undoHint'), 'aria-label': format('undo'),
+              onClick: undoEither,
+            }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-icon-btn',
+              disabled: redoAvailable <= 0,
+              title: format('redoHint'), 'aria-label': format('redo'),
+              onClick: redoEither,
+            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
+            h('span', { className: 'md-reader-sep', 'aria-hidden': true })
+          )),
         ),
         translateNote === '' || translateNote === closedNote ? null : h('div', { className: 'md-reader-note-reveal' },
           h('div', { className: 'md-reader-note', role: 'status' },

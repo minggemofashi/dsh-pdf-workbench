@@ -951,8 +951,11 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-pane-menu-caret { display: inline-flex; align-items: center; justify-content: center; width: 12px; font-size: 13px; line-height: 1; transition: transform .12s ease; }
 .md-pane-menu-toggle[aria-expanded='true'] .md-pane-menu-caret { transform: rotate(90deg); }
 .md-pane-menu-empty { padding: 2px 8px 6px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
-.md-split-divider { z-index: 20; cursor: col-resize; touch-action: none; background: var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-split-divider:hover, .md-split-divider:focus-visible { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 24%, transparent); }
+.md-split-divider { position: relative; z-index: 20; cursor: col-resize; touch-action: none; background: transparent; }
+/* The 8px column stays the drag target; only a 1px line is visible in its
+   middle, and it takes the accent while the pointer is on the seam. */
+.md-split-divider::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--pdf-hairline, var(--dsw-alias-border-l2)); pointer-events: none; }
+.md-split-divider:hover::after, .md-split-divider:focus-visible::after { background: var(--pdf-accent, var(--dsw-static-blue-600)); }
 .md-split-doc { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 .md-split-doc > .md-side { flex: 1 1 auto; min-height: 0; }
 .md-pane-empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
@@ -981,7 +984,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader .md-reader-bar .md-reader-back:focus-visible { border-color: var(--pdf-border, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
 /* The enhancement picker is a compact select in the tool row, not in the top
    bar: the bar has to stay on one line. */
-.md-reader-enh { display: inline-flex; align-items: center; gap: 6px; }
+.md-reader-enh { display: inline-flex; align-items: center; gap: 4px; }
 .md-reader-enh .md-reader-lang { min-height: 32px; }
 .md-reader-enh .md-reader-lang:disabled { opacity: .55; }
 .md-reader-titles { display: flex; flex-direction: column; gap: 4px; flex: 1 1 0; min-width: 0; }
@@ -1316,14 +1319,14 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    a full-width band of labelled sections. Nothing covers the page or the right
    rail, no control ends up alone on a row, and collapsed it disappears entirely
    so the bar is the whole chrome. */
-.md-reader-subbar { flex: none; box-sizing: border-box; width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px 12px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-bottom: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); animation: md-tools-in .12s ease; }
+.md-reader-subbar { flex: none; box-sizing: border-box; width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-bottom: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); animation: md-tools-in .12s ease; }
 @keyframes md-tools-in { from { opacity: 0; } to { opacity: 1; } }
-/* A section is one labelled column: the caption sits in a fixed left lane, the
-   controls follow on one line and never break. */
-.md-reader-section { position: relative; display: flex; align-items: center; flex: 0 0 auto; gap: 6px; padding-left: 44px; }
-.md-reader-section + .md-reader-section { border-left: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); padding-left: 56px; }
-.md-reader-section::before { content: attr(data-label); position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
-.md-reader-section + .md-reader-section::before { left: 14px; }
+/* A section is a soft block, not a bordered column: the caption sits inline
+   before the controls and the faint wash alone says where the group ends.
+   The JSX order (reading → questions → display → marking) is the order the
+   band wraps in; no order, nth-child or :has decides it. */
+.md-reader-section { display: flex; align-items: center; flex: 0 0 auto; gap: 6px; padding: 4px 6px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
+.md-reader-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 /* One control height in the band, pickers included. The later reader-lang and
    question-jump rules carry their own padding, so this has to outrank them rather
    than sit next to them. */
@@ -1332,35 +1335,41 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-subbar .md-reader-section .md-question-jump { box-sizing: border-box; min-height: 32px; height: 32px; padding-top: 0; padding-bottom: 0; line-height: 1.2; }
 .md-reader-section .md-question-jump { min-width: 150px; max-width: 200px; }
 .md-reader-section .md-reader-lang { padding-left: 6px; padding-right: 6px; }
-/* 显示 is the smallest section: putting it before 新建 keeps the first row full
-   and lets the wide 新建 block take the second row on its own. */
-.md-reader-subbar > .md-reader-section:nth-child(4) { order: 5; }
-.md-reader-subbar > .md-reader-section:nth-child(5) { order: 4; }
 /* The section caption already says 新建; the inline lead-in would only repeat it
    and cost the row enough width to wrap. */
 .md-reader-subbar .md-reader-newlabel { display: none; }
 .md-reader-subbar > .md-reader-sep { display: none; }
-.md-reader-subbar > :has(~ .md-reader-modes) { order: 2; }
-.md-reader-subbar > .md-reader-modes, .md-reader-subbar > .md-reader-modes ~ * { order: 1; }
-/* The enhancement picker rides with the drawing tools: alone it would be the
-   only thing on the row it wrapped onto. Same order bucket, so a narrow window
-   gives one row of modes + actions and one row of tools + picker. */
-.md-reader-subbar > .md-reader-enh { order: 2; }
-.md-reader-subbar .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 10px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 12px; }
-.md-reader-subbar .md-btn:hover:not(:disabled) { background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
+.md-reader-subbar .md-btn { box-sizing: border-box; height: 32px; min-height: 32px; padding: 2px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 12px; }
+.md-reader-subbar .md-btn { white-space: nowrap; flex: 0 0 auto; }
+.md-reader-subbar .md-btn:hover:not(:disabled),
+.md-reader-subbar .md-btn:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
 .md-reader-modes { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 .md-reader-modes .md-btn { box-sizing: border-box; border: 1px solid transparent; background: transparent; height: 32px; min-height: 32px; padding: 0 12px; border-radius: 6px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); box-shadow: none; }
 .md-reader-modes .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-reader-modes .md-btn:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
 .md-reader-modes .md-btn[aria-pressed="true"] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); box-shadow: none; }
-.md-reader-subbar .md-btn { white-space: nowrap; flex: 0 0 auto; }
 .md-reader-drawbar { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 .md-reader-drawbar .md-icon-btn { box-sizing: border-box; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
-.md-reader-drawbar .md-icon-btn:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-reader-drawbar .md-icon-btn:hover:not(:disabled),
+.md-reader-drawbar .md-icon-btn:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
 .md-reader .md-reader-subbar .md-icon-btn[aria-pressed="true"] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 12px; }
+.md-reader-subbar .md-reader-lang, .md-reader-subbar .md-reader-export, .md-reader-subbar .md-question-jump { box-sizing: border-box; height: 32px; min-height: 32px; padding: 2px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); font-size: 12px; }
 .md-reader-subbar .md-reader-export { min-width: 88px; }
 .md-reader-subbar .md-question-jump { min-width: 200px; max-width: min(360px, 56vw); overflow: hidden; text-overflow: ellipsis; }
 .md-reader-subbar .md-reader-hint { font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); flex: 0 1 auto; }
+/* KitButton sends text buttons through the host primitives, whose small button
+   is 28px with an inset hairline; these rules put them on the same 32px,
+   frameless footing as the native icon buttons. The md-subbar-btn class is kept
+   by the adapter (unlike the md-btn-* classes), so one rule covers both paths. */
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; height: 32px; min-height: 32px; padding: 2px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; box-shadow: none; font-family: inherit; font-size: 12px; line-height: 1.2; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; }
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn.md-reader-lang,
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn.md-reader-export,
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn.md-question-jump { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); }
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn.md-question-jump { justify-content: flex-start; text-align: left; }
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); box-shadow: none; }
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn:focus-visible { outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); outline-offset: 4px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn[aria-pressed="true"] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); box-shadow: none; }
+.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn:disabled { opacity: .55; cursor: default; }
 
 /* Split panel: WPS-like page grid on the left, ranges and output on the right. */
 .md-split-backdrop { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.45); }
@@ -2005,9 +2014,6 @@ body[data-ds-dark-theme] .md-root {
 .md-reader-name { font-size: 14px; }
 .md-rail-btn { border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
 .md-reader-bar .md-btn,
-.md-reader-subbar .md-btn,
-.md-reader-subbar .md-reader-lang,
-.md-reader-subbar .md-reader-export,
 .md-reader-page { border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
 .md-reader-pager,
 .md-reader-modes,

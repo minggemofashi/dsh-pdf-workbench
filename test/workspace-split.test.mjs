@@ -431,6 +431,23 @@ ok('the split falls back to single below 900px', /SPLIT_MIN_WIDTH = 900/u.test(s
 ok('the reader area is measured, not assumed', /className: 'md-reader-area', ref: areaRef/u.test(paneText) && themeText.includes('.md-reader-area {'), true)
 ok('the stylesheet defines the split chrome', ['.md-workspace-split {', '.md-split-bar {', '.md-workspace-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
   .every(selector => themeText.includes(selector)), true)
+/* ------------------------------- subbar grouping & chrome icon paths -- */
+const subbarOrder = ['readerSectionRead', 'readerSectionSession', 'readerSectionView', 'readerSectionAnnot']
+  .map(key => readerText.indexOf(key))
+ok('the reader subbar orders reading → questions → view → marking',
+  subbarOrder.every(index => index >= 0)
+  && subbarOrder.every((index, position) => position === 0 || index > subbarOrder[position - 1]), subbarOrder)
+ok('the reader subbar sections are soft blocks with no order hacks',
+  /\.md-reader-section \{ display: flex;[^}]*border-radius: 8px;[^}]*color-mix\(in srgb, var\(--pdf-text/u.test(themeText)
+  && /\.md-reader-section::before \{ content: attr\(data-label\); flex: 0 0 auto;/u.test(themeText)
+  && !/md-reader-subbar > :has|md-reader-section:nth-child\(4\) \{ order/u.test(themeText), true)
+ok('the tool and view icons are a four-line menu and a window',
+  readerText.includes("annotIcon('M4 7h16M4 10h16M4 13h16M4 16h16')")
+  && tabsText.includes("annotIcon('M3 5h18v14H3zM7 8h4v8H7zM13 8h4v8h-4z')"), true)
+ok('the split divider paints a 1px line inside its 8px drag target',
+  /\.md-split-divider \{ position: relative;[^}]*background: transparent;/u.test(themeText)
+  && /\.md-split-divider::after \{[^}]*width: 1px;[^}]*background: var\(--pdf-hairline/u.test(themeText)
+  && /\.md-split-divider:hover::after, \.md-split-divider:focus-visible::after \{ background: var\(--pdf-accent/u.test(themeText), true)
 ok('the split workspace does not borrow the book-split dialog classes',
   /className: 'md-workspace-split'/u.test(splitText) && /className: 'md-workspace-split-body'/u.test(splitText)
   && !/className: 'md-split'/u.test(splitText) && !/className: 'md-split-body'/u.test(splitText), true)

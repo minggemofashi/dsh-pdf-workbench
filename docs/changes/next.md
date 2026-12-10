@@ -1926,6 +1926,28 @@
 - 回退：单 commit 整体 revert（3 个实现文件 + 2 个测试文件；若 `client.js` 已包含本片改动则一并重建回退）。无数据/存储迁移、无 Host 契约破坏。
 - **CHANGELOG 草稿**：聊天里的「选择模型」现在真的生效：新建章节前缀和新建<模式>会话会按你在设置里选的模型创建；已有的前缀和旧会话保持原模型不变，部署默认模型也不会被改动。
 
+## T-20261210-26 · 阅读器工具条 Word 化分组、顶栏工具/视图图标、分栏 1px 隔线（UI 片）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/reader.js`：`ReaderView` 的 `.md-reader-subbar` 子节点顺序改为 **阅读 → 问句 → 显示 → 标注**（标注最后；全部 onClick / disabled / aria / 菜单内容原样）；subbar 内由 host primitives 渲染的文本按钮与 KitSelect 触发器加 `md-subbar-btn` 样式类（不改行为/传入参数），用于把宿主 28px 描边按钮收进同一套 32px 无框样式；顶栏 `md-tools-toggle` 图标路径改为 `M4 7h16M4 10h16M4 13h16M4 16h16`（四条横线）。
+  - `src/client/features/workspace/tabs.js`：`ViewMenu` 的 `md-view-toggle` 图标路径改为 `M3 5h18v14H3zM7 8h4v8H7zM13 8h4v8h-4z`（外框 + 两个竖向小矩形），菜单与 `onPick` 未动；100% 顶栏与分栏全局栏共用同一个 ViewMenu。
+  - `src/client/app/theme.js`：`.md-reader-subbar` 改为 `padding:8px 12px; gap:8px 12px`；`.md-reader-section` 改为软块（无左边框、无 44/56px label 预留，`padding:4px 6px`、8px 圆角、`--pdf-text` 3% 混合底，`::before` 改成行内 11px `--pdf-text-sub` 标签）；删除 `nth-child` / `:has` / `order` 排序，顺序只由 JSX 决定；`.md-reader-subbar .md-btn` 默认透明边框/底、hover/focus 才出 `--pdf-bg-sub` + `--pdf-border`、统一 32px；drawbar 图标 32×32 透明底，hover/focus 底色；select / 语言 / 导出 / question-jump 保留 1px `--pdf-hairline`；另加 `.md-subbar-btn` 高优先级规则覆盖 host `Button_outline` 的 28px height 与 inset 框（hover/focus/aria-pressed 同套）；`.md-split-divider` 保留 8px 热区、背景透明，`::after` 画中间 1px `--pdf-hairline` 竖线，hover/focus-visible 用 `--pdf-accent`。
+- 原因（boss 2026-12-10 20:0x 反馈）：工具条上这些按钮表示的功能没问题，但大小不一的框太吵；按 Word 的分组块收敛，标注组排到最后一行。顶栏工具/视图要更直观的矢量图标。分栏中间 8px 灰条太显眼，改成视觉 1px 线、保留 8px 拖动热区。
+- 契约影响：纯 UI；无新路由、无 locale 键、无存储键、无跨包事件、无 Host 改动；未改聊天、标签条、`SPLIT_DIVIDER_PX`、拖动/比例/键盘逻辑。`arch-snapshot` 零 diff。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,921,036 B（1876.0 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、host 83 文件 → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 zh=1503 en=1501 localStorage=50 endpoints=97，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`shelf-tree` 0（68）、`workspace-split` 0（**173**）、`workspace-layout` 0（96）、`panes-render` 0、`chat-pane` 0（205）、`theme-scope` 0（7）。
+  - 全套 `test/*.test.mjs` 81 个：80 个 exit 0 + 1 个既有红 `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红；本片未碰该文件）。
+  - `test/workspace-split.test.mjs` 新增 4 条直接相关静态断言（section 顺序、软块且无 order hack、工具/视图图标路径、隔线 1px + accent hover），未放宽既有断言；`test/panes-render.test.mjs` 未改（现有断言不引用旧图标/隔线）。
+- 风险 / 未覆盖：
+  - 未真机/未截图（按指令不重启 DSH；本会话沙箱无法启动 Edge）。重启后重点手测：1280/1600/1920 三档下四组软块的换行顺序（标注是否在最后一行）、组内控件是否统一 32px、深色下 3% 底与 1px 隔线是否可辨。
+  - 工具图标四横线在 15px SVG 下间距偏密，可能糊成一团；如真机如此，下一轮再单独调大该图标或拉开四线间距（本片未改图标尺寸）。
+  - 分栏隔线的 hover/focus 高亮只覆盖指针在 8px 热区内的情况；`focus-visible` 规则已写，但 divider 目前没有 tabIndex（既有行为，未加）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + CSS，无数据/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：阅读器工具条按 Word 的分组块重排：功能组变成浅色软块，标注组排在最后，按钮默认不再逐个描边，只有悬停/聚焦才出框；顶栏工具图标改为四条横线、视图图标改为窗口；分栏中间只留一条 1px 细线，拖动热区仍是 8px。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
