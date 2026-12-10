@@ -6,7 +6,8 @@
  */
 
 import { readAiChoice } from '../settings/prefs.js'
-import { parseSessionTitle, sessionService } from './state.js'
+import { readSessionTier, sessionService } from './state.js'
+import { sameDirectory, sessionRecords } from './record.js'
 import { request } from '../../shared/api.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { ALL_MODES, SESSION_TIERS } from '../../shared/session-modes.js'
@@ -107,17 +108,6 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       }
     }
 
-    /**
-     * Compare two Windows paths loosely, ignoring case and trailing separators.
-     * @param {string} left - first path.
-     * @param {string} right - second path.
-     * @returns {boolean} whether they name the same directory.
-     */
-    function sameDirectory(left, right) {
-      const normalize = value => String(value).replace(/[\\/]+$/g, '').replace(/\//g, '\\').toLowerCase()
-      return normalize(left) === normalize(right)
-    }
-
     /** A continuation number inside a workbench title, e.g. `答疑（续 2）`. */
     const CONTINUATION = /（续\s*(\d+)）\s*$/
 
@@ -150,9 +140,15 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
     }
 
     /**
-     * Group sessions by the chapter their title names, then add the chapters
-     * their explicit links name (an imported or shared conversation), and
-     * include sessions the workbench created but that have not been sent yet.
+     * The legacy index, now an adapter over the one read model
+     * (`sessionRecords` in `./record.js`): group Records by chapter and by
+     * product, keep the legacy row shapes, de-duplication marker and counters.
+     *
+     * The old index placed rows title first, then links, then pending. A session
+     * may now have several Records (one per product), so the adapter keeps the
+     * old `book|code|id` marker — without the product — and lets the first
+     * legacy source claim it. Without both rules a product session would list
+     * twice, and a title row would turn into a "linked" row.
      * @param {object | null} list - `SessionListState`.
      * @param {object[]} books - catalog rows.
      * @param {string} targetPath - directory the workbench creates sessions in; empty when unknown.
@@ -160,7 +156,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * @param {Set<string>} archivedIds - archived session ids, hidden like in the sidebar.
      * @param {Set<string>} freshIds - pending ids created during this page visit.
      * @param {Record<string, object[]>} links - extra placements by session id.
-     * @returns {{ byChapter: Map<string, Record<string, object[]>>, unresolved: number, loaded: boolean, pendingCount: number }} the index.
+     * @returns {{ byChapter: Map<string, Record<string, object[]>>, byArtifact: Map<string, Record<string, object[]>>, knownIds: Set<string>, unresolved: number, loaded: boolean, pendingCount: number }} the index.
      */
     function buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links) {
       const byChapter = new Map()
@@ -169,140 +165,81 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       // section uses it to tell an openable producer from a session that is no
       // longer on this machine.
       const knownIds = new Set()
-      if (list === null || list === undefined || list.phase !== 'ready' || !Array.isArray(list.ids) || list.byId === undefined) {
+      const model = sessionRecords({
+        list,
+        books,
+        targetPath,
+        pending,
+        archivedIds,
+        freshIds,
+        links,
+        isRetained: sessionIsRetained,
+        tierOf: readSessionTier,
+      })
+      if (model.loaded !== true) {
         return { byChapter, byArtifact, knownIds, unresolved: 0, loaded: false, pendingCount: 0 }
       }
-      const byId = new Map(books.map(book => [book.id, book]))
-      const titleCounts = new Map()
-      for (const book of books) titleCounts.set(book.title, (titleCounts.get(book.title) ?? 0) + 1)
-      const seen = new Set()
       const placed = new Set()
-      let unresolved = 0
-      let pendingCount = 0
       const marker = (bookId, code, id) => `${bookId}|${code}|${id}`
       // One bucket per mode: the index sorts every bucket below, so a mode
       // added to the mode list must not leave its bucket undefined.
       const emptyGroups = modes => Object.fromEntries(modes.map(mode => [mode, []]))
-      const push = (book, code, mode, row, artifact = '') => {
-        knownIds.add(row.id)
-        if (artifact !== '') {
-          const artifactKey = `${book.id}|${code}|${artifact}`
+      // The legacy row shape (and its key presence): a title row has no `link`,
+      // a pending row has no `viaLink`.
+      const push = (record, row) => {
+        if (record.artifact !== '') {
+          const artifactKey = `${record.bookId}|${record.code}|${record.artifact}`
           const artifactGroups = byArtifact.get(artifactKey) ?? emptyGroups(ALL_MODES)
-          artifactGroups[mode].push(row)
+          artifactGroups[record.mode].push(row)
           byArtifact.set(artifactKey, artifactGroups)
-          placed.add(marker(book.id, code, row.id))
           return
         }
-        const key = `${book.id}|${code}`
+        const key = `${record.bookId}|${record.code}`
         const groups = byChapter.get(key) ?? emptyGroups(ALL_MODES)
-        groups[mode].push(row)
+        groups[record.mode].push(row)
         byChapter.set(key, groups)
-        placed.add(marker(book.id, code, row.id))
       }
-      for (const id of list.ids) {
-        const summary = list.byId[id]
-        if (summary === undefined) continue
-        if (archivedIds.has(id)) continue
-        if (summary.origin === 'subagent') continue
-        // A session attached to another workspace cannot authorize this library's files.
-        if (typeof summary.cwd === 'string' && summary.cwd !== '' && targetPath !== '' && !sameDirectory(summary.cwd, targetPath)) continue
-        const parsed = parseSessionTitle(summary.title)
-        if (parsed === null) {
-          // Bracket + code but no usable mode is still a near miss the user should see counted.
-          if (typeof summary.title === 'string' && /^[\[【].+?[\s\u3000]+c\d{2,3}[\]】]/i.test(summary.title)) unresolved += 1
-          continue
+      // Title records first, then link, then pending — the order the legacy
+      // index itself processed the sources in. Products never reach this adapter
+      // in P3-1a (index.js passes no `products`); they sort last if ever passed.
+      const order = { title: 0, link: 1, pending: 2, product: 3 }
+      const rows = model.records.filter(record => record.listed === true)
+      rows.sort((left, right) => (order[left.placement] ?? 9) - (order[right.placement] ?? 9))
+      for (const record of rows) {
+        if (placed.has(marker(record.bookId, record.code, record.sessionId))) continue
+        placed.add(marker(record.bookId, record.code, record.sessionId))
+        knownIds.add(record.sessionId)
+        const row = {
+          id: record.sessionId,
+          title: record.title,
+          displayTitle: record.displayTitle,
+          bookTitle: record.bookTitle,
+          chapterTitle: record.chapterTitle,
+          updatedAt: record.updatedAt,
+          running: record.running === true,
+          pending: record.pending === true,
         }
-        if (parsed.mode === null) {
-          unresolved += 1
-          continue
+        if (record.pending === true) {
+          // A created-but-unsent row carried no `viaLink` and no `link`.
+        } else if (record.viaLink === true) {
+          row.viaLink = true
+          row.link = { ...record.link }
+        } else {
+          row.viaLink = false
         }
-        const titled = titleCounts.get(parsed.bookKey) === 1 ? books.find(book => book.title === parsed.bookKey) : undefined
-        const book = byId.get(parsed.bookKey) ?? titled
-        if (book === undefined || !Array.isArray(book.chapters)) {
-          unresolved += 1
-          continue
-        }
-        if (!book.chapters.some(chapter => chapter.code === parsed.code)) {
-          unresolved += 1
-          continue
-        }
-        push(book, parsed.code, parsed.mode, {
-          id,
-          title: typeof summary.title === 'string' ? summary.title : '',
-          displayTitle: typeof summary.displayTitle === 'string' ? summary.displayTitle : '',
-          bookTitle: book.title,
-          chapterTitle: (book.chapters.find(chapter => chapter.code === parsed.code) ?? {}).title ?? '',
-          updatedAt: typeof summary.updatedAt === 'number' ? summary.updatedAt : 0,
-          running: summary.running === true,
-          pending: false,
-          viaLink: false,
-        }, parsed.artifact)
-        seen.add(id)
-      }
-      // Explicit placements: a conversation imported into a chapter, or one that
-      // belongs to several. Its title is left alone, so it may sit under both its
-      // title's chapter and any linked ones — each chapter lists it once.
-      for (const [id, entries] of Object.entries(links ?? {})) {
-        if (!Array.isArray(entries)) continue
-        const summary = list.byId[id]
-        if (summary === undefined || archivedIds.has(id) || summary.origin === 'subagent') continue
-        for (const entry of entries) {
-          if (entry === null || typeof entry !== 'object') continue
-          const book = byId.get(entry.bookId)
-          if (book === undefined || !Array.isArray(book.chapters)) continue
-          const chapter = book.chapters.find(item => item.code === entry.code)
-          if (chapter === undefined) continue
-          if (!ALL_MODES.includes(entry.mode)) continue
-          if (placed.has(marker(book.id, chapter.code, id))) continue
-          push(book, chapter.code, entry.mode, {
-            id,
-            title: typeof summary.title === 'string' ? summary.title : '',
-            displayTitle: typeof summary.displayTitle === 'string' ? summary.displayTitle : '',
-            bookTitle: book.title,
-            chapterTitle: chapter.title ?? '',
-            updatedAt: typeof summary.updatedAt === 'number' ? summary.updatedAt : 0,
-            running: summary.running === true,
-            pending: false,
-            viaLink: true,
-            link: { bookId: book.id, code: chapter.code, mode: entry.mode, artifact: typeof entry.artifact === 'string' ? entry.artifact : '' },
-          }, typeof entry.artifact === 'string' ? entry.artifact : '')
-          seen.add(id)
-        }
-      }
-      // Created but never sent: shown under its chapter with the intended title,
-      // which becomes durable only when the first turn starts.
-      for (const [id, entry] of Object.entries(pending ?? {})) {
-        if (seen.has(id) || archivedIds.has(id)) continue
-        // A pending blank the user already opened is shown by the conversation,
-        // not by the workbench; hiding it avoids a row that looks kept. One
-        // created in this visit stays visible so New always gives feedback.
-        if (!freshIds.has(id) && sessionIsRetained(id)) continue
-        const summary = list.byId[id]
-        if (summary === undefined || summary.blank !== true) continue
-        if (summary.origin === 'subagent') continue
-        if (typeof summary.cwd === 'string' && summary.cwd !== '' && targetPath !== '' && !sameDirectory(summary.cwd, targetPath)) continue
-        const book = byId.get(entry.bookId)
-        if (book === undefined || !Array.isArray(book.chapters)) continue
-        const chapter = book.chapters.find(item => item.code === entry.code)
-        if (chapter === undefined) continue
-        if (!ALL_MODES.includes(entry.mode)) continue
-        push(book, entry.code, entry.mode, {
-          id,
-          title: entry.title,
-          displayTitle: entry.title,
-          bookTitle: book.title,
-          chapterTitle: chapter.title ?? '',
-          updatedAt: typeof entry.createdAt === 'number' ? entry.createdAt : 0,
-          running: false,
-          pending: true,
-        })
-        pendingCount += 1
-        seen.add(id)
+        push(record, row)
       }
       for (const groups of byChapter.values()) {
         for (const mode of ALL_MODES) groups[mode].sort((left, right) => right.updatedAt - left.updatedAt)
       }
-      return { byChapter, byArtifact, knownIds, unresolved, loaded: true, pendingCount }
+      return {
+        byChapter,
+        byArtifact,
+        knownIds,
+        unresolved: model.unresolved,
+        loaded: true,
+        pendingCount: model.pendingCount,
+      }
     }
 
     /**

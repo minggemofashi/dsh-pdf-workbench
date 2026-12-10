@@ -1510,6 +1510,38 @@
 - 用户可见：整页阅读器「新建」区不再有四个会话按钮，只剩「＋ 开始聊天」和「＋ 白纸」；整页阅读器里聊天入口也只剩顶栏这一个（标签条上旧的「聊天」按钮已移除）。点开始聊天会自动分栏并打开聊天，聊天顶部可切「提取 / 答疑 / 习题 / 导读」四类会话（默认答疑），每类的会话与草稿互不干扰；分栏里每个 PDF 的标签条也有「开始聊天」，点了会在另一栏打开聊天，当前 PDF 不动。
 - **CHANGELOG 草稿**：阅读器「新建」区收敛为一个「开始聊天」入口：点它在右侧分栏打开聊天，聊天里可切换提取 / 答疑 / 习题 / 导读四种会话（默认答疑，各自保留会话与草稿）；分栏里每个 PDF 的标签条也有「开始聊天」，点击会在另一栏打开聊天，不打断当前阅读。
 
+## T-20261210-13 · P3-1a SessionRecord 唯一读模型
+
+- 入口（文件 + 函数）：
+  - 新增 `src/client/features/sessions/record.js`：`sessionRecords(input)`（读模型）、`sameDirectory`（从 `sessions/index.js` 原样搬入）。纯 ESM：无 React、无 `window`/`localStorage`；`ALL_MODES` / `parseSessionTitle` 显式 import，`isRetained` / `tierOf` 由调用方注入。
+  - `src/client/features/sessions/index.js`：`buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links)` 签名不变，内部改调 `sessionRecords`（不传 products）；`sameDirectory` 改从 `record.js` import 后继续 `export`，`create.js` / `split/session.js` / `use-workbench.js` 的 import 一行未改。
+  - 新增 `test/session-record.test.mjs`（**41** checks）：内嵌 `8b7cc00` 的旧 `buildSessionIndex` 逐字副本（仅改名 `legacyBuildSessionIndex`）作为 oracle。
+- 原因：P3 切片 spec §2 / §2.2 把「会话归属」收敛成一个读模型；P3-1a 只做「模型 + 旧索引适配」，**返回形状与运行时行为暂不变**（零可见变化），用 parity 测试锁住，后续聊天/会话面板只读 Record。存储不迁（§9-3）。
+- 模型规则（P3 冻结，与 spec §2 一致）：
+  - 身份键 `sessionId|bookId|code|artifact`；同一会话挂多章 = 多条 Record（不是一条会话一条）。
+  - 读优先级 link > pending > title > products。**link 与 title 在 book/code/artifact/mode 上一致时不算冲突，placement 仍记 `title`**——真实创建路径 `create.js` 会同时写标题与同章同 artifact 的 link，若无条件「link 优先」，所有新建会话都会变成 `viaLink` 行；只有不同章 / 不同 artifact / 不同 mode 才按优先级记 placement。
+  - products 只补 artifact + 章：仅当 provenance 自己的 `title` 用 `parseSessionTitle` 解析出**非空产物段**，才允许给已有同 `sessionId/bookId/code`、artifact 为空的 Record 补 artifact（placement 不变）；否则只在 title/link/pending 三源都没有该 (session, book, code) 时生成 `placement:'product'` 的 Record，`listed` 按 archived / subagent / cwd 三者过滤（见下）。普通章节会话也会发布产物，这条守卫防止它被搬进 `byArtifact`、从章列表消失。
+  - 不列出（`listed:false`）但仍生成 Record：`origin==='subagent'`、`archivedIds`、以及**标题分支**的 `cwd` 不匹配（`targetPath` 非空时）；这些一律不计入 `unresolved`。link 分支照旧不看 `cwd`（旧实现的不对称，lead 明确本片不「修」，P3-1b 再议）；**products 分支则按 archived / subagent / cwd 三者都过滤**（spec §2.1：归档只留「来源已失效」证据、不进章节列表），与 link 的旧不对称有意不同。
+  - `tier` 仅 `mode==='qa'`：`tierOf(id)` 命中 `SESSION_TIERS` 优先，否则从标题 `·快答` / `·精读` / `·长文` 回退，否则 `''`。
+  - `loaded:false`（list 非 ready）返回空 records + 旧计数全零，语义同旧实现。
+- 适配器：按旧顺序（title 行 → link → pending）分组，**保留旧 `book|code|id` 去重标记（不含 artifact）**，只排 `byChapter`（`byArtifact` 不排），`knownIds` / `unresolved` / `loaded` / `pendingCount` 逐项与旧实现相同；行字段与**键的存在/缺失**逐字段还原（title 行无 `link`、pending 行无 `viaLink`）。
+- 契约影响：无——locale 键（zh=1494 / en=1492）、localStorage 键（50）、路由（113 / 前缀 2 / endpoints 97）与 `test/arch/snapshot.json` 均未变（快照零 diff，未 `--write`）；未动 Host、存储、`package.json`、`cordis.patch.yml`；无新工具/事件/路由。`sameDirectory` 只是换模块，导出面与行为不变。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node test\session-record.test.mjs` → 0（**41** checks：parity 深度相等 + 行形状/键存在 + loaded 语义 + 四优先级 + 多章身份 + products 两条 + archived/subagent/cwd 的 provenance-only `listed:false` + tier 三级回退 + `sameDirectory` 再导出）。
+  - `node scripts\build-client.mjs --out client.js` → 0（**1834.1 KB**；HEAD 1823.9 KB）；隔一次再跑 sha256 不变（`9C444BC7…`）；`node --check client.js` / `index.js` / `src\host\*.js` + `src\host\routes\*.js` → 0。
+  - `node test\session-artifact.test.mjs` → 0（8）；`session-modes` → 0（4）；`artifact-source-session` → 0（15）；`chat-pane` → 0（144）；`client-modules` → 0（9）；`client-build` → 0（16）。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 source=modules prefix=2 zh=1494 en=1492 localStorage=50 endpoints=97`，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node test\shelf-tree.test.mjs` → 0（68）；`node test\stores.test.mjs` → 0（109）。
+  - 全套 `test/*.test.mjs` **74** 个文件：仅 `test\prefix-confirm.test.mjs` 既有陈旧红（基线 73 个文件同样只有它红），其余全 0。
+- 风险 / 未覆盖：
+  - **零可见变化只覆盖旧索引路径**：所有 UI 仍读 `buildSessionIndex`；本片没有把 products 接进来（`index.js` 不传），也没有改 `use-workbench` / 聊天面板 / 任何 UI。
+  - **已知语义差（不进 parity fixture，P3-1b 拍板）**：同一 `(session, book, code, artifact)` 上 title 与 link 的 **mode 不同**时，Record 按 link 优先，适配器输出 `viaLink` 行；旧索引因 title 先占标记而输出 title 行。同章不同 artifact 的冲突由适配器按旧标记吃掉、不会多出行。真实创建路径两者一致，当前数据不触发；本片不为它放宽 parity 测试。
+  - products 未接线：只用单测覆盖「补 artifact」「provenance-only」两类；provenance-only Record 的 `listed` 按 archived / `origin==='subagent'` / `cwd` 过滤（三者只留「来源已失效」证据、不进章节列表），P3-1b 接 `products.json` 时按此口径。
+  - `cwd` 只影响 title / pending / products 分支；link 的旧不对称保留（不看 cwd），products 与 link 有意不同——这是 spec §2.1 的「归档不列」口径，不是漏改。
+  - 未真机验证（无 UI 变化；`client.js` 需重启 DSH 才装载，本片不承诺 HMR）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯客户端内部读模型，无数据/存储迁移，旧行为随 revert 直接恢复。
+- 用户可见：无变化——章节页会话列表、产物分组、来源会话与「已建未发」行都和之前一样。
+- **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：会话归属收敛为 `SessionRecord` 读模型，旧会话索引改为它的适配器，界面行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
