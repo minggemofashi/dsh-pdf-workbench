@@ -15,7 +15,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
+import { beginPrefixBuild, CHAPTER_SESSIONS_FORMAT, endPrefixBuild, isPrefixBuilding, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 import { chapterPrefixQuery, readChapterPrefix } from '../src/client/features/chat/prefix.js'
@@ -124,13 +124,14 @@ ok('the chapter routes gain one GET status route',
 const missing = await call('GET')
 ok('no sessions.json: 200 ok', missing.statusCode === 200 && missing.json.ok === true, missing.json)
 ok('no sessions.json: prefix is missing', missing.json.prefix === 'missing', missing.json)
+ok('no sessions.json: nothing is being built', missing.json.building === false, missing.json)
 ok('no sessions.json: base is null', missing.json.base === null, missing.json)
 ok('no sessions.json: branches is empty', JSON.stringify(missing.json.branches) === '{}', missing.json.branches)
 ok('no sessions.json: OCR is missing', missing.json.ocr.state === 'missing'
   && missing.json.ocr.done === 0 && missing.json.ocr.total === 0, missing.json.ocr)
 ok('a text chapter is not a scan', missing.json.scan === false, missing.json.scan)
 ok('the response carries only the agreed fields',
-  JSON.stringify(Object.keys(missing.json).sort()) === JSON.stringify(['base', 'branches', 'ocr', 'ok', 'prefix', 'scan'])
+  JSON.stringify(Object.keys(missing.json).sort()) === JSON.stringify(['base', 'branches', 'building', 'ocr', 'ok', 'prefix', 'scan'])
   && JSON.stringify(Object.keys(missing.json.ocr).sort()) === JSON.stringify(['done', 'state', 'total']),
   Object.keys(missing.json))
 const cacheText = await readFile(join(libraryDir, '.pdfdesk', 'cache', 'book1', 'c01', 'text.md'), 'utf8').catch(() => '')
@@ -212,7 +213,55 @@ const missingFile = await call('GET', route, 'nope', 'c01')
 ok('an unknown chapter PDF is a 404 missing-file',
   missingFile.statusCode === 404 && missingFile.json.error.code === 'missing-file', missingFile.json)
 
-/* -------------------------------------------------- 8. the client query -- */
+/* -------------------------------------- 8. the in-memory build tracker -- */
+// P3-2e: while the Host builds a prefix, sessions.json does not exist yet. A
+// client that leaves the page and comes back reads this flag instead of
+// "missing". The tracker is process memory: never written, gone on restart.
+beginPrefixBuild('book1', 'c01')
+const sessionsBefore = await readFile(join(libraryDir, '.pdfdesk', 'cache', 'book1', 'c01', 'sessions.json'), 'utf8').catch(() => null)
+const building = await call('GET')
+ok('a chapter the Host is building reports building:true', building.json.building === true, building.json)
+ok('building changes neither the prefix verdict nor the base',
+  building.json.prefix === 'stale' && building.json.base !== null && building.json.base.id === 'session-base', building.json)
+const sessionsAfter = await readFile(join(libraryDir, '.pdfdesk', 'cache', 'book1', 'c01', 'sessions.json'), 'utf8').catch(() => null)
+ok('the build tracker is never written into sessions.json',
+  sessionsBefore !== null && sessionsBefore === sessionsAfter, [sessionsBefore, sessionsAfter])
+endPrefixBuild('book1', 'c01')
+ok('after the build ends, building is false', (await call('GET')).json.building === false)
+beginPrefixBuild('book1', 'c01')
+beginPrefixBuild('book1', 'c01')
+endPrefixBuild('book1', 'c01')
+ok('two overlapping builds: one end still reports building',
+  (await call('GET')).json.building === true)
+endPrefixBuild('book1', 'c01')
+ok('the second end reports not building', (await call('GET')).json.building === false)
+ok('an unknown chapter is not building', isPrefixBuilding('book1', 'c99') === false)
+ok('empty or non-string ids are safe and untracked',
+  isPrefixBuilding('', 'c01') === false && isPrefixBuilding('book1', '') === false
+  && isPrefixBuilding(null, undefined) === false)
+beginPrefixBuild(null, undefined)
+endPrefixBuild(null, undefined)
+ok('garbage ids never begin a build', (await call('GET')).json.building === false)
+
+// P3-2e follow-up: the flag must cover text extraction, which is the window
+// boss reproduces (click then leave at once). In the base-session route the
+// begin therefore sits after `stat` (the PDF exists) and before the extractor.
+const routeSource = await readFile(new URL('../src/host/routes/chapter.js', import.meta.url), 'utf8')
+const baseRouteAt = routeSource.indexOf('path: `${PREFIX}/base-session`')
+const prefixRouteAt = routeSource.indexOf('path: `${PREFIX}/chapter-prefix`')
+const baseSessionBlock = baseRouteAt >= 0 && prefixRouteAt > baseRouteAt
+  ? routeSource.slice(baseRouteAt, prefixRouteAt)
+  : ''
+const statAt = baseSessionBlock.indexOf('await stat(source)')
+const beginAt = baseSessionBlock.indexOf('beginPrefixBuild(book, code)')
+const extractAt = baseSessionBlock.indexOf('prepareChapterText(')
+ok('the build tracker starts after the PDF stat and before text extraction',
+  baseSessionBlock !== '' && statAt >= 0 && beginAt > statAt && extractAt >= 0 && beginAt < extractAt,
+  { statAt, beginAt, extractAt })
+ok('the base-session route begins the tracker exactly once',
+  (baseSessionBlock.match(/beginPrefixBuild\(book, code\)/gu) || []).length === 1)
+
+/* -------------------------------------------------- 9. the client query -- */
 ok('the query encodes the book and lowercases the code',
   chapterPrefixQuery('数学 书', 'C01') === 'chapter-prefix?book=%E6%95%B0%E5%AD%A6%20%E4%B9%A6&code=c01',
   chapterPrefixQuery('数学 书', 'C01'))
@@ -246,6 +295,9 @@ try {
   globalThis.fetch = realFetch
 }
 
+// Leave the process-wide tracker clean for any later test in this process.
+endPrefixBuild('book1', 'c01')
+endPrefixBuild('book1', 'c02')
 await rm(libraryDir, { recursive: true, force: true })
 console.log(`\n${checks - failures}/${checks} checks passed`)
 process.exit(failures === 0 ? 0 : 1)

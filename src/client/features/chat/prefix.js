@@ -41,11 +41,12 @@ import { request } from '../../shared/api.js'
      * @param {string} code - chapter code (`c01`).
      * @returns {Promise<{ ok: true,
      *   prefix: 'ready' | 'missing' | 'stale',
+     *   building: boolean,
      *   scan: boolean,
      *   base: { id: string } | null,
      *   branches: Record<string, string>,
      *   ocr: { state: 'done' | 'running' | 'missing' | 'error', done: number, total: number }
-     * }>} the status payload.
+     * }>} the status payload (`building` is the Host's in-memory build flag).
      */
     function readChapterPrefix(book, code) {
       return request('GET', chapterPrefixQuery(book, code))
@@ -105,8 +106,13 @@ import { request } from '../../shared/api.js'
      * creation is single-flight through a ref (the four slots share one prefix
      * and one branch per slot, so four concurrent POSTs must not happen) and
      * never writes a conversation: the fixed placeholder stays UI state.
+     *
+     * A build outlives this hook: leaving the page and coming back remounts it
+     * with no local `building`, so the returned flag also merges the Host's
+     * additive `building` from the status read, and a chapter the Host reports
+     * as building is polled (read-only, every 1.5 s, quietly) until it flips.
      * @param {{ bookId?: string, code?: string, onCreate?: Function, onCreated?: Function }} props - chapter and callbacks.
-     * @returns {{ status: object|null, loading: boolean, building: boolean, failure: object|null, create: Function, reload: Function }} the state.
+     * @returns {{ status: object|null, loading: boolean, building: boolean, failure: object|null, create: Function, reload: Function }} the state; `building` is local or Host-reported, `reload(quiet)` skips the loading flag.
      */
     function useChatPrefix(props) {
       const options = props !== null && typeof props === 'object' ? props : {}
@@ -116,20 +122,27 @@ import { request } from '../../shared/api.js'
       const onCreated = options.onCreated
       const [status, setStatus] = useState(null)
       const [loading, setLoading] = useState(true)
-      const [building, setBuilding] = useState(false)
+      const [localBuilding, setLocalBuilding] = useState(false)
       const [failure, setFailure] = useState(null)
       const alive = useRef(true)
       const busy = useRef(false)
       const generation = useRef(0)
+      // The Host keeps building even when this pane unmounts (the POST is the
+      // page's, not the pane's). Its status read says so, so an in-flight build
+      // started elsewhere/earlier still disables the button after a remount.
+      const remoteBuilding = status !== null && typeof status === 'object' && status.building === true
+      const building = localBuilding || remoteBuilding
 
       /**
        * Re-read the chapter status. Resolves when the payload (or its failure)
        * has been applied, so `create` can keep the button busy until the new
        * phase is visible. Stale reads (another chapter, another reload) are
        * dropped by generation, and unmounted hooks by `alive`.
+       * @param {boolean} [quiet] - true for the build poll: do not set `loading`,
+       *   so the action button does not flash while waiting for the Host.
        * @returns {Promise<void>} completion.
        */
-      const reload = useCallback(() => {
+      const reload = useCallback(quiet => {
         const run = generation.current + 1
         generation.current = run
         if (bookId === '' || code === '') {
@@ -137,7 +150,7 @@ import { request } from '../../shared/api.js'
           setLoading(false)
           return Promise.resolve()
         }
-        setLoading(true)
+        if (quiet !== true) setLoading(true)
         return readChapterPrefix(bookId, code)
           .then(payload => {
             if (generation.current !== run || !alive.current) return
@@ -169,6 +182,23 @@ import { request } from '../../shared/api.js'
         }
       }, [reload])
 
+      // A build started before this pane mounted keeps running in the Host;
+      // poll the read-only status until `building` flips (ready on success,
+      // missing/stale after a failure), so a page switch no longer pins the
+      // pane on 新建前缀与 OCR. The poll is quiet: no loading flash, and it
+      // stops by itself once the response says the Host is done. Skipped where
+      // there is no browser window (plain Node tests).
+      useEffect(() => {
+        if (remoteBuilding !== true) return undefined
+        if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return undefined
+        const timer = window.setInterval(() => {
+          void reload(true)
+        }, 1500)
+        return () => {
+          window.clearInterval(timer)
+        }
+      }, [remoteBuilding, reload])
+
       /**
        * Build the prefix (+ OCR on a scan) or, on a ready chapter, the current
        * slot's branch. `kind` is `prefix` for the button that builds both, or
@@ -184,7 +214,7 @@ import { request } from '../../shared/api.js'
         if (typeof onCreate !== 'function') return ''
         busy.current = true
         setFailure(null)
-        setBuilding(true)
+        setLocalBuilding(true)
         const failureKind = kind === 'session' ? 'session' : 'prefix'
         try {
           const sessionId = await onCreate(bookId, code, mode)
@@ -202,7 +232,7 @@ import { request } from '../../shared/api.js'
           return ''
         } finally {
           busy.current = false
-          if (alive.current) setBuilding(false)
+          if (alive.current) setLocalBuilding(false)
         }
       }, [bookId, code, onCreate, onCreated, reload])
 

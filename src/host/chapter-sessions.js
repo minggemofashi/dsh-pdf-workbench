@@ -23,6 +23,70 @@ export const SESSION_MODES = ['general', 'extract', 'qa', 'exercise', 'guide']
 export const CHAPTER_SESSIONS_FORMAT = 3
 
 /**
+ * Chapters whose shared prefix a request in this Host process is building right
+ * now, keyed `${book}|${code}`. Only the current Host process, lost on crash
+ * (仅当前 Host 进程，崩溃即丢): this is the liveness of an in-flight request,
+ * not chapter data, so it is never written to `sessions.json` (or anywhere
+ * else) and a restart simply starts from "not building".
+ * @type {Map<string, number>}
+ */
+const prefixBuilds = new Map()
+
+/**
+ * @param {*} book - book id.
+ * @param {*} code - chapter code.
+ * @returns {string} the tracker key, or '' when the pair cannot be tracked.
+ */
+function prefixBuildKey(book, code) {
+  if (typeof book !== 'string' || book === '') return ''
+  if (typeof code !== 'string' || code === '') return ''
+  return `${book}|${code}`
+}
+
+/**
+ * Note that this Host process started building one chapter's shared prefix.
+ * Only the current Host process, lost on crash: never persisted. Repeated
+ * calls nest, so two concurrent requests for one chapter read as building
+ * until both stop.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {void}
+ */
+export function beginPrefixBuild(book, code) {
+  const key = prefixBuildKey(book, code)
+  if (key === '') return
+  prefixBuilds.set(key, (prefixBuilds.get(key) ?? 0) + 1)
+}
+
+/**
+ * Note that one build attempt for this chapter stopped (success, failure or an
+ * early return). Only the current Host process, lost on crash: never
+ * persisted. An unusable pair or a key nobody began is a no-op.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {void}
+ */
+export function endPrefixBuild(book, code) {
+  const key = prefixBuildKey(book, code)
+  if (key === '') return
+  const count = prefixBuilds.get(key) ?? 0
+  if (count <= 1) prefixBuilds.delete(key)
+  else prefixBuilds.set(key, count - 1)
+}
+
+/**
+ * Whether this Host process is building this chapter's shared prefix right
+ * now. Only the current Host process, lost on crash: a restart answers false.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {boolean} true while at least one request is building it.
+ */
+export function isPrefixBuilding(book, code) {
+  const key = prefixBuildKey(book, code)
+  return key !== '' && (prefixBuilds.get(key) ?? 0) > 0
+}
+
+/**
  * Where one chapter's session map lives.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.

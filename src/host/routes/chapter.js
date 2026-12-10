@@ -14,7 +14,7 @@ import { basename, join } from 'node:path'
 import { readArtifact, resolveChapter } from '../artifacts.js'
 import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
-import { chapterSessionsStale, readChapterSessions } from '../chapter-sessions.js'
+import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
 import { prepareChapterText } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { loadOcr } from '../ocr.js'
@@ -213,6 +213,10 @@ export function createChapterRoutes(context) {
         let book = ''
         let code = ''
         let mode = ''
+        // Whether this request started the in-memory build tracker. Declared
+        // outside the try so `finally` can clean up on every exit after begin
+        // while the 405/400/404 returns before it stay untracked.
+        let prefixBuilding = false
         try {
           const body = await readJson(request)
           book = typeof body.book === 'string' ? body.book : ''
@@ -236,6 +240,13 @@ export function createChapterRoutes(context) {
             return
           }
           const info = await stat(source)
+          // The PDF exists now. Start the in-memory flag before the slow
+          // extraction: a client that clicks 新建前缀与 OCR and leaves at once
+          // must read "building" from GET chapter-prefix for the whole build,
+          // not just for the hidden base turn. The 405/400/404 returns above
+          // never begin; every later return/throw is ended by `finally`.
+          beginPrefixBuild(book, code)
+          prefixBuilding = true
           const text = await prepareChapterText({
             script: join(config.toolsDir, 'pdf_text.py'),
             source,
@@ -378,6 +389,10 @@ export function createChapterRoutes(context) {
           } else {
             fail(response, 500, 'base-session-failed', String(error && error.message ? error.message : error))
           }
+        } finally {
+          // Any exit after `beginPrefixBuild` (sent response, early return,
+          // thrown build) stops the tracker; before it the flag is false.
+          if (prefixBuilding) endPrefixBuild(book, code)
         }
         return
       },
@@ -457,6 +472,10 @@ export function createChapterRoutes(context) {
           sendJson(response, 200, {
             ok: true,
             prefix,
+            // Additive liveness flag: true only while this Host process is
+            // building the prefix (a remounted client polls this). It is not
+            // stored and says nothing about a build from an earlier process.
+            building: isPrefixBuilding(book, code),
             scan,
             base: storedBase === null ? null : { id: storedBase.id },
             branches,

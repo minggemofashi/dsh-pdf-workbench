@@ -1742,6 +1742,44 @@
 - 用户可见：在聊天面板里新建会话后，会话列表立刻显示正确的工作台标题（书名 + 章 + 模式），不再是 Host 的默认标题「数学文件拆分稿」。
 - **CHANGELOG 草稿**：聊天里新建的会话立即显示正确标题，不再先显示「数学文件拆分稿」或「还没有对话」。
 
+## T-20261210-20 · P3-2e 建前缀期间切页不再误判
+
+- 现象（boss 手测 P3-2c）：聊天里点「新建前缀与 OCR」后，Host 正在建 base（`POST /pdfdesk/base-session` 阻塞建前缀）；此时切到书库/设置再回来，聊天占位变回「本章还没有共享前缀…」+「新建前缀与 OCR」，好像从没开始建；建完后也不会自己变 ready，要再切一次页。
+- 根因：
+  - `sessions.json` 只在 base/branch 成功结束时才写；「正在建」的事实只存在于那个被阻塞的 POST 里。切页后 ChatPane 重挂、`useChatPrefix` 重新 GET `chapter-prefix`，此时 manifest 还不存在 → `prefix:'missing'` → UI 按「没有前缀」渲染，与 Host 仍在建的事实不符。
+  - `useChatPrefix` 只在 mount / 创建成功时读一次状态；Host 建完后没有任何东西触发再读，所以不会自动变 ready。
+- 入口（文件 + 函数）：
+  - `src/host/chapter-sessions.js`：新增进程内构建跟踪 `Map`（key `${book}|${code}`，值计数）与三个导出，JSDoc 写明「仅当前 Host 进程、不落盘、崩溃即丢」：`beginPrefixBuild(book, code)`（计数 +1）、`endPrefixBuild(book, code)`（-1，到 0 删除；未开始的 key / 空 key 是 no-op）、`isPrefixBuilding(book, code)`（计数 >0）。book/code 非字符串或空时安全返回。
+  - `src/host/routes/chapter.js`：
+    - `POST /pdfdesk/base-session`：在 `chapterPdf` 的 404 检查与 `await stat(source)` 之后、`prepareChapterText(...)` 之前 `beginPrefixBuild(book, code)`（`prefixBuilding` 标记置真）——这样首次文本提取 / 扫描判定（点完立刻切页的复现场景）也已被计为 building；外层 `try/catch` 尾部加 `finally`，任何 return/throw 后 `endPrefixBuild(book, code)`（含 `prepareChapterText` 的 422 no-text、pending/session/archive 的 503）。405/400/404 早退在 begin 之前，不计数；原有 catch 的错误响应与 `base-session-errors.log` 日志逐行未改。
+    - `GET /pdfdesk/chapter-prefix`：200 响应新增 additive `building: isPrefixBuilding(book, code)`，其余字段与 OCR 优先级不变；不读不写 `sessions.json`，不新增文件。
+  - `src/client/features/chat/prefix.js`：
+    - `useChatPrefix` 的本地状态改名 `localBuilding`；对外 `building = localBuilding || (status !== null && typeof status === 'object' && status.building === true)`——切页重挂后由 Host 的 additive 旗标接上。
+    - `reload` 增加可选 `quiet`：`quiet === true` 时不置 `loading`（轮询期间操作按钮不闪 loading）；初始 mount / 显式重试仍非 quiet。
+    - 新增 effect：`remoteBuilding === true` 时 `window.setInterval(() => { void reload(true) }, 1500)`；`status.building` 变 false 自动 cleanup 清定时器；无 `window`（纯 Node 测试）直接跳过。单飞 `busy`、generation/alive 守卫、失败 kind 语义均未改。
+  - 测试：`test/chapter-prefix.test.mjs` 36 → **48 checks**（正常响应 `building:false`；begin 后 GET `building:true` 且 prefix/base 不变；不写 `sessions.json`；end 后 false；重复 begin/end 计数；未知 key；空/非字符串安全；垃圾 key 不 begin；响应字段清单加 `building`；测试结束清理 tracker；2 条源码断言钉住 base-session 块内 `beginPrefixBuild` 在 `await stat(source)` 之后、`prepareChapterText` 之前且只调一次）；`test/chat-prefix.test.mjs` 37 → **43 checks**（源码断言：合并 local+remote、`quiet` 跳过 loading、1.5s interval 调 `reload(true)`、只在 building 时挂、cleanup、无 window 跳过、初始 mount 非 quiet）。`test/chat-pane.test.mjs` 既有「`disabled: prefix.building === true`」静态断言未放宽、未改。
+- 行为（用户可见）：
+  - 建立前缀期间切到书库/设置再回来：占位仍是「正在建立前缀…」，按钮保持禁用，不再退回「新建前缀与 OCR」，也不会误点一次重新开始。
+  - Host 建完后 1.5s 内自动变 ready（当前模式已有会话则直接可发；没有则该槽显示「新建<模式>会话」），无需再切页。
+  - 建立失败：Host 的 `finally` 结束计数，轮询看到 `building:false` 自动停；UI 回到「本章还没有共享前缀…」可再点「新建前缀与 OCR」（与之前一致；失败原因仍只显示在发起构建的那个 pane 里，重挂后不保留）。
+  - 扫描件在 building 期间仍显示 OCR 行；文本层章节不显示。
+- 契约影响：无 locale 键、无 localStorage/存储键、无新路由/端点/跨包事件；`arch-snapshot` 零 diff（`routes=114 source=modules prefix=2 zh=1501 en=1499 localStorage=50 endpoints=97`）。对状态接口是 **additive** 字段 `building:boolean`，旧客户端不读即无影响；`sessions.json` 结构与写入时机未变，begin/end 只动进程内 `Map`。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`Get-ChildItem src\host\*.js, src\host\routes\*.js | ForEach-Object { node --check $_.FullName }` → 0（83 个文件）。
+  - `node test\chapter-prefix.test.mjs` → 0（**48/48**）；`node test\chat-prefix.test.mjs` → 0（**43**）；`node test\chat-pane.test.mjs` → 0（198）；`node test\chat-create-inline.test.mjs` → 0（9）；`node test\session-record.test.mjs` → 0（50）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）；`node test\shelf-tree.test.mjs` → 0（68）；`node test\stores.test.mjs` → 0（109）。
+  - `node scripts\arch-snapshot.mjs` → 0（零 diff，未 `--write`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - 全套 `test/*.test.mjs` **77** 个文件：**76 个 0 + 1 个既有红** `test\prefix-confirm.test.mjs`（12 checks / 1 fail `the client forwards the token total to the modal`，与改动前逐字一致；本片未碰该文件）。
+  - `node scripts\build-client.mjs --out client.js` → 0（1,891,515 → **1,892,127 B**（1847.8 KB），+612 B）；连跑两次 sha256 一致 `71E3C881CA37E9E02385D853D092F976AF6F61A7E0BBB44E55E2F6EE910B038C`。
+- 风险 / 未覆盖：
+  - **进程内计数**：只反映当前 Host 进程。Host 重启/崩溃后计数自然消失，`building` 回到 false——这是有意的（不落盘，避免重启后永远「正在建立」），代价是看不到「上一个进程没建完」的历史。
+  - **begin 的窗口只剩 stat 一瞬**：`beginPrefixBuild` 现在位于 `chapterPdf` 404 检查与 `await stat(source)` 之后、`prepareChapterText(...)` 之前，所以首次文本提取 / 扫描判定（点完立刻切页的复现场景）几秒内已经报 building；点完立刻切页只剩「stat 前后」一瞬的窗口，几乎不可复现。更早的 405/400/404 早退仍不 begin（坏请求不显示正在建）。若 stat 本身失败则未 begin，按 500 报错，符合「PDF 确认存在才计数」。
+  - 理论上在 stat 一瞬的窗口内再点一次：Host 会再进入一次 POST（客户端的单飞只在同一个 hook 内，重挂后是新的 hook）。并发时 `ensureBaseSession` 只能按已落盘的 manifest 复用，两个并发请求可能各建一个 base、重复花前缀 token；串行时第二次会复用。本片未加 Host 侧并发互斥（超出范围），窗口已缩到 stat 一瞬，列为已知边界。
+  - 轮询每 1.5s 一次 GET `chapter-prefix`（只读；首次仍可能补写派生 `text.md` 缓存），期间多出少量请求；Host 建完即停。状态 GET 失败会记 `failure.kind='status'` 并继续轮询，恢复后自动清掉。
+  - **建分支也计入**：已 ready 的章节点「新建<模式>会话」时 `ensureBranchSession` 也在计数内；若此时切页再回来，会短暂显示「正在建立前缀…」而不是「新建<模式>会话」，分支建完即恢复 ready。文案没有为此新增特例（沿用同一 building 态）。
+  - **未真机验证**（`client.js` 需重启 DSH；本片不承诺 HMR）。手测路径：点「新建前缀与 OCR」→ 立刻切书库 → 等 2–3s → 切回聊天，应显示「正在建立前缀…」且按钮禁用；建完后不切页也应自动变 ready。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 Host 内存跟踪 + additive 响应字段 + 客户端轮询，无数据/存储迁移、无新键、无 locale、无路由。
+- **CHANGELOG 草稿**：建立共享前缀时切到其它页面再回来，仍会显示正在建立并继续等待；前缀建好后不用再切页，聊天会自动变为可用。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

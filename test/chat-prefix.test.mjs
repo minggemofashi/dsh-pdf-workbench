@@ -104,6 +104,25 @@ ok('the build-failure copy keeps the {message} placeholder',
   zh.chatPrefixFailed.includes('{message}') && en.chatPrefixFailed.includes('{message}'),
   [zh.chatPrefixFailed, en.chatPrefixFailed])
 
+// P3-2e: a build keeps running in the Host while the pane is unmounted, so a
+// remount must merge the Host's additive flag and poll the status read-only
+// until it flips. The local flag still covers the pane that started it.
+ok('the hook keeps a local build flag and merges the Host-reported one',
+  /\[localBuilding, setLocalBuilding\] = useState\(false\)/u.test(source)
+  && /const remoteBuilding = status !== null && typeof status === 'object' && status\.building === true/u.test(source)
+  && /const building = localBuilding \|\| remoteBuilding/u.test(source))
+ok('a quiet reload skips the loading flag (the poll must not flash the button)',
+  /if \(quiet !== true\) setLoading\(true\)/u.test(source))
+ok('a chapter the Host reports as building is polled every 1.5s',
+  /window\.setInterval\(\(\) => \{\s*void reload\(true\)\s*\}, 1500\)/u.test(source))
+ok('the poll only runs while the Host is building and stops when it flips',
+  /if \(remoteBuilding !== true\) return undefined/u.test(source)
+  && /useEffect\(\(\) => \{[\s\S]{0,900}\}, \[remoteBuilding, reload\]\)/u.test(source))
+ok('the poll clears its timer and is skipped without a browser window',
+  /window\.clearInterval\(timer\)/u.test(source)
+  && /typeof window === 'undefined'/u.test(source))
+ok('the initial mount still reads non-quiet', /alive\.current = true\s*reload\(\)/u.test(source))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`CHAT PREFIX FAILED (${failures})`)
