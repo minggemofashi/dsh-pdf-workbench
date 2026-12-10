@@ -3430,6 +3430,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                   bookId: reader.bookId,
                   code: reader.code,
                   page,
+                  // The same document key the store uses: a product or translated
+                  // page must not paint the chapter's neighbour-page ink.
+                  document: documentKey,
                   rev: remoteAnnotRev + inkRev,
                 }),
                 overlayPage: inkPage,

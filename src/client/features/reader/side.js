@@ -73,8 +73,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      * A split pane (P1.3) mounts the same viewer with `props.pane` instead of a
      * host tab: it names its own document (chapter, translated or produced PDF),
      * keeps its page and zoom to itself, and never publishes them to the
-     * chapter's shared view. A produced PDF is read-only here; product ink
-     * arrives with P2 2.2.
+     * chapter's shared view. A produced PDF draws and keeps notes here under its
+     * own `doc:<file name>` key, the same key the 100% reader uses; its
+     * questions and translation wait for P3's session choice (boss 2026-12-10
+     * 10:0x).
      * @param {{ useTabInfo: Function, pane?: object }} props - the slot's tab information hook, or the pane's document.
      * @returns {import('react').ReactElement} the preview.
      */
@@ -97,9 +99,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const paneName = paneMode && typeof pane.name === 'string' ? pane.name : ''
       const paneVariant = paneMode && pane.variant === 'translated' ? 'translated' : ''
       const paneKey = paneMode ? `${paneName}|${paneVariant}` : ''
-      // A produced PDF is a document of its own and stays view-only: product ink
-      // is parked (boss 23:5x), so it draws no marks, opens no drawing tools and
-      // greys its whole rail.
+      // A produced PDF is a document of its own: it draws and keeps notes under
+      // its own `doc:<file name>` key, the same key the 100% reader uses. Its
+      // questions and translation are product-scope features that wait for P3's
+      // session choice (boss 2026-12-10 10:0x), so this guard now closes only
+      // those doors, not the ink.
       const paneReadOnly = paneMode && paneName !== ''
       // Keyboard shortcuts belong to the focused pane only; two viewers must not
       // both answer Ctrl+Z or Delete.
@@ -330,9 +334,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const sideRailTool = (id, labelKey, path, disabled) => h(KitButton, {
         type: 'button',
         className: 'md-rail-btn',
-        // A produced PDF has no ink (P2 2.2 parked, boss 23:5x): its whole rail
-        // stays grey instead of offering tools that cannot draw.
-        disabled: disabled === true || paneReadOnly,
+        // A produced PDF may draw its own notes here (boss 2026-12-10 10:0x):
+        // only the product-scope doors (questions, translation boxes) stay grey
+        // until P3's session choice lands.
+        disabled: disabled === true || (paneReadOnly && (id === 'question' || id === 'mask')),
         'aria-pressed': tool === id ? 'true' : 'false',
         title: format(labelKey),
         'aria-label': format(labelKey),
@@ -905,9 +910,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         }
       }
       const toggleTool = name => {
-        // A read-only product pane has no marks to draw on: its pages are the
-        // file's own and product ink arrives with P2 2.2.
-        if (paneReadOnly) return
+        // A produced PDF draws its own notes here (boss 2026-12-10 10:0x). Its
+        // questions and translation boxes stay product scope and wait for P3's
+        // session choice.
+        if (paneReadOnly && (name === 'question' || name === 'mask')) return
         setTool(current => (current === name ? '' : name))
       }
       useEffect(() => {
@@ -1600,7 +1606,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
       // The chapter's question marks: loaded here, saved here, shared with the
       // reader through the chapter's view link. A produced PDF has no chapter
-      // questions (T-16): a read-only product pane loads none.
+      // questions (T-16): a product pane loads none, and its questions wait for
+      // P3's session choice.
       useEffect(() => {
         if (paneReadOnly) return undefined
         let cancelled = false
@@ -2102,20 +2109,25 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               // A pinned sheet must be reachable from this column too: the card
               // is the door to the editor, and the reader may show the preview
               // while the main pane is elsewhere.
-              // A read-only product pane draws no chapter marks: its pages are
-              // the file's own, and chapter ink belongs to the chapter's pages.
-              children: paneReadOnly ? [] : [masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
+              // A produced PDF draws and keeps its own notes here, under its own
+              // document key. Its questions stay empty: the load door above never
+              // opened for a product pane, so `questionLayer` has no items to
+              // paint on its pages.
+              children: [masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
               // Continuous mode has no single page box: the same layers ride on
               // the page being read, so drawing and boxes work there too.
-              overlay: paneReadOnly ? [] : [sideBounds, masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
+              overlay: [sideBounds, masksLayer, annotLayer, editLayer, questionLayer].filter(Boolean),
               overlayPage: displayPage,
               // Neighbour pages carry their own committed marks, exactly like
               // the reader, so panning the preview shows the same plane.
-              overlayFor: paneReadOnly ? undefined : page => h(StaticInk, {
+              overlayFor: page => h(StaticInk, {
                 key: `side-ink-${page}`,
                 bookId,
                 code,
                 page,
+                // The same document key the store uses: a product or translated
+                // page must not paint the chapter's neighbour-page ink.
+                document: inkDocument,
                 rev: annotRev + inkRev,
               }),
             })
@@ -2269,7 +2281,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly,
             'aria-pressed': tool === 'select' ? 'true' : 'false',
             title: format('annotSelect'),
             'aria-label': format('annotSelect'),
@@ -2286,7 +2297,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly,
             'aria-pressed': tool === 'pen' ? 'true' : 'false',
             title: format('annotHint'),
             'aria-label': format('annotPen'),
@@ -2295,7 +2305,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly,
             'aria-pressed': tool === 'erase' ? 'true' : 'false',
             title: format('annotEraseHint'),
             'aria-label': format('annotErase'),
@@ -2304,7 +2313,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly,
             'aria-pressed': tool === 'text' ? 'true' : 'false',
             title: format('annotTextHint'),
             'aria-label': format('annotText'),
@@ -2364,7 +2372,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly || undoCount === 0,
+            disabled: undoCount === 0,
             title: format('undoHint'),
             'aria-label': format('undo'),
             onClick: () => undoOne(),
@@ -2372,7 +2380,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly || redoCount === 0,
+            disabled: redoCount === 0,
             title: format('redoHint'),
             'aria-label': format('redo'),
             onClick: () => redoOne(),
@@ -2436,13 +2444,13 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
-              disabled: paneReadOnly || undoCount === 0,
+              disabled: undoCount === 0,
               title: format('undoHint'), 'aria-label': format('undo'),
               onClick: () => undoOne(),
             }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
-              disabled: paneReadOnly || redoCount === 0,
+              disabled: redoCount === 0,
               title: format('redoHint'), 'aria-label': format('redo'),
               onClick: () => redoOne(),
             }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3'))

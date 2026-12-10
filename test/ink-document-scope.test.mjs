@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 
 import { TRANSLATED_DOCUMENT, createAnnotationStore } from '../src/client/features/ink/state.js'
+import { StaticInk } from '../src/client/features/ink/marks.js'
 
 let checks = 0
 let failures = 0
@@ -52,6 +53,23 @@ ok('the product history key carries the document name',
   product.historyKeyOf(5) === 'pdfdesk:history:book:c18:5:doc:Homework 11 解答.pdf',
   product.historyKeyOf(5))
 
+// The 100% reader and a split pane name the same produced PDF by its file, and
+// the origin ('reader' / 'side') never enters the key: a note made in one view
+// is the same note in the other, with no new key and no migration.
+const paneProduct = createAnnotationStore('book', 'c18', 'side', 'Homework 11 解答.pdf')
+ok('the reader and a split pane key the same product ink',
+  paneProduct.storageKey('annots', 5) === product.storageKey('annots', 5)
+  && paneProduct.storageKey('masks', 5) === product.storageKey('masks', 5)
+  && paneProduct.historyKeyOf(5) === product.historyKeyOf(5)
+  && paneProduct.storageKey('annots', 5) === 'pdfdesk:annots:book:c18:5:doc:Homework 11 解答.pdf',
+  paneProduct.storageKey('annots', 5))
+const side = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+ok('the split pane feeds its own document name to the store',
+  /const inkDocument = paneMode\s*\n\s*\? \(paneVariant === 'translated' \? TRANSLATED_DOCUMENT : paneName\)/u.test(side)
+  && /createAnnotationStore\(bookId, code, 'side', inkDocument, inkLegacy\)/u.test(side), true)
+ok('the pane neighbour layer is document-keyed',
+  /overlayFor: page => h\(StaticInk, \{[\s\S]{0,400}document: inkDocument/u.test(side), true)
+
 memory.set(chapter.storageKey('annots', 5), JSON.stringify([{ id: 'chapter' }]))
 ok('a product starts with no chapter ink', product.readList('annots', 5).length === 0)
 
@@ -67,6 +85,8 @@ ok('a produced PDF stays out of the chapter mirror',
   reader.includes("if (documentKey !== '') return undefined"))
 ok('the translated variant is a document of its own',
   reader.includes('TRANSLATED_DOCUMENT') && reader.includes("reader.variant === 'translated' ? TRANSLATED_DOCUMENT : ''"))
+ok('the reader neighbour layer is document-keyed',
+  /overlayFor: page => h\(StaticInk, \{[\s\S]{0,400}document: documentKey/u.test(reader), true)
 
 /* --------------------------------------------------- translated document -- */
 const legacyKeys = (kind, page) => (kind === 'annots'
@@ -99,6 +119,34 @@ memory.set(chapter.storageKey('masks', 5), JSON.stringify([{ id: 'chapter-mask' 
 ok('boxes fall back to the chapter key too',
   translated.readList('masks', 5)[0]?.id === 'chapter-mask',
   translated.readList('masks', 5))
+
+/* --------------------------------------- neighbour pages (StaticInk) ---- */
+// Continuous mode paints every other page from `StaticInk`. That read must
+// follow the same document key: a product's neighbour page must not show the
+// chapter's strokes (the exact overlap boss called out), and the chapter must
+// keep its old key exactly. Rendering it pins the pair as behaviour.
+let renderToStaticMarkup = null
+try {
+  ({ renderToStaticMarkup } = await import('react-dom/server'))
+} catch {
+  console.log('SKIP  react-dom/server is not installed; the StaticInk render check is skipped')
+}
+if (renderToStaticMarkup !== null) {
+  const { createElement } = await import('react')
+  memory.set(chapter.storageKey('annots', 6), JSON.stringify([{ kind: 'text', text: 'CHAPTER-NEIGHBOUR', x: 0.1, y: 0.1 }]))
+  memory.set(product.storageKey('annots', 6), JSON.stringify([{ kind: 'text', text: 'PRODUCT-NEIGHBOUR', x: 0.1, y: 0.1 }]))
+  const renderNeighbour = props => renderToStaticMarkup(createElement(StaticInk, {
+    bookId: 'book', code: 'c18', page: 6, rev: 0, ...props,
+  }))
+  const chapterHtml = renderNeighbour({ document: '' })
+  const productHtml = renderNeighbour({ document: 'Homework 11 解答.pdf' })
+  ok('a chapter neighbour page keeps the old key',
+    chapterHtml.includes('CHAPTER-NEIGHBOUR') && !chapterHtml.includes('PRODUCT-NEIGHBOUR'), chapterHtml)
+  ok('a product neighbour page reads its own doc key',
+    productHtml.includes('PRODUCT-NEIGHBOUR') && !productHtml.includes('CHAPTER-NEIGHBOUR'), productHtml)
+  ok('an omitted document keeps the chapter key',
+    renderNeighbour({}).includes('CHAPTER-NEIGHBOUR'), true)
+}
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

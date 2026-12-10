@@ -438,11 +438,18 @@ import { translateEntry } from './translate.js'
      * @param {string} code - chapter code.
      * @param {'annots'|'masks'} kind - which list.
      * @param {number} page - 1-based page.
+     * @param {string} [document] - a produced/translated document's own key; empty for the chapter.
      * @returns {object[]} the stored list (empty when unreadable).
      */
-    function readStoredList(bookId, code, kind, page) {
+    function readStoredList(bookId, code, kind, page, document) {
+      // Same key rule as `createAnnotationStore`: a produced/translated document
+      // reads its own `:doc:<name>` key; the chapter keeps its old key exactly.
+      const own = typeof document === 'string' ? document.trim() : ''
+      const key = own === '' ? '' : `pdfdesk:${kind}:${bookId}:${code}:${page}:doc:${own}`
       try {
-        const raw = window.localStorage.getItem(`pdfdesk:${kind}:${bookId}:${code}:${page}`)
+        const raw = key === ''
+          ? window.localStorage.getItem(`pdfdesk:${kind}:${bookId}:${code}:${page}`)
+          : window.localStorage.getItem(key)
         const parsed = raw === null ? [] : JSON.parse(raw)
         return Array.isArray(parsed) ? parsed : []
       } catch {
@@ -456,13 +463,13 @@ import { translateEntry } from './translate.js'
      * reader turns: only the page being read owns the interactive layer, and the
      * others never lose their strokes for a frame (which is what made the ink
      * flicker when a page turn moved the one shared overlay).
-     * @param {{ bookId: string, code: string, page: number, rev: number }} props - the page and the reload signal.
+     * @param {{ bookId: string, code: string, page: number, rev: number, document?: string }} props - the page, the reload signal and the document key (empty for the chapter).
      * @returns {import('react').ReactElement | null} the layer, or null when the page has nothing.
      */
     function StaticInk(props) {
       const entries = useMemo(
-        () => readStoredList(props.bookId, props.code, 'annots', props.page),
-        [props.bookId, props.code, props.page, props.rev],
+        () => readStoredList(props.bookId, props.code, 'annots', props.page, props.document),
+        [props.bookId, props.code, props.page, props.document, props.rev],
       )
       if (entries.length === 0) return null
       return h('div', { className: 'md-annot md-annot-static', 'data-extended': 'true', 'aria-hidden': true },

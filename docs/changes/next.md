@@ -1320,6 +1320,36 @@
 - 用户可见：清空回收站或按保留天数清理回收站后，下面的回收站列表马上清空，不用再手动点「刷新」或重开设置页。
 - **CHANGELOG 草稿**：修复清空或按天数清理回收站后，设置页里的回收站列表仍显示旧条目的问题——现在列表会立即刷新。
 
+## T-20261210-06 · 产物 PDF 恢复笔记（分栏 pane）
+
+- 入口：分栏里打开的产物 PDF（`src/client/features/workspace/split.js` 的 `SplitPane` → `SidePdfView` 的 `props.pane`）；`src/client/features/reader/side.js`：`SidePdfView` 的 `paneReadOnly`（`:107`，现在只守产物作用域门）、`sideRailTool`（`:340`）、`toggleTool`（`:916`）、`PdfViewer` 的 `children`/`overlay`/`overlayFor`（`:2116`/`:2119`/`:2123`，邻页 `StaticInk` 传 `document: inkDocument` 在 `:2130`）、顶部工具条与 rail 的撤销/重做（`:2375`/`:2383`/`:2447`/`:2453`）；`src/client/features/ink/marks.js` 的 `readStoredList`/`StaticInk`（`:444`/`:469`）；`src/client/features/reader/reader.js` 的 `overlayFor`（`:3428`，传 `document: documentKey` 在 `:3435`；`documentKey` 仍是 `:498-500` 那个值）。
+- 原因：boss 2026-12-10 10:0x 新拍板——产物 PDF 的「笔记（墨迹）」先恢复；当初禁止标注是担心笔迹/疑问与原章节 PDF 重合（章节作用域），现在只把「疑问/翻译」这类产物作用域功能留到 P3 的会话选择设计（人从当前打开的 PDF 标签里选一个作为会话目标；产物 PDF 的疑问/提问都走章节 PDF 的会话）一起做。现状是 100% 阅读器里的产物视图一直可标注（`reader.js:498-514` 的 `documentKey` → `doc:<完整文件名>`），分栏 pane 却被 `paneReadOnly` 整体锁死，同一个产物在两个视图行为不一致。分栏的 `inkDocument` 已经用 `paneName`（`side.js:183-185`），与 100% reader 是同一个 `doc:<文件名>` 键，所以本片不需要新键、不需要迁移。复核时发现连续模式的邻页 `StaticInk` 仍按章节键读，产物 pane 的邻页会把章节笔迹画出来（100% 阅读器早有同问题）——正是 boss 说的重合问题，本片一并修掉，否则恢复标注会放大它。
+- 行为：
+  - 产物 pane 可以画：选择、手、手写、橡皮、文本、线条/箭头/矩形/菱形/椭圆、框选，撤销/重做（顶部工具条与右侧 rail）都按普通页面处理；墨迹落在产物自己的 `pdfdesk:annots:<书>:<章>:<页>:doc:<文件名>`。
+  - 仍不可用（产物作用域，等 P3 会话选择）：疑问工具（顶部按钮 + rail）、疑问加载、翻译盒（`mask`）与翻译下拉（含「双语对照」）。pane 不加载章节疑问，`questionLayer` 对产物是空列表，不会画出章节疑问。
+  - 100% 阅读器与分栏 pane 读写同一个产物墨迹键，任一处画的笔记另一处可见（同一浏览器；产物墨迹不发布章节级 `annotRev`，对端切页/重开后才重读，见风险）。
+  - 连续模式的邻页（`StaticInk`）也按同一个文档键读取：产物/译文 pane 的邻页只画该文档自己的已提交笔迹，不再画章节 PDF 的笔迹；100% 阅读器的产物视图同修（`reader.js` 的 `overlayFor` 一并传 `documentKey`）。
+- 契约：无——无新墨迹键（沿用 v1.8.0 的 `doc:<文件名>`，`readStoredList` 的 key 规则与 `createAnnotationStore` 完全一致）、无路由/端点/locale 键变化（`arch-snapshot` 零 diff：113/1475/1473/50/97）；`ink/state.js`、`split.js`、`workspace/layout.js` 未改，`reader.js` 只给 `overlayFor` 多传一个 `documentKey`；`paneReadOnly` 变量保留，疑问加载门、疑问按钮、翻译/遮罩、pane 右键吞掉等门不变。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1792.8 KB**；HEAD 1792.2 KB，净 +603 字节）。
+  - `node --check client.js` / `node --check index.js` → 0（另 `node --check src\client\features\reader\side.js` / `reader.js` / `src\client\features\ink\marks.js` → 0）。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 source=modules prefix=2 zh=1475 en=1473 localStorage=50 endpoints=97`，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\workspace-split.test.mjs` → 0（**127**；原 124。改掉 3 条钉「产物 pane 只读 / 整条 rail 灰 / 工具全灰」的断言，保留「疑问不加载」1 条，新增 6 条：pane 仍标记产物作用域、层不再整体置空、绘图工具可点、撤销重做不灰、疑问门仍关、翻译门仍关）。
+  - `node test\ink-document-scope.test.mjs` → 0（**26**；原 19，新增 7：同一产物在 100% reader 与 pane 用同一个 `doc:<文件名>` 键、pane 把 `paneName` 传给 `createAnnotationStore`、side/reader 的 `overlayFor` 都传 document、以及 `StaticInk` 渲染行为 3 条——章节邻页仍读旧键 / 产物邻页读 doc 键 / 省略 document 仍是章节键）。
+  - `node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）。
+  - `node scripts\build-host-ui.mjs` → **0（lead 放行一次）**：`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；本轮未改 `src/client/host-ui-entry.js` 或 vendor 资源。
+- 风险 / 未覆盖：
+  - **真机未验**（重启 DSH 后）：①分栏打开产物 PDF，顶部与 rail 的笔/文本/形状/框选/橡皮/撤销重做可用；②在产物上画一笔，切回 100% 阅读器的同一产物可见；③疑问按钮与翻译下拉仍是灰的，pane 右键仍无菜单；④连续模式翻页时，产物 pane 的邻页只出现产物自己的笔迹、不出现章节 PDF 笔迹，译文 pane 邻页同理。
+  - **邻页误读章节墨迹已修**：`ink/marks.js` 的 `readStoredList` 增加 `document`（`:doc:<文件名>` 与 `createAnnotationStore` 同规则），`StaticInk` 传给 `useMemo` 并读该键；`side.js` 传 `inkDocument`、`reader.js` 传 `documentKey`。产物/译文的连续模式邻页不再画章节笔迹；章节文档仍走空串分支、键完全不变。
+  - 译文邻页的 **v1.8.0 之前旧键笔迹**（`:right` 或章节键）没有 legacy fallback：当前页仍由 `createAnnotationStore` 的 `legacyKeys` 回退读取，邻页现在只读 `:doc:translated`，旧笔迹要等第一次编辑落到新键后才在邻页出现。产物更早写在章节键上的笔迹本就无法归因到某个产物，按 v1.8.0 规则不显示。
+  - 产物 pane 的疑问/翻译仍不做：疑问工具、疑问加载、翻译盒、翻译下拉都留着 `paneReadOnly`，等 P3 会话选择设计一起做。
+  - 旧 `doc:<文件名>` 墨迹只在产物自己的作用域里，不碰章节；章节墨迹（`pdfdesk:annots:<书>:<章>:<页>`）不迁移也不合并。
+  - 同一产物在两处同时打开时，一边的笔迹不会实时推到另一边：产物 store 不发布章节级 `annotRev`（`ink/state.js:190` 的 `announce`），对端切页/重开后才重读；100% 阅读器的产物视图同样如此，本片未加大跨视图同步。
+  - 全套 72 个 `test/*.test.mjs` 由 lead 复跑：仅 `test/prefix-confirm.test.mjs` 既有陈旧红（与本片无关），其余 0。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无存储/数据迁移；已画的产物笔记留在原键上，回退后 100% 阅读器仍能读。
+- 用户可见：分栏里打开的产物 PDF 现在可以画笔记（手写、文本、形状、框选、橡皮，撤销/重做），与 100% 阅读器里同一个产物的笔记是同一份；连续模式下，产物/译文的邻页只显示自己的笔迹，不再混入章节 PDF 的笔迹（整页阅读器的产物视图也一并修正）；疑问与翻译仍未开放。
+- **CHANGELOG 草稿**：分栏里的产物 PDF 恢复笔记——可以直接在产物上写字、画形状与框选，笔记与整页阅读器中的同一产物互通；产物上的疑问与翻译仍暂不开放；连续模式翻页时，产物/译文页的邻页不再出现章节 PDF 的笔迹。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

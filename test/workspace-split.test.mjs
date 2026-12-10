@@ -7,9 +7,10 @@
  *   1. the pure helpers the split adds (divider ratio, `＋` menu rows, the page
  *      a pane starts at, and the document the split hands back to the reader);
  *   2. the seams — the split is only useful if the reader pane actually mounts
- *      it, the viewer keeps each pane's page to itself, a product pane is
- *      read-only and the new chrome exists in the stylesheet and the locale.
- *      These are static on purpose: no browser is available here.
+ *      it, the viewer keeps each pane's page to itself, a product pane draws
+ *      its own notes while its product-scope doors stay shut (questions,
+ *      translation), and the new chrome exists in the stylesheet and the
+ *      locale. These are static on purpose: no browser is available here.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/workspace-split
@@ -141,12 +142,32 @@ ok('a pane never reports the chapter page', /if \(paneMode\) \{[\s\S]{0,200}retu
 ok('a pane publishes no page to the shared view', /if \(paneMode \|\| !started/u.test(sideText), true)
 ok('a pane keeps the ink revisions', /if \(paneMode\) \{\s*\n\s*const ink = Number\(state\.annotRev\)/u.test(sideText), true)
 ok('only the focused pane answers keys', (sideText.match(/if \(!paneFocused\) return/gu) ?? []).length === 2, (sideText.match(/if \(!paneFocused\) return/gu) ?? []).length)
-ok('a product pane is read-only', /const paneReadOnly = paneMode && paneName !== ''/u.test(sideText) && /paneReadOnly \? \[\] :/u.test(sideText), true)
-ok('a product pane greys its whole tool rail',
-  /disabled: disabled === true \|\| paneReadOnly/u.test(sideText)
-  && /disabled: paneReadOnly \|\| undoCount === 0/u.test(sideText)
-  && /disabled: paneReadOnly \|\| redoCount === 0/u.test(sideText), true)
-ok('a product pane disables the drawing tools', (sideText.match(/disabled: paneReadOnly/gu) ?? []).length >= 5, (sideText.match(/disabled: paneReadOnly/gu) ?? []).length)
+// Interim rule (boss 2026-12-10 10:0x): a produced PDF's pane draws its own
+// notes under its own `doc:<file name>` key; only the product-scope doors
+// (questions, translation) stay shut until P3's session choice exists.
+ok('a product pane still marks itself for product scope',
+  /const paneReadOnly = paneMode && paneName !== ''/u.test(sideText), true)
+ok('a product pane keeps its page layers',
+  /children: \[masksLayer, annotLayer, editLayer, questionLayer\]\.filter\(Boolean\)/u.test(sideText)
+  && /overlay: \[sideBounds, masksLayer, annotLayer, editLayer, questionLayer\]\.filter\(Boolean\)/u.test(sideText)
+  && /overlayFor: page => h\(StaticInk, \{/u.test(sideText)
+  && !/paneReadOnly \? \[\] :/u.test(sideText)
+  && !/paneReadOnly \? undefined :/u.test(sideText), true)
+ok('a product pane draws with its ink tools',
+  /disabled: disabled === true \|\| \(paneReadOnly && \(id === 'question' \|\| id === 'mask'\)\)/u.test(sideText)
+  && /disabled: undoCount === 0/u.test(sideText)
+  && /disabled: redoCount === 0/u.test(sideText), true)
+ok('a product pane no longer greys the whole rail or the drawing buttons',
+  (sideText.match(/disabled: paneReadOnly/gu) ?? []).length === 1
+  && (sideText.match(/disabled: paneReadOnly \|\| undoCount === 0/gu) ?? []).length === 0
+  && (sideText.match(/disabled: paneReadOnly \|\| redoCount === 0/gu) ?? []).length === 0,
+  (sideText.match(/disabled: paneReadOnly/gu) ?? []).length)
+ok('a product pane keeps the question door shut',
+  /if \(paneReadOnly && \(name === 'question' \|\| name === 'mask'\)\) return/u.test(sideText)
+  && /disabled: paneReadOnly,\s*\n\s*'aria-pressed': tool === 'question'/u.test(sideText), true)
+ok('a product pane keeps the translation door shut',
+  (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
+  && /sideRailTool\('mask',[^)]*overlayUnavailable\)/u.test(sideText), true)
 ok('a product pane loads no chapter questions', /if \(paneReadOnly\) return undefined/u.test(sideText), true)
 ok('a pane takes no shared menu slot', /if \(paneMode \|\| bookId === '' \|\| code === ''\) return undefined/u.test(sideText), true)
 
