@@ -276,15 +276,19 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
-     * The `＋` menu of one pane: the chapter PDF, the book's other chapters, the
-     * chapter's blank sheet and every produced PDF of the chapter. A produced
-     * PDF is read-only in this slice, so the row is the only door it has.
+     * The `＋` menu of one pane: the chapter PDF, the chapter's blank sheet, the
+     * translation (only when the chapter has one), the chat, then two folded
+     * groups — the book's other chapters and the chapter's produced PDFs. Boss
+     * 2026-12-10 19:0x: the chat row starts the conversation in the *other*
+     * pane, exactly like the old strip button, so the PDF being read stays put;
+     * a pane already showing the chat hides that row.
      * @param {{
      *   products: Array<{ name: string }>,
      *   chapters: Array<{ code: string, title: string }>,
      *   translation: { exists: boolean | null, translating: boolean },
+     *   chatActive: boolean,
      *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
-     *   onChapter: Function, onChat: Function,
+     *   onChapter: Function, onStartChat: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -305,6 +309,32 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           role: 'menuitem',
           onClick: () => props.onReader(),
         }, format('workspacePaneAddReader')),
+        h('button', {
+          type: 'button',
+          className: 'md-view-row',
+          role: 'menuitem',
+          title: format('blankNewHint'),
+          onClick: () => props.onBlank(),
+        }, format('blankNew')),
+        // Boss 2026-12-10 19:0x: no translation means no row at all; a greyed
+        // sentinel row only made the menu look broken.
+        translated
+          ? h('button', {
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            title: format('workspacePaneAddTranslated'),
+            onClick: () => props.onTranslated(),
+          }, format('workspacePaneAddTranslated'))
+          : null,
+        props.chatActive === true
+          ? null
+          : h('button', {
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            onClick: () => props.onStartChat(),
+          }, format('chatStart')),
         chapters.length === 0
           ? null
           : h('button', {
@@ -313,7 +343,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             'aria-expanded': chaptersOpen ? 'true' : 'false',
             onClick: () => setChaptersOpen(open => !open),
           },
-            h('span', { className: 'md-pane-menu-caret', 'aria-hidden': true }, chaptersOpen ? '▾' : '▸'),
+            h('span', { className: 'md-pane-menu-caret', 'aria-hidden': true }, '>'),
             h('span', null, format('workspacePaneAddChapters'))),
         chapters.length === 0 || !chaptersOpen
           ? null
@@ -327,26 +357,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           }, item.title || item.code)),
         h('button', {
           type: 'button',
-          className: 'md-view-row',
-          role: 'menuitem',
-          title: format('blankNewHint'),
-          onClick: () => props.onBlank(),
-        }, format('blankNew')),
-        h('button', {
-          type: 'button',
-          className: 'md-view-row',
-          role: 'menuitem',
-          disabled: !translated,
-          title: translated ? format('workspacePaneAddTranslated') : format('workspacePaneNoTranslation'),
-          onClick: () => props.onTranslated(),
-        }, format('workspacePaneAddTranslated')),
-        h('button', {
-          type: 'button',
           className: 'md-pane-menu-toggle',
           'aria-expanded': productsOpen ? 'true' : 'false',
           onClick: () => setProductsOpen(open => !open),
         },
-          h('span', { className: 'md-pane-menu-caret', 'aria-hidden': true }, productsOpen ? '▾' : '▸'),
+          h('span', { className: 'md-pane-menu-caret', 'aria-hidden': true }, '>'),
           h('span', null, format('workspacePaneAddProducts'))),
         productsOpen
           ? props.products.length === 0
@@ -359,33 +374,20 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
               title: item.name,
               onClick: () => props.onProduct(item.name),
             }, item.name.replace(/\.pdf$/iu, '')))
-          : null,
-        // P3: the chapter's read-only chat preview. An ordinary row below the
-        // product group; the tab itself is the chat, not the chapter PDF.
-        h('button', {
-          type: 'button',
-          className: 'md-view-row',
-          role: 'menuitem',
-          onClick: () => props.onChat(),
-        }, format('chatTabLabel')))
+          : null)
     }
 
     /**
      * One pane's tab strip: the chapter's tabs for this pane, with the lit one,
-     * `×` on each, the `＋` that opens the add menu and the `开始聊天` entry that
-     * opens the chapter's chat in the other pane (boss 2026-12-10 12:2x).
-     * A pane already showing the chat hides that entry: moving the chat to the
-     * other half would just empty this one.
+     * `×` on each and the `＋` that opens the add menu. Starting the chat is a
+     * row in that menu (boss 2026-12-10 19:0x), not a button on the strip.
      * @param {{
      *   pane: object, focus: boolean, title: string,
      *   onActivate: Function, onClose: Function, onAdd: Function, addOpen: boolean,
-     *   onStartChat: Function,
      * }} props - the pane and its verbs.
      * @returns {import('react').ReactElement} the strip.
      */
     function PaneTabStrip(props) {
-      const activeTab = props.pane.tabs[props.pane.active]
-      const chatActive = activeTab !== undefined && activeTab.kind === 'chat'
       return h('div', {
         className: 'md-split-tabs',
         role: 'tablist',
@@ -425,14 +427,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             'aria-haspopup': 'menu',
             'aria-expanded': props.addOpen ? 'true' : 'false',
             onClick: () => props.onAdd(),
-          }, '＋')),
-        chatActive ? null : h(KitButton, {
-          type: 'button',
-          className: 'md-btn md-btn-small md-btn-ghost',
-          title: format('chatStart'),
-          'aria-label': format('chatStart'),
-          onClick: () => props.onStartChat(),
-        }, format('chatStart')))
+          }, '＋')))
     }
 
     /**
@@ -443,7 +438,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
-     *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenChat: Function,
+     *   onOpenTranslated: Function, onOpenBilingual: Function,
      *   onOpenChapter: Function, openChapters: Array<object>, productsFor: Function,
      *   loadArtifacts: Function, chatRequest: object|null, onChatRequest: Function,
      *   onStartChat: Function, sessionRecords: Array<object>, onCreateChatSession: Function,
@@ -456,6 +451,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const pane = props.chapter.panes[props.index]
       const focused = props.chapter.focus === props.index
       const tab = pane.tabs[pane.active]
+      // A pane already showing the chat keeps the `＋` menu free of the chat row:
+      // starting it would only move it to the other half and empty this one.
+      const chatActive = tab !== undefined && tab.kind === 'chat'
       // P3 W2: a `reader` tab may belong to another chapter of the book. Its
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
@@ -464,12 +462,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         products: props.products,
         chapters: props.chapters,
         translation: props.translation,
+        chatActive,
         onReader: () => props.onOpenReader(props.index),
         onChapter: item => props.onOpenChapter(props.index, item),
         onBlank: () => props.onOpenBlank(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
-        onChat: () => props.onOpenChat(props.index),
+        // Boss 2026-12-10 19:0x: the chat row opens in the other pane, exactly
+        // like the strip button it replaced.
+        onStartChat: () => props.onStartChat(props.index),
       })
       return h('div', {
         className: 'md-split-pane',
@@ -484,7 +485,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           onActivate: index => props.onActivate(props.index, index),
           onClose: index => props.onClose(props.index, index),
           onAdd: () => props.onAdd(props.index),
-          onStartChat: () => props.onStartChat(props.index),
           addOpen: props.addOpen,
         }),
         props.addOpen ? menu : null,
@@ -720,16 +720,17 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const title = typeof item.title === 'string' && item.title !== '' ? item.title : code
         openInPane(index, { kind: 'reader', bookId: props.bookId, code, title })
       }, [openInPane, props.bookId])
-      // P3: the read-only chat tab. The store keeps one copy per chapter, so
-      // opening it in either pane focuses that tab instead of adding another.
-      const openChat = useCallback(index => openInPane(index, { kind: 'chat', name: 'chat' }), [openInPane])
       // Boss 2026-12-10 12:2x: the `开始聊天` entry of one pane's strip opens the
       // chat in the *other* pane, so the PDF being read stays where it is. The
       // store's one-copy rule decides the rest: a chat this pane still holds is
       // closed here and opened in the other pane, one already there is focused.
       // P3 W2: the conversation belongs to the chapter PDF this pane shows, so
       // another chapter's PDF starts its own chapter's chat.
+      // Boss 2026-12-10 19:0x: this verb now lives in the `＋` menu, not on the
+      // strip itself.
       const startChat = useCallback(index => {
+        // The chat row lives in the `＋` menu now; picking it puts the menu away.
+        setAddPane(-1)
         const target = chatChapterOf(chapter, index, { bookId: props.bookId, code: props.code, title: props.title })
         chatNonce.current += 1
         setChatRequest({ nonce: chatNonce.current, ...target })
@@ -882,7 +883,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
-            onOpenChat: openChat,
             onStartChat: startChat,
           }),
           h('div', {
@@ -924,7 +924,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
-            onOpenChat: openChat,
             onStartChat: startChat,
           })))
     }

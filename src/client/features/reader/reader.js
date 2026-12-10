@@ -30,6 +30,7 @@ import { createPageDraftStore, saveReaderPage, useChapterView } from './state.js
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
 import { modeOf } from '../sessions/state.js'
+import { TabAddMenu } from '../workspace/tabs.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
 import { readAiChoice, readPrefBool, usePaperMode } from '../settings/prefs.js'
 import { TOOL_SHORTCUTS, shortcutActionOf } from '../settings/shortcuts.js'
@@ -53,8 +54,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
 
     /**
      * The full-page PDF reader: one page or a continuous column, page
-     * navigation, zoom, reading-mode switch, and the chapter's New group (one
-     * chat entry plus the blank sheet).
+     * navigation, zoom, reading-mode switch, and the chapter's New actions
+     * (start the chat, open the blank sheet) as the tab strip's `＋` menu.
      * `tabStrip` (the workspace tabs, 1.2) and `viewMenu` (the `视图` switch)
      * are rendered by the page and placed here; the reader does not own them.
      * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode }} props - the open reader and its handlers.
@@ -3054,9 +3055,18 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         ),
         // The workspace tab strip (1.2): one row under the top bar, above the
         // tool row. The reader keeps its single-column layout; the strip only
-        // chooses which document the reader shows.
+        // chooses which document the reader shows. The `＋` at its end carries
+        // the chapter's New actions (boss 2026-12-10 19:0x), and it stays put
+        // while the tabs themselves scroll.
         hasTabs
-          ? h('div', { className: 'md-workspace-tabrow', ref: tabsRef }, props.tabStrip)
+          ? h('div', { className: 'md-workspace-tabrow', ref: tabsRef },
+            props.tabStrip,
+            h(TabAddMenu, {
+              onStartChat: props.mathMode === true && typeof props.onStartChat === 'function'
+                ? props.onStartChat
+                : undefined,
+              onNewBlank: props.mathMode === true ? newBlankHere : undefined,
+            }))
           : null,
         h('div', { className: 'md-reader-subbar', ref: subbarRef, style: toolsOpen ? undefined : { display: 'none' } },
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionAnnot') },
@@ -3253,31 +3263,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               ? h('span', { className: 'md-reader-hint' }, format('envInlineMissing'))
               : null
           )),
-          props.mathMode !== true
-            ? null
-            : h('div', { className: 'md-reader-section', 'data-label': format('readerSectionNew') },
-              h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
-              h('span', { className: 'md-reader-newlabel' }, format('readerNewLabel')),
-              // One entry instead of the four New buttons: the chat panel picks
-              // its mode (提取/答疑/习题/导读) after opening.
-              h(KitButton, {
-                type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
-                title: format('chatStart'),
-                'aria-label': format('chatStart'),
-                onClick: () => {
-                  if (typeof props.onStartChat === 'function') props.onStartChat()
-                },
-              }, `＋ ${format('chatStart')}`),
-              h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
-              // One sheet per chapter: the entry opens the chapter's sheet in a
-              // split pane beside the PDF, creating the first one if needed.
-              h(KitButton, {
-                type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
-                title: format('blankNewHint'),
-                'aria-label': format('blankNew'),
-                onClick: () => { void newBlankHere() },
-              }, `＋ ${format('blankNew')}`)
-            ),
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionView') },
           h('span', { className: 'md-reader-enh' },
             h('span', { className: 'md-reader-lang-label' }, format('paperEnhance')),

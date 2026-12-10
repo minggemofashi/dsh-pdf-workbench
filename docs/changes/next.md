@@ -1872,6 +1872,60 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + CSS，无数据/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：阅读器顶栏更干净：书架只留图标、返回章节悬停才出框、页码与总数放进同一个框、工具和视图改成矢量图标。
 
+## T-20261210-24 · 标签条改为紧凑灰度块、`＋` 收进标签条末尾（UI 片）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/workspace/tabs.js`：新增并导出 `TabAddMenu`（100% 标签条末尾的 `＋`，菜单行 `开始聊天` / `白纸`；`aria-haspopup`/`aria-expanded`；点外部、Escape、滚动/resize 关闭；菜单经 `createPortal` 挂到 `.md-reader`，按按钮矩形定位，避开滚动容器的 overflow 裁剪）。
+  - `src/client/features/reader/reader.js`：`ReaderView` 的 `.md-workspace-tabrow` 现在容纳 `props.tabStrip` + `TabAddMenu`；删除顶栏 `readerSectionNew` 段（独立的 `＋开始聊天` / `＋白纸` 两个按钮），`newBlankHere` 保留给菜单，`props.onStartChat` 仍由菜单调用（与旧按钮一样只在 `mathMode === true` 时出菜单）。
+  - `src/client/features/workspace/split.js`：`PaneTabStrip` 删除独立「开始聊天」按钮与 `onStartChat` prop；`PaneAddMenu` 顺序改为 本章 PDF → 白纸 → 译文（仅 `translation.exists === true`）→ 聊天（`chatStart`，`chatActive` 时隐藏）→ 其他章节组 → 本章产物组；聊天行调用 `onStartChat`，仍开在另一个 pane，`startChat` 顺手收起菜单；分组行去掉 ▸/▾ 灰字，改为普通行 13px 样式 + `>`，展开时 CSS `rotate(90deg)`；删除只服务旧 `onChat` 的 `openChat`/`onOpenChat` 死代码。
+  - `src/client/app/theme.js`：标签条 / 标签 / `＋` 样式整体改版（落点见下）。
+- 视觉落点（boss 2026-12-10 19:1x 追加 5 条）：
+  - `＋` 不再固定右端：`.md-workspace-tabrow` 自身成为横向滚动容器，`.md-workspace-tabs` 改 `flex: 0 0 auto`（不再被撑满），`＋` 紧跟最后一个标签并随标签一起滚动；分栏 `＋` 原本就在 `.md-split-tabs` 内，行为一致。100% 菜单因标签条成为滚动容器改用 portal（见风险）。
+  - 高度：标签 28px、条 padding `2px 8px`、label 13px/行高 28；分栏菜单 `top: 34px`。pane 聚焦不再用 2px 顶线，改由灰度档位承担（原 `.md-split-pane[data-focus='true'] .md-split-tabs` 顶线删除）。
+  - 每标签是 6px 圆角整块，`border: 0`，无整圈描边、无底边线、无左边框；关闭 × 20px 圆形、无左边框，默认 `opacity: 0`，hover / 选中 / 键盘 focus 才显示（`display:none` 未使用，键盘可达）。
+  - 灰度三档只用现有 `--pdf-text` 混合：普通 4%、未聚焦 pane 的选中页 8%、聚焦 pane 的选中页 12%；100% 只有 4% / 12% 两档，无蓝边。
+  - 相邻标签之间只有一条 `--pdf-text-sub` 20% 的 1px 竖线（`::before`，落在 4px 间隙中）；选中标签自身及其右邻的竖线 `content: none`，不在选中标签两侧形成框。
+  - `.md-pane-menu` 普通行与可展开组统一 13px、同色同行高；`md-pane-menu-caret` 的 `>` 在 `aria-expanded='true'` 时 `rotate(90deg)`。
+- 原因：boss 2026-12-10 19:0x 拍板 Edge 风格标签条 + 开始聊天收进 `＋`；19:1x 追加 5 条修正（`＋` 跟随标签滚动、降低高度、去框线、三档灰度、淡分隔线）。
+- 契约影响：纯 UI；无新路由、无 locale 键、无存储键、无跨包事件、无 Host 改动。`arch-snapshot` 零 diff。聊天行为未动（聊天仍开在另一个 pane；`src/client/features/chat/pane.js` 未改）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,918,813 B（1873.8 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、host 83 文件 → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 source=modules prefix=2 zh=1503 en=1501 localStorage=50 endpoints=97，零 diff）；`check-routes` → 0（21 files / 36 context names）。
+  - `client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`shelf-tree` 0（68）、`workspace-split` 0（**169**）、`workspace-layout` 0（96）、`panes-render` 0、`chat-pane` 0（205）。
+  - 全套 `test/*.test.mjs`（当前 **81** 个，含并发写者新增的 `model-choice.test.mjs`）：**80 个 exit 0 + 1 个既有红** `test\prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红；本片未碰该文件）。
+  - 说明：构建时工作树里同时存在别的写者的未提交会话 choice 改动（`index.js` / `src/client/features/sessions/index.js` / `src/host/routes/chapter.js` / `test/chat-prefix.test.mjs`），本片未碰这些文件；`client.js` 是整树构建，因此也包含它们，最终提交前若其他片再改 `src/client` 需重新构建。
+  - `client.js` 因 `reader.js` 新增对 `workspace/tabs.js` 的 import，esbuild 模块顺序变化，diff 行数较大（约 +6.2k/−6.1k），非手改产物；`client-build` 的 sha 戳与当前源码一致。
+- 风险 / 未覆盖：
+  - 未真机/未截图：本会话沙箱无法启动 Edge（mojo/命名管道被拒），且按指令不重启 DSH。重启后重点手测：标签多时 `＋` 是否紧跟最后一个并随滚动；菜单是否贴按钮且不被标签条裁掉；分栏未聚焦 8% 与聚焦 12% 是否可辨；深色下三档灰度与分隔线。
+  - **偏差（需 lead 知悉）**：原 prompt 要求 100% `＋` 菜单 `position:absolute; top:calc(100% + 4px); right:0; left:auto`。boss 第 1 条要求 `＋` 随标签滚动后，标签条成为滚动容器，absolute 子菜单会被 overflow 裁剪，因此改为 portal 到 `.md-reader` + 按按钮矩形内联定位（`.md-workspace-add-menu` 仍保留 class）。
+  - 菜单在按钮滚动或窗口 resize 时直接关闭（不重定位），避免菜单漂移。
+  - 标签条溢出时会出现 6px 细滚动条（hover 才显 thumb），行高可能因此增加 6px；无溢出时保持 32px 行。
+  - 分隔线只在相邻标签之间；第一个标签前、`＋` 前无线。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + 测试 + 文档，无数据迁移、无 Host 改动。
+- **CHANGELOG 草稿**：阅读器标签条更紧凑：标签变矮、三档灰度区分选中与聚焦、相邻标签之间只有一条很淡的竖线；开始聊天 / 白纸收进标签条末尾的 `＋`，并随标签一起滚动；分栏 `＋` 菜单按「本章 PDF / 白纸 / 译文 / 聊天 / 其他章节 / 本章产物」排列，没有译文时不再显示灰行。
+
+## T-20261210-25 · C1 聊天「选择模型」真换模型（Host choice 片）
+
+- 入口（文件 + 函数）：
+  - `index.js`：`apply` 的 `sessionServices()` 把 `agentOptions: () => resolveChoice(null)` 改为 `agentOptions: choice => resolveChoice(choice)`；`resolveChoice`（262-275 行）语义未动：`pinned` 用请求里的 provider/model，`follow`/空值仍读 `agentDefaultModel.currentSelection()`。
+  - `src/host/routes/chapter.js`：`POST /pdfdesk/base-session` 的 body 解析新增 additive `choice`——只接受对象（`body.choice !== null && typeof body.choice === 'object'`），其余为 `null`；不新增必填、不校验 provider/model。`const agentOptions = services.agentOptions(choice)`（服务缺席时仍 `null`），base 与 branch 两个 create 复用同一个值。
+  - `src/client/features/sessions/index.js`：`ensureSharedBranch` 的 POST body 加 `choice: readAiChoice('session')`；`ensureSharedPrefix` 的 POST body 加同一字段。`readAiChoice` 的现有 import 复用，不重复 import；`markSharedBranch`、`createSessionId` 的 opt-in 分支、`readAiChoice` 的读法（含 `{mode:'follow'}` 兜底）均未改；两种 choice 形状原样发送，由 Host 解析。
+- 原因：boss 拍板聊天「选择模型」要真换模型。此前 `base-session` 的模型永远取 DSH 部署默认，`pdfdesk:ai:session` 对聊天分支无效；现在新建前缀/新建分支按存储的选择创建，旧 base/分支被复用时保持原模型，部署默认不受影响。
+- 契约影响：纯 additive body 字段；路由路径、状态码、错误分支、响应形状、日志格式、locale、存储键、跨包事件均未变；旧客户端不带 choice → 部署默认，旧 Host 忽略新字段。`arch-snapshot` 零 diff。
+- 验证（仓库根目录，实跑）：
+  - `node --check index.js` → 0；`node --check src\host\routes\chapter.js` → 0；`node --check src\client\features\sessions\index.js` → 0；`node --check test\chat-prefix.test.mjs` / `test\model-choice.test.mjs` → 0；`src\host\*.js` + `src\host\routes\*.js` 全量 `node --check` → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 source=modules prefix=2 zh=1503 en=1501 localStorage=50 endpoints=97，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\model-choice.test.mjs` → 0（27，新增：pinned/follow 两种形状经 `ensureSharedPrefix`/`ensureSharedBranch` 原样出站；临时书库 + 假 `sessionServices` 实跑 `POST /pdfdesk/base-session`，pinned/follow 到达 `agentOptions`、缺 choice 与非对象 choice 以 `null` 到达且仍 200、响应形状不变；`index.js` 组合层源码断言）。`test\chat-prefix.test.mjs` → 0（55）；`test\branch-brief.test.mjs` → 0（88）；`test\base-usage.test.mjs` → 0（5）；`test\chapter-prefix.test.mjs` → 0（48/48）；`test\session-record.test.mjs` → 0（50）；`test\client-modules.test.mjs` → 0（9）。
+  - 仓库外 `.dsh-scratch\base-route-test.mjs`（端到端 base-session 路由 + 无参 `agentOptions` mock）→ 0（`BASE ROUTE OK`），证明旧的无参实现不被新参数破坏。
+  - 全套 `test/*.test.mjs`（81 个）：80 个 exit 0 + 1 个既有红 `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红；本片未碰该文件）。`client-build.test.mjs` 本片未主动跑（按指令不重建）；全套循环里它 exit 0，因为并发写者 19:44:58 重建过整树 `client.js`，已包含本片 `sessions/index.js` 的 `choice` 改动（`client.js` 内可见 `choice: readAiChoice("session")`）。
+- 风险 / 未覆盖：
+  - Host 路由级覆盖：`test/model-choice.test.mjs` 用临时书库 + 预写 `sessions.json`（PDF 身份匹配 → `ensureBaseSession` 复用、不创建 agent）+ 假 `sessionServices`，实跑 `POST /pdfdesk/base-session`：pinned / follow 原样到达 `agentOptions`；缺 choice 与非对象 choice 都以 `null` 到达且仍 200；响应仍只有 ok/base/branch。`index.js` 的 `agentOptions: choice => resolveChoice(choice)` 不可注入，保留源码断言；`branch-brief.test.mjs` / `base-usage.test.mjs` 本来就不 mock 路由的 `services.agentOptions`，无需改。
+  - 未真机：按指令不重启 DSH、不重建 client。需 lead 收口后手测：设置里 pin 一个模型 → 新建前缀与 OCR → 新建<模式>会话，确认新会话请求头是 pin 的模型；已存在的前缀/旧分支复用时不换模型（seeded 分叉从 base 继承，非 fresh section 分支不显式传 agentOptions——这是既有语义，本片未改）。
+  - `choice` 若是数组/Date 等对象形状会原样进 `resolveChoice`，`mode !== 'pinned'` 时按 follow 处理，不报错；不额外校验是刻意的（不新增必填/错误分支）。
+- 回退：单 commit 整体 revert（3 个实现文件 + 2 个测试文件；若 `client.js` 已包含本片改动则一并重建回退）。无数据/存储迁移、无 Host 契约破坏。
+- **CHANGELOG 草稿**：聊天里的「选择模型」现在真的生效：新建章节前缀和新建<模式>会话会按你在设置里选的模型创建；已有的前缀和旧会话保持原模型不变，部署默认模型也不会被改动。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

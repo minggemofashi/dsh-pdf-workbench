@@ -435,12 +435,14 @@ const tabsText = source('features/workspace/tabs.js')
 const paneText = source('features/chat/pane.js')
 
 ok('the split imports the chat pane', /import \{ ChatPane \} from '\.\.\/chat\/pane\.js'/u.test(splitText))
-ok('the add menu offers the chat row unconditionally',
-  /onClick: \(\) => props\.onChat\(\)[\s\S]{0,80}format\('chatTabLabel'\)/u.test(splitText), splitText.slice(0, 300))
+ok('the add menu offers the chat row unless the pane already shows the chat',
+  /props\.chatActive === true[\s\S]{0,260}format\('chatStart'\)/u.test(splitText)
+  && /onClick: \(\) => props\.onStartChat\(\)[\s\S]{0,80}format\('chatStart'\)/u.test(splitText), splitText.slice(0, 300))
 ok('the chat row is not gated by a switch',
   !/chatPocEnabled|CHAT_POC_FLAG|sessionStorage/u.test(splitText) && !/chatPocEnabled|CHAT_POC_FLAG|sessionStorage/u.test(paneText))
 ok('a chat tab renders ChatPane', /tab\.kind === 'chat'[\s\S]{0,220}h\(ChatPane/u.test(splitText), splitText.slice(0, 300))
-ok('the chat tab carries the session name', /openInPane\(index, \{ kind: 'chat', name: 'chat' \}\)/u.test(splitText))
+ok('the chat tab carries the session name',
+  /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, other\)/u.test(splitText))
 ok('the tab label uses the localized key',
   /tab\.kind === 'chat'\) return format\('chatTabLabel'\)/u.test(tabsText))
 ok('the pane reads the chapter layout for the chapter the conversation is on',

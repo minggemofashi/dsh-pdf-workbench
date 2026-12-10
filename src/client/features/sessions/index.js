@@ -374,7 +374,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
       // `pdf_page`, so even 120 s is tight; 300 s leaves room for a 30-page
       // scan. `section` asks the Host for a hidden full-text section on a
       // fresh branch; the Host ignores it for scans and seeds the page images.
-      const body = { book: bookId, code, mode, section: true }
+      const body = { book: bookId, code, mode, section: true, choice: readAiChoice('session') }
       if (typeof brief === 'string' && brief.trim() !== '') body.brief = brief
       if (fresh === true) body.fresh = true
       const payload = await request('POST', 'base-session', body, 300000)
@@ -415,7 +415,8 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
     async function ensureSharedPrefix(bookId, code) {
       // Same 300 s budget as a branch: building the prefix reads the chapter
       // once (page by page for a scan), which the default 12 s would abort.
-      const payload = await request('POST', 'base-session', { book: bookId, code, mode: '' }, 300000)
+      const payload = await request('POST', 'base-session',
+        { book: bookId, code, mode: '', choice: readAiChoice('session') }, 300000)
       const base = payload !== null && payload !== undefined ? payload.base : null
       const id = base !== null && base !== undefined ? base.id : ''
       if (typeof id !== 'string' || id === '') throw new Error('no base session')

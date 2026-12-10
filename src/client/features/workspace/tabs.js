@@ -15,6 +15,7 @@ import { annotIcon } from '../reader/icons.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
+import { createPortal } from 'react-dom'
 
     /**
      * One chapter's layout, re-read whenever any part of the workspace changes.
@@ -199,6 +200,116 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
     }
 
     /**
+     * The `＋` menu at the end of the 100% tab strip (boss 2026-12-10 19:0x):
+     * `开始聊天` and `白纸` moved off the reader's top bar into one menu. The
+     * button follows the last tab and scrolls with the strip, so the menu is
+     * portaled to the reader (outside the scrolling row) and placed under the
+     * button; otherwise the row's overflow would clip it.
+     * A missing verb hides its row, and with neither verb the button does not
+     * render at all.
+     * @param {{ onStartChat?: Function, onNewBlank?: Function }} props - the
+     *   actions the menu may offer.
+     * @returns {import('react').ReactElement|null} the button and its menu.
+     */
+    function TabAddMenu(props) {
+      useT()
+      const [open, setOpen] = useState(false)
+      const [menuAt, setMenuAt] = useState(null)
+      const addRef = useRef(null)
+      useEffect(() => {
+        if (!open) return undefined
+        const close = () => setOpen(false)
+        const onPointerDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-workspace-add-wrap, .md-workspace-add-menu') !== null) return
+          close()
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          close()
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        // The button scrolls with the strip: an open menu would drift away
+        // from it, so any scroll or resize puts the menu away.
+        document.addEventListener('scroll', close, true)
+        window.addEventListener('resize', close)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('scroll', close, true)
+          window.removeEventListener('resize', close)
+        }
+      }, [open])
+      const startChat = typeof props.onStartChat === 'function' ? props.onStartChat : null
+      const newBlank = typeof props.onNewBlank === 'function' ? props.onNewBlank : null
+      if (startChat === null && newBlank === null) return null
+      const reader = addRef.current === null || typeof addRef.current.closest !== 'function'
+        ? null
+        : addRef.current.closest('.md-reader')
+      const toggleMenu = () => {
+        if (open) {
+          setOpen(false)
+          return
+        }
+        const node = addRef.current
+        const target = node === null || typeof node.closest !== 'function' ? null : node.closest('.md-reader')
+        if (node === null || target === null) return
+        const box = node.getBoundingClientRect()
+        const frame = target.getBoundingClientRect()
+        setMenuAt({
+          top: Math.round(box.bottom - frame.top + 4),
+          left: Math.round(Math.max(8, Math.min(box.left - frame.left, frame.width - 196))),
+        })
+        setOpen(true)
+      }
+      const pick = action => {
+        setOpen(false)
+        action()
+      }
+      const menu = open && menuAt !== null && reader !== null
+        ? createPortal(h('div', {
+          className: 'md-pane-menu md-workspace-add-menu',
+          role: 'menu',
+          'aria-label': format('workspacePaneAdd'),
+          style: { top: menuAt.top, left: menuAt.left, right: 'auto' },
+        },
+          startChat === null
+            ? null
+            : h('button', {
+              type: 'button',
+              className: 'md-view-row',
+              role: 'menuitem',
+              onClick: () => pick(startChat),
+            }, format('chatStart')),
+          newBlank === null
+            ? null
+            : h('button', {
+              type: 'button',
+              className: 'md-view-row',
+              role: 'menuitem',
+              title: format('blankNewHint'),
+              onClick: () => pick(newBlank),
+            }, format('blankNew'))), reader)
+        : null
+      return h('span', { className: 'md-workspace-add-wrap' },
+        h('button', {
+          ref: addRef,
+          type: 'button',
+          className: 'md-pane-add md-workspace-add',
+          title: format('workspacePaneAdd'),
+          'aria-label': format('workspacePaneAdd'),
+          'aria-haspopup': 'menu',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: toggleMenu,
+        }, '＋'),
+        menu)
+    }
+
+    /**
      * The `视图` switch: one row per layout, the current one lit.
      *
      * Choosing the other layout is the caller's move, not a store write: going
@@ -307,5 +418,6 @@ export {
   tabLabel,
   showableIndex,
   WorkspaceTabs,
+  TabAddMenu,
   ViewMenu,
 }

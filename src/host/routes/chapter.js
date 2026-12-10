@@ -222,6 +222,12 @@ export function createChapterRoutes(context) {
           book = typeof body.book === 'string' ? body.book : ''
           code = typeof body.code === 'string' ? body.code.toLowerCase() : ''
           mode = typeof body.mode === 'string' ? body.mode : ''
+          // The chat's stored model choice travels with the create request. Only
+          // an object is read (an older client sends none and keeps the
+          // deployment default); the value is not validated here because
+          // `resolveChoice` owns that and tolerates empty provider/model. An
+          // existing shared prefix is reused, so its model does not change.
+          const choice = body.choice !== null && typeof body.choice === 'object' ? body.choice : null
           // The chapter brief is registered as a session-scoped system section by
           // the branch setup; cap it so a bad client cannot stuff the prompt.
           const brief = typeof body.brief === 'string' ? body.brief.slice(0, 16000) : ''
@@ -286,7 +292,7 @@ export function createChapterRoutes(context) {
           const resolved = resolveChapter(await catalog(), book, code)
           const bookTitle = resolved.ok ? String(resolved.book.title ?? '') : ''
           const chapterTitle = resolved.ok ? String(resolved.chapter.title ?? '') : ''
-          const agentOptions = typeof services.agentOptions === 'function' ? services.agentOptions() : null
+          const agentOptions = typeof services.agentOptions === 'function' ? services.agentOptions(choice) : null
           const base = await ensureBaseSession({
             agents: services.agents,
             workspace: services.workspace,

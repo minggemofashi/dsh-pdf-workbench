@@ -861,21 +861,39 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-bar { z-index: 42; }
 .md-reader-subbar { z-index: 41; }
 /* Workspace tabs (1.2): one chrome row between the top bar and the tool row.
-   It never takes part in the page's scrolling plane; a long tab list scrolls
-   sideways inside its own row. */
-.md-workspace-tabrow { flex: none; z-index: 41; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-workspace-tabs { display: flex; align-items: stretch; gap: 4px; padding: 4px 16px 6px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.md-workspace-tabs:hover { scrollbar-color: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 70%, transparent) transparent; }
-.md-workspace-tabs::-webkit-scrollbar { height: 6px; }
-.md-workspace-tabs::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
-.md-workspace-tabs:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 55%, transparent); }
-.md-workspace-tab { display: inline-flex; align-items: stretch; flex: 0 0 auto; max-width: 260px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: transparent; overflow: hidden; }
-.md-workspace-tab[data-on='true'] { border-color: var(--pdf-border, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
-.md-workspace-tab-label { box-sizing: border-box; height: 26px; min-height: 26px; max-width: 220px; padding: 0 8px; border: 0; border-radius: 0; background: transparent; font: inherit; font-size: 12px; line-height: 1.2; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.md-workspace-tab-label:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+   It never takes part in the page's scrolling plane; a long tab list and the
+   trailing plus scroll sideways together inside this row. */
+.md-workspace-tabrow { flex: none; display: flex; align-items: center; gap: 4px; position: relative; z-index: 41; padding: 2px 8px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; background: var(--pdf-bg, var(--dsw-alias-bg-base)); border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+.md-workspace-tabrow:hover { scrollbar-color: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 70%, transparent) transparent; }
+.md-workspace-tabrow::-webkit-scrollbar { height: 6px; }
+.md-workspace-tabrow::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.md-workspace-tabrow:hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 55%, transparent); }
+.md-workspace-tabs { display: flex; align-items: center; flex: 0 0 auto; gap: 4px; }
+/* Compact tab blocks (boss 2026-12-10 19:1x): a whole rounded rectangle told
+   apart by gray only — no outline, no bottom line, no blue edge. The grades are
+   one token mixed at three strengths: ordinary, inactive pane's shown tab, and
+   the focused pane's shown tab. */
+.md-workspace-tab { position: relative; box-sizing: border-box; display: inline-flex; align-items: center; flex: 0 0 auto; height: 28px; max-width: 220px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 4%, transparent); }
+.md-workspace-tab:hover:not([data-on='true']) { background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 7%, transparent); }
+.md-workspace-tab[data-on='true'] { background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 12%, transparent); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-split-tabs[data-focus='false'] .md-workspace-tab[data-on='true'] { background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 8%, transparent); }
+.md-workspace-tab-label { box-sizing: border-box; display: block; min-width: 0; max-width: 220px; height: 28px; padding: 0 10px; border: 0; border-radius: 0; background: transparent; font: inherit; font-size: 13px; line-height: 28px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .md-workspace-tab[data-on='true'] .md-workspace-tab-label { color: var(--pdf-text, var(--dsw-alias-label-primary)); font-weight: 600; }
-.md-workspace-tab-close { box-sizing: border-box; width: 24px; min-width: 24px; height: 26px; min-height: 26px; padding: 0; border: 0; border-left: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 0; background: transparent; font: inherit; font-size: 12px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
-.md-workspace-tab-close:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+/* One faint divider between neighbours, never on either side of the lit tab. */
+.md-workspace-tab + .md-workspace-tab::before { content: ''; position: absolute; left: -2px; top: 7px; bottom: 7px; width: 1px; background: color-mix(in srgb, var(--pdf-text-sub, var(--dsw-alias-label-secondary)) 20%, transparent); pointer-events: none; }
+.md-workspace-tab[data-on='true']::before,
+.md-workspace-tab[data-on='true'] + .md-workspace-tab::before { content: none; }
+/* The close × is visible on hover, on the lit tab and on keyboard focus, but it
+   stays in the tab order (no display:none) so it can be reached by keyboard. */
+.md-workspace-tab-close { box-sizing: border-box; flex: 0 0 auto; align-self: center; width: 20px; min-width: 20px; height: 20px; min-height: 20px; margin: 0 4px 0 0; padding: 0; border: 0; border-radius: 50%; background: transparent; font: inherit; font-size: 13px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; opacity: 0; transition: opacity .12s ease, background-color .12s ease, color .12s ease; }
+.md-workspace-tab:hover .md-workspace-tab-close,
+.md-workspace-tab[data-on='true'] .md-workspace-tab-close,
+.md-workspace-tab-close:focus-visible { opacity: 1; }
+.md-workspace-tab-close:hover,
+.md-workspace-tab-close:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-workspace-add-wrap { display: inline-flex; flex: 0 0 auto; }
+/* The 100% add menu is portaled under its button (the strip scrolls). */
+.md-workspace-add-menu { z-index: 61; }
 /* The view switch: single layout is current; split stays a disabled row with
    the reason in its title until the split panes land (1.3). */
 .md-view-control { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; }
@@ -914,19 +932,24 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-split-titles { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }
 .md-workspace-split-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, calc((100% - 8px) * var(--md-split-ratio, 0.5))) 8px minmax(0, 1fr); }
 .md-split-pane { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
-.md-split-pane[data-focus='true'] .md-split-tabs { box-shadow: inset 0 2px 0 var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
-.md-split-tabs { flex: none; position: relative; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 4px 8px; overflow-x: auto; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); scrollbar-width: thin; }
-.md-split-tabs .md-workspace-tab { max-width: 200px; }
-.md-split-tabs .md-workspace-tab-label { max-width: 168px; }
+.md-split-tabs { flex: none; position: relative; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 2px 8px; overflow-x: auto; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); scrollbar-width: thin; }
+/* The pane strip is the same tab block at a smaller pane budget; its focus is
+   the middle gray grade below, not a line. */
+.md-split-tabs .md-workspace-tab { max-width: 180px; }
+.md-split-tabs .md-workspace-tab-label { max-width: 180px; }
 .md-pane-add-wrap { display: inline-flex; flex: 0 0 auto; }
-.md-pane-add { box-sizing: border-box; width: 26px; min-width: 26px; height: 26px; padding: 0; border: 1px dashed var(--pdf-border-strong, var(--dsw-alias-border-l3)); border-radius: 6px; background: transparent; font: inherit; font-size: 13px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
-.md-pane-add:hover { color: var(--pdf-text, var(--dsw-alias-label-primary)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-pane-add[aria-expanded='true'] { color: var(--pdf-accent, var(--dsw-static-blue-600)); border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-pane-menu { position: absolute; top: 36px; left: 8px; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
-.md-pane-menu-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 12px; text-align: left; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
+/* The plus is a quiet square: no frame at rest, a hover/focus fill only. */
+.md-pane-add { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 14px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); cursor: pointer; }
+.md-pane-add:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-pane-add[aria-expanded='true'] { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-pane-menu { position: absolute; top: 34px; left: 8px; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
+/* Menu rows and their foldable group rows are one typographic class: 13px, the
+   same colour, height and padding. The group caret turns down when it opens. */
+.md-pane-menu .md-view-row { font-size: 13px; }
+.md-pane-menu-toggle { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: 13px; text-align: left; color: var(--pdf-text, var(--dsw-alias-label-primary)); cursor: pointer; }
 .md-pane-menu-toggle:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-.md-pane-menu-toggle[aria-expanded='true'] { color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-.md-pane-menu-caret { display: inline-flex; width: 12px; justify-content: center; }
+.md-pane-menu-caret { display: inline-flex; align-items: center; justify-content: center; width: 12px; font-size: 13px; line-height: 1; transition: transform .12s ease; }
+.md-pane-menu-toggle[aria-expanded='true'] .md-pane-menu-caret { transform: rotate(90deg); }
 .md-pane-menu-empty { padding: 2px 8px 6px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-split-divider { z-index: 20; cursor: col-resize; touch-action: none; background: var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-split-divider:hover, .md-split-divider:focus-visible { background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 24%, transparent); }

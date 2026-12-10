@@ -637,8 +637,11 @@ export function apply(ctx, rawConfig) {
       // composition, and its default is the preset a Web conversation gets.
       presets: ctx.get('agentPresets'),
       // The hidden chapter-reading base session needs a model like any other
-      // session; it runs on the deployment default and never changes it.
-      agentOptions: () => resolveChoice(null),
+      // session. The create request may carry the user's stored choice; without
+      // one (an older client, or an existing base/branch) it stays the
+      // deployment default. Either way the model travels as creation options
+      // only and never changes that default.
+      agentOptions: choice => resolveChoice(choice),
     }),
     pending,
     links,

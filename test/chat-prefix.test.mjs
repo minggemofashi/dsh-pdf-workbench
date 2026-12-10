@@ -103,8 +103,9 @@ const sharedPrefixBlock = sessionsSource.slice(
   sessionsSource.indexOf('function markSharedBranch'),
 )
 ok('ensureSharedPrefix is exported', typeof ensureSharedPrefix === 'function')
-ok('ensureSharedPrefix asks the Host for the base alone with an empty mode',
-  sharedPrefixBlock.includes("request('POST', 'base-session', { book: bookId, code, mode: '' }, 300000)"))
+ok('ensureSharedPrefix asks the Host for the base alone with an empty mode and the chat model choice',
+  sharedPrefixBlock.includes("request('POST', 'base-session',")
+  && sharedPrefixBlock.includes("{ book: bookId, code, mode: '', choice: readAiChoice('session') }, 300000)"))
 ok('ensureSharedPrefix never marks the hidden base as a slot branch',
   sharedPrefixBlock !== '' && !sharedPrefixBlock.includes('markSharedBranch'))
 const realFetch = globalThis.fetch
@@ -126,9 +127,11 @@ globalThis.fetch = async (input, init) => {
 try {
   const shared = await ensureSharedPrefix('book-1', 'c01')
   const body = JSON.parse(prefixInit.body)
-  ok('ensureSharedPrefix POSTs base-session with the chapter and mode ""',
+  ok('ensureSharedPrefix POSTs base-session with the chapter, mode "", and the follow choice',
     prefixUrl === 'pdfdesk/base-session' && prefixInit.method === 'POST'
-    && body.book === 'book-1' && body.code === 'c01' && body.mode === '', { prefixUrl, body })
+    && body.book === 'book-1' && body.code === 'c01' && body.mode === ''
+    && body.choice !== null && typeof body.choice === 'object' && body.choice.mode === 'follow'
+    && Object.keys(body.choice).length === 1, { prefixUrl, body })
   ok('ensureSharedPrefix returns the base id and its created flag',
     shared.id === 'session-base' && shared.created === true, shared)
   ok('ensureSharedPrefix normalises the base usage like a branch does',

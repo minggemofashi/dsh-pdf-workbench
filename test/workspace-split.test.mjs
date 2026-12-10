@@ -18,7 +18,7 @@
 import { readFileSync } from 'node:fs'
 
 import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, placeTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
-import { showableIndex } from '../src/client/features/workspace/tabs.js'
+import { TabAddMenu, showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   PaneAddMenu,
   PaneTabStrip,
@@ -369,10 +369,9 @@ ok('a chat the current pane still holds moves to the other pane',
 
 const stripStart = splitText.indexOf('function PaneTabStrip(')
 const stripText = stripStart < 0 ? '' : splitText.slice(stripStart, splitText.indexOf('function SplitPane(', stripStart))
-ok('a pane strip offers the start-chat button next to the add button',
-  /md-pane-add-wrap/u.test(stripText) && /format\('chatStart'\)/u.test(stripText), stripText.slice(0, 300))
-ok('a pane strip hides the button while the chat is its active tab',
-  /activeTab\.kind === 'chat'/u.test(stripText) && /chatActive \? null : h\(KitButton/u.test(stripText), stripText)
+ok('a pane strip offers the add button and no separate start-chat button',
+  /md-pane-add-wrap/u.test(stripText) && !/chatStart/u.test(stripText)
+  && !/h\(KitButton/u.test(stripText), stripText.slice(0, 300))
 ok('the split starts the chat in the other pane',
   /const other = index === 0 \? 1 : 0/u.test(splitText)
   && /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, other\)/u.test(splitText), splitText.slice(0, 300))
@@ -381,9 +380,11 @@ ok('both panes wire the start-chat action',
   (splitText.match(/onStartChat: startChat/gu) ?? []).length)
 ok('a pane passes its own index to the start-chat action',
   /onStartChat: \(\) => props\.onStartChat\(props\.index\)/u.test(splitText), true)
-ok('the 100% New group is one start-chat button, not four mode menus',
-  !/SessionGroupMenu/u.test(readerText) && !/\bMODES\.map/u.test(readerText)
-  && /format\('chatStart'\)/u.test(readerText) && /props\.onStartChat/u.test(readerText), true)
+ok('the 100% New actions are the tab strip add menu, not a top-bar group',
+  /h\(TabAddMenu,/u.test(readerText)
+  && /format\('chatStart'\)/u.test(tabsText) && /format\('blankNew'\)/u.test(tabsText)
+  && !/readerSectionNew/u.test(readerText) && !/SessionGroupMenu/u.test(readerText)
+  && !/\bMODES\.map/u.test(readerText), true)
 ok('the reader pane hands the 100% chat entry to the reader',
   /onStartChat: openChat/u.test(paneText), true)
 ok('both locale tables carry the start-chat key',
@@ -417,7 +418,11 @@ ok('the view switch is wired to the layout', /onPick: switchView/u.test(paneText
 ok('the split keeps one instance per tab', /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}`/u.test(splitText), true)
 ok('the split divider writes the ratio on release', /type: 'setRatio', chapter: key, ratio: current\.ratioNow/u.test(splitText), true)
 ok('the split loads the chapter products', /props\.loadArtifacts\(props\.bookId, props\.code\)/u.test(splitText), true)
-ok('the pane menu offers the translation only when it exists', /disabled: !translated/u.test(splitText) && /workspacePaneAddTranslated/u.test(splitText), true)
+ok('the pane menu offers the translation only when it exists',
+  /translated\s*\n\s*\? h\('button'/u.test(splitText)
+  && /format\('workspacePaneAddTranslated'\)/u.test(splitText)
+  && !/disabled: !translated/u.test(splitText)
+  && !/workspacePaneNoTranslation/u.test(splitText), true)
 ok('the split asks the Host about the translation', /useTranslationFacts\(props\.bookId, props\.code\)/u.test(splitText) && /refreshTranslationFacts\(props\.bookId, props\.code\)/u.test(splitText), true)
 ok('the reader sends bilingual to the split preset', /if \(mode === 'dual'\) \{[\s\S]{0,400}props\.onBilingual\(\)/u.test(readerText), true)
 ok('the reader pane computes the preset actions', /bilingualActions\(chapter, key\)/u.test(paneText) && /onBilingual: openBilingual/u.test(paneText), true)
@@ -431,7 +436,7 @@ ok('the split workspace does not borrow the book-split dialog classes',
   && !/className: 'md-split'/u.test(splitText) && !/className: 'md-split-body'/u.test(splitText), true)
 ok('the top bar outranks the tab row so the view menu is not covered',
   /\.md-reader-bar \{ z-index: 42; \}/u.test(themeText)
-  && /\.md-workspace-tabrow \{ flex: none; z-index: 41;/u.test(themeText), true)
+  && /\.md-workspace-tabrow \{[^}]*z-index: 41;/u.test(themeText), true)
 ok('the book-split dialog keeps its own md-split classes and grid',
   /className: 'md-split'/u.test(source('features/split/dialog.js'))
   && /className: 'md-split-body'/u.test(source('features/split/dialog.js'))
@@ -512,20 +517,47 @@ try {
 }
 if (renderToStaticMarkup !== null) {
   const { createElement } = await import('react')
-  const menuHtml = renderToStaticMarkup(createElement(PaneAddMenu, {
+  const menuProps = {
     products: [{ name: 'a 笔记.pdf' }, { name: 'b 笔记.pdf' }],
+    chapters: [{ code: 'c03', title: '第三章' }],
     translation: { exists: true, translating: false },
+    chatActive: false,
     onReader() {},
     onBlank() {},
     onProduct() {},
     onTranslated() {},
-  }))
+    onChapter() {},
+    onStartChat() {},
+  }
+  const menuHtml = renderToStaticMarkup(createElement(PaneAddMenu, menuProps))
   ok('the add menu opens with the product group folded',
     /aria-expanded="false"/u.test(menuHtml) && menuHtml.includes('workspacePaneAddProducts'), menuHtml)
   ok('a folded product group shows no product rows',
     !menuHtml.includes('a 笔记') && !menuHtml.includes('b 笔记'), menuHtml)
   ok('a folded product group keeps its empty text out of the menu',
     !menuHtml.includes('workspacePaneNoProducts'), menuHtml)
+  // Boss 2026-12-10 19:0x: chapter PDF, blank, translation, chat, then the two
+  // folded groups. A translation that does not exist is not a grey row: it is
+  // no row at all.
+  const rowOrder = ['workspacePaneAddReader', 'blankNew', 'workspacePaneAddTranslated', 'chatStart',
+    'workspacePaneAddChapters', 'workspacePaneAddProducts'].map(key => menuHtml.indexOf(key))
+  ok('the add menu lists its rows in the agreed order',
+    rowOrder.every((index, at) => index >= 0 && (at === 0 || index > rowOrder[at - 1])), rowOrder)
+  const noTranslationHtml = renderToStaticMarkup(createElement(PaneAddMenu, {
+    ...menuProps,
+    translation: { exists: false, translating: false },
+  }))
+  ok('a chapter without a translation shows no translation row at all',
+    !noTranslationHtml.includes('workspacePaneAddTranslated')
+    && !noTranslationHtml.includes('workspacePaneNoTranslation'), noTranslationHtml)
+  const chatPaneHtml = renderToStaticMarkup(createElement(PaneAddMenu, { ...menuProps, chatActive: true }))
+  ok('a pane already showing the chat drops the start-chat row',
+    !chatPaneHtml.includes('chatStart') && chatPaneHtml.includes('workspacePaneAddReader'), chatPaneHtml.slice(0, 400))
+  ok('the foldable groups look like ordinary rows and carry a chevron',
+    (menuHtml.match(/md-pane-menu-toggle/gu) ?? []).length === 2
+    && (menuHtml.match(/md-pane-menu-caret/gu) ?? []).length === 2
+    && menuHtml.includes('&gt;')
+    && !menuHtml.includes('▸') && !menuHtml.includes('▾'), menuHtml)
   const stripProps = pane => ({
     pane,
     focus: false,
@@ -533,15 +565,30 @@ if (renderToStaticMarkup !== null) {
     onActivate() {},
     onClose() {},
     onAdd() {},
-    onStartChat() {},
     addOpen: false,
   })
   const pdfStripHtml = renderToStaticMarkup(createElement(PaneTabStrip, stripProps({ tabs: [readerTab], active: 0 })))
-  ok('the pane strip renders the start-chat button',
-    pdfStripHtml.includes('chatStart') && pdfStripHtml.includes('md-pane-add'), pdfStripHtml.slice(0, 400))
+  ok('the pane strip renders the add button only',
+    pdfStripHtml.includes('md-pane-add') && !pdfStripHtml.includes('chatStart'), pdfStripHtml.slice(0, 400))
   const chatStripHtml = renderToStaticMarkup(createElement(PaneTabStrip, stripProps({ tabs: [chatTab], active: 0 })))
-  ok('a pane already showing the chat drops the start-chat button',
-    !chatStripHtml.includes('chatStart'), chatStripHtml.slice(0, 400))
+  ok('a chat tab is just another tab on the strip',
+    chatStripHtml.includes('md-workspace-tab') && !chatStripHtml.includes('chatStart'), chatStripHtml.slice(0, 400))
+  // The 100% strip's `＋` (boss 19:0x): the top-bar New group moved into it.
+  const addHtml = renderToStaticMarkup(createElement(TabAddMenu, { onStartChat() {}, onNewBlank() {} }))
+  ok('the 100% add button renders when it has actions',
+    addHtml.includes('md-workspace-add-wrap') && addHtml.includes('md-pane-add')
+    && addHtml.includes('aria-haspopup="menu"') && addHtml.includes('aria-expanded="false"'), addHtml)
+  ok('the 100% add menu stays closed until it is opened',
+    !addHtml.includes('chatStart') && !addHtml.includes('blankNew'), addHtml)
+  const emptyAddHtml = renderToStaticMarkup(createElement(TabAddMenu, {}))
+  ok('the 100% add button disappears when both actions are missing', emptyAddHtml === '', emptyAddHtml)
+  const blankOnlyHtml = renderToStaticMarkup(createElement(TabAddMenu, { onNewBlank() {} }))
+  ok('one action still keeps the 100% add button', blankOnlyHtml.includes('workspacePaneAdd'), blankOnlyHtml)
+  const addStart = tabsText.indexOf('function TabAddMenu(')
+  const addText = addStart < 0 ? '' : tabsText.slice(addStart, tabsText.indexOf('function ViewMenu(', addStart))
+  ok('the 100% add menu offers the chat and the blank sheet',
+    /props\.onStartChat/u.test(addText) && /props\.onNewBlank/u.test(addText)
+    && /format\('chatStart'\)/u.test(addText) && /format\('blankNew'\)/u.test(addText), addText.slice(0, 300))
 }
 ok('the product toggle is the only handler that opens the group',
   /const \[productsOpen, setProductsOpen\] = useState\(false\)/u.test(splitText)
@@ -566,10 +613,53 @@ ok('the stylesheet styles the product toggle without a new colour literal',
 // The focused pane reads as a neutral surface (Edge-like tab) instead of an
 // accent-blue block (boss 22:2x), and the pane toolbar follows the right
 // column's global hide preference with a visible way back.
-ok('the focused tab is a neutral surface, not an accent',
-  /\.md-workspace-tab\[data-on='true'\] \{ border-color: var\(--pdf-border, var\(--dsw-alias-border-l2\)\); background: var\(--pdf-bg-sub, var\(--dsw-alias-bg-layer-1\)\); \}/u.test(themeText), true)
-ok('the focused pane marks itself with a neutral edge',
-  /\.md-split-pane\[data-focus='true'\] \.md-split-tabs \{ box-shadow: inset 0 2px 0 var\(--pdf-border-strong, var\(--dsw-alias-border-l3\)\); \}/u.test(themeText), true)
+ok('the lit tab is a gray block, not a bordered surface',
+  /\.md-workspace-tab\[data-on='true'\] \{ background: color-mix\(in srgb, var\(--pdf-text, var\(--dsw-alias-label-primary\)\) 12%, transparent\); color: var\(--pdf-text, var\(--dsw-alias-label-primary\)\); \}/u.test(themeText), true)
+ok('the tab grades are three gray mixes of one token',
+  /\.md-workspace-tab \{[^}]*background: color-mix\(in srgb, var\(--pdf-text, var\(--dsw-alias-label-primary\)\) 4%, transparent\); \}/u.test(themeText)
+  && /\.md-split-tabs\[data-focus='false'\] \.md-workspace-tab\[data-on='true'\] \{ background: color-mix\(in srgb, var\(--pdf-text, var\(--dsw-alias-label-primary\)\) 8%, transparent\); \}/u.test(themeText)
+  && !/\.md-workspace-tab \{[^}]*border: 1px solid/u.test(themeText), true)
+ok('the tabs are compact rounded blocks without a frame',
+  /\.md-workspace-tab \{ position: relative; box-sizing: border-box;[^}]*height: 28px; max-width: 220px; border: 0; border-radius: 6px;/u.test(themeText), true)
+ok('the tab text is 13px and the close has no rule line',
+  /\.md-workspace-tab-label \{[^}]*font-size: 13px;/u.test(themeText)
+  && /\.md-workspace-tab-close \{[^}]*border: 0;[^}]*border-radius: 50%;/u.test(themeText)
+  && !/\.md-workspace-tab-close \{[^}]*border-left/u.test(themeText), true)
+ok('a faint divider sits only between neighbours, never beside the lit tab',
+  /\.md-workspace-tab \+ \.md-workspace-tab::before \{[^}]*width: 1px; background: color-mix\(in srgb, var\(--pdf-text-sub, var\(--dsw-alias-label-secondary\)\) 20%, transparent\);/u.test(themeText)
+  && /\.md-workspace-tab\[data-on='true'\]::before,\s*\n\.md-workspace-tab\[data-on='true'\] \+ \.md-workspace-tab::before \{ content: none; \}/u.test(themeText), true)
+ok('the tab close stays keyboard-reachable and shows on hover/active/focus',
+  /\.md-workspace-tab-close \{[^}]*opacity: 0;/u.test(themeText)
+  && /\.md-workspace-tab:hover \.md-workspace-tab-close,\s*\n\.md-workspace-tab\[data-on='true'\] \.md-workspace-tab-close,\s*\n\.md-workspace-tab-close:focus-visible \{ opacity: 1; \}/u.test(themeText)
+  && !/\.md-workspace-tab-close \{[^}]*display: none/u.test(themeText), true)
+ok('the add button follows the last tab inside the scrolling strip',
+  /\.md-workspace-tabrow \{ flex: none; display: flex; align-items: center; gap: 4px; position: relative; z-index: 41; padding: 2px 8px; overflow-x: auto;/u.test(themeText)
+  && /\.md-workspace-tabs \{ display: flex; align-items: center; flex: 0 0 auto; gap: 4px; \}/u.test(themeText)
+  && !/\.md-workspace-tabs \{[^}]*flex: 1 1 auto/u.test(themeText)
+  && /h\('div', \{ className: 'md-workspace-tabrow', ref: tabsRef \},\s*\n\s*props\.tabStrip,\s*\n\s*h\(TabAddMenu,/u.test(readerText), true)
+ok('the add menu escapes the scrolling row through the reader portal',
+  /createPortal\(h\('div', \{[\s\S]{0,240}md-workspace-add-menu/u.test(tabsText)
+  && /closest\('\.md-reader'\)/u.test(tabsText)
+  && /\.md-workspace-add-menu \{ z-index: 61; \}/u.test(themeText), true)
+ok('the pane add button is quiet, not dashed', (() => {
+  const rule = themeText.match(/\.md-pane-add \{[^}]*\}/u)
+  return rule !== null && !rule[0].includes('dashed')
+    && /\.md-pane-add:hover \{[^}]*background: var\(--pdf-bg-sub/u.test(themeText)
+})(), true)
+ok('the pane add button follows the last tab instead of a spacer',
+  /props\.pane\.tabs\.map\([\s\S]{0,1200}md-pane-add-wrap/u.test(stripText)
+  && !/margin-left: auto/u.test(stripText), true)
+ok('the pane strip uses the same tab block at a smaller budget',
+  /\.md-split-tabs \.md-workspace-tab \{ max-width: 180px; \}/u.test(themeText)
+  && /\.md-split-tabs \.md-workspace-tab-label \{ max-width: 180px; \}/u.test(themeText)
+  && /\.md-split-tabs \{[^}]*padding: 2px 8px;/u.test(themeText), true)
+ok('the foldable group caret turns down without changing type',
+  /\.md-pane-menu \.md-view-row \{ font-size: 13px; \}/u.test(themeText)
+  && /\.md-pane-menu-toggle \{[^}]*font-size: 13px;[^}]*color: var\(--pdf-text, var\(--dsw-alias-label-primary\)\);/u.test(themeText)
+  && /\.md-pane-menu-toggle\[aria-expanded='true'\] \.md-pane-menu-caret \{ transform: rotate\(90deg\); \}/u.test(themeText), true)
+ok('the pane focus is a gray grade, not a line',
+  /\.md-split-tabs\[data-focus='false'\] \.md-workspace-tab\[data-on='true'\]/u.test(themeText)
+  && !/\.md-split-pane\[data-focus='true'\] \.md-split-tabs \{ box-shadow/u.test(themeText), true)
 ok('a pane toolbar follows the right column preference',
   /const hideTools = toolsHidden\b/u.test(sideText), true)
 ok('a hidden pane toolbar keeps the ⋯ way back',
