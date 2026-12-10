@@ -2003,6 +2003,29 @@
 - 回退：单 commit revert（含 client.js 重建）。
 - **CHANGELOG 草稿**：阅读器与右侧预览的工具条唤起块去掉底框和阴影，只留一个淡箭头。
 
+## T-20261210-30 · 分栏 PDF / 右栏顶栏 Word 分组
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/side.js`：`SidePdfView`（约 2135–2440 行）新增纯函数 `paneSection(labelKey, ...children)`（`h('div', { className: 'md-side-section', 'data-label': format(labelKey) }, ...children)`，不是 React 组件、不引入 hooks），把 `.md-side-bar` 的 21 个控件按 **翻页 → 阅读 → 标注 → 翻译 → 撤销 → 显示** 六组包起来；分栏 pane 与右栏预览共用同一段 JSX，所以两处一起变。删除 3 个 `.md-side-gap` 纯装饰垫片（原 2280/2371/2388 行附近）。未改任何 handler、state、类名、aria、disabled 条件，按钮集合不变。
+  - `src/client/app/theme.js`：`.md-side-bar` 附近（约 1485–1522 行）新增 `.md-side-section` 六组软块规则（`min-height:40px`、4px 内距、8px 圆角、`--pdf-text` 3% 混合底、`::before` 11px `--pdf-text-sub` 标签）；组内 button 统一 32px、默认透明无框，hover/focus 才出底/边，`aria-pressed` 用 accent；pager 去 pill（透明、gap 4px），页码按钮 56px 带 hairline，跳页输入 56×32，question-jump 100–140px，zoom 36px；翻译菜单 / 疑问跳转的 KitSelect trigger 是 `<button>`，用 `button.md-side-translate` / `button.md-question-jump`（0,4,1）压过组内 button 规则，保留 1px hairline + surface 底（与 43c13c4 的 select 一致）；所有 `--pdf-*` 带 `--dsw-*` fallback。删除旧 `.md-side-pager` pill、`.md-side-bar .md-btn` padding、`.md-side-paper` 28px 专规、被 button 规则压死的 `.md-side-more { font-size:15px }` 死规则与 `.md-side-gap` 规则。
+  - `test/workspace-split.test.mjs`：新增 7 条静态断言（六组顺序与 locale 键、section 40px 软块、组内 button 32px 无框、样式不外溢、pager 在 paging 组内、gap 垫片已删），175 → **182** checks；既有 `disabled: paneReadOnly` 恰 1 次与隐藏按钮字面断言（原 162–165 / 708–710 行）未动、未放宽。
+- 最终 DOM 顺序（两处一致）：`paneSection('sideMenuPaging', pager(上一页/页码/下一页), questionJump)` → `paneSection('readerSectionRead', 单页连续/缩小/适应/放大/居中)` → `paneSection('readerSectionAnnot', 选择/手/笔/橡皮/文字/疑问)` → `paneSection('readerSectionTranslate', 框选/翻译菜单)` → `paneSection('undo', 撤销/重做)` → `paneSection('readerSectionView', 缩放百分比/纸张反色/隐藏工具条(仅 pane) 或 ⋯(仅右栏))`。整条 `.md-side-bar` 仍只在 `hideTools` 为 false 时渲染；竖条 `.md-side-rail` 未动。
+- 原因（boss 2026-12-10 反馈）：分栏 PDF 顶部横条每个按钮一个框、28/26/28px 混排、零散边框；要求对齐已合入的 43c13c4 阅读器 100% 顶栏——软块分组、组内控件统一 32px、默认无框只在 hover 出底/边；并明确**分栏 pane 顶部横条与右栏预览顶栏一起改**。
+- 契约影响：纯 UI；无新路由、无 locale 键/结构、无存储键、无跨包事件、无 Host 改动、无新增/删除按钮；`arch-snapshot` 零 diff（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,923,906 B（1878.8 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、`src\host\*.js` + `src\host\routes\*.js`（83 文件）→ 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\workspace-split.test.mjs` → 0（**182** checks）；`theme-scope` 0(7)、`client-modules` 0(9)、`client-build` 0(16)、`hook-bindings` 0(33)、`side-jump` 0(14)、`reader-presence` 0(17)、`ink-document-scope` 0(26)、`panes-render` 0。
+  - 全套 `test/*.test.mjs` 81 个：80 个 exit 0 + 唯一既有红 `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红，未修）。`node ..\.dsh-scratch\check-keys.mjs` → 0（missing zh/en: none）、`node ..\.dsh-scratch\check-deps.mjs` → 0（forward references: none）。
+- 风险 / 未覆盖：
+  - **未真机 / 未截图**：按指令不重启 DSH；本沙箱无法启动 Edge（`launchEdge` 探测 9341 端口超时，与 T-28/T-29 同因）。重启后重点手测：右栏窄宽 300/420 下六组换行（按 12px 字宽粗算：300 约 5 行 / 420 约 4 行 / 640 约 3 行、每行 40px，未真机量）、1280/1600/1920 分栏 pane 宽度（取决于 25/50/75 拖动）、隐藏工具条后的 ⋯ handle、产物只读置灰仍只 3 处（疑问工具 / mask / 翻译）。
+  - **CSS 特异度（已修）**：组内 `button` 规则（0,3,1）会压掉 `.md-side-translate` / `.md-question-jump` 的 (0,3,0) 描边，故这两条改为 `… .md-side-section button.md-side-translate` / `… button.md-question-jump`（0,4,1），两个下拉保留 1px hairline + surface 底，与 43c13c4 的 select 一致；`.md-side-more` 的 `font-size:15px` 死规则已删（旧版本来就被 `.md-side-bar .md-btn` 的 12px 压着，无视觉回归）。
+  - `md-side-paper` 的 28px 专规已删：纸张按钮随组统一 32px（按“组内控件统一 32px”），按下态改用通用 `aria-pressed` accent 规则。
+  - 右栏宽度 <300px 时单组可能独占一行；深色模式下 3% 底与 11px 标签的可辨识度需手测。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据 / 存储迁移、无 Host 改动；`.md-side-gap` 删除与六组 wrapper 在同一 diff 内，回退即恢复旧 pill 工具条。
+- **CHANGELOG 草稿**：分栏 PDF 与右栏预览的顶部工具条按 Word 方式分组——翻页、阅读、标注、翻译、撤销、显示六块，每块带小标题和浅色底；按钮统一 32px，默认不再逐个描边，悬停或聚焦才出现底色与边框。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

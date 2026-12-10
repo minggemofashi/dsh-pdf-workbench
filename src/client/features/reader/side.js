@@ -2137,6 +2137,14 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // only door back is this handle.
       const hideTools = toolsHidden
 
+      // Word-style groups, the same soft blocks as the reader's top bar
+      // (43c13c4). The split pane and the right column are one component, so
+      // the caption comes from the locale and both surfaces render it.
+      const paneSection = (labelKey, ...children) => h('div', {
+        className: 'md-side-section',
+        'data-label': format(labelKey),
+      }, ...children)
+
       return h(PaperInvertProvider, { value: inverted }, h('div', {
         className: 'md-side',
         ref: sideRoot,
@@ -2164,6 +2172,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           }, '⋯')
           : null,
         hideTools ? null : h('div', { className: 'md-side-bar' },
+          paneSection('sideMenuPaging',
           h('div', { className: 'md-side-pager' },
           h(KitButton, {
             type: 'button',
@@ -2236,6 +2245,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               void announceQuestionImage(found)
             },
           }),
+          ),
+          paneSection('readerSectionRead',
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small',
@@ -2277,7 +2288,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               if (mode === 'continuous') scrollToPage(page)
             },
           }, format('canvasCenter')),
-          h('span', { className: 'md-side-gap' }),
+          ),
+          paneSection('readerSectionAnnot',
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
@@ -2327,6 +2339,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             'aria-label': format('questionTool'),
             onClick: () => toggleTool('question'),
           }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
+          ),
+          paneSection('readerSectionTranslate',
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
@@ -2368,7 +2382,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               setCover(value => !value)
             },
           }),
-          h('span', { className: 'md-side-gap' }),
+          ),
+          paneSection('undo',
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-icon-btn',
@@ -2385,7 +2400,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             'aria-label': format('redo'),
             onClick: () => redoOne(),
           }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
-          h('span', { className: 'md-side-gap' }),
+          ),
+          paneSection('readerSectionView',
           h('span', { className: 'md-side-zoom', title: format(autoFit ? 'sideAutoFitOn' : 'sideMenuZoom') },
             `${Math.round(shown * 100)}%`),
           // The reader's paper switch, one size down: same preference, same
@@ -2417,7 +2433,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               'aria-haspopup': 'menu',
               disabled: target === null,
               onClick: event => openSideMenu(event),
-            }, '⋯')),
+            }, '⋯'),
+          ),
+        ),
         // The pointer layer lives beside the scroller, not inside it: it must
         // cover the visible preview at any scroll offset, and it must not be
         // pushed around by the stage's own positioning.

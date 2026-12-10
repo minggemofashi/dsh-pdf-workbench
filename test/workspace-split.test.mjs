@@ -711,6 +711,36 @@ ok('a pane toolbar can be hidden from a visible button',
 ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
   && /onClick: event => \(paneMode \? toggleTools\(\) : openSideMenu\(event\)\)/u.test(sideText), true)
+/* ------------------- split-bar Word grouping (T-20261210-30) -- */
+// The split pane and the right column are one component: both render the six
+// groups, in this order, and the caption is the locale text, not a literal.
+const paneSections = ['sideMenuPaging', 'readerSectionRead', 'readerSectionAnnot', 'readerSectionTranslate', 'undo', 'readerSectionView']
+const paneSectionOrder = paneSections.map(key => sideText.indexOf(`paneSection('${key}'`))
+ok('a split bar groups its controls in six Word-style sections',
+  paneSectionOrder.every(index => index >= 0)
+  && paneSectionOrder.every((index, position) => position === 0 || index > paneSectionOrder[position - 1])
+  && (sideText.match(/paneSection\('/gu) ?? []).length === 6
+  && !/paneMode \? paneSection|paneMode && paneSection/u.test(sideText), paneSectionOrder)
+ok('a split bar caption comes from the locale, not from a literal',
+  /'data-label': format\(labelKey\)/u.test(sideText)
+  && paneSections.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+ok('a split bar section is a soft 40px block',
+  /\.md-side \.md-side-bar \.md-side-section \{[^}]*min-height: 40px;[^}]*border-radius: 8px;[^}]*color-mix\(in srgb, var\(--pdf-text, var\(--dsw-alias-label-primary\)\) 3%, transparent\)/u.test(themeText)
+  && /\.md-side \.md-side-bar \.md-side-section::before \{[^}]*content: attr\(data-label\);[^}]*font-size: 11px;/u.test(themeText), true)
+ok('a split bar control is one frameless 32px button',
+  /\.md-side \.md-side-bar \.md-side-section button \{[^}]*height: 32px;[^}]*min-height: 32px;[^}]*border: 1px solid transparent;[^}]*background: transparent;/u.test(themeText)
+  && /\.md-side \.md-side-bar \.md-side-section button:hover:not\(:disabled\):not\(\[aria-pressed=\u0027true\u0027\]\)/u.test(themeText), true)
+ok('a split bar style group reaches nothing else',
+  (themeText.match(/\.md-side-section/gu) ?? []).length === 10
+  && (themeText.match(/\.md-side \.md-side-bar \.md-side-section/gu) ?? []).length === 10
+  && !/\.md-reader-subbar \.md-side-section|\.md-side-rail \.md-side-section/u.test(themeText), true)
+ok('a split bar keeps the pager inside the paging section', (() => {
+  const open = sideText.indexOf("paneSection('sideMenuPaging'")
+  const next = sideText.indexOf("paneSection('readerSectionRead'")
+  return open >= 0 && next > open && sideText.slice(open, next).includes("className: 'md-side-pager'")
+})(), true)
+ok('a split bar drops the decorative gap spacers',
+  !sideText.includes('md-side-gap') && !themeText.includes('md-side-gap'), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

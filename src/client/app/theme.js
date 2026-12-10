@@ -1483,26 +1483,35 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-diag-line { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
 /* The right column's chapter preview: the reader's stage, in a narrow pane. */
 .md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
-.md-side-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
-.md-side-bar .md-btn { white-space: nowrap; flex: 0 0 auto; padding: 3px 8px; font-size: 12px; }
-.md-side-pager { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
-.md-side-pager .md-btn { border: 0; background: transparent; height: 26px; min-width: 26px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
-.md-side-pager .md-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
-.md-side-pager .md-side-count { min-width: 64px; font-size: 12px; }
-.md-side-pager .md-side-goto { width: 56px; height: 24px; }
-.md-side-count { font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-side-bar { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+/* Word-style groups, the same soft blocks as the reader's top bar (43c13c4):
+   a caption plus one faint wash, one 32px control height, and no per-button
+   frame. The split pane and the right column are one component, so both
+   surfaces show them; the bar's gap/padding live in these section rules. */
+.md-side .md-side-bar { gap: 4px; padding: 4px 8px; align-items: center; }
+.md-side .md-side-bar .md-side-section { display: flex; align-items: center; flex-wrap: wrap; box-sizing: border-box; flex: 0 0 auto; min-width: 0; max-width: 100%; gap: 4px; min-height: 40px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
+.md-side .md-side-bar .md-side-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-side .md-side-bar .md-side-section button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; height: 32px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; box-shadow: none; font-family: inherit; font-size: 12px; line-height: 1.2; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; }
+.md-side .md-side-bar .md-side-section button:hover:not(:disabled):not([aria-pressed='true']) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); box-shadow: none; }
+.md-side .md-side-bar .md-side-section button:focus-visible { outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); outline-offset: 2px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
+.md-side .md-side-bar .md-side-section button[aria-pressed='true'] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); box-shadow: none; }
+.md-side .md-side-bar .md-side-section button:disabled { opacity: .55; cursor: default; }
+.md-side .md-side-bar .md-side-section .md-icon-btn { width: 32px; min-width: 32px; padding: 0; }
+.md-side .md-side-bar .md-side-pager { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 6px; background: transparent; }
+.md-side .md-side-bar .md-side-pager .md-side-count { min-width: 56px; border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-side .md-side-bar .md-side-pager .md-kit-input { display: inline-flex; align-items: center; flex: 0 0 auto; width: 56px; height: 32px; padding: 0 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); box-shadow: none; }
+.md-side .md-side-bar .md-side-pager .md-kit-input input { width: 100%; font-size: 12px; line-height: 1.2; text-align: center; }
+.md-side .md-side-bar .md-question-jump { min-width: 100px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.md-side .md-side-bar .md-side-section button.md-side-translate,
+.md-side .md-side-bar .md-side-section button.md-question-jump { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); }
+.md-side .md-side-bar .md-side-zoom { min-width: 36px; font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-side-count { font-variant-numeric: tabular-nums; }
 /* The page number doubles as the "go to page" input: a button that turns into
    a box on click, so the jump never depends on window.prompt. */
-.md-side-bar .md-side-count { padding: 3px 7px; border: 1px solid transparent; }
-.md-side-bar .md-side-count:hover { border-color: var(--dsw-alias-border-l3); }
-.md-side-goto { width: 56px; padding: 3px 5px; font: inherit; font-size: 12px; text-align: center; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-brand-primary); border-radius: 6px; outline: none; }
-.md-side-zoom { min-width: 38px; font-size: 12px; color: var(--dsw-alias-label-secondary); text-align: right; font-variant-numeric: tabular-nums; }
-.md-side-more { position: relative; z-index: 41; font-size: 15px; line-height: 1; padding: 2px 9px; } /* Above the rail strip (z-index 40): a wrapped toolbar can put this button inside it. */
+.md-side-goto { width: 56px; padding: 0; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: transparent; border: 0; border-radius: 6px; outline: none; }
+.md-side-more { position: relative; z-index: 41; line-height: 1; } /* Above the rail strip (z-index 40): a wrapped toolbar can put this button inside it. */
 /* The toolbar row sits above the edge rail for the same reason. */
 .md-side-bar { z-index: 41; }
-/* The preview's paper switch: the reader's ☾/☀, one size down for this bar. */
-.md-side .md-side-bar .md-side-paper { box-sizing: border-box; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
-.md-side .md-side-bar .md-side-paper[aria-pressed="true"] { color: var(--pdf-accent, var(--dsw-static-blue-600)); border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 60%, transparent); background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 14%, transparent); }
 /* With the toolbar hidden, the handle fades in on hover and sits in the stage's
    top padding so it never covers the page itself. */
 .md-side-handle { position: absolute; top: 6px; right: 8px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
@@ -1511,7 +1520,6 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-side[data-pane='true'] .md-side-handle { opacity: 1; }
 .md-side:hover .md-side-handle, .md-side-handle:focus-visible { opacity: 1; }
 .md-side[data-toolbar='hidden'] .md-side-body .md-reader-stage { padding-top: 32px; }
-.md-side-gap { flex: 1 1 auto; }
 .md-side-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 /* Horizontal padding must stay in step with the width minus twenty in
    SidePdfView's measurement; the stable gutter keeps that measurement from
