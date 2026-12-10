@@ -42,7 +42,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       if (tab.kind === 'reader') return title === '' ? format('pdfLabel') : title
       if (tab.kind === 'translated') return format('translatedLabel')
       if (tab.kind === 'blank') return format('blankTitle')
-      if (tab.kind === 'chat') return tab.name ?? ''
+      if (tab.kind === 'chat') return format('chatTabLabel')
       return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.pdf$/iu, '')
     }
 

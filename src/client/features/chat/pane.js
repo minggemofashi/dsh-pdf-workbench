@@ -1,39 +1,19 @@
 /**
- * P3 PoC-0: a read-only chat tab (dev-only).
+ * P3: the read-only chat tab of a chapter (visible by default).
  *
- * The slice spec §5 asks one question: once `sessions.retain` has opened a
- * session, does its `eventSource` keep appending after the first history
- * window? This module therefore only retains, subscribes and renders; it never
- * sends, cancels or opens the native session page.
- *
- * The whole feature is gated by `sessionStorage['pdfdesk:chat-poc'] === '1'`.
- * Without that bit the `＋` menu has no row, the tab never mounts, and the rest
- * of the workbench behaves exactly as before. A sessionStorage flag (not
- * localStorage) is deliberate: the architecture snapshot counts localStorage
- * keys, and the PoC must not move it.
- * @module dsh-pdf-workbench/client/features/chat/poc
+ * The pane is a preview of the chapter's conversations: it lists the chapter's
+ * sessions, retains the chosen one and renders the events the workbench
+ * already receives. It never sends, cancels or opens the native session page;
+ * the composer and streaming are the next slice. The `＋` menu offers it in
+ * both panes, so nothing here is gated by a switch or a storage flag.
+ * @module dsh-pdf-workbench/client/features/chat/pane
  */
 
 import { useSessionList, sessionService } from '../sessions/state.js'
 import { buildSessionIndex } from '../sessions/index.js'
 import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
+import { format, useT } from '../../shared/locale.js'
 import { h, useEffect, useMemo, useState } from '../../shared/react.js'
-
-    /** The one switch. Set `sessionStorage.setItem('pdfdesk:chat-poc','1')` and reload. */
-    const CHAT_POC_FLAG = 'pdfdesk:chat-poc'
-
-    /**
-     * Whether the dev-only chat PoC is enabled.
-     * @returns {boolean} true only when the sessionStorage flag is exactly '1'.
-     */
-    function chatPocEnabled() {
-      try {
-        return window.sessionStorage.getItem(CHAT_POC_FLAG) === '1'
-      } catch {
-        // private mode / storage disabled: stay off
-        return false
-      }
-    }
 
     /**
      * The text blocks of one message content.
@@ -61,7 +41,7 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
      * The real DSH shape is `event.data.content` for a user message and
      * `event.data.message.content` for an assistant message; the flatter
      * `event.message.content` / `event.content` are accepted as fallbacks so a
-     * minor projection change cannot blank the PoC.
+     * minor projection change cannot blank the preview.
      * @param {object} event - a SessionEvent.
      * @returns {string} the text, or ''.
      */
@@ -95,12 +75,15 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
       return ''
     }
 
+    /** What a live row says before (or instead of) its first text delta. */
+    const STREAMING_TEXT = '生成中…'
+
     /**
      * An empty reducer result, also the initial render state.
-     * @returns {{ messages: Array<object>, streaming: boolean, changeKind: string, lastType: string, hasMore: boolean }} the view.
+     * @returns {{ messages: Array<object>, streaming: boolean, hasMore: boolean }} the view.
      */
-    function emptyChatPocView() {
-      return { messages: [], streaming: false, changeKind: '', lastType: '', hasMore: false }
+    function emptyChatView() {
+      return { messages: [], streaming: false, hasMore: false }
     }
 
     /**
@@ -113,15 +96,14 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
      * dropped so the final message wins. Every unrecognised shape falls back to
      * `生成中…` for the live row and keeps the durable messages.
      * @param {*} eventWindow - `SessionEventWindow` (or garbage).
-     * @returns {{ messages: Array<object>, streaming: boolean, changeKind: string, lastType: string, hasMore: boolean }} the view.
+     * @returns {{ messages: Array<object>, streaming: boolean, hasMore: boolean }} the view.
      */
-    function chatPocMessages(eventWindow) {
-      const view = emptyChatPocView()
+    function chatMessages(eventWindow) {
+      const view = emptyChatView()
       if (eventWindow === null || typeof eventWindow !== 'object') return view
       const change = eventWindow.change !== null && typeof eventWindow.change === 'object'
         ? eventWindow.change
         : null
-      view.changeKind = change !== null && typeof change.kind === 'string' ? change.kind : ''
       view.hasMore = eventWindow.hasMore === true
       let entries = Array.isArray(eventWindow.entries) ? eventWindow.entries : []
       if (entries.length === 0 && change !== null && Array.isArray(change.entries)) entries = change.entries
@@ -186,7 +168,6 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
         } else if (entry.type === 'transient' && event.type === 'assistant/live-chunk') {
           pushLive(event, index)
         }
-        view.lastType = event.type
       }
 
       // The settlement may arrive before the window lists its durable entry; add
@@ -202,7 +183,6 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
           } else {
             pushMessage(settledEvent)
           }
-          if (view.lastType === '') view.lastType = String(settledEvent.type ?? '')
         } else if (typeof change.attemptId === 'string' && change.attemptId !== '') {
           // Abandoned/interrupted attempt: its transient row disappears; the
           // durable messages already in the window stay.
@@ -220,7 +200,7 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
         messages.push({
           key: item.key,
           role: 'assistant',
-          text: text.trim() === '' ? '生成中…' : text,
+          text: text.trim() === '' ? STREAMING_TEXT : text,
           streaming: true,
         })
       }
@@ -234,10 +214,10 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
      * The current chapter's sessions, as `{ id, mode, modeText, title, running, updatedAt }`.
      *
      * `buildSessionIndex` is the one index the session panel already uses; the
-     * PoC feeds it a synthetic one-chapter book (titles carry the book id in the
-     * current create path, and the book title for older ones) and reads back the
-     * chapter bucket. Only chapter sessions are listed: artifact sessions live
-     * in `byArtifact` and deliberately do not appear here.
+     * pane feeds it a synthetic one-chapter book (titles carry the book id in
+     * the current create path, and the book title for older ones) and reads back
+     * the chapter bucket. Only chapter sessions are listed: artifact sessions
+     * live in `byArtifact` and deliberately do not appear here.
      * @param {object|null} list - `SessionListState` from `useSessionList`.
      * @param {string} bookId - current book id.
      * @param {string} bookTitle - current book title (old titles), may be ''.
@@ -283,27 +263,26 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
      * @returns {string} the text.
      */
     function errorTextOf(reason) {
-      if (reason === null || reason === undefined) return '未知错误'
+      if (reason === null || reason === undefined) return 'unknown error'
       if (typeof reason === 'string') return reason
       if (typeof reason.message === 'string' && reason.message !== '') return reason.message
       return String(reason)
     }
 
-    /** The status line a face snapshot warrants, or ''. */
-    function faceErrorOf(face) {
-      if (face === null || face === undefined) return ''
-      if (face.openState === 'error') return `打开会话失败：${errorTextOf(face.openError)}`
-      if (face.promptError !== null && face.promptError !== undefined) {
-        const error = face.promptError.error !== undefined ? face.promptError.error : face.promptError
-        return `发送错误：${errorTextOf(error)}`
-      }
-      if (typeof face.lastAgentError === 'string' && face.lastAgentError !== '') return `上次错误：${face.lastAgentError}`
-      return ''
+    /**
+     * The message behind a session face that failed to open, or ''.
+     * @param {object|null} face - `binding.session.getSnapshot()`.
+     * @returns {string} the error detail, or ''.
+     */
+    function openErrorOf(face) {
+      if (face === null || face === undefined || typeof face !== 'object') return ''
+      if (face.openState !== 'error') return ''
+      return errorTextOf(face.openError)
     }
 
     /* ------------------------------------------------------------- styles -- */
-    // Dev-only, so layout lives in inline styles and only uses existing token
-    // names: no new palette, no new stylesheet rules, no locale keys.
+    // Inline only, with the same token names the rest of the pane chrome uses:
+    // no new palette, no new stylesheet rules.
     const BOX_STYLE = {
       display: 'flex',
       flexDirection: 'column',
@@ -313,13 +292,16 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
       minHeight: 0,
       overflow: 'hidden',
       boxSizing: 'border-box',
-      gap: '6px',
-      padding: '8px',
-      fontSize: '12px',
+      gap: '8px',
+      padding: '8px 12px',
+      fontSize: '13px',
       color: 'var(--pdf-text)',
       background: 'var(--pdf-surface)',
     }
-    const BAR_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }
+    const HEAD_STYLE = { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto' }
+    const TITLE_STYLE = { fontSize: '15px', fontWeight: 600, lineHeight: 1.4 }
+    const FORM_STYLE = { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto' }
+    const BAR_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
     const LIST_STYLE = {
       listStyle: 'none',
       margin: 0,
@@ -329,33 +311,27 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
       overflowY: 'auto',
       display: 'flex',
       flexDirection: 'column',
-      gap: '5px',
+      gap: '8px',
     }
     const ROW_STYLE = {
       whiteSpace: 'pre-wrap',
       wordBreak: 'break-word',
+      lineHeight: 1.6,
       border: '1px solid var(--pdf-border)',
-      borderRadius: 'var(--pdf-radius)',
+      borderRadius: '6px',
       background: 'var(--pdf-bg)',
-      padding: '4px 6px',
+      padding: '8px 12px',
     }
-    const DIAG_STYLE = {
-      borderTop: '1px solid var(--pdf-border)',
-      paddingTop: '4px',
-      color: 'var(--pdf-text-sub)',
-      fontFamily: 'monospace',
-      fontSize: '11px',
-      wordBreak: 'break-all',
-    }
-    const MUTED_STYLE = { color: 'var(--pdf-text-sub)' }
-    const ERROR_STYLE = { color: 'var(--pdf-danger)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
+    const MUTED_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px' }
+    const ERROR_STYLE = { color: 'var(--pdf-danger)', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
 
     /**
-     * The body: pick a session, retain it once, render its window and status.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string }} props - the chapter.
-     * @returns {import('react').ReactElement} the read-only chat.
+     * The chat tab: pick a chapter session, retain it once, render its window.
+     * @param {{ bookId: string, code: string, bookTitle: string }} props - the chapter.
+     * @returns {import('react').ReactElement} the read-only chat preview.
      */
-    function ChatPocBody(props) {
+    function ChatPane(props) {
+      useT()
       const list = useSessionList()
       const sessions = useMemo(
         () => chapterSessionOptions(list, props.bookId, props.bookTitle, props.code),
@@ -364,9 +340,8 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
       const [pickedId, setPickedId] = useState('')
       const [typedId, setTypedId] = useState('')
       const [pinnedId, setPinnedId] = useState('')
-      const [view, setView] = useState(emptyChatPocView)
+      const [view, setView] = useState(emptyChatView)
       const [face, setFace] = useState(null)
-      const [retainCount, setRetainCount] = useState(0)
       const [error, setError] = useState('')
       const effectiveId = pinnedId !== '' ? pinnedId : pickedId
 
@@ -379,70 +354,53 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
       useEffect(() => {
         const id = effectiveId
         if (id === '') {
-          setView(emptyChatPocView())
+          setView(emptyChatView())
           setFace(null)
-          setRetainCount(0)
           setError('')
           return undefined
         }
         const service = sessionService()
         if (service === null || service === undefined || typeof service.retain !== 'function') {
-          setError('会话服务不可用（sessions.retain 缺失）')
+          setError('sessions.retain is unavailable')
           return undefined
         }
         let reference = null
         try {
           reference = service.retain(id, { source: 'controllerOperation' })
         } catch (reason) {
-          setError(`retain 失败：${errorTextOf(reason)}`)
+          setError(errorTextOf(reason))
           return undefined
         }
         let cancelled = false
         let released = false
         let stopEvents = null
         let stopFace = null
-        let stopInfo = null
         // A retain is released exactly once, whether the effect unmounts or
         // `ready` rejects. `release` itself is idempotent.
         const release = () => {
           if (released) return
           released = true
-          for (const stop of [stopEvents, stopFace, stopInfo]) {
+          for (const stop of [stopEvents, stopFace]) {
             if (typeof stop !== 'function') continue
             try { stop() } catch { /* source already closed */ }
           }
           try { reference.release() } catch { /* already released */ }
         }
-        setView(emptyChatPocView())
+        setView(emptyChatView())
         setFace(null)
-        setRetainCount(0)
         setError('')
-        // The reference count is the PoC's leak check (slice §5.3-4).
-        try {
-          const info = service.retainInfo(id)
-          if (info !== null && info !== undefined && typeof info.getSnapshot === 'function') {
-            const readInfo = () => {
-              try {
-                const snapshot = info.getSnapshot()
-                setRetainCount(snapshot !== null && typeof snapshot === 'object' ? Number(snapshot.referenceCount) || 0 : 0)
-              } catch { /* a closed info source is not fatal */ }
-            }
-            readInfo()
-            stopInfo = info.subscribe(readInfo)
-          }
-        } catch { /* retainInfo is diagnostic only */ }
         reference.ready.then(binding => {
           if (cancelled) return
           if (binding === null || binding === undefined) {
-            setError('会话绑定为空')
+            setError('empty session binding')
             release()
             return
           }
           const paintWindow = () => {
             try {
-              setView(chatPocMessages(binding.eventSource.getSnapshot()))
+              setView(chatMessages(binding.eventSource.getSnapshot()))
             } catch (reason) {
-              setError(`读取事件窗口失败：${errorTextOf(reason)}`)
+              setError(errorTextOf(reason))
             }
           }
           const paintFace = () => {
@@ -457,7 +415,7 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
           paintWindow()
           paintFace()
         }).catch(reason => {
-          if (!cancelled) setError(`打开会话失败：${errorTextOf(reason)}`)
+          if (!cancelled) setError(errorTextOf(reason))
           // `ready` rejecting still owes a release; cleanup may be much later.
           release()
         })
@@ -467,89 +425,75 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
         }
       }, [effectiveId])
 
-      const statusError = faceErrorOf(face)
-      const diagnostic = [
-        `sessionId: ${effectiveId === '' ? '—' : effectiveId}`,
-        `openState: ${face === null ? '—' : (face.openState ?? '—')}`,
-        `running: ${face !== null && face.running === true ? '是' : '否'}`,
-        `消息: ${view.messages.length}`,
-        `retain: ${retainCount}`,
-        `最近事件: ${view.lastType === '' ? '—' : view.lastType}`,
-        `change: ${view.changeKind === '' ? '—' : view.changeKind}`,
-      ].join(' · ')
-
-      return h('div', { className: 'md-chat-poc', 'data-readonly': 'true', style: BOX_STYLE },
-        h('div', { style: BAR_STYLE },
-          h('strong', null, '聊天（PoC，只读）'),
-          h('select', {
-            value: pickedId,
-            'aria-label': '本章会话',
-            onChange: event => {
-              setPickedId(event.target.value)
-              setTypedId('')
-              setPinnedId('')
+      const statusError = openErrorOf(face)
+      return h('div', { className: 'md-chat-pane', 'data-readonly': 'true', style: BOX_STYLE },
+        h('div', { style: HEAD_STYLE },
+          h('strong', { style: TITLE_STYLE }, format('chatTabLabel')),
+          h('span', { style: MUTED_STYLE }, format('chatReadonly'))),
+        h('div', { style: FORM_STYLE },
+          h('label', { style: BAR_STYLE },
+            h('span', { style: MUTED_STYLE }, format('chatPickSession')),
+            h('select', {
+              className: 'md-settings-input',
+              'aria-label': format('chatPickSession'),
+              value: pickedId,
+              style: { flex: '1 1 160px', minWidth: 0 },
+              onChange: event => {
+                setPickedId(event.target.value)
+                setTypedId('')
+                setPinnedId('')
+              },
             },
-          },
-            sessions.length === 0 ? h('option', { value: '' }, '没有可读会话') : null,
-            sessions.map(row => h('option', { key: row.id, value: row.id },
-              `${row.modeText}${row.running ? '（运行中）' : ''} · ${row.title === '' ? row.id : row.title}`))),
-          h('input', {
-            type: 'text',
-            value: typedId,
-            placeholder: '或手输 sessionId',
-            'aria-label': '手输 sessionId',
-            style: { minWidth: '150px', flex: '0 1 220px' },
-            onChange: event => setTypedId(event.target.value),
-            // Retaining on every keystroke would open and release a session per
-            // character; the id is pinned by Enter or the button instead.
-            onKeyDown: event => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              setPinnedId(event.currentTarget.value.trim())
-            },
-          }),
-          h('button', {
-            type: 'button',
-            className: 'md-btn md-btn-small md-btn-ghost',
-            onClick: () => setPinnedId(typedId.trim()),
-          }, '读取'),
-          h('span', { style: MUTED_STYLE }, `${sessions.length} 个本章会话`)),
-        statusError === '' ? null : h('div', { style: ERROR_STYLE }, statusError),
-        error === '' ? null : h('div', { style: ERROR_STYLE }, error),
-        view.hasMore ? h('div', { style: MUTED_STYLE }, '更早的消息请在原生会话页查看') : null,
+              sessions.length === 0 ? h('option', { value: '' }, format('sideSessionsEmpty')) : null,
+              sessions.map(row => h('option', { key: row.id, value: row.id },
+                `${row.modeText}${row.running ? ` · ${format('running')}` : ''} · ${row.title === '' ? row.id : row.title}`)))),
+          h('div', { style: BAR_STYLE },
+            h('input', {
+              type: 'text',
+              className: 'md-settings-input',
+              value: typedId,
+              placeholder: format('chatSessionId'),
+              'aria-label': format('chatSessionId'),
+              style: { flex: '1 1 auto', minWidth: 0 },
+              onChange: event => setTypedId(event.target.value),
+              // Retaining on every keystroke would open and release a session
+              // per character; the id is pinned by Enter or the button instead.
+              onKeyDown: event => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                setPinnedId(event.currentTarget.value.trim())
+              },
+            }),
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small',
+              onClick: () => setPinnedId(typedId.trim()),
+            }, format('chatLoad')))),
+        statusError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: statusError })),
+        error === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: error })),
+        view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
         h('ul', { style: LIST_STYLE },
           view.messages.length === 0
-            ? h('li', { style: MUTED_STYLE }, effectiveId === '' ? '没有可读会话' : '暂无消息')
+            ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
             : view.messages.map(message => h('li', {
               key: message.key,
+              'data-role': message.role,
               style: message.role === 'user'
-                ? { ...ROW_STYLE, background: 'var(--pdf-bg-sub)' }
+                ? { ...ROW_STYLE, alignSelf: 'flex-end', maxWidth: '92%', background: 'var(--pdf-bg-sub)' }
                 : ROW_STYLE,
             },
-              h('strong', null, message.role === 'user' ? '我：' : 'AI：'),
               message.text,
-              message.streaming === true ? h('span', { style: MUTED_STYLE }, ' （生成中…）') : null))),
-        h('div', { style: DIAG_STYLE }, diagnostic))
-    }
-
-    /**
-     * The chat tab. The flag is checked before any hook runs, so a tab record
-     * left in an old layout renders nothing when the PoC switch is off.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string }} props - the chapter.
-     * @returns {import('react').ReactElement|null} the chat, or null when disabled.
-     */
-    function ChatPocPane(props) {
-      return chatPocEnabled() ? h(ChatPocBody, props) : null
+              message.streaming === true && message.text !== STREAMING_TEXT
+                ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`)
+                : null))))
     }
 
 export {
-  CHAT_POC_FLAG,
-  chatPocEnabled,
   textOfContent,
   messageTextOf,
   liveTextOf,
-  emptyChatPocView,
-  chatPocMessages,
+  emptyChatView,
+  chatMessages,
   chapterSessionOptions,
-  ChatPocPane,
+  ChatPane,
 }

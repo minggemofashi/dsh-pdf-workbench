@@ -22,7 +22,7 @@
 
 import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
-import { ChatPocPane, chatPocEnabled } from '../chat/poc.js'
+import { ChatPane } from '../chat/pane.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
@@ -301,17 +301,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
               onClick: () => props.onProduct(item.name),
             }, item.name.replace(/\.pdf$/iu, '')))
           : null,
-        // P3 PoC-0: dev-only, only when sessionStorage carries the flag. This
-        // is an ordinary row below the product group; the tab itself is the
-        // read-only chat, not the chapter PDF.
-        chatPocEnabled()
-          ? h('button', {
-            type: 'button',
-            className: 'md-view-row',
-            role: 'menuitem',
-            onClick: () => props.onChat(),
-          }, '聊天（PoC）')
-          : null)
+        // P3: the chapter's read-only chat preview. An ordinary row below the
+        // product group; the tab itself is the chat, not the chapter PDF.
+        h('button', {
+          type: 'button',
+          className: 'md-view-row',
+          role: 'menuitem',
+          onClick: () => props.onChat(),
+        }, format('chatTabLabel')))
     }
 
     /**
@@ -429,11 +426,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 bookId: props.bookId,
                 code: props.code,
               })
-              // P3 PoC-0: a chat tab is the read-only compact chat, never the
-              // chapter PDF. `layoutTabTarget` keeps returning null for it, so
-              // the single layout still has no place to show it.
+              // P3: a chat tab is the read-only chat preview, never the chapter
+              // PDF. `layoutTabTarget` keeps returning null for it, so the
+              // single layout still has no place to show it.
               : tab.kind === 'chat'
-                ? h(ChatPocPane, {
+                ? h(ChatPane, {
                   key: `${props.index}|${layoutTabId(tab)}`,
                   bookId: props.bookId,
                   code: props.code,
@@ -573,8 +570,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
-      // P3 PoC-0: the dev-only chat tab. The store keeps one copy per chapter,
-      // so opening it in either pane focuses that tab instead of adding another.
+      // P3: the read-only chat tab. The store keeps one copy per chapter, so
+      // opening it in either pane focuses that tab instead of adding another.
       const openChat = useCallback(index => openInPane(index, { kind: 'chat', name: 'chat' }), [openInPane])
       // 双语对照 from a pane's translation menu: fill the other half and leave
       // the focus where the menu was.

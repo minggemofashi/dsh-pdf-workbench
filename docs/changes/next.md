@@ -1378,6 +1378,35 @@
 - 用户可见：默认无变化。仅开发者设置 `sessionStorage['pdfdesk:chat-poc']='1'` 后，分栏 `＋` 菜单多一个「聊天（PoC）」只读 tab。
 - **CHANGELOG 草稿**：开发调试用：打开 `pdfdesk:chat-poc` 开关后，分栏的 `＋` 菜单可打开只读聊天 tab，用来确认会话事件流是否持续；默认界面与行为不变。
 
+## T-20261210-08 · 聊天 tab 可见化（只读）
+
+- 入口：分栏任一 pane 的 `＋` 菜单 →「聊天」（`src/client/features/workspace/split.js` 的 `PaneAddMenu` 无条件渲染；`SplitPane` 在 `tab.kind === 'chat'` 时渲染 `src/client/features/chat/pane.js` 的 `ChatPane`）。不再需要 `sessionStorage` 开关或控制台；tab 标签由 `src/client/features/workspace/tabs.js` 的 `tabLabel` 改用 `chatTabLabel`。
+- 原因：boss 2026-12-10 11:0x 反馈——不要让他开控制台测 dev-only 的东西，先做能直接看见、手测能感知的产物。PoC-0 已证明 `sessions.retain` 后 `eventSource` 会持续 append，因此把「只看不改」的聊天从 dev 门后提升为默认入口；发送/流式仍留到 S1/S2。
+- 行为：
+  - 默认可见：`＋` 菜单在产物组之后固定出现「聊天」一行，任一 pane 都能开；tab 标签显示「聊天」（locale 切换为 Chat），不再显示内部名 `chat`。100% 单栏仍无聊天入口/tab（`layoutTabTarget` 对 chat 仍返回 null，未改单栏 tab 条逻辑）。
+  - 面板：标题「聊天」+ 小字「只读预览；发送与流式下一步做」；「选择本章会话」下拉（按更新时间倒序，运行中的行带 `running` 词）+「或输入会话 ID」输入框 +「读取」按钮；消息列表区分用户/AI（用户行靠右、底色 `--pdf-bg-sub`，AI 行常规），流式行显示「生成中…」；`hasMore` 提示「更早的消息在原生会话页查看」。
+  - 空态复用 `sideSessionsEmpty`；错误统一 `chatOpenFailed`（`{message}` 插值）。原 PoC 诊断条（sessionId / openState / running / 消息数 / retain 计数 / 最近事件 / change.kind）整体删除，不再有可见或隐藏的 retain 计数订阅；`faceErrorOf` 收窄为只报 `openState === 'error'`（发送错误 / 上次错误是原生会话的动作结果，只读 tab 不展示）。
+  - 只读不变：不发送、不 cancel、不 `openHostSession`；`retain` / `ready` 后订阅事件与面，卸载或切走 tab 时 `release()`；同一时间仍只允许一章一个 chat tab（layout 去重）。
+  - 无新配色/样式文件：inline 只用既有 `--pdf-*` token，沿用 `.md-settings-input` / `.md-btn` 类；角色不用新文案键，靠对齐 + 底色区分。
+- 契约：新增 **7 个 locale 键**（zh/en 成对）：`chatTabLabel` / `chatReadonly` / `chatPickSession` / `chatSessionId` / `chatLoad` / `chatLoadOlder` / `chatOpenFailed`；`arch-snapshot` 计数 **zh 1475→1482、en 1473→1480**。其余不变：routes=113 / prefix=2 / localStorage=50 / endpoints=97；无新路由、无新端点、无 localStorage/存储键；`sessionStorage['pdfdesk:chat-poc']` 随开关删除，不再读取。`emptyChatPocView` / `chatPocMessages` 同步改名为 `emptyChatView` / `chatMessages`。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1812.0 → 1811.1 KB**，净 -868 字节；诊断条与开关删除后变小）；`node --check client.js` / `index.js` / `src\client\features\chat\pane.js` / `split.js` / `tabs.js` / `shared\locale.js` / `test\chat-pane.test.mjs` → 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（写好快照：`routes=113 source=modules prefix=2 zh=1482 en=1480 localStorage=50 endpoints=97`）；再跑 `node scripts\arch-snapshot.mjs` → 0（零 diff）。改前不带 `--write` 的比对只报 zh/en 各 added 这 7 个键，无其它差异。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\chat-pane.test.mjs` → 0（**77** 条：归约 34 + 本章会话 9 + locale 16 + 静态 13 + 渲染 5）；`node test\workspace-split.test.mjs` → 0（**127**）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）。
+  - 相邻回归：`node test\workspace-layout.test.mjs` → 0（96）；`node test\panes-render.test.mjs` → 0；`node test\hook-bindings.test.mjs` → 0（33）。
+  - `node scripts\build-host-ui.mjs` → **0（lead 放行一次）**：`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；本轮未改 `src/client/host-ui-entry.js` 与 vendor 资源。
+- 风险 / 未覆盖：
+  - **真机未验**（`client.js` 要重启 DSH 才装载）：①分栏任一 pane 点 `＋`，产物组之后的「聊天」可开，左/右栏都能开、tab 标签显示「聊天」；②选中本章会话后消息列表出现历史；③趁原生会话生成中打开，live 文本持续追加、结束后落成最终消息；④关掉 chat tab 后 `retainInfo(id).referenceCount` 回到打开前（界面已不显示计数，需在控制台/宿主侧看）；⑤`openState:'error'` 与坏 sessionId 输入显示「打开会话失败：…」不崩。
+  - **100% 入口未做（S1）**：顶栏「聊天」按钮、自动切分栏并放右栏是下一步；本片 `layoutTabTarget` 未改，100% 单栏仍看不到聊天 tab，只有分栏 `＋` 有入口。
+  - 只读窗口仍是初始历史窗口（契约约 50 条/两轮）；`hasMore` 只提示去原生会话页，不做分页加载。
+  - 会话下拉不列产物会话（`byArtifact` 未接；手输 sessionId 仍可读），传入空 `archivedIds`，若列表里带归档会话可能出现在下拉里（沿用 PoC 行为）。
+  - 角色没有文字标签（不新增「我/AI」文案键），靠右对齐 + 底色区分；若手测觉得不清楚，再补两个 locale 键。
+  - 切到别的 tab 会卸载 chat 并释放 retain，切回重新 retain/加载；同一时间仍只允许一章一个 chat tab。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与快照回退）；无存储/数据迁移；旧 `pdfdesk:workspace` 里已有的 `{kind:'chat',name:'chat'}` tab 记录仍合法，回退后照常渲染。
+- 用户可见：分栏的 `＋` 菜单默认多一个「聊天」；打开就是本章会话的只读预览（选会话、看历史、看生成中的文字），不用开控制台、不用设开关。发送、流式输入与 100% 单栏入口留到下一步。
+- **CHANGELOG 草稿**：分栏的 `＋` 菜单新增默认可见的「聊天」tab：选择本章会话后可以直接只读预览历史消息和生成中的文字，不需要任何开关；发送框、流式发送与整页阅读器里的聊天入口将在下一步提供。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
