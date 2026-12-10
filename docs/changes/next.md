@@ -2068,6 +2068,48 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + 测试 + 文档，无数据/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：白纸编辑器的工具条按 Word 方式分组——绘制工具、颜色、笔画、缩放、撤销、导出六块，带浅色底和小标题；按钮统一 32px，默认不再逐个描边，悬停或选中才出底色与边框；右栏窄条里分组自动摊平，不额外占高。
 
+## T-20261210-32 · 分栏工具条两行 + 点击展开组盒（V2）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/side.js`：`SidePdfView`（约 2161–2511 行）把 `.md-side-bar` 重做成两个 `div.md-side-row`：上排 `md-side-row-top` 常显 ‹ 页码 ›（含跳页输入）+ 问句 `KitSelect` + 四个点击展开的 `div.md-side-groupbox` + `span.md-side-gap` + tail（分栏＝隐藏工具条按钮，右栏＝`⋯` 菜单）；下排 `md-side-row-annot` 只放 `div.md-side-section[data-label=标注]` 的 6 个标注工具。**组内容不再挂在盒子里**：`groupBox(key)` 只渲染标题按钮，四组控件各存一个数组（`readGroup` / `translateGroup` / `undoGroup` / `viewGroup`，由 `groupContent` 映射），弹出层是上排**最后一个子节点**的唯一 `div.md-side-popover`（`role='group'`、`aria-label: format(openGroup)`），整条浮在行下、宽度随 pane，盒子换行到哪都不会被裁。`const [openGroup, setOpenGroup] = useState(null)`；`openGroup !== null` 时挂 window `pointerdown` + `keydown`（Escape；`target.closest('.md-side-groupbox')` 或 `target.closest('.md-side-popover')` 命中不关）；`toolsHidden` 变 true 时清空。删除 T-30 的 `paneSection` 六组包装（**取代 T-20261210-30 的六组平铺**）。未改任何 handler、既有类名、aria 键、disabled 条件；按钮集合只把单页/连续从 1 个切换按钮拆成 2 个图标按钮（boss 拍板），其余不变。
+  - 阅读组：单页 / 连续两个 `annotIcon`（`readerModeSingle` / `readerModeContinuous`，`aria-pressed` 各自判断，点击 `changeMode('single'|'continuous')`）+ 缩小 `−` / 适应 `⤢` / 放大 `+` + 居中 `annotIcon`（`canvasCenterHint` / `canvasCenter`）；6 个全 32px。翻译组：框选 mask 图标 + 翻译 `KitSelect`（含 pane 的双语选项）；撤销组：撤销/重做图标（计数 disabled）；显示组：缩放百分比 span + 纸张反色图标；隐藏工具条按钮从显示组移到上排 tail（字面与 T-30 相同）。
+  - `src/client/app/theme.js`：`.md-side-bar` 改 column（gap 4 / padding 4 8 / border-bottom / position relative / z-index 41）；新增 `.md-side-row`（flex wrap / gap 4 / min-height 40）与 `.md-side-row-top`（relative）；bar 内 button 统一 32px 无框（hover/focus 才出底/边，`aria-pressed`/`[aria-expanded='true']` 用 accent，disabled .55）；`.md-side-groupbox` 软块（3% `--pdf-text` 底、radius 8、padding 2）、`.md-side-group-btn` 尾部 `::after '▾'`（展开转 180°）；`.md-side-popover` 相对 `.md-side-row-top` 绝对定位：`top: calc(100% + 4px)`、`left: 0` / `right: 0`、`width: auto` / `max-width: none`、z-index 44、1px `--pdf-border`、`--pdf-surface` 底、`--pdf-shadow` 阴影——整条浮层、内容 flex-wrap，**不再做 per-box 定位**，也没有任何 `[data-group] .md-side-popover` 规则；标注行保留 `.md-side-section` 软块 + 11px `data-label` 标题；`.md-side-gap` 恢复为 flex:1 的 tail 垫片。所有 `--pdf-*` 带 `--dsw-*` fallback，无新硬编码颜色/渐变/新阴影。
+  - `test/workspace-split.test.mjs`：把 T-30 的 7 条六组断言替换为 **8 条 V2 断言**（两行结构；上排 pager/问句/4 盒/tail 与顺序、`aria-expanded`；阅读组三图标与 title 键；**唯一 popover 是 row-top 子节点、`role=group`/`format(openGroup)`、`groupContent` 四组映射、`left:0; right:0; width:auto; max-width:none`、无 per-box 规则、外部点击忽略 popover + Escape**；下排 6 标注工具；100% reader 仍文字；隐藏按钮字面 + `disabled: paneReadOnly` 三处；盒子标题复用既有 locale 键），182 → **183** checks；162–165 / 168 / 170 / 708–710 原样通过、未放宽。
+- 最终 DOM（分栏 pane 与右栏共用）：
+  ```text
+  div.md-side-bar
+    div.md-side-row.md-side-row-top
+      div.md-side-pager → button ‹ / button 页码（点击变 KitInput）/ button ›
+      KitSelect.md-question-jump
+      div.md-side-groupbox[data-group=readerSectionRead] → button.md-side-group-btn[aria-haspopup][aria-expanded]（盒内只有标题按钮）
+      div.md-side-groupbox[data-group=readerSectionTranslate] → 同上
+      div.md-side-groupbox[data-group=undo] → 同上
+      div.md-side-groupbox[data-group=readerSectionView] → 同上
+      span.md-side-gap
+      pane ? 隐藏工具条 button : ⋯ 菜单 button
+      openGroup !== null ? div.md-side-popover[role=group][aria-label] → 该组控件（唯一、整条、row-top 的最后一个子节点）: null
+    div.md-side-row.md-side-row-annot
+      div.md-side-section[data-label=标注] → 选择/手/笔/橡皮/文字/疑问 6 个图标按钮
+  ```
+- 原因：boss 2026-12-10 21:5x 拍板——分栏/右栏顶栏只两行：上排不常用工具（翻页、问句、阅读/翻译/撤销/显示），下排常用标注；上排四个大盒子点击展开（类似 Word 组折叠），翻页与问句常显；单页/连续/居中改图标压缩空间；分栏 pane 与右栏同组件一起变；隐藏工具条按钮与 `⋯` 常显在 tail。取代 T-20261210-30 的六组平铺（六组在窄栏占多行、按钮密度低）。
+- 契约影响：纯 UI；无新路由、无 locale 键/结构（盒子标题复用 `readerSectionRead`/`readerSectionTranslate`/`undo`/`readerSectionView`，标注标题 `readerSectionAnnot`）、无存储键、无跨包事件、无 Host 改动；`arch-snapshot` 零 diff（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,931,862 B（1886.6 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、`src\host\*.js` + `src\host\routes\*.js`（83 文件）→ 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `workspace-split` 0（**183**）、`theme-scope` 0（7）、`client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`side-jump` 0（14）、`reader-presence` 0（17）、`ink-document-scope` 0（26）、`panes-render` 0；另 `reader-note` / `workspace-pane-chapters` / `chat-pane` 0。
+  - 全套 `test/*.test.mjs` 81 个：**80 个 exit 0 + 唯一既有红** `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红，未修）。
+  - `node ..\.dsh-scratch\check-keys.mjs` → 0（missing zh/en: none）、`check-deps.mjs` → 0（forward references: none）。
+  - `git ls-files --eol`：5 个改动文件（含 `client.js` 与本文档）均 `i/lf w/lf`。
+- 风险 / 未覆盖：
+  - **未真机 / 未截图**：按指令不重启 DSH；沙箱无 Edge。重启后重点手测：右栏 300/420 宽、分栏 pane 各宽度下上排换行（预计 300 约 2–3 行、420 约 2 行，每行 40px；tail 落在末行最右）、标注行换行、隐藏后 handle、产物只读三处（疑问/mask/翻译）、100% 阅读器未动。
+  - **按钮集合变化**：单页/连续从 1 个切换按钮拆成 2 个图标按钮，属 boss 拍板（阅读组 6 控件）；其余 21 项不变。
+  - **popover 改为整条浮层**：唯一弹出层是 `.md-side-row-top` 的最后一个子节点，`left:0; right:0; width:auto; max-width:none`，宽度永远是 pane 的，**横向不再有 per-box 裁切**（原方案在 25/75 换行时阅读盒落到行首会被 `right:0` 左裁约 170px，已删除该规则）。代价：展开时浮层高约 48–56px，会盖住下排标注行与一点预览，属下拉浮层预期；关闭即恢复。竖直位置 `top: calc(100% + 4px)` 相对整个 row-top，不贴单个盒子。
+  - **aria-expanded 的通用 accent**：同样命中 `KitSelect` 触发器（问句/翻译）展开态，但后置的 hairline/surface 规则同特异度、写在后面，实际不覆盖（仅记录）。
+  - 未改 `reader.js`（100% 阅读器仍文字按钮）、白纸工具条、右侧竖条 `.md-side-rail`、隐藏 handle。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + 测试 + 文档，无数据/存储迁移、无 Host 改动；回退即恢复 T-30 的六组平铺。
+- **CHANGELOG 草稿**：分栏 PDF 与右栏预览的顶部工具条重排为两行：上排保留翻页与问句，并把阅读、翻译、撤销、显示收成四个可点击展开的组盒（一次只开一个，点外部或 Esc 收起；展开内容是工具条下方的一条整宽浮层，窄栏也不会被裁）；下排是常用的六个标注工具。单页/连续/居中改为图标，隐藏工具条按钮与右栏 `⋯` 常显在最右。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

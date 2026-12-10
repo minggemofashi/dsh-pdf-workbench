@@ -1504,35 +1504,46 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-diag-line { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
 /* The right column's chapter preview: the reader's stage, in a narrow pane. */
 .md-side { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%; background: var(--dsw-alias-bg-base); }
-.md-side-bar { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--dsw-alias-border-l3); }
-/* Word-style groups, the same soft blocks as the reader's top bar (43c13c4):
-   a caption plus one faint wash, one 32px control height, and no per-button
-   frame. The split pane and the right column are one component, so both
-   surfaces show them; the bar's gap/padding live in these section rules. */
-.md-side .md-side-bar { gap: 4px; padding: 4px 8px; align-items: center; }
-.md-side .md-side-bar .md-side-section { display: flex; align-items: center; flex-wrap: wrap; box-sizing: border-box; flex: 0 0 auto; min-width: 0; max-width: 100%; gap: 4px; min-height: 40px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
-.md-side .md-side-bar .md-side-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
-.md-side .md-side-bar .md-side-section button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; height: 32px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; box-shadow: none; font-family: inherit; font-size: 12px; line-height: 1.2; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; }
-.md-side .md-side-bar .md-side-section button:hover:not(:disabled):not([aria-pressed='true']) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); box-shadow: none; }
-.md-side .md-side-bar .md-side-section button:focus-visible { outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); outline-offset: 2px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
-.md-side .md-side-bar .md-side-section button[aria-pressed='true'] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); box-shadow: none; }
-.md-side .md-side-bar .md-side-section button:disabled { opacity: .55; cursor: default; }
-.md-side .md-side-bar .md-side-section .md-icon-btn { width: 32px; min-width: 32px; padding: 0; }
+.md-side-bar { position: relative; z-index: 41; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.md-side-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 40px; }
+.md-side-row-top { position: relative; }
+/* One 32px control height for every button in the bar: no per-button frame, a
+   wash only on hover/focus, the accent only while pressed or expanded. */
+.md-side .md-side-bar button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; height: 32px; min-height: 32px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; box-shadow: none; font-family: inherit; font-size: 12px; line-height: 1.2; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; cursor: pointer; }
+.md-side .md-side-bar button:hover:not(:disabled):not([aria-pressed='true']):not([aria-expanded='true']) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); box-shadow: none; }
+.md-side .md-side-bar button:focus-visible { outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); outline-offset: 2px; background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); }
+.md-side .md-side-bar button[aria-pressed='true'], .md-side .md-side-bar button[aria-expanded='true'] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); box-shadow: none; }
+.md-side .md-side-bar button:disabled { opacity: .55; cursor: default; }
+.md-side .md-side-bar .md-icon-btn { width: 32px; min-width: 32px; padding: 0; }
+/* Pager: transparent, only the page box keeps its hairline. */
 .md-side .md-side-bar .md-side-pager { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 6px; background: transparent; }
-.md-side .md-side-bar .md-side-pager .md-side-count { min-width: 56px; border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+.md-side .md-side-bar .md-side-pager .md-side-count { min-width: 56px; border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); }
 .md-side .md-side-bar .md-side-pager .md-kit-input { display: inline-flex; align-items: center; flex: 0 0 auto; width: 56px; height: 32px; padding: 0 4px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); box-shadow: none; }
 .md-side .md-side-bar .md-side-pager .md-kit-input input { width: 100%; font-size: 12px; line-height: 1.2; text-align: center; }
-.md-side .md-side-bar .md-question-jump { min-width: 100px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
-.md-side .md-side-bar .md-side-section button.md-side-translate,
-.md-side .md-side-bar .md-side-section button.md-question-jump { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); }
-.md-side .md-side-bar .md-side-zoom { min-width: 36px; font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.md-side-count { font-variant-numeric: tabular-nums; }
 /* The page number doubles as the "go to page" input: a button that turns into
    a box on click, so the jump never depends on window.prompt. */
 .md-side-goto { width: 56px; padding: 0; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: transparent; border: 0; border-radius: 6px; outline: none; }
 .md-side-more { position: relative; z-index: 41; line-height: 1; } /* Above the rail strip (z-index 40): a wrapped toolbar can put this button inside it. */
-/* The toolbar row sits above the edge rail for the same reason. */
-.md-side-bar { z-index: 41; }
+/* The two always-visible selectors keep their 1px hairline and surface. */
+.md-side .md-side-bar .md-question-jump { min-width: 100px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.md-side .md-side-bar button.md-question-jump,
+.md-side .md-side-bar button.md-side-translate { border-color: var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); }
+/* A group box: a faint wash around a title button with a caret; its controls
+   unfold in a floating popover under the box, one box at a time. */
+.md-side .md-side-bar .md-side-groupbox { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
+.md-side .md-side-bar .md-side-group-btn { padding: 0 4px; }
+.md-side .md-side-bar .md-side-group-btn::after { content: '▾'; margin-left: 4px; font-size: 9px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); transition: transform .12s ease; }
+.md-side .md-side-bar .md-side-group-btn[aria-expanded='true']::after { transform: rotate(180deg); }
+/* One popover per row, not per box: it is the row's last child and spans the
+   whole row, so a box that wraps on a narrow pane can never push its panel
+   past an edge. Its contents wrap inside this strip. */
+.md-side .md-side-bar .md-side-popover { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 44; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; width: auto; max-width: none; padding: 4px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+.md-side .md-side-bar .md-side-zoom { min-width: 36px; font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.md-side-gap { flex: 1 1 auto; }
+.md-side-count { font-variant-numeric: tabular-nums; }
+/* The marking row keeps the soft block and caption of the old groups. */
+.md-side .md-side-bar .md-side-section { display: flex; align-items: center; flex-wrap: wrap; box-sizing: border-box; flex: 0 0 auto; min-width: 0; max-width: 100%; gap: 4px; min-height: 40px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
+.md-side .md-side-bar .md-side-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 /* With the toolbar hidden, the handle fades in on hover and sits in the stage's
    top padding so it never covers the page itself. */
 .md-side-handle { position: absolute; top: 6px; right: 8px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }

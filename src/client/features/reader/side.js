@@ -232,6 +232,33 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           return next
         })
       }
+      // The top toolbar row folds its less-used controls into group boxes: one
+      // box is open at a time, and it closes on a second press, an outside
+      // press, Escape, or when the whole bar is hidden.
+      const [openGroup, setOpenGroup] = useState(null)
+      useEffect(() => {
+        if (openGroup === null) return undefined
+        const close = event => {
+          if (event.type === 'keydown') {
+            if (event.key !== 'Escape') return
+          } else if (event.target !== null && event.target !== undefined
+            && typeof event.target.closest === 'function'
+            && (event.target.closest('.md-side-groupbox') !== null
+              || event.target.closest('.md-side-popover') !== null)) {
+            return
+          }
+          setOpenGroup(null)
+        }
+        window.addEventListener('pointerdown', close)
+        window.addEventListener('keydown', close)
+        return () => {
+          window.removeEventListener('pointerdown', close)
+          window.removeEventListener('keydown', close)
+        }
+      }, [openGroup])
+      useEffect(() => {
+        if (toolsHidden) setOpenGroup(null)
+      }, [toolsHidden])
       // Annotation and box editing: this end edits too, so both the tool and the
       // in-progress shapes live here and the shared counter tells the reader.
       const [tool, setTool] = useState('')
@@ -2137,13 +2164,158 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // only door back is this handle.
       const hideTools = toolsHidden
 
-      // Word-style groups, the same soft blocks as the reader's top bar
-      // (43c13c4). The split pane and the right column are one component, so
-      // the caption comes from the locale and both surfaces render it.
-      const paneSection = (labelKey, ...children) => h('div', {
-        className: 'md-side-section',
-        'data-label': format(labelKey),
-      }, ...children)
+      // Word-style group boxes (T-20261210-32): the top row keeps the paging
+      // controls visible and folds the rest into four title buttons. The group
+      // contents open in ONE strip under the whole row, not under each box: a
+      // box wraps on narrow panes, and a per-box popover would then clip either
+      // left or right. The split pane and the right column are one component.
+      const groupBox = key => h('div', {
+        className: 'md-side-groupbox',
+        'data-group': key,
+      },
+        h('button', {
+          type: 'button',
+          className: 'md-side-group-btn',
+          'aria-haspopup': 'true',
+          'aria-expanded': openGroup === key ? 'true' : 'false',
+          onClick: () => setOpenGroup(current => (current === key ? null : key)),
+        }, format(key)),
+      )
+
+      // The controls each top-row box unfolds; the popover renders the matching
+      // array under the full row, so its width is the pane's, never the box's.
+      const readGroup = [
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-icon-btn',
+          title: format('readerModeSingle'),
+          'aria-label': format('readerModeSingle'),
+          'aria-pressed': mode === 'single' ? 'true' : 'false',
+          onClick: () => changeMode('single'),
+        }, annotIcon('M6 3h7l5 5v13H6zM13 3v5h5')),
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-icon-btn',
+          title: format('readerModeContinuous'),
+          'aria-label': format('readerModeContinuous'),
+          'aria-pressed': mode === 'continuous' ? 'true' : 'false',
+          onClick: () => changeMode('continuous'),
+        }, annotIcon('M5 7h9v13H5zM9 3h9v13')),
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small',
+          title: format('readerZoomOut'),
+          'aria-label': format('readerZoomOut'),
+          disabled: phase !== 'ready',
+          onClick: () => zoomTo(renderScale / 1.2),
+        }, '−'),
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small',
+          title: format('readerFit'),
+          'aria-label': format('readerFit'),
+          disabled: phase !== 'ready',
+          onClick: () => fitToColumn(),
+        }, '⤢'),
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small',
+          title: format('readerZoomIn'),
+          'aria-label': format('readerZoomIn'),
+          disabled: phase !== 'ready',
+          onClick: () => zoomTo(renderScale * 1.2),
+        }, '+'),
+        h(KitButton, {
+          type: 'button', className: 'md-btn md-btn-small md-icon-btn',
+          title: format('canvasCenterHint'),
+          'aria-label': format('canvasCenter'),
+          onClick: () => {
+            setSidePan({ x: 0, y: 0 })
+            if (mode === 'continuous') scrollToPage(page)
+          },
+        }, annotIcon('M12 4v16M4 12h16M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8')),
+      ]
+      const translateGroup = [
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-icon-btn',
+          disabled: overlayUnavailable || paneReadOnly,
+          'aria-pressed': tool === 'mask' ? 'true' : 'false',
+          title: format('overlayHint'),
+          'aria-label': format('translateBox'),
+          onClick: () => toggleTool('mask'),
+        }, annotIcon('M4 4h16v16H4zM8 4v16M16 4v16')),
+        // The reader's translation choices, plus 双语 in a split pane: the pair
+        // is the split preset (P1.4), so a pane opens the other document next
+        // to itself instead of drawing columns inside the preview.
+        h(KitSelect, {
+          className: 'md-side-translate',
+          value: cover ? 'cover' : tool === 'mask' ? 'box' : '',
+          disabled: overlayUnavailable || paneReadOnly,
+          local: true,
+          title: format('translateMenuHint'),
+          label: format('translateMenu'),
+          placeholder: format('translateMenu'),
+          options: [
+            { value: 'box', label: format('translateBox') },
+            { value: 'cover', label: format('translateCover') },
+            ...(paneMode && typeof props.onBilingual === 'function'
+              ? [{ value: 'dual', label: format('translateDual') }]
+              : []),
+          ],
+          onChange: id => {
+            if (id === 'box') {
+              setCover(false)
+              toggleTool('mask')
+              return
+            }
+            if (id === 'dual') {
+              setCover(false)
+              props.onBilingual()
+              return
+            }
+            setCover(value => !value)
+          },
+        }),
+      ]
+      const undoGroup = [
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-icon-btn',
+          disabled: undoCount === 0,
+          title: format('undoHint'),
+          'aria-label': format('undo'),
+          onClick: () => undoOne(),
+        }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-icon-btn',
+          disabled: redoCount === 0,
+          title: format('redoHint'),
+          'aria-label': format('redo'),
+          onClick: () => redoOne(),
+        }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
+      ]
+      const viewGroup = [
+        h('span', { className: 'md-side-zoom', title: format(autoFit ? 'sideAutoFitOn' : 'sideMenuZoom') },
+          `${Math.round(shown * 100)}%`),
+        // The reader's paper switch, one size down: same preference, same
+        // icons, so the preview can be inverted without opening the reader.
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-icon-btn md-side-paper',
+          'aria-pressed': inverted ? 'true' : 'false',
+          title: format('paperInvertHint'),
+          'aria-label': format('paperInvert'),
+          onClick: () => paper.setMode(inverted ? 'off' : 'on'),
+        }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)),
+      ]
+      const groupContent = {
+        readerSectionRead: readGroup,
+        readerSectionTranslate: translateGroup,
+        undo: undoGroup,
+        readerSectionView: viewGroup,
+      }
 
       return h(PaperInvertProvider, { value: inverted }, h('div', {
         className: 'md-side',
@@ -2172,268 +2344,170 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           }, '⋯')
           : null,
         hideTools ? null : h('div', { className: 'md-side-bar' },
-          paneSection('sideMenuPaging',
-          h('div', { className: 'md-side-pager' },
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small',
-            title: format('readerPrev'),
-            'aria-label': format('readerPrev'),
-            disabled: page <= 1 || phase !== 'ready',
-            onClick: () => goPage(page - 1),
-          }, '‹'),
-          gotoOpen
-            ? h(KitInput, {
-              key: 'goto',
-              ref: gotoInput,
-              className: 'md-side-goto',
-              type: 'text',
-              inputMode: 'numeric',
-              defaultValue: String(page),
-              'aria-label': format('sideGotoPrompt'),
-              title: format('sideGotoPrompt'),
-              onKeyDown: event => {
-                event.stopPropagation()
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setGotoOpen(false)
-                  return
-                }
-                if (event.key !== 'Enter') return
-                event.preventDefault()
-                const wanted = Number.parseInt(event.currentTarget.value, 10)
-                setGotoOpen(false)
-                if (Number.isFinite(wanted)) goPage(wanted)
+          h('div', { className: 'md-side-row md-side-row-top' },
+            h('div', { className: 'md-side-pager' },
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small',
+                title: format('readerPrev'),
+                'aria-label': format('readerPrev'),
+                disabled: page <= 1 || phase !== 'ready',
+                onClick: () => goPage(page - 1),
+              }, '‹'),
+              gotoOpen
+                ? h(KitInput, {
+                  key: 'goto',
+                  ref: gotoInput,
+                  className: 'md-side-goto',
+                  type: 'text',
+                  inputMode: 'numeric',
+                  defaultValue: String(page),
+                  'aria-label': format('sideGotoPrompt'),
+                  title: format('sideGotoPrompt'),
+                  onKeyDown: event => {
+                    event.stopPropagation()
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setGotoOpen(false)
+                      return
+                    }
+                    if (event.key !== 'Enter') return
+                    event.preventDefault()
+                    const wanted = Number.parseInt(event.currentTarget.value, 10)
+                    setGotoOpen(false)
+                    if (Number.isFinite(wanted)) goPage(wanted)
+                  },
+                  onBlur: () => setGotoOpen(false),
+                })
+                : h(KitButton, {
+                  type: 'button',
+                  className: 'md-btn md-btn-small md-side-count',
+                  title: format('sideGotoHint'),
+                  'aria-label': format('sideMenuGoto'),
+                  disabled: count === 0 || phase !== 'ready',
+                  onClick: () => setGotoOpen(true),
+                }, count === 0 ? String(page) : `${page} / ${count}`),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small',
+                title: format('readerNext'),
+                'aria-label': format('readerNext'),
+                disabled: count === 0 || page >= count || phase !== 'ready',
+                onClick: () => goPage(page + 1),
+              }, '›'),
+            ),
+            // The page number stays between its two arrows; the question jump
+            // stays beside the pager and is never folded away (boss 2026-12-10).
+            h(KitSelect, {
+              className: 'md-question-jump',
+              value: '',
+              label: format('questionJump'),
+              placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
+              title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
+              disabled: questions.length === 0,
+              options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
+              onChange: id => {
+                const found = questionsRef.current.find(item => item.id === id)
+                if (found === undefined) return
+                goPage(found.page)
+                flashQuestion(found.id)
+                // Picking a mark to discuss also sends its picture: an existing
+                // mark predates the crop feature, and the model still needs to see
+                // the framed region.
+                void announceQuestionImage(found)
               },
-              onBlur: () => setGotoOpen(false),
-            })
-            : h(KitButton, {
-              type: 'button',
-              className: 'md-btn md-btn-small md-side-count',
-              title: format('sideGotoHint'),
-              'aria-label': format('sideMenuGoto'),
-              disabled: count === 0 || phase !== 'ready',
-              onClick: () => setGotoOpen(true),
-            }, count === 0 ? String(page) : `${page} / ${count}`),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small',
-            title: format('readerNext'),
-            'aria-label': format('readerNext'),
-            disabled: count === 0 || page >= count || phase !== 'ready',
-            onClick: () => goPage(page + 1),
-          }, '›'),
+            }),
+            groupBox('readerSectionRead'),
+            groupBox('readerSectionTranslate'),
+            groupBox('undo'),
+            groupBox('readerSectionView'),
+            h('span', { className: 'md-side-gap', 'aria-hidden': true }),
+            // A split pane has no host tab strip around it, so the hide action
+            // gets a visible button of its own; the right column opens its menu
+            // with ⋯, a pane has no menu at all. Both stay in the top row's tail.
+            paneMode
+              ? h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                title: format('sideHideToolbar'),
+                'aria-label': format('sideHideToolbar'),
+                onClick: () => toggleTools(),
+              }, annotIcon('M4 15l8-8 8 8M5 20h14'))
+              : h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-side-more',
+                title: format('sideMenuHint'),
+                'aria-label': format('sideMenuMore'),
+                'aria-haspopup': 'menu',
+                disabled: target === null,
+                onClick: event => openSideMenu(event),
+              }, '⋯'),
+            // ONE popover for the whole row, as its last child: the strip spans
+            // the pane, so a wrapped box can never push it off an edge.
+            openGroup === null
+              ? null
+              : h('div', {
+                className: 'md-side-popover',
+                role: 'group',
+                'aria-label': format(openGroup),
+              }, ...(groupContent[openGroup] ?? [])),
           ),
-          // The page number stays between its two arrows; the question jump
-          // comes after them instead of splitting the pair.
-          h(KitSelect, {
-            className: 'md-question-jump',
-            value: '',
-            label: format('questionJump'),
-            placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
-            title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
-            disabled: questions.length === 0,
-            options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
-            onChange: id => {
-              const found = questionsRef.current.find(item => item.id === id)
-              if (found === undefined) return
-              goPage(found.page)
-              flashQuestion(found.id)
-              // Picking a mark to discuss also sends its picture: an existing
-              // mark predates the crop feature, and the model still needs to see
-              // the framed region.
-              void announceQuestionImage(found)
+          // The tools used all the time stay unfolded on the second row.
+          h('div', { className: 'md-side-row md-side-row-annot' },
+            h('div', {
+              className: 'md-side-section',
+              'data-label': format('readerSectionAnnot'),
             },
-          }),
-          ),
-          paneSection('readerSectionRead',
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small',
-            title: format('readerMode'),
-            'aria-label': format('readerMode'),
-            'aria-pressed': mode === 'continuous' ? 'true' : 'false',
-            onClick: () => changeMode(mode === 'single' ? 'continuous' : 'single'),
-          }, mode === 'single' ? format('readerModeSingle') : format('readerModeContinuous')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small',
-            title: format('readerZoomOut'),
-            'aria-label': format('readerZoomOut'),
-            disabled: phase !== 'ready',
-            onClick: () => zoomTo(renderScale / 1.2),
-          }, '−'),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small',
-            title: format('readerFit'),
-            'aria-label': format('readerFit'),
-            disabled: phase !== 'ready',
-            onClick: () => fitToColumn(),
-          }, '⤢'),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small',
-            title: format('readerZoomIn'),
-            'aria-label': format('readerZoomIn'),
-            disabled: phase !== 'ready',
-            onClick: () => zoomTo(renderScale * 1.2),
-          }, '+'),
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small',
-            title: format('canvasCenterHint'),
-            'aria-label': format('canvasCenter'),
-            onClick: () => {
-              setSidePan({ x: 0, y: 0 })
-              if (mode === 'continuous') scrollToPage(page)
-            },
-          }, format('canvasCenter')),
-          ),
-          paneSection('readerSectionAnnot',
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            'aria-pressed': tool === 'select' ? 'true' : 'false',
-            title: format('annotSelect'),
-            'aria-label': format('annotSelect'),
-            onClick: () => toggleTool('select'),
-          }, annotIcon('M5 3l7 17 2-7 7-2z')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            'aria-pressed': tool === 'hand' ? 'true' : 'false',
-            title: format('annotHand'),
-            'aria-label': format('annotHand'),
-            onClick: () => toggleTool('hand'),
-          }, annotIcon('M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            'aria-pressed': tool === 'pen' ? 'true' : 'false',
-            title: format('annotHint'),
-            'aria-label': format('annotPen'),
-            onClick: () => toggleTool('pen'),
-          }, annotIcon('M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            'aria-pressed': tool === 'erase' ? 'true' : 'false',
-            title: format('annotEraseHint'),
-            'aria-label': format('annotErase'),
-            onClick: () => toggleTool('erase'),
-          }, annotIcon(ERASER_ICON)),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            'aria-pressed': tool === 'text' ? 'true' : 'false',
-            title: format('annotTextHint'),
-            'aria-label': format('annotText'),
-            onClick: () => toggleTool('text'),
-          }, annotIcon('M4 6h16M12 6v13M9 19h6')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            disabled: paneReadOnly,
-            'aria-pressed': tool === 'question' ? 'true' : 'false',
-            title: format('questionTool'),
-            'aria-label': format('questionTool'),
-            onClick: () => toggleTool('question'),
-          }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
-          ),
-          paneSection('readerSectionTranslate',
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            disabled: overlayUnavailable || paneReadOnly,
-            'aria-pressed': tool === 'mask' ? 'true' : 'false',
-            title: format('overlayHint'),
-            'aria-label': format('translateBox'),
-            onClick: () => toggleTool('mask'),
-          }, annotIcon('M4 4h16v16H4zM8 4v16M16 4v16')),
-          // The reader's translation choices, plus 双语 in a split pane: the pair
-          // is the split preset (P1.4), so a pane opens the other document next
-          // to itself instead of drawing columns inside the preview.
-          h(KitSelect, {
-            className: 'md-side-translate',
-            value: cover ? 'cover' : tool === 'mask' ? 'box' : '',
-            disabled: overlayUnavailable || paneReadOnly,
-            local: true,
-            title: format('translateMenuHint'),
-            label: format('translateMenu'),
-            placeholder: format('translateMenu'),
-            options: [
-              { value: 'box', label: format('translateBox') },
-              { value: 'cover', label: format('translateCover') },
-              ...(paneMode && typeof props.onBilingual === 'function'
-                ? [{ value: 'dual', label: format('translateDual') }]
-                : []),
-            ],
-            onChange: id => {
-              if (id === 'box') {
-                setCover(false)
-                toggleTool('mask')
-                return
-              }
-              if (id === 'dual') {
-                setCover(false)
-                props.onBilingual()
-                return
-              }
-              setCover(value => !value)
-            },
-          }),
-          ),
-          paneSection('undo',
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            disabled: undoCount === 0,
-            title: format('undoHint'),
-            'aria-label': format('undo'),
-            onClick: () => undoOne(),
-          }, annotIcon('M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn',
-            disabled: redoCount === 0,
-            title: format('redoHint'),
-            'aria-label': format('redo'),
-            onClick: () => redoOne(),
-          }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
-          ),
-          paneSection('readerSectionView',
-          h('span', { className: 'md-side-zoom', title: format(autoFit ? 'sideAutoFitOn' : 'sideMenuZoom') },
-            `${Math.round(shown * 100)}%`),
-          // The reader's paper switch, one size down: same preference, same
-          // icons, so the preview can be inverted without opening the reader.
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-icon-btn md-side-paper',
-            'aria-pressed': inverted ? 'true' : 'false',
-            title: format('paperInvertHint'),
-            'aria-label': format('paperInvert'),
-            onClick: () => paper.setMode(inverted ? 'off' : 'on'),
-          }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)),
-          // A split pane has no host tab strip around it, so the hide action
-          // gets a visible button of its own; the right column opens its menu
-          // with ⋯, a pane has no menu at all.
-          paneMode
-            ? h(KitButton, {
-              type: 'button',
-              className: 'md-btn md-btn-small md-icon-btn',
-              title: format('sideHideToolbar'),
-              'aria-label': format('sideHideToolbar'),
-              onClick: () => toggleTools(),
-            }, annotIcon('M4 15l8-8 8 8M5 20h14'))
-            : h(KitButton, {
-              type: 'button',
-              className: 'md-btn md-btn-small md-side-more',
-              title: format('sideMenuHint'),
-              'aria-label': format('sideMenuMore'),
-              'aria-haspopup': 'menu',
-              disabled: target === null,
-              onClick: event => openSideMenu(event),
-            }, '⋯'),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                'aria-pressed': tool === 'select' ? 'true' : 'false',
+                title: format('annotSelect'),
+                'aria-label': format('annotSelect'),
+                onClick: () => toggleTool('select'),
+              }, annotIcon('M5 3l7 17 2-7 7-2z')),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                'aria-pressed': tool === 'hand' ? 'true' : 'false',
+                title: format('annotHand'),
+                'aria-label': format('annotHand'),
+                onClick: () => toggleTool('hand'),
+              }, annotIcon('M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15')),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                'aria-pressed': tool === 'pen' ? 'true' : 'false',
+                title: format('annotHint'),
+                'aria-label': format('annotPen'),
+                onClick: () => toggleTool('pen'),
+              }, annotIcon('M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z')),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                'aria-pressed': tool === 'erase' ? 'true' : 'false',
+                title: format('annotEraseHint'),
+                'aria-label': format('annotErase'),
+                onClick: () => toggleTool('erase'),
+              }, annotIcon(ERASER_ICON)),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                'aria-pressed': tool === 'text' ? 'true' : 'false',
+                title: format('annotTextHint'),
+                'aria-label': format('annotText'),
+                onClick: () => toggleTool('text'),
+              }, annotIcon('M4 6h16M12 6v13M9 19h6')),
+              h(KitButton, {
+                type: 'button',
+                className: 'md-btn md-btn-small md-icon-btn',
+                disabled: paneReadOnly,
+                'aria-pressed': tool === 'question' ? 'true' : 'false',
+                title: format('questionTool'),
+                'aria-label': format('questionTool'),
+                onClick: () => toggleTool('question'),
+              }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
+            ),
           ),
         ),
         // The pointer layer lives beside the scroller, not inside it: it must

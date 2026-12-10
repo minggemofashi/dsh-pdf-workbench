@@ -711,36 +711,84 @@ ok('a pane toolbar can be hidden from a visible button',
 ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
   && /onClick: event => \(paneMode \? toggleTools\(\) : openSideMenu\(event\)\)/u.test(sideText), true)
-/* ------------------- split-bar Word grouping (T-20261210-30) -- */
-// The split pane and the right column are one component: both render the six
-// groups, in this order, and the caption is the locale text, not a literal.
-const paneSections = ['sideMenuPaging', 'readerSectionRead', 'readerSectionAnnot', 'readerSectionTranslate', 'undo', 'readerSectionView']
-const paneSectionOrder = paneSections.map(key => sideText.indexOf(`paneSection('${key}'`))
-ok('a split bar groups its controls in six Word-style sections',
-  paneSectionOrder.every(index => index >= 0)
-  && paneSectionOrder.every((index, position) => position === 0 || index > paneSectionOrder[position - 1])
-  && (sideText.match(/paneSection\('/gu) ?? []).length === 6
-  && !/paneMode \? paneSection|paneMode && paneSection/u.test(sideText), paneSectionOrder)
-ok('a split bar caption comes from the locale, not from a literal',
-  /'data-label': format\(labelKey\)/u.test(sideText)
-  && paneSections.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
-ok('a split bar section is a soft 40px block',
-  /\.md-side \.md-side-bar \.md-side-section \{[^}]*min-height: 40px;[^}]*border-radius: 8px;[^}]*color-mix\(in srgb, var\(--pdf-text, var\(--dsw-alias-label-primary\)\) 3%, transparent\)/u.test(themeText)
-  && /\.md-side \.md-side-bar \.md-side-section::before \{[^}]*content: attr\(data-label\);[^}]*font-size: 11px;/u.test(themeText), true)
-ok('a split bar control is one frameless 32px button',
-  /\.md-side \.md-side-bar \.md-side-section button \{[^}]*height: 32px;[^}]*min-height: 32px;[^}]*border: 1px solid transparent;[^}]*background: transparent;/u.test(themeText)
-  && /\.md-side \.md-side-bar \.md-side-section button:hover:not\(:disabled\):not\(\[aria-pressed=\u0027true\u0027\]\)/u.test(themeText), true)
-ok('a split bar style group reaches nothing else',
-  (themeText.match(/\.md-side-section/gu) ?? []).length === 10
-  && (themeText.match(/\.md-side \.md-side-bar \.md-side-section/gu) ?? []).length === 10
-  && !/\.md-reader-subbar \.md-side-section|\.md-side-rail \.md-side-section/u.test(themeText), true)
-ok('a split bar keeps the pager inside the paging section', (() => {
-  const open = sideText.indexOf("paneSection('sideMenuPaging'")
-  const next = sideText.indexOf("paneSection('readerSectionRead'")
-  return open >= 0 && next > open && sideText.slice(open, next).includes("className: 'md-side-pager'")
+/* ------------- split-bar two rows and group boxes (T-20261210-32) -- */
+// The split pane and the right column are one component: both render two rows,
+// the top one folds most controls into click-open group boxes, and the bottom
+// one keeps the marking tools unfolded.
+const groupKeys = ['readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
+const topRowText = sideText.slice(
+  sideText.indexOf("className: 'md-side-row md-side-row-top'"),
+  sideText.indexOf("className: 'md-side-row md-side-row-annot'"),
+)
+const groupOrder = groupKeys.map(key => topRowText.indexOf(`groupBox('${key}')`))
+ok('a split bar is two stacked rows',
+  /\.md-side-bar \{ position: relative; z-index: 41; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var\(--dsw-alias-border-l3\); \}/u.test(themeText)
+  && /\.md-side-row \{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 40px; \}/u.test(themeText)
+  && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
+  && (sideText.match(/className: 'md-side-row md-side-row-top'/gu) ?? []).length === 1
+  && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1, true)
+ok('the top row keeps paging, the question jump, four boxes and the tail',
+  topRowText.includes("className: 'md-side-pager'")
+  && topRowText.includes("className: 'md-question-jump'")
+  && topRowText.includes("className: 'md-side-gap'")
+  && topRowText.includes("title: format('sideHideToolbar')")
+  && topRowText.includes("className: 'md-btn md-btn-small md-side-more'")
+  && groupOrder.every((index, position) => index >= 0 && (position === 0 || index > groupOrder[position - 1]))
+  && (sideText.match(/groupBox\('/gu) ?? []).length === 4
+  && /'aria-haspopup': 'true',\s*\n\s*'aria-expanded': openGroup === key \? 'true' : 'false'/u.test(sideText)
+  && /\.md-side \.md-side-bar \.md-question-jump \{ min-width: 100px; max-width: 140px;/u.test(themeText), groupOrder)
+ok('the reading group turns single, continuous and center into icons', (() => {
+  const open = sideText.indexOf('const readGroup = [')
+  const next = sideText.indexOf('const translateGroup = [')
+  const read = sideText.slice(open, next)
+  return open >= 0 && next > open
+    && (read.match(/annotIcon\(/gu) ?? []).length === 3
+    && read.includes("annotIcon('M6 3h7l5 5v13H6zM13 3v5h5')")
+    && read.includes("annotIcon('M5 7h9v13H5zM9 3h9v13')")
+    && read.includes("annotIcon('M12 4v16M4 12h16M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8')")
+    && /title: format\('readerModeSingle'\)/.test(read)
+    && /title: format\('readerModeContinuous'\)/.test(read)
+    && /'aria-label': format\('canvasCenter'\)/.test(read)
+    && !/mode === 'single' \? format\('readerModeSingle'\)/u.test(sideText)
 })(), true)
-ok('a split bar drops the decorative gap spacers',
-  !sideText.includes('md-side-gap') && !themeText.includes('md-side-gap'), true)
+ok('one popover spans the whole top row', (() => {
+  const popover = topRowText.slice(topRowText.indexOf('openGroup === null'))
+  return (topRowText.match(/className: 'md-side-popover'/gu) ?? []).length === 1
+    && popover.includes("'aria-label': format(openGroup)")
+    && popover.includes("role: 'group'")
+    && /groupContent\[openGroup\] \?\? \[\]/u.test(popover)
+    && topRowText.indexOf("className: 'md-side-popover'") > topRowText.indexOf("title: format('sideHideToolbar')")
+    && groupKeys.every(key => new RegExp(`^\\s{8}${key}: `, 'mu').test(sideText))
+    && /current === key \? null : key/u.test(sideText)
+    && /window\.addEventListener\('pointerdown', close\)/u.test(sideText)
+    && /event\.key !== 'Escape'/u.test(sideText)
+    && /closest\('\.md-side-groupbox'\) !== null\s*\n\s*\|\| event\.target\.closest\('\.md-side-popover'\) !== null/u.test(sideText)
+    && /\.md-side \.md-side-bar \.md-side-popover \{ position: absolute; top: calc\(100% \+ 4px\); left: 0; right: 0; z-index: 44;[^}]*width: auto; max-width: none;/u.test(themeText)
+    && !/data-group=[^\]]*\] \.md-side-popover/u.test(themeText)
+    && /box-shadow: var\(--pdf-shadow, var\(--dsw-elevation-soft\)\);/u.test(themeText)
+})(), true)
+ok('the bottom row keeps the six marking tools unfolded', (() => {
+  const open = sideText.indexOf("className: 'md-side-row md-side-row-annot'")
+  const next = sideText.indexOf('// The pointer layer lives beside the scroller')
+  const annot = sideText.slice(open, next)
+  return open >= 0 && next > open
+    && annot.includes("className: 'md-side-section'")
+    && annot.includes("'data-label': format('readerSectionAnnot')")
+    && (annot.match(/toggleTool\('/gu) ?? []).length === 6
+    && /\.md-side \.md-side-bar \.md-side-section \{/u.test(themeText)
+    && /\.md-side \.md-side-bar \.md-side-section::before \{ content: attr\(data-label\);/u.test(themeText)
+})(), true)
+ok('the 100% reader keeps its words for the reading modes',
+  /\}, format\('readerModeSingle'\)\)/u.test(readerText)
+  && /\}, format\('readerModeContinuous'\)\)/u.test(readerText)
+  && /\}, format\('canvasCenter'\)\)/u.test(readerText), true)
+ok('the hide button stays visible in the top tail, with the read-only doors unchanged',
+  /paneMode\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-icon-btn',\s*\n\s*title: format\('sideHideToolbar'\)/u.test(sideText)
+  && (sideText.match(/disabled: paneReadOnly/gu) ?? []).length === 1
+  && (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
+  && /\.md-side-gap \{ flex: 1 1 auto; \}/u.test(themeText), true)
+ok('the box titles reuse existing locale keys',
+  [...groupKeys, 'readerSectionAnnot'].every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {
