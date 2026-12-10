@@ -191,6 +191,9 @@ import { h, useRef } from '../../shared/react.js'
           code,
           title: reader.title,
           bookTitle: reader.bookTitle,
+          // P3 W1: the 100% reader is still one chapter; the split's `＋` menu
+          // offers the book's other chapters, so its list travels as a prop.
+          chapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],
           reader,
           artifacts,
           loadArtifacts,

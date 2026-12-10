@@ -10,7 +10,7 @@
  * @module dsh-pdf-workbench/client/features/workspace/tabs
  */
 
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace } from './layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -32,14 +32,20 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
     }
 
     /**
-     * The name a tab shows. The chapter tab is the chapter title; a produced PDF
-     * drops its extension; the rest use the reader's own words for them.
-     * @param {{ kind: string, name?: string }} tab - the tab.
+     * The name a tab shows. The chapter tab is the chapter title; a foreign
+     * chapter's PDF (P3 W1) shows the title stored with the tab, or its code;
+     * a produced PDF drops its extension; the rest use the reader's own words.
+     * @param {{ kind: string, name?: string, bookId?: string, code?: string, title?: string }} tab - the tab.
      * @param {string} title - the chapter title.
      * @returns {string} the label.
      */
     function tabLabel(tab, title) {
-      if (tab.kind === 'reader') return title === '' ? format('pdfLabel') : title
+      if (tab.kind === 'reader') {
+        if (typeof tab.title === 'string' && tab.title !== '') return tab.title
+        const owner = tabChapterOf(tab)
+        if (owner !== null) return owner.code
+        return title === '' ? format('pdfLabel') : title
+      }
       if (tab.kind === 'translated') return format('translatedLabel')
       if (tab.kind === 'blank') return format('blankTitle')
       if (tab.kind === 'chat') return format('chatTabLabel')

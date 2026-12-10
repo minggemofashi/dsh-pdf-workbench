@@ -300,6 +300,97 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       return Object.fromEntries(MODES.map(mode => [mode, '']))
     }
 
+    /**
+     * The shared empty slot values: one module-level object instead of a fresh
+     * copy per render. It is only ever read; writes spread it into a new record.
+     */
+    const EMPTY_SLOT_VALUES = emptySlotValues()
+
+    /**
+     * The chapters a chat pane may switch to (P3 W3): the chapter PDFs the two
+     * panes already have open, one entry per chapter.
+     *
+     * The workspace hands in `openChapterOptions` output, but this stays a pure
+     * normaliser: invalid rows are skipped, a duplicated chapter keeps its first
+     * title, a missing title falls back to the chapter code (or to `base`'s
+     * title when the row is the chapter around the tabs), and the current
+     * chapter is never dropped — a switch accepted before the layout lists it
+     * must stay selectable. An empty list with a valid current chapter answers
+     * that one chapter.
+     * @param {Array<{ bookId?: string, code?: string, title?: string }>} openChapters - the pane's open chapters.
+     * @param {{ bookId?: string, code?: string, title?: string } | null} current - the chapter the chat is on.
+     * @param {{ bookId?: string, code?: string, title?: string } | null} base - the chapter around the tabs (title fallback only).
+     * @returns {Array<{ bookId: string, code: string, title: string }>} the options, current chapter always included when valid.
+     */
+    function chatChapterOptions(openChapters, current, base) {
+      const around = base !== null && typeof base === 'object' ? base : {}
+      const baseBookId = typeof around.bookId === 'string' ? around.bookId : ''
+      const baseCode = typeof around.code === 'string' ? around.code : ''
+      const baseTitle = typeof around.title === 'string' ? around.title : ''
+      const options = []
+      const seen = new Set()
+      /** Add one valid, not-yet-listed chapter. */
+      const add = item => {
+        if (item === null || typeof item !== 'object') return
+        const bookId = typeof item.bookId === 'string' ? item.bookId : ''
+        const code = typeof item.code === 'string' ? item.code : ''
+        if (bookId === '' || code === '') return
+        const key = `${bookId}|${code}`
+        if (seen.has(key)) return
+        seen.add(key)
+        const ownTitle = typeof item.title === 'string' && item.title !== '' ? item.title : ''
+        const sameAsBase = bookId === baseBookId && code === baseCode
+        options.push({
+          bookId,
+          code,
+          title: ownTitle !== '' ? ownTitle : (sameAsBase && baseTitle !== '' ? baseTitle : code),
+        })
+      }
+      const listed = Array.isArray(openChapters) ? openChapters : []
+      for (const item of listed) add(item)
+      // The current chapter is never dropped from the select.
+      add(current)
+      return options
+    }
+
+    /**
+     * The chapter a chat falls back to when the one it is on left the panes
+     * (P3 W3): the chapter around the tabs when it is still open, otherwise the
+     * first open one, otherwise null. Titles follow the same rule as
+     * `chatChapterOptions`.
+     * @param {Array<{ bookId?: string, code?: string, title?: string }>} openChapters - the pane's open chapters.
+     * @param {{ bookId?: string, code?: string, title?: string } | null} base - the chapter around the tabs.
+     * @returns {{ bookId: string, code: string, title: string } | null} the fallback chapter, or null.
+     */
+    function chatChapterFallback(openChapters, base) {
+      const around = base !== null && typeof base === 'object' ? base : {}
+      const baseBookId = typeof around.bookId === 'string' ? around.bookId : ''
+      const baseCode = typeof around.code === 'string' ? around.code : ''
+      const baseTitle = typeof around.title === 'string' ? around.title : ''
+      const listed = Array.isArray(openChapters) ? openChapters : []
+      let first = null
+      let preferred = null
+      for (const item of listed) {
+        if (item === null || typeof item !== 'object') continue
+        if (typeof item.bookId !== 'string' || item.bookId === '') continue
+        if (typeof item.code !== 'string' || item.code === '') continue
+        if (first === null) first = item
+        if (item.bookId === baseBookId && item.code === baseCode) {
+          preferred = item
+          break
+        }
+      }
+      const chosen = preferred ?? first
+      if (chosen === null) return null
+      const ownTitle = typeof chosen.title === 'string' && chosen.title !== '' ? chosen.title : ''
+      const sameAsBase = chosen.bookId === baseBookId && chosen.code === baseCode
+      return {
+        bookId: chosen.bookId,
+        code: chosen.code,
+        title: ownTitle !== '' ? ownTitle : (sameAsBase && baseTitle !== '' ? baseTitle : chosen.code),
+      }
+    }
+
     /** The target that always exists: this chapter's own PDF. */
     const CHAPTER_TARGET = { kind: 'reader', name: '' }
 
@@ -485,9 +576,10 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     const INPUT_STYLE = { minHeight: '56px', resize: 'vertical', font: 'inherit', boxSizing: 'border-box' }
 
     /**
-     * The chat tab. A chapter change remounts the body: drafts, the retained
-     * session, the target pick and the scroll memory never leak into the next
-     * chapter.
+     * The chat tab. A workspace chapter change remounts the body: the retained
+     * session and the per-chapter slot memories never leak into the next
+     * workspace chapter. Switching the conversation's chapter inside one body
+     * (P3 W3) keeps each chapter's own memory.
      * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
@@ -501,29 +593,69 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * scroll, so switching between `提取` / `答疑` / `习题` / `导读` loses
      * nothing; retaining is per session and released on unmount, slot switch or
      * session switch. A fresh chat starts on `答疑`.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function }} props - the chapter.
+     *
+     * P3 W3: the conversation may switch to any chapter PDF the panes have
+     * open. A switch changes only `bookId`/`code` (sessions, targets, prefix,
+     * artifacts and the four slot memories are re-read for the new chapter);
+     * the layout does not move. The chosen chapter is not persisted: a remount
+     * starts on the workspace chapter unless 开始聊天 handed a request.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function }} props - the chapter and the workspace's chapter surfaces.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
       useT()
       const records = Array.isArray(props.sessionRecords) ? props.sessionRecords : []
-      const chapter = useChapterLayout(props.bookId, props.code)
+      // The chapter around the tabs: where a fresh chat starts and the title
+      // fallback for the switcher. The outer key remounts the body when this
+      // chapter changes, so one mount sees one base chapter.
+      const baseChapter = { bookId: props.bookId, code: props.code, title: props.title }
+      // P3 W3: the chapter the conversation is on. 开始聊天 may hand in the
+      // chapter PDF the focused pane is reading; that is accepted here even
+      // before the layout lists it. Without a request the chat starts on the
+      // workspace chapter. Nothing is persisted: a remount starts over.
+      const [chatChapter, setChatChapter] = useState(() => {
+        const request = props.chatRequest
+        if (request !== null && request !== undefined && typeof request === 'object'
+          && typeof request.bookId === 'string' && request.bookId !== ''
+          && typeof request.code === 'string' && request.code !== '') {
+          return {
+            bookId: request.bookId,
+            code: request.code,
+            title: typeof request.title === 'string' && request.title !== '' ? request.title : request.code,
+          }
+        }
+        return baseChapter
+      })
+      const chatKey = `${chatChapter.bookId}|${chatChapter.code}`
+      const chapter = useChapterLayout(chatChapter.bookId, chatChapter.code)
+      // A chapter switched to has its own produced PDF list; the workspace's
+      // own list only describes the chapter around the tabs.
+      const products = useMemo(
+        () => (typeof props.productsFor === 'function'
+          ? props.productsFor(chatChapter.bookId, chatChapter.code)
+          : (chatKey === `${props.bookId}|${props.code}` ? props.products : [])),
+        [props.productsFor, chatChapter.bookId, chatChapter.code, chatKey, props.bookId, props.code, props.products],
+      )
       const targets = useMemo(
-        () => chatTargetsOf(chapter, props.products, props.bookId, props.code),
-        [chapter, props.products, props.bookId, props.code],
+        () => chatTargetsOf(chapter, products, chatChapter.bookId, chatChapter.code),
+        [chapter, products, chatChapter.bookId, chatChapter.code],
       )
       const sessions = useMemo(
-        () => chapterSessionOptions(records, props.bookId, props.code),
-        [records, props.bookId, props.code],
+        () => chapterSessionOptions(records, chatChapter.bookId, chatChapter.code),
+        [records, chatChapter.bookId, chatChapter.code],
       )
       const slotSessions = useMemo(
         () => Object.fromEntries(MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),
         [sessions],
       )
       const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
-      const [picked, setPicked] = useState(emptySlotValues)
-      const [drafts, setDrafts] = useState(emptySlotValues)
-      const [targetKey, setTargetKey] = useState(() => chatTargetKey(chapterTarget(props.bookId, props.code)))
+      // P3 W3: picks and drafts are remembered per chapter and then per slot:
+      // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the four
+      // modes mean the same thing in every chapter, and switching chapters does
+      // not reset it to 答疑.
+      const [picked, setPicked] = useState(() => ({}))
+      const [drafts, setDrafts] = useState(() => ({}))
+      const [targetKey, setTargetKey] = useState(() => chatTargetKey(chapterTarget(chatChapter.bookId, chatChapter.code)))
       const [view, setView] = useState(emptyChatView)
       const [face, setFace] = useState(null)
       const [openError, setOpenError] = useState('')
@@ -534,6 +666,10 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       const scrolls = useRef({})
       const mounted = useRef(true)
       const sendingRef = useRef(false)
+      // The chapter a create was started from. The hook calls `onCreate` with
+      // that chapter, and `onCreated` must write the new session under the same
+      // key even if the pane moved on while the create was in flight.
+      const createKeyRef = useRef(chatKey)
 
       // The chapter's shared prefix gates this pane (P3-2c): while it is
       // unknown, missing or being built the composer shows one placeholder
@@ -542,11 +678,19 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       // splits the build in two: the prefix button only builds the base (the
       // four slots stay empty), and each slot's own button forks its branch.
       const prefix = useChatPrefix({
-        bookId: props.bookId,
-        code: props.code,
-        onCreate: props.onCreateChatSession,
+        bookId: chatChapter.bookId,
+        code: chatChapter.code,
+        onCreate: typeof props.onCreateChatSession === 'function'
+          ? (bookId, code, mode) => {
+            createKeyRef.current = `${bookId}|${code}`
+            return props.onCreateChatSession(bookId, code, mode)
+          }
+          : undefined,
         onCreatePrefix: props.onCreateChatPrefix,
-        onCreated: (id, mode) => setPicked(previous => ({ ...previous, [mode]: id })),
+        onCreated: (id, mode) => {
+          const key = createKeyRef.current
+          setPicked(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: id } }))
+        },
       })
 
       useEffect(() => {
@@ -554,14 +698,56 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         return () => { mounted.current = false }
       }, [])
 
+      // P3 W3: consume 开始聊天's chapter request once per nonce. The request
+      // is accepted even when the chapter is not in `openChapters` yet; the
+      // layout catches up on its own. The parent clears the request through
+      // `onChatRequest` so the same nonce cannot be consumed twice.
+      useEffect(() => {
+        const request = props.chatRequest
+        if (request === null || request === undefined || typeof request !== 'object') return
+        const bookId = typeof request.bookId === 'string' ? request.bookId : ''
+        const code = typeof request.code === 'string' ? request.code : ''
+        if (bookId === '' || code === '') return
+        setChatChapter({
+          bookId,
+          code,
+          title: typeof request.title === 'string' && request.title !== '' ? request.title : code,
+        })
+        setTargetKey(chatTargetKey(chapterTarget(bookId, code)))
+        if (typeof props.onChatRequest === 'function') props.onChatRequest()
+      }, [props.chatRequest?.nonce])
+
+      // P3 W3: the chat follows the chapter PDFs that are open. When the
+      // chapter it is on leaves the panes, it moves to the workspace chapter
+      // when that one is still open, otherwise to the first open chapter. An
+      // empty list keeps the current chapter, and an unconsumed request is
+      // waited out; only `openChapters` decides, never a local guess.
+      useEffect(() => {
+        if (props.chatRequest !== null && props.chatRequest !== undefined) return
+        const open = Array.isArray(props.openChapters) ? props.openChapters : []
+        if (open.length === 0) return
+        const listed = open.some(item => item !== null && typeof item === 'object'
+          && item.bookId === chatChapter.bookId && item.code === chatChapter.code)
+        if (listed) return
+        const fallback = chatChapterFallback(open, baseChapter)
+        if (fallback === null) return
+        setChatChapter(fallback)
+        setTargetKey(chatTargetKey(chapterTarget(fallback.bookId, fallback.code)))
+      }, [props.openChapters, chatChapter, props.chatRequest, baseChapter.bookId, baseChapter.code, baseChapter.title])
+
+      // P3 W3: the chapter switched to has its own produced PDFs.
+      useEffect(() => {
+        if (typeof props.loadArtifacts === 'function') props.loadArtifacts(chatChapter.bookId, chatChapter.code)
+      }, [chatChapter.bookId, chatChapter.code, props.loadArtifacts])
+
       const activeSlot = MODES.includes(slot) ? slot : CHAT_DEFAULT_SLOT
       const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
       const rows = slotSessions[activeSlot] ?? []
       // One placeholder action for the whole pane. It is `none` only when the
       // chapter really resolved and either a session exists or the prefix is
       // ready; every other action keeps send locked (no Enter/button bypass).
-      const prefixAction = typeof props.bookId === 'string' && props.bookId !== ''
-        && typeof props.code === 'string' && props.code !== ''
+      const prefixAction = typeof chatChapter.bookId === 'string' && chatChapter.bookId !== ''
+        && typeof chatChapter.code === 'string' && chatChapter.code !== ''
         ? chatPrefixAction({
           phase: chatPrefixPhase(prefix.status),
           building: prefix.building,
@@ -583,14 +769,27 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         : (prefixAction === 'session' ? 'session' : 'prefix')
       const prefixCreate = prefixKind === 'session' ? props.onCreateChatSession : props.onCreateChatPrefix
       const prefixCallbackReady = prefixKind === 'status' || typeof prefixCreate === 'function'
-      const pickedId = picked[activeSlot] ?? ''
+      const pickedValues = picked[chatKey] ?? EMPTY_SLOT_VALUES
+      const draftValues = drafts[chatKey] ?? EMPTY_SLOT_VALUES
+      const pickedId = pickedValues[activeSlot] ?? ''
       // The newest session of the slot is the default; an explicit pick wins.
       // Nothing is created here: an empty slot says so instead.
       const effectiveId = rows.some(row => row.id === pickedId) ? pickedId : (rows.length === 0 ? '' : rows[0].id)
       const sessionRow = rows.find(row => row.id === effectiveId) ?? null
       const target = targets.find(item => chatTargetKey(item) === targetKey) ?? targets[0]
-      const draft = drafts[activeSlot] ?? ''
-      const scrollKey = `${activeSlot}|${effectiveId}`
+      const draft = draftValues[activeSlot] ?? ''
+      const scrollKey = `${chatKey}|${activeSlot}|${effectiveId}`
+
+      // P3 W3: a pick and a draft belong to the chapter they were made in, so
+      // a switch never overwrites the other chapter's memory.
+      const pickSlot = (mode, value) => {
+        const key = chatKey
+        setPicked(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: value } }))
+      }
+      const writeDraft = (mode, value) => {
+        const key = chatKey
+        setDrafts(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: value } }))
+      }
 
       useEffect(() => {
         setView(emptyChatView())
@@ -681,11 +880,15 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         // old send button must never bypass the placeholder.
         if (prefixLocked) return
         const session = faceRef.current
-        const text = (drafts[activeSlot] ?? '').trim()
+        const text = (draftValues[activeSlot] ?? '').trim()
         if (text === '' || sendingRef.current === true) return
         if (session === null || session === undefined || typeof session.prompt !== 'function') return
         const promptText = chatPromptText(text, target)
         if (promptText === '') return
+        // The answer arrives after `await`; the chapter (and slot) the text was
+        // sent from must be the one whose draft is cleared, not the one the
+        // user happens to be looking at when the prompt resolves.
+        const writeKey = chatKey
         const writeSlot = activeSlot
         sendingRef.current = true
         setSending(true)
@@ -700,9 +903,11 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
           // No optimistic row: the accepted `user/message` arrives through the
           // event source, so the list cannot show the same text twice. Only the
           // sent text is cleared; something typed while it was in flight stays.
-          setDrafts(previous => ((previous[writeSlot] ?? '').trim() === text
-            ? { ...previous, [writeSlot]: '' }
-            : previous))
+          setDrafts(previous => {
+            const values = previous[writeKey] ?? EMPTY_SLOT_VALUES
+            if ((values[writeSlot] ?? '').trim() !== text) return previous
+            return { ...previous, [writeKey]: { ...values, [writeSlot]: '' } }
+          })
         } catch (reason) {
           if (mounted.current) setSendError(errorTextOf(reason))
         } finally {
@@ -741,9 +946,32 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         ? face.lastAgentError
         : ''
 
+      // The chapter switcher lists the chapter PDFs the panes have open; the
+      // current chapter stays listed even when the layout has not caught up.
+      const chapterOptions = chatChapterOptions(props.openChapters, chatChapter, baseChapter)
       const head = h('div', { style: HEAD_STYLE },
         h('div', { style: BAR_STYLE },
           h('strong', { style: TITLE_STYLE }, format('chatTabLabel')),
+          chapterOptions.length === 0
+            ? null
+            : h('label', { style: BAR_STYLE },
+              h('span', { style: MUTED_STYLE }, format('chatChapter')),
+              h('select', {
+                className: 'md-settings-input',
+                'aria-label': format('chatChapter'),
+                title: format('chatChapter'),
+                value: `${chatChapter.bookId}|${chatChapter.code}`,
+                style: { maxWidth: '180px', minWidth: 0 },
+                onChange: event => {
+                  const chosen = chapterOptions.find(item => `${item.bookId}|${item.code}` === event.target.value)
+                  if (chosen === undefined) return
+                  setChatChapter({ ...chosen })
+                  setTargetKey(chatTargetKey(chapterTarget(chosen.bookId, chosen.code)))
+                },
+              }, chapterOptions.map(item => h('option', {
+                key: `${item.bookId}|${item.code}`,
+                value: `${item.bookId}|${item.code}`,
+              }, item.title)))),
           h('label', { style: BAR_STYLE },
             h('span', { style: MUTED_STYLE }, format('chatTarget')),
             h('select', {
@@ -777,7 +1005,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
             'aria-label': format('chatPickSession'),
             value: effectiveId,
             style: { flex: '1 1 160px', minWidth: 0 },
-            onChange: event => setPicked(previous => ({ ...previous, [activeSlot]: event.target.value })),
+            onChange: event => pickSlot(activeSlot, event.target.value),
           }, rows.map(row => h('option', { key: row.id, value: row.id },
             `${row.running ? `${format('running')} · ` : ''}${row.title === '' ? row.id : row.title}`))))
 
@@ -809,7 +1037,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
           h('span', { style: ROLE_STYLE }, format('chatRoleAssistant')),
           h('span', null, placeholderText),
           prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
-            ? h(OcrProgressLine, { target: { book: props.bookId, code: props.code } })
+            ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
             : null)
 
       const messageList = h('ul', {
@@ -868,7 +1096,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
           style: INPUT_STYLE,
           onChange: event => {
             const value = event.target.value
-            setDrafts(previous => ({ ...previous, [activeSlot]: value }))
+            writeDraft(activeSlot, value)
           },
           onKeyDown: event => {
             if (event.key !== 'Enter' || event.shiftKey === true) return
@@ -925,6 +1153,8 @@ export {
   chapterSessionOptions,
   CHAT_SLOTS,
   CHAT_DEFAULT_SLOT,
+  chatChapterOptions,
+  chatChapterFallback,
   chatTargetKey,
   chatTargetsOf,
   chatPromptText,

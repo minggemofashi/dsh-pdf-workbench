@@ -59,28 +59,56 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The chapter a `reader` tab reads from, when it is not this chapter's own
+     * PDF (P3 W1, 2026-12-10). A tab with an owner is another chapter's PDF
+     * opened into this pane; the 100% reader is still one chapter, so the
+     * strip must not show such a tab and leaving the split must not open it.
+     * @param {*} tab - the candidate.
+     * @returns {{ bookId: string, code: string } | null} the owner, or null.
+     */
+    function tabChapterOf(tab) {
+      if (tab === null || typeof tab !== 'object' || tab.kind !== 'reader') return null
+      if (typeof tab.bookId !== 'string' || typeof tab.code !== 'string') return null
+      if (tab.bookId === '' || tab.code === '') return null
+      return { bookId: tab.bookId, code: tab.code }
+    }
+
+    /**
      * A tab as it is allowed to be stored: a known kind, and a name for the
      * kinds that identify a file.
      * @param {*} tab - the candidate.
-     * @returns {{ kind: string, name?: string } | null} the cleaned tab, or null.
+     * @returns {{ kind: string, name?: string, bookId?: string, code?: string, title?: string } | null} the cleaned tab, or null.
      */
     function validTab(tab) {
       if (tab === null || typeof tab !== 'object') return null
       const kind = typeof tab.kind === 'string' ? tab.kind : ''
       if (!TAB_KINDS.has(kind)) return null
+      if (kind === 'reader') {
+        const owner = tabChapterOf(tab)
+        if (owner === null) return { kind }
+        const title = typeof tab.title === 'string' ? tab.title : ''
+        return title === ''
+          ? { kind, bookId: owner.bookId, code: owner.code }
+          : { kind, bookId: owner.bookId, code: owner.code, title }
+      }
       const name = typeof tab.name === 'string' ? tab.name : ''
       if (NAMED_KINDS.has(kind)) return name === '' ? null : { kind, name }
-      // `reader`, `blank` and `translated` describe the chapter itself; a stray
-      // name on them is dropped rather than stored.
+      // `blank` and `translated` describe the chapter itself; a stray name on
+      // them is dropped rather than stored.
       return { kind }
     }
 
     /**
      * The identity of a tab: two tabs with the same id are the same content.
-     * @param {{ kind: string, name?: string }} tab - a valid tab.
+     * @param {{ kind: string, name?: string, bookId?: string, code?: string }} tab - a valid tab.
      * @returns {string} the id.
      */
     function layoutTabId(tab) {
+      if (tab.kind === 'reader') {
+        const owner = tabChapterOf(tab)
+        if (owner !== null) return `reader|${owner.bookId}|${owner.code}`
+        return 'reader|'
+      }
       return `${tab.kind}|${tab.name ?? ''}`
     }
 
@@ -106,16 +134,62 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * `reader` and `translated` are the chapter itself, so only the variant
      * changes. A `note` tab names one produced PDF. `blank` and `chat` have no
      * reader target yet (P1/P3), so the caller must not switch to them.
-     * @param {{ kind: string, name?: string }} tab - a valid tab.
+     * A `reader` tab owned by another chapter has no target here: P3 W1 keeps
+     * the 100% reader on one chapter, so the tab strip hides it and leaving the
+     * split cannot open a foreign PDF under this chapter's name.
+     * @param {{ kind: string, name?: string, bookId?: string, code?: string }} tab - a valid tab.
      * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around it.
      * @returns {object | null} an `openReader` target, or null when unsupported.
      */
     function layoutTabTarget(tab, base) {
       if (tab === null || typeof tab !== 'object') return null
-      if (tab.kind === 'reader') return { ...base, fileName: base.fileName ?? '', name: '' }
+      if (tab.kind === 'reader') {
+        if (tabChapterOf(tab) !== null) return null
+        return { ...base, fileName: base.fileName ?? '', name: '' }
+      }
       if (tab.kind === 'translated') return { ...base, fileName: base.fileName ?? '', name: '', variant: 'translated' }
       if (tab.kind === 'note') return { ...base, fileName: '', name: tab.name ?? '' }
       return null
+    }
+
+    /**
+     * The chapters a chat tab may be switched to (P3 W1, 2026-12-10): only the
+     * chapter PDFs this chapter's panes already have open.
+     *
+     * A pane's `reader` tab with no owner is this chapter's own PDF, so it
+     * counts as `base`; a tab with an owner is another chapter's PDF opened
+     * into the pane. One chapter appears once, in pane order then tab order,
+     * and a chapter nobody opened is not injected: the chat switch changes the
+     * conversation's `bookId`/`code`, not the layout.
+     * @param {object} chapter - the chapter layout.
+     * @param {{ bookId: string, code: string, title?: string }} base - the chapter around it.
+     * @returns {Array<{ bookId: string, code: string, title: string }>} the open chapters.
+     */
+    function openChapterOptions(chapter, base) {
+      const around = base !== null && typeof base === 'object' ? base : {}
+      const baseBookId = typeof around.bookId === 'string' ? around.bookId : ''
+      const baseCode = typeof around.code === 'string' ? around.code : ''
+      const baseTitle = typeof around.title === 'string' ? around.title : ''
+      const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
+      const options = []
+      const seen = new Set()
+      for (const pane of panes) {
+        const tabs = pane !== null && typeof pane === 'object' && Array.isArray(pane.tabs) ? pane.tabs : []
+        for (const tab of tabs) {
+          if (tab === null || typeof tab !== 'object' || tab.kind !== 'reader') continue
+          const owner = tabChapterOf(tab)
+          const bookId = owner === null ? baseBookId : owner.bookId
+          const code = owner === null ? baseCode : owner.code
+          const key = layoutKey(bookId, code)
+          if (key === '' || seen.has(key)) continue
+          seen.add(key)
+          const ownTitle = owner !== null && typeof tab.title === 'string' ? tab.title : ''
+          const sameAsBase = owner === null || (owner.bookId === baseBookId && owner.code === baseCode)
+          const title = ownTitle !== '' ? ownTitle : (sameAsBase && baseTitle !== '' ? baseTitle : code)
+          options.push({ bookId, code, title })
+        }
+      }
+      return options
     }
 
     /**
@@ -590,10 +664,12 @@ export {
   LAYOUT_SPLIT,
   clampRatio,
   layoutKey,
+  tabChapterOf,
   validTab,
   layoutTabId,
   layoutTabOfDocument,
   layoutTabTarget,
+  openChapterOptions,
   blankTabActions,
   placeTabActions,
   documentOpenActions,

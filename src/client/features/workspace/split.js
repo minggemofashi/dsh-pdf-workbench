@@ -35,7 +35,9 @@ import {
   layoutTabId,
   layoutTabOfDocument,
   layoutTabTarget,
+  openChapterOptions,
   placeTabActions,
+  tabChapterOf,
 } from './layout.js'
 import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
@@ -115,8 +117,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * The left pane continues what the reader was showing; the right pane is a
      * fresh pane and starts at page 1 (slice §3.1). A produced PDF has its own
      * pages and no chapter position, so it starts at 1 unless the reader was
-     * already showing that same file.
-     * @param {{ kind: string, name?: string }} tab - the pane's active tab.
+     * already showing that same file. A foreign chapter's PDF (P3 W2) starts at
+     * that chapter's own stored page: it has no relationship to this chapter's
+     * position.
+     * @param {{ kind: string, name?: string, bookId?: string, code?: string }} tab - the pane's active tab.
      * @param {{ bookId: string, code: string, paneIndex: number, reader: object|null, remembered?: number }} context - where the pane lives.
      * @returns {number} a page number of at least 1.
      */
@@ -131,7 +135,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       }
       if (tab.kind === 'reader' || tab.kind === 'translated') {
         if (context.paneIndex === 1) return 1
-        const stored = readStoredPage(context.bookId, context.code)
+        const owner = tabChapterOf(tab)
+        const bookId = owner === null ? context.bookId : owner.bookId
+        const code = owner === null ? context.code : owner.code
+        const stored = readStoredPage(bookId, code)
         return stored !== null && stored > 0 ? stored : 1
       }
       return 1
@@ -173,12 +180,37 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * The chapter a chat started from one pane belongs to (P3 W2,
+     * 2026-12-10): the chapter PDF that pane is actually showing. A pane
+     * reading another chapter's PDF starts the conversation on that chapter;
+     * any other tab (this chapter's PDF, a product, the blank sheet or the
+     * chat itself) starts it on the chapter around the workspace.
+     * @param {object} chapter - the chapter layout.
+     * @param {number} index - the pane whose strip asked.
+     * @param {{ bookId: string, code: string, title?: string }} base - the chapter around the tabs.
+     * @returns {{ bookId: string, code: string, title: string }} the chat's chapter.
+     */
+    function chatChapterOf(chapter, index, base) {
+      const around = base !== null && typeof base === 'object' ? base : {}
+      const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
+      const pane = panes[index]
+      if (pane === null || typeof pane !== 'object') return { ...around }
+      const tabs = Array.isArray(pane.tabs) ? pane.tabs : []
+      const tab = tabs[pane.active]
+      const owner = tabChapterOf(tab)
+      if (owner === null) return { ...around }
+      const title = typeof tab.title === 'string' && tab.title !== '' ? tab.title : owner.code
+      return { bookId: owner.bookId, code: owner.code, title }
+    }
+
+    /**
      * The store actions that turn one chapter's record into the bilingual
      * preset (P1.4): the chapter PDF lit in the left pane, the translated
      * variant lit in the right. A translated tab the left pane is still holding
      * moves out of the way first, because the store keeps one copy of a document
      * per chapter and would otherwise focus it there instead of opening the
-     * right pane's copy.
+     * right pane's copy. Another chapter's PDF (P3 W2) is not this chapter's
+     * original, so it does not count as the left pane's reader.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
      * @returns {object[]} actions, in the order they must be dispatched.
@@ -188,11 +220,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const panes = Array.isArray(chapter.panes) ? chapter.panes : []
       const left = panes[0] ?? { tabs: [], active: 0 }
       const right = panes[1] ?? { tabs: [], active: 0 }
-      const idOf = tab => `${tab.kind}|${tab.name ?? ''}`
+      const idOf = tab => layoutTabId(tab)
+      const readerId = 'reader|'
       const translatedId = 'translated|'
       const actions = []
       const leftTranslated = left.tabs.findIndex(tab => idOf(tab) === translatedId)
-      let readerIndex = left.tabs.findIndex(tab => idOf(tab) === 'reader|')
+      let readerIndex = left.tabs.findIndex(tab => idOf(tab) === readerId)
       if (leftTranslated >= 0) {
         actions.push({ type: 'closeTab', chapter: key, pane: 0, index: leftTranslated })
         // Closing a tab before the chapter's shifts its index by one.
@@ -214,7 +247,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * menu (boss 23:3x). The other half of the pair opens in the other pane and
      * the menu's own pane keeps the focus: the pair is arranged around the
      * document the user is looking at, unlike the 100% preset which always puts
-     * the original on the left.
+     * the original on the left. Another chapter's PDF (P3 W2) is not this
+     * chapter's original either, so its menu offers no pair.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
      * @param {number} index - the pane whose menu was used (0 or 1).
@@ -227,6 +261,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       if (pane === null || pane === undefined) return []
       const tab = Array.isArray(pane.tabs) ? pane.tabs[pane.active] : undefined
       if (tab === null || tab === undefined) return []
+      if (tabChapterOf(tab) !== null) return []
       const counterpart = tab.kind === 'reader'
         ? { kind: 'translated' }
         : tab.kind === 'translated' ? { kind: 'reader' } : null
@@ -241,14 +276,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
-     * The `＋` menu of one pane: the chapter PDF, the chapter's blank sheet and
-     * every produced PDF of the chapter. A produced PDF is read-only in this
-     * slice, so the row is the only door it has.
+     * The `＋` menu of one pane: the chapter PDF, the book's other chapters, the
+     * chapter's blank sheet and every produced PDF of the chapter. A produced
+     * PDF is read-only in this slice, so the row is the only door it has.
      * @param {{
      *   products: Array<{ name: string }>,
+     *   chapters: Array<{ code: string, title: string }>,
      *   translation: { exists: boolean | null, translating: boolean },
      *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
-     *   onChat: Function,
+     *   onChapter: Function, onChat: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -257,6 +293,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // group starts folded (P1.5b 收尾, boss 22:10) and opens on demand. The
       // menu unmounts when it closes, so every open starts folded again.
       const [productsOpen, setProductsOpen] = useState(false)
+      // P3 W2: the book's other chapters fold too; this is a secondary door.
+      const [chaptersOpen, setChaptersOpen] = useState(false)
+      const chapters = Array.isArray(props.chapters) ? props.chapters : []
       const translated = props.translation !== null && props.translation !== undefined
         && props.translation.exists === true
       return h('div', { className: 'md-pane-menu', role: 'menu', 'aria-label': format('workspacePaneAdd') },
@@ -266,6 +305,26 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           role: 'menuitem',
           onClick: () => props.onReader(),
         }, format('workspacePaneAddReader')),
+        chapters.length === 0
+          ? null
+          : h('button', {
+            type: 'button',
+            className: 'md-pane-menu-toggle',
+            'aria-expanded': chaptersOpen ? 'true' : 'false',
+            onClick: () => setChaptersOpen(open => !open),
+          },
+            h('span', { className: 'md-pane-menu-caret', 'aria-hidden': true }, chaptersOpen ? '▾' : '▸'),
+            h('span', null, format('workspacePaneAddChapters'))),
+        chapters.length === 0 || !chaptersOpen
+          ? null
+          : chapters.map(item => h('button', {
+            key: item.code,
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            title: item.title || item.code,
+            onClick: () => props.onChapter(item),
+          }, item.title || item.code)),
         h('button', {
           type: 'button',
           className: 'md-view-row',
@@ -380,11 +439,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * One pane: its tab strip and either the document or the empty state.
      * @param {{
      *   chapter: object, index: number, bookId: string, code: string, title: string,
-     *   products: Array<object>, addOpen: boolean, bookTitle: string,
+     *   products: Array<object>, chapters: Array<object>, addOpen: boolean, bookTitle: string,
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
      *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenChat: Function,
+     *   onOpenChapter: Function, openChapters: Array<object>, productsFor: Function,
+     *   loadArtifacts: Function, chatRequest: object|null, onChatRequest: Function,
      *   onStartChat: Function, sessionRecords: Array<object>, onCreateChatSession: Function,
      *   onCreateChatPrefix: Function,
      * }} props - the pane and everything around it.
@@ -395,10 +456,16 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const pane = props.chapter.panes[props.index]
       const focused = props.chapter.focus === props.index
       const tab = pane.tabs[pane.active]
+      // P3 W2: a `reader` tab may belong to another chapter of the book. Its
+      // document is the viewing chapter; everything the workspace names for
+      // this pane (page memory, bilingual pair) stays with this chapter.
+      const owner = tabChapterOf(tab)
       const menu = h(PaneAddMenu, {
         products: props.products,
+        chapters: props.chapters,
         translation: props.translation,
         onReader: () => props.onOpenReader(props.index),
+        onChapter: item => props.onOpenChapter(props.index, item),
         onBlank: () => props.onOpenBlank(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
@@ -462,6 +529,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   onCreateChatSession,
                   // P3-2f: the prefix button builds the shared base alone.
                   onCreateChatPrefix,
+                  // P3 W2/W3: the chapters this working set has open, and the
+                  // product listing of any chapter the conversation switches
+                  // to, travel from the workspace.
+                  openChapters: props.openChapters,
+                  productsFor: props.productsFor,
+                  loadArtifacts: props.loadArtifacts,
+                  chatRequest: props.chatRequest,
+                  onChatRequest: props.onChatRequest,
                 })
                 : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
@@ -471,8 +546,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // tab, so it hands in the constant empty record.
                 useTabInfo: usePaneInfo,
                 pane: {
-                  bookId: props.bookId,
-                  code: props.code,
+                  // Another chapter's PDF reads from that chapter, not from the
+                  // one the workspace is about (P3 W2).
+                  bookId: owner === null ? props.bookId : owner.bookId,
+                  code: owner === null ? props.code : owner.code,
                   name: tab.kind === 'note' ? tab.name : '',
                   variant: tab.kind === 'translated' ? 'translated' : '',
                   page: props.pageOf(props.index, tab),
@@ -480,8 +557,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   onPage: page => props.onPageChange(props.index, tab, page),
                 },
                 // 双语对照 lives in this pane's translation menu; the workspace
-                // puts the other document in the other half.
-                onBilingual: () => props.onOpenBilingual(props.index),
+                // puts the other document in the other half. It pairs this
+                // chapter's original with its translation, so another chapter's
+                // PDF (P3 W2) has no such pair to offer.
+                ...(owner === null ? { onBilingual: () => props.onOpenBilingual(props.index) } : {}),
               })))
     }
 
@@ -490,6 +569,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * panes and the divider that remembers its ratio.
      * @param {{
      *   bookId: string, code: string, title: string, bookTitle: string,
+     *   chapters: Array<object>,
      *   reader: object|null, artifacts: object, loadArtifacts: Function,
      *   onExit: Function, onShelf: Function, onBack: Function,
      *   sessionRecords: Array<object>, onCreateChatSession: Function,
@@ -520,12 +600,42 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const products = productPdfs(props.artifacts === undefined || props.artifacts === null
         ? undefined
         : props.artifacts[`${props.bookId}|${props.code}`])
+      // P3 W2: the book's other chapters, the ones the `＋` menu may open here.
+      // This chapter itself, the whole-book form and a chapter with no PDF are
+      // not another chapter to open.
+      const otherChapters = useMemo(() => {
+        const source = Array.isArray(props.chapters) ? props.chapters : []
+        const found = []
+        const seen = new Set()
+        for (const item of source) {
+          if (item === null || typeof item !== 'object') continue
+          const code = typeof item.code === 'string' ? item.code : ''
+          if (code === '' || code === props.code || item.whole === true) continue
+          const file = typeof item.file === 'string' ? item.file : ''
+          const pdfPath = typeof item.pdfPath === 'string' ? item.pdfPath : ''
+          if (file === '' && pdfPath === '') continue
+          if (seen.has(code)) continue
+          seen.add(code)
+          found.push({ code, title: typeof item.title === 'string' && item.title !== '' ? item.title : code })
+        }
+        return found
+      }, [props.chapters, props.code])
+      // P3 W3's chapter switcher lists only the chapter PDFs already open in
+      // the panes; the layout contract (W1) owns that rule.
+      const openChapters = useMemo(() => openChapterOptions(chapter, base), [chapter, base])
+      // P3 W3: a chapter the chat switches to has its own produced PDF list.
+      const productsFor = useCallback((bookId, code) => productPdfs(props.artifacts?.[`${bookId}|${code}`]), [props.artifacts])
       const bodyRef = useRef(null)
       // What each tab was last reading. Not stored, not state: only the exit
       // hand-over and a tab switch read it, and neither needs a render.
       const pages = useRef(new Map())
       const drag = useRef(null)
       const [addPane, setAddPane] = useState(-1)
+      // P3 W2: `开始聊天` names the chapter the conversation starts on; the chat
+      // pane consumes the request (W3). `nonce` makes two identical requests
+      // distinguishable, and the ref keeps it monotonic.
+      const [chatRequest, setChatRequest] = useState(null)
+      const chatNonce = useRef(0)
 
       // One chapter's page memory does not belong to the next chapter.
       useEffect(() => { pages.current = new Map() }, [key])
@@ -601,6 +711,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
+      // P3 W2: another chapter's PDF opens as a `reader` tab that names its
+      // owner chapter, in the pane whose `＋` menu was used.
+      const openChapter = useCallback((index, item) => {
+        if (item === null || typeof item !== 'object') return
+        const code = typeof item.code === 'string' ? item.code : ''
+        if (code === '') return
+        const title = typeof item.title === 'string' && item.title !== '' ? item.title : code
+        openInPane(index, { kind: 'reader', bookId: props.bookId, code, title })
+      }, [openInPane, props.bookId])
       // P3: the read-only chat tab. The store keeps one copy per chapter, so
       // opening it in either pane focuses that tab instead of adding another.
       const openChat = useCallback(index => openInPane(index, { kind: 'chat', name: 'chat' }), [openInPane])
@@ -608,12 +727,17 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // chat in the *other* pane, so the PDF being read stays where it is. The
       // store's one-copy rule decides the rest: a chat this pane still holds is
       // closed here and opened in the other pane, one already there is focused.
+      // P3 W2: the conversation belongs to the chapter PDF this pane shows, so
+      // another chapter's PDF starts its own chapter's chat.
       const startChat = useCallback(index => {
+        const target = chatChapterOf(chapter, index, { bookId: props.bookId, code: props.code, title: props.title })
+        chatNonce.current += 1
+        setChatRequest({ nonce: chatNonce.current, ...target })
         const other = index === 0 ? 1 : 0
         for (const action of placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, other)) {
           dispatchWorkspace(action)
         }
-      }, [chapter, key])
+      }, [chapter, key, props.bookId, props.code, props.title])
       // 双语对照 from a pane's translation menu: fill the other half and leave
       // the focus where the menu was.
       const openBilingualInPane = useCallback(index => {
@@ -632,8 +756,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const target = exitTargetOf(chapter, base, (index, tab) => pageOf(index, tab))
         // A chapter document hands its pane's page back to the chapter's stored
         // position before the reader opens it; a produced PDF has no chapter
-        // page to write (slice §3.2).
-        if (target !== null && target.name === '') saveReaderPage(props.bookId, props.code, target.page)
+        // page to write (slice §3.2). Another chapter's PDF (P3 W2) never
+        // writes into this chapter's page: the guard stays even though
+        // `layoutTabTarget` already refuses to hand that tab over.
+        if (target !== null && target.name === ''
+          && target.bookId === props.bookId && target.code === props.code) {
+          saveReaderPage(props.bookId, props.code, target.page)
+        }
         props.onExit(target)
       }, [chapter, base, pageOf, props.onExit, props.bookId, props.code])
 
@@ -730,7 +859,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             title: props.title,
             bookTitle: props.bookTitle,
             products,
+            chapters: otherChapters,
             translation,
+            openChapters,
+            productsFor,
+            loadArtifacts: props.loadArtifacts,
+            chatRequest,
+            onChatRequest: () => setChatRequest(null),
             sessionRecords,
             onCreateChatSession,
             onCreateChatPrefix,
@@ -745,6 +880,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenBlank: openBlank,
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
+            onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
             onOpenChat: openChat,
             onStartChat: startChat,
@@ -765,7 +901,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             title: props.title,
             bookTitle: props.bookTitle,
             products,
+            chapters: otherChapters,
             translation,
+            openChapters,
+            productsFor,
+            loadArtifacts: props.loadArtifacts,
+            chatRequest,
+            onChatRequest: () => setChatRequest(null),
             sessionRecords,
             onCreateChatSession,
             onCreateChatPrefix,
@@ -780,6 +922,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenBlank: openBlank,
             onOpenProduct: openProduct,
             onOpenTranslated: openTranslated,
+            onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
             onOpenChat: openChat,
             onStartChat: startChat,
@@ -794,6 +937,7 @@ export {
   productPdfs,
   paneStartPage,
   exitTargetOf,
+  chatChapterOf,
   bilingualActions,
   bilingualPaneActions,
   PaneAddMenu,

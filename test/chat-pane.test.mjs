@@ -443,16 +443,18 @@ ok('a chat tab renders ChatPane', /tab\.kind === 'chat'[\s\S]{0,220}h\(ChatPane/
 ok('the chat tab carries the session name', /openInPane\(index, \{ kind: 'chat', name: 'chat' \}\)/u.test(splitText))
 ok('the tab label uses the localized key',
   /tab\.kind === 'chat'\) return format\('chatTabLabel'\)/u.test(tabsText))
-ok('the pane reads the chapter layout for its target chip',
+ok('the pane reads the chapter layout for the chapter the conversation is on',
   /import \{ useChapterLayout \} from '\.\.\/workspace\/tabs\.js'/u.test(paneText)
-  && /useChapterLayout\(props\.bookId, props\.code\)/u.test(paneText))
+  && /useChapterLayout\(chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
 ok('the pane offers the four modes with their existing locale keys',
   CHAT_SLOTS.map(item => item.mode).join('|') === 'extract|qa|exercise|guide'
   && CHAT_SLOTS.every(item => item.labelKey === `mode.${item.mode}`), CHAT_SLOTS)
 ok('the pane defaults to the qa slot', CHAT_DEFAULT_SLOT === 'qa'
   && /useState\(CHAT_DEFAULT_SLOT\)/u.test(paneText), CHAT_DEFAULT_SLOT)
-ok('the pane initialises picks and drafts for every mode',
-  /useState\(emptySlotValues\)/u.test(paneText)
+ok('the pane initialises picks and drafts per chapter and slot',
+  /const EMPTY_SLOT_VALUES = emptySlotValues\(\)/u.test(paneText)
+  && /const \[picked, setPicked\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
+  && /const \[drafts, setDrafts\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
   && /Object\.fromEntries\(MODES\.map\(mode => \[mode, ''\]\)\)/u.test(paneText))
 ok('the pane keeps one slot view per mode',
   /Object\.fromEntries\(MODES\.map\(mode => \[mode, sessionsForSlot\(sessions, mode\)\]\)\)/u.test(paneText))
@@ -466,7 +468,7 @@ ok('the pane renders every new locale key',
 ok('the split hands the chapter products to the chat pane',
   /h\(ChatPane,[\s\S]{0,420}products: props\.products/u.test(splitText), splitText.slice(0, 400))
 ok('the target list merges the chapter products',
-  /chatTargetsOf\(chapter, props\.products, props\.bookId, props\.code\)/u.test(paneText))
+  /chatTargetsOf\(chapter, products, chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
 ok('the pane sends the target-aware prompt text',
   /chatPromptText\(text, target\)/u.test(paneText) && /text: promptText/u.test(paneText))
 ok('the pane sends through the session face in queue mode',
@@ -492,7 +494,7 @@ const readerText = source('app/panes/reader.js')
 // happened upstream, so no bookTitle is needed here either).
 ok('the pane list reads the page records instead of a synthetic index',
   /Array\.isArray\(props\.sessionRecords\)/u.test(paneText)
-  && /chapterSessionOptions\(records, props\.bookId, props\.code\)/u.test(paneText)
+  && /chapterSessionOptions\(records, chatChapter\.bookId, chatChapter\.code\)/u.test(paneText)
   && !/useSessionList/u.test(paneText) && !/sessionRecords\(/u.test(paneText)
   && !/props\.bookTitle/u.test(paneText), paneText.slice(0, 300))
 // The chat create verb is the page's (no native open, no jump) and it asks
@@ -556,12 +558,14 @@ ok('the pane imports the prefix state machine and its hook',
 ok('the pane imports the OCR progress line',
   /import \{ OcrProgressLine \} from '\.\.\/ocr\/progress\.js'/u.test(paneText))
 ok('the pane reads the chapter prefix through the hook and both create verbs',
-  /useChatPrefix\(\{[\s\S]{0,320}onCreate: props\.onCreateChatSession,/u.test(paneText)
+  /useChatPrefix\(\{[\s\S]{0,420}bookId: chatChapter\.bookId,[\s\S]{0,120}code: chatChapter\.code,/u.test(paneText)
+  && /onCreate: typeof props\.onCreateChatSession === \u0027function\u0027[\s\S]{0,180}props\.onCreateChatSession\(bookId, code, mode\)/u.test(paneText)
   && /onCreatePrefix: props\.onCreateChatPrefix,/u.test(paneText))
-ok('a created session is picked for its own slot',
-  /onCreated: \(id, mode\) => setPicked\(previous => \(\{ \.\.\.previous, \[mode\]: id \}\)\)/u.test(paneText))
+ok('a created session is picked for the chapter that started the create',
+  /const key = createKeyRef\.current/u.test(paneText)
+  && /setPicked\(previous => \(\{ \.\.\.previous, \[key\]: \{ \.\.\.\(previous\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: id \} \}\)\)/u.test(paneText))
 ok('the placeholder action is derived from phase, building, failure and the slot rows',
-  /prefixAction = typeof props\.bookId === 'string' && props\.bookId !== \u0027\u0027[\s\S]{0,160}chatPrefixAction\(\{[\s\S]{0,220}failure: prefix\.failure,[\s\S]{0,100}hasSession: rows\.length > 0/u.test(paneText))
+  /prefixAction = typeof chatChapter\.bookId === 'string' && chatChapter\.bookId !== \u0027\u0027[\s\S]{0,160}chatPrefixAction\(\{[\s\S]{0,220}failure: prefix\.failure,[\s\S]{0,100}hasSession: rows\.length > 0/u.test(paneText))
 ok('the composer is locked through the same action',
   /const prefixLocked = chatPrefixLocked\(prefixAction\)/u.test(paneText))
 ok('sendDraft refuses to send while the prefix gate is on',

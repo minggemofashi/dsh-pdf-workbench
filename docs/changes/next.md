@@ -1814,6 +1814,42 @@
 - 用户可见：聊天里的「新建前缀与 OCR」现在只建立本章共享前缀，提取 / 答疑 / 习题 / 导读四个模式都保持空；之后在哪个模式点「新建<模式>会话」，才为该模式建立会话（共享同一份前缀，不再重复读章或重复收前缀费）。
 - **CHANGELOG 草稿**：聊天的「新建前缀与 OCR」只建立本章共享前缀，四个聊天模式保持空；需要哪个模式再点「新建<模式>会话」，共享前缀不再重复读章或计费。
 
+## T-20261210-22 · 多章 PDF 同开 + 聊天切章（P3 切片）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/workspace/layout.js`：新增并导出 `tabChapterOf(tab)`（仅 `reader` 且 `bookId`+`code` 非空才返回 owner）、`openChapterOptions(chapter, base)`（按 pane0→pane1 / tab 顺序列出已打开的章节 PDF，按 `bookId|code` 去重，不注入未打开章）。`validTab` 对 owned reader 保留 `bookId/code`（`title` 仅非空才存），无 owner 的 reader 仍返回 `{kind:'reader'}`；`layoutTabId` 对 foreign reader 返回 `reader|<bookId>|<code>`（base 仍是 `reader|`）；`layoutTabTarget` 对 foreign reader 一律返回 **null**（100% 标签条不显示、退出分栏不打开错章的唯一闸门）。`WORKSPACE_VERSION` 保持 1，不迁移旧布局。
+  - `src/client/features/workspace/tabs.js`：`tabLabel` 的 reader 分支先看 tab 自己的 `title`，foreign 无 title 用 `code`；100% 标签条仍由 `layoutTabTarget` 过滤。
+  - `src/client/app/panes/reader.js`：`SplitWorkspace` 新增 `chapters`（`book.chapters`，带 `Array.isArray` 守卫）。
+  - `src/client/features/workspace/split.js`：`paneStartPage` 对 foreign reader 用 owner 的 book/code 读该章自己的存储页（右栏仍从 1 开始）；`SplitPane` 把 owner 的 bookId/code 传给 `SidePdfView`，foreign reader 不传 `onBilingual`；`bilingualActions` 用 `layoutTabId` 只匹配本章 `reader|`/`translated|`，`bilingualPaneActions` 对 foreign reader 返回 `[]`；`exit()` 的 `saveReaderPage` 加 book/code 守卫；新增导出 `chatChapterOf(chapter, index, base)`；`PaneAddMenu` 新增默认折叠的「其他章节」组；`SplitWorkspace` 新增 `otherChapters`、`openChapter`、`openChapters`、`productsFor`、`chatRequest`/`onChatRequest`，两处 `SplitPane` 下传；`startChat` 先按焦点 pane 的活动 PDF 算聊天章，再推 chat tab。
+  - `src/client/features/chat/pane.js`：新增导出 `chatChapterOptions(openChapters, current, base)`（去重、title 回退、当前章始终保留）与 `chatChapterFallback(openChapters, base)`（优先 base、其次第一项）；`ChatPaneBody` 增加 `chatChapter` state（初始化优先消费 `chatRequest`，否则工作台章）、头部「章节」下拉、`chatRequest` 按 nonce 消费一次并回调清空、当前章从 openChapters 消失时自动回退、`loadArtifacts` 按章加载；`useChapterLayout`/`chapterSessionOptions`/`chatTargetsOf`/`useChatPrefix`/`OcrProgressLine` 全部改用 `chatChapter`；四槽的 `picked`/`drafts` 改为 `{[bookId|code]: {mode: value}}`，`scrollKey` 带章，`sendDraft`/`onCreated` 捕获发起章写回；`targetKey` 在切章时重置。
+  - `src/client/features/chat/prefix.js`：`reload(quiet)` 的非 quiet 分支先 `setStatus(null)` / `setFailure(null)`（切章时旧章状态不能当作新章状态；quiet 轮询不清）。
+  - `src/client/shared/locale.js`：+2 键 ×2（`workspacePaneAddChapters`、`chatChapter`）；`test/arch/snapshot.json` 更新为 `zh=1503 en=1501`。
+- 行为（用户可读）：
+  - 分栏 pane 的 `＋` 菜单新增「其他章节」（默认折叠），列出本书其它有 PDF 的章；点一章把该章的**章节 PDF**开进当前 pane（标签用章节标题，再次打开只聚焦，不复制）。
+  - 100% 阅读器仍是单章：foreign 章节 tab 不出现在 100% 标签条；从分栏回整页时不会把 foreign 当成本章打开；foreign 的「双语对照」不提供。
+  - 聊天头部新增「章节」下拉，只列**左右两个 pane 里已打开的章节 PDF**（当前聊天章始终保留）；切换只换聊天的 `bookId/code`，分栏与 PDF tab 不动；该章的会话列表、前缀与 OCR、目标 PDF、产物列表都按新章重读。
+  - 四槽（提取/答疑/习题/导读）的会话选择、草稿、滚动按章分别记忆；切回原章仍在自己原来那一槽、草稿还在。
+  - 点「开始聊天」时聊天默认归属**焦点 pane 当前 PDF 的章**（foreign 章节 PDF 就聊那一章）；在「＋」里另开一章 PDF **不会**自动切聊天。聊天所在章的章节 PDF tab 被关掉时，聊天回退到仍有章节 PDF 打开的章（优先当前工作台章，否则第一个）。
+  - 聊天章不持久化：关掉 chat tab 再开、移到另一 pane、刷新页面后回到当前工作台章（boss 17:3x 拍板）。
+- 原因（boss 2026-12-10 17:3x 拍板）：切章本质上是允许同时打开多章 PDF；聊天只认当前标签页里已打开的章节 PDF，相当于把原本多个章节聊天 tab 收进一个 tab。跨章同时读多章（模型同时读多章）不做；右栏退役与 pane 菜单回归仍等会话功能全部完成。
+- 契约影响：`pdfdesk:workspace` 的 `reader` tab 新增可选 `bookId/code/title` 字段；版本仍 1，旧记录读入零迁移，旧布局不受影响。无新路由、无新 locale 键之外的结构变化、无新存储键、无跨包事件、无 Host 改动。**降级风险**：旧客户端读含 foreign tab 的新 JSON 时会把 foreign 当本章 reader（打开错章）；不升版本是为避免清空旧布局，已记录。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,911,900 B（1867.1 KB）**；连跑两次 sha256 一致 `E33E23651C3F12D5531EBD1B5F886D73B349EB1E2B32F78393739721A4E23A96`。
+  - `node --check client.js` / `node --check index.js` / host 83 文件 `--check` → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 source=modules prefix=2 **zh=1503 en=1501** localStorage=50 endpoints=97）；`check-routes` → 0（21 files / 36 names）。
+  - `client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`shelf-tree` 0（68）。
+  - `workspace-layout` 0（96）、`workspace-chapters` 0（**50**，新）、`workspace-split` 0（150）、`workspace-pane-chapters` 0（**57**，新）、`chat-pane` 0（205）、`chat-prefix` 0（**55**）、`chat-chapter` 0（**83**，新）、`chapter-prefix` 0（48/48）、`panes-render` 0。
+  - 全套 `test/*.test.mjs` **80** 个文件：**79 个 0 + 1 个既有红** `test\prefix-confirm.test.mjs`（12 checks / 1 fail `the client forwards the token total to the modal`，改动前基线同样红；本片未碰该文件）。
+- 风险 / 未覆盖：
+  - 切章与 `useChatPrefix` 的旧状态清理发生在 effect 里：切章后可能有一帧旧章 header/status 与新章同帧；`sendDraft` 仍有 `prefixLocked` 兜底，但理论上极快的点击可把新章 target 发到旧 session，需真机留意这一瞬。
+  - 建前缀/建会话途中切章：`useChatPrefix` 的 in-flight 闭包持旧章 reload，完成回调可能把旧章 status 写回；generation 会丢弃旧 `then`，但 `localBuilding` 是共享的，极端情况下按钮短暂停留「正在建立」。
+  - `startChat` 从非 reader tab（产物/白纸/聊天/译文）进入且当前工作台章的章节 PDF 未打开、只开了 foreign 章 PDF 时，按「只列已打开章」的规则聊天可能回退到 foreign 章（严格按拍板实现，属边界）。
+  - foreign tab 只支持章节 PDF（不支持其他章译文/产物开进当前 pane）；`＋` 菜单的「本章产物」仍列当前工作台章产物，聊天目标按聊天章读产物。
+  - foreign 章页码只在 pane 内存里（左栏从该章存储页开始、右栏 1），不持久化；切回本章/重开走既有 pane 规则。
+  - 无真实浏览器/DOM 测试（仓库无 jsdom）；effects 级时序只做了纯函数、SSR 首屏与静态接缝；未重启 DSH、未真机。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与 `test/arch/snapshot.json`）；纯客户端 + 测试 + 文档，无数据/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：分栏里可以同时打开不同章节的 PDF；聊天新增章节下拉，只列当前已打开的章节 PDF，切换章节不影响布局，四个聊天模式的会话/草稿/滚动按章分别保留。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

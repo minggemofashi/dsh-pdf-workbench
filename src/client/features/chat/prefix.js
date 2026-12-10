@@ -151,7 +151,16 @@ import { request } from '../../shared/api.js'
           setLoading(false)
           return Promise.resolve()
         }
-        if (quiet !== true) setLoading(true)
+        if (quiet !== true) {
+          // A non-quiet read is a chapter switch (or a fresh mount): the
+          // previous chapter's status and failure must not be read as this
+          // chapter's while the new read is in flight, otherwise a ready old
+          // chapter could unlock sending before this one's prefix is known.
+          // The build poll is quiet and deliberately keeps what it has.
+          setStatus(null)
+          setFailure(null)
+          setLoading(true)
+        }
         return readChapterPrefix(bookId, code)
           .then(payload => {
             if (generation.current !== run || !alive.current) return

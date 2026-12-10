@@ -187,7 +187,23 @@ ok('the hook keeps a local build flag and merges the Host-reported one',
   && /const remoteBuilding = status !== null && typeof status === 'object' && status\.building === true/u.test(source)
   && /const building = localBuilding \|\| remoteBuilding/u.test(source))
 ok('a quiet reload skips the loading flag (the poll must not flash the button)',
-  /if \(quiet !== true\) setLoading\(true\)/u.test(source))
+  /if \(quiet !== true\) \{[\s\S]{0,900}setLoading\(true\)[\s\S]{0,40}\}/u.test(source)
+  && !/if \(quiet !== true\) setLoading\(true\)/u.test(source))
+// P3 W3: the read is replayed when the chat switches chapter. In the same
+// render the switcher already shows the new chapter, so the old chapter's
+// status/failure must be dropped before the new read resolves; a quiet poll
+// keeps what it has (the build belongs to this chapter).
+const quietBranchAt = source.indexOf('if (quiet !== true) {')
+const quietBranchEnd = source.indexOf('return readChapterPrefix', quietBranchAt)
+const quietBranch = quietBranchAt >= 0 && quietBranchEnd > quietBranchAt
+  ? source.slice(quietBranchAt, quietBranchEnd)
+  : ''
+ok('a non-quiet reload drops the previous chapter\'s status and failure before reading',
+  quietBranch !== ''
+  && quietBranch.indexOf('setStatus(null)') >= 0
+  && quietBranch.indexOf('setFailure(null)') >= 0
+  && quietBranch.indexOf('setStatus(null)') < quietBranch.indexOf('setFailure(null)')
+  && quietBranch.indexOf('setFailure(null)') < quietBranch.indexOf('setLoading(true)'), quietBranch)
 ok('a chapter the Host reports as building is polled every 1.5s',
   /window\.setInterval\(\(\) => \{\s*void reload\(true\)\s*\}, 1500\)/u.test(source))
 ok('the poll only runs while the Host is building and stops when it flips',
