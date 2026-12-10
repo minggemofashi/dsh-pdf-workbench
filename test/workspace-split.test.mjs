@@ -464,6 +464,16 @@ ok('the split workspace does not borrow the book-split dialog classes',
 ok('the top bar outranks the tab row so the view menu is not covered',
   /\.md-reader-bar \{ z-index: 42; \}/u.test(themeText)
   && /\.md-workspace-tabrow \{[^}]*z-index: 41;/u.test(themeText), true)
+// Boss 2026-12-10 23:5x (C2b addendum): the split bar owns the view menu, so it
+// must outrank the pane toolbar (.md-side-bar / .md-workspace-tabrow, both 41);
+// at 41 the menu was painted under the neighbour's tools and clicks fell
+// through to 翻译/撤销/显示. 43 keeps .md-reader-bar's 42 untouched.
+ok('the split bar outranks the pane toolbars so its view menu stays on top', (() => {
+  const bar = themeText.match(/\.md-split-bar \{[^}]*\}/u)
+  const side = themeText.match(/\.md-side-bar \{[^}]*\}/u)
+  return bar !== null && side !== null
+    && /z-index: 43;/.test(bar[0]) && /z-index: 41;/.test(side[0])
+})())
 ok('the book-split dialog keeps its own md-split classes and grid',
   /className: 'md-split'/u.test(source('features/split/dialog.js'))
   && /className: 'md-split-body'/u.test(source('features/split/dialog.js'))

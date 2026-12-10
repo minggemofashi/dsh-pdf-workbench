@@ -158,6 +158,11 @@ try {
 const createBlock = source.slice(source.indexOf('const create = useCallback'), source.indexOf('return { status'))
 ok('the build path chooses the callback by kind',
   /const handler = kind === 'session' \? onCreate : onCreatePrefix/u.test(createBlock))
+// C2b: 另起 passes `{ fresh: true }` through the hook to the page's slot verb;
+// the prefix kind takes the same argument but its callback ignores it.
+ok('the build path forwards its create options to the slot verb',
+  /const create = useCallback\(async \(kind, mode, options\)/u.test(source)
+  && /const sessionId = await handler\(bookId, code, mode, options\)/u.test(createBlock))
 ok('a prefix build needs its own verb, so a missing one never fails later',
   /const handler = kind === 'session' \? onCreate : onCreatePrefix[\s\S]{0,160}typeof handler !== 'function'/u.test(createBlock))
 ok('only a slot branch is reported through onCreated',

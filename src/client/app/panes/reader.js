@@ -202,6 +202,16 @@ import { h, useRef } from '../../shared/react.js'
           // P3-2f: 新建前缀与 OCR builds the shared base alone, so the chat
           // needs its own prefix-only verb beside the per-slot one.
           onCreateChatPrefix: paneProps.createChatPrefix,
+          // C2b: the chat's model chip reads the page's one model inventory and
+          // its stored session choice, and writes a new choice back through the
+          // page; the workspace chip/首次创建 gate read the chosen target.
+          aiCatalog: paneProps.aiCatalog,
+          sessionModel: paneProps.sessionModel,
+          sessionModelPinned: paneProps.sessionModelPinned,
+          onChooseSessionModel: paneProps.onChooseSessionModel,
+          workspaceTarget: paneProps.workspaceTarget,
+          workspaceLabel: paneProps.workspaceLabel,
+          onChooseWorkspace: paneProps.onChooseWorkspace,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()

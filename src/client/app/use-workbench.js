@@ -12,7 +12,7 @@ import { format, useT } from '../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../shared/react.js'
 import { KitButton } from '../shared/kit.js'
 import { LibrariesPage } from '../features/shelf/libraries.js'
-import { loadAiCatalog, refreshXiaolaiFont, resolvedAiModel, useWorkflowMode } from '../features/settings/prefs.js'
+import { loadAiCatalog, readAiChoice, refreshXiaolaiFont, resolvedAiModel, useWorkflowMode, writeAiChoice } from '../features/settings/prefs.js'
 import { loadPdfjs } from '../shared/pdfjs.js'
 import { ALL_MODES, MODES } from '../shared/session-modes.js'
 import { questionInjectEnabled } from '../features/questions/inject.js'
@@ -256,6 +256,15 @@ import { setSettingsHandler } from './settings-request.js'
           .then(value => setAiCatalog(value))
           .catch(() => setAiCatalog(null))
       }
+      // C2b: the chat's model chip. The choice lives in `pdfdesk:ai:session`
+      // (prefs owns the shape) and is read again for every create, so this
+      // revision only has to re-render the chip after a write; an already open
+      // base/branch keeps the model it was created with.
+      const [aiModelRevision, setAiModelRevision] = useState(0)
+      const onChooseSessionModel = useCallback(choice => {
+        writeAiChoice('session', choice)
+        setAiModelRevision(value => value + 1)
+      }, [])
       useEffect(() => {
         if (!settingsOpen) return undefined
         const onDown = event => {
@@ -921,68 +930,6 @@ import { setSettingsHandler } from './settings-request.js'
         showNotice,
       })
 
-      /**
-       * Create a chat slot's session (P3-2b). The chat has no jump, so it asks
-       * `createSession` for the OCR probe itself, keeps the shared-prefix
-       * progress inline (the pane draws its own placeholder) and refuses the
-       * plain-session fallback: a failure must surface as 重试 in the pane, not
-       * as a silent second-best conversation. Nothing is opened or jumped to
-       * here — the pane retains the returned id when it wants the messages.
-       * @param {string} bookId - the chapter's book id (must be the open book).
-       * @param {string} code - the chapter code.
-       * @param {string} mode - one of the four chat modes.
-       * @returns {Promise<string>} the new session id.
-       */
-      const createChatSession = useCallback(async (bookId, code, mode) => {
-        if (book === null || catalog === null || book.id !== bookId) {
-          throw new Error(format('sessionCreateFailed'))
-        }
-        const chapters = book.chapters
-        if (!Array.isArray(chapters)) throw new Error(format('sessionCreateFailed'))
-        const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
-        if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
-        const sessionId = await createSession(chapter, mode, {
-          jump: false,
-          inline: true,
-          ensureOcr: true,
-          requirePrefix: true,
-        })
-        if (typeof sessionId !== 'string' || sessionId === '') throw new Error(format('sessionCreateFailed'))
-        return sessionId
-      }, [book, catalog, createSession])
-
-      /**
-       * Build the chapter's shared prefix only (P3-2f). 新建前缀与 OCR calls
-       * this: the hidden base session reads the chapter once and the four chat
-       * slots stay empty, each forking its own branch later from the ready
-       * prefix (no second chapter read, no second prefix charge). `mode` only
-       * keeps `createSession`'s signature; the prefix path never turns it into
-       * a branch, a title, a link or a pending row, and nothing is opened or
-       * selected here.
-       * @param {string} bookId - the chapter's book id (must be the open book).
-       * @param {string} code - the chapter code.
-       * @param {string} mode - the active chat slot (unused by the prefix path).
-       * @returns {Promise<string>} the hidden base session id.
-       */
-      const createChatPrefix = useCallback(async (bookId, code, mode) => {
-        if (book === null || catalog === null || book.id !== bookId) {
-          throw new Error(format('sessionCreateFailed'))
-        }
-        const chapters = book.chapters
-        if (!Array.isArray(chapters)) throw new Error(format('sessionCreateFailed'))
-        const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
-        if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
-        const sessionId = await createSession(chapter, mode, {
-          jump: false,
-          inline: true,
-          ensureOcr: true,
-          requirePrefix: true,
-          prefixOnly: true,
-        })
-        if (typeof sessionId !== 'string' || sessionId === '') throw new Error(format('sessionCreateFailed'))
-        return sessionId
-      }, [book, catalog, createSession])
-
       const {
         backToShelf,
         cancelRename,
@@ -1061,6 +1008,85 @@ import { setSettingsHandler } from './settings-request.js'
         openPdfInSession,
         seedExistingSession,
       })
+
+      /**
+       * Create a chat slot's session (P3-2b). The chat has no jump, so it asks
+       * `createSession` for the OCR probe itself, keeps the shared-prefix
+       * progress inline (the pane draws its own placeholder) and refuses the
+       * plain-session fallback: a failure must surface as 重试 in the pane, not
+       * as a silent second-best conversation. Nothing is opened or jumped to
+       * here — the pane retains the returned id when it wants the messages.
+       *
+       * C2b: `options.fresh` (另起) numbers this session after the chain the
+       * chapter already has, so it becomes `（续 N）` instead of a second
+       * unnumbered session; without it the old 新建<模式>会话 path is unchanged.
+       * Every create also needs a workspace (boss 2026-12-10 19:2x ⑤): the
+       * first one asks for it and refuses to create until it is chosen.
+       * @param {string} bookId - the chapter's book id (must be the open book).
+       * @param {string} code - the chapter code.
+       * @param {string} mode - one of the five chat modes.
+       * @param {{ fresh?: boolean }} [options] - `fresh: true` starts a new continuation.
+       * @returns {Promise<string>} the new session id.
+       */
+      const createChatSession = useCallback(async (bookId, code, mode, options) => {
+        if (book === null || catalog === null || book.id !== bookId) {
+          throw new Error(format('sessionCreateFailed'))
+        }
+        const chapters = book.chapters
+        if (!Array.isArray(chapters)) throw new Error(format('sessionCreateFailed'))
+        const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
+        if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
+        const fresh = options !== undefined && options.fresh === true
+        const continuation = fresh ? nextContinuation(book.id, chapter.code, mode, '') : 0
+        const target = await ensureWorkspaceTarget()
+        if (target === null) throw new Error(format('workspaceRequired'))
+        const sessionId = await createSession(chapter, mode, {
+          jump: false,
+          inline: true,
+          ensureOcr: true,
+          requirePrefix: true,
+          continuation,
+          target,
+        })
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error(format('sessionCreateFailed'))
+        return sessionId
+      }, [book, catalog, createSession, ensureWorkspaceTarget, nextContinuation])
+
+      /**
+       * Build the chapter's shared prefix only (P3-2f). 新建前缀与 OCR calls
+       * this: the hidden base session reads the chapter once and the five chat
+       * slots stay empty, each forking its own branch later from the ready
+       * prefix (no second chapter read, no second prefix charge). `mode` only
+       * keeps `createSession`'s signature; the prefix path never turns it into
+       * a branch, a title, a link or a pending row, and nothing is opened or
+       * selected here. C2b: the base needs the workspace too, with the same
+       * first-create gate as a slot branch.
+       * @param {string} bookId - the chapter's book id (must be the open book).
+       * @param {string} code - the chapter code.
+       * @param {string} mode - the active chat slot (unused by the prefix path).
+       * @returns {Promise<string>} the hidden base session id.
+       */
+      const createChatPrefix = useCallback(async (bookId, code, mode) => {
+        if (book === null || catalog === null || book.id !== bookId) {
+          throw new Error(format('sessionCreateFailed'))
+        }
+        const chapters = book.chapters
+        if (!Array.isArray(chapters)) throw new Error(format('sessionCreateFailed'))
+        const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
+        if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
+        const target = await ensureWorkspaceTarget()
+        if (target === null) throw new Error(format('workspaceRequired'))
+        const sessionId = await createSession(chapter, mode, {
+          jump: false,
+          inline: true,
+          ensureOcr: true,
+          requirePrefix: true,
+          prefixOnly: true,
+          target,
+        })
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error(format('sessionCreateFailed'))
+        return sessionId
+      }, [book, catalog, createSession, ensureWorkspaceTarget])
 
       /**
        * Summarize one chapter's conversations into an outline file.
@@ -1266,6 +1292,12 @@ import { setSettingsHandler } from './settings-request.js'
       // translated: every page image is now sent through the Host channel.
       const translateModel = resolvedAiModel(aiCatalog, 'translate')
       const canTranslate = canRender && translateModel !== null && translateModel.images === true
+      // C2b: the chat's session model. `pdfdesk:ai:session` decides what the
+      // next base/branch is created with; the pinned flag chooses the chip's
+      // value (follow vs provider|model), and the revision re-reads it after a
+      // write. Nothing here applies a model to an open conversation.
+      const sessionModel = useMemo(() => resolvedAiModel(aiCatalog, 'session'), [aiCatalog, aiModelRevision])
+      const sessionModelPinned = useMemo(() => readAiChoice('session').mode === 'pinned', [aiModelRevision])
       const canExport = envTools.python
       const activeWorkspace = catalog === null || catalog.target === null || catalog.target === undefined
         || catalog.target.workspaceId === null || catalog.target.workspaceId === undefined || catalog.target.workspaceId === ''
@@ -1559,6 +1591,7 @@ import { setSettingsHandler } from './settings-request.js'
         addonBusy,
         addonError,
         addons,
+        aiCatalog,
         allowNonPdfDelete,
         artifacts,
         answerLargePdf,
@@ -1664,7 +1697,9 @@ import { setSettingsHandler } from './settings-request.js'
         updateBusy,
         updateInfo,
         updateOperation,
+        workspaceLabel,
         workspacePrompt,
+        workspaceTarget: catalog === null || catalog.target === null || catalog.target === undefined ? null : catalog.target,
         workspaces,
         writeQuestionInject,
         backToLibraries,
@@ -1691,6 +1726,8 @@ import { setSettingsHandler } from './settings-request.js'
         mathMode,
         narrow,
         notice,
+        onChooseSessionModel,
+        onChooseWorkspace: chooseWorkspace,
         onDropFiles: importFileList,
         openBookmarks,
         openGeneralSession,
@@ -1717,6 +1754,8 @@ import { setSettingsHandler } from './settings-request.js'
         readerZoom,
         retryPreview,
         sessionIndex,
+        sessionModel,
+        sessionModelPinned,
         setEnvPrompt,
         shelfAddPdfOn,
         toggleShelfAddPdf,

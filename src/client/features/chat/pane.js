@@ -17,6 +17,7 @@ import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { OcrProgressLine } from '../ocr/progress.js'
+import { annotIcon } from '../reader/icons.js'
 import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
@@ -530,6 +531,35 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       return `${format('chatTargetPrompt', { target: chatTargetLabel(target) })}\n\n${body}`
     }
 
+    /**
+     * The chat model chip's options: the follow entry first, then every model
+     * of the read-only inventory as `provider|model`, labelled
+     * `provider / model`. Pure, so the chip stays a plain projection of the
+     * catalogue and a missing/partial inventory cannot throw.
+     * @param {{ providers?: Array<object> } | null} catalog - the model inventory.
+     * @returns {Array<{ value: string, label: string }>} the options (`follow` alone when there is no catalogue).
+     */
+    function chatModelOptions(catalog) {
+      const options = [{ value: 'follow', label: format('settingsAiFollow') }]
+      if (catalog === null || catalog === undefined || typeof catalog !== 'object') return options
+      const providers = Array.isArray(catalog.providers) ? catalog.providers : []
+      for (const provider of providers) {
+        if (provider === null || typeof provider !== 'object') continue
+        const providerId = typeof provider.id === 'string' ? provider.id : ''
+        if (providerId === '') continue
+        const providerName = typeof provider.name === 'string' && provider.name !== '' ? provider.name : providerId
+        const models = Array.isArray(provider.models) ? provider.models : []
+        for (const model of models) {
+          if (model === null || typeof model !== 'object') continue
+          const modelId = typeof model.id === 'string' ? model.id : ''
+          if (modelId === '') continue
+          const modelName = typeof model.name === 'string' && model.name !== '' ? model.name : modelId
+          options.push({ value: `${providerId}|${modelId}`, label: `${providerName} / ${modelName}` })
+        }
+      }
+      return options
+    }
+
     /* ------------------------------------------------------------- styles -- */
     // Inline only, with the same token names the rest of the pane chrome uses:
     // no new palette, no new stylesheet rules.
@@ -604,6 +634,12 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     const COMPOSER_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px', flex: '0 0 auto' }
     const INPUT_STYLE = { minHeight: '56px', resize: 'vertical', font: 'inherit', boxSizing: 'border-box' }
 
+    // 13px inline icons for the composer chips. `annotIcon` strokes with
+    // currentColor, so the chip's token decides the colour.
+    const MODEL_ICON = 'M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 7h10v10H7zM10 10h4v4h-4z'
+    const FOLDER_ICON = 'M3 7h6l2 2h10v10H3z'
+    const PLUS_ICON = 'M12 5v14M5 12h14'
+
     /**
      * One round, letterless role marker (20px): accent for the assistant,
      * secondary text colour for the user. Pure markup, no image or font icon.
@@ -643,7 +679,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * session and the per-chapter slot memories never leak into the next
      * workspace chapter. Switching the conversation's chapter inside one body
      * (P3 W3) keeps each chapter's own memory.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -662,7 +698,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * artifacts and the five slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function }} props - the chapter and the workspace's chapter surfaces.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function }} props - the chapter and the workspace's chapter surfaces.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -744,9 +780,9 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         bookId: chatChapter.bookId,
         code: chatChapter.code,
         onCreate: typeof props.onCreateChatSession === 'function'
-          ? (bookId, code, mode) => {
+          ? (bookId, code, mode, options) => {
             createKeyRef.current = `${bookId}|${code}`
-            return props.onCreateChatSession(bookId, code, mode)
+            return props.onCreateChatSession(bookId, code, mode, options)
           }
           : undefined,
         onCreatePrefix: props.onCreateChatPrefix,
@@ -1049,19 +1085,6 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
               value: chatTargetKey(item),
             }, chatTargetLabel(item)))))))
 
-      // The mode picker lives in the composer's tool row (rendered below, above
-      // the textarea), not between the header and the messages. One KitSelect
-      // replaces the old four-button switch; `data-slot` on the root still
-      // names the active conversation.
-      const slotSwitch = h('div', { style: BAR_STYLE },
-        h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
-        h(KitSelect, {
-          value: activeSlot,
-          label: format('chatChooseMode'),
-          options: CHAT_SLOTS.map(item => ({ value: item.mode, label: format(item.labelKey) })),
-          onChange: value => setSlot(value),
-        }))
-
       const sessionPicker = rows.length === 0
         ? h('div', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
         : h('label', { style: BAR_STYLE },
@@ -1149,6 +1172,97 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
             ? format('chatPrefixSession', { mode: format(slotSpec.labelKey) })
             : format('chatPrefixCreate'))
 
+      // C2b: the composer's tool row also carries the session model chip, the
+      // workspace chip and 另起. The model choice is the page's
+      // (`pdfdesk:ai:session`); this chip only reports it and writes a new one,
+      // and only the next base/branch is created with it — an open
+      // conversation keeps the model it was created with.
+      const modelCatalog = props.aiCatalog !== null && props.aiCatalog !== undefined
+        && typeof props.aiCatalog === 'object' ? props.aiCatalog : null
+      const modelOptions = chatModelOptions(modelCatalog)
+      const pinnedModel = props.sessionModelPinned === true
+        && props.sessionModel !== null && props.sessionModel !== undefined
+        && typeof props.sessionModel === 'object' ? props.sessionModel : null
+      const modelValue = pinnedModel === null ? 'follow' : `${pinnedModel.provider}|${pinnedModel.model}`
+      const modelKnown = modelOptions.some(option => option.value === modelValue)
+      // A pin the current inventory no longer lists still shows its own name
+      // instead of a blank select; the value stays what prefs will send.
+      const shownModelOptions = modelKnown || pinnedModel === null
+        ? modelOptions
+        : [...modelOptions, { value: modelValue, label: `${pinnedModel.provider} / ${pinnedModel.model}` }]
+      const modelReady = modelOptions.length > 1
+      const modelChip = h('label', { className: 'md-chat-chip', title: format('chatModel') },
+        annotIcon(MODEL_ICON, 13),
+        h('select', {
+          className: 'md-chat-chip-select',
+          'aria-label': format('chatModel'),
+          value: modelValue,
+          disabled: !modelReady,
+          onChange: event => {
+            if (typeof props.onChooseSessionModel !== 'function') return
+            const value = String(event.target.value)
+            if (value === 'follow') {
+              props.onChooseSessionModel({ mode: 'follow' })
+              return
+            }
+            const parts = value.split('|')
+            if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return
+            props.onChooseSessionModel({ mode: 'pinned', provider: parts[0], model: parts[1] })
+          },
+        }, modelReady
+          ? shownModelOptions.map(option => h('option', { key: option.value, value: option.value }, option.label))
+          : [h('option', { key: 'loading', value: 'follow' }, `${format('chatModel')}…`)]))
+      // C2b: a workspace is needed per session, not per conversation. The chip
+      // exists only while none is chosen (the first create asks as well and
+      // blocks until one is picked), so the toolbar loses it once chosen.
+      const workspaceTarget = props.workspaceTarget
+      const workspaceChosen = workspaceTarget !== null && workspaceTarget !== undefined
+        && typeof workspaceTarget === 'object'
+        && typeof workspaceTarget.workspaceId === 'string' && workspaceTarget.workspaceId !== ''
+      const workspaceChip = workspaceTarget === undefined || workspaceChosen
+        ? null
+        : h('button', {
+          type: 'button',
+          className: 'md-chat-chip',
+          title: format('chatChooseWorkspace'),
+          'aria-label': format('chatChooseWorkspace'),
+          onClick: () => {
+            if (typeof props.onChooseWorkspace === 'function') props.onChooseWorkspace()
+          },
+        }, annotIcon(FOLDER_ICON, 13), h('span', null, format('chatChooseWorkspace')))
+      // C2b: 另起 keeps the old conversation and starts the next continuation
+      // of the active slot. Only a slot that already has one offers it
+      // (`prefixAction === 'none'`); before that the placeholder's
+      // 新建<模式>会话 is the create entry. `fresh` asks the page for the next
+      // continuation number instead of a second unnumbered session.
+      const newSessionReady = typeof props.onCreateChatSession === 'function'
+      const newSessionButton = prefixAction === 'none'
+        ? h('button', {
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-ghost',
+          title: format('chatNewSession'),
+          'aria-label': format('chatNewSession'),
+          disabled: prefix.building === true || sending === true || running || newSessionReady !== true,
+          onClick: () => { void prefix.create('session', activeSlot, { fresh: true }) },
+        }, annotIcon(PLUS_ICON, 13), ` ${format('chatNewSession')}`)
+        : null
+
+      // The mode picker lives in the composer's tool row (rendered below, above
+      // the textarea), not between the header and the messages. One KitSelect
+      // replaces the old four-button switch; `data-slot` on the root still
+      // names the active conversation.
+      const slotSwitch = h('div', { style: BAR_STYLE },
+        h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
+        h(KitSelect, {
+          value: activeSlot,
+          label: format('chatChooseMode'),
+          options: CHAT_SLOTS.map(item => ({ value: item.mode, label: format(item.labelKey) })),
+          onChange: value => setSlot(value),
+        }),
+        modelChip,
+        workspaceChip,
+        newSessionButton)
+
       const composer = h('div', { style: COMPOSER_STYLE },
         slotSwitch,
         h('textarea', {
@@ -1221,6 +1335,7 @@ export {
   chatTargetKey,
   chatTargetsOf,
   chatPromptText,
+  chatModelOptions,
   sessionsForSlot,
   ChatAvatar,
   ChatBubble,

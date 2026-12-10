@@ -948,7 +948,10 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    made each feature consume the other's layout (P1.5b-2 hand test: the split
    collapsed into the dialog's two-column grid at the top right). */
 .md-workspace-split { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; background: var(--pdf-bg, var(--dsw-alias-bg-base)); color: var(--pdf-text, var(--dsw-alias-label-primary)); container-type: inline-size; container-name: pdfdesk-reader; }
-.md-split-bar { flex: none; z-index: 41; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
+/* Above the pane toolbar (.md-side-bar / .md-workspace-tabrow, both 41): the
+   bar owns the view menu (z-index 60 inside this stacking context), which must
+   not be painted under — or clickable through to — the neighbour's tools. */
+.md-split-bar { flex: none; z-index: 43; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
 .md-split-bar > .md-btn { box-sizing: border-box; min-height: 32px; padding: 2px 8px; border-radius: 6px; }
 .md-split-titles { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; }
 .md-workspace-split-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, calc((100% - 8px) * var(--md-split-ratio, 0.5))) 8px minmax(0, 1fr); }
@@ -2244,6 +2247,17 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-heatmap-level-input { width: 56px; box-sizing: border-box; }
 .md-heatmap-color-field { margin-top: 2px; }
 .md-journal-library { margin: 0; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+
+/* The chat composer's model / workspace chips (C2b): one quiet pill each —
+   hairline border, surface fill, 12px type — that only gains a hover wash. The
+   model chip is a native <select> (its options need no kit passthrough); the
+   workspace chip is a plain button; 另起 stays an ordinary ghost button. */
+.md-chat-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font: inherit; font-size: 12px; line-height: 1.6; cursor: pointer; }
+button.md-chat-chip:hover:not(:disabled),
+label.md-chat-chip:has(select:not(:disabled)):hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+label.md-chat-chip:has(select:disabled) { opacity: .55; cursor: default; }
+.md-chat-chip-select { min-width: 0; max-width: 180px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.md-chat-chip-select:disabled { cursor: default; }
 
 `
 

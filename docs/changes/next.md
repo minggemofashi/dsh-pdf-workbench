@@ -2140,6 +2140,46 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建、locale 键与快照）；不改数据/存储/路由；回退即恢复四槽按钮与旧消息行。
 - **CHANGELOG 草稿**：聊天面板改成微信式对话：消息带头像和左右气泡，「提取 / 答疑 / 习题 / 导读」四个模式按钮收进输入框上方的「选择模式」下拉，并把通用会话并入选择模式（显示为「会话」，默认仍是答疑）。
 
+## T-20261210-34 · 聊天 C2b：模型 chip / 工作区 chip / 另起（+ 分栏视图菜单层级修复）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/chat/pane.js`：`chatModelOptions`（新增纯函数并导出）、`ChatPaneBody` 的 composer 工具行（`modelChip` / `workspaceChip` / `newSessionButton` / `slotSwitch`）、`useChatPrefix({ onCreate })` 回调（把第 4 参继续转交页面）。
+  - `src/client/features/chat/prefix.js`：`useChatPrefix.create(kind, mode, options)`（第 3 参只对 `session` 有意义，原样转交 `onCreate(bookId, code, mode, options)`；prefix kind 忽略）。
+  - `src/client/app/use-workbench.js`：`onChooseSessionModel`（写 `pdfdesk:ai:session` + bump `aiModelRevision`）、`sessionModel` / `sessionModelPinned`、`createChatSession(bookId, code, mode, options)`、`createChatPrefix`、`paneProps` 新键（`aiCatalog`、`onChooseSessionModel`、`sessionModel`、`sessionModelPinned`、`workspaceLabel`、`onChooseWorkspace: chooseWorkspace`、`workspaceTarget: catalog?.target ?? null`）。两个 chat create 动词从 `useSessionFactory` 下方移到 `useSessionNavigation` 之后，依赖数组才能引用 `ensureWorkspaceTarget`（否则依赖数组求值时 TDZ）。
+  - `src/client/app/panes/reader.js`（`ReaderPaneBody`）→ `src/client/features/workspace/split.js`（`SplitWorkspace` → `SplitPane` → `ChatPane`）：7 个新 props 在既有 chat props 之后逐层转发，两个 pane 的 `SplitPane` 都带。
+  - `src/client/app/theme.js`：`.md-chat-chip` / `.md-chat-chip-select`（chip 样式 + hover）；`.md-split-bar` `z-index: 41 → 43`（视图菜单层级修复）。
+  - `src/client/shared/locale.js`：新键 `chatModel`（模型 / Model）、`chatChooseWorkspace`（选择工作区 / Choose workspace）、`chatNewSession`（另起 / Start new），zh/en 成对。
+- 改动：
+  - **模型 chip（可切换）**：composer 工具行里一个原生 `<select>`，外层 `label.md-chat-chip` 带内联 CPU 图标；1px `--pdf-border`、radius 8、`--pdf-surface`、12px、hover 出底（`.md-chat-chip` 规则）。选项＝「跟随 DSH 默认」(`settingsAiFollow`) + `aiCatalog.providers[].models[]` 展平的 `{ value: 'provider|model', label: 'Provider / Model' }`；pinned 但当前目录里没有的模型补一条自身名字，避免空白。值由 `sessionModelPinned` 决定（pinned → `provider|model`，否则 `follow`）；`onChange` 解析后只调 `props.onChooseSessionModel({ mode:'follow' })` 或 `{ mode:'pinned', provider, model }`。无 catalog / 无模型时 chip 显示「模型…」并 `disabled`，不崩。pane 不 import prefs 写函数、不出现 `localStorage.`。写入只影响**之后**新建的 base/分支（Host 在创建时读 choice）；已开会话不换模型。
+  - **工作区 chip**：`workspaceTarget === null`（或对象里 `workspaceId` 为空）时显示「选择工作区」chip（folder 图标），点击 `props.onChooseWorkspace()`（现有选择器）；已选后整颗不渲染；`workspaceTarget === undefined`（老调用方/裸渲染）也不渲染。
+  - **首次创建拦截**：`createChatSession` 与 `createChatPrefix` 都在 `createSession` 之前 `const target = await ensureWorkspaceTarget()`，null 时 `throw new Error(format('workspaceRequired'))`，并把 `target` 传进 `createSession` options（走既有 `options.target`）。pane 捕获后按失败/重试显示。
+  - **另起**：`createChatSession` 第 4 参 `{ fresh: true }` → `const continuation = fresh ? nextContinuation(book.id, chapter.code, mode, '') : 0`，作为 `continuation` 传给 `createSession`（0 = 不写续号，旧路径不变）。`useChatPrefix.create` 第 3 参转交。按钮只在 `prefixAction === 'none'`（该槽已有会话、可发送）时出现，`disabled: prefix.building === true || sending === true || running || 无 onCreateChatSession`；点击 `prefix.create('session', activeSlot, { fresh: true })`，hook 的 `onCreated` 把新 id pick 进当前槽/章节，旧会话仍在列表里可切回。
+  - **分栏「视图」菜单层级修复（boss 2026-12-10 23:5x 截图，与 C2b 同提交）**：`.md-split-bar` 与 `.md-side-bar` / `.md-workspace-tabrow` 原本都是 `z-index: 41`，DOM 中后者在后，把 split bar 的 stacking context（含 `.md-view-menu` 的 60）压住，菜单被盖且点击穿透到「翻译/撤销/显示」。`.md-split-bar` 改 43（高于 41，低于 `.md-reader-bar` 的 42 → 仍不遮阅读器顶栏）。
+- 原因：C2b 把聊天从「只读预览」推进到可用会话面板：模型要能在聊天入口换（boss 2026-12-10 22:5x 拍板；Host additive `choice` 已在 d37e874 落地）、工作区第一次建会话必须选（boss 19:2x ⑤）、「另起」＝新建并切换且旧会话保留（boss 19:2x ②）。视图菜单层级是 boss 截图反馈的同期小修。
+- 契约：
+  - locale 新增 3 个键（zh 1506→**1509**、en 1504→**1507**，`arch-snapshot --write` 已记录）；未改既有键值、占位符或键结构。
+  - 未改 `/pdfdesk/*` 路由、Host、存储键（`pdfdesk:ai:session` 早已存在，仍由 prefs 读写）、跨包事件、`package.json`；未改 `create.js`（只用了它既有的 `options.target` / `options.continuation`）。
+  - 聊天 props 链路：`paneProps` → reader `SplitWorkspace` → split `SplitPane`（两处）→ `ChatPane`，新 props 均在既有 chat props 之后；`onCreateChatSession` 由 3 参扩到 4 参（第 4 参可选，旧调用与旧测试路径不变）。
+  - 样式只用 `--pdf-*`（带 `--dsw-*` fallback），无新颜色字面量、无新依赖、无新按钮集合之外的入口（模型/工作区是 lead 指定的 chip，另起是指定按钮）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,943,049 B（1897.5 KB）**（HEAD 1,933,203 B，+9,846 B）；`node --check client.js` → 0。
+  - `node --check index.js`、`src\host\*.js` + `src\host\routes\*.js`（83 文件）→ 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（routes=114 source=modules prefix=2 **zh=1509 en=1507** localStorage=50 endpoints=97）；复跑 `node scripts\arch-snapshot.mjs` → 0（零 diff，验收口径 zh=1509 / en=1507）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `chat-pane` 0（**247** checks：新增 C2b 静态/SSR 断言，原 220 条未放宽）、`chat-chapter` 0（83）、`chat-prefix` 0（**56**）、`chat-create-inline` 0（9）、`session-record` 0（50）、`workspace-pane-chapters` 0（57）、`workspace-split` 0（**184**，新增视图菜单层级 1 条）、`theme-scope` 0（7）、`client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`panes-render` 0。
+  - 全套 `test/*.test.mjs` 81 个：**80 个 exit 0 + 唯一既有红** `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红，未修）。
+  - 上级 `node .dsh-scratch\check-keys.mjs` → 0（missing zh/en: none）、`node .dsh-scratch\check-deps.mjs` → 0（forward references: none）。
+  - `git ls-files --eol`：本次改动文件（`client.js`、4 个客户端模块 + `split.js`、`locale.js`、`theme.js`、3 个测试、`snapshot.json`、本文件）均 `i/lf w/lf`。
+- 风险 / 未覆盖：
+  - **未真机 / 未截图**（按指令不重启 DSH、不截图）。重启后重点手测：① 模型 chip 切到某模型后，下一次「新建前缀与 OCR」/「新建<模式>会话」/「另起」建出的 base/分支确实用新模型，已开会话不变；② 未选工作区时 chip 出现 → 选择器 → 选完 chip 消失；首次创建在取消时被拦下并显示重试；③ 已有会话时「另起」出现，生成 `（续 N）`，列表仍保留旧会话；④ 分栏「视图」菜单不再被右侧工具条盖住、点击不再穿透，100% 阅读器顶栏层级不变。
+  - **无 catalog / 空模型**：chip 显示「模型…」并 disabled；catalog 读取失败也不崩。
+  - **取消工作区**：`ensureWorkspaceTarget` 返回 null → 抛 `workspaceRequired`，pane 显示失败/重试；navigation 自身还会弹一次 `workspaceRequired` notice（既有行为），可能出现「notice + 气泡」两条提示，未改既有提示逻辑。
+  - **窄 pane 工具行**：`BAR_STYLE` 是 flex-wrap；模式下拉 + 模型 chip + 工作区 chip + 另起在 ~300px 宽会换到 2–3 行，未改布局策略。
+  - **旧会话不换模型**：chip 只写存储，不重配已有会话（符合拍板）。
+  - **SSR**：无 props 时模型 chip disabled、工作区 chip 隐藏、另起不显示（prefix 仍是 loading）；`theme-scope` 通过。
+  - chip hover 规则用了 `:has(select:not(:disabled))`（Chromium 105+；仓库已有 `:has` 先例）；host UI 的 Button 不参与 chip，模型 chip 是原生 select。
+- 回退：单 commit 整体 revert（含 `client.js` 重建、locale 3 键与快照、测试、文档）；无数据/存储迁移、无 Host 改动；回退即恢复旧 composer（无 chip/另起）与 `.md-split-bar` 的 `z-index: 41`。
+- **CHANGELOG 草稿**：聊天面板新增模型选择和工作区入口——模型可在聊天里直接切换（只影响之后新建的会话，已开的会话不变），首次新建会话时会要求先选工作区；该模式已有会话时多一个「另起」，新建续会话并保留旧会话。分栏顶部「视图」菜单不再被右侧工具条遮挡。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -220,9 +220,10 @@ import { request } from '../../shared/api.js'
        * 重试; nothing falls back to a plain session and nothing is sent.
        * @param {'prefix' | 'session'} kind - what failed or is being built.
        * @param {string} mode - the active chat slot.
+       * @param {object} [options] - create options for the slot verb (`{ fresh: true }` starts a new continuation); the prefix kind ignores them.
        * @returns {Promise<string>} the new (base or branch) session id, or '' on failure.
        */
-      const create = useCallback(async (kind, mode) => {
+      const create = useCallback(async (kind, mode, options) => {
         if (busy.current === true) return ''
         const handler = kind === 'session' ? onCreate : onCreatePrefix
         if (typeof handler !== 'function') return ''
@@ -231,7 +232,7 @@ import { request } from '../../shared/api.js'
         setLocalBuilding(true)
         const failureKind = kind === 'session' ? 'session' : 'prefix'
         try {
-          const sessionId = await handler(bookId, code, mode)
+          const sessionId = await handler(bookId, code, mode, options)
           if (typeof sessionId !== 'string' || sessionId === '') return ''
           // P3-2f: only a slot branch may become the slot's conversation. The
           // prefix answer is the hidden base, so picking it would open a

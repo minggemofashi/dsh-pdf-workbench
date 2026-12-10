@@ -442,12 +442,18 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onOpenChapter: Function, openChapters: Array<object>, productsFor: Function,
      *   loadArtifacts: Function, chatRequest: object|null, onChatRequest: Function,
      *   onStartChat: Function, sessionRecords: Array<object>, onCreateChatSession: Function,
-     *   onCreateChatPrefix: Function,
+     *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
+     *   sessionModelPinned: boolean, onChooseSessionModel: Function,
+     *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
     function SplitPane(props) {
       const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
+      const {
+        aiCatalog, sessionModel, sessionModelPinned, onChooseSessionModel,
+        workspaceTarget, workspaceLabel, onChooseWorkspace,
+      } = props
       const pane = props.chapter.panes[props.index]
       const focused = props.chapter.focus === props.index
       const tab = pane.tabs[pane.active]
@@ -537,6 +543,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   loadArtifacts: props.loadArtifacts,
                   chatRequest: props.chatRequest,
                   onChatRequest: props.onChatRequest,
+                  // C2b: the model chip's inventory/choice and the workspace
+                  // chip/first-create gate travel from the page.
+                  aiCatalog,
+                  sessionModel,
+                  sessionModelPinned,
+                  onChooseSessionModel,
+                  workspaceTarget,
+                  workspaceLabel,
+                  onChooseWorkspace,
                 })
                 : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
@@ -573,7 +588,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   reader: object|null, artifacts: object, loadArtifacts: Function,
      *   onExit: Function, onShelf: Function, onBack: Function,
      *   sessionRecords: Array<object>, onCreateChatSession: Function,
-     *   onCreateChatPrefix: Function,
+     *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
+     *   sessionModelPinned: boolean, onChooseSessionModel: Function,
+     *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -582,6 +599,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // P3-2b: the chat's chapter session list (the page's one Record model)
       // and its create verbs travel to whichever pane hosts the chat tab.
       const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
+      const {
+        aiCatalog, sessionModel, sessionModelPinned, onChooseSessionModel,
+        workspaceTarget, workspaceLabel, onChooseWorkspace,
+      } = props
       const chapter = useChapterLayout(props.bookId, props.code)
       const key = layoutKey(props.bookId, props.code)
       // The `＋` menu offers the translated variant only when the Host says the
@@ -870,6 +891,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             sessionRecords,
             onCreateChatSession,
             onCreateChatPrefix,
+            aiCatalog,
+            sessionModel,
+            sessionModelPinned,
+            onChooseSessionModel,
+            workspaceTarget,
+            workspaceLabel,
+            onChooseWorkspace,
             addOpen: addPane === 0,
             pageOf,
             onPageChange: rememberPage,
@@ -911,6 +939,13 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             sessionRecords,
             onCreateChatSession,
             onCreateChatPrefix,
+            aiCatalog,
+            sessionModel,
+            sessionModelPinned,
+            onChooseSessionModel,
+            workspaceTarget,
+            workspaceLabel,
+            onChooseWorkspace,
             addOpen: addPane === 1,
             pageOf,
             onPageChange: rememberPage,

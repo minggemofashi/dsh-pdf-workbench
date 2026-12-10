@@ -385,6 +385,9 @@ ok('empty or blank text is never sent',
 const CHAT_KEYS = {
   chatTabLabel: ['聊天', 'Chat'],
   chatChooseMode: ['选择模式', 'Choose mode'],
+  chatModel: ['模型', 'Model'],
+  chatChooseWorkspace: ['选择工作区', 'Choose workspace'],
+  chatNewSession: ['另起', 'Start new'],
   chatStart: ['开始聊天', 'Start chat'],
   chatReadonly: ['只读预览；发送与流式下一步做', 'Read-only preview; sending and streaming come next'],
   chatPickSession: ['选择本章会话', 'Choose a chapter conversation'],
@@ -495,7 +498,7 @@ ok('the fixed prefix placeholder uses the assistant bubble and keeps its attribu
   /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant' \}/u.test(paneText))
 const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
   'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant',
-  'chatChooseMode']
+  'chatChooseMode', 'chatModel', 'chatChooseWorkspace', 'chatNewSession']
 ok('the pane renders every new locale key',
   NEW_CHAT_KEYS.every(key => paneText.includes(`format('${key}'`)),
   NEW_CHAT_KEYS.filter(key => !paneText.includes(`format('${key}'`)))
@@ -536,17 +539,17 @@ ok('the pane list reads the page records instead of a synthetic index',
 // The chat create verb is the page's (no native open, no jump) and it asks
 // createSession for all four switches this slice adds.
 ok('the page exposes a chat create verb with inline prefix, OCR and no fallback',
-  /const createChatSession = useCallback\(async \(bookId, code, mode\)[\s\S]{0,900}createSession\(chapter, mode, \{[\s\S]{0,160}jump: false,[\s\S]{0,80}inline: true,[\s\S]{0,80}ensureOcr: true,[\s\S]{0,80}requirePrefix: true/u.test(pageText),
+  /const createChatSession = useCallback\(async \(bookId, code, mode, options\)[\s\S]{0,1400}createSession\(chapter, mode, \{[\s\S]{0,160}jump: false,[\s\S]{0,80}inline: true,[\s\S]{0,80}ensureOcr: true,[\s\S]{0,80}requirePrefix: true/u.test(pageText),
   pageText.slice(0, 400))
 ok('paneProps carries the chat create verb', /^        createChatSession,$/mu.test(pageText))
 ok('paneProps carries the prefix-only create verb', /^        createChatPrefix,$/mu.test(pageText))
 ok('the chat create verb never opens or jumps to the session',
-  /const createChatSession = useCallback\([\s\S]{0,1200}\n      \}, \[book, catalog, createSession\]\)/u.test(pageText)
-  && !/const createChatSession = useCallback\([\s\S]{0,1200}openHostSession/u.test(pageText))
+  /const createChatSession = useCallback\([\s\S]{0,1800}\n      \}, \[book, catalog, createSession, ensureWorkspaceTarget, nextContinuation\]\)/u.test(pageText)
+  && !/const createChatSession = useCallback\([\s\S]{0,1800}openHostSession/u.test(pageText))
 ok('the prefix-only verb asks createSession for the base alone and never opens or jumps',
   /const createChatPrefix = useCallback\(async \(bookId, code, mode\)[\s\S]{0,1400}prefixOnly: true/u.test(pageText)
-  && /const createChatPrefix = useCallback\([\s\S]{0,1400}\n      \}, \[book, catalog, createSession\]\)/u.test(pageText)
-  && !/const createChatPrefix = useCallback\([\s\S]{0,1400}openHostSession/u.test(pageText))
+  && /const createChatPrefix = useCallback\([\s\S]{0,1600}\n      \}, \[book, catalog, createSession, ensureWorkspaceTarget\]\)/u.test(pageText)
+  && !/const createChatPrefix = useCallback\([\s\S]{0,1600}openHostSession/u.test(pageText))
 ok('the reader hands the records and the create verb to the split workspace',
   /const sessionRecords = paneProps\.sessionIndex !== null && paneProps\.sessionIndex !== undefined[\s\S]{0,120}Array\.isArray\(paneProps\.sessionIndex\.records\)/u.test(readerText)
   && /h\(SplitWorkspace, \{[\s\S]{0,500}\bsessionRecords,\n\s*onCreateChatSession: paneProps\.createChatSession/u.test(readerText),
@@ -587,6 +590,80 @@ ok('ensureOcr probes without a jump and requirePrefix throws instead of falling 
   /options !== undefined && \(options\.jump === true \|\| ensureOcr\)/u.test(createText)
   && /if \(requirePrefix === true\) \{[\s\S]{0,320}throw error/u.test(createText))
 
+/* ------------------------------------------------- C2b: model / workspace -- */
+// The model chip writes `pdfdesk:ai:session` through prefs (the page, not the
+// pane); the session model and its pinned flag come from the same inventory
+// and choice the settings page uses.
+ok('the page writes the chat model choice through prefs',
+  /import \{[^}]*\breadAiChoice\b[^}]*\bwriteAiChoice\b[^}]*\} from '\.\.\/features\/settings\/prefs\.js'/u.test(pageText)
+  && /const onChooseSessionModel = useCallback\(choice => \{[\s\S]{0,200}writeAiChoice\('session', choice\)[\s\S]{0,120}setAiModelRevision\(value => value \+ 1\)/u.test(pageText))
+ok('the page resolves the chat model and its pinned flag from the inventory',
+  /resolvedAiModel\(aiCatalog, 'session'\)/u.test(pageText)
+  && /readAiChoice\('session'\)\.mode === 'pinned'/u.test(pageText))
+ok('paneProps carries the model chip surfaces',
+  /^        aiCatalog,$/mu.test(pageText)
+  && /^        onChooseSessionModel,$/mu.test(pageText)
+  && /^        sessionModel,$/mu.test(pageText)
+  && /^        sessionModelPinned,$/mu.test(pageText))
+// Workspace: the chip shows while none is chosen; the first create of either
+// verb asks for one and refuses until it is picked.
+ok('paneProps carries the workspace chip surfaces',
+  /^        workspaceLabel,$/mu.test(pageText)
+  && /^        onChooseWorkspace: chooseWorkspace,$/mu.test(pageText)
+  && /^        workspaceTarget: catalog === null \|\| catalog\.target === null \|\| catalog\.target === undefined \? null : catalog\.target,$/mu.test(pageText))
+const chatCreateBlock = pageText.slice(
+  pageText.indexOf('const createChatSession = useCallback'),
+  pageText.indexOf('\n      /**\n       * Build the chapter'),
+)
+ok('a chat slot create asks for a workspace and refuses without one',
+  chatCreateBlock.includes('const target = await ensureWorkspaceTarget()')
+  && chatCreateBlock.includes("if (target === null) throw new Error(format('workspaceRequired'))")
+  && chatCreateBlock.indexOf('await ensureWorkspaceTarget()') < chatCreateBlock.indexOf('await createSession(')
+  && /continuation,\n\s+target,\n\s+\}\)/u.test(chatCreateBlock), chatCreateBlock.slice(0, 600))
+const prefixCreateBlock = pageText.slice(
+  pageText.indexOf('const createChatPrefix = useCallback'),
+  pageText.indexOf('\n      /**\n       * Summarize one chapter'),
+)
+ok('a prefix create asks for a workspace before building the base',
+  prefixCreateBlock.includes('const target = await ensureWorkspaceTarget()')
+  && prefixCreateBlock.includes("if (target === null) throw new Error(format('workspaceRequired'))")
+  && prefixCreateBlock.indexOf('await ensureWorkspaceTarget()') < prefixCreateBlock.indexOf('await createSession(')
+  && /\n\s+target,\n\s+\}\)/u.test(prefixCreateBlock), prefixCreateBlock.slice(0, 600))
+// 另起 numbers the new session after the chain; without `fresh` the create
+// keeps the old unnumbered path.
+ok('另起 numbers a new continuation through nextContinuation',
+  /const fresh = options !== undefined && options\.fresh === true/u.test(chatCreateBlock)
+  && /const continuation = fresh \? nextContinuation\(book\.id, chapter\.code, mode, ''\) : 0/u.test(chatCreateBlock)
+  && /continuation,\n\s+target,/u.test(chatCreateBlock))
+// Chain: page → reader → split → ChatPane, new props after the existing ones.
+ok('the reader hands the model and workspace surfaces to the split workspace',
+  /aiCatalog: paneProps\.aiCatalog,[\s\S]{0,140}sessionModel: paneProps\.sessionModel,[\s\S]{0,140}sessionModelPinned: paneProps\.sessionModelPinned,[\s\S]{0,140}onChooseSessionModel: paneProps\.onChooseSessionModel,[\s\S]{0,140}workspaceTarget: paneProps\.workspaceTarget,[\s\S]{0,140}workspaceLabel: paneProps\.workspaceLabel,[\s\S]{0,140}onChooseWorkspace: paneProps\.onChooseWorkspace,/u.test(readerText), readerText.slice(0, 300))
+ok('the split hands them to the chat pane after the create verbs',
+  /h\(ChatPane,[\s\S]{0,1600}onCreateChatPrefix,[\s\S]{0,1200}aiCatalog,[\s\S]{0,80}sessionModel,[\s\S]{0,80}sessionModelPinned,[\s\S]{0,80}onChooseSessionModel,[\s\S]{0,80}workspaceTarget,[\s\S]{0,80}workspaceLabel,[\s\S]{0,80}onChooseWorkspace,/u.test(splitText), splitText.slice(0, 400))
+// The model chip's options are the catalogue; it writes only through the page.
+ok('the model chip offers follow plus the catalogue models',
+  /function chatModelOptions\(catalog\)/u.test(paneText)
+  && /value: 'follow', label: format\('settingsAiFollow'\)/u.test(paneText)
+  && /options\.push\(\{ value: `\$\{providerId\}\|\$\{modelId\}`, label: `\$\{providerName\} \/ \$\{modelName\}` \}\)/u.test(paneText), paneText.slice(0, 300))
+ok('the model chip value is the pin or follow and stays disabled without models',
+  /const modelValue = pinnedModel === null \? 'follow' : `\$\{pinnedModel\.provider\}\|\$\{pinnedModel\.model\}`/u.test(paneText)
+  && /disabled: !modelReady/u.test(paneText)
+  && paneText.includes("`${format('chatModel')}…`"))
+ok('the model chip writes only through the page callback',
+  /props\.onChooseSessionModel\(\{ mode: 'follow' \}\)/u.test(paneText)
+  && /props\.onChooseSessionModel\(\{ mode: 'pinned', provider: parts\[0\], model: parts\[1\] \}\)/u.test(paneText)
+  && !/writeAiChoice|readAiChoice/u.test(paneText))
+ok('the workspace chip shows only until a workspace is chosen and opens the picker',
+  /const workspaceChip = workspaceTarget === undefined \|\| workspaceChosen/u.test(paneText)
+  && paneText.includes("format('chatChooseWorkspace')")
+  && /props\.onChooseWorkspace\(\)/u.test(paneText))
+ok('另起 is offered only once the slot has a conversation and creates fresh',
+  /const newSessionButton = prefixAction === 'none'/u.test(paneText)
+  && /prefix\.create\('session', activeSlot, \{ fresh: true \}\)/u.test(paneText)
+  && /disabled: prefix\.building === true \|\| sending === true \|\| running \|\| newSessionReady !== true/u.test(paneText))
+ok('the composer tool row carries the mode picker, both chips and 另起',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip,[\s\S]{0,80}newSessionButton\)/u.test(paneText))
+
 /* ------------------------------------------------ prefix UI (P3-2c) -- */
 const prefixText = source('features/chat/prefix.js')
 ok('the pane imports the prefix state machine and its hook',
@@ -595,7 +672,7 @@ ok('the pane imports the OCR progress line',
   /import \{ OcrProgressLine \} from '\.\.\/ocr\/progress\.js'/u.test(paneText))
 ok('the pane reads the chapter prefix through the hook and both create verbs',
   /useChatPrefix\(\{[\s\S]{0,420}bookId: chatChapter\.bookId,[\s\S]{0,120}code: chatChapter\.code,/u.test(paneText)
-  && /onCreate: typeof props\.onCreateChatSession === \u0027function\u0027[\s\S]{0,180}props\.onCreateChatSession\(bookId, code, mode\)/u.test(paneText)
+  && /onCreate: typeof props\.onCreateChatSession === \u0027function\u0027[\s\S]{0,180}props\.onCreateChatSession\(bookId, code, mode, options\)/u.test(paneText)
   && /onCreatePrefix: props\.onCreateChatPrefix,/u.test(paneText))
 ok('a created session is picked for the chapter that started the create',
   /const key = createKeyRef\.current/u.test(paneText)
@@ -692,6 +769,54 @@ if (renderToStaticMarkup !== null) {
       !html.includes('chatPrefixMissing') && !html.includes('chatPrefixReadyNoSession'), html.slice(0, 400))
     ok('the visible pane shows none of the old diagnostics',
       !html.includes('retain:') && !html.includes('change:') && !html.includes('最近事件'), html.slice(0, 400))
+
+    // C2b: the model/workspace chips and 另起 must degrade, not throw, when the
+    // page passes nothing at all (an older caller or a bare render).
+    ok('with no model inventory the model chip is present but disabled',
+      /<label class="md-chat-chip"[^>]*chatModel[\s\S]{0,400}<select[^>]*aria-label="chatModel" disabled=""/u.test(html)
+      && html.includes('chatModel…'), html.slice(0, 900))
+    ok('with no workspace prop the workspace chip stays hidden',
+      !html.includes('chatChooseWorkspace'), html.slice(0, 600))
+    ok('另起 is not offered before a session exists',
+      !html.includes('chatNewSession'), html.slice(0, 600))
+
+    const chipHtml = renderToStaticMarkup(createElement(ChatPane, {
+      bookId: 'book-1',
+      code: 'c01',
+      title: '第一章',
+      bookTitle: '代数学基础',
+      products: [],
+      sessionRecords: [],
+      aiCatalog: {
+        providers: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model One' }] }],
+        default: { provider: 'p1', model: 'm1' },
+      },
+      sessionModel: { provider: 'p1', model: 'm1', images: false },
+      sessionModelPinned: true,
+    }))
+    ok('the model chip lists the catalogue and selects the pinned model',
+      chipHtml.includes('aria-label="chatModel"') && chipHtml.includes('value="p1|m1" selected=""')
+      && chipHtml.includes('Provider One / Model One') && chipHtml.includes('settingsAiFollow'), chipHtml.slice(0, 1200))
+    const workspaceNull = renderToStaticMarkup(createElement(ChatPane, {
+      bookId: 'book-1',
+      code: 'c01',
+      title: '第一章',
+      bookTitle: '代数学基础',
+      products: [],
+      sessionRecords: [],
+      workspaceTarget: null,
+    }))
+    ok('an unchosen workspace shows the chip', workspaceNull.includes('chatChooseWorkspace'), workspaceNull.slice(0, 800))
+    const workspaceChosen = renderToStaticMarkup(createElement(ChatPane, {
+      bookId: 'book-1',
+      code: 'c01',
+      title: '第一章',
+      bookTitle: '代数学基础',
+      products: [],
+      sessionRecords: [],
+      workspaceTarget: { workspaceId: 'w1', cwd: 'C:/x' },
+    }))
+    ok('a chosen workspace hides the chip', !workspaceChosen.includes('chatChooseWorkspace'), workspaceChosen.slice(0, 800))
 
     const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
     const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
