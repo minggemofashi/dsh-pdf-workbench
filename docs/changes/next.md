@@ -1992,6 +1992,17 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：顶栏工具图标放大到 16px、视图图标放大到 17px；视图改成外框加两个留边的竖向大矩形，不再贴边。
 
+## T-20261210-29 · 右侧工具栏唤起块改成纯箭头
+
+- 入口：`src/client/app/theme.js` 的 `.md-rail-tab`（及 `[data-side="left"]` 变体）。
+- 改动：18×58 的圆角块（背景/边框/阴影/圆角）改为 16px 宽、高度自适应的透明箭头；只保留 `‹`、`--pdf-text-sub`、`opacity: .6`、16px 字号；保留 `position:absolute`/`top:50%`/`transform`/左右定位/`pointer-events:none`。`side.js` 的 `.md-side-rail-tab` 共用该类，两处一起变淡；未拆类、未改 DOM/行为。
+- 原因：boss 2026-12-10 20:5x 截图反馈右侧唤起竖块太显眼，只保留一个 `‹`。
+- 契约：纯 CSS；无 locale/存储/路由/Host 改动；`arch-snapshot` 零 diff（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97）。
+- 验证：`build-client` 0（client.js **1,875.9 KB**）、`node --check client.js` 0、`theme-scope` 0(7)、`workspace-split` 0(175)、`client-build` 0(16)、全套 81 个 test 80 绿 + 既有 `prefix-confirm` 红。
+- 风险：未真机；16px/.6 在深浅色与左右两侧的观感需 boss 手测；若只想改主阅读器右侧、保留预览块的块状，需要把 side 的类拆开（本片按“只改 `.md-rail-tab`”未拆）。
+- 回退：单 commit revert（含 client.js 重建）。
+- **CHANGELOG 草稿**：阅读器与右侧预览的工具条唤起块去掉底框和阴影，只留一个淡箭头。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

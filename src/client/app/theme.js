@@ -1177,9 +1177,9 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 /* The vertical tool rail: collected PDF tools, revealed only while the pointer
    is on the page edge, with a short fade/slide so it does not pop. */
 .md-rail-wrap { position: absolute; top: var(--pdf-reader-rail-top, 0px); bottom: 0; z-index: 40; width: 44px; display: flex; align-items: center; justify-content: center; pointer-events: auto; }
-.md-rail-tab { position: absolute; top: 50%; transform: translateY(-50%); width: 18px; height: 58px; border-radius: 6px 0 0 6px; display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-right: none; box-shadow: var(--dsw-elevation-soft); opacity: .9; z-index: 39; pointer-events: none; transition: opacity .18s ease; }
+.md-rail-tab { position: absolute; top: 50%; transform: translateY(-50%); width: 16px; height: auto; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; background: transparent; box-shadow: none; font-size: 16px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); opacity: .6; z-index: 39; pointer-events: none; transition: opacity .18s ease; }
 .md-rail-tab[data-side="right"] { right: 20px; }
-.md-rail-tab[data-side="left"] { left: 0; border-radius: 0 6px 6px 0; border-right: 1px solid var(--dsw-alias-border-l3); border-left: none; }
+.md-rail-tab[data-side="left"] { left: 0; }
 /* The rail sits 20px in from the edge on the right: that strip is the
    scrollbar's lane, and a rail flush with the edge swallowed its pointer events
    (the bar showed but could not be dragged). */
