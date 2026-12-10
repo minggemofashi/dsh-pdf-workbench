@@ -201,6 +201,33 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The store actions behind the 100% column's `聊天` entry (P3, 2026-12-10).
+     *
+     * Boss's pick: from the single-column reader, the chapter's chat opens as a
+     * normal tab in the right pane, the document being read stays in the left
+     * one, and the focus follows the chat. The chat obeys the store's one-copy
+     * rule, so a copy the left pane still holds is moved to the right, and one
+     * the right pane already has is only focused.
+     *
+     * Both placements read the same chapter snapshot. The first list only
+     * appends to the left pane or re-lights a tab already there, so the chat's
+     * index in that pane cannot move under the second list's close. The second
+     * placement ends on `focusPane 1`; the explicit focus keeps that outcome
+     * even if `placeTabActions` changes.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {{ kind: string, name?: string } | null | undefined} tab - the document the reader shows.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function chatOpenActions(chapter, key, tab) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const actions = placeTabActions(chapter, key, tab, 0)
+      actions.push(...placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, 1))
+      actions.push({ type: 'focusPane', chapter: key, pane: 1 })
+      return actions
+    }
+
+    /**
      * The actions that close every tab of one deleted document (P2 2.3): a
      * produced PDF may sit in either pane, and a stale tab would open a file
      * that no longer exists. Indices are emitted high-to-low per pane, so
@@ -570,6 +597,7 @@ export {
   blankTabActions,
   placeTabActions,
   documentOpenActions,
+  chatOpenActions,
   closeDocumentTabActions,
   emptyChapter,
   emptyLayout,

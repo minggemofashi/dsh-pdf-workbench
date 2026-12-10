@@ -1407,6 +1407,51 @@
 - 用户可见：分栏的 `＋` 菜单默认多一个「聊天」；打开就是本章会话的只读预览（选会话、看历史、看生成中的文字），不用开控制台、不用设开关。发送、流式输入与 100% 单栏入口留到下一步。
 - **CHANGELOG 草稿**：分栏的 `＋` 菜单新增默认可见的「聊天」tab：选择本章会话后可以直接只读预览历史消息和生成中的文字，不需要任何开关；发送框、流式发送与整页阅读器里的聊天入口将在下一步提供。
 
+## T-20261210-09 · 聊天前端 v1：两槽 + 目标 PDF + 发送/流式
+
+- 入口：分栏任一 pane 的 `＋` →「聊天」（`src/client/features/workspace/split.js` 既有行，本片未改调用面）；`SplitPane` 在 `tab.kind === 'chat'` 时渲染 `src/client/features/chat/pane.js` 的 `ChatPane`。100% 顶栏入口由并行切片（`layout.js`/`tabs.js`/`reader.js`）负责，本片未动那三个文件。
+- 原因：boss 2026-12-10 11:2x：「前端都还没有搭，继续做吧」。上一片只有只读会话下拉 + 消息列表；本片把它做成可用的聊天前端 v1：目标 PDF 芯片、答疑/导读两槽、每槽会话与草稿、输入框、发送/停止、流式与错误显示。
+- 行为：
+  - 顶部：标题「聊天」+ **目标 PDF 芯片**。目标从 `useChapterLayout(bookId, code)` 的两个 pane tab 去重得到（`reader`→本章 PDF、`translated`→译文、`note`→产物 PDF 名），本章 PDF 永远在第一位且是默认；选目标只改本地状态，不跟随焦点/tab 激活，也不换会话 Record（产物目标仍用本章会话）。无会话/无产物时不会自动建会话。
+  - 两槽 `答疑` / `导读`（复用 `mode.qa` / `mode.guide`）：每槽各自保存 `sessionId`、草稿与滚动位置；切槽只换当前 retain 的会话，切回来草稿/选择/滚动都还在。每槽下拉只列该槽 mode 的本章会话（`sessionsForSlot` 过滤；通用/提取不进这两槽），无会话显示「本章还没有{mode}会话」。
+  - 会话：选中后 `sessionService().retain(id, { source: 'controllerOperation' })` → `ready` → 订阅 `eventSource` + `session`；卸载、切槽、换会话、`ready` reject 都 `release()`。标题显示 `displayTitle`/`title`，运行中/错误用小字；不显示 PoC 诊断条。切章时 `ChatPane` 以 `bookId|code` 为 key 重挂载，草稿/目标/选择/滚动不会串到下一章。
+  - 消息：用户/AI 行加小标签（`chatRoleUser` / `chatRoleAssistant`），用户行靠右、底色 `--pdf-bg-sub`，AI 行常规；流式 live 行显示「生成中…」；`hasMore` 显示 `chatLoadOlder`；错误用 `chatOpenFailed` / `chatSendFailed`（`{message}` 插值），`lastAgentError` 原样显示。
+  - 输入：textarea 占位 `chatInputHint`；Enter 发送、Shift+Enter 换行（输入法 composing 时的 Enter 不发送）；发送调 `binding.session.prompt([{ type: 'text', text }], 'queue')`，发送中按钮显示 `chatSending` 并禁用；运行中按钮变 `chatStop` 调 `face.cancel()`；成功清空该槽草稿，失败显示 `chatSendFailed`。**不做乐观插入**：用户消息只从事件流来，避免重复。
+  - 只读/发送边界：本片首次开放发送/停止；仍不 `openHostSession`、不新建/另起会话、不写 links/pending/title、不写 localStorage。
+  - 样式：inline 只用 `--pdf-*` token，复用 `.md-btn` / `.md-settings-input`；未新增样式文件或配色。
+- 契约：新增 **10 个 locale 键**（zh/en 成对）：`chatTarget` / `chatTargetChapter` / `chatNoSessions` / `chatSend` / `chatStop` / `chatSending` / `chatSendFailed` / `chatInputHint` / `chatRoleUser` / `chatRoleAssistant`；既有 `chatTabLabel` / `chatReadonly` / `chatPickSession` / `chatSessionId` / `chatLoad` / `chatLoadOlder` / `chatOpenFailed` 保留（`chatReadonly`、`chatSessionId`、`chatLoad` 本片不再使用，但键不删）。`arch-snapshot` 计数 **zh 1482→1492、en 1480→1490**；routes=113 / prefix=2 / localStorage=50 / endpoints=97 不变，无新路由、端点或存储键。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1811.1 → 1822.0 KB**；工作树同时含并行 100% 入口切片，产物是整棵 `src/client` 的构建）。
+  - `node --check client.js` / `node --check index.js` / `node --check src\client\features\chat\pane.js` → 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（`routes=113 source=modules prefix=2 zh=1492 en=1490 localStorage=50 endpoints=97`）；再跑不带 `--write` → 0（零 diff）。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\chat-pane.test.mjs` → 0（**118** 条：归约 34 + 本章会话 9 + 槽过滤 4 + 目标 9 + locale 38 + 静态 18 + 渲染 6）。
+  - `node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）。
+  - 相邻回归：`node test\workspace-split.test.mjs` → 0（**135**，含并行切片的断言）；`node test\panes-render.test.mjs` → 0；`node test\workspace-layout.test.mjs` → 0（96）；`node test\hook-bindings.test.mjs` → 0（33）。
+  - `node scripts\build-host-ui.mjs` → 0（lead 放行一次；`host-ui.cjs` 151713 / `host-ui.css` 18804 未变）；全套 73 个 `test/*.test.mjs` 由 lead 复跑：仅 `test/prefix-confirm.test.mjs` 既有陈旧红，其余 0。
+- 风险 / 未覆盖：
+  - **真机未验**（`client.js` 要重启 DSH 才装载）：①分栏 `＋`→聊天，芯片列出本章 PDF/译文/产物并默认本章；②两槽切换后各自的会话、草稿、滚动还在；③Enter 发送后用户消息只出现一次、流式追加、结束时落最终消息；④运行中点「停止」生效；⑤坏会话/`openState:'error'`/`prompt` 失败/`lastAgentError` 有可见错误不崩；⑥关掉 chat tab 后 `retainInfo(id).referenceCount` 回到打开前。
+  - 产物目标只改芯片与后续提问的「参照」语义；**未**在消息前自动加 `〔参照〕<产物名>（第 N 页）`（spec §4.2 的“可加一行”留待真机口径）。
+  - `hasMore` 仍只显示 `chatLoadOlder`，不做 `loadOlder` 分页；流式时不自动贴底，只按槽/会话恢复滚动位置。
+  - `promptError.op === 'stop'` 不走 `chatSendFailed` 文案（只有 send 错误走），停止失败原样显示 message；`lastAgentError` 也没有专门 locale 键。
+  - 模型/工作区芯片未做；「另起」/新建会话未做（无会话仍只提示，不自动建）。
+  - 切槽会 release 旧槽的 retain、retain 新槽；后台槽的流式不保持订阅（切回重新 retain 并读历史），符合本片“切槽 release”要求但会多一次打开。
+  - **并行切片**：本片不改 `layout.js` / `tabs.js` / `reader.js`，但本次重建 `client.js` 时这三个文件在工作树里已有 100% 入口改动，产物包含它们；lead 复核时请把该部分归到对应切片。
+- 回退：整体 revert 本片文件并重建 `client.js` / 回退快照即可；无存储迁移，无新键；旧 `{kind:'chat',name:'chat'}` tab 记录仍合法。
+- 用户可见：分栏里的「聊天」现在能真正用了：可以选本章 PDF/译文/产物作为参照，在「答疑」「导读」两个会话之间切换且草稿和滚动都保留，直接输入问题发送、看流式回答、运行中停止；不需要开关或控制台。
+- **CHANGELOG 草稿**：分栏里的「聊天」升级为可聊天的小栏：顶部可选参照 PDF（本章 PDF、译文或产物），「答疑 / 导读」两槽各自保留会话与草稿，输入问题后 Enter 发送、Shift+Enter 换行，生成中可停止；消息流式出现，不再重复显示自己的提问。
+
+## T-20261210-10 · 100% 单栏的聊天入口
+
+- 入口：100% 阅读器标签条右侧「聊天」按钮（`src/client/features/workspace/tabs.js` 的 `WorkspaceTabs` 新增可选 `onOpenChat`，仅在有回调时渲染）→ `src/client/app/panes/reader.js` 的 `openChat` → `src/client/features/workspace/layout.js` 的 `chatOpenActions`。
+- 原因：boss 拍板 2——chat 是分栏里的普通标签页，左右两个 pane 都能放；从 100% PDF 主栏进入时自动切分栏：当前文档放左 pane、chat 放右 pane、焦点跟到右 pane。
+- 行为：`chatOpenActions(chapter, key, tab)` 先用 `placeTabActions` 把当前文档放 pane 0，再把 `{kind:'chat',name:'chat'}` 放 pane 1；store 的一份内容只在一处规则生效——chat 已在 pane 0 时按 `closeTab`+`openTab` 移到 pane 1，已在 pane 1 时只聚焦；最后显式 `focusPane 1`。两次 `placeTabActions` 共用传入的 chapter 快照；第一次只向 pane 0 追加/激活，不会让第二次的 close 索引失效。`WorkspaceTabs` 只在有 `onOpenChat` 时多渲染一个 `md-btn md-btn-small md-btn-ghost` 的「聊天」按钮，它不是 tab，无回调时 DOM 与原来一致；`layoutTabTarget`/`tabLabel`/单栏 tab 记录未改。
+- 契约：无——复用已有 locale 键 `chatTabLabel`，无新路由/端点/localStorage/存储键；`arch-snapshot` 与 T-09 同一份快照（113/1492/1490/50/97）。
+- 验证（仓库根；除注明外 exit 0）：`node --check` `layout.js` / `tabs.js` / `reader.js`；`node test\workspace-split.test.mjs` → 0（**135**，+8：单栏当前文档左/ chat 右/ split / focus、chat 在 pane0 时移动、已在 pane1 时只聚焦、空参数返回 `[]`）；`node test\workspace-layout.test.mjs` → 0（96）；`node test\client-modules.test.mjs` → 0（9）；SSR 冒烟：有回调时按钮出现、`role="tab"` 仍只属于原 tab，无回调时输出不变。`client.js` 由 lead 与 T-09 一起统一重建（1822.0 KB）；`node scripts\build-host-ui.mjs` → 0（放行一次，151713 / 18804 未变）；全套 73 个 test 仅 `prefix-confirm` 既有红。
+- 风险 / 未覆盖：**真机未验**（重启 DSH 后：100% 标签条点「聊天」→ 自动分栏、当前 PDF 左、聊天右、焦点在聊天）；≤900px 时 store 仍会写入 split+chat，但窄栏按 P1.5b 显示单栏，本片没有「需要分栏」提示（P3 后续）；未改 `layoutTabTarget`，100% 单栏仍不显示 chat tab 本身。
+- 用户可见：整页阅读器的标签条右侧多了「聊天」按钮；点击后自动切分栏，左边保留当前 PDF、右边打开聊天。
+- **CHANGELOG 草稿**：整页阅读器的标签条新增「聊天」入口，点击后自动分栏，当前 PDF 留在左栏、聊天在右栏。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

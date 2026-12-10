@@ -1,15 +1,17 @@
 /**
- * P3: the read-only chat tab (visible by default).
+ * P3: the chat tab v1 (two slots, target PDF, send / stop / stream).
  *
  *   node test/chat-pane.test.mjs
  *
- * Three groups, all plain Node:
+ * Six groups, all plain Node:
  *   1. the window→messages reducer (`replace` / `append` / `prepend` /
  *      `settle-assistant`, live chunks, empty and malformed windows);
- *   2. the chapter session list;
- *   3. the visible pane: locale pairs, the tab label, no storage switch and no
- *      send verbs, plus a server render proving the tab renders with no
- *      `sessionStorage` flag set.
+ *   2. the chapter session list and its per-slot mode filter;
+ *   3. the target PDF list (chapter / translation / produced PDFs, deduped);
+ *   4. locale pairs for the existing and the new chat keys;
+ *   5. the pane's static contract: target chip, two slots, prompt/cancel,
+ *      Enter/Shift+Enter, and no native-session open / session creation;
+ *   6. a server render proving the tab renders with no flag set.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-pane
@@ -20,9 +22,11 @@ import {
   ChatPane,
   chapterSessionOptions,
   chatMessages,
+  chatTargetKey,
+  chatTargetsOf,
   emptyChatView,
+  sessionsForSlot,
 } from '../src/client/features/chat/pane.js'
-import { layoutTabTarget } from '../src/client/features/workspace/layout.js'
 import { en, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -230,8 +234,46 @@ ok('the mode word reaches the row', rows.find(row => row.id === 's-qa')?.modeTex
 ok('a missing list is an empty chapter', chapterSessionOptions(null, 'book-1', '代数学基础', 'c01').length === 0)
 ok('a missing chapter is an empty list', chapterSessionOptions(list, 'book-1', '代数学基础', '').length === 0)
 
+/* ------------------------------------------------------------ per slot -- */
+const qaRows = sessionsForSlot(rows, 'qa')
+ok('the qa slot lists only qa sessions', qaRows.length === 1 && qaRows[0].id === 's-qa', qaRows)
+const guideRows = sessionsForSlot(rows, 'guide')
+ok('the guide slot lists only guide sessions', guideRows.length === 1 && guideRows[0].id === 's-guide', guideRows)
+ok('general and extract stay out of both slots',
+  !sessionsForSlot(rows, 'qa').some(row => row.mode !== 'qa')
+  && !sessionsForSlot(rows, 'guide').some(row => row.mode !== 'guide'), rows)
+ok('a missing list or a missing mode is empty',
+  sessionsForSlot(null, 'qa').length === 0 && sessionsForSlot(rows, '').length === 0)
+
+/* --------------------------------------------------------------- targets -- */
+const chapter = {
+  panes: [
+    { tabs: [{ kind: 'reader' }, { kind: 'translated' }, { kind: 'note', name: 'b.pdf' }, { kind: 'chat', name: 'chat' }] },
+    { tabs: [{ kind: 'reader' }, { kind: 'note', name: 'b.pdf' }, { kind: 'note', name: 'a.pdf' }, { kind: 'blank' }] },
+  ],
+}
+const targets = chatTargetsOf(chapter)
+ok('the chapter PDF is the default target', chatTargetKey(targets[0]) === 'reader|', targets)
+ok('the translation is listed once', targets.filter(item => item.kind === 'translated').length === 1, targets)
+ok('produced PDFs are listed once each across both panes',
+  targets.filter(item => item.kind === 'note').map(item => item.name).join('|') === 'b.pdf|a.pdf', targets)
+ok('blank and chat tabs are not targets',
+  !targets.some(item => item.kind === 'blank' || item.kind === 'chat'), targets)
+ok('an empty chapter still offers the chapter PDF',
+  chatTargetsOf({}).length === 1 && chatTargetKey(chatTargetsOf({})[0]) === 'reader|')
+for (const [name, value] of [
+  ['null', null],
+  ['undefined', undefined],
+  ['a string panes field', { panes: 'nope' }],
+  ['null panes and tabs', { panes: [null, { tabs: 'x' }, { tabs: [null, {}, { kind: 'note' }] }] }],
+]) {
+  const found = chatTargetsOf(value)
+  ok(`a bad chapter (${name}) keeps only the chapter PDF`,
+    found.length === 1 && chatTargetKey(found[0]) === 'reader|', found)
+}
+
 /* ----------------------------------------------------------- locale -- */
-// The new keys must be paired, and the values are the product copy, not
+// The keys must be paired, and the values are the product copy, not
 // formatting placeholders: one visible string in zh and in en.
 const CHAT_KEYS = {
   chatTabLabel: ['聊天', 'Chat'],
@@ -241,13 +283,27 @@ const CHAT_KEYS = {
   chatLoad: ['读取', 'Load'],
   chatLoadOlder: ['更早的消息在原生会话页查看', 'Older messages are in the native conversation page'],
   chatOpenFailed: ['打开会话失败：{message}', 'Could not open the conversation: {message}'],
+  chatTarget: ['参照 PDF', 'Reference PDF'],
+  chatTargetChapter: ['本章 PDF', 'Chapter PDF'],
+  chatNoSessions: ['本章还没有{mode}会话', 'No {mode} conversation in this chapter yet'],
+  chatSend: ['发送', 'Send'],
+  chatStop: ['停止', 'Stop'],
+  chatSending: ['发送中…', 'Sending…'],
+  chatSendFailed: ['发送失败：{message}', 'Send failed: {message}'],
+  chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
+  chatRoleUser: ['我', 'You'],
+  chatRoleAssistant: ['AI', 'AI'],
 }
 for (const [key, [zhText, enText]] of Object.entries(CHAT_KEYS)) {
   ok(`zh has the visible ${key}`, zh[key] === zhText, zh[key])
   ok(`en has the visible ${key}`, en[key] === enText, en[key])
 }
-ok('the error key carries the same placeholder in both languages',
-  zh.chatOpenFailed.includes('{message}') && en.chatOpenFailed.includes('{message}'))
+for (const key of ['chatOpenFailed', 'chatSendFailed']) {
+  ok(`${key} carries the same {message} placeholder in both languages`,
+    zh[key].includes('{message}') && en[key].includes('{message}'))
+}
+ok('chatNoSessions carries the mode placeholder in both languages',
+  zh.chatNoSessions.includes('{mode}') && en.chatNoSessions.includes('{mode}'))
 ok('the empty state reuses sideSessionsEmpty',
   typeof zh.sideSessionsEmpty === 'string' && typeof en.sideSessionsEmpty === 'string')
 
@@ -264,21 +320,39 @@ ok('the chat row is not gated by a switch',
   !/chatPocEnabled|CHAT_POC_FLAG|sessionStorage/u.test(splitText) && !/chatPocEnabled|CHAT_POC_FLAG|sessionStorage/u.test(paneText))
 ok('a chat tab renders ChatPane', /tab\.kind === 'chat'[\s\S]{0,220}h\(ChatPane/u.test(splitText), splitText.slice(0, 300))
 ok('the chat tab carries the session name', /openInPane\(index, \{ kind: 'chat', name: 'chat' \}\)/u.test(splitText))
-ok('layoutTabTarget still refuses a chat tab', layoutTabTarget({ kind: 'chat', name: 'chat' }, {}) === null, layoutTabTarget({ kind: 'chat', name: 'chat' }, {}))
 ok('the tab label uses the localized key',
   /tab\.kind === 'chat'\) return format\('chatTabLabel'\)/u.test(tabsText))
+ok('the pane reads the chapter layout for its target chip',
+  /import \{ useChapterLayout \} from '\.\.\/workspace\/tabs\.js'/u.test(paneText)
+  && /useChapterLayout\(props\.bookId, props\.code\)/u.test(paneText))
+ok('the pane offers the two slots with their existing locale keys',
+  paneText.includes("'mode.qa'") && paneText.includes("'mode.guide'"))
+ok('the target chip uses the target keys',
+  paneText.includes("format('chatTarget')") && paneText.includes("format('chatTargetChapter')"))
 ok('the pane renders every new locale key',
-  Object.keys(CHAT_KEYS).every(key => paneText.includes(`format('${key}'`)), Object.keys(CHAT_KEYS).filter(key => !paneText.includes(`format('${key}'`)))
+  ['chatTarget', 'chatTargetChapter', 'chatNoSessions', 'chatSend', 'chatStop', 'chatSending',
+    'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant']
+    .every(key => paneText.includes(`format('${key}'`)),
+  ['chatTarget', 'chatTargetChapter', 'chatNoSessions', 'chatSend', 'chatStop', 'chatSending',
+    'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant']
+    .filter(key => !paneText.includes(`format('${key}'`)))
+ok('the pane sends through the session face in queue mode',
+  /prompt\(\[\{ type: 'text'/u.test(paneText) && /'queue'\)/u.test(paneText))
+ok('the pane can stop the running turn', /\.cancel\(\)/u.test(paneText))
+ok('Enter sends and Shift+Enter does not',
+  /event\.key !== 'Enter'/u.test(paneText) && /event\.shiftKey === true/u.test(paneText))
 ok('the pane keeps no dev diagnostics',
   !/retainCount|changeKind|lastType|DIAG_STYLE|sessionId:/u.test(paneText))
-ok('the pane has no prompt call', !/\bprompt\s*\(/u.test(paneText))
-ok('the pane has no cancel call', !/\bcancel\s*\(/u.test(paneText))
 ok('the pane never opens the native session', !/openHostSession\s*\(/u.test(paneText))
-ok('the pane writes no localStorage key', !/localStorage\s*\./u.test(paneText))
+ok('the pane never creates or rewrites a session', !/createSessionId|ensureSharedBranch|writeSessionRecord/u.test(paneText))
+ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))
+ok('the pane still exports the reducer and its pure helpers',
+  /\bchatMessages,\n/u.test(paneText) && /\bchatTargetsOf,\n/u.test(paneText) && /\bsessionsForSlot,\n/u.test(paneText))
 
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render
-// with a bare `window` (no `sessionStorage`) must already show the tab.
+// with a bare `window` (no `sessionStorage`/`localStorage`) must already show
+// the chat pane, its target chip, both slots and the composer.
 let renderToStaticMarkup = null
 try {
   ({ renderToStaticMarkup } = await import('react-dom/server'))
@@ -296,13 +370,16 @@ if (renderToStaticMarkup !== null) {
       title: '第一章',
       bookTitle: '代数学基础',
     }))
-    ok('the chat tab renders with no sessionStorage flag',
-      html.includes('class="md-chat-pane"') && html.includes('data-readonly="true"'), html.slice(0, 240))
-    ok('the chat tab shows its title and the read-only hint',
-      html.includes('chatTabLabel') && html.includes('chatReadonly'), html.slice(0, 240))
-    ok('the chat tab shows the picker, the id field and the load button',
-      html.includes('chatPickSession') && html.includes('chatSessionId') && html.includes('chatLoad'), html.slice(0, 400))
-    ok('an empty chat reuses the shared empty state', html.includes('sideSessionsEmpty'), html.slice(0, 400))
+    ok('the chat tab renders with no storage flag',
+      html.includes('class="md-chat-pane"') && !html.includes('data-readonly'), html.slice(0, 240))
+    ok('the chat tab shows its title and the target chip',
+      html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
+    ok('the chat tab shows both slots',
+      html.includes('mode.qa') && html.includes('mode.guide'), html.slice(0, 400))
+    ok('an empty slot says there is no conversation yet',
+      html.includes('chatNoSessions'), html.slice(0, 400))
+    ok('the composer shows the hint and the send button',
+      html.includes('chatInputHint') && html.includes('chatSend'), html.slice(0, 400))
     ok('the visible pane shows none of the old diagnostics',
       !html.includes('retain:') && !html.includes('change:') && !html.includes('最近事件'), html.slice(0, 400))
   } finally {

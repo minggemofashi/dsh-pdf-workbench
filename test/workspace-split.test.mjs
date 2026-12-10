@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 import { showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   PaneAddMenu,
@@ -292,6 +292,49 @@ ok('an existing right-pane sheet is reused, not duplicated',
   alreadyRightBlank.panes[1])
 ok('a blank preset without a chapter key is a no-op', blankTabActions(splitRecord([readerTab], []), '').length === 0, true)
 ok('a blank preset tolerates a chapter with no panes', blankTabActions({ panes: [] }, KEY).length > 0, blankTabActions({ panes: [] }, KEY))
+
+/* ------------------------------------------- the 100% chat entry (P3) -- */
+// Boss 2026-12-10: the 聊天 button under the 100% PDF switches to the split,
+// leaves the document being read in the left pane and opens the chapter's chat
+// in the right one with the focus on it.
+const chatTab = { kind: 'chat', name: 'chat' }
+const chatEntry = applyActions(singleChapter, chatOpenActions(singleChapter, KEY, readerTab))
+ok('the chat entry leaves the current document in the left pane',
+  chatEntry.panes[0].tabs.length === 1 && chatEntry.panes[0].tabs[0].kind === 'reader', chatEntry.panes[0])
+ok('the chat entry opens one chat in the right pane',
+  chatEntry.panes[1].tabs.length === 1
+  && chatEntry.panes[1].tabs[0].kind === 'chat'
+  && chatEntry.panes[1].tabs[0].name === 'chat', chatEntry.panes[1])
+ok('the chat entry switches to the split and focuses the chat',
+  chatEntry.layout === 'split' && chatEntry.focus === 1, [chatEntry.layout, chatEntry.focus])
+const chatEntryActions = chatOpenActions(singleChapter, KEY, readerTab)
+ok('the chat entry names the document, the chat, the split and the focus',
+  chatEntryActions.some(action => action.type === 'openTab' && action.pane === 0 && action.tab.kind === 'reader')
+  && chatEntryActions.some(action => action.type === 'openTab' && action.pane === 1 && action.tab.kind === 'chat')
+  && chatEntryActions.some(action => action.type === 'setLayout' && action.layout === 'split')
+  && chatEntryActions.some(action => action.type === 'focusPane' && action.pane === 1),
+  chatEntryActions)
+
+// Chat already on the left (a split that came back to 100% with the chat in
+// the record): the entry moves it to the right instead of copying it.
+const leftChat = splitRecord([readerTab, chatTab], [noteTab], 0)
+const movedChat = applyActions(leftChat, chatOpenActions(leftChat, KEY, readerTab))
+ok('a left-pane chat moves to the right pane',
+  movedChat.panes[0].tabs.every(tab => tab.kind !== 'chat')
+  && movedChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1,
+  movedChat.panes)
+ok('the moved chat ends focused', movedChat.focus === 1, movedChat.focus)
+
+// Chat already on the right: one copy per chapter, so the entry only lights it.
+const rightChat = splitRecord([readerTab], [noteTab, chatTab], 0)
+const reusedChat = applyActions(rightChat, chatOpenActions(rightChat, KEY, readerTab))
+ok('a right-pane chat is focused, not duplicated',
+  reusedChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1
+  && reusedChat.panes[1].tabs[reusedChat.panes[1].active].kind === 'chat'
+  && reusedChat.focus === 1, reusedChat.panes[1])
+ok('the chat entry ignores a missing chapter or key',
+  chatOpenActions(null, KEY, readerTab).length === 0
+  && chatOpenActions(singleChapter, '', readerTab).length === 0, true)
 
 /* ------------------------------------------------ single-strip filtering -- */
 const showable = tab => tab.kind !== 'blank'

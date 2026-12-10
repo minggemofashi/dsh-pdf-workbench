@@ -6,7 +6,7 @@
 
 import { ReaderView } from '../../features/reader/reader.js'
 import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, dispatchWorkspace, layoutKey, layoutTabOfDocument, placeTabActions } from '../../features/workspace/layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chatOpenActions, dispatchWorkspace, layoutKey, layoutTabOfDocument, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { format } from '../../shared/locale.js'
 import { h, useRef } from '../../shared/react.js'
@@ -131,6 +131,20 @@ import { h, useRef } from '../../shared/react.js'
       }
 
       /**
+       * The 100% entry to the chapter's chat (P3): the document the reader is
+       * showing stays in the left pane, the chat opens in the right one and
+       * takes the focus, and the chapter switches to the split. The actions
+       * come from the store snapshot; this only hands them over.
+       * @returns {void}
+       */
+      const openChat = () => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
+        for (const action of chatOpenActions(chapter, key, tab)) dispatchWorkspace(action)
+      }
+
+      /**
        * Leaving the split: the workspace hands back the reader target it chose
        * (slice §3.2), already carrying the chapter page when there is one.
        * @param {object|null} target - an `openReader` target, or null to keep the reader as it was.
@@ -159,6 +173,7 @@ import { h, useRef } from '../../shared/react.js'
         page: reader.page,
         onOpen: openReader,
         onCloseReader: closeReader,
+        onOpenChat: openChat,
       })
 
       const showSplit = chapter.layout === LAYOUT_SPLIT && !tooNarrow

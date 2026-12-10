@@ -1,19 +1,22 @@
 /**
- * P3: the read-only chat tab of a chapter (visible by default).
+ * P3: the chat tab of one chapter, the compact conversation view inside a split
+ * pane (visible by default).
  *
- * The pane is a preview of the chapter's conversations: it lists the chapter's
- * sessions, retains the chosen one and renders the events the workbench
- * already receives. It never sends, cancels or opens the native session page;
- * the composer and streaming are the next slice. The `＋` menu offers it in
- * both panes, so nothing here is gated by a switch or a storage flag.
+ * v1 keeps one conversation per slot (`答疑` / `导读`) and one explicit target
+ * PDF chip: the stop is always the chapter's own sessions, the target only says
+ * which open document the questions refer to (a produced PDF still asks through
+ * the chapter's session). The pane lists the slot's chapter sessions, retains
+ * the chosen one, renders the event window and sends text through the session
+ * face; it never opens the native session page or creates sessions.
  * @module dsh-pdf-workbench/client/features/chat/pane
  */
 
 import { useSessionList, sessionService } from '../sessions/state.js'
 import { buildSessionIndex } from '../sessions/index.js'
+import { useChapterLayout } from '../workspace/tabs.js'
 import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
-import { h, useEffect, useMemo, useState } from '../../shared/react.js'
+import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 
     /**
      * The text blocks of one message content.
@@ -280,6 +283,86 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
       return errorTextOf(face.openError)
     }
 
+    /** The two conversations a chat pane switches between (their locale keys already exist). */
+    const CHAT_SLOTS = [
+      { mode: 'qa', labelKey: 'mode.qa' },
+      { mode: 'guide', labelKey: 'mode.guide' },
+    ]
+
+    /** The target that always exists: this chapter's own PDF. */
+    const CHAPTER_TARGET = { kind: 'reader', name: '' }
+
+    /**
+     * The identity of one chat target.
+     * @param {{ kind: string, name?: string }} target - the target.
+     * @returns {string} `kind|name` ('' for garbage).
+     */
+    function chatTargetKey(target) {
+      if (target === null || typeof target !== 'object') return ''
+      const kind = typeof target.kind === 'string' ? target.kind : ''
+      const name = kind === 'note' && typeof target.name === 'string' ? target.name : ''
+      return `${kind}|${name}`
+    }
+
+    /**
+     * The PDFs a chat can refer to in one chapter, the chapter PDF first.
+     *
+     * The source is the chapter layout the two panes draw from: `reader` and
+     * `translated` describe the chapter itself and `note` names one produced
+     * PDF. Duplicates (the same document open in both panes) collapse, and a tab
+     * that is not a PDF (`blank`, `chat`) is not a target. The chapter PDF is
+     * always present, even while no pane shows it, so the default never
+     * disappears; choosing a target only changes what the questions refer to.
+     * @param {object|null} chapter - the chapter layout.
+     * @returns {Array<{ kind: string, name: string }>} the targets, chapter PDF first.
+     */
+    function chatTargetsOf(chapter) {
+      const targets = [{ kind: CHAPTER_TARGET.kind, name: CHAPTER_TARGET.name }]
+      const seen = new Set([chatTargetKey(CHAPTER_TARGET)])
+      const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
+      for (const pane of panes) {
+        if (pane === null || typeof pane !== 'object') continue
+        const tabs = Array.isArray(pane.tabs) ? pane.tabs : []
+        for (const tab of tabs) {
+          if (tab === null || typeof tab !== 'object') continue
+          let target = null
+          if (tab.kind === 'translated') target = { kind: 'translated', name: '' }
+          else if (tab.kind === 'note' && typeof tab.name === 'string' && tab.name !== '') target = { kind: 'note', name: tab.name }
+          if (target === null) continue
+          const key = chatTargetKey(target)
+          if (seen.has(key)) continue
+          seen.add(key)
+          targets.push(target)
+        }
+      }
+      return targets
+    }
+
+    /**
+     * The chapter sessions one slot may show: only its own mode. General and
+     * extract conversations are not questions for either slot, so they stay out
+     * of both.
+     * @param {Array<object>} options - `chapterSessionOptions` rows.
+     * @param {string} mode - the slot mode (`qa` / `guide`).
+     * @returns {Array<object>} the rows of that mode.
+     */
+    function sessionsForSlot(options, mode) {
+      if (!Array.isArray(options) || typeof mode !== 'string' || mode === '') return []
+      return options.filter(row => row !== null && typeof row === 'object' && row.mode === mode)
+    }
+
+    /**
+     * The label one target option shows: the chapter itself, its translation,
+     * or the produced PDF's name without the extension.
+     * @param {{ kind: string, name: string }} target - the target.
+     * @returns {string} the visible label.
+     */
+    function chatTargetLabel(target) {
+      if (target.kind === 'translated') return format('translatedLabel')
+      if (target.kind === 'note') return target.name.replace(/\.pdf$/iu, '')
+      return format('chatTargetChapter')
+    }
+
     /* ------------------------------------------------------------- styles -- */
     // Inline only, with the same token names the rest of the pane chrome uses:
     // no new palette, no new stylesheet rules.
@@ -300,7 +383,6 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
     }
     const HEAD_STYLE = { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto' }
     const TITLE_STYLE = { fontSize: '15px', fontWeight: 600, lineHeight: 1.4 }
-    const FORM_STYLE = { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto' }
     const BAR_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
     const LIST_STYLE = {
       listStyle: 'none',
@@ -324,51 +406,95 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
     }
     const MUTED_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px' }
     const ERROR_STYLE = { color: 'var(--pdf-danger)', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
+    const STATUS_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
+    const COMPOSER_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px', flex: '0 0 auto' }
+    const ROLE_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px', marginRight: '8px', userSelect: 'none' }
+    const INPUT_STYLE = { minHeight: '56px', resize: 'vertical', font: 'inherit', boxSizing: 'border-box' }
 
     /**
-     * The chat tab: pick a chapter session, retain it once, render its window.
-     * @param {{ bookId: string, code: string, bookTitle: string }} props - the chapter.
-     * @returns {import('react').ReactElement} the read-only chat preview.
+     * The chat tab. A chapter change remounts the body: drafts, the retained
+     * session, the target pick and the scroll memory never leak into the next
+     * chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string }} props - the chapter.
+     * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
+      return h(ChatPaneBody, { key: `${props.bookId}|${props.code}`, ...props })
+    }
+
+    /**
+     * The chat tab body: one target PDF, two conversation slots, the slot's
+     * messages and a composer. Each slot keeps its own session, draft and
+     * scroll, so switching between `答疑` and `导读` loses nothing; retaining is
+     * per session and released on unmount, slot switch or session switch.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string }} props - the chapter.
+     * @returns {import('react').ReactElement} the chat pane.
+     */
+    function ChatPaneBody(props) {
       useT()
       const list = useSessionList()
+      const chapter = useChapterLayout(props.bookId, props.code)
+      const targets = useMemo(() => chatTargetsOf(chapter), [chapter])
       const sessions = useMemo(
         () => chapterSessionOptions(list, props.bookId, props.bookTitle, props.code),
         [list, props.bookId, props.bookTitle, props.code],
       )
-      const [pickedId, setPickedId] = useState('')
-      const [typedId, setTypedId] = useState('')
-      const [pinnedId, setPinnedId] = useState('')
+      const slotSessions = useMemo(() => ({
+        qa: sessionsForSlot(sessions, 'qa'),
+        guide: sessionsForSlot(sessions, 'guide'),
+      }), [sessions])
+      const [slot, setSlot] = useState(CHAT_SLOTS[0].mode)
+      const [picked, setPicked] = useState(() => ({ qa: '', guide: '' }))
+      const [drafts, setDrafts] = useState(() => ({ qa: '', guide: '' }))
+      const [targetKey, setTargetKey] = useState(() => chatTargetKey(CHAPTER_TARGET))
       const [view, setView] = useState(emptyChatView)
       const [face, setFace] = useState(null)
-      const [error, setError] = useState('')
-      const effectiveId = pinnedId !== '' ? pinnedId : pickedId
+      const [openError, setOpenError] = useState('')
+      const [sendError, setSendError] = useState('')
+      const [sending, setSending] = useState(false)
+      const faceRef = useRef(null)
+      const listRef = useRef(null)
+      const scrolls = useRef({})
+      const mounted = useRef(true)
+      const sendingRef = useRef(false)
 
-      // The newest session is a good default; the user can still pick another
-      // or paste an id. Choosing a session retains it, nothing is sent.
       useEffect(() => {
-        if (pickedId === '' && sessions.length > 0) setPickedId(sessions[0].id)
-      }, [pickedId, sessions])
+        mounted.current = true
+        return () => { mounted.current = false }
+      }, [])
+
+      const activeSlot = CHAT_SLOTS.some(item => item.mode === slot) ? slot : CHAT_SLOTS[0].mode
+      const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
+      const rows = slotSessions[activeSlot] ?? []
+      const pickedId = picked[activeSlot] ?? ''
+      // The newest session of the slot is the default; an explicit pick wins.
+      // Nothing is created here: an empty slot says so instead.
+      const effectiveId = rows.some(row => row.id === pickedId) ? pickedId : (rows.length === 0 ? '' : rows[0].id)
+      const sessionRow = rows.find(row => row.id === effectiveId) ?? null
+      const target = targets.find(item => chatTargetKey(item) === targetKey) ?? targets[0]
+      const draft = drafts[activeSlot] ?? ''
+      const scrollKey = `${activeSlot}|${effectiveId}`
 
       useEffect(() => {
+        setView(emptyChatView())
+        setFace(null)
+        faceRef.current = null
+        setOpenError('')
+        setSendError('')
+        setSending(false)
+        sendingRef.current = false
         const id = effectiveId
-        if (id === '') {
-          setView(emptyChatView())
-          setFace(null)
-          setError('')
-          return undefined
-        }
+        if (id === '') return undefined
         const service = sessionService()
         if (service === null || service === undefined || typeof service.retain !== 'function') {
-          setError('sessions.retain is unavailable')
+          setOpenError('sessions.retain is unavailable')
           return undefined
         }
         let reference = null
         try {
           reference = service.retain(id, { source: 'controllerOperation' })
         } catch (reason) {
-          setError(errorTextOf(reason))
+          setOpenError(errorTextOf(reason))
           return undefined
         }
         let cancelled = false
@@ -384,38 +510,38 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
             if (typeof stop !== 'function') continue
             try { stop() } catch { /* source already closed */ }
           }
+          faceRef.current = null
           try { reference.release() } catch { /* already released */ }
         }
-        setView(emptyChatView())
-        setFace(null)
-        setError('')
         reference.ready.then(binding => {
           if (cancelled) return
           if (binding === null || binding === undefined) {
-            setError('empty session binding')
+            setOpenError('empty session binding')
             release()
             return
           }
+          const session = binding.session
+          faceRef.current = session
           const paintWindow = () => {
             try {
               setView(chatMessages(binding.eventSource.getSnapshot()))
             } catch (reason) {
-              setError(errorTextOf(reason))
+              setOpenError(errorTextOf(reason))
             }
           }
           const paintFace = () => {
             try {
-              setFace(binding.session.getSnapshot())
+              setFace(session.getSnapshot())
             } catch { /* a removed session stops reporting; the window still renders */ }
           }
           // Subscribe before the initial paint: an append between the paint and
           // the subscription would otherwise be invisible until the next one.
           try { stopEvents = binding.eventSource.subscribe(paintWindow) } catch { /* no source */ }
-          try { stopFace = binding.session.subscribe(paintFace) } catch { /* no face */ }
+          try { stopFace = session.subscribe(paintFace) } catch { /* no face */ }
           paintWindow()
           paintFace()
         }).catch(reason => {
-          if (!cancelled) setError(errorTextOf(reason))
+          if (!cancelled) setOpenError(errorTextOf(reason))
           // `ready` rejecting still owes a release; cleanup may be much later.
           release()
         })
@@ -425,67 +551,189 @@ import { h, useEffect, useMemo, useState } from '../../shared/react.js'
         }
       }, [effectiveId])
 
+      // The slot (and its session) keeps its reading position across switches.
+      useEffect(() => {
+        const node = listRef.current
+        if (node === null || node === undefined) return
+        node.scrollTop = scrolls.current[scrollKey] ?? 0
+      }, [scrollKey])
+
+      /** Send the draft into the retained face; the event stream paints it. */
+      const sendDraft = async () => {
+        const session = faceRef.current
+        const text = (drafts[activeSlot] ?? '').trim()
+        if (text === '' || sendingRef.current === true) return
+        if (session === null || session === undefined || typeof session.prompt !== 'function') return
+        const writeSlot = activeSlot
+        sendingRef.current = true
+        setSending(true)
+        setSendError('')
+        try {
+          const result = await session.prompt([{ type: 'text', text }], 'queue')
+          if (!mounted.current) return
+          if (result === null || result === undefined || result.ok !== true) {
+            setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
+            return
+          }
+          // No optimistic row: the accepted `user/message` arrives through the
+          // event source, so the list cannot show the same text twice. Only the
+          // sent text is cleared; something typed while it was in flight stays.
+          setDrafts(previous => ((previous[writeSlot] ?? '').trim() === text
+            ? { ...previous, [writeSlot]: '' }
+            : previous))
+        } catch (reason) {
+          if (mounted.current) setSendError(errorTextOf(reason))
+        } finally {
+          sendingRef.current = false
+          if (mounted.current) setSending(false)
+        }
+      }
+
+      /** Stop the retained session's running turn. */
+      const stopRun = async () => {
+        const session = faceRef.current
+        if (session === null || session === undefined || typeof session.cancel !== 'function') return
+        setSendError('')
+        try {
+          const result = await session.cancel()
+          if (!mounted.current) return
+          if (result !== null && result !== undefined && result.ok !== true) {
+            setSendError(errorTextOf(result.error))
+          }
+        } catch (reason) {
+          if (mounted.current) setSendError(errorTextOf(reason))
+        }
+      }
+
+      const running = face !== null && face !== undefined && face.running === true
+      const statusRunning = running || (face === null && sessionRow !== null && sessionRow.running === true)
+      const statusTitle = sessionRow === null ? '' : (sessionRow.title === '' ? sessionRow.id : sessionRow.title)
       const statusError = openErrorOf(face)
-      return h('div', { className: 'md-chat-pane', 'data-readonly': 'true', style: BOX_STYLE },
-        h('div', { style: HEAD_STYLE },
+      const promptFailure = face !== null && face !== undefined && face.promptError !== null
+        && typeof face.promptError === 'object' && face.promptError.op === 'send'
+        ? errorTextOf(face.promptError.error)
+        : ''
+      const shownOpenError = openError !== '' ? openError : statusError
+      const shownSendError = sendError !== '' ? sendError : promptFailure
+      const agentError = face !== null && face !== undefined && typeof face.lastAgentError === 'string'
+        ? face.lastAgentError
+        : ''
+
+      const head = h('div', { style: HEAD_STYLE },
+        h('div', { style: BAR_STYLE },
           h('strong', { style: TITLE_STYLE }, format('chatTabLabel')),
-          h('span', { style: MUTED_STYLE }, format('chatReadonly'))),
-        h('div', { style: FORM_STYLE },
           h('label', { style: BAR_STYLE },
-            h('span', { style: MUTED_STYLE }, format('chatPickSession')),
+            h('span', { style: MUTED_STYLE }, format('chatTarget')),
             h('select', {
               className: 'md-settings-input',
-              'aria-label': format('chatPickSession'),
-              value: pickedId,
-              style: { flex: '1 1 160px', minWidth: 0 },
-              onChange: event => {
-                setPickedId(event.target.value)
-                setTypedId('')
-                setPinnedId('')
-              },
-            },
-              sessions.length === 0 ? h('option', { value: '' }, format('sideSessionsEmpty')) : null,
-              sessions.map(row => h('option', { key: row.id, value: row.id },
-                `${row.modeText}${row.running ? ` · ${format('running')}` : ''} · ${row.title === '' ? row.id : row.title}`)))),
-          h('div', { style: BAR_STYLE },
-            h('input', {
-              type: 'text',
-              className: 'md-settings-input',
-              value: typedId,
-              placeholder: format('chatSessionId'),
-              'aria-label': format('chatSessionId'),
-              style: { flex: '1 1 auto', minWidth: 0 },
-              onChange: event => setTypedId(event.target.value),
-              // Retaining on every keystroke would open and release a session
-              // per character; the id is pinned by Enter or the button instead.
-              onKeyDown: event => {
-                if (event.key !== 'Enter') return
-                event.preventDefault()
-                setPinnedId(event.currentTarget.value.trim())
-              },
-            }),
-            h('button', {
+              'aria-label': format('chatTarget'),
+              title: format('chatTarget'),
+              value: chatTargetKey(target),
+              style: { maxWidth: '180px', minWidth: 0 },
+              onChange: event => setTargetKey(event.target.value),
+            }, targets.map(item => h('option', {
+              key: chatTargetKey(item),
+              value: chatTargetKey(item),
+            }, chatTargetLabel(item)))))))
+
+      const slotSwitch = h('div', { style: BAR_STYLE },
+        CHAT_SLOTS.map(item => h('button', {
+          key: item.mode,
+          type: 'button',
+          className: item.mode === activeSlot ? 'md-btn md-btn-small' : 'md-btn md-btn-small md-btn-ghost',
+          'data-slot': item.mode,
+          'aria-pressed': item.mode === activeSlot ? 'true' : 'false',
+          onClick: () => setSlot(item.mode),
+        }, format(item.labelKey))))
+
+      const sessionPicker = rows.length === 0
+        ? h('div', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
+        : h('label', { style: BAR_STYLE },
+          h('span', { style: MUTED_STYLE }, format('chatPickSession')),
+          h('select', {
+            className: 'md-settings-input',
+            'aria-label': format('chatPickSession'),
+            value: effectiveId,
+            style: { flex: '1 1 160px', minWidth: 0 },
+            onChange: event => setPicked(previous => ({ ...previous, [activeSlot]: event.target.value })),
+          }, rows.map(row => h('option', { key: row.id, value: row.id },
+            `${row.running ? `${format('running')} · ` : ''}${row.title === '' ? row.id : row.title}`))))
+
+      const status = h('div', { style: STATUS_STYLE },
+        statusTitle === '' ? null : h('span', { style: MUTED_STYLE, title: statusTitle }, statusTitle),
+        statusRunning ? h('span', { style: MUTED_STYLE }, format('running')) : null)
+
+      const messageList = h('ul', {
+        style: LIST_STYLE,
+        ref: listRef,
+        onScroll: event => { scrolls.current[scrollKey] = event.currentTarget.scrollTop },
+      },
+        view.messages.length === 0
+          ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
+          : view.messages.map(message => h('li', {
+            key: message.key,
+            'data-role': message.role,
+            style: message.role === 'user'
+              ? { ...ROW_STYLE, alignSelf: 'flex-end', maxWidth: '92%', background: 'var(--pdf-bg-sub)' }
+              : ROW_STYLE,
+          },
+            h('span', { style: ROLE_STYLE }, message.role === 'user' ? format('chatRoleUser') : format('chatRoleAssistant')),
+            h('span', null, message.text),
+            message.streaming === true && message.text !== STREAMING_TEXT
+              ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`)
+              : null)))
+
+      const composer = h('div', { style: COMPOSER_STYLE },
+        h('textarea', {
+          className: 'md-settings-input',
+          value: draft,
+          rows: 2,
+          placeholder: format('chatInputHint'),
+          'aria-label': format('chatInputHint'),
+          style: INPUT_STYLE,
+          onChange: event => {
+            const value = event.target.value
+            setDrafts(previous => ({ ...previous, [activeSlot]: value }))
+          },
+          onKeyDown: event => {
+            if (event.key !== 'Enter' || event.shiftKey === true) return
+            const native = event.nativeEvent
+            if (native !== null && native !== undefined && native.isComposing === true) return
+            event.preventDefault()
+            void sendDraft()
+          },
+        }),
+        h('div', { style: BAR_STYLE },
+          sending === true
+            ? h('button', {
               type: 'button',
               className: 'md-btn md-btn-small',
-              onClick: () => setPinnedId(typedId.trim()),
-            }, format('chatLoad')))),
-        statusError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: statusError })),
-        error === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: error })),
+              disabled: true,
+            }, format('chatSending'))
+            : running
+              ? h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small',
+                onClick: () => { void stopRun() },
+              }, format('chatStop'))
+              : h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small',
+                disabled: face === null || draft.trim() === '',
+                onClick: () => { void sendDraft() },
+              }, format('chatSend'))))
+
+      return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
+        head,
+        slotSwitch,
+        sessionPicker,
+        status,
+        shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
+        shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
+        agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),
         view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
-        h('ul', { style: LIST_STYLE },
-          view.messages.length === 0
-            ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
-            : view.messages.map(message => h('li', {
-              key: message.key,
-              'data-role': message.role,
-              style: message.role === 'user'
-                ? { ...ROW_STYLE, alignSelf: 'flex-end', maxWidth: '92%', background: 'var(--pdf-bg-sub)' }
-                : ROW_STYLE,
-            },
-              message.text,
-              message.streaming === true && message.text !== STREAMING_TEXT
-                ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`)
-                : null))))
+        messageList,
+        composer)
     }
 
 export {
@@ -495,5 +743,9 @@ export {
   emptyChatView,
   chatMessages,
   chapterSessionOptions,
+  CHAT_SLOTS,
+  chatTargetKey,
+  chatTargetsOf,
+  sessionsForSlot,
   ChatPane,
 }
