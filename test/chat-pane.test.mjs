@@ -239,6 +239,23 @@ ok('the mode word reaches the row', rows.find(row => row.id === 's-qa')?.modeTex
 ok('a missing list is an empty chapter', chapterSessionOptions(null, 'book-1', '代数学基础', 'c01').length === 0)
 ok('a missing chapter is an empty list', chapterSessionOptions(list, 'book-1', '代数学基础', '').length === 0)
 
+// The model keeps the old order: one pass per mode in ALL_MODES (visible on a
+// tie) and newest first overall; product sessions stay out of the chapter list.
+const tieList = {
+  phase: 'ready',
+  ids: ['s-tie-qa', 's-tie-guide', 's-tie-extract', 's-tie-artifact'],
+  byId: {
+    's-tie-qa': { title: '[book-1 c01] 答疑', displayTitle: '', updatedAt: 100, running: false },
+    's-tie-guide': { title: '[book-1 c01] 导读', displayTitle: '', updatedAt: 100, running: false },
+    's-tie-extract': { title: '[book-1 c01] 提取', displayTitle: '', updatedAt: 200, running: false },
+    's-tie-artifact': { title: '[book-1 c01] 笔记 · 答疑', displayTitle: '', updatedAt: 300, running: false },
+  },
+}
+const tieRows = chapterSessionOptions(tieList, 'book-1', '', 'c01')
+ok('the chapter list keeps the mode order on a tie, newest first, and drops product sessions',
+  tieRows.map(row => row.id).join('|') === 's-tie-extract|s-tie-qa|s-tie-guide'
+  && !tieRows.some(row => row.id === 's-tie-artifact'), tieRows)
+
 /* ------------------------------------------------------------ per slot -- */
 const qaRows = sessionsForSlot(rows, 'qa')
 ok('the qa slot lists only qa sessions', qaRows.length === 1 && qaRows[0].id === 's-qa', qaRows)
@@ -262,15 +279,15 @@ const chapter = {
     { tabs: [{ kind: 'reader' }, { kind: 'note', name: 'b.pdf' }, { kind: 'note', name: 'a.pdf' }, { kind: 'blank' }] },
   ],
 }
-const targets = chatTargetsOf(chapter)
-ok('the chapter PDF is the default target', chatTargetKey(targets[0]) === 'reader|', targets)
+const targets = chatTargetsOf(chapter, [], 'book-1', 'c01')
+ok('the chapter PDF is the default target', chatTargetKey(targets[0]) === 'book-1|c01|reader|', targets)
 ok('the translation is listed once', targets.filter(item => item.kind === 'translated').length === 1, targets)
 ok('produced PDFs are listed once each across both panes',
   targets.filter(item => item.kind === 'note').map(item => item.name).join('|') === 'b.pdf|a.pdf', targets)
 ok('blank and chat tabs are not targets',
   !targets.some(item => item.kind === 'blank' || item.kind === 'chat'), targets)
 ok('an empty chapter still offers the chapter PDF',
-  chatTargetsOf({}).length === 1 && chatTargetKey(chatTargetsOf({})[0]) === 'reader|')
+  chatTargetsOf({}).length === 1 && chatTargetKey(chatTargetsOf({})[0]) === '||reader|')
 for (const [name, value] of [
   ['null', null],
   ['undefined', undefined],
@@ -279,22 +296,30 @@ for (const [name, value] of [
 ]) {
   const found = chatTargetsOf(value)
   ok(`a bad chapter (${name}) keeps only the chapter PDF`,
-    found.length === 1 && chatTargetKey(found[0]) === 'reader|', found)
+    found.length === 1 && chatTargetKey(found[0]) === '||reader|', found)
 }
+// P3-1b: a target names the chapter it belongs to (spec §4.1), so a later
+// chapter switch only swaps the target; the default key stays derivable.
+const ownedTargets = chatTargetsOf(chapter, [], 'book-1', 'c01')
+ok('every target names its chapter and the default target key is stable',
+  ownedTargets.every(item => item.bookId === 'book-1' && item.code === 'c01')
+  && chatTargetKey(ownedTargets[0]) === 'book-1|c01|reader|'
+  && chatTargetKey({ bookId: 'book-1', code: 'c01', kind: 'reader', name: '' }) === 'book-1|c01|reader|'
+  && chatTargetKey(chatTargetsOf({}, [], 'book-1', 'c01')[0]) === 'book-1|c01|reader|', ownedTargets)
 
 /* ---------------------------------------------------- artifact targets -- */
-const producedOnly = chatTargetsOf({ panes: [] }, [{ name: 'c.pdf' }])
+const producedOnly = chatTargetsOf({ panes: [] }, [{ name: 'c.pdf' }], 'book-1', 'c01')
 ok('a produced PDF is a target without being opened as a tab',
-  producedOnly.length === 2 && chatTargetKey(producedOnly[0]) === 'reader|'
-  && chatTargetKey(producedOnly[1]) === 'note|c.pdf', producedOnly)
-const withProducts = chatTargetsOf(chapter, [{ name: 'a.pdf' }, { name: 'b.pdf' }])
+  producedOnly.length === 2 && chatTargetKey(producedOnly[0]) === 'book-1|c01|reader|'
+  && chatTargetKey(producedOnly[1]) === 'book-1|c01|note|c.pdf', producedOnly)
+const withProducts = chatTargetsOf(chapter, [{ name: 'a.pdf' }, { name: 'b.pdf' }], 'book-1', 'c01')
 ok('an open produced PDF is not listed twice',
   withProducts.filter(item => item.kind === 'note').length === 2, withProducts)
 ok('duplicate product rows collapse',
   chatTargetsOf({ panes: [] }, [{ name: 'c.pdf' }, { name: 'c.pdf' }]).length === 2)
-const badProducts = chatTargetsOf({ panes: [] }, [null, 1, {}, { name: '' }, { name: 'd.pdf' }, 'x'])
+const badProducts = chatTargetsOf({ panes: [] }, [null, 1, {}, { name: '' }, { name: 'd.pdf' }, 'x'], 'book-1', 'c01')
 ok('bad product rows are ignored',
-  badProducts.length === 2 && chatTargetKey(badProducts[1]) === 'note|d.pdf', badProducts)
+  badProducts.length === 2 && chatTargetKey(badProducts[1]) === 'book-1|c01|note|d.pdf', badProducts)
 ok('the products argument is optional',
   chatTargetsOf(chapter).length === 4 && chatTargetsOf(chapter, null).length === 4)
 
@@ -394,7 +419,7 @@ ok('the pane renders every new locale key',
 ok('the split hands the chapter products to the chat pane',
   /h\(ChatPane,[\s\S]{0,420}products: props\.products/u.test(splitText), splitText.slice(0, 400))
 ok('the target list merges the chapter products',
-  /chatTargetsOf\(chapter, props\.products\)/u.test(paneText))
+  /chatTargetsOf\(chapter, props\.products, props\.bookId, props\.code\)/u.test(paneText))
 ok('the pane sends the target-aware prompt text',
   /chatPromptText\(text, target\)/u.test(paneText) && /text: promptText/u.test(paneText))
 ok('the pane sends through the session face in queue mode',
@@ -438,7 +463,7 @@ if (renderToStaticMarkup !== null) {
     ok('the chat tab shows its title and the target chip',
       html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
     ok('the target chip lists a produced PDF that is not open',
-      html.includes('value="note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
+      html.includes('value="book-1|c01|note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
     ok('the chat tab shows all four slots',
       ['mode.extract', 'mode.qa', 'mode.exercise', 'mode.guide'].every(key => html.includes(key)), html.slice(0, 400))
     ok('an empty slot says there is no conversation yet',

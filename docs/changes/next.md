@@ -1542,6 +1542,34 @@
 - 用户可见：无变化——章节页会话列表、产物分组、来源会话与「已建未发」行都和之前一样。
 - **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：会话归属收敛为 `SessionRecord` 读模型，旧会话索引改为它的适配器，界面行为不变。
 
+## T-20261210-14 · P3-1b Record 接线（聊天会话列表 / ChatTarget 可切章）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/sessions/index.js`：`buildSessionIndex(...)` 返回值新增 additive 字段 `records`（`model.records` 原样；`loaded:false` 时 `[]`），JSDoc 同步。原有 `byChapter` / `byArtifact` / `knownIds` / `unresolved` / `loaded` / `pendingCount` 及行对象逐字段不变。
+  - `src/client/features/chat/pane.js`：
+    - `chapterSessionOptions(list, bookId, bookTitle, code)` 改为直读 `sessionRecords(...)`（`../sessions/record.js`），不再经 `buildSessionIndex`。合成单章 books 的方式照旧（`titles = [bookId, bookTitle 若非空且不同]`，每个 `{ id: bookId, title, chapters: [{ code, title: '' }] }`），`links/pending/archivedIds/freshIds` 传空、`isRetained:()=>false`、`tierOf:()=>''`；取 `listed===true && artifact==='' && bookId/code 匹配` 的 Record，按 `ALL_MODES` 分桶、桶内 `updatedAt` 降序、按 `sessionId` 去重，再整体 `updatedAt` 降序。输出行字段（`{id,mode,modeText,title,running,updatedAt}`，title 仍优先 `displayTitle`）与排序和旧实现逐项一致。
+    - `ChatTarget` 按 P3 spec §4.1 补 `bookId/code`：`chatTargetsOf(chapter, products, bookId, code)` 的每个目标（默认本章 PDF、译文、产物 PDF）都带章节归属；新增模块内 `chapterTarget(bookId, code)` 只用于构造默认目标；`chatTargetKey(target)` 改为 `${bookId}|${code}|${kind}|${name}`（缺省空串；`name` 仍只对 `kind==='note'` 生效）。`ChatPaneBody` 的 `chatTargetsOf(chapter, props.products, props.bookId, props.code)` 与初始 `useState` 的 targetKey 都传 `props.bookId/props.code`；`targets.find(...) ?? targets[0]`、option 文本/select 行为不变。
+- 原因：P3-1b 要求聊天侧只读唯一读模型（spec §2「所有新 UI 只读 Record」），并把目标升级为带章节的一等对象（§4.1「归属永远是章」「接口按可切章设计」）。本片只做接线，不做切章 UI，UI 文案/入口/交互保持零可见变化。
+- 行为：无可见变化——聊天四槽的会话下拉、目标 PDF 下拉、标签文字、排序与选择行为都和之前一样；产物会话仍不出现在章节会话列表里（`artifact === ''`）。目标 option 的 `value`（内部 key）从 `kind|name` 变为 `bookId|code|kind|name`，不落存储、不进 locale，刷新/切章后按 `props.bookId/props.code` 重新推导。
+- 契约影响：无新 locale 键（zh=1494 / en=1492）、无新 localStorage 键（50）、无新路由/端点（routes=113 / prefix=2 / endpoints=97）；未动 Host、存储、`package.json`、`cordis.patch.yml`、`test/arch/snapshot.json`。接口变化只有 `buildSessionIndex` 的 additive `records`（旧调用方不读即无影响）与模块内导出的 `chatTargetsOf` 多两个可选参数（测试用）。
+- 验证（仓库根目录；全部 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`src\host\*.js` + `src\host\routes\*.js` 逐个 `node --check` → 全部 0。
+  - `node test\chat-pane.test.mjs` → 0（**146** 条：原 144 条覆盖保留，新增 2 条——① 章节列表在 `updatedAt` 相同时仍按模式顺序、整体最新在前、产物会话不出现；② 每个 target 带 `bookId/code` 且默认 target 的 key 稳定）。
+  - `node test\session-record.test.mjs` → 0（**43** 条：原 41 条 parity/模型断言保留，新增 2 条——① `buildSessionIndex(...).records` 是数组、条数与模型一致、含 `placement`/`listed`；② `loaded:false` 时 `records` 为 `[]` 且旧字段仍旧值）。
+  - `node test\session-artifact.test.mjs` → 0（8）；`node test\session-modes.test.mjs` → 0（4）；`node test\artifact-source-session.test.mjs` → 0（15）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）；`node test\shelf-tree.test.mjs` → 0（68）；`node test\stores.test.mjs` → 0（109）。
+  - `node scripts\build-client.mjs --out client.js` → 0（**1834.1 → 1835.2 KB**，+1127 B）；连跑两次 sha256 一致 `A7BE0875F1258A65A927F6B767F5953274B1260C5C96B0E2C06973D4B25E24ED`。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 source=modules prefix=2 zh=1494 en=1492 localStorage=50 endpoints=97`，零 diff，未 `--write`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - 全套 `test/*.test.mjs` **74** 个文件：仅 `test\prefix-confirm.test.mjs` 既有陈旧红（与改动前一致），其余 73 个全 0。
+  - 额外差分核对（仓库外一次性脚本，未入库）：300 组随机会话列表上，旧 `buildSessionIndex` 路径与新直读 Record 路径的 `chapterSessionOptions` 输出 JSON 逐行相同（0 处不一致）。
+- 风险 / 未覆盖：
+  - 已知语义差（T-13 已记录、本片沿用）：同一 `(session, book, code, artifact)` 上 title 与 link 的 **mode 不同**时，Record 按 link 优先，旧索引按 title 先行占位；聊天会话列表因此显示 link 的 mode。真实创建路径两者写同一 mode，当前数据不触发；测试未放宽该语义。
+  - 切章未做：`ChatTarget` 已带 `bookId/code`，但聊天仍只列当前章、`ChatPane` 的 key 仍是 `bookId|code`，没有切章 UI；跨章多开留给后续切片。
+  - 目标 option 的内部 value 变了（不落存储）；若有浏览器自动化/手测脚本按 `reader|` / `note|...` 匹配 DOM，需要同步改为新格式。仓库测试已同步。
+  - 未真机验证（`client.js` 需重启 DSH 才装载；本片不承诺 HMR）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯客户端内部读模型接线，无数据/存储迁移，旧行为随 revert 直接恢复。
+- 用户可见：无变化——聊天面板的会话下拉、参照 PDF 下拉、标签与操作都和之前一样；只是内部改为直接读 SessionRecord，并为后续切章带上章节归属。
+- **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：聊天面板的本章会话列表改读 `SessionRecord` 唯一模型；`ChatTarget` 带上 `bookId/code` 为切章做准备；`buildSessionIndex` 新增 additive `records`，界面行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

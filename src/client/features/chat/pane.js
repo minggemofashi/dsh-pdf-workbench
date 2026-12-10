@@ -13,7 +13,7 @@
  */
 
 import { useSessionList, sessionService } from '../sessions/state.js'
-import { buildSessionIndex } from '../sessions/index.js'
+import { sessionRecords } from '../sessions/record.js'
 import { useChapterLayout } from '../workspace/tabs.js'
 import { ALL_MODES, MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
@@ -217,11 +217,13 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     /**
      * The current chapter's sessions, as `{ id, mode, modeText, title, running, updatedAt }`.
      *
-     * `buildSessionIndex` is the one index the session panel already uses; the
-     * pane feeds it a synthetic one-chapter book (titles carry the book id in
-     * the current create path, and the book title for older ones) and reads back
-     * the chapter bucket. Only chapter sessions are listed: artifact sessions
-     * live in `byArtifact` and deliberately do not appear here.
+     * P3-1b reads the one model directly: `sessionRecords` gets a synthetic
+     * one-chapter book (titles carry the book id in the current create path,
+     * and the book title for older ones), the same way the legacy index was
+     * fed before. Only this chapter's listed chapter Records are kept: a
+     * product session has `artifact !== ''` and deliberately does not appear
+     * here. Rows keep the old order — one pass per mode in `ALL_MODES`, newest
+     * first inside a mode, one row per session id, then newest first overall.
      * @param {object|null} list - `SessionListState` from `useSessionList`.
      * @param {string} bookId - current book id.
      * @param {string} bookTitle - current book title (old titles), may be ''.
@@ -234,26 +236,37 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       if (bookId !== '') titles.push(bookId)
       if (typeof bookTitle === 'string' && bookTitle !== '' && bookTitle !== bookId) titles.push(bookTitle)
       const books = titles.map(title => ({ id: bookId, title, chapters: [{ code, title: '' }] }))
-      const index = buildSessionIndex(list, books, '', {}, new Set(), new Set(), {})
-      const groups = index.byChapter.get(`${bookId}|${code}`)
-      if (groups === undefined || groups === null) return []
+      const model = sessionRecords({
+        list,
+        books,
+        targetPath: '',
+        pending: {},
+        archivedIds: new Set(),
+        freshIds: new Set(),
+        links: {},
+        isRetained: () => false,
+        tierOf: () => '',
+      })
+      const records = model.records.filter(record => record.listed === true
+        && record.artifact === '' && record.bookId === bookId && record.code === code)
       const rows = []
       const seen = new Set()
       for (const mode of ALL_MODES) {
-        const bucket = Array.isArray(groups[mode]) ? groups[mode] : []
-        for (const row of bucket) {
-          if (row === null || typeof row !== 'object' || typeof row.id !== 'string' || row.id === '') continue
-          if (seen.has(row.id)) continue
-          seen.add(row.id)
+        const bucket = records.filter(record => record.mode === mode)
+        bucket.sort((left, right) => right.updatedAt - left.updatedAt)
+        for (const record of bucket) {
+          if (typeof record.sessionId !== 'string' || record.sessionId === '') continue
+          if (seen.has(record.sessionId)) continue
+          seen.add(record.sessionId)
           rows.push({
-            id: row.id,
+            id: record.sessionId,
             mode,
             modeText: TITLE_MODE[mode] ?? mode,
-            title: typeof row.displayTitle === 'string' && row.displayTitle !== ''
-              ? row.displayTitle
-              : (typeof row.title === 'string' ? row.title : ''),
-            running: row.running === true,
-            updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : 0,
+            title: typeof record.displayTitle === 'string' && record.displayTitle !== ''
+              ? record.displayTitle
+              : (typeof record.title === 'string' ? record.title : ''),
+            running: record.running === true,
+            updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
           })
         }
       }
@@ -304,15 +317,37 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     const CHAPTER_TARGET = { kind: 'reader', name: '' }
 
     /**
+     * This chapter's own PDF as a chat target.
+     * @param {string} bookId - the chapter's book id.
+     * @param {string} code - the chapter code.
+     * @returns {{ bookId: string, code: string, kind: string, name: string }} the target.
+     */
+    function chapterTarget(bookId, code) {
+      return {
+        bookId: typeof bookId === 'string' ? bookId : '',
+        code: typeof code === 'string' ? code : '',
+        kind: CHAPTER_TARGET.kind,
+        name: CHAPTER_TARGET.name,
+      }
+    }
+
+    /**
      * The identity of one chat target.
-     * @param {{ kind: string, name?: string }} target - the target.
-     * @returns {string} `kind|name` ('' for garbage).
+     *
+     * A target belongs to a chapter (P3 spec §4.1), so the owning `bookId` and
+     * `code` are part of the key; switching chapters changes the target, not
+     * the conversation. Missing fields read as '' so the helper stays a pure
+     * function that a unit test can call with a bare shape.
+     * @param {{ bookId?: string, code?: string, kind: string, name?: string }} target - the target.
+     * @returns {string} `bookId|code|kind|name` ('' for garbage).
      */
     function chatTargetKey(target) {
       if (target === null || typeof target !== 'object') return ''
+      const bookId = typeof target.bookId === 'string' ? target.bookId : ''
+      const code = typeof target.code === 'string' ? target.code : ''
       const kind = typeof target.kind === 'string' ? target.kind : ''
       const name = kind === 'note' && typeof target.name === 'string' ? target.name : ''
-      return `${kind}|${name}`
+      return `${bookId}|${code}|${kind}|${name}`
     }
 
     /**
@@ -326,13 +361,19 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * a tab that is not a PDF (`blank`, `chat`) is not a target. The chapter PDF
      * is always present, even while no pane shows it, so the default never
      * disappears; choosing a target only changes what the questions refer to.
+     * Every target carries the chapter it belongs to (`bookId`/`code`), so a
+     * later chapter switch only swaps the target, never the conversation.
      * @param {object|null} chapter - the chapter layout.
      * @param {Array<{ name: string }>} [products] - the chapter's produced PDFs.
-     * @returns {Array<{ kind: string, name: string }>} the targets, chapter PDF first.
+     * @param {string} [bookId] - the chapter's book id.
+     * @param {string} [code] - the chapter code.
+     * @returns {Array<{ bookId: string, code: string, kind: string, name: string }>} the targets, chapter PDF first.
      */
-    function chatTargetsOf(chapter, products) {
-      const targets = [{ kind: CHAPTER_TARGET.kind, name: CHAPTER_TARGET.name }]
-      const seen = new Set([chatTargetKey(CHAPTER_TARGET)])
+    function chatTargetsOf(chapter, products, bookId, code) {
+      const targets = [chapterTarget(bookId, code)]
+      const owner = targets[0].bookId
+      const chapterCode = targets[0].code
+      const seen = new Set([chatTargetKey(targets[0])])
       const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
       for (const pane of panes) {
         if (pane === null || typeof pane !== 'object') continue
@@ -340,8 +381,10 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         for (const tab of tabs) {
           if (tab === null || typeof tab !== 'object') continue
           let target = null
-          if (tab.kind === 'translated') target = { kind: 'translated', name: '' }
-          else if (tab.kind === 'note' && typeof tab.name === 'string' && tab.name !== '') target = { kind: 'note', name: tab.name }
+          if (tab.kind === 'translated') target = { bookId: owner, code: chapterCode, kind: 'translated', name: '' }
+          else if (tab.kind === 'note' && typeof tab.name === 'string' && tab.name !== '') {
+            target = { bookId: owner, code: chapterCode, kind: 'note', name: tab.name }
+          }
           if (target === null) continue
           const key = chatTargetKey(target)
           if (seen.has(key)) continue
@@ -354,7 +397,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       for (const item of produced) {
         if (item === null || typeof item !== 'object') continue
         if (typeof item.name !== 'string' || item.name === '') continue
-        const target = { kind: 'note', name: item.name }
+        const target = { bookId: owner, code: chapterCode, kind: 'note', name: item.name }
         const key = chatTargetKey(target)
         if (seen.has(key)) continue
         seen.add(key)
@@ -478,7 +521,10 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       useT()
       const list = useSessionList()
       const chapter = useChapterLayout(props.bookId, props.code)
-      const targets = useMemo(() => chatTargetsOf(chapter, props.products), [chapter, props.products])
+      const targets = useMemo(
+        () => chatTargetsOf(chapter, props.products, props.bookId, props.code),
+        [chapter, props.products, props.bookId, props.code],
+      )
       const sessions = useMemo(
         () => chapterSessionOptions(list, props.bookId, props.bookTitle, props.code),
         [list, props.bookId, props.bookTitle, props.code],
@@ -490,7 +536,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
       const [picked, setPicked] = useState(emptySlotValues)
       const [drafts, setDrafts] = useState(emptySlotValues)
-      const [targetKey, setTargetKey] = useState(() => chatTargetKey(CHAPTER_TARGET))
+      const [targetKey, setTargetKey] = useState(() => chatTargetKey(chapterTarget(props.bookId, props.code)))
       const [view, setView] = useState(emptyChatView)
       const [face, setFace] = useState(null)
       const [openError, setOpenError] = useState('')

@@ -14,6 +14,10 @@
  *      the product-provenance rules and the legacy listing (archived/subagent/
  *      foreign-workspace) rules.
  *
+ * P3-1b adds one additive field to the adapter: `records` is the model's own
+ * array (and `[]` when the list is not ready). The legacy fields above keep
+ * their values byte for byte; the parity checks below pin that.
+ *
  * Pure Node: `window`/`localStorage` are never touched (`tierOf` is injected).
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -372,6 +376,29 @@ ok('a pending row keeps the legacy shape (no viaLink, no link)',
   pendingRow !== undefined && pendingRow.pending === true
     && !Object.prototype.hasOwnProperty.call(pendingRow, 'viaLink')
     && !Object.prototype.hasOwnProperty.call(pendingRow, 'link'), pendingRow)
+
+// P3-1b: the adapter also hands out the model's Records untouched, so a new UI
+// can read Record fields directly while every legacy field above stays as-is.
+const parityModel = sessionRecords({
+  list,
+  books,
+  targetPath,
+  pending,
+  archivedIds,
+  freshIds,
+  links,
+  isRetained: () => false,
+  tierOf: () => '',
+})
+const identityOf = record => `${record.sessionId}|${record.bookId}|${record.code}|${record.artifact}`
+ok('the adapter exposes the model Records additively',
+  Array.isArray(sessionIndex.records)
+  && sessionIndex.records.length === parityModel.records.length
+  && sessionIndex.records.every(record => record !== null && typeof record === 'object'
+    && typeof record.placement === 'string' && typeof record.listed === 'boolean')
+  && new Set(sessionIndex.records.map(identityOf)).size === new Set(parityModel.records.map(identityOf)).size
+  && [...sessionIndex.records].every(record => parityModel.records.some(other => identityOf(other) === identityOf(record))),
+  sessionIndex.records.map(identityOf))
 ok('the truncated title is counted but still listed through its link',
   sessionIndex.byArtifact.get('书甲|c02|一个被截断得很厉害的产品名')?.extract[0]?.id === 's-truncated')
 ok('archived, subagent and foreign-workspace sessions are not listed',
@@ -391,6 +418,11 @@ const oldNull = legacyBuildSessionIndex(null, books, targetPath, {}, new Set(), 
 const newNull = buildSessionIndex(null, books, targetPath, {}, new Set(), new Set(), {})
 ok('a missing list reads as the legacy empty index', isDeepStrictEqual(describeIndex(oldNull), describeIndex(newNull))
   && newNull.loaded === false)
+ok('a list that is not ready exposes an empty records array',
+  Array.isArray(newLoading.records) && newLoading.records.length === 0
+  && Array.isArray(newNull.records) && newNull.records.length === 0
+  && newLoading.byChapter.size === 0 && newLoading.knownIds.size === 0,
+  { loading: newLoading.records, missing: newNull.records })
 
 /* ------------------------------------------------------- the read model -- */
 

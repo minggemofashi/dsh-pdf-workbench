@@ -149,6 +149,12 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * old `book|code|id` marker — without the product — and lets the first
      * legacy source claim it. Without both rules a product session would list
      * twice, and a title row would turn into a "linked" row.
+     *
+     * The returned `records` is additive: the same array `sessionRecords`
+     * produced, in model source order (title, link, pending, product). New UI
+     * reads it directly; every other field here is the old shape the current UI
+     * still reads, and none of it changes. When the list is not ready there are
+     * no Records, so `records` is `[]`.
      * @param {object | null} list - `SessionListState`.
      * @param {object[]} books - catalog rows.
      * @param {string} targetPath - directory the workbench creates sessions in; empty when unknown.
@@ -156,7 +162,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * @param {Set<string>} archivedIds - archived session ids, hidden like in the sidebar.
      * @param {Set<string>} freshIds - pending ids created during this page visit.
      * @param {Record<string, object[]>} links - extra placements by session id.
-     * @returns {{ byChapter: Map<string, Record<string, object[]>>, byArtifact: Map<string, Record<string, object[]>>, knownIds: Set<string>, unresolved: number, loaded: boolean, pendingCount: number }} the index.
+     * @returns {{ byChapter: Map<string, Record<string, object[]>>, byArtifact: Map<string, Record<string, object[]>>, knownIds: Set<string>, unresolved: number, loaded: boolean, pendingCount: number, records: object[] }} the index; `records` is the additive Record list.
      */
     function buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links) {
       const byChapter = new Map()
@@ -177,7 +183,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
         tierOf: readSessionTier,
       })
       if (model.loaded !== true) {
-        return { byChapter, byArtifact, knownIds, unresolved: 0, loaded: false, pendingCount: 0 }
+        return { byChapter, byArtifact, knownIds, unresolved: 0, loaded: false, pendingCount: 0, records: [] }
       }
       const placed = new Set()
       const marker = (bookId, code, id) => `${bookId}|${code}|${id}`
@@ -239,6 +245,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
         unresolved: model.unresolved,
         loaded: true,
         pendingCount: model.pendingCount,
+        records: model.records,
       }
     }
 
