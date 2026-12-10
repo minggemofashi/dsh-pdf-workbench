@@ -394,12 +394,21 @@ const CHAT_KEYS = {
   chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
   chatRoleUser: ['我', 'You'],
   chatRoleAssistant: ['AI', 'AI'],
+  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，提取 / 答疑 / 习题 / 导读共用。',
+    'This chapter has no shared prefix or OCR yet. Build it once; extract, Q&A, exercise and guide all reuse it.'],
+  chatPrefixReadyNoSession: ['本章前缀已建立，这个模式还没有会话。',
+    'The chapter prefix is ready; this mode has no conversation yet.'],
+  chatPrefixCreate: ['新建前缀与 OCR', 'New prefix and OCR'],
+  chatPrefixBuilding: ['正在建立前缀…', 'Building the prefix…'],
+  chatPrefixRetry: ['重试', 'Retry'],
+  chatPrefixFailed: ['建立前缀失败：{message}', 'Could not build the prefix: {message}'],
+  chatPrefixSession: ['新建{mode}会话', 'New {mode} session'],
 }
 for (const [key, [zhText, enText]] of Object.entries(CHAT_KEYS)) {
   ok(`zh has the visible ${key}`, zh[key] === zhText, zh[key])
   ok(`en has the visible ${key}`, en[key] === enText, en[key])
 }
-for (const key of ['chatOpenFailed', 'chatSendFailed']) {
+for (const key of ['chatOpenFailed', 'chatSendFailed', 'chatPrefixFailed']) {
   ok(`${key} carries the same {message} placeholder in both languages`,
     zh[key].includes('{message}') && en[key].includes('{message}'))
 }
@@ -407,6 +416,15 @@ ok('chatNoSessions carries the mode placeholder in both languages',
   zh.chatNoSessions.includes('{mode}') && en.chatNoSessions.includes('{mode}'))
 ok('chatTargetPrompt carries the target placeholder in both languages',
   zh.chatTargetPrompt.includes('{target}') && en.chatTargetPrompt.includes('{target}'))
+ok('chatPrefixSession carries the mode placeholder in both languages',
+  zh.chatPrefixSession.includes('{mode}') && en.chatPrefixSession.includes('{mode}'))
+ok('the prefix gate keys are short single-line actions',
+  ['chatPrefixCreate', 'chatPrefixBuilding', 'chatPrefixRetry']
+    .every(key => typeof zh[key] === 'string' && zh[key] !== '' && !zh[key].includes('\n')
+      && typeof en[key] === 'string' && en[key] !== '' && !en[key].includes('\n')))
+ok('the ready-no-session copy names the per-mode state in both languages',
+  zh.chatPrefixReadyNoSession.includes('前缀') && zh.chatPrefixReadyNoSession.includes('会话')
+  && en.chatPrefixReadyNoSession.includes('prefix') && en.chatPrefixReadyNoSession.includes('conversation'))
 ok('the empty state reuses sideSessionsEmpty',
   typeof zh.sideSessionsEmpty === 'string' && typeof en.sideSessionsEmpty === 'string')
 
@@ -506,6 +524,53 @@ ok('ensureOcr probes without a jump and requirePrefix throws instead of falling 
   /options !== undefined && \(options\.jump === true \|\| ensureOcr\)/u.test(createText)
   && /if \(requirePrefix === true\) \{[\s\S]{0,320}throw error/u.test(createText))
 
+/* ------------------------------------------------ prefix UI (P3-2c) -- */
+const prefixText = source('features/chat/prefix.js')
+ok('the pane imports the prefix state machine and its hook',
+  /import \{ chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix \} from '\.\/prefix\.js'/u.test(paneText))
+ok('the pane imports the OCR progress line',
+  /import \{ OcrProgressLine \} from '\.\.\/ocr\/progress\.js'/u.test(paneText))
+ok('the pane reads the chapter prefix through the hook and the create verb',
+  /useChatPrefix\(\{[\s\S]{0,280}onCreate: props\.onCreateChatSession/u.test(paneText))
+ok('a created session is picked for its own slot',
+  /onCreated: \(id, mode\) => setPicked\(previous => \(\{ \.\.\.previous, \[mode\]: id \}\)\)/u.test(paneText))
+ok('the placeholder action is derived from phase, building, failure and the slot rows',
+  /prefixAction = typeof props\.bookId === 'string' && props\.bookId !== \u0027\u0027[\s\S]{0,160}chatPrefixAction\(\{[\s\S]{0,220}failure: prefix\.failure,[\s\S]{0,100}hasSession: rows\.length > 0/u.test(paneText))
+ok('the composer is locked through the same action',
+  /const prefixLocked = chatPrefixLocked\(prefixAction\)/u.test(paneText))
+ok('sendDraft refuses to send while the prefix gate is on',
+  /const sendDraft = async \(\) => \{[\s\S]{0,180}if \(prefixLocked\) return/u.test(paneText))
+ok('the fixed placeholder keeps the assistant role and never looks like a user message',
+  /'data-prefix': prefixAction, 'data-role': 'assistant'/u.test(paneText)
+  && /format\('chatRoleAssistant'\)/u.test(paneText))
+ok('the placeholder is rendered only while the gate is on',
+  /prefixAction === 'none' \|\| placeholderText === \u0027\u0027/u.test(paneText))
+ok('a missing/stale prefix shows the one-time cost hint',
+  paneText.includes("format('chatPrefixMissing')") && /format\('prefixWaitHint'\)/u.test(paneText))
+ok('a ready chapter without a session shows the mode hint',
+  paneText.includes("format('chatPrefixReadyNoSession')"))
+ok('a prefix failure uses the build-failed wording and offers 重试',
+  /prefixAction === 'retry'[\s\S]{0,200}format\('chatPrefixFailed'/u.test(paneText)
+  && !/prefixAction === 'retry'[\s\S]{0,200}format\('chatOpenFailed'/u.test(paneText)
+  && paneText.includes("format('chatPrefixRetry')"))
+ok('the OCR line appears only while building a scan',
+  /prefixAction === 'building' && prefix\.status[\s\S]{0,180}scan === true[\s\S]{0,140}h\(OcrProgressLine/u.test(paneText))
+ok('the build button label follows the action and the active slot',
+  paneText.includes("format('chatPrefixCreate')") && paneText.includes("format('chatPrefixBuilding')")
+  && /format\('chatPrefixSession', \{ mode: format\(slotSpec\.labelKey\) \}\)/u.test(paneText))
+ok('the build button stays disabled while building or without a create verb',
+  /disabled: prefix\.building === true \|\| typeof props\.onCreateChatSession !== 'function'/u.test(paneText))
+ok('a retry calls create with the recorded failure kind and the active slot',
+  /prefixAction === 'retry'[\s\S]{0,240}prefix\.failure\.kind[\s\S]{0,160}void prefix\.create\(kind, activeSlot\)/u.test(paneText))
+ok('a failed status read retries the read and never the paid build',
+  /prefix\.failure\.kind === 'status'[\s\S]{0,160}prefix\.reload\(\)[\s\S]{0,340}void prefix\.create\(kind, activeSlot\)/u.test(paneText))
+ok('the loading phase keeps the normal send button instead of a prefix action',
+  /prefixLocked && prefixAction !== 'loading'[\s\S]{0,100}\? prefixButton/u.test(paneText))
+ok('the unlocked composer keeps the sending/running/send branches',
+  /prefixLocked[\s\S]{0,100}\? prefixButton[\s\S]{0,400}chatSending[\s\S]{0,400}chatStop[\s\S]{0,400}chatSend/u.test(paneText))
+ok('the prefix module adds no storage, history write or model turn',
+  !/localStorage\s*\./u.test(prefixText) && !/prompt\s*\(/u.test(prefixText) && !/addEventListener\s*\(/u.test(prefixText))
+
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render
 // with a bare `window` (no `sessionStorage`/`localStorage`) must already show
@@ -538,8 +603,16 @@ if (renderToStaticMarkup !== null) {
       ['mode.extract', 'mode.qa', 'mode.exercise', 'mode.guide'].every(key => html.includes(key)), html.slice(0, 400))
     ok('an empty slot says there is no conversation yet',
       html.includes('chatNoSessions'), html.slice(0, 400))
-    ok('the composer shows the hint and the send button',
-      html.includes('chatInputHint') && html.includes('chatSend'), html.slice(0, 400))
+    // P3-2c: the first paint has no status yet (the effect cannot run in a
+    // server render). Nothing is being built, so the composer shows the normal
+    // (disabled) send button, not a prefix action.
+    ok('the composer shows the hint and the disabled send button before the status resolves',
+      html.includes('chatInputHint') && /disabled=""[^>]*>chatSend/u.test(html)
+      && !html.includes('chatPrefixBuilding') && !html.includes('chatPrefixCreate'), html.slice(0, 600))
+    ok('the gated draft textarea stays editable',
+      /<textarea[^>]*md-settings-input/u.test(html) && !/<textarea[^>]*disabled/u.test(html), html.slice(0, 400))
+    ok('no long placeholder copy is shown while the status is still loading',
+      !html.includes('chatPrefixMissing') && !html.includes('chatPrefixReadyNoSession'), html.slice(0, 400))
     ok('the visible pane shows none of the old diagnostics',
       !html.includes('retain:') && !html.includes('change:') && !html.includes('最近事件'), html.slice(0, 400))
   } finally {

@@ -1673,6 +1673,50 @@
 - 用户可见：无变化——聊天面板的四个模式、会话下拉、参照 PDF 下拉、发送/流式都与之前一样；聊天内部改为从工作台唯一的会话 Record 里取本章列表，并为 2c 准备了「新建前缀会话」的回调。
 - **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：`createSession` 支持「内联建前缀 / 无 jump 也跑 OCR / 前缀失败不回退」三个默认关闭的选项；工作台新增 `createChatSession(bookId, code, mode)`；聊天本章会话列表改读工作台的 `sessionIndex.records`（pending 行会出现）；`createChatSession` 与本片新增的两个 pane prop 目前没有 UI 调用方。
 
+## T-20261210-18 · P3-2c 聊天前缀 UI（占位/按钮/进度/重试 + 四槽）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/chat/prefix.js`：保留 P3-2a 的 `chapterPrefixQuery` / `readChapterPrefix`，新增四个导出——
+    - `chatPrefixPhase(status)`：无 status / 非对象 → `loading`；`status.prefix === 'ready'` → `ready`；其余（missing / stale）→ `prefix`。
+    - `chatPrefixAction({ phase, building, failure, hasSession })`：`building === true` → `building`；`failure` 非 null → `retry`；`phase === 'loading'` → `loading`；`'prefix'` → `prefix`；`'ready'` 且 `hasSession !== true` → `session`；否则 `none`。只有 `none` 可发送。
+    - `chatPrefixLocked(action)`：`action !== 'none'`。
+    - `useChatPrefix({ bookId, code, onCreate, onCreated })`：state `status`（payload|null）/`loading`（初始 true）/`building`/`failure`（null 或 `{kind:'status'|'prefix'|'session', message}`）；`reload()` 读 GET（`book`/`code` 为空时直接 `{prefix:'ready'}` + loading false；否则 `readChapterPrefix(...)` 成功时清 failure + `setStatus`、失败时 `failure{kind:'status'}`——**读失败不是建失败**，重试只重读），带 generation + alive 守卫，`finally` loading false；`useEffect` 依赖 `[bookId, code]` 调 reload；`create(kind, mode)` 用 `busy` ref 单飞，`onCreate` 不是函数直接返回 `''`，先清 failure、置 building，`await onCreate(bookId, code, mode)` 返回非空 sessionId 才 `onCreated(id, mode)` + `await reload()`，抛错 → `setFailure({kind: 'prefix'|'session', message})`，`finally` 复位；返回 id / `''`。不新增 localStorage、不注册事件、不写会话历史、不触发模型回合。
+  - `src/client/features/chat/pane.js`：`ChatPaneBody` 在既有 state/ref 之后调 `useChatPrefix`（`onCreate: props.onCreateChatSession`，`onCreated` 写 `picked[mode]`）；`rows` 之后算 `prefixAction`（`bookId`/`code` 非空才算，否则 `none`）与 `prefixLocked`；`sendDraft` 开头加 `if (prefixLocked) return`（Enter / 旧按钮都无法绕过）。
+    - 消息列表最前加固定 `<li data-prefix=… data-role="assistant">`（`prefixAction === 'none'` 或 loading 无文案时不渲染）：`prefix` → `chatPrefixMissing` + `prefixWaitHint`（一次建立、成本说明）；`session` → `chatPrefixReadyNoSession`；`building` → `chatPrefixBuilding`，且 `status.scan === true` 时其下渲染 `h(OcrProgressLine, { target: { book, code } })`；`retry` → `chatPrefixFailed`（「建立前缀失败：<message>」，带 `prefix.failure.message`；不再复用「打开会话失败」）。
+    - composer：`prefixLocked && prefixAction !== 'loading'` 时不渲染发送/停止，改渲染一个 `md-btn md-btn-small` 操作按钮——label：building → `chatPrefixBuilding`、retry → `chatPrefixRetry`、prefix → `chatPrefixCreate`、session → `chatPrefixSession`（`mode` = 当前槽 `mode.<mode>` 文案）；`disabled` = `prefix.building === true || typeof props.onCreateChatSession !== 'function'`；点击时若 `prefix.failure.kind === 'status'` → `prefix.reload()`（只重读，不建、不花钱），否则 `prefix.create(kind, activeSlot)`（kind = retry ? failure.kind : session ? 'session' : 'prefix'）。**`loading` 不当作建前缀**：走原 sending / running / send 三分支，`face === null` 让发送按钮禁用、文案仍是 `chatSend`，不显示任何前缀占位/动作按钮；未锁定时原三分支逐行保留（仅整体缩进一层）。
+  - `src/client/shared/locale.js`：zh/en 各 +7 键，插在 `chatRoleAssistant` 之后：`chatPrefixMissing` / `chatPrefixReadyNoSession` / `chatPrefixCreate` / `chatPrefixBuilding` / `chatPrefixRetry` / `chatPrefixFailed`（`{message}` 占位符）/ `chatPrefixSession`（`{mode}` 占位符）。只加值，不改层级与其它键。
+  - 新增 `test/chat-prefix.test.mjs`（**37** checks）；`test/chat-pane.test.mjs` 158 → **198** checks（新增 7 键×2 的 locale 断言、P3-2c 静态断言与 render 断言；render 段：status 未到时显示**禁用的普通发送按钮**、不出现建前缀文案/按钮，并新增「textarea 可编辑」「loading 不显示长文案」两条负向断言）。
+- 原因：P3-2a 给了只读状态、P3-2b 给了没有 jump / 不弹全局等待窗 / 失败不回退的 `createChatSession`，但聊天 UI 仍只有一条普通发送路径——空会话里用户看到「本章还没有会话」，没有任何入口建前缀，模型也无从谈起。spec §12.1 拍板：固定消息是 UI 占位（assistant 样式、不进历史、不触发回合），章级前缀与槽级会话分开判，每槽一条分支，四槽共用一次建立，失败锁死 + 重试、不自动回退、不提供主动跳过。
+- 行为（用户可见）：
+  - 打开一个章级没有前缀（或 PDF 重导入后 stale）的章节聊天：消息区第一条是 AI 样式的固定说明「本章还没有共享前缀与 OCR。建立一次后，提取 / 答疑 / 习题 / 导读共用。」+ 旧文案的一次性成本提示；输入框可正常打字，但 Enter 与发送位置变成「新建前缀与 OCR」，发不出去。
+  - 点击后按钮变「正在建立前缀…」并禁用；扫描件章在占位下方出现 OCR 行（沿用 `OcrProgressLine`，900 ms 轮询 `chapter-ocr status`），文本层章没有这一行。成功后 `reload()` 读回 ready，该槽新会话（pending Record）出现并自动选中，占位消失、发送解锁。
+  - 章级前缀已 ready、但当前模式没有会话（例如此前只建过答疑）：占位说「本章前缀已建立，这个模式还没有会话。」，按钮是「新建<模式>会话」；点击复用 base，不重复收前缀 token。四个槽各建一次，共用同一份前缀，每槽一条分支。
+  - 状态 GET 还没返回时：composer 是禁用的普通「发送」按钮（不是「正在建立前缀…」），消息区没有占位；GET 失败才出现占位 +「重试」，且这个重试只重读状态（`failure.kind === 'status'`），不会转去建前缀、不花钱。
+  - 建前缀 / 建会话抛错（Host 失败、网关超时、`createSession` 内的 `requirePrefix` 失败……）：占位变「建立前缀失败：<原因>」，按钮「重试」；失败期间依旧不可发送，不自动回退普通会话，也没有跳过按钮。重试成功后照常解锁。
+  - 前缀 building 期间切到别的槽：四个槽都读同一份 `status`/`building`，按钮同样禁用；草稿按槽各自保留（既有 drafts 逻辑未动）。
+  - 关闭聊天 / 切章：hook 卸载，重开按 GET 重新判；已建好直接 ready（不重复建、不再收前缀费）。
+- 契约影响：**+7 locale 键 × 2**（zh 1494 → 1501 / en 1492 → 1499），`test/arch/snapshot.json` 由 `--write` 更新；`routes=114`、`prefixRoutes=2`、`localStorage=50`、`clientEndpoints=97` 均不变。无新路由、无存储键、无跨包事件、无新 CSS 类；`prefix.js` 只 import 既有 `shared/react` 与 `shared/api`，`pane.js` 新增 `./prefix.js` 与 `../ocr/progress.js` 两条模块边。固定占位不写会话历史、不产生模型回合；`createSession` / `createChatSession` / Host 一行未改。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`Get-ChildItem src\host\*.js, src\host\routes\*.js | ForEach-Object { node --check $_.FullName }` → 0 个失败。
+  - `node test\chat-prefix.test.mjs` → 0（**37**：phase 7、action 10、locked 7、模块表面 13——含既有 query 编码、无 localStorage/事件/`.prompt(`，status 读失败 kind / 读失败不记 prefix·session / 成功清 failure / create 保留 prefix·session，以及 `chatPrefixFailed` 两表存在且带 `{message}`）。
+  - `node test\chat-pane.test.mjs` → 0（**198**，原 158 条覆盖未删；render 段改写/新增见上）。
+  - `node test\chapter-prefix.test.mjs` → 0（36/36）；`session-record` → 0（50）；`client-modules` → 0（9）；`client-build` → 0（16）；`shelf-tree` → 0（68）；`stores` → 0（109）。
+  - `node scripts\arch-snapshot.mjs`（首版改前）→ 1，diff 为 zh/en 各 added 上述键；`--write` → 0（`routes=114 source=modules prefix=2 zh=1501 en=1499 localStorage=50 endpoints=97`）；之后复核不再新增键时直接跑不带 `--write` → 0（零 diff）；本次新增 `chatPrefixFailed` 再 `--write` → 0，复跑 → 0（零 diff）。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node scripts\check-hook-bindings.mjs` → 0（11 hooks / 102 names / 3 panes / 169 props，未变）。
+  - `node scripts\build-client.mjs --out client.js` → 0（1,883,086 → **1,891,340 B**（1847.0 KB），+8,254 B；首版 +7,673、复核修正 +452、文案键 +129）；连跑两次 sha256 一致 `2773D3DB0E066257FF9D62E13C303C2C42C663412EEAE9D6401D6B5A7A0752F8`。
+  - 全套 `test/*.test.mjs` **76** 个文件（新增本片 1 个）：仅 `test\prefix-confirm.test.mjs` 既有 1 红（`the client forwards the token total to the modal`，12 checks / 1 fail，与改动前逐字一致），其余 75 个全 0。
+- 风险 / 未覆盖：
+  - **未真机验证**（`client.js` 需重启 DSH；本片不承诺 HMR）。空会话首屏、点击建立、扫描件 OCR 行、失败重试、四槽各自建会话都留 boss 手测。
+  - **loading 不显示动作按钮**：`status === null` → phase `loading` → composer 是禁用的普通「发送」按钮（`face === null`），不会让人以为已在建；消息区也不渲染占位。状态读取失败（`failure.kind === 'status'`）的「重试」只重读 GET，不建前缀、不计费；只有建前缀/建会话失败（prefix/session）的「重试」才会走 `create`。**边界**：如果有别的入口把 `failure.kind` 写成其它值，重试会按 `prefix` 处理（兜底），目前只有 hook 自己写这三种 kind。
+  - **成功后到 pending Record 进 `props.sessionRecords` 之间**：`create()` 会 `await reload()` 保持 building，但 reload 一返回、若 `rows` 还没更新，动作可能短暂落到 `session`（「新建<模式>会话」）。正常不会重复 POST（`busy` 单飞只在 create 内），极端情况下用户在这个窗口再点会再发一次建分支请求；Host `ensureBranchSession` 对已有分支是复用，不会重复收前缀 token，但可能产生一条多余会话。观察到再收紧。
+  - **stale 章**：PDF 重导入后即使该槽已有旧会话，也按 `prefix` 锁住发送，必须先重建；这是 spec「失败锁死 + 不自动回退」的直接结果，不是漏判。
+  - **OCR 失败不锁发送**：OCR 行显示失败原因，前缀建好后照常解锁（与「OCR 失败/超时只提示」一致）；OCR 行只在前缀 building 且 `scan === true` 时挂载，建好即卸载，不会在会话里继续转。
+  - 状态读取失败与创建失败的 `message` 直接来自 `request()` / 页面抛出的文案（中文）；失败占位统一用新键 `chatPrefixFailed`（「建立前缀失败：{message}」），不再借用「打开会话失败」——语义是建立/新会话，不是打开。
+  - hook 本身在纯 Node 测试里没有 React renderer 可跑，只覆盖纯函数 + 源码表面；交互路径靠 SSR render（初始 loading 分支）与真机手测。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与 `test/arch/snapshot.json` 回退）；纯客户端 UI + locale，无数据/存储迁移、无新存储键、无 Host 改动，旧行为随 revert 直接恢复。
+- 用户可见：聊天空会话里现在可以直接「新建前缀与 OCR」——建立一次后四个模式共用；已有前缀只是没建过该模式时，显示「新建<模式>会话」；建立中显示进度，失败显示原因并可重试，建好前发不出去（但可以正常打字）。
+- **CHANGELOG 草稿**：聊天面板里可以直接新建本章共享前缀与 OCR（扫描件才跑 OCR）；建好后提取 / 答疑 / 习题 / 导读共用同一份前缀，四个模式各自新建会话；建立期间显示进度、失败可重试，建好前不能发送。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -14,6 +14,8 @@
 
 import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
+import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
+import { OcrProgressLine } from '../ocr/progress.js'
 import { ALL_MODES, MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
@@ -533,6 +535,17 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       const mounted = useRef(true)
       const sendingRef = useRef(false)
 
+      // The chapter's shared prefix gates this pane (P3-2c): while it is
+      // unknown, missing or being built the composer shows one placeholder
+      // action instead of send, and the draft stays editable. The placeholder
+      // never enters the conversation and never starts a model turn.
+      const prefix = useChatPrefix({
+        bookId: props.bookId,
+        code: props.code,
+        onCreate: props.onCreateChatSession,
+        onCreated: (id, mode) => setPicked(previous => ({ ...previous, [mode]: id })),
+      })
+
       useEffect(() => {
         mounted.current = true
         return () => { mounted.current = false }
@@ -541,6 +554,19 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       const activeSlot = MODES.includes(slot) ? slot : CHAT_DEFAULT_SLOT
       const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
       const rows = slotSessions[activeSlot] ?? []
+      // One placeholder action for the whole pane. It is `none` only when the
+      // chapter really resolved and either a session exists or the prefix is
+      // ready; every other action keeps send locked (no Enter/button bypass).
+      const prefixAction = typeof props.bookId === 'string' && props.bookId !== ''
+        && typeof props.code === 'string' && props.code !== ''
+        ? chatPrefixAction({
+          phase: chatPrefixPhase(prefix.status),
+          building: prefix.building,
+          failure: prefix.failure,
+          hasSession: rows.length > 0,
+        })
+        : 'none'
+      const prefixLocked = chatPrefixLocked(prefixAction)
       const pickedId = picked[activeSlot] ?? ''
       // The newest session of the slot is the default; an explicit pick wins.
       // Nothing is created here: an empty slot says so instead.
@@ -635,6 +661,9 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 
       /** Send the draft into the retained face; the event stream paints it. */
       const sendDraft = async () => {
+        // The prefix gate is also enforced here: Enter and a stray click on the
+        // old send button must never bypass the placeholder.
+        if (prefixLocked) return
         const session = faceRef.current
         const text = (drafts[activeSlot] ?? '').trim()
         if (text === '' || sendingRef.current === true) return
@@ -740,11 +769,39 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         statusTitle === '' ? null : h('span', { style: MUTED_STYLE, title: statusTitle }, statusTitle),
         statusRunning ? h('span', { style: MUTED_STYLE }, format('running')) : null)
 
+      // The fixed placeholder answers "why can't I send": a missing/stale
+      // prefix (which also explains the one-time cost), a build in progress, a
+      // failure to retry, or a ready chapter whose current slot has no session.
+      // Assistant styling on purpose; it is UI only, never conversation
+      // history and never a model turn.
+      const placeholderText = prefixAction === 'prefix'
+        ? `${format('chatPrefixMissing')}\n${format('prefixWaitHint')}`
+        : prefixAction === 'session'
+          ? format('chatPrefixReadyNoSession')
+          : prefixAction === 'building'
+            ? format('chatPrefixBuilding')
+            : prefixAction === 'retry'
+              ? format('chatPrefixFailed', {
+                message: prefix.failure !== null && prefix.failure !== undefined && prefix.failure.message !== undefined
+                  ? String(prefix.failure.message)
+                  : '',
+              })
+              : ''
+      const prefixMessage = prefixAction === 'none' || placeholderText === ''
+        ? null
+        : h('li', { 'data-prefix': prefixAction, 'data-role': 'assistant', style: ROW_STYLE },
+          h('span', { style: ROLE_STYLE }, format('chatRoleAssistant')),
+          h('span', null, placeholderText),
+          prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
+            ? h(OcrProgressLine, { target: { book: props.bookId, code: props.code } })
+            : null)
+
       const messageList = h('ul', {
         style: LIST_STYLE,
         ref: listRef,
         onScroll: event => { scrolls.current[scrollKey] = event.currentTarget.scrollTop },
       },
+        prefixMessage,
         view.messages.length === 0
           ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
           : view.messages.map(message => h('li', {
@@ -759,6 +816,35 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
             message.streaming === true && message.text !== STREAMING_TEXT
               ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`)
               : null)))
+
+      // While the prefix gate is on, the send/stop slot becomes one build
+      // action: 新建前缀与 OCR / 新建<模式>会话 / 重试 / 正在建立…. The textarea
+      // stays editable, so a draft typed during the build is kept.
+      const prefixButton = h('button', {
+        type: 'button',
+        className: 'md-btn md-btn-small',
+        disabled: prefix.building === true || typeof props.onCreateChatSession !== 'function',
+        onClick: () => {
+          // A failed *status read* retries the read; only a failed build goes
+          // back through the paid create path.
+          if (prefix.failure !== null && prefix.failure !== undefined && prefix.failure.kind === 'status') {
+            void prefix.reload()
+            return
+          }
+          const kind = prefixAction === 'retry'
+            ? (prefix.failure !== null && prefix.failure !== undefined && typeof prefix.failure.kind === 'string'
+              ? prefix.failure.kind
+              : 'prefix')
+            : (prefixAction === 'session' ? 'session' : 'prefix')
+          void prefix.create(kind, activeSlot)
+        },
+      }, prefixAction === 'building'
+        ? format('chatPrefixBuilding')
+        : prefixAction === 'retry'
+          ? format('chatPrefixRetry')
+          : prefixAction === 'session'
+            ? format('chatPrefixSession', { mode: format(slotSpec.labelKey) })
+            : format('chatPrefixCreate'))
 
       const composer = h('div', { style: COMPOSER_STYLE },
         h('textarea', {
@@ -781,24 +867,29 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
           },
         }),
         h('div', { style: BAR_STYLE },
-          sending === true
-            ? h('button', {
-              type: 'button',
-              className: 'md-btn md-btn-small',
-              disabled: true,
-            }, format('chatSending'))
-            : running
+          // `loading` deliberately falls through to the normal send button
+          // (disabled: no session yet) instead of a build action: before the
+          // status answers, nothing is being built and the pane must not say so.
+          prefixLocked && prefixAction !== 'loading'
+            ? prefixButton
+            : sending === true
               ? h('button', {
                 type: 'button',
                 className: 'md-btn md-btn-small',
-                onClick: () => { void stopRun() },
-              }, format('chatStop'))
-              : h('button', {
-                type: 'button',
-                className: 'md-btn md-btn-small',
-                disabled: face === null || draft.trim() === '',
-                onClick: () => { void sendDraft() },
-              }, format('chatSend'))))
+                disabled: true,
+              }, format('chatSending'))
+              : running
+                ? h('button', {
+                  type: 'button',
+                  className: 'md-btn md-btn-small',
+                  onClick: () => { void stopRun() },
+                }, format('chatStop'))
+                : h('button', {
+                  type: 'button',
+                  className: 'md-btn md-btn-small',
+                  disabled: face === null || draft.trim() === '',
+                  onClick: () => { void sendDraft() },
+                }, format('chatSend'))))
 
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
         head,

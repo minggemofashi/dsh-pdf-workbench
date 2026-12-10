@@ -1,0 +1,112 @@
+/**
+ * P3-2c: the chat prefix placeholder state machine and its read/build hook.
+ *
+ *   node test/chat-prefix.test.mjs
+ *
+ * Plain Node. The pure helpers are called directly; the hook is only checked
+ * for its exported surface and for the contract that it adds no storage or
+ * event keys (it is exercised through the pane's render/static checks and the
+ * real UI, where React runs). `readChapterPrefix` itself is covered by
+ * `test/chapter-prefix.test.mjs`.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/chat-prefix
+ */
+import { readFileSync } from 'node:fs'
+
+import {
+  chapterPrefixQuery,
+  chatPrefixAction,
+  chatPrefixLocked,
+  chatPrefixPhase,
+  readChapterPrefix,
+  useChatPrefix,
+} from '../src/client/features/chat/prefix.js'
+import { en, zh } from '../src/client/shared/locale.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/* ---------------------------------------------------------------- phase -- */
+// Before the GET answers the pane knows nothing: it must not offer 新建 yet.
+ok('no status yet is the loading phase', chatPrefixPhase(null) === 'loading', chatPrefixPhase(null))
+ok('an absent status is the loading phase', chatPrefixPhase(undefined) === 'loading')
+ok('garbage is the loading phase', chatPrefixPhase('ready') === 'loading', chatPrefixPhase('ready'))
+ok('a ready manifest is the ready phase', chatPrefixPhase({ prefix: 'ready' }) === 'ready')
+ok('a missing manifest needs the prefix button', chatPrefixPhase({ prefix: 'missing' }) === 'prefix')
+ok('a stale manifest needs the prefix button', chatPrefixPhase({ prefix: 'stale' }) === 'prefix')
+ok('an unrecognised verdict needs the prefix button', chatPrefixPhase({ prefix: 'other' }) === 'prefix')
+
+/* --------------------------------------------------------------- action -- */
+ok('loading keeps the composer locked with a builder',
+  chatPrefixAction({ phase: 'loading', building: false, failure: null, hasSession: false }) === 'loading')
+ok('a missing prefix offers 新建前缀与 OCR',
+  chatPrefixAction({ phase: 'prefix', building: false, failure: null, hasSession: false }) === 'prefix')
+ok('a stale prefix also offers 新建前缀与 OCR',
+  chatPrefixAction({ phase: 'prefix', building: false, failure: null, hasSession: true }) === 'prefix')
+ok('a ready chapter without a session offers 新建<模式>会话',
+  chatPrefixAction({ phase: 'ready', building: false, failure: null, hasSession: false }) === 'session')
+ok('a ready chapter with a session unlocks sending',
+  chatPrefixAction({ phase: 'ready', building: false, failure: null, hasSession: true }) === 'none')
+ok('an in-flight build outranks the phase and a failure',
+  chatPrefixAction({ phase: 'ready', building: true, failure: { kind: 'prefix', message: 'x' }, hasSession: true }) === 'building')
+ok('a recorded failure outranks the phase and shows 重试',
+  chatPrefixAction({ phase: 'ready', building: false, failure: { kind: 'session', message: 'x' }, hasSession: false }) === 'retry')
+ok('a failure never silently falls back to sending',
+  chatPrefixAction({ phase: 'ready', building: false, failure: { kind: 'prefix', message: 'x' }, hasSession: true }) === 'retry')
+ok('an unknown phase is inert rather than sendable',
+  chatPrefixAction({ phase: 'mystery', building: false, failure: null, hasSession: true }) === 'none')
+ok('garbage input is inert', chatPrefixAction(null) === 'none')
+
+/* --------------------------------------------------------------- locked -- */
+ok('none is the only unlocked action', chatPrefixLocked('none') === false)
+for (const action of ['loading', 'prefix', 'building', 'retry', 'session', 'mystery']) {
+  ok(`${action} keeps sending locked`, chatPrefixLocked(action) === true)
+}
+
+/* --------------------------------------------------------------- surface -- */
+const source = readFileSync(new URL('../src/client/features/chat/prefix.js', import.meta.url), 'utf8')
+ok('the module still exports the read helper', typeof readChapterPrefix === 'function'
+  && typeof chapterPrefixQuery === 'function')
+ok('the pane hook is exported as a function', typeof useChatPrefix === 'function')
+ok('the query still encodes and lowercases',
+  chapterPrefixQuery('数学 书', 'C01') === 'chapter-prefix?book=%E6%95%B0%E5%AD%A6%20%E4%B9%A6&code=c01')
+ok('the query still answers for empty values', chapterPrefixQuery('', '') === 'chapter-prefix?book=&code=')
+// The slice forbids new client storage and new cross-package events.
+ok('the prefix module adds no localStorage key', !/localStorage\s*\./u.test(source))
+ok('the prefix module adds no browser event', !/addEventListener\s*\(/u.test(source))
+ok('the prefix module never writes a conversation', !/prompt\s*\(|\.cancel\s*\(/u.test(source))
+
+// The read and the build fail for different reasons and must retry different
+// things: a failed status read must never spend tokens on a prefix.
+const reloadBlock = source.slice(source.indexOf('const reload = useCallback'), source.indexOf('const create = useCallback'))
+ok('a failed status read records the status kind', reloadBlock.includes("kind: 'status'"), reloadBlock)
+ok('a failed status read is not recorded as a build failure',
+  !reloadBlock.includes("kind: 'prefix'") && !reloadBlock.includes("kind: 'session'"))
+ok('a successful status read clears an earlier read failure', reloadBlock.includes('setFailure(null)'))
+ok('the build path keeps the prefix/session kinds',
+  source.slice(source.indexOf('const create = useCallback')).includes("kind === 'session' ? 'session' : 'prefix'"))
+ok('the build-failure copy exists in both locale tables',
+  typeof zh.chatPrefixFailed === 'string' && zh.chatPrefixFailed !== ''
+  && typeof en.chatPrefixFailed === 'string' && en.chatPrefixFailed !== '')
+ok('the build-failure copy keeps the {message} placeholder',
+  zh.chatPrefixFailed.includes('{message}') && en.chatPrefixFailed.includes('{message}'),
+  [zh.chatPrefixFailed, en.chatPrefixFailed])
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`CHAT PREFIX FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('chat prefix ok')
