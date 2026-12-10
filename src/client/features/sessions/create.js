@@ -697,6 +697,12 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           } finally {
             if (waitTimer !== null) window.clearTimeout(waitTimer)
           }
+          // P3-2d: a chat slot shows the new session immediately; the branch has no
+          // title until the first turn, so name it now. A failure is ignored: the
+          // pending record still names it on the first turn.
+          if (inline && sessionId !== '') {
+            try { await renameSession(sessionId, title) } catch { /* pending/first turn names it */ }
+          }
           // Entering the conversation is gated on both jobs: the chapter prefix
           // (new or reused) and — when the user asked for it — the OCR run. The
           // gate is why a cached prefix no longer jumps straight in with OCR

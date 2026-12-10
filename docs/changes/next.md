@@ -1717,6 +1717,31 @@
 - 用户可见：聊天空会话里现在可以直接「新建前缀与 OCR」——建立一次后四个模式共用；已有前缀只是没建过该模式时，显示「新建<模式>会话」；建立中显示进度，失败显示原因并可重试，建好前发不出去（但可以正常打字）。
 - **CHANGELOG 草稿**：聊天面板里可以直接新建本章共享前缀与 OCR（扫描件才跑 OCR）；建好后提取 / 答疑 / 习题 / 导读共用同一份前缀，四个模式各自新建会话；建立期间显示进度、失败可重试，建好前不能发送。
 
+## T-20261210-19 · P3-2d 聊天新会话立即写工作台标题
+
+- 入口（文件 + 函数）：
+  - `src/client/features/sessions/create.js`：`createSession(chapter, mode, options)` 的 inline 分支——在 `ensureSharedBranch` 成功、`sessionId = branchInfo.id` 之后（内层 `catch/finally` 之后），写 `links` 之前新增一段：`if (inline && sessionId !== '') { try { await renameSession(sessionId, title) } catch { /* pending/first turn names it */ } }`。`renameSession` 是本文件已有 import（原先只用于 registerPending 失败回退），未新增依赖。
+  - 新增 `test/chat-create-inline.test.mjs`（**9 checks**，纯 Node 源码断言）。
+  - `client.js` 重建。
+- 原因（boss 手测 P3-2c 反馈）：在「答疑」槽新建的会话（`session-cb612e23-3720-400c-b573-5ef058312b79`，16:37 创建）前缀 + branch 都成功，`pending.json` 里的预期标题是 `[基础物理下 c24] 答疑`，但 **Host 会话本身还没有标题**——`ensureBranchSession` 创建的 branch 不带 title，`createSession` 只在首轮 `turn/start` 才 rename；聊天列表经 link 行显示 Host 默认标题「数学文件拆分稿」，点进去「还没有对话」，看起来像错乱。旧入口也走同一路径，但旧入口有等待弹窗/跳转，用户不会盯着列表；聊天里必须马上显示工作台标题（spec §12.3 的「新会话立刻出现」）。
+- 行为：聊天四槽（`inline:true`）在前缀/分支成功后、写入 link 行之前立即 `renameSession(sessionId, title)`，会话列表随即显示与 pending 记录一致的工作台标题；rename 失败被忽略（`catch` 空），pending 记录仍在首轮兜底命名。非 inline 路径一行未改：不提前命名、350 ms 等待弹窗、入口确认、`jump` 跳转与 `sessionCreated` 全局提示都保持原样；title 算法、pending 记录、link 写入顺序均未动。旧「开始对话」等入口的可见行为不变（它们本来就会在同一流程后进会话）。
+- 契约影响：无——无 locale 键、无 localStorage/存储键、无路由/端点/跨包事件变化（`arch-snapshot` 零 diff：`routes=114 source=modules prefix=2 zh=1501 en=1499 localStorage=50 endpoints=97`）；`chat/pane.js` 仍不直接 rename（分工不变，测试钉住）。额外副作用只有一次客户端 `session/rename` 写（Host 侧记一条 `session/title` 事件），对聊天里新建的每个会话各一次。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`Get-ChildItem src\host\*.js, src\host\routes\*.js | ForEach-Object { node --check $_.FullName }` → 0（83 个文件）。
+  - `node test\chat-create-inline.test.mjs` → 0（**9/9**：三选项仍默认关闭；`inline && sessionId !== ''` 守卫存在且块内有 `renameSession(sessionId, title)`；rename 在 `ensureSharedBranch` 之后、`request('POST','links')` 之前；旧路径保留 `showNotice(format('sessionCreated'`；`create.js` 仍是 settle / 回退 / inline 三处 rename；`chat/pane.js` 不含 `renameSession`；title 模板未变）。
+  - `node test\chat-pane.test.mjs` → 0（198）；`chat-prefix` → 0（37）；`chapter-prefix` → 0（36/36）；`session-record` → 0（50）；`client-modules` → 0（9）；`client-build` → 0（16）；`shelf-tree` → 0（68）；`stores` → 0（109）。
+  - `node scripts\arch-snapshot.mjs` → 0（零 diff，未 `--write`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - 全套 `test/*.test.mjs` **77** 个文件（新增本片 1 个）：**76 个 0 + 1 个既有红** `test\prefix-confirm.test.mjs`（12 checks / 1 fail `the client forwards the token total to the modal`，与改动前逐字一致；本片未碰该文件）。
+  - `node scripts\build-client.mjs --out client.js` → 0（1,891,340 → **1,891,515 B**（1847.2 KB），+175 B）；连跑两次 sha256 一致 `76F9EEBDCA99BBC102A87D348B56E89C9DBEAFC10713F2369837406C161EBE69`。
+- 风险 / 未覆盖：
+  - **未真机验证**（`client.js` 需重启 DSH；本片不承诺 HMR）。boss 手测路径：重启后在「答疑」槽新建会话，列表应立即显示 `[基础物理下 c24] 答疑` 而不是「数学文件拆分稿」。
+  - rename 发生在首轮之前：若 Host 此刻尚未把新 branch 落进会话索引/持久化（极短窗口），rename 可能失败——已按设计忽略，pending 记录仍在首轮兜底命名（排查时看 Host 有无 `session/title` 写失败即可）；不改变任何既有入口。
+  - 多一次写请求：每个聊天新建会话多一次 `session/rename`（一次 `session/title` 事件）；旧入口没有这次额外写。
+  - **P3-4 唯一写入口接管后替换**：等 P3-4 把「会话命名」收敛到唯一写入口时，这段 inline 特判应随之删掉/并入那条入口，不要让两处命名逻辑长期并存。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯客户端 + 测试 + 文档，无数据/存储迁移、无新键。
+- 用户可见：在聊天面板里新建会话后，会话列表立刻显示正确的工作台标题（书名 + 章 + 模式），不再是 Host 的默认标题「数学文件拆分稿」。
+- **CHANGELOG 草稿**：聊天里新建的会话立即显示正确标题，不再先显示「数学文件拆分稿」或「还没有对话」。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
