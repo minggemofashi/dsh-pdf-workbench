@@ -57,8 +57,19 @@ export function createStorageRoutes(context) {
             const runCreate = async () => {
               let list = []
               if (libraries !== undefined && typeof libraries.list === 'function') {
-                const rows = await libraries.list().catch(() => [])
-                list = (Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, name: row.name, libraryDir: row.libraryDir }))
+                // `list()` returns `{ items, activeId }`, not an array; reading it
+                // as one made `list` empty and the package carried no library at
+                // all. Paths travel read-only so `collectBackup` copies artifacts
+                // and `索引.json` from where `libraries.json` says they are.
+                const listed = await libraries.list().catch(() => ({ items: [] }))
+                list = (Array.isArray(listed.items) ? listed.items : []).map(row => ({
+                  id: row.id,
+                  name: row.name,
+                  libraryDir: row.libraryDir,
+                  artifactDir: row.artifactDir,
+                  coverDir: row.coverDir,
+                  indexPath: row.indexPath,
+                }))
               } else {
                 const active = await activeLibrary()
                 list = [{ id: active.id, name: active.name, libraryDir: active.libraryDir }]

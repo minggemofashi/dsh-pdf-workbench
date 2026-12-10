@@ -9,20 +9,24 @@
 
 | 通路 | 覆盖什么 | 代码位置 |
 | --- | --- | --- |
-| 迁移备份（整机搬家） | 会话、`~/.dsh/pdfdesk/` 白名单、**每个库的 `.pdfdesk/`（translation 除外）**、封面 | `src/host/backup.js` 的 `PLUGIN_STATE_FILES` / `collectBackup` |
+| 迁移备份（整机搬家） | 会话、`~/.dsh/pdfdesk/` 白名单、**每个库的 `.pdfdesk/`（translation / cache 除外）**、封面、**`产物/` 下的 `.md` 与 `.pdf`**、库根 `索引.json` | `src/host/backup.js` 的 `PLUGIN_STATE_FILES` / `collectBackup` |
 | 库导出（单库搬运） | `索引.json`、`.pdfdesk/`（translation 除外）、可选 `产物/` | `src/host/library-export.js` 的 `exportLibrary` |
-| 不备份（有意） | 凭据、可重建缓存 | 见下表 |
+| 不备份（有意） | 凭据、可重建缓存、教材 PDF | 见下表 |
 
-**当前覆盖情况**（2026-12-06 核过一遍）：
+**当前覆盖情况**（2026-12-06 核过一遍，2026-12-10 P2.4 补过一遍）：
 
 | 数据 | 位置 | 迁移备份 | 库导出 | 备注 |
 | --- | --- | --- | --- | --- |
-| 标注 / 白纸 / 提问 / 概念 / 附件 / 日记 | `<库>/.pdfdesk/…` | ✓ | ✓ | translation 除外（可重建） |
+| 标注 / 白纸 / 提问 / 概念 / 附件 / 日记 | `<库>/.pdfdesk/…` | ✓ | ✓ | translation 与 cache 除外（可重建） |
 | **产物来由** `products/<书>/<章>.json` | `<库>/.pdfdesk/products/` | ✓ | ✓ | T-20261206-03 加的，随 `.pdfdesk/` 整体复制 |
+| **产物笔记 / PDF** `产物/<书>/<章>/*.md`、`*.pdf` | `<库>/产物/` | ✓ | ✓（可选产物） | T-20261210-04 起进迁移包；迁移包只收 `<书>/<cNN>/` 顶层的 md+PDF，图片 / office / `*.pdf.work` / `_PDF附件` 不进 |
+| **库索引** `索引.json` | `<库>/索引.json` | ✓ | ✓ | T-20261210-04 起进迁移包；扫描可重建，但会丢手改过的名字 |
+| **教材 PDF** `分片/`、`整本/` | `<库>/分片/`、`<库>/整本/` | ✗ | ✗ | **有意**：版权（DEC-0014），任何包都不含 |
 | 阅读位置 / 展开状态 | `state.json` | ✓ | — | 白名单 |
 | 书架 / 链接 / 待办 / 压力 | `shelves.json` / `links.json` / `pending.json` / `pressure.json` | ✓ | — | 白名单 |
 | **排版引擎偏好** | `typeset.json` | ✓ | — | T-20261206-11 补进白名单（此前会丢，迁移后引擎回落默认） |
 | 书库列表 / 画像 | `libraries.json` / `qa-persona.md` | ✓ | — | 白名单 |
+| `.pdfdesk/translation`、`.pdfdesk/cache` | `<库>/.pdfdesk/…` | ✗ | ✗ | **有意**：译文 / 渲染缓存可重建，T-20261210-04 显式跳过 |
 | 最近错误 | `notices.json` | ✗ | ✗ | **有意**：不重要缓存，设置里可清 |
 | API 凭据 | `deepseek.json` | ✗ | ✗ | **有意**：绝不进备份 |
 | 关掉的提示记忆 | 浏览器 `localStorage: pdfdesk:note-closed:*` | ✗ | ✗ | 跟浏览器 profile 走，不跟库走 |

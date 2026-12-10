@@ -11,7 +11,7 @@ import { createWriteStream } from 'node:fs'
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { Writable } from 'node:stream'
 import { promisify } from 'node:util'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 
 import { listZipEntries, pipeZipEntry, readZipEntryBuffer, safeZipName, writeZipFile, ZipError } from './zip.js'
 
@@ -47,9 +47,10 @@ async function copyIfExists(source, target) {
 }
 
 /**
- * Copy one library's `.pdfdesk` without its translation cache: per-page caches
- * are rebuildable and can be large, so a migration package never carries them
- * (they now live inside the library, see DEC-0014 §5).
+ * Copy one library's `.pdfdesk` without its rebuildable caches: per-page
+ * translations and rendered pages can be large and come back on demand, so a
+ * migration package never carries them (translation now lives inside the
+ * library, see DEC-0014 §5; P2.4 keeps `cache/` out for the same reason).
  * @param {string} source - the library's `.pdfdesk` folder.
  * @param {string} target - the staging destination.
  * @returns {Promise<boolean>} whether anything was copied.
@@ -60,7 +61,7 @@ async function copyLibraryData(source, target) {
   await mkdir(target, { recursive: true })
   let copied = false
   for (const name of await readdir(source).catch(() => [])) {
-    if (name === 'translation') continue
+    if (name === 'translation' || name === 'cache') continue
     await cp(join(source, name), join(target, name), { recursive: true, dereference: true })
     copied = true
   }
@@ -68,9 +69,61 @@ async function copyLibraryData(source, target) {
 }
 
 /**
+ * Copy one library's produced notes: `<artifactDir>/<book>/<cNN>/*.md|*.pdf`.
+ *
+ * Only top-level regular files two levels down travel. `*.pdf.work/` (Typst
+ * intermediates), `_PDF附件/` (book-level derived PDFs), images and office
+ * files are build debris or previews rather than the note itself, so they stay
+ * out; book PDFs (`分片/`, `整本/`) are never looked at. A produced PDF whose
+ * note is gone has no `.md` to rebuild from, which is why both formats travel
+ * together (DEC-0014 补充, 2026-12-10).
+ * @param {{ artifactDir?: string, libraryDir: string }} library - the library entry.
+ * @param {string} root - the staging root.
+ * @param {string} id - the library id already made safe for a zip entry.
+ * @returns {Promise<boolean>} whether any note or PDF was copied.
+ */
+async function copyArtifactSources(library, root, id) {
+  const source = typeof library.artifactDir === 'string' && library.artifactDir !== ''
+    ? library.artifactDir
+    : join(library.libraryDir, '产物')
+  const info = await stat(source).catch(() => null)
+  if (info === null || !info.isDirectory()) return false
+  const target = join(root, 'libraries', id, '产物')
+  let copied = false
+  for (const book of await readdir(source, { withFileTypes: true }).catch(() => [])) {
+    if (!book.isDirectory()) continue
+    const bookDir = join(source, book.name)
+    for (const chapter of await readdir(bookDir, { withFileTypes: true }).catch(() => [])) {
+      if (!chapter.isDirectory() || !/^c\d+$/.test(chapter.name)) continue
+      const chapterDir = join(bookDir, chapter.name)
+      for (const entry of await readdir(chapterDir, { withFileTypes: true }).catch(() => [])) {
+        if (entry.isDirectory()) continue
+        const extension = extname(entry.name).toLowerCase()
+        if (extension !== '.md' && extension !== '.pdf') continue
+        const file = join(chapterDir, entry.name)
+        // Follow a linked file; a link to a folder is not a note.
+        const fileInfo = await stat(file).catch(() => null)
+        if (fileInfo === null || !fileInfo.isFile()) continue
+        await mkdir(join(target, book.name, chapter.name), { recursive: true })
+        await cp(file, join(target, book.name, chapter.name, entry.name), { dereference: true })
+        copied = true
+      }
+    }
+  }
+  return copied
+}
+
+/**
  * Copy the selected sources into a staging tree.
- * @param {{ dataDir: string, dshHome?: string, libraries?: object[], include?: object, root?: string }} options - source locations and selection.
- * @returns {Promise<{ root: string, copied: string[], included: object }>} the staging tree.
+ *
+ * `libraryData` carries each library's `.pdfdesk` (minus translation/cache),
+ * covers, the produced notes under `产物/` (`artifacts` lists the ids that had
+ * at least one `.md`/`.pdf`) and the library's `索引.json`. Book PDFs under
+ * `分片/`/`整本/` never enter the tree.
+ * @param {{ dataDir: string, dshHome?: string,
+ *   libraries?: Array<{ id?: string, name?: string, libraryDir: string, artifactDir?: string, coverDir?: string, indexPath?: string }>,
+ *   include?: object, root?: string }} options - source locations and selection.
+ * @returns {Promise<{ root: string, copied: string[], included: { sessions: boolean, workspace: boolean, pluginState: boolean, libraryData: string[], artifacts: string[], settings: boolean, fonts: boolean, projcache: boolean } }>} the staging tree.
  */
 export async function collectBackup(options) {
   const dataDir = options.dataDir
@@ -85,6 +138,7 @@ export async function collectBackup(options) {
     workspace: false,
     pluginState: false,
     libraryData: [],
+    artifacts: [],
     settings: false,
     fonts: false,
     projcache: false,
@@ -123,6 +177,21 @@ export async function collectBackup(options) {
         : join(library.libraryDir, '封面')
       if (await copyIfExists(coverDir, join(root, 'libraries', id, 'covers'))) {
         copied.push(`libraries/${id}/covers`)
+      }
+      // Produced notes are the user's work, not the copyrighted source book:
+      // `.md` plus its `.pdf` travel, while `分片/` and `整本/` are never read.
+      // A PDF-only artifact has no markdown to rebuild from (P2.4, DEC-0014 补充).
+      if (await copyArtifactSources(library, root, id)) {
+        if (!included.artifacts.includes(id)) included.artifacts.push(id)
+        copied.push(`libraries/${id}/产物`)
+      }
+      // The index is rebuildable by a scan, but a scan cannot recover names the
+      // user or a rename action wrote; it is small, so the package carries it.
+      const indexPath = typeof library.indexPath === 'string' && library.indexPath !== ''
+        ? library.indexPath
+        : join(library.libraryDir, '索引.json')
+      if (await copyIfExists(indexPath, join(root, 'libraries', id, '索引.json'))) {
+        copied.push(`libraries/${id}/索引.json`)
       }
     }
   }
@@ -426,6 +495,10 @@ export function destinationOf(name, roots) {
     // Covers are archived under an ASCII folder but restored to the library's
     // `封面/` directory, which is where both the shelf and the studio look.
     if (rest[0] === 'covers') return join(root, '封面', ...rest.slice(1))
+    // Produced notes and the library index go back under the new library root;
+    // `rewriteLibraryRoots` moves `artifactDir`/`indexPath` with the same prefix.
+    if (rest[0] === '产物') return join(root, '产物', ...rest.slice(1))
+    if (rest[0] === '索引.json') return join(root, '索引.json')
     return null
   }
   return null

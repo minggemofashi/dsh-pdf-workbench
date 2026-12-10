@@ -1268,6 +1268,39 @@
 - 用户可见：产物区一行一个产物（md/pdf 合在一起）；分栏里看 PDF 会比以前清楚一些。
 - **CHANGELOG 草稿**：产物列表按产物合并显示（md 与 PDF 同一行）；分栏阅读的 PDF 渲染更清晰。
 
+## T-20261210-04 · P2.4 备份边界：迁移包带上产物 md+PDF 与 索引.json
+
+- 入口（文件 + 函数）：
+  - `src/host/routes/storage.js` 的 `runCreate`（`:57`）：`libraries.list()` 返回 `{ items, activeId }`，原来按数组读导致 `list=[]`；改用 `listed.items`，并把 `id/name/libraryDir/artifactDir/coverDir/indexPath` 只读透传给 `createBackup`。`libraries` 不可用时仍走 `activeLibrary()` 回退。
+  - `src/host/backup.js`：
+    - `collectBackup`（`:128`）的 `included` 新增 `artifacts: []`；同一库循环里调 `copyArtifactSources`、拷库根 `索引.json`。
+    - 新增 `copyArtifactSources`（`:85`）：只遍历 `<artifactDir>/<书>/<cNN>/` 两层，只收顶层 `.md`/`.pdf`（大小写不敏感），`cp(..., { dereference: true })`；图片、office、tex/log、`*.pdf.work/`、`_PDF附件/` 不进。
+    - `copyLibraryData`（`:58`）跳过 `.pdfdesk/cache`（与 `translation` 同理，可重建）。
+    - `destinationOf`（`:480`）新增 `libraries/<id>/产物/...` → `<库根>/产物/...`、`libraries/<id>/索引.json` → `<库根>/索引.json`；其余仍返回 `null`。
+  - `src/client/shared/locale.js` 的 `dataHint`（zh `:1099` / en `:2575`）：文案改为「产物 md+PDF 进、教材 PDF 不进、缓存不进」；只改字符串值，键与层级未动。
+  - 新增 `test/migration-backup.test.mjs`（39 条）：collectBackup 文件树 / destinationOf / createBackup+readBackup 往返 / **importBackup 还原落点** / 路由列表形状回归。
+- 原因：迁移包「不含库数据」的根因是 `list()` 形状读错——`rows` 是 `{ items, activeId }`，`Array.isArray(rows)` 为 false，`collectBackup` 收到空数组，`.pdfdesk`、封面、产物、索引全都不进包。此外 `collectBackup` 本来就没有产物与 `索引.json` 分支，`.pdfdesk/cache` 也一直随 `.pdfdesk` 整体复制。boss 2026-12-10 09:0x 拍板：产物 PDF 是生成的笔记/答案，与教材 PDF 不是一回事；迁移包只排除教材 PDF（`分片/`、`整本/`，DEC-0014 版权理由不变）与可重建缓存。
+- 契约：
+  - 路由/端点不变（`routes=113` / `endpoints=97`）；locale 键结构不变（zh=1475 / en=1473）；localStorage 仍 50；未动 `libraries.js`、`.pdfdesk` sidecar、`索引.json` 结构。
+  - manifest 的 `included` **新增** `artifacts: string[]`（有产物的库 id），additive：旧包没有该字段、旧读者忽略未知字段。
+  - 新包条目 `libraries/<id>/产物/...` 与 `libraries/<id>/索引.json` 由 `destinationOf` 还原；旧包不含这些条目，照旧导入。`.pdfdesk/cache` 只在新打包时跳过；旧包若带 cache 仍按 `.pdfdesk` 映射导入。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（1791.9 → **1792.1 KB**）；`node --check client.js` / `index.js` / `src\host\backup.js` / `src\host\routes\storage.js` → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 source=modules prefix=2 zh=1475 en=1473 localStorage=50 endpoints=97`，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\shelf-tree.test.mjs` → 0（68）；`node test\stores.test.mjs` → 0（109）；`node test\migration-backup.test.mjs` → 0（**39**，含 importBackup 还原落点）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16，shipped client.js 1792.1 KB）；`node test\workspace-split.test.mjs` → 0（124）。
+  - `node test\prefix-confirm.test.mjs` → **1**（既有陈旧断言「the client forwards the token total to the modal」），与本次无关，未改代码/断言。
+  - `node scripts\build-host-ui.mjs` → **0（lead 放行一次）**：`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；本次未改 Host UI / vendor 资源（locale 进的是 `client.js`）。
+- 风险 / 未覆盖：
+  - **真机未验**（重启 DSH 后）：①设置 → 数据打包，manifest `included.artifacts` / `libraryData` 有库；②解压或 `inspect` 能看到 `libraries/<id>/产物/<书>/<cNN>/*.md|*.pdf` 与 `索引.json`，且没有 `分片/`、`整本/`、`*.pdf.work/`、`_PDF附件/`；③导入到新库根后产物与索引落在 `<新库根>/产物`、`<新库根>/索引.json`。
+  - 产物按**标准布局**还原到 `<库根>/产物`、`<库根>/索引.json`；若某库的 `artifactDir`/`indexPath` 是 `libraries.json` 里的自定义路径，包内条目名仍按标准名、还原位置也是标准名——属于已知限制，未在本片处理。
+  - 只收 `<书>/<cNN>/` 顶层 md+PDF；`<书>/_PDF附件/`、`*.pdf.work/`、图片、office、tex/log 有意不进包；不跟随符号链接的**书目录**（章内符号链接文件会 dereference 复制）。
+  - 产物**图片**不进包：若产物 md 引用了同目录图片，换机后从 md 重渲染可能缺图；已生成的产物 PDF 本身在包里，不受影响。
+  - 打包体积会变大（真机 80 个产物 PDF 约 3.48 MB＋md）；`MAX_BACKUP_ENTRY_BYTES`、zip 逻辑、import 循环、`rewriteLibraryRoots` 未动。
+  - `build-host-ui` 已由 lead 放行复核（151713 / 18804 未变）；本次没有改它依赖的 Host UI / vendor 资源（locale 进的是 `client.js`）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无存储迁移；旧包/旧数据照常导入。
+- 用户可见：迁移包现在会带上每个书库 `产物/` 里生成的笔记与 PDF，以及库根 `索引.json`；教材 PDF（`分片/`、`整本/`）仍然不进包，译文/渲染缓存也不进。
+- **CHANGELOG 草稿**：换机迁移包现在包含书库 `产物/` 下生成的笔记与 PDF 和 `索引.json`；教材 PDF 与缓存仍不打包，产物不会因为换机而丢。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

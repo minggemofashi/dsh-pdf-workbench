@@ -42,8 +42,8 @@
 
 ## 4. 与备份、导出、清理的关系
 
-- **迁移包**（`POST /pdfdesk/backup`）：只含会话、工作区登记、插件状态、书库 `.pdfdesk/`、可选字体/设置；**不含 PDF、译文缓存、产物**。
-- **导出书库包**（T-20261126-05，已实现）：`POST /pdfdesk/library-export` 打包 `索引.json` + `.pdfdesk/`（排除 `translation/`）+ 可选 `产物/`，manifest 写 `format: pdfdesk-library-export`、`included.pdf: false`；产物在 `%DSH_HOME%/pdfdesk/backup/library-export-<时间>.zip`，下载走 `/pdfdesk/backup/file`。**不含 PDF**。
+- **迁移包**（`POST /pdfdesk/backup`）：含会话、工作区登记、插件状态、书库 `.pdfdesk/`（`translation/`、`cache/` 除外）、封面、**`产物/` 下的 `.md` 与 `.pdf`** 和库根 **`索引.json`**，可选字体/设置；**不含教材 PDF（`分片/`、`整本/`）**，也不含图片/office 产物、`*.pdf.work/` 与 `_PDF附件/`。
+- **导出书库包**（T-20261126-05，已实现）：`POST /pdfdesk/library-export` 打包 `索引.json` + `.pdfdesk/`（排除 `translation/`）+ 可选 `产物/`，manifest 写 `format: pdfdesk-library-export`、`included.pdf: false`；产物在 `%DSH_HOME%/pdfdesk/backup/library-export-<时间>.zip`，下载走 `/pdfdesk/backup/file`。**不含教材 PDF**（`分片/`、`整本/`）。
 - **用户要带 PDF**：自己压缩 `分片/` 与 `整本/`；因为 PDF 都在书库里，压缩包与导出包能对上。
 - **清理**（T-20261126-06）：只删可重建的缓存/缩略图/中间 PDF；**永不自动删用户 PDF、标注、疑问、产物**。已实现（T-06a，设置 → 数据「存储占用」）：`tmp/` 里过期上传与页导出临时文件、过期导入暂存包、未完成的 `backup/staging-*`；打包文件（`backup/*.zip`）、导入前快照与 `回收站/` 不参与自动清理，只能由用户点「清空回收站」。
 - **设置页只读展示**：设置 → 数据 → 「数据位置」显示书库目录与插件数据目录；「存储占用」显示各区域大小。两者都由 profile 配置（`cordis.patch.yml` 的 `libraryDir` / `dataDir`）决定，**不能在设置里修改**。
