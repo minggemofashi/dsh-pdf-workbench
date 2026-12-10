@@ -65,23 +65,27 @@ ok('the popover honours a disabled row',
   /disabled: row\.disabled === true/.test(artifactsText)
   && /if \(row\.disabled === true\) return/.test(artifactsText), true)
 
-// P2 2.3: the panel is a flat, read-only file list — no session grouping and no
+// P2 2.3: the panel is a flat, read-only product list — one row per product
+// (its md/pdf formats share the row), no session grouping and no
 // artifact-conversation lists; the source conversation lives in the row menu.
-ok('the panel renders one flat file list',
+ok('the panel renders one flat product list',
   /function ChapterFiles\(props\)/.test(artifactsText)
+  && /function productsOf\(items\)/.test(artifactsText)
   && !/function ChapterArtifacts\(props\)/.test(artifactsText), true)
 ok('the old grouping and conversation lists are gone',
   !/groupsBySource/.test(artifactsText)
   && !/SessionGroupMenu/.test(artifactsText)
   && !/md-product-group/.test(artifactsText)
   && !/artifactSessions/.test(artifactsText), true)
-ok('a file row opens through the page action',
-  /props\.onOpen\(file\)/.test(artifactsText)
-  && /className: 'md-product-head'/.test(artifactsText), true)
+ok('a product row opens its primary file',
+  /products\.map\(product =>/.test(artifactsText)
+  && /props\.onOpen\(product\.primary\)/.test(artifactsText)
+  && /className: 'md-product-formats'/.test(artifactsText), true)
 const openCount = (localeText.match(/^\s{6}artifactSourceOpen:/gmu) ?? []).length
 ok('both locale tables carry the open label', openCount === 2, openCount)
-const filesCount = (localeText.match(/^\s{6}artifactFilesCount:/gmu) ?? []).length
-ok('both locale tables carry the file count', filesCount === 2, filesCount)
+const productsCount = (localeText.match(/^\s{6}artifactProductsCount:/gmu) ?? []).length
+ok('both locale tables carry the product/file count', productsCount === 2
+  && !/artifactFilesCount/.test(localeText), productsCount)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

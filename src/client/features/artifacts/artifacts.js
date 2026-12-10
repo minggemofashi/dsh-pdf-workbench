@@ -33,6 +33,43 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return String(name === null || name === undefined ? '' : name).replace(/\.[^.]+$/u, '')
     }
 
+    /** Display rank inside one product: Markdown first, then PDF, then anything else. */
+    function productRank(kind) {
+      if (kind === 'text') return 0
+      if (kind === 'pdf') return 1
+      return 2
+    }
+
+    /**
+     * The files of one chapter, folded into products (P2 2.3, boss 2026-12-10):
+     * `<stem>.md` and `<stem>.pdf` are one row with two format badges, so the
+     * list stays short. The row opens its PDF (or Markdown when there is none).
+     * @param {object[]} items - `{ name, kind, size, mtime }` rows from the Host.
+     * @returns {object[]} one row per product, with its files sorted.
+     */
+    function productsOf(items) {
+      const byStem = new Map()
+      for (const item of Array.isArray(items) ? items : []) {
+        if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
+        const stem = productStem(item.name)
+        if (stem === '') continue
+        const product = byStem.get(stem) ?? { stem, files: [] }
+        product.files.push(item)
+        byStem.set(stem, product)
+      }
+      const products = [...byStem.values()]
+      for (const product of products) {
+        product.files.sort((left, right) => productRank(left.kind) - productRank(right.kind) || left.name.localeCompare(right.name))
+        product.primary = product.files.find(file => file.kind === 'pdf')
+          ?? product.files.find(file => file.kind === 'text')
+          ?? product.files[0]
+        product.markdown = product.files.find(file => /\.md$/i.test(file.name)) ?? null
+        product.mtime = product.files.reduce((max, file) => Math.max(max, Number(file.mtime) || 0), 0)
+        product.size = product.files.reduce((sum, file) => sum + (Number(file.size) || 0), 0)
+      }
+      return products
+    }
+
     /**
      * Whether a product's provenance names a conversation this browser can open
      * (P2 2.2b). `source` is the flat provenance row the artifacts route sends
@@ -192,17 +229,16 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const truncated = state !== undefined && state.truncated === true
       // Long chapters get a lot of files; the list starts folded.
       const [collapsed, setCollapsed] = useState(true)
-      const stems = [...new Set(items
-        .filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string')
-        .map(item => productStem(item.name))
-        .filter(stem => stem !== ''))]
+      // One row per product: `<stem>.md` and `<stem>.pdf` share a row (boss
+      // 2026-12-10: a file-per-row list was too long).
+      const products = productsOf(items)
       // Old products have no provenance row; their sessions still hold the tool
       // call that wrote the file. Ask the Host to trace them once per set of
       // unrecorded products, then the listing reloads with real provenance (the
       // source conversation 2.2b can open).
       useEffect(() => {
         if (phase !== 'ready' || typeof props.onTraceProducts !== 'function') return
-        const missing = stems.filter(stem => records[stem] === undefined).sort()
+        const missing = products.filter(product => records[product.stem] === undefined).map(product => product.stem).sort()
         if (missing.length === 0) return
         const key = `${props.bookId}|${props.code}`
         const signature = missing.join('|')
@@ -211,24 +247,24 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         if (ids.length === 0) return
         tracedSignatures.set(key, signature)
         props.onTraceProducts(props.chapter, ids)
-      }, [phase, stems, records, props.sessionIndex, props.bookId, props.code, props.chapter, props.onTraceProducts])
+      }, [phase, products, records, props.sessionIndex, props.bookId, props.code, props.chapter, props.onTraceProducts])
       const rowKey = file => `${props.bookId}|${props.code}|${file.name}`
       const renderMarkdown = file => {
         if (props.canRender === true && typeof props.onRender === 'function') props.onRender(file, props.code)
         else if (typeof props.onEnvRequired === 'function') props.onEnvRequired('render')
       }
       const canDelete = file => file.kind === 'pdf' || props.allowNonPdfDelete === true || /_export\.annots\.json$/i.test(file.name)
-      /** One file's "more" rows: disk verbs, the source conversation, delete. */
-      const menuFor = file => {
+      /** One product's "more" rows: disk verbs, the source conversation, delete. */
+      const menuFor = product => {
         const rows = []
         if (typeof props.onReveal === 'function') {
-          rows.push({ id: 'reveal', label: format('revealAction'), run: () => props.onReveal(file, props.code) })
+          rows.push({ id: 'reveal', label: format('revealAction'), run: () => props.onReveal(product.primary, props.code) })
         }
-        if (/\.md$/i.test(file.name)) {
-          if (typeof props.onRender === 'function') rows.push({ id: 'render', label: format('renderAction'), run: () => renderMarkdown(file) })
-          if (typeof props.onPrint === 'function') rows.push({ id: 'print', label: format('printAction'), run: () => props.onPrint(file, props.code) })
+        if (product.markdown !== null) {
+          if (typeof props.onRender === 'function') rows.push({ id: 'render', label: format('renderAction'), run: () => renderMarkdown(product.markdown) })
+          if (typeof props.onPrint === 'function') rows.push({ id: 'print', label: format('printAction'), run: () => props.onPrint(product.markdown, props.code) })
         }
-        const source = sourceSessionState(records[productStem(file.name)], props.sessionIndex)
+        const source = sourceSessionState(records[product.stem], props.sessionIndex)
         if (source.sessionId !== '') {
           if (rows.length > 0) rows.push({ id: 'sep-source', separator: true })
           rows.push({
@@ -240,13 +276,16 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
             },
           })
         }
-        if (canDelete(file) && typeof props.onTrashArtifact === 'function') {
+        const deletable = product.files.filter(canDelete)
+        if (deletable.length > 0 && typeof props.onTrashArtifact === 'function') {
           if (rows.length > 0) rows.push({ id: 'sep-trash', separator: true })
-          rows.push({
-            id: `trash-${file.name}`,
-            label: `${format('trashAction')} ${artifactBadge(file)}`,
-            run: () => props.onTrashArtifact(file, props.code),
-          })
+          for (const file of deletable) {
+            rows.push({
+              id: `trash-${file.name}`,
+              label: `${format('trashAction')} ${artifactBadge(file)}`,
+              run: () => props.onTrashArtifact(file, props.code),
+            })
+          }
         }
         return rows
       }
@@ -280,38 +319,40 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           h('span', { className: 'md-artifacts-hint' }, format('artifactsScope'))
         )
       } else {
-        body = h('ul', { className: 'md-product-list' }, items.map(file => {
-          const rows = menuFor(file)
+        body = h('ul', { className: 'md-product-list' }, products.map(product => {
+          const rows = menuFor(product)
           return h('li', {
-            key: file.name,
+            key: product.stem,
             className: 'md-product',
-            ref: node => props.registerRef(rowKey(file), node),
+            ref: node => {
+              // One row serves every format: the page's focus refs are per file.
+              for (const file of product.files) props.registerRef(rowKey(file), node)
+            },
           },
             h('div', { className: 'md-product-head' },
-              h('span', { className: 'md-product-formats' },
-                h('button', {
-                  key: file.name,
-                  type: 'button',
-                  className: 'md-file-kind md-product-badge',
-                  'data-kind': file.kind,
-                  title: `${file.name} · ${formatSize(file.size)}`,
-                  onClick: event => {
-                    event.stopPropagation()
-                    props.onOpen(file)
-                  },
-                }, artifactBadge(file))),
+              h('span', { className: 'md-product-formats' }, product.files.map(file => h('button', {
+                key: file.name,
+                type: 'button',
+                className: 'md-file-kind md-product-badge',
+                'data-kind': file.kind,
+                title: `${file.name} · ${formatSize(file.size)}`,
+                onClick: event => {
+                  event.stopPropagation()
+                  props.onOpen(file)
+                },
+              }, artifactBadge(file)))),
               h('button', {
                 type: 'button',
                 className: 'md-product-name',
-                title: file.name,
-                onClick: () => props.onOpen(file),
-              }, file.name),
-              h('span', { className: 'md-product-meta', 'aria-hidden': true }, [formatSize(file.size), formatDate(file.mtime)].filter(Boolean).join(' · ')),
+                title: product.primary.name,
+                onClick: () => props.onOpen(product.primary),
+              }, product.stem),
+              h('span', { className: 'md-product-meta', 'aria-hidden': true }, [formatSize(product.size), formatDate(product.mtime)].filter(Boolean).join(' · ')),
               h(KitButton, {
                 type: 'button',
                 className: 'md-btn md-btn-small md-product-open',
                 title: format('artifactOpen'),
-                onClick: () => props.onOpen(file),
+                onClick: () => props.onOpen(product.primary),
               }, format('artifactOpen')),
               rows.length === 0 ? null : h(ProductMoreMenu, { rows })
             ))
@@ -329,7 +370,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
             onClick: () => setCollapsed(value => !value),
           }, collapsed ? format('artifactsExpand') : format('artifactsCollapse')),
           phase === 'ready' && items.length > 0 && !truncated
-            ? h('span', { className: 'md-session-count' }, format('artifactFilesCount', { n: items.length }))
+            ? h('span', { className: 'md-session-count' }, format('artifactProductsCount', { products: products.length, files: items.length }))
             : null,
           phase === 'ready' && truncated
             ? h('span', { className: 'md-session-count' }, format('filesTruncated', { n: items.length }))

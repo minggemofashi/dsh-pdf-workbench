@@ -17,6 +17,29 @@ import { createPaintQueue } from './paint-queue.js'
     const pagePaintQueue = createPaintQueue()
 
     /**
+     * The canvas density (canvas pixels per CSS pixel) for one page paint.
+     *
+     * Small pages are rendered at 2× whatever the screen asks for: a split pane
+     * at fit width rasterises its glyphs at a handful of pixels, which reads as
+     * blurry next to DOM text on a 100%-scale display (boss 2026-12-10: the
+     * split pane looked soft until zoomed). The browser downscales the denser
+     * bitmap, the same way a hidpi screen gets its sharpness for free. The
+     * 8000 px cap keeps a huge zoom from allocating a giant canvas.
+     * @param {number} scale - the page's zoom.
+     * @param {number} native - `window.devicePixelRatio`, already clamped to 1..2.
+     * @param {number} width - the page's viewport width in CSS px.
+     * @param {number} height - the page's viewport height in CSS px.
+     * @returns {number} the density to paint at.
+     */
+    function paintDensity(scale, native, width, height) {
+      const fallback = Math.min(2, Math.max(1, native))
+      let dpr = scale < 1.25 ? 2 : fallback
+      if (width * dpr > 8000 || height * dpr > 8000) dpr = fallback
+      if (width * dpr > 8000 || height * dpr > 8000) dpr = 1
+      return dpr
+    }
+
+    /**
      * Paint one page into a canvas; shared by single and continuous mode so the
      * DPR/canvas-size rules live in one place during the viewer rewrite.
      * @param {object} page - pdf.js page.
@@ -26,8 +49,7 @@ import { createPaintQueue } from './paint-queue.js'
      */
     function paintPageCanvas(page, node, scale) {
       const viewport = page.getViewport({ scale })
-      let dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
-      if (viewport.width * dpr > 8000 || viewport.height * dpr > 8000) dpr = 1
+      const dpr = paintDensity(scale, window.devicePixelRatio || 1, viewport.width, viewport.height)
       node.width = Math.max(1, Math.floor(viewport.width * dpr))
       node.height = Math.max(1, Math.floor(viewport.height * dpr))
       node.style.width = `${Math.floor(viewport.width)}px`
@@ -234,6 +256,7 @@ import { createPaintQueue } from './paint-queue.js'
     }
 
 export {
+  paintDensity,
   paintPageCanvas,
   pageHeightCache,
   ReaderPage,

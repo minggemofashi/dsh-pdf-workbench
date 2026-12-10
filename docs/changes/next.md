@@ -1244,6 +1244,30 @@
 - 用户可见：产物区变成一列文件；点产物 PDF 会直接和本章 PDF 并排出现在分栏里；删掉产物后，它开着的页签会跟着关掉。
 - **CHANGELOG 草稿**：产物区改为文件列表；产物 PDF 直接打开到分栏；删除产物会关闭它的页签。
 
+## T-20261210-03 · 产物列表 md/PDF 合并回一行 + 分栏小页 2× 渲染（boss 08:2x 反馈）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/artifacts/artifacts.js`：恢复 `productRank`/`productsOf`；`ChapterFiles` 改回**一行一个产物**（`<stem>.md`/`<stem>.pdf`/图片共用一行，格式徽标并排），点行打开 primary（有 PDF 开 PDF，否则 md），行内 `⋯` 菜单按产物给 打开所在文件夹 / 渲染 / 打印 / 打开来源会话 / **按格式删除**；标题栏计数回到 `artifactProductsCount`（N 个产物 · M 个文件）。
+  - `src/client/shared/locale.js`：撤回昨天新增的 `artifactFilesCount`（键 -1×2，zh 1476→**1475**、en 1474→**1473**）。
+  - `src/client/features/reader/page.js`：新增 `paintDensity(scale, native, width, height)`——`scale < 1.25` 的小页按 **2× 密度**渲染（原生 DPR 上限 2），`8000px` 上限两级兜底；`paintPageCanvas` 改用它。
+  - 测试：`test/artifact-source-session.test.mjs` 改为校验产物行（md/pdf 合并、primary 打开、无 `artifactFilesCount`）；新增 `test/paint-density.test.mjs` 10 条。
+- 原因：boss 2026-12-10 08:2x 两条反馈——①文件一行一个太多，md/PDF 应合并成一行；②分栏 PDF 看着模糊、放大后又好了。后者是页面被缩小后按 1× 屏幕密度栅格化，字形只剩几个像素；改为小页 2× 超采样、由浏览器降采样，和 hidpi 屏同密度。
+- 行为：
+  - 产物区行数减半：一个产物一行，多个格式用徽标并排，删除仍按格式分开。
+  - 分栏 pane / 缩小阅读器的 PDF 更清晰（画布像素约 ×4）；页面切换与连续模式的内存占用相应上升（有 8000px 上限保护）。
+- 契约：locale 回到 **1475 / 1473**（新增的 `artifactFilesCount` 已撤回）；localStorage 键仍 50；路由/端点不变。`paintDensity` 是客户端内部函数（导出供测试）。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `paint-density` → 0（**10**）；`artifact-source-session` → 0（**15**）；`workspace-split` → 0（**124**）。
+  - 全套 **71** 个 `test/*.test.mjs`：只有 `prefix-confirm.test.mjs` 红（既有陈旧断言）。
+  - `build-client` → 0（1790.3 → **1791.9 KB**）；`node --check client.js` → 0；`client-build` 16、`client-modules` 9；`arch-snapshot` → 0（`113/1475/1473/50/97`）；`check-routes`/`check-keys`/`check-deps`/`host-test` 0；`build-host-ui` 151713/18804 未变（EPERM 放行一次）。
+- 风险 / 未覆盖：
+  - **真机未验**：①产物列表是否回到一行一个产物；②分栏 PDF 是否变清晰（如果仍模糊，下一步考虑分栏默认 zoom 下限或只对单页模式加密度）；③连续模式翻页速度与内存（画布约 4× 像素；低配机器如果卡，可把阈值从 1.25 降到 1.0 或只用于单页模式）。
+  - 2× 密度只在 `scale < 1.25` 生效；放大到 1.25 以上回到原生密度（文字本身已大）。
+  - `productsOf` 的 primary 规则沿用旧逻辑：PDF 优先，其次 Markdown。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与快照）；无存储变化。
+- 用户可见：产物区一行一个产物（md/pdf 合在一起）；分栏里看 PDF 会比以前清楚一些。
+- **CHANGELOG 草稿**：产物列表按产物合并显示（md 与 PDF 同一行）；分栏阅读的 PDF 渲染更清晰。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
