@@ -8,12 +8,15 @@
  *
  * Placement sources, highest first: an explicit `links.json` placement, the
  * created-but-unsent `pending.json` intent, the title (`[book cNN] mode`), and
- * finally the product provenance, which only fills the product and the chapter
- * and never competes for book/code. A link that repeats what the title already
- * says is not a conflict: the title established that Record and keeps it, which
- * is exactly the row the legacy index shows (`viaLink: false`). `placement`
- * names the source that established the Record; it is a debugging aid and takes
- * no part in record identity.
+ * finally the product provenance, which never competes for book/code: it only
+ * fills the product of a Record the earlier sources already placed (P3-1c).
+ * A session known only from provenance still gets a Record, but that Record is
+ * never listed — it is the "the source is gone" evidence, not a placement. A
+ * link that repeats what the title already says is not a conflict: the title
+ * established that Record and keeps it, which is exactly the row the legacy
+ * index shows (`viaLink: false`). `placement` names the source that
+ * established the Record; it is a debugging aid and takes no part in record
+ * identity.
  *
  * `buildSessionIndex` in `./index.js` is the legacy adapter: it folds these
  * Records back into the old `byChapter` / `byArtifact` shape, keeping the old
@@ -92,8 +95,9 @@ import { parseSessionTitle } from './state.js'
      *
      * Read priority: an explicit link beats the pending intent, the pending
      * intent beats the title, and the title beats product provenance. Provenance
-     * only adds the product (and the chapter for a provenance-only session); it
-     * never overrides a book/code the first three sources decided.
+     * only fills the product of a Record the first three sources placed; a
+     * session known only from provenance gets an unlisted Record and never
+     * overrides a book/code the first three sources decided.
      * @param {object} [input] - the sources.
      * @param {object | null} [input.list] - `SessionListState`; a non-ready list reads as empty.
      * @param {object[]} [input.books] - catalog rows (`id`, `title`, `chapters`).
@@ -381,15 +385,11 @@ import { parseSessionTitle } from './state.js'
         const key = recordKey(sessionId, book.id, chapter.code, artifact)
         if (byIdentity.has(key)) continue
         const summary = list.byId[sessionId]
-        // A provenance-only Record still records where the session worked, but
-        // it must not list when the session is archived, was a subagent, or
-        // belongs to another workspace (P3 spec §2.1: the Record is "the source
-        // is gone" evidence). Unlike the link branch — which keeps the legacy
-        // cwd asymmetry — provenance filters all three: it describes history,
-        // not a placement the workbench wrote.
-        const hidden = archived.has(sessionId)
-          || (summary !== undefined && summary.origin === 'subagent')
-          || (summary !== undefined && outsideWorkspace(summary))
+        // P3-1c (boss): a provenance-only Record never lists. It is kept as the
+        // "the source is gone" evidence (P3 spec §2.1) — not in a chapter or
+        // product list, and not in `knownIds` — whatever its archive / origin /
+        // workspace state is. Unlike the link branch, provenance describes
+        // history, not a placement the workbench wrote.
         const mode = ALL_MODES.includes(row.mode)
           ? row.mode
           : parsed !== null && parsed.mode !== null ? parsed.mode : 'general'
@@ -416,7 +416,7 @@ import { parseSessionTitle } from './state.js'
           bookTitle: book.title,
           chapterTitle: chapter.title ?? '',
           placement: 'product',
-          listed: !hidden,
+          listed: false,
           pending: false,
           viaLink: false,
         })

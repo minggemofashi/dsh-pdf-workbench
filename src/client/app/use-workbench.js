@@ -6,7 +6,7 @@
  */
 
 import { BookSheet } from '../features/env/diagnostics.js'
-import { buildSessionIndex, sameDirectory } from '../features/sessions/index.js'
+import { buildSessionIndex, productProvenance, sameDirectory } from '../features/sessions/index.js'
 import { ENDPOINT, errorText, request } from '../shared/api.js'
 import { format, useT } from '../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../shared/react.js'
@@ -676,6 +676,9 @@ import { setSettingsHandler } from './settings-request.js'
         archivedIds,
         freshPending.current,
         links,
+        // Provenance only fills the product of a Record the other sources
+        // already placed; it never puts a file-only session into a list.
+        productProvenance(artifacts),
       )
       const sessionAvailable = sessionService() !== null
 

@@ -18,11 +18,17 @@
  * array (and `[]` when the list is not ready). The legacy fields above keep
  * their values byte for byte; the parity checks below pin that.
  *
+ * P3-1c wires the product provenance in: `buildSessionIndex` takes the rows
+ * `productProvenance` flattens out of the artifacts state, provenance may only
+ * fill the product of an already-placed Record, and a provenance-only Record is
+ * never listed. The artifacts route still sends the flat legacy provenance row
+ * (not a `ProductRecord`), so `productProvenance` accepts both shapes.
+ *
  * Pure Node: `window`/`localStorage` are never touched (`tierOf` is injected).
  */
 import { isDeepStrictEqual } from 'node:util'
 
-import { buildSessionIndex, sameDirectory as exportedSameDirectory } from '../src/client/features/sessions/index.js'
+import { buildSessionIndex, productProvenance, sameDirectory as exportedSameDirectory } from '../src/client/features/sessions/index.js'
 import { sessionRecords } from '../src/client/features/sessions/record.js'
 import { parseSessionTitle } from '../src/client/features/sessions/state.js'
 import { ALL_MODES } from '../src/client/shared/session-modes.js'
@@ -406,6 +412,11 @@ ok('archived, subagent and foreign-workspace sessions are not listed',
 ok('a foreign-workspace session still lists through its link',
   sessionIndex.knownIds.has('s-cwd-link')
     && chapter.extract.some(row => row.id === 's-cwd-link' && row.viaLink === true))
+// P3-1c: provenance is passed only when the workbench has read a chapter's
+// products, so a caller that omits it (the old signature) sees no product row.
+ok('without provenance the index never produces a product-placed Record',
+  sessionIndex.records.every(record => record.placement !== 'product'),
+  sessionIndex.records.map(record => record.placement))
 
 const loadingList = { phase: 'loading', ids: [], byId: {} }
 const oldLoading = legacyBuildSessionIndex(loadingList, books, targetPath, pending, archivedIds, freshIds, links)
@@ -529,13 +540,13 @@ const keepProductModel = modelOf({
 ok('provenance does not replace an artifact another source already placed',
   keepProductModel.records.length === 1 && keepProductModel.records[0].artifact === '产物甲', keepProductModel.records[0])
 
-const provenanceModel = modelOf({
+const provenanceTable = modelOf({
   books: oneBook,
   products: [{ sessionId: 'gone', bookId: '书甲', code: 'c02', artifact: '产物丙', title: '[书甲 c02] 产物丙 · 导读', mode: 'guide', updatedAt: 77 }],
 })
-const provenanceRecord = provenanceModel.records[0]
-ok('provenance alone makes a listed product Record',
-  provenanceModel.records.length === 1 && provenanceRecord.placement === 'product' && provenanceRecord.listed === true
+const provenanceRecord = provenanceTable.records[0]
+ok('provenance alone makes an unlisted product Record (P3-1c)',
+  provenanceTable.records.length === 1 && provenanceRecord.placement === 'product' && provenanceRecord.listed === false
     && provenanceRecord.bookId === '书甲' && provenanceRecord.code === 'c02' && provenanceRecord.artifact === '产物丙'
     && provenanceRecord.mode === 'guide' && provenanceRecord.updatedAt === 77, provenanceRecord)
 
@@ -543,9 +554,10 @@ const provenanceNoSegment = modelOf({
   books: oneBook,
   products: [{ sessionId: 'gone', bookId: '书甲', code: 'c01', artifact: '', title: '新会话', mode: 'extract' }],
 })
-ok('a provenance-only row with no product segment still records its chapter',
+ok('a provenance-only row with no product segment still records its chapter, unlisted',
   provenanceNoSegment.records.length === 1 && provenanceNoSegment.records[0].placement === 'product'
-    && provenanceNoSegment.records[0].artifact === '' && provenanceNoSegment.records[0].mode === 'extract',
+    && provenanceNoSegment.records[0].artifact === '' && provenanceNoSegment.records[0].mode === 'extract'
+    && provenanceNoSegment.records[0].listed === false,
   provenanceNoSegment.records[0])
 
 const archivedProvenance = modelOf({
@@ -554,6 +566,7 @@ const archivedProvenance = modelOf({
   archivedIds: new Set(['gone']),
   products: [{ sessionId: 'gone', bookId: '书甲', code: 'c02', artifact: '产物丙', title: '[书甲 c02] 产物丙 · 导读', mode: 'guide' }],
 })
+// P3-1c makes this unconditional: archive is no longer the reason it is hidden.
 ok('an archived provenance-only Record still exists, but is not listed',
   archivedProvenance.records.length === 1 && archivedProvenance.records[0].placement === 'product'
     && archivedProvenance.records[0].listed === false, archivedProvenance.records)
@@ -573,6 +586,132 @@ const hiddenProvenance = modelOf({
 ok('subagent and foreign-workspace provenance-only Records are not listed either',
   hiddenProvenance.records.length === 2 && hiddenProvenance.records.every(record => record.listed === false),
   hiddenProvenance.records)
+
+// P3-1c: `productProvenance` is the only bridge from the artifacts state to
+// the rows above — ready chapters only, sourced products only. A product row is
+// either the flat legacy row the artifacts route sends today
+// (`sessionId` / `title` / `mode`) or a `ProductRecord` whose fields sit under
+// `source`; the chapter comes from the row when it says one and from the map
+// key otherwise.
+const provenanceRows = productProvenance({
+  '书甲|c01': {
+    phase: 'ready',
+    products: {
+      产物乙: {
+        stem: '产物乙',
+        book: '书甲',
+        code: 'c01',
+        title: '[书甲 c01] 产物乙 · 答疑',
+        updatedAt: 9,
+        source: { sessionId: 's1', mode: 'qa' },
+      },
+      无来源: { stem: '无来源', book: '书甲', code: 'c01', title: '', updatedAt: 8, source: { sessionId: '', mode: '' } },
+      坏记录: null,
+    },
+  },
+  '书甲|c02': {
+    phase: 'loading',
+    products: { 载入中: { stem: '载入中', title: '', source: { sessionId: 's2', mode: 'qa' } } },
+  },
+  // The shape the route actually sends today (readProducts in the Host store).
+  '书甲|c03': {
+    phase: 'ready',
+    products: {
+      产物戊: { sessionId: 's4', title: '[书甲 c03] 产物戊 · 提取', mode: 'extract', createdAt: 1, updatedAt: 6 },
+    },
+  },
+  '书甲|c04': { phase: 'error', products: {}, error: 'boom' },
+  坏条目: null,
+  坏产物: { phase: 'ready', products: 'nope' },
+  '书乙|c05': {
+    phase: 'ready',
+    products: {
+      产物丁: { stem: '产物丁', book: '', code: '', title: '', updatedAt: 5, source: { sessionId: 's3', mode: 'guide' } },
+    },
+  },
+})
+ok('productProvenance flattens a ready chapter into provenance rows',
+  provenanceRows.length === 3 && isDeepStrictEqual(provenanceRows[0], {
+    sessionId: 's1', bookId: '书甲', code: 'c01', artifact: '产物乙',
+    title: '[书甲 c01] 产物乙 · 答疑', mode: 'qa', updatedAt: 9,
+  }), provenanceRows)
+ok('productProvenance reads the flat legacy row the artifacts route sends',
+  isDeepStrictEqual(provenanceRows[1], {
+    sessionId: 's4', bookId: '书甲', code: 'c03', artifact: '产物戊',
+    title: '[书甲 c03] 产物戊 · 提取', mode: 'extract', updatedAt: 6,
+  }), provenanceRows[1])
+ok('productProvenance skips loading/error chapters, bad records and sourceless products',
+  !provenanceRows.some(row => row.sessionId === 's2' || row.artifact === '无来源' || row.artifact === '载入中')
+    && productProvenance(null).length === 0 && productProvenance({}).length === 0, provenanceRows)
+ok('productProvenance takes a missing book/code from the artifacts key',
+  provenanceRows.length === 3 && provenanceRows[2].sessionId === 's3'
+    && provenanceRows[2].bookId === '书乙' && provenanceRows[2].code === 'c05'
+    && provenanceRows[2].artifact === '产物丁' && provenanceRows[2].mode === 'guide'
+    && provenanceRows[2].updatedAt === 5, provenanceRows[2])
+
+// P3-1c: the workbench hands the adapter the rows `productProvenance` flattens
+// out of the artifacts state. Provenance may fill the product of a Record the
+// title already placed; the row must then group by product, not by chapter,
+// and the session must stay known. This one uses the flat row the route sends
+// today, so it covers the real data path end to end.
+const fillIndex = buildSessionIndex(
+  readyList({ p: summary('[书甲 c01] 提取') }),
+  oneBook,
+  '',
+  {},
+  new Set(),
+  new Set(),
+  {},
+  productProvenance({
+    '书甲|c01': {
+      phase: 'ready',
+      products: {
+        产物乙: { sessionId: 'p', title: '[书甲 c01] 产物乙 · 答疑', mode: 'qa', createdAt: 1, updatedAt: 9 },
+      },
+    },
+  }),
+)
+ok('provenance fills the artifact of an existing title row and groups it by product',
+  fillIndex.byArtifact.get('书甲|c01|产物乙')?.extract[0]?.id === 'p'
+    && (fillIndex.byChapter.get('书甲|c01')?.extract ?? []).every(row => row.id !== 'p')
+    && fillIndex.knownIds.has('p')
+    && fillIndex.records.some(record => record.sessionId === 'p' && record.placement === 'title'
+      && record.artifact === '产物乙' && record.listed === true),
+  { byArtifact: [...fillIndex.byArtifact.keys()], knownIds: [...fillIndex.knownIds], records: fillIndex.records })
+
+// P3-1c: a session known only from provenance exists as a Record (the source is
+// gone evidence) but never becomes a list row and never counts as known. This
+// one feeds a `ProductRecord` (nested `source`), the shape the artifacts route
+// will send once it reads `readProductRecords`.
+const orphanIndex = buildSessionIndex(
+  readyList({}),
+  oneBook,
+  '',
+  {},
+  new Set(),
+  new Set(),
+  {},
+  productProvenance({
+    '书甲|c02': {
+      phase: 'ready',
+      products: {
+        产物丙: {
+          stem: '产物丙',
+          book: '书甲',
+          code: 'c02',
+          title: '[书甲 c02] 产物丙 · 导读',
+          updatedAt: 77,
+          source: { sessionId: 'gone', mode: 'guide' },
+        },
+      },
+    },
+  }),
+)
+ok('a provenance-only session creates no list row and no known id',
+  orphanIndex.records.length === 1 && orphanIndex.records[0].placement === 'product'
+    && orphanIndex.records[0].listed === false && orphanIndex.records[0].sessionId === 'gone'
+    && orphanIndex.byChapter.size === 0 && orphanIndex.byArtifact.size === 0
+    && orphanIndex.knownIds.size === 0 && !orphanIndex.knownIds.has('gone'), orphanIndex.records)
 
 const noStealModel = modelOf({
   books: [book('书甲', ['c01']), book('书乙', ['c05'])],

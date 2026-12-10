@@ -1570,6 +1570,42 @@
 - 用户可见：无变化——聊天面板的会话下拉、参照 PDF 下拉、标签与操作都和之前一样；只是内部改为直接读 SessionRecord，并为后续切章带上章节归属。
 - **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：聊天面板的本章会话列表改读 `SessionRecord` 唯一模型；`ChatTarget` 带上 `bookId/code` 为切章做准备；`buildSessionIndex` 新增 additive `records`，界面行为不变。
 
+## T-20261210-15 · P3-1c products 接线（provenance 只补已有 Record）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/sessions/record.js`：`sessionRecords` 第 4 段（products）——provenance-only Record 的 `listed` 固定为 `false`（删掉 archived / subagent / cwd 的 `hidden` 三元，注释记 boss P3-1c 拍板：不进列表、只留来源证据）；「已有同章 Record 补 artifact」的路径与 `placement` 不变。模块 JSDoc 与 `sessionRecords` 的优先级说明同步为「provenance 只补已有 Record 的产物；只有 provenance 的会话生成不列出的 Record」。
+  - `src/client/features/sessions/index.js`：`buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links, products = [])` 新增第 8 个可选参数，透传 `sessionRecords({ ..., products })`；不传时为 `[]`，旧调用方行为逐字段不变。新增纯函数并导出 `productProvenance(artifacts)`：把 artifacts 这个 `${bookId}|${code}` map 拍平成 `{ sessionId, bookId, code, artifact: stem, title, mode, updatedAt }` 行——只收 `phase === 'ready'` 且 `products` 是对象的条目、有来源会话的记录；`bookId/code` 优先取 `record.book/code`，缺失时用 `key.indexOf('|')` 拆 key；**来源会话/mode 优先取 `record.source`，缺失时读行上的 `sessionId/mode`（见下「数据形状」）**。
+  - `src/client/app/use-workbench.js`：`buildSessionIndex(...)` 第 8 实参传 `productProvenance(artifacts)`（同一 hook 已有的 `artifacts` state，未新增 state/memo）；import 增加 `productProvenance`。
+  - `test/session-record.test.mjs`：3 条 provenance-only 断言改为 `listed === false`；新增 7 条（3 条 adapter 接线 + 4 条 `productProvenance` 直测），43 → **50** checks。
+- 原因：P3-1a 建了 Record 模型、P3-1b 把聊天会话列表接上，但章节/产物侧仍不知道每个产物是谁发布的（`buildSessionIndex` 一直不传 `products`）。boss 2026-12-10 13:5x 拍板：**provenance 只补已有 SessionRecord，不新建会话行**——产物不能凭 provenance 冒出一条会话；只有 provenance 的会话保留为「来源已失效」证据，一律不列出、不占 `knownIds`。
+- 数据形状（与任务书假设不同，已核对 HEAD）：
+  - 任务书写的是 `artifacts[key].products[stem]` 为 `ProductRecord`（`source: { sessionId, mode }`，`src/host/stores/products.js:207`），但 HEAD 的 GET `/pdfdesk/artifacts` 与 POST `trace-products` 调的是 `readProducts()`（`src/host/stores/products.js:305`，注释标 **deprecated**），它用 `legacyRowOf` 把记录压回**扁平 legacy 行** `{ sessionId, title, mode, createdAt, updatedAt }`，`productsInListing` 原样透传。`src/client/features/artifacts/artifacts.js:75-78` 的注释也写「source is the flat provenance row the artifacts route sends back」。
+  - 因此 `productProvenance` **兼容两种形状**：优先 `record.source.sessionId/mode`（`ProductRecord`），缺失时读行上的 `sessionId/mode`；`title`/`updatedAt` 两种形状同名字段。严格只认 `source` 会让本片在真实数据上恒返回 `[]`（运行时零效果），故不采用。
+  - 测试两条真实/未来形状各一：adapter「补 artifact 进 byArtifact」用**扁平行**（真实数据端到端），provenance-only 用 **`ProductRecord`**（未来形状）；`productProvenance` 直测同时覆盖两种形状与 key 拆 book/code。
+  - 后续若把路由换成 `readProductRecords`（P2 2.2 计划），客户端这里**无需改**：`source` 分支自会命中。
+- 行为（可见变化）：
+  - 章节页会话列表与产物分组在多数情况下不变：provenance 只补 artifact，placement 仍记 `title` / `link`；章节会话标题里本来带产物段时，它早就在 `byArtifact`。
+  - **唯一可见变化**：已有会话的标题丢失了产物段（产物发布后被改名 / 标题被截断，但 provenance 仍指向它）而该章有它的产物记录时，provenance 用自己的标题解析出非空产物段，给这条已有 Record 补上 artifact；该行随即从章节会话列表移到产物分组（`byArtifact`），不再在章节列表出现。
+  - provenance-only（只有产物记录、会话已不在列表）：不产生任何 byChapter / byArtifact 行、不进 `knownIds`；`index.records` 里能读到 `placement:'product'`、`listed:false` 的 Record，但现有 UI 不渲染它（零可见变化）。
+  - 旧调用方不传第 8 参：`records` 里不会出现 `placement:'product'`，parity 断言已覆盖。
+- 契约影响：无新 locale 键/键结构、无新 localStorage 键、无新路由/端点/事件；未动 Host、存储、`package.json`、`cordis.patch.yml`、`test/arch/snapshot.json`（arch 快照零 diff）。接口只新增 `buildSessionIndex` 第 8 个可选参数与导出 `productProvenance`（旧调用方不读即无影响）；`records` 里多出 `listed:false` 的 product Record 属 additive（现有 UI 只渲染 `listed === true` 的行）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`src\host\*.js` + `src\host\routes\*.js` 逐个 `node --check` → 全部 0。
+  - `node test\session-record.test.mjs` → 0（**50** checks：原 43 条 parity/模型断言保留并改为新口径，新增 7 条——3 条 adapter 接线：补 artifact 进 byArtifact 且出 byChapter（扁平行，真实数据）、provenance-only 不产行不占 knownIds（ProductRecord，未来形状）、不传 products 无 product Record；4 条 `productProvenance`：ready 拍平、扁平 legacy 行、非 ready/坏 record/空 sessionId 跳过、book/code 从 key 拆）。
+  - `node test\chat-pane.test.mjs` → 0（146）；`session-artifact` → 0（8）；`session-modes` → 0（4）；`artifact-source-session` → 0（15）；`client-modules` → 0（9）；`client-build` → 0（16）；`shelf-tree` → 0（68）；`stores` → 0（109）。
+  - `node scripts\build-client.mjs --out client.js` → 0（1835.2 → **1837.0 KB**，+1,868 B）；连跑两次 sha256 一致 `66B1AA9F552912649B9AAACFEE772275285DC021365E3FEA3E7E2025C3B3D767`（1,881,098 B）。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=113 source=modules prefix=2 zh=1494 en=1492 localStorage=50 endpoints=97`，零 diff，未 `--write`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - 全套 `test/*.test.mjs` **74** 个文件：仅 `test\prefix-confirm.test.mjs` 既有陈旧红（与改动前一致），其余 73 个全 0。
+- 风险 / 未覆盖：
+  - products 只在「该章 artifacts 已读到」（`phase === 'ready'`）时才有；未展开/未读过的章不补 artifact，也不产生 product Record。有意为之：只有 Host 已确认文件存在且带 source 的产物才算证据。
+  - 「标题丢产物段」的判定用的是 provenance 自己的 `title`（发布时标题）经 `parseSessionTitle` 的结果，这是补 artifact 的闸门；会话改名后即使 provenance 有 stem 也不会补，避免把普通章节会话搬进产物分组、从章列表消失。
+  - 补 artifact 后该会话从章节列表移到 `byArtifact`：章节会话列表由 `byChapter` 渲染，所以该行会从章节会话列表消失；「打开来源会话」走 `knownIds` / `chapterSessionIds`（后者同时扫 `byArtifact`），仍可打开。office 产物打开依赖「本章第一条会话」（`chapterSessionId` 只读 `byChapter`），若该章唯一会话被移走，会退化为 `officeArtifactHint` 提示——已知边角，本片不修。
+  - provenance-only 的 `records` 目前没有 UI 消费者（留给后续「来源已失效」展示）；因不进 `knownIds`，产物面板仍把它的产物行显示为「来源未知」。
+  - 未真机验证（`client.js` 需重启 DSH 才装载；本片不承诺 HMR）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据/存储迁移、无新存储键，旧行为随 revert 直接恢复。
+- 用户可见：多数章节的会话列表与产物分组不变。仅当某个已有会话的标题里丢了产物段、而它的产物 provenance 仍指向它时，该会话会被归入产物分组，章节会话列表里不再显示它。
+- **CHANGELOG 草稿**：一般情况无可见变化，不进 CHANGELOG——产物 provenance 现在只用来补已有会话的产物归属，不会凭空多出会话行。为什么仍可能看到变化：如果某个已有会话的标题里丢了产物段（发布产物后被改名 / 标题被截断），它会被归到对应的产物分组，从章节会话列表移出。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

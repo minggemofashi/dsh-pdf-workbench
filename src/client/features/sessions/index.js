@@ -140,6 +140,61 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
     }
 
     /**
+     * Flatten the workbench's per-chapter artifact state into the product
+     * provenance rows `sessionRecords` takes. The `artifacts` state is keyed
+     * `${bookId}|${code}` and holds one entry per chapter read:
+     * `{ phase, products: { [stem]: row } }`.
+     *
+     * A row is either a `ProductRecord`
+     * (`{ stem, book, code, title, updatedAt, source: { sessionId, mode } }`)
+     * or the flat legacy row the artifacts route still sends
+     * (`{ sessionId, title, mode, createdAt, updatedAt }`); both are accepted,
+     * with `source` winning when present. Only a `phase === 'ready'` entry knows
+     * its products — a loading, failed or missing listing must not claim
+     * anything — and a product with no source session (a file found on disk,
+     * not published by a conversation) is no provenance and is skipped.
+     * @param {Record<string, object>} artifacts - the workbench `artifacts` state.
+     * @returns {Array<{ sessionId: string, bookId: string, code: string, artifact: string, title: string, mode: string, updatedAt: number }>} one row per sourced product.
+     */
+    function productProvenance(artifacts) {
+      const rows = []
+      if (artifacts === null || typeof artifacts !== 'object') return rows
+      for (const [key, entry] of Object.entries(artifacts)) {
+        if (entry === null || typeof entry !== 'object') continue
+        if (entry.phase !== 'ready') continue
+        const products = entry.products
+        if (products === null || typeof products !== 'object') continue
+        // The key is `${bookId}|${code}` and only the first divider is the one
+        // this code wrote; `indexOf` keeps it a plain slice, not a split that
+        // would also cut a book id containing the separator.
+        const divider = key.indexOf('|')
+        const keyBook = divider === -1 ? key : key.slice(0, divider)
+        const keyCode = divider === -1 ? '' : key.slice(divider + 1)
+        for (const [stem, record] of Object.entries(products)) {
+          if (record === null || typeof record !== 'object') continue
+          const source = record.source !== null && typeof record.source === 'object' ? record.source : null
+          const sessionId = source !== null && typeof source.sessionId === 'string' && source.sessionId !== ''
+            ? source.sessionId
+            : typeof record.sessionId === 'string' ? record.sessionId : ''
+          if (sessionId === '') continue
+          const mode = source !== null && typeof source.mode === 'string'
+            ? source.mode
+            : typeof record.mode === 'string' ? record.mode : ''
+          rows.push({
+            sessionId,
+            bookId: typeof record.book === 'string' && record.book !== '' ? record.book : keyBook,
+            code: typeof record.code === 'string' && record.code !== '' ? record.code : keyCode,
+            artifact: stem,
+            title: typeof record.title === 'string' ? record.title : '',
+            mode,
+            updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
+          })
+        }
+      }
+      return rows
+    }
+
+    /**
      * The legacy index, now an adapter over the one read model
      * (`sessionRecords` in `./record.js`): group Records by chapter and by
      * product, keep the legacy row shapes, de-duplication marker and counters.
@@ -155,6 +210,11 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * reads it directly; every other field here is the old shape the current UI
      * still reads, and none of it changes. When the list is not ready there are
      * no Records, so `records` is `[]`.
+     *
+     * `products` is the provenance rows `productProvenance` flattens out of the
+     * artifacts state. It can only fill the product of a Record the title / link
+     * / pending sources already placed; a session known only from provenance
+     * gets an unlisted Record, so it never reaches these Maps (P3-1c).
      * @param {object | null} list - `SessionListState`.
      * @param {object[]} books - catalog rows.
      * @param {string} targetPath - directory the workbench creates sessions in; empty when unknown.
@@ -162,9 +222,10 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
      * @param {Set<string>} archivedIds - archived session ids, hidden like in the sidebar.
      * @param {Set<string>} freshIds - pending ids created during this page visit.
      * @param {Record<string, object[]>} links - extra placements by session id.
+     * @param {Array<{ sessionId: string, bookId: string, code: string, artifact: string, title?: string, mode?: string, updatedAt?: number }>} [products] - product provenance rows; omitted means "no provenance known".
      * @returns {{ byChapter: Map<string, Record<string, object[]>>, byArtifact: Map<string, Record<string, object[]>>, knownIds: Set<string>, unresolved: number, loaded: boolean, pendingCount: number, records: object[] }} the index; `records` is the additive Record list.
      */
-    function buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links) {
+    function buildSessionIndex(list, books, targetPath, pending, archivedIds, freshIds, links, products = []) {
       const byChapter = new Map()
       const byArtifact = new Map()
       // Every id the index placed (chapter, product or pending). The product
@@ -179,6 +240,7 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
         archivedIds,
         freshIds,
         links,
+        products,
         isRetained: sessionIsRetained,
         tierOf: readSessionTier,
       })
@@ -206,8 +268,9 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
         byChapter.set(key, groups)
       }
       // Title records first, then link, then pending — the order the legacy
-      // index itself processed the sources in. Products never reach this adapter
-      // in P3-1a (index.js passes no `products`); they sort last if ever passed.
+      // index itself processed the sources in. A provenance-only Record is
+      // never listed (P3-1c), so `product` normally never reaches the rows;
+      // the entry only keeps the sort total for a caller that passes one.
       const order = { title: 0, link: 1, pending: 2, product: 3 }
       const rows = model.records.filter(record => record.listed === true)
       rows.sort((left, right) => (order[left.placement] ?? 9) - (order[right.placement] ?? 9))
@@ -408,6 +471,7 @@ export {
   continuationOf,
   compareVersions,
   buildSessionIndex,
+  productProvenance,
   createSessionId,
   ensureSharedBranch,
   markSharedBranch,
