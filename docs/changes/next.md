@@ -1973,6 +1973,25 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建和 `test/arch/snapshot.json` 回退）；无数据/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：阅读器工具条再细分：阅读、翻译、问句、显示、标注、聊天六组，软块高度统一；删掉「会话」按钮，工具条末尾新增「打开AI聊天」；工具图标四线拉开，视图图标放大留边；聊天开启行为不变。
 
+## T-20261210-28 · 顶栏视图图标放大：icons 支持 size，视图 17px / 工具 16px
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/icons.js`：`annotIcon(d, size = 15)` 增加可选 size 参数，`width/height` 都取 `size`；默认仍是 15，其它图标（笔/橡皮/撤销/重做等）全部不变。
+  - `src/client/features/reader/reader.js`：顶栏工具四横线调用改为 `annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16', 16)`（路径不变，只放大到 16px）。
+  - `src/client/features/workspace/tabs.js`：`ViewMenu` 视图图标改为 `annotIcon('M3 5h18v14H3zM5 7.5h6v9H5zM13 7.5h6v9h-6z', 17)`。外框 3..21 / 5..19，两个内竖框 5..11 与 13..19、纵向 7.5..16.5，左右各 2、上下各 2.5、内框间距 2（按 24 viewBox），比 boss 原建议的 6.5 宽 + 1 间距更容易在小尺寸下看出“两个框”；如要逐像素照建议，可换回 6.5/1。
+  - `test/workspace-split.test.mjs`：图标断言同步新路径和 size；新增 1 条「annotIcon 默认 15、可传 size」断言；175 checks。
+- 原因（boss 2026-12-10 追加参考图）：15px 视图图标内框 3.5×5 太小太挤，要求外框横向大矩形 + 两个竖向大矩形、四周留边、整体大方；工具四横线若 15 仍密可 16。
+- 契约影响：纯图标绘制；无 locale/路由/存储/事件/Host 改动；工具条结构、`md-icon-btn md-view-toggle`、title/aria/菜单行为均未动；`arch-snapshot` 零 diff（仍 zh=1505 en=1503）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,921,125 B（1876.1 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、host 83 文件 → 0；`node scripts\arch-snapshot.mjs` → 0（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97）；`node scripts\check-routes.mjs` → 0；`client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`shelf-tree` 0（68）、`workspace-split` 0（**175**）、`workspace-layout` 0（96）、`panes-render` 0、`chat-pane` 0（205）、`theme-scope` 0（7）。
+  - 全套 `test/*.test.mjs` 81 个：80 个 exit 0 + 1 个既有红 `prefix-confirm.test.mjs`（改动前基线同红）。
+- 风险 / 未覆盖：
+  - 未真机/未截图（按指令不重启 DSH；本会话沙箱无法启动 Edge）。17px 视图/16px 工具在真实 DPI 下的观感需 boss 手测；内框 6 宽 + 2 间距是为小尺寸可辨做的微调，不是逐像素照参考图。
+  - 其它图标仍走默认 15px，未受影响。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：顶栏工具图标放大到 16px、视图图标放大到 17px；视图改成外框加两个留边的竖向大矩形，不再贴边。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

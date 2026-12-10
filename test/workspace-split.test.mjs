@@ -443,8 +443,12 @@ ok('the reader subbar sections are soft blocks with no order hacks',
   && /\.md-reader-section \{[^}]*min-height: 40px;/u.test(themeText)
   && !/md-reader-subbar > :has|md-reader-section:nth-child\(4\) \{ order/u.test(themeText), true)
 ok('the tool and view icons are a four-line menu and a window',
-  readerText.includes("annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16')")
-  && tabsText.includes("annotIcon('M3 6h18v12H3zM7.5 9.5h3.5v5H7.5zM13 9.5h3.5v5H13z')"), true)
+  readerText.includes("annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16', 16)")
+  && tabsText.includes("annotIcon('M3 5h18v14H3zM5 7.5h6v9H5zM13 7.5h6v9h-6z', 17)"), true)
+const iconsText = source('features/reader/icons.js')
+ok('the icon helper keeps 15px by default and takes a size for the top bar',
+  /function annotIcon\(d, size = 15\)/u.test(iconsText)
+  && /width: size,/u.test(iconsText) && /height: size,/u.test(iconsText), true)
 ok('the subbar has the AI chat entry and no general-session button',
   /format\('chatOpenPanel'\)/u.test(readerText)
   && /onClick: \(\) => props\.onStartChat\(\)/u.test(readerText)

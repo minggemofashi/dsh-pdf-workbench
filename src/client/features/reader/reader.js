@@ -3043,7 +3043,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             'aria-label': format('toolsToggle'), title: format('toolsToggle'),
             'aria-haspopup': 'true', 'aria-expanded': toolsOpen ? 'true' : 'false',
             onClick: () => setToolsOpen(value => !value),
-          }, annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16')),
+          }, annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16', 16)),
           props.viewMenu === undefined || props.viewMenu === null ? null : props.viewMenu,
           h('span', { className: 'md-paper-control' },
             h(KitButton, {
