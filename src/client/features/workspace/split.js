@@ -436,6 +436,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   code: props.code,
                   title: props.title,
                   bookTitle: props.bookTitle,
+                  // The chat target menu lists every produced PDF of the
+                  // chapter, including ones that are not open as a tab.
+                  products: props.products,
                 })
                 : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the

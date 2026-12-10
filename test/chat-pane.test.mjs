@@ -22,6 +22,7 @@ import {
   ChatPane,
   chapterSessionOptions,
   chatMessages,
+  chatPromptText,
   chatTargetKey,
   chatTargetsOf,
   emptyChatView,
@@ -272,6 +273,41 @@ for (const [name, value] of [
     found.length === 1 && chatTargetKey(found[0]) === 'reader|', found)
 }
 
+/* ---------------------------------------------------- artifact targets -- */
+const producedOnly = chatTargetsOf({ panes: [] }, [{ name: 'c.pdf' }])
+ok('a produced PDF is a target without being opened as a tab',
+  producedOnly.length === 2 && chatTargetKey(producedOnly[0]) === 'reader|'
+  && chatTargetKey(producedOnly[1]) === 'note|c.pdf', producedOnly)
+const withProducts = chatTargetsOf(chapter, [{ name: 'a.pdf' }, { name: 'b.pdf' }])
+ok('an open produced PDF is not listed twice',
+  withProducts.filter(item => item.kind === 'note').length === 2, withProducts)
+ok('duplicate product rows collapse',
+  chatTargetsOf({ panes: [] }, [{ name: 'c.pdf' }, { name: 'c.pdf' }]).length === 2)
+const badProducts = chatTargetsOf({ panes: [] }, [null, 1, {}, { name: '' }, { name: 'd.pdf' }, 'x'])
+ok('bad product rows are ignored',
+  badProducts.length === 2 && chatTargetKey(badProducts[1]) === 'note|d.pdf', badProducts)
+ok('the products argument is optional',
+  chatTargetsOf(chapter).length === 4 && chatTargetsOf(chapter, null).length === 4)
+
+/* ------------------------------------------------------- prompt text -- */
+const readerTarget = { kind: 'reader', name: '' }
+const noteTarget = { kind: 'note', name: 'a.pdf' }
+const translatedTarget = { kind: 'translated', name: '' }
+ok('the chapter PDF sends the text unchanged', chatPromptText('问题', readerTarget) === '问题')
+const notePrompt = chatPromptText('问题', noteTarget)
+ok('a produced PDF adds the focus line',
+  notePrompt.startsWith('chatTargetPrompt\n\n') && notePrompt.endsWith('问题'), notePrompt)
+const translatedPrompt = chatPromptText('问题', translatedTarget)
+ok('the translation adds the focus line',
+  translatedPrompt.startsWith('chatTargetPrompt\n\n') && translatedPrompt.endsWith('问题'), translatedPrompt)
+ok('the focus line and the question are separated by a blank line',
+  notePrompt.includes('\n\n问题'), notePrompt)
+ok('an unknown target kind sends the text unchanged',
+  chatPromptText('问题', { kind: 'exercise' }) === '问题')
+ok('a missing target sends the text unchanged', chatPromptText('问题', null) === '问题')
+ok('empty or blank text is never sent',
+  chatPromptText('', noteTarget) === '' && chatPromptText('   ', noteTarget) === '')
+
 /* ----------------------------------------------------------- locale -- */
 // The keys must be paired, and the values are the product copy, not
 // formatting placeholders: one visible string in zh and in en.
@@ -285,6 +321,7 @@ const CHAT_KEYS = {
   chatOpenFailed: ['打开会话失败：{message}', 'Could not open the conversation: {message}'],
   chatTarget: ['参照 PDF', 'Reference PDF'],
   chatTargetChapter: ['本章 PDF', 'Chapter PDF'],
+  chatTargetPrompt: ['本次对话请专注于：{target}', 'For this conversation, focus on: {target}'],
   chatNoSessions: ['本章还没有{mode}会话', 'No {mode} conversation in this chapter yet'],
   chatSend: ['发送', 'Send'],
   chatStop: ['停止', 'Stop'],
@@ -304,6 +341,8 @@ for (const key of ['chatOpenFailed', 'chatSendFailed']) {
 }
 ok('chatNoSessions carries the mode placeholder in both languages',
   zh.chatNoSessions.includes('{mode}') && en.chatNoSessions.includes('{mode}'))
+ok('chatTargetPrompt carries the target placeholder in both languages',
+  zh.chatTargetPrompt.includes('{target}') && en.chatTargetPrompt.includes('{target}'))
 ok('the empty state reuses sideSessionsEmpty',
   typeof zh.sideSessionsEmpty === 'string' && typeof en.sideSessionsEmpty === 'string')
 
@@ -329,13 +368,17 @@ ok('the pane offers the two slots with their existing locale keys',
   paneText.includes("'mode.qa'") && paneText.includes("'mode.guide'"))
 ok('the target chip uses the target keys',
   paneText.includes("format('chatTarget')") && paneText.includes("format('chatTargetChapter')"))
+const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
+  'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant']
 ok('the pane renders every new locale key',
-  ['chatTarget', 'chatTargetChapter', 'chatNoSessions', 'chatSend', 'chatStop', 'chatSending',
-    'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant']
-    .every(key => paneText.includes(`format('${key}'`)),
-  ['chatTarget', 'chatTargetChapter', 'chatNoSessions', 'chatSend', 'chatStop', 'chatSending',
-    'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant']
-    .filter(key => !paneText.includes(`format('${key}'`)))
+  NEW_CHAT_KEYS.every(key => paneText.includes(`format('${key}'`)),
+  NEW_CHAT_KEYS.filter(key => !paneText.includes(`format('${key}'`)))
+ok('the split hands the chapter products to the chat pane',
+  /h\(ChatPane,[\s\S]{0,420}products: props\.products/u.test(splitText), splitText.slice(0, 400))
+ok('the target list merges the chapter products',
+  /chatTargetsOf\(chapter, props\.products\)/u.test(paneText))
+ok('the pane sends the target-aware prompt text',
+  /chatPromptText\(text, target\)/u.test(paneText) && /text: promptText/u.test(paneText))
 ok('the pane sends through the session face in queue mode',
   /prompt\(\[\{ type: 'text'/u.test(paneText) && /'queue'\)/u.test(paneText))
 ok('the pane can stop the running turn', /\.cancel\(\)/u.test(paneText))
@@ -347,7 +390,8 @@ ok('the pane never opens the native session', !/openHostSession\s*\(/u.test(pane
 ok('the pane never creates or rewrites a session', !/createSessionId|ensureSharedBranch|writeSessionRecord/u.test(paneText))
 ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))
 ok('the pane still exports the reducer and its pure helpers',
-  /\bchatMessages,\n/u.test(paneText) && /\bchatTargetsOf,\n/u.test(paneText) && /\bsessionsForSlot,\n/u.test(paneText))
+  /\bchatMessages,\n/u.test(paneText) && /\bchatTargetsOf,\n/u.test(paneText)
+  && /\bchatPromptText,\n/u.test(paneText) && /\bsessionsForSlot,\n/u.test(paneText))
 
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render
@@ -369,11 +413,14 @@ if (renderToStaticMarkup !== null) {
       code: 'c01',
       title: '第一章',
       bookTitle: '代数学基础',
+      products: [{ name: 'c.pdf' }],
     }))
     ok('the chat tab renders with no storage flag',
       html.includes('class="md-chat-pane"') && !html.includes('data-readonly'), html.slice(0, 240))
     ok('the chat tab shows its title and the target chip',
       html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
+    ok('the target chip lists a produced PDF that is not open',
+      html.includes('value="note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
     ok('the chat tab shows both slots',
       html.includes('mode.qa') && html.includes('mode.guide'), html.slice(0, 400))
     ok('an empty slot says there is no conversation yet',

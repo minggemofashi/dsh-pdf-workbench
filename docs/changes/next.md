@@ -1452,6 +1452,32 @@
 - 用户可见：整页阅读器的标签条右侧多了「聊天」按钮；点击后自动切分栏，左边保留当前 PDF、右边打开聊天。
 - **CHANGELOG 草稿**：整页阅读器的标签条新增「聊天」入口，点击后自动分栏，当前 PDF 留在左栏、聊天在右栏。
 
+## T-20261210-11 · 目标 PDF：全产物可选中 + 发送时告知 AI
+
+- 入口：分栏 `＋` →「聊天」的顶部目标芯片（`src/client/features/chat/pane.js` 的 `ChatPane`）；`src/client/features/workspace/split.js` 的 `SplitPane` 把已有的 `products`（本章产物 PDF 的 `{name}`）传给 `ChatPane`；发送在 `ChatPaneBody` 的 `sendDraft` 里经 `chatPromptText` 组装。
+- 原因：boss 手测 v1 通过后反馈——目标 PDF 还不能改成产物 PDF；这个功能的最大意义是告诉 AI 要专注于哪个 PDF。旧 `chatTargetsOf(chapter)` 只扫两个 pane 里已经打开的 tab，产物没开成 tab 时下拉里根本没有它。
+- 行为：
+  - `chatTargetsOf(chapter, products)`：仍先收 `chapter.panes` 的 `reader`/`translated`/`note`，再合并 `products` 里每个 `{name}` 为 `{kind:'note'}`；按 `kind|name` 去重，本章 PDF 永远第一。产物**不要求先打开**，章内所有产物都能选；不传/传 null 时行为与旧版完全一致（旧测试保留）。
+  - `chatPromptText(text, target)`（纯函数）：本章 PDF（`reader`）原样发送，不加任何行——章节会话本来就带着本章上下文，避免每轮多一行；产物（`note`）/译文（`translated`）在用户文本前加一行 `format('chatTargetPrompt', { target: chatTargetLabel(target) })` + 空行，target 用芯片上的同一个标签（产物去 `.pdf`，译文用 `translatedLabel`）；空/纯空白文本返回 `''`，发送路径据此不调用 `prompt`。
+  - `sendDraft` 用 `chatPromptText` 的结果调用 `session.prompt`；草稿清空仍按用户输入的原文本判断。不改芯片 UI、不改 100% 入口/工具栏、不做视觉优化（boss：UI 优化等会话功能完全做好之后）。
+- 契约：新增 **1 个 locale 键**（zh/en 成对）`chatTargetPrompt`；`arch-snapshot` 计数 **zh 1492→1493、en 1490→1491**，routes=113 / prefix=2 / localStorage=50 / endpoints=97 不变，无新路由/端点/存储键。`SplitPane` 多传一个可选 `products` prop（插件内部组件参数，非公开契约）；`layout.js`/`tabs.js`/`reader.js` 未改。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1822.0 → 1823.3 KB**）；`node --check client.js` / `index.js` / `src\client\features\chat\pane.js` / `src\client\features\workspace\split.js` → 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（`routes=113 source=modules prefix=2 zh=1493 en=1491 localStorage=50 endpoints=97`）；再跑不带 `--write` → 0（零 diff）。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\chat-pane.test.mjs` → 0（**137** 条：归约 34 + 本章会话 9 + 槽过滤 4 + 目标 9 + 产物目标 5 + prompt 文本 7 + locale 41 + 静态 21 + 渲染 7）。
+  - 相邻回归：`node test\workspace-split.test.mjs` → 0（135）；`node test\panes-render.test.mjs` → 0；`node test\hook-bindings.test.mjs` → 0（33）。
+  - `node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）。`node scripts\build-host-ui.mjs` → 0（lead 放行一次，151713 / 18804 未变）；全套 73 个 test 仅 `prefix-confirm` 既有红。
+  - 本地绑定中文词典的冒烟：产物 `第二章 笔记.pdf` + 「这个定理怎么理解？」→ `本次对话请专注于：第二章 笔记\n\n这个定理怎么理解？`；本章 PDF → 原文不变。
+- 风险 / 未覆盖：
+  - **真机未验**（重启 DSH 后）：①不开产物 tab，直接在聊天芯片里选一个产物；②发一条问题，确认模型按该 PDF 回答（可叫它复述产物标题来对照）；③选「本章 PDF」时消息保持原文、无多出的行；④产物列表在 artifacts 尚未加载完时下拉短暂没有产物，加载完自动出现（`SplitWorkspace` 的 `loadArtifacts` 既有逻辑）。
+  - 目标行只加在本次发送的用户文本前，不写标题/links/pending/存储，也不改会话归属；同一会话下次换目标再发会得到新的目标行（历史消息里的旧目标行保留，符合“以事件流为准”）。
+  - 选中产物后该文件被删除/改名时，芯片静默回退「本章 PDF」，不会报错（与旧行为一致）。
+  - 目标列表顺序 = 本章 PDF、已打开 tab、其余产物（Host 列表按文件名排序）；未做分组标题或搜索，UI 优化按 boss 要求留到会话功能完成后。
+- 回退：整体 revert 本片文件并重建 `client.js` / 回退快照；无存储迁移，无新键。
+- 用户可见：聊天顶部「参照 PDF」下拉现在列出本章所有产物 PDF（不需要先打开）；选产物或译文再发问题，会先在问题前加一行「本次对话请专注于：<名称>」告诉 AI，选本章 PDF 则保持原样。
+- **CHANGELOG 草稿**：聊天可以选择本章任意产物 PDF 作为参照（不用先打开）；选定产物或译文后发问，会自动在问题前注明「本次对话请专注于：…」，让 AI 围绕这份 PDF 回答；选本章 PDF 时消息不受影响。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

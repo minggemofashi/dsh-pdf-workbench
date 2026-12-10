@@ -309,14 +309,17 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      *
      * The source is the chapter layout the two panes draw from: `reader` and
      * `translated` describe the chapter itself and `note` names one produced
-     * PDF. Duplicates (the same document open in both panes) collapse, and a tab
-     * that is not a PDF (`blank`, `chat`) is not a target. The chapter PDF is
-     * always present, even while no pane shows it, so the default never
+     * PDF. The chapter's produced PDFs are added from the Host listing too, so
+     * a product can be the target without first being opened as a tab. Dupes
+     * (the same document open in both panes, or open and listed) collapse, and
+     * a tab that is not a PDF (`blank`, `chat`) is not a target. The chapter PDF
+     * is always present, even while no pane shows it, so the default never
      * disappears; choosing a target only changes what the questions refer to.
      * @param {object|null} chapter - the chapter layout.
+     * @param {Array<{ name: string }>} [products] - the chapter's produced PDFs.
      * @returns {Array<{ kind: string, name: string }>} the targets, chapter PDF first.
      */
-    function chatTargetsOf(chapter) {
+    function chatTargetsOf(chapter, products) {
       const targets = [{ kind: CHAPTER_TARGET.kind, name: CHAPTER_TARGET.name }]
       const seen = new Set([chatTargetKey(CHAPTER_TARGET)])
       const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
@@ -334,6 +337,17 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
           seen.add(key)
           targets.push(target)
         }
+      }
+      // All of the chapter's products, not only the ones open in a pane.
+      const produced = Array.isArray(products) ? products : []
+      for (const item of produced) {
+        if (item === null || typeof item !== 'object') continue
+        if (typeof item.name !== 'string' || item.name === '') continue
+        const target = { kind: 'note', name: item.name }
+        const key = chatTargetKey(target)
+        if (seen.has(key)) continue
+        seen.add(key)
+        targets.push(target)
       }
       return targets
     }
@@ -361,6 +375,25 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       if (target.kind === 'translated') return format('translatedLabel')
       if (target.kind === 'note') return target.name.replace(/\.pdf$/iu, '')
       return format('chatTargetChapter')
+    }
+
+    /**
+     * The prompt text a chat target sends.
+     *
+     * The chapter PDF adds no line: the chapter's session already carries the
+     * chapter context, and repeating it every turn is noise. A produced PDF or
+     * the translation is a different document on screen, so the user's text
+     * gets one leading line naming it. Empty text is never sent.
+     * @param {string} text - what the user typed.
+     * @param {{ kind: string, name: string }} target - the selected target.
+     * @returns {string} the text to send, or '' when there is nothing to send.
+     */
+    function chatPromptText(text, target) {
+      const body = typeof text === 'string' ? text : ''
+      if (body.trim() === '') return ''
+      if (target === null || typeof target !== 'object') return body
+      if (target.kind !== 'note' && target.kind !== 'translated') return body
+      return `${format('chatTargetPrompt', { target: chatTargetLabel(target) })}\n\n${body}`
     }
 
     /* ------------------------------------------------------------- styles -- */
@@ -415,7 +448,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * The chat tab. A chapter change remounts the body: drafts, the retained
      * session, the target pick and the scroll memory never leak into the next
      * chapter.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }> }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -427,14 +460,14 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * messages and a composer. Each slot keeps its own session, draft and
      * scroll, so switching between `答疑` and `导读` loses nothing; retaining is
      * per session and released on unmount, slot switch or session switch.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }> }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
       useT()
       const list = useSessionList()
       const chapter = useChapterLayout(props.bookId, props.code)
-      const targets = useMemo(() => chatTargetsOf(chapter), [chapter])
+      const targets = useMemo(() => chatTargetsOf(chapter, props.products), [chapter, props.products])
       const sessions = useMemo(
         () => chapterSessionOptions(list, props.bookId, props.bookTitle, props.code),
         [list, props.bookId, props.bookTitle, props.code],
@@ -564,12 +597,14 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         const text = (drafts[activeSlot] ?? '').trim()
         if (text === '' || sendingRef.current === true) return
         if (session === null || session === undefined || typeof session.prompt !== 'function') return
+        const promptText = chatPromptText(text, target)
+        if (promptText === '') return
         const writeSlot = activeSlot
         sendingRef.current = true
         setSending(true)
         setSendError('')
         try {
-          const result = await session.prompt([{ type: 'text', text }], 'queue')
+          const result = await session.prompt([{ type: 'text', text: promptText }], 'queue')
           if (!mounted.current) return
           if (result === null || result === undefined || result.ok !== true) {
             setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
@@ -746,6 +781,7 @@ export {
   CHAT_SLOTS,
   chatTargetKey,
   chatTargetsOf,
+  chatPromptText,
   sessionsForSlot,
   ChatPane,
 }
