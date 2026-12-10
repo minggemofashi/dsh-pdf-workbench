@@ -752,7 +752,11 @@ import {
           setStorageNote(removed === 0
             ? format('storageTrashEmpty')
             : format('storageTrashDone', { n: removed, mb: (bytes / 1048576).toFixed(1) }))
+          setTrashNote('')
           await refreshStorage()
+          // The trash list below this section reads its own state; without
+          // this it keeps showing entries the Host just deleted.
+          await refreshTrash()
         } catch (error) {
           setStorageNote(`${format('storageFailed')}${error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)}`)
         } finally {
@@ -779,6 +783,7 @@ import {
             ? format('storagePruneNone', { label })
             : format('storagePruneDone', { label, n: removed, mb: (bytes / 1048576).toFixed(1) }))
           await refreshStorage()
+          if (isTrash) await refreshTrash()
         } catch (error) {
           setStorageNote(`${format('storageFailed')}${error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)}`)
         } finally {

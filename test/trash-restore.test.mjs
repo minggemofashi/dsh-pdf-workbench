@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const { listTrash, restoreTrashEntry, toTrash } = await import('../src/host/trash-store.js')
+const { emptyTrash } = await import('../src/host/storage.js')
 const { listImportSnapshots, restoreImportSnapshot } = await import('../src/host/import-snapshots.js')
 
 let checks = 0
@@ -83,6 +84,18 @@ const legacy = (await listTrash(library)).find(item => item.name === '旧书.pdf
 ok('a legacy entry is listed with a guessed place', legacy !== undefined && legacy.from === '整本/旧书.pdf', legacy)
 await restoreTrashEntry({ libraryDir: library, entry: legacy.entry })
 ok('a legacy entry restores to the guess', existsSync(join(library, '整本', '旧书.pdf')))
+
+// Emptying the trash removes every top-level entry and its sidecar, so a list
+// re-read afterwards is empty (the settings dialog refreshes it in place).
+await writeFile(join(library, '整本', '待清空.pdf'), 'empty-me')
+await toTrash({ libraryDir: library, source: join(library, '整本', '待清空.pdf'), kind: 'file' })
+await writeFile(join(library, '分片', '书', '书_c00_甲_translated.pdf'), 'translated')
+await toTrash({ libraryDir: library, source: join(library, '分片', '书', '书_c00_甲_translated.pdf'), bucket: '译文', kind: 'translated' })
+ok('two entries wait in the trash before emptying', (await listTrash(library)).length === 2)
+const emptied = await emptyTrash({ libraryDir: library })
+ok('emptying reports a positive removal', emptied.removed > 0 && emptied.bytes > 0, emptied)
+ok('the trash list is empty after emptying', (await listTrash(library)).length === 0)
+ok('nothing is left in 回收站, not even a sidecar', (await readdir(join(library, '回收站'))).length === 0)
 
 /* -------------------------------------------------------------- snapshots -- */
 

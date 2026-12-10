@@ -1301,6 +1301,25 @@
 - 用户可见：迁移包现在会带上每个书库 `产物/` 里生成的笔记与 PDF，以及库根 `索引.json`；教材 PDF（`分片/`、`整本/`）仍然不进包，译文/渲染缓存也不进。
 - **CHANGELOG 草稿**：换机迁移包现在包含书库 `产物/` 下生成的笔记与 PDF 和 `索引.json`；教材 PDF 与缓存仍不打包，产物不会因为换机而丢。
 
+## T-20261210-05 · 清空/清理回收站后列表不刷新
+
+- 入口：设置 → 数据 → 「清空回收站」与「清理回收站（保留 N 天）」（`src/client/features/settings/dialog.js` 的 `emptyTrashNow` / `pruneStorage`；回收站列表由同一组件的 `refreshTrash` 读 `GET trash`）
+- 原因：两条删除路径成功后都只 `await refreshStorage()`（只刷新「占用空间」块），没有调用 `refreshTrash()`；`trashItems` 仍是点击前的旧数组，所以「回收站」区继续列着已经被 Host 删掉的条目，要手动点「刷新」或重开设置页才消失。Host 侧 `emptyTrash`（`src/host/storage.js`）本身会删掉 `回收站` 下所有顶层条目（含 `.trash.json` sidecar），删除是真的、只是界面状态没跟上。
+- 修法（最小）：
+  - `emptyTrashNow` 成功路径：保留 `setStorageNote(...)` 与 `await refreshStorage()`，随后 `setTrashNote('')`（清掉上一次「已还原 N 个」的残留提示）并 `await refreshTrash()`。
+  - `pruneStorage` 成功路径：`await refreshStorage()` 之后 `if (isTrash) await refreshTrash()`。
+  - 未动请求/路由/locale 键/存储/Host；`refreshTrash` 本身、按钮禁用与确认框不变。
+- 契约：无——`/pdfdesk/*` 路由、端点、locale 键结构、localStorage 键、存储 sidecar 均未变。`arch-snapshot` → 0（routes=113 source=modules zh=1475 en=1473 localStorage=50 endpoints=97，零 diff）。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1792.1 → 1792.2 KB**）；`node --check client.js` / `node --check index.js` → 0。
+  - `node test\trash-restore.test.mjs` → 0（**25** 条；原 21 条 + 新增 4：两条目先列在回收站、`emptyTrash` 回报 `removed>0 && bytes>0`、清空后 `listTrash` 为空、`回收站` 目录 `readdir` 为空且无残留 `.trash.json`）。
+  - `node test\client-build.test.mjs` → 0（16）；`node test\client-modules.test.mjs` → 0（9）；`node test\settings-tabs.test.mjs` → 0（27）；`node test\settings-request.test.mjs` → 0（6）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node scripts\build-host-ui.mjs` → **0（lead 放行一次）**：`host-ui.cjs` 151713 / `host-ui.css` 18804 字节，与改动前一致；本次未改 `src/client/host-ui-entry.js` 或 vendor 资源。
+- 未覆盖（需 boss 手测并重启 DSH；`client.js` 是装载产物，不承诺 HMR）：①设置 → 数据点「清空回收站」后，下方列表立即变空、无需点「刷新」；②选 30/90/180 天后点「清理回收站」同样即时更新；③清空后「占用空间」数字同步变小；④另外三个「清理（译文缓存 / 图片缓存 / 任务）」不刷新回收站列表（本次只对 `trash` 生效）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；无存储/数据迁移。
+- 用户可见：清空回收站或按保留天数清理回收站后，下面的回收站列表马上清空，不用再手动点「刷新」或重开设置页。
+- **CHANGELOG 草稿**：修复清空或按天数清理回收站后，设置页里的回收站列表仍显示旧条目的问题——现在列表会立即刷新。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
