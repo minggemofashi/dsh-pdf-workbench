@@ -2,19 +2,20 @@
  * P3: the chat tab of one chapter, the compact conversation view inside a split
  * pane (visible by default).
  *
- * v1 keeps one conversation per slot (`答疑` / `导读`) and one explicit target
- * PDF chip: the stop is always the chapter's own sessions, the target only says
- * which open document the questions refer to (a produced PDF still asks through
- * the chapter's session). The pane lists the slot's chapter sessions, retains
- * the chosen one, renders the event window and sends text through the session
- * face; it never opens the native session page or creates sessions.
+ * v1 keeps one conversation per slot (`提取` / `答疑` / `习题` / `导读`, in the
+ * shared MODES order) and one explicit target PDF chip: the stop is always the
+ * chapter's own sessions, the target only says which open document the
+ * questions refer to (a produced PDF still asks through the chapter's session).
+ * The pane lists the slot's chapter sessions, retains the chosen one, renders
+ * the event window and sends text through the session face; it never opens the
+ * native session page or creates sessions.
  * @module dsh-pdf-workbench/client/features/chat/pane
  */
 
 import { useSessionList, sessionService } from '../sessions/state.js'
 import { buildSessionIndex } from '../sessions/index.js'
 import { useChapterLayout } from '../workspace/tabs.js'
-import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
+import { ALL_MODES, MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 
@@ -283,11 +284,21 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       return errorTextOf(face.openError)
     }
 
-    /** The two conversations a chat pane switches between (their locale keys already exist). */
-    const CHAT_SLOTS = [
-      { mode: 'qa', labelKey: 'mode.qa' },
-      { mode: 'guide', labelKey: 'mode.guide' },
-    ]
+    /** The four conversations a chat pane switches between (their locale keys already exist). */
+    const CHAT_SLOTS = MODES.map(mode => ({ mode, labelKey: `mode.${mode}` }))
+
+    /** The slot a fresh chat opens on: Q&A is the common case. */
+    const CHAT_DEFAULT_SLOT = 'qa'
+
+    /**
+     * One empty value per slot, keyed by mode. The slot's session pick and its
+     * draft share this shape, so switching to a mode never drops another one's
+     * value.
+     * @returns {Record<string, string>} every mode mapped to ''.
+     */
+    function emptySlotValues() {
+      return Object.fromEntries(MODES.map(mode => [mode, '']))
+    }
 
     /** The target that always exists: this chapter's own PDF. */
     const CHAPTER_TARGET = { kind: 'reader', name: '' }
@@ -353,11 +364,10 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * The chapter sessions one slot may show: only its own mode. General and
-     * extract conversations are not questions for either slot, so they stay out
-     * of both.
+     * The chapter sessions one slot may show: only its own mode. General
+     * conversations and the sessions of the other modes stay out.
      * @param {Array<object>} options - `chapterSessionOptions` rows.
-     * @param {string} mode - the slot mode (`qa` / `guide`).
+     * @param {string} mode - the slot mode (one of {@link MODES}).
      * @returns {Array<object>} the rows of that mode.
      */
     function sessionsForSlot(options, mode) {
@@ -456,10 +466,11 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     }
 
     /**
-     * The chat tab body: one target PDF, two conversation slots, the slot's
+     * The chat tab body: one target PDF, four conversation slots, the slot's
      * messages and a composer. Each slot keeps its own session, draft and
-     * scroll, so switching between `答疑` and `导读` loses nothing; retaining is
-     * per session and released on unmount, slot switch or session switch.
+     * scroll, so switching between `提取` / `答疑` / `习题` / `导读` loses
+     * nothing; retaining is per session and released on unmount, slot switch or
+     * session switch. A fresh chat starts on `答疑`.
      * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }> }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
@@ -472,13 +483,13 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         () => chapterSessionOptions(list, props.bookId, props.bookTitle, props.code),
         [list, props.bookId, props.bookTitle, props.code],
       )
-      const slotSessions = useMemo(() => ({
-        qa: sessionsForSlot(sessions, 'qa'),
-        guide: sessionsForSlot(sessions, 'guide'),
-      }), [sessions])
-      const [slot, setSlot] = useState(CHAT_SLOTS[0].mode)
-      const [picked, setPicked] = useState(() => ({ qa: '', guide: '' }))
-      const [drafts, setDrafts] = useState(() => ({ qa: '', guide: '' }))
+      const slotSessions = useMemo(
+        () => Object.fromEntries(MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),
+        [sessions],
+      )
+      const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
+      const [picked, setPicked] = useState(emptySlotValues)
+      const [drafts, setDrafts] = useState(emptySlotValues)
       const [targetKey, setTargetKey] = useState(() => chatTargetKey(CHAPTER_TARGET))
       const [view, setView] = useState(emptyChatView)
       const [face, setFace] = useState(null)
@@ -496,7 +507,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         return () => { mounted.current = false }
       }, [])
 
-      const activeSlot = CHAT_SLOTS.some(item => item.mode === slot) ? slot : CHAT_SLOTS[0].mode
+      const activeSlot = MODES.includes(slot) ? slot : CHAT_DEFAULT_SLOT
       const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
       const rows = slotSessions[activeSlot] ?? []
       const pickedId = picked[activeSlot] ?? ''
@@ -779,6 +790,7 @@ export {
   chatMessages,
   chapterSessionOptions,
   CHAT_SLOTS,
+  CHAT_DEFAULT_SLOT,
   chatTargetKey,
   chatTargetsOf,
   chatPromptText,

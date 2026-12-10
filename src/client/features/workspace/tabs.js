@@ -81,7 +81,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
      * @param {{
      *   bookId: string, code: string, title: string, bookTitle: string,
      *   name: string, variant: string, page: number,
-     *   onOpen: Function, onCloseReader: Function, onOpenChat?: Function,
+     *   onOpen: Function, onCloseReader: Function,
      * }} props - the open document and the reader's verbs.
      * @returns {import('react').ReactElement} the strip.
      */
@@ -167,19 +167,6 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         props.onOpen(target)
       }, [identity, key, pane, paneIndex])
       if (shown.length === 0) return null
-      // P3: the 100% door to the chapter's chat. It is an action, not a tab:
-      // clicking it hands the chapter to the split (see `app/panes/reader.js`),
-      // so it never joins the stored record and `tabLabel` stays untouched.
-      // The caller opts in; without `onOpenChat` the strip is the 1.2 one.
-      const chatEntry = typeof props.onOpenChat === 'function'
-        ? h(KitButton, {
-          type: 'button',
-          className: 'md-btn md-btn-small md-btn-ghost',
-          title: format('chatTabLabel'),
-          'aria-label': format('chatTabLabel'),
-          onClick: () => props.onOpenChat(),
-        }, format('chatTabLabel'))
-        : null
       return h('div', { className: 'md-workspace-tabs', role: 'tablist', 'aria-label': format('workspaceTabs') },
         shown.map(({ tab, index }) => {
           const label = tabLabel(tab, props.title)
@@ -201,8 +188,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
               'aria-label': `${format('workspaceTabClose')}：${label}`,
               onClick: event => close(event, index),
             }, '×'))
-        }),
-        chatEntry)
+        }))
     }
 
     /**

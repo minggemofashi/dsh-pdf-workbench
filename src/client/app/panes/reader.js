@@ -134,7 +134,9 @@ import { h, useRef } from '../../shared/react.js'
        * The 100% entry to the chapter's chat (P3): the document the reader is
        * showing stays in the left pane, the chat opens in the right one and
        * takes the focus, and the chapter switches to the split. The actions
-       * come from the store snapshot; this only hands them over.
+       * come from the store snapshot; this only hands them over. Boss
+       * 2026-12-10 12:2x: this is the reader's single `开始聊天` entry, which
+       * replaced the four New buttons.
        * @returns {void}
        */
       const openChat = () => {
@@ -173,7 +175,6 @@ import { h, useRef } from '../../shared/react.js'
         page: reader.page,
         onOpen: openReader,
         onCloseReader: closeReader,
-        onOpenChat: openChat,
       })
 
       const showSplit = chapter.layout === LAYOUT_SPLIT && !tooNarrow
@@ -203,6 +204,7 @@ import { h, useRef } from '../../shared/react.js'
           tabStrip,
           viewMenu,
           onBilingual: openBilingual,
+          onStartChat: openChat,
           onEnvRequired: setEnvPrompt,
           onTranslateConfirm: setTranslateAsk,
           onGeneralSession: openGeneralSession,

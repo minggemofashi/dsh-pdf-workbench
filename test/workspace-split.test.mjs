@@ -17,10 +17,11 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, placeTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 import { showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   PaneAddMenu,
+  PaneTabStrip,
   bilingualActions,
   bilingualPaneActions,
   exitTargetOf,
@@ -336,6 +337,61 @@ ok('the chat entry ignores a missing chapter or key',
   chatOpenActions(null, KEY, readerTab).length === 0
   && chatOpenActions(singleChapter, '', readerTab).length === 0, true)
 
+/* ------------------------------------- the pane strip chat entry (P3) -- */
+// Boss 2026-12-10 12:2x: each pane's strip carries `开始聊天`, which opens the
+// chapter's chat in the *other* pane so the PDF being read stays where it is.
+// The store's one-copy rule decides the rest (a chat the current pane holds is
+// moved out, one already in the other pane is focused).
+const paneChatEntry = (chapter, index) => placeTabActions(chapter, KEY, chatTab, index === 0 ? 1 : 0)
+const leftPaneChat = splitRecord([readerTab], [], 0)
+const fromLeftStrip = applyActions(leftPaneChat, paneChatEntry(leftPaneChat, 0))
+ok('the left strip entry opens the chat in the right pane',
+  fromLeftStrip.panes[0].tabs.every(tab => tab.kind !== 'chat')
+  && fromLeftStrip.panes[1].tabs.some(tab => tab.kind === 'chat')
+  && fromLeftStrip.focus === 1, fromLeftStrip.panes)
+const rightPaneChat = splitRecord([readerTab], [noteTab], 1)
+const fromRightStrip = applyActions(rightPaneChat, paneChatEntry(rightPaneChat, 1))
+ok('the right strip entry opens the chat in the left pane',
+  fromRightStrip.panes[1].tabs.every(tab => tab.kind !== 'chat')
+  && fromRightStrip.panes[0].tabs.some(tab => tab.kind === 'chat')
+  && fromRightStrip.focus === 0, fromRightStrip.panes)
+const targetChat = splitRecord([readerTab], [chatTab], 0)
+const reusedTargetChat = applyActions(targetChat, paneChatEntry(targetChat, 0))
+ok('a chat already in the other pane is focused, not duplicated',
+  reusedTargetChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1
+  && reusedTargetChat.panes[1].active === reusedTargetChat.panes[1].tabs.findIndex(tab => tab.kind === 'chat')
+  && reusedTargetChat.focus === 1, reusedTargetChat.panes[1])
+const heldChat = splitRecord([readerTab, chatTab], [noteTab], 0)
+const movedPaneChat = applyActions(heldChat, paneChatEntry(heldChat, 0))
+ok('a chat the current pane still holds moves to the other pane',
+  movedPaneChat.panes[0].tabs.every(tab => tab.kind !== 'chat')
+  && movedPaneChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1, movedPaneChat.panes)
+
+const stripStart = splitText.indexOf('function PaneTabStrip(')
+const stripText = stripStart < 0 ? '' : splitText.slice(stripStart, splitText.indexOf('function SplitPane(', stripStart))
+ok('a pane strip offers the start-chat button next to the add button',
+  /md-pane-add-wrap/u.test(stripText) && /format\('chatStart'\)/u.test(stripText), stripText.slice(0, 300))
+ok('a pane strip hides the button while the chat is its active tab',
+  /activeTab\.kind === 'chat'/u.test(stripText) && /chatActive \? null : h\(KitButton/u.test(stripText), stripText)
+ok('the split starts the chat in the other pane',
+  /const other = index === 0 \? 1 : 0/u.test(splitText)
+  && /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, other\)/u.test(splitText), splitText.slice(0, 300))
+ok('both panes wire the start-chat action',
+  (splitText.match(/onStartChat: startChat/gu) ?? []).length === 2,
+  (splitText.match(/onStartChat: startChat/gu) ?? []).length)
+ok('a pane passes its own index to the start-chat action',
+  /onStartChat: \(\) => props\.onStartChat\(props\.index\)/u.test(splitText), true)
+ok('the 100% New group is one start-chat button, not four mode menus',
+  !/SessionGroupMenu/u.test(readerText) && !/\bMODES\.map/u.test(readerText)
+  && /format\('chatStart'\)/u.test(readerText) && /props\.onStartChat/u.test(readerText), true)
+ok('the reader pane hands the 100% chat entry to the reader',
+  /onStartChat: openChat/u.test(paneText), true)
+ok('both locale tables carry the start-chat key',
+  (localeText.match(/^\s{6}chatStart:/gmu) ?? []).length === 2,
+  (localeText.match(/^\s{6}chatStart:/gmu) ?? []).length)
+ok('the 100% tab strip has no separate chat button (top bar only)',
+  !/onOpenChat/u.test(tabsText) && !/onOpenChat/u.test(paneText) && !/chatEntry/u.test(tabsText), true)
+
 /* ------------------------------------------------ single-strip filtering -- */
 const showable = tab => tab.kind !== 'blank'
 ok('the single strip skips a hidden active tab',
@@ -470,6 +526,22 @@ if (renderToStaticMarkup !== null) {
     !menuHtml.includes('a 笔记') && !menuHtml.includes('b 笔记'), menuHtml)
   ok('a folded product group keeps its empty text out of the menu',
     !menuHtml.includes('workspacePaneNoProducts'), menuHtml)
+  const stripProps = pane => ({
+    pane,
+    focus: false,
+    title: '第一章',
+    onActivate() {},
+    onClose() {},
+    onAdd() {},
+    onStartChat() {},
+    addOpen: false,
+  })
+  const pdfStripHtml = renderToStaticMarkup(createElement(PaneTabStrip, stripProps({ tabs: [readerTab], active: 0 })))
+  ok('the pane strip renders the start-chat button',
+    pdfStripHtml.includes('chatStart') && pdfStripHtml.includes('md-pane-add'), pdfStripHtml.slice(0, 400))
+  const chatStripHtml = renderToStaticMarkup(createElement(PaneTabStrip, stripProps({ tabs: [chatTab], active: 0 })))
+  ok('a pane already showing the chat drops the start-chat button',
+    !chatStripHtml.includes('chatStart'), chatStripHtml.slice(0, 400))
 }
 ok('the product toggle is the only handler that opens the group',
   /const \[productsOpen, setProductsOpen\] = useState\(false\)/u.test(splitText)

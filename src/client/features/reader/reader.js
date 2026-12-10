@@ -29,7 +29,6 @@ import { BlockOverlay } from './page.js'
 import { createPageDraftStore, saveReaderPage, useChapterView } from './state.js'
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
-import { SessionGroupMenu } from '../sessions/dialogs.js'
 import { modeOf } from '../sessions/state.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
 import { readAiChoice, readPrefBool, usePaperMode } from '../settings/prefs.js'
@@ -49,17 +48,16 @@ import { recordNotice } from '../../shared/notices.js'
 import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
-import { MODES } from '../../shared/session-modes.js'
 import { NOTE_CLOSED_PREFIX, TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK } from '../../shared/storage-keys.js'
 import { bumpViewer, readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
     /**
      * The full-page PDF reader: one page or a continuous column, page
-     * navigation, zoom, reading-mode switch, and the chapter's three New
-     * buttons (which start a session and leave for it).
+     * navigation, zoom, reading-mode switch, and the chapter's New group (one
+     * chat entry plus the blank sheet).
      * `tabStrip` (the workspace tabs, 1.2) and `viewMenu` (the `视图` switch)
      * are rendered by the page and placed here; the reader does not own them.
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onNewSession: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode }} props - the open reader and its handlers.
+     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode }} props - the open reader and its handlers.
      * @returns {import('react').ReactElement} the reader.
      */
     function ReaderView(props) {
@@ -3257,19 +3255,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             ? null
             : h('div', { className: 'md-reader-section', 'data-label': format('readerSectionNew') },
               h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
-              // Every New button opens the same layer (continue / start new /
-              // answer tier): one interaction instead of a separate "start new"
-              // toggle that only some of the buttons honoured.
               h('span', { className: 'md-reader-newlabel' }, format('readerNewLabel')),
-              MODES.map(mode => h(SessionGroupMenu, {
-                key: mode,
-                chapter: null,
-                mode,
-                busy: props.busy,
-                available: true,
-                creating: false,
-                onNewSession: (chapter, modeId, opts) => props.onNewSession(modeId, opts),
-              })),
+              // One entry instead of the four New buttons: the chat panel picks
+              // its mode (提取/答疑/习题/导读) after opening.
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+                title: format('chatStart'),
+                'aria-label': format('chatStart'),
+                onClick: () => {
+                  if (typeof props.onStartChat === 'function') props.onStartChat()
+                },
+              }, `＋ ${format('chatStart')}`),
               h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
               // One sheet per chapter: the entry opens the chapter's sheet in a
               // split pane beside the PDF, creating the first one if needed.

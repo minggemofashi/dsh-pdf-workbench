@@ -1478,6 +1478,38 @@
 - 用户可见：聊天顶部「参照 PDF」下拉现在列出本章所有产物 PDF（不需要先打开）；选产物或译文再发问题，会先在问题前加一行「本次对话请专注于：<名称>」告诉 AI，选本章 PDF 则保持原样。
 - **CHANGELOG 草稿**：聊天可以选择本章任意产物 PDF 作为参照（不用先打开）；选定产物或译文后发问，会自动在问题前注明「本次对话请专注于：…」，让 AI 围绕这份 PDF 回答；选本章 PDF 时消息不受影响。
 
+## T-20261210-12 · 入口收敛：开始聊天 + 聊天四模式
+
+- 入口：
+  - 100% 阅读器顶栏「新建」段（`src/client/features/reader/reader.js` 的 `ReaderView`）：四个 mode 菜单换成一个 `＋ 开始聊天`，点击走 `src/client/app/panes/reader.js` 的 `openChat`（`layout.js` 的 `chatOpenActions`：当前文档左、chat 右、切分栏、焦点右）。
+  - 分栏每个 pane 的 tab 条（`src/client/features/workspace/split.js` 的 `PaneTabStrip`）：`＋` 旁新增「开始聊天」，点击走 `SplitWorkspace` 的新 `startChat(index)`，在另一个 pane 打开/聚焦 chat。
+  - 聊天面板（`src/client/features/chat/pane.js` 的 `ChatPaneBody`）：槽位从 `答疑/导读` 两槽扩成 `提取/答疑/习题/导读` 四槽。
+- 原因：boss 2026-12-10 12:2x 原话——「新建」区那四个按钮（`+ 提取 / + 答疑 / + 习题 / + 导读`）要退休，最后只留一个「开始聊天」；提取和习题都整合进聊天面板，打开聊天再选模式。主栏 PDF 页点「开始聊天」自动左右分栏；分栏的 PDF 也要有这个按钮，点击自动在另一个分栏打开聊天。
+- 行为：
+  - 100% 顶栏「新建」段只剩 `＋ 开始聊天` 与 `＋ 白纸`（分隔线与「从这一章开始：」标签保留）。`SessionGroupMenu` 与 `MODES` 的 import 从 `reader.js` 删除；`props.onNewSession` 在 `app/panes/reader.js` 的接线保留，但本片不再从工具栏调用（顶栏不再创建 extract/exercise/qa/guide 会话）。T-10 加在 100% 标签条上的「聊天」按钮（`WorkspaceTabs` 的 `onOpenChat`）本片一并删除：100% 唯一聊天入口就是顶栏「开始聊天」，`openChat` 仍供 `ReaderView` 与分栏使用；`tabs.js` 的 `chatTabLabel` 只再用于分栏 chat tab 的标签。
+  - 聊天四槽：`CHAT_SLOTS = MODES.map(mode => ({ mode, labelKey: 'mode.' + mode }))`，标签复用既有 `mode.extract` / `mode.qa` / `mode.exercise` / `mode.guide`；默认槽 `qa`（`CHAT_DEFAULT_SLOT`）。`picked` / `drafts` 由 `emptySlotValues()` 按 MODES 动态初始化，`slotSessions` 也按 MODES 动态生成；每槽下拉只列该 mode 的本章会话，无会话显示 `chatNoSessions`（带槽名）。`scrolls` 本就用 `${slot}|${sessionId}` 复合键，天然按槽/会话隔离。发送、target、reducer、retain 逻辑未改；仍不自动建会话。
+  - 分栏「开始聊天」：`startChat(index)` 用 `placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, index === 0 ? 1 : 0)`。store 的一份内容只在一处规则负责：chat 还在本 pane 时先关再开到另一 pane，已在目标 pane 时只聚焦；目标 pane 拿焦点、原 pane 的 PDF 不动。当前 pane 的活动 tab 已是 chat 时按钮不渲染（`chatActive ? null : h(KitButton, …)`）。
+  - `PaneAddMenu` 的「聊天」行未改（仍把聊天开在当前 pane）。
+- 契约：新增 **1 个 locale 键** `chatStart`（zh `开始聊天` / en `Start chat`），`arch-snapshot` 计数 **zh 1493→1494、en 1491→1492**；routes=113 / prefix=2 / localStorage=50 / endpoints=97 不变，无新路由、端点或存储键。不删旧 locale 键（`chatTarget` 等保留）。`CHAT_DEFAULT_SLOT` 只是 `chat/pane.js` 的模块内导出（给测试用），不是公开包接口。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（**1823.3 → 1823.9 KB**）；`node --check client.js` / `node --check index.js` → 0；`src\host\*.js` / `src\host\routes\*.js` 的 `node --check` 全部 → 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（`routes=113 source=modules prefix=2 zh=1494 en=1492 localStorage=50 endpoints=97`）；再跑不带 `--write` → 0（零 diff）。
+  - `node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\chat-pane.test.mjs` → 0（**144** 条：归约 34 + 本章会话 9 + 槽过滤 6 + 目标 9 + 产物目标 5 + prompt 文本 7 + locale 43 + 静态 24 + 渲染 7）。
+  - `node test\workspace-split.test.mjs` → 0（**150**，+15：左/右 pane 按钮开在另一 pane、已在目标 pane 只聚焦、本 pane 持有 chat 时移走、`chatStart` 静态 9 条——含标签条旧「聊天」入口已删、SSR 2 条——PDF 条有按钮 / chat 为活动 tab 时无按钮）。
+  - 相邻回归：`node test\workspace-layout.test.mjs` → 0（96）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）；`node test\panes-render.test.mjs` → 0；`node test\hook-bindings.test.mjs` → 0（33）。
+  - `node scripts\build-host-ui.mjs` → 0（lead 放行一次，`host-ui.cjs` 151713 / `host-ui.css` 18804 未变）；全套 73 个 `test/*.test.mjs` 仅 `test/prefix-confirm.test.mjs` 既有陈旧红。
+- 风险 / 未覆盖：
+  - 本片不自动建会话：四槽没有会话时仍只显示 `chatNoSessions`，不新建；空会话的「新建前缀 + OCR / 第一消息取代发送」是后续设计，本片不做。
+  - extract/exercise 暂无创建入口：顶栏不再建这两种（也连同 qa/guide）会话，聊天面板只列既有会话；要从零建 extract/exercise 等后续 prefix/OCR 流程。
+  - 分栏按钮的实现取 `placeTabActions` 而非 lead 原话里的 `openInPane(index === 0 ? 1 : 0, …)`：`openTab` 遇到已存在的 chat 只会聚焦它所在 pane、不会移动，与「在另一个 pane 打开」的要求不符；`placeTabActions` 已在 `layout.js` 里、没有新增 store 规则。
+  - **真机未验**（`client.js` 要重启 DSH 才装载）：①100% 顶栏只剩「开始聊天」「白纸」，点开始聊天自动分栏、当前文档左、chat 右；②分栏左右 pane 的「开始聊天」在另一个 pane 开 chat、原 pane 文档不动，chat 为活动 tab 时按钮消失；③四槽切换后各自的会话、草稿、滚动保留，无会话槽显示槽名；④既有 extract/exercise 会话在对应槽可选可发。
+  - 未做视觉打磨：按钮复用 `md-btn md-btn-small md-btn-ghost`，无新 CSS / 配色；窄窗（≤900px）仍按 P1.5b 回单栏，本片无「需要分栏」提示。
+  - `CHAT_SLOTS` 顺序 = `MODES`（提取在前），默认槽仍是答疑；若以后要让答疑排第一，需改共享 `MODES`，会同时影响章节页/右栏菜单，不在本片。
+- 回退：整体 revert 本片文件并重建 `client.js` / 回退快照即可；无存储迁移、无新键；旧 `{kind:'chat',name:'chat'}` tab 记录仍合法。
+- 用户可见：整页阅读器「新建」区不再有四个会话按钮，只剩「＋ 开始聊天」和「＋ 白纸」；整页阅读器里聊天入口也只剩顶栏这一个（标签条上旧的「聊天」按钮已移除）。点开始聊天会自动分栏并打开聊天，聊天顶部可切「提取 / 答疑 / 习题 / 导读」四类会话（默认答疑），每类的会话与草稿互不干扰；分栏里每个 PDF 的标签条也有「开始聊天」，点了会在另一栏打开聊天，当前 PDF 不动。
+- **CHANGELOG 草稿**：阅读器「新建」区收敛为一个「开始聊天」入口：点它在右侧分栏打开聊天，聊天里可切换提取 / 答疑 / 习题 / 导读四种会话（默认答疑，各自保留会话与草稿）；分栏里每个 PDF 的标签条也有「开始聊天」，点击会在另一栏打开聊天，不打断当前阅读。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

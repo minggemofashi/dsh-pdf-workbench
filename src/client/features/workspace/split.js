@@ -313,14 +313,20 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 
     /**
      * One pane's tab strip: the chapter's tabs for this pane, with the lit one,
-     * `×` on each and the `＋` that opens the add menu.
+     * `×` on each, the `＋` that opens the add menu and the `开始聊天` entry that
+     * opens the chapter's chat in the other pane (boss 2026-12-10 12:2x).
+     * A pane already showing the chat hides that entry: moving the chat to the
+     * other half would just empty this one.
      * @param {{
      *   pane: object, focus: boolean, title: string,
      *   onActivate: Function, onClose: Function, onAdd: Function, addOpen: boolean,
+     *   onStartChat: Function,
      * }} props - the pane and its verbs.
      * @returns {import('react').ReactElement} the strip.
      */
     function PaneTabStrip(props) {
+      const activeTab = props.pane.tabs[props.pane.active]
+      const chatActive = activeTab !== undefined && activeTab.kind === 'chat'
       return h('div', {
         className: 'md-split-tabs',
         role: 'tablist',
@@ -360,7 +366,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             'aria-haspopup': 'menu',
             'aria-expanded': props.addOpen ? 'true' : 'false',
             onClick: () => props.onAdd(),
-          }, '＋')))
+          }, '＋')),
+        chatActive ? null : h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-ghost',
+          title: format('chatStart'),
+          'aria-label': format('chatStart'),
+          onClick: () => props.onStartChat(),
+        }, format('chatStart')))
     }
 
     /**
@@ -372,6 +385,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onFocus: Function, onActivate: Function, onClose: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
      *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenChat: Function,
+     *   onStartChat: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -401,6 +415,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           onActivate: index => props.onActivate(props.index, index),
           onClose: index => props.onClose(props.index, index),
           onAdd: () => props.onAdd(props.index),
+          onStartChat: () => props.onStartChat(props.index),
           addOpen: props.addOpen,
         }),
         props.addOpen ? menu : null,
@@ -576,6 +591,16 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // P3: the read-only chat tab. The store keeps one copy per chapter, so
       // opening it in either pane focuses that tab instead of adding another.
       const openChat = useCallback(index => openInPane(index, { kind: 'chat', name: 'chat' }), [openInPane])
+      // Boss 2026-12-10 12:2x: the `开始聊天` entry of one pane's strip opens the
+      // chat in the *other* pane, so the PDF being read stays where it is. The
+      // store's one-copy rule decides the rest: a chat this pane still holds is
+      // closed here and opened in the other pane, one already there is focused.
+      const startChat = useCallback(index => {
+        const other = index === 0 ? 1 : 0
+        for (const action of placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, other)) {
+          dispatchWorkspace(action)
+        }
+      }, [chapter, key])
       // 双语对照 from a pane's translation menu: fill the other half and leave
       // the focus where the menu was.
       const openBilingualInPane = useCallback(index => {
@@ -706,6 +731,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenBilingual: openBilingualInPane,
             onOpenChat: openChat,
+            onStartChat: startChat,
           }),
           h('div', {
             className: 'md-split-divider',
@@ -737,6 +763,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenBilingual: openBilingualInPane,
             onOpenChat: openChat,
+            onStartChat: startChat,
           })))
     }
 

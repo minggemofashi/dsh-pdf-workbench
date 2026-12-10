@@ -1,5 +1,5 @@
 /**
- * P3: the chat tab v1 (two slots, target PDF, send / stop / stream).
+ * P3: the chat tab v1 (four slots, target PDF, send / stop / stream).
  *
  *   node test/chat-pane.test.mjs
  *
@@ -9,7 +9,7 @@
  *   2. the chapter session list and its per-slot mode filter;
  *   3. the target PDF list (chapter / translation / produced PDFs, deduped);
  *   4. locale pairs for the existing and the new chat keys;
- *   5. the pane's static contract: target chip, two slots, prompt/cancel,
+ *   5. the pane's static contract: target chip, the four modes, prompt/cancel,
  *      Enter/Shift+Enter, and no native-session open / session creation;
  *   6. a server render proving the tab renders with no flag set.
  *
@@ -19,6 +19,8 @@
 import { readFileSync } from 'node:fs'
 
 import {
+  CHAT_DEFAULT_SLOT,
+  CHAT_SLOTS,
   ChatPane,
   chapterSessionOptions,
   chatMessages,
@@ -215,18 +217,20 @@ for (const [name, value] of [
 /* --------------------------------------------------------- session list -- */
 const list = {
   phase: 'ready',
-  ids: ['s-qa', 's-guide', 's-other', 's-artifact', 's-old-title'],
+  ids: ['s-qa', 's-guide', 's-other', 's-artifact', 's-old-title', 's-exercise', 's-extract'],
   byId: {
     's-qa': { title: '[book-1 c01] 答疑·精读', displayTitle: '', updatedAt: 20, running: false },
     's-guide': { title: '[book-1 c01] 导读', displayTitle: '', updatedAt: 30, running: true },
     's-other': { title: '[book-1 c02] 答疑', displayTitle: '', updatedAt: 40, running: false },
     's-artifact': { title: '[book-1 c01] 笔记 · 答疑', displayTitle: '', updatedAt: 50, running: false },
     's-old-title': { title: '[代数学基础 c01] 提取', displayTitle: '', updatedAt: 10, running: false },
+    's-exercise': { title: '[book-1 c01] 习题', displayTitle: '', updatedAt: 60, running: false },
+    's-extract': { title: '[book-1 c01] 提取', displayTitle: '', updatedAt: 5, running: false },
   },
 }
 const rows = chapterSessionOptions(list, 'book-1', '代数学基础', 'c01')
-ok('only the current chapter is listed', rows.length === 3, rows)
-ok('the newest session comes first', rows[0].id === 's-guide', rows.map(row => row.id))
+ok('only the current chapter is listed', rows.length === 5, rows)
+ok('the newest session comes first', rows[0].id === 's-exercise', rows.map(row => row.id))
 ok('another chapter is not listed', !rows.some(row => row.id === 's-other'), rows.map(row => row.id))
 ok('an artifact session stays out of the chapter list', !rows.some(row => row.id === 's-artifact'), rows.map(row => row.id))
 ok('an old title-based session is still found', rows.some(row => row.id === 's-old-title'), rows.map(row => row.id))
@@ -240,9 +244,14 @@ const qaRows = sessionsForSlot(rows, 'qa')
 ok('the qa slot lists only qa sessions', qaRows.length === 1 && qaRows[0].id === 's-qa', qaRows)
 const guideRows = sessionsForSlot(rows, 'guide')
 ok('the guide slot lists only guide sessions', guideRows.length === 1 && guideRows[0].id === 's-guide', guideRows)
-ok('general and extract stay out of both slots',
-  !sessionsForSlot(rows, 'qa').some(row => row.mode !== 'qa')
-  && !sessionsForSlot(rows, 'guide').some(row => row.mode !== 'guide'), rows)
+const extractRows = sessionsForSlot(rows, 'extract')
+ok('the extract slot lists only extract sessions',
+  extractRows.length === 2 && extractRows.every(row => row.mode === 'extract'), extractRows)
+const exerciseRows = sessionsForSlot(rows, 'exercise')
+ok('the exercise slot lists only exercise sessions',
+  exerciseRows.length === 1 && exerciseRows[0].id === 's-exercise', exerciseRows)
+ok('every slot filters by its own mode',
+  CHAT_SLOTS.every(slot => sessionsForSlot(rows, slot.mode).every(row => row.mode === slot.mode)), CHAT_SLOTS)
 ok('a missing list or a missing mode is empty',
   sessionsForSlot(null, 'qa').length === 0 && sessionsForSlot(rows, '').length === 0)
 
@@ -313,6 +322,7 @@ ok('empty or blank text is never sent',
 // formatting placeholders: one visible string in zh and in en.
 const CHAT_KEYS = {
   chatTabLabel: ['聊天', 'Chat'],
+  chatStart: ['开始聊天', 'Start chat'],
   chatReadonly: ['只读预览；发送与流式下一步做', 'Read-only preview; sending and streaming come next'],
   chatPickSession: ['选择本章会话', 'Choose a chapter conversation'],
   chatSessionId: ['或输入会话 ID', 'Or paste a session ID'],
@@ -364,8 +374,16 @@ ok('the tab label uses the localized key',
 ok('the pane reads the chapter layout for its target chip',
   /import \{ useChapterLayout \} from '\.\.\/workspace\/tabs\.js'/u.test(paneText)
   && /useChapterLayout\(props\.bookId, props\.code\)/u.test(paneText))
-ok('the pane offers the two slots with their existing locale keys',
-  paneText.includes("'mode.qa'") && paneText.includes("'mode.guide'"))
+ok('the pane offers the four modes with their existing locale keys',
+  CHAT_SLOTS.map(item => item.mode).join('|') === 'extract|qa|exercise|guide'
+  && CHAT_SLOTS.every(item => item.labelKey === `mode.${item.mode}`), CHAT_SLOTS)
+ok('the pane defaults to the qa slot', CHAT_DEFAULT_SLOT === 'qa'
+  && /useState\(CHAT_DEFAULT_SLOT\)/u.test(paneText), CHAT_DEFAULT_SLOT)
+ok('the pane initialises picks and drafts for every mode',
+  /useState\(emptySlotValues\)/u.test(paneText)
+  && /Object\.fromEntries\(MODES\.map\(mode => \[mode, ''\]\)\)/u.test(paneText))
+ok('the pane keeps one slot view per mode',
+  /Object\.fromEntries\(MODES\.map\(mode => \[mode, sessionsForSlot\(sessions, mode\)\]\)\)/u.test(paneText))
 ok('the target chip uses the target keys',
   paneText.includes("format('chatTarget')") && paneText.includes("format('chatTargetChapter')"))
 const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
@@ -421,8 +439,8 @@ if (renderToStaticMarkup !== null) {
       html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
     ok('the target chip lists a produced PDF that is not open',
       html.includes('value="note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
-    ok('the chat tab shows both slots',
-      html.includes('mode.qa') && html.includes('mode.guide'), html.slice(0, 400))
+    ok('the chat tab shows all four slots',
+      ['mode.extract', 'mode.qa', 'mode.exercise', 'mode.guide'].every(key => html.includes(key)), html.slice(0, 400))
     ok('an empty slot says there is no conversation yet',
       html.includes('chatNoSessions'), html.slice(0, 400))
     ok('the composer shows the hint and the send button',
