@@ -1850,6 +1850,28 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建与 `test/arch/snapshot.json`）；纯客户端 + 测试 + 文档，无数据/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：分栏里可以同时打开不同章节的 PDF；聊天新增章节下拉，只列当前已打开的章节 PDF，切换章节不影响布局，四个聊天模式的会话/草稿/滚动按章分别保留。
 
+## T-20261210-23 · 阅读器顶栏弱化按钮、页码同框、工具/视图矢量图标（UI 片）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/reader.js`：`ReaderView` 顶栏——书架按钮内容由 `⌂ 书架` 改为只用房子图标 `⌂`（className 加 `md-icon-btn md-reader-shelf`，title/aria-label/onClick 保留）；返回章节保留 `‹ 返回章节` 文本与行为，加 `md-reader-back`；页码把 `KitInput.md-reader-page` 与 `span.md-reader-of` 包进新的 `span.md-reader-pagebox`（input 的 min/max/value/onChange/onKeyDown/onBlur/aria-label 原样保留）；工具按钮内容改为 `annotIcon(sliders)` + `md-icon-btn md-tools-toggle`。
+  - `src/client/features/workspace/tabs.js`：`ViewMenu` 按钮文字 `视图` 改为 `annotIcon('M3 5h18v14H3zM12 5v14')`，className 加 `md-icon-btn md-view-toggle`；菜单面板/`onPick` 不变。分栏全局栏共用同一个 ViewMenu，因此两处一起变成图标。
+  - `src/client/app/theme.js`：只加/改顶栏相关 CSS——`.md-reader-bar` 内图标按钮 32×32、`md-reader-shelf` 15px、`md-reader-back` 默认透明边框/背景、hover/focus 才显示 `--pdf-border` + `--pdf-bg-sub`；`.md-reader-pagebox` 32px 高、1px `--pdf-hairline`、6px 圆角、`--pdf-bg`，input 44×30 透明无边框，`/N` 在框内右侧，`:focus-within` 用 `--pdf-accent`；隐藏 number 输入框的上下箭头；删除旧 `.md-reader-pager .md-reader-page`/`.md-reader-of`/`.md-reader-page` 三条规则。
+- 原因（boss 2026-12-10 19:0x 截图反馈）：顶栏“按钮框”太多、大小不一，书架文字和工具/视图文字让栏显得吵；要求弱化按钮存在感、保持干净，书架只留房子，返回章节 hover 才出框，页码和总数放进同一个与按钮同高的框，工具/视图改成和反色月亮一致的矢量图标。
+- 契约影响：纯 UI；无新路由、无 locale 键、无存储键、无跨包事件、无 Host 改动。`arch-snapshot` 零 diff（`routes=114 zh=1503 en=1501 localStorage=50 endpoints=97`）。
+- 验证（仓库根目录，全部 exit 0；全套 80 个 `test/*.test.mjs` 仅既有 `prefix-confirm` 一条红）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,914,111 B（1869.2 KB）**；两次重建 sha 一致。
+  - `node --check client.js` / `node --check index.js` / host 83 文件 → 0。
+  - `node scripts\arch-snapshot.mjs` → 0（零 diff）；`check-routes` → 0（21 files / 36 names）。
+  - `client-modules` 0(9)、`client-build` 0(16)、`hook-bindings` 0(33)、`shelf-tree` 0(68)、`workspace-split` 0(150)、`workspace-layout` 0(96)、`chat-pane` 0(205)、`panes-render` 0。
+- 风险 / 未覆盖：
+  - 未真机/截图（未重启 DSH）：重启后重点看页码框内 `/N` 是否同框同高、返回章节 hover/focus 才出框、工具/视图图标在 100% 与分栏全局栏一致。
+  - 页码框兼容 DSH host `KitInput`（`span.Input_wrap > input`）与无 host fallback 两条渲染路径；若真机上 host 输入框仍有内外两圈边，优先检查 `.md-reader-pagebox .md-kit-input` 的覆盖。
+  - `pagebox` 的 `overflow:hidden` 会裁掉 input 自身 outline，聚焦改为 `:focus-within` 的 1px accent 边框，提示强度比按钮 2px outline 弱（按弱化指令的取舍）。
+  - `type=number` 的上下箭头已隐藏（键盘/输入不受影响），不需要可删那 3 行 CSS。
+  - 书架/工具/视图去掉了 `md-btn-ghost`（改用 `md-icon-btn`），行为不变；反色月亮按钮的 `aria-pressed` 边框在新图标规则下仍靠自身更高优先级保留背景色，若真机觉得弱可单独补一条。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + CSS，无数据/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：阅读器顶栏更干净：书架只留图标、返回章节悬停才出框、页码与总数放进同一个框、工具和视图改成矢量图标。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -945,6 +945,17 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader .md-reader-bar .md-paper-toggle { box-sizing: border-box; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; }
 .md-reader .md-reader-bar .md-paper-toggle[aria-pressed="true"] { color: var(--pdf-accent, var(--dsw-static-blue-600)); border-color: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 60%, transparent); background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 14%, transparent); }
 .md-paper-control { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+/* The bar is icon-first: the shelf, the tool switch and the view switch are
+   32px squares like the paper switch, with the label left to title/aria-label.
+   The view rule is shared with the split bar because it is the same switch. */
+.md-reader .md-reader-bar .md-icon-btn,
+.md-view-toggle.md-icon-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 6px; }
+.md-reader .md-reader-bar .md-reader-shelf { font-size: 15px; line-height: 1; }
+/* 返回章节 stays a text link: the 1px frame and the faint fill appear only on
+   hover or keyboard focus, so the resting bar has no box around it. */
+.md-reader .md-reader-bar .md-reader-back { background: transparent; border-color: transparent; }
+.md-reader .md-reader-bar .md-reader-back:hover:not(:disabled),
+.md-reader .md-reader-bar .md-reader-back:focus-visible { border-color: var(--pdf-border, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
 /* The enhancement picker is a compact select in the tool row, not in the top
    bar: the bar has to stay on one line. */
 .md-reader-enh { display: inline-flex; align-items: center; gap: 6px; }
@@ -975,10 +986,18 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-pager { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; border-radius: 6px; background: transparent; }
 .md-reader-pager .md-btn { box-sizing: border-box; border: 0; background: transparent; height: 32px; min-width: 32px; padding: 0 8px; border-radius: 6px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); box-shadow: none; }
 .md-reader-pager .md-btn:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-.md-reader-pager .md-reader-page { box-sizing: border-box; width: 56px; min-width: 56px; height: 32px; padding: 4px 8px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); font-variant-numeric: tabular-nums; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-.md-reader-pager .md-reader-page:hover, .md-reader-pager .md-reader-page:focus { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
-.md-reader-of { padding-right: 8px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; }
-.md-reader-page { width: 64px; font: inherit; font-size: 12px; text-align: center; color: var(--pdf-text, var(--dsw-alias-label-primary)); background: var(--pdf-bg, var(--dsw-alias-bg-base)); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; padding: 4px 8px; }
+/* The page box is one framed control: the number input and its "/ N" live
+   inside the same 32px frame, radius and background, instead of the total
+   hanging outside the input's own border. The input is transparent inside the
+   frame; focus lights the frame instead of the input. */
+.md-reader-pager .md-reader-pagebox { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 32px; min-height: 32px; border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 6px; background: var(--pdf-bg, var(--dsw-alias-bg-base)); overflow: hidden; }
+.md-reader-pager .md-reader-pagebox:focus-within { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-reader-pager .md-reader-pagebox .md-kit-input { display: inline-flex; align-items: center; flex: 0 0 auto; height: 30px; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.md-reader-pager .md-reader-pagebox input { box-sizing: border-box; width: 44px; min-width: 44px; height: 30px; margin: 0; padding: 0 4px; border: 0; border-radius: 0; background: transparent; font: inherit; font-size: 12px; line-height: 30px; text-align: center; color: var(--pdf-text, var(--dsw-alias-label-primary)); font-variant-numeric: tabular-nums; appearance: textfield; }
+.md-reader-pager .md-reader-pagebox input::-webkit-outer-spin-button,
+.md-reader-pager .md-reader-pagebox input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.md-reader-pager .md-reader-pagebox input:focus-visible { outline: none; }
+.md-reader-pager .md-reader-pagebox .md-reader-of { padding: 0 8px 0 2px; font-size: 12px; line-height: 30px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; }
 .md-reader-scale { min-width: 40px; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; font-variant-numeric: tabular-nums; }
 .md-reader-sep { width: 1px; height: 18px; margin: 0 10px; background: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
 .md-reader-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; display: flex; align-items: flex-start; justify-content: safe center; padding: 20px 24px 32px; scrollbar-width: thin; scrollbar-color: transparent transparent; }

@@ -11,6 +11,7 @@
  */
 
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
+import { annotIcon } from '../reader/icons.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -262,13 +263,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       return h('span', { className: 'md-view-control' },
         h(KitButton, {
           type: 'button',
-          className: 'md-btn md-btn-small md-btn-ghost md-view-toggle',
+          className: 'md-btn md-btn-small md-icon-btn md-view-toggle',
           title: format('workspaceView'),
           'aria-label': format('workspaceView'),
           'aria-haspopup': 'menu',
           'aria-expanded': open ? 'true' : 'false',
           onClick: () => setOpen(value => !value),
-        }, format('workspaceView')),
+        }, annotIcon('M3 5h18v14H3zM12 5v14')),
         open
           ? h('div', { className: 'md-view-menu', role: 'menu', 'aria-label': format('workspaceView') },
             h('div', { className: 'md-view-thumbs' },

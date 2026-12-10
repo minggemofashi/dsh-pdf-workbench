@@ -2963,11 +2963,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         h(EnhanceDefs, { key: 'enh-defs' }),
         h('div', { className: 'md-reader-bar', ref: barRef },
           h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+            type: 'button', className: 'md-btn md-btn-small md-icon-btn md-reader-shelf',
             title: format('readerShelfHint'), 'aria-label': format('readerShelf'),
             onClick: props.onShelf,
-          }, `⌂ ${format('readerShelf')}`),
-          h(KitButton, { type: 'button', className: 'md-btn md-btn-small md-btn-ghost', title: format('readerBackHint'), 'aria-label': format('readerBack'), onClick: props.onBack }, `‹ ${format('readerBack')}`),
+          }, '⌂'),
+          h(KitButton, { type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-reader-back', title: format('readerBackHint'), 'aria-label': format('readerBack'), onClick: props.onBack }, `‹ ${format('readerBack')}`),
           h('div', { className: 'md-reader-titles' },
             h('span', { className: 'md-reader-name', title: label }, label),
             sub === '' ? null : h('span', { className: 'md-reader-sub', title: sub }, sub)
@@ -2994,22 +2994,24 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 disabled: reader.page <= 1, title: format('readerPrev'), 'aria-label': format('readerPrev'),
                 onClick: props.onPrev,
               }, '‹'),
-              h(KitInput, {
-                className: 'md-reader-page',
-                ref: pageInput,
-                type: 'number', min: 1, max: stageCount > 0 ? stageCount : undefined,
-                value: pageText,
-                title: format('readerPageHint'),
-                'aria-label': format('readerPage'),
-                onChange: value => setPageText(value),
-                onKeyDown: event => {
-                  if (event.key !== 'Enter') return
-                  event.preventDefault()
-                  commitPage()
-                },
-                onBlur: commitPage,
-              }),
-              h('span', { className: 'md-reader-of' }, format('readerOf', { n: stageCount > 0 ? stageCount : '?' })),
+              h('span', { className: 'md-reader-pagebox' },
+                h(KitInput, {
+                  className: 'md-reader-page',
+                  ref: pageInput,
+                  type: 'number', min: 1, max: stageCount > 0 ? stageCount : undefined,
+                  value: pageText,
+                  title: format('readerPageHint'),
+                  'aria-label': format('readerPage'),
+                  onChange: value => setPageText(value),
+                  onKeyDown: event => {
+                    if (event.key !== 'Enter') return
+                    event.preventDefault()
+                    commitPage()
+                  },
+                  onBlur: commitPage,
+                }),
+                h('span', { className: 'md-reader-of' }, format('readerOf', { n: stageCount > 0 ? stageCount : '?' }))
+              ),
               h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
                 disabled: stageCount === 0 || reader.page >= stageCount,
@@ -3036,11 +3038,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h('span', { className: 'md-reader-scale', 'aria-hidden': true }, `${Math.round((reader.scale ?? 1) * 100)}%`)
           ),
           h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-tools-toggle',
+            type: 'button', className: 'md-btn md-btn-small md-icon-btn md-tools-toggle',
             'aria-label': format('toolsToggle'), title: format('toolsToggle'),
             'aria-haspopup': 'true', 'aria-expanded': toolsOpen ? 'true' : 'false',
             onClick: () => setToolsOpen(value => !value),
-          }, `${toolsOpen ? '⌃' : '⌄'} ${format('readerTools')}`),
+          }, annotIcon('M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6')),
           props.viewMenu === undefined || props.viewMenu === null ? null : props.viewMenu,
           h('span', { className: 'md-paper-control' },
             h(KitButton, {
