@@ -81,6 +81,34 @@ export function createSessionRoutes(context) {
         const reading = typeof options.contextPressure === 'function'
           ? await options.contextPressure(sessionId)
           : null
+        // C3 status-bar numbers are additive. They are read separately and a
+        // failed read is swallowed here on purpose: a session whose log cannot
+        // be opened must still answer its context pressure, and an old client
+        // keeps ignoring the new fields.
+        let status = null
+        if (typeof options.sessionUsage === 'function') {
+          try {
+            status = await options.sessionUsage(sessionId)
+          } catch {
+            status = null
+          }
+        }
+        const statusUsage = status !== null && status !== undefined
+          && status.usage !== null && typeof status.usage === 'object'
+          ? {
+            input: Math.max(0, Number(status.usage.input) || 0),
+            output: Math.max(0, Number(status.usage.output) || 0),
+            total: Math.max(0, Number(status.usage.total) || 0),
+            cacheRead: Math.max(0, Number(status.usage.cacheRead) || 0),
+          }
+          : null
+        const statusSteps = status !== null && status !== undefined && Number.isFinite(Number(status.steps))
+          ? Math.max(0, Math.floor(Number(status.steps)))
+          : 0
+        const statusRate = status !== null && status !== undefined && Number.isFinite(Number(status.tokPerSec))
+          && Number(status.tokPerSec) >= 0
+          ? Number(status.tokPerSec)
+          : null
         sendJson(response, 200, {
           ok: true,
           sessionId,
@@ -90,6 +118,9 @@ export function createSessionRoutes(context) {
             ratio: reading.ratio,
             source: reading.source,
           },
+          usage: statusUsage,
+          steps: statusSteps,
+          tokPerSec: statusRate,
         })
       },
     },

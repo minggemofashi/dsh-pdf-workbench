@@ -38,6 +38,7 @@ import { TOOLS } from './src/host/tools.js'
 import { renderMarkdown } from './src/host/render.js'
 import { installToolkit } from './src/host/toolkit.js'
 import { purgeArchivedBlanks } from './src/host/purge.js'
+import { sessionUsageOf } from './src/host/session-usage.js'
 import { migrateTranslationCache } from './src/host/translation-cache.js'
 import { createAddonService } from './src/host/addons.js'
 import { createOcrService, ocrSliceArgs, OCR_API_URL } from './src/host/ocr.js'
@@ -202,6 +203,26 @@ export function apply(ctx, rawConfig) {
     }
     const stored = await pressure.get(sessionId)
     return stored === null ? null : { tokens: stored.tokens, window: stored.window, ratio: stored.tokens / stored.window, source: 'stored' }
+  }
+
+  /**
+   * The chat status line's token/step numbers for one session.
+   *
+   * `sessionQuery` is read at call time, like every optional Host service: the
+   * context route stays mounted in deployments without a session log store and
+   * simply reports the additive fields as empty. The pure summarizer lives in
+   * `src/host/session-usage.js` and never touches the filesystem itself.
+   * @param {string} sessionId - the session.
+   * @returns {Promise<{ usage: object | null, steps: number, tokPerSec: number | null } | null>} the summary, or null without a session log service.
+   */
+  async function sessionUsage(sessionId) {
+    const query = ctx.get('sessionQuery')
+    if (query === undefined || query === null || typeof query.readSession !== 'function') return null
+    const snapshot = await query.readSession(sessionId)
+    const events = snapshot !== null && typeof snapshot === 'object' && Array.isArray(snapshot.events)
+      ? snapshot.events
+      : []
+    return sessionUsageOf(events)
   }
 
   /**
@@ -654,6 +675,7 @@ export function apply(ctx, rawConfig) {
     // from the old global folder before doing so.
     translationMigration: () => translationMigration,
     contextPressure,
+    sessionUsage,
     aiCatalog,
     aiSession,
     aiProbe,
