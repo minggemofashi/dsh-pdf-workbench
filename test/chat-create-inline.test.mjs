@@ -30,11 +30,14 @@ function ok(name, condition, detail) {
   console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
 }
 
-/* the three chat options still default off ------------------------------- */
-ok('the inline / ensureOcr / requirePrefix switches still default off',
+/* the four chat options still default off -------------------------------- */
+// P3-2f adds `prefixOnly`; it defaults off too, so the P3-2d inline rename path
+// (and every old caller) is unchanged unless a caller asks for it.
+ok('the inline / ensureOcr / requirePrefix / prefixOnly switches still default off',
   /options\.inline === true/u.test(SOURCE)
   && /options\.ensureOcr === true/u.test(SOURCE)
-  && /options\.requirePrefix === true/u.test(SOURCE))
+  && /options\.requirePrefix === true/u.test(SOURCE)
+  && /options\.prefixOnly === true/u.test(SOURCE))
 
 /* the inline rename ------------------------------------------------------ */
 const guard = /if\s*\(\s*inline\s*&&\s*sessionId\s*!==\s*\u0027\u0027\s*\)\s*\{/u.exec(SOURCE)

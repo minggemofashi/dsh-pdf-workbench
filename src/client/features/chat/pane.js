@@ -488,7 +488,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * The chat tab. A chapter change remounts the body: drafts, the retained
      * session, the target pick and the scroll memory never leak into the next
      * chapter.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -501,7 +501,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
      * scroll, so switching between `提取` / `答疑` / `习题` / `导读` loses
      * nothing; retaining is per session and released on unmount, slot switch or
      * session switch. A fresh chat starts on `答疑`.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -538,11 +538,14 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
       // The chapter's shared prefix gates this pane (P3-2c): while it is
       // unknown, missing or being built the composer shows one placeholder
       // action instead of send, and the draft stays editable. The placeholder
-      // never enters the conversation and never starts a model turn.
+      // never enters the conversation and never starts a model turn. P3-2f
+      // splits the build in two: the prefix button only builds the base (the
+      // four slots stay empty), and each slot's own button forks its branch.
       const prefix = useChatPrefix({
         bookId: props.bookId,
         code: props.code,
         onCreate: props.onCreateChatSession,
+        onCreatePrefix: props.onCreateChatPrefix,
         onCreated: (id, mode) => setPicked(previous => ({ ...previous, [mode]: id })),
       })
 
@@ -567,6 +570,19 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         })
         : 'none'
       const prefixLocked = chatPrefixLocked(prefixAction)
+      // Which callback this one click would use decides whether the button may
+      // be enabled at all: a status retry only re-reads the GET (it needs no
+      // create verb), 新建前缀与 OCR needs the prefix-only verb (P3-2f) and
+      // 新建<模式>会话 needs the slot verb. Checking the wrong one either
+      // disables a working button or lets a click vanish into a missing
+      // callback.
+      const retryKind = prefix.failure !== null && prefix.failure !== undefined
+        && typeof prefix.failure.kind === 'string' ? prefix.failure.kind : ''
+      const prefixKind = prefixAction === 'retry'
+        ? (retryKind === '' ? 'prefix' : retryKind)
+        : (prefixAction === 'session' ? 'session' : 'prefix')
+      const prefixCreate = prefixKind === 'session' ? props.onCreateChatSession : props.onCreateChatPrefix
+      const prefixCallbackReady = prefixKind === 'status' || typeof prefixCreate === 'function'
       const pickedId = picked[activeSlot] ?? ''
       // The newest session of the slot is the default; an explicit pick wins.
       // Nothing is created here: an empty slot says so instead.
@@ -818,25 +834,21 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
               : null)))
 
       // While the prefix gate is on, the send/stop slot becomes one build
-      // action: 新建前缀与 OCR / 新建<模式>会话 / 重试 / 正在建立…. The textarea
-      // stays editable, so a draft typed during the build is kept.
+      // action: 新建前缀与 OCR (shared base only) / 新建<模式>会话 (this slot's
+      // branch) / 重试 / 正在建立…. The textarea stays editable, so a draft
+      // typed during the build is kept.
       const prefixButton = h('button', {
         type: 'button',
         className: 'md-btn md-btn-small',
-        disabled: prefix.building === true || typeof props.onCreateChatSession !== 'function',
+        disabled: prefix.building === true || !prefixCallbackReady,
         onClick: () => {
           // A failed *status read* retries the read; only a failed build goes
-          // back through the paid create path.
-          if (prefix.failure !== null && prefix.failure !== undefined && prefix.failure.kind === 'status') {
+          // back through the charged create path.
+          if (prefixKind === 'status') {
             void prefix.reload()
             return
           }
-          const kind = prefixAction === 'retry'
-            ? (prefix.failure !== null && prefix.failure !== undefined && typeof prefix.failure.kind === 'string'
-              ? prefix.failure.kind
-              : 'prefix')
-            : (prefixAction === 'session' ? 'session' : 'prefix')
-          void prefix.create(kind, activeSlot)
+          void prefix.create(prefixKind, activeSlot)
         },
       }, prefixAction === 'building'
         ? format('chatPrefixBuilding')

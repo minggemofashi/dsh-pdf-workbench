@@ -163,8 +163,8 @@ import { h, useRef } from '../../shared/react.js'
 
       // P3-2b: the chat's chapter session list reads the page's one model
       // (`sessionIndex.records`) instead of synthesising an index from the
-      // list, and gets the page's create verb; 2c consumes the verb, this slice
-      // only threads it through.
+      // list, and gets the page's create verbs (slot branch since 2b, shared
+      // prefix alone since 2f); the reader only threads them through.
       const sessionRecords = paneProps.sessionIndex !== null && paneProps.sessionIndex !== undefined
         && Array.isArray(paneProps.sessionIndex.records) ? paneProps.sessionIndex.records : []
 
@@ -196,6 +196,9 @@ import { h, useRef } from '../../shared/react.js'
           loadArtifacts,
           sessionRecords,
           onCreateChatSession: paneProps.createChatSession,
+          // P3-2f: 新建前缀与 OCR builds the shared base alone, so the chat
+          // needs its own prefix-only verb beside the per-slot one.
+          onCreateChatPrefix: paneProps.createChatPrefix,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()

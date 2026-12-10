@@ -402,6 +402,40 @@ import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../
     }
 
     /**
+     * The chapter's shared prefix only (P3-2f): the chat's 新建前缀与 OCR must
+     * build the hidden base session without forking a slot branch. The Host
+     * takes `mode: ''` and answers `branch: null`, so the four slots stay empty
+     * until each asks for its own 新建<模式>会话. The base is hidden and
+     * archived, never a slot conversation: it is deliberately not marked as a
+     * shared branch (`markSharedBranch` is for the branches the chat opens).
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {Promise<{ id: string, created: boolean, usage: object | null }>} the base session.
+     */
+    async function ensureSharedPrefix(bookId, code) {
+      // Same 300 s budget as a branch: building the prefix reads the chapter
+      // once (page by page for a scan), which the default 12 s would abort.
+      const payload = await request('POST', 'base-session', { book: bookId, code, mode: '' }, 300000)
+      const base = payload !== null && payload !== undefined ? payload.base : null
+      const id = base !== null && base !== undefined ? base.id : ''
+      if (typeof id !== 'string' || id === '') throw new Error('no base session')
+      return {
+        id,
+        created: base.created === true,
+        // Same shape as `ensureSharedBranch`'s base usage; a base this path did
+        // not build reports null usage rather than invented zeros.
+        usage: base.usage !== null && typeof base.usage === 'object'
+          ? {
+            input: Number(base.usage.input) || 0,
+            output: Number(base.usage.output) || 0,
+            total: Number(base.usage.total) || 0,
+            cacheRead: Number(base.usage.cacheRead) || 0,
+          }
+          : null,
+      }
+    }
+
+    /**
      * Remember that one session is a shared-prefix branch. Its history already
      * starts with the chapter read turn, so the blank-session address seed must
      * not be pasted on top when it is opened again.
@@ -474,6 +508,7 @@ export {
   productProvenance,
   createSessionId,
   ensureSharedBranch,
+  ensureSharedPrefix,
   markSharedBranch,
   isSharedBranch,
   renameSession,

@@ -386,11 +386,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
      *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenChat: Function,
      *   onStartChat: Function, sessionRecords: Array<object>, onCreateChatSession: Function,
+     *   onCreateChatPrefix: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
     function SplitPane(props) {
-      const { sessionRecords, onCreateChatSession } = props
+      const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
       const pane = props.chapter.panes[props.index]
       const focused = props.chapter.focus === props.index
       const tab = pane.tabs[pane.active]
@@ -459,6 +460,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // creating a slot's session is the page's verb (P3-2b).
                   sessionRecords,
                   onCreateChatSession,
+                  // P3-2f: the prefix button builds the shared base alone.
+                  onCreateChatPrefix,
                 })
                 : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
@@ -490,14 +493,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   reader: object|null, artifacts: object, loadArtifacts: Function,
      *   onExit: Function, onShelf: Function, onBack: Function,
      *   sessionRecords: Array<object>, onCreateChatSession: Function,
+     *   onCreateChatPrefix: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
     function SplitWorkspace(props) {
       useT()
       // P3-2b: the chat's chapter session list (the page's one Record model)
-      // and its create verb travel to whichever pane hosts the chat tab.
-      const { sessionRecords, onCreateChatSession } = props
+      // and its create verbs travel to whichever pane hosts the chat tab.
+      const { sessionRecords, onCreateChatSession, onCreateChatPrefix } = props
       const chapter = useChapterLayout(props.bookId, props.code)
       const key = layoutKey(props.bookId, props.code)
       // The `＋` menu offers the translated variant only when the Host says the
@@ -729,6 +733,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             translation,
             sessionRecords,
             onCreateChatSession,
+            onCreateChatPrefix,
             addOpen: addPane === 0,
             pageOf,
             onPageChange: rememberPage,
@@ -763,6 +768,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             translation,
             sessionRecords,
             onCreateChatSession,
+            onCreateChatPrefix,
             addOpen: addPane === 1,
             pageOf,
             onPageChange: rememberPage,

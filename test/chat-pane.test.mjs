@@ -501,21 +501,46 @@ ok('the page exposes a chat create verb with inline prefix, OCR and no fallback'
   /const createChatSession = useCallback\(async \(bookId, code, mode\)[\s\S]{0,900}createSession\(chapter, mode, \{[\s\S]{0,160}jump: false,[\s\S]{0,80}inline: true,[\s\S]{0,80}ensureOcr: true,[\s\S]{0,80}requirePrefix: true/u.test(pageText),
   pageText.slice(0, 400))
 ok('paneProps carries the chat create verb', /^        createChatSession,$/mu.test(pageText))
+ok('paneProps carries the prefix-only create verb', /^        createChatPrefix,$/mu.test(pageText))
 ok('the chat create verb never opens or jumps to the session',
   /const createChatSession = useCallback\([\s\S]{0,1200}\n      \}, \[book, catalog, createSession\]\)/u.test(pageText)
   && !/const createChatSession = useCallback\([\s\S]{0,1200}openHostSession/u.test(pageText))
+ok('the prefix-only verb asks createSession for the base alone and never opens or jumps',
+  /const createChatPrefix = useCallback\(async \(bookId, code, mode\)[\s\S]{0,1400}prefixOnly: true/u.test(pageText)
+  && /const createChatPrefix = useCallback\([\s\S]{0,1400}\n      \}, \[book, catalog, createSession\]\)/u.test(pageText)
+  && !/const createChatPrefix = useCallback\([\s\S]{0,1400}openHostSession/u.test(pageText))
 ok('the reader hands the records and the create verb to the split workspace',
   /const sessionRecords = paneProps\.sessionIndex !== null && paneProps\.sessionIndex !== undefined[\s\S]{0,120}Array\.isArray\(paneProps\.sessionIndex\.records\)/u.test(readerText)
   && /h\(SplitWorkspace, \{[\s\S]{0,500}\bsessionRecords,\n\s*onCreateChatSession: paneProps\.createChatSession/u.test(readerText),
   readerText.slice(0, 300))
+ok('the reader hands the prefix-only verb to the split workspace',
+  /onCreateChatPrefix: paneProps\.createChatPrefix,/u.test(readerText))
 ok('the split hands both props down to the chat pane',
   /h\(ChatPane,[\s\S]{0,600}\bsessionRecords,\n[\s\S]{0,120}onCreateChatSession,/u.test(splitText))
-// create.js: all three switches default off (old callers keep the old path) and
+ok('the split forwards the prefix-only verb to the chat pane',
+  /h\(ChatPane,[\s\S]{0,800}onCreateChatSession,[\s\S]{0,120}onCreateChatPrefix,/u.test(splitText))
+// create.js: all four switches default off (old callers keep the old path) and
 // each one really changes its step.
-ok('createSession reads the three switches as opt-in',
+ok('createSession reads the four switches as opt-in',
   /const inline = options !== undefined && options\.inline === true/u.test(createText)
   && /const ensureOcr = options !== undefined && options\.ensureOcr === true/u.test(createText)
-  && /const requirePrefix = options !== undefined && options\.requirePrefix === true/u.test(createText))
+  && /const requirePrefix = options !== undefined && options\.requirePrefix === true/u.test(createText)
+  && /const prefixOnly = options !== undefined && options\.prefixOnly === true/u.test(createText))
+const prefixOnlyAt = createText.indexOf('if (prefixOnly) {')
+const prefixOnlyEnd = createText.indexOf('// Both modes keep the whole-chapter prefix')
+const prefixOnlyBlock = prefixOnlyAt >= 0 && prefixOnlyEnd > prefixOnlyAt
+  ? createText.slice(prefixOnlyAt, prefixOnlyEnd)
+  : ''
+ok('a prefix-only create builds the shared base before the branch and returns it',
+  prefixOnlyBlock !== ''
+  && /const shared = await ensureSharedPrefix\(book\.id, chapter\.code\)/u.test(prefixOnlyBlock)
+  && /return shared\.id/u.test(prefixOnlyBlock)
+  && prefixOnlyAt < createText.indexOf('branchInfo = await ensureSharedBranch'),
+  prefixOnlyBlock)
+ok('a prefix-only create skips the title, links, pending, prefill, modal, notice and jump',
+  prefixOnlyBlock !== ''
+  && !/renameSession|request\('POST', 'links'|registerPending|beginPrefill|openHostSession|showNotice|setPrefixWait|ensureSharedBranch/u.test(prefixOnlyBlock),
+  prefixOnlyBlock)
 ok('an inline create registers no prefix wait timer and shows no created notice',
   /let waitTimer = null[\s\S]{0,40}if \(!inline\) \{/u.test(createText)
   && /if \(!inline\) showNotice\(format\('sessionCreated'/u.test(createText)
@@ -530,8 +555,9 @@ ok('the pane imports the prefix state machine and its hook',
   /import \{ chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix \} from '\.\/prefix\.js'/u.test(paneText))
 ok('the pane imports the OCR progress line',
   /import \{ OcrProgressLine \} from '\.\.\/ocr\/progress\.js'/u.test(paneText))
-ok('the pane reads the chapter prefix through the hook and the create verb',
-  /useChatPrefix\(\{[\s\S]{0,280}onCreate: props\.onCreateChatSession/u.test(paneText))
+ok('the pane reads the chapter prefix through the hook and both create verbs',
+  /useChatPrefix\(\{[\s\S]{0,320}onCreate: props\.onCreateChatSession,/u.test(paneText)
+  && /onCreatePrefix: props\.onCreateChatPrefix,/u.test(paneText))
 ok('a created session is picked for its own slot',
   /onCreated: \(id, mode\) => setPicked\(previous => \(\{ \.\.\.previous, \[mode\]: id \}\)\)/u.test(paneText))
 ok('the placeholder action is derived from phase, building, failure and the slot rows',
@@ -558,12 +584,19 @@ ok('the OCR line appears only while building a scan',
 ok('the build button label follows the action and the active slot',
   paneText.includes("format('chatPrefixCreate')") && paneText.includes("format('chatPrefixBuilding')")
   && /format\('chatPrefixSession', \{ mode: format\(slotSpec\.labelKey\) \}\)/u.test(paneText))
-ok('the build button stays disabled while building or without a create verb',
-  /disabled: prefix\.building === true \|\| typeof props\.onCreateChatSession !== 'function'/u.test(paneText))
-ok('a retry calls create with the recorded failure kind and the active slot',
-  /prefixAction === 'retry'[\s\S]{0,240}prefix\.failure\.kind[\s\S]{0,160}void prefix\.create\(kind, activeSlot\)/u.test(paneText))
+ok('the build button picks the callback this click will use',
+  /const prefixKind = prefixAction === 'retry'/u.test(paneText)
+  && /: \(prefixAction === 'session' \? 'session' : 'prefix'\)/u.test(paneText)
+  && /const prefixCreate = prefixKind === 'session' \? props\.onCreateChatSession : props\.onCreateChatPrefix/u.test(paneText)
+  && /const prefixCallbackReady = prefixKind === 'status' \|\| typeof prefixCreate === 'function'/u.test(paneText))
+ok('the build button stays disabled while building or without that callback',
+  /disabled: prefix\.building === true \|\| !prefixCallbackReady/u.test(paneText)
+  && !/disabled: prefix\.building === true \|\| typeof props\.onCreateChatSession !== 'function'/u.test(paneText))
+ok('a retry repeats the recorded failure kind and the active slot',
+  /prefixAction === 'retry'[\s\S]{0,80}\? \(retryKind === '' \? 'prefix' : retryKind\)/u.test(paneText)
+  && /void prefix\.create\(prefixKind, activeSlot\)/u.test(paneText))
 ok('a failed status read retries the read and never the paid build',
-  /prefix\.failure\.kind === 'status'[\s\S]{0,160}prefix\.reload\(\)[\s\S]{0,340}void prefix\.create\(kind, activeSlot\)/u.test(paneText))
+  /if \(prefixKind === 'status'\) \{[\s\S]{0,120}prefix\.reload\(\)[\s\S]{0,200}void prefix\.create\(prefixKind, activeSlot\)/u.test(paneText))
 ok('the loading phase keeps the normal send button instead of a prefix action',
   /prefixLocked && prefixAction !== 'loading'[\s\S]{0,100}\? prefixButton/u.test(paneText))
 ok('the unlocked composer keeps the sending/running/send branches',

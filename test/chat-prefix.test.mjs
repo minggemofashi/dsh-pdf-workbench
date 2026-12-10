@@ -1,5 +1,8 @@
 /**
  * P3-2c: the chat prefix placeholder state machine and its read/build hook.
+ * P3-2f: 新建前缀与 OCR builds the chapter's shared base alone
+ * (`ensureSharedPrefix`), and the hook's `prefix` kind never reports the hidden
+ * base as a slot conversation.
  *
  *   node test/chat-prefix.test.mjs
  *
@@ -7,7 +10,8 @@
  * for its exported surface and for the contract that it adds no storage or
  * event keys (it is exercised through the pane's render/static checks and the
  * real UI, where React runs). `readChapterPrefix` itself is covered by
- * `test/chapter-prefix.test.mjs`.
+ * `test/chapter-prefix.test.mjs`; `ensureSharedPrefix` is exercised here with a
+ * stubbed `fetch`, so no network leaves this process.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-prefix
@@ -22,6 +26,7 @@ import {
   readChapterPrefix,
   useChatPrefix,
 } from '../src/client/features/chat/prefix.js'
+import { ensureSharedPrefix } from '../src/client/features/sessions/index.js'
 import { en, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -87,6 +92,76 @@ ok('the query still answers for empty values', chapterPrefixQuery('', '') === 'c
 ok('the prefix module adds no localStorage key', !/localStorage\s*\./u.test(source))
 ok('the prefix module adds no browser event', !/addEventListener\s*\(/u.test(source))
 ok('the prefix module never writes a conversation', !/prompt\s*\(|\.cancel\s*\(/u.test(source))
+
+/* ---------------------------------------------- prefix-only create (2f) -- */
+// P3-2f: 新建前缀与 OCR must build the chapter's shared base without forking
+// any slot branch. The Host takes `mode: ''` and answers `{ base, branch:null }`;
+// the base is hidden and archived, so it must not be marked as a slot branch.
+const sessionsSource = readFileSync(new URL('../src/client/features/sessions/index.js', import.meta.url), 'utf8')
+const sharedPrefixBlock = sessionsSource.slice(
+  sessionsSource.indexOf('async function ensureSharedPrefix'),
+  sessionsSource.indexOf('function markSharedBranch'),
+)
+ok('ensureSharedPrefix is exported', typeof ensureSharedPrefix === 'function')
+ok('ensureSharedPrefix asks the Host for the base alone with an empty mode',
+  sharedPrefixBlock.includes("request('POST', 'base-session', { book: bookId, code, mode: '' }, 300000)"))
+ok('ensureSharedPrefix never marks the hidden base as a slot branch',
+  sharedPrefixBlock !== '' && !sharedPrefixBlock.includes('markSharedBranch'))
+const realFetch = globalThis.fetch
+let prefixUrl = ''
+let prefixInit = null
+globalThis.fetch = async (input, init) => {
+  prefixUrl = typeof input === 'string' ? input : String(input)
+  prefixInit = init
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      ok: true,
+      base: { id: 'session-base', created: true, usage: { input: 10, output: 20, total: 30, cacheRead: 5 } },
+      branch: null,
+    }),
+  }
+}
+try {
+  const shared = await ensureSharedPrefix('book-1', 'c01')
+  const body = JSON.parse(prefixInit.body)
+  ok('ensureSharedPrefix POSTs base-session with the chapter and mode ""',
+    prefixUrl === 'pdfdesk/base-session' && prefixInit.method === 'POST'
+    && body.book === 'book-1' && body.code === 'c01' && body.mode === '', { prefixUrl, body })
+  ok('ensureSharedPrefix returns the base id and its created flag',
+    shared.id === 'session-base' && shared.created === true, shared)
+  ok('ensureSharedPrefix normalises the base usage like a branch does',
+    shared.usage !== null && shared.usage.input === 10 && shared.usage.output === 20
+    && shared.usage.total === 30 && shared.usage.cacheRead === 5, shared.usage)
+} finally {
+  globalThis.fetch = realFetch
+}
+globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, base: null, branch: null }) })
+try {
+  let message = ''
+  try {
+    await ensureSharedPrefix('book-1', 'c01')
+  } catch (reason) {
+    message = String(reason !== null && reason !== undefined && reason.message !== undefined ? reason.message : reason)
+  }
+  ok('ensureSharedPrefix refuses an answer without a base id', message === 'no base session', message)
+} finally {
+  globalThis.fetch = realFetch
+}
+
+// The hook routes each kind to its own verb, and a prefix build must not be
+// selected as the slot's conversation: only `session` reports through onCreated.
+const createBlock = source.slice(source.indexOf('const create = useCallback'), source.indexOf('return { status'))
+ok('the build path chooses the callback by kind',
+  /const handler = kind === 'session' \? onCreate : onCreatePrefix/u.test(createBlock))
+ok('a prefix build needs its own verb, so a missing one never fails later',
+  /const handler = kind === 'session' \? onCreate : onCreatePrefix[\s\S]{0,160}typeof handler !== 'function'/u.test(createBlock))
+ok('only a slot branch is reported through onCreated',
+  /if \(kind === 'session' && typeof onCreated === 'function'\) onCreated\(sessionId, mode\)/u.test(createBlock)
+  && (createBlock.match(/onCreated\(/gu) ?? []).length === 1)
+ok('a prefix build reloads and returns the base id without touching the slot pick',
+  /if \(kind === 'session' && typeof onCreated === 'function'\) onCreated\(sessionId, mode\)[\s\S]{0,120}await reload\(\)[\s\S]{0,80}return sessionId/u.test(createBlock))
 
 // The read and the build fail for different reasons and must retry different
 // things: a failed status read must never spend tokens on a prefix.

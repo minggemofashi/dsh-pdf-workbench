@@ -951,6 +951,38 @@ import { setSettingsHandler } from './settings-request.js'
         return sessionId
       }, [book, catalog, createSession])
 
+      /**
+       * Build the chapter's shared prefix only (P3-2f). 新建前缀与 OCR calls
+       * this: the hidden base session reads the chapter once and the four chat
+       * slots stay empty, each forking its own branch later from the ready
+       * prefix (no second chapter read, no second prefix charge). `mode` only
+       * keeps `createSession`'s signature; the prefix path never turns it into
+       * a branch, a title, a link or a pending row, and nothing is opened or
+       * selected here.
+       * @param {string} bookId - the chapter's book id (must be the open book).
+       * @param {string} code - the chapter code.
+       * @param {string} mode - the active chat slot (unused by the prefix path).
+       * @returns {Promise<string>} the hidden base session id.
+       */
+      const createChatPrefix = useCallback(async (bookId, code, mode) => {
+        if (book === null || catalog === null || book.id !== bookId) {
+          throw new Error(format('sessionCreateFailed'))
+        }
+        const chapters = book.chapters
+        if (!Array.isArray(chapters)) throw new Error(format('sessionCreateFailed'))
+        const chapter = chapters.find(item => item !== null && typeof item === 'object' && item.code === code)
+        if (chapter === undefined) throw new Error(format('sessionCreateFailed'))
+        const sessionId = await createSession(chapter, mode, {
+          jump: false,
+          inline: true,
+          ensureOcr: true,
+          requirePrefix: true,
+          prefixOnly: true,
+        })
+        if (typeof sessionId !== 'string' || sessionId === '') throw new Error(format('sessionCreateFailed'))
+        return sessionId
+      }, [book, catalog, createSession])
+
       const {
         backToShelf,
         cancelRename,
@@ -1544,6 +1576,7 @@ import { setSettingsHandler } from './settings-request.js'
         closeInsights,
         closeMessages,
         copyDigest,
+        createChatPrefix,
         createChatSession,
         createShelf,
         createWorkspace,

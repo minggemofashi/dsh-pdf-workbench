@@ -111,7 +111,7 @@ import { request } from '../../shared/api.js'
      * with no local `building`, so the returned flag also merges the Host's
      * additive `building` from the status read, and a chapter the Host reports
      * as building is polled (read-only, every 1.5 s, quietly) until it flips.
-     * @param {{ bookId?: string, code?: string, onCreate?: Function, onCreated?: Function }} props - chapter and callbacks.
+     * @param {{ bookId?: string, code?: string, onCreate?: Function, onCreatePrefix?: Function, onCreated?: Function }} props - chapter and callbacks.
      * @returns {{ status: object|null, loading: boolean, building: boolean, failure: object|null, create: Function, reload: Function }} the state; `building` is local or Host-reported, `reload(quiet)` skips the loading flag.
      */
     function useChatPrefix(props) {
@@ -119,6 +119,7 @@ import { request } from '../../shared/api.js'
       const bookId = typeof options.bookId === 'string' ? options.bookId : ''
       const code = typeof options.code === 'string' ? options.code : ''
       const onCreate = options.onCreate
+      const onCreatePrefix = options.onCreatePrefix
       const onCreated = options.onCreated
       const [status, setStatus] = useState(null)
       const [loading, setLoading] = useState(true)
@@ -200,26 +201,33 @@ import { request } from '../../shared/api.js'
       }, [remoteBuilding, reload])
 
       /**
-       * Build the prefix (+ OCR on a scan) or, on a ready chapter, the current
-       * slot's branch. `kind` is `prefix` for the button that builds both, or
-       * `session` for the slot branch that reuses the base. A failure is kept
-       * as `failure` so the pane turns the placeholder into 重试; nothing falls
-       * back to a plain session and nothing is sent.
+       * Build the chapter's shared prefix (P3-2f) or, on a ready chapter, the
+       * current slot's branch. `kind` is `prefix` for the button that builds
+       * the hidden base only, or `session` for the slot branch that reuses it.
+       * A prefix build returns the base session id, which is not a slot
+       * conversation: only `session` reports it through `onCreated`, and
+       * `prefix` just reloads so the placeholder becomes 新建<模式>会话. A
+       * failure is kept as `failure` so the pane turns the placeholder into
+       * 重试; nothing falls back to a plain session and nothing is sent.
        * @param {'prefix' | 'session'} kind - what failed or is being built.
        * @param {string} mode - the active chat slot.
-       * @returns {Promise<string>} the new session id, or '' on failure.
+       * @returns {Promise<string>} the new (base or branch) session id, or '' on failure.
        */
       const create = useCallback(async (kind, mode) => {
         if (busy.current === true) return ''
-        if (typeof onCreate !== 'function') return ''
+        const handler = kind === 'session' ? onCreate : onCreatePrefix
+        if (typeof handler !== 'function') return ''
         busy.current = true
         setFailure(null)
         setLocalBuilding(true)
         const failureKind = kind === 'session' ? 'session' : 'prefix'
         try {
-          const sessionId = await onCreate(bookId, code, mode)
+          const sessionId = await handler(bookId, code, mode)
           if (typeof sessionId !== 'string' || sessionId === '') return ''
-          if (typeof onCreated === 'function') onCreated(sessionId, mode)
+          // P3-2f: only a slot branch may become the slot's conversation. The
+          // prefix answer is the hidden base, so picking it would open a
+          // chapter-read session as 答疑/提取/习题/导读.
+          if (kind === 'session' && typeof onCreated === 'function') onCreated(sessionId, mode)
           await reload()
           return sessionId
         } catch (reason) {
@@ -234,7 +242,7 @@ import { request } from '../../shared/api.js'
           busy.current = false
           if (alive.current) setLocalBuilding(false)
         }
-      }, [bookId, code, onCreate, onCreated, reload])
+      }, [bookId, code, onCreate, onCreatePrefix, onCreated, reload])
 
       return { status, loading, building, failure, create, reload }
     }

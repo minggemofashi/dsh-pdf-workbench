@@ -1780,6 +1780,40 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 Host 内存跟踪 + additive 响应字段 + 客户端轮询，无数据/存储迁移、无新键、无 locale、无路由。
 - **CHANGELOG 草稿**：建立共享前缀时切到其它页面再回来，仍会显示正在建立并继续等待；前缀建好后不用再切页，聊天会自动变为可用。
 
+## T-20261210-21 · P3-2f 聊天前缀按钮只建共享前缀、四槽全空
+
+- 入口（文件 + 函数）：
+  - `src/client/features/sessions/index.js`：新增并导出 `ensureSharedPrefix(bookId, code)`——`request('POST', 'base-session', { book: bookId, code, mode: '' }, 300000)`（超时与 `ensureSharedBranch` 一致）；只读 `payload.base`，`base.id` 是非空字符串才返回 `{ id, created: base.created === true, usage }`（usage 形状与 `ensureSharedBranch` 的 base 处理相同，缺失为 null），否则 `throw new Error('no base session')`；**不** `markSharedBranch`（base 是隐藏会话，不是槽会话）。
+  - `src/client/features/sessions/create.js`：`createSession(chapter, mode, options)` 新增默认关闭的 `prefixOnly`（`options.prefixOnly === true`）。OCR 探测/启动块逐行未改、仍最先跑；在它之后、`ensureSharedBranch`/brief 构建之前新增 `if (prefixOnly) { const shared = await ensureSharedPrefix(book.id, chapter.code); return shared.id }`——跳过 brief、标题 rename、`ensureSharedBranch`、`links`、`registerPending`、`beginPrefill`、等待弹窗、`sessionCreated` 提示与 `jump`；既有 `finally` 仍复位 `creatingRef` / `creatingKey` / `creatingMode` / `prefixWait`。失败直接抛给调用方（不回退普通会话）。旧入口（无 `prefixOnly`）逐行不变。
+  - `src/client/app/use-workbench.js`：新增 `createChatPrefix(bookId, code, mode)`（`useCallback`，依赖 `[book, catalog, createSession]`），校验 book/catalog/chapter 的方式与 `createChatSession` 一致，失败抛 `sessionCreateFailed`；调 `createSession(chapter, mode, { jump:false, inline:true, ensureOcr:true, requirePrefix:true, prefixOnly:true })`；返回非空 base id，空则抛；不 rename、不选中、不打开任何会话。并入 `paneProps`（`createChatPrefix`），由 `useWorkbench` 的返回对象交给 panes。
+  - `src/client/features/chat/prefix.js`：`useChatPrefix` 新增 `onCreatePrefix` prop；`create(kind, mode)` 按 kind 选回调（`session → onCreate`，其余 → `onCreatePrefix`），缺回调仍返回 `''`；只有 `kind === 'session'` 才 `onCreated(id, mode)`，`prefix` 成功后只 `await reload()` 并返回 base id（不把 base 选成槽会话）；失败 kind（`prefix` / `session`）、单飞 `busy`、alive/generation、`localBuilding || remoteBuilding`、1.5 s 轮询均未改。
+  - `src/client/features/chat/pane.js`：`useChatPrefix` 传 `onCreatePrefix: props.onCreateChatPrefix`；新增 `retryKind` / `prefixKind`（prefix、retry(prefix) → prefix；session、retry(session) → session；retry(status) → status）与 `prefixCallbackReady`（status 不需要回调；session 要 `onCreateChatSession`；prefix 要 `onCreateChatPrefix`）；按钮 `disabled = prefix.building === true || !prefixCallbackReady`，点击时 `status → prefix.reload()`、否则 `prefix.create(prefixKind, activeSlot)`；占位文案、发送锁、四槽、目标芯片逐行未改。
+  - `src/client/app/panes/reader.js`：`SplitWorkspace` 新增 `onCreateChatPrefix: paneProps.createChatPrefix`（与 `onCreateChatSession` 并列）；`src/client/features/workspace/split.js`：`SplitWorkspace` / `SplitPane` 解构并透传到 `ChatPane`，两处 JSDoc 同步。
+  - 测试（无新增文件）：`test/chat-prefix.test.mjs` 43 → **54**（`ensureSharedPrefix` 发 `mode: ''`、返回 base/usage、无 base 抛错、不 mark 分支；create 按 kind 选回调、prefix 不调 onCreated 只 reload）；`test/chat-pane.test.mjs` 198 → **205**（disabled 按本次点击会用的回调判定、prefix 回调缺失时禁用、reader/split 透传 `onCreateChatPrefix`、`prefixOnly` 在 `ensureSharedBranch` 之前返回且不 rename/links/pending/prefill/notice/jump）；`test/chat-create-inline.test.mjs` 保持 **9**（「默认关闭」断言扩到四个开关）。`client.js` 重建。
+- 原因（boss 2026-12-10 17:2x 拍板）：P3-2c 的「新建前缀与 OCR」在 base 建好后顺手把**发起槽**的分支也建了，其余三槽空；同一章四个模式本应一视同仁。改为前缀按钮只建章级共享 base，四个槽全部留空；之后哪个槽点「新建<模式>会话」，才建该槽自己的分支（前缀仍共享：不再读章、不重复收前缀费，Host 只补 `branches[mode]`）。
+- 行为（用户可见）：
+  - 空章聊天点「新建前缀与 OCR」：只建共享前缀（扫描件仍先跑 OCR），**不会**在当前槽多出一个会话；四槽都保持空。成功后当前槽占位变为「本章前缀已建立，这个模式还没有会话。」，按钮「新建<模式>会话」；切到其它槽同理。
+  - 在某个槽点「新建<模式>会话」：从共享 base 建该槽分支，会话照常出现并被选中（P3-2d 的立即命名、P3-2c 的发送解锁路径不变）。
+  - 前缀/分支失败仍锁死 +「重试」、不自动回退；建好后不再重复读章或计前缀费。旧入口（阅读器「开始对话」/「另起」等）行为不变。
+- 契约影响：无新路由、无 locale 键、无新存储键、无跨包事件、无 Host 改动（`mode: '' → branch: null` 是既有路径）；`arch-snapshot` 零 diff（`routes=114 source=modules prefix=2 zh=1501 en=1499 localStorage=50 endpoints=97`）。base 会话不写 `pdfdesk:shared-branch:<id>`，也不进 `links` / `pending` / 章会话列表（隐藏且归档）；`createSession` 的四个开关仍全部默认关闭。
+- 验证（仓库根目录；除注明外全部 exit 0）：
+  - `node scripts\build-client.mjs --out client.js` → 0（1,892,127 → **1,895,116 B**（1850.7 KB），+2,989 B）；连跑两次 sha256 一致 `91D5BC4E698EB46FC7657C277E8F2551B40A09A0B250C0A6E11B4084A06AA021`。
+  - `node --check client.js` / `node --check index.js` → 0；`Get-ChildItem src\host\*.js, src\host\routes\*.js | ForEach-Object { node --check $_.FullName }` → 0（83 个文件）。
+  - `node scripts\arch-snapshot.mjs` → 0（零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node test\client-modules.test.mjs` → 0（9）；`client-build` → 0（16）；`hook-bindings` → 0（33）；`shelf-tree` → 0（68）。
+  - `node test\chat-prefix.test.mjs` → 0（**54**）；`chat-pane` → 0（**205**）；`chat-create-inline` → 0（9）；`chapter-prefix` → 0（48/48）；`workspace-split` → 0（150）。
+  - 全套 `test/*.test.mjs` **77** 个文件：**76 个 0 + 1 个既有红** `test\prefix-confirm.test.mjs`（12 checks / 1 fail `the client forwards the token total to the modal`，与改动前逐字一致；本片未碰该文件）。
+- 风险 / 未覆盖：
+  - **未真机验证**（`client.js` 需重启 DSH；本片不承诺 HMR）。手测路径：重启 → 空章聊天点「新建前缀与 OCR」→ 四槽都不应出现会话；任一槽应看到「新建<模式>会话」；点它只建该槽一个分支；再切另一个槽再点，各自一条。
+  - **可见行为相对 P3-2c 改变**：原来点完前缀会顺手出现发起槽会话并选中；现在四槽都提示「新建<模式>会话」。这是本片意图。
+  - 前缀 base 的 usage 已随 `ensureSharedPrefix` 返回，但聊天是 inline（不弹确认窗），目前无人消费；留给以后展示成本时用（`ensureSharedBranch` 的 usage 只被阅读器弹窗用）。
+  - 若 `createSession` 正被其它创建占用（`creatingRef`），`createChatPrefix` 与 `createChatSession` 一样会抛 `sessionCreateFailed`（既有单飞行为，本片未改）。
+  - `prefixOnly` 路径不调 `refreshSessions()`：base 不进章会话列表（无 link/pending），槽列表的变化由 `useChatPrefix` 的 `reload()` 状态读取驱动；若以后要让 base 出现在某处，需要另设机制。
+  - `onCreatePrefix` 缺失时按钮按「这一次点击会走的回调」禁用；这是防静默失败的前端兜底，真机由 `reader → split → ChatPane` 全链路传入。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯客户端 + 测试 + 文档，无数据/存储迁移、无新键、无 Host 改动。
+- 用户可见：聊天里的「新建前缀与 OCR」现在只建立本章共享前缀，提取 / 答疑 / 习题 / 导读四个模式都保持空；之后在哪个模式点「新建<模式>会话」，才为该模式建立会话（共享同一份前缀，不再重复读章或重复收前缀费）。
+- **CHANGELOG 草稿**：聊天的「新建前缀与 OCR」只建立本章共享前缀，四个聊天模式保持空；需要哪个模式再点「新建<模式>会话」，共享前缀不再重复读章或计费。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -14,7 +14,7 @@ import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapt
 import { readAiMode } from '../settings/prefs.js'
 import { storedSplitSessionIds } from '../split/session.js'
 import { NO_IDS, PANEL_ID, openHostSession, workspacesService } from './host.js'
-import { continuationOf, createSessionId, ensureSharedBranch, renameSession, sameDirectory, sessionIsRetained, writeSessionTier } from './index.js'
+import { continuationOf, createSessionId, ensureSharedBranch, ensureSharedPrefix, renameSession, sameDirectory, sessionIsRetained, writeSessionTier } from './index.js'
 import { beginPrefill, parseSessionTitle, readSessionTier, sessionService } from './state.js'
 import { errorText, request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
@@ -516,15 +516,18 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         }
         creatingRef.current = true
         // P3-2b adds a second entry point (the chat slot) to this one create
-        // path. All three switches default off, so every existing caller keeps
-        // the exact old path: `inline` builds the prefix without the wait modal
-        // (the chat draws its own placeholder), `ensureOcr` probes/starts the
-        // scan without a jump (the chat never jumps), and `requirePrefix`
-        // refuses the plain-session fallback (a chat slot is locked until the
-        // prefix exists, and the user retries).
+        // path; P3-2f splits that entry in two. All four switches default off,
+        // so every existing caller keeps the exact old path: `inline` builds
+        // the prefix without the wait modal (the chat draws its own
+        // placeholder), `ensureOcr` probes/starts the scan without a jump (the
+        // chat never jumps), `requirePrefix` refuses the plain-session fallback
+        // (a chat slot is locked until the prefix exists, and the user retries),
+        // and `prefixOnly` builds the shared base alone — no slot branch, title,
+        // link or pending row, so the four slots stay empty until each asks.
         const inline = options !== undefined && options.inline === true
         const ensureOcr = options !== undefined && options.ensureOcr === true
         const requirePrefix = options !== undefined && options.requirePrefix === true
+        const prefixOnly = options !== undefined && options.prefixOnly === true
         const continuation = options !== undefined && Number(options.continuation) >= 2 ? Number(options.continuation) : 0
         const artifact = options !== undefined && typeof options.artifact === 'string' ? options.artifact.trim() : ''
         const tier = mode === 'qa' && options !== undefined && SESSION_TIERS.includes(options.tier) ? options.tier : ''
@@ -570,6 +573,16 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
                 showNotice(format('ocrQualityUnknown'))
               }
             }
+          }
+          // P3-2f (boss 2026-12-10 17:2x): 新建前缀与 OCR only builds the
+          // chapter's shared base; each slot forks its own branch later from
+          // the ready prefix. Returning here skips the brief, the title rename,
+          // the branch, the links, the pending record, the prefill, the wait
+          // modal, the notice and the jump — the `finally` below still clears
+          // the creating flags, and a failure reaches the chat as 重试.
+          if (prefixOnly) {
+            const shared = await ensureSharedPrefix(book.id, chapter.code)
+            return shared.id
           }
           // Both modes keep the whole-chapter prefix: the user confirmed a
           // page-only context answers worse. What the mode changes is the answer
