@@ -432,18 +432,24 @@ ok('the reader area is measured, not assumed', /className: 'md-reader-area', ref
 ok('the stylesheet defines the split chrome', ['.md-workspace-split {', '.md-split-bar {', '.md-workspace-split-body {', '.md-split-pane {', '.md-split-divider {', '.md-pane-empty {']
   .every(selector => themeText.includes(selector)), true)
 /* ------------------------------- subbar grouping & chrome icon paths -- */
-const subbarOrder = ['readerSectionRead', 'readerSectionSession', 'readerSectionView', 'readerSectionAnnot']
+const subbarOrder = ['readerSectionRead', 'readerSectionTranslate', 'readerSectionSession', 'readerSectionView', 'readerSectionAnnot', 'chatTabLabel']
   .map(key => readerText.indexOf(key))
-ok('the reader subbar orders reading → questions → view → marking',
+ok('the reader subbar orders reading → translation → questions → view → marking → chat',
   subbarOrder.every(index => index >= 0)
   && subbarOrder.every((index, position) => position === 0 || index > subbarOrder[position - 1]), subbarOrder)
 ok('the reader subbar sections are soft blocks with no order hacks',
   /\.md-reader-section \{ display: flex;[^}]*border-radius: 8px;[^}]*color-mix\(in srgb, var\(--pdf-text/u.test(themeText)
   && /\.md-reader-section::before \{ content: attr\(data-label\); flex: 0 0 auto;/u.test(themeText)
+  && /\.md-reader-section \{[^}]*min-height: 40px;/u.test(themeText)
   && !/md-reader-subbar > :has|md-reader-section:nth-child\(4\) \{ order/u.test(themeText), true)
 ok('the tool and view icons are a four-line menu and a window',
-  readerText.includes("annotIcon('M4 7h16M4 10h16M4 13h16M4 16h16')")
-  && tabsText.includes("annotIcon('M3 5h18v14H3zM7 8h4v8H7zM13 8h4v8h-4z')"), true)
+  readerText.includes("annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16')")
+  && tabsText.includes("annotIcon('M3 6h18v12H3zM7.5 9.5h3.5v5H7.5zM13 9.5h3.5v5H13z')"), true)
+ok('the subbar has the AI chat entry and no general-session button',
+  /format\('chatOpenPanel'\)/u.test(readerText)
+  && /onClick: \(\) => props\.onStartChat\(\)/u.test(readerText)
+  && !/format\('generalSession'\)/u.test(readerText)
+  && !/format\('generalSessionHint'\)/u.test(readerText), true)
 ok('the split divider paints a 1px line inside its 8px drag target',
   /\.md-split-divider \{ position: relative;[^}]*background: transparent;/u.test(themeText)
   && /\.md-split-divider::after \{[^}]*width: 1px;[^}]*background: var\(--pdf-hairline/u.test(themeText)

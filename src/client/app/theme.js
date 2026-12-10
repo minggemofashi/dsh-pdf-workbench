@@ -1323,9 +1323,9 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 @keyframes md-tools-in { from { opacity: 0; } to { opacity: 1; } }
 /* A section is a soft block, not a bordered column: the caption sits inline
    before the controls and the faint wash alone says where the group ends.
-   The JSX order (reading → questions → display → marking) is the order the
-   band wraps in; no order, nth-child or :has decides it. */
-.md-reader-section { display: flex; align-items: center; flex: 0 0 auto; gap: 6px; padding: 4px 6px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
+   The JSX order (reading → translation → questions → display → marking → chat)
+   is the order the band wraps in; no order, nth-child or :has decides it. */
+.md-reader-section { display: flex; align-items: center; box-sizing: border-box; min-height: 40px; flex: 0 0 auto; gap: 6px; padding: 4px 6px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
 .md-reader-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 /* One control height in the band, pickers included. The later reader-lang and
    question-jump rules carry their own padding, so this has to outrank them rather

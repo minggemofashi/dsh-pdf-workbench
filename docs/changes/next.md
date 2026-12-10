@@ -1948,6 +1948,31 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + CSS，无数据/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：阅读器工具条按 Word 的分组块重排：功能组变成浅色软块，标注组排在最后，按钮默认不再逐个描边，只有悬停/聚焦才出框；顶栏工具图标改为四条横线、视图图标改为窗口；分栏中间只留一条 1px 细线，拖动热区仍是 8px。
 
+## T-20261210-27 · 工具条再拆组 + 打开AI聊天入口、图标间距/窗口、软块统一（UI 片）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/reader/reader.js`：`ReaderView` 的 `.md-reader-subbar` 拆为 **阅读 → 翻译 → 问句 → 显示 → 标注 → 聊天** 六组；阅读只留 单页/连续/居中/块/书签，翻译单独一组（打开翻译 / 导出… / 简体中文 / 翻译本章，叠加块按钮随 overlay 留在翻译组）；删除 `generalSession` 按钮，`props.onGeneralSession` 保留但工具条不再有按钮；末尾新增「打开AI聊天」按钮（仅 `typeof props.onStartChat === 'function'` 时渲染，点击调用 `props.onStartChat()`），聊天组标签复用 `chatTabLabel`；删除翻译组内和标注组末尾两条多余 `.md-reader-sep`；工具图标改为 `M4 5h16M4 9h16M4 13h16M4 17h16`。
+  - `src/client/features/workspace/tabs.js`：`ViewMenu` 视图图标改为 `M3 6h18v12H3zM7.5 9.5h3.5v5H7.5zM13 9.5h3.5v5H13z`（外框 + 两个小矩形，四周留边距）。
+  - `src/client/shared/locale.js`：+2 键 ×2 语：`readerSectionTranslate`（翻译 / Translation，翻译组 section 标签）、`chatOpenPanel`（打开AI聊天 / Open AI chat，聊天按钮文本与 title）；聊天组标签复用 `chatTabLabel`。
+  - `src/client/app/theme.js`：`.md-reader-section` 增加 `box-sizing:border-box; min-height:40px`，六组统一标签字号/行内基线；组间距沿用 subbar `gap:8px 12px`，控件仍统一 32px；`.md-subbar-btn` host 钩子保留。
+  - `test/workspace-split.test.mjs`：`subbarOrder` 改为 6 组；图标断言更新；新增 1 条「打开AI聊天 / 无 generalSession」断言；软块断言补 min-height；174 checks。
+  - `test/arch/snapshot.json`：`--write` 后 `zh=1505 / en=1503`（+2 键 ×2 表）。
+- 原因（boss 看完 dedc207 追加 4 条）：阅读块过宽、组与组大小不齐；工具四线太挤；视图窗口贴边；删「会话」按钮，改工具条末尾「打开AI聊天」入口。
+- 契约影响：有意新增 2 个 locale 键；无路由/存储键/跨包事件/Host 改动；`props.onGeneralSession` 保留；聊天按钮与标签条＋菜单调用同一个 `props.onStartChat`；arch snapshot 由 1503/1501 → 1505/1503。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,921,110 B（1876.1 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、host 83 文件 → 0。
+  - `node scripts\arch-snapshot.mjs --write` → 0（zh=1505 en=1503）；随后 `node scripts\arch-snapshot.mjs` → 0（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`.dsh-scratch\check-keys.mjs` → 0（missing zh/en: none）；`.dsh-scratch\check-deps.mjs` → 0（forward references: none）。
+  - `client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`shelf-tree` 0（68）、`workspace-split` 0（**174**）、`workspace-layout` 0（96）、`panes-render` 0、`chat-pane` 0（205）、`theme-scope` 0（7）。
+  - 全套 `test/*.test.mjs` 81 个：80 个 exit 0 + 1 个既有红 `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红）。
+- 风险 / 未覆盖：
+  - 未真机/未截图（按指令不重启 DSH；本会话沙箱无法启动 Edge）。重启后重点手测：六组在 1280/1600/1920 的换行顺序与软块高度，深色下 3% 底、标签基线与 1px 隔线。
+  - `onStartChat` 在 reader pane 始终传入，所以「打开AI聊天」目前在所有模式都显示（严格按“只有回调存在才渲染”）。若 boss 只想数学/聊天模式显示，需要再加 `mathMode` 门。
+  - 聊天按钮文案是新增 key；英文 `Open AI chat`。`generalSession` / `generalSessionHint` 两个 locale 键保留未删。
+  - 工具图标四线仍是 15px SVG（y=5/9/13/17，间距已拉大），真机若仍糊可再调大；视图窗口已按 boss 给的路径留边。
+- 回退：单 commit 整体 revert（含 `client.js` 重建和 `test/arch/snapshot.json` 回退）；无数据/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：阅读器工具条再细分：阅读、翻译、问句、显示、标注、聊天六组，软块高度统一；删掉「会话」按钮，工具条末尾新增「打开AI聊天」；工具图标四线拉开，视图图标放大留边；聊天开启行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

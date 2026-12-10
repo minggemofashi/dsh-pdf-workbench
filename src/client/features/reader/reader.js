@@ -3043,7 +3043,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             'aria-label': format('toolsToggle'), title: format('toolsToggle'),
             'aria-haspopup': 'true', 'aria-expanded': toolsOpen ? 'true' : 'false',
             onClick: () => setToolsOpen(value => !value),
-          }, annotIcon('M4 7h16M4 10h16M4 13h16M4 16h16')),
+          }, annotIcon('M4 5h16M4 9h16M4 13h16M4 17h16')),
           props.viewMenu === undefined || props.viewMenu === null ? null : props.viewMenu,
           h('span', { className: 'md-paper-control' },
             h(KitButton, {
@@ -3105,7 +3105,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               type: 'button', className: 'md-btn md-btn-small md-subbar-btn',
               title: format('bookmarksHint'),
               onClick: () => { void props.onBookmarks() },
-            }, format('bookmarksToggle')),
+            }, format('bookmarksToggle')))),
+          h('div', { className: 'md-reader-section', 'data-label': format('readerSectionTranslate') },
             // One translation entry: box reveal / whole-page cover / bilingual.
             // Picking the current one again turns it off; the rail's mask button
             // stays the shortcut for the box view.
@@ -3149,7 +3150,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 else if (action === 'import') void importAnnots()
               },
             }),
-            h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitSelect, {
               className: 'md-reader-lang md-subbar-btn',
               value: translateTarget,
@@ -3216,16 +3216,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             props.canTranslate !== true
               ? h('span', { className: 'md-reader-hint' }, format('envInlineMissing'))
               : null
-          )),
+          ),
           h('div', { className: 'md-reader-section', 'data-label': format('readerSectionSession') },
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-subbar-btn',
-            disabled: props.busy,
-            title: format('generalSessionHint'),
-            onClick: () => {
-              if (typeof props.onGeneralSession === 'function') props.onGeneralSession()
-            },
-          }, format('generalSession')),
           h(KitSelect, {
             className: 'md-question-jump md-subbar-btn',
             value: '',
@@ -3271,9 +3263,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               disabled: redoAvailable <= 0,
               title: format('redoHint'), 'aria-label': format('redo'),
               onClick: redoEither,
-            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3')),
-            h('span', { className: 'md-reader-sep', 'aria-hidden': true })
+            }, annotIcon('M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3'))
           )),
+          typeof props.onStartChat === 'function'
+            ? h('div', { className: 'md-reader-section', 'data-label': format('chatTabLabel') },
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small md-subbar-btn',
+                title: format('chatOpenPanel'),
+                onClick: () => props.onStartChat(),
+              }, format('chatOpenPanel')))
+            : null,
         ),
         translateNote === '' || translateNote === closedNote ? null : h('div', { className: 'md-reader-note-reveal' },
           h('div', { className: 'md-reader-note', role: 'status' },

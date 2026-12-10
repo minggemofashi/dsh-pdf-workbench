@@ -380,7 +380,7 @@ import { createPortal } from 'react-dom'
           'aria-haspopup': 'menu',
           'aria-expanded': open ? 'true' : 'false',
           onClick: () => setOpen(value => !value),
-        }, annotIcon('M3 5h18v14H3zM7 8h4v8H7zM13 8h4v8h-4z')),
+        }, annotIcon('M3 6h18v12H3zM7.5 9.5h3.5v5H7.5zM13 9.5h3.5v5H13z')),
         open
           ? h('div', { className: 'md-view-menu', role: 'menu', 'aria-label': format('workspaceView') },
             h('div', { className: 'md-view-thumbs' },
