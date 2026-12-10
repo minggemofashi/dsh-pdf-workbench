@@ -1020,6 +1020,7 @@ import { requestDeskOpen } from '../sessions/host.js'
               onClick: () => setRailHidden(false),
             }, annotIcon('M4 9l8 8 8-8M5 4h14'))
             : h('div', { className: 'md-blank-rail', role: 'toolbar', 'aria-label': format('annotTools') },
+            h('div', { className: 'md-blank-group', 'data-label': format('annotTools') },
             tools.map(item => h(KitButton, {
               key: item[0] === '' ? 'hand' : item[0],
               type: 'button',
@@ -1029,8 +1030,9 @@ import { requestDeskOpen } from '../sessions/host.js'
               title: format(item[1]),
               'aria-label': format(item[1]),
               onClick: () => setTool(current => (current === item[0] && item[0] !== '' ? '' : item[0])),
-            }, annotIcon(item[2]))),
+            }, annotIcon(item[2])))),
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
+            h('div', { className: 'md-blank-group', 'data-label': format('annotColorHint') },
             h('div', { className: 'md-blank-colors' },
               penPalette(false).map((option, index) => h(KitButton, {
                 key: option,
@@ -1042,7 +1044,8 @@ import { requestDeskOpen } from '../sessions/host.js'
                 onMouseDown: event => event.preventDefault(),
                 onClick: () => setColor(option),
               })),
-              h(ColorFieldButton, { value: color, onChange: setColor })),
+              h(ColorFieldButton, { value: color, onChange: setColor }))),
+            h('div', { className: 'md-blank-group', 'data-label': format('annotWidthHint') },
             h('span', { className: 'md-note-style-row md-blank-width' },
               h('span', { className: 'md-note-style-label' }, format('annotWidthHint')),
               h('input', {
@@ -1053,8 +1056,9 @@ import { requestDeskOpen } from '../sessions/host.js'
                 onChange: event => setWidth(Number(event.target.value) || 2),
               }),
               h('span', { className: 'md-note-size-value' }, `${width}px`)
-            ),
+            )),
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
+            h('div', { className: 'md-blank-group' },
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
               title: format('readerZoomOut'), 'aria-label': format('readerZoomOut'),
@@ -1069,8 +1073,9 @@ import { requestDeskOpen } from '../sessions/host.js'
               type: 'button', className: 'md-rail-btn',
               title: format('readerZoomIn'), 'aria-label': format('readerZoomIn'),
               onClick: () => zoomBy(1.2),
-            }, '+'),
+            }, '+')),
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
+            h('div', { className: 'md-blank-group' },
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
               disabled: undoRef.current.length === 0,
@@ -1087,7 +1092,8 @@ import { requestDeskOpen } from '../sessions/host.js'
               type: 'button', className: 'md-rail-btn',
               title: format('annotClearHint'), 'aria-label': format('annotClear'),
               onClick: clearAll,
-            }, annotIcon('M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14')),
+            }, annotIcon('M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14'))),
+            h('div', { className: 'md-blank-group' },
             h('span', { className: 'md-blank-export-wrap' },
               h(KitButton, {
                 type: 'button', className: 'md-rail-btn',
@@ -1130,7 +1136,7 @@ import { requestDeskOpen } from '../sessions/host.js'
               onClick: () => {
                 if (fileInputRef.current !== null) fileInputRef.current.click()
               },
-            }, annotIcon('M12 21V9M7 14l5-5 5 5M4 4h16')),
+            }, annotIcon('M12 21V9M7 14l5-5 5 5M4 4h16'))),
             h('input', {
               key: 'blank-file',
               ref: fileInputRef,
@@ -1147,6 +1153,7 @@ import { requestDeskOpen } from '../sessions/host.js'
                 if (files.length > 0) void importFiles(files)
               },
             }),
+            h('div', { className: 'md-blank-tail' },
             h('span', { className: 'md-blank-status', role: 'status', 'data-state': status === '' ? undefined : status }, statusText),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
@@ -1164,7 +1171,7 @@ import { requestDeskOpen } from '../sessions/host.js'
                 title: format('previewClose'), 'aria-label': format('previewClose'),
                 onClick: () => props.onClose(),
               }, annotIcon('M6 6l12 12M18 6 6 18'))
-              : null
+              : null)
           ),
           saveError === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, saveError),
           notice === '' ? null : h('p', { className: 'md-blank-notice', role: 'status' }, notice),

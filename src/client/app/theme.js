@@ -697,8 +697,29 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
    corner and never takes layout space. */
 .md-blank-rail-handle { position: absolute; top: 4px; right: 4px; z-index: 8; opacity: .92; background: color-mix(in srgb, var(--pdf-surface, var(--dsw-alias-bg-layer-2)) 92%, transparent); }
 .md-blank-rail-handle:hover { opacity: 1; }
-.md-blank-rail { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
-.md-blank-rail .md-rail-btn[data-on="true"] { background: var(--dsw-alias-interactive-bg-active); }
+.md-blank-rail { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0 8px; border-bottom: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
+/* The sheet's tools use the reader's Word-style groups (43c13c4): one faint
+   wash per group, the caption inline before its controls, and no per-button
+   frame. The right column is narrow, so its groups dissolve into one flat row. */
+.md-blank-rail .md-blank-group { display: inline-flex; align-items: center; flex: 0 1 auto; flex-wrap: wrap; box-sizing: border-box; min-width: 0; min-height: 40px; gap: 4px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
+.md-blank-rail .md-blank-group[data-label]::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-blank-rail .md-rail-btn { box-sizing: border-box; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); box-shadow: none; }
+.md-blank-rail .md-rail-btn:hover:not(:disabled):not([data-on="true"]) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); border-color: var(--pdf-border, var(--dsw-alias-border-l2)); color: var(--pdf-text, var(--dsw-alias-label-primary)); box-shadow: none; }
+.md-blank-rail .md-rail-btn[data-on="true"] { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-accent, var(--dsw-static-blue-600)); box-shadow: none; }
+.md-blank-rail .md-rail-btn:disabled { opacity: .55; cursor: default; }
+.md-blank-rail .md-rail-btn:focus-visible { outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600)); outline-offset: 2px; }
+.md-blank-rail .md-rail-btn.md-blank-zoom { width: auto; min-width: 44px; padding: 0 6px; font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
+.md-blank-rail > .md-rail-sep { display: none; }
+.md-blank-rail .md-blank-colors { padding: 0; gap: 4px; }
+.md-blank-rail .md-blank-width { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0; }
+.md-blank-rail .md-blank-width .md-note-style-label { display: none; }
+.md-blank-rail .md-blank-tail { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.md-blank-rail .md-blank-status { margin-left: 0; padding: 0 4px; font-size: 12px; line-height: 1.4; }
+.md-blank-side .md-blank-rail .md-blank-group { display: contents; }
+/* display: contents leaves the ::before caption as a child, so the flat right
+   column would still show three stray labels; the controls alone are the bar. */
+.md-blank-side .md-blank-rail .md-blank-group[data-label]::before { display: none; }
+.md-blank-side .md-blank-rail { gap: 4px; padding: 4px 0; }
 /* One export button, two formats (P1.5c 收尾): the sheet's own file and a PNG. */
 .md-blank-export-wrap { position: relative; display: inline-flex; }
 .md-blank-export-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 60; min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }

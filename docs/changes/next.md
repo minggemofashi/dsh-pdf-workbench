@@ -2026,6 +2026,48 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建）；无数据 / 存储迁移、无 Host 改动；`.md-side-gap` 删除与六组 wrapper 在同一 diff 内，回退即恢复旧 pill 工具条。
 - **CHANGELOG 草稿**：分栏 PDF 与右栏预览的顶部工具条按 Word 方式分组——翻页、阅读、标注、翻译、撤销、显示六块，每块带小标题和浅色底；按钮统一 32px，默认不再逐个描边，悬停或聚焦才出现底色与边框。
 
+## T-20261210-31 · 白纸工具条 Word 分组
+
+- 入口（文件 + 函数）：
+  - `src/client/features/blanks/blanks.js`：`BlankView` 的 `.md-blank-rail`（约 1022–1175 行）用六个 `div.md-blank-group` 包住既有控件，顺序不动：G1 九个绘制工具（`data-label: annotTools`）→ sep → G2 内层 `div.md-blank-colors`（`data-label: annotColorHint`）→ G3 内层 `span.md-note-style-row.md-blank-width`（`data-label: annotWidthHint`）→ sep → G4 缩小/适应百分比/放大 → sep → G5 撤销/重做/清空 → G6 `md-blank-export-wrap` + 导入；最后 `div.md-blank-tail` 包 `md-blank-status` + 隐藏工具条 + 关闭（仅 `inline`）。G2/G3 保留既存内层容器，外层只加 `md-blank-group` + 标题，因此两组仍是 40px 软块，内层 0 内距 / 32px。
+  - 三个 `.md-rail-sep` 节点全部保留（G1|G2、G3|G4、G4|G5 三处），CSS 隐藏；隐藏 file input 留在 rail 直层；`md-blank-rail-handle`（折叠后的恢复按钮）一字未改；未改 handler/state/aria/disabled，未增删按钮。
+  - `src/client/app/theme.js`：`.md-blank-rail` 的 gap/padding 改为 `4px 8px` / `4px 0 8px`（保留 `flex: none` 与 `border-bottom`）；新增 `.md-blank-group` 软块（`min-height:40px`、4px 内距、8px 圆角、`--pdf-text` 3% 混合底）、`[data-label]::before` 11px 内联标题、`.md-blank-rail .md-rail-btn` 32px 无框（hover / focus / `[data-on="true"]` / disabled）、`md-blank-zoom` 44px、sep `display:none`、colors/width 内层 `padding:0`、tail `margin-left:auto`、status 归零左边距；右栏 `.md-blank-side` 下 group `display:contents` 并把 `::before` 标题一并隐藏，rail gap 4 / padding `4px 0`。
+  - `test/blank-sheet-file.test.mjs`：+8 条静态断言（六组、三个既存 locale 键、40px 软块、32px 无框、右栏 `display:contents` + 标题隐藏、tail、sep 隐藏、handler/类名未改），29 → **37** checks。
+- 最终 DOM（三处渲染共用；模态与分栏页签保留分组，右栏把 group 溶解）：
+  ```text
+  div.md-blank-rail[role=toolbar]
+    div.md-blank-group[data-label=标注工具] → 9 × button.md-rail-btn
+    span.md-rail-sep (hidden)
+    div.md-blank-group[data-label=标注颜色] > div.md-blank-colors → 4 × .md-note-color + 自定义色
+    div.md-blank-group[data-label=笔画粗细] > span.md-note-style-row.md-blank-width → range + .md-note-size-value
+    span.md-rail-sep (hidden)
+    div.md-blank-group → 缩小 / 适应百分比 / 放大
+    span.md-rail-sep (hidden)
+    div.md-blank-group → 撤销 / 重做 / 清空
+    div.md-blank-group → 导出 + 菜单 / 导入
+    input[type=file] (display:none)
+    div.md-blank-tail → status / 隐藏工具条 / 关闭（仅 inline）
+  ```
+- 三处渲染差异：模态与分栏页签 `BlankPane` 完整显示六组软块和三个标题；右栏 `md-blank-side` 用 `display:contents` 让 group 不生成盒子（控件仍 32px、三个标题 `display:none`），高度与改动前基本持平。`BlankPane` 不传 `onClose`，关闭按钮仍只在右栏出现。
+- 原因：boss 2026-12-10 反馈白纸工具条每个按钮一个框、大小不一、零散边框；要求对齐已合入的 43c13c4 / 90497b8 的 Word 式分组。
+- 契约影响：纯 UI；无新路由、无 locale 键/结构、无存储键、无跨包事件、无 Host 改动、无新增/删除按钮；`arch-snapshot` 零 diff（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,927,844 B（1882.7 KB）**；`node --check client.js` → 0。
+  - `node --check index.js`、`src\host\*.js` + `src\host\routes\*.js`（83 文件）→ 0。
+  - `node scripts\arch-snapshot.mjs` → 0（routes=114 zh=1505 en=1503 localStorage=50 endpoints=97，零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `blank-modal-fit` 0（7/7）、`blank-sheet-file` 0（**37**）、`blank-export` 0（16）、`blank-open` 0（3）、`workspace-split` 0（**182**）、`theme-scope` 0（7）、`client-modules` 0（9）、`client-build` 0（16）、`hook-bindings` 0（33）、`panes-render` 0。
+  - 全套 `test/*.test.mjs` 81 个：**80 个 exit 0 + 唯一既有红** `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`，改动前基线同红，未修）。
+  - `node ..\.dsh-scratch\check-keys.mjs` → 0（missing zh/en: none）、`check-deps.mjs` → 0（forward references: none）。
+- 风险 / 未覆盖：
+  - **未真机 / 未截图**：按指令不重启 DSH；本沙箱无 Edge。重启后重点手测：1280/1600/1920 下模态 rail 的两行换行与组顺序、右栏 300/420 宽度下的平铺密度（三标题不出现、行高约与旧版持平）、分栏页签的六组软块。
+  - **一处有意偏差**：hover 规则加了 `:not([data-on="true"])`（原指令只写 `:hover:not(:disabled)`）。不加的话，选中的工具在悬停时会被 hover 的 `--pdf-border` / `--pdf-text` 覆盖，accent 选中态消失；本片按 90497b8 的 `:not([aria-pressed='true'])` 同法处理。如要严格照原 CSS，删掉这个 `:not(...)` 即可。
+  - **模态的深色 accent**：模态走宿主 portal，拿不到 `.md-root` / `.md-side` 的 `--pdf-accent`，选中态回退到 `--dsw-static-blue-600`；深色下会比阅读器里的 `blue-400` 深一档。与 T-30 的 fallback 口径一致；若手测觉得暗，下一轮给 portal 补 `--pdf-accent` 或加 `body[data-ds-dark-theme]` 覆盖。
+  - G2/G3 按 lead 拍板保留内层容器（A 方案）；若改成 wrapper 合并类名，给定 CSS 会把 40px 组压成 32px、内距归零。
+  - 色块仍 16px、滑杆 64px（既存尺寸未动）；右栏的 `md-blank-colors` 仍是 5 个色块组成的一小条，不是 5 个独立 flex 项。
+  - 折叠后的 `md-blank-rail-handle` 与 `md-blank-rail` 的 `flex:none` / `border-bottom` 未动；`blank-modal-fit` / `blank-sheet-file` 字面断言原样通过。
+- 回退：单 commit 整体 revert（含 `client.js` 重建）；纯 UI + 测试 + 文档，无数据/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：白纸编辑器的工具条按 Word 方式分组——绘制工具、颜色、笔画、缩放、撤销、导出六块，带浅色底和小标题；按钮统一 32px，默认不再逐个描边，悬停或选中才出底色与边框；右栏窄条里分组自动摊平，不额外占高。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

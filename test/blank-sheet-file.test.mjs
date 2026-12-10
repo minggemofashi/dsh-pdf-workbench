@@ -124,6 +124,51 @@ ok('the folded sheet rail leaves a floating handle on the canvas',
   /\.md-blank-body \{ position: relative;/u.test(themeText)
   && /\.md-blank-rail-handle \{ position: absolute; top: 4px; right: 4px; z-index: 8;/u.test(themeText), true)
 
+/* ------------------------------------------------------- the Word toolbar -- */
+// Boss 2026-12-10 21:5x: the blank sheet's rail used one framed button per
+// control; it now follows the reader's Word-style groups (43c13c4 / T-30).
+const groupRule = themeText.match(/\.md-blank-rail \.md-blank-group \{([^}]*)\}/u)
+ok('the blank rail renders six Word-style groups',
+  (blankText.match(/className: \u0027md-blank-group/gu) ?? []).length === 6,
+  (blankText.match(/className: \u0027md-blank-group/gu) ?? []).length)
+const groupLabels = [...blankText.matchAll(/\u0027data-label\u0027: format\(\u0027([^\u0027]+)\u0027\)/gu)].map(match => match[1])
+ok('only the three existing locale keys caption the groups',
+  groupLabels.length === 3 && groupLabels.join(',') === 'annotTools,annotColorHint,annotWidthHint', groupLabels)
+ok('the groups are 40px soft blocks',
+  groupRule !== null && /min-height:\s*40px/u.test(groupRule[1])
+  && /padding:\s*4px/u.test(groupRule[1]) && /border-radius:\s*8px/u.test(groupRule[1])
+  && /background: color-mix\(in srgb, var\(--pdf-text, var\(--dsw-alias-label-primary\)\) 3%, transparent\)/u.test(groupRule[1]), groupRule?.[1])
+const railBtnRule = themeText.match(/\.md-blank-rail \.md-rail-btn \{([^}]*)\}/u)
+ok('the rail controls share one 32px frameless size',
+  railBtnRule !== null && /width:\s*32px/u.test(railBtnRule[1]) && /height:\s*32px/u.test(railBtnRule[1])
+  && /border:\s*1px solid transparent/u.test(railBtnRule[1]) && /background:\s*transparent/u.test(railBtnRule[1])
+  && /border-radius:\s*6px/u.test(railBtnRule[1]), railBtnRule?.[1])
+ok('the right column dissolves the groups and drops their captions',
+  /\.md-blank-side \.md-blank-rail \.md-blank-group \{ display: contents; \}/u.test(themeText)
+  && /\.md-blank-side \.md-blank-rail \.md-blank-group\[data-label\]::before \{ display: none; \}/u.test(themeText), true)
+ok('the rail ends in one tail row',
+  blankText.includes("className: 'md-blank-tail'")
+  && /\.md-blank-rail \.md-blank-tail \{[^}]*margin-left: auto;/u.test(themeText), true)
+ok('the three old separators stay in the DOM but paint nothing',
+  (blankText.match(/md-rail-sep/gu) ?? []).length === 3
+  && /\.md-blank-rail > \.md-rail-sep \{ display: none; \}/u.test(themeText), true)
+const railHandlers = [
+  "title: format('readerZoomOut')",
+  'onClick: fitTo',
+  'onClick: undo',
+  'onClick: redo',
+  'onClick: clearAll',
+  'onClick: () => setExportOpen(open => !open)',
+  'if (fileInputRef.current !== null) fileInputRef.current.click()',
+  'setRailHidden(true)',
+  'onClick: () => props.onClose()',
+  "className: 'md-rail-btn md-blank-zoom'",
+  "className: 'md-rail-btn md-blank-close'",
+]
+ok('every handler and control class of the rail is unchanged',
+  railHandlers.every(text => blankText.includes(text)),
+  railHandlers.filter(text => !blankText.includes(text)))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`BLANK SHEET FILE FAILED (${failures})`)
