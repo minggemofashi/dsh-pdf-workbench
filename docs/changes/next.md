@@ -1180,6 +1180,39 @@
 - 用户可见：分栏里打开产物 PDF 时，右侧那排绘图工具的图标整条变灰，点不动；翻页和缩放不受影响。
 - **CHANGELOG 草稿**：产物 PDF 只读时，右侧绘图工具整条置灰。
 
+## T-20261210-01 · 产物会话：从产物直接打开/续用它的来源会话（P2 2.2b）
+
+- 入口（文件 + 函数）：
+  - `src/client/features/artifacts/artifacts.js`：
+    - 新增纯函数 `sourceSessionState(source, sessionIndex)`：从产物 provenance 行（`sessionId` / `title` / `mode`）算出「这一行能不能打开」——索引没加载时乐观放行；索引已加载且不认识这个 id 时判为已不在（另一台机器/已归档）。
+    - `productCard()` 的 `⋯` 菜单新增一行「打开来源会话」（`id: 'source-session'`），调 `props.onOpenSession(source.sessionId)`；来源已不在时该行禁用并显示 `artifactSourceGone`。
+    - `sourceHead()`（按来源分组的行）旁边加一个可见的「打开来源会话」按钮（`.md-product-group-open`），来源行本身仍是展开/收起；来源已不在时禁用。
+    - `ProductMoreMenu` 支持 `disabled` 行（禁用时不关菜单、不执行）。
+  - `src/client/shared/locale.js`：新增 `artifactSourceOpen`（zh「打开来源会话」/ en「Open source conversation」）；沿用既有无引用的 `artifactSourceGone`。
+  - `src/client/app/theme.js`：`.md-product-group-row`（`display:flex` + 间距）与 `.md-product-group-row > .md-product-group-head`（`flex:1 1 auto; min-width:0; width:auto`），只做布局、无新颜色。
+  - 新增 `test/artifact-source-session.test.mjs`（13 条：规则 6 条 + 菜单/分组/禁用/样式/双表 locale 7 条）。
+- 原因：P2.2b（2026-12-10 08:0x boss 选定）：产物要能「从产物打开/续用它的来源会话」，P3 再并入 `SessionRecord`。此前来源会话只在产物卡片的「产物会话」展开区里出现，而且依赖客户端 sessionIndex；provenance 行（Host products.json）已经在分组标题上显示，却点不开。
+- 行为：
+  - 产物卡片的 `⋯` 菜单里，有 provenance 的产物多一行「打开来源会话」，点一下切到产出它的会话（host 会话）；来源会话已不在本机或已归档时，这一行是灰的并说明原因。
+  - 按来源分组的行（分组标题所在那一行）右侧多一个「打开来源会话」按钮，不用先展开分组。
+  - 产物卡片下方原有的「产物会话 N」展开区（artifact-scoped 的「续用/另起」）不变，仍走 `resumeOrCreate(..., { artifact })`。
+  - 来源判定只在 sessionIndex 已加载时生效：索引未加载时先给入口，打开失败由 `openSessionRow` 弹「会话不可用」。
+- 契约：locale **+1 键 ×2**（zh 1474→**1475**、en 1472→**1473**）；localStorage 键仍 50；路由/端点不变（113/97/前缀 2）；`arch-snapshot --write` 的 diff 只有这一组键。
+  - 浏览器内部 API：`ChapterArtifacts` 的 `onOpenSession` 复用既有 prop，没有新增。导出 `sourceSessionState` 供测试。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node test\artifact-source-session.test.mjs` → 0（**13**）。
+  - 全套 `test/*.test.mjs` 现 **70** 个文件：只有 `prefix-confirm.test.mjs` 红（既有陈旧断言）。
+  - `client-build` 16、`client-modules` 9 全部 0；`node scripts\build-client.mjs --out client.js` → 0（1798.4 → **1800.9 KB**）；`node --check client.js` → 0。
+  - `arch-snapshot` → 0（`113/1475/1473/50/97`）；`check-routes` → 0；`check-keys` / `check-deps` / `host-test` → 0；`build-host-ui` → 0（151713 / 18804 未变，EPERM 放行一次）。
+- 风险 / 未覆盖：
+  - **真机未验**（重启 DSH 后）：①有 provenance 的产物 `⋯` 菜单出现「打开来源会话」并切到该会话；②已归档/不在本机的来源显示灰行；③来源分组行右侧按钮与展开/收起不互相吞点击；④窄栏下按钮换行不压住标题。
+  - 打开来源会话会**离开工作台**到 host 会话（与右键菜单里的「会话」路径一致），不是分栏里嵌聊天；那属于 P3。
+  - 旧产物没有 provenance 行时仍走 trace（原有行为），trace 出来的行同样可以打开。
+  - P3 `SessionRecord` 接管后，这里的 provenance 读法要改为 `SessionRecord.artifact`（本片留了单一入口 `sourceSessionState`，便于替换）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与快照）；localStorage 没有新键，无数据迁移。
+- 用户可见：产物卡片和「按来源分组」的行上出现了「打开来源会话」——点一下就能回到当初产出这个产物的那次对话继续聊；产出它的会话不在这台机器上时，按钮会变灰并说明。
+- **CHANGELOG 草稿**：产物现在可以直接打开产出它的来源会话；来源会话不在本机或已归档时会明确提示。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

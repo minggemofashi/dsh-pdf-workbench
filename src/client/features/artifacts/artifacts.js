@@ -128,6 +128,30 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     }
 
     /**
+     * Whether a product's provenance names a conversation this browser can open
+     * (P2 2.2b). `source` is the flat provenance row the artifacts route sends
+     * back (`sessionId` / `title` / `mode`); a session missing from a loaded
+     * index is gone — another machine, or archived — so the row says so instead
+     * of opening whatever session the host happens to have.
+     * @param {object|undefined|null} source - the product's provenance row.
+     * @param {object|undefined|null} sessionIndex - the workbench session index.
+     * @returns {{ sessionId: string, available: boolean }} what the row may do.
+     */
+    function sourceSessionState(source, sessionIndex) {
+      const sessionId = source !== null && typeof source === 'object' && typeof source.sessionId === 'string'
+        ? source.sessionId
+        : ''
+      if (sessionId === '') return { sessionId: '', available: false }
+      // Before the index is loaded nothing is known yet: offer the action and let
+      // the open path report a session that turns out to be gone.
+      const known = sessionIndex !== undefined && sessionIndex !== null && sessionIndex.loaded === true
+        && sessionIndex.knownIds instanceof Set
+        ? sessionIndex.knownIds
+        : null
+      return { sessionId, available: known === null || known.has(sessionId) }
+    }
+
+    /**
      * Per chapter, the set of unrecorded stems the last trace pass was asked
      * about. A product written later changes the set, so the panel traces again
      * instead of staying on the first (possibly empty) pass forever.
@@ -229,7 +253,9 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
                 type: 'button',
                 className: 'md-session-menu-row',
                 role: 'menuitem',
+                disabled: row.disabled === true,
                 onClick: () => {
+                  if (row.disabled === true) return
                   setOpen(false)
                   row.run()
                 },
@@ -311,6 +337,22 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         }
         if (product.markdown !== null && typeof props.onPrint === 'function') {
           menuRows.push({ id: 'print', label: format('printAction'), run: () => props.onPrint(product.markdown, props.code) })
+        }
+        // P2 2.2b: the provenance row names the conversation that published this
+        // product. Opening it goes back to that conversation directly, so the
+        // product can be continued where it was produced (the artifact-scoped
+        // "续用/另起" stays in the 产物会话 list below).
+        const source = sourceSessionState(records[product.stem], props.sessionIndex)
+        if (source.sessionId !== '') {
+          if (menuRows.length > 0) menuRows.push({ id: 'sep-source', separator: true })
+          menuRows.push({
+            id: 'source-session',
+            label: source.available ? format('artifactSourceOpen') : format('artifactSourceGone'),
+            disabled: !source.available || typeof props.onOpenSession !== 'function',
+            run: () => {
+              if (source.available && typeof props.onOpenSession === 'function') props.onOpenSession(source.sessionId)
+            },
+          })
         }
         const deletable = product.files.filter(canDelete)
         if (deletable.length > 0 && typeof props.onTrashArtifact === 'function') {
@@ -425,7 +467,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         const label = group.source === null
           ? format('artifactSourceUnknown')
           : (typeof group.source.title === 'string' && group.source.title !== '' ? group.source.title : format('artifactSourceUnnamed'))
-        return h('button', {
+        const head = h('button', {
           type: 'button',
           className: 'md-product-group-head',
           'aria-expanded': open ? 'true' : 'false',
@@ -437,6 +479,21 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           group.source === null
             ? null
             : h('span', { className: 'md-product-source-time' }, formatDate(group.source.updatedAt)))
+        if (group.source === null) return head
+        // 2.2b: the source row opens the conversation that published these
+        // products; a session the index no longer knows stays a disabled label.
+        const sourceState = sourceSessionState(group.source, props.sessionIndex)
+        return h('div', { className: 'md-product-group-row' },
+          head,
+          h('button', {
+            type: 'button',
+            className: 'md-btn md-btn-small md-btn-ghost md-product-group-open',
+            title: sourceState.available ? format('artifactSourceOpen') : format('artifactSourceGone'),
+            disabled: !sourceState.available || typeof props.onOpenSession !== 'function',
+            onClick: () => {
+              if (sourceState.available && typeof props.onOpenSession === 'function') props.onOpenSession(sourceState.sessionId)
+            },
+          }, format('artifactSourceOpen')))
       }
 
       let body
@@ -594,4 +651,5 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
 export {
   ChapterArtifacts,
   PreviewPane,
+  sourceSessionState,
 }

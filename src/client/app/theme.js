@@ -333,6 +333,10 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-product-group + .md-product-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); }
 .md-product-group-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; width: 100%; margin: 0; padding: 2px 4px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: left; cursor: pointer; }
 .md-product-group-head:hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+/* The source row pairs the expand toggle with "open the source conversation"
+   (P2 2.2b): the head keeps its full width, the action sits beside it. */
+.md-product-group-row { display: flex; align-items: center; gap: 4px; }
+.md-product-group-row > .md-product-group-head { flex: 1 1 auto; min-width: 0; width: auto; }
 .md-product-group-chevron { flex: 0 0 auto; width: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-product-source-name { max-width: 62%; font-weight: 500; color: var(--pdf-text, var(--dsw-alias-label-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-product-group-count { color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font-variant-numeric: tabular-nums; }
