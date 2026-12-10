@@ -1606,6 +1606,40 @@
 - 用户可见：多数章节的会话列表与产物分组不变。仅当某个已有会话的标题里丢了产物段、而它的产物 provenance 仍指向它时，该会话会被归入产物分组，章节会话列表里不再显示它。
 - **CHANGELOG 草稿**：一般情况无可见变化，不进 CHANGELOG——产物 provenance 现在只用来补已有会话的产物归属，不会凭空多出会话行。为什么仍可能看到变化：如果某个已有会话的标题里丢了产物段（发布产物后被改名 / 标题被截断），它会被归到对应的产物分组，从章节会话列表移出。
 
+## T-20261210-16 · P3-2a 前缀/OCR 只读状态接口
+
+- 入口（文件 + 函数）：
+  - `src/host/routes/chapter.js`：`createChapterRoutes` 新增第 6 条路由 `GET /pdfdesk/chapter-prefix`（`path` 排在 `base-session` 之后，其余 5 条路由逐字未改）。
+  - 新增 `src/client/features/chat/prefix.js`：`chapterPrefixQuery(book, code)`（纯函数，code 小写、两值 encode）与 `readChapterPrefix(book, code)`（`request('GET', chapterPrefixQuery(...))`，JSDoc 写清返回形状与「只读、不建前缀」）。
+  - 新增 `test/chapter-prefix.test.mjs`（**36 checks**）。
+- 原因：聊天要判断本章有没有前缀/OCR，不能盲发 `POST /pdfdesk/base-session`（会建隐藏 base 会话并花钱）。P3-2a 先把状态读出来：读 `sessions.json` + PDF stat + OCR sidecar + `options.ocr.status`，零写、零计费；聊天占位/按钮/状态机留给 P3-2c。
+- 行为：
+  - 只接受 GET（复用 `contracts.js` 的 `allows`）；其它方法 405 `method-not-allowed`（文案「这个接口只接受 GET」）。
+  - `book` 原样、`code` 转小写；`chapterPdf` 找不到 → 404 `missing-file`（与同文件其他路由同文案）。`stat` 得 `{size, mtimeMs: Math.round}`。
+  - `scan` 与 base 会话同口径：`prepareChapterText(... allowEmpty:true)` 的 `quality === 'low'`，不引入 imageRatio；允许补写派生 `text.md` 缓存（与 GET `/chapter-text` 相同），不写会话/前缀/OCR。
+  - `prefix`：无 `sessions.json` → `missing`；`chapterSessionsStale(manifest, identity)` → `stale`；`base.id` 非空且 `atSeq >= 1` → `ready`；否则 `missing`。stale 时仍回传旧 `base`/`branches`，供 UI 提示「重建」。
+  - `base` 只在结构有效时 `{id}`（stale 也回传）；`branches` 只保留非空字符串值，键名原样（不止五个模式）。
+  - OCR：`options.ocr.status(book, code)`（缺服务时为 null，不抛）+ `loadOcr(libraryDir, book, code, identity)`（只传 size/mtime）。状态优先级：running > sidecar done > error > missing；`done/total` 在 running 时取任务自己的 `done/total||pages`，否则取 sidecar 的 `pages.length`。（case ⑤ 的 2/5 要求 running 进度不被已完成 sidecar 的 2/2 覆盖。）
+  - 响应 200 只有 `{ ok, prefix, scan, base, branches, ocr:{state,done,total} }`，无多余字段；异常 → 500 `prefix-status-failed` + `String(error?.message ?? error)`。
+- 契约：新增 1 条 GET 路由，`arch-snapshot --write` 后 **routes 113→114**；`prefixRoutes=2`、locale（zh=1494 / en=1492）、`localStorage=50`、`endpoints=97` 均不变（`readChapterPrefix` 把 query 交给变量，endpoint 扫描器仍只记字面量；按 spec §12.2「endpoints 不变」）。无 locale 键、无 localStorage/存储键、无事件。未动 `chapter-sessions.js`/`ocr.js`/`create.js`/聊天 UI/`use-workbench`，未改现有路由行为。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - `node --check client.js` / `node --check index.js` → 0；`src\host\*.js` + `src\host\routes\*.js` 逐个 `node --check` → 全部 0。
+  - `node test\chapter-prefix.test.mjs` → 0（**36/36**：路由注册；无 manifest；ready；stale 仍带 base/branches；OCR done；running 的 2/5；error 与 sidecar 优先；扫描 `scan:true`；405；404；query 编码/空值；`readChapterPrefix` 的 GET 与无 body，fetch 为桩）。
+  - `node test\ocr-route.test.mjs` → 0（20/20）；`node test\ocr.test.mjs` → 0（43/43）；`node test\client-modules.test.mjs` → 0（9）；`node test\client-build.test.mjs` → 0（16）；`node test\shelf-tree.test.mjs` → 0（68）；`node test\stores.test.mjs` → 0（109）。
+  - `node scripts\arch-snapshot.mjs`（改前）→ 1，唯一 diff `routes: added /pdfdesk/chapter-prefix`；`--write` → 0（`routes=114 source=modules prefix=2 zh=1494 en=1492 localStorage=50 endpoints=97`）；再跑不带 `--write` → 0（零 diff）。`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - `node scripts\build-client.mjs --out client.js` → 0（**1837.0 KB / 1,881,098 B**，与 T-15 同大小；新增模块尚未被 UI import，esbuild 按 tree-shaking 未收进 bundle，产物变化只有头部的 source hash）；连跑两次 sha256 一致 `DA7FAC2AF4B2A6F60F27CC628612D9BAB753C142A2EC3B85C09ACBBA13436F4F`。
+  - 全套 `test/*.test.mjs` **75** 个文件（新增本片 1 个）：仅 `test\prefix-confirm.test.mjs` 既有陈旧红（1 条 `the client forwards the token total to the modal`，与改动前一致），其余 74 个全 0。
+- 风险 / 未覆盖：
+  - **未接线 UI**：`prefix.js` 本片没有任何 UI 模块 import，esbuild tree-shaking 掉，`client.js` 体积不变；P3-2c 在聊天占位/按钮里 import 后才会进 bundle。`readChapterPrefix` 目前只能被测试直接调用。
+  - **scan 判定同 base**：只看 `text.quality === 'low'`，不看 `pdf_scan.imageRatio`；imageRatio 高但文字层可用的章仍判 `scan:false`（与 base 会话一致，spec §12.6 已拍板）。
+  - **OCR 不跑 nativeOf**：只读 sidecar + `options.ocr.status`；不启动、不计费、不写 `ocr.json`。
+  - **缓存副作用**：`prepareChapterText` 在无缓存/PDF 变化时会跑 `pdf_text.py` 并写 `.pdfdesk/cache/<book>/<code>/text.md`（与 GET `/chapter-text` 相同）；这是本接口唯一的写。测试用桩 `toolOutput`，真机首次打开会有一次提取耗时。
+  - **stale 时回传旧 base/branches** 是任务书 case ③ 的要求（便于 UI 提示），不代表这些会话仍可用；P3-2c 必须按 `prefix` 判断，不能只看 `base != null`。
+  - 未真机验证（无 UI 变化；重启 DSH 后本接口只会被 2c 调用；本片不承诺 HMR）。
+- 回退：单 commit 整体 revert（含 `client.js` 重建与 `test/arch/snapshot.json` 回退）；无数据/存储迁移、无新键。
+- 用户可见：无变化——本片没有 UI 消费者，聊天/阅读器界面与之前一样。
+- **CHANGELOG 草稿**：无用户可见变化，不进 CHANGELOG。内部：新增只读 GET `/pdfdesk/chapter-prefix`，一次返回本章前缀（ready/missing/stale）、是否扫描件、base/branches 与 OCR 状态，供聊天判断「有没有前缀」；不建会话、不写前缀/OCR、不计费。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -30,6 +30,7 @@
     "/pdfdesk/bookmarks",
     "/pdfdesk/bootstrap",
     "/pdfdesk/chapter-ocr",
+    "/pdfdesk/chapter-prefix",
     "/pdfdesk/chapter-text",
     "/pdfdesk/clear-translation-cache",
     "/pdfdesk/concepts",

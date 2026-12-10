@@ -14,12 +14,14 @@ import { basename, join } from 'node:path'
 import { readArtifact, resolveChapter } from '../artifacts.js'
 import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
+import { chapterSessionsStale, readChapterSessions } from '../chapter-sessions.js'
 import { prepareChapterText } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
+import { loadOcr } from '../ocr.js'
 import { markdownToHtml, printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
 import { chapterCacheDir } from '../translation-cache.js'
-import { PREFIX } from '../contracts.js'
+import { allows, PREFIX } from '../contracts.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -376,6 +378,92 @@ export function createChapterRoutes(context) {
           } else {
             fail(response, 500, 'base-session-failed', String(error && error.message ? error.message : error))
           }
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/chapter-prefix`,
+      async handler(request, response, url) {
+        if (!allows(request, response, 'GET')) return
+        try {
+          const book = url.searchParams.get('book') ?? ''
+          const code = (url.searchParams.get('code') ?? '').toLowerCase()
+          const library = await activeLibrary()
+          const source = await chapterPdf(library, book, code)
+          if (source === null) {
+            fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
+            return
+          }
+          const info = await stat(source)
+          const identity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+          // Same extractor and same verdict as the base session: a chapter is a
+          // scan when its text layer is unusable, so OCR is offered for exactly
+          // the chapters whose prefix would read page images instead of text.
+          // This may write the derived `text.md` cache (like GET /chapter-text);
+          // it never creates a session, a prefix or an OCR job.
+          const text = await prepareChapterText({
+            script: join(config.toolsDir, 'pdf_text.py'),
+            source,
+            libraryDir: library.libraryDir,
+            book,
+            code,
+            pdf: identity,
+            run: (script, args) => toolOutput(script, args),
+            allowEmpty: true,
+          })
+          const scan = text.quality === 'low'
+          const manifest = await readChapterSessions(library.libraryDir, book, code)
+          const storedBase = manifest !== null && typeof manifest.base === 'object' && manifest.base !== null
+            && typeof manifest.base.id === 'string' && manifest.base.id !== ''
+            && Number(manifest.base.atSeq) >= 1
+            ? manifest.base
+            : null
+          // A stale map still answers with its base and branches: the chat shows
+          // "rebuild the prefix" without losing what it already knows.
+          let prefix = 'missing'
+          if (manifest !== null) {
+            prefix = chapterSessionsStale(manifest, identity) ? 'stale' : storedBase === null ? 'missing' : 'ready'
+          }
+          const storedBranches = manifest !== null && typeof manifest.branches === 'object' && manifest.branches !== null
+            ? manifest.branches
+            : {}
+          const branches = {}
+          for (const [mode, sessionId] of Object.entries(storedBranches)) {
+            if (typeof sessionId === 'string' && sessionId !== '') branches[mode] = sessionId
+          }
+          const service = options !== null && options !== undefined ? options.ocr : null
+          const job = service !== null && service !== undefined && typeof service.status === 'function'
+            ? service.status(book, code)
+            : null
+          const existing = await loadOcr(library.libraryDir, book, code, identity)
+          // The sidecar is the durable truth; only a job that is actually
+          // running outranks it. An error is reported only when nothing finished.
+          let state = 'missing'
+          if (job !== null && job.state === 'running') state = 'running'
+          else if (existing !== null) state = 'done'
+          else if (job !== null && job.state === 'error') state = 'error'
+          // A running job's progress is what the dialog shows; once it has
+          // finished (or the Host restarted), the sidecar is the durable count.
+          const live = job !== null && job.state === 'running'
+          const done = live
+            ? Number(job.done) || 0
+            : existing !== null ? existing.sidecar.pages.length : Number(job?.done) || 0
+          const total = live
+            ? Number(job.total) || Number(job.pages) || 0
+            : existing !== null
+              ? existing.sidecar.pages.length
+              : Number(job?.total) || Number(job?.pages) || 0
+          sendJson(response, 200, {
+            ok: true,
+            prefix,
+            scan,
+            base: storedBase === null ? null : { id: storedBase.id },
+            branches,
+            ocr: { state, done, total },
+          })
+        } catch (error) {
+          fail(response, 500, 'prefix-status-failed', String(error?.message ?? error))
         }
         return
       },
