@@ -13,6 +13,15 @@ import { format } from '../../shared/locale.js'
 import { h, useRef } from '../../shared/react.js'
 
     /**
+     * N6b-3: the 100% column has no second pane, so a note card's click has no
+     * counterpart to bring forward. The split answers those clicks itself
+     * (`features/workspace/split.js`); the single column keeps the stage's
+     * optional prop as a no-op instead of conjuring a split (v1).
+     * @returns {void}
+     */
+    const ignoreNoteAddress = () => {}
+
+    /**
      * The reader half of the page, or nothing while the shelf is showing.
      *
      * The layout decision needs the chapter's stored record, which is a hook,
@@ -208,7 +217,16 @@ import { h, useRef } from '../../shared/react.js'
       // The same stage a split pane draws, without the pane's tight padding.
       // One instance per chapter: switching chapters starts on 全程 again.
       const notebook = notebookActive
-        ? h(NoteViewStage, { key: `notebook|${bookId}|${code}`, bookId, code, fill: false, active: true })
+        ? h(NoteViewStage, {
+          key: `notebook|${bookId}|${code}`,
+          bookId,
+          code,
+          fill: false,
+          active: true,
+          // N6b-3: the single column has no second pane; the split wires this
+          // to its panes instead (see `ignoreNoteAddress`).
+          onOpenAddress: ignoreNoteAddress,
+        })
         : null
 
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })

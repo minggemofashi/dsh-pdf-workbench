@@ -1,0 +1,257 @@
+/**
+ * N6b-3 client half: the iframe address bridge.
+ *
+ *   node test/address-bridge.test.mjs
+ *
+ * Plain Node. The Host pages carry one fixed script (committed with the Host
+ * half); this test pins the parent's side of that protocol without a browser:
+ * the P4 address gate, the exact focus message, the source/type gate on
+ * incoming clicks, the loaded-frame registry, and the pending request that a
+ * frame consumes when it finally loads. Fake windows stand in for iframes.
+ *
+ * Exit: 0 = every check passes, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/address-bridge
+ */
+import {
+  BRIDGE_ADDRESS_PATTERN,
+  BRIDGE_FOCUS_TYPE,
+  BRIDGE_FRAME_KINDS,
+  BRIDGE_OPEN_TYPE,
+  bridgeFocusMessage,
+  bridgeFrameKey,
+  bridgeFrameMatches,
+  counterpartHtmlTab,
+  isBridgeAddress,
+  isBridgeFrameKind,
+  postFocus,
+  readOpenAddress,
+  registerAddressFrame,
+  requestFrameFocus,
+  resetAddressFrames,
+  takePendingFocus,
+} from '../src/client/features/workspace/address-bridge.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** A fake iframe window that records every focus message. */
+function fakeFrame() {
+  const sent = []
+  return {
+    sent,
+    win: {
+      postMessage(message, origin) { sent.push({ message, origin }) },
+    },
+  }
+}
+
+/** A chapter record with two panes of tabs. */
+function chapterOf(left, right) {
+  return {
+    panes: [
+      { tabs: left, active: 0 },
+      { tabs: right, active: 0 },
+    ],
+  }
+}
+
+/* ------------------------------------------------------- address grammar -- */
+const VALID = ['a', 'A1', 'def:4.1.2', 'thm-4.1.1', 'lem.3:2-1', 'A_b:c-d.e', 'x'.repeat(200)]
+ok('every P4-shaped address is accepted', VALID.every(address => isBridgeAddress(address)),
+  VALID.filter(address => !isBridgeAddress(address)))
+const INVALID = ['', ' a', 'a ', '.a', '-a', 'a/b', 'a#b', 'a b', '中文', 'a'.repeat(201), 123, null, undefined, {}, []]
+ok('everything outside the P4 shape is refused', INVALID.every(value => !isBridgeAddress(value)),
+  INVALID.filter(value => isBridgeAddress(value)))
+ok('the pattern is the Host bridge pattern',
+  BRIDGE_ADDRESS_PATTERN.source === '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$', BRIDGE_ADDRESS_PATTERN.source)
+
+/* ------------------------------------------------------------ protocol -- */
+ok('the open type is the fixed Host string', BRIDGE_OPEN_TYPE === 'pdfdesk:open-address', BRIDGE_OPEN_TYPE)
+ok('the focus type is the fixed Host string', BRIDGE_FOCUS_TYPE === 'pdfdesk:focus-address', BRIDGE_FOCUS_TYPE)
+const focus = bridgeFocusMessage('def:4.1')
+ok('the focus message is exactly { type, address }',
+  JSON.stringify(focus) === JSON.stringify({ type: 'pdfdesk:focus-address', address: 'def:4.1' }), focus)
+ok('the bridge has exactly the two page kinds',
+  JSON.stringify(BRIDGE_FRAME_KINDS) === JSON.stringify(['note', 'html']), BRIDGE_FRAME_KINDS)
+ok('only note and html are frame kinds',
+  isBridgeFrameKind('note') && isBridgeFrameKind('html') && !isBridgeFrameKind('pdf') && !isBridgeFrameKind(''), true)
+
+/* --------------------------------------------------------------- frame key -- */
+ok('the key carries kind and chapter', bridgeFrameKey('note', 'book', 'c04') === 'note|book|c04',
+  bridgeFrameKey('note', 'book', 'c04'))
+ok('an incomplete key is empty',
+  bridgeFrameKey('video', 'book', 'c04') === '' && bridgeFrameKey('note', '', 'c04') === ''
+  && bridgeFrameKey('note', 'book', '') === '' && bridgeFrameKey(null, 'book', 'c04') === '',
+  [bridgeFrameKey('video', 'book', 'c04'), bridgeFrameKey('note', '', 'c04')])
+const noteFrame = { kind: 'note', bookId: 'book', code: 'c04' }
+ok('frame matching compares all three parts',
+  bridgeFrameMatches(noteFrame, 'note', 'book', 'c04')
+  && !bridgeFrameMatches(noteFrame, 'html', 'book', 'c04')
+  && !bridgeFrameMatches(noteFrame, 'note', 'other', 'c04')
+  && !bridgeFrameMatches(noteFrame, 'note', 'book', 'c05'), true)
+
+/* --------------------------------------------------- incoming open gate -- */
+const frameA = fakeFrame()
+const openEvent = { source: frameA.win, data: { type: BRIDGE_OPEN_TYPE, address: 'def:4.1.2' } }
+ok('a click from the registered frame yields its address', readOpenAddress(openEvent, frameA.win) === 'def:4.1.2')
+ok('another frame is ignored',
+  readOpenAddress({ ...openEvent, source: fakeFrame().win }, frameA.win) === '')
+ok('a missing window is ignored',
+  readOpenAddress(openEvent, null) === '' && readOpenAddress(openEvent, undefined) === '')
+ok('a null event is ignored', readOpenAddress(null, frameA.win) === '')
+ok('another message type is ignored',
+  readOpenAddress({ source: frameA.win, data: { type: 'pdfdesk:focus-address', address: 'a1' } }, frameA.win) === '')
+ok('a malformed address is ignored',
+  readOpenAddress({ source: frameA.win, data: { type: BRIDGE_OPEN_TYPE, address: 'bad address' } }, frameA.win) === '')
+ok('a non-object payload is ignored',
+  readOpenAddress({ source: frameA.win, data: null }, frameA.win) === ''
+  && readOpenAddress({ source: frameA.win, data: 'x' }, frameA.win) === '')
+ok('a string source never matches',
+  readOpenAddress({ source: 'frame', data: { type: BRIDGE_OPEN_TYPE, address: 'a1' } }, frameA.win) === '')
+
+/* --------------------------------------------------------- frame registry -- */
+resetAddressFrames()
+const frameB = fakeFrame()
+const offB = registerAddressFrame(frameB.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('a registered frame receives the focus message', postFocus('note', 'book', 'c04', 'a1') === 1,
+  frameB.sent)
+ok('the message is the protocol shape posted with *',
+  JSON.stringify(frameB.sent[0]) === JSON.stringify({
+    message: { type: 'pdfdesk:focus-address', address: 'a1' }, origin: '*',
+  }), frameB.sent[0])
+ok('a different kind never reaches the frame', postFocus('html', 'book', 'c04', 'a1') === 0 && frameB.sent.length === 1)
+ok('a different chapter never reaches the frame', postFocus('note', 'book2', 'c04', 'a1') === 0 && frameB.sent.length === 1)
+ok('a malformed address is never posted', postFocus('note', 'book', 'c04', 'bad address') === 0 && frameB.sent.length === 1)
+offB()
+ok('unregister stops delivery', postFocus('note', 'book', 'c04', 'a2') === 0 && frameB.sent.length === 1)
+ok('unregister is idempotent', (() => {
+  try { offB(); return true } catch { return false }
+})())
+
+resetAddressFrames()
+const pairOne = fakeFrame()
+const pairTwo = fakeFrame()
+registerAddressFrame(pairOne.win, { kind: 'note', bookId: 'book', code: 'c04' })
+registerAddressFrame(pairTwo.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('every loaded frame of the key is reached', postFocus('note', 'book', 'c04', 'a3') === 2
+  && pairOne.sent.length === 1 && pairTwo.sent.length === 1, [pairOne.sent, pairTwo.sent])
+
+resetAddressFrames()
+const badWindow = registerAddressFrame(null, { kind: 'note', bookId: 'book', code: 'c04' })
+const noPostWindow = registerAddressFrame({}, { kind: 'note', bookId: 'book', code: 'c04' })
+const unknownKind = registerAddressFrame(fakeFrame().win, { kind: 'video', bookId: 'book', code: 'c04' })
+ok('unusable windows and meta register nothing',
+  postFocus('note', 'book', 'c04', 'a1') === 0
+  && typeof badWindow === 'function' && typeof noPostWindow === 'function' && typeof unknownKind === 'function',
+  [postFocus('note', 'book', 'c04', 'a1')])
+
+const throwing = {
+  postMessage() { throw new Error('frame is gone') },
+}
+registerAddressFrame(throwing, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('a dead frame does not throw into the caller', (() => {
+  try { return postFocus('note', 'book', 'c04', 'a1') === 0 } catch { return false }
+})())
+
+/* ------------------------------------------------------- pending focus -- */
+resetAddressFrames()
+const late = fakeFrame()
+ok('a request with no frame is remembered',
+  requestFrameFocus('note', 'book', 'c04', 'a1') === false
+  && takePendingFocus({ kind: 'note', bookId: 'book', code: 'c04' }) === 'a1')
+
+resetAddressFrames()
+const lateFrame = fakeFrame()
+ok('a request with no frame stores pending', requestFrameFocus('note', 'book', 'c04', 'a1') === false)
+const offLate = registerAddressFrame(lateFrame.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('registration delivers the pending request once',
+  lateFrame.sent.length === 1 && lateFrame.sent[0].message.address === 'a1', lateFrame.sent)
+ok('the pending request is consumed', takePendingFocus({ kind: 'note', bookId: 'book', code: 'c04' }) === '')
+offLate()
+const offAgain = registerAddressFrame(lateFrame.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('a consumed request is not replayed', lateFrame.sent.length === 1, lateFrame.sent)
+offAgain()
+
+resetAddressFrames()
+const live = fakeFrame()
+registerAddressFrame(live.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('a request with a loaded frame delivers immediately and stores nothing',
+  requestFrameFocus('note', 'book', 'c04', 'a7') === true && live.sent.length === 1
+  && takePendingFocus({ kind: 'note', bookId: 'book', code: 'c04' }) === '', live.sent)
+
+resetAddressFrames()
+const newest = fakeFrame()
+requestFrameFocus('note', 'book', 'c04', 'a1')
+requestFrameFocus('note', 'book', 'c04', 'a2')
+registerAddressFrame(newest.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('the newest request replaces the older one',
+  newest.sent.length === 1 && newest.sent[0].message.address === 'a2', newest.sent)
+
+resetAddressFrames()
+const htmlLate = fakeFrame()
+requestFrameFocus('note', 'book', 'c04', 'a1')
+registerAddressFrame(htmlLate.win, { kind: 'html', bookId: 'book', code: 'c04' })
+ok('another kind does not consume the request', htmlLate.sent.length === 0)
+const noteLate = fakeFrame()
+registerAddressFrame(noteLate.win, { kind: 'note', bookId: 'book', code: 'c04' })
+ok('the right kind still gets it', noteLate.sent.length === 1 && noteLate.sent[0].message.address === 'a1', noteLate.sent)
+
+ok('a malformed meta consumes nothing',
+  takePendingFocus(null) === '' && takePendingFocus({}) === ''
+  && takePendingFocus({ kind: 'note', bookId: 'book', code: 'c04' }) === '', true)
+ok('an invalid address is never remembered',
+  requestFrameFocus('note', 'book', 'c04', 'bad address') === false
+  && takePendingFocus({ kind: 'note', bookId: 'book', code: 'c04' }) === '', true)
+ok('an incomplete chapter is never remembered',
+  requestFrameFocus('note', '', 'c04', 'a1') === false
+  && requestFrameFocus('note', 'book', '', 'a1') === false, true)
+
+resetAddressFrames()
+const cleared = fakeFrame()
+registerAddressFrame(cleared.win, { kind: 'note', bookId: 'book', code: 'c04' })
+requestFrameFocus('html', 'book', 'c04', 'a1')
+resetAddressFrames()
+ok('reset drops frames and pending requests',
+  postFocus('note', 'book', 'c04', 'a1') === 0
+  && takePendingFocus({ kind: 'html', bookId: 'book', code: 'c04' }) === '', true)
+
+/* --------------------------------------------------- counterpart target -- */
+ok('the counterpart is the other pane\'s first html tab',
+  JSON.stringify(counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [{ kind: 'reader' }, { kind: 'html', name: 'ex.html' }]), 0))
+    === JSON.stringify({ pane: 1, index: 1, name: 'ex.html' }),
+  counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [{ kind: 'reader' }, { kind: 'html', name: 'ex.html' }]), 0))
+ok('the asking pane flips the target pane',
+  JSON.stringify(counterpartHtmlTab(chapterOf([{ kind: 'html', name: 'ex.html' }], [{ kind: 'notebook' }]), 1))
+    === JSON.stringify({ pane: 0, index: 0, name: 'ex.html' }), true)
+ok('an html tab parked in the asking pane is no counterpart',
+  counterpartHtmlTab(chapterOf([{ kind: 'notebook' }, { kind: 'html', name: 'ex.html' }], [{ kind: 'reader' }]), 0) === null)
+ok('a nameless html tab is no counterpart',
+  counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [{ kind: 'html' }]), 0) === null)
+ok('a pane without an html tab is no counterpart',
+  counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [{ kind: 'reader' }]), 0) === null)
+ok('malformed chapters have no counterpart',
+  counterpartHtmlTab(null, 0) === null && counterpartHtmlTab({}, 0) === null
+  && counterpartHtmlTab({ panes: [null, null] }, 0) === null
+  && counterpartHtmlTab({ panes: ['x', 'y'] }, 0) === null, true)
+ok('the first html tab wins when the other pane holds two',
+  JSON.stringify(counterpartHtmlTab(chapterOf([{ kind: 'notebook' }], [
+    { kind: 'html', name: 'a.html' }, { kind: 'html', name: 'b.html' },
+  ]), 0)) === JSON.stringify({ pane: 1, index: 0, name: 'a.html' }), true)
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`ADDRESS BRIDGE FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('address bridge ok')

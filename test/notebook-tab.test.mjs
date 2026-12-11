@@ -488,6 +488,23 @@ ok('the saved page still comes from the Host',
     request: async () => ({ ok: true, status: 200, text: '<!doctype html><p>notes</p>' }),
   }) === '<!doctype html><p>notes</p>')
 
+/* ------------------------------------- N6b-3: the notebook's bridge (12-11) -- */
+// The sentence that links an exercise section back to the notebook rides the
+// same stage as B1's saved page. The pure protocol lives in
+// `test/address-bridge.test.mjs`; here, that the tab surfaces hand it over.
+ok('the pane notebook stage carries the bridge verb',
+  /: tab\.kind === 'notebook'\s*\n\s*\? h\(NoteViewStage, \{[\s\S]{0,300}fill: true,[\s\S]{0,120}onOpenAddress: noteAddress,/u.test(splitText),
+  splitText.slice(splitText.indexOf("tab.kind === 'notebook'"), splitText.indexOf("tab.kind === 'notebook'") + 400))
+ok('the note stage hands the click up with the pane index',
+  /const noteAddress = useCallback\(\(address, kind, bookId, code\) => \{[\s\S]{0,200}props\.onOpenAddress\(props\.index, address, kind, bookId, code\)/u.test(splitText), true)
+ok('the 100% notebook stage keeps the no-op bridge verb',
+  /onOpenAddress: ignoreNoteAddress/u.test(paneText) && /const ignoreNoteAddress = \(\) => \{\}/u.test(paneText), true)
+ok('the bridge does not take over the notebook entry',
+  splitText.includes('onNotebook: () => props.onOpenNotebook(props.index)')
+  && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index)')
+  && !/onOpenAddress: props\.onOpenNotebook/u.test(splitText), true)
+
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`NOTEBOOK TAB FAILED (${failures})`)

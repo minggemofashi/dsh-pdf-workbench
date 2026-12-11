@@ -2779,6 +2779,25 @@
 - 回退：单个 commit 整体 `git revert`；两处 `bridge: true` 与 `HTML_RENDERER_VERSION` 一并回退后旧页面照常服务。
 - **CHANGELOG 草稿**：笔记页和习题 HTML 里点卡片标题、题目小节或 `#addr-…` 链接，会把对照文档调到另一栏并定位到对应卡片/题目；直接打开这些 HTML 或用打印页时没有任何脚本变化。
 
+## T-20261211-47 · N6b-3 客户端半段：iframe 桥接收/发送 + 另一栏打开/聚焦
+
+- 用户可感知：分栏里点笔记页的卡片标题/定理框，会把另一栏已打开的习题 HTML tab 切到前台并滚到对应题节；点习题 HTML 的 `##` 题节或卡标题，会把本章笔记 tab 打开/聚焦到另一栏并滚到对应卡片。两个方向都只在该章产物 tab 已经/可以打开时发生，目标不存在时什么也不做；100% 单栏里点笔记卡片不动作（没有另一栏，v1 不自动分栏）；直接打开 `.html` 或打印页时行为不变。
+- 入口：新增 `src/client/features/workspace/address-bridge.js`（`readOpenAddress` 唯一消息门；`registerAddressFrame` 装载注册/卸载注销；`requestFrameFocus` 未装载时挂起、注册时投递；`counterpartHtmlTab` 纯查询；地址/类型/消息形状纯函数）；`src/client/features/workspace/split.js`（html iframe `ref`+`onLoad` 注册；每 pane 的 `message` 监听只认本帧；`openAddress(pane,address,kind,bookId,code)` 在另一栏 `openTab` 习题或 `notebookOpenActions` 笔记并 `requestFrameFocus`；两个 `SplitPane` 透传）；`src/client/features/notes/view.js`（`NoteViewFrame` 可选 `onLoad`；`NoteViewStage` 稳定 ref 回调 + 装载注册/卸载注销 + `message` 监听 + `onOpenAddress`；正式页与实时预览页都注册；100% 与分栏共用）；`src/client/app/panes/reader.js`（100% 笔记本 stage 传无操作 `onOpenAddress`，不自动分栏）。
+- 协议/校验：只接受 `event.source === frame.contentWindow`、`type === 'pdfdesk:open-address'`、P4 地址 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$`；父级再核 `bookId`/`code` 与当前章一致，消息里不读取路径/产物名。父级 → 页面只发 `{ type: 'pdfdesk:focus-address', address }`、`targetOrigin='*'`；未装载时同一 `kind|book|code` 只保留最新一条，注册时消费一次；iframe 卸载/换 tab 时注销，避免向已替换窗口投递。库内没有本章 source 地址清单，客户端只能做形状 + 本章匹配（N6b-1 保证锚点只为本章已知地址生成）。
+- 语义：显式「＋/笔记行」仍在原 pane 打开（19:0x 返修不变，相关静态断言未动）；笔记卡 → 习题只在**另一** pane 找 html tab，找不到 no-op，不移动同 pane 里未激活的 html tab；习题题节 → 笔记用 `notebookOpenActions` 在另一 pane 开/聚焦，同 pane 的笔记副本会被移过去，然后把 focus 消息交给（可能尚未 load 的）笔记 iframe。
+- 契约：无新路由/locale 键/存储键/事件；`pdfdesk:workspace` schema/version 与 `SplitWorkspace` props 形状不变（`onOpenAddress` 是新增可选 prop）；不改 Host/sidecar/右侧栏/pane 菜单；`client.js` 未 build。
+- 验证：`node test\address-bridge.test.mjs` → 0（**49**）；`node test\workspace-split.test.mjs` → 0（**241**，原 226）；`node test\note-view.test.mjs` → 0（**88/88**，原 80）；`node test\notebook-tab.test.mjs` → 0（**88**，原 84）；相关回归 `note-live-tab` 113、`note-task-client` 137、`chat-pane`、`html-tab`、`notes-review` 73、`workspace-chapters`、`workspace-layout`、`workspace-pane-chapters`、`workspace-tab-drag` 42、`panes-render` 7、`reader-note` 16、`split-role` 8、`split-plan`、`imports`、`theme-scope` 7、`note-html` 46、`artifact-html` 69、`html-render`、`note-preview` 32 全 0；`node scripts\arch-snapshot.mjs` → 0（120/1596/1594/50/99 零 diff）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node test\client-modules.test.mjs` → 0（9）；`node test\hook-bindings.test.mjs` → 0（33）；`node --check` 4 个源（含新模块）+ 4 个测试 → 全 0。
+- 风险/未覆盖：
+  - **未 build client**（lead 统一 build）：`client.js` 仍是旧产物，`test\client-build.test.mjs` 的 sha 校验会失败，build 后应恢复；本轮未跑它。
+  - **未真机**：srcdoc 继承宿主 CSP（同 Host 半段 46 的说明，`script-src 'unsafe-inline'` 时可跑；`default-src 'none'` 拦 data: 图是既有问题）；`event.source`/跨 origin 的 WindowProxy 身份、真实 iframe load 时序都靠 fake window 与静态断言覆盖，没在浏览器点过。
+  - **同 pane 对照页不移动**：笔记卡 → 习题只认另一 pane 的 html tab；若习题 tab 停在发送页所在 pane 的 tab 条里（未激活），v1 no-op，不搬到另一栏——按「另一 pane 已有 … 没有则 no-op」实现，与通用「同 pane 移到另一栏」的措辞存在收窄，需真机确认是否要补。
+  - **同一章两 pane**：notebook 每章一份、html tab 每 pane 可各一份；`counterpartHtmlTab` 取另一 pane 的第一份。两 pane 同章时消息按 `kind|book|code` 匹配，可能同时命中同一 key 的多个帧（理论上只有一份），多帧会各收一次。
+  - **实时预览也注册**：生成中预览页若已渲染卡片，focus 消息会滚预览页；预览页未出现时挂起到正式页 load。若 Host 页面永远加载失败，挂起地址会留到下一次注册（新请求覆盖旧值）。
+  - **无 source 清单**：父级不能验证地址确属本章 source，只能靠 Host 只为已知地址生成锚点 + P4 形状；未知地址在对面页面 `getElementById` 找不到，页面侧静默忽略。
+  - 未改 `pdfdesk:workspace` 版本；旧的单栏记录不会因为本片多出 tab。
+- 回退：本片是 3 个改动源文件 + 1 个新模块 + 3 个改动测试 + 1 个新测试的独立改动，`git revert`/回退工作树即可；不回退 Host 半段时，页面仍带桥脚本，只是没人监听，行为等同无桥。
+- **CHANGELOG 草稿**：分栏里点笔记卡片或习题题节，会把另一栏的对照页切到前台并定位到那道题/那张卡；单栏、直接打开 HTML 和打印页行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

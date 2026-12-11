@@ -31,6 +31,7 @@ import {
   ratioFromDrag,
 } from '../src/client/features/workspace/split.js'
 import { closeDocumentTabActions, documentOpenActions } from '../src/client/features/workspace/layout.js'
+import { counterpartHtmlTab } from '../src/client/features/workspace/address-bridge.js'
 import { sideMenuProviderOf, sideMenuProviders } from '../src/client/shared/side-panel.js'
 
 let checks = 0
@@ -544,6 +545,76 @@ ok('both locale tables carry the start-chat key',
   (localeText.match(/^\s{6}chatStart:/gmu) ?? []).length)
 ok('the 100% tab strip has no separate chat button (top bar only)',
   !/onOpenChat/u.test(tabsText) && !/onOpenChat/u.test(paneText) && !/chatEntry/u.test(tabsText), true)
+
+/* ----------------------------------- the N6b-3 bridge wiring (12-11) -- */
+// The Host pages carry the fixed bridge script; the split is the parent that
+// turns a click into "bring the counterpart forward in the other half". The
+// pure registry is `test/address-bridge.test.mjs`; here are the seams that
+// cannot run without a DOM.
+const viewText = source('features/notes/view.js')
+const bridgeText = source('features/workspace/address-bridge.js')
+const openAddressAt = splitText.indexOf('const openAddress = useCallback(')
+const openAddressEnd = splitText.indexOf('}, [chapter, key, props.bookId, props.code])', openAddressAt)
+const openAddressBody = openAddressAt < 0 || openAddressEnd < 0 ? '' : splitText.slice(openAddressAt, openAddressEnd)
+const attachHtmlStart = splitText.indexOf('const attachHtmlFrame = useCallback(')
+const attachHtmlEnd = splitText.indexOf('}, [])', attachHtmlStart)
+const attachHtmlBody = attachHtmlStart < 0 || attachHtmlEnd < 0 ? '' : splitText.slice(attachHtmlStart, attachHtmlEnd)
+ok('the split imports the one address bridge',
+  /from '\.\/address-bridge\.js'/u.test(splitText)
+  && /registerAddressFrame/u.test(bridgeText) && /requestFrameFocus/u.test(bridgeText)
+  && /readOpenAddress/u.test(bridgeText) && /counterpartHtmlTab/u.test(bridgeText), true)
+ok('the html tab registers its frame on load and drops it on unmount',
+  /ref: attachHtmlFrame,/u.test(splitText) && /onLoad: bindHtmlFrame,/u.test(splitText)
+  && /registerAddressFrame\(win, \{ kind: 'html', bookId: props\.bookId, code: props\.code \}\)/u.test(splitText)
+  && attachHtmlBody.includes('htmlFrameOff.current()'), attachHtmlBody.slice(0, 400))
+ok('the html tab only hears its own frame and only a P4 open message',
+  /const address = readOpenAddress\(event, win\)/u.test(splitText)
+  && /if \(address === ''\) return/u.test(splitText)
+  && !/event\.data\.address/u.test(splitText), true)
+ok('a pane hands the open address up with its own index, kind and chapter',
+  /props\.onOpenAddress\(props\.index, address, 'html', props\.bookId, props\.code\)/u.test(splitText), true)
+ok('a note stage hands its clicks up with the pane index',
+  /const noteAddress = useCallback\(\(address, kind, bookId, code\)/u.test(splitText)
+  && /props\.onOpenAddress\(props\.index, address, kind, bookId, code\)/u.test(splitText), true)
+ok('the pane notebook stage receives the address verb',
+  /active: true,\s*\n\s*onOpenAddress: noteAddress,/u.test(splitText), true)
+ok('both panes receive the one resolver',
+  (splitText.match(/onOpenAddress: openAddress,/gu) ?? []).length === 2,
+  (splitText.match(/onOpenAddress: openAddress,/gu) ?? []).length)
+ok('a note click lights the other pane\'s html tab and focuses it',
+  /const target = counterpartHtmlTab\(chapter, pane\)/u.test(openAddressBody)
+  && /dispatchWorkspace\(\{ type: 'openTab', chapter: key, pane: target\.pane, tab: \{ kind: 'html', name: target\.name \} \}\)/u.test(openAddressBody)
+  && /requestFrameFocus\('html', props\.bookId, props\.code, address\)/u.test(openAddressBody), openAddressBody)
+ok('a note click with no html counterpart is a no-op',
+  /if \(target === null\) return/u.test(openAddressBody), openAddressBody)
+ok('an exercise click lights the notebook in the other pane and focuses it',
+  /notebookOpenActions\(chapter, key, other\)/u.test(openAddressBody)
+  && /requestFrameFocus\('note', props\.bookId, props\.code, address\)/u.test(openAddressBody), openAddressBody)
+ok('the bridge answers only this chapter and opens the record\'s own tab',
+  /bookId !== props\.bookId \|\| code !== props\.code/u.test(openAddressBody)
+  && /name: target\.name/u.test(openAddressBody)
+  && !/name: '\.html'/u.test(openAddressBody)
+  && !/setLayout/u.test(openAddressBody), openAddressBody.slice(0, 400))
+ok('the 100% column keeps a no-op bridge verb instead of splitting',
+  /const ignoreNoteAddress = \(\) => \{\}/u.test(paneText)
+  && /onOpenAddress: ignoreNoteAddress/u.test(paneText), true)
+ok('the note stage registers itself as the note page of its chapter',
+  /registerAddressFrame\(win, \{ kind: 'note', bookId, code \}\)/u.test(viewText), true)
+// The note -> exercise move end to end at the layout level: the helper names
+// the other pane's tab, and the one store action the resolver dispatches lights
+// that tab and moves the focus there. An absent counterpart stays a no-op.
+const bridgeChapter = splitRecord([{ kind: 'notebook' }], [{ kind: 'html', name: 'ex.html' }], 0)
+const bridgeTarget = counterpartHtmlTab(bridgeChapter, 0)
+const openedBridgeHtml = bridgeTarget === null
+  ? bridgeChapter
+  : applyActions(bridgeChapter, [{
+    type: 'openTab', chapter: KEY, pane: bridgeTarget.pane, tab: { kind: 'html', name: bridgeTarget.name },
+  }])
+ok('the note click opens the counterpart html tab and focuses its pane',
+  bridgeTarget !== null && bridgeTarget.pane === 1 && bridgeTarget.index === 0
+  && openedBridgeHtml.focus === 1 && openedBridgeHtml.panes[1].active === 0, { bridgeTarget, focus: openedBridgeHtml.focus })
+ok('no counterpart means no layout change at all',
+  counterpartHtmlTab(splitRecord([{ kind: 'notebook' }], [{ kind: 'reader' }], 1), 0) === null, true)
 
 /* ------------------------------------------------ single-strip filtering -- */
 const showable = tab => tab.kind !== 'blank'

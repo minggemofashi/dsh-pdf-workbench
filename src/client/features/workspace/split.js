@@ -26,6 +26,7 @@ import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
 import { NoteViewStage } from '../notes/view.js'
+import { counterpartHtmlTab, isBridgeAddress, readOpenAddress, registerAddressFrame, requestFrameFocus } from './address-bridge.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { artifactHtmlUrl } from '../../shared/api.js'
@@ -532,7 +533,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
-     *   bookChapters?: Array<object>,
+     *   bookChapters?: Array<object>, onOpenAddress?: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -554,6 +555,64 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
       const owner = tabChapterOf(tab)
+      // N6b-3: the produced HTML page and the notebook page both carry the
+      // Host's fixed bridge script. Each pane is the parent of its own frame,
+      // so this pane registers only the frame it is showing and hears only
+      // that frame's messages.
+      const htmlFrame = useRef(null)
+      const htmlFrameOff = useRef(null)
+
+      /**
+       * The iframe's ref callback. It is stable so React does not detach and
+       * re-attach the frame on a repaint; on unmount it drops the bridge
+       * registration, so a message is never posted into a replaced window.
+       * @param {object|null} node - the iframe, or null when it unmounts.
+       * @returns {void}
+       */
+      const attachHtmlFrame = useCallback(node => {
+        htmlFrame.current = node
+        if (node !== null && node !== undefined) return
+        if (htmlFrameOff.current === null) return
+        htmlFrameOff.current()
+        htmlFrameOff.current = null
+      }, [])
+
+      /**
+       * Register the loaded exercise page with the bridge and deliver the focus
+       * message that arrived before its script existed.
+       * @returns {void}
+       */
+      const bindHtmlFrame = () => {
+        const node = htmlFrame.current
+        const win = node === null || node === undefined ? null : node.contentWindow
+        if (win === null || win === undefined) return
+        if (htmlFrameOff.current !== null) htmlFrameOff.current()
+        htmlFrameOff.current = registerAddressFrame(win, { kind: 'html', bookId: props.bookId, code: props.code })
+      }
+
+      // The note stage inside this pane hands its clicks up with the pane's own
+      // index; the workspace decides which half shows the counterpart.
+      const noteAddress = useCallback((address, kind, bookId, code) => {
+        if (typeof props.onOpenAddress !== 'function') return
+        props.onOpenAddress(props.index, address, kind, bookId, code)
+      }, [props.onOpenAddress, props.index])
+
+      // A note page reports a clicked card to this pane. Only this frame's
+      // messages count (`event.source`), and only a P4 address survives the
+      // gate; the workspace never reads a path or product name from it.
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onMessage = event => {
+          const node = htmlFrame.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          const address = readOpenAddress(event, win)
+          if (address === '') return
+          if (typeof props.onOpenAddress !== 'function') return
+          props.onOpenAddress(props.index, address, 'html', props.bookId, props.code)
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      }, [props.index, props.bookId, props.code, props.onOpenAddress])
       const menu = h(PaneAddMenu, {
         products: props.products,
         chapters: props.chapters,
@@ -673,10 +732,15 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                     className: 'md-artifact-html',
                     src: artifactHtmlUrl(props.bookId, props.code, tab.name),
                     title: tab.name,
+                    // N6b-3: the page's fixed bridge reports a clicked card or
+                    // exercise section to this pane; `onLoad` is when its own
+                    // message listener exists, so registration waits for it.
+                    ref: attachHtmlFrame,
+                    onLoad: bindHtmlFrame,
                     // The page is inert data with inline CSS/fonts/images; only
-                    // its fixed print helper may run. No `allow-same-origin`:
-                    // the artifact must not reach the workbench's storage or
-                    // parent document.
+                    // its fixed print helper and bridge script may run. No
+                    // `allow-same-origin`: the artifact must not reach the
+                    // workbench's storage or parent document.
                     sandbox: 'allow-scripts allow-modals',
                     style: { border: '0', width: '100%', height: '100%', background: '#fff', display: 'block' },
                   })
@@ -684,6 +748,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // any other, so a pane can hold it beside the PDF in the other
                   // half. It owns no document and asks the Host for its page;
                   // the key carries the chapter so a switch starts on 全程.
+                  // N6b-3: a clicked note card asks this workspace for the
+                  // exercise page in the other half.
                   : tab.kind === 'notebook'
                     ? h(NoteViewStage, {
                       key: `${props.index}|${layoutTabId(tab)}|${props.bookId}|${props.code}`,
@@ -691,6 +757,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                       code: props.code,
                       fill: true,
                       active: true,
+                      onOpenAddress: noteAddress,
                     })
                     : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
@@ -939,6 +1006,50 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         for (const action of bilingualPaneActions(chapter, key, index)) dispatchWorkspace(action)
       }, [chapter, key])
 
+      /**
+       * N6b-3: a bridged page asked for its counterpart.
+       *
+       * v1 answers only within this chapter (the workspace shows one), and it
+       * never opens a second request: a note card must find an exercise tab
+       * already in the other half, and an exercise section lights this
+       * chapter's notebook in the other half. A missing counterpart is a no-op
+       * — no split is conjured from the 100% column, no tab is created.
+       *
+       * The layout action and the focus message are two halves of one move: the
+       * action may remount the frame, so the focus request is remembered until
+       * that frame's `onLoad` registers and delivers it.
+       * @param {number} pane - the pane whose page sent the click.
+       * @param {string} address - the P4 address.
+       * @param {string} kind - the page kind that sent it (`note` or `html`).
+       * @param {string} bookId - the chapter the page belongs to.
+       * @param {string} code - the chapter code.
+       * @returns {void}
+       */
+      const openAddress = useCallback((pane, address, kind, bookId, code) => {
+        if (!isBridgeAddress(address)) return
+        // v1: only this chapter's documents are counterparts. An `html` tab
+        // carries no owner (S2b), so another chapter's note page would have
+        // been answered by this chapter's exercise anyway.
+        if (bookId !== props.bookId || code !== props.code) return
+        const other = pane === 1 ? 0 : 1
+        if (kind === 'note') {
+          const target = counterpartHtmlTab(chapter, pane)
+          if (target === null) return
+          // The store's `openTab` is the one action that both lights an
+          // existing tab and moves the focus to its pane; it is a no-op when
+          // that tab is already lit and focused, and it never adds a new
+          // request: the tab and its file name come from the layout record.
+          dispatchWorkspace({ type: 'openTab', chapter: key, pane: target.pane, tab: { kind: 'html', name: target.name } })
+          requestFrameFocus('html', props.bookId, props.code, address)
+          return
+        }
+        if (kind !== 'html') return
+        // The notebook is one per chapter; this moves a copy out of the pane
+        // that asked and lights it (with the focus) in the other half.
+        for (const action of notebookOpenActions(chapter, key, other)) dispatchWorkspace(action)
+        requestFrameFocus('note', props.bookId, props.code, address)
+      }, [chapter, key, props.bookId, props.code])
+
       // Ask the Host once whether this chapter has a translation, so the `＋`
       // menu can offer the translated variant (or say it does not exist yet).
       useEffect(() => {
@@ -1087,6 +1198,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
+            onOpenAddress: openAddress,
             onOpenNotebook: openNotebook,
             onStartChat: startChat,
           }),
@@ -1139,6 +1251,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
+            onOpenAddress: openAddress,
             onOpenNotebook: openNotebook,
             onStartChat: startChat,
           })))

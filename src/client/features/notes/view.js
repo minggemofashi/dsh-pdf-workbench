@@ -19,7 +19,8 @@
 import { errorText, requestRaw } from '../../shared/api.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
-import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
+import { readOpenAddress, registerAddressFrame } from '../workspace/address-bridge.js'
 import { noteTaskFailureText } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
@@ -409,7 +410,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * test can render it and pin the sandbox/srcDoc pair.
      * `fill` makes the page take the height the stage leaves it (B1); the
      * panel's own look stays the default.
-     * @param {{ html: string, title?: string, frameRef?: object, fill?: boolean }} props - the Host page, its title, the print handle and the height mode.
+     * @param {{ html: string, title?: string, frameRef?: object|Function, fill?: boolean, onLoad?: Function }} props - the Host page, its title, the print handle, the height mode and the load hook.
      * @returns {import('react').ReactElement} the frame.
      */
     function NoteViewFrame(props) {
@@ -424,6 +425,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         // tab uses, minus same-origin.
         sandbox: 'allow-scripts allow-modals',
         ref: props.frameRef,
+        // The N6b-3 bridge: the frame's own script exists only once the page
+        // has loaded, so registration (and a pending focus message) waits for
+        // this event instead of the mount.
+        onLoad: typeof props.onLoad === 'function' ? props.onLoad : undefined,
         style: props.fill === true ? FILL_FRAME_STYLE : FRAME_STYLE,
       })
     }
@@ -733,7 +738,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * The footer (查看日志 / 生成本章笔记) is always on screen; the middle
      * scrolls, so a long preview or log never pushes the actions away.
      *
-     * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean }} props - the chapter, the surface and whether it is the lit tab.
+     * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean, onOpenAddress?: Function }} props - the chapter, the surface, whether it is the lit tab and the bridge's open-address verb.
      * @returns {import('react').ReactElement} the stage.
      */
     function NoteViewStage(props) {
@@ -752,11 +757,66 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const [log, setLog] = useState({ text: '', truncated: false, busy: false, failed: false })
       const [blocked, setBlocked] = useState('')
       const frame = useRef(null)
+      const frameOff = useRef(null)
       const mounted = useRef(true)
       // The live preview's own clock: first request, last request, last cards
       // key, measured bytes and the one-way pause flag (the N2c panel's shape).
       const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
       const generation = useRef(0)
+
+      /**
+       * The frame's ref callback: a stable function, so React does not detach
+       * and re-attach the iframe on every repaint (the stage ticks once a
+       * second while a task runs). Unmounting the frame unregisters it from the
+       * N6b-3 bridge at once, so a message is never posted into a dead window.
+       * @param {object|null} node - the iframe, or null when it unmounts.
+       * @returns {void}
+       */
+      const attachFrame = useCallback(node => {
+        frame.current = node
+        if (node !== null && node !== undefined) return
+        if (frameOff.current === null) return
+        frameOff.current()
+        frameOff.current = null
+      }, [])
+
+      /**
+       * Register the loaded page with the bridge and deliver the focus request
+       * that arrived while it was still loading.
+       * @returns {void}
+       */
+      const bindFrame = () => {
+        const node = frame.current
+        const win = node === null || node === undefined ? null : node.contentWindow
+        if (win === null || win === undefined) return
+        if (frameOff.current !== null) frameOff.current()
+        frameOff.current = registerAddressFrame(win, { kind: 'note', bookId, code })
+      }
+
+      // A stage that switches chapter without unmounting (the tab key usually
+      // remounts it) must not stay registered under the old chapter.
+      useEffect(() => () => {
+        if (frameOff.current === null) return
+        frameOff.current()
+        frameOff.current = null
+      }, [bookId, code])
+
+      // N6b-3: the note page reports a clicked card to its own parent. Only
+      // this frame's messages count; the address is handed to the workspace,
+      // which decides whether an exercise page is open in the other pane.
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        const onMessage = event => {
+          const node = frame.current
+          const win = node === null || node === undefined ? null : node.contentWindow
+          const address = readOpenAddress(event, win)
+          if (address === '') return
+          if (typeof props.onOpenAddress !== 'function') return
+          props.onOpenAddress(address, 'note', bookId, code)
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      }, [bookId, code, props.onOpenAddress])
 
       useEffect(() => {
         mounted.current = true
@@ -994,7 +1054,11 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           content = h(NoteViewFrame, {
             html: page.html,
             title: `${format('noteViewTitle')} · ${noteViewLabel(view)}`,
-            frameRef: frame,
+            // The bridge registers the page once it loaded; the ref callback
+            // unregisters it the moment the frame leaves the stage (switching
+            // to the live preview, closing the tab, changing chapter).
+            frameRef: attachFrame,
+            onLoad: bindFrame,
             fill,
           })
         }
@@ -1008,6 +1072,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         content = h(NoteViewFrame, {
           html: preview.html,
           title: format('notePreviewTitle'),
+          // The live preview is a note page too: the same registration keeps
+          // a card click (and a focus request) working while a task is open.
+          frameRef: attachFrame,
+          onLoad: bindFrame,
           fill,
         })
       } else if (preview.paused) {

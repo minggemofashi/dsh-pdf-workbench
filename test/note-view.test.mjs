@@ -323,6 +323,39 @@ ok('the entry is not in the chat tool row', !subbarBlock.includes('NoteViewButto
 ok('the entry only exists on a chapter document',
   (readerText.match(/chapterDocument && props\.wholeBook !== true/gu) ?? []).length >= 2)
 
+/* ------------------------------- 6b. N6b-3: the note-page bridge (12-11) -- */
+
+// The Host page reports a clicked card to its parent; the stage is that parent
+// in both surfaces. The pure protocol/registry is `test/address-bridge.test.mjs`;
+// these pins are the wiring a DOM would otherwise be needed to observe.
+const noteStageAt = viewText.indexOf('function NoteViewStage(')
+const noteStageText = noteStageAt < 0
+  ? ''
+  : viewText.slice(noteStageAt, viewText.indexOf('function NoteViewButton(', noteStageAt))
+const paneReaderText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
+ok('the stage imports the one address bridge',
+  /from '\.\.\/workspace\/address-bridge\.js'/u.test(viewText)
+  && noteStageText.includes('registerAddressFrame') && noteStageText.includes('readOpenAddress'), true)
+ok('the note frame registers on load and unregisters on unmount',
+  (noteStageText.match(/frameRef: attachFrame,/gu) ?? []).length === 2
+  && (noteStageText.match(/onLoad: bindFrame,/gu) ?? []).length === 2
+  && /registerAddressFrame\(win, \{ kind: 'note', bookId, code \}\)/u.test(noteStageText)
+  && /frameOff\.current\(\)/u.test(noteStageText), noteStageText.slice(0, 400))
+ok('the live preview page is the same kind of bridge frame',
+  /html: preview\.html,[\s\S]{0,220}frameRef: attachFrame,[\s\S]{0,80}onLoad: bindFrame,/u.test(noteStageText), true)
+ok('the frame ref is a stable callback so the once-a-second repaint keeps it',
+  /const attachFrame = useCallback\(node => \{/u.test(noteStageText), noteStageText.slice(0, 500))
+ok('the stage hears only its own frame and only a P4 open message',
+  /const address = readOpenAddress\(event, win\)/u.test(noteStageText)
+  && /if \(address === ''\) return/u.test(noteStageText), true)
+ok('a clicked card is handed up as (address, note, chapter)',
+  /props\.onOpenAddress\(address, 'note', bookId, code\)/u.test(noteStageText), true)
+ok('the note frame accepts the load hook',
+  /onLoad: typeof props\.onLoad === 'function' \? props\.onLoad : undefined/u.test(viewText), true)
+ok('the 100% reader passes the stage its no-op verb',
+  paneReaderText.includes('onOpenAddress: ignoreNoteAddress')
+  && paneReaderText.includes('const ignoreNoteAddress = () => {}'), true)
+
 /* -------------------------------------------------------- 7. locale keys -- */
 
 const NOTE_VIEW_KEYS = [
