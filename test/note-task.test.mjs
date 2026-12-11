@@ -227,6 +227,51 @@ function eventsFor(output, options = {}) {
 }
 
 /**
+ * A durable settlement that carries its text only in the compact `stream`
+ * (its message content has no text block). Real tool-call-only steps and
+ * flattened logs can look like this.
+ * @param {string} output - the answer.
+ * @returns {object[]} the log events.
+ */
+function streamOnlyEvents(output) {
+  return [
+    {
+      type: 'assistant/message',
+      seq: 3,
+      time: 3,
+      data: {
+        turn: 1,
+        step: 1,
+        message: { content: [] },
+        stream: [{ type: 'text-chunks', time0: 1, index: 0, dt: [0], texts: [output] }],
+      },
+    },
+    { type: 'turn/end', seq: 4, time: 4, data: { reason: { kind: 'completed' } } },
+  ]
+}
+
+/** The opening frame of one live assistant attempt. */
+function streamStartFrame(attemptId = 'attempt-1') {
+  return { type: 'start', attemptId, revision: 1, turn: 1, step: 1 }
+}
+
+/** One live chunk frame; `chunk` is the raw StreamChunk the loop publishes. */
+function streamChunkFrame(chunk, attemptId = 'attempt-1', revision = 2, index = 0) {
+  return { type: 'chunk', attemptId, revision, index, time: 1, chunk }
+}
+
+/** The terminal frame of one committed live attempt. */
+function streamEndFrame(attemptId = 'attempt-1') {
+  return {
+    type: 'end',
+    attemptId,
+    revision: 9,
+    index: 4,
+    outcome: { kind: 'committed', eventType: 'assistant/message', seq: 9 },
+  }
+}
+
+/**
  * Build one route context with fake session services.
  * @param {{ output?: string, turnFailure?: string, agentOptions?: Function, noServices?: boolean, events?: Function }} [options] - harness switches.
  * @returns {object} the harness.
@@ -245,7 +290,36 @@ function makeHarness(options = {}) {
     cancelled: false,
     whenIdle: () => Promise.resolve(),
     sessionId: '',
+    listenerAtFollowup: false,
     events: options.events ?? (() => eventsFor(state.output, { turnFailure: state.turnFailure })),
+  }
+  /**
+   * The fake `agent/assistant-stream` subscription: the Host registers one
+   * listener per generate task, the test drives it with real frame shapes.
+   */
+  const watch = {
+    entries: [],
+    disposed: 0,
+    watch(sessionId, listener) {
+      const entry = { sessionId: String(sessionId), listener, active: true }
+      watch.entries.push(entry)
+      return () => {
+        if (!entry.active) return false
+        entry.active = false
+        watch.disposed += 1
+        return true
+      }
+    },
+    emit(frame, sessionId) {
+      let delivered = 0
+      for (const entry of watch.entries) {
+        if (!entry.active) continue
+        if (sessionId !== undefined && entry.sessionId !== sessionId) continue
+        entry.listener(frame)
+        delivered += 1
+      }
+      return delivered
+    },
   }
   const agent = {
     id: '',
@@ -253,6 +327,7 @@ function makeHarness(options = {}) {
       get: name => options.noPromptService === true ? undefined : name === 'systemPrompt' ? promptService : undefined,
     },
     followup(message) {
+      state.listenerAtFollowup = watch.entries.some(entry => entry.active && entry.sessionId === state.sessionId)
       state.messages.push(message)
     },
     whenIdle() {
@@ -311,6 +386,7 @@ function makeHarness(options = {}) {
     workspace,
     presets: undefined,
     agentOptions: options.agentOptions ?? (() => ({ provider: 'fake', model: 'fake-model' })),
+    watchAssistantStream: watch.watch,
   }
   const context = {
     config: { dataDir, toolsDir: join(dataDir, 'tools') },
@@ -327,7 +403,7 @@ function makeHarness(options = {}) {
   const routes = createNoteRoutes(context)
   const noteRoute = routes.find(route => route.path === '/pdfdesk/note-task')
   const previewRoute = routes.find(route => route.path === '/pdfdesk/note-preview')
-  return { state, context, routes, noteRoute, previewRoute, services }
+  return { state, context, routes, noteRoute, previewRoute, services, watch }
 }
 
 /**
@@ -741,6 +817,9 @@ async function readChapterNotebook(harness, code) {
 
 /* ------------------------------------------------ running preview -- */
 {
+  // Durable fallback kept from the old contract: older logs (and fixtures) may
+  // carry partial text only as `assistant/chunk`; readSession still previews it
+  // when the live stream has nothing.
   const partial = CARD_OUTPUT.split('\n')[0]
   let release = null
   const gate = new Promise(resolve => { release = resolve })
@@ -762,27 +841,54 @@ async function readChapterNotebook(harness, code) {
   const task = await waitTask(harness, started.json.taskId, 'done')
   ok('the complete partial batch is written once the turn finishes',
     task.state === 'done' && (await readChapterNotebook(harness, 'c11')).cards.length === 1, task)
+
+  // A settlement that carries text only in its compact `stream` (its message
+  // content has no text block) must still produce the final answer.
+  const fallback = makeHarness({ output: '' })
+  fallback.state.events = () => streamOnlyEvents(CARD_OUTPUT)
+  const fallbackStarted = await startTask(fallback, 'book1', 'c11')
+  const fallbackTask = await waitTask(fallback, fallbackStarted.json.taskId, 'done')
+  ok('an assistant/message stream backs up a settlement with no message text',
+    fallbackTask.state === 'done' && Array.isArray(fallbackTask.cards)
+    && fallbackTask.cards.length === 2 && fallbackTask.progress.chars === CARD_OUTPUT.length,
+    fallbackTask)
 }
 
 /* ------------------------------------------ live progress, no cards -- */
 {
-  // The boss's 120-second case: the tab must know how much arrived before the
-  // first complete card. The fake log grows in three steps while the turn runs.
+  // The boss's 274-second case: the model step has not committed, so the
+  // durable log carries no assistant text yet. Only the Agent's live frames can
+  // tell the tab how much arrived.
   const firstLine = CARD_OUTPUT.split('\n')[0]
   const halfLine = firstLine.slice(0, Math.floor(firstLine.length / 3))
-  let live = halfLine
   let release = null
   const gate = new Promise(resolve => { release = resolve })
   const harness = makeHarness({ output: '' })
-  harness.state.events = () => (live === '' ? [] : eventsFor(live))
+  harness.state.events = () => []
   harness.state.whenIdle = () => gate
   const started = await startTask(harness, 'book1', 'c01')
 
+  const initial = await waitForTask(harness, started.json.taskId,
+    task => task.state === 'running' && task.progress !== undefined
+      && harness.state.messages.length > 0)
+  ok('a running task publishes zero progress before the first token',
+    initial.progress.chars === 0 && initial.progress.lines === 0
+    && initial.progress.cards === 0 && initial.cards === undefined, initial.progress)
+  ok('the live stream is watched before the prompt is sent',
+    harness.state.listenerAtFollowup === true && harness.watch.entries.length === 1
+    && harness.watch.entries[0].active && harness.watch.entries[0].sessionId === harness.state.sessionId,
+    harness.watch.entries)
+
+  // The step stays open: every character below comes from frames, not readSession.
+  harness.watch.emit(streamStartFrame())
+  // Reasoning text must never count as received answer text.
+  harness.watch.emit(streamChunkFrame({ type: 'reasoning-delta', index: 0, text: '先想一想'.repeat(20) }))
+  harness.watch.emit(streamChunkFrame({ type: 'text-delta', index: 0, text: halfLine }))
   const beforeCard = await waitForTask(harness, started.json.taskId,
-    task => task.progress !== undefined)
+    task => task.progress !== undefined && task.progress.chars === halfLine.length)
   ok('a running task reports progress even before the first complete card',
     beforeCard.state === 'running' && beforeCard.cards === undefined, beforeCard)
-  ok('progress counts the half-written line and parses no card yet',
+  ok('progress counts only text deltas and parses no card yet',
     beforeCard.progress.chars === halfLine.length && beforeCard.progress.lines === 1
     && beforeCard.progress.cards === 0 && Number.isFinite(beforeCard.progress.updatedAt), beforeCard.progress)
   ok('progress carries exactly chars/lines/cards/updatedAt',
@@ -791,14 +897,15 @@ async function readChapterNotebook(harness, code) {
 
   // More characters on the same half-written line: chars grow, lines/cards do not.
   const grownText = firstLine.slice(0, halfLine.length + 20)
-  live = grownText
+  harness.watch.emit(streamChunkFrame({ type: 'text-delta', index: 1, text: grownText.slice(halfLine.length) }))
   const grown = await waitForTask(harness, started.json.taskId,
     task => task.progress !== undefined && task.progress.chars === grownText.length)
   ok('streaming more characters on one line grows only chars',
     grown.progress.chars === grownText.length && grown.progress.lines === 1
     && grown.progress.cards === 0 && grown.cards === undefined, grown.progress)
 
-  live = firstLine
+  // A full line parses into the first preview card; the step is still open.
+  harness.watch.emit(streamChunkFrame({ type: 'text-delta', index: 2, text: firstLine.slice(grownText.length) }))
   const oneCard = await waitForTask(harness, started.json.taskId,
     task => Array.isArray(task.cards) && task.cards.length === 1)
   ok('the first complete line updates both cards and progress',
@@ -807,12 +914,21 @@ async function readChapterNotebook(harness, code) {
   ok('the progress update leaves the preview card shape alone',
     Object.keys(oneCard.cards[0]).sort().join(',') === 'address,blocks', oneCard.cards)
 
-  live = CARD_OUTPUT
+  // The rest of the answer arrives while the step is still uncommitted (only a
+  // terminal frame marks the commit; its end frame must not reset the text).
+  harness.watch.emit(streamChunkFrame({ type: 'text-delta', index: 3, text: CARD_OUTPUT.slice(firstLine.length) }))
   const twoLines = await waitForTask(harness, started.json.taskId,
     task => task.progress !== undefined && task.progress.chars === CARD_OUTPUT.length)
   ok('more streamed text grows chars and lines',
     twoLines.progress.lines === 2 && twoLines.progress.cards === 2, twoLines.progress)
+  harness.watch.emit(streamEndFrame())
+  const afterEnd = await waitForTask(harness, started.json.taskId,
+    task => task.progress !== undefined && task.progress.chars === CARD_OUTPUT.length)
+  ok('the terminal frame does not clear the accumulated text',
+    afterEnd.progress.chars === CARD_OUTPUT.length && afterEnd.progress.lines === 2, afterEnd.progress)
 
+  // The step commits only now; the durable log must match what streamed.
+  harness.state.events = () => eventsFor(CARD_OUTPUT)
   release()
   const task = await waitTask(harness, started.json.taskId, 'done')
   ok('a finished task keeps its final progress',
@@ -824,6 +940,8 @@ async function readChapterNotebook(harness, code) {
     Object.keys(task).sort())
   ok('progress never leaks the raw prompt or output',
     task.prompt === undefined && task.output === undefined && task.source === undefined, Object.keys(task))
+  ok('the live listener is disposed when the task settles',
+    harness.watch.disposed === 1 && harness.watch.entries.every(entry => !entry.active), harness.watch)
 }
 
 /* -------------------------------------------------- absorb shape -- */
@@ -860,6 +978,7 @@ async function readChapterNotebook(harness, code) {
     && task.error.message.includes('模型调用失败'), task.error)
   ok('a failed turn writes nothing',
     await readFile(notebookFile(library, 'book1', 'c10'), 'utf8').catch(() => null) === null)
+  ok('a failed task also disposes its live listener', harness.watch.disposed === 1, harness.watch)
 }
 
 /* --------------------------------------------------- done-report -- */

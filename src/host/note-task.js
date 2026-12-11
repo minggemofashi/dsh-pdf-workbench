@@ -452,13 +452,41 @@ function messageTextOf(event) {
 }
 
 /**
+ * The text carried by one durable Assistant settlement's compact `stream`.
+ *
+ * A step's deltas are committed as `text-chunks` runs (and occasionally raw
+ * `chunk` records), so this is the fallback when the settlement's message has
+ * no text block of its own (a tool-call-only step, or a flattened log).
+ * @param {object} event - one session log event.
+ * @returns {string} the joined text deltas.
+ */
+function streamTextOf(event) {
+  const data = isRecord(event.data) ? event.data : {}
+  const stream = Array.isArray(data.stream) ? data.stream : Array.isArray(event.stream) ? event.stream : []
+  let text = ''
+  for (const record of stream) {
+    if (!isRecord(record)) continue
+    if (record.type === 'text-chunks' && Array.isArray(record.texts)) {
+      text += record.texts.filter(part => typeof part === 'string').join('')
+      continue
+    }
+    if (record.type === 'chunk' && isRecord(record.chunk)
+      && record.chunk.type === 'text-delta' && typeof record.chunk.text === 'string') {
+      text += record.chunk.text
+    }
+  }
+  return text
+}
+
+/**
  * The model text of the last completed or streaming step.
  *
  * Durable `assistant/message` events are the settled answer; `assistant/chunk`
  * text deltas give a partial answer while the turn runs (a compacted or older
- * log may carry only the former). Each new `turn|step` starts a fresh
- * accumulator, so tool-step chatter from an earlier step is not glued to the
- * final JSONL.
+ * log may carry only the former). A settlement whose message has no text block
+ * falls back to its embedded compact `stream`, so a step is never mistaken for
+ * an empty answer. Each new `turn|step` starts a fresh accumulator, so
+ * tool-step chatter from an earlier step is not glued to the final JSONL.
  * @param {object[]} events - the session log events.
  * @returns {string} the text, trimmed.
  */
@@ -481,7 +509,7 @@ function assistantTextOf(events) {
       text += chunk.text
       continue
     }
-    if (event.type === 'assistant/message') {
+    if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
       const data = isRecord(event.data) ? event.data : {}
       const nextKey = `${data.turn ?? ''}|${data.step ?? ''}`
       if (nextKey !== key) {
@@ -490,7 +518,12 @@ function assistantTextOf(events) {
       }
       settledKey = nextKey
       const messageText = messageTextOf(event)
-      if (messageText.trim() !== '') text = messageText
+      if (messageText.trim() !== '') {
+        text = messageText
+      } else {
+        const streamText = streamTextOf(event)
+        if (streamText.trim() !== '') text = streamText
+      }
     }
   }
   return text.trim()
@@ -739,6 +772,7 @@ async function runTask(task) {
   let createdSessionId = ''
   let agent = null
   let poller = null
+  let unwatchStream = null
   let boundPending = false
   let output = ''
   let parsed = null
@@ -809,8 +843,35 @@ async function runTask(task) {
       }
     }
     // The branch exists and answers to the agent service: from here on the
-    // task is running, not waiting for its session.
+    // task is running, not waiting for its session. Zero progress is published
+    // before the first token so the tab already says 「已接收 0 字 / 0 行」.
     task.state = 'running'
+    task.progress = noteProgress('', 0)
+    // DSH publishes live text only as process-local frames: a step's text is
+    // not in the session log until the step settles. Accumulate the current
+    // attempt here, so the one-second poll never re-reads a growing log per
+    // token (that would be O(n²) on a long answer).
+    const liveStream = { attemptId: '', text: '' }
+    if (typeof services.watchAssistantStream === 'function') {
+      try {
+        const unsubscribe = services.watchAssistantStream(sessionId, frame => {
+          if (!isRecord(frame)) return
+          if (frame.type === 'start') {
+            liveStream.attemptId = typeof frame.attemptId === 'string' ? frame.attemptId : ''
+            liveStream.text = ''
+            return
+          }
+          if (frame.type !== 'chunk') return
+          const chunk = isRecord(frame.chunk) ? frame.chunk : null
+          if (chunk === null || chunk.type !== 'text-delta' || typeof chunk.text !== 'string') return
+          liveStream.text += chunk.text
+        })
+        if (typeof unsubscribe === 'function') unwatchStream = unsubscribe
+      } catch {
+        // No live channel: the readSession fallback below still reports a
+        // settled step.
+      }
+    }
     const built = noteTaskPrompt({ source: task.source, bookTitle, chapterTitle, scan: chosen.scan })
     task.prompt = built.prompt
     task.section = {
@@ -823,14 +884,19 @@ async function runTask(task) {
       content: [{ type: 'text', text: built.prompt }],
       source: { kind: 'user' },
     })
-    // The live session log is the only progressive source of truth; each poll
-    // replaces the preview cards with the complete JSONL lines parsed so far.
+    // While the step is open its live stream is the progressive source; with no
+    // stream text, fall back to the durable log (a settled step, or a Host
+    // without the live channel). Parsing and card publication stay here, at the
+    // poll's one-second rate.
     const refreshProgress = async () => {
       if (sessionId === '') return
       try {
-        const snapshot = await services.query.readSession(sessionId)
-        const live = isRecord(snapshot) && Array.isArray(snapshot.events) ? snapshot.events : []
-        const liveText = assistantTextOf(live)
+        let liveText = liveStream.text
+        if (liveText === '') {
+          const snapshot = await services.query.readSession(sessionId)
+          const live = isRecord(snapshot) && Array.isArray(snapshot.events) ? snapshot.events : []
+          liveText = assistantTextOf(live)
+        }
         if (liveText === '') return
         task.output = liveText
         const liveParsed = parseNoteJsonl(liveText)
@@ -910,6 +976,16 @@ async function runTask(task) {
     }
     if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
   } finally {
+    // Covers success, failure, cancellation and timeout alike: a finished task
+    // must leave no listener on the agent stream.
+    if (typeof unwatchStream === 'function') {
+      try {
+        unwatchStream()
+      } catch {
+        // Disposal is best-effort; the plugin context also owns the listener.
+      }
+      unwatchStream = null
+    }
     if (poller !== null) clearInterval(poller)
     if (boundPending && task.pending !== null && typeof task.pending.remove === 'function') {
       try {
@@ -1168,9 +1244,9 @@ function publicTask(task) {
     startedAt: task.startedAt,
   }
   if (Array.isArray(task.cards) && task.cards.length > 0) value.cards = task.cards
-  // Progress exists once the live log has text: while running it is the only
-  // sign of life before the first complete card, and a finished task keeps the
-  // final amount. Absent until then, so an early poll adds no empty object.
+  // Progress exists from `running` onward: it starts at zero before the first
+  // token, grows with the live stream, and a finished task keeps the final
+  // amount. A waiting/absorb task still adds no empty object.
   if (isRecord(task.progress)) value.progress = task.progress
   // Tolerated-but-skipped cards, with their input line: a done task can say
   // 「已跳过 N 张」 instead of pretending the batch had no holes.

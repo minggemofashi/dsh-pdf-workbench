@@ -663,6 +663,35 @@ export function apply(ctx, rawConfig) {
       // deployment default. Either way the model travels as creation options
       // only and never changes that default.
       agentOptions: choice => resolveChoice(choice),
+      /**
+       * The live assistant text of one session, published by the Agent loop.
+       *
+       * DSH's session log has no per-chunk event: while a step runs, its text
+       * exists only in `agent/assistant-stream` frames and settles into one
+       * durable `assistant/message`/`assistant/attempt` when the step ends. The
+       * root context is unscoped, so this listener sees every agent; the payload
+       * names the subject and is filtered here. Returns the Cordis disposer.
+       * @param {string} sessionId - the session whose frames to listen for.
+       * @param {(frame: object) => void} listener - receives each frame.
+       * @returns {() => void} unsubscribes the listener.
+       */
+      watchAssistantStream: (sessionId, listener) => {
+        const id = String(sessionId ?? '')
+        if (id === '' || typeof listener !== 'function') return () => {}
+        // A context without the event API cannot stream: the caller then keeps
+        // its readSession fallback instead of failing the task.
+        if (typeof ctx.on !== 'function') return () => {}
+        return ctx.on('agent/assistant-stream', payload => {
+          if (payload === null || typeof payload !== 'object') return
+          const agent = payload.agent
+          if (agent === null || typeof agent !== 'object' || agent.id !== id) return
+          try {
+            listener(payload.frame)
+          } catch {
+            // A progress observer must never disturb the model turn.
+          }
+        })
+      },
     }),
     pending,
     links,

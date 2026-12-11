@@ -2686,6 +2686,16 @@
 - 风险：提示词旧句「未知地址整批作废」未改（模型更谨慎，行为已 tolerant）；实时预览遇到非地址类非法结构仍 400；未回放真实日志；未真机。
 - **CHANGELOG 草稿**：生成笔记时地址少一段不再导致整批作废；能唯一对应的自动纠正，对不上的卡片跳过并在笔记页提示数量。
 
+## T-20261211-39 · B2 修：生成期进度改读 Host 实时流（真机 274 秒只有已用时）
+
+- 用户可感知：点「生成本章笔记」后，在模型第一步提交前也能看到「已接收 M 字 / L 行」随 token 增长；任务进入 running 即显示「已用时 0 秒 · 已接收 0 字 / 0 行」，不再长时间只剩「正在生成笔记… / 已用时 N 秒」。
+- 入口：`index.js` 的 `sessionServices()` 新增内部 `watchAssistantStream(sessionId, listener)`（`ctx.on('agent/assistant-stream')`，按 `payload.agent.id` 过滤，返回 Cordis disposer）；`src/host/note-task.js` 新增 `streamTextOf`、`assistantTextOf` 兜底 `assistant/message|attempt` 的紧凑 `stream`、`liveStream` 只累加文本、`refreshProgress` 优先 live 流、running 起始写零进度、`finally` 退订。
+- 原因：真实 274 秒任务里 `readSession` 只有已落盘的 `assistant/message`（10 条），没有 `assistant/chunk`；DSH 单步流式文本只走 Host `agent/assistant-stream`，旧 `assistantTextOf` 只认 `assistant/chunk`，所以单步长回答在 step 提交前 `progress` 永远 null。
+- 契约：无新路由/locale/存储键；`sessionServices` 是插件内部对象，新增 `watchAssistantStream` 为 additive；`GET /pdfdesk/note-task` 的 `progress` 仍可选，只是 running 起就有。arch 零 diff（120/1596/1594/50/99）。
+- 验证：`note-task` **85**（原 79，新增 live/stream-only/dispose 断言）、`note-task-client` 137、`note-live-tab` 113、`note-absorb` 56 全绿；`node --check` client/index/host 全 0；`arch-snapshot` 零 diff；`check-routes` 0；全套 **111/111**；未改 client.js（无需重建）。
+- 风险/未覆盖：真实模型流式未在本机验证（测试用手动帧）；只累加 `text-delta`，只发 `block-end` 完整块的 provider 仍不会实时涨字；timeout/cancel 未单独断言 dispose；Host 改动需重载插件/重启 DSH；`note-task.test` 既有 scan 段偶发时序 flake（log 在 finally 异步写），与本片无关。
+- **CHANGELOG 草稿**：生成章笔记时，「已用时」后面会实时显示已接收多少字/行（从 0 开始），不再等到模型整段输出完才出现。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
