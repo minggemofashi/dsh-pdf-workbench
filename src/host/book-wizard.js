@@ -112,32 +112,6 @@ function groupPdfEntries(items) {
 }
 
 /**
- * Group one PDF archive into books.
- * @param {Map<string, Buffer>} entries - archive entries.
- * @returns {{ books: Array<{ id: string, kind: 'split'|'whole', files: Array<{ name: string, bytes: number, data: Buffer }> }>, warnings: string[] }} the books.
- */
-export function booksFromPdfEntries(entries) {
-  const items = []
-  for (const [entryName, data] of entries) {
-    items.push({
-      name: entryName,
-      bytes: data.length,
-      isPdf: data.length >= PDF_SIGNATURE.length && data.subarray(0, PDF_SIGNATURE.length).toString('latin1') === PDF_SIGNATURE,
-      payload: data,
-    })
-  }
-  const { books, warnings } = groupPdfEntries(items)
-  return {
-    books: books.map(book => ({
-      id: book.id,
-      kind: book.kind,
-      files: book.files.map(file => ({ name: file.name, bytes: file.bytes, data: file.payload })),
-    })),
-    warnings,
-  }
-}
-
-/**
  * Whether a listed entry can be a PDF, from its leaf name only.
  * @param {string} entryName - normalized archive name.
  * @returns {boolean} true when the leaf ends in `.pdf`.
@@ -199,22 +173,6 @@ function noteTargetOf(entryName) {
   const path = rest.slice(3).join('/')
   if (path === '') return null
   return { id, category, path }
-}
-
-/**
- * Per-book note data from a notes package.
- * @param {Map<string, Buffer>} entries - archive entries.
- * @returns {Map<string, Array<{ category: string, path: string, data: Buffer }>>} notes by book id.
- */
-export function notesFromEntries(entries) {
-  const notes = new Map()
-  for (const [entryName, data] of entries) {
-    const target = noteTargetOf(entryName)
-    if (target === null) continue
-    if (!notes.has(target.id)) notes.set(target.id, [])
-    notes.get(target.id).push({ category: target.category, path: target.path, data })
-  }
-  return notes
 }
 
 /**

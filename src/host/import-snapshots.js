@@ -9,7 +9,7 @@
  * itself reversible and a newer import is never silently lost.
  * @module dsh-pdf-workbench/import-snapshots
  */
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /** The snapshot folder name shape. */
@@ -127,14 +127,4 @@ export async function restoreImportSnapshot(options) {
   }
   await writeFile(join(backupDir, 'restore.json'), `${JSON.stringify({ from: name, at: stamp, restored, missing }, null, 2)}\n`, 'utf8').catch(() => {})
   return { restored, missing, backupDir }
-}
-
-/**
- * Drop a restore copy that nothing needs any more (tests and the settings
- * dialog's "全部还原" bookkeeping use it; no route calls it directly today).
- * @param {string} backupDir - one `restore-<stamp>` folder.
- * @returns {Promise<void>} completion.
- */
-export async function discardRestore(backupDir) {
-  await rm(backupDir, { recursive: true, force: true })
 }

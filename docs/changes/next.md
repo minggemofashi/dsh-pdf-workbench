@@ -2828,6 +2828,16 @@
 - 风险：切主题会重载笔记 iframe 并丢滚动；artifact HTML 仍浅色；快速按钮未真机截图（窄 pane/深色几何待手测）；notes 行回另一栏后与 `＋` 的分工需真机确认。
 - **CHANGELOG 草稿**：分栏里从 `＋` 加的笔记留在本栏，从 PDF 工具条点“笔记/生成本章笔记”放到另一栏；工具条隐藏后 `⋯` 旁可一键恢复；笔记页支持深色主题。
 
+## T-20261211-51 · 死代码清理（P0-1，无可见变化）
+
+- 用户可感知：无（删不可达模块/无引用声明/死 CSS；locale 键未动）。
+- 入口：`src/client/features/reader/blocks.js`（整文件）、`src/client/viewer.js`（整文件）、`src/host/print.js`（旧浅解析器 `markdownToHtml` 及仅它使用的 `escapeHtml`/`escapeAttr`/`inline`）、`src/host/pdf-source.js`（`readPdf`）、`src/host/book-wizard.js`（`booksFromPdfEntries`/`notesFromEntries`）、`src/client/features/ink/controls.js`（`NoteStyleMenu` 与 onBlur 里的死分支）、`src/client/app/theme.js`（5 行死选择器）、`test/html-render.test.mjs`（删旧解析器断言）；另删 `extractBackup`/`resetSplitJobs`/`fileExists`/`attachmentManifestPath`/`discardRestore`/`branchModes`/`clearReaderPages`/`THEOREM_KINDS`/`NO_LIBRARY` 9 个无引用声明。
+- 原因：审计 P0-1；不可达模块与无引用声明，esbuild 已 tree-shake，删除不改变运行行为。
+- 契约：无路由/locale/存储 schema/事件名变化；`arch` 零 diff（120/1596/1594/50/99）；`client.js` 重建 2,200,519 → 2,199,408 B（2147.9 KB）。
+- 验证：改动文件 `node --check` 全 0；`arch-snapshot` 0；`check-routes` 0；`html-render` 185、`client-build` 16；全套 **116/116、30 s、0 失败**。
+- 风险：外部脚本若直接 import 这些内部导出会断（均非公开包接口）；`test/html-render` 少 1 条旧断言（预期）；无数据迁移。
+- **CHANGELOG 草稿**：清理不可达的旧阅读器/打印解析代码，阅读与打印行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

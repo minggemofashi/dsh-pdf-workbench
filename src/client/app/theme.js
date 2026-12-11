@@ -1275,10 +1275,7 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 /* The in-place editor is transparent too: only the text and the caret show.
    The style row never takes focus, so changing a font cannot blur-save. */
 .md-note-editor { position: absolute; z-index: 8; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; padding: 1px; border: 1px dashed color-mix(in srgb, var(--annot-ui-ink) 42%, transparent); border-radius: 0; pointer-events: auto; }
-.md-note-style { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 0; background: transparent; box-shadow: none; }
 /* Text parameters now live in the toolbar: a nested menu, not a box on the page. */
-.md-note-style-wrap { position: relative; display: inline-flex; align-items: center; }
-.md-note-style-popover { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: min(280px, 82vw); max-height: calc(100vh - 80px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
 .md-note-style-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .md-note-style-label { min-width: 34px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .md-note-style-btn { min-width: 20px; height: 20px; padding: 0 4px; font: inherit; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
@@ -1286,7 +1283,6 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-note-style-btn[data-on="true"] { color: var(--dsw-alias-label-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
 .md-note-size-range { width: 74px; height: 16px; margin: 0; padding: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
 .md-note-size-value { min-width: 30px; font-size: 11px; line-height: 1; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
-.md-note-style-sep { width: 1px; height: 14px; margin: 0 2px; background: color-mix(in srgb, var(--dsw-alias-border-l3) 70%, transparent); }
 .md-note-style-bold { font-weight: 700; }
 .md-note-style-italic { font-style: italic; }
 .md-pressure { display: flex; flex-direction: column; gap: 8px; }
@@ -1298,7 +1294,6 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-color-custom-add { display: inline-grid; place-items: center; background: transparent; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); border-style: dashed; font-size: 11px; line-height: 1; }
 .md-note-input { box-sizing: border-box; width: 100%; height: 100%; min-height: 0; max-height: none; overflow: auto; line-height: 1.35; padding: 2px; border-radius: 0; border: none; background: transparent; box-shadow: none; outline: none; caret-color: currentColor; resize: none; }
 .md-note-input::placeholder { color: var(--dsw-alias-label-secondary); opacity: 0.85; }
-.md-note-hint { align-self: flex-start; font-size: 11px; line-height: 1.4; padding: 0 2px; color: var(--dsw-alias-label-secondary); text-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-base) 90%, transparent); }
 .md-icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
 /* A picked tool must look picked: these are icon-only buttons outside the
    mode group, and without this the text tool read as a dead click. */

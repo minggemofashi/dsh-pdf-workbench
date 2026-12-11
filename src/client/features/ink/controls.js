@@ -515,31 +515,6 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
-     * The top toolbar's "text parameters" menu: a toolbar button that opens the
-     * size/family/colour rows, so the in-place editor stays a bare textarea.
-     * @param {{ style: object, onChange: (patch: object) => void }} props - the style to edit.
-     * @returns {import('react').ReactElement} the nested menu.
-     */
-    function NoteStyleMenu(props) {
-      const [open, setOpen] = useState(false)
-      return h('span', { className: 'md-note-style-wrap' },
-        h(KitButton, {
-          type: 'button',
-          className: 'md-btn md-btn-small md-note-style-trigger',
-          'aria-haspopup': 'menu',
-          'aria-expanded': open ? 'true' : 'false',
-          title: format('annotTextHint'),
-          onMouseDown: event => event.preventDefault(),
-          onClick: () => setOpen(value => !value),
-        }, `${format('annotText')} ▾`),
-        open
-          ? h('div', { className: 'md-note-style-popover', role: 'menu' },
-            h(NoteStyleControls, { style: props.style, onChange: props.onChange }))
-          : null
-      )
-    }
-
-    /**
      * In-place editor for a text note. The note is typed on the page: Enter
      * saves, Shift+Enter breaks the line, Esc throws the draft away, and a blur
      * saves what is there. The style controls live in the toolbar now, so the
@@ -638,8 +613,7 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
           onBlur: event => {
             const next = event.relatedTarget
             if (next !== null && next !== undefined
-              && (editorRef.current !== null && editorRef.current.contains(next)
-                || (typeof next.closest === 'function' && next.closest('.md-note-style-popover, .md-note-style-trigger') !== null))) return
+              && editorRef.current !== null && editorRef.current.contains(next)) return
             finish(true)
           },
         })

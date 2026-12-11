@@ -37,17 +37,6 @@ export function attachmentsDir(libraryDir, book, code) {
 }
 
 /**
- * The manifest beside the files.
- * @param {string} libraryDir - the library root.
- * @param {string} book - book id.
- * @param {string} code - chapter code.
- * @returns {string} the manifest path.
- */
-export function attachmentManifestPath(libraryDir, book, code) {
-  return join(attachmentsDir(libraryDir, book, code), 'manifest.json')
-}
-
-/**
  * Strip directories and characters Windows or the browser would misread.
  * @param {string} value - proposed file name.
  * @returns {string} a safe base name (never empty).

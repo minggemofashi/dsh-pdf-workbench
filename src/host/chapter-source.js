@@ -33,9 +33,6 @@ export const SOURCE_FORMAT = 1
 /** Record shape version, bumped when a field changes meaning. */
 export const SOURCE_VERSION = 1
 
-/** Every `kind` a theorem-like item may carry. */
-export const THEOREM_KINDS = ['thm', 'def', 'lem', 'cor', 'prop', 'ex', 'ax', 'exr']
-
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
 

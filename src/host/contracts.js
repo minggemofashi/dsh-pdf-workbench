@@ -39,9 +39,6 @@ export function allows(request, response, ...methods) {
 /** Cross-origin writes are refused with this code everywhere. */
 export const CROSS_ORIGIN = Object.freeze({ status: 403, code: 'cross-origin', message: '拒绝跨站写入' })
 
-/** A library that is not configured yet answers like this. */
-export const NO_LIBRARY = Object.freeze({ status: 409, code: 'no-library', message: '还没有书库，请先在书库页添加一个' })
-
 /** A store the deployment did not provide answers like this. */
 export function unavailable(response, what) {
   fail(response, 503, 'unavailable', `${what}不可用`)

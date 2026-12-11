@@ -9,7 +9,6 @@
  *
  * @module dsh-pdf-workbench/pdf-source
  */
-import { open, stat } from 'node:fs/promises'
 import { basename, join, resolve, sep } from 'node:path'
 
 /** One path segment: no separators, no traversal, no drive colon. */
@@ -92,40 +91,4 @@ export function artifactPdfPath(config, book, chapter, name) {
   const target = resolve(dir, name)
   if (!isInside(config.artifactDir, target) || !isInside(dir, target)) return { ok: false, reason: 'bad-name' }
   return { ok: true, path: target }
-}
-
-/**
- * Read one PDF for the reader, bounded so a stray huge file cannot exhaust memory.
- * @param {string} path - absolute file path.
- * @returns {Promise<{ ok: true, bytes: Buffer, size: number } | { ok: false, reason: 'not-found' | 'too-large' }>} the bytes.
- */
-export async function readPdf(path) {
-  let info
-  try {
-    info = await stat(path)
-  } catch {
-    return { ok: false, reason: 'not-found' }
-  }
-  if (!info.isFile()) return { ok: false, reason: 'not-found' }
-  if (info.size > MAX_PDF_BYTES) return { ok: false, reason: 'too-large' }
-  let handle
-  try {
-    handle = await open(path, 'r')
-  } catch {
-    return { ok: false, reason: 'not-found' }
-  }
-  try {
-    const buffer = Buffer.alloc(info.size)
-    let offset = 0
-    while (offset < info.size) {
-      const { bytesRead } = await handle.read(buffer, offset, info.size - offset, offset)
-      if (bytesRead === 0) break
-      offset += bytesRead
-    }
-    return { ok: true, bytes: buffer.subarray(0, offset), size: info.size }
-  } catch {
-    return { ok: false, reason: 'not-found' }
-  } finally {
-    await handle.close().catch(() => {})
-  }
 }

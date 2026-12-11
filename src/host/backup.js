@@ -467,24 +467,6 @@ export async function readBackup(archivePath) {
 }
 
 /**
- * Extract a verified archive into a fresh directory (caller owns cleanup).
- * @param {{ manifest: object, entries: Map<string, Buffer>, outDir: string }} options - verified content and destination.
- * @returns {Promise<{ files: number }>} extraction summary.
- */
-export async function extractBackup(options) {
-  await mkdir(options.outDir, { recursive: true })
-  let files = 0
-  for (const name of options.entries.keys()) {
-    if (name === 'manifest.json') continue
-    const target = join(options.outDir, safeZipName(name))
-    await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, options.entries.get(name))
-    files += 1
-  }
-  return { files }
-}
-
-/**
  * Map one archive entry to its destination on this machine.
  * @param {string} name - manifest entry path.
  * @param {{ dataDir: string, dshHome: string, libraryRoots: Record<string, string> }} roots - destinations.

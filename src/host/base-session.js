@@ -898,11 +898,3 @@ export async function ensureBranchSession(options) {
     briefReason: typeof outcome.reason === 'string' ? outcome.reason : '',
   }
 }
-
-/**
- * The modes a branch can be asked for.
- * @returns {string[]} the mode names.
- */
-export function branchModes() {
-  return [...SESSION_MODES]
-}

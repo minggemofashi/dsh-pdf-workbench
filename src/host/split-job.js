@@ -14,7 +14,6 @@
  * @module dsh-pdf-workbench/split-job
  */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { readdir, readFile, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
@@ -346,26 +345,4 @@ export function runningSplitJob(bookId, outDir) {
     return publicJob(job)
   }
   return null
-}
-
-/**
- * The tests need a clean registry; no route calls this.
- * @returns {void}
- */
-export function resetSplitJobs() {
-  for (const job of jobs.values()) {
-    if (job.state === 'running' && job.child !== null) {
-      try {
-        job.child.kill()
-      } catch {
-        // already dead
-      }
-    }
-  }
-  jobs.clear()
-}
-
-/** Whether a file exists; small helper so the routes do not import `node:fs`. */
-export function fileExists(path) {
-  return existsSync(path)
 }

@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
-import { markdownToHtml, printPageHtml } from '../src/host/print.js'
+import { printPageHtml } from '../src/host/print.js'
 import { normalizeMathDelimiters, renderMarkdownFragment, renderMarkdownHtml } from '../src/host/html-render.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 
@@ -807,8 +807,6 @@ try {
   ok('inlineFonts:false drops @font-face and font bytes', !noFonts.includes('@font-face')
     && !noFonts.includes('data:font/woff2'))
 
-  const legacy = markdownToHtml('# 旧标题\n\n正文')
-  ok('print.js still exports the old shallow parser', legacy === '<h1>旧标题</h1>\n<p>正文</p>', legacy)
   const printed = await printPageHtml('标题', '# 新标题\n\n$y$', {})
   ok('printPageHtml renders the self-contained document', printed.includes('<!doctype html>')
     && printed.includes('<h1 id="新标题">新标题</h1>') && printed.includes('class="katex"')

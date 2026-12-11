@@ -52,8 +52,3 @@ export function setReaderPage(book, code, page) {
 export function getReaderPage(book, code) {
   return pages.get(keyOf(book, code)) ?? 0
 }
-
-/** Forget every remembered page (tests, library switch). */
-export function clearReaderPages() {
-  pages.clear()
-}
