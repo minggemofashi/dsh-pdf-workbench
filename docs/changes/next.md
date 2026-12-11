@@ -2752,6 +2752,16 @@
 - 风险：缓存只认 md 身份，md 不变时手改 sidecar 不会触发已缓存 html 重渲（另一小片可把 sidecar 指纹写进 meta）；`headingIndex` 口径在 writer/renderer 双实现（测试已覆盖）；渲染端不重复校验 source（信任写入端）；旧 html 首次重渲一次。
 - **CHANGELOG 草稿**：习题 HTML 的每道题现在有稳定地址锚点，笔记卡可直接跳到对应题；没有地址或地址与当前 Markdown 不匹配时不加锚点、不报错。
 
+## T-20261211-45 · 调音师 A：离线只读 note-tuner CLI
+
+- 用户可感知：无（开发者命令行 `node scripts/note-tuner.mjs`；用户侧不变）。
+- 入口：新增 `scripts/note-tuner.mjs`（扫 `$DSH_HOME/pdfdesk/note-tasks/*.json`，支持 `--data-dir/--library/--since/--limit/--json/--help`）；新增 `test/note-tuner.test.mjs`。
+- 原因：调音师第一片（boss 2026-12-11 19:3x 拍板 A）；本机 5 份日志全失败（c02×4、c04×1），合计 1,130,576 tokens、47m45s、0 卡落库，先把“哪里错、哪章反复重跑、成本多少”看清楚。
+- 契约：只读、零模型调用、零 UI/路由/locale/存储改动；默认只输出元数据/错误码/行号/统计，**prompt/output 正文永不输出**；复用 `src/host/note-cards.js` 的 `parseNoteJsonl`/`validateNoteCards`，不复制第三套解析器；不改 `package.json`。
+- 验证：`node --check scripts\note-tuner.mjs` → 0；`node test\note-tuner.test.mjs` → 0（**24/24**）；`node scripts\note-tuner.mjs --library lib-default --limit 5` → 0（真实 5 条：truncated 2、bad-cards/empty-block 1、bad-cards/unknown-address 2；total 1,130,576 tokens）。
+- 风险/未覆盖：本机无成功样本（成功路径只有 fixtures）；预检 409（need-prefix/no-text/busy）在登记任务前返回、不写日志，tuner 看不到；日志不含 source ids/校验器版本，`bad-cards` 复验只能对当前 source + 当前 tolerant 契约；`accepted` 对 absorb 记的是 qa 块数而非写回卡数；日志 30 分钟 TTL 是内存任务状态（文件持久）；output 被截断保存时重解析会跳过并标 capped。
+- **CHANGELOG 草稿**：无用户可见变化（新增开发用离线日志分析器）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
