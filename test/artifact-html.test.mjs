@@ -143,7 +143,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 1 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 2 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -191,6 +191,31 @@ try {
     fourthMeta.source.mtimeMs !== mtimeBefore
     && fourthMeta.source.mtimeMs === Math.round((await stat(join(chapterDir, '笔记.md'))).mtimeMs)
     && fourthMeta.generatedAt > thirdMeta.generatedAt)
+
+  /* -------------------------------------------------- renderer version -- */
+  // A sidecar from an older renderer still proves the page is ours, so the
+  // document is rendered again with the current renderer instead of being
+  // served as-is (the Markdown did not move at all here).
+  const legacyMd = join(chapterDir, '旧版.md')
+  await writeFile(legacyMd, '# 旧版\n\n新版渲染器生成的内容。\n', 'utf8')
+  const legacyInfo = await stat(legacyMd)
+  await writeFile(join(chapterDir, '旧版.html'), '<!doctype html><title>旧版页面</title><p>旧版渲染器留下的页面</p>', 'utf8')
+  await writeFile(join(chapterDir, '旧版.html.meta.json'), `${JSON.stringify({
+    format: 1,
+    source: { size: legacyInfo.size, mtimeMs: Math.round(legacyInfo.mtimeMs) },
+    renderer: 1,
+    generatedAt: 1,
+  }, null, 2)}\n`, 'utf8')
+  const upgraded = await requestHtml({ name: '旧版.md' })
+  const upgradedMeta = JSON.parse(await readFile(join(chapterDir, '旧版.html.meta.json'), 'utf8'))
+  ok('a document from an older renderer is rendered again instead of served',
+    upgraded.status === 200
+    && upgraded.body.toString('utf8').includes('新版渲染器生成的内容')
+    && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
+    { status: upgraded.status })
+  ok('the re-render records the current renderer version',
+    upgradedMeta.renderer === 2 && upgradedMeta.generatedAt > 1,
+    { meta: upgradedMeta })
 
   /* ------------------------------------------------- .markdown fallback -- */
   // The product whitelist and print-page both know `.markdown`; the document

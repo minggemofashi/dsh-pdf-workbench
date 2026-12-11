@@ -17,6 +17,13 @@
  *   - Notes callouts: `> [!类型] 标题`, the types in `tools/规范/04_习题PDF格式.md`
  *     §10; `> [!答案]-` / `> [!提示]-` become `<details>` (collapsed with `-`),
  *     and the handout aliases `stmt/prf/note/aside` reuse the same cards.
+ *   - Exercise lead words: real handouts lead a paragraph with `**题.**` /
+ *     `**解.**` instead of a callout. A `题/题目/题位` paragraph keeps its text
+ *     in a card; a `解/答/答案/分析/证明/提示/讨论` paragraph becomes a
+ *     collapsed `<details>` with the same fold styles as an answer callout.
+ *     A bare `**证明**` paragraph folds the blocks after it until a heading, a
+ *     horizontal rule, the next lead paragraph or the end of its container.
+ *     The heading numbers above them are kept as written.
  *   - TOC: a collapsed-by-choice `<details open>` list built from h1–h4, with
  *     stable slugs (a repeated title gets `-2`, `-3`, …) and heading anchors.
  *     `[文字](#id)` jumps inside the note; a missing id degrades to plain text.
@@ -218,10 +225,15 @@ function installRules(md) {
   installMath(md)
   installHighlight(md)
   md.core.ruler.push('pdfdesk_callouts', calloutCoreRule)
+  md.core.ruler.push('pdfdesk_exercise', exerciseCoreRule)
   md.renderer.rules.blockquote_open = renderBlockquoteOpen
   md.renderer.rules.blockquote_close = renderBlockquoteClose
   md.renderer.rules.heading_open = renderHeadingOpen
   md.renderer.rules.image = renderImage
+  md.renderer.rules.paragraph_open = renderExerciseOpen
+  md.renderer.rules.paragraph_close = renderExerciseClose
+  md.renderer.rules.pdfdesk_ex_details_open = renderExerciseBlockOpen
+  md.renderer.rules.pdfdesk_ex_details_close = renderExerciseBlockClose
 }
 
 /**
@@ -728,6 +740,269 @@ function prepareTableMath(source) {
 }
 
 /* ------------------------------------------------------------------------- *
+ * Exercise lead words
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The bold lead words real exercise handouts start a paragraph with, mapped to
+ * the shape they open. A trailing `.`/`．`/`:`/`：` is punctuation, not part of
+ * the word. The notes' callouts (`> [!…]`) are a different contract and stay
+ * in the callout rules above.
+ */
+const EXERCISE_LEADS = new Map([
+  ['题', 'stem'], ['题目', 'stem'], ['题位', 'stem'],
+  ['解', 'sol'], ['答', 'sol'], ['答案', 'sol'], ['分析', 'sol'],
+  ['证明', 'sol'], ['提示', 'sol'], ['讨论', 'sol'],
+])
+
+/**
+ * Normalise a bold lead word: drop trailing punctuation and surrounding space.
+ * @param {string} text - text of the strong run.
+ * @returns {string} the bare lead word.
+ */
+function exerciseLead(text) {
+  return String(text).replace(/[.．:：]+$/u, '').trim()
+}
+
+/**
+ * Find a paragraph that opens with a bold run and split it into title + body.
+ * markdown-it keeps inline children flat (`strong_open` … `strong_close`), so
+ * the run is the first non-empty child followed by its closing token.
+ * @param {object[]} children - inline children.
+ * @returns {{ titleChildren: object[], bodyChildren: object[] } | null} the split, or null when the paragraph does not start with a bold run.
+ */
+function splitLeadingStrong(children) {
+  let start = 0
+  while (start < children.length && children[start].type === 'text' && String(children[start].content ?? '').trim() === '') start += 1
+  if (children[start]?.type !== 'strong_open') return null
+  let close = start + 1
+  while (close < children.length && children[close].type !== 'strong_close') close += 1
+  if (close >= children.length) return null
+  return { titleChildren: children.slice(start + 1, close), bodyChildren: children.slice(close + 1) }
+}
+
+/**
+ * Drop the whitespace-only edges the inline parser leaves around a split run.
+ * @param {object[]} children - inline children after the lead word.
+ * @returns {object[]} the same array with clean edges.
+ */
+function trimBodyEdges(children) {
+  const blank = token => token !== undefined && token.type === 'text' && String(token.content ?? '').trim() === ''
+  while (blank(children[0])) children.shift()
+  while (blank(children[children.length - 1])) children.pop()
+  if (children[0]?.type === 'text') children[0].content = String(children[0].content ?? '').replace(/^\s+/u, '')
+  const last = children[children.length - 1]
+  if (last?.type === 'text') last.content = String(last.content ?? '').replace(/\s+$/u, '')
+  return children
+}
+
+/**
+ * Mark paragraphs that start with a bold exercise lead word.
+ *
+ * Real handouts do not use `> [!…]` callouts (those are the notes' cards): the
+ * problem and its solution are ordinary paragraphs that begin with `**题.**` /
+ * `**解.**` / `**证明**`. A stem keeps its whole paragraph, bold word included,
+ * so the problem reads exactly as written. A solution whose paragraph carries
+ * no text after the lead word (`**证明**` alone) folds the blocks that follow
+ * it until the next section boundary — a heading, another lead paragraph, a
+ * horizontal rule or the end of the containing block is never swallowed. A
+ * solution with text in the same paragraph keeps its single-paragraph fold.
+ * Headings (and the numbers they already carry) are never touched or
+ * renumbered.
+ * @param {object} state - markdown-it core state.
+ * @returns {void}
+ */
+function exerciseCoreRule(state) {
+  const tokens = state.tokens
+  /** @type {Map<number, object>} bare solution paragraphs that may fold blocks. */
+  const blockLeads = new Map()
+  for (let index = 0; index + 2 < tokens.length; index += 1) {
+    if (tokens[index].type !== 'paragraph_open') continue
+    const inline = tokens[index + 1]
+    if (inline.type !== 'inline' || tokens[index + 2].type !== 'paragraph_close') continue
+    const split = splitLeadingStrong(inline.children ?? [])
+    if (split === null) continue
+    const role = EXERCISE_LEADS.get(exerciseLead(inlineText(split.titleChildren)))
+    if (role === undefined) continue
+    const exercise = { role, titleChildren: split.titleChildren }
+    if (role === 'stem') {
+      tokens[index].meta = { ...(tokens[index].meta ?? {}), exercise }
+      tokens[index + 2].meta = { ...(tokens[index + 2].meta ?? {}), exercise }
+      continue
+    }
+    const body = trimBodyEdges(split.bodyChildren)
+    if (body.length > 0) {
+      inline.children = body
+      tokens[index].meta = { ...(tokens[index].meta ?? {}), exercise }
+      tokens[index + 2].meta = { ...(tokens[index + 2].meta ?? {}), exercise }
+      continue
+    }
+    // A bare lead word: the paragraph itself has nothing to fold, so the
+    // solution continues in the blocks after it.
+    blockLeads.set(index, exercise)
+  }
+  if (blockLeads.size === 0) return
+
+  const out = []
+  let index = 0
+  while (index < tokens.length) {
+    const exercise = blockLeads.get(index)
+    if (exercise === undefined) {
+      out.push(tokens[index])
+      index += 1
+      continue
+    }
+    const end = findExerciseBlockEnd(tokens, index + 3)
+    if (end <= index + 3) {
+      // No body before the next boundary: keep the plain bold line instead of
+      // an empty toggle that opens to nothing.
+      out.push(tokens[index], tokens[index + 1], tokens[index + 2])
+      index += 3
+      continue
+    }
+    out.push(exerciseBlockToken('pdfdesk_ex_details_open', exercise))
+    index += 3
+    while (index < end) {
+      out.push(tokens[index])
+      index += 1
+    }
+    out.push(exerciseBlockToken('pdfdesk_ex_details_close'))
+  }
+  state.tokens = out
+}
+
+/**
+ * Whether one token is a section boundary for a bare solution fold.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - candidate token.
+ * @returns {boolean} whether the fold must stop before it.
+ */
+function isExerciseBoundary(tokens, index) {
+  const token = tokens[index]
+  if (token.type === 'hr') return true
+  if (token.type === 'heading_open' && /^h[1-4]$/u.test(token.tag)) return true
+  if (token.type !== 'paragraph_open') return false
+  const inline = tokens[index + 1]
+  if (inline?.type !== 'inline' || tokens[index + 2]?.type !== 'paragraph_close') return false
+  const split = splitLeadingStrong(inline.children ?? [])
+  if (split === null) return false
+  return EXERCISE_LEADS.has(exerciseLead(inlineText(split.titleChildren)))
+}
+
+/**
+ * Index where a bare solution fold ends (exclusive): the next boundary, or the
+ * close of the block that contains the lead paragraph.
+ *
+ * `depth` counts the still-open blocks in the fold; a closing token at depth 0
+ * is the ancestor container closing (a list item, a blockquote), and the fold
+ * must close before it so the HTML stays properly nested.
+ * @param {object[]} tokens - token list.
+ * @param {number} start - first token after the lead paragraph.
+ * @returns {number} exclusive end index.
+ */
+function findExerciseBlockEnd(tokens, start) {
+  let depth = 0
+  for (let index = start; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (token.nesting === -1) {
+      if (depth === 0) return index
+      depth -= 1
+      continue
+    }
+    if (depth === 0 && isExerciseBoundary(tokens, index)) return index
+    if (token.nesting === 1) depth += 1
+  }
+  return tokens.length
+}
+
+/**
+ * A synthetic token that renders the open/close of one block-level fold.
+ * @param {string} type - `pdfdesk_ex_details_open` or `pdfdesk_ex_details_close`.
+ * @param {object} [exercise] - exercise meta for the opener.
+ * @returns {object} a markdown-it token-shaped object.
+ */
+function exerciseBlockToken(type, exercise) {
+  const opening = type === 'pdfdesk_ex_details_open'
+  return {
+    type,
+    tag: '',
+    nesting: opening ? 1 : -1,
+    level: 0,
+    attrs: null,
+    map: null,
+    children: null,
+    content: '',
+    markup: '',
+    info: '',
+    block: true,
+    hidden: false,
+    meta: opening ? { exercise } : {},
+  }
+}
+
+
+/**
+ * Open an exercise paragraph: a problem card, or a `<details>` for a solution.
+ * A paragraph without a lead word keeps markdown-it's own renderer.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - open token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} HTML.
+ */
+function renderExerciseOpen(tokens, index, options, env, renderer) {
+  const exercise = tokens[index].meta?.exercise
+  if (exercise === undefined) return renderer.renderToken(tokens, index, options)
+  if (exercise.role === 'stem') return '<div class="pdfdesk-ex pdfdesk-ex--stem">\n<p>'
+  const title = renderer.renderInline(exercise.titleChildren, options, env)
+  return `<details class="pdfdesk-ex pdfdesk-ex--sol pdfdesk-co--details">\n`
+    + `<summary class="pdfdesk-co-title pdfdesk-ex-title">${title}</summary>\n`
+    + '<p class="pdfdesk-ex-body">'
+}
+
+/**
+ * Close an exercise paragraph, matching what `renderExerciseOpen` opened.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - close token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} HTML.
+ */
+function renderExerciseClose(tokens, index, options, env, renderer) {
+  const exercise = tokens[index].meta?.exercise
+  if (exercise === undefined) return renderer.renderToken(tokens, index, options)
+  if (exercise.role === 'stem') return '</p>\n</div>\n'
+  return '</p>\n</details>\n'
+}
+
+/**
+ * Open one block-level solution fold (a bare `**证明**` / `**解.**` paragraph).
+ * @param {object[]} tokens - token list.
+ * @param {number} index - open token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} HTML.
+ */
+function renderExerciseBlockOpen(tokens, index, options, env, renderer) {
+  const exercise = tokens[index].meta?.exercise
+  if (exercise === undefined) return ''
+  const title = renderer.renderInline(exercise.titleChildren, options, env)
+  return `<details class="pdfdesk-ex pdfdesk-ex--sol pdfdesk-co--details">\n`
+    + `<summary class="pdfdesk-co-title pdfdesk-ex-title">${title}</summary>\n`
+}
+
+/**
+ * Close one block-level solution fold.
+ * @returns {string} HTML.
+ */
+function renderExerciseBlockClose() {
+  return '</details>\n'
+}
+
+/* ------------------------------------------------------------------------- *
  * Headings, TOC and self links
  * ------------------------------------------------------------------------- */
 
@@ -1191,6 +1466,16 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
   margin-right: .4em; transition: transform .15s ease; }
 .pdfdesk-doc .pdfdesk-co--details[open] > .pdfdesk-co-title::before { transform: rotate(90deg); }
 
+/* Exercise cards: real handouts lead with a bold 题./解./证明, not a callout. */
+.pdfdesk-doc .pdfdesk-ex { margin: .95em 0; padding: .55em .9em .6em; border-radius: 6px;
+  border-left: 3px solid #d1d5db; background: #f6f7f9; }
+.pdfdesk-doc .pdfdesk-ex--stem { background: #f5f8fd; border-left-color: #1c345e; }
+.pdfdesk-doc .pdfdesk-ex--stem > p { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-ex--sol { padding-top: .5em; }
+.pdfdesk-doc .pdfdesk-ex--sol > .pdfdesk-ex-title { color: #1c345e; font-weight: 650; }
+.pdfdesk-doc .pdfdesk-ex-body { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-ex-body:last-child { margin-bottom: 0; }
+
 @media print {
   html, body { background: #fff; }
   body { font-size: 10.5pt; line-height: 1.62; }
@@ -1200,6 +1485,8 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; }
+  .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
+  .pdfdesk-doc .pdfdesk-ex--sol { break-inside: auto; page-break-inside: auto; }
   .pdfdesk-doc pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
   .pdfdesk-doc a, .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
   .pdfdesk-doc a[href]::after, .pdfdesk-doc .pdfdesk-toc-list a[href]::after { content: ""; }

@@ -115,6 +115,52 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
+     * The chapter's produced files as chat targets (S4): one entry per product,
+     * naming the screen product the conversation refers to.
+     *
+     * The Host lists every format of a product under the same stem, so the same
+     * `a.md` / `a.markdown` / `a.html` / `a.pdf` is one product here. A real
+     * `<stem>.html` wins; Markdown without one synthesizes `<stem>.html` (the
+     * Host renders and writes it on the first `artifact-html` request, exactly
+     * like the artifacts panel's `generatedHtmlOf`); only a PDF-only product
+     * stays a PDF. The `html` kind is the layout's html tab kind, so opening a
+     * target uses the same tab the artifacts panel draws. The `＋` menu keeps
+     * its PDF-only `productPdfs` list; this one only feeds the chat.
+     * @param {{ items?: object[] } | undefined} entry - one chapter's artifact listing.
+     * @returns {Array<{ name: string, kind: string }>} the chat products, sorted by name.
+     */
+    function chatProducts(entry) {
+      const items = entry !== null && entry !== undefined && Array.isArray(entry.items) ? entry.items : []
+      // Screen product first: an HTML file, then its Markdown source, then PDF.
+      const byStem = new Map()
+      for (const item of items) {
+        if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
+        const name = item.name
+        let rank = -1
+        if (/\.html$/iu.test(name)) rank = 0
+        else if (/\.(?:md|markdown)$/iu.test(name)) rank = 1
+        else if (/\.pdf$/iu.test(name)) rank = 2
+        if (rank < 0) continue
+        const stem = name.replace(/\.[^.]+$/u, '')
+        if (stem === '') continue
+        const current = byStem.get(stem)
+        if (current === undefined || rank < current.rank) byStem.set(stem, { stem, rank, name })
+      }
+      const found = []
+      const seen = new Set()
+      for (const product of byStem.values()) {
+        const target = product.rank === 2
+          ? { name: product.name, kind: 'note' }
+          : { name: product.rank === 0 ? product.name : `${product.stem}.html`, kind: 'html' }
+        if (seen.has(target.name)) continue
+        seen.add(target.name)
+        found.push(target)
+      }
+      found.sort((left, right) => left.name.localeCompare(right.name))
+      return found
+    }
+
+    /**
      * The page a pane's document starts at when nothing was read there yet.
      *
      * The left pane continues what the reader was showing; the right pane is a
@@ -282,9 +328,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * The `＋` menu of one pane: the chapter PDF, the chapter's blank sheet, the
      * translation (only when the chapter has one), the chat, then two folded
      * groups — the book's other chapters and the chapter's produced PDFs. Boss
-     * 2026-12-10 19:0x: the chat row starts the conversation in the *other*
-     * pane, exactly like the old strip button, so the PDF being read stays put;
-     * a pane already showing the chat hides that row.
+     * 2026-12-10 19:0x moved the chat row here from the strip; boss 2026-12-11
+     * 10:2x made it open the conversation in *this* pane, beside the PDF it was
+     * started from, and leave the other pane alone; a pane already showing the
+     * chat hides that row.
      * @param {{
      *   products: Array<{ name: string }>,
      *   chapters: Array<{ code: string, title: string }>,
@@ -445,7 +492,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * One pane: its tab strip and either the document or the empty state.
      * @param {{
      *   chapter: object, index: number, bookId: string, code: string, title: string,
-     *   products: Array<object>, chapters: Array<object>, addOpen: boolean, bookTitle: string,
+     *   products: Array<object>, chatProducts: Array<object>, chapters: Array<object>, addOpen: boolean, bookTitle: string,
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
@@ -470,7 +517,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const focused = props.chapter.focus === props.index
       const tab = pane.tabs[pane.active]
       // A pane already showing the chat keeps the `＋` menu free of the chat row:
-      // starting it would only move it to the other half and empty this one.
+      // starting it here would only re-light the tab that is already open.
       const chatActive = tab !== undefined && tab.kind === 'chat'
       // P3 W2: a `reader` tab may belong to another chapter of the book. Its
       // document is the viewing chapter; everything the workspace names for
@@ -486,8 +533,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         onBlank: () => props.onOpenBlank(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
-        // Boss 2026-12-10 19:0x: the chat row opens in the other pane, exactly
-        // like the strip button it replaced.
+        // Boss 2026-12-11 10:2x: the chat row opens in this pane — the one whose
+        // `＋` menu was used — so the PDF being read stays here beside it.
         onStartChat: () => props.onStartChat(props.index),
       })
       return h('div', {
@@ -542,9 +589,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   code: props.code,
                   title: props.title,
                   bookTitle: props.bookTitle,
-                  // The chat target menu lists every produced PDF of the
-                  // chapter, including ones that are not open as a tab.
-                  products: props.products,
+                  // S4: every product of the chapter, folded by stem with its
+                  // HTML screen product first; the `＋` menu keeps only PDFs.
+                  products: props.chatProducts,
                   // The chapter session list reads the page's one Record model;
                   // creating a slot's session is the page's verb (P3-2b).
                   sessionRecords,
@@ -662,9 +709,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         bookTitle: props.bookTitle,
         fileName: readerFileName,
       }), [props.bookId, props.code, props.title, props.bookTitle, readerFileName])
-      const products = productPdfs(props.artifacts === undefined || props.artifacts === null
+      // S4: the `＋` menu still lists only produced PDFs (a PDF is the only
+      // document it can open), while the chat names every product by stem with
+      // its HTML screen product first. Both read this chapter's one listing.
+      const artifactEntry = props.artifacts === undefined || props.artifacts === null
         ? undefined
-        : props.artifacts[`${props.bookId}|${props.code}`])
+        : props.artifacts[`${props.bookId}|${props.code}`]
+      const products = productPdfs(artifactEntry)
+      const chatProductList = chatProducts(artifactEntry)
       // P3 W2: the book's other chapters, the ones the `＋` menu may open here.
       // This chapter itself, the whole-book form and a chapter with no PDF are
       // not another chapter to open.
@@ -688,8 +740,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // P3 W3's chapter switcher lists only the chapter PDFs already open in
       // the panes; the layout contract (W1) owns that rule.
       const openChapters = useMemo(() => openChapterOptions(chapter, base), [chapter, base])
-      // P3 W3: a chapter the chat switches to has its own produced PDF list.
-      const productsFor = useCallback((bookId, code) => productPdfs(props.artifacts?.[`${bookId}|${code}`]), [props.artifacts])
+      // P3 W3: a chapter the chat switches to has its own produced-file list,
+      // folded by stem with its HTML screen product first (S4).
+      const productsFor = useCallback((bookId, code) => chatProducts(props.artifacts?.[`${bookId}|${code}`]), [props.artifacts])
       const bodyRef = useRef(null)
       // What each tab was last reading. Not stored, not state: only the exit
       // hand-over and a tab switch read it, and neither needs a render.
@@ -791,10 +844,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const title = typeof item.title === 'string' && item.title !== '' ? item.title : code
         openInPane(index, { kind: 'reader', bookId: props.bookId, code, title })
       }, [openInPane, props.bookId])
-      // Boss 2026-12-10 12:2x: the `开始聊天` entry of one pane's strip opens the
-      // chat in the *other* pane, so the PDF being read stays where it is. The
-      // store's one-copy rule decides the rest: a chat this pane still holds is
-      // closed here and opened in the other pane, one already there is focused.
+      // Boss 2026-12-11 10:2x: the `＋` menu's chat row opens the chat in this
+      // pane — the half whose menu was used — as a normal tab beside the PDF it
+      // was started from; the other pane is left alone. The store's one-copy
+      // rule still decides the rest: a chat the other pane holds is closed there
+      // and reopened here, one already here is focused.
       // P3 W2: the conversation belongs to the chapter PDF this pane shows, so
       // another chapter's PDF starts its own chapter's chat.
       // Boss 2026-12-10 19:0x: this verb now lives in the `＋` menu, not on the
@@ -805,8 +859,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const target = chatChapterOf(chapter, index, { bookId: props.bookId, code: props.code, title: props.title })
         chatNonce.current += 1
         setChatRequest({ nonce: chatNonce.current, ...target })
-        const other = index === 0 ? 1 : 0
-        for (const action of placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, other)) {
+        for (const action of placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, index)) {
           dispatchWorkspace(action)
         }
       }, [chapter, key, props.bookId, props.code, props.title])
@@ -931,6 +984,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             title: props.title,
             bookTitle: props.bookTitle,
             products,
+            chatProducts: chatProductList,
             chapters: otherChapters,
             translation,
             openChapters,
@@ -981,6 +1035,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             title: props.title,
             bookTitle: props.bookTitle,
             products,
+            chatProducts: chatProductList,
             chapters: otherChapters,
             translation,
             openChapters,
@@ -1023,6 +1078,7 @@ export {
   useTooNarrow,
   ratioFromDrag,
   productPdfs,
+  chatProducts,
   paneStartPage,
   exitTargetOf,
   chatChapterOf,

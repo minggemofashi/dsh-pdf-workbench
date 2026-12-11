@@ -2391,6 +2391,37 @@
 - 风险/未覆盖：未真机点开 iframe（加载/打印/尺寸待手测）；旧客户端读到 `html` tab 只丢该 tab；`artifactHtmlUrl` 硬编码 `/pdfdesk` 前缀（与现有路由一致）；`.markdown` 源由 S2a 的兜底支持。
 - **CHANGELOG 草稿**：产物现在优先以 HTML 屏幕版打开——点一行即可在分栏里阅读/打印排版好的页面（含公式、表格、折叠答案），不再先开 PDF；没有 Markdown 源的产物保持原样；生成出的 HTML 可单独删除，删除后页签自动关闭。
 
+## T-20261211-09 · HTML S3a：习题/讲义屏幕卡片 + 答案折叠（含裸引导词块级折叠）
+
+- 用户可感知：HTML 习题/讲义里，`**题./题目/题位**` 开头的段落显示为题目卡片；`**解./答/答案/分析/证明/提示/讨论**` 开头的段落变为**默认收起**的折叠答案（summary 保留原引导词），打印时自动展开；单独成段的 `**证明**` 会把它后面的正文/公式一起折叠，直到下一个题/标题/分隔线；题号标题保持原文、不自动编号。
+- 入口：`src/host/html-render.js`（新 core rule `pdfdesk_exercise`、`renderExercise*`、`DOCUMENT_CSS` 的 `pdfdesk-ex` 卡与打印规则）；`src/host/routes/artifacts.js`（`HTML_RENDERER_VERSION` 1→2；`readHtmlMeta` 保留 renderer；`artifact-html` 过期判定：有 meta 但 renderer 旧 → 重渲，**无 meta 的用户 html 仍不覆盖**）。
+- 原因：真实习题库 0 个 `> [!…]` callout（48 个 callout 文件全是笔记/导读），习题是「标题题号 + 粗体引导词」；S3 要给这种形状做屏幕卡片/折叠/打印，且不能改 PDF 契约。
+- 实现口径：markdown-it 的 inline 是扁平 `strong_open/close`，按「首个非空 child 是 strong_open」识别；块级折叠直接改 token 流（自定义 `pdfdesk_ex_details_open/close` + renderer rules，不用正则拼 HTML、不新增 script）；边界为 h1–h4、`hr`、下一个 stem/sol 引导段或文末；嵌套容器内裸 lead 本轮不二次折叠；裸 lead 后无正文时保留普通粗体行，不生成空 details。
+- 契约：不改 Markdown 契约/提示词/工具/PDF 版式/路由/locale；sidecar 格式不变，仅 renderer 版本 1→2（旧 sidecar 视为过期，下次打开重写一次 html）。
+- 验证：`html-render` **81**、`artifact-html` **50**、`notes-callout` 82、`article-exercise-default` 36、`handout-format` 8、`html-tab` 59、`check-routes` 0、`arch-snapshot` 零 diff 均 0；真实抽样：袁荣05 38 卡/38 折叠、代数学基础习题一 1 卡/7 折叠全部非空、Serre c06 8 折叠全非空（裸证明最大 fold 47KB、不跨标题/hr）。
+- 风险/未覆盖：折叠是段落/块级混合语义，嵌套在引用/列表深处的裸 lead 不二次折叠；页眉页脚仍由浏览器打印对话框控制；未真机目测；公式密集页 0.5–1.8MB。
+- **CHANGELOG 草稿**：「HTML 习题版式：习题页的「题./解.」引导段现在显示为题目卡片与可折叠答案（默认收起，打印自动展开）；单独成段的「证明./解.」会连同后面的正文与公式一起折叠，下一题/标题不会被卷入；升级后旧的 HTML 产物会自动按新版式重新生成。」
+
+## T-20261211-10 · 分栏 pane「＋」里的 AI 聊天改为在本侧打开
+
+- 用户可感知：分栏任一 PDF 标签条的「＋」→「AI 聊天」现在在**点了 ＋ 的这一栏**打开聊天（原 PDF 留作同条标签、另一栏不动）；整页阅读器的「开始聊天」行为不变（当前文档左、聊天右）。
+- 入口：`src/client/features/workspace/split.js` 的 `startChat(index)`：`placeTabActions(..., index)`（原 `other = index===0?1:0`）；`chatActive` 隐藏逻辑、`chatRequest` 链、聊天章 `chatChapterOf(chapter,index,…)` 不变。`layout.js` `placeTabActions` 未改（同 pane 已有 chat 会自动激活、另一 pane 有则移入）。
+- 原因：boss 2026-12-11 10:2x「＋里的 AI 聊天太反人类，取消另一侧生成、改本侧」。
+- 契约：无 locale/存储/路由/事件变化；`pdfdesk:workspace` 布局语义不变。
+- 验证：`workspace-pane-chapters` **66**、`workspace-split` 205、`workspace-chapters` 52、`workspace-layout` 120、`workspace-tab-drag` 40、`chat-chapter` 86、`chat-pane` 279、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33 均 0。
+- 风险/未覆盖：聊天与 PDF 同 pane 时退出分栏的 `exitTargetOf` 只看活动 tab（chat 被跳过），可能交回另一栏或 null（本次未改，属独立契约，建议后续单独评估）；窄 pane 中 PDF 标签退居 chat 之后；真机未验。
+- **CHANGELOG 草稿**：分栏每个 PDF 标签条的「＋」菜单里，点「AI 聊天」会在当前这一栏打开聊天、与正在读的 PDF 并排，不再跳到另一栏；整页阅读器的「开始聊天」行为不变。
+
+## T-20261211-11 · HTML S4a：聊天目标列 HTML 产物
+
+- 用户可感知：聊天「参照产物」下拉现在列出本章 HTML 产物（没有 `.html` 文件时由 Markdown 自动生成），不再只有 PDF；每个产物只出现一项（有 HTML 用 HTML、纯 PDF 才显示 PDF）；提问会带「本次对话请专注于：<stem>」；AI 回复里的 HTML 文件卡片点击会打开 HTML 页签。
+- 入口：`src/client/features/workspace/split.js`（新纯函数 `chatProducts(entry)`：按 stem 折叠、真实 html 优先、md/markdown 合成 `<stem>.html`、否则 pdf；`SplitWorkspace` 新增 `chatProducts` 传给 SplitPane，ChatPane 的 `products` 改传它，`productsFor` 返回它；**`productPdfs` 保持 PDF-only**，`＋` 菜单仍只列 PDF）；`src/client/features/chat/pane.js`（`chatTargetsOf` 补 html tab/product、`chatTargetKey` 对 html 取 name、`chatTargetLabel` 剥 `.html`、`chatPromptText` 放行 html、`openChatProduct` 按 html 开后者的 tab）；`src/client/shared/locale.js` 仅改值 `chatTarget`（zh「参照产物」/ en「Reference」）。
+- 原因：S2 后产物列表含 `kind:'html'`，但 `productPdfs` 只收 `.pdf`，聊天目标永远看不到 HTML。
+- 契约：无新路由/存储/事件/locale 键；新增 `chatProducts`/`chatTargetLabel` 导出与 SplitPane 内部 prop `chatProducts`；本地 `.html` 首次打开仍由 Host `artifact-html` 懒生成。
+- 验证：`chat-pane` **279**、`workspace-split` **205**、`chat-chapter` 86、`chat-message` 68、`chat-prefix` 56、`workspace-pane-chapters` 66、`workspace-layout` 120、`workspace-chapters` 52、`html-tab` 59、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` **2,027,623 B（1980.1 KB）**，`client-build` 16 → 0；arch 零 diff（locale 只改值）。
+- 风险/未覆盖：生成型 HTML 首次打开依赖 Host 懒生成；同 stem 的旧 PDF tab 先出现时保留 PDF；真机 iframe/下拉未手测。
+- **CHANGELOG 草稿**：聊天「参照产物」现在包含本章生成的 HTML（没有 HTML 时由 Markdown 自动生成），每个产物只保留一项（HTML 优先，纯 PDF 才显示 PDF）；提问会自动注明所参照的产物；AI 回复中的产物文件卡片可直接打开对应 HTML 页签。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

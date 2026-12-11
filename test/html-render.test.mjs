@@ -197,6 +197,105 @@ try {
     (body.match(/pdfdesk-co--answer/gu) ?? []).length === 4)
   ok('highlight becomes <mark>', body.includes('<mark class="pdfdesk-mark">高亮'))
 
+  // ---- exercise lead words: how real handouts actually mark a problem ------
+  // The local library's exercise products use no `> [!…]` callout: the lead is
+  // a bold `**题.**` / `**解.**` at the start of an ordinary paragraph. The
+  // renderer needs a screen card + a folded answer for that shape, while the
+  // heading numbers above them stay exactly as written. A bare lead word
+  // (`**证明**` alone) folds the blocks after it until the next boundary.
+  const exerciseSource = [
+    '## 1. 讲义题',
+    '',
+    '**题.** 设 $f$ 在 $R$ 上连续，求 $\\int_0^1 f$。',
+    '',
+    '**解.** 由 **Riemann** 和的定义，$\\int_0^1 f$ 存在。',
+    '',
+    '**答** 答案是 $42$。',
+    '',
+    '**分析** 先看右端函数的性质。',
+    '',
+    '**证明**',
+    '',
+    '证明第一段。',
+    '',
+    '$$a=b$$',
+    '',
+    '证明第二段。',
+    '',
+    '**题位**：书页 50，共 7 题。',
+    '',
+    '**命题** 张量积刻画（不在引导词表里，不能包装）。',
+    '',
+    '**注意** 这也不是引导词。',
+    '',
+    '- 解答后的列表一',
+    '- 解答后的列表二',
+    '',
+    '## 2. 列表里的解答',
+    '',
+    '**解.**',
+    '',
+    '- 第一步',
+    '- 第二步',
+    '',
+    '## 3. 下一节',
+    '',
+    '**题.** 下一题。',
+  ].join('\n')
+  const exerciseHtml = await renderMarkdownHtml(exerciseSource, { title: '习题' })
+  const exerciseBody = article(exerciseHtml)
+  const summaryOf = label => `<summary class="pdfdesk-co-title pdfdesk-ex-title">${label}</summary>`
+  const closeAfter = start => exerciseBody.indexOf('</details>', start)
+  const foldAt = start => {
+    const end = closeAfter(start)
+    return start === -1 || end === -1 ? '' : exerciseBody.slice(start, end)
+  }
+  const proofStart = exerciseBody.indexOf(summaryOf('证明'))
+  const proofFold = foldAt(proofStart)
+  const listLeadStart = exerciseBody.lastIndexOf(summaryOf('解.'))
+  const listFold = foldAt(listLeadStart)
+  ok('a bold 题 lead becomes a problem card with its bold word kept',
+    exerciseBody.includes('<div class="pdfdesk-ex pdfdesk-ex--stem">')
+    && exerciseBody.includes('<strong>题.</strong> 设'))
+  ok('a bold 题位 lead becomes a card, colon intact',
+    /pdfdesk-ex--stem">\s*<p><strong>题位<\/strong>：书页 50/u.test(exerciseBody))
+  ok('each solution lead becomes a collapsed <details>',
+    (exerciseBody.match(/<details class="pdfdesk-ex pdfdesk-ex--sol pdfdesk-co--details">/gu) ?? []).length === 5
+    && !/<details class="pdfdesk-ex[^"]*" open/u.test(exerciseBody))
+  ok('the summary shows the original lead word (解. / 答), not a renumbered label',
+    /<summary class="pdfdesk-co-title pdfdesk-ex-title">解\.<\/summary>/u.test(exerciseBody)
+    && /<summary class="pdfdesk-co-title pdfdesk-ex-title">答<\/summary>/u.test(exerciseBody)
+    && !exerciseBody.includes('pdfdesk-ex-num'))
+  ok('a non-bare 解. keeps its text in one paragraph inside the fold',
+    /<summary class="pdfdesk-co-title pdfdesk-ex-title">解\.<\/summary>\s*<p class="pdfdesk-ex-body">由 <strong>Riemann<\/strong> 和的定义，<span class="katex">/u.test(exerciseBody)
+    && exerciseBody.includes('答案是 <span class="katex">'))
+  ok('a bare 证明 folds the paragraphs and display math that follow it',
+    proofFold !== '' && proofFold.includes('证明第一段。')
+    && proofFold.includes('katex-display') && proofFold.includes('证明第二段。'))
+  ok('a bare 证明 closes before the next problem lead',
+    proofStart > 0 && closeAfter(proofStart) < exerciseBody.indexOf('<p><strong>题位')
+    && !proofFold.includes('题位'))
+  ok('a bare 解. folds the list that follows it',
+    listFold !== '' && listFold.includes('<ul>') && listFold.includes('<li>第一步</li>'))
+  ok('a bare fold stops at the next section heading',
+    !listFold.includes('下一节') && !listFold.includes('下一题')
+    && exerciseBody.indexOf('<h2 id="3-下一节">') > (listLeadStart === -1 ? 0 : listLeadStart))
+  ok('no exercise details is left empty',
+    !/<details class="pdfdesk-ex[^"]*">\s*<summary[^>]*>[^<]*<\/summary>\s*<\/details>/u.test(exerciseBody))
+  ok('the heading keeps its own number, nothing is added in front of it',
+    exerciseBody.includes('<h2 id="1-讲义题">1. 讲义题</h2>')
+    // Once in the TOC, once in the heading itself: no generated number anywhere.
+    && (exerciseBody.match(/1\. 讲义题/gu) ?? []).length === 2)
+  ok('bold paragraphs whose word is not a lead are left alone',
+    exerciseBody.includes('<p><strong>命题</strong> 张量积刻画')
+    && exerciseBody.includes('<p><strong>注意</strong> 这也不是引导词')
+    && (exerciseBody.match(/class="pdfdesk-ex /gu) ?? []).length === 8)
+  ok('a list after a solution is still rendered as a list', exerciseBody.includes('<ul>')
+    && exerciseBody.includes('<li>解答后的列表一</li>'))
+  ok('print CSS pins the exercise card and lets a long answer break',
+    exerciseHtml.includes('.pdfdesk-ex--stem { break-inside: avoid')
+    && exerciseHtml.includes('.pdfdesk-ex--sol { break-inside: auto'))
+
   // ---- math ---------------------------------------------------------------
   ok('inline math renders KaTeX', (body.match(/class="katex"/gu) ?? []).length >= 3)
   ok('display math is a display block', body.includes('pdfdesk-math-block')
@@ -342,6 +441,31 @@ try {
   } else {
     console.log('INFO  library image sample: not available on this machine')
   }
+
+  // ---- real exercise products (bold 题./解. lead, no callout) --------------
+  // The exercise products in the local library carry no `> [!…]` callout: the
+  // problem starts with `**题.**` and the answer with `**解.**`. Render one or
+  // two of them whole, so the shape the models actually write is covered.
+  const exercises = await findExerciseSamples()
+  if (exercises.length > 0) {
+    for (const sample of exercises) {
+      const name = sample.path.split(/[\\/]/u).pop()
+      const rendered = await renderMarkdownHtml(sample.text, { title: name, assetDir: dirname(sample.path) })
+      const sampleBody = article(rendered)
+      const stems = (sampleBody.match(/pdfdesk-ex--stem/gu) ?? []).length
+      const solutions = (sampleBody.match(/pdfdesk-ex--sol/gu) ?? []).length
+      ok(`exercise sample ${name}: problem cards and folded answers`,
+        stems > 0 && solutions > 0
+        && !/<details class="pdfdesk-ex[^"]*">\s*<summary[^>]*>[^<]*<\/summary>\s*<\/details>/u.test(sampleBody),
+        { stems, solutions })
+      ok(`exercise sample ${name}: no external link or script`,
+        !/(?:src|url\()https?:/u.test(rendered) && !/href="https?:/u.test(sampleBody)
+        && !sampleBody.includes('<script'))
+      console.log(`INFO  exercise sample: ${sample.path} (${sample.text.length} B → ${Buffer.byteLength(rendered)} B, ${stems} stems / ${solutions} solutions)`)
+    }
+  } else {
+    console.log('INFO  exercise sample: not available on this machine')
+  }
 } finally {
   await rm(work, { recursive: true, force: true })
 }
@@ -407,6 +531,65 @@ async function findLibrarySamples() {
     if (note !== null && image !== null) break
   }
   return { note, image }
+}
+
+/**
+ * Find up to two real exercise products under the active library: Markdown that
+ * leads a problem with a bold `题` word and answers with a bold `解`/`证明`
+ * word. The walk is bounded like `findLibrarySamples`, so the test never scans
+ * a whole disk.
+ * @returns {Promise<Array<{ path: string, text: string }>>} samples, best first.
+ */
+async function findExerciseSamples() {
+  const registry = join(homedir(), '.dsh', 'pdfdesk', 'libraries.json')
+  let data
+  try {
+    data = JSON.parse(await readFile(registry, 'utf8'))
+  } catch {
+    return []
+  }
+  const roots = (Array.isArray(data.items) ? data.items : [])
+    .map(item => item?.artifactDir)
+    .filter(root => typeof root === 'string' && root !== '')
+  const candidates = []
+  for (const root of roots) {
+    let books
+    try {
+      books = await readdir(root, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const book of books.filter(entry => entry.isDirectory()).slice(0, 12)) {
+      let chapters
+      try {
+        chapters = await readdir(join(root, book.name), { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const chapter of chapters.filter(entry => entry.isDirectory() && /^c\d{2,3}$/u.test(entry.name)).slice(0, 12)) {
+        const dir = join(root, book.name, chapter.name)
+        let names
+        try {
+          names = await readdir(dir)
+        } catch {
+          continue
+        }
+        for (const name of names.filter(entry => /\.md$/iu.test(entry)).slice(0, 40)) {
+          const path = join(dir, name)
+          const info = await stat(path).catch(() => null)
+          if (info === null || !info.isFile() || info.size > 160 * 1024) continue
+          const text = await readFile(path, 'utf8').catch(() => '')
+          if (text === '') continue
+          if (!/\*\*(?:题|题目|题位)[.．:：]?\*\*/u.test(text)) continue
+          if (!/\*\*(?:解|答|答案|分析|证明|提示|讨论)[.．:：]?\*\*/u.test(text)) continue
+          candidates.push({ path, text, literal: /\*\*题\.\*\*/u.test(text) ? 0 : 1 })
+        }
+      }
+    }
+  }
+  return candidates
+    .sort((left, right) => left.literal - right.literal || left.path.localeCompare(right.path))
+    .slice(0, 2)
 }
 
 console.log(`\n${checks} checks`)

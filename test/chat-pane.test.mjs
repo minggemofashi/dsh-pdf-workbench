@@ -7,7 +7,8 @@
  *   1. the window→messages reducer (`replace` / `append` / `prepend` /
  *      `settle-assistant`, live chunks, empty and malformed windows);
  *   2. the chapter session list and its per-slot mode filter;
- *   3. the target PDF list (chapter / translation / produced PDFs, deduped);
+ *   3. the target product list (chapter / translation / produced PDFs and HTML,
+ *      deduped);
  *   4. locale pairs for the existing and the new chat keys;
  *   5. the pane's static contract: target chip, the five modes, prompt/cancel,
  *      Enter/Shift+Enter, and no native-session open / session creation;
@@ -28,6 +29,7 @@ import {
   chatMessages,
   chatPromptText,
   chatTargetKey,
+  chatTargetLabel,
   chatTargetsOf,
   emptyChatView,
   sessionsForSlot,
@@ -360,10 +362,45 @@ ok('bad product rows are ignored',
 ok('the products argument is optional',
   chatTargetsOf(chapter).length === 4 && chatTargetsOf(chapter, null).length === 4)
 
+/* ----------------------------------------------------- html targets (S4) -- */
+// S4: a produced HTML is the screen product, so it is a target with the layout's
+// `html` kind; HTML and PDF of one stem are one product, and tabs come first.
+const htmlChapter = {
+  panes: [
+    { tabs: [{ kind: 'html', name: 'd.html' }, { kind: 'note', name: 'd.pdf' }] },
+    { tabs: [{ kind: 'note', name: 'e.pdf' }, { kind: 'html', name: 'e.html' }] },
+  ],
+}
+const htmlTabTargets = chatTargetsOf(htmlChapter, [], 'book-1', 'c01')
+ok('an HTML tab is a chat target',
+  htmlTabTargets.some(item => chatTargetKey(item) === 'book-1|c01|html|d.html'), htmlTabTargets)
+ok('HTML and PDF of one stem produce one target, the first tab',
+  htmlTabTargets.filter(item => item.kind === 'note' || item.kind === 'html').length === 2
+  && htmlTabTargets.some(item => item.kind === 'note' && item.name === 'e.pdf'), htmlTabTargets)
+ok('blank and chat tabs stay non-targets next to HTML',
+  !htmlTabTargets.some(item => item.kind === 'blank' || item.kind === 'chat'), htmlTabTargets)
+const htmlProductTargets = chatTargetsOf({ panes: [] }, [{ name: 'f.html', kind: 'html' }], 'book-1', 'c01')
+ok('an HTML product is a target with the html kind',
+  htmlProductTargets.length === 2
+  && chatTargetKey(htmlProductTargets[1]) === 'book-1|c01|html|f.html', htmlProductTargets)
+const legacyProductTargets = chatTargetsOf({ panes: [] }, [{ name: 'g.pdf' }], 'book-1', 'c01')
+ok('a legacy product row without kind is still a note',
+  chatTargetKey(legacyProductTargets[1]) === 'book-1|c01|note|g.pdf', legacyProductTargets)
+ok('two HTML targets keep distinct keys',
+  chatTargetKey({ bookId: 'b', code: 'c', kind: 'html', name: 'a.html' }) === 'b|c|html|a.html'
+  && chatTargetKey({ bookId: 'b', code: 'c', kind: 'html', name: 'a.html' })
+    !== chatTargetKey({ bookId: 'b', code: 'c', kind: 'html', name: 'b.html' }))
+ok('the html label drops .html and the note label still drops .pdf',
+  chatTargetLabel({ kind: 'html', name: 'a.html' }) === 'a'
+  && chatTargetLabel({ kind: 'note', name: 'a.pdf' }) === 'a'
+  && chatTargetLabel({ kind: 'reader', name: '' }) === 'chatTargetChapter'
+  && chatTargetLabel({ kind: 'translated', name: '' }) === 'translatedLabel')
+
 /* ------------------------------------------------------- prompt text -- */
 const readerTarget = { kind: 'reader', name: '' }
 const noteTarget = { kind: 'note', name: 'a.pdf' }
 const translatedTarget = { kind: 'translated', name: '' }
+const htmlTarget = { kind: 'html', name: 'a.html' }
 ok('the chapter PDF sends the text unchanged', chatPromptText('问题', readerTarget) === '问题')
 const notePrompt = chatPromptText('问题', noteTarget)
 ok('a produced PDF adds the focus line',
@@ -371,6 +408,9 @@ ok('a produced PDF adds the focus line',
 const translatedPrompt = chatPromptText('问题', translatedTarget)
 ok('the translation adds the focus line',
   translatedPrompt.startsWith('chatTargetPrompt\n\n') && translatedPrompt.endsWith('问题'), translatedPrompt)
+const htmlPrompt = chatPromptText('问题', htmlTarget)
+ok('an HTML target adds the focus line',
+  htmlPrompt.startsWith('chatTargetPrompt\n\n') && htmlPrompt.endsWith('问题'), htmlPrompt)
 ok('the focus line and the question are separated by a blank line',
   notePrompt.includes('\n\n问题'), notePrompt)
 ok('an unknown target kind sends the text unchanged',
@@ -395,7 +435,7 @@ const CHAT_KEYS = {
   chatLoad: ['读取', 'Load'],
   chatLoadOlder: ['更早的消息在原生会话页查看', 'Older messages are in the native conversation page'],
   chatOpenFailed: ['打开会话失败：{message}', 'Could not open the conversation: {message}'],
-  chatTarget: ['参照 PDF', 'Reference PDF'],
+  chatTarget: ['参照产物', 'Reference'],
   chatTargetChapter: ['本章 PDF', 'Chapter PDF'],
   chatTargetPrompt: ['本次对话请专注于：{target}', 'For this conversation, focus on: {target}'],
   chatNoSessions: ['本章还没有{mode}会话', 'No {mode} conversation in this chapter yet'],
@@ -457,7 +497,7 @@ ok('the chat row is not gated by a switch',
   !/chatPocEnabled|CHAT_POC_FLAG|sessionStorage/u.test(splitText) && !/chatPocEnabled|CHAT_POC_FLAG|sessionStorage/u.test(paneText))
 ok('a chat tab renders ChatPane', /tab\.kind === 'chat'[\s\S]{0,220}h\(ChatPane/u.test(splitText), splitText.slice(0, 300))
 ok('the chat tab carries the session name',
-  /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, other\)/u.test(splitText))
+  /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, index\)/u.test(splitText))
 ok('the tab label uses the localized key',
   /tab\.kind === 'chat'\) return format\('chatTabLabel'\)/u.test(tabsText))
 ok('the pane reads the chapter layout for the chapter the conversation is on',
@@ -505,8 +545,13 @@ const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'c
 ok('the pane renders every new locale key',
   NEW_CHAT_KEYS.every(key => paneText.includes(`format('${key}'`)),
   NEW_CHAT_KEYS.filter(key => !paneText.includes(`format('${key}'`)))
-ok('the split hands the chapter products to the chat pane',
-  /h\(ChatPane,[\s\S]{0,420}products: props\.products/u.test(splitText), splitText.slice(0, 400))
+ok('the split hands the HTML-first products to the chat pane',
+  /h\(ChatPane,[\s\S]{0,420}products: props\.chatProducts/u.test(splitText), splitText.slice(0, 400))
+ok('the pane menu keeps its PDF-only products',
+  /h\(PaneAddMenu,[\s\S]{0,260}products: props\.products/u.test(splitText), splitText.slice(0, 400))
+ok('a matched HTML file card opens the html tab',
+  paneText.includes("product.kind === 'html' || /\\.html$/iu.test(product.name)")
+  && paneText.includes('const tab = { kind, name: product.name }'), paneText.slice(0, 400))
 ok('the target list merges the chapter products',
   /chatTargetsOf\(chapter, products, chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
 ok('the pane sends the target-aware prompt text',
@@ -560,7 +605,7 @@ ok('the reader hands the records and the create verb to the split workspace',
 ok('the reader hands the prefix-only verb to the split workspace',
   /onCreateChatPrefix: paneProps\.createChatPrefix,/u.test(readerText))
 ok('the split hands both props down to the chat pane',
-  /h\(ChatPane,[\s\S]{0,600}\bsessionRecords,\n[\s\S]{0,120}onCreateChatSession,/u.test(splitText))
+  /h\(ChatPane,[\s\S]{0,700}\bsessionRecords,\n[\s\S]{0,120}onCreateChatSession,/u.test(splitText))
 ok('the split forwards the prefix-only verb to the chat pane',
   /h\(ChatPane,[\s\S]{0,800}onCreateChatSession,[\s\S]{0,120}onCreateChatPrefix,/u.test(splitText))
 // create.js: all four switches default off (old callers keep the old path) and
@@ -826,6 +871,17 @@ if (renderToStaticMarkup !== null) {
       html.includes('chatTabLabel') && html.includes('chatTarget') && html.includes('chatTargetChapter'), html.slice(0, 400))
     ok('the target chip lists a produced PDF that is not open',
       html.includes('value="book-1|c01|note|c.pdf"') && html.includes('>c</option>'), html.slice(0, 500))
+    // S4: an HTML product is a target too; the chip drops the extension and the
+    // key names the html kind, so two HTML targets never collapse.
+    const htmlChip = renderToStaticMarkup(createElement(ChatPane, {
+      bookId: 'book-1',
+      code: 'c01',
+      title: '第一章',
+      bookTitle: '代数学基础',
+      products: [{ name: 'd.html', kind: 'html' }],
+    }))
+    ok('the target chip lists an HTML product without its extension',
+      htmlChip.includes('value="book-1|c01|html|d.html"') && htmlChip.includes('>d</option>'), htmlChip.slice(0, 600))
     ok('the chat tab shows the five-mode picker on the qa default',
       html.includes('aria-label="chatChooseMode"') && html.includes('md-kit-select')
       && html.includes('mode.qa') && html.includes('data-slot="qa"'), html.slice(0, 400))

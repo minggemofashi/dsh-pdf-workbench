@@ -3,10 +3,10 @@
  * pane (visible by default).
  *
  * v1 keeps one conversation per slot (`会话` / `提取` / `答疑` / `习题` / `导读`,
- * in the shared ALL_MODES order) and one explicit target PDF chip: the stop is
- * always the chapter's own sessions, the target only says which open document
- * the questions refer to (a produced PDF still asks through the chapter's
- * session).
+ * in the shared ALL_MODES order) and one explicit target product chip: the stop
+ * is always the chapter's own sessions, the target only says which open document
+ * the questions refer to (a produced PDF or its HTML screen page still asks
+ * through the chapter's session).
  * The pane lists the slot's chapter sessions, retains the chosen one, renders
  * the event window and sends text through the session face; it never opens the
  * native session page or creates sessions.
@@ -466,8 +466,10 @@ import { chatMessageNodes } from './message.js'
      *
      * A target belongs to a chapter (P3 spec §4.1), so the owning `bookId` and
      * `code` are part of the key; switching chapters changes the target, not
-     * the conversation. Missing fields read as '' so the helper stays a pure
-     * function that a unit test can call with a bare shape.
+     * the conversation. A produced PDF (`note`) and a produced HTML (`html`,
+     * S4) are named by their file; the chapter PDF and its translation are not.
+     * Missing fields read as '' so the helper stays a pure function that a unit
+     * test can call with a bare shape.
      * @param {{ bookId?: string, code?: string, kind: string, name?: string }} target - the target.
      * @returns {string} `bookId|code|kind|name` ('' for garbage).
      */
@@ -476,25 +478,30 @@ import { chatMessageNodes } from './message.js'
       const bookId = typeof target.bookId === 'string' ? target.bookId : ''
       const code = typeof target.code === 'string' ? target.code : ''
       const kind = typeof target.kind === 'string' ? target.kind : ''
-      const name = kind === 'note' && typeof target.name === 'string' ? target.name : ''
+      const named = kind === 'note' || kind === 'html'
+      const name = named && typeof target.name === 'string' ? target.name : ''
       return `${bookId}|${code}|${kind}|${name}`
     }
 
     /**
-     * The PDFs a chat can refer to in one chapter, the chapter PDF first.
+     * The products a chat can refer to in one chapter, the chapter PDF first.
      *
      * The source is the chapter layout the two panes draw from: `reader` and
-     * `translated` describe the chapter itself and `note` names one produced
-     * PDF. The chapter's produced PDFs are added from the Host listing too, so
-     * a product can be the target without first being opened as a tab. Dupes
-     * (the same document open in both panes, or open and listed) collapse, and
-     * a tab that is not a PDF (`blank`, `chat`) is not a target. The chapter PDF
-     * is always present, even while no pane shows it, so the default never
-     * disappears; choosing a target only changes what the questions refer to.
-     * Every target carries the chapter it belongs to (`bookId`/`code`), so a
-     * later chapter switch only swaps the target, never the conversation.
+     * `translated` describe the chapter itself, `note` names one produced PDF
+     * and `html` (S4) one produced screen page. The chapter's products are
+     * added from the Host listing too, so a product can be the target without
+     * first being opened as a tab; a listed HTML is an `html` target, any other
+     * listed file keeps the legacy `note` kind. Dupes (the same document open in
+     * both panes, or open and listed) collapse; HTML and PDF of one stem are one
+     * product too, so a chapter cannot show two same-named chips — the first
+     * occurrence wins, and tabs come before the listing. A tab that is not a
+     * product (`blank`, `chat`) is not a target. The chapter PDF is always
+     * present, even while no pane shows it, so the default never disappears;
+     * choosing a target only changes what the questions refer to. Every target
+     * carries the chapter it belongs to (`bookId`/`code`), so a later chapter
+     * switch only swaps the target, never the conversation.
      * @param {object|null} chapter - the chapter layout.
-     * @param {Array<{ name: string }>} [products] - the chapter's produced PDFs.
+     * @param {Array<{ name: string, kind?: string }>} [products] - the chapter's produced files.
      * @param {string} [bookId] - the chapter's book id.
      * @param {string} [code] - the chapter code.
      * @returns {Array<{ bookId: string, code: string, kind: string, name: string }>} the targets, chapter PDF first.
@@ -504,22 +511,37 @@ import { chatMessageNodes } from './message.js'
       const owner = targets[0].bookId
       const chapterCode = targets[0].code
       const seen = new Set([chatTargetKey(targets[0])])
+      // S4: one stem is one product, whether the pane holds its PDF tab or the
+      // listing offers its HTML. The tab seen first names the target.
+      const seenStems = new Set()
+      const remember = target => {
+        const key = chatTargetKey(target)
+        if (seen.has(key)) return
+        if (target.kind === 'note' || target.kind === 'html') {
+          const stem = target.name.replace(/\.[^.]+$/u, '')
+          // A dot-only name has no stem to fold; keep it as the pre-S4 code
+          // did instead of dropping a tab the layout still draws.
+          if (stem !== '') {
+            if (seenStems.has(stem)) return
+            seenStems.add(stem)
+          }
+        }
+        seen.add(key)
+        targets.push(target)
+      }
       const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
       for (const pane of panes) {
         if (pane === null || typeof pane !== 'object') continue
         const tabs = Array.isArray(pane.tabs) ? pane.tabs : []
         for (const tab of tabs) {
           if (tab === null || typeof tab !== 'object') continue
-          let target = null
-          if (tab.kind === 'translated') target = { bookId: owner, code: chapterCode, kind: 'translated', name: '' }
-          else if (tab.kind === 'note' && typeof tab.name === 'string' && tab.name !== '') {
-            target = { bookId: owner, code: chapterCode, kind: 'note', name: tab.name }
+          if (tab.kind === 'translated') {
+            remember({ bookId: owner, code: chapterCode, kind: 'translated', name: '' })
+            continue
           }
-          if (target === null) continue
-          const key = chatTargetKey(target)
-          if (seen.has(key)) continue
-          seen.add(key)
-          targets.push(target)
+          if ((tab.kind === 'note' || tab.kind === 'html') && typeof tab.name === 'string' && tab.name !== '') {
+            remember({ bookId: owner, code: chapterCode, kind: tab.kind, name: tab.name })
+          }
         }
       }
       // All of the chapter's products, not only the ones open in a pane.
@@ -527,11 +549,7 @@ import { chatMessageNodes } from './message.js'
       for (const item of produced) {
         if (item === null || typeof item !== 'object') continue
         if (typeof item.name !== 'string' || item.name === '') continue
-        const target = { bookId: owner, code: chapterCode, kind: 'note', name: item.name }
-        const key = chatTargetKey(target)
-        if (seen.has(key)) continue
-        seen.add(key)
-        targets.push(target)
+        remember({ bookId: owner, code: chapterCode, kind: item.kind === 'html' ? 'html' : 'note', name: item.name })
       }
       return targets
     }
@@ -551,13 +569,15 @@ import { chatMessageNodes } from './message.js'
 
     /**
      * The label one target option shows: the chapter itself, its translation,
-     * or the produced PDF's name without the extension.
+     * or a produced product's name without its extension (`.pdf` for a note,
+     * `.html` for the screen page, S4).
      * @param {{ kind: string, name: string }} target - the target.
      * @returns {string} the visible label.
      */
     function chatTargetLabel(target) {
       if (target.kind === 'translated') return format('translatedLabel')
       if (target.kind === 'note') return target.name.replace(/\.pdf$/iu, '')
+      if (target.kind === 'html') return target.name.replace(/\.html$/iu, '')
       return format('chatTargetChapter')
     }
 
@@ -565,9 +585,10 @@ import { chatMessageNodes } from './message.js'
      * The prompt text a chat target sends.
      *
      * The chapter PDF adds no line: the chapter's session already carries the
-     * chapter context, and repeating it every turn is noise. A produced PDF or
-     * the translation is a different document on screen, so the user's text
-     * gets one leading line naming it. Empty text is never sent.
+     * chapter context, and repeating it every turn is noise. A produced PDF,
+     * its HTML screen page (S4) or the translation is a different document on
+     * screen, so the user's text gets one leading line naming it. Empty text is
+     * never sent.
      * @param {string} text - what the user typed.
      * @param {{ kind: string, name: string }} target - the selected target.
      * @returns {string} the text to send, or '' when there is nothing to send.
@@ -576,7 +597,7 @@ import { chatMessageNodes } from './message.js'
       const body = typeof text === 'string' ? text : ''
       if (body.trim() === '') return ''
       if (target === null || typeof target !== 'object') return body
-      if (target.kind !== 'note' && target.kind !== 'translated') return body
+      if (target.kind !== 'note' && target.kind !== 'translated' && target.kind !== 'html') return body
       return `${format('chatTargetPrompt', { target: chatTargetLabel(target) })}\n\n${body}`
     }
 
@@ -1102,16 +1123,19 @@ import { chatMessageNodes } from './message.js'
         () => chatTargetsOf(chapter, products, chatChapter.bookId, chatChapter.code),
         [chapter, products, chatChapter.bookId, chatChapter.code],
       )
-      // D: a matched file card opens the chapter's produced PDF the way the
-      // artifacts panel does (a `note` tab beside the chapter). Only the
-      // product name resolved against this chapter's listing reaches the
-      // workspace; the model-supplied path never leaves message.js.
+      // D: a matched file card opens the chapter's produced product the way the
+      // artifacts panel does (a `note` tab beside the chapter, or S4's `html`
+      // tab for a screen page). Only the product name resolved against this
+      // chapter's listing reaches the workspace; the model-supplied path never
+      // leaves message.js. The card hands over a bare `{ name }`, so the suffix
+      // is the same signal as the listing's kind.
       const openChatProduct = useCallback(product => {
         if (product === null || typeof product !== 'object') return
         if (typeof product.name !== 'string' || product.name === '') return
         const key = layoutKey(chatChapter.bookId, chatChapter.code)
         if (key === '') return
-        const tab = { kind: 'note', name: product.name }
+        const kind = (product.kind === 'html' || /\.html$/iu.test(product.name)) ? 'html' : 'note'
+        const tab = { kind, name: product.name }
         for (const action of documentOpenActions(chapterLayout(getWorkspace(), key), key, tab)) {
           dispatchWorkspace(action)
         }
@@ -2021,6 +2045,7 @@ export {
   chatChapterFallback,
   chatTargetKey,
   chatTargetsOf,
+  chatTargetLabel,
   chatPromptText,
   chatModelOptions,
   chatModelMenuRows,

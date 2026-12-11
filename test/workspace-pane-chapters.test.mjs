@@ -25,6 +25,7 @@ import {
   exitTargetOf,
   paneStartPage,
 } from '../src/client/features/workspace/split.js'
+import { placeTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 
 let checks = 0
 let failures = 0
@@ -225,9 +226,35 @@ ok('the other-chapters row falls back to the code',
 ok('the chat request names the pane\'s chapter and carries a nonce',
   /const target = chatChapterOf\(chapter, index, \{ bookId: props\.bookId, code: props\.code, title: props\.title \}\)/u.test(splitText)
   && /setChatRequest\(\{ nonce: chatNonce\.current, \.\.\.target \}\)/u.test(splitText), true)
-ok('the start-chat loop is unchanged (it still places the chat in the other pane)',
-  /const other = index === 0 \? 1 : 0/u.test(splitText)
-  && /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, other\)/u.test(splitText), true)
+// Boss 2026-12-11 10:2x: the `＋` menu's chat row opens the chat in the pane
+// whose menu was used, not in the other half.
+const startChatStart = splitText.indexOf('const startChat = useCallback(')
+const startChatEnd = splitText.indexOf('}, [chapter, key, props.bookId, props.code, props.title])', startChatStart)
+const startChatText = startChatStart < 0 || startChatEnd < 0
+  ? ''
+  : splitText.slice(startChatStart, startChatEnd)
+ok('the chat row places the chat in the pane whose menu was used',
+  /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, index\)/u.test(startChatText),
+  startChatText)
+ok('the start-chat placement no longer flips to the other half',
+  !/index === 0 \? 1 : 0/u.test(startChatText), startChatText)
+const placeChat = (chapter, pane) => {
+  let layout = { version: 1, defaultRatio: 0.5, chapters: { [KEY]: chapter } }
+  for (const action of placeTabActions(chapter, KEY, chatTab, pane)) layout = reduceWorkspace(layout, action)
+  return layout.chapters[KEY]
+}
+const leftChat = placeChat(chap(0, [readerTab], [noteTab]), 0)
+ok('the chat opens beside the PDF here and leaves the other pane alone',
+  leftChat.panes[0].tabs.map(tab => tab.kind).join('|') === 'reader|chat'
+  && leftChat.panes[0].active === 1
+  && leftChat.panes[1].tabs.length === 1 && leftChat.panes[1].tabs[0].kind === 'note'
+  && leftChat.focus === 0, leftChat.panes)
+const rightChat = placeChat(chap(1, [readerTab], [noteTab]), 1)
+ok('the right pane\'s chat row keeps the chat in the right pane',
+  rightChat.panes[1].tabs.map(tab => tab.kind).join('|') === 'note|chat'
+  && rightChat.panes[1].active === 1
+  && rightChat.panes[0].tabs.length === 1 && rightChat.panes[0].tabs[0].kind === 'reader'
+  && rightChat.focus === 1, rightChat.panes)
 ok('both panes receive the chat request and its clear verb',
   (splitText.match(/\n\s*chatRequest,\n\s*onChatRequest: \(\) => setChatRequest\(null\),/gu) ?? []).length === 2,
   (splitText.match(/\n\s*chatRequest,\n\s*onChatRequest: \(\) => setChatRequest\(null\),/gu) ?? []).length)

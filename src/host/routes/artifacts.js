@@ -22,7 +22,7 @@ import { traceAndRecord } from '../trace-products.js'
 const HTML_META_FORMAT = 1
 
 /** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 1
+const HTML_RENDERER_VERSION = 2
 
 /**
  * The served document is self-contained: no network, inline styles, inline
@@ -48,9 +48,12 @@ function htmlNameOf(value) {
 /**
  * Read the sidecar that says which Markdown version a generated document came
  * from. An unreadable, damaged or foreign sidecar reads as "no sidecar": the
- * document is then treated as the user's own file and never overwritten.
+ * document is then treated as the user's own file and never overwritten. A
+ * readable sidecar always identifies the page as ours, even when an older
+ * renderer wrote it; the caller compares `renderer` so an upgrade re-renders
+ * the old page instead of freezing it.
  * @param {string} path - the `<stem>.html.meta.json` path.
- * @returns {Promise<{ size: number, mtimeMs: number } | null>} the source identity, or null.
+ * @returns {Promise<{ renderer: number, size: number, mtimeMs: number } | null>} the sidecar, or null.
  */
 async function readHtmlMeta(path) {
   let parsed
@@ -60,13 +63,13 @@ async function readHtmlMeta(path) {
     return null
   }
   if (parsed === null || typeof parsed !== 'object') return null
-  if (parsed.format !== HTML_META_FORMAT || parsed.renderer !== HTML_RENDERER_VERSION) return null
+  if (parsed.format !== HTML_META_FORMAT) return null
   const source = parsed.source
   if (source === null || typeof source !== 'object') return null
   const size = Number(source.size)
   const mtimeMs = Number(source.mtimeMs)
   if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null
-  return { size, mtimeMs }
+  return { renderer: Number(parsed.renderer), size, mtimeMs }
 }
 
 /**
@@ -319,7 +322,8 @@ export function createArtifactRoutes(context) {
       // The Markdown stays the source. A same-stem `.html` with no sidecar is
       // the user's own file: it is served untouched and never overwritten. Our
       // own documents carry `<stem>.html.meta.json` with the Markdown identity
-      // (size + mtime) and are rendered again only when that identity moved.
+      // (size + mtime) and are rendered again when that identity moved or an
+      // older renderer wrote them.
       path: `${PREFIX}/artifact-html`,
       async handler(request, response, url) {
         if (request.method !== 'GET') {
@@ -361,11 +365,17 @@ export function createArtifactRoutes(context) {
             return
           }
           const meta = await readHtmlMeta(metaPath)
+          // A sidecar always marks the page as ours. It is current only when
+          // this renderer wrote it and the Markdown has not moved since; an
+          // older renderer's page falls through and is rendered again instead
+          // of being served as-is or mistaken for a hand-written file.
           const current = htmlInfo !== null && markdownInfo !== null && meta !== null
+            && meta.renderer === HTML_RENDERER_VERSION
             && meta.size === markdownInfo.size
             && meta.mtimeMs === Math.round(markdownInfo.mtimeMs)
-          // No sidecar: a file the user put there themselves. It wins even when
-          // a same-stem Markdown exists, so a custom export is never replaced.
+          // No sidecar at all: a file the user put there themselves. It wins
+          // even when a same-stem Markdown exists, so a custom export is never
+          // replaced.
           const userFile = htmlInfo !== null && meta === null
           // The Markdown was deleted after the render; the document is the only
           // artifact left, so keep serving it instead of failing.

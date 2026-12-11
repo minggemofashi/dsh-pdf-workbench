@@ -24,6 +24,7 @@ import {
   PaneTabStrip,
   bilingualActions,
   bilingualPaneActions,
+  chatProducts,
   exitTargetOf,
   paneStartPage,
   productPdfs,
@@ -100,6 +101,47 @@ ok('the add menu sorts by name', products[0].name === 'a 笔记.pdf' && products
 ok('duplicate rows collapse', products.filter(item => item.name === 'a 笔记.pdf').length === 1, products)
 ok('a missing listing is an empty menu', productPdfs(undefined).length === 0, productPdfs(undefined))
 ok('a malformed listing is an empty menu', productPdfs({ items: [null, 1, {}] }).length === 0, productPdfs({ items: [null, 1, {}] }))
+
+/* ------------------------------------------------ chat product targets (S4) -- */
+// The chat names the screen product, so one stem is one target: a real HTML
+// wins, Markdown without one synthesizes `<stem>.html` (the Host renders it on
+// the first request), and only a PDF-only product stays a PDF. The `＋` menu
+// keeps its PDF-only list; `productPdfs` above still proves that isolation.
+const chatListing = {
+  items: [
+    { name: 'a 笔记.md', kind: 'text' },
+    { name: 'a 笔记.html', kind: 'html' },
+    { name: 'a 笔记.pdf', kind: 'pdf' },
+    { name: 'b 笔记.md', kind: 'text' },
+    { name: 'b 笔记.pdf', kind: 'pdf' },
+    { name: 'c 笔记.pdf', kind: 'pdf' },
+    { name: 'c 笔记.pdf', kind: 'pdf' },
+    { name: 'd 笔记.markdown', kind: 'text' },
+    { name: 'c.png', kind: 'image' },
+  ],
+}
+const chatItems = chatProducts(chatListing)
+ok('the chat target lists one product per stem', chatItems.length === 4, chatItems)
+ok('a real HTML wins over Markdown and PDF of the same stem',
+  chatItems.some(item => item.name === 'a 笔记.html' && item.kind === 'html'), chatItems)
+ok('Markdown without HTML synthesizes the generated HTML',
+  chatItems.some(item => item.name === 'b 笔记.html' && item.kind === 'html'), chatItems)
+ok('a PDF-only product stays a PDF note',
+  chatItems.some(item => item.name === 'c 笔记.pdf' && item.kind === 'note'), chatItems)
+ok('.markdown synthesizes the same stem name',
+  chatItems.some(item => item.name === 'd 笔记.html' && item.kind === 'html'), chatItems)
+const htmlAndPdf = chatProducts({ items: [{ name: 'e.pdf', kind: 'pdf' }, { name: 'e.html', kind: 'html' }] })
+ok('an HTML file wins over the same stem\'s PDF',
+  htmlAndPdf.length === 1 && htmlAndPdf[0].name === 'e.html' && htmlAndPdf[0].kind === 'html', htmlAndPdf)
+ok('chat targets sort by name and drop duplicate rows',
+  chatItems.map(item => item.name).join('|') === 'a 笔记.html|b 笔记.html|c 笔记.pdf|d 笔记.html', chatItems)
+ok('a missing chat listing is empty', chatProducts(undefined).length === 0, chatProducts(undefined))
+ok('a malformed chat listing is empty',
+  chatProducts({ items: [null, 1, {}, 'x', { name: '' }, { name: '.md' }, { name: 'c.png' }] }).length === 0,
+  chatProducts({ items: [null, 1, {}, 'x', { name: '' }, { name: '.md' }, { name: 'c.png' }] }))
+ok('the pane menu still lists only PDFs',
+  productPdfs(chatListing).map(item => item.name).join('|') === 'a 笔记.pdf|b 笔记.pdf|c 笔记.pdf',
+  productPdfs(chatListing))
 
 /* --------------------------------------------------------- pane start page -- */
 storage.setItem('pdfdesk:page:book:c04', '12')
@@ -359,44 +401,53 @@ ok('the chat entry ignores a missing chapter or key',
   chatOpenActions(null, KEY, readerTab).length === 0
   && chatOpenActions(singleChapter, '', readerTab).length === 0, true)
 
-/* ------------------------------------- the pane strip chat entry (P3) -- */
-// Boss 2026-12-10 12:2x: each pane's strip carries `开始聊天`, which opens the
-// chapter's chat in the *other* pane so the PDF being read stays where it is.
-// The store's one-copy rule decides the rest (a chat the current pane holds is
-// moved out, one already in the other pane is focused).
-const paneChatEntry = (chapter, index) => placeTabActions(chapter, KEY, chatTab, index === 0 ? 1 : 0)
+/* ------------------------------------ the pane `＋` chat row (P3, 12-11) -- */
+// Boss 2026-12-10 12:2x put `开始聊天` on each pane's strip and opened the chat
+// in the *other* pane; boss 2026-12-11 10:2x moved the row into the `＋` menu
+// and made it open the chat in *this* pane, beside the PDF being read, leaving
+// the other pane alone. The store's one-copy rule decides the rest (a chat the
+// other pane holds moves here, one already here is focused).
+const paneChatEntry = (chapter, index) => placeTabActions(chapter, KEY, chatTab, index)
 const leftPaneChat = splitRecord([readerTab], [], 0)
-const fromLeftStrip = applyActions(leftPaneChat, paneChatEntry(leftPaneChat, 0))
-ok('the left strip entry opens the chat in the right pane',
-  fromLeftStrip.panes[0].tabs.every(tab => tab.kind !== 'chat')
-  && fromLeftStrip.panes[1].tabs.some(tab => tab.kind === 'chat')
-  && fromLeftStrip.focus === 1, fromLeftStrip.panes)
+const fromLeftPane = applyActions(leftPaneChat, paneChatEntry(leftPaneChat, 0))
+ok('the left pane\'s chat row keeps the chat beside its PDF',
+  fromLeftPane.panes[0].tabs.map(tab => tab.kind).join('|') === 'reader|chat'
+  && fromLeftPane.panes[0].active === 1
+  && fromLeftPane.panes[1].tabs.length === 0
+  && fromLeftPane.focus === 0, fromLeftPane.panes)
 const rightPaneChat = splitRecord([readerTab], [noteTab], 1)
-const fromRightStrip = applyActions(rightPaneChat, paneChatEntry(rightPaneChat, 1))
-ok('the right strip entry opens the chat in the left pane',
-  fromRightStrip.panes[1].tabs.every(tab => tab.kind !== 'chat')
-  && fromRightStrip.panes[0].tabs.some(tab => tab.kind === 'chat')
-  && fromRightStrip.focus === 0, fromRightStrip.panes)
+const fromRightPane = applyActions(rightPaneChat, paneChatEntry(rightPaneChat, 1))
+ok('the right pane\'s chat row keeps the chat in the right pane',
+  fromRightPane.panes[1].tabs.map(tab => tab.kind).join('|') === 'note|chat'
+  && fromRightPane.panes[1].active === 1
+  && fromRightPane.panes[0].tabs.length === 1
+  && fromRightPane.focus === 1, fromRightPane.panes)
 const targetChat = splitRecord([readerTab], [chatTab], 0)
-const reusedTargetChat = applyActions(targetChat, paneChatEntry(targetChat, 0))
-ok('a chat already in the other pane is focused, not duplicated',
-  reusedTargetChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1
-  && reusedTargetChat.panes[1].active === reusedTargetChat.panes[1].tabs.findIndex(tab => tab.kind === 'chat')
-  && reusedTargetChat.focus === 1, reusedTargetChat.panes[1])
+const movedTargetChat = applyActions(targetChat, paneChatEntry(targetChat, 0))
+ok('a chat the other pane held moves here, not duplicated',
+  movedTargetChat.panes[1].tabs.length === 0
+  && movedTargetChat.panes[0].tabs.filter(tab => tab.kind === 'chat').length === 1
+  && movedTargetChat.panes[0].active === 1
+  && movedTargetChat.focus === 0, movedTargetChat.panes)
 const heldChat = splitRecord([readerTab, chatTab], [noteTab], 0)
-const movedPaneChat = applyActions(heldChat, paneChatEntry(heldChat, 0))
-ok('a chat the current pane still holds moves to the other pane',
-  movedPaneChat.panes[0].tabs.every(tab => tab.kind !== 'chat')
-  && movedPaneChat.panes[1].tabs.filter(tab => tab.kind === 'chat').length === 1, movedPaneChat.panes)
+const hereChat = applyActions(heldChat, paneChatEntry(heldChat, 0))
+ok('a chat this pane already holds is focused, not duplicated',
+  hereChat.panes[0].tabs.length === 2 && hereChat.panes[0].active === 1
+  && hereChat.panes[1].tabs.length === 1, hereChat.panes)
 
 const stripStart = splitText.indexOf('function PaneTabStrip(')
 const stripText = stripStart < 0 ? '' : splitText.slice(stripStart, splitText.indexOf('function SplitPane(', stripStart))
 ok('a pane strip offers the add button and no separate start-chat button',
   /md-pane-add-wrap/u.test(stripText) && !/chatStart/u.test(stripText)
   && !/h\(KitButton/u.test(stripText), stripText.slice(0, 300))
-ok('the split starts the chat in the other pane',
-  /const other = index === 0 \? 1 : 0/u.test(splitText)
-  && /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, other\)/u.test(splitText), splitText.slice(0, 300))
+const startChatAt = splitText.indexOf('const startChat = useCallback(')
+const startChatEnd = splitText.indexOf('}, [chapter, key, props.bookId, props.code, props.title])', startChatAt)
+const startChatSource = startChatAt < 0 || startChatEnd < 0
+  ? ''
+  : splitText.slice(startChatAt, startChatEnd)
+ok('the split starts the chat in the pane whose menu was used',
+  /placeTabActions\(chapter, key, \{ kind: 'chat', name: 'chat' \}, index\)/u.test(startChatSource)
+  && !/index === 0 \? 1 : 0/u.test(startChatSource), startChatSource)
 ok('both panes wire the start-chat action',
   (splitText.match(/onStartChat: startChat/gu) ?? []).length === 2,
   (splitText.match(/onStartChat: startChat/gu) ?? []).length)
