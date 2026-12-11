@@ -2482,6 +2482,16 @@
 - 风险/未覆盖：复查取档口径（首次 1 天，序列 1/3/7/30/30）待确认；「无提示抽查后真删」与块级剪枝未实现（`prune.blockId` 形状保留）；卡 2000/块 200/prune 5000 上限；无路由/UI/卡片生成/HTML 投影。
 - **CHANGELOG 草稿**：内部准备：一章的定理、定义、例、习题、答疑与导读卡片现在能按「地址」收进同一本笔记；笔记有「全程 / 精品」两个视图，精品会隐藏你剪掉的内容，复习按 1、3、7、30 天提醒（暂无可视入口）。
 
+## T-20261211-18 · P4c：客户端「当前节/定理」地址 chip 与跳页
+
+- 用户可感知：100% 顶栏页码盒旁、右栏/分栏顶栏新增只读「当前节/定理」chip；点开按页列出本章的节、定理、定义、引理、推论、命题、例、习题，当前行打勾，点一行跳到该页；没有章节文本（未提取/扫描件未 OCR）或产物 PDF 时 chip 隐藏、不占位、不报错。
+- 入口：新增 `src/client/features/reader/address.js`（`readChapterSource`、`addressAtPage`、`addressLabel`、`sourceMenuRows`、`AddressChip`）；`reader/reader.js`（页码盒后，origin=`reader`）与 `reader/side.js`（右栏/分栏，origin=`side`）挂载；`shared/locale.js` 新增 10 个键 ×2（`addressChip/addressMenu` + kind 标签）。
+- 行为：GET `/pdfdesk/chapter-source`；404 `no-chapter-text`/任意错误静默 null；内存 LRU 32（按 `book|code`，失败不缓存）；无 localStorage。跳页只用既有入口：100% 走 `onPage`→`setChapterPage(...,'reader')`，右栏 `setChapterPage(...,'side')`，分栏 pane 用既有 `goPage`（pane 自持页状态，不新增第三套）。菜单 body portal、外部 pointerdown/Escape/scroll/resize 关闭、当前行勾选。
+- 契约：无新路由/存储键/页状态；只读复用 P4b；arch `zh 1517→1527 / en 1515→1525 / endpoints 97→98`（客户端 `request('GET','chapter-source')`）、routes 116 不变；theme 未改。
+- 验证：`address` **62**、`chapter-source` 117、`chapter-source-route` 33、`chapter-prefix` 48、`reader-note` 16、`reader-presence` 17、`side-jump` 14、`panes-render` 7、`split-role` 8、`workspace-split` 205、`workspace-pane-chapters` 66、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` **2,046,410 B（1998.4 KB）**，`client-build` 16 → 0；arch 已 `--write`。
+- 风险/未覆盖：`thm` 同时承载定理/命题，菜单统一显示「定理」；译文 PDF 页数与源不同，chip 仍按源页（产物 PDF 不显示）；缓存无 TTL，同会话 OCR/文本更新需重载；地址只到定理层（proof/step 不列）；未真机手测。
+- **CHANGELOG 草稿**：阅读器顶栏与分栏预览新增「当前节/定理」地址 chip：自动标出所在节/定理，点开可按页跳转本章的节、定理、定义、例与习题；没有章节文本的扫描件不显示，不新增存储或页状态，不影响翻页。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

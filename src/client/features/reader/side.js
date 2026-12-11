@@ -16,6 +16,7 @@ import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQue
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { injectQuestionLine } from '../questions/inject.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
+import { AddressChip } from './address.js'
 import { DiagPanel, FallbackMenu, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
@@ -2459,6 +2460,24 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 // mark predates the crop feature, and the model still needs to see
                 // the framed region.
                 void announceQuestionImage(found)
+              },
+            }),
+            h(AddressChip, {
+              bookId,
+              code,
+              page,
+              origin: 'side',
+              // A produced PDF draws its own pagination; the chapter source's
+              // pages name nothing there. A pane is the exception to the
+              // chapter's page: it owns its own page, so its jump uses the
+              // pane's existing writer instead of publishing the chapter's.
+              enabled: paneName === '',
+              onJump: row => {
+                if (paneMode) {
+                  goPage(row.page)
+                  return
+                }
+                setChapterPage(bookId, code, 'side', row.page)
               },
             }),
             groupBox('readerSectionRead'),

@@ -18,6 +18,7 @@ import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
+import { AddressChip } from './address.js'
 import { DiagPanel, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
@@ -3020,6 +3021,20 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 onClick: nextPage,
               }, '›')
             ),
+            h(AddressChip, {
+              bookId: reader.bookId,
+              code: reader.code,
+              page: reader.page,
+              origin: 'reader',
+              // A produced PDF has its own pagination; the chapter source's
+              // page numbers would name the wrong section there. Until the PDF
+              // is ready its page count is unknown, and the page box's writer
+              // would clamp a jump to page 1.
+              enabled: reader.name === '' && reader.phase === 'ready',
+              // The page box's writer: it records reading history and lands the
+              // page, then calls setChapterPage(…, 'reader') in panel.js.
+              onJump: row => props.onPage(row.page),
+            }),
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
