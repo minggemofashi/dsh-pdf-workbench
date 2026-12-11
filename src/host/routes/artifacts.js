@@ -23,11 +23,12 @@ import { traceAndRecord } from '../trace-products.js'
 const HTML_META_FORMAT = 1
 
 /** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 3
+const HTML_RENDERER_VERSION = 4
 
 /**
  * The served document is self-contained: no network, inline styles, inline
- * fonts as data URLs, and the one fixed print helper.
+ * fonts as data URLs, the one fixed print helper and the one fixed bridge
+ * script (this page is opened in an iframe; the print page is not).
  */
 const HTML_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'"
 
@@ -176,6 +177,9 @@ export function createArtifactRoutes(context) {
         assetDir: dir,
         inlineFonts: true,
         headingAnchors,
+        // This document lives in the split pane's iframe: the fixed bridge lets
+        // a card/section click reach the parent, which places the counterpart.
+        bridge: true,
       })
       return { ok: true, html, source: identity }
     }

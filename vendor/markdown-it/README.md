@@ -33,8 +33,10 @@ markdownit({ html: false, linkify: false, typographer: false })
 ```
 
 `html: false` 是关键：笔记里的原始 HTML 一律转义，产物不能注入 `<script>`、
-事件属性或外部 iframe。`src/host/html-render.js` 只额外放一个**固定**的打印脚本
-（`beforeprint` 展开折叠、`afterprint` 还原）。
+事件属性或外部 iframe。`src/host/html-render.js` 只额外放两段**固定**脚本：
+打印脚本（`beforeprint` 展开折叠、`afterprint` 还原）总是在；iframe 桥脚本只在
+`bridge: true` 的笔记/习题文档里出现（打印页不带），只做 `#addr-…` 点击上报与
+父级聚焦滚动。`fragment` 输出不带任何 script。
 
 ## 更新步骤
 

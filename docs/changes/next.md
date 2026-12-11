@@ -2762,6 +2762,23 @@
 - 风险/未覆盖：本机无成功样本（成功路径只有 fixtures）；预检 409（need-prefix/no-text/busy）在登记任务前返回、不写日志，tuner 看不到；日志不含 source ids/校验器版本，`bad-cards` 复验只能对当前 source + 当前 tolerant 契约；`accepted` 对 absorb 记的是 qa 块数而非写回卡数；日志 30 分钟 TTL 是内存任务状态（文件持久）；output 被截断保存时重解析会跳过并标 capped。
 - **CHANGELOG 草稿**：无用户可见变化（新增开发用离线日志分析器）。
 
+## T-20261211-46 · N6b-3 Host 半段：笔记/习题 HTML 注入固定桥脚本（消息协议 + gated）
+
+- 用户可感知：笔记页与习题 HTML 现在能「点一下就把对照页叫出来」——点笔记卡标题、习题的 `##` 题节、或页内 `#addr-…` 链接，页面会把该地址报给所在分栏；父级再决定把对照文档放到另一栏并滚到那张卡/那道题。直接双击打开这些 `.html`（不在 iframe 里）时行为完全不变；打印页仍然只有打印脚本，没有任何桥。
+- 入口：`src/host/html-render.js`（新增 `BRIDGE_TYPE_OPEN`/`BRIDGE_TYPE_FOCUS`/`BRIDGE_ADDRESS_PATTERN` 与固定 `BRIDGE_SCRIPT`；`documentHtml(title, body, mathCss, { bridge })` 追加可选第 4 参、打印脚本后再输出桥脚本；`renderMarkdownHtml({ bridge })` 透传，`renderMarkdownFragment` 仍不带任何 script）；`src/host/routes/artifacts.js`（`artifact-html` 渲染传 `bridge: true`；`HTML_RENDERER_VERSION` 3→4）；`src/host/routes/notes.js`（`note-preview` 与 `note-html` 传 `bridge: true`）；`vendor/markdown-it/README.md`（安全口径改为「打印脚本 + gated 桥脚本、fragment 无 script」）。
+- 协议：页面 → 父级 `{ type: 'pdfdesk:open-address', address }`；父级 → 页面 `{ type: 'pdfdesk:focus-address', address }`。地址只接受 P4 形状 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$`，收发两端各自校验；点击目标 = `h2[data-pdfdesk-address]`、`summary.pdfdesk-co-title`、`.pdfdesk-co-title`、`a[href^="#addr-"]`（`#addr-` 链接优先取 href 的地址，其余取最近的 `[data-pdfdesk-address]`）。`window.parent === window` 直接 return；不自动发 ready；页内 `#addr-…` 保持默认跳转（不 `preventDefault`）；聚焦消息只做 `getElementById('addr-'+address)?.scrollIntoView({ block: 'start' })`。
+- 原因：N6b-3 的 Host 半段（spec §3.4 / §4 N6b-3）；N6b-1/2 只给了锚点，页面还没有把点击送出去、也没有接住父级定位的手段。
+- 契约：无新路由/locale/存储键/事件；`/pdfdesk/note-preview`、`/pdfdesk/note-html`、`/pdfdesk/artifact-html` 的响应形状、CSP（`script-src 'unsafe-inline'` 本就覆盖两段脚本）、16MB 上限、no-store 均不变；`print-page`（`src/host/print.js`、`routes/chapter.js`）未改、默认不带 bridge；`HTML_RENDERER_VERSION` 3→4 让旧生成 html 首次打开重渲一次（用户手写、无 sidecar 的 `.html` 仍原样返回、不注入桥）；`client.js` 未改、未 build。
+- 验证：`node test\html-render.test.mjs` → 0（**137**，原 117：+脚本门控/固定内容/无危险 sink/fake DOM 点击与聚焦/print-page 无桥）；`node test\artifact-html.test.mjs` → 0（**69**，原 66；renderer fixture 3→4、旧版 3 重渲、生成页带桥、用户手写页不带桥、print-page 无桥）；`node test\note-html.test.mjs` → 0（**46**，原 44）；`node test\note-preview.test.mjs` → 0（**32**，原 31）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）；`node scripts\arch-snapshot.mjs` → 0（120/1596/1594/50/99 零 diff）；`node --check` client.js、index.js、`src/host/*.js`、`src/host/routes/*.js`、4 个改动测试 → 全 0。
+- 风险/未覆盖：
+  - **srcdoc 继承宿主 CSP**：笔记面是 `srcDoc`（`features/notes/view.js` 的 `NoteViewFrame`，`sandbox="allow-scripts allow-modals"`），按 CSP 规范继承嵌入页策略；实测当前 DSH Web 外壳响应头为 `script-src 'self' 'unsafe-inline'`，故内联桥应可执行；但同一头 `default-src 'none'` 且无 `img-src`，srcdoc 里 `data:` 笔记图会被拦（**既有问题，与本片无关**），客户端那片真机验证时要分清。
+  - **旧 html 重渲**：renderer bump 后旧 `.html` 首次打开会重写为带桥版本（`.html.meta.json` 同步）；用户手写/无 sidecar 的页面保持原样；macOS/Windows 只读库或写失败仍是原有 500 路径。
+  - **iframe 卸载/重载丢 focus**：桥不发 ready，父级必须在 `onLoad` 后自己发 `focus-address`；帧被替换/切 tab 后消息会被丢弃，需客户端在装载时重发。
+  - **父级校验尚未实现**：本片只做页面端。客户端片必须校验 `event.source === frame.contentWindow`、`type`、地址形状与「本章 source 已知地址」，且目标 tab 未打开时 no-op、不自动新建（spec D3）。
+  - 未真机、未重启 DSH、未 build client；桥的行为用 fake DOM（`vm` + 最小 `closest`）覆盖，未跑真实浏览器。
+- 回退：单个 commit 整体 `git revert`；两处 `bridge: true` 与 `HTML_RENDERER_VERSION` 一并回退后旧页面照常服务。
+- **CHANGELOG 草稿**：笔记页和习题 HTML 里点卡片标题、题目小节或 `#addr-…` 链接，会把对照文档调到另一栏并定位到对应卡片/题目；直接打开这些 HTML 或用打印页时没有任何脚本变化。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

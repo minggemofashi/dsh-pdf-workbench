@@ -35,7 +35,8 @@ const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 /**
  * The note documents (live preview and the saved `note-html` view) are
  * self-contained exactly like `artifact-html`: no network, inline styles,
- * inline fonts as data URLs, one fixed print helper.
+ * inline fonts as data URLs, the one fixed print helper and the one fixed
+ * bridge script (both note pages are shown in the pane's iframe).
  */
 const NOTE_PREVIEW_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'"
 
@@ -766,7 +767,7 @@ export function createNoteRoutes(context) {
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
-          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记`, callouts })
+          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记`, callouts, bridge: true })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxPreviewHtml) {
             fail(response, 413, 'too-large', '笔记预览超过 16MB，请减少卡片后再试')
@@ -810,7 +811,7 @@ export function createNoteRoutes(context) {
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
-          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记`, callouts })
+          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记`, callouts, bridge: true })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxNoteHtml) {
             fail(response, 413, 'too-large', '笔记页面超过 16MB，请减少卡片后再试')

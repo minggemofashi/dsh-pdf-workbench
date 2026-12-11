@@ -225,6 +225,10 @@ async function noteHtml(harness, input = {}) {
     full.headers['content-security-policy']
     === "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'",
     full.headers['content-security-policy'])
+  ok('the note page ships the fixed bridge next to the print helper',
+    (full.text.match(/<script>/gu) ?? []).length === 2
+    && (full.text.match(/<script>/gu) ?? []).length === (full.text.match(/<\/script>/gu) ?? []).length
+    && full.text.includes("'pdfdesk:open-address'") && full.text.includes("'pdfdesk:focus-address'"))
   ok('the body is bytes with a matching content-length',
     Number(full.headers['content-length']) === full.bytes.length, {
       header: full.headers['content-length'],
@@ -285,6 +289,8 @@ async function noteHtml(harness, input = {}) {
   ok('the empty notebook renders the fixed empty state',
     empty.text.includes('本章还没有笔记卡片') && empty.text.includes('<!doctype html'), empty.text?.slice(0, 300))
   ok('the empty notebook has no card anchors', !empty.text.includes('id="addr-'))
+  ok('even the empty note page keeps the fixed bridge',
+    (empty.text.match(/<script>/gu) ?? []).length === 2 && empty.text.includes("'pdfdesk:focus-address'"))
   ok('the empty state is the same on both views', (await noteHtml(harness, {
     query: '?book=book1&code=c02&view=polished',
   })).bytes.equals(empty.bytes))

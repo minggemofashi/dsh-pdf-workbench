@@ -28,8 +28,12 @@
  *     stable slugs (a repeated title gets `-2`, `-3`, …) and heading anchors.
  *     `[文字](#id)` jumps inside the note; a missing id degrades to plain text.
  *
- * Everything that leaves this module is escaped or generated here; the only
- * `<script>` in the document is the fixed print helper below.
+ * Everything that leaves this module is escaped or generated here. A complete
+ * document carries at most two fixed scripts: the print helper below, and — only
+ * when the caller asks with `bridge: true` (the note and artifact pages, never
+ * the print page) — the iframe bridge that reports an `#addr-…` click to the
+ * parent pane and scrolls to one on request. The fragment renderer ships no
+ * script at all.
  *
  * @module dsh-pdf-workbench/html-render
  */
@@ -86,6 +90,75 @@ const PRINT_SCRIPT = `(function () {
   }
   window.addEventListener('beforeprint', openAll);
   window.addEventListener('afterprint', closeRestored);
+})();
+`
+
+/* ------------------------------------------------------------------------- *
+ * iframe bridge (N6b-3)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The bridge message a page sends when a card/section is clicked; the parent
+ * pane decides which document (if any) to bring forward for that address.
+ */
+const BRIDGE_TYPE_OPEN = 'pdfdesk:open-address'
+
+/** The bridge message the parent sends back to scroll one card/section into view. */
+const BRIDGE_TYPE_FOCUS = 'pdfdesk:focus-address'
+
+/** The only addresses the bridge may carry; the P4 rule `isNoteAddress` also uses. */
+const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
+
+/**
+ * The fixed iframe bridge, shipped only in the note/artifact documents.
+ *
+ * It is the page half of the N6b link contract; nothing here is derived from
+ * the Markdown, so the same text is sent in every document that asks for it:
+ *
+ *   - Outside an iframe (`window.parent === window`) it does nothing, so a
+ *     document opened directly in a browser tab behaves exactly as before.
+ *   - A click on a section heading, a card title (plain or `<summary>`), or an
+ *     `#addr-…` link reports `{ type: 'pdfdesk:open-address', address }` to the
+ *     parent. An in-page `#addr-…` link keeps its default jump: the bridge does
+ *     not call `preventDefault`.
+ *   - `{ type: 'pdfdesk:focus-address', address }` from the parent scrolls to
+ *     `id="addr-<address>"` when that anchor is on this page, and is ignored
+ *     otherwise.
+ *
+ * The address is always re-validated before it is sent or used. The script has
+ * no network request, no `eval`, no `innerHTML` and no storage access, and it
+ * never sends a "ready" message: the parent pings on load.
+ */
+const BRIDGE_SCRIPT = `(function () {
+  if (window.parent === window) return;
+  var ADDRESS = /${BRIDGE_ADDRESS_PATTERN}/;
+  var OPEN_TYPE = '${BRIDGE_TYPE_OPEN}';
+  var FOCUS_TYPE = '${BRIDGE_TYPE_FOCUS}';
+  var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
+  function isAddress(value) {
+    return typeof value === 'string' && value !== '' && ADDRESS.test(value);
+  }
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (target === null || typeof target.closest !== 'function') return;
+    if (target.closest(CLICKABLE) === null) return;
+    var link = target.closest('a[href^="#addr-"]');
+    var card = target.closest('[data-pdfdesk-address]');
+    var address = link === null ? '' : String(link.getAttribute('href') || '').slice(6);
+    if (address === '' && card !== null) address = String(card.getAttribute('data-pdfdesk-address') || '');
+    if (!isAddress(address)) return;
+    window.parent.postMessage({ type: OPEN_TYPE, address: address }, '*');
+  });
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (data === null || typeof data !== 'object') return;
+    if (data.type !== FOCUS_TYPE) return;
+    var address = data.address;
+    if (!isAddress(address)) return;
+    var node = document.getElementById('addr-' + address);
+    if (node === null || typeof node.scrollIntoView !== 'function') return;
+    node.scrollIntoView({ block: 'start' });
+  });
 })();
 `
 
@@ -1663,10 +1736,13 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
  * @param {string} title - document title.
  * @param {string} body - rendered body HTML (TOC included).
  * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
+ * @param {{ bridge?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; every other caller (notably the print page) keeps the single print script.
  * @returns {string} a complete HTML document.
  */
-function documentHtml(title, body, mathCss) {
+function documentHtml(title, body, mathCss, options = {}) {
   const safeTitle = escapeHtml(title)
+  const scripts = `<script>\n${PRINT_SCRIPT}</script>\n`
+    + (options.bridge === true ? `<script>\n${BRIDGE_SCRIPT}</script>\n` : '')
   return `<!doctype html>
 <html lang="zh">
 <head>
@@ -1683,9 +1759,7 @@ ${mathCss}
 <article class="pdfdesk-doc">
 ${body}
 </article>
-<script>
-${PRINT_SCRIPT}</script>
-</body>
+${scripts}</body>
 </html>
 `
 }
@@ -1709,6 +1783,9 @@ ${PRINT_SCRIPT}</script>
  * skipped), and the matching `<h2>` gets an empty `<a id="addr-<address>">`
  * before it plus `data-pdfdesk-address`. Missing, out-of-range and invalid
  * entries are dropped one at a time; without the option the body is unchanged.
+ *
+ * The fragment never carries a script: the fixed print helper and the optional
+ * iframe bridge belong to the complete document (`renderMarkdownHtml`).
  * @param {string} markdown - the artifact's text.
  * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }> }} [options] - image base directory, note-card anchors and exercise heading anchors.
@@ -1759,14 +1836,17 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  * Render one Markdown artifact to a self-contained HTML document.
  *
  * No network is used or referenced: the parser and KaTeX come from `vendor/`,
- * images must be local (and are inlined), and the only script is the fixed
- * print helper. A missing/oversized/unreadable image degrades to its alt text
- * plus one line of explanation instead of a broken `<img>`.
+ * images must be local (and are inlined), and the scripts are the fixed print
+ * helper plus — only when `bridge` is set — the fixed iframe bridge. The print
+ * page never sets `bridge`, so its document keeps the single print script. A
+ * missing/oversized/unreadable image degrades to its alt text plus one line of
+ * explanation instead of a broken `<img>`.
  *
  * @param {string} markdown - the artifact's Markdown text.
  * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
  *   callouts?: Array<{ address: string, anchorId: boolean }>,
- *   headingAnchors?: Array<{ headingIndex: number, address: string }> }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors and exercise heading anchors.
+ *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
+ *   bridge?: boolean }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors and whether to ship the fixed iframe bridge.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -1780,5 +1860,5 @@ export async function renderMarkdownHtml(markdown, options = {}) {
   const mathCss = hasMath
     ? await katexStylesheet(fragment.body, options.inlineFonts !== false)
     : ''
-  return documentHtml(title, fragment.body, mathCss)
+  return documentHtml(title, fragment.body, mathCss, { bridge: options.bridge === true })
 }

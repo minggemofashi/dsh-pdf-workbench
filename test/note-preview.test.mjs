@@ -213,6 +213,10 @@ async function preview(harness, method = 'POST', body) {
     response.headers['content-security-policy']
     === "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'",
     response.headers['content-security-policy'])
+  ok('the preview ships the fixed bridge next to the print helper',
+    (response.text.match(/<script>/gu) ?? []).length === 2
+    && (response.text.match(/<\/script>/gu) ?? []).length === 2
+    && response.text.includes("'pdfdesk:open-address'") && response.text.includes("'pdfdesk:focus-address'"))
   ok('the body is served as bytes with a matching content-length',
     Number(response.headers['content-length']) === response.bytes.length, {
       header: response.headers['content-length'],

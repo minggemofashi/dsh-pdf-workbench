@@ -138,12 +138,16 @@ try {
     && first.body.equals(await readFile(join(chapterDir, '笔记.html'))))
   ok('the generated document references no network resource',
     !/(?:src|url\()https?:/u.test(first.body.toString('utf8')))
+  ok('the generated document ships the fixed iframe bridge next to the print helper',
+    (first.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
+    && first.body.toString('utf8').includes("'pdfdesk:open-address'")
+    && first.body.toString('utf8').includes("'pdfdesk:focus-address'"))
 
   const metaPath = join(chapterDir, '笔记.html.meta.json')
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 3 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 4 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -195,9 +199,9 @@ try {
   /* -------------------------------------------------- renderer version -- */
   // A sidecar from an older renderer still proves the page is ours, so the
   // document is rendered again with the current renderer instead of being
-  // served as-is (the Markdown did not move at all here). Version 2 is the
-  // renderer before exercise address anchors (N6b-2b), so this also pins the
-  // deliberate bump that re-renders every old document.
+  // served as-is (the Markdown did not move at all here). Version 3 is the
+  // renderer before the iframe bridge (N6b-3), so this also pins the deliberate
+  // bump that re-renders every old document.
   const legacyMd = join(chapterDir, '旧版.md')
   await writeFile(legacyMd, '# 旧版\n\n新版渲染器生成的内容。\n', 'utf8')
   const legacyInfo = await stat(legacyMd)
@@ -205,7 +209,7 @@ try {
   await writeFile(join(chapterDir, '旧版.html.meta.json'), `${JSON.stringify({
     format: 1,
     source: { size: legacyInfo.size, mtimeMs: Math.round(legacyInfo.mtimeMs) },
-    renderer: 2,
+    renderer: 3,
     generatedAt: 1,
   }, null, 2)}\n`, 'utf8')
   const upgraded = await requestHtml({ name: '旧版.md' })
@@ -216,8 +220,11 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-    upgradedMeta.renderer === 3 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 4 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
+  ok('the re-rendered document ships the current scripts',
+    (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
+    && upgraded.body.toString('utf8').includes("'pdfdesk:open-address'"))
 
   /* ------------------------------------------------- .markdown fallback -- */
   // The product whitelist and print-page both know `.markdown`; the document
@@ -310,7 +317,7 @@ try {
     anchoredExerciseText.includes('<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-    anchoredExerciseMeta.renderer === 3)
+    anchoredExerciseMeta.renderer === 4)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)
@@ -318,7 +325,7 @@ try {
   ok('editing the Markdown invalidates the sidecar and renders no anchors',
     staleExercise.status === 200
     && !staleExercise.body.toString('utf8').includes('addr-thm-exr-')
-    && !staleExercise.body.toString('utf8').includes('data-pdfdesk-address'),
+    && !staleExercise.body.toString('utf8').includes('data-pdfdesk-address='),
     { status: staleExercise.status })
 
   await writeExerciseSidecar()
@@ -349,7 +356,7 @@ try {
     const text = response.body.toString('utf8')
     ok(`${label} renders 200 without anchors`,
       response.status === 200 && text.includes('1. 第一题')
-      && !text.includes('addr-thm-exr-') && !text.includes('data-pdfdesk-address'),
+      && !text.includes('addr-thm-exr-') && !text.includes('data-pdfdesk-address='),
       { status: response.status })
   }
 
@@ -388,11 +395,16 @@ try {
     && !exercisePrinted.html.includes('addr-thm-exr-')
     && !exercisePrinted.html.includes('data-pdfdesk-address'),
     { status: exercisePrintResponse.status })
+  ok('print-page never ships the bridge script',
+    (exercisePrinted.html.match(/<script>/gu) ?? []).length === 1
+    && !exercisePrinted.html.includes('pdfdesk:open-address'),
+    { scripts: (exercisePrinted.html.match(/<script>/gu) ?? []).length })
 
   /* ------------------------------------------------------------- user files -- */
   const handmade = await requestHtml({ name: '手工.html' })
   ok('a .html without a sidecar is served untouched',
-    handmade.status === 200 && handmade.body.toString('utf8').includes('用户自己的页面'))
+    handmade.status === 200 && handmade.body.toString('utf8').includes('用户自己的页面')
+    && !handmade.body.toString('utf8').includes('pdfdesk:open-address'))
   ok('the route never writes a sidecar for a user file',
     !existsSync(join(chapterDir, '手工.html.meta.json')))
 

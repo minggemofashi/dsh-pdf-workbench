@@ -14,6 +14,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
 
 import { markdownToHtml, printPageHtml } from '../src/host/print.js'
 import { renderMarkdownFragment, renderMarkdownHtml } from '../src/host/html-render.js'
@@ -37,6 +38,118 @@ function article(html) {
   const end = html.indexOf('</article>')
   if (start < 0 || end < 0) return ''
   return html.slice(start + '<article class="pdfdesk-doc">'.length, end)
+}
+
+/**
+ * The text of the last `<script>` block of a document: the bridge when the
+ * document was rendered with `bridge: true`, the print helper otherwise.
+ * @param {string} html - complete document.
+ * @returns {string} the script body.
+ */
+function lastScriptOf(html) {
+  const open = html.lastIndexOf('<script>')
+  const close = html.lastIndexOf('</script>')
+  return open < 0 || close < open ? '' : html.slice(open + '<script>'.length, close)
+}
+
+/**
+ * Whether one fake element matches one simple selector. Only the shapes the
+ * fixed bridge uses are understood (`tag`, `.class`, `[attr]`, `[attr="v"]`,
+ * `[attr^="v"]`), which is exactly what its click path asks for.
+ * @param {object} node - fake element.
+ * @param {string} rule - one selector from a comma list.
+ * @returns {boolean} whether it matches.
+ */
+function fakeMatches(node, rule) {
+  const valued = /\[([A-Za-z-]+)(\^?)=\s*"([^"]*)"\]/u.exec(rule)
+  const present = valued === null ? /\[([A-Za-z-]+)\]/u.exec(rule) : null
+  const rest = rule.replace(valued !== null ? valued[0] : present !== null ? present[0] : '', '')
+  const tag = (/^[a-z0-9]+/u.exec(rest) ?? [''])[0]
+  if (tag !== '' && node.tag !== tag) return false
+  for (const match of rest.matchAll(/\.([A-Za-z0-9_-]+)/gu)) {
+    if (!String(node.attrs.class ?? '').split(/\s+/u).includes(match[1])) return false
+  }
+  if (valued !== null) {
+    const value = node.attrs[valued[1]]
+    if (value === undefined) return false
+    return valued[2] === '^' ? String(value).startsWith(valued[3]) : String(value) === valued[3]
+  }
+  if (present !== null) return node.attrs[present[1]] !== undefined
+  return true
+}
+
+/**
+ * A minimal element for the bridge harness, with a `closest` that walks parents
+ * the way a browser does and records `scrollIntoView`.
+ * @param {{ tag: string, attrs?: object, parent?: object | null }} input - element shape.
+ * @returns {object} the fake element.
+ */
+function fakeElement({ tag, attrs = {}, parent = null }) {
+  const node = {
+    tag,
+    attrs,
+    parent,
+    scrolled: null,
+    getAttribute(name) {
+      const value = node.attrs[name]
+      return value === undefined ? null : String(value)
+    },
+    closest(selector) {
+      let cursor = node
+      while (cursor !== null && cursor !== undefined) {
+        if (selector.split(',').some(rule => fakeMatches(cursor, rule.trim()))) return cursor
+        cursor = cursor.parent
+      }
+      return null
+    },
+    scrollIntoView(options) {
+      node.scrolled = options
+    },
+  }
+  return node
+}
+
+/**
+ * Run one fixed bridge script against the fake DOM it meets in the pane.
+ *
+ * The script is the exact text the renderer shipped, so this covers the click
+ * reporting, the focus scroll and the "not in an iframe" early return instead of
+ * trusting a substring of the HTML.
+ * @param {string} script - the bridge body from the document.
+ * @param {{ inIframe?: boolean, anchors?: Map<string, object> }} [setup] - whether `window.parent` differs and which ids exist.
+ * @returns {object} the harness: posted messages, listeners and the two dispatchers.
+ */
+function bridgeHarness(script, setup = {}) {
+  const byId = setup.anchors ?? new Map()
+  const posted = []
+  const listeners = { click: [], message: [] }
+  const parent = { postMessage(message) { posted.push(message) } }
+  const windowObject = {
+    parent: parent,
+    addEventListener(type, handler) {
+      if (Array.isArray(listeners[type])) listeners[type].push(handler)
+    },
+  }
+  if (setup.inIframe === false) windowObject.parent = windowObject
+  const documentObject = {
+    addEventListener(type, handler) {
+      if (Array.isArray(listeners[type])) listeners[type].push(handler)
+    },
+    getElementById(id) {
+      return byId.get(id) ?? null
+    },
+  }
+  vm.runInNewContext(script, { window: windowObject, document: documentObject })
+  return {
+    posted,
+    listeners,
+    click(target) {
+      for (const handler of listeners.click) handler({ target })
+    },
+    message(data) {
+      for (const handler of listeners.message) handler({ data })
+    },
+  }
 }
 
 /** One 1×1 PNG, enough for the data-URL path. */
@@ -416,6 +529,9 @@ try {
   ok('printPageHtml renders the self-contained document', printed.includes('<!doctype html>')
     && printed.includes('<h1 id="新标题">新标题</h1>') && printed.includes('class="katex"')
     && !printed.includes('cdn.jsdelivr'))
+  ok('printPageHtml is gated off the bridge: one print script, no protocol',
+    (printed.match(/<script>/gu) ?? []).length === 1
+    && !printed.includes('pdfdesk:open-address') && !printed.includes('pdfdesk:focus-address'))
 
   const fragment = await renderMarkdownFragment('## 一\n\n## 一\n\ntext')
   ok('fragment API returns the body and de-duplicated anchors', fragment.body.includes('<h2 id="一">')
@@ -604,6 +720,115 @@ try {
   ok('heading anchors add no second script',
     (headingAnchorHtml.match(/<script>/gu) ?? []).length === 1)
 
+  // ---- iframe bridge (N6b-3) ----------------------------------------------
+  // The bridge is the page half of the cross-document link: a card/section click
+  // reports an address to the parent pane, and a focus message from the parent
+  // scrolls to that card. It is gated — only a caller that asks for
+  // `bridge: true` (the note and artifact pages) gets it, so the print page
+  // keeps its single print script. The script is fixed text: these checks read
+  // it out of the document and run it in a tiny fake DOM.
+  const bridgeMarkdown = [
+    '# 桥',
+    '',
+    '> [!说明] 卡片甲',
+    '> 甲正文',
+    '',
+    '## 1. 第一题',
+    '',
+    '**题.** 求 $x$。',
+  ].join('\n')
+  const bridgedHtml = await renderMarkdownHtml(bridgeMarkdown, {
+    title: '桥',
+    callouts: [{ address: 's-1', anchorId: true }],
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+  })
+  const bridgeScript = lastScriptOf(bridgedHtml)
+  ok('bridge:true ships the print helper and the fixed bridge as the only two scripts',
+    (bridgedHtml.match(/<script>/gu) ?? []).length === 2
+    && (bridgedHtml.match(/<\/script>/gu) ?? []).length === 2
+    && bridgedHtml.indexOf("addEventListener('beforeprint'") < bridgedHtml.indexOf("'pdfdesk:open-address'"))
+  ok('without bridge the document keeps its single print script',
+    (html.match(/<script>/gu) ?? []).length === 1
+    && !html.includes('pdfdesk:open-address') && !html.includes('pdfdesk:focus-address'))
+  ok('the bridge is the same fixed text in every document that asks for it',
+    bridgeScript === lastScriptOf(await renderMarkdownHtml('## 别的\n\n正文', { title: '别的', bridge: true })))
+  ok('the bridge declares the one message protocol and the P4 address rule',
+    bridgeScript.includes("'pdfdesk:open-address'") && bridgeScript.includes("'pdfdesk:focus-address'")
+    && bridgeScript.includes('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/')
+    && bridgeScript.includes('window.parent.postMessage') && bridgeScript.includes('scrollIntoView'))
+  ok('the bridge carries no eval, storage, outer URL or HTML sink',
+    !/\beval\b|localStorage|sessionStorage|document\.cookie|innerHTML|https?:|fetch\(|XMLHttpRequest|import\(/u
+      .test(bridgeScript), bridgeScript)
+  ok('the bridge leaves the default same-document jump alone',
+    !bridgeScript.includes('preventDefault'))
+  ok('the bridge does not change the anchors the body already renders',
+    article(bridgedHtml).includes('id="addr-s-1"')
+    && article(bridgedHtml).includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
+  const bridgedFragment = await renderMarkdownFragment(bridgeMarkdown, { bridge: true })
+  ok('the fragment never ships a script, even when bridge is passed',
+    !bridgedFragment.body.includes('<script') && !bridgedFragment.body.includes('pdfdesk:'))
+
+  {
+    const cardBody = fakeElement({ tag: 'p' })
+    const card = fakeElement({
+      tag: 'div',
+      attrs: { class: 'pdfdesk-co pdfdesk-co--remark', id: 'addr-s-1', 'data-pdfdesk-address': 's-1' },
+    })
+    cardBody.parent = card
+    const cardTitle = fakeElement({ tag: 'p', attrs: { class: 'pdfdesk-co-title' }, parent: card })
+    const cardSummary = fakeElement({ tag: 'summary', attrs: { class: 'pdfdesk-co-title' }, parent: card })
+    const linkToOther = fakeElement({ tag: 'a', attrs: { href: '#addr-s-2' }, parent: cardBody })
+    const plainText = fakeElement({ tag: 'p', parent: null })
+    const heading = fakeElement({ tag: 'h2', attrs: { 'data-pdfdesk-address': 'thm-exr-1' } })
+    const badHeading = fakeElement({ tag: 'h2', attrs: { 'data-pdfdesk-address': '坏 地址' } })
+    const emptyLink = fakeElement({ tag: 'a', attrs: { href: '#addr-' }, parent: null })
+    const harness = bridgeHarness(bridgeScript, {
+      anchors: new Map([['addr-s-1', card], ['addr-thm-exr-1', heading]]),
+    })
+
+    harness.click(cardTitle)
+    ok('a card title click reports its address to the parent pane',
+      harness.posted.length === 1 && harness.posted[0].type === 'pdfdesk:open-address'
+      && harness.posted[0].address === 's-1', harness.posted)
+    harness.click(cardSummary)
+    ok('a folded card summary reports the same address',
+      harness.posted.length === 2 && harness.posted[1].address === 's-1')
+    harness.click(heading)
+    ok('a section heading click reports its address too',
+      harness.posted.length === 3 && harness.posted[2].address === 'thm-exr-1')
+    harness.click(linkToOther)
+    ok('an #addr- link reports its target, not the card it sits in',
+      harness.posted.length === 4 && harness.posted[3].address === 's-2')
+    harness.click(plainText)
+    ok('a click on plain body text reports nothing', harness.posted.length === 4, harness.posted)
+    harness.click(badHeading)
+    ok('a card with an invalid address reports nothing', harness.posted.length === 4)
+    harness.click(emptyLink)
+    ok('an empty #addr- link reports nothing', harness.posted.length === 4)
+
+    const focus = bridgeHarness(bridgeScript, {
+      anchors: new Map([['addr-thm-exr-1', heading]]),
+    })
+    focus.message({ type: 'pdfdesk:focus-address', address: 'thm-exr-1' })
+    ok('a focus message scrolls to the matching anchor',
+      heading.scrolled !== null && heading.scrolled.block === 'start', heading.scrolled)
+    heading.scrolled = null
+    const messageCount = focus.listeners.message.length
+    focus.message({ type: 'pdfdesk:focus-address', address: '坏 地址' })
+    focus.message({ type: 'pdfdesk:focus-address', address: 'thm-exr-9' })
+    focus.message({ type: 'pdfdesk:open-address', address: 'thm-exr-1' })
+    focus.message('不是对象')
+    focus.message(null)
+    ok('only a valid focus address with a matching anchor scrolls',
+      heading.scrolled === null && messageCount === 1, heading.scrolled)
+
+    const standalone = bridgeHarness(bridgeScript, { inIframe: false })
+    ok('outside an iframe the bridge registers nothing and posts nothing',
+      standalone.listeners.click.length === 0 && standalone.listeners.message.length === 0
+      && standalone.posted.length === 0)
+  }
+
   // ---- the existing print-page route wiring -------------------------------
   const artifactDir = join(work, '产物')
   await mkdir(join(artifactDir, 'b01', 'c01'), { recursive: true })
@@ -636,6 +861,8 @@ try {
     routed.startsWith('<!doctype html>') && routedBody.includes('data:image/png;base64,')
     && routedBody.includes('class="katex"') && (routedBody.match(/<td>/gu) ?? []).length === 2
     && !/(?:src|url\()https?:/u.test(routed))
+  ok('print-page route never ships the bridge script',
+    (routed.match(/<script>/gu) ?? []).length === 1 && !routed.includes('pdfdesk:open-address'))
 
   // ---- real artifact: embedded excerpt from a library note ---------------
   // Excerpt from `Serre表示论 第六章 6.2 笔记.md` (2026-12-11): the callout,
