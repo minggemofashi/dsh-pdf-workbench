@@ -9,8 +9,8 @@
  *   1. `notebook` is a version-1 tab kind: no name, one id per chapter, and no
  *      reader target (so it is never opened as a document);
  *   2. `notebookOpenActions` lights the tab in the pane it is given, moves a copy
- *      out of the other pane, never switches the layout and never steals the
- *      focus from the 100% column;
+ *      out of the other pane, and turns a single chapter into the split so the
+ *      notebook can sit *beside* the document instead of replacing it;
  *   3. the 100% strip shows it, labels it 笔记 and keeps it lit on a restore; the
  *      document tab may not take the activation back;
  *   4. a split pane draws the stage where the viewer would be, the `＋` menu
@@ -156,20 +156,26 @@ ok('a duplicate notebook collapses to one tab', read.chapters[KEY].panes[1].tabs
 /* ------------------------------------------- 2. the store's open actions -- */
 
 const single = chapterOf('single', 0, [readerTab], [noteTab])
-const openSingle = notebookOpenActions(single, KEY, 0)
+const openSingle = notebookOpenActions(single, KEY, 1)
 ok('the notebook entry lights the tab in the pane it was given',
-  openSingle.map(action => action.type).join(',') === 'openTab,focusPane'
-  && openSingle[0].pane === 0 && openSingle[0].tab.kind === 'notebook'
-  && openSingle[1].pane === 0, openSingle)
-ok('the notebook entry never switches the layout',
-  openSingle.every(action => action.type !== 'setLayout'), openSingle)
+  openSingle.slice(0, 2).map(action => action.type).join(',') === 'openTab,focusPane'
+  && openSingle[0].pane === 1 && openSingle[0].tab.kind === 'notebook'
+  && openSingle[1].pane === 1, openSingle)
+ok('a single chapter turns into the split so the notebook has a second half',
+  openSingle.map(action => action.type).join(',') === 'openTab,focusPane,setLayout'
+  && openSingle[2].layout === 'split', openSingle)
+ok('a split chapter never changes its layout for the notebook',
+  notebookOpenActions(chapterOf('split', 0, [readerTab], [noteTab]), KEY, 1)
+    .every(action => action.type !== 'setLayout'),
+  notebookOpenActions(chapterOf('split', 0, [readerTab], [noteTab]), KEY, 1))
 const afterSingle = applyActions(single, openSingle)
-ok('the 100% column stays single and keeps its read document in front',
-  afterSingle.layout === 'single' && afterSingle.focus === 0
-  && JSON.stringify(afterSingle.panes[0].tabs) === JSON.stringify([readerTab, notebookTab])
-  && afterSingle.panes[0].active === 1, afterSingle)
-ok('the other pane of the 100% column is left alone',
-  JSON.stringify(afterSingle.panes[1].tabs) === JSON.stringify([noteTab]), afterSingle.panes[1])
+ok('the 100% column opens the notebook beside the document, never in its place',
+  afterSingle.layout === 'split' && afterSingle.focus === 1
+  && JSON.stringify(afterSingle.panes[0].tabs) === JSON.stringify([readerTab])
+  && JSON.stringify(afterSingle.panes[1].tabs) === JSON.stringify([noteTab, notebookTab])
+  && afterSingle.panes[1].active === 1, afterSingle)
+ok('the document pane of the 100% column is left alone',
+  JSON.stringify(afterSingle.panes[0].tabs) === JSON.stringify([readerTab]), afterSingle.panes[0])
 ok('a notebook lights in the focused right pane without moving the focus left',
   (() => {
     const chapter = chapterOf('single', 1, [readerTab], [noteTab])
@@ -392,10 +398,13 @@ if (renderToStaticMarkup !== null) {
 ok('the page derives the lit notebook instead of keeping a flag',
   /const notebookActive = litTab !== undefined && litTab\.kind === 'notebook'/u.test(paneText), true)
 ok('the reader pane has no second notes-open state', !paneText.includes('useState'), paneText.slice(0, 200))
-ok('the reader pane hands the strip its notebook entry',
-  /onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 1 : 0\)/u.test(paneText), true)
-ok('the entry lights the tab in the pane the strip reads',
-  /const openNotebook = pane => \{[\s\S]{0,220}notebookOpenActions\(chapter, key, pane\)/u.test(paneText), true)
+ok('the reader pane hands both entries the other half',
+  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length === 2,
+  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)
+ok('the entry keeps the read document in the focused half before the split',
+  /if \(chapter\.layout === LAYOUT_SINGLE\) \{[\s\S]{0,500}placeTabActions\(chapter, key, tab, focus\)/u.test(paneText), true)
+ok('the entry lights the notebook tab in the named pane',
+  /const openNotebook = pane => \{[\s\S]{0,900}notebookOpenActions\(chapter, key, pane\)/u.test(paneText), true)
 ok('the reader pane hands the reader the notebook stage',
   /viewMenu,\s*\n\s*\/\/ B1: the notebook stage takes the document's place[\s\S]{0,120}notebook,/u.test(paneText),
   paneText.slice(paneText.indexOf('tabStrip,'), paneText.indexOf('tabStrip,') + 400))
@@ -435,13 +444,14 @@ ok('the reader stage is the same sandboxed frame', readerText.includes("from '..
 ok('the split wires the notebook opener into both panes',
   (splitText.match(/onOpenNotebook: openNotebook,/gu) ?? []).length === 2,
   (splitText.match(/onOpenNotebook: openNotebook,/gu) ?? []).length)
-ok('the split opens the notebook in the pane whose menu was used',
-  /const openNotebook = useCallback\(index => \{[\s\S]{0,160}notebookOpenActions\(chapter, key, index\)/u.test(splitText), true)
+ok('the split opens the notebook in the pane opposite the entry',
+  /const openNotebook = useCallback\(index => \{[\s\S]{0,160}notebookOpenActions\(chapter, key, index\)/u.test(splitText)
+  && /onOpenNotebook: \(\) => props\.onOpenNotebook\(props\.index === 0 \? 1 : 0\)/u.test(splitText), true)
 ok('a pane tab draws the notebook stage and not the viewer',
   /: tab\.kind === 'notebook'\s*\n\s*\? h\(NoteViewStage, \{[\s\S]{0,260}fill: true,/u.test(splitText)
   && /import \{ NoteViewStage \} from '\.\.\/notes\/view\.js'/u.test(splitText), true)
-ok('the pane menu row opens this pane\'s notebook',
-  /onNotebook: \(\) => props\.onOpenNotebook\(props\.index\)/u.test(splitText)
+ok('the pane menu row opens the notebook in the other pane',
+  /onNotebook: \(\) => props\.onOpenNotebook\(props\.index === 0 \? 1 : 0\)/u.test(splitText)
   && /format\('noteGroup'\)/u.test(splitText), true)
 
 ok('a pane\'s notes row hands the entry a tab opener',

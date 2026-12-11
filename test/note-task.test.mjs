@@ -7,7 +7,8 @@
  * registry and a fake session reader. Nothing calls a model, OCR or PyMuPDF;
  * the fake agent's output is the session log the runner reads. The route is
  * exercised end to end (POST → 202 → GET until done/failed), including the
- * single-flight, retry, zero-write and log paths.
+ * single-flight, retry, zero-write and log paths, and the live `progress` a
+ * poll reports before the first complete card exists.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/note-task
@@ -390,6 +391,27 @@ async function waitTask(harness, taskId, wanted, timeoutMs = 5000) {
 }
 
 /**
+ * Poll a task until a predicate holds (the live progress changes on the Host's
+ * one-second poller, so a state-only wait cannot see it).
+ * @param {object} harness - the harness.
+ * @param {string} taskId - the id.
+ * @param {(task: object) => boolean} predicate - the condition.
+ * @param {number} [timeoutMs] - deadline.
+ * @returns {Promise<object>} the matching `task` payload.
+ */
+async function waitForTask(harness, taskId, predicate, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    const response = await getTask(harness, taskId)
+    last = response.json
+    if (last !== undefined && last.task !== undefined && predicate(last.task)) return last.task
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  throw new Error(`task ${taskId} never matched: ${JSON.stringify(last)}`)
+}
+
+/**
  * The notebook as read from disk.
  * @param {object} harness - unused.
  * @param {string} code - chapter code.
@@ -509,6 +531,8 @@ async function readChapterNotebook(harness, code) {
     typeof log.prompt === 'string' && log.prompt.includes('s-1.1')
     && log.output === CARD_OUTPUT
     && log.model !== null && log.model.model === 'fake-model', { prompt: log.prompt?.slice(0, 80), model: log.model })
+  ok('the prompt asks the model to copy addresses verbatim and names the proof address shape',
+    log.prompt.includes('逐字复制') && log.prompt.includes('proof-thm-thm-2.3.2'), log.prompt?.slice(0, 240))
   ok('the log records the prefix provider, section kind and counts',
     log.prefix.provider === 'text' && log.prefix.scan === false
     && log.section.kind === 'chapter-text'
@@ -655,6 +679,50 @@ async function readChapterNotebook(harness, code) {
     await readFile(notebookFile(library, 'book1', 'c02'), 'utf8').catch(() => null) === null)
 }
 
+/* ------------------------------------ tolerant aliases + skipped card -- */
+{
+  // The real OCR failure: `proof-thm-2.3.2` for `proof-thm-thm-2.3.2`. Two
+  // aliases and one genuinely foreign address in one answer: the aliases are
+  // repaired, the foreign card is skipped, and the rest of the batch lands.
+  const aliasedOutput = [
+    '{"address":"thm-1.1","blocks":[{"type":"guide-gap","text":"定理别名"}]}',
+    '{"address":"proof-thm-1.1","blocks":[{"type":"guide-gap","text":"证明别名"}]}',
+    '{"address":"s-9.9","blocks":[{"type":"guide-gap","text":"跨章"}]}',
+  ].join('\n')
+  const harness = makeHarness({ output: aliasedOutput })
+  const started = await startTask(harness, 'book1', 'c02')
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('a batch with abridged addresses still finishes done', task.state === 'done', task)
+  ok('the done task reports the skipped address with its line',
+    Array.isArray(task.warnings) && task.warnings.length === 1
+    && task.warnings[0].line === 3 && task.warnings[0].address === 's-9.9'
+    && task.warnings[0].code === 'unknown-address', task.warnings)
+  const notebook = await readChapterNotebook(harness, 'c02')
+  ok('the notebook keeps the two aliased cards and not the skipped one',
+    notebook.cards.length === 2
+    && notebook.cards.some(card => card.address === 'thm-thm-1.1')
+    && notebook.cards.some(card => card.address === 'proof-thm-thm-1.1')
+    && !notebook.cards.some(card => card.address === 's-9.9'), notebook.cards)
+  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  ok('the task log records the skipped card and the repaired count',
+    Array.isArray(log.warnings) && log.warnings.length === 1
+    && log.cards.parsed === 3 && log.cards.accepted === 2
+    && log.cards.blocksWritten === 2, { warnings: log.warnings, cards: log.cards })
+
+  const allBad = makeHarness({
+    output: [
+      '{"address":"s-9.9","blocks":[{"type":"guide-gap","text":"跨章一"}]}',
+      '{"address":"thm-9.9","blocks":[{"type":"guide-gap","text":"跨章二"}]}',
+    ].join('\n'),
+  })
+  const badStarted = await startTask(allBad, 'book1', 'c10')
+  const badTask = await waitTask(allBad, badStarted.json.taskId, 'failed')
+  ok('a batch whose every address is unknown still fails with bad-cards',
+    badTask.error !== undefined && badTask.error.code === 'bad-cards', badTask.error)
+  ok('the all-unknown batch writes nothing',
+    await readFile(notebookFile(library, 'book1', 'c10'), 'utf8').catch(() => null) === null)
+}
+
 /* ------------------------------------------------- single-flight -- */
 {
   let release = null
@@ -694,6 +762,81 @@ async function readChapterNotebook(harness, code) {
   const task = await waitTask(harness, started.json.taskId, 'done')
   ok('the complete partial batch is written once the turn finishes',
     task.state === 'done' && (await readChapterNotebook(harness, 'c11')).cards.length === 1, task)
+}
+
+/* ------------------------------------------ live progress, no cards -- */
+{
+  // The boss's 120-second case: the tab must know how much arrived before the
+  // first complete card. The fake log grows in three steps while the turn runs.
+  const firstLine = CARD_OUTPUT.split('\n')[0]
+  const halfLine = firstLine.slice(0, Math.floor(firstLine.length / 3))
+  let live = halfLine
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const harness = makeHarness({ output: '' })
+  harness.state.events = () => (live === '' ? [] : eventsFor(live))
+  harness.state.whenIdle = () => gate
+  const started = await startTask(harness, 'book1', 'c01')
+
+  const beforeCard = await waitForTask(harness, started.json.taskId,
+    task => task.progress !== undefined)
+  ok('a running task reports progress even before the first complete card',
+    beforeCard.state === 'running' && beforeCard.cards === undefined, beforeCard)
+  ok('progress counts the half-written line and parses no card yet',
+    beforeCard.progress.chars === halfLine.length && beforeCard.progress.lines === 1
+    && beforeCard.progress.cards === 0 && Number.isFinite(beforeCard.progress.updatedAt), beforeCard.progress)
+  ok('progress carries exactly chars/lines/cards/updatedAt',
+    Object.keys(beforeCard.progress).sort().join(',') === 'cards,chars,lines,updatedAt',
+    Object.keys(beforeCard.progress).sort())
+
+  // More characters on the same half-written line: chars grow, lines/cards do not.
+  const grownText = firstLine.slice(0, halfLine.length + 20)
+  live = grownText
+  const grown = await waitForTask(harness, started.json.taskId,
+    task => task.progress !== undefined && task.progress.chars === grownText.length)
+  ok('streaming more characters on one line grows only chars',
+    grown.progress.chars === grownText.length && grown.progress.lines === 1
+    && grown.progress.cards === 0 && grown.cards === undefined, grown.progress)
+
+  live = firstLine
+  const oneCard = await waitForTask(harness, started.json.taskId,
+    task => Array.isArray(task.cards) && task.cards.length === 1)
+  ok('the first complete line updates both cards and progress',
+    oneCard.progress.cards === 1 && oneCard.progress.chars === firstLine.length
+    && oneCard.progress.lines === 1, oneCard.progress)
+  ok('the progress update leaves the preview card shape alone',
+    Object.keys(oneCard.cards[0]).sort().join(',') === 'address,blocks', oneCard.cards)
+
+  live = CARD_OUTPUT
+  const twoLines = await waitForTask(harness, started.json.taskId,
+    task => task.progress !== undefined && task.progress.chars === CARD_OUTPUT.length)
+  ok('more streamed text grows chars and lines',
+    twoLines.progress.lines === 2 && twoLines.progress.cards === 2, twoLines.progress)
+
+  release()
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('a finished task keeps its final progress',
+    task.progress !== undefined && task.progress.chars === CARD_OUTPUT.length
+    && task.progress.lines === 2 && task.progress.cards === 2, task.progress)
+  ok('progress adds no other field to the public task',
+    Object.keys(task).sort().join(',')
+      === 'book,cards,code,endedAt,id,kind,progress,startedAt,state,usage'.split(',').sort().join(','),
+    Object.keys(task).sort())
+  ok('progress never leaks the raw prompt or output',
+    task.prompt === undefined && task.output === undefined && task.source === undefined, Object.keys(task))
+}
+
+/* -------------------------------------------------- absorb shape -- */
+{
+  // The absorb runner has no progress poller (it is a short note turn and no tab
+  // follows it): the shared counter must not change its public shape.
+  const qaCard = { address: 's-1.1', blocks: [{ type: 'qa', fields: { position: 'p.1', answer: '由定义' } }] }
+  const harness = makeHarness({ output: JSON.stringify(qaCard) })
+  const started = await startTask(harness, 'book1', 'c07', { kind: 'absorb', card: qaCard })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('an absorb task keeps its cards shape and adds no progress',
+    task.progress === undefined && Array.isArray(task.cards) && task.cards.length === 1
+    && Object.keys(task.cards[0]).sort().join(',') === 'address,blocks', task)
 }
 
 /* ------------------------------------------- missing chapter section -- */

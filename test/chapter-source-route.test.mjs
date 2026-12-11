@@ -19,7 +19,7 @@ import { resolveChapter } from '../src/host/artifacts.js'
 import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
-import { readSource, sourceFile } from '../src/host/stores/source.js'
+import { readSource, sourceFile, writeSource } from '../src/host/stores/source.js'
 
 let checks = 0
 let failures = 0
@@ -81,6 +81,13 @@ const catalog = {
       { code: 'c03', title: '3', file: 'book1_c03_p5-6', from: 5, to: 6 },
       { code: 'c04', title: '4', file: 'book1_c04_p7-8', from: 7, to: 8 },
       { code: 'c05', title: '5', file: 'book1_c05_p9-10', from: 9, to: 10 },
+      { code: 'c06', title: '6', file: 'book1_c06_p11-12', from: 11, to: 12 },
+      { code: 'c07', title: '7', file: 'book1_c07_p13-14', from: 13, to: 14 },
+      { code: 'c08', title: '8', file: 'book1_c08_p15-16', from: 15, to: 16 },
+      { code: 'c09', title: '9', file: 'book1_c09_p17-18', from: 17, to: 18 },
+      { code: 'c10', title: '10', file: 'book1_c10_p19-20', from: 19, to: 20 },
+      { code: 'c11', title: '11', file: 'book1_c11_p21-22', from: 21, to: 22 },
+      { code: 'c12', title: '12', file: 'book1_c12_p23-24', from: 23, to: 24 },
     ],
   }],
 }
@@ -104,7 +111,7 @@ const TEXT_V2 = `${TEXT_V1}\n\n## 1.3 映射\n\n定义 1.3 映射是两个集合
 const TEXT_V3 = `${TEXT_V2}\n\n## 1.4 基数\n\n定理 1.4 两个有限集的基数相等当且仅当存在双射。`
 
 const textPath = code => chapterTextPath(libraryDir, 'book1', code)
-for (const code of ['c01', 'c02', 'c03', 'c04']) {
+for (const code of ['c01', 'c02', 'c03', 'c04', 'c07', 'c09', 'c11']) {
   await mkdir(chapterCacheDir(libraryDir, 'book1', code), { recursive: true })
 }
 await writeFile(textPath('c01'), `${TEXT_V1}\n`, 'utf8')
@@ -134,6 +141,44 @@ const lowSidecar = {
   pages: [{ n: 1, text: '无法辨认', blocks: [], chars: 4 }],
 }
 await writeOcr(ocrPaths(libraryDir, 'book1', 'c03'), lowSidecar, formatOcrMarkdown(lowSidecar))
+
+/* ------------------------------------------- the OCR quality gate files -- */
+/**
+ * Write one chapter's OCR pair with a given quality block, so every gate case
+ * is one line of data instead of a copy of the whole sidecar.
+ * @param {string} code - chapter code.
+ * @param {object} quality - the sidecar's `quality` block.
+ * @returns {Promise<void>}
+ */
+async function writeOcrQuality(code, quality) {
+  const sidecar = {
+    version: 1,
+    engine: { id: 'deepseek-ocr', mode: 'text_recognition', api: 'v1/tools/ocr' },
+    pdf: { size: 1, mtimeMs: 1, pages: 2 },
+    quality,
+    pages: [{ n: 1, text: OCR_TEXT, blocks: [], chars: OCR_TEXT.length }],
+  }
+  await writeOcr(ocrPaths(libraryDir, 'book1', code), sidecar, formatOcrMarkdown(sidecar))
+}
+
+// Coverage above the 80% bar with no page flagged: the OCR view is the source.
+await writeOcrQuality('c06', { text: 'ocr', coverage: 0.9, needsReview: [] })
+// Coverage below the bar: fall back to text.md (c07) or 404 (c08).
+await writeOcrQuality('c07', { text: 'ocr', coverage: 0.7, needsReview: [] })
+await writeOcrQuality('c08', { text: 'ocr', coverage: 0.7, needsReview: [] })
+// A page the recogniser asked to review fails the gate too.
+await writeOcrQuality('c09', { text: 'ocr', coverage: 0.95, needsReview: ['p1'] })
+await writeOcrQuality('c10', { text: 'ocr', coverage: 0.95, needsReview: true })
+// A pre-gate sidecar has no coverage score: fail closed and use the text layer.
+await writeOcrQuality('c11', { text: 'ocr' })
+// Exactly 80% passes: the bar is `>=`, not `>`.
+await writeOcrQuality('c12', { text: 'ocr', coverage: 0.8, needsReview: [] })
+
+// The text layer the below-the-bar chapters fall back to.
+const GATE_TEXT = '## 第 1 页\n\n定理 1.1 质量门回退到文字层。\n'
+for (const code of ['c07', 'c09', 'c11']) {
+  await writeFile(textPath(code), GATE_TEXT, 'utf8')
+}
 
 /* -------------------------------------------------------- the context -- */
 let ocrStarted = false
@@ -290,14 +335,60 @@ ok('an OCR sidecar whose quality is not "ocr" falls back to text.md',
 ok('the fallback parses the text layer, not the low-quality OCR markdown',
   low.json.source.theorems[0].number === '1.1', low.json.source.theorems)
 
-/* --------------------------------------------- 6. a missing PDF is not fatal -- */
+/* ----------------------- 6. the OCR quality gate: coverage / needsReview -- */
+const goodOcr = await call({ book: 'book1', code: 'c06' })
+ok('a coverage of 0.9 with nothing to review is the OCR source',
+  goodOcr.statusCode === 200 && goodOcr.json.source?.provider === 'ocr'
+  && goodOcr.json.source.theorems?.[0]?.number === '9.9', goodOcr.json)
+
+const boundaryOcr = await call({ book: 'book1', code: 'c12' })
+ok('coverage exactly 0.8 passes the gate',
+  boundaryOcr.statusCode === 200 && boundaryOcr.json.source?.provider === 'ocr', boundaryOcr.json)
+
+// An OCR record cached before this gate existed must not survive the fallback.
+await writeSource(library, 'book1', 'c07', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c07',
+  provider: 'ocr',
+  pdf: null,
+  quality: { chars: 1, pageCount: 1, provider: 'ocr', labelLoss: false, warnings: [] },
+  sections: [], theorems: [], proofs: [], figures: [], tables: [],
+  updatedAt: Date.now(),
+})
+const belowCoverage = await call({ book: 'book1', code: 'c07' })
+ok('coverage 0.7 falls back to text.md instead of the OCR view',
+  belowCoverage.statusCode === 200 && belowCoverage.json.source?.provider === 'text'
+  && belowCoverage.json.source.theorems?.[0]?.number === '1.1', belowCoverage.json)
+ok('a cached OCR record does not outrank a sidecar that fails the gate',
+  belowCoverage.json.cached === false && belowCoverage.json.source.provider === 'text', belowCoverage.json)
+
+const belowNoText = await call({ book: 'book1', code: 'c08' })
+ok('coverage 0.7 without text.md is a 404 no-chapter-text, not the OCR',
+  belowNoText.statusCode === 404 && belowNoText.json.error.code === 'no-chapter-text', belowNoText.json)
+
+const needsReviewArray = await call({ book: 'book1', code: 'c09' })
+ok('a needsReview page falls back to text.md',
+  needsReviewArray.statusCode === 200 && needsReviewArray.json.source?.provider === 'text'
+  && needsReviewArray.json.source.theorems?.[0]?.number === '1.1', needsReviewArray.json)
+
+const needsReviewTrue = await call({ book: 'book1', code: 'c10' })
+ok('needsReview:true without text.md is a 404 no-chapter-text',
+  needsReviewTrue.statusCode === 404 && needsReviewTrue.json.error.code === 'no-chapter-text', needsReviewTrue.json)
+
+const legacy = await call({ book: 'book1', code: 'c11' })
+ok('a pre-gate sidecar without coverage fails closed and uses text.md',
+  legacy.statusCode === 200 && legacy.json.source?.provider === 'text', legacy.json)
+
+/* --------------------------------------------- 7. a missing PDF is not fatal -- */
 const noPdf = await call({ book: 'book1', code: 'c04' })
 ok('a chapter whose PDF cannot be found still answers from its text',
   noPdf.statusCode === 200 && noPdf.json.ok === true && noPdf.json.source.provider === 'text', noPdf.json)
 ok('the record stores pdf:null instead of failing',
   noPdf.json.source.pdf === null, noPdf.json.source.pdf)
 
-/* ------------------------------------------------ 7. no OCR / no tool run -- */
+/* ------------------------------------------------ 8. no OCR / no tool run -- */
 ok('no source lookup started an OCR job', ocrStarted === false)
 ok('no source lookup spawned a Python tool', toolCalls === 0)
 

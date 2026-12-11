@@ -176,6 +176,53 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
     }
 
+    /**
+     * The waiting/running zone shown before any card exists. B2's preview needs
+     * a complete card, so a long generation would otherwise leave the middle of
+     * the tab blank; this is the "the job is alive, here is how much arrived"
+     * surface. Inline tokens only, no new stylesheet or theme rule.
+     */
+    const STAGE_PROGRESS_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
+      gap: '12px',
+      padding: '24px 16px',
+      border: '1px dashed var(--pdf-border, var(--dsw-alias-border-l2))',
+      borderRadius: '10px',
+      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
+    }
+
+    /** The one big state line: this is what the user reads first. */
+    const STAGE_PROGRESS_TITLE_STYLE = {
+      margin: 0,
+      fontSize: '20px',
+      fontWeight: 600,
+      lineHeight: '1.5',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
+    }
+
+    /** Elapsed seconds and received text; tabular digits so the line is stable. */
+    const STAGE_PROGRESS_META_STYLE = {
+      ...STAGE_META_STYLE,
+      fontSize: '13px',
+      fontVariantNumeric: 'tabular-nums',
+    }
+
+    /**
+     * The browser's own indeterminate `<progress>`: a moving bar with no
+     * keyframes to add and no theme class. `accent-color` follows the reader's
+     * accent token.
+     */
+    const STAGE_PROGRESS_BAR_STYLE = {
+      width: '100%',
+      maxWidth: '320px',
+      height: '6px',
+      border: 0,
+      borderRadius: '3px',
+      accentColor: 'var(--pdf-accent, var(--dsw-static-blue-600))',
+    }
+
     /** The error line keeps the danger colour and the retry button on one row. */
     const STAGE_FAILURE_STYLE = {
       display: 'flex',
@@ -422,6 +469,85 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       return noteTaskStatus(task)
     }
 
+    /**
+     * The Host `progress` as display numbers. A malformed or absent value is
+     * `null`, which the stage treats as "the model has not streamed text yet"
+     * rather than rendering NaN.
+     * @param {object|null} task - the last polled task.
+     * @returns {{ chars: number, lines: number, cards: number }|null} the progress.
+     */
+    function noteProgressOf(task) {
+      const raw = task !== null && task !== undefined && typeof task === 'object' ? task.progress : null
+      if (raw === null || raw === undefined || typeof raw !== 'object') return null
+      const chars = Number(raw.chars)
+      const lines = Number(raw.lines)
+      const cards = Number(raw.cards)
+      if (!Number.isFinite(chars) || chars < 0) return null
+      return {
+        chars: Math.round(chars),
+        lines: Number.isFinite(lines) && lines >= 0 ? Math.round(lines) : 0,
+        cards: Number.isFinite(cards) && cards > 0 ? Math.round(cards) : 0,
+      }
+    }
+
+    /**
+     * The one progress line of a running task:
+     * 「已用时 N 秒 · 已接收 M 字 / L 行」. Before the first chunk only the
+     * elapsed part exists, so the line is never blank while a task runs.
+     * @param {{ chars: number, lines: number }|null} progress - the received amount.
+     * @param {number} seconds - whole seconds since the task started.
+     * @returns {string} the line, '' when there is nothing to say yet.
+     */
+    function noteProgressText(progress, seconds) {
+      const parts = []
+      if (Number.isFinite(seconds) && seconds > 0) parts.push(format('noteElapsed', { s: seconds }))
+      if (progress !== null && progress !== undefined) {
+        parts.push(`${format('noteProgressChars', { n: progress.chars })} / ${format('noteProgressLines', { n: progress.lines })}`)
+      }
+      return parts.join(' · ')
+    }
+
+    /**
+     * The cards one task skipped because their address was not in the chapter
+     * source (N2's tolerant validation, 2026-12-11). Only `{ line, address }`
+     * survives; anything malformed is dropped so the line never renders
+     * "undefined".
+     * @param {object|null} task - the last polled task.
+     * @returns {{ line: number, address: string }[]} the skipped cards.
+     */
+    function noteSkippedOf(task) {
+      const raw = task !== null && task !== undefined && typeof task === 'object' ? task.warnings : null
+      if (!Array.isArray(raw)) return []
+      const skipped = []
+      for (const item of raw) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+        const address = textOf(item.address).slice(0, 200)
+        if (address === '') continue
+        const line = Math.trunc(Number(item.line))
+        skipped.push({ line: Number.isFinite(line) && line > 0 ? line : 0, address })
+      }
+      return skipped
+    }
+
+    /**
+     * The finished task's skipped-card line: how many cards the Host left out,
+     * plus the first three addresses (the full list is in the task log). Inline
+     * tokens only, no new stylesheet or theme rule.
+     * @param {{ warnings?: object[] }} props - the polled `task.warnings`.
+     * @returns {import('react').ReactElement|null} the line, or null when nothing was skipped.
+     */
+    function NoteStageWarnings(props) {
+      const skipped = noteSkippedOf({ warnings: props.warnings })
+      if (skipped.length === 0) return null
+      const shown = skipped.slice(0, 3).map(item => item.address)
+      return h('p', {
+        className: 'md-note-stage-warnings',
+        style: STAGE_META_STYLE,
+        role: 'status',
+        'data-note-warnings': String(skipped.length),
+      }, [format('noteSkippedCards', { n: skipped.length }), ...shown].join(' · '))
+    }
+
     /** The copy for a paused live preview, by reason (the N2c panel's keys). */
     function notePreviewPauseText(reason) {
       if (reason === 'too-large') return format('notePreviewPausedSize')
@@ -429,6 +555,39 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       if (reason === 'preview-failed') return format('notePreviewPausedFailed')
       if (reason === 'task-failed') return format('notePreviewPausedTask')
       return format('notePreviewPaused')
+    }
+
+    /**
+     * The generation surface used while no card exists (B2 fix, 2026-12-11): one
+     * big state line, the received-text line and an indeterminate bar. Exported
+     * so the plain-Node test can render the exact copy without a DOM.
+     * `line` is already localized by {@link noteProgressText}; `live` says the
+     * Host has streamed text (otherwise the bar just means "still working").
+     * @param {{ title?: string, line?: string, live?: boolean }} props - the state, the progress line and whether progress exists.
+     * @returns {import('react').ReactElement} the zone.
+     */
+    function NoteStageProgress(props) {
+      const title = typeof props.title === 'string' && props.title !== '' ? props.title : format('noteRunning')
+      const line = typeof props.line === 'string' ? props.line : ''
+      return h('div', {
+        className: 'md-note-stage-progress',
+        'data-note-progress': props.live === true ? 'live' : 'waiting',
+        style: STAGE_PROGRESS_STYLE,
+      },
+        h('p', {
+          style: STAGE_PROGRESS_TITLE_STYLE,
+          role: 'status',
+          'aria-live': 'polite',
+        }, title),
+        line === '' ? null : h('p', {
+          style: STAGE_PROGRESS_META_STYLE,
+          'data-note-progress-meta': 'true',
+        }, line),
+        h('progress', {
+          className: 'md-note-stage-progress-bar',
+          style: STAGE_PROGRESS_BAR_STYLE,
+          'aria-label': title,
+        }))
     }
 
     /**
@@ -567,6 +726,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * the chapter owns, so the stage polls it, renders the accumulating cards
      * through the existing throttled `note-preview` page, and finally reads the
      * finished `note-html` projection (全程 / 精品, switchable at any time).
+     * Before the first complete card exists the middle shows the Host's live
+     * `progress` (elapsed seconds · characters / lines received) with an
+     * indeterminate bar, so a 120-second turn is never an empty page.
      * With no task record it behaves exactly like B1 and shows the saved page.
      * The footer (查看日志 / 生成本章笔记) is always on screen; the middle
      * scrolls, so a long preview or log never pushes the actions away.
@@ -684,6 +846,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       }, [bookId, code, view, active, mode])
 
       const done = mode === 'task' && status === 'done'
+      const skipped = done && task !== null ? noteSkippedOf(task) : []
 
       // The task just wrote the chapter's notebook: drop the page cached before
       // it started and read the official projection again, in whichever view is
@@ -781,6 +944,13 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           ? record.error
           : null)
       const showMeta = mode === 'task' && taskFailure === null && (seconds > 0 || cards.length > 0)
+      const progress = noteProgressOf(task)
+      // No complete card exists yet: the tab would have an empty middle, which
+      // is exactly what a 120-second generation must not look like. The zone
+      // also covers 「正在提交」, where there is no task record to poll yet.
+      const showProgress = mode === 'task' && taskFailure === null && cards.length === 0
+        && (status === 'starting' || status === 'waiting' || status === 'running')
+      const progressLine = noteProgressText(progress, seconds)
       const printable = page.state === 'ready' && (mode === 'saved' || done)
       // Regeneration is a new POST: only after the current job settled (or when
       // no task exists), never beside a running one.
@@ -828,6 +998,12 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             fill,
           })
         }
+      } else if (showProgress) {
+        content = h(NoteStageProgress, {
+          title: statusText,
+          line: progressLine,
+          live: progress !== null,
+        })
       } else if (preview.html !== '') {
         content = h(NoteViewFrame, {
           html: preview.html,
@@ -896,7 +1072,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             onClick: print,
           }, format('printAction'))),
         h('div', { className: 'md-note-stage-body', style: STAGE_BODY_STYLE },
-          mode === 'task'
+          // The progress zone carries the big state line itself; a second copy
+          // above it would repeat the same sentence twice.
+          mode === 'task' && !showProgress
             ? h('div', { className: 'md-note-stage-status', style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
               h('p', { style: STAGE_STATUS_STYLE, role: 'status', 'aria-live': 'polite' }, statusText),
               showMeta
@@ -906,6 +1084,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
                 )
                 : null)
             : null,
+          skipped.length > 0 ? h(NoteStageWarnings, { warnings: task.warnings }) : null,
           failure !== null
             ? h('div', { style: STAGE_FAILURE_STYLE },
               h('p', { style: { ...STAGE_META_STYLE, ...STAGE_DANGER_STYLE }, role: 'alert' },
@@ -1050,6 +1229,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
 export {
   NOTE_VIEW_TIMEOUT_MS,
   NOTE_VIEWS,
+  NoteStageProgress,
+  NoteStageWarnings,
   NoteViewButton,
   NoteViewFrame,
   NoteViewPanel,
@@ -1060,6 +1241,8 @@ export {
   noteHtmlKey,
   noteHtmlPath,
   notePreviewPauseText,
+  noteProgressOf,
+  noteProgressText,
   noteStageMode,
   noteStageStatus,
 }

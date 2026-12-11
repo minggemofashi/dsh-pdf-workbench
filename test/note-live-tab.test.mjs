@@ -17,7 +17,8 @@
  *   3. the stage source: poll → preview throttle → official page, fixed footer,
  *      log through the N2c cut, retry that forgets the old job;
  *   4. rendered states: saved page, pending 提交中, failed start + retry, the
- *      shared sandboxed frame, and the always-present footer;
+ *      shared sandboxed frame, the always-present footer, and the running
+ *      progress zone (elapsed · chars / lines) shown before the first card;
  *   5. the entry: with `onOpen` it opens the tab before starting and never
  *      mounts the old panel; without it the N2c panel is unchanged;
  *   6. the 100% reader bar, the split pane's notes row and the page thread the
@@ -48,9 +49,13 @@ import {
   subscribeNoteTask,
 } from '../src/client/features/notes/task-store.js'
 import {
+  NoteStageProgress,
+  NoteStageWarnings,
   NoteViewFrame,
   NoteViewStage,
   notePreviewPauseText,
+  noteProgressOf,
+  noteProgressText,
   noteStageMode,
   noteStageStatus,
 } from '../src/client/features/notes/view.js'
@@ -279,6 +284,11 @@ ok('a pending task starts the live stage', pendingHtml.includes('data-note-task=
 ok('the pending stage says 正在提交生成任务',
   pendingHtml.includes(zh.noteStarting), pendingHtml.slice(0, 700))
 ok('the pending stage does not show the saved page', !pendingHtml.includes('正在读取笔记…'))
+ok('the pending stage shows the progress zone instead of a blank middle',
+  pendingHtml.includes('md-note-stage-progress') && pendingHtml.includes('data-note-progress="waiting"')
+  && pendingHtml.includes('<progress'), pendingHtml.slice(0, 1000))
+ok('the progress zone states the phase in one big line',
+  pendingHtml.includes('font-size:20px') && pendingHtml.includes(zh.noteStarting), pendingHtml.slice(0, 1000))
 ok('the pending stage footer is still fixed',
   pendingHtml.includes('md-note-stage-footer') && pendingHtml.includes('查看日志'))
 ok('regeneration waits for the current job to settle',
@@ -319,6 +329,81 @@ ok('the preview pause copy covers every reason',
   && notePreviewPauseText('preview-failed') === zh.notePreviewPausedFailed
   && notePreviewPauseText('task-failed') === zh.notePreviewPausedTask, true)
 
+/* ------------------------------------- 4b. live progress (B2-fix) -- */
+
+const liveProgress = noteProgressOf({ progress: { chars: 18_400, lines: 320, cards: 2, updatedAt: 5 } })
+ok('a polled task maps its progress to chars/lines',
+  liveProgress !== null && liveProgress.chars === 18_400 && liveProgress.lines === 320, liveProgress)
+ok('a task without progress maps to null',
+  noteProgressOf({}) === null && noteProgressOf({ progress: null }) === null
+  && noteProgressOf({ progress: { chars: 'x' } }) === null && noteProgressOf(null) === null)
+ok('progress rounds a fractional Host value instead of rendering NaN',
+  noteProgressOf({ progress: { chars: 10.6, lines: 2.2 } }).chars === 11
+  && noteProgressOf({ progress: { chars: 10.6, lines: 2.2 } }).lines === 2)
+ok('a running generation shows elapsed seconds and the received text',
+  noteProgressText({ chars: 18_400, lines: 320 }, 120) === '已用时 120 秒 · 已接收 18400 字 / 320 行',
+  noteProgressText({ chars: 18_400, lines: 320 }, 120))
+ok('before the model speaks the line still shows the elapsed time',
+  noteProgressText(null, 120) === '已用时 120 秒', noteProgressText(null, 120))
+ok('a fresh task with nothing to report renders no empty line',
+  noteProgressText(null, 0) === '', noteProgressText(null, 0))
+ok('a new poll changes the line the tab renders',
+  noteProgressText({ chars: 10, lines: 1 }, 2) !== noteProgressText({ chars: 20, lines: 2 }, 3))
+ok('the two new copy keys are paired in both languages',
+  typeof zh.noteProgressChars === 'string' && typeof en.noteProgressChars === 'string'
+  && typeof zh.noteProgressLines === 'string' && typeof en.noteProgressLines === 'string', {
+    zhChars: zh.noteProgressChars,
+    enChars: en.noteProgressChars,
+    zhLines: zh.noteProgressLines,
+    enLines: en.noteProgressLines,
+  })
+
+const runningZone = renderToStaticMarkup(createElement(NoteStageProgress, {
+  title: zh.noteRunning,
+  line: noteProgressText({ chars: 18_400, lines: 320 }, 120),
+  live: true,
+}))
+ok('a running zone renders the elapsed time and the received text',
+  runningZone.includes('已用时 120 秒 · 已接收 18400 字 / 320 行')
+  && runningZone.includes(zh.noteRunning), runningZone)
+ok('the running zone is a live region with an indeterminate bar',
+  runningZone.includes('aria-live="polite"') && runningZone.includes('data-note-progress="live"')
+  && runningZone.includes('<progress'), runningZone)
+const waitingZone = renderToStaticMarkup(createElement(NoteStageProgress, {
+  title: zh.noteWaiting,
+  line: '',
+  live: false,
+}))
+ok('a waiting zone with no progress still shows the state and the bar',
+  waitingZone.includes(zh.noteWaiting) && waitingZone.includes('data-note-progress="waiting"')
+  && waitingZone.includes('<progress') && !waitingZone.includes('data-note-progress-meta'), waitingZone)
+
+// A finished generation may skip a handful of cards whose address was not in
+// the chapter source (N2 tolerance): the tab says how many and names the first
+// three; the full list stays in the task log.
+const skippedMarkup = renderToStaticMarkup(createElement(NoteStageWarnings, {
+  warnings: [
+    { line: 51, address: 'proof-thm-2.3.2', code: 'unknown-address' },
+    { line: 52, address: 'proof-lem-2.3.4', code: 'unknown-address' },
+    { line: 53, address: 'proof-lem-2.4.3', code: 'unknown-address' },
+    { line: 54, address: 'proof-thm-4.1.1', code: 'unknown-address' },
+  ],
+}))
+ok('a finished task names how many cards it skipped',
+  skippedMarkup.includes(zh.noteSkippedCards.replace('{n}', '4'))
+  && skippedMarkup.includes('data-note-warnings="4"'), skippedMarkup)
+ok('the skipped-card line lists at most three addresses',
+  skippedMarkup.includes('proof-thm-2.3.2') && skippedMarkup.includes('proof-lem-2.3.4')
+  && skippedMarkup.includes('proof-lem-2.4.3') && !skippedMarkup.includes('proof-thm-4.1.1'),
+  skippedMarkup)
+ok('nothing skipped renders no warning line',
+  renderToStaticMarkup(createElement(NoteStageWarnings, { warnings: [] })) === ''
+  && renderToStaticMarkup(createElement(NoteStageWarnings, { warnings: [null, { address: '' }] })) === '')
+ok('the skipped-card copy key is paired in both languages',
+  typeof zh.noteSkippedCards === 'string' && typeof en.noteSkippedCards === 'string'
+  && zh.noteSkippedCards.includes('{n}') && en.noteSkippedCards.includes('{n}'),
+  { zh: zh.noteSkippedCards, en: en.noteSkippedCards })
+
 // A generic Host failure is still one readable sentence.
 ok('a generic failure keeps the Host message',
   noteTaskFailureText({ key: 'noteErrorGeneric', detail: 'kaput' }).includes('kaput'))
@@ -342,6 +427,28 @@ ok('the stage renders every Host status',
 ok('the stage shows elapsed time and the card count',
   stageText.includes("format('noteElapsed', { s: seconds })")
   && stageText.includes("format('noteCards', { n: cards.length })"), true)
+ok('the stage shows the no-card progress zone for starting/waiting/running',
+  stageText.includes('const showProgress') && stageText.includes('cards.length === 0')
+  && ["'starting'", "'waiting'", "'running'"].every(state => stageText.includes(`status === ${state}`)),
+  stageText.slice(stageText.indexOf('const showProgress'), stageText.indexOf('const progressLine')))
+ok('the progress line is rebuilt from every one-second poll',
+  stageText.includes('noteProgressOf(task)') && stageText.includes('noteProgressText(progress, seconds)')
+  && stageText.includes('setTask(next)'), true)
+const progressZoneText = viewText.slice(viewText.indexOf('function NoteStageProgress'), viewText.indexOf('function NoteViewStage'))
+ok('the progress zone announces its state and is inline-styled only',
+  progressZoneText.includes("'aria-live': 'polite'") && progressZoneText.includes("h('progress'")
+  && progressZoneText.includes("'data-note-progress'") && progressZoneText.includes('style: STAGE_PROGRESS_STYLE'),
+  progressZoneText.slice(0, 300))
+ok('the stage renders the progress zone component instead of a blank middle',
+  stageText.includes('h(NoteStageProgress, {') && stageText.includes('line: progressLine')
+  && stageText.includes('live: progress !== null'), true)
+ok('the big progress line replaces the small status row instead of repeating it',
+  stageText.includes("mode === 'task' && !showProgress"), true)
+ok('the done stage renders the skipped-card line outside the progress zone',
+  stageText.includes('noteSkippedOf(task)') && stageText.includes('h(NoteStageWarnings')
+  && stageText.includes('skipped.length > 0')
+  && stageText.indexOf('h(NoteStageWarnings') > stageText.indexOf("mode === 'task' && !showProgress"),
+  stageText.slice(stageText.indexOf('const done'), stageText.indexOf('const retry')))
 ok('the done task reads the official page and not the preview',
   /if \(!active \|\| !done\) return undefined/u.test(stageText)
   && /if \(!active \|\| mode !== 'saved'\) return undefined/u.test(stageText)
@@ -431,11 +538,14 @@ ok('the side notes row hands the task entry the pane opener',
 ok('the side row keeps the right column on the old panel',
   notesRowText.includes("open: activeNotesPanel === 'task'")
   && notesRowText.includes("onToggle: () => toggleNotesPanel('task')"), notesRowText.slice(0, 600))
+// Boss 2026-12-11 17:5x: the notebook opens beside the document, so both
+// surfaces name the *other* half (the lead asked for only these two patterns
+// to follow the new semantics).
 ok('the page hands the reader bar the same notebook opener it gives the strip',
-  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 1 : 0\)/gu) ?? []).length >= 2,
-  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 1 : 0\)/gu) ?? []).length)
+  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length >= 2,
+  (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)
 ok('the split pane threads its opener through the side viewer',
-  splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index)'), true)
+  splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
 ok('both notebook stages read the store instead of taking task props',
   !/NoteViewStage, \{[^}]*taskId/u.test(splitText)
   && !/NoteViewStage, \{[^}]*taskId/u.test(paneText), true)

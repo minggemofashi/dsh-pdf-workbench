@@ -2442,22 +2442,24 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       ]
       // N2c/N4/N5: the chapter's notes job, its saved notebook and its review.
       // Only a chapter document has a source and a notebook: a produced PDF pane
-      // (`paneName` names a file) has neither, so it shows no notes group. A
-      // translated chapter is still the same chapter, so it keeps the group.
+      // (`paneName` names a file) has neither, so it shows no notes entries. A
+      // translated chapter is still the same chapter, so it keeps them.
       //
-      // The three entries close the marking row (boss 2026-12-11 16:1x,
-      // screenshot): as a top-row box they crowded the paging and tool boxes
-      // until the row wrapped, and a row of their own read as a second toolbar
-      // line. They are a `.md-side-section` with the 「笔记」 label, so they wrap
-      // on a narrow pane without leaving the row. The row itself is the
-      // `position: relative` zone, so each panel opens under the bar's full
-      // width instead of under its own button. Opening one entry closes the
-      // other two, and a second press on the same entry closes its panel.
+      // Boss 2026-12-11 17:5x (screenshot): two sections always read as two
+      // toolbar rows (`标注` on one line, `笔记` on the next). The three entries
+      // therefore live inside the marking section through a `display: contents`
+      // group: it adds no box of its own, so a normal pane keeps the entries on
+      // the marking line, and a genuinely narrow one wraps them inside that same
+      // surface. Its `data-label` is the `笔记` word that separates the two tool
+      // sets. One of the notes panels is open at a time, and a second press on
+      // the same entry closes its panel.
       const chapterDocument = paneName === '' && bookId !== '' && code !== ''
       // B1 (2026-12-11): a split pane hands the chapter's notebook entry an
       // `onOpen`, so the entry lights the notebook tab instead of opening the
-      // floating panel. The right column has no tab strip and keeps the panel,
-      // which is why the row's own controlled state stays wired below.
+      // floating panel. The pane binds it to the *other* half (boss 17:5x), so
+      // the document here keeps its place. The right column has no tab strip
+      // and keeps the panel, which is why the entries' controlled state stays
+      // wired below.
       const openNotebook = typeof props.onOpenNotebook === 'function' ? props.onOpenNotebook : null
       // Which owner the open panel belongs to; a switch reads as closed.
       const notesOwner = `${bookId}|${code}|${paneKey}`
@@ -2474,6 +2476,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         ? h('div', {
           className: 'md-side-section md-side-notes',
           'data-label': format('noteGroup'),
+          // Zero-box group: its children are laid out by the marking section,
+          // so the notes share the 标注 line instead of opening a block below.
+          style: { display: 'contents' },
         },
           h(NoteTaskButton, {
             key: chapterKey(bookId, code),
@@ -2559,7 +2564,13 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             onClick: event => (paneMode ? toggleTools() : openSideMenu(event)),
           }, '⋯')
           : null,
-        hideTools ? null : h('div', { className: 'md-side-bar' },
+        hideTools ? null : h('div', {
+          className: 'md-side-bar',
+          // The hide control below is placed against this bar, not the pane
+          // (boss 2026-12-11 17:5x). The base rule is already `position:
+          // relative`; stating it here keeps the placement obvious.
+          style: { position: 'relative' },
+        },
           h('div', { className: 'md-side-row md-side-row-top' },
             h('div', { className: 'md-side-pager' },
               h(KitButton, {
@@ -2708,39 +2719,44 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 'aria-label': format('questionTool'),
                 onClick: () => toggleTool('question'),
               }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
+              // Boss 2026-12-11 17:5x: the notes entries belong to this same
+              // section, after the marking tools; a second section read as a
+              // second toolbar row. `notesRow` is the zero-box group above.
+              notesRow,
             ),
-            notesRow,
           ),
+          // A pane has no tab strip and no menu, so its hide control rides the
+          // toolbar's own bottom-right corner (boss 2026-12-11 17:5x): inside
+          // the bar it hides, instead of floating over the preview. The hidden
+          // state still restores through the existing ⋯ handle above.
+          paneMode && !hideTools
+            ? h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-side-hide',
+              title: format('sideHideToolbar'),
+              'aria-label': format('sideHideToolbar'),
+              onClick: () => toggleTools(),
+              // Inline only: the shared stylesheet is not this change's to
+              // edit. The `.md-btn` chrome keeps its normal hover; only the
+              // placement and the compact square are set here. The button is
+              // the bar's last child and the bar is `position: relative`, so
+              // "bottom-right" means the toolbar's corner, not the pane's.
+              style: {
+                position: 'absolute',
+                right: '8px',
+                bottom: '8px',
+                zIndex: 42,
+                boxSizing: 'border-box',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '32px',
+                height: '32px',
+                padding: 0,
+              },
+            }, annotIcon('M4 15l8-8 8 8M5 20h14'))
+            : null,
         ),
-        // A pane has no tab strip and no menu, so its hide action floats at
-        // the pane's bottom-right corner (boss 2026-12-11 16:1x): above the
-        // preview and the rail, always in reach even when the toolbar wraps.
-        // The hidden state still restores through the existing ⋯ handle.
-        paneMode && !hideTools
-          ? h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-side-hide',
-            title: format('sideHideToolbar'),
-            'aria-label': format('sideHideToolbar'),
-            onClick: () => toggleTools(),
-            // Inline only: the shared stylesheet is not this change's to edit.
-            // The `.md-btn` chrome keeps its normal hover; only the placement
-            // and the compact square are set here.
-            style: {
-              position: 'absolute',
-              right: '8px',
-              bottom: '8px',
-              zIndex: 42,
-              boxSizing: 'border-box',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '32px',
-              height: '32px',
-              padding: 0,
-            },
-          }, annotIcon('M4 15l8-8 8 8M5 20h14'))
-          : null,
         // The pointer layer lives beside the scroller, not inside it: it must
         // cover the visible preview at any scroll offset, and it must not be
         // pushed around by the stage's own positioning.

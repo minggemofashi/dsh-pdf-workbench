@@ -26,11 +26,51 @@ import { chapterCacheDir } from '../translation-cache.js'
 import { allows, PREFIX } from '../contracts.js'
 
 /**
+ * The OCR quality gate: a recognition that covered less than 80% of the
+ * chapter, or that flagged any page for a human look, is not an addressable
+ * source. The same threshold backs N2's note-task gate (`OCR_MIN_COVERAGE` in
+ * `note-task.js`), so a note and its P4b address list never disagree about one
+ * sidecar.
+ */
+const OCR_MIN_COVERAGE = 0.8
+
+/**
+ * Whether a sidecar's `needsReview` flags any page. `ocr.js` writes an array of
+ * page numbers; older sidecars may carry `false`, `''` or nothing at all.
+ * Anything else — `true`, a non-empty array/string/object — fails closed,
+ * because a page that asked for a human look must not be cited silently.
+ * @param {unknown} value - the sidecar's `quality.needsReview`.
+ * @returns {boolean} true when some page needs review.
+ */
+function flagsReview(value) {
+  if (value === undefined || value === null || value === false || value === '') return false
+  if (Array.isArray(value)) return value.length > 0
+  return true
+}
+
+/**
+ * Whether a finished OCR sidecar is a usable chapter source. A sidecar written
+ * before `coverage` existed has no score to trust and fails conservatively
+ * (the native text layer is tried instead), rather than passing by default.
+ * @param {unknown} quality - the sidecar's `quality` block.
+ * @returns {boolean} true when the recognition succeeded and passed the gate.
+ */
+function ocrQualityUsable(quality) {
+  if (quality === null || typeof quality !== 'object' || quality.text !== 'ocr') return false
+  const coverage = Number(quality.coverage)
+  if (!Number.isFinite(coverage) || coverage < OCR_MIN_COVERAGE) return false
+  return !flagsReview(quality.needsReview)
+}
+
+/**
  * The text one chapter already has on disk, and nothing else: a finished OCR
- * sidecar when its quality verdict says the recognition succeeded, otherwise
- * the native `text.md` layer. Only existing derived files are read — this never
- * starts OCR, never runs the extractor and never spawns PyMuPDF, because a
- * citation lookup must not cost a recognition.
+ * sidecar when its quality verdict says the recognition succeeded *and* passed
+ * the quality gate (coverage ≥ 80%, no page flagged for review), otherwise the
+ * native `text.md` layer. A low-quality sidecar is ignored — never re-run — and
+ * the fallback is the text layer, or "no chapter text" when it is absent.
+ * Only existing derived files are read — this never starts OCR, never runs the
+ * extractor and never spawns PyMuPDF, because a citation lookup must not cost
+ * a recognition.
  * @param {string} libraryDir - the library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
@@ -40,9 +80,7 @@ async function existingChapterSource(libraryDir, book, code) {
   const ocr = ocrPaths(libraryDir, book, code)
   const sidecar = await readFile(ocr.json, 'utf8').then(raw => JSON.parse(raw)).catch(() => null)
   const ocrInfo = await stat(ocr.markdown).catch(() => null)
-  const recognized = sidecar !== null && typeof sidecar === 'object'
-    && sidecar.quality !== null && typeof sidecar.quality === 'object'
-    && sidecar.quality.text === 'ocr'
+  const recognized = ocrQualityUsable(sidecar !== null && typeof sidecar === 'object' ? sidecar.quality : null)
   if (recognized && ocrInfo !== null && ocrInfo.isFile() && ocrInfo.size > 0) {
     return { provider: 'ocr', path: ocr.markdown, info: ocrInfo }
   }

@@ -310,15 +310,20 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     /**
      * The actions that light the chapter's saved notebook in one pane (B1,
      * 2026-12-11). The notebook is a tab, not a document: it names the chapter
-     * and the page draws it, so there is no reader target and no layout switch.
+     * and the page draws it, so there is no reader target.
      *
-     * Boss's pick: both surfaces show it, the 100% column and a split pane. The
-     * caller names the pane explicitly — the 100% column passes the pane its
-     * strip reads, so the store cannot light the other pane and take the focus
-     * with it. The store keeps one copy of a content per chapter, so a copy the
-     * other pane still holds is closed first (that close moves no focus), and
-     * the explicit `focusPane` keeps the outcome even when the tab was already
-     * open in the target pane.
+     * Boss's pick: both surfaces show it, the 100% column and a split pane, and
+     * since 2026-12-11 17:5x it always sits *beside* the document: the caller
+     * names the other half (the 100% column passes the pane opposite its strip,
+     * a split pane the one opposite the entry). The store keeps one copy of a
+     * content per chapter, so a copy the other pane still holds is closed first
+     * (that close moves no focus), and the explicit `focusPane` keeps the
+     * outcome even when the tab was already open in the target pane.
+     *
+     * A chapter still in the single layout opens the split: there is no second
+     * half to show the notebook in otherwise. The caller is expected to put the
+     * document being read into the opposite pane first, so the switch never
+     * replaces what the user was reading.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
      * @param {number} pane - the pane the notebook belongs in (0 or 1).
@@ -342,6 +347,12 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       }
       actions.push({ type: 'openTab', chapter: key, pane: target, tab: { kind: 'notebook' } })
       actions.push({ type: 'focusPane', chapter: key, pane: target })
+      // The notebook is a second half, not a replacement (boss 2026-12-11
+      // 17:5x): the 100% column has to show both, so the single layout opens
+      // the split. A chapter already split keeps its layout and ratio.
+      if (chapter.layout === LAYOUT_SINGLE) {
+        actions.push({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+      }
       return actions
     }
 

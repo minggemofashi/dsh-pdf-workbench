@@ -2638,6 +2638,54 @@
 - 风险/未覆盖：完成后顶栏再点「生成本章笔记」会加入已完成任务（重生成走 footer）；无 DOM 测试环境，100% tab/分栏两入口/409 需真机；右栏仍走旧面板；错误浮提示极窄栏可能贴边；client.js 需重启生效。
 - **CHANGELOG 草稿**：生成本章笔记现在直接打开「笔记」标签页，并在页内实时显示生成进度与卡片预览；完成后自动变为全程/精品正式笔记，底部可查看日志或重新生成。
 
+## T-20261211-34 · 笔记开在另一栏 + 工具条标注/笔记同区 + 收起按钮右下
+
+- 用户可感知：点「查看笔记 / 生成本章笔记」或分栏 `＋`→笔记时，PDF 留在原栏、**笔记在另一栏打开**；100% 单栏自动切分栏；分栏工具条的「笔记」并回「标注」同一区块（窄栏只在区块内换行）；「隐藏工具条」按钮回到工具条右下角。
+- 入口：`layout.js#notebookOpenActions`（single 追加 `setLayout split`）；`app/panes/reader.js#openNotebook`（single 先把当前 reader 文档放 focus 半栏，再开另一栏）；`split.js` 的 PaneAddMenu/SidePdfView opener 取另一 pane；`side.js` 笔记按钮放进标注 section、`.md-side-bar` 内右下 absolute 收起按钮。100% 顶栏 opener 改另一 pane。
+- 原因：boss 2026-12-11 17:5x 截图（笔记替换当前栏、标注/笔记两排、收起按钮浮在 pane 右下）。
+- 契约：无新 route/locale/存储/事件/schema；仅内部动作序列对 single 追加 `setLayout split`。
+- 验证：`workspace-split` **213**、`notebook-tab` **84**、`side-jump` 14、`note-view` 80、`note-task-client` 137、`workspace-pane-chapters` 66、`note-live-tab` 113、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；arch 零 diff。
+- 风险/未覆盖：未真机；≤900px 单栏回退时笔记仍占满阅读区；`md-side-notes` 以 `display:contents` 保留（测试钉 class）。
+- **CHANGELOG 草稿**：笔记不再顶替正在阅读的 PDF——阅读页/分栏点「查看笔记/生成本章笔记」时 PDF 留原栏、笔记在另一栏；单栏自动切分栏；分栏工具条把「笔记」并回「标注」区块，收起按钮移到工具条右下角。
+
+## T-20261211-35 · B2 修：生成期真实进度（已用时 · 已接收字/行）
+
+- 用户可感知：点「生成本章笔记」后卡片出现前不再空白：大号「正在生成笔记…」+「已用时 N 秒 · 已接收 M 字 / L 行」+不确定进度条，每 1 秒更新；出第一张卡后照旧实时 HTML 预览；完成后正式全程/精品页。
+- 入口：`src/host/note-task.js`（`countLines`/`noteProgress`；`refreshProgress` 无卡片也写 `task.progress`；done 用最终输出刷新；`publicTask` 可选 `progress`）；`notes/view.js`（`noteProgressOf/noteProgressText/NoteStageProgress`，starting/waiting/running 无卡片时替代小状态行）；`shared/locale.js` +2 键×2（`noteProgressChars/noteProgressLines`）。
+- 契约：`GET /pdfdesk/note-task` 的 task 新增可选 `progress:{chars,lines,cards,updatedAt}`；其余字段/路由/存储键不变；arch zh **1595** / en **1593**。
+- 验证：`note-task` 72、`note-live-tab` 108、`note-view` 80、`note-task-client` 137、`note-preview` 25、`note-absorb` 56 均 0；`node --check`/`check-routes`/`client-modules`/`theme-scope` 0；arch compare 0。
+- 风险：需重建 client.js 真机看；首字前只有已用时+进度条；absorb 无 progress；无 DOM 自动化。
+- **CHANGELOG 草稿**：生成本章笔记时，笔记标签页实时显示「已用时 N 秒 · 已接收多少字/行」和进度条，不再长时间空白。
+
+## T-20261211-36 · P4b OCR 质量门（低质量 OCR 不当地址源）
+
+- 用户可感知：章节地址/引用只在 OCR 覆盖率 ≥80% 且无待复核页时使用 OCR 文本；低质量自动回退原生文字层；扫描章无文字层则报「没有章节文本」；不会偷偷重跑 OCR。
+- 入口：`src/host/routes/chapter.js` 的 `existingChapterSource`/`ocrQualityUsable`/`flagsReview`（`OCR_MIN_COVERAGE=0.8`；无 coverage 旧 sidecar fail-closed）。
+- 原因：spec §2.1/§5.5-2，低质量 OCR 会污染地址与笔记源。
+- 契约：`/pdfdesk/chapter-source` 响应 schema 不变（provider 可能 ocr→text）；无新路由/存储/locale；SourceRecord 未改；不触发 OCR/Python。
+- 验证：`chapter-source-route` **41**、`chapter-source` 117、`chapter-prefix` 48、`stores` 127、`check-routes` 0、`arch-snapshot` 零 diff。
+- 风险：0.8 常量与 `note-task.js` 私有常量重复；旧 sidecar 无 coverage 且无 text 会 404（需重跑 OCR）；未真 OCR 手测。
+- **CHANGELOG 草稿**：章节地址与引用只使用质量可用的 OCR；覆盖率不足/有待复核页时自动退回原生文字层，不重跑 OCR。
+
+## T-20261211-37 · P2.5 迁移备份测试补齐（老产物 + .html sidecar）
+
+- 用户可感知：无（仅测试）。
+- 入口：新增 `test/migration-backup-p25.test.mjs`（**73** checks，纯 Node 临时库），未改源码。
+- 覆盖：staging 边界（png/docx/tex/pdf.work/子目录/_PDF附件/拆片整本不入包）；zip 精确集合与 manifest/included.artifacts 一致；600KiB HTML 不截断；新库根逐字节还原；products/sessions/索引/sidecar；无 warning；二次打包/同根 skip 重导幂等。
+- 验证：新测试 73、`migration-backup` 47、arch 零 diff（120/1596/1594/50/99）；未 build。
+- 风险：真机打包/导入未手测；office 同 stem 的 `.pdf` 按 P2.4 契约仍作为 PDF 产物进包（lead 口径 a）。
+- **CHANGELOG 草稿**：无用户可见变化（补齐迁移包边界回归）。
+
+## T-20261211-38 · 笔记生成容忍少复制一段的地址（真机失败修复）
+
+- 用户可感知：生成笔记时地址少一段（如把 `proof-thm-thm-2.3.2` 写成 `proof-thm-2.3.2`）不再整批作废；能唯一对应的自动纠正，对不上的**跳过该卡**并在笔记页提示「已跳过 N 张地址不符的卡片」；全部坏仍失败。
+- 入口：`src/host/note-cards.js`（`resolveAddress`；`validateNoteCards({tolerateUnknown:true})`；唯一命中才改写，歧义不猜）；`src/host/note-task.js`（生成任务 tolerant、`task.warnings`/log、提示词加「地址逐字复制，proof/step 已含 thm-/lem-/cor- 段」）；`src/host/routes/notes.js`（`note-preview` 同样 tolerant，全坏返回 200 空页，坏结构仍 400）；`notes/view.js`（完成态警告行）；`locale.js` +1 键×2（`noteSkippedCards`）。
+- 原因：真实任务 `note-4500cfb8`（代数学基础 c02）12 条 `proof-…` 地址少 `thm-`，严格校验整批失败；12/351 行，浪费整轮 token。
+- 契约：`validateNoteCards` 新增可选 tolerant（默认 false 保持旧语义）；task 新增可选 `warnings`；locale zh **1596** / en **1594**；路由/存储/schema 不变。
+- 验证：`note-cards` **190**、`note-task` **79**、`note-live-tab` **113**、`note-view` 80、`note-task-client` 137、`note-preview` 28、`note-absorb` 56、`notebook` 138、`stores` 127、arch 零 diff；全套 **111/111 绿**；重建 `client.js` **2,181,136 B（2130.0 KB）**，`client-build` 16 → 0。
+- 风险：提示词旧句「未知地址整批作废」未改（模型更谨慎，行为已 tolerant）；实时预览遇到非地址类非法结构仍 400；未回放真实日志；未真机。
+- **CHANGELOG 草稿**：生成笔记时地址少一段不再导致整批作废；能唯一对应的自动纠正，对不上的卡片跳过并在笔记页提示数量。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

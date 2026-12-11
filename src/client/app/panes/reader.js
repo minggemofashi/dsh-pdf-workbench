@@ -149,16 +149,27 @@ import { h, useRef } from '../../shared/react.js'
 
       /**
        * The notebook entry (B1, 2026-12-11): the chapter's saved notes page is
-       * a tab like any other, so the 100% column lights it in the pane its strip
-       * is reading and stays in the single layout. The notebook is not a
-       * document, so no `openReader` runs and the PDF being read — its page,
-       * zoom and ink — is still there when the user lights its tab again.
-       * @param {number} pane - the pane to light the tab in (0 or 1).
+       * a tab like any other. Boss 2026-12-11 17:5x: it must open *beside* the
+       * document, never in the document's place. From the single column the
+       * document being read first goes into the focused half, then the notebook
+       * opens in the other half and takes the focus (the split layout opens
+       * with it). A split chapter only names the target half.
+       * The notebook is not a document, so no `openReader` runs and the PDF
+       * being read — its page, zoom and ink — is still there.
+       * @param {number} pane - the other pane to light the tab in (0 or 1).
        * @returns {void}
        */
       const openNotebook = pane => {
         if (reader === null) return
         const key = layoutKey(reader.bookId, reader.code)
+        // Keep the document on screen: from the single layout it is placed in
+        // the half that takes the focus, so the notebook's half is free for the
+        // tab. A split chapter already has both halves arranged.
+        if (chapter.layout === LAYOUT_SINGLE) {
+          const focus = chapter.focus === 1 ? 1 : 0
+          const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
+          for (const action of placeTabActions(chapter, key, tab, focus)) dispatchWorkspace(action)
+        }
         for (const action of notebookOpenActions(chapter, key, pane)) dispatchWorkspace(action)
       }
 
@@ -214,8 +225,8 @@ import { h, useRef } from '../../shared/react.js'
         page: reader.page,
         onOpen: openReader,
         onCloseReader: closeReader,
-        // B1: the strip lights the notebook tab in the pane it is reading.
-        onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 1 : 0),
+        // B1: the notebook opens in the other half, beside the document.
+        onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 0 : 1),
       })
 
       const showSplit = chapter.layout === LAYOUT_SPLIT && !tooNarrow
@@ -270,8 +281,9 @@ import { h, useRef } from '../../shared/react.js'
           // lit; the reader keeps its own document behind it.
           notebook,
           // B2: the 100% bar's 生成本章笔记 uses the same opener, so the entry
-          // lights/focuses the notebook tab instead of mounting the N2c panel.
-          onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 1 : 0),
+          // opens/focuses the notebook beside the document instead of mounting
+          // the N2c panel; the other half keeps the PDF being read.
+          onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 0 : 1),
           onBilingual: openBilingual,
           onStartChat: openChat,
           onEnvRequired: setEnvPrompt,

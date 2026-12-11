@@ -10,7 +10,9 @@
  *     quality on scanned chapters);
  *   - an in-memory task registry (`waiting/running/done/failed`) with
  *     single-flight per chapter, a run timeout and a finished-task TTL;
- *   - the progressive preview cards a polling client reads while the turn runs;
+ *   - the progressive preview cards a polling client reads while the turn runs,
+ *     plus a `progress` character/line/card count that exists even before the
+ *     complete card (a 120-second generation must not look like a blank page);
  *   - the all-or-nothing merge into the chapter's notebook (one `writeNotebook`);
  *   - the support log (`note-log.js`) with the raw prompt, raw answer and error.
  *
@@ -372,6 +374,7 @@ export function noteTaskPrompt(input) {
     '你在为一章数学书生成笔记卡片。只输出 JSONL：一行一张卡片，不要解释，不要 Markdown 围栏，不要写文件。',
     '每行格式：{"address":"...","blocks":[...]}',
     'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会让整批作废）。',
+    '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
     '',
     'blocks 类型（只使用下面四种；不要输出 qa）：',
     '- guide-card：一张命题骨架。fields 用 condition（条件）、conclusion（结论）、trigger（什么时候想到它）、example（一个最小例子）。',
@@ -565,6 +568,36 @@ function publicCards(cards) {
 }
 
 /**
+ * How many non-empty lines one streamed answer has. The model answers JSONL, so
+ * the line count is the simplest "how much arrived" number a person can read; a
+ * chunk that stops mid-line still counts once the line has text on it.
+ * @param {string} text - the answer text accumulated so far.
+ * @returns {number} the line count (0 for empty or whitespace-only text).
+ */
+function countLines(text) {
+  if (typeof text !== 'string' || text.trim() === '') return 0
+  return text.split(/\r?\n/u).filter(line => line.trim() !== '').length
+}
+
+/**
+ * The live progress one running answer reports: how much text arrived, how many
+ * lines it already forms and how many complete cards it parses to. It is status
+ * metadata only — the notebook write still waits for the finished turn — and is
+ * kept separate from a task so both runners can record the same shape.
+ * @param {string} liveText - the accumulated answer text.
+ * @param {number} cards - complete cards parsed so far.
+ * @returns {{ chars: number, lines: number, cards: number, updatedAt: number }} the progress.
+ */
+function noteProgress(liveText, cards) {
+  return {
+    chars: liveText.length,
+    lines: countLines(liveText),
+    cards: Number.isFinite(cards) && cards > 0 ? Math.round(cards) : 0,
+    updatedAt: Date.now(),
+  }
+}
+
+/**
  * The incoming blocks a re-run may add to one existing card.
  *
  * §2.3: a second `guide-card` / `guide-derivation` at the same address leaves
@@ -679,6 +712,7 @@ async function writeTaskLog(task, facts) {
       truncated: task.truncated === true,
       archived: facts.archived === true,
       error: task.error ?? null,
+      warnings: Array.isArray(task.warnings) ? task.warnings : [],
       ...(kind === 'absorb' ? { address: task.address ?? '', card: facts.card ?? null } : {}),
       cards: {
         parsed: facts.parsed !== null && Array.isArray(facts.parsed.cards) ? facts.parsed.cards.length : 0,
@@ -800,8 +834,12 @@ async function runTask(task) {
         if (liveText === '') return
         task.output = liveText
         const liveParsed = parseNoteJsonl(liveText)
-        if (liveParsed.cards.length === 0) return
         const cards = publicCards(liveParsed.cards)
+        // The tab must be able to say 「已接收 N 字 / L 行」 before the first
+        // complete card exists: a long JSONL answer spends a while in a
+        // half-written line, and an empty preview would look like a dead job.
+        task.progress = noteProgress(liveText, cards.length)
+        if (cards.length === 0) return
         const key = JSON.stringify(cards)
         if (key !== task.cardsKey) {
           task.cards = cards
@@ -837,7 +875,15 @@ async function runTask(task) {
     if (parsed.errors.length > 0) throw taskFailure('bad-jsonl', describeNoteCardErrors(parsed.errors))
     if (parsed.cards.length === 0) throw taskFailure('no-cards', '模型没有输出任何笔记卡片')
     task.cards = publicCards(parsed.cards)
-    const verdict = validateNoteCards(parsed.cards, task.source)
+    // Keep the progress line readable after the turn: the tab shows it beside
+    // 「笔记已生成」, and a poll that never saw the text still reports the final
+    // amount instead of dropping back to "unknown".
+    task.progress = noteProgress(output, task.cards.length)
+    const verdict = validateNoteCards(parsed.cards, task.source, { tolerateUnknown: true })
+    // An address the source cannot explain is skipped, not fatal: the cards
+    // that do resolve are still written, and the tab names how many were left
+    // out. A batch where every card is unknown still fails below.
+    if (Array.isArray(verdict.warnings) && verdict.warnings.length > 0) task.warnings = verdict.warnings
     if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
     accepted = verdict.cards.length
     const now = Date.now()
@@ -1110,7 +1156,7 @@ async function runAbsorbTask(task) {
 /**
  * The public shape of one task.
  * @param {object} task - the registered task.
- * @returns {object} `{ id, kind, book, code, state, cards?, error?, truncated?, usage?, startedAt, endedAt? }`.
+ * @returns {object} `{ id, kind, book, code, state, cards?, progress?, warnings?, error?, truncated?, usage?, startedAt, endedAt? }`.
  */
 function publicTask(task) {
   const value = {
@@ -1122,6 +1168,13 @@ function publicTask(task) {
     startedAt: task.startedAt,
   }
   if (Array.isArray(task.cards) && task.cards.length > 0) value.cards = task.cards
+  // Progress exists once the live log has text: while running it is the only
+  // sign of life before the first complete card, and a finished task keeps the
+  // final amount. Absent until then, so an early poll adds no empty object.
+  if (isRecord(task.progress)) value.progress = task.progress
+  // Tolerated-but-skipped cards, with their input line: a done task can say
+  // 「已跳过 N 张」 instead of pretending the batch had no holes.
+  if (Array.isArray(task.warnings) && task.warnings.length > 0) value.warnings = task.warnings
   if (task.error !== undefined && task.error !== null) value.error = task.error
   if (task.truncated === true) value.truncated = true
   if (task.usage !== undefined && task.usage !== null) value.usage = task.usage

@@ -381,9 +381,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           title: format('blankNewHint'),
           onClick: () => props.onBlank(),
         }, format('blankNew')),
-        // B1 (2026-12-11): the chapter's saved notebook is a tab of this pane,
-        // exactly like the chat below; the row disappears once it is the lit
-        // tab, because picking it again would only re-light it.
+        // B1 (2026-12-11): the chapter's saved notebook is a tab, exactly like
+        // the chat below; a pane already showing it drops the row, because
+        // picking it again would only re-light it. Since boss 2026-12-11 17:5x
+        // the row opens it in the other half, beside the document here.
         props.notebookActive === true
           ? null
           : h('button', {
@@ -560,7 +561,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         onReader: () => props.onOpenReader(props.index),
         onChapter: item => props.onOpenChapter(props.index, item),
         onBlank: () => props.onOpenBlank(props.index),
-        onNotebook: () => props.onOpenNotebook(props.index),
+        // B1 follow-up (boss 2026-12-11 17:5x): the notebook never replaces the
+        // document of the pane whose menu asked for it; it opens in the other
+        // half, so the PDF being read stays here.
+        onNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
         // Boss 2026-12-11 10:2x: the chat row opens in this pane — the one whose
@@ -708,10 +712,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // chapter's original with its translation, so another chapter's
                 // PDF (P3 W2) has no such pair to offer.
                 ...(owner === null ? { onBilingual: () => props.onOpenBilingual(props.index) } : {}),
-                // B1: a pane's notes row lights the notebook tab of *this*
-                // pane, so the row opens a tab instead of a floating panel.
+                // B1: a pane's notes row lights the notebook tab, and since
+                // boss 2026-12-11 17:5x it lights it in the *other* half: the
+                // document this pane is reading stays beside the notes.
                 ...(typeof props.onOpenNotebook === 'function'
-                  ? { onOpenNotebook: () => props.onOpenNotebook(props.index) }
+                  ? { onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0) }
                   : {}),
               })))
     }
@@ -883,9 +888,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
       // B1 (2026-12-11): the chapter's saved notebook opens as a tab of the
-      // pane whose `＋` menu (or notes row) asked for it. The notebook is one
-      // per chapter, so a copy the other pane holds moves here; nothing about
-      // the layout changes, because this pane is already the surface.
+      // pane the caller names. The entries ask for the *other* half (boss
+      // 2026-12-11 17:5x): the notebook sits beside the document instead of
+      // taking its place. The notebook is one per chapter, so a copy the other
+      // pane holds moves here; nothing about the layout changes, because this
+      // chapter is already split.
       const openNotebook = useCallback(index => {
         setAddPane(-1)
         for (const action of notebookOpenActions(chapter, key, index)) dispatchWorkspace(action)

@@ -28,6 +28,7 @@ import {
   noteCardStats,
   noteCardTitle,
   parseNoteJsonl,
+  resolveAddress,
   toNotebookCards,
   validateNoteCards,
 } from '../src/host/note-cards.js'
@@ -152,6 +153,36 @@ const expectedIds = new Set([
 ])
 same('the index covers exactly sourceIds()',
   [...index.byAddress.keys()].sort(), [...expectedIds].sort())
+
+/* ---------------------------------------------------------- address repair -- */
+
+same('a canonical address resolves to itself',
+  resolveAddress('thm-thm-2.1', expectedIds), 'thm-thm-2.1')
+same('a proof missing the theorem-id thm- segment resolves',
+  resolveAddress('proof-thm-2.1', expectedIds), 'proof-thm-thm-2.1')
+same('a step missing the theorem-id thm- segment resolves',
+  resolveAddress('step-thm-2.1-1', expectedIds), 'step-thm-thm-2.1-1')
+same('a bare thm-number resolves to the theorem kind',
+  resolveAddress('thm-2.1', expectedIds), 'thm-thm-2.1')
+same('a lemma proof keeps its own kind when the thm- segment is restored',
+  resolveAddress('proof-lem-2.3.4', new Set(['proof-thm-lem-2.3.4'])), 'proof-thm-lem-2.3.4')
+same('a lemma step keeps its own kind when the thm- segment is restored',
+  resolveAddress('step-lem-2.4.3-1', new Set(['step-thm-lem-2.4.3-1'])), 'step-thm-lem-2.4.3-1')
+same('the three real OCR aliases resolve to their canonical ids',
+  ['proof-thm-2.3.2', 'proof-lem-2.3.4', 'proof-lem-2.4.3']
+    .map(address => resolveAddress(address, new Set([
+      'proof-thm-thm-2.3.2', 'proof-thm-lem-2.3.4', 'proof-thm-lem-2.4.3',
+    ]))),
+  ['proof-thm-thm-2.3.2', 'proof-thm-lem-2.3.4', 'proof-thm-lem-2.4.3'])
+same('two kinds at one number are not guessed',
+  resolveAddress('thm-2.1', new Set(['thm-thm-2.1', 'thm-lem-2.1'])), null)
+same('an unknown family is not repaired', resolveAddress('foo-2.1', expectedIds), null)
+same('an unknown proof is not repaired', resolveAddress('proof-thm-9.9', expectedIds), null)
+same('an empty address is not repaired', resolveAddress('  ', expectedIds), null)
+same('a non-string address is not repaired', resolveAddress(null, expectedIds), null)
+same('without source ids nothing resolves', resolveAddress('thm-2.1', null), null)
+same('a Set and an array of ids agree',
+  resolveAddress('proof-thm-2.1', [...expectedIds]), 'proof-thm-thm-2.1')
 same('a theorem title uses its source kind, number and title',
   noteCardTitle(SOURCE, 'thm-thm-2.1'), '定理 2.1 基本定理')
 same('a section title uses its source number and title',
@@ -214,6 +245,15 @@ same('a parsed theorem address passes validation',
     blocks: [{ type: 'guide-card', fields: { condition: 'R 无零因子', conclusion: '消去律成立' } }],
   }], realSource).ok,
   true)
+
+const realIdSet = new Set([
+  ...realIds.sections, ...realIds.theorems, ...realIds.proofs,
+  ...realIds.steps, ...realIds.figures, ...realIds.tables,
+])
+same('the real OCR proof alias proof-thm-2.1.1 resolves',
+  resolveAddress('proof-thm-2.1.1', realIdSet), 'proof-thm-thm-2.1.1')
+same('the real OCR step alias step-thm-2.1.1-1 resolves',
+  resolveAddress('step-thm-2.1.1-1', realIdSet), 'step-thm-thm-2.1.1-1')
 
 /* -------------------------------------------------------------- parse JSONL -- */
 
@@ -315,6 +355,56 @@ same('an unknown address error names the address problem', unknownAddress.errors
 const crossChapter = validateNoteCards([{ address: 'thm-thm-3.1', line: 8, blocks: [gap('x')] }], SOURCE)
 same('a cross-chapter address also fails the batch', crossChapter.ok, false)
 same('a cross-chapter error carries the line', crossChapter.errors[0].line, 8)
+
+/* --------------------------------------------------- tolerant validation -- */
+
+const tolerantVerdict = validateNoteCards([
+  { address: 'thm-2.1', line: 1, blocks: [gap('定理别名')] },
+  { address: 'proof-thm-2.1', line: 2, blocks: [gap('证明别名')] },
+  { address: 'thm-thm-9.9', line: 3, blocks: [gap('跨章')] },
+], SOURCE, { tolerateUnknown: true })
+same('tolerant validation keeps the batch when one card is unknown', tolerantVerdict.ok, true)
+same('tolerant validation resolves both aliases',
+  tolerantVerdict.cards.map(card => card.address), ['thm-thm-2.1', 'proof-thm-thm-2.1'])
+same('tolerant validation reports the skipped card with its line',
+  tolerantVerdict.warnings, [{ line: 3, address: 'thm-thm-9.9', code: 'unknown-address' }])
+same('tolerant validation has no batch error', tolerantVerdict.errors, [])
+
+const tolerantAllUnknown = validateNoteCards([
+  { address: 's-9.9', line: 4, blocks: [gap('a')] },
+  { address: 'proof-thm-9.8', line: 5, blocks: [gap('b')] },
+], SOURCE, { tolerateUnknown: true })
+same('a batch where every address is unknown still fails', tolerantAllUnknown.ok, false)
+same('the all-unknown failure writes no cards', tolerantAllUnknown.cards, [])
+same('the all-unknown failure lists each line',
+  tolerantAllUnknown.errors.map(error => [error.line, error.code]),
+  [[4, 'unknown-address'], [5, 'unknown-address']])
+same('the all-unknown failure keeps the warnings', tolerantAllUnknown.warnings.length, 2)
+
+const tolerantBadBlock = validateNoteCards([
+  { address: 's-1', line: 1, blocks: [gap('ok')] },
+  { address: 's-2', line: 2, blocks: [{ type: 'essay', text: 'x' }] },
+], SOURCE, { tolerateUnknown: true })
+same('a non-address error still fails a tolerant batch', tolerantBadBlock.ok, false)
+same('the non-address error keeps its code', tolerantBadBlock.errors[0].code, 'bad-block-type')
+
+const strictAlias = validateNoteCards([
+  { address: 'proof-thm-2.1', line: 2, blocks: [gap('别名')] },
+], SOURCE)
+same('without tolerateUnknown an alias is unknown (old semantics)', strictAlias.ok, false)
+same('the strict alias error is unknown-address', strictAlias.errors[0].code, 'unknown-address')
+same('a strict verdict adds no warnings field', 'warnings' in strictAlias, false)
+
+const tolerantMerged = validateNoteCards([
+  { address: 'thm-2.1', line: 1, blocks: [gap('a')] },
+  { address: 'thm-thm-2.1', line: 2, blocks: [gap('b')] },
+], SOURCE, { tolerateUnknown: true })
+same('an alias merges into the canonical card it names', tolerantMerged.cards.length, 1)
+same('the merged card keeps both blocks', tolerantMerged.cards[0].blocks.length, 2)
+same('the merged card carries the canonical address', tolerantMerged.cards[0].address, 'thm-thm-2.1')
+
+const tolerantAliasInput = toNotebookCards([{ address: 'proof-thm-2.1', blocks: [gap('x')] }], SOURCE)
+same('toNotebookCards still accepts only canonical addresses', tolerantAliasInput.length, 0)
 
 const qaVerdict = validateNoteCards([{
   address: 's-1', line: 2, blocks: [{ type: 'qa', fields: { position: 'p', stuck: 's', answer: 'a', check: 'c' } }],

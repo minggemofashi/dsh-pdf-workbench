@@ -825,8 +825,12 @@ ok('a hidden pane toolbar keeps its way back visible',
 // the marking tools unfolded with the three note entries closing it.
 // Boss 2026-12-11 15:2x: 疑问 and 定理 left the row and became boxes too.
 // Boss 2026-12-11 16:1x: the note entries left their own row for the marking
-// row (the 笔记 label keeps them apart), and the pane's hide action moved to a
-// fixed bottom-right button instead of the top row's tail.
+// row (the 笔记 label keeps them apart), and the pane's hide action moved out
+// of the top row's tail.
+// Boss 2026-12-11 17:5x: the notes entries now ride the marking *section*
+// itself (a `display: contents` group), so a pane shows one toolbar row instead
+// of a 标注 block and a 笔记 block; the hide action sits in the bar's own
+// bottom-right corner instead of floating over the preview.
 const groupKeys = ['question', 'address', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
 const topRowStart = sideText.indexOf("className: 'md-side-row md-side-row-top'")
 const annotRowStart = sideText.indexOf("className: 'md-side-row md-side-row-annot'")
@@ -875,11 +879,23 @@ ok('the theorem box holds the old inline address chip', (() => {
     && group.includes('goPage(row.page)')
     && group.includes("setChapterPage(bookId, code, 'side', row.page)")
 })(), true)
-ok('the notes entries close the marking row, labelled 笔记', (() => {
+ok('the notes entries ride the marking section, not a block below it', (() => {
+  const sectionAt = annotRowText.indexOf("className: 'md-side-section'")
+  const sectionText = sectionAt < 0 ? '' : annotRowText.slice(sectionAt)
   return notesRowStart >= 0
+    // The group keeps its old class and label, but generates no box of its own.
     && notesRowText.includes("className: 'md-side-section md-side-notes'")
     && notesRowText.includes("'data-label': format('noteGroup')")
-    && notesRowText.includes('h(NoteTaskButton,')
+    && /style: \{ display: 'contents' \}/u.test(notesRowText)
+    // One section on the marking row; the three entries follow the six tools.
+    && sectionAt >= 0
+    && (sectionText.match(/className: 'md-side-section'/gu) ?? []).length === 1
+    && sectionText.includes('notesRow,')
+    && sectionText.indexOf('notesRow,') > sectionText.lastIndexOf("toggleTool('")
+    && (sectionText.match(/toggleTool\('/gu) ?? []).length === 6
+})(), annotRowText.slice(-400))
+ok('the notes group still owns its three entries, states and panel', (() => {
+  return notesRowText.includes('h(NoteTaskButton,')
     && notesRowText.includes('h(NoteViewButton,')
     && notesRowText.includes('h(NotesReviewButton,')
     && notesRowText.includes('review: false')
@@ -887,8 +903,6 @@ ok('the notes entries close the marking row, labelled 笔记', (() => {
     && notesRowText.includes('activeNotesPanel === \'view\'')
     && notesRowText.includes('activeNotesPanel === \'review\'')
     && notesRowText.includes('h(NotesReviewPanel,')
-    && annotRowText.includes('notesRow,')
-    && annotRowText.indexOf('notesRow,') > annotRowText.indexOf("format('readerSectionAnnot')")
 })(), notesRowText.slice(0, 300))
 ok('the notes group only exists on a chapter document', (() => {
   return /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
@@ -991,20 +1005,26 @@ ok('the 100% reader keeps its words for the reading modes',
   /\}, format\('readerModeSingle'\)\)/u.test(readerText)
   && /\}, format\('readerModeContinuous'\)\)/u.test(readerText)
   && /\}, format\('canvasCenter'\)\)/u.test(readerText), true)
-ok('the pane hide button floats at the bottom-right, with the read-only doors unchanged',
-  /paneMode && !hideTools\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-side-hide',/u.test(sideText)
-  && /style: \{\s*\n\s*position: 'absolute',\s*\n\s*right: '8px',\s*\n\s*bottom: '8px',\s*\n\s*zIndex: 42,/u.test(sideText)
-  && /title: format\('sideHideToolbar'\)/u.test(sideText)
-  && !topRowText.includes("title: format('sideHideToolbar')")
-  && (sideText.match(/disabled: paneReadOnly/gu) ?? []).length === 1
-  && (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
-  && /\.md-side-gap \{ flex: 1 1 auto; \}/u.test(themeText), true)
+ok('the pane hide button sits in the toolbar\'s bottom-right corner', (() => {
+  const barAt = sideText.indexOf("className: 'md-side-bar'")
+  const hideAt = sideText.indexOf("className: 'md-btn md-btn-small md-side-hide'")
+  const bodyAt = sideText.indexOf("className: 'md-side-body'")
+  return barAt >= 0 && hideAt > barAt && hideAt < bodyAt
+    && /style: \{ position: 'relative' \},/u.test(sideText)
+    && /paneMode && !hideTools\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-side-hide',/u.test(sideText)
+    && /style: \{\s*\n\s*position: 'absolute',\s*\n\s*right: '8px',\s*\n\s*bottom: '8px',\s*\n\s*zIndex: 42,/u.test(sideText)
+    && /title: format\('sideHideToolbar'\)/u.test(sideText)
+    && !topRowText.includes("title: format('sideHideToolbar')")
+    && (sideText.match(/disabled: paneReadOnly/gu) ?? []).length === 1
+    && (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
+    && /\.md-side-gap \{ flex: 1 1 auto; \}/u.test(themeText)
+})(), [sideText.indexOf("className: 'md-side-bar'"), sideText.indexOf('md-side-hide'), sideText.indexOf("className: 'md-side-body'")])
 ok('the box titles reuse existing locale keys',
   ['readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView', 'readerSectionAnnot']
     .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2)
   && ['questionGroup', 'addressGroup']
     .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
-ok('the two box titles say 疑问 / 定理 and 笔记 labels the notes row',
+ok('the two box titles say 疑问 / 定理 and 笔记 labels the notes group',
   localeText.includes("questionGroup: '疑问'")
   && localeText.includes("addressGroup: '定理'")
   && localeText.includes("noteGroup: '笔记'")

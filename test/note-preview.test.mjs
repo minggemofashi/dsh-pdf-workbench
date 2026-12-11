@@ -245,17 +245,67 @@ async function preview(harness, method = 'POST', body) {
     await readFile(notebookFile(library, 'book1', 'c03'), 'utf8').catch(() => null) === null)
 }
 
+/* ------------------------------------ aliases and skipped cards -- */
+{
+  const aliasHarness = makeHarness({
+    body: {
+      book: 'book1',
+      code: 'c01',
+      cards: [{
+        address: 'proof-thm-1.1',
+        blocks: [{ type: 'guide-gap', text: '别名证明预览' }],
+      }],
+    },
+  })
+  const alias = await preview(aliasHarness)
+  ok('an abridged proof address previews its canonical card with 200',
+    alias.statusCode === 200 && alias.text !== undefined
+    && alias.text.includes('别名证明预览'), {
+      status: alias.statusCode,
+      body: alias.text?.slice(0, 400) ?? alias.json,
+    })
+  ok('the aliased card is not rendered as an unknown address',
+    alias.text.includes('证明（定理 1.1）') || alias.text.includes('定理 1.1'), alias.text.slice(0, 800))
+
+  const mixedHarness = makeHarness({
+    body: {
+      book: 'book1',
+      code: 'c01',
+      cards: [
+        { address: 'proof-thm-1.1', blocks: [{ type: 'guide-gap', text: '保留的别名卡' }] },
+        { address: 's-9.9', blocks: [{ type: 'guide-gap', text: '跨章的坏卡' }] },
+      ],
+    },
+  })
+  const mixed = await preview(mixedHarness)
+  ok('a mixed batch skips the unknown card and previews the alias',
+    mixed.statusCode === 200 && mixed.text.includes('保留的别名卡')
+    && !mixed.text.includes('跨章的坏卡') && !mixed.text.includes('本章还没有笔记卡片'), {
+      status: mixed.statusCode,
+      body: mixed.text?.slice(0, 400) ?? mixed.json,
+    })
+
+  const allUnknownHarness = makeHarness({
+    body: {
+      book: 'book1',
+      code: 'c01',
+      cards: [
+        { address: 's-9.9', blocks: [{ type: 'guide-gap', text: '跨章一' }] },
+        { address: 'thm-9.9', blocks: [{ type: 'guide-gap', text: '跨章二' }] },
+      ],
+    },
+  })
+  const allUnknown = await preview(allUnknownHarness)
+  ok('a batch where every card is unknown renders the empty preview with 200',
+    allUnknown.statusCode === 200 && allUnknown.text.includes('本章还没有笔记卡片'), {
+      status: allUnknown.statusCode,
+      body: allUnknown.text?.slice(0, 300) ?? allUnknown.json,
+    })
+}
+
 /* -------------------------------------------------------- bad input -- */
 {
   const harness = makeHarness()
-  const unknown = await preview(harness, 'POST', {
-    book: 'book1',
-    code: 'c01',
-    cards: [{ address: 's-9.9', blocks: [{ type: 'guide-gap', text: '跨章' }] }],
-  })
-  ok('an unknown address is a 400 bad-cards',
-    unknown.statusCode === 400 && unknown.json.ok === false && unknown.json.error.code === 'bad-cards', unknown.json)
-
   const badType = await preview(harness, 'POST', {
     book: 'book1',
     code: 'c01',

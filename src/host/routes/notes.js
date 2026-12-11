@@ -709,7 +709,10 @@ export function createNoteRoutes(context) {
       // The live preview: render the cards the client has so far, against the
       // same address space the task validates against. It writes nothing — no
       // notebook, no HTML file, not even the derived source record (the preview
-      // builds it in memory when P4b has not run yet).
+      // builds it in memory when P4b has not run yet). An address the model
+      // copied short is repaired exactly like the task; a batch whose cards are
+      // all unknown renders the fixed empty state with 200 so a live poll never
+      // pauses the preview. A bad block or a cap still answers 400.
     {
       path: `${PREFIX}/note-preview`,
       async handler(request, response) {
@@ -733,12 +736,23 @@ export function createNoteRoutes(context) {
             fail(response, prepared.status, prepared.code, prepared.message)
             return
           }
-          const verdict = validateNoteCards(record.cards, prepared.source)
-          if (verdict.ok !== true) {
-            fail(response, 400, 'bad-cards', describeNoteCardErrors(verdict.errors))
+          const verdict = validateNoteCards(record.cards, prepared.source, { tolerateUnknown: true })
+          // The live preview carries the raw cards the task has streamed so
+          // far, including an address the model may have copied short. A batch
+          // that is only unknown addresses is not an error here: the preview
+          // renders the fixed empty state and the next poll tries again. Any
+          // other contract error (a bad block, a cap, a malformed envelope)
+          // still answers 400, exactly like the strict route did.
+          const errors = Array.isArray(verdict.errors) ? verdict.errors : []
+          const unknownOnly = errors.length > 0
+            && errors.every(error => error !== null && typeof error === 'object' && error.code === 'unknown-address')
+          if (verdict.ok !== true && !unknownOnly) {
+            fail(response, 400, 'bad-cards', describeNoteCardErrors(errors))
             return
           }
-          const cards = toNotebookCards(verdict.cards, prepared.source)
+          const cards = verdict.ok === true
+            ? toNotebookCards(verdict.cards, prepared.source)
+            : []
           const notebook = {
             format: 1,
             version: 1,

@@ -18,6 +18,13 @@
  * from one the reader edited. `errors` carries the input line number so the
  * task log can point at the offending line.
  *
+ * N2's generation task opts into `{ tolerateUnknown: true }`: an address that
+ * {@link resolveAddress} can map to exactly one canonical spelling is repaired,
+ * a card that stays unknown is skipped with a warning (the rest of the batch
+ * still lands), and a batch whose every card is unknown still fails. The
+ * default stays strict for N0's preview and N3's notebook routes, and every
+ * other contract error still rejects the whole run.
+ *
  * Limits mirror `stores/notebook.js` (N0): 2 000 cards per run, 200 blocks per
  * card, 20 000 characters of block text, 8 000 per named field, 200 of title.
  * They are duplicated here instead of imported so this module stays usable
@@ -440,6 +447,67 @@ export function buildNoteIndex(source) {
   return { sections, theorems, proofs, figures, tables, byAddress }
 }
 
+/** The theorem kinds a bare `thm-<number>` address may have left out. */
+const THEOREM_KIND_KEYS = [...THEOREM_CARD_KINDS.keys()]
+
+/**
+ * Whether one address is a known source id.
+ * @param {Set<string> | Map<string, unknown> | string[] | null | undefined} sourceIds - the known addresses.
+ * @param {string} address - the address.
+ * @returns {boolean} true when the collection has it.
+ */
+function hasSourceId(sourceIds, address) {
+  if (sourceIds === null || sourceIds === undefined) return false
+  if (typeof sourceIds.has === 'function') return sourceIds.has(address) === true
+  if (Array.isArray(sourceIds)) return sourceIds.includes(address)
+  return false
+}
+
+/**
+ * The canonical spellings one abridged address may mean.
+ *
+ * A proof/step address is `<family>-<theoremId>` and the theorem id already
+ * starts with its own kind (`thm-thm-2.3.2`); the model sometimes copies only
+ * one `thm-` (`proof-thm-2.3.2`). Repairing that means adding the missing
+ * `thm-` after `proof-`/`step-`. A bare `thm-<number>` has lost the kind
+ * segment itself, so every known kind is a candidate and the caller accepts
+ * only a unique hit.
+ * @param {string} address - a syntactically valid address that is not in the source.
+ * @returns {string[]} candidate canonical addresses, never the input.
+ */
+function addressAliases(address) {
+  const candidates = []
+  const proof = /^proof-(.+)$/u.exec(address)
+  if (proof !== null) candidates.push(`proof-thm-${proof[1]}`)
+  const step = /^step-(.+)$/u.exec(address)
+  if (step !== null) candidates.push(`step-thm-${step[1]}`)
+  const theorem = /^thm-(\d+(?:\.\d+)*)$/u.exec(address)
+  if (theorem !== null) {
+    for (const kind of THEOREM_KIND_KEYS) candidates.push(`thm-${kind}-${theorem[1]}`)
+  }
+  return [...new Set(candidates)].filter(item => item !== address)
+}
+
+/**
+ * Resolve one model-written address to the chapter's canonical spelling.
+ *
+ * The source's address list is the only truth. An address already in it is
+ * returned untouched; otherwise one of the known abridged spellings is accepted
+ * only when exactly one candidate exists. Two candidates (a theorem and a lemma
+ * sharing one number) are a guess and return null, as does an address no
+ * candidate explains. Nothing is fuzzy-matched.
+ * @param {unknown} address - the model's address.
+ * @param {Set<string> | Map<string, unknown> | string[] | null} sourceIds - the known addresses, e.g. `buildNoteIndex(source).byAddress`.
+ * @returns {string | null} the canonical address, or null when it cannot be resolved uniquely.
+ */
+export function resolveAddress(address, sourceIds) {
+  const value = trimOf(address)
+  if (value === '') return null
+  if (hasSourceId(sourceIds, value)) return value
+  const hits = addressAliases(value).filter(candidate => hasSourceId(sourceIds, candidate))
+  return hits.length === 1 ? hits[0] : null
+}
+
 /**
  * The Host-owned title of one address, capped to N0's 200 characters.
  * @param {object | null} source - a `ChapterSource` record.
@@ -629,16 +697,28 @@ function shouldMerge(blocks, block) {
  * Errors carry `{ line, code, message }`; `line` is 0 for cards built in
  * memory without one, and the account-limit errors point at the line that
  * crossed the limit.
+ *
+ * With `tolerateUnknown` (N2's generation task) an address is first repaired
+ * through {@link resolveAddress}; a card that stays unknown is skipped and
+ * reported in `warnings` (`{ line, address, code: 'unknown-address' }`) while
+ * the rest of the batch is validated normally. A batch whose cards are all
+ * unknown still fails, and every non-address error (a bad block, an over-long
+ * field, a cap) still rejects the whole run. The option is off by default, so
+ * N0's preview and N3's patch keep their strict verdict.
  * @param {object[]} cards - cards parsed from JSONL (or built in memory).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ maxCards?: number, maxBlocks?: number, maxText?: number,
- *   maxField?: number }} [options] - optional lowered limits.
- * @returns {{ ok: boolean, cards: object[], errors: object[] }} the verdict.
+ *   maxField?: number, tolerateUnknown?: boolean }} [options] - optional lowered limits and address tolerance.
+ * @returns {{ ok: boolean, cards: object[], errors: object[], warnings?: object[] }} the verdict.
  */
 export function validateNoteCards(cards, source, options = {}) {
+  const settings = isRecord(options) ? options : {}
   const index = buildNoteIndex(source)
   const limits = limitsOf(options)
+  const tolerateUnknown = settings.tolerateUnknown === true
+  const sourceIds = tolerateUnknown ? new Set(index.byAddress.keys()) : null
   const errors = []
+  const warnings = []
   const merged = new Map()
   let overflowLine = 0
 
@@ -648,14 +728,23 @@ export function validateNoteCards(cards, source, options = {}) {
       errors.push({ line, code: 'not-card', message: CARD_MESSAGES['not-card'] })
       continue
     }
-    const address = trimOf(raw.address)
-    if (!ADDRESS.test(address)) {
+    const writtenAddress = trimOf(raw.address)
+    if (!ADDRESS.test(writtenAddress)) {
       errors.push({ line, code: 'bad-address', message: CARD_MESSAGES['bad-address'] })
       continue
     }
+    let address = writtenAddress
     if (!index.byAddress.has(address)) {
-      errors.push({ line, code: 'unknown-address', message: CARD_MESSAGES['unknown-address'] })
-      continue
+      if (!tolerateUnknown) {
+        errors.push({ line, code: 'unknown-address', message: CARD_MESSAGES['unknown-address'] })
+        continue
+      }
+      const resolved = resolveAddress(address, sourceIds)
+      if (resolved === null) {
+        warnings.push({ line, address, code: 'unknown-address' })
+        continue
+      }
+      address = resolved
     }
     if (!Array.isArray(raw.blocks) || raw.blocks.length === 0) {
       errors.push({ line, code: 'no-blocks', message: CARD_MESSAGES['no-blocks'] })
@@ -702,7 +791,26 @@ export function validateNoteCards(cards, source, options = {}) {
     })
   }
 
-  if (errors.length > 0) return { ok: false, cards: [], errors }
+  if (errors.length > 0) {
+    return tolerateUnknown
+      ? { ok: false, cards: [], errors, warnings }
+      : { ok: false, cards: [], errors }
+  }
+  // Only unknown cards arrived: the batch as a whole is still a failure, so a
+  // caller that ignores `warnings` cannot mistake it for an empty success.
+  if (merged.size === 0 && warnings.length > 0) {
+    return {
+      ok: false,
+      cards: [],
+      errors: warnings.map(item => ({
+        line: item.line,
+        code: item.code,
+        message: CARD_MESSAGES[item.code],
+      })),
+      warnings,
+    }
+  }
+  if (tolerateUnknown) return { ok: true, cards: [...merged.values()], errors: [], warnings }
   return { ok: true, cards: [...merged.values()], errors: [] }
 }
 
