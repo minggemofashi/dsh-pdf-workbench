@@ -123,7 +123,7 @@ try {
     const hits = locale.split(`${key}:`).length - 1
     ok(`locale has ${key} in zh and en`, hits === 2, hits)
   }
-  for (const key of ['conceptKnownButton', 'conceptKnownButtonHint', 'conceptKnownPopTitle', 'conceptKnownPopHint', 'conceptShakyMark']) {
+  for (const key of ['conceptShakyMark']) {
     const hits = locale.split(`${key}:`).length - 1
     ok(`locale has ${key} in zh and en`, hits === 2, hits)
   }

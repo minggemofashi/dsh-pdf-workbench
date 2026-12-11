@@ -719,7 +719,7 @@ ok('the book-split dialog keeps its own md-split classes and grid',
   /className: 'md-split'/u.test(source('features/split/dialog.js'))
   && /className: 'md-split-body'/u.test(source('features/split/dialog.js'))
   && /\.md-split \{ display: grid; grid-template-columns: minmax\(0, 1fr\) 280px;/u.test(themeText), true)
-const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneNoTranslation', 'workspacePaneResizer', 'workspaceViewSplitLeft', 'workspaceViewSplitRight']
+const paneKeys = ['workspacePaneAdd', 'workspacePaneEmpty', 'workspacePaneAddReader', 'workspacePaneAddProducts', 'workspacePaneNoProducts', 'workspacePaneAddTranslated', 'workspacePaneResizer', 'workspaceViewSplitLeft', 'workspaceViewSplitRight']
 ok('both locale tables carry the split keys', paneKeys.every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
 
 /* ----------------------------------------------- the old dual view is gone -- */

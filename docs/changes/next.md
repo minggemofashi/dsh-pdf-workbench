@@ -2858,6 +2858,17 @@
 - 风险：无行为/路由/存储变化；只影响英文文案。
 - **CHANGELOG 草稿**：英文界面的设置/数据页不再显示 `storageAttachments`/`storageImageCache` 原始键名。
 
+## T-20261212-54 · 删除 130 个死 locale 键（P0-2b，契约变更）
+
+- 用户可感知：无（删的是 `src/` 无引用的内部文案键；界面、路由、存储与行为不变）。
+- 入口：`src/client/shared/locale.js` 的 zh / en 字符串表（各删 130 行；6 空格缩进的 `key:` 与带引号的 `'conceptState.*':`，键值与顺序不动）；`test/chat-pane.test.mjs`（CHAT_KEYS 删 `chatReadonly` / `chatPickSession` / `chatSessionId` / `chatLoad`）、`test/concepts.test.mjs`（删 `conceptKnownButton` / `conceptKnownButtonHint` / `conceptKnownPopTitle` / `conceptKnownPopHint`，保留 `conceptShakyMark`）、`test/workspace-split.test.mjs:722`（paneKeys 删 `workspacePaneNoTranslation`）；`client.js` 重建；`test/arch/snapshot.json` 由脚本写出。
+- 原因：审计 P0-2b（`.dsh-scratch/audit-2026-12-11/p02-extract.json` 的 `locale.unused`，130 个键）。这些键在 `src/` 里没有 `'key'` / `"key"` / `format('key')` 引用，只占键表与中英成对成本；P0-2a 新增的 `storageAttachments` / `storageImageCache` 不在删除范围，已保留。
+- 契约：locale 键结构 **zh=1466 / en=1466**（原 1596 / 1596）；`routes=120`、`prefixRoutes=2`、`localStorage=50`、`clientEndpoints=99` 均不变；无路由/存储/事件/schema 变化。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（client.js **2129.6 KB**）；`node scripts/arch-snapshot.mjs --write` → 0（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`），随后 compare 模式 → 0（snapshot ok）；`node test/client-build.test.mjs` → 0（16）、`node test/chat-pane.test.mjs` → 0（310；原 318，少 8 条 = 4 个死键 × 2 语言）、`node test/concepts.test.mjs` → 0（35）、`node test/workspace-split.test.mjs` → 0（244）、`node test/artifact-source-session.test.mjs` → 0（19）；`node --check client.js` / `index.js` → 0；130 键在 `src/` 的精确引号扫描 0 命中（唯一 backtick 命中是 `navigation.js:381` 注释里的选项名 `forceNew`，非 locale 调用）。
+- 风险：仓库外脚本/旧文档若直接引用这些键名会失效（它们本就无 `src/` 引用）；`workspace-split.test.mjs` 的「中英两表成对」断言依赖 paneKeys，已按最小改动只去掉死键 `workspacePaneNoTranslation`，其余测试未动；无数据迁移。
+- 回退：单 commit 整体 revert（含 `client.js` 与 snapshot），即恢复 1596/1596 与旧测试断言。
+- **CHANGELOG 草稿**：清理 130 个不再被界面引用的旧文案键，中英键表保持成对；界面行为不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
