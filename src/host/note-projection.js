@@ -1,0 +1,738 @@
+/**
+ * One chapter notebook, projected as Markdown in book order.
+ *
+ * The notebook is a set of cards keyed by addresses; a reader, a print view and
+ * the live preview all need the same answer to "what does this chapter's notes
+ * look like". This module is that single projection: it walks the chapter
+ * source's sections and theorems, attaches each card to the address that owns
+ * it, and renders the blocks as notes callouts (`> [!类型] …`) that
+ * `html-render.js` already turns into styled HTML. Proofs and steps follow
+ * their theorem; figures and tables follow by page; a card whose address is not
+ * in the source falls back to `page` + `address` under `## 未归类`.
+ *
+ * Both views are projections of the same `cards` array, never a second copy:
+ * `full` keeps hidden and tombstoned cards and marks them 已剪枝, `polished`
+ * drops them. No timestamp, no file, no clock and no randomness enter the
+ * output, so projecting the same notebook twice is byte-identical — that is
+ * what lets the print view and the preview agree. An empty (or fully pruned)
+ * notebook returns a fixed empty-state text; it is Host copy, not a locale key.
+ *
+ * @module dsh-pdf-workbench/note-projection
+ */
+import { stepId } from './chapter-source.js'
+import { buildNoteIndex, cardKindOf, NOTE_BLOCK_TYPES } from './note-cards.js'
+
+/** The two views a notebook can be projected as. */
+export const NOTE_VIEWS = Object.freeze(['full', 'polished'])
+
+/** Fixed empty-state document; deterministic and not a locale key (N2a). */
+export const EMPTY_NOTE_MARKDOWN = '# 笔记\n\n本章还没有笔记卡片。\n'
+
+/** Block types as a set. */
+const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
+
+/** Field labels per block type, in render order. */
+const FIELD_LABELS = new Map([
+  ['guide-card', [['condition', '条件'], ['conclusion', '结论'], ['trigger', '触发'], ['example', '最小对象']]],
+  ['qa', [['position', '位置'], ['stuck', '卡在哪'], ['answer', '一句话'], ['check', '检验']]],
+])
+
+/** The fixed heading for cards the source cannot place. */
+const UNSORTED_HEADING = '未归类'
+
+/** Node rank within one section on the same page. */
+const NODE_RANK = new Map([['theorem', 0], ['figure', 1], ['table', 1], ['proof', 2]])
+
+/**
+ * Whether a value is a plain object.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true for an object that is not null and not an array.
+ */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * A string, or '' for anything else.
+ * @param {unknown} value - candidate.
+ * @returns {string} the string.
+ */
+function textOf(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * A trimmed string, or '' for anything else.
+ * @param {unknown} value - candidate.
+ * @returns {string} the trimmed string.
+ */
+function trimOf(value) {
+  return textOf(value).trim()
+}
+
+/**
+ * A 1-based page number, or 0 when the value is unusable.
+ * @param {unknown} value - candidate.
+ * @returns {number} the page.
+ */
+function pageOf(value) {
+  const page = Math.round(Number(value))
+  return Number.isFinite(page) && page >= 1 ? page : 0
+}
+
+/**
+ * A page used for sorting: known pages first, unknown pages last.
+ * @param {unknown} value - candidate.
+ * @returns {number} the sort key.
+ */
+function pageKey(value) {
+  const page = pageOf(value)
+  return page === 0 ? Number.POSITIVE_INFINITY : page
+}
+
+/**
+ * A section's `order`, or its array index when the field is unusable.
+ * @param {object} section - a source section.
+ * @param {number} fallback - array index.
+ * @returns {number} the order.
+ */
+function sectionOrder(section, fallback) {
+  const order = Number(section.order)
+  return Number.isFinite(order) && order >= 0 ? Math.trunc(order) : fallback
+}
+
+/**
+ * Compare two strings by code unit, never by locale.
+ * @param {string} left - first string.
+ * @param {string} right - second string.
+ * @returns {number} -1, 0 or 1.
+ */
+function compareText(left, right) {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
+/**
+ * The requested view; anything that is not `polished` means `full`.
+ * @param {{ view?: string } | string | null} [options] - caller options.
+ * @returns {'full' | 'polished'} the view.
+ */
+function viewOf(options) {
+  const value = typeof options === 'string'
+    ? options
+    : (isRecord(options) ? textOf(options.view) : '')
+  return value === 'polished' ? 'polished' : 'full'
+}
+
+/**
+ * The cards of a notebook, defensively read.
+ * @param {unknown} notebook - any notebook-shaped value.
+ * @returns {object[]} the cards.
+ */
+function cardsOf(notebook) {
+  return isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+}
+
+/**
+ * Whether a card is pruned (hidden or tombstoned).
+ * @param {object} card - a notebook card.
+ * @returns {boolean} true when the full view marks it 已剪枝.
+ */
+function isPruned(card) {
+  return card.hidden === true || card.deletedAt != null
+}
+
+/**
+ * Append one labelled field to a callout body, keeping its own line breaks.
+ * @param {string[]} lines - body lines.
+ * @param {string} label - printed label.
+ * @param {unknown} value - field value.
+ * @returns {void}
+ */
+function pushField(lines, label, value) {
+  if (typeof value !== 'string' || value.trim() === '') return
+  const rows = value.split(/\r?\n/u)
+  lines.push(`**${label}**：${rows[0]}`)
+  for (let index = 1; index < rows.length; index += 1) lines.push(rows[index])
+}
+
+/**
+ * Append plain block text, keeping its own line breaks.
+ * @param {string[]} lines - body lines.
+ * @param {unknown} value - block text.
+ * @returns {void}
+ */
+function pushText(lines, value) {
+  if (typeof value !== 'string' || value.trim() === '') return
+  const rows = value.split(/\r?\n/u)
+  while (rows.length > 1 && rows[rows.length - 1].trim() === '') rows.pop()
+  for (const row of rows) lines.push(row)
+}
+
+/**
+ * The body lines one block renders, or null when it has nothing to show.
+ * Only the fixed mapping of §2.3 is rendered: a guide card shows its four
+ * fields, a Q&A shows its four fields, and the text-shaped blocks show text.
+ * @param {unknown} block - a stored block.
+ * @returns {string[] | null} the body lines, or null.
+ */
+function blockLines(block) {
+  if (!isRecord(block)) return null
+  const type = textOf(block.type)
+  if (!BLOCK_TYPES.has(type)) return null
+  const fields = isRecord(block.fields) ? block.fields : {}
+  const lines = []
+  const mapping = FIELD_LABELS.get(type)
+  if (mapping !== undefined) {
+    for (const [key, label] of mapping) pushField(lines, label, fields[key])
+  }
+  pushText(lines, block.text)
+  return lines.length === 0 ? null : lines
+}
+
+/**
+ * The callout type for one block, given its card's notebook kind.
+ * @param {string} type - block type.
+ * @param {string} cardKind - notebook card kind.
+ * @returns {string} the callout type (`定理`, `推导`, `问题`, …).
+ */
+function calloutKindOf(type, cardKind) {
+  if (type === 'guide-card') {
+    if (cardKind === 'definition') return '定义'
+    if (cardKind === 'example') return '例子'
+    if (cardKind === 'exercise') return '题干'
+    if (cardKind === 'theorem') return '定理'
+    return '说明'
+  }
+  if (type === 'guide-derivation') return '推导'
+  if (type === 'guide-gap') return '问题'
+  if (type === 'qa') return '说明'
+  if (type === 'exercise') return '解'
+  return '说明'
+}
+
+/**
+ * Collapse a label to one line: a newline would break the callout tag line.
+ * @param {unknown} value - candidate label.
+ * @returns {string} the one-line label.
+ */
+function oneLine(value) {
+  return trimOf(value).replace(/\s*\r?\n\s*/gu, ' ')
+}
+
+/**
+ * One callout headline: source label, optional page, optional pruning mark.
+ * @param {string} label - source-owned label.
+ * @param {number} page - page, 0 when unknown.
+ * @param {boolean} pruned - whether to mark the card 已剪枝.
+ * @returns {string} the headline.
+ */
+function headlineOf(label, page, pruned) {
+  const parts = []
+  const text = oneLine(label).replaceAll('[', '［').replaceAll(']', '］')
+  if (text !== '') parts.push(text)
+  if (page > 0) parts.push(`第 ${page} 页`)
+  if (pruned) parts.push('已剪枝')
+  return parts.length === 0 ? '笔记' : parts.join(' · ')
+}
+
+/**
+ * One body line inside a blockquote: `>` for an empty line, `> text` otherwise.
+ * @param {string} line - body line.
+ * @returns {string} the quoted line.
+ */
+function quoteLine(line) {
+  return line === '' ? '>' : `> ${line}`
+}
+
+/**
+ * Render one block as a notes callout.
+ * @param {object} block - a stored block.
+ * @param {{ label: string, page: number, kind: string, pruned: boolean }} context - item facts.
+ * @returns {string} the callout Markdown, or '' when the block is empty.
+ */
+function renderCallout(block, context) {
+  const body = blockLines(block)
+  if (body === null) return ''
+  const type = textOf(block.type)
+  const kind = calloutKindOf(type, context.kind)
+  const headline = headlineOf(context.label, context.page, context.pruned)
+  const lines = [`> [!${kind}] ${headline}`]
+  for (const line of body) lines.push(quoteLine(line))
+  return lines.join('\n')
+}
+
+/**
+ * Every callout one card renders, in stored block order.
+ * @param {object} card - a notebook card.
+ * @param {{ label: string, page: number, kind: string, pruned: boolean }} context - item facts.
+ * @returns {string[]} the callouts.
+ */
+function cardCallouts(card, context) {
+  const chunks = []
+  for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+    const chunk = renderCallout(block, context)
+    if (chunk !== '') chunks.push(chunk)
+  }
+  return chunks
+}
+
+/**
+ * Whether a card has at least one block this projection can show.
+ * @param {unknown} card - a notebook card.
+ * @returns {boolean} true when the card renders something.
+ */
+function renderableCard(card) {
+  if (!isRecord(card)) return false
+  for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+    if (blockLines(block) !== null) return true
+  }
+  return false
+}
+
+/**
+ * The context for one card at one source entry.
+ * @param {object} card - the card.
+ * @param {{ title: string, page: number, kind: string }} entry - its source entry.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {{ label: string, page: number, kind: string, pruned: boolean }} the context.
+ */
+function contextOf(card, entry, view) {
+  return {
+    label: entry.title,
+    page: entry.page,
+    kind: entry.kind,
+    pruned: view === 'full' && isPruned(card),
+  }
+}
+
+/**
+ * The entry owning one address, or null when the source has none.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {unknown} address - a card address.
+ * @returns {object | null} the entry.
+ */
+function entryOf(index, address) {
+  const value = trimOf(address)
+  return value === '' ? null : index.byAddress.get(value) ?? null
+}
+
+/**
+ * Group renderable cards by the address family they belong to.
+ * @param {object[]} cards - renderable cards.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @returns {{ section: Map<string, object[]>, theorem: Map<string, object[]>,
+ *   proof: Map<string, object[]>, step: Map<string, object[]>,
+ *   figure: Map<string, object[]>, table: Map<string, object[]>, unknown: object[] }} the layout.
+ */
+function layoutCards(cards, index) {
+  const layout = {
+    section: new Map(),
+    theorem: new Map(),
+    proof: new Map(),
+    step: new Map(),
+    figure: new Map(),
+    table: new Map(),
+    unknown: [],
+  }
+  const push = (map, address, card) => {
+    const list = map.get(address)
+    if (list === undefined) map.set(address, [card])
+    else list.push(card)
+  }
+  for (const card of cards) {
+    const entry = entryOf(index, card.address)
+    const map = entry === null ? undefined : layout[entry.family]
+    if (map === undefined) {
+      layout.unknown.push(card)
+      continue
+    }
+    push(map, trimOf(card.address), card)
+  }
+  return layout
+}
+
+/**
+ * The source section a page belongs to: the last section starting at or before
+ * the page, in section order. The parser starts a new section at its heading,
+ * so this reconstructs the chapter's containment without a stored section id.
+ * @param {number} page - 1-based page, 0 when unknown.
+ * @param {object[]} sections - sections sorted by `order`.
+ * @returns {object | null} the section, or null.
+ */
+function sectionForPage(page, sections) {
+  if (page === 0) return null
+  let chosen = null
+  for (const section of sections) {
+    const start = pageOf(section.page)
+    if (start > 0 && start <= page) chosen = section
+  }
+  return chosen
+}
+
+/**
+ * The section a theorem belongs to.
+ *
+ * The source record has no theorem→section field, so page-only containment
+ * would move a theorem that sits above a section heading on the same page into
+ * the *next* section. Two cheap, source-derived hints fix the common cases:
+ * the collision suffix `-s2.3` the parser writes into restarted ids, and a
+ * dotted theorem number (`2.1.5` belongs under `2.1`, not just `2`). A hint is
+ * only trusted when the section starts at or before the theorem's page; the
+ * page fallback still covers unnumbered and unusual ids.
+ * @param {object} theorem - a source theorem.
+ * @param {object[]} sections - sections sorted by `order`.
+ * @returns {object | null} the section, or null.
+ */
+function sectionForTheorem(theorem, sections) {
+  const page = pageOf(theorem.page)
+  if (page === 0) return null
+  const idHint = /-s([0-9][0-9.]*)(?:-|$)/u.exec(textOf(theorem.id))
+  if (idHint !== null) {
+    for (const section of sections) {
+      const start = pageOf(section.page)
+      if (trimOf(section.number) === idHint[1] && start > 0 && start <= page) return section
+    }
+  }
+  const number = trimOf(theorem.number)
+  if (number.includes('.')) {
+    let best = null
+    let bestLength = -1
+    for (const section of sections) {
+      const sectionNumber = trimOf(section.number)
+      const start = pageOf(section.page)
+      if (sectionNumber === '' || start === 0 || start > page) continue
+      if (!number.startsWith(`${sectionNumber}.`)) continue
+      if (sectionNumber.length <= bestLength) continue
+      best = section
+      bestLength = sectionNumber.length
+    }
+    if (best !== null) return best
+  }
+  return sectionForPage(page, sections)
+}
+
+/**
+ * Sort key for a node inside one section: page, then family rank, then source order.
+ * @param {object} left - first node.
+ * @param {object} right - second node.
+ * @returns {number} the comparison.
+ */
+function compareNode(left, right) {
+  const leftPage = pageKey(left.page)
+  const rightPage = pageKey(right.page)
+  if (leftPage !== rightPage) return leftPage < rightPage ? -1 : 1
+  const rank = (NODE_RANK.get(left.type) ?? 9) - (NODE_RANK.get(right.type) ?? 9)
+  if (rank !== 0) return rank
+  return left.order - right.order
+}
+
+/**
+ * Sort key for a card the source cannot place: page, then address.
+ * @param {object} left - first card.
+ * @param {object} right - second card.
+ * @returns {number} the comparison.
+ */
+function compareUnknown(left, right) {
+  const leftPage = pageKey(left.page)
+  const rightPage = pageKey(right.page)
+  if (leftPage !== rightPage) return leftPage < rightPage ? -1 : 1
+  return compareText(trimOf(left.address), trimOf(right.address))
+}
+
+/**
+ * The steps of one proof, defensively read.
+ * @param {object} proof - a source proof.
+ * @returns {object[]} the step records.
+ */
+function stepsOf(proof) {
+  return Array.isArray(proof.steps) ? proof.steps.filter(isRecord) : []
+}
+
+/**
+ * Render one theorem node, its proof card, and its step cards.
+ * @param {object} node - a theorem node.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {string[]} callout chunks.
+ */
+function renderTheorem(node, index, layout, view) {
+  const chunks = []
+  const theorem = node.theorem
+  const theoremEntry = entryOf(index, theorem.id)
+  if (theoremEntry !== null) {
+    for (const card of layout.theorem.get(theorem.id) ?? []) {
+      chunks.push(...cardCallouts(card, contextOf(card, theoremEntry, view)))
+    }
+  }
+  if (node.proof === null) return chunks
+  const proof = node.proof
+  const proofEntry = entryOf(index, proof.id)
+  if (proofEntry !== null) {
+    for (const card of layout.proof.get(proof.id) ?? []) {
+      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view)))
+    }
+  }
+  for (const step of stepsOf(proof)) {
+    const address = stepId(proof, step.n)
+    const stepEntry = entryOf(index, address)
+    if (stepEntry === null) continue
+    for (const card of layout.step.get(address) ?? []) {
+      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view)))
+    }
+  }
+  return chunks
+}
+
+/**
+ * Render one standalone proof node (a proof with no theorem, or one the chosen
+ * theorem does not own), including its step cards.
+ * @param {object} proof - the source proof.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {string[]} callout chunks.
+ */
+function renderProof(proof, index, layout, view) {
+  const chunks = []
+  const proofEntry = entryOf(index, proof.id)
+  if (proofEntry !== null) {
+    for (const card of layout.proof.get(proof.id) ?? []) {
+      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view)))
+    }
+  }
+  for (const step of stepsOf(proof)) {
+    const address = stepId(proof, step.n)
+    const stepEntry = entryOf(index, address)
+    if (stepEntry === null) continue
+    for (const card of layout.step.get(address) ?? []) {
+      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view)))
+    }
+  }
+  return chunks
+}
+
+/**
+ * Render one figure/table node.
+ * @param {object} node - a figure/table node.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {string[]} callout chunks.
+ */
+function renderFigure(node, index, layout, view) {
+  const chunks = []
+  const entry = entryOf(index, node.record.id)
+  if (entry === null) return chunks
+  for (const card of layout[node.type].get(node.record.id) ?? []) {
+    chunks.push(...cardCallouts(card, contextOf(card, entry, view)))
+  }
+  return chunks
+}
+
+/**
+ * Render one node according to its family.
+ * @param {object} node - a node.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {string[]} callout chunks.
+ */
+function renderNode(node, index, layout, view) {
+  if (node.type === 'theorem') return renderTheorem(node, index, layout, view)
+  if (node.type === 'proof') return renderProof(node.record, index, layout, view)
+  return renderFigure(node, index, layout, view)
+}
+
+/**
+ * Render one section: its heading, its direct cards, then its nodes in book order.
+ * @param {object} section - a source section.
+ * @param {object[]} direct - cards addressed at the section.
+ * @param {object[]} nodes - theorem/proof/figure nodes assigned to it.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {string} the section Markdown.
+ */
+function renderSection(section, direct, nodes, index, layout, view) {
+  const entry = entryOf(index, section.id)
+  const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
+  const chunks = [`## ${label}`]
+  if (entry !== null) {
+    for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view)))
+  }
+  for (const node of nodes) chunks.push(...renderNode(node, index, layout, view))
+  return chunks.join('\n\n')
+}
+
+/**
+ * Render one unknown-address card with its own fallback title and page.
+ * @param {object} card - a card whose address is not in the source.
+ * @param {'full' | 'polished'} view - the view.
+ * @returns {string[]} callout chunks.
+ */
+function renderUnknown(card, view) {
+  const address = trimOf(card.address)
+  const label = trimOf(card.title) || address
+  const kind = textOf(card.kind) || cardKindOf(address) || 'guide'
+  const context = {
+    label,
+    page: pageOf(card.page),
+    kind,
+    pruned: view === 'full' && isPruned(card),
+  }
+  return cardCallouts(card, context)
+}
+
+/**
+ * Build the theorem/proof/figure nodes that actually have renderable cards.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @returns {{ nodes: object[], attachedProofs: Set<object> }} the nodes and the proofs they own.
+ */
+function buildNodes(index, layout) {
+  const nodes = []
+  const theoremById = new Map()
+  for (const theorem of index.theorems) theoremById.set(theorem.id, theorem)
+  const proofById = new Map()
+  for (const proof of index.proofs) proofById.set(proof.id, proof)
+
+  const proofForTheorem = new Map()
+  for (const proof of index.proofs) {
+    if (typeof proof.theoremId === 'string' && theoremById.has(proof.theoremId) && !proofForTheorem.has(proof.theoremId)) {
+      proofForTheorem.set(proof.theoremId, proof)
+    }
+  }
+  for (const theorem of index.theorems) {
+    if (proofForTheorem.has(theorem.id)) continue
+    const proof = proofById.get(theorem.proofId)
+    if (proof !== undefined) proofForTheorem.set(theorem.id, proof)
+  }
+
+  const attachedProofs = new Set(proofForTheorem.values())
+  for (const theorem of index.theorems) {
+    const proof = proofForTheorem.get(theorem.id) ?? null
+    const theoremCards = layout.theorem.get(theorem.id) ?? []
+    const proofCards = proof === null ? [] : layout.proof.get(proof.id) ?? []
+    const stepCards = proof !== null && stepsOf(proof).some(step =>
+      (layout.step.get(stepId(proof, step.n)) ?? []).length > 0)
+    if (theoremCards.length === 0 && proofCards.length === 0 && !stepCards) continue
+    nodes.push({
+      type: 'theorem',
+      page: pageOf(theorem.page),
+      order: index.theorems.indexOf(theorem),
+      theorem,
+      proof,
+    })
+  }
+
+  for (const proof of index.proofs) {
+    if (attachedProofs.has(proof)) continue
+    const proofCards = layout.proof.get(proof.id) ?? []
+    const stepCards = stepsOf(proof).some(step => (layout.step.get(stepId(proof, step.n)) ?? []).length > 0)
+    if (proofCards.length === 0 && !stepCards) continue
+    const entry = entryOf(index, proof.id)
+    nodes.push({
+      type: 'proof',
+      page: entry === null ? 0 : entry.page,
+      order: index.proofs.indexOf(proof),
+      record: proof,
+    })
+  }
+
+  for (const [family, records] of [['figure', index.figures], ['table', index.tables]]) {
+    records.forEach((record, order) => {
+      if ((layout[family].get(record.id) ?? []).length === 0) return
+      nodes.push({ type: family, page: pageOf(record.page), order, record })
+    })
+  }
+
+  return { nodes }
+}
+
+/**
+ * Project one chapter's notebook as Markdown in book order.
+ *
+ * `full` includes hidden/deleted cards and appends 已剪枝 to their callout
+ * headline; `polished` drops them before any ordering, so a section whose only
+ * cards were pruned disappears. Sections are emitted in `order`; inside one,
+ * theorems, figures/tables and unattached proofs are sorted by page and then
+ * source order; a theorem's proof and steps are emitted immediately after the
+ * theorem's own cards. Cards whose address is not in the source are sorted by
+ * `page` + `address` at the end under `## 未归类`. No clock is read, so two
+ * calls with the same inputs return byte-identical output.
+ * @param {object | null} notebook - a `format: 1` notebook (or anything).
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
+ * @returns {string} the Markdown projection, always ending in one newline.
+ */
+export function projectNoteMarkdown(notebook, source, options = {}) {
+  const view = viewOf(options)
+  const index = buildNoteIndex(source)
+  const cards = cardsOf(notebook).filter(card => {
+    if (!renderableCard(card)) return false
+    if (view !== 'polished') return true
+    return !isPruned(card)
+  })
+  if (cards.length === 0) return EMPTY_NOTE_MARKDOWN
+
+  const layout = layoutCards(cards, index)
+  const orderedSections = index.sections.map((section, position) => ({ section, position }))
+  orderedSections.sort((left, right) => {
+    const order = sectionOrder(left.section, left.position) - sectionOrder(right.section, right.position)
+    if (order !== 0) return order
+    const leftPage = pageKey(left.section.page)
+    const rightPage = pageKey(right.section.page)
+    if (leftPage === rightPage) return 0
+    return leftPage < rightPage ? -1 : 1
+  })
+  const sections = orderedSections.map(item => item.section)
+
+  const { nodes } = buildNodes(index, layout)
+  const grouped = new Map()
+  const orphans = []
+  for (const node of nodes) {
+    let section = node.type === 'theorem'
+      ? sectionForTheorem(node.theorem, sections)
+      : sectionForPage(node.page, sections)
+    if (section === null && sections.length > 0 && node.page > 0) section = sections[0]
+    if (section === null) {
+      orphans.push(node)
+      continue
+    }
+    const list = grouped.get(section.id)
+    if (list === undefined) grouped.set(section.id, [node])
+    else list.push(node)
+  }
+
+  const blocks = ['# 笔记']
+  for (const section of sections) {
+    const direct = layout.section.get(section.id) ?? []
+    const assigned = grouped.get(section.id) ?? []
+    if (direct.length === 0 && assigned.length === 0) continue
+    blocks.push(renderSection(section, direct, assigned.sort(compareNode), index, layout, view))
+  }
+
+  if (sections.length === 0) {
+    for (const node of orphans.sort(compareNode)) {
+      const chunks = renderNode(node, index, layout, view)
+      if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
+    }
+  }
+
+  const unsorted = []
+  if (sections.length > 0 && orphans.length > 0) {
+    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view)))
+  }
+  for (const card of layout.unknown.slice().sort(compareUnknown)) {
+    unsorted.push(...renderUnknown(card, view))
+  }
+  if (unsorted.length > 0) {
+    blocks.push(`## ${UNSORTED_HEADING}`)
+    blocks.push(...unsorted)
+  }
+
+  return `${blocks.join('\n\n')}\n`
+}

@@ -1,0 +1,811 @@
+/**
+ * The card JSONL a note-generation session writes back, and the bridge from
+ * that text to the notebook store's input shape.
+ *
+ * N2 asks one model turn for a whole chapter's notes. The contract is JSONL:
+ * one line, one card, no explanation and no Markdown fence. The model may only
+ * choose an `address` and the blocks at it; `kind`, `title`, `page`, `id`,
+ * `createdAt` and `source` belong to the Host, because they are facts about the
+ * chapter, not about the model's answer. This module is the pure half of that
+ * promise: it parses the text, validates every address against the chapter's
+ * `ChapterSource`, merges repeated addresses, and returns inputs `upsertCard`
+ * can take. It opens no file, starts no model and writes nothing.
+ *
+ * The batch is all-or-nothing. One unknown address (a stale chapter, a card
+ * meant for the next chapter, a typo), one block type outside the agreed five,
+ * one over-long field, or one truncated last line rejects the whole run: a
+ * notebook half-written from a broken answer cannot be distinguished later
+ * from one the reader edited. `errors` carries the input line number so the
+ * task log can point at the offending line.
+ *
+ * Limits mirror `stores/notebook.js` (N0): 2 000 cards per run, 200 blocks per
+ * card, 20 000 characters of block text, 8 000 per named field, 200 of title.
+ * They are duplicated here instead of imported so this module stays usable
+ * without the store, and are exported so a caller/test can lower them.
+ *
+ * Repeated addresses follow §2.3: a second `guide-card` or `guide-derivation`
+ * at one address is ignored (first block wins, so a re-run fills the missing
+ * class without replacing the first), a `guide-gap` is appended unless its
+ * `text` already exists there, and `exercise` blocks append. `qa` is a valid
+ * N0 block type but N2 must never produce one (N3 writes those), so it is a
+ * validation error here rather than a silently dropped block.
+ *
+ * @module dsh-pdf-workbench/note-cards
+ */
+import { stepId } from './chapter-source.js'
+
+/** The five block types N0 accepts. */
+export const NOTE_BLOCK_TYPES = Object.freeze([
+  'guide-card',
+  'guide-derivation',
+  'guide-gap',
+  'qa',
+  'exercise',
+])
+
+/** The named block fields, in the order N0 stores them. */
+export const NOTE_FIELD_KEYS = Object.freeze([
+  'condition',
+  'conclusion',
+  'trigger',
+  'example',
+  'position',
+  'stuck',
+  'answer',
+  'check',
+])
+
+/** Cards one N2 run may produce (N0's per-chapter cap). */
+export const NOTE_CARD_LIMIT = 2_000
+
+/** Blocks one card may carry (N0's per-card cap). */
+export const NOTE_BLOCK_LIMIT = 200
+
+/** Longest block `text` kept (N0's cap). */
+export const NOTE_TEXT_LIMIT = 20_000
+
+/** Longest one named field kept (N0's cap). */
+export const NOTE_FIELD_LIMIT = 8_000
+
+/** Longest card title the Host will write (N0's cap). */
+export const NOTE_TITLE_LIMIT = 200
+
+/** Longest artifact path kept on an exercise block's provenance. */
+const NOTE_ARTIFACT_LIMIT = 500
+
+/** Longest session id kept on a block's provenance. */
+const SESSION_ID = /^[\w-]{1,80}$/u
+
+/** A P4 address: the same shape `stores/notebook.js` accepts. */
+const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
+
+/** Block types as a set, for the hot checks. */
+const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
+
+/** Theorem `kind` → notebook card kind; independent of the address. */
+const THEOREM_CARD_KINDS = new Map([
+  ['thm', 'theorem'],
+  ['lem', 'theorem'],
+  ['cor', 'theorem'],
+  ['prop', 'theorem'],
+  ['ax', 'theorem'],
+  ['def', 'definition'],
+  ['ex', 'example'],
+  ['exr', 'exercise'],
+])
+
+/** Theorem `kind` → printed label. */
+const THEOREM_LABELS = new Map([
+  ['thm', '定理'],
+  ['lem', '引理'],
+  ['cor', '推论'],
+  ['prop', '命题'],
+  ['ax', '公理'],
+  ['def', '定义'],
+  ['ex', '例'],
+  ['exr', '习题'],
+])
+
+/** A Markdown fence line: ```` ``` ````, ```` ```json ````, or `~~~`. */
+const FENCE = /^(?:```|~~~)(?:json)?$/iu
+
+/** Messages for the envelope half of a line (JSON, not card semantics). */
+const PARSE_MESSAGES = {
+  'invalid-json': '这一行不是合法 JSON',
+  truncated: '最后一行 JSON 不完整（输出可能被截断）',
+  'not-object': '每一行必须是一个 JSON 对象',
+  'bad-address': '卡片地址必须是非空字符串',
+  'bad-blocks': 'blocks 必须是数组',
+  'bad-block': 'blocks 的每一项必须是对象',
+}
+
+/** Messages for the card-contract half of a line. */
+const CARD_MESSAGES = {
+  'not-card': '卡片必须是对象',
+  'bad-address': '地址不合法',
+  'unknown-address': '地址不在本章 sourceIds（未知或跨章）',
+  'no-blocks': '卡片至少需要一个块',
+  'bad-block': '块必须是对象',
+  'bad-block-type': '块类型不在五类之内',
+  'qa-not-allowed': 'N2 不产出 qa 块',
+  'bad-text': 'text 必须是字符串',
+  'bad-fields': 'fields 必须是对象',
+  'bad-field': '字段值必须是字符串',
+  'empty-block': '块没有任何内容',
+}
+
+/**
+ * Whether a value is a plain object.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true for an object that is not null and not an array.
+ */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * A string, or '' for anything else.
+ * @param {unknown} value - candidate.
+ * @returns {string} the string.
+ */
+function textOf(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * A trimmed string, or '' for anything else.
+ * @param {unknown} value - candidate.
+ * @returns {string} the trimmed string.
+ */
+function trimOf(value) {
+  return textOf(value).trim()
+}
+
+/**
+ * A 1-based page number, or 0 when the value is unusable.
+ * @param {unknown} value - candidate.
+ * @returns {number} the page.
+ */
+function pageOf(value) {
+  const page = Math.round(Number(value))
+  return Number.isFinite(page) && page >= 1 ? page : 0
+}
+
+/**
+ * A positive timestamp, or 0 when the value is unusable.
+ * @param {unknown} value - candidate.
+ * @returns {number} the timestamp.
+ */
+function stampOf(value) {
+  const stamp = Number(value)
+  return Number.isFinite(stamp) && stamp > 0 ? stamp : 0
+}
+
+/**
+ * The 1-based input line of a card, or 0 when it was built in memory.
+ * @param {unknown} value - a card.
+ * @returns {number} the line.
+ */
+function lineOf(value) {
+  const line = Math.trunc(Number(isRecord(value) ? value.line : 0))
+  return Number.isFinite(line) && line > 0 ? line : 0
+}
+
+/**
+ * The records of one source list, dropping non-objects.
+ * @param {unknown} value - a source list.
+ * @returns {object[]} the records.
+ */
+function recordsOf(value) {
+  return Array.isArray(value) ? value.filter(isRecord) : []
+}
+
+/**
+ * A positive count from an option, or the module default.
+ * @param {unknown} value - caller option.
+ * @param {number} fallback - default.
+ * @returns {number} the count.
+ */
+function positiveOf(value, fallback) {
+  const count = Math.trunc(Number(value))
+  return Number.isFinite(count) && count > 0 ? count : fallback
+}
+
+/**
+ * The effective limits for one call.
+ * @param {object | string | null} [options] - caller options.
+ * @returns {{ maxCards: number, maxBlocks: number, maxText: number, maxField: number }} limits.
+ */
+function limitsOf(options) {
+  const value = isRecord(options) ? options : {}
+  return {
+    maxCards: positiveOf(value.maxCards, NOTE_CARD_LIMIT),
+    maxBlocks: positiveOf(value.maxBlocks, NOTE_BLOCK_LIMIT),
+    maxText: positiveOf(value.maxText, NOTE_TEXT_LIMIT),
+    maxField: positiveOf(value.maxField, NOTE_FIELD_LIMIT),
+  }
+}
+
+/**
+ * The notebook card kind an address implies, as fixed by §2.3.
+ *
+ * `s-*` is a section (guide), a theorem address carries its own kind
+ * (`thm-def-1.2` is a definition), `proof`/`step` are theorem-like, and
+ * `fig`/`tbl` stay guide. An address outside those families is null: the
+ * caller decides whether that is an error (validation says yes).
+ * @param {unknown} address - a P4 address.
+ * @returns {'theorem' | 'definition' | 'example' | 'exercise' | 'guide' | null} the kind.
+ */
+export function cardKindOf(address) {
+  if (typeof address !== 'string' || address === '') return null
+  if (/^s-.+/u.test(address)) return 'guide'
+  if (/^(?:proof|step)-.+/u.test(address)) return 'theorem'
+  if (/^(?:fig|tbl)-.+/u.test(address)) return 'guide'
+  const match = /^thm-([a-z]+)-/u.exec(address)
+  if (match === null) return null
+  return THEOREM_CARD_KINDS.get(match[1]) ?? null
+}
+
+/**
+ * The card kind of one theorem record, falling back to its printed kind when
+ * the address is unusual.
+ * @param {object} theorem - a source theorem.
+ * @returns {string} a notebook card kind.
+ */
+function theoremCardKind(theorem) {
+  const fromAddress = cardKindOf(theorem.id)
+  if (fromAddress !== null) return fromAddress
+  return THEOREM_CARD_KINDS.get(theorem.kind) ?? 'theorem'
+}
+
+/**
+ * A theorem's printed label: `定理 2.1 基本定理`, number/title optional.
+ * @param {object} theorem - a source theorem.
+ * @returns {string} the label.
+ */
+function theoremLabel(theorem) {
+  const kind = THEOREM_LABELS.get(theorem.kind) ?? ''
+  const number = trimOf(theorem.number)
+  const title = trimOf(theorem.title)
+  const head = [kind, number].filter(part => part !== '').join(' ')
+  if (title === '') return head
+  return head === '' ? title : `${head} ${title}`
+}
+
+/**
+ * A section's printed label: `§2.1 环的零因子和单位`.
+ * @param {object} section - a source section.
+ * @returns {string} the label.
+ */
+function sectionLabel(section) {
+  const number = trimOf(section.number)
+  const title = trimOf(section.title)
+  const head = number === '' ? '' : `§${number}`
+  if (head === '') return title
+  return title === '' ? head : `${head} ${title}`
+}
+
+/**
+ * A proof's label, naming the theorem it proves when it has one.
+ * @param {object | null} theorem - the attached theorem, or null.
+ * @returns {string} `证明` or `证明（定理 …）`.
+ */
+function proofLabel(theorem) {
+  if (theorem === null) return '证明'
+  const label = theoremLabel(theorem)
+  return label === '' ? '证明' : `证明（${label}）`
+}
+
+/**
+ * A proof step's label: `步骤 2（定理 …）`.
+ * @param {object} step - the step record.
+ * @param {object | null} theorem - its theorem, or null.
+ * @returns {string} the label.
+ */
+function stepLabel(step, theorem) {
+  const n = Math.trunc(Number(step.n))
+  const base = Number.isFinite(n) && n > 0 ? `步骤 ${n}` : '步骤'
+  if (theorem === null) return base
+  const label = theoremLabel(theorem)
+  return label === '' ? base : `${base}（${label}）`
+}
+
+/**
+ * A figure/table label: `图 3 示意图`.
+ * @param {object} record - the source record.
+ * @param {'图' | '表'} family - printed family.
+ * @returns {string} the label.
+ */
+function figureLabel(record, family) {
+  const number = trimOf(record.number) || trimOf(record.label)
+  const title = trimOf(record.title) || trimOf(record.caption)
+  const head = number === '' ? family : `${family} ${number}`
+  if (title === '') return head
+  return head === '' ? title : `${head} ${title}`
+}
+
+/**
+ * Every address one chapter source offers, with the facts the Host owns:
+ * the address family, the notebook kind, the printed title and the page.
+ *
+ * Building it once is what keeps `toNotebookCards` and the projection from
+ * re-deriving labels slightly differently. `byAddress` is the validation set
+ * (`sourceIds()` plus the proof/step details) and the map the projection walks
+ * to place cards in book order.
+ * @param {object | null} source - a `ChapterSource` record (or anything).
+ * @returns {{ sections: object[], theorems: object[], proofs: object[],
+ *   figures: object[], tables: object[],
+ *   byAddress: Map<string, { family: string, kind: string, title: string,
+ *     page: number, order: number, record: object, theorem?: object,
+ *     proof?: object, step?: object }> }} the index.
+ */
+export function buildNoteIndex(source) {
+  const value = isRecord(source) ? source : {}
+  const sections = recordsOf(value.sections)
+  const theorems = recordsOf(value.theorems)
+  const proofs = recordsOf(value.proofs)
+  const figures = recordsOf(value.figures)
+  const tables = recordsOf(value.tables)
+  const byAddress = new Map()
+  const add = (address, entry) => {
+    if (typeof address !== 'string' || address === '' || byAddress.has(address)) return
+    byAddress.set(address, entry)
+  }
+
+  const theoremById = new Map()
+  for (const theorem of theorems) {
+    if (typeof theorem.id === 'string' && theorem.id !== '') theoremById.set(theorem.id, theorem)
+  }
+
+  sections.forEach((section, order) => {
+    add(section.id, {
+      family: 'section',
+      kind: 'guide',
+      title: sectionLabel(section),
+      page: pageOf(section.page),
+      order,
+      record: section,
+    })
+  })
+
+  theorems.forEach((theorem, order) => {
+    add(theorem.id, {
+      family: 'theorem',
+      kind: theoremCardKind(theorem),
+      title: theoremLabel(theorem),
+      page: pageOf(theorem.page),
+      order,
+      record: theorem,
+    })
+  })
+
+  proofs.forEach((proof, order) => {
+    const theorem = typeof proof.theoremId === 'string'
+      ? theoremById.get(proof.theoremId) ?? null
+      : null
+    const steps = recordsOf(proof.steps)
+    const first = steps.length > 0 ? steps[0] : null
+    add(proof.id, {
+      family: 'proof',
+      kind: 'theorem',
+      title: proofLabel(theorem),
+      page: theorem === null ? pageOf(first?.page) : (pageOf(theorem.page) || pageOf(first?.page)),
+      order,
+      record: proof,
+      theorem,
+    })
+    for (const step of steps) {
+      add(stepId(proof, step.n), {
+        family: 'step',
+        kind: 'theorem',
+        title: stepLabel(step, theorem),
+        page: pageOf(step.page) || (theorem === null ? 0 : pageOf(theorem.page)),
+        order,
+        record: step,
+        proof,
+        theorem,
+      })
+    }
+  })
+
+  figures.forEach((figure, order) => {
+    add(figure.id, {
+      family: 'figure',
+      kind: 'guide',
+      title: figureLabel(figure, '图'),
+      page: pageOf(figure.page),
+      order,
+      record: figure,
+    })
+  })
+
+  tables.forEach((table, order) => {
+    add(table.id, {
+      family: 'table',
+      kind: 'guide',
+      title: figureLabel(table, '表'),
+      page: pageOf(table.page),
+      order,
+      record: table,
+    })
+  })
+
+  return { sections, theorems, proofs, figures, tables, byAddress }
+}
+
+/**
+ * The Host-owned title of one address, capped to N0's 200 characters.
+ * @param {object | null} source - a `ChapterSource` record.
+ * @param {string} address - a P4 address.
+ * @returns {string} the title, or '' when the address is not in the source.
+ */
+export function noteCardTitle(source, address) {
+  const entry = buildNoteIndex(source).byAddress.get(address)
+  return entry === undefined ? '' : entry.title.slice(0, NOTE_TITLE_LIMIT)
+}
+
+/**
+ * Whether a line is a Markdown fence and therefore not card data.
+ * @param {string} line - one trimmed line.
+ * @returns {boolean} true for a fence.
+ */
+function isFence(line) {
+  return FENCE.test(line)
+}
+
+/**
+ * Whether unparsed text looks like a JSON value cut in half.
+ * @param {string} line - one trimmed line.
+ * @returns {boolean} true when the line opens an object or array.
+ */
+function isIncomplete(line) {
+  return line.startsWith('{') || line.startsWith('[')
+}
+
+/**
+ * The envelope of one JSONL line: exactly `{ address, blocks }`.
+ * @param {unknown} value - parsed JSON.
+ * @returns {{ address: string, blocks: object[] } | { code: string }} the envelope.
+ */
+function readEnvelope(value) {
+  if (!isRecord(value)) return { code: 'not-object' }
+  const address = trimOf(value.address)
+  if (address === '') return { code: 'bad-address' }
+  if (!Array.isArray(value.blocks)) return { code: 'bad-blocks' }
+  for (const block of value.blocks) {
+    if (!isRecord(block)) return { code: 'bad-block' }
+  }
+  return { address, blocks: value.blocks.map(block => ({ ...block })) }
+}
+
+/**
+ * Parse the model's JSONL into cards, per-line records, and errors.
+ *
+ * Blank lines and Markdown fences (```` ```json ````, ```` ``` ````) are
+ * ignored wherever they appear. A line that is not a JSON object is an error
+ * with its input line number. An unparseable **last** data line that opens an
+ * object/array is reported twice on purpose: the line record carries
+ * `truncated: true` and the result's `truncated` flag is true, so a caller that
+ * only looks at `errors` cannot silently drop the tail of a cut-off answer.
+ * @param {unknown} text - the model's raw output.
+ * @returns {{ lines: object[], cards: object[], errors: object[], truncated: boolean }} the parse.
+ */
+export function parseNoteJsonl(text) {
+  const body = String(text ?? '').replace(/^\uFEFF/u, '')
+  const rawLines = body.split(/\r?\n/u)
+  let lastData = -1
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const trimmed = rawLines[index].trim()
+    if (trimmed !== '' && !isFence(trimmed)) lastData = index
+  }
+
+  const lines = []
+  const cards = []
+  const errors = []
+  let truncated = false
+
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const raw = rawLines[index]
+    const trimmed = raw.trim()
+    if (trimmed === '' || isFence(trimmed)) continue
+    const line = index + 1
+    let parsed
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      if (index === lastData && isIncomplete(trimmed)) {
+        truncated = true
+        lines.push({ n: line, raw, ok: false, truncated: true })
+        errors.push({ line, code: 'truncated', message: PARSE_MESSAGES.truncated })
+      } else {
+        lines.push({ n: line, raw, ok: false })
+        errors.push({ line, code: 'invalid-json', message: PARSE_MESSAGES['invalid-json'] })
+      }
+      continue
+    }
+    const envelope = readEnvelope(parsed)
+    if (envelope.code !== undefined) {
+      lines.push({ n: line, raw, ok: false })
+      errors.push({ line, code: envelope.code, message: PARSE_MESSAGES[envelope.code] })
+      continue
+    }
+    lines.push({ n: line, raw, ok: true, address: envelope.address, blocks: envelope.blocks })
+    cards.push({ address: envelope.address, blocks: envelope.blocks, line })
+  }
+
+  return { lines, cards, errors, truncated }
+}
+
+/**
+ * Read one block against the N2 contract.
+ *
+ * Only `type`, `text` and `fields` survive; `id`, `title`, `source` and
+ * `createdAt` are the Host's to fill and are discarded even when the model
+ * sends them. Unknown field keys are dropped (not errors) and empty values are
+ * dropped. Anything else that is malformed, over the limits, a `qa` block, or
+ * carries no content at all is an error.
+ * @param {unknown} value - one incoming block.
+ * @param {{ maxText: number, maxField: number }} limits - effective limits.
+ * @returns {{ block: object } | { code: string }} the block or the error code.
+ */
+function readBlock(value, limits) {
+  if (!isRecord(value)) return { code: 'bad-block' }
+  const type = textOf(value.type)
+  if (!BLOCK_TYPES.has(type)) return { code: 'bad-block-type' }
+  if (type === 'qa') return { code: 'qa-not-allowed' }
+
+  const block = { type }
+  if (value.text !== undefined) {
+    if (typeof value.text !== 'string') return { code: 'bad-text' }
+    if (value.text.length > limits.maxText) return { code: 'text-too-long' }
+    if (value.text.trim() !== '') block.text = value.text
+  }
+
+  if (value.fields !== undefined) {
+    if (!isRecord(value.fields)) return { code: 'bad-fields' }
+    const fields = {}
+    for (const key of NOTE_FIELD_KEYS) {
+      if (!(key in value.fields)) continue
+      const field = value.fields[key]
+      if (typeof field !== 'string') return { code: 'bad-field' }
+      if (field.length > limits.maxField) return { code: 'field-too-long' }
+      if (field.trim() !== '') fields[key] = field
+    }
+    if (Object.keys(fields).length > 0) block.fields = fields
+  }
+
+  const hasText = typeof block.text === 'string' && block.text.trim() !== ''
+  const hasFields = block.fields !== undefined
+  if (!hasText && !hasFields) return { code: 'empty-block' }
+  return { block }
+}
+
+/**
+ * The message for one block/limit error code, using the effective limits.
+ * @param {string} code - error code.
+ * @param {{ maxText: number, maxField: number, maxCards: number, maxBlocks: number }} limits - limits.
+ * @returns {string} the message.
+ */
+function blockMessage(code, limits) {
+  if (code === 'text-too-long') return `text 超过 ${limits.maxText} 字`
+  if (code === 'field-too-long') return `字段超过 ${limits.maxField} 字`
+  return CARD_MESSAGES[code] ?? code
+}
+
+/**
+ * Whether one incoming block should join a card's blocks under §2.3.
+ * @param {object[]} blocks - blocks already on the card.
+ * @param {object} block - the new, already validated block.
+ * @returns {boolean} true when the block is appended.
+ */
+function shouldMerge(blocks, block) {
+  if (block.type === 'guide-card' || block.type === 'guide-derivation') {
+    return !blocks.some(item => item.type === block.type)
+  }
+  if (block.type === 'guide-gap') {
+    const text = textOf(block.text)
+    return !blocks.some(item => item.type === 'guide-gap' && textOf(item.text) === text)
+  }
+  return true
+}
+
+/**
+ * Validate and merge one run's cards against one chapter's source.
+ *
+ * The batch is atomic: a single error returns `{ ok: false, cards: [] }`, so a
+ * caller that forgets to look at `ok` still cannot write half a notebook.
+ * Errors carry `{ line, code, message }`; `line` is 0 for cards built in
+ * memory without one, and the account-limit errors point at the line that
+ * crossed the limit.
+ * @param {object[]} cards - cards parsed from JSONL (or built in memory).
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {{ maxCards?: number, maxBlocks?: number, maxText?: number,
+ *   maxField?: number }} [options] - optional lowered limits.
+ * @returns {{ ok: boolean, cards: object[], errors: object[] }} the verdict.
+ */
+export function validateNoteCards(cards, source, options = {}) {
+  const index = buildNoteIndex(source)
+  const limits = limitsOf(options)
+  const errors = []
+  const merged = new Map()
+  let overflowLine = 0
+
+  for (const raw of Array.isArray(cards) ? cards : []) {
+    const line = lineOf(raw)
+    if (!isRecord(raw)) {
+      errors.push({ line, code: 'not-card', message: CARD_MESSAGES['not-card'] })
+      continue
+    }
+    const address = trimOf(raw.address)
+    if (!ADDRESS.test(address)) {
+      errors.push({ line, code: 'bad-address', message: CARD_MESSAGES['bad-address'] })
+      continue
+    }
+    if (!index.byAddress.has(address)) {
+      errors.push({ line, code: 'unknown-address', message: CARD_MESSAGES['unknown-address'] })
+      continue
+    }
+    if (!Array.isArray(raw.blocks) || raw.blocks.length === 0) {
+      errors.push({ line, code: 'no-blocks', message: CARD_MESSAGES['no-blocks'] })
+      continue
+    }
+
+    const blocks = []
+    let refused = false
+    for (const candidate of raw.blocks) {
+      const result = readBlock(candidate, limits)
+      if (result.block === undefined) {
+        errors.push({ line, code: result.code, message: blockMessage(result.code, limits) })
+        refused = true
+        continue
+      }
+      blocks.push(result.block)
+    }
+    if (refused) continue
+
+    let entry = merged.get(address)
+    if (entry === undefined) {
+      entry = { address, blocks: [], line }
+      merged.set(address, entry)
+      if (merged.size > limits.maxCards && overflowLine === 0) overflowLine = line
+    }
+    for (const block of blocks) {
+      if (shouldMerge(entry.blocks, block)) entry.blocks.push(block)
+    }
+  }
+
+  if (merged.size > limits.maxCards) {
+    errors.push({
+      line: overflowLine,
+      code: 'too-many-cards',
+      message: `单任务卡片超过 ${limits.maxCards} 张`,
+    })
+  }
+  for (const entry of merged.values()) {
+    if (entry.blocks.length <= limits.maxBlocks) continue
+    errors.push({
+      line: entry.line,
+      code: 'too-many-blocks',
+      message: `单卡块数超过 ${limits.maxBlocks}`,
+    })
+  }
+
+  if (errors.length > 0) return { ok: false, cards: [], errors }
+  return { ok: true, cards: [...merged.values()], errors: [] }
+}
+
+/**
+ * The provenance object one block should carry, or null when the caller gave
+ * nothing usable. A session id belongs on every block; an artifact path is the
+ * exercise HTML's and is only attached to an `exercise` block.
+ * @param {string} type - block type.
+ * @param {{ sessionId?: string, artifact?: string }} provenance - sanitized values.
+ * @returns {{ sessionId?: string, artifact?: string } | null} the source.
+ */
+function sourceFor(type, provenance) {
+  const source = {}
+  if (provenance.sessionId !== '') source.sessionId = provenance.sessionId
+  if (type === 'exercise' && provenance.artifact !== '') source.artifact = provenance.artifact
+  return Object.keys(source).length === 0 ? null : source
+}
+
+/**
+ * The provenance values a caller supplied, dropping anything unusable.
+ * @param {object} options - `toNotebookCards` options.
+ * @returns {{ sessionId: string, artifact: string }} sanitized provenance.
+ */
+function provenanceOf(options) {
+  const nested = isRecord(options.source) ? options.source : {}
+  const sessionId = trimOf(options.sessionId ?? nested.sessionId)
+  const artifact = trimOf(options.artifact ?? nested.artifact)
+  return {
+    sessionId: SESSION_ID.test(sessionId) ? sessionId : '',
+    artifact: artifact === '' ? '' : artifact.slice(0, NOTE_ARTIFACT_LIMIT),
+  }
+}
+
+/**
+ * Turn validated cards into `upsertCard` inputs, with every Host-owned field
+ * filled from the chapter source.
+ *
+ * The model's `id`, `kind`, `title`, `page`, `createdAt` and `source` are never
+ * copied: a card is `{ id: 'card-<address>', address, kind, title?, page?,
+ * blocks }`, its title/page come from the source, and each block gets the
+ * caller's `createdAt` and `source` when supplied. No clock is read and
+ * nothing is written; a card whose address is unknown or whose blocks all
+ * fail the contract is skipped defensively (validation should already have
+ * rejected it).
+ * @param {object[]} cards - validated cards (or anything card-shaped).
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {{ createdAt?: number, now?: number, sessionId?: string,
+ *   artifact?: string, source?: { sessionId?: string, artifact?: string },
+ *   maxCards?: number, maxBlocks?: number, maxText?: number,
+ *   maxField?: number }} [options] - Host facts.
+ * @returns {object[]} inputs for `upsertCard`.
+ */
+export function toNotebookCards(cards, source, options = {}) {
+  const index = buildNoteIndex(source)
+  const settings = isRecord(options) ? options : {}
+  const limits = limitsOf(settings)
+  const provenance = provenanceOf(settings)
+  const createdAt = stampOf(settings.createdAt) || stampOf(settings.now)
+  const collected = new Map()
+
+  for (const raw of Array.isArray(cards) ? cards : []) {
+    if (!isRecord(raw)) continue
+    const address = trimOf(raw.address)
+    if (!ADDRESS.test(address) || !index.byAddress.has(address)) continue
+    let entry = collected.get(address)
+    if (entry === undefined) {
+      entry = { address, blocks: [] }
+      collected.set(address, entry)
+    }
+    for (const candidate of Array.isArray(raw.blocks) ? raw.blocks : []) {
+      if (entry.blocks.length >= limits.maxBlocks) break
+      const result = readBlock(candidate, limits)
+      if (result.block === undefined) continue
+      if (shouldMerge(entry.blocks, result.block)) entry.blocks.push(result.block)
+    }
+  }
+
+  const output = []
+  for (const entry of collected.values()) {
+    if (entry.blocks.length === 0) continue
+    const meta = index.byAddress.get(entry.address)
+    const card = { id: `card-${entry.address}`, address: entry.address, kind: meta.kind }
+    const title = trimOf(meta.title).slice(0, NOTE_TITLE_LIMIT)
+    if (title !== '') card.title = title
+    if (meta.page > 0) card.page = meta.page
+    card.blocks = entry.blocks.map(block => {
+      const result = { type: block.type }
+      if (block.text !== undefined) result.text = block.text
+      if (block.fields !== undefined) result.fields = { ...block.fields }
+      const blockSource = sourceFor(block.type, provenance)
+      if (blockSource !== null) result.source = blockSource
+      if (createdAt > 0) result.createdAt = createdAt
+      return result
+    })
+    output.push(card)
+  }
+  return output
+}
+
+/**
+ * Counts for a task log or a test: cards, blocks, and the block-type mix.
+ * @param {unknown} cards - any card list.
+ * @returns {{ cards: number, blocks: number, byType: Record<string, number> }} the counts.
+ */
+export function noteCardStats(cards) {
+  const stats = { cards: 0, blocks: 0, byType: {} }
+  for (const card of Array.isArray(cards) ? cards : []) {
+    if (!isRecord(card)) continue
+    stats.cards += 1
+    for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+      if (!isRecord(block)) continue
+      stats.blocks += 1
+      const type = textOf(block.type) || 'unknown'
+      stats.byType[type] = (stats.byType[type] ?? 0) + 1
+    }
+  }
+  return stats
+}

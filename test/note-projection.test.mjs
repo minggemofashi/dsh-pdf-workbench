@@ -1,0 +1,356 @@
+/**
+ * N2a: the notebook → Markdown projection.
+ *
+ *   node test/note-projection.test.mjs
+ *
+ * The projection is the one place that decides what a chapter's notes look
+ * like in book order. The tests freeze that order (sections by `order`, then
+ * theorems by page and source order, a proof/steps immediately after their
+ * theorem, figures/tables by page), the two views (full keeps and marks pruned
+ * cards, polished drops them), the block-to-callout rendering, the empty state,
+ * and byte-for-byte determinism (no timestamps, no clock). Pure Node: no file,
+ * no model, no DOM.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/note-projection
+ */
+import {
+  EMPTY_NOTE_MARKDOWN,
+  NOTE_VIEWS,
+  projectNoteMarkdown,
+} from '../src/host/note-projection.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** Two JSON values are equal. */
+function same(name, actual, expected) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected })
+}
+
+/* ---------------------------------------------------------------- fixture -- */
+
+function makeSource() {
+  return {
+    format: 1,
+    version: 1,
+    book: '数学分析',
+    code: 'c01',
+    provider: 'text',
+    updatedAt: 987_654_321,
+    sections: [
+      { id: 's-1', number: '1', title: '集合', page: 1, order: 0 },
+      { id: 's-2', number: '2', title: '极限', page: 5, order: 1 },
+      { id: 's-3', number: '3', title: '连续', page: 10, order: 2 },
+    ],
+    theorems: [
+      {
+        id: 'thm-thm-2.1', kind: 'thm', number: '2.1', title: '基本定理',
+        page: 5, pageEnd: 5, statement: '若 A 则 B。', proofId: 'proof-thm-thm-2.1',
+      },
+      { id: 'thm-def-2.2', kind: 'def', number: '2.2', title: '', page: 6, pageEnd: 6, statement: '', proofId: '' },
+      { id: 'thm-ex-1.1', kind: 'ex', number: '1.1', title: '例子', page: 2, pageEnd: 2, statement: '', proofId: '' },
+      { id: 'thm-exr-3.1', kind: 'exr', number: '3.1', title: '习题一', page: 8, pageEnd: 8, statement: '', proofId: '' },
+    ],
+    proofs: [
+      {
+        id: 'proof-thm-thm-2.1',
+        theoremId: 'thm-thm-2.1',
+        steps: [{ n: 1, page: 5, text: '第一步' }, { n: 2, page: 6, text: '第二步' }],
+      },
+      { id: 'proof-p9-1', theoremId: '', steps: [{ n: 1, page: 9, text: '独立证明' }] },
+    ],
+    figures: [{ id: 'fig-p2-1', number: '1', title: '示意图', page: 2 }],
+    tables: [{ id: 'tbl-p6-1', number: '1', title: '数据', page: 6 }],
+  }
+}
+
+const SOURCE = makeSource()
+const PRUNED_AT = 1_768_000_000_001
+
+/** One stored card; the projection never trusts its id, only address/blocks. */
+function card(address, kind, blocks, extra = {}) {
+  return {
+    id: `card-${address}`,
+    address,
+    kind,
+    blocks,
+    hidden: false,
+    deletedAt: null,
+    ...extra,
+  }
+}
+
+/** One block, with an id like N0 stores. */
+function block(type, body) {
+  return { id: `blk-${type}-${body.text ?? ''}`, type, ...body }
+}
+
+function makeNotebook() {
+  return {
+    format: 1,
+    version: 1,
+    book: '数学分析',
+    code: 'c01',
+    updatedAt: 111_222_333,
+    cards: [
+      card('s-1', 'guide', [block('guide-gap', { text: '节一缺口' })]),
+      card('thm-ex-1.1', 'example', [block('guide-card', {
+        fields: { condition: '例条件', conclusion: '例结论' },
+      })]),
+      card('fig-p2-1', 'guide', [block('guide-card', { fields: { condition: '图条件' } })]),
+      card('thm-thm-2.1', 'theorem', [
+        block('guide-card', {
+          fields: { condition: '条件一', conclusion: '结论一', trigger: '触发一', example: '最小对象一' },
+        }),
+        block('guide-derivation', { text: '推导过程\n第二行' }),
+      ]),
+      card('proof-thm-thm-2.1', 'theorem', [block('guide-gap', { text: '证明缺口' })]),
+      card('step-thm-thm-2.1-1', 'theorem', [block('guide-gap', { text: '步骤一缺口' })]),
+      card('step-thm-thm-2.1-2', 'theorem', [block('guide-gap', { text: '步骤二缺口' })], { deletedAt: PRUNED_AT }),
+      card('thm-def-2.2', 'definition', [block('qa', {
+        fields: { position: '第 6 页', stuck: '卡在定义', answer: '一句话答案', check: '最小检验' },
+      })]),
+      card('tbl-p6-1', 'guide', [block('guide-card', { fields: { condition: '表条件' } })]),
+      card('thm-exr-3.1', 'exercise', [block('exercise', { text: '习题结果' })]),
+      card('proof-p9-1', 'theorem', [block('guide-gap', { text: '独立证明缺口' })]),
+      card('s-2', 'guide', [block('guide-gap', { text: '隐藏的节二' })], { hidden: true }),
+      card('s-3', 'guide', []),
+      card('thm-thm-5.5', 'theorem', [block('essay', { text: '不该出现' })]),
+      card('thm-thm-9.9', 'theorem', [block('guide-gap', { text: '旧卡九内容' })], { page: 9, title: '旧卡九' }),
+      card('thm-thm-8.8', 'theorem', [block('guide-gap', { text: '旧卡三内容' })], { page: 3, title: '旧卡三' }),
+      card('thm-thm-7.7', 'theorem', [block('guide-gap', { text: '旧卡三B内容' })], { page: 3, title: '旧卡三B' }),
+      card('thm-thm-6.6', 'theorem', [block('guide-gap', { text: '无页码内容' })], { title: '无页码旧卡' }),
+    ],
+  }
+}
+
+const NOTEBOOK = makeNotebook()
+const full = projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'full' })
+const polished = projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'polished' })
+
+/** The first index of a needle in the full projection. */
+function at(needle) {
+  return full.indexOf(needle)
+}
+
+/* ---------------------------------------------------------------- empty -- */
+
+same('the two views are fixed', NOTE_VIEWS, ['full', 'polished'])
+same('the empty state is fixed copy', EMPTY_NOTE_MARKDOWN, '# 笔记\n\n本章还没有笔记卡片。\n')
+same('an empty notebook returns the empty state', projectNoteMarkdown({ format: 1, cards: [] }, SOURCE), EMPTY_NOTE_MARKDOWN)
+same('a null notebook returns the empty state', projectNoteMarkdown(null, SOURCE), EMPTY_NOTE_MARKDOWN)
+same('a malformed notebook returns the empty state', projectNoteMarkdown({ cards: 'nope' }, SOURCE), EMPTY_NOTE_MARKDOWN)
+same('a source-only notebook returns the empty state', projectNoteMarkdown({ cards: [] }, SOURCE, 'polished'), EMPTY_NOTE_MARKDOWN)
+const onlyEmptyCards = {
+  cards: [
+    card('s-1', 'guide', []),
+    card('thm-thm-2.1', 'theorem', [{ type: 'guide-gap' }]),
+    card('thm-thm-9.9', 'theorem', [{ type: 'essay', text: 'x' }]),
+  ],
+}
+same('cards with nothing to show return the empty state',
+  projectNoteMarkdown(onlyEmptyCards, SOURCE), EMPTY_NOTE_MARKDOWN)
+same('the empty state ends in one newline', EMPTY_NOTE_MARKDOWN.endsWith('\n'), true)
+
+/* ----------------------------------------------------------- book order -- */
+
+ok('the first section starts the document', at('## §1 集合') > 0)
+ok('a section card precedes the section\'s theorems', at('节一缺口') < at('例 1.1 例子'))
+ok('a theorem is ordered by page, not source-array position', at('例 1.1 例子') < at('定理 2.1 基本定理'))
+ok('a figure on the same page follows the theorem', at('例 1.1 例子') < at('图 1 示意图'))
+ok('the next section follows the previous section\'s items', at('图 1 示意图') < at('## §2 极限'))
+ok('a hidden section card is in full before the theorem', at('隐藏的节二') < at('定理 2.1 基本定理'))
+ok('a theorem card precedes its proof', at('定理 2.1 基本定理') < at('证明（定理 2.1 基本定理）'))
+ok('a proof card precedes its first step', at('证明（定理 2.1 基本定理）') < at('步骤 1（定理 2.1 基本定理）'))
+ok('step cards keep step order', at('步骤 1（定理 2.1 基本定理）') < at('步骤 2（定理 2.1 基本定理）'))
+ok('a definition on a later page follows the proof group', at('步骤 2（定理 2.1 基本定理）') < at('定义 2.2'))
+ok('a table on the definition\'s page follows it', at('定义 2.2') < at('表 1 数据'))
+ok('an exercise on a later page follows the table', at('表 1 数据') < at('习题 3.1 习题一'))
+ok('an unattached proof follows by page', at('习题 3.1 习题一') < at('证明 · 第 9 页'))
+ok('unknown cards come last', at('证明 · 第 9 页') < at('## 未归类'))
+ok('an empty section is omitted', !full.includes('## §3'))
+ok('a card with an unknown block type is omitted', !full.includes('不该出现'))
+
+const sectionOne = full.slice(at('## §1 集合'), at('## §2 极限'))
+ok('the section card uses the section label', sectionOne.includes('> [!问题] §1 集合'))
+ok('a section card is rendered before the theorem', sectionOne.indexOf('节一缺口') < sectionOne.indexOf('例 1.1 例子'))
+
+/* ------------------------------------------------------------ full/polished -- */
+
+ok('full keeps a hidden card', full.includes('隐藏的节二'))
+ok('full keeps a deleted card', full.includes('步骤二缺口'))
+ok('full marks hidden and deleted cards', full.split('已剪枝').length - 1 === 2, full.split('已剪枝').length - 1)
+ok('full does not mark a kept card', !full.includes('定理 2.1 基本定理 · 第 5 页 · 已剪枝'))
+ok('polished drops a hidden card', !polished.includes('隐藏的节二'))
+ok('polished drops a deleted card', !polished.includes('步骤二缺口'))
+ok('polished carries no pruning mark', !polished.includes('已剪枝'))
+ok('polished keeps the visible cards', polished.includes('定理 2.1 基本定理'))
+ok('polished keeps the section of a pruned direct card', polished.includes('## §2 极限'))
+const allPruned = { cards: [card('s-1', 'guide', [block('guide-gap', { text: '仅此一张' })], { hidden: true })] }
+same('a fully pruned notebook is empty in polished',
+  projectNoteMarkdown(allPruned, SOURCE, 'polished'), EMPTY_NOTE_MARKDOWN)
+ok('the same fully pruned card is visible in full',
+  projectNoteMarkdown(allPruned, SOURCE, 'full').includes('仅此一张'))
+
+/* ------------------------------------------------------------- rendering -- */
+
+ok('a theorem card uses the theorem callout', full.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页'))
+ok('a definition card uses the definition callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
+ok('an example card uses the example callout', full.includes('> [!例子] 例 1.1 例子 · 第 2 页'))
+ok('a gap card on a section uses the question callout', full.includes('> [!问题] §2 极限 · 第 5 页 · 已剪枝'))
+ok('a derived block uses the derivation callout', full.includes('> [!推导] 定理 2.1 基本定理 · 第 5 页'))
+ok('a gap block uses the question callout', full.includes('> [!问题] 证明（定理 2.1 基本定理） · 第 5 页'))
+ok('a qa block uses the note callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
+ok('an exercise block uses the solution callout', full.includes('> [!解] 习题 3.1 习题一 · 第 8 页'))
+ok('a figure card uses the guide callout', full.includes('> [!说明] 图 1 示意图 · 第 2 页'))
+ok('a table card uses the guide callout', full.includes('> [!说明] 表 1 数据 · 第 6 页'))
+
+const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]'))
+ok('a guide card renders the condition first', theoremCard.indexOf('**条件**') < theoremCard.indexOf('**结论**'))
+ok('a guide card renders the conclusion before the trigger', theoremCard.indexOf('**结论**') < theoremCard.indexOf('**触发**'))
+ok('a guide card renders the trigger before the minimal object', theoremCard.indexOf('**触发**') < theoremCard.indexOf('**最小对象**'))
+ok('a guide card keeps all four field values',
+  ['条件一', '结论一', '触发一', '最小对象一'].every(value => theoremCard.includes(value)))
+ok('a derivation keeps its own line break', full.includes('> 推导过程\n> 第二行'))
+
+const qaCard = full.slice(at('> [!说明] 定义 2.2'), at('> [!说明] 表 1 数据'))
+ok('a qa block renders its position', qaCard.includes('**位置**：第 6 页'))
+ok('a qa block renders where the reader is stuck', qaCard.includes('**卡在哪**：卡在定义'))
+ok('a qa block renders the one-line answer', qaCard.includes('**一句话**：一句话答案'))
+ok('a qa block renders the minimal check', qaCard.includes('**检验**：最小检验'))
+ok('an exercise block renders its text', full.includes('> 习题结果'))
+ok('a card with two blocks renders both in stored order',
+  full.includes('> [!定理]') && full.includes('> [!推导]'))
+
+const definitionGuide = projectNoteMarkdown({
+  cards: [card('thm-def-2.2', 'definition', [block('guide-card', { fields: { condition: '定义条件' } })])],
+}, SOURCE)
+ok('a guide block on a definition card uses the definition callout',
+  definitionGuide.includes('> [!定义] 定义 2.2 · 第 6 页'))
+const sectionGuide = projectNoteMarkdown({
+  cards: [card('s-1', 'guide', [block('guide-card', { fields: { condition: '节条件' } })])],
+}, SOURCE)
+ok('a guide block on a section uses the note callout',
+  sectionGuide.includes('> [!说明] §1 集合 · 第 1 页'))
+
+const bracketSource = makeSource()
+bracketSource.theorems.push({
+  id: 'thm-thm-4.1', kind: 'thm', number: '4.1', title: '区间 [a,b]', page: 11, proofId: '',
+})
+const bracket = projectNoteMarkdown({
+  cards: [card('thm-thm-4.1', 'theorem', [block('guide-gap', { text: '区间标题缺口' })])],
+}, bracketSource)
+ok('a bracket in a title does not break the callout tag',
+  bracket.includes('> [!问题] 定理 4.1 区间 ［a,b］ · 第 11 页'))
+
+same('a card without a page gets no page mark',
+  full.split('\n').find(line => line.includes('无页码旧卡')).includes('第 '), false)
+
+/* ------------------------------------------------------ unknown fallback -- */
+
+ok('unknown cards fall back under 未归类', full.includes('## 未归类'))
+ok('unknown cards are sorted by page first',
+  at('旧卡三B') < at('旧卡九'))
+ok('unknown cards on the same page are sorted by address',
+  at('旧卡三B · 第 3 页') < at('旧卡三 · 第 3 页'))
+ok('a page-less unknown card comes after paged ones',
+  at('旧卡九') < at('无页码旧卡'))
+ok('an unknown card uses its stored title', full.includes('旧卡九'))
+const noFigures = { ...SOURCE, figures: [], tables: [] }
+const figureFallback = projectNoteMarkdown({
+  cards: [card('fig-p2-1', 'guide', [block('guide-gap', { text: '无源图表卡' })])],
+}, noFigures)
+ok('a card whose figure is absent falls back to 未归类', figureFallback.includes('## 未归类'))
+ok('that fallback card still renders', figureFallback.includes('无源图表卡'))
+
+const noSections = { ...SOURCE, sections: [] }
+const sectionless = projectNoteMarkdown({
+  cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '无节定理卡' })])],
+}, noSections)
+ok('a source without sections renders the theorem', sectionless.includes('> [!问题] 定理 2.1 基本定理'))
+ok('a source without sections does not invent 未归类', !sectionless.includes('未归类'))
+
+const nullSource = projectNoteMarkdown({
+  cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '无源内容' })], { title: '无源卡', page: 4 })],
+}, null)
+ok('a null source sends every card to 未归类', nullSource.includes('## 未归类'))
+ok('a null-source card falls back to its stored title', nullSource.includes('无源卡 · 第 4 页'))
+
+/* --------------------------------------------------------- section order -- */
+
+const swapped = makeSource()
+swapped.sections = swapped.sections.slice().reverse()
+const swappedOutput = projectNoteMarkdown({
+  cards: [
+    card('s-1', 'guide', [block('guide-gap', { text: '第一节卡' })]),
+    card('s-2', 'guide', [block('guide-gap', { text: '第二节卡' })]),
+  ],
+}, swapped)
+ok('sections are ordered by order, not array position',
+  swappedOutput.indexOf('## §1 集合') < swappedOutput.indexOf('## §2 极限'))
+
+const splitPageSource = {
+  sections: [
+    { id: 's-1', number: '1', title: '甲', page: 1, order: 0 },
+    { id: 's-2', number: '2', title: '乙', page: 1, order: 1 },
+  ],
+  theorems: [{ id: 'thm-thm-1.5', kind: 'thm', number: '1.5', title: '前半页定理', page: 1, proofId: '' }],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+const splitPage = projectNoteMarkdown({
+  cards: [
+    card('thm-thm-1.5', 'theorem', [block('guide-gap', { text: '前一节定理' })]),
+    card('s-2', 'guide', [block('guide-gap', { text: '第二节卡' })]),
+  ],
+}, splitPageSource)
+ok('a numbered theorem stays in its own section when the next section starts on the same page',
+  splitPage.indexOf('前一节定理') < splitPage.indexOf('## §2 乙'))
+ok('the later section is still emitted', splitPage.includes('## §2 乙'))
+
+const thirdSection = projectNoteMarkdown({
+  cards: [card('s-3', 'guide', [block('guide-gap', { text: '第三节卡' })])],
+}, SOURCE)
+ok('a later section with content is emitted', thirdSection.includes('## §3 连续'))
+ok('the later section appears after the earlier one',
+  thirdSection.indexOf('## §3 连续') > thirdSection.indexOf('## §2 极限'))
+
+/* ----------------------------------------------------------- determinism -- */
+
+same('two full projections are byte-identical',
+  projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'full' }), full)
+same('two polished projections are byte-identical',
+  projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'polished' }), polished)
+same('a cloned input projects identically',
+  projectNoteMarkdown(JSON.parse(JSON.stringify(NOTEBOOK)), JSON.parse(JSON.stringify(SOURCE)), { view: 'full' }), full)
+ok('the projection ends in exactly one newline', full.endsWith('\n') && !full.endsWith('\n\n'))
+ok('no notebook timestamp leaks', !full.includes('111222333'))
+ok('no source timestamp leaks', !full.includes('987654321'))
+ok('no update field leaks', !full.includes('updatedAt'))
+ok('no ISO timestamp leaks', !/\d{4}-\d{2}-\d{2}/u.test(full))
+ok('the polished view is the same call shape as full',
+  projectNoteMarkdown(NOTEBOOK, SOURCE, 'polished') === polished)
+ok('an unknown view falls back to full',
+  projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'weird' }) === full)
+ok('the default view is full',
+  projectNoteMarkdown(NOTEBOOK, SOURCE) === full)
+
+console.log(`\n${checks - failures}/${checks} checks passed`)
+if (failures > 0) {
+  console.log(`NOTE-PROJECTION FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('note-projection ok')

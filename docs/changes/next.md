@@ -2492,6 +2492,16 @@
 - 风险/未覆盖：`thm` 同时承载定理/命题，菜单统一显示「定理」；译文 PDF 页数与源不同，chip 仍按源页（产物 PDF 不显示）；缓存无 TTL，同会话 OCR/文本更新需重载；地址只到定理层（proof/step 不列）；未真机手测。
 - **CHANGELOG 草稿**：阅读器顶栏与分栏预览新增「当前节/定理」地址 chip：自动标出所在节/定理，点开可按页跳转本章的节、定理、定义、例与习题；没有章节文本的扫描件不显示，不新增存储或页状态，不影响翻页。
 
+## T-20261211-19 · N2a：笔记卡片 JSONL 解析/校验 + 全程/精品 Markdown 投影
+
+- 用户可感知：无 UI 变化；为「生成本章笔记」打底——模型输出的 JSONL 卡片会被逐行解析、整批校验（未知地址/坏行/超限零写入），再按书序投影成全程/精品 Markdown（预览、笔记视图、打印共用）。
+- 入口：新增 `src/host/note-cards.js`（`parseNoteJsonl`/`cardKindOf`/`validateNoteCards`/`toNotebookCards`/`buildNoteIndex`/`noteCardTitle`/`noteCardStats`）；新增 `src/host/note-projection.js`（`projectNoteMarkdown`/`EMPTY_NOTE_MARKDOWN`/`NOTE_VIEWS`）；新增 `test/note-cards.test.mjs`（157）、`test/note-projection.test.mjs`（89）。
+- 实现口径：AI 只给 `address + blocks`，`id/kind/title/page/createdAt/source` 由 Host 从 SourceRecord 填；块类型 5 类、字段白名单、`qa` 在 N2 中拒；同地址 `guide-card/derivation` 留首块、`guide-gap` 按 text 去重、exercise 追加；未知/跨章地址整批拒；上限 2000 卡/200 块。投影按节 `order` → 定理/图/表 page+源序 → 证明步紧随定理；full 保留 hidden/deleted 并标「已剪枝」，polished 过滤；无时间戳、两次投影 byte 相同；空态固定文案。
+- 契约：无新路由/locale/localStorage/存储键；不改 source/notebook；纯函数、无 fs/网络/时钟。
+- 验证：`note-cards` **157**、`note-projection` **89**、`stores` 127、`notebook` 138、`chapter-source` 117、`check-routes` 0、`arch-snapshot` 零 diff 均 0；`node --check` 两源 0。
+- 风险/未覆盖：字段超限整批拒（不是裁剪）；source 缺 theorem→section 字段，同页跨节可能归错；full 的「已剪枝」按块标可重复；N2b 任务/路由、N3 absorb、N4 note-html/打印、N5 只 tombstone 未做。
+- **CHANGELOG 草稿**：内部准备：章笔记的卡片生成有了固定 JSONL 契约与整批校验（未知地址/坏行/超限零写入），并可按书序投影成全程/精品两种 Markdown。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
