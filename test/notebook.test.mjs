@@ -1,0 +1,432 @@
+/**
+ * The chapter notebook store: address-aggregated cards, pruning tombstones and
+ * the 1/3/7/30 review schedule.
+ *
+ *   node test/notebook.test.mjs
+ *
+ * The notebook is a pure model over a `format: 1` document: every mutator
+ * returns a new notebook, the same address always keeps one card, block ids are
+ * chapter-wide and stable, pruning hides instead of deleting, and a damaged /
+ * wrong-format file reads as an empty notebook. The file itself is written
+ * atomically beside the other library stores.
+ */
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  NOTEBOOK_FORMAT,
+  NOTEBOOK_VERSION,
+  addBlock,
+  advanceReview,
+  cardOf,
+  clearNotebook,
+  deleteCard,
+  dueCards,
+  emptyNotebook,
+  hideCard,
+  nextReviewDays,
+  normalizeNotebook,
+  notebookFile,
+  projectNotebook,
+  readNotebook,
+  restoreCard,
+  upsertCard,
+  writeNotebook,
+} from '../src/host/stores/notebook.js'
+import { STORES, STORE_IDS } from '../src/host/stores/registry.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** Two JSON values are equal. */
+function same(name, actual, expected) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected })
+}
+
+/** No `*.tmp` file is left in a directory. */
+async function noTempFiles(dir, name) {
+  const names = await readdir(dir)
+  ok(`no temp file left for ${name}`, names.every(entry => !entry.endsWith('.tmp')), names)
+}
+
+const root = await mkdtemp(join(tmpdir(), 'pdfdesk-notebook-'))
+const library = join(root, '库')
+const BOOK = '数学分析'
+const CODE = 'c01'
+const NOW = 1_768_000_000_000
+const DAY = 24 * 60 * 60 * 1000
+
+/* --------------------------------------------------------- format, paths -- */
+same('the notebook format is 1', NOTEBOOK_FORMAT, 1)
+same('the notebook schema version is 1', NOTEBOOK_VERSION, 1)
+same(
+  'the notebook lives under .pdfdesk/notebook',
+  notebookFile(library, BOOK, CODE),
+  join(library, '.pdfdesk', 'notebook', BOOK, `${CODE}.json`),
+)
+same('a library entry is enough to address the file', notebookFile({ libraryDir: library }, BOOK, CODE),
+  join(library, '.pdfdesk', 'notebook', BOOK, `${CODE}.json`))
+same('a path-like book has no file', notebookFile(library, '../坏', CODE), '')
+same('a traversal book has no file', notebookFile(library, '..', CODE), '')
+same('a drive-qualified book has no file', notebookFile(library, 'C:\\书', CODE), '')
+same('a path-like chapter has no file', notebookFile(library, BOOK, '../c02'), '')
+same('a traversal chapter has no file', notebookFile(library, BOOK, '..'), '')
+same('a non-chapter code has no file', notebookFile(library, BOOK, 'ch01'), '')
+same('a caller without a library has no file', notebookFile({}, BOOK, CODE), '')
+
+/* ------------------------------------------------------------- empty/read -- */
+const empty = emptyNotebook(BOOK, CODE)
+same('an empty notebook is format 1', empty.format, NOTEBOOK_FORMAT)
+same('an empty notebook carries no cards, prune records or time',
+  [empty.cards, empty.prune, empty.updatedAt], [[], [], 0])
+same('an absent file reads as empty', await readNotebook(library, BOOK, CODE), empty)
+same('an absent file creates no directory', existsSync(join(library, '.pdfdesk', 'notebook')), false)
+
+const notebookPath = notebookFile(library, BOOK, CODE)
+await mkdir(join(library, '.pdfdesk', 'notebook', BOOK), { recursive: true })
+await writeFile(notebookPath, '{ not json', 'utf8')
+same('a damaged file reads as empty', await readNotebook(library, BOOK, CODE), empty)
+same('a damaged file keeps the addressed ids',
+  [(await readNotebook(library, BOOK, CODE)).book, (await readNotebook(library, BOOK, CODE)).code], [BOOK, CODE])
+await writeFile(notebookPath, JSON.stringify({ format: 2, cards: [{ address: 'thm-thm-2.1', kind: 'theorem' }] }), 'utf8')
+same('a format-2 file reads as empty', (await readNotebook(library, BOOK, CODE)).cards, [])
+await writeFile(notebookPath, JSON.stringify([1, 2, 3]), 'utf8')
+same('a non-object document reads as empty', await readNotebook(library, BOOK, CODE), empty)
+same('an unsafe book reads as empty', (await readNotebook(library, '../坏', CODE)).cards, [])
+
+/* ------------------------------------------------------------ write/read -- */
+const first = upsertCard(empty, {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  title: '定理 2.1',
+  page: 12,
+  blocks: [{
+    type: 'guide-card',
+    title: '一句话',
+    text: '条件成立则结论成立',
+    fields: { condition: '对任意 x', conclusion: 'f(x) > 0', bogus: 'drop' },
+    source: { sessionId: 'session-1', artifact: '导读.md', bogus: 'drop' },
+  }],
+}, NOW)
+same('the empty input is not mutated', empty.cards.length, 0)
+same('a first upsert creates one card', first.cards.length, 1)
+same('the card id is derived from the address', first.cards[0].id, 'card-thm-thm-2.1')
+same('a new card is visible and unscheduled',
+  [first.cards[0].hidden, first.cards[0].deletedAt, first.cards[0].review],
+  [false, null, { dueAt: null, lastAt: null, intervalDays: 0, streak: 0 }])
+same('the first block is blk-1', first.cards[0].blocks[0].id, 'blk-1')
+same('the block records when it was written', first.cards[0].blocks[0].createdAt, NOW)
+
+const stored = await writeNotebook(library, BOOK, CODE, first)
+same('a write stamps the update time', stored.updatedAt, NOW)
+const rawFile = JSON.parse(await readFile(notebookPath, 'utf8'))
+same('the file says format 1', rawFile.format, NOTEBOOK_FORMAT)
+same('the file says schema version 1', rawFile.version, NOTEBOOK_VERSION)
+same('the file keeps the addressed book and code', [rawFile.book, rawFile.code], [BOOK, CODE])
+same('the file keeps the derived card id', rawFile.cards[0].id, 'card-thm-thm-2.1')
+same('the file keeps the block id', rawFile.cards[0].blocks[0].id, 'blk-1')
+same('unknown block fields are dropped', Object.keys(rawFile.cards[0].blocks[0].fields), ['condition', 'conclusion'])
+same('unknown provenance fields are dropped', Object.keys(rawFile.cards[0].blocks[0].source), ['sessionId', 'artifact'])
+await noTempFiles(join(library, '.pdfdesk', 'notebook', BOOK), 'notebook.json')
+const reread = await readNotebook(library, BOOK, CODE)
+same('a written notebook reads back unchanged', reread, stored)
+same('normalization is idempotent', normalizeNotebook(JSON.parse(JSON.stringify(stored)), BOOK, CODE), stored)
+
+let refused = false
+try {
+  await writeNotebook(library, BOOK, CODE, { format: 2, cards: [] })
+} catch {
+  refused = true
+}
+ok('a format-2 write is refused', refused)
+refused = false
+try {
+  await writeNotebook(library, '../坏', CODE, empty)
+} catch {
+  refused = true
+}
+ok('a write with a path-like book is refused', refused)
+refused = false
+try {
+  await writeNotebook(library, BOOK, CODE, null)
+} catch {
+  refused = true
+}
+ok('a write without a document is refused', refused)
+
+/* --------------------------------------------------------------- normalize -- */
+const raw = {
+  format: 1,
+  version: 99,
+  book: '别的书',
+  code: 'c99',
+  updatedAt: 1234,
+  extra: 'drop',
+  cards: [
+    {
+      id: 'card-fake',
+      address: 'thm-thm-2.1',
+      kind: 'theorem',
+      title: '  定理 2.1  ',
+      page: '12',
+      extra: 'drop',
+      hidden: true,
+      deletedAt: 0,
+      review: { dueAt: 500, lastAt: 400, intervalDays: -2, streak: '3', bogus: 1 },
+      blocks: [
+        { id: 'blk-2', type: 'qa', title: '问', text: '答', fields: { answer: '42', bogus: 'x' }, source: { sessionId: 'session-1', bogus: 'x' }, createdAt: 10, extra: 'drop' },
+        { id: 'blk-bad', type: 'qa', text: 'bad id' },
+        { id: 'blk-1', type: 'bogus', text: 'bad type' },
+        { id: 'blk-2', type: 'guide-gap', text: 'duplicate id' },
+      ],
+    },
+    { address: 'thm-thm-2.1', kind: 'definition', blocks: [] },
+    { address: 'bad address!', kind: 'theorem', blocks: [] },
+    { address: 'proof-thm-2.1', kind: 'bogus', blocks: [] },
+    {
+      address: 'thm-def-1.1',
+      kind: 'definition',
+      title: '',
+      page: 0,
+      blocks: [
+        { id: 'blk-2', type: 'qa', text: 'cross-card duplicate id' },
+        { id: 'blk-7', type: 'qa', text: 'kept' },
+      ],
+    },
+  ],
+  prune: [
+    { cardId: 'card-thm-thm-2.1', at: 100, action: 'hide', extra: 'x' },
+    { cardId: 'card-thm-thm-2.1', blockId: 'blk-9', at: 200, action: 'delete' },
+    { cardId: 'card-thm-thm-2.1', at: 300, action: 'bogus' },
+    { cardId: 'not-a-card', at: 400, action: 'hide' },
+    { cardId: 'card-thm-thm-2.1', at: 0, action: 'hide' },
+  ],
+}
+const clean = normalizeNotebook(raw, BOOK, CODE)
+same('normalize keeps the agreed top-level keys', Object.keys(clean),
+  ['format', 'version', 'book', 'code', 'updatedAt', 'cards', 'prune'])
+same('normalize forces the schema version', clean.version, NOTEBOOK_VERSION)
+same('the addressed book and code win over the file', [clean.book, clean.code], [BOOK, CODE])
+same('normalize keeps the update time', clean.updatedAt, 1234)
+same('normalize drops an extra top-level field', clean.extra, undefined)
+same('normalize drops a duplicate address', clean.cards.length, 2)
+same('normalize recomputes the card id', clean.cards[0].id, 'card-thm-thm-2.1')
+same('normalize trims a title', clean.cards[0].title, '定理 2.1')
+same('normalize keeps a page', clean.cards[0].page, 12)
+same('normalize turns a zero tombstone into null', clean.cards[0].deletedAt, null)
+same('normalize keeps the agreed review keys', clean.cards[0].review,
+  { dueAt: 500, lastAt: 400, intervalDays: 0, streak: 3 })
+same('normalize keeps one block of the first card', clean.cards[0].blocks.map(block => block.id), ['blk-2'])
+same('normalize keeps the agreed block keys', Object.keys(clean.cards[0].blocks[0]),
+  ['id', 'type', 'title', 'text', 'fields', 'source', 'createdAt'])
+same('normalize keeps only named block fields', clean.cards[0].blocks[0].fields, { answer: '42' })
+same('normalize keeps only provenance fields', clean.cards[0].blocks[0].source, { sessionId: 'session-1' })
+same('normalize drops a bad address', clean.cards.some(card => card.address.includes(' ')), false)
+same('normalize drops an unknown kind', clean.cards.some(card => card.kind === 'bogus'), false)
+same('normalize drops a cross-card duplicate block id', clean.cards[1].blocks.map(block => block.id), ['blk-7'])
+same('normalize drops optional empty fields', [clean.cards[1].title, clean.cards[1].page], [undefined, undefined])
+same('normalize keeps the agreed prune keys', clean.prune[1], {
+  cardId: 'card-thm-thm-2.1', blockId: 'blk-9', at: 200, action: 'delete',
+})
+same('normalize drops bad prune records', clean.prune.length, 2)
+same('a format-2 document normalizes empty', [normalizeNotebook({ format: 2 }, BOOK, CODE).cards, normalizeNotebook({ format: 2 }, BOOK, CODE).prune], [[], []])
+same('a non-object normalizes empty', normalizeNotebook('x', BOOK, CODE).cards, [])
+
+/* ----------------------------------------------------------------- upsert -- */
+const one = upsertCard(empty, {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  title: '定理 2.1',
+  page: 12,
+  blocks: [{ type: 'guide-card', text: '条件' }, { type: 'guide-gap', text: '为什么' }],
+}, NOW)
+same('two blocks are numbered in order', one.cards[0].blocks.map(block => block.id), ['blk-1', 'blk-2'])
+
+const two = upsertCard(one, {
+  address: 'thm-def-1.1',
+  kind: 'definition',
+  title: '定义 1.1',
+  blocks: [{ type: 'qa', text: '问' }],
+}, NOW + 1_000)
+same('a different address is a second card', two.cards.length, 2)
+same('block ids keep counting across cards', two.cards[1].blocks[0].id, 'blk-3')
+
+const beforeMerge = JSON.stringify(two)
+const merged = upsertCard(two, {
+  address: 'thm-thm-2.1',
+  blocks: [
+    { id: 'blk-2', type: 'guide-gap', title: '卡点', text: '改过' },
+    { id: 'blk-1', type: 'guide-card', text: '条件' },
+    { type: 'qa', text: '新块' },
+  ],
+}, NOW + 2_000)
+same('a same-address upsert keeps one card', merged.cards.length, 2)
+same('an existing block is updated in place', merged.cards[0].blocks[1].text, '改过')
+same('merged blocks keep their order', merged.cards[0].blocks.map(block => block.id), ['blk-1', 'blk-2', 'blk-4'])
+same('a merged block keeps its createdAt', merged.cards[0].blocks[1].createdAt, NOW)
+same('a card keeps its title when the update omits it', merged.cards[0].title, '定理 2.1')
+same('the other card is untouched by the merge', merged.cards[1].blocks[0].id, 'blk-3')
+same('upsert does not mutate its input', JSON.stringify(two), beforeMerge)
+same('upsert moves the update time', merged.updatedAt, NOW + 2_000)
+
+const pruned = deleteCard(hideCard(merged, 'card-thm-thm-2.1', NOW + 3_000), 'card-thm-thm-2.1', NOW + 4_000)
+const reviewed = advanceReview(pruned, 'thm-thm-2.1', NOW + 5_000)
+const regenerated = upsertCard(reviewed, {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  blocks: [{ type: 'qa', text: '再生成' }],
+}, NOW + 6_000)
+same('a regenerate keeps the pruning tombstones', [regenerated.cards[0].hidden, regenerated.cards[0].deletedAt], [true, NOW + 4_000])
+same('a regenerate keeps the review schedule', [regenerated.cards[0].review.streak, regenerated.cards[0].review.dueAt],
+  [1, NOW + 5_000 + DAY])
+same('a regenerate appends after the known blocks', regenerated.cards[0].blocks.map(block => block.id).at(-1), 'blk-5')
+
+same('upsert refuses a bad address', upsertCard(merged, { address: 'bad address!', kind: 'theorem' }) === merged, true)
+same('upsert refuses a new card without a valid kind', upsertCard(merged, { address: 'thm-new-1', kind: 'bogus' }) === merged, true)
+same('upsert refuses a null input', upsertCard(merged, null) === merged, true)
+const partial = upsertCard(merged, {
+  address: 'thm-ex-1.1',
+  kind: 'example',
+  blocks: [{ type: 'bogus' }, { type: 'qa', text: '有效块' }],
+}, NOW + 7_000)
+same('upsert drops an unsupported block and keeps the valid one',
+  partial.cards.at(-1).blocks.map(block => [block.id, block.text]), [['blk-5', '有效块']])
+
+/* --------------------------------------------------------------- addBlock -- */
+const added = addBlock(merged, 'thm-thm-2.1', { type: 'guide-gap', text: '追加' }, NOW + 8_000)
+same('addBlock appends the next chapter id', added.cards[0].blocks.map(block => block.id), ['blk-1', 'blk-2', 'blk-4', 'blk-5'])
+same('addBlock moves the update time', added.updatedAt, NOW + 8_000)
+const added2 = addBlock(added, 'card-thm-def-1.1', { type: 'exercise', text: '练习' }, NOW + 9_000)
+same('addBlock takes a card id as its handle', added2.cards[1].blocks.map(block => block.id), ['blk-3', 'blk-6'])
+same('addBlock leaves the other card alone', added2.cards[0].blocks.length, 4)
+same('addBlock refuses an unknown card', addBlock(added2, 'card-nope', { type: 'qa', text: 'x' }) === added2, true)
+same('addBlock refuses an unsupported type', addBlock(added2, 'thm-def-1.1', { type: 'bogus' }) === added2, true)
+const duplicated = addBlock(added2, 'thm-def-1.1', { id: 'blk-1', type: 'qa', text: '重复 id' }, NOW + 10_000)
+same('addBlock never reuses an existing id', duplicated.cards[1].blocks.at(-1).id, 'blk-7')
+
+const explicitBase = upsertCard(emptyNotebook(BOOK, CODE), { address: 'thm-x-1', kind: 'qa' }, NOW)
+const explicit = addBlock(explicitBase, 'thm-x-1', { id: 'blk-9', type: 'qa', text: '外部编号' }, NOW + 1)
+same('addBlock accepts a free explicit id', explicit.cards[0].blocks[0].id, 'blk-9')
+same('the next automatic id follows an explicit one',
+  addBlock(explicit, 'thm-x-1', { type: 'qa', text: '下一个' }, NOW + 2).cards[0].blocks.at(-1).id, 'blk-10')
+
+/* ----------------------------------------------------- prune and the views -- */
+const base = duplicated
+const hidden = hideCard(base, 'thm-def-1.1', NOW + 11_000)
+same('hideCard marks the card, not the store', [hidden.cards[1].hidden, hidden.cards.length], [true, 2])
+same('hideCard records the prune', hidden.prune.at(-1), { cardId: 'card-thm-def-1.1', at: NOW + 11_000, action: 'hide' })
+same('hiding twice is a no-op', hideCard(hidden, 'card-thm-def-1.1', NOW + 12_000) === hidden, true)
+same('the full view is the stored notebook', projectNotebook(hidden, { view: 'full' }) === hidden, true)
+same('the polished view hides a hidden card', projectNotebook(hidden, { view: 'polished' }).cards.map(card => card.address),
+  ['thm-thm-2.1'])
+
+const deleted = deleteCard(hidden, 'thm-thm-2.1', NOW + 13_000)
+same('deleteCard tombstones instead of removing', [deleted.cards.length, deleted.cards[0].deletedAt], [2, NOW + 13_000])
+same('deleteCard records the prune', deleted.prune.at(-1), { cardId: 'card-thm-thm-2.1', at: NOW + 13_000, action: 'delete' })
+same('the polished view drops a deleted card too', projectNotebook(deleted, { view: 'polished' }).cards, [])
+same('the full view still shows a deleted card', projectNotebook(deleted, { view: 'full' }).cards.length, 2)
+
+const restoredSecond = restoreCard(deleted, 'card-thm-def-1.1', NOW + 14_000)
+same('restoreCard un-hides', restoredSecond.cards[1].hidden, false)
+same('restoreCard records the prune', restoredSecond.prune.at(-1),
+  { cardId: 'card-thm-def-1.1', at: NOW + 14_000, action: 'restore' })
+same('restoring a second time is a no-op', restoreCard(restoredSecond, 'thm-def-1.1', NOW + 15_000) === restoredSecond, true)
+const restoredFirst = restoreCard(restoredSecond, 'thm-thm-2.1', NOW + 16_000)
+same('restoreCard brings a deleted card back', [restoredFirst.cards[0].deletedAt, projectNotebook(restoredFirst, { view: 'polished' }).cards.length], [null, 2])
+same('the prune history keeps every action', restoredFirst.prune.map(entry => entry.action),
+  ['hide', 'delete', 'restore', 'restore'])
+same('prune records always name a card id', restoredFirst.prune.every(entry => entry.cardId.startsWith('card-')), true)
+same('the polished projection does not mutate the notebook',
+  JSON.stringify(projectNotebook(restoredFirst, { view: 'polished' }).cards.map(card => card.hidden)), '[false,false]')
+same('hiding an unknown card is a no-op', hideCard(base, 'card-nope', NOW) === base, true)
+same('restoring an unknown card is a no-op', restoreCard(base, 'card-nope', NOW) === base, true)
+same('deleting an unknown card is a no-op', deleteCard(base, 'card-nope', NOW) === base, true)
+const beforePrune = JSON.stringify(base)
+hideCard(base, 'thm-thm-2.1', NOW)
+deleteCard(base, 'thm-thm-2.1', NOW)
+addBlock(base, 'thm-thm-2.1', { type: 'qa', text: '不改原对象' }, NOW)
+same('the prune/add helpers do not mutate their input', JSON.stringify(base), beforePrune)
+
+/* ---------------------------------------------------------------- review -- */
+same('review intervals are 1/3/7/30', [0, 1, 2, 3, 4, 99].map(nextReviewDays), [1, 3, 7, 30, 30, 30])
+same('an unusable streak behaves as zero', [-1, Number.NaN, 'x'].map(nextReviewDays), [1, 1, 1])
+const reviewBase = upsertCard(emptyNotebook(BOOK, CODE), { address: 'thm-thm-2.1', kind: 'theorem' }, NOW)
+const r1 = advanceReview(reviewBase, 'thm-thm-2.1', NOW)
+same('the first review schedules one day out', r1.cards[0].review,
+  { dueAt: NOW + DAY, lastAt: NOW, intervalDays: 1, streak: 1 })
+same('advancing a review is pure', reviewBase.cards[0].review.dueAt, null)
+const r2 = advanceReview(r1, 'card-thm-thm-2.1', NOW + 1_000)
+const r3 = advanceReview(r2, 'thm-thm-2.1', NOW + 2_000)
+const r4 = advanceReview(r3, 'thm-thm-2.1', NOW + 3_000)
+const r5 = advanceReview(r4, 'thm-thm-2.1', NOW + 4_000)
+same('review intervals grow 1/3/7/30 and then stay 30',
+  [r1, r2, r3, r4, r5].map(notebook => notebook.cards[0].review.intervalDays), [1, 3, 7, 30, 30])
+same('each review closes the previous due date',
+  r2.cards[0].review.dueAt, NOW + 1_000 + 3 * DAY)
+same('each review increments the streak', r5.cards[0].review.streak, 5)
+same('each review keeps the last review time', r3.cards[0].review.lastAt, NOW + 2_000)
+same('advancing an unknown card is a no-op', advanceReview(reviewBase, 'card-nope', NOW) === reviewBase, true)
+
+/* -------------------------------------------------------------- due cards -- */
+let due = emptyNotebook(BOOK, CODE)
+for (const address of ['thm-a', 'thm-b', 'thm-c', 'thm-d', 'thm-e', 'thm-f']) {
+  due = upsertCard(due, { address, kind: 'theorem' }, NOW)
+}
+due = advanceReview(due, 'thm-a', NOW - 5 * DAY)
+due = advanceReview(due, 'thm-b', NOW - 2 * DAY)
+due = advanceReview(due, 'thm-c', NOW)
+due = hideCard(advanceReview(due, 'thm-d', NOW - 2 * DAY), 'thm-d', NOW)
+due = deleteCard(advanceReview(due, 'thm-e', NOW - 2 * DAY), 'thm-e', NOW)
+same('dueCards lists only due, visible cards in due order',
+  dueCards(due, NOW).map(card => card.address), ['thm-a', 'thm-b'])
+same('a future card is not due yet', dueCards(due, NOW - 3 * DAY).map(card => card.address), ['thm-a'])
+same('an unscheduled card never comes due', dueCards(due, NOW).some(card => card.address === 'thm-f'), false)
+same('hidden and deleted cards stay out of the review queue',
+  dueCards(due, NOW).every(card => !card.hidden && card.deletedAt === null), true)
+
+/* --------------------------------------------------------- persistence -- */
+const secondLibrary = join(root, '库-2')
+const persisted = await writeNotebook(secondLibrary, BOOK, CODE, restoredFirst)
+const persistedBack = await readNotebook(secondLibrary, BOOK, CODE)
+same('a pruned notebook survives a roundtrip', persistedBack, persisted)
+same('the roundtrip keeps the prune history', persistedBack.prune.map(entry => entry.action),
+  ['hide', 'delete', 'restore', 'restore'])
+same('the roundtrip keeps block ids', persistedBack.cards[0].blocks.map(block => block.id), ['blk-1', 'blk-2', 'blk-4', 'blk-5'])
+same('the roundtrip keeps the card handle', cardOf(persistedBack, 'thm-thm-2.1')?.id, 'card-thm-thm-2.1')
+same('cardOf finds a card by address', cardOf(persistedBack, 'thm-def-1.1')?.blocks.length, 3)
+same('cardOf misses an unknown address', cardOf(persistedBack, 'thm-nope'), null)
+
+same('clearing removes the file', await clearNotebook(secondLibrary, BOOK, CODE), true)
+same('clearing an absent file is a no-op', await clearNotebook(secondLibrary, BOOK, CODE), false)
+same('clearing an unsafe chapter clears nothing', await clearNotebook(secondLibrary, '../坏', CODE), false)
+same('a cleared notebook reads as empty', await readNotebook(secondLibrary, BOOK, CODE), emptyNotebook(BOOK, CODE))
+
+/* --------------------------------------------------------------- registry -- */
+const entry = STORES.find(store => store.id === 'notebook')
+ok('the registry registers the notebook store', entry !== undefined)
+same('the notebook store is library-scoped', entry?.scope, 'library')
+same('the notebook entry points at notebook.js', entry?.module, './notebook.js')
+same('the notebook entry states its constant format', entry?.format.startsWith(`format ${NOTEBOOK_FORMAT}:`), true)
+ok('notebook is in the store id list', STORE_IDS.includes('notebook'))
+
+await rm(root, { recursive: true, force: true })
+
+console.log(`\n${checks - failures}/${checks} checks passed`)
+if (failures > 0) {
+  console.log(`NOTEBOOK FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('notebook ok')

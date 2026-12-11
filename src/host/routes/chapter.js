@@ -15,20 +15,69 @@ import { chapterArtifactDir, readArtifactText, resolveChapter } from '../artifac
 import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
-import { prepareChapterText } from '../chapter-text.js'
+import { buildSourceRecord } from '../chapter-source.js'
+import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
-import { loadOcr } from '../ocr.js'
+import { loadOcr, ocrPaths } from '../ocr.js'
 import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
+import { readSource, writeSource } from '../stores/source.js'
 import { chapterCacheDir } from '../translation-cache.js'
 import { allows, PREFIX } from '../contracts.js'
+
+/**
+ * The text one chapter already has on disk, and nothing else: a finished OCR
+ * sidecar when its quality verdict says the recognition succeeded, otherwise
+ * the native `text.md` layer. Only existing derived files are read — this never
+ * starts OCR, never runs the extractor and never spawns PyMuPDF, because a
+ * citation lookup must not cost a recognition.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<{ provider: 'text' | 'ocr', path: string, info: import('node:fs').Stats } | null>} the source, or null when neither file exists.
+ */
+async function existingChapterSource(libraryDir, book, code) {
+  const ocr = ocrPaths(libraryDir, book, code)
+  const sidecar = await readFile(ocr.json, 'utf8').then(raw => JSON.parse(raw)).catch(() => null)
+  const ocrInfo = await stat(ocr.markdown).catch(() => null)
+  const recognized = sidecar !== null && typeof sidecar === 'object'
+    && sidecar.quality !== null && typeof sidecar.quality === 'object'
+    && sidecar.quality.text === 'ocr'
+  if (recognized && ocrInfo !== null && ocrInfo.isFile() && ocrInfo.size > 0) {
+    return { provider: 'ocr', path: ocr.markdown, info: ocrInfo }
+  }
+  const textPath = chapterTextPath(libraryDir, book, code)
+  const textInfo = await stat(textPath).catch(() => null)
+  if (textInfo !== null && textInfo.isFile() && textInfo.size > 0) {
+    return { provider: 'text', path: textPath, info: textInfo }
+  }
+  return null
+}
+
+/**
+ * The PDF identity a source record carries: the catalog's own page range and
+ * the file's size/mtime. A missing PDF is not an error — the record stores
+ * `null` beside usable text — because a chapter's text can outlive its PDF.
+ * @param {string | null} path - the chapter PDF, when the catalog resolved one.
+ * @param {{ chapter: object }} match - the catalog rows.
+ * @returns {Promise<{ size: number, mtimeMs: number, pages: number } | null>} the identity.
+ */
+async function pdfIdentityOf(path, match) {
+  if (typeof path !== 'string' || path === '') return null
+  const info = await stat(path).catch(() => null)
+  if (info === null || !info.isFile()) return null
+  const from = Number(match.chapter.from)
+  const to = Number(match.chapter.to)
+  const pages = Number.isFinite(from) && Number.isFinite(to) && from > 0 && to >= from ? to - from + 1 : 0
+  return { size: info.size, mtimeMs: Math.round(info.mtimeMs), pages }
+}
 
 /**
  * @param {object} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createChapterRoutes(context) {
-  const { config, options, catalog, activeLibrary, mutationBody, engineToolEnv, chapterPdf, toolOutput, pending } = context
+  const { config, options, catalog, chapterFromQuery, activeLibrary, mutationBody, engineToolEnv, chapterPdf, toolOutput, pending } = context
 
   return [
     {
@@ -208,6 +257,64 @@ export function createChapterRoutes(context) {
             noText ? 'no-text' : 'text-failed',
             String(error && error.message ? error.message : error)
           )
+        }
+        return
+      },
+    },
+    {
+      path: `${PREFIX}/chapter-source`,
+      async handler(request, response, url) {
+        if (!allows(request, response, 'GET')) return
+        try {
+          const match = await chapterFromQuery(url)
+          if (match.ok !== true) {
+            fail(response, match.status, match.code, match.message)
+            return
+          }
+          const library = await activeLibrary()
+          const book = match.book.id
+          const code = match.chapter.code
+          const chosen = await existingChapterSource(library.libraryDir, book, code)
+          if (chosen === null) {
+            fail(response, 404, 'no-chapter-text', '这一章还没有文本：先提取章节文本或完成 OCR')
+            return
+          }
+          // The record is derived data, so a newer `text.md` / `ocr.md` outranks
+          // it. The provider is re-checked too: a finished OCR takes over from a
+          // text record even if both writes land in the same millisecond.
+          if (url.searchParams.get('refresh') !== '1') {
+            const stored = await readSource(library, book, code)
+            if (stored !== null
+              && stored.provider === chosen.provider
+              && stored.updatedAt >= Math.floor(chosen.info.mtimeMs)) {
+              sendJson(response, 200, { ok: true, source: stored, cached: true })
+              return
+            }
+          }
+          const text = await readFile(chosen.path, 'utf8').catch(() => null)
+          if (typeof text !== 'string' || text.trim() === '') {
+            fail(response, 404, 'no-chapter-text', '这一章还没有文本：先提取章节文本或完成 OCR')
+            return
+          }
+          let pdfPath = null
+          try {
+            pdfPath = await chapterPdf(library, book, code)
+          } catch {
+            // The PDF identity is a bonus, never the reason a source lookup fails.
+            pdfPath = null
+          }
+          const pages = (text.match(/^## 第 /gm) ?? []).length
+          const source = await writeSource(library, book, code, buildSourceRecord({
+            book,
+            code,
+            text,
+            provider: chosen.provider,
+            quality: chosen.provider === 'ocr' ? 'ok' : textQualityOf(text, pages),
+            pdf: await pdfIdentityOf(pdfPath, match),
+          }))
+          sendJson(response, 200, { ok: true, source, cached: false })
+        } catch (error) {
+          fail(response, 500, 'chapter-source-failed', String(error?.message ?? error))
         }
         return
       },

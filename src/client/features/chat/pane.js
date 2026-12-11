@@ -950,6 +950,78 @@ import { chatMessageNodes } from './message.js'
     }
 
     /**
+     * The assistant state a send starts from: how many answer rows are already
+     * in the window and which one is last. It is captured right before
+     * `prompt()`, so only rows beyond this baseline can replace the stopwatch
+     * row of the new send.
+     * @param {{ messages?: Array<object>, streaming?: boolean }} view - the event window before sending.
+     * @returns {{ count: number, key: string, streaming: boolean }} the baseline.
+     */
+    function chatPendingBaseline(view) {
+      const messages = view !== null && typeof view === 'object' && Array.isArray(view.messages) ? view.messages : []
+      const assistants = messages.filter(message => message !== null && typeof message === 'object'
+        && message.role === 'assistant')
+      return {
+        count: assistants.length,
+        key: assistants.length === 0 ? '' : String(assistants[assistants.length - 1].key ?? ''),
+        streaming: view !== null && typeof view === 'object' && view.streaming === true,
+      }
+    }
+
+    /**
+     * Whether the answer to a send has started, so the temporary stopwatch row
+     * gives way to the real stream. The user's own message does not count: only
+     * a new assistant row or a live stream after the send baseline does.
+     * @param {{ messages?: Array<object>, streaming?: boolean }} view - the current window.
+     * @param {{ count?: number, key?: string, streaming?: boolean }} baseline - `chatPendingBaseline` before sending.
+     * @returns {boolean} true when the first answer arrived.
+     */
+    function chatPendingReplaced(view, baseline) {
+      const messages = view !== null && typeof view === 'object' && Array.isArray(view.messages) ? view.messages : []
+      const base = baseline !== null && typeof baseline === 'object' ? baseline : {}
+      const count = typeof base.count === 'number' && Number.isFinite(base.count) ? base.count : 0
+      const key = typeof base.key === 'string' ? base.key : ''
+      const wasStreaming = base.streaming === true
+      if (view !== null && typeof view === 'object' && view.streaming === true && wasStreaming !== true) return true
+      const assistants = messages.filter(message => message !== null && typeof message === 'object'
+        && message.role === 'assistant')
+      if (assistants.length > count) return true
+      if (key === '') return false
+      const last = assistants.length === 0 ? '' : assistants[assistants.length - 1].key
+      return last !== key
+    }
+
+    /**
+     * Whole seconds a send has been waiting for its first answer.
+     * @param {number} since - `Date.now()` captured at the send.
+     * @param {number} now - `Date.now()` to measure with.
+     * @returns {number} a floored, never-negative count.
+     */
+    function chatPendingSeconds(since, now) {
+      if (typeof since !== 'number' || !Number.isFinite(since)) return 0
+      if (typeof now !== 'number' || !Number.isFinite(now)) return 0
+      return Math.max(0, Math.floor((now - since) / 1000))
+    }
+
+    /**
+     * boss 2026-12-11 11:5x: the temporary assistant row that closes the message
+     * list while the first answer is on its way. It belongs to this render only
+     * — never a session event, never history, never storage — and the first
+     * stream/message of the send replaces it. `children` (not `text`) keeps the
+     * elapsed note plain: Markdown would reflow the `{seconds} 秒` copy.
+     * @param {{ seconds?: number, mode?: string }} props - elapsed whole seconds and the chat slot.
+     * @returns {import('react').ReactElement} the pending row.
+     */
+    function ChatPendingBubble(props) {
+      const seconds = typeof props.seconds === 'number' && Number.isFinite(props.seconds)
+        ? Math.max(0, Math.floor(props.seconds))
+        : 0
+      return h('li', { 'data-pending': 'true', 'data-role': 'assistant' },
+        h(ChatBubble, { role: 'assistant', mode: props.mode },
+          h('span', null, format('chatGeneratingElapsed', { seconds }))))
+    }
+
+    /**
      * The model chip (C2b, rebuilt 2026-12-11 08:1x, fixed 2026-12-11 09:2x).
      * A native <select> paints its popup with the OS palette, which turned
      * white-on-light in dark mode and washed the light one out; this chip opens
@@ -1210,6 +1282,11 @@ import { chatMessageNodes } from './message.js'
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
       const [sending, setSending] = useState(false)
+      // boss 2026-12-11 11:5x: while the first answer of a send is on its way,
+      // the list ends with a temporary assistant row counting the elapsed
+      // seconds. It is UI state only: no session event, no history, no storage.
+      const [pendingSince, setPendingSince] = useState(null)
+      const [pendingElapsed, setPendingElapsed] = useState(0)
       const faceRef = useRef(null)
       const listRef = useRef(null)
       // boss 2026-12-11 08:2x: the message list is one bordered region whose
@@ -1222,6 +1299,11 @@ import { chatMessageNodes } from './message.js'
       const scrolls = useRef({})
       const mounted = useRef(true)
       const sendingRef = useRef(false)
+      // The assistant baseline and conversation key of the send the stopwatch
+      // belongs to. The key makes a slot/chapter switch hide the row on the
+      // same render instead of waiting for the clearing effect below.
+      const pendingBaseRef = useRef({ count: 0, key: '', streaming: false })
+      const pendingKeyRef = useRef('')
       // The chapter a create was started from. The hook calls `onCreate` with
       // that chapter, and `onCreated` must write the new session under the same
       // key even if the pane moved on while the create was in flight.
@@ -1233,6 +1315,14 @@ import { chatMessageNodes } from './message.js'
       // C4: sessionId → `{ percent, text }` for the panel's context column. A
       // ref, not state: the values are only read while the panel is open.
       const contextCache = useRef(new Map())
+
+      /** Drop the pending stopwatch and its baseline; every clear path calls this. */
+      const clearPending = () => {
+        setPendingSince(null)
+        setPendingElapsed(0)
+        pendingBaseRef.current = { count: 0, key: '', streaming: false }
+        pendingKeyRef.current = ''
+      }
 
       // The chapter's shared prefix gates this pane (P3-2c): while it is
       // unknown, missing or being built the composer shows one placeholder
@@ -1258,7 +1348,12 @@ import { chatMessageNodes } from './message.js'
 
       useEffect(() => {
         mounted.current = true
-        return () => { mounted.current = false }
+        return () => {
+          mounted.current = false
+          // boss 2026-12-11 11:5x: an unmount drops the pending row with the
+          // mount; its interval is cleared by that effect too.
+          clearPending()
+        }
       }, [])
 
       // A drag still on when the pane unmounts must not leave the whole
@@ -1420,6 +1515,31 @@ import { chatMessageNodes } from './message.js'
       const target = targets.find(item => chatTargetKey(item) === targetKey) ?? targets[0]
       const draft = draftValues[activeSlot] ?? ''
       const scrollKey = `${chatKey}|${activeSlot}|${effectiveId}`
+
+      // boss 2026-12-11 11:5x: the stopwatch belongs to the conversation it was
+      // started in. Switching slot, session or chapter (the inner chapter
+      // switch keeps this body mounted) drops it and stops its timer.
+      useEffect(() => {
+        clearPending()
+      }, [chatKey, activeSlot, effectiveId])
+
+      // boss 2026-12-11 11:5x: the elapsed note repaints once a second while
+      // the send waits for its first answer; clearing the row clears the timer.
+      useEffect(() => {
+        if (pendingSince === null) return undefined
+        const tick = () => setPendingElapsed(chatPendingSeconds(pendingSince, Date.now()))
+        tick()
+        const timer = setInterval(tick, 1000)
+        return () => clearInterval(timer)
+      }, [pendingSince])
+
+      // boss 2026-12-11 11:5x: the first stream chunk or assistant message of
+      // this send replaces the temporary row. Reaching the end of the turn is
+      // deliberately not a condition; the user's own message never counts.
+      useEffect(() => {
+        if (pendingSince === null) return
+        if (chatPendingReplaced(view, pendingBaseRef.current)) clearPending()
+      }, [pendingSince, view])
 
       // P3 W3: a draft belongs to the chapter it was made in, so a switch never
       // overwrites the other chapter's memory.
@@ -1646,10 +1766,19 @@ import { chatMessageNodes } from './message.js'
         sendingRef.current = true
         setSending(true)
         setSendError('')
+        // boss 2026-12-11 11:5x: the list ends with a stopwatch from the moment
+        // the prompt is accepted until this send's first stream/message arrives.
+        // The baseline is captured first so an answer from an older turn can
+        // never stand in for the new one.
+        pendingBaseRef.current = chatPendingBaseline(view)
+        pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`
+        setPendingElapsed(0)
+        setPendingSince(Date.now())
         try {
           const result = await session.prompt([{ type: 'text', text: promptText }], 'queue')
           if (!mounted.current) return
           if (result === null || result === undefined || result.ok !== true) {
+            clearPending()
             setSendError(errorTextOf(result === null || result === undefined ? 'no prompt result' : result.error))
             return
           }
@@ -1662,6 +1791,7 @@ import { chatMessageNodes } from './message.js'
             return { ...previous, [writeKey]: { ...values, [writeSlot]: '' } }
           })
         } catch (reason) {
+          clearPending()
           if (mounted.current) setSendError(errorTextOf(reason))
         } finally {
           sendingRef.current = false
@@ -1674,6 +1804,7 @@ import { chatMessageNodes } from './message.js'
         const session = faceRef.current
         if (session === null || session === undefined || typeof session.cancel !== 'function') return
         setSendError('')
+        clearPending()
         try {
           const result = await session.cancel()
           if (!mounted.current) return
@@ -1812,13 +1943,26 @@ import { chatMessageNodes } from './message.js'
               ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
               : null))
 
+      // boss 2026-12-11 11:5x: the pending row only exists in the conversation
+      // it was started in, and it yields in the same paint the first stream or
+      // message lands (the clearing effect below only retires its state and
+      // interval). The key compare keeps a switch from flashing it in the newly
+      // selected slot before that effect runs.
+      const pendingConversation = `${chatKey}|${activeSlot}|${effectiveId}`
+      const pendingStarted = pendingSince !== null && chatPendingReplaced(view, pendingBaseRef.current)
+      const pendingVisible = pendingSince !== null && !pendingStarted
+        && pendingKeyRef.current === pendingConversation
+      const pendingMessage = pendingVisible
+        ? h(ChatPendingBubble, { seconds: pendingElapsed, mode: activeSlot })
+        : null
+
       const messageList = h('ul', {
         style: LIST_STYLE,
         ref: listRef,
         onScroll: event => { scrolls.current[scrollKey] = event.currentTarget.scrollTop },
       },
         prefixMessage,
-        view.messages.length === 0
+        view.messages.length === 0 && pendingMessage === null
           ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
           : view.messages.map(message => h('li', {
             key: message.key,
@@ -1833,7 +1977,8 @@ import { chatMessageNodes } from './message.js'
               products,
               onOpenFile: openChatProduct,
               openLabel: format('artifactOpen'),
-            }))))
+            }))),
+        pendingMessage)
 
       // boss 2026-12-11 08:2x: the messages are one bordered region above the
       // composer. Its top hairline separates it from the header rows; the
@@ -1957,11 +2102,14 @@ import { chatMessageNodes } from './message.js'
         }, annotIcon(PLUS_ICON, 13), ` ${format('chatNewSession')}`)
         : null
 
-      // The mode picker lives in the composer's tool row (rendered below, above
-      // the textarea), not between the header and the messages. One KitSelect
+      // boss 2026-12-11 11:5x: 另起 is back on the composer's tool row, after
+      // the model/workspace chips, so the create verbs sit with the picks that
+      // shape the new conversation. It still asks for `fresh` and still needs
+      // an existing conversation of the active slot (`prefixAction === 'none'`).
+      // The mode picker lives in that tool row (rendered below, above the
+      // textarea), not between the header and the messages. One KitSelect
       // replaces the old four-button switch; `data-slot` on the root still
-      // names the active conversation. 另起 moved to the composer's bottom line
-      // (boss 2026-12-11 08:2x) so the create verbs sit together on the right.
+      // names the active conversation.
       const slotSwitch = h('div', { style: BAR_STYLE },
         h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
         h(KitSelect, {
@@ -1971,11 +2119,12 @@ import { chatMessageNodes } from './message.js'
           onChange: value => setSlot(value),
         }),
         modelChip,
-        workspaceChip)
+        workspaceChip,
+        newSessionButton)
 
       // boss 2026-12-11 08:2x: the status line moved off the header and onto the
       // composer's bottom line. The send/stop slot is unchanged; it now shares
-      // that line with the status bar and the create verbs.
+      // that line with the status bar.
       const sendAction = prefixLocked && prefixAction !== 'loading'
         ? prefixButton
         : sending === true
@@ -2020,9 +2169,7 @@ import { chatMessageNodes } from './message.js'
         }),
         h('div', { style: BOTTOM_BAR_STYLE },
           h('div', { style: BOTTOM_STATUS_STYLE }, status),
-          h('div', { style: BOTTOM_ACTIONS_STYLE },
-            newSessionButton,
-            sendAction)))
+          h('div', { style: BOTTOM_ACTIONS_STYLE }, sendAction)))
 
       // C4: the overlay is the pane's last child, so it paints over the
       // conversation without a portal. `open !== true` renders nothing; the
@@ -2086,7 +2233,11 @@ export {
   sessionsForSlot,
   CHAT_AVATAR_SOURCES,
   chatAvatarSrc,
+  chatPendingBaseline,
+  chatPendingReplaced,
+  chatPendingSeconds,
   ChatAvatar,
   ChatBubble,
+  ChatPendingBubble,
   ChatPane,
 }

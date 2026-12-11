@@ -32,6 +32,7 @@ export const STORES = /** @type {StoreEntry[]} */ ([
   { id: 'annotations', module: './annotations.js', scope: 'library', format: 'format 1: { book, code, pages: { <page>: { marks, masks } }, updatedAt }' },
   { id: 'products', module: './products.js', scope: 'library', format: 'format 2: { book, code, products: { <stem>: { id, stem, book, code, files: [{ name, kind }], source: { sessionId, mode }, createdAt, updatedAt, title } } } }; format 1 rows are adapted on read' },
   { id: 'source', module: './source.js', scope: 'library', format: 'format 1: { book, code, provider, pdf, quality, sections: [ { id, number, title, page, order } ], theorems: [ { id, kind, number, title, page, pageEnd, statement, proofId } ], proofs: [ { id, theoremId, steps: [ { n, page, text } ] } ], figures, tables, updatedAt }' },
+  { id: 'notebook', module: './notebook.js', scope: 'library', format: 'format 1: { book, code, updatedAt, cards: [ { id, address, kind, title?, page?, blocks: [ { id, type, title?, text?, fields?, source?, createdAt } ], hidden, deletedAt, review } ], prune: [ { cardId, blockId?, at, action } ] }' },
 ])
 
 /** The store ids, for a quick membership check. */

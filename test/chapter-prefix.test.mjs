@@ -118,7 +118,7 @@ async function call(method, target = route, book = 'book1', code = 'c01') {
 
 /* --------------------------------------------------- the route surface -- */
 ok('the chapter routes gain one GET status route',
-  route !== undefined && routes.length === 6, routes.map(item => item.path))
+  route !== undefined && routes.length === 7, routes.map(item => item.path))
 
 /* --------------------------------------- 1. no manifest: nothing built -- */
 const missing = await call('GET')

@@ -19,6 +19,11 @@
  * assistant picture as the guide/extract fallback and 答疑 as the default), and
  * the message list plus the prefix placeholder hand the active slot down.
  *
+ * T-20261211-15 (boss 2026-12-11 11:5x) moves 另起 back onto the composer's
+ * tool row after the chips, and adds the temporary "generating, N seconds"
+ * assistant row: its pure baseline/replace/seconds helpers, the send wiring
+ * that records and clears it, and the locale pair.
+ *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-pane
  */
@@ -31,9 +36,13 @@ import {
   ChatAvatar,
   ChatBubble,
   ChatPane,
+  ChatPendingBubble,
   chapterSessionOptions,
   chatAvatarSrc,
   chatMessages,
+  chatPendingBaseline,
+  chatPendingReplaced,
+  chatPendingSeconds,
   chatPromptText,
   chatTargetKey,
   chatTargetLabel,
@@ -41,7 +50,7 @@ import {
   emptyChatView,
   sessionsForSlot,
 } from '../src/client/features/chat/pane.js'
-import { en, zh } from '../src/client/shared/locale.js'
+import { en, format, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
 let failures = 0
@@ -449,6 +458,7 @@ const CHAT_KEYS = {
   chatSend: ['发送', 'Send'],
   chatStop: ['停止', 'Stop'],
   chatSending: ['发送中…', 'Sending…'],
+  chatGeneratingElapsed: ['当前正在生成，已用时：{seconds} 秒', 'Generating… {seconds}s'],
   chatSendFailed: ['发送失败：{message}', 'Send failed: {message}'],
   chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
   chatRoleUser: ['我', 'You'],
@@ -477,6 +487,8 @@ ok('chatTargetPrompt carries the target placeholder in both languages',
   zh.chatTargetPrompt.includes('{target}') && en.chatTargetPrompt.includes('{target}'))
 ok('chatPrefixSession carries the mode placeholder in both languages',
   zh.chatPrefixSession.includes('{mode}') && en.chatPrefixSession.includes('{mode}'))
+ok('chatGeneratingElapsed carries the seconds placeholder in both languages',
+  zh.chatGeneratingElapsed.includes('{seconds}') && en.chatGeneratingElapsed.includes('{seconds}'))
 ok('the prefix gate keys are short single-line actions',
   ['chatPrefixCreate', 'chatPrefixBuilding', 'chatPrefixRetry']
     .every(key => typeof zh[key] === 'string' && zh[key] !== '' && !zh[key].includes('\n')
@@ -486,6 +498,86 @@ ok('the ready-no-session copy names the per-mode state in both languages',
   && en.chatPrefixReadyNoSession.includes('prefix') && en.chatPrefixReadyNoSession.includes('conversation'))
 ok('the empty state reuses sideSessionsEmpty',
   typeof zh.sideSessionsEmpty === 'string' && typeof en.sideSessionsEmpty === 'string')
+
+/* ---------------------------- pending generating row (boss 11:5x) -- */
+// boss 2026-12-11 11:5x: after a send the list ends with a temporary
+// assistant row counting the elapsed seconds. Only a new assistant row or the
+// first live stream of this send replaces it; the user's own message never
+// does, and the end of the whole turn is not the trigger.
+const pendingUserOnly = {
+  messages: [{ key: 'msg:1', role: 'user', text: '问', streaming: false }],
+  streaming: false,
+  hasMore: false,
+}
+const pendingAssistant = {
+  messages: [
+    ...pendingUserOnly.messages,
+    { key: 'msg:2', role: 'assistant', text: '答', streaming: false },
+  ],
+  streaming: false,
+  hasMore: false,
+}
+const pendingLive = {
+  messages: [
+    ...pendingUserOnly.messages,
+    { key: 'live:1', role: 'assistant', text: '生成中…', streaming: true },
+  ],
+  streaming: true,
+  hasMore: false,
+}
+const pendingBaseNone = chatPendingBaseline(pendingUserOnly)
+ok('the pending baseline counts assistant rows only',
+  pendingBaseNone.count === 0 && pendingBaseNone.key === '' && pendingBaseNone.streaming === false,
+  pendingBaseNone)
+const pendingBaseOne = chatPendingBaseline(pendingAssistant)
+ok('the pending baseline remembers the last assistant key and streaming flag',
+  pendingBaseOne.count === 1 && pendingBaseOne.key === 'msg:2' && pendingBaseOne.streaming === false,
+  pendingBaseOne)
+const pendingBaseStreaming = chatPendingBaseline(pendingLive)
+ok('the pending baseline keeps an already-live row from standing in for a new send',
+  pendingBaseStreaming.count === 1 && pendingBaseStreaming.key === 'live:1'
+  && pendingBaseStreaming.streaming === true, pendingBaseStreaming)
+ok('the user message itself does not replace the pending row',
+  chatPendingReplaced(pendingUserOnly, pendingBaseNone) === false)
+ok('the first assistant message replaces the pending row',
+  chatPendingReplaced(pendingAssistant, pendingBaseNone) === true)
+ok('a live stream chunk replaces the pending row before its text lands',
+  chatPendingReplaced(pendingLive, pendingBaseNone) === true)
+ok('an older answer already in the window does not replace the next send',
+  chatPendingReplaced(pendingAssistant, pendingBaseOne) === false)
+ok('a later assistant row replaces the next send even when one is already shown',
+  chatPendingReplaced({
+    messages: [
+      ...pendingAssistant.messages,
+      { key: 'msg:3', role: 'assistant', text: '答2', streaming: false },
+    ],
+    streaming: false,
+    hasMore: false,
+  }, pendingBaseOne) === true)
+ok('an already-live row does not replace a send that started while it was streaming',
+  chatPendingReplaced(pendingLive, pendingBaseStreaming) === false)
+ok('the elapsed seconds floor to whole seconds and never go negative',
+  chatPendingSeconds(1000, 1000) === 0
+  && chatPendingSeconds(1000, 5250) === 4
+  && chatPendingSeconds(5000, 1000) === 0
+  && chatPendingSeconds(Number.NaN, 1000) === 0
+  && chatPendingSeconds(1000, Number.NaN) === 0,
+  [chatPendingSeconds(1000, 5250), chatPendingSeconds(5000, 1000)])
+ok('the pending row is an assistant li marked data-pending',
+  (() => {
+    const row = ChatPendingBubble({ seconds: 7, mode: 'qa' })
+    return row.type === 'li' && row.props['data-pending'] === 'true'
+      && row.props['data-role'] === 'assistant'
+      && row.props.children.props.role === 'assistant'
+      && row.props.children.props.mode === 'qa'
+  })(), ChatPendingBubble({ seconds: 7, mode: 'qa' }))
+ok('the pending row feeds seconds to the new locale key as plain children',
+  (() => {
+    const row = ChatPendingBubble({ seconds: 7, mode: 'qa' })
+    const body = row.props.children.props.children
+    return body.type === 'span' && body.props.children === format('chatGeneratingElapsed', { seconds: 7 })
+      && row.props.children.props.text === undefined
+  })(), ChatPendingBubble({ seconds: 7, mode: 'qa' }).props.children.props.children)
 
 /* --------------------------------------------------------------- static -- */
 const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
@@ -557,7 +649,7 @@ ok('the bubble forwards its mode to the marker and the marker reads it',
   && /src: chatAvatarSrc\(props\.mode\)/u.test(paneText))
 const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
   'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant',
-  'chatChooseMode', 'chatModel', 'chatChooseWorkspace', 'chatNewSession']
+  'chatChooseMode', 'chatModel', 'chatChooseWorkspace', 'chatNewSession', 'chatGeneratingElapsed']
 ok('the pane renders every new locale key',
   NEW_CHAT_KEYS.every(key => paneText.includes(`format('${key}'`)),
   NEW_CHAT_KEYS.filter(key => !paneText.includes(`format('${key}'`)))
@@ -732,11 +824,57 @@ ok('另起 is offered only once the slot has a conversation and creates fresh',
   /const newSessionButton = prefixAction === 'none'/u.test(paneText)
   && /prefix\.create\('session', activeSlot, \{ fresh: true \}\)/u.test(paneText)
   && /disabled: prefix\.building === true \|\| sending === true \|\| running \|\| newSessionReady !== true/u.test(paneText))
-// boss 2026-12-11 08:2x: 另起 moved from the tool row to the composer's
-// bottom line, so the tool row keeps only the picker and the two chips.
-ok('the composer tool row carries the mode picker and both chips',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip\)/u.test(paneText)
-  && !/const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}newSessionButton\)/u.test(paneText))
+// boss 2026-12-11 11:5x: 另起 is back on the composer's tool row, after the
+// model/workspace chips (08:2x had it on the bottom line). The bottom line
+// now carries only the status bar and the send/stop action.
+ok('the composer tool row carries the mode picker, both chips and 另起',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}modelChip,\s*workspaceChip,\s*newSessionButton\)/u.test(paneText))
+ok('the composer bottom line carries only the status bar and the send/stop action',
+  /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
+  && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText))
+
+/* ------------------------------- pending row wiring (boss 11:5x) -- */
+const sendBlock = paneText.slice(
+  paneText.indexOf('const sendDraft'),
+  paneText.indexOf('/** Stop the retained session'),
+)
+const stopBlock = paneText.slice(
+  paneText.indexOf('/** Stop the retained session'),
+  paneText.indexOf('const running = face !== null'),
+)
+ok('a send records its baseline, conversation key and stopwatch before prompting',
+  sendBlock.indexOf('pendingBaseRef.current = chatPendingBaseline(view)') >= 0
+  && sendBlock.includes('pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`')
+  && sendBlock.indexOf('setPendingSince(Date.now())') > sendBlock.indexOf('pendingBaseRef.current')
+  && sendBlock.indexOf('setPendingSince(Date.now())') < sendBlock.indexOf('await session.prompt'))
+ok('a failed or thrown prompt clears the pending row',
+  /if \(result === null[\s\S]{0,260}clearPending\(\)/u.test(sendBlock)
+  && /catch \(reason\) \{\s*clearPending\(\)/u.test(sendBlock))
+ok('stopping a run clears the pending row before it cancels',
+  /setSendError\(''\)[\s\S]{0,80}clearPending\(\)[\s\S]{0,120}await session\.cancel\(\)/u.test(stopBlock))
+ok('a slot, chapter or session switch clears the pending row',
+  /useEffect\(\(\) => \{\s*clearPending\(\)\s*\}, \[chatKey, activeSlot, effectiveId\]\)/u.test(paneText))
+ok('the pending row repaints once a second and stops its interval',
+  /const tick = \(\) => setPendingElapsed\(chatPendingSeconds\(pendingSince, Date\.now\(\)\)\)/u.test(paneText)
+  && /const timer = setInterval\(tick, 1000\)/u.test(paneText)
+  && /return \(\) => clearInterval\(timer\)/u.test(paneText))
+ok('the first stream/message of the send clears the pending row, not the whole turn',
+  /if \(pendingSince === null\) return\s*if \(chatPendingReplaced\(view, pendingBaseRef\.current\)\) clearPending\(\)/u.test(paneText))
+ok('a pending row only shows in the conversation it was started in, until the answer starts',
+  paneText.includes('const pendingVisible = pendingSince !== null && !pendingStarted')
+  && paneText.includes('&& pendingKeyRef.current === pendingConversation')
+  && /const pendingStarted = pendingSince !== null && chatPendingReplaced\(view, pendingBaseRef\.current\)/u.test(paneText)
+  && /const pendingMessage = pendingVisible\s*\? h\(ChatPendingBubble, \{ seconds: pendingElapsed, mode: activeSlot \}\)/u.test(paneText))
+const pendingListBlock = paneText.slice(
+  paneText.indexOf('const pendingConversation'),
+  paneText.indexOf('// boss 2026-12-11 08:2x: the messages are one bordered region'),
+)
+ok('the pending row is the last list child, after the mapped messages',
+  pendingListBlock.indexOf('view.messages.map(message =>') >= 0
+  && pendingListBlock.indexOf('view.messages.map(message =>') < pendingListBlock.indexOf('pendingMessage)')
+  && /messages\.length === 0 && pendingMessage === null[\s\S]{0,120}sideSessionsEmpty/u.test(pendingListBlock))
+ok('the pending row is plain text: a bubble child, not a Markdown text prop',
+  /h\('span', null, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
 
 /* --------------------------------------------- C3/C4: status / panel -- */
 // C3: the status line is the module's bar, fed by the context hook. C4: the

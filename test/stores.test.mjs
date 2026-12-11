@@ -22,6 +22,7 @@ import { BLANKS_FORMAT, MAX_IMAGE_CHARS, blanksFile, createBlank, readBlanks } f
 import { CONCEPTS_FORMAT, conceptsFile, markConcepts, readConcepts } from '../src/host/stores/concepts.js'
 import { journalDir, journalFile, listJournalDays, readJournal, writeJournal } from '../src/host/stores/journal.js'
 import { LinksStore } from '../src/host/stores/links.js'
+import { NOTEBOOK_FORMAT, emptyNotebook, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
 import { PendingStore } from '../src/host/stores/pending.js'
 import { ShelfGroups } from '../src/host/stores/shelves.js'
 import { defaultState, readState, sanitizeState, writeState } from '../src/host/stores/state.js'
@@ -417,6 +418,40 @@ same('a missing source record reads as null', await readSource(sourceLibrary, '�
 await mkdir(join(sourceLibrary, '.pdfdesk', 'source', '数学分析'), { recursive: true })
 await writeFile(join(sourceLibrary, '.pdfdesk', 'source', '数学分析', 'c01.json'), '{"format":1,"sections":', 'utf8')
 same('a damaged source record reads as null', await readSource(sourceLibrary, '数学分析', 'c01'), null)
+
+/* ----------------------------------------------------------------- notebook -- */
+// P4b: address-aggregated cards live beside the source record. The same store
+// promises apply: format 1, a derived card id, an atomic write, and a damaged or
+// wrong-format file that reads as empty.
+const notebookLibrary = join(root, 'notebook-library')
+const notebookPath = notebookFile(notebookLibrary, '数学分析', 'c01')
+same('the notebook file lives under .pdfdesk/notebook', notebookPath,
+  join(notebookLibrary, '.pdfdesk', 'notebook', '数学分析', 'c01.json'))
+same('a missing notebook reads as empty', await readNotebook(notebookLibrary, '数学分析', 'c01'),
+  emptyNotebook('数学分析', 'c01'))
+const notebookDoc = upsertCard(emptyNotebook('数学分析', 'c01'), {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  page: 12,
+  blocks: [{ type: 'guide-card', text: '这句话在讲什么' }],
+}, 1_700_000_000_000)
+const storedNotebook = await writeNotebook(notebookLibrary, '数学分析', 'c01', notebookDoc)
+same('the notebook write returns the stored document', storedNotebook.cards.length, 1)
+const notebookJson = JSON.parse(await readFile(notebookPath, 'utf8'))
+same('the notebook file format is 1', notebookJson.format, NOTEBOOK_FORMAT)
+same('the notebook keeps the derived card id', notebookJson.cards[0].id, 'card-thm-thm-2.1')
+same('the notebook keeps the derived block id', notebookJson.cards[0].blocks[0].id, 'blk-1')
+same('the notebook reads back its block',
+  (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].text, '这句话在讲什么')
+await noTempFiles(join(notebookLibrary, '.pdfdesk', 'notebook', '数学分析'), 'notebook.json')
+await writeFile(notebookPath, '{"format":1,"cards":', 'utf8')
+same('a damaged notebook reads as empty', (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards, [])
+await writeFile(notebookPath, JSON.stringify({ format: 2, cards: [{ address: 'thm-thm-1', kind: 'theorem' }] }), 'utf8')
+same('a format-2 notebook reads as empty', (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards, [])
+const notebookEntry = STORES.find(store => store.id === 'notebook')
+ok('the registry knows the notebook store', notebookEntry !== undefined)
+same('the notebook store is library-scoped', notebookEntry?.scope, 'library')
+same('the notebook entry states format 1', notebookEntry?.format.startsWith(`format ${NOTEBOOK_FORMAT}:`), true)
 
 await rm(root, { recursive: true, force: true })
 

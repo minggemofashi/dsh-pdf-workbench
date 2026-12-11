@@ -1,0 +1,831 @@
+/**
+ * The chapter notebook: one card per address, plus its pruning and review
+ * history.
+ *
+ * A notebook is a *view over addresses*, not a document of its own. The P4
+ * `ChapterSource` assigns the addresses (`thm-<kind>-<number>`,
+ * `proof-<theoremId>`, `step-<theoremId>-<n>`, …); this store keeps the string
+ * and never parses it. Everything the reader writes about an address — the
+ * guide cards (一句话 / 推导 / 卡点), a Q&A exchange, an exercise result — is a
+ * block on that one card. There is no acceptance state: 全程 and 精品 are two
+ * views of the same data, and 精品 hides what the user pruned.
+ *
+ * Stored beside the other library stores so it travels with the books:
+ *
+ *   <库根>/.pdfdesk/notebook/<书>/<章>.json
+ *     { format: 1, version: 1, book, code, updatedAt,
+ *       cards: [ { id, address, kind, title?, page?,
+ *                  blocks: [ { id, type, title?, text?, fields?, source?, createdAt } ],
+ *                  hidden, deletedAt, review } ],
+ *       prune: [ { cardId, blockId?, at, action } ] }
+ *
+ * Every mutator is pure: it returns a new notebook and never edits its input.
+ * `hidden` / `deletedAt` are pruning tombstones — `deleteCard` never removes a
+ * card from `cards`, so a delete can be reviewed (and restored) later. Writes
+ * are atomic (temp file + rename); a missing, damaged or wrong-format file
+ * reads as an empty notebook.
+ *
+ * Schema: `format: 1`; there is no migration yet — a file at another format
+ * reads as absent rather than being half-understood.
+ *
+ * @module dsh-pdf-workbench/stores/notebook
+ */
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+
+/** On-disk schema version. */
+export const NOTEBOOK_FORMAT = 1
+
+/** Document shape version written beside `format`. */
+export const NOTEBOOK_VERSION = 1
+
+/** One day of review scheduling. */
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Review intervals by current streak: 0 → 1 day, 1 → 3, 2 → 7, 3+ → 30. */
+const REVIEW_DAYS = [1, 3, 7, 30]
+
+/** Every card kind a stored notebook may carry. */
+const KINDS = new Set(['theorem', 'definition', 'example', 'exercise', 'qa', 'guide'])
+
+/** Every block type a card may carry. */
+const BLOCK_TYPES = new Set(['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise'])
+
+/** The agreed block fields, in storage order; anything else is dropped. */
+const FIELD_KEYS = ['condition', 'conclusion', 'trigger', 'example', 'position', 'stuck', 'answer', 'check']
+
+/** Prune actions. */
+const ACTIONS = new Set(['hide', 'restore', 'delete'])
+
+/** One path segment: no separators, no traversal, no drive colon. */
+const SEGMENT = /^[^\\/:*?"<>|]{1,200}$/u
+
+/** A chapter code, canonical form. */
+const CODE = /^c\d{2,3}$/u
+
+/** A P4 address: non-empty, ASCII, no whitespace and no path punctuation. */
+const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
+
+/** A block id: `blk-<n>`, numbered from 1. */
+const BLOCK_ID = /^blk-([1-9]\d{0,6})$/u
+
+/** A session id, the shape the rest of the stores accept. */
+const SESSION_ID = /^[\w-]{1,80}$/u
+
+/** Longest accepted card/block title. */
+const MAX_TITLE = 200
+
+/** Longest accepted block text: a guide card, not a whole chapter. */
+const MAX_TEXT = 20_000
+
+/** Longest accepted value of one named block field. */
+const MAX_FIELD = 8_000
+
+/** Longest accepted artifact path, for provenance display only. */
+const MAX_ARTIFACT = 500
+
+/** Cards kept per chapter. */
+const MAX_CARDS = 2_000
+
+/** Blocks kept per card. */
+const MAX_BLOCKS = 200
+
+/** Prune records kept per chapter. */
+const MAX_PRUNE = 5_000
+
+/** `card-<address>`, the only id a card may carry. */
+const CARD_PREFIX = 'card-'
+
+/**
+ * Whether a value is a plain object.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true when it is an object, not null, not an array.
+ */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Whether a value can be one directory segment.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true when safe.
+ */
+function isSegment(value) {
+  return typeof value === 'string' && SEGMENT.test(value) && value !== '.' && value !== '..'
+}
+
+/**
+ * Whether `target` really lives under `root`.
+ * @param {string} root - directory that must contain the target.
+ * @param {string} target - resolved candidate.
+ * @returns {boolean} true when contained.
+ */
+function isInside(root, target) {
+  const rel = relative(resolve(root), resolve(target))
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/**
+ * The library root behind a config object or a library entry.
+ * @param {unknown} target - `{ libraryDir }` or the root itself.
+ * @returns {string} the root, or '' when the caller has none.
+ */
+function libraryRootOf(target) {
+  if (typeof target === 'string' && target !== '') return target
+  if (target !== null && typeof target === 'object') {
+    const root = target.libraryDir
+    if (typeof root === 'string' && root !== '') return root
+  }
+  return ''
+}
+
+/**
+ * A string, or '' for anything else.
+ * @param {unknown} value - candidate.
+ * @returns {string} the string.
+ */
+function textOf(value) {
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * A trimmed string, or '' for anything else.
+ * @param {unknown} value - candidate.
+ * @returns {string} the trimmed string.
+ */
+function trimOf(value) {
+  return textOf(value).trim()
+}
+
+/**
+ * A positive timestamp, or 0 when the value is unusable.
+ * @param {unknown} value - candidate.
+ * @returns {number} the timestamp.
+ */
+function stampOf(value) {
+  const stamp = Number(value)
+  return Number.isFinite(stamp) && stamp > 0 ? stamp : 0
+}
+
+/**
+ * A non-negative whole number, or 0 when the value is unusable.
+ * @param {unknown} value - candidate.
+ * @returns {number} the count.
+ */
+function countOf(value) {
+  const count = Math.trunc(Number(value))
+  return Number.isFinite(count) && count > 0 ? count : 0
+}
+
+/**
+ * A 1-based page number, or 0 when the value is unusable.
+ * @param {unknown} value - candidate.
+ * @returns {number} the page.
+ */
+function pageOf(value) {
+  const page = Math.round(Number(value))
+  return Number.isFinite(page) && page >= 1 ? page : 0
+}
+
+/**
+ * A stamp for a write: the caller's time when usable, now otherwise.
+ * @param {unknown} value - supplied time.
+ * @returns {number} epoch milliseconds.
+ */
+function nowOf(value) {
+  const stamp = stampOf(value)
+  return stamp === 0 ? Date.now() : stamp
+}
+
+/**
+ * Whether a value is a usable P4 address.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true when a card may carry it.
+ */
+function isAddress(value) {
+  return typeof value === 'string' && ADDRESS.test(value)
+}
+
+/**
+ * The only id a card at one address may carry.
+ * @param {string} address - P4 address.
+ * @returns {string} `card-<address>`.
+ */
+function cardIdOf(address) {
+  return `${CARD_PREFIX}${address}`
+}
+
+/**
+ * The canonical form of a stored block id, or '' when unusable.
+ * @param {unknown} value - candidate.
+ * @returns {string} `blk-<n>`, or ''.
+ */
+function blockIdOf(value) {
+  const match = typeof value === 'string' ? BLOCK_ID.exec(value) : null
+  return match === null ? '' : `blk-${match[1]}`
+}
+
+/**
+ * Whether a value is a canonical card id (`card-<address>`).
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true when usable in a prune record.
+ */
+function isCardId(value) {
+  return typeof value === 'string' && value.startsWith(CARD_PREFIX) && isAddress(value.slice(CARD_PREFIX.length))
+}
+
+/**
+ * One chapter's notebook file.
+ * @param {{ libraryDir: string } | string} target - the active library or its root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {string} the absolute path, or '' when the caller or the ids are unsafe.
+ */
+export function notebookFile(target, book, code) {
+  const root = libraryRootOf(target)
+  if (root === '' || !isSegment(book) || !CODE.test(code)) return ''
+  const file = join(root, '.pdfdesk', 'notebook', book, `${code}.json`)
+  return isInside(root, file) ? file : ''
+}
+
+/**
+ * The empty notebook for one chapter: no cards, no prune records, unscheduled.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {object} the empty, `format: 1` notebook.
+ */
+export function emptyNotebook(book, code) {
+  return {
+    format: NOTEBOOK_FORMAT,
+    version: NOTEBOOK_VERSION,
+    book: textOf(book),
+    code: textOf(code),
+    updatedAt: 0,
+    cards: [],
+    prune: [],
+  }
+}
+
+/**
+ * The default review state: not scheduled, never reviewed.
+ * @returns {{ dueAt: null, lastAt: null, intervalDays: number, streak: number }} the state.
+ */
+function blankReview() {
+  return { dueAt: null, lastAt: null, intervalDays: 0, streak: 0 }
+}
+
+/**
+ * The agreed subset of one stored review block.
+ * @param {unknown} value - stored value.
+ * @returns {{ dueAt: number | null, lastAt: number | null, intervalDays: number, streak: number }} the review.
+ */
+function sanitizeReview(value) {
+  const source = isRecord(value) ? value : {}
+  return {
+    dueAt: stampOf(source.dueAt) || null,
+    lastAt: stampOf(source.lastAt) || null,
+    intervalDays: countOf(source.intervalDays),
+    streak: countOf(source.streak),
+  }
+}
+
+/**
+ * The agreed fields of one block, dropping empty values and unknown keys.
+ * @param {unknown} value - stored value.
+ * @returns {object | null} the fields, or null when none survive.
+ */
+function sanitizeFields(value) {
+  if (!isRecord(value)) return null
+  const fields = {}
+  for (const key of FIELD_KEYS) {
+    const text = textOf(value[key])
+    if (text.trim() === '') continue
+    fields[key] = text.slice(0, MAX_FIELD)
+  }
+  return Object.keys(fields).length === 0 ? null : fields
+}
+
+/**
+ * The agreed provenance block, dropping unknown keys and empty values.
+ * @param {unknown} value - stored value.
+ * @returns {{ sessionId?: string, artifact?: string } | null} the source, or null.
+ */
+function sanitizeSource(value) {
+  if (!isRecord(value)) return null
+  const source = {}
+  const sessionId = trimOf(value.sessionId)
+  if (SESSION_ID.test(sessionId)) source.sessionId = sessionId
+  const artifact = trimOf(value.artifact)
+  if (artifact !== '') source.artifact = artifact.slice(0, MAX_ARTIFACT)
+  return Object.keys(source).length === 0 ? null : source
+}
+
+/**
+ * One block's body (everything but its id), or null when its type is unusable.
+ * @param {unknown} value - stored or incoming block.
+ * @returns {object | null} `{ type, title?, text?, fields?, source?, createdAt }`.
+ */
+function sanitizeBlockBody(value) {
+  if (!isRecord(value)) return null
+  const type = BLOCK_TYPES.has(value.type) ? value.type : ''
+  if (type === '') return null
+  const body = { type }
+  const title = trimOf(value.title)
+  if (title !== '') body.title = title.slice(0, MAX_TITLE)
+  const text = textOf(value.text)
+  if (text.trim() !== '') body.text = text.slice(0, MAX_TEXT)
+  const fields = sanitizeFields(value.fields)
+  if (fields !== null) body.fields = fields
+  const source = sanitizeSource(value.source)
+  if (source !== null) body.source = source
+  body.createdAt = stampOf(value.createdAt)
+  return body
+}
+
+/**
+ * A body with its id placed first, in schema order.
+ * @param {object} body - sanitized block body.
+ * @param {string} id - canonical block id.
+ * @returns {object} the block.
+ */
+function blockWithId(body, id) {
+  return { id, ...body }
+}
+
+/**
+ * One card from a stored document, or null when it is unusable/duplicated.
+ * `id` is recomputed from `address`; a block needs a valid, chapter-unique
+ * `blk-<n>` id, and anything else about it is dropped.
+ * @param {unknown} value - stored card.
+ * @param {Set<string>} addresses - addresses already taken in this chapter.
+ * @param {Set<string>} blockIds - block ids already taken in this chapter.
+ * @returns {object | null} the card.
+ */
+function sanitizeCard(value, addresses, blockIds) {
+  if (!isRecord(value)) return null
+  const address = textOf(value.address)
+  if (!isAddress(address) || addresses.has(address)) return null
+  if (!KINDS.has(value.kind)) return null
+  addresses.add(address)
+  const card = { id: cardIdOf(address), address, kind: value.kind }
+  const title = trimOf(value.title)
+  if (title !== '') card.title = title.slice(0, MAX_TITLE)
+  const page = pageOf(value.page)
+  if (page > 0) card.page = page
+  const blocks = []
+  for (const raw of Array.isArray(value.blocks) ? value.blocks : []) {
+    if (blocks.length >= MAX_BLOCKS) break
+    const body = sanitizeBlockBody(raw)
+    if (body === null) continue
+    const id = blockIdOf(raw.id)
+    if (id === '' || blockIds.has(id)) continue
+    blockIds.add(id)
+    blocks.push(blockWithId(body, id))
+  }
+  card.blocks = blocks
+  card.hidden = value.hidden === true
+  card.deletedAt = stampOf(value.deletedAt) || null
+  card.review = sanitizeReview(value.review)
+  return card
+}
+
+/**
+ * The agreed prune records: a known action, a canonical card id and a time.
+ * @param {unknown} value - stored list.
+ * @returns {object[]} the surviving records.
+ */
+function sanitizePrune(value) {
+  const prune = []
+  for (const raw of Array.isArray(value) ? value : []) {
+    if (prune.length >= MAX_PRUNE) break
+    if (!isRecord(raw)) continue
+    const cardId = textOf(raw.cardId)
+    if (!isCardId(cardId) || !ACTIONS.has(raw.action)) continue
+    const at = stampOf(raw.at)
+    if (at === 0) continue
+    const entry = { cardId }
+    const blockId = blockIdOf(raw.blockId)
+    if (blockId !== '') entry.blockId = blockId
+    entry.at = at
+    entry.action = raw.action
+    prune.push(entry)
+  }
+  return prune
+}
+
+/**
+ * Keep the agreed fields of a notebook, dropping anything else. The addressed
+ * book/code win over whatever the document claims.
+ * @param {unknown} value - parsed JSON or a notebook built in memory.
+ * @param {string} [book] - addressed book.
+ * @param {string} [code] - addressed chapter.
+ * @returns {object} a `format: 1` notebook.
+ */
+export function normalizeNotebook(value, book = '', code = '') {
+  const addressedBook = typeof book === 'string' && book !== '' ? book : (isRecord(value) ? textOf(value.book) : '')
+  const addressedCode = typeof code === 'string' && code !== '' ? code : (isRecord(value) ? textOf(value.code) : '')
+  const notebook = emptyNotebook(addressedBook, addressedCode)
+  if (!isRecord(value) || Number(value.format) !== NOTEBOOK_FORMAT) return notebook
+  notebook.updatedAt = stampOf(value.updatedAt)
+  const cards = []
+  const addresses = new Set()
+  const blockIds = new Set()
+  for (const raw of Array.isArray(value.cards) ? value.cards : []) {
+    if (cards.length >= MAX_CARDS) break
+    const card = sanitizeCard(raw, addresses, blockIds)
+    if (card !== null) cards.push(card)
+  }
+  notebook.cards = cards
+  notebook.prune = sanitizePrune(value.prune)
+  return notebook
+}
+
+/**
+ * Read one chapter's notebook.
+ * @param {{ libraryDir: string } | string} target - the active library or its root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<object>} the notebook (empty when absent/damaged/unsupported).
+ */
+export async function readNotebook(target, book, code) {
+  const file = notebookFile(target, book, code)
+  if (file === '') return emptyNotebook(book, code)
+  let parsed
+  try {
+    parsed = JSON.parse(await readFile(file, 'utf8'))
+  } catch {
+    return emptyNotebook(book, code)
+  }
+  return normalizeNotebook(parsed, book, code)
+}
+
+/**
+ * Write one chapter's notebook atomically.
+ * @param {{ libraryDir: string } | string} target - the active library or its root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {object} notebook - a `format: 1` notebook (a mutator's output).
+ * @returns {Promise<object>} the notebook as stored.
+ */
+export async function writeNotebook(target, book, code, notebook) {
+  const file = notebookFile(target, book, code)
+  if (file === '') throw new Error('书或章不合法')
+  if (!isRecord(notebook)) throw new Error('笔记本记录不合法')
+  if (notebook.format !== NOTEBOOK_FORMAT) throw new Error(`笔记本格式必须是 ${NOTEBOOK_FORMAT}`)
+  const payload = normalizeNotebook(notebook, book, code)
+  payload.updatedAt = stampOf(notebook.updatedAt) || Date.now()
+  await mkdir(dirname(file), { recursive: true })
+  const temporary = `${file}.${process.pid}.tmp`
+  await writeFile(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  await rename(temporary, file)
+  return payload
+}
+
+/**
+ * Forget one chapter's notebook. A missing file is not an error.
+ * @param {{ libraryDir: string } | string} target - the active library or its root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<boolean>} true when a file was removed.
+ */
+export async function clearNotebook(target, book, code) {
+  const file = notebookFile(target, book, code)
+  if (file === '') return false
+  try {
+    await unlink(file)
+    return true
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.code === 'ENOENT') return false
+    throw error
+  }
+}
+
+/**
+ * The cards of a notebook, defensively read.
+ * @param {unknown} notebook - any notebook-shaped value.
+ * @returns {object[]} the cards.
+ */
+function cardsOf(notebook) {
+  return isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+}
+
+/**
+ * The prune records of a notebook, defensively read.
+ * @param {unknown} notebook - any notebook-shaped value.
+ * @returns {object[]} the records.
+ */
+function pruneOf(notebook) {
+  return isRecord(notebook) && Array.isArray(notebook.prune) ? notebook.prune : []
+}
+
+/**
+ * The index of the card a handle names. A handle is the card id
+ * (`card-<address>`) or the address itself.
+ * @param {unknown} notebook - the notebook.
+ * @param {unknown} handle - card id or address.
+ * @returns {number} the index, or -1.
+ */
+function locateCard(notebook, handle) {
+  const wanted = textOf(handle)
+  if (wanted === '') return -1
+  return cardsOf(notebook).findIndex(card => card.id === wanted || card.address === wanted)
+}
+
+/**
+ * One card by address (or by its `card-<address>` id).
+ * @param {object} notebook - the notebook.
+ * @param {string} address - P4 address.
+ * @returns {object | null} the card, or null when absent.
+ */
+export function cardOf(notebook, address) {
+  const index = locateCard(notebook, address)
+  return index < 0 ? null : cardsOf(notebook)[index]
+}
+
+/**
+ * Every block id already taken in a chapter.
+ * @param {object[]} cards - the chapter's cards.
+ * @returns {Set<string>} the ids.
+ */
+function usedBlockIds(cards) {
+  const used = new Set()
+  for (const card of cards) {
+    for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+      if (isRecord(block) && blockIdOf(block.id) !== '') used.add(block.id)
+    }
+  }
+  return used
+}
+
+/**
+ * The next free block number in a chapter: one past the highest stored id.
+ * @param {object[]} cards - the chapter's cards.
+ * @returns {number} the next number.
+ */
+function nextBlockNumber(cards) {
+  let highest = 0
+  for (const card of cards) {
+    for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+      const id = isRecord(block) ? blockIdOf(block.id) : ''
+      const match = id === '' ? null : BLOCK_ID.exec(id)
+      if (match !== null) highest = Math.max(highest, Number(match[1]))
+    }
+  }
+  return highest + 1
+}
+
+/**
+ * Allocate the next free id without reusing a tombstoned one.
+ * @param {Set<string>} used - ids already taken.
+ * @param {number} next - first candidate number.
+ * @returns {{ id: string, next: number }} the id and the number after it.
+ */
+function allocateBlockId(used, next) {
+  let number = Math.max(1, Math.trunc(next) || 1)
+  while (used.has(`blk-${number}`)) number += 1
+  return { id: `blk-${number}`, next: number + 1 }
+}
+
+/**
+ * The notebook with one card replaced and the update time moved.
+ * @param {object} notebook - the input notebook.
+ * @param {number} index - card index.
+ * @param {object} card - the replacement card.
+ * @param {object | null} pruneEntry - a prune record to append, or null.
+ * @param {number} at - update time.
+ * @returns {object} the new notebook.
+ */
+function withCard(notebook, index, card, pruneEntry, at) {
+  const cards = cardsOf(notebook).slice()
+  cards[index] = card
+  const prune = pruneEntry === null ? pruneOf(notebook) : [...pruneOf(notebook), pruneEntry]
+  return { ...notebook, updatedAt: at, cards, prune }
+}
+
+/**
+ * The review interval, in days, for a current streak.
+ * 0 → 1, 1 → 3, 2 → 7, 3+ → 30; anything unusable behaves as 0.
+ * @param {number} streak - completed reviews so far.
+ * @returns {number} days until the next review.
+ */
+export function nextReviewDays(streak) {
+  const value = Math.trunc(Number(streak))
+  if (!Number.isFinite(value) || value < 0) return REVIEW_DAYS[0]
+  return REVIEW_DAYS[Math.min(value, REVIEW_DAYS.length - 1)]
+}
+
+/**
+ * Create or update the one card at an address.
+ *
+ * An existing card keeps its identity, pruning state and review schedule; the
+ * incoming blocks are merged by id (an existing block is updated in place, so
+ * re-parsing never reorders or renumbers it) and blocks without a usable id are
+ * appended with the next chapter-wide `blk-<n>`. A card at a new address needs
+ * a valid kind; a bad address or kind leaves the notebook untouched.
+ * @param {object} notebook - the notebook.
+ * @param {{ address: string, kind?: string, title?: string, page?: number, blocks?: object[] }} input - card fields and blocks.
+ * @param {number} [now] - update time (defaults to now).
+ * @returns {object} the new notebook (the same one when refused).
+ */
+export function upsertCard(notebook, input, now) {
+  if (!isRecord(notebook) || !isRecord(input)) return notebook
+  const address = textOf(input.address)
+  if (!isAddress(address)) return notebook
+  const index = locateCard(notebook, address)
+  const existing = index < 0 ? null : cardsOf(notebook)[index]
+  const kind = KINDS.has(input.kind) ? input.kind : (existing === null ? '' : existing.kind)
+  if (kind === '') return notebook
+  const at = nowOf(now)
+  const cards = cardsOf(notebook)
+  const blocks = existing !== null && Array.isArray(existing.blocks) ? existing.blocks.slice() : []
+  const positions = new Map()
+  for (let position = 0; position < blocks.length; position += 1) {
+    const block = blocks[position]
+    if (isRecord(block) && blockIdOf(block.id) !== '') positions.set(block.id, position)
+  }
+  const used = usedBlockIds(cards)
+  let next = nextBlockNumber(cards)
+  for (const raw of Array.isArray(input.blocks) ? input.blocks : []) {
+    if (blocks.length >= MAX_BLOCKS) break
+    const body = sanitizeBlockBody(raw)
+    if (body === null) continue
+    const given = blockIdOf(raw.id)
+    if (given !== '' && positions.has(given)) {
+      const position = positions.get(given)
+      blocks[position] = blockWithId({ ...body, createdAt: blocks[position].createdAt }, given)
+      continue
+    }
+    let id = given
+    if (id === '' || used.has(id)) {
+      const allocated = allocateBlockId(used, next)
+      id = allocated.id
+      next = allocated.next
+    }
+    used.add(id)
+    const created = stampOf(body.createdAt) || at
+    blocks.push(blockWithId({ ...body, createdAt: created }, id))
+    positions.set(id, blocks.length - 1)
+  }
+  const title = trimOf(input.title)
+  const shownTitle = title !== '' ? title.slice(0, MAX_TITLE) : trimOf(existing?.title).slice(0, MAX_TITLE)
+  const page = pageOf(input.page)
+  const shownPage = page > 0 ? page : pageOf(existing?.page)
+  const card = {
+    id: cardIdOf(address),
+    address,
+    kind,
+    ...(shownTitle !== '' ? { title: shownTitle } : {}),
+    ...(shownPage > 0 ? { page: shownPage } : {}),
+    blocks,
+    hidden: existing === null ? false : existing.hidden === true,
+    deletedAt: existing === null ? null : stampOf(existing.deletedAt) || null,
+    review: existing === null ? blankReview() : sanitizeReview(existing.review),
+  }
+  if (index < 0) return { ...notebook, updatedAt: at, cards: [...cards, card] }
+  return withCard(notebook, index, card, null, at)
+}
+
+/**
+ * Append one block to an existing card.
+ * @param {object} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {object} input - block fields (`type` required).
+ * @param {number} [now] - update time.
+ * @returns {object} the new notebook (the same one when refused).
+ */
+export function addBlock(notebook, handle, input, now) {
+  if (!isRecord(notebook) || !isRecord(input)) return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const body = sanitizeBlockBody(input)
+  if (body === null) return notebook
+  const at = nowOf(now)
+  const card = cardsOf(notebook)[index]
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  if (blocks.length >= MAX_BLOCKS) return notebook
+  const used = usedBlockIds(cardsOf(notebook))
+  const given = blockIdOf(input.id)
+  let id = given
+  if (id === '' || used.has(id)) id = allocateBlockId(used, nextBlockNumber(cardsOf(notebook))).id
+  used.add(id)
+  const createdAt = stampOf(body.createdAt) || at
+  return withCard(notebook, index, { ...card, blocks: [...blocks, blockWithId({ ...body, createdAt }, id)] }, null, at)
+}
+
+/**
+ * Hide one card from the 精品 view.
+ * @param {object} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {number} [now] - action time.
+ * @returns {object} the new notebook (the same one when already hidden/missing).
+ */
+export function hideCard(notebook, handle, now) {
+  if (!isRecord(notebook)) return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const card = cardsOf(notebook)[index]
+  if (card.hidden === true) return notebook
+  const at = nowOf(now)
+  return withCard(notebook, index, { ...card, hidden: true }, { cardId: card.id, at, action: 'hide' }, at)
+}
+
+/**
+ * Un-hide and un-delete one card (the explicit way back from a tombstone).
+ * @param {object} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {number} [now] - action time.
+ * @returns {object} the new notebook (the same one when nothing is pruned).
+ */
+export function restoreCard(notebook, handle, now) {
+  if (!isRecord(notebook)) return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const card = cardsOf(notebook)[index]
+  if (card.hidden !== true && card.deletedAt == null) return notebook
+  const at = nowOf(now)
+  return withCard(
+    notebook,
+    index,
+    { ...card, hidden: false, deletedAt: null },
+    { cardId: card.id, at, action: 'restore' },
+    at,
+  )
+}
+
+/**
+ * Tombstone one card for the 精品 view. The card stays in `cards`: deletion is
+ * a view decision, so the prune record and the data can still be inspected and
+ * restored.
+ * @param {object} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {number} [now] - action time.
+ * @returns {object} the new notebook (the same one when already deleted/missing).
+ */
+export function deleteCard(notebook, handle, now) {
+  if (!isRecord(notebook)) return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const card = cardsOf(notebook)[index]
+  if (card.deletedAt != null) return notebook
+  const at = nowOf(now)
+  return withCard(notebook, index, { ...card, deletedAt: at }, { cardId: card.id, at, action: 'delete' }, at)
+}
+
+/**
+ * One view of a notebook. `full` is the stored notebook; `polished` drops the
+ * cards hidden or deleted by pruning (the prune history stays).
+ * @param {object} notebook - the notebook.
+ * @param {{ view?: 'full' | 'polished' } | string} [options] - the view.
+ * @returns {object} the notebook (the same object for `full`).
+ */
+export function projectNotebook(notebook, options = {}) {
+  if (!isRecord(notebook)) return notebook
+  const view = typeof options === 'string' ? options : (isRecord(options) ? options.view : '')
+  if (view !== 'polished') return notebook
+  return {
+    ...notebook,
+    cards: cardsOf(notebook).filter(card => card.hidden !== true && card.deletedAt == null),
+  }
+}
+
+/**
+ * Schedule the next review of one card: 1 → 3 → 7 → 30 days, then 30.
+ * @param {object} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {number} [now] - review time.
+ * @returns {object} the new notebook (the same one when the card is missing).
+ */
+export function advanceReview(notebook, handle, now) {
+  if (!isRecord(notebook)) return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const at = nowOf(now)
+  const card = cardsOf(notebook)[index]
+  const previous = isRecord(card.review) ? card.review : blankReview()
+  const intervalDays = nextReviewDays(previous.streak)
+  const review = {
+    dueAt: at + intervalDays * DAY_MS,
+    lastAt: at,
+    intervalDays,
+    streak: countOf(previous.streak) + 1,
+  }
+  return withCard(notebook, index, { ...card, review }, null, at)
+}
+
+/**
+ * The cards due for review now, earliest first. Hidden and deleted cards stay
+ * out: pruning a card also silences its reminders.
+ * @param {object} notebook - the notebook.
+ * @param {number} [now] - the moment to compare against.
+ * @returns {object[]} the due cards.
+ */
+export function dueCards(notebook, now) {
+  const at = nowOf(now)
+  return cardsOf(notebook)
+    .filter(card => {
+      if (card.hidden === true || card.deletedAt != null) return false
+      const dueAt = isRecord(card.review) ? stampOf(card.review.dueAt) : 0
+      return dueAt > 0 && dueAt <= at
+    })
+    .sort((left, right) => left.review.dueAt - right.review.dueAt || (left.id < right.id ? -1 : 1))
+}

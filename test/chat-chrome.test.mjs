@@ -7,7 +7,8 @@
  *   1. the model chip is a button + self-drawn menu (no native <select> popup),
  *      with the catalogue rows and the selected-row rule;
  *   2. the status bar moved below the textarea, onto the composer's bottom line,
- *      beside the create verbs (另起 included there);
+ *      beside the send/stop action; 另起 sits on the tool row with the mode
+ *      picker and the two chips (boss 2026-12-11 11:5x moved it back there);
  *   3. the message list is a bordered `.md-chat-log` region whose lower hairline
  *      is a drag handle; the clamp is a pure function and nothing is persisted;
  *   4. the assistant avatar is the vendored 128×128 PNG, served with the new
@@ -24,6 +25,10 @@
  * vendored picture, the old assistant picture stays the guide/extract fallback
  * and 答疑 is the default; the 39px/8px marker styling is shared by all faces.
  *
+ * T-20261211-15 (boss 2026-12-11 11:5x) moves 另起 from the bottom line back to
+ * the composer's tool row (after the chips) and adds the pending generating row
+ * that counts the seconds until the first stream/message.
+ *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-chrome
  */
@@ -33,13 +38,14 @@ import {
   CHAT_AVATAR_SOURCES,
   ChatAvatar,
   ChatPane,
+  ChatPendingBubble,
   chatAvatarSrc,
   chatLogBounds,
   chatLogDragHeight,
   chatModelMenuRows,
   chatModelOptions,
 } from '../src/client/features/chat/pane.js'
-import { en, zh } from '../src/client/shared/locale.js'
+import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
 let failures = 0
@@ -178,6 +184,26 @@ if (renderToStaticMarkup !== null) {
     && !userFace.includes('/pdfdesk/vendor/chat/')
     && userFace.includes('width:20px') && userFace.includes('border-radius:50%'), userFace)
 
+  /* ------------------------- 3b. pending generating row (boss 11:5x) -- */
+  // boss 2026-12-11 11:5x: the stopwatch is a real assistant row (same avatar
+  // and bubble) appended to the list; only the locale copy and the count are new.
+  bindLocale({ bind: () => key => zh[key] ?? key }, 'chat-chrome-test')
+  try {
+    const pending = renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: 7, mode: 'qa' }))
+    ok('the generating stopwatch is a pending assistant list row with the seconds copy',
+      pending.startsWith('<li data-pending="true" data-role="assistant">')
+      && pending.includes('src="/pdfdesk/vendor/chat/qa.png"')
+      && pending.includes('当前正在生成，已用时：7 秒')
+      && !pending.includes('<p>'), pending)
+    ok('a missing or negative seconds value falls back to zero',
+      renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: -3, mode: 'qa' }))
+        .includes('已用时：0 秒')
+      && renderToStaticMarkup(createElement(ChatPendingBubble, { mode: 'qa' }))
+        .includes('已用时：0 秒'))
+  } finally {
+    bindLocale(null, 'chat-chrome-test')
+  }
+
   /* ------------------------------------------------- 4. pane first paint -- */
   const originalWindow = globalThis.window
   globalThis.window = {}
@@ -230,11 +256,11 @@ if (renderToStaticMarkup !== null) {
 }
 
 /* ------------------------------------------- 5. source / asset guards -- */
-ok('the composer tool row keeps the mode picker and both chips, not 另起',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip\)/u.test(paneText)
-  && !/const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}newSessionButton\)/u.test(paneText))
-ok('the composer bottom line carries the status bar and 另起',
-  /h\('div', \{ style: BOTTOM_BAR_STYLE \},[\s\S]{0,300}BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,300}newSessionButton,/u.test(paneText)
+ok('the composer tool row keeps the mode picker, both chips and 另起',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}modelChip,\s*workspaceChip,\s*newSessionButton\)/u.test(paneText))
+ok('the composer bottom line carries the status bar and the send/stop slot, without 另起',
+  /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
+  && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText)
   && /chatLog,\s*composer,\s*sessionPanel\)/u.test(paneText))
 ok('the drag captures the pointer, freezes text selection and restores it',
   paneText.includes('setPointerCapture(event.pointerId)')

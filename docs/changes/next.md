@@ -2453,6 +2453,35 @@
 - 风险/未覆盖：扫描件只在 OCR 成功且质量可用时解析（P4a 不新跑 OCR）；字体丢字章可能只靠编号/页；多栏、跨页、图表 bbox 仍降级；人工校正 v1 不做。
 - **CHANGELOG 草稿**：内部准备：章节现在可以被解析成「节/定理/定义/例/习题/证明/证明步」的稳定地址（暂无可视入口），为后续按地址记笔记、跳转与复习打底。
 
+## T-20261211-15 · 聊天「另起」回模式行 + 发送后的生成中计时气泡
+
+- 用户可感知：「另起」出现在模式/模型/工作区同一行末位（当前槽已有会话时），点它开新会话；发送消息后列表末尾出现临时 assistant 气泡「当前正在生成，已用时：N 秒」，每秒更新；**第一条 AI 流式/消息到达即被替换**；出错/停止/切模式/切章/切会话/关闭面板即消失。
+- 入口：`src/client/features/chat/pane.js`（`pendingSince`/`pendingElapsed`/`clearPending`、`chatPendingBaseline`/`chatPendingReplaced`/`chatPendingSeconds`/`ChatPendingBubble`、`sendDraft`、`stopRun`、`slotSwitch` 末位）；`src/client/shared/locale.js` 新增 `chatGeneratingElapsed`（zh/en 各 1）。
+- 原因：boss 2026-12-11 11:5x——「另起」应和功能键同排；等待首条回答要有可见反馈。
+- 契约：新增 1 个 locale key（zh 1517 / en 1515）；无存储/路由/事件/schema 变化；临时气泡不进会话历史、不落存储。
+- 验证：`chat-pane` **318**、`chat-chrome` **59**、`chat-message` 68、`chat-chapter` 86、`chat-prefix` 56、`chat-status-bar` 39、`chat-session-groups` 55、`chat-session-panel` 55、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` **2,032,384 B（1984.8 KB）**，`client-build` 16 → 0；arch `routes=116 zh=1517 en=1515` 已 `--write`。
+- 风险/未覆盖：1s 粒度、首帧 0 秒；agent 运行期错误且整轮无 assistant 行时气泡留到停止/切换；未真机手测。
+- **CHANGELOG 草稿**：聊天模式行恢复「另起」，与模式/模型/工作区并排；发送后新增「当前正在生成，已用时：N 秒」临时气泡，首条 AI 回复到达即替换。
+
+## T-20261211-16 · P4b：ChapterSource HTTP 路由（只读）
+
+- 用户可感知：无 UI 变化；为后续按地址记笔记/跳转提供 Host 读取入口——已提取文本或已成功 OCR 的章，可一次拿到节/定理/证明/步的稳定地址。
+- 入口：`src/host/routes/chapter.js`（`existingChapterSource`/`pdfIdentityOf` + 新增 `GET ${PREFIX}/chapter-source`）；新增 `test/chapter-source-route.test.mjs`（33 checks）。
+- 行为：`?book&code[&refresh=1]` → `{ok:true, source, cached}`；`ocr.md` 存在且 `ocr.json.quality.text==='ocr'` 优先，否则 `text.md`；两者皆无 → 404 `no-chapter-text`；坏 book/code 400、未知章 404、非 GET 405。缓存命中：format:1 记录 + provider 一致 + `updatedAt >= floor(源 mtime)`；`refresh=1` 强制重解析写盘；**绝不触发 OCR/PyMuPDF**。
+- 契约：新增一条只读 `/pdfdesk/*` 路由（无新 prefix）；arch `routes 115→116`、`endpoints 97` 不变；未动 locale/存储键/SourceRecord schema/工具。
+- 验证：`chapter-source-route` 33、`chapter-source` 117、`chapter-prefix` 48（`routes.length` 6→7，已批准）、`chapter-index` 10、`stores` 127、`shelf-tree` 68、`check-routes` 0；`arch-snapshot` 已随波 `--write`。
+- 风险/未覆盖：schema 无源文件 size 字段，缓存只按 mtime+provider 失效（同 mtime 改写需 `refresh=1`）；OCR 只按 `quality.text` 选源、不重验 sidecar PDF identity；客户端接入属 P4c。
+- **CHANGELOG 草稿**：内部准备：章节源文本（含成功 OCR）现在能通过只读接口解析成稳定的「节 / 定理 / 证明 / 证明步」地址，为后续按地址记笔记与跳转打底；不触发 OCR，也不改版式。
+
+## T-20261211-17 · N0：章笔记本 store 契约（卡片 + 剪枝/复查）
+
+- 用户可感知：无 UI 变化；为「按地址记笔记 / 全程↔精品投影 / 1·3·7·30 复查」打底——章内每个 P4 地址一张卡，导读三件、答疑、习题结果以块并入同址卡；剪枝只隐藏不物理删；全程/精品同数据两视图。
+- 入口：新增 `src/host/stores/notebook.js`（`NOTEBOOK_FORMAT/VERSION`、`notebookFile/readNotebook/writeNotebook/clearNotebook/emptyNotebook/normalizeNotebook/cardOf/upsertCard/addBlock/hideCard/restoreCard/deleteCard/projectNotebook/advanceReview/dueCards/nextReviewDays`）；`stores/registry.js` 登记 `notebook`；新增 `test/notebook.test.mjs`；`test/stores.test.mjs` 加断言。
+- 契约：新增存储域 `notebook`（`<库根>/.pdfdesk/notebook/<书>/<章>.json`、`format:1`、原子写、坏文件读空、无迁移）；地址只存字符串、不解析 P4；无新路由/端点/locale/localStorage 键。
+- 验证：`notebook` **138**、`stores` **127**、`chapter-source` 117、`check-routes` 0、`arch-snapshot` 零 diff（本片）；两源 `node --check` 0；未 build。
+- 风险/未覆盖：复查取档口径（首次 1 天，序列 1/3/7/30/30）待确认；「无提示抽查后真删」与块级剪枝未实现（`prune.blockId` 形状保留）；卡 2000/块 200/prune 5000 上限；无路由/UI/卡片生成/HTML 投影。
+- **CHANGELOG 草稿**：内部准备：一章的定理、定义、例、习题、答疑与导读卡片现在能按「地址」收进同一本笔记；笔记有「全程 / 精品」两个视图，精品会隐藏你剪掉的内容，复习按 1、3、7、30 天提醒（暂无可视入口）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
