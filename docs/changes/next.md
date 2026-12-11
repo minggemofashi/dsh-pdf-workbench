@@ -2560,6 +2560,16 @@
 - 风险/未覆盖：`sessionModesFor` 仍返回完整类型表（由 `ChapterSessions` 交集过滤）；旧模式数据不迁移；未真机手测；`client.js` 需重启生效。
 - **CHANGELOG 草稿**：聊天面板收敛为「会话 / 答疑 / 习题」三槽并默认答疑；「提取」移出聊天入口，「导读」改由阅读器顶栏「生成本章笔记」承担。旧提取/导读会话仍保留，可从阅读器「会话」列表或原生 DSH 会话页打开；侧栏新建会话与章节会话面板也只列这三种。
 
+## T-20261211-26 · 分栏工具条「疑问/定理」收组盒 + 「笔记」盒
+
+- 用户可感知：分栏/右栏工具条的「疑问」「定理」由内联控件收成组盒（点击展开），并新增「笔记」盒（含「生成本章笔记」「查看笔记」）；窄 pane 不再被地址 chip 和疑问下拉撑成两行；100% 顶栏原有生成/查看笔记按钮保持。
+- 入口：`src/client/features/reader/side.js`（顶行顺序 pager → 疑问 → 定理 → 阅读 → 翻译 → 撤销 → 显示 → 笔记 → gap → 隐藏/⋯；`groupContent` 三条：原疑问 `KitSelect`、`AddressChip`、`NoteTaskButton`+`NoteViewButton`；单一 popover/锚点/外部关闭不变，`.md-address-menu` 加入豁免）；`shared/locale.js` 新增 `questionGroup/addressGroup/noteGroup`（zh/en）；`test/workspace-split.test.mjs` 同步；snapshot 更新。
+- 原因：boss 2026-12-11 15:2x 截图反馈——地址 chip 挤两行、分栏找不到「生成本章笔记」。
+- 契约：locale 键 +3×2（仅新增）；组件/路由/存储键/端点未动；arch `zh 1593 / en 1591`、routes 120、endpoints 99。
+- 验证：`workspace-split` **209**、`side-jump` 14、`workspace-pane-chapters` 66、`note-view` 58、`note-task-client` 119、`reader-note` 16、`address` 62、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；全套 **107 个 test 106 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,134,130 B（2084.1 KB）**，`client-build` 16 → 0；arch compare 0。
+- 风险/未覆盖：地址需「先开定理盒、再点 chip」两次点击；笔记面板挂在 popover 内，窄栏宽度/溢出未真机；<400px pane 七个组盒仍可能换行；client.js 需重启生效。
+- **CHANGELOG 草稿**：分栏与右栏工具条的「疑问」「定理」收进组盒，新增「笔记」盒，可直接生成本章笔记或查看已存笔记；窄栏工具条不再被地址/疑问控件撑开。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

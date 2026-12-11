@@ -822,7 +822,9 @@ ok('a hidden pane toolbar keeps its way back visible',
 // The split pane and the right column are one component: both render two rows,
 // the top one folds most controls into click-open group boxes, and the bottom
 // one keeps the marking tools unfolded.
-const groupKeys = ['readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
+// Boss 2026-12-11 15:2x: 疑问 and 定理 left the row and became boxes too, and a
+// 笔记 box joins them; the row order is the order the boxes open in.
+const groupKeys = ['question', 'address', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView', 'notes']
 const topRowText = sideText.slice(
   sideText.indexOf("className: 'md-side-row md-side-row-top'"),
   sideText.indexOf("className: 'md-side-row md-side-row-annot'"),
@@ -834,16 +836,47 @@ ok('a split bar is two stacked rows',
   && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
   && (sideText.match(/className: 'md-side-row md-side-row-top'/gu) ?? []).length === 1
   && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1, true)
-ok('the top row keeps paging, the question jump, four boxes and the tail',
+ok('the top row keeps paging, seven boxes and the tail, with no inline jump',
   topRowText.includes("className: 'md-side-pager'")
-  && topRowText.includes("className: 'md-question-jump'")
+  && !topRowText.includes("className: 'md-question-jump'")
+  && !topRowText.includes('h(AddressChip,')
   && topRowText.includes("className: 'md-side-gap'")
   && topRowText.includes("title: format('sideHideToolbar')")
   && topRowText.includes("className: 'md-btn md-btn-small md-side-more'")
   && groupOrder.every((index, position) => index >= 0 && (position === 0 || index > groupOrder[position - 1]))
-  && (sideText.match(/groupBox\('/gu) ?? []).length === 4
+  && (sideText.match(/groupBox\('/gu) ?? []).length === 7
   && /'aria-haspopup': 'true',\s*\n\s*'aria-expanded': openGroup === key \? 'true' : 'false'/u.test(sideText)
   && /\.md-side \.md-side-bar \.md-question-jump \{ min-width: 100px; max-width: 140px;/u.test(themeText), groupOrder)
+ok('the question box holds the old inline jump', (() => {
+  const open = sideText.indexOf('const questionGroup = [')
+  const end = sideText.indexOf('const addressGroup = [')
+  const group = sideText.slice(open, end)
+  return open >= 0 && end > open
+    && group.includes('h(KitSelect,')
+    && group.includes("className: 'md-question-jump'")
+    && group.includes("format('questionJumpEmpty')")
+    && group.includes('questionsRef.current.find')
+})(), true)
+ok('the theorem box holds the old inline address chip', (() => {
+  const open = sideText.indexOf('const addressGroup = [')
+  const end = sideText.indexOf('const chapterDocument =')
+  const group = sideText.slice(open, end)
+  return open >= 0 && end > open
+    && group.includes('h(AddressChip,')
+    && group.includes("origin: 'side'")
+    && group.includes('goPage(row.page)')
+    && group.includes("setChapterPage(bookId, code, 'side', row.page)")
+})(), true)
+ok('the notes box holds the chapter note entries', (() => {
+  const open = sideText.indexOf('const notesGroup =')
+  const end = sideText.indexOf('const groupContent =')
+  const group = sideText.slice(open, end)
+  return open >= 0 && end > open
+    && group.includes('h(NoteTaskButton,')
+    && group.includes('h(NoteViewButton,')
+    && /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
+    && /notesGroup\.length === 0 \? null : groupBox\('notes'\)/u.test(sideText)
+})(), true)
 ok('the reading group turns single, continuous and center into icons', (() => {
   const open = sideText.indexOf('const readGroup = [')
   const next = sideText.indexOf('const translateGroup = [')
@@ -865,7 +898,7 @@ ok('the reading group turns single, continuous and center into icons', (() => {
 ok('one popover opens under the pressed box, not across the row', (() => {
   const popover = topRowText.slice(topRowText.indexOf('openGroup === null'))
   return (topRowText.match(/className: 'md-side-popover'/gu) ?? []).length === 1
-    && popover.includes("'aria-label': format(openGroup)")
+    && popover.includes("'aria-label': groupLabel(openGroup)")
     && popover.includes("role: 'group'")
     && /groupContent\[openGroup\] \?\? \[\]/u.test(popover)
     && topRowText.indexOf("className: 'md-side-popover'") > topRowText.indexOf("title: format('sideHideToolbar')")
@@ -874,6 +907,7 @@ ok('one popover opens under the pressed box, not across the row', (() => {
     && /window\.addEventListener\('pointerdown', close\)/u.test(sideText)
     && /event\.key !== 'Escape'/u.test(sideText)
     && /closest\('\.md-side-groupbox'\) !== null\s*\n\s*\|\| event\.target\.closest\('\.md-side-popover'\) !== null/u.test(sideText)
+    && /closest\('\.md-address-menu'\) !== null/u.test(sideText)
     && /\.md-side \.md-side-bar \.md-side-popover \{ position: absolute; top: calc\(100% \+ 4px\);[^}]*z-index: 44;/u.test(themeText)
     && !/data-group=[^\]]*\] \.md-side-popover/u.test(themeText)
     && /box-shadow: var\(--pdf-shadow, var\(--dsw-elevation-soft\)\);/u.test(themeText)
@@ -930,7 +964,14 @@ ok('the hide button stays visible in the top tail, with the read-only doors unch
   && (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
   && /\.md-side-gap \{ flex: 1 1 auto; \}/u.test(themeText), true)
 ok('the box titles reuse existing locale keys',
-  [...groupKeys, 'readerSectionAnnot'].every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+  ['readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView', 'readerSectionAnnot']
+    .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2)
+  && ['questionGroup', 'addressGroup', 'noteGroup']
+    .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
+ok('the three new box titles say 疑问 / 定理 / 笔记',
+  localeText.includes("questionGroup: '疑问'")
+  && localeText.includes("addressGroup: '定理'")
+  && localeText.includes("noteGroup: '笔记'"), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

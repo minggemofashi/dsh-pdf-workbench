@@ -12,6 +12,8 @@ import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleCo
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
 import { translateEntry } from '../ink/translate.js'
+import { NoteTaskButton } from '../notes/panel.js'
+import { NoteViewButton } from '../notes/view.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { injectQuestionLine } from '../questions/inject.js'
@@ -68,6 +70,14 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
     // A group popover narrower than this no longer fits its buttons in a
     // 300–420px column; the clamp moves it left instead.
     const MIN_GROUP_POPOVER_WIDTH = 180
+
+    // The top row's group buttons carry a short title of their own; the group
+    // ids stay stable so the anchor logic and tests do not depend on copy.
+    const GROUP_LABEL_KEYS = {
+      question: 'questionGroup',
+      address: 'addressGroup',
+      notes: 'noteGroup',
+    }
 
     /**
      * Inline placement for the group popover: its left edge sits on the pressed
@@ -275,7 +285,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           } else if (event.target !== null && event.target !== undefined
             && typeof event.target.closest === 'function'
             && (event.target.closest('.md-side-groupbox') !== null
-              || event.target.closest('.md-side-popover') !== null)) {
+              || event.target.closest('.md-side-popover') !== null
+              // The address chip portals its menu to <body>: that menu is part
+              // of this popover's content, and a press inside it must reach the
+              // chip before the popover closes under it.
+              || event.target.closest('.md-address-menu') !== null)) {
             return
           }
           setOpenGroup(null)
@@ -2198,11 +2212,14 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const hideTools = toolsHidden
 
       // Word-style group boxes (T-20261210-32): the top row keeps the paging
-      // controls visible and folds the rest into four title buttons. A group
-      // opens in ONE popover under the pressed box (boss 2026-12-11 08:2x), not
-      // as a strip across the row: the press measures the box against the row,
-      // and the inline style clamps that anchor inside the pane. The split pane
-      // and the right column are one component.
+      // controls visible and folds the rest into title buttons. A group opens
+      // in ONE popover under the pressed box (boss 2026-12-11 08:2x), not as a
+      // strip across the row: the press measures the box against the row, and
+      // the inline style clamps that anchor inside the pane. The split pane and
+      // the right column are one component. 疑问 and 定理 are boxes too (boss
+      // 2026-12-11 15:2x): their inline controls widened the row enough to wrap
+      // it in a narrow pane.
+      const groupLabel = key => format(GROUP_LABEL_KEYS[key] ?? key)
       const groupBox = key => h('div', {
         className: 'md-side-groupbox',
         'data-group': key,
@@ -2226,7 +2243,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             }
             setOpenGroup(current => (current === key ? null : key))
           },
-        }, format(key)),
+        }, groupLabel(key)),
       )
 
       // The controls each top-row box unfolds; the popover renders the matching
@@ -2357,11 +2374,76 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           onClick: () => paper.setMode(inverted ? 'off' : 'on'),
         }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)),
       ]
+      const questionGroup = [
+        // The chapter's question jump is a product-scope door: a produced pane
+        // loads no questions, so the select is disabled and says why.
+        h(KitSelect, {
+          className: 'md-question-jump',
+          value: '',
+          label: format('questionJump'),
+          placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
+          title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
+          disabled: questions.length === 0,
+          options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
+          onChange: id => {
+            const found = questionsRef.current.find(item => item.id === id)
+            if (found === undefined) return
+            goPage(found.page)
+            flashQuestion(found.id)
+            // Picking a mark to discuss also sends its picture: an existing
+            // mark predates the crop feature, and the model still needs to see
+            // the framed region.
+            void announceQuestionImage(found)
+          },
+        }),
+      ]
+      const addressGroup = [
+        h(AddressChip, {
+          bookId,
+          code,
+          page,
+          origin: 'side',
+          // A produced PDF draws its own pagination; the chapter source's
+          // pages name nothing there. A pane is the exception to the
+          // chapter's page: it owns its own page, so its jump uses the
+          // pane's existing writer instead of publishing the chapter's.
+          enabled: paneName === '',
+          onJump: row => {
+            if (paneMode) {
+              goPage(row.page)
+              return
+            }
+            setChapterPage(bookId, code, 'side', row.page)
+          },
+        }),
+      ]
+      // N2c/N4: the chapter's notes job and its saved notebook. Only a chapter
+      // document has a source and a notebook: a produced PDF pane (`paneName`
+      // names a file) has neither, so it shows no notes box. A translated
+      // chapter is still the same chapter, so it keeps the box.
+      const chapterDocument = paneName === '' && bookId !== '' && code !== ''
+      const notesGroup = chapterDocument
+        ? [
+          h(NoteTaskButton, {
+            key: chapterKey(bookId, code),
+            bookId,
+            code,
+          }),
+          h(NoteViewButton, {
+            key: `note-view|${chapterKey(bookId, code)}`,
+            bookId,
+            code,
+          }),
+        ]
+        : []
       const groupContent = {
+        question: questionGroup,
+        address: addressGroup,
         readerSectionRead: readGroup,
         readerSectionTranslate: translateGroup,
         undo: undoGroup,
         readerSectionView: viewGroup,
+        notes: notesGroup,
       }
 
       return h(PaperInvertProvider, { value: inverted }, h('div', {
@@ -2443,49 +2525,16 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 onClick: () => goPage(page + 1),
               }, '›'),
             ),
-            // The page number stays between its two arrows; the question jump
-            // stays beside the pager and is never folded away (boss 2026-12-10).
-            h(KitSelect, {
-              className: 'md-question-jump',
-              value: '',
-              label: format('questionJump'),
-              placeholder: questions.length === 0 ? format('questionJumpEmpty') : format('questionJump'),
-              title: questions.length === 0 ? format('questionJumpEmpty') : questions.map(item => item.name).join(' / '),
-              disabled: questions.length === 0,
-              options: questions.map(item => ({ value: item.id, label: `${item.name} · 第 ${item.page} 页` })),
-              onChange: id => {
-                const found = questionsRef.current.find(item => item.id === id)
-                if (found === undefined) return
-                goPage(found.page)
-                flashQuestion(found.id)
-                // Picking a mark to discuss also sends its picture: an existing
-                // mark predates the crop feature, and the model still needs to see
-                // the framed region.
-                void announceQuestionImage(found)
-              },
-            }),
-            h(AddressChip, {
-              bookId,
-              code,
-              page,
-              origin: 'side',
-              // A produced PDF draws its own pagination; the chapter source's
-              // pages name nothing there. A pane is the exception to the
-              // chapter's page: it owns its own page, so its jump uses the
-              // pane's existing writer instead of publishing the chapter's.
-              enabled: paneName === '',
-              onJump: row => {
-                if (paneMode) {
-                  goPage(row.page)
-                  return
-                }
-                setChapterPage(bookId, code, 'side', row.page)
-              },
-            }),
+            // The page number stays between its two arrows. The question jump
+            // and address chip used to unfold here and wrapped a narrow pane's
+            // top row, so each is a title box now (boss 2026-12-11 15:2x).
+            groupBox('question'),
+            groupBox('address'),
             groupBox('readerSectionRead'),
             groupBox('readerSectionTranslate'),
             groupBox('undo'),
             groupBox('readerSectionView'),
+            notesGroup.length === 0 ? null : groupBox('notes'),
             h('span', { className: 'md-side-gap', 'aria-hidden': true }),
             // A split pane has no host tab strip around it, so the hide action
             // gets a visible button of its own; the right column opens its menu
@@ -2516,7 +2565,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 className: 'md-side-popover',
                 style: groupPopoverStyle(groupAnchor),
                 role: 'group',
-                'aria-label': format(openGroup),
+                'aria-label': groupLabel(openGroup),
               }, ...(groupContent[openGroup] ?? [])),
           ),
           // The tools used all the time stay unfolded on the second row.
