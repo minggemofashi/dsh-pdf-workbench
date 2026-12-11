@@ -44,7 +44,7 @@ import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
-import { MODES } from '../../shared/session-modes.js'
+import { CHAT_SLOTS } from '../../shared/session-modes.js'
 import { SIDE_MENU_KIND, sideMenuProviders, sideTarget } from '../../shared/side-panel.js'
 import { trace } from '../../shared/trace.js'
 import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
@@ -1983,11 +1983,13 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                   },
                 }))),
               // Starting a conversation stays apart from the list above: a new one
-              // never looks like one of the user's existing conversations.
-              ...MODES.map(mode => ({
+              // never looks like one of the user's existing conversations. Only the
+              // three chat slots are offered; 提取 / 导读 are no longer new-session
+              // types (their old conversations still open from the list above).
+              ...CHAT_SLOTS.map(mode => ({
                 id: `session-new-${mode}`,
                 label: `＋ ${format(`mode.${mode}`)}`,
-                separatorBefore: mode === MODES[0],
+                separatorBefore: mode === CHAT_SLOTS[0],
                 run: () => requestDeskSession(state.bookId, state.code, mode),
               })),
             ],

@@ -14,7 +14,7 @@ import { formatTime } from '../../shared/format.js'
 import { KitButton, KitInput, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
-import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
+import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'
 
     /**
      * One chapter's bookmarks: add the page on screen, jump to one, delete one.
@@ -272,7 +272,12 @@ import { MODES, SESSION_TIERS } from '../../shared/session-modes.js'
 
     function ChapterSessions(props) {
       const busy = props.creatingMode !== ''
-      const modes = Array.isArray(props.modes) ? props.modes : MODES
+      // Only the three chat slots get a group here: 提取 / 导读 no longer start
+      // new conversations, and their old records stay readable in the native
+      // session list. An older caller may still pass `ALL_MODES`, so the list
+      // is intersected instead of trusted.
+      const requested = Array.isArray(props.modes) ? props.modes : CHAT_SLOTS
+      const modes = requested.filter(mode => CHAT_SLOTS.includes(mode))
       const renaming = props.renaming
       const row = (item, mode) => {
         const label = item.title === '' ? item.displayTitle : item.title

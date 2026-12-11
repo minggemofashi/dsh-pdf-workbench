@@ -2550,6 +2550,16 @@
 - 风险/未覆盖：每章多一次 `notebook?due=1` 探测；复习一次只显示最早一张；旧 hidden 无 review 的卡下次 hide 补排期；不物理删、不新增存储键；未真机手测。
 - **CHANGELOG 草稿**：笔记新增「复习」：剪枝卡片按 1/3/7/30 天抽查，只显示地址和页码；记得推进、不记得重置，可恢复；通过 30 天仍只隐藏不删除。
 
+## T-20261211-25 · N6a：聊天槽位收敛为会话/答疑/习题
+
+- 用户可感知：聊天面板只剩 `会话 / 答疑 / 习题` 三槽（默认 `答疑`）；「提取」从聊天入口移除，「导读」不再新建（改由阅读器顶栏「生成本章笔记」承担）；阅读器侧栏「会话」新建与章节会话面板也只列三槽；旧提取/导读会话保留，可从侧栏「会话」列表或原生 DSH 会话页打开。
+- 入口：`src/client/shared/session-modes.js`（新增 `CHAT_SLOTS=['general','qa','exercise']`/`CHAT_DEFAULT_SLOT='qa'`/`chatSlotOf`；`ALL_MODES/MODES/TITLE_MODE/SESSION_TYPES` 保留）；`chat/pane.js`（activeSlot/EMPTY_SLOT_VALUES/槽下拉/前缀/面板 pick 全改三槽，旧 mode 归一 qa）；`chat/session-groups.js`（可选第 5 参 modeOrder，聊天面板传 CHAT_SLOTS）；`reader/side.js`（侧栏新建只列 CHAT_SLOTS）；`sessions/dialogs.js`（ChapterSessions 与 CHAT_SLOTS 取交集）；`locale.js` 仅改 `chatPrefixMissing` 值；新增 `test/chat-slots.test.mjs`（34）。
+- 原因：2026-12-11 11:2x/11:4x boss 拍板——聊天只留三槽，提取删除、导读任务化；旧数据只读兼容。
+- 契约：Host `SESSION_MODES`/`ALL_MODES`/`TITLE_MODE` 未变（旧记录解析仍用）；locale 键结构/路由/存储键未变；arch 零 diff（routes 120 / zh 1590 / en 1588 / localStorage 50 / endpoints 99）。
+- 验证：`chat-slots` 34、`chat-pane` 318、`chat-chapter` 86、`chat-prefix` 56、`chat-message` 68、`chat-status-bar` 39、`chat-session-groups` 59、`chat-session-panel` 55、`chat-card` 131、`note-task-client` 119、`reader-note` 16、`side-jump` 14、`panes-render` 7、`session-modes` 4、`session-record` 50、`chat-chrome` 59、`chat-create-inline` 9、`workspace-split` 205、`workspace-pane-chapters` 66、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；全套 **107 个 test 106 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,132,851 B（2082.9 KB）**，`client-build` 16 → 0；arch compare 0。
+- 风险/未覆盖：`sessionModesFor` 仍返回完整类型表（由 `ChapterSessions` 交集过滤）；旧模式数据不迁移；未真机手测；`client.js` 需重启生效。
+- **CHANGELOG 草稿**：聊天面板收敛为「会话 / 答疑 / 习题」三槽并默认答疑；「提取」移出聊天入口，「导读」改由阅读器顶栏「生成本章笔记」承担。旧提取/导读会话仍保留，可从阅读器「会话」列表或原生 DSH 会话页打开；侧栏新建会话与章节会话面板也只列这三种。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

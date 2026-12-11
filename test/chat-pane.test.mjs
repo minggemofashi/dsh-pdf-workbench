@@ -1,5 +1,5 @@
 /**
- * P3: the chat tab v1 (four slots, target PDF, send / stop / stream).
+ * P3: the chat tab v1 (three chat slots, target PDF, send / stop / stream).
  *
  *   node test/chat-pane.test.mjs
  *
@@ -10,8 +10,10 @@
  *   3. the target product list (chapter / translation / produced PDFs and HTML,
  *      deduped);
  *   4. locale pairs for the existing and the new chat keys;
- *   5. the pane's static contract: target chip, the five modes, prompt/cancel,
- *      Enter/Shift+Enter, and no native-session open / session creation;
+ *   5. the pane's static contract: target chip, the three chat slots
+ *      (会话 / 答疑 / 习题 — old extract/guide records stay readable elsewhere),
+ *      prompt/cancel, Enter/Shift+Enter, and no native-session open / session
+ *      creation;
  *   6. a server render proving the tab renders with no flag set.
  *
  * T-20261211-14 adds the per-mode assistant faces: `chatAvatarSrc` maps the
@@ -463,8 +465,8 @@ const CHAT_KEYS = {
   chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
   chatRoleUser: ['我', 'You'],
   chatRoleAssistant: ['AI', 'AI'],
-  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，会话 / 提取 / 答疑 / 习题 / 导读共用。',
-    'This chapter has no shared prefix or OCR yet. Build it once; session, extract, Q&A, exercise and guide all reuse it.'],
+  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，会话 / 答疑 / 习题共用。',
+    'This chapter has no shared prefix or OCR yet. Build it once; session, Q&A and exercise all reuse it.'],
   chatPrefixReadyNoSession: ['本章前缀已建立，这个模式还没有会话。',
     'The chapter prefix is ready; this mode has no conversation yet.'],
   chatPrefixCreate: ['新建前缀与 OCR', 'New prefix and OCR'],
@@ -602,28 +604,28 @@ ok('the tab label uses the localized key',
 ok('the pane reads the chapter layout for the chapter the conversation is on',
   /import \{ useChapterLayout \} from '\.\.\/workspace\/tabs\.js'/u.test(paneText)
   && /useChapterLayout\(chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
-ok('the pane offers the five modes with their existing locale keys',
-  CHAT_SLOTS.map(item => item.mode).join('|') === 'general|extract|qa|exercise|guide'
-  && CHAT_SLOTS.length === 5
+ok('the pane offers the three chat slots with their existing locale keys',
+  CHAT_SLOTS.map(item => item.mode).join('|') === 'general|qa|exercise'
+  && CHAT_SLOTS.length === 3
   && CHAT_SLOTS.every(item => item.labelKey === `mode.${item.mode}`), CHAT_SLOTS)
 ok('the pane defaults to the qa slot', CHAT_DEFAULT_SLOT === 'qa'
   && /useState\(CHAT_DEFAULT_SLOT\)/u.test(paneText), CHAT_DEFAULT_SLOT)
-ok('the pane initialises picks and drafts per chapter and each of the five slots',
+ok('the pane initialises picks and drafts per chapter and each of the three slots',
   /const EMPTY_SLOT_VALUES = emptySlotValues\(\)/u.test(paneText)
   && /const \[picked, setPicked\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
   && /const \[drafts, setDrafts\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
-  && /Object\.fromEntries\(ALL_MODES\.map\(mode => \[mode, ''\]\)\)/u.test(paneText))
-ok('the pane keeps one slot view per mode',
-  /Object\.fromEntries\(ALL_MODES\.map\(mode => \[mode, sessionsForSlot\(sessions, mode\)\]\)\)/u.test(paneText))
+  && /Object\.fromEntries\(CHAT_SLOTS\.map\(item => \[item\.mode, ''\]\)\)/u.test(paneText))
+ok('the pane keeps one slot view per chat slot',
+  /Object\.fromEntries\(CHAT_SLOTS\.map\(item => \[item\.mode, sessionsForSlot\(sessions, item\.mode\)\]\)\)/u.test(paneText))
 ok('the target chip uses the target keys',
   paneText.includes("format('chatTarget')") && paneText.includes("format('chatTargetChapter')"))
 ok('the mode picker is one KitSelect in the composer above the textarea, not a button row',
   /import \{ KitSelect \} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
   && /h\(KitSelect, \{[\s\S]{0,220}value: activeSlot,/u.test(paneText)
-  && /onChange: value => setSlot\(value\)/u.test(paneText)
+  && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
   && /const composer = h\('div', \{ style: COMPOSER_STYLE \},\s*slotSwitch,\s*h\('textarea'/u.test(paneText)
   && !/'aria-pressed': item\.mode === activeSlot/u.test(paneText), paneText.slice(0, 200))
-ok('the picker offers the five slots through CHAT_SLOTS and the choose-mode key',
+ok('the picker offers only the three chat slots through CHAT_SLOTS and the choose-mode key',
   /options: CHAT_SLOTS\.map\(item => \(\{ value: item\.mode, label: format\(item\.labelKey\) \}\)\)/u.test(paneText)
   && paneText.includes("format('chatChooseMode')"))
 ok('the message row is a round, letterless avatar plus a bubble',
@@ -896,7 +898,7 @@ ok('the status bar gets the four localised labels',
 ok('the pane owns the panel open/query state and groups the whole book',
   /const \[sessionPanelOpen, setSessionPanelOpen\] = useState\(false\)/u.test(paneText)
   && /const \[sessionPanelQuery, setSessionPanelQuery\] = useState\(\u0027\u0027\)/u.test(paneText)
-  && /bookSessionGroups\(props\.sessionRecords, props\.bookChapters, sessionPanelQuery, props\.bookId\)/u.test(paneText))
+  && /bookSessionGroups\(props\.sessionRecords, props\.bookChapters, sessionPanelQuery, props\.bookId, CHAT_SLOT_MODES\)/u.test(paneText))
 ok('the session panel is the last child and the pane is its positioning context',
   /position: \u0027relative\u0027/u.test(paneText)
   && /composer,\s*sessionPanel\)/u.test(paneText))
@@ -1066,9 +1068,10 @@ if (renderToStaticMarkup !== null) {
     }))
     ok('the target chip lists an HTML product without its extension',
       htmlChip.includes('value="book-1|c01|html|d.html"') && htmlChip.includes('>d</option>'), htmlChip.slice(0, 600))
-    ok('the chat tab shows the five-mode picker on the qa default',
+    ok('the chat tab shows the three-slot picker on the qa default',
       html.includes('aria-label="chatChooseMode"') && html.includes('md-kit-select')
-      && html.includes('mode.qa') && html.includes('data-slot="qa"'), html.slice(0, 400))
+      && html.includes('mode.qa') && !html.includes('mode.extract') && !html.includes('mode.guide')
+      && html.includes('data-slot="qa"'), html.slice(0, 400))
     ok('the mode picker sits above the textarea, below the messages',
       html.indexOf('sideSessionsEmpty') < html.indexOf('aria-label="chatChooseMode"')
       && html.indexOf('aria-label="chatChooseMode"') < html.indexOf('<textarea'), html.slice(0, 600))

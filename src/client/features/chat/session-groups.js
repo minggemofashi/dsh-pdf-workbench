@@ -11,12 +11,13 @@
  * fourth argument (or put `bookId` on every chapter row); without either, the
  * code alone decides and another book's `c01` would leak in.
  *
- * Group order follows the caller's chapter list and then `ALL_MODES`; inside a
- * mode the newest `updatedAt` comes first. A chapter or mode with no row is not
- * emitted at all. One session is one row per chapter even when a stale duplicate
- * Record exists. The search is a case-insensitive substring match over the
- * session title, its display title, the mode word, the chapter title and the
- * mode id; an empty query keeps everything.
+ * Group order follows the caller's chapter list and then the caller's mode
+ * order (`ALL_MODES` by default); inside a mode the newest `updatedAt` comes
+ * first. A chapter or mode with no row is not emitted at all. One session is
+ * one row per chapter even when a stale duplicate Record exists. The search is
+ * a case-insensitive substring match over the session title, its display title,
+ * the mode word, the chapter title and the mode id; an empty query keeps
+ * everything.
  * @module dsh-pdf-workbench/client/features/chat/session-groups
  */
 
@@ -86,17 +87,19 @@ import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
      *
      * Read filter: `listed === true && artifact === ''` (the same rule as the
      * pane's chapter list), plus a chapter code the caller's list knows. A
-     * Record whose mode is not in `ALL_MODES` is skipped: the panel cannot
-     * place it under a mode heading.
+     * Record whose mode is not in the caller's mode list is skipped: the panel
+     * cannot place it under a mode heading.
      * @param {Array<object>} records - every Record the page knows (`sessionIndex.records`).
      * @param {Array<object>} chapters - the current book's `{ code, title }` rows, in display order.
      * @param {string} [query] - search text; case-insensitive substring, whitespace-only reads as empty.
      * @param {string} [bookId] - current book id; when given it is authoritative (otherwise a chapter row's `bookId` is used, else code-only).
+     * @param {string[]} [modeOrder] - the mode ids to list, in group order; defaults to `ALL_MODES`.
      * @returns {{ total: number, groups: Array<{ code: string, title: string, modes: Array<{ mode: string, modeText: string, rows: Array<{ sessionId: string, mode: string, title: string, displayTitle: string, running: boolean, updatedAt: number, modeText: string }> }> }> }} the tree and the number of rows it holds.
      */
-    function bookSessionGroups(records, chapters, query, bookId) {
+    function bookSessionGroups(records, chapters, query, bookId, modeOrder) {
       const empty = { total: 0, groups: [] }
       if (!Array.isArray(records)) return empty
+      const order = Array.isArray(modeOrder) ? modeOrder : ALL_MODES
       const table = chapterTableOf(chapters)
       const currentBook = typeof bookId === 'string' ? bookId : ''
       const buckets = new Map()
@@ -108,7 +111,7 @@ import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
         if (chapter === undefined) continue
         const expectedBook = currentBook !== '' ? currentBook : chapter.bookId
         if (expectedBook !== '' && record.bookId !== expectedBook) continue
-        if (!ALL_MODES.includes(record.mode)) continue
+        if (!order.includes(record.mode)) continue
         const sessionId = typeof record.sessionId === 'string' ? record.sessionId : ''
         if (sessionId === '') continue
         const mode = record.mode
@@ -140,11 +143,11 @@ import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
         if (modes === undefined) continue
         const modeGroups = []
         // One row per session per chapter, even when a stale duplicate Record
-        // survived a rename. The first mode in `ALL_MODES` keeps it, matching
-        // the chapter list's de-duplication; a duplicate that does not answer
-        // the query is skipped before it can claim the id.
+        // survived a rename. The first mode in the caller's order keeps it,
+        // matching the chapter list's de-duplication; a duplicate that does not
+        // answer the query is skipped before it can claim the id.
         const seen = new Set()
-        for (const mode of ALL_MODES) {
+        for (const mode of order) {
           const rows = modes.get(mode)
           if (rows === undefined) continue
           rows.sort((left, right) => right.updatedAt - left.updatedAt)

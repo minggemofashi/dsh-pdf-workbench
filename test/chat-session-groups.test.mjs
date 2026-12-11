@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 
 import { bookSessionGroups, flattenSessionGroups } from '../src/client/features/chat/session-groups.js'
+import { CHAT_SLOTS } from '../src/client/shared/session-modes.js'
 
 let checks = 0
 let failures = 0
@@ -125,6 +126,23 @@ ok('a chapter title that is not a string reads as the empty string',
 ok('the mode group carries the modeText word',
   base.groups[0].modes.find(group => group.mode === 'qa').modeText === '答疑',
   base.groups[0].modes.find(group => group.mode === 'qa').modeText)
+
+/* ------------------------------------------------- chat slot filter -- */
+// The chat panel passes `CHAT_SLOTS`; old extract/guide sessions disappear from
+// that tree but stay untouched in the page records (readable elsewhere).
+ok('the caller can limit the tree to the chat slots',
+  CHAT_SLOTS.join('|') === 'general|qa|exercise')
+const chatOnly = bookSessionGroups(records, chapters, '', BOOK, CHAT_SLOTS)
+ok('the chat slots drop extract and guide rows',
+  chatOnly.total === 5
+  && !flattenSessionGroups(chatOnly).some(row => row.mode === 'extract' || row.mode === 'guide'),
+  chatOnly)
+ok('the chat tree keeps the caller\'s slot order',
+  chatOnly.groups.map(group => group.code).join('|') === 'c01|c02|c03'
+  && chatOnly.groups[0].modes.map(group => group.mode).join('|') === 'general|qa'
+  && chatOnly.groups[1].modes.map(group => group.mode).join('|') === 'exercise', chatOnly.groups)
+ok('a chat tree with no slots is empty',
+  bookSessionGroups(records, chapters, '', BOOK, []).total === 0)
 
 /* ------------------------------------------------------- row shape -- */
 const row = base.groups[0].modes.find(group => group.mode === 'qa').rows[0]

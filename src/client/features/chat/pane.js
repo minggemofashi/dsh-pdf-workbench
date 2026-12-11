@@ -2,11 +2,13 @@
  * P3: the chat tab of one chapter, the compact conversation view inside a split
  * pane (visible by default).
  *
- * v1 keeps one conversation per slot (`会话` / `提取` / `答疑` / `习题` / `导读`,
- * in the shared ALL_MODES order) and one explicit target product chip: the stop
- * is always the chapter's own sessions, the target only says which open document
+ * v1 keeps one conversation per chat slot (`会话` / `答疑` / `习题`, in the
+ * shared `CHAT_SLOTS` order) and one explicit target product chip: the stop is
+ * always the chapter's own sessions, the target only says which open document
  * the questions refer to (a produced PDF or its HTML screen page still asks
- * through the chapter's session).
+ * through the chapter's session). Old `提取` / `导读` sessions are not chat
+ * slots; they stay readable from the native session surfaces and are never
+ * listed here.
  * The pane lists the slot's chapter sessions, retains the chosen one, renders
  * the event window and sends text through the session face; it never opens the
  * native session page or creates sessions.
@@ -20,7 +22,13 @@ import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } fr
 import { OcrProgressLine } from '../ocr/progress.js'
 import { annotIcon } from '../reader/icons.js'
 import { loadKatex } from '../reader/overlay.js'
-import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
+import {
+  ALL_MODES,
+  CHAT_DEFAULT_SLOT,
+  CHAT_SLOTS as CHAT_SLOT_MODES,
+  TITLE_MODE,
+  chatSlotOf,
+} from '../../shared/session-modes.js'
 import { request } from '../../shared/api.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
@@ -345,11 +353,8 @@ import {
       return errorTextOf(face.openError)
     }
 
-    /** The five conversations a chat pane switches between (their locale keys already exist). */
-    const CHAT_SLOTS = ALL_MODES.map(mode => ({ mode, labelKey: `mode.${mode}` }))
-
-    /** The slot a fresh chat opens on: Q&A is the common case. */
-    const CHAT_DEFAULT_SLOT = 'qa'
+    /** The three conversations a chat pane switches between (their locale keys already exist). */
+    const CHAT_SLOTS = CHAT_SLOT_MODES.map(mode => ({ mode, labelKey: `mode.${mode}` }))
 
     /**
      * C4: how many rows of the conversation's own chapter get a one-shot
@@ -363,10 +368,10 @@ import {
      * One empty value per slot, keyed by mode. The slot's session pick and its
      * draft share this shape, so switching to a mode never drops another one's
      * value.
-     * @returns {Record<string, string>} every mode mapped to ''.
+     * @returns {Record<string, string>} every chat slot mapped to ''.
      */
     function emptySlotValues() {
-      return Object.fromEntries(ALL_MODES.map(mode => [mode, '']))
+      return Object.fromEntries(CHAT_SLOTS.map(item => [item.mode, '']))
     }
 
     /**
@@ -1378,15 +1383,15 @@ import {
     }
 
     /**
-     * The chat tab body: one target PDF, five conversation slots, the slot's
+     * The chat tab body: one target PDF, three conversation slots, the slot's
      * messages and a composer. Each slot keeps its own session, draft and
-     * scroll, so switching between `会话` / `提取` / `答疑` / `习题` / `导读` loses
-     * nothing; retaining is per session and released on unmount, slot switch or
+     * scroll, so switching between `会话` / `答疑` / `习题` loses nothing;
+     * retaining is per session and released on unmount, slot switch or
      * session switch. A fresh chat starts on `答疑`.
      *
      * P3 W3: the conversation may switch to any chapter PDF the panes have
      * open. A switch changes only `bookId`/`code` (sessions, targets, prefix,
-     * artifacts and the five slot memories are re-read for the new chapter);
+     * artifacts and the three slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
      * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function }} props - the chapter and the workspace's chapter surfaces.
@@ -1452,7 +1457,7 @@ import {
         [records, chatChapter.bookId, chatChapter.code],
       )
       const slotSessions = useMemo(
-        () => Object.fromEntries(ALL_MODES.map(mode => [mode, sessionsForSlot(sessions, mode)])),
+        () => Object.fromEntries(CHAT_SLOTS.map(item => [item.mode, sessionsForSlot(sessions, item.mode)])),
         [sessions],
       )
       // C4: the session panel's own open flag and controlled search text.
@@ -1463,16 +1468,17 @@ import {
       const [contextRevision, setContextRevision] = useState(0)
       // C4: the session panel's tree — every listed conversation of this book,
       // grouped chapter → mode. The book id is the authoritative fourth
-      // argument: chapter codes repeat across books.
+      // argument: chapter codes repeat across books. Only the chat slots are
+      // listed: old 提取 / 导读 sessions stay readable elsewhere.
       const sessionGroups = useMemo(
-        () => bookSessionGroups(props.sessionRecords, props.bookChapters, sessionPanelQuery, props.bookId),
+        () => bookSessionGroups(props.sessionRecords, props.bookChapters, sessionPanelQuery, props.bookId, CHAT_SLOT_MODES),
         [props.sessionRecords, props.bookChapters, sessionPanelQuery, props.bookId],
       )
       const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
       // P3 W3: picks and drafts are remembered per chapter and then per slot:
-      // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the five
-      // modes mean the same thing in every chapter, and switching chapters does
-      // not reset it to 答疑.
+      // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the
+      // three slots mean the same thing in every chapter, and switching
+      // chapters does not reset it to 答疑.
       const [picked, setPicked] = useState(() => ({}))
       const [drafts, setDrafts] = useState(() => ({}))
       const [targetKey, setTargetKey] = useState(() => chatTargetKey(chapterTarget(chatChapter.bookId, chatChapter.code)))
@@ -1538,7 +1544,7 @@ import {
       // action instead of send, and the draft stays editable. The placeholder
       // never enters the conversation and never starts a model turn. P3-2f
       // splits the build in two: the prefix button only builds the base (the
-      // five slots stay empty), and each slot's own button forks its branch.
+      // three slots stay empty), and each slot's own button forks its branch.
       const prefix = useChatPrefix({
         bookId: chatChapter.bookId,
         code: chatChapter.code,
@@ -1695,7 +1701,7 @@ import {
         if (bookId === '' || code === '') return undefined
         // Search text is deliberately not part of this read: the lookup covers
         // the chapter's rows, not the current filter.
-        const tree = bookSessionGroups(props.sessionRecords, props.bookChapters, '', bookId)
+        const tree = bookSessionGroups(props.sessionRecords, props.bookChapters, '', bookId, CHAT_SLOT_MODES)
         const group = tree.groups.find(item => item.code === code)
         const ids = []
         if (group !== undefined) {
@@ -1736,7 +1742,7 @@ import {
         return () => { cancelled = true }
       }, [sessionPanelOpen, chatChapter.bookId, chatChapter.code, props.bookId])
 
-      const activeSlot = CHAT_SLOTS.some(item => item.mode === slot) ? slot : CHAT_DEFAULT_SLOT
+      const activeSlot = chatSlotOf(slot)
       const slotSpec = CHAT_SLOTS.find(item => item.mode === activeSlot) ?? CHAT_SLOTS[0]
       const rows = slotSessions[activeSlot] ?? []
       // One placeholder action for the whole pane. It is `none` only when the
@@ -1885,7 +1891,7 @@ import {
         const code = typeof chapter.code === 'string' ? chapter.code : ''
         const mode = typeof row.mode === 'string' ? row.mode : ''
         const sessionId = typeof row.sessionId === 'string' ? row.sessionId : ''
-        if (code === '' || mode === '' || sessionId === '' || !ALL_MODES.includes(mode)) return
+        if (code === '' || mode === '' || sessionId === '' || !CHAT_SLOT_MODES.includes(mode)) return
         if (typeof props.bookId !== 'string' || props.bookId === '') return
         const bookId = props.bookId
         const title = typeof chapter.title === 'string' && chapter.title !== '' ? chapter.title : code
@@ -2403,7 +2409,7 @@ import {
           value: activeSlot,
           label: format('chatChooseMode'),
           options: CHAT_SLOTS.map(item => ({ value: item.mode, label: format(item.labelKey) })),
-          onChange: value => setSlot(value),
+          onChange: value => setSlot(chatSlotOf(value)),
         }),
         modelChip,
         workspaceChip,
@@ -2474,10 +2480,8 @@ import {
           running: format('running'),
           modes: {
             general: format('mode.general'),
-            extract: format('mode.extract'),
             qa: format('mode.qa'),
             exercise: format('mode.exercise'),
-            guide: format('mode.guide'),
           },
         },
         contextOf,

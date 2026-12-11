@@ -5,7 +5,7 @@
  *
  * The chat tab may switch to any chapter PDF the two panes have open. The
  * switch changes only the conversation's `bookId`/`code`; sessions, targets,
- * the shared prefix, artifacts and the five slot memories are re-read for the
+ * the shared prefix, artifacts and the three chat-slot memories are re-read for the
  * new chapter, and the layout does not move. This file covers:
  *
  *   1. `chatChapterOptions` — normalising, deduping, never dropping the
@@ -277,7 +277,7 @@ ok('a created session is stored under the chapter that started the create',
 const setSlotCalls = paneText.match(/setSlot\(/gu) ?? []
 ok('the slot changes only through explicit user actions',
   setSlotCalls.length === 2
-  && /onChange: value => setSlot\(value\)/u.test(paneText)
+  && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
   && /setSlot\(row\.mode\)/u.test(paneText), setSlotCalls)
 ok('switching chapters does not reset the slot to qa',
   setSlotCalls.length === 2

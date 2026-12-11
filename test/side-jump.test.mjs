@@ -53,8 +53,11 @@ ok('every listed session opens itself',
   side.includes('conversations.map(entry => ({') && side.includes('openHostSession(entry.id)'))
 ok('a failed open still reports the unavailable session service',
   side.includes("notifySide(format('sessionUnavailable'))"))
-ok('one new-conversation row per mode remains',
-  side.includes('label: `＋ ${format(`mode.${mode}`)}`')
+ok('one new-conversation row per chat slot remains (no extract/guide)',
+  side.includes("import { CHAT_SLOTS } from '../../shared/session-modes.js'")
+  && side.includes('...CHAT_SLOTS.map(mode => ({')
+  && side.includes('separatorBefore: mode === CHAT_SLOTS[0]')
+  && side.includes('label: `＋ ${format(`mode.${mode}`)}`')
   && side.includes('requestDeskSession(state.bookId, state.code, mode)'))
 ok('an empty chapter says so before the new rows',
   side.includes("format('sideSessionsEmpty')") && side.includes("id: 'session-none'"))
