@@ -386,8 +386,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         // the chat below; a pane already showing it drops the row, because
         // picking it again would only re-light it. The row opens it in this
         // same pane (boss 2026-12-11 19:0x): the notebook joins this pane's tab
-        // strip beside the document being read. The 100% reader bar is the one
-        // entry that still opens it in the other half.
+        // strip beside the document being read. The PDF notes row and the 100%
+        // reader bar are the entries that name the other half (boss 20:3x).
         props.notebookActive === true
           ? null
           : h('button', {
@@ -624,8 +624,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         onBlank: () => props.onOpenBlank(props.index),
         // B1 follow-up (boss 2026-12-11 19:0x): the notebook is a tab of this
         // pane, so the row opens it here — the same pane whose `＋` menu asked
-        // for it — and the PDF being read stays in this pane's strip. Only the
-        // 100% reader bar opens the notebook in the other half.
+        // for it — and the PDF being read stays in this pane's strip. The PDF
+        // notes row and the 100% reader bar name the other half (boss 20:3x).
         onNotebook: () => props.onOpenNotebook(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
@@ -786,12 +786,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // chapter's original with its translation, so another chapter's
                 // PDF (P3 W2) has no such pair to offer.
                 ...(owner === null ? { onBilingual: () => props.onOpenBilingual(props.index) } : {}),
-                // B1: a pane's notes row lights the notebook tab in this same
-                // pane (boss 2026-12-11 19:0x), so it joins this pane's strip
-                // beside the document already there. The 100% reader bar is the
-                // one entry that still opens it in the other half.
+                // B1: a pane's notes row opens the notebook in the *other*
+                // half (boss 2026-12-11 20:3x), like the 100% reader bar, so
+                // the document this pane is reading stays beside it. The pane's
+                // `＋` menu keeps the notebook in its own strip.
                 ...(typeof props.onOpenNotebook === 'function'
-                  ? { onOpenNotebook: () => props.onOpenNotebook(props.index) }
+                  ? { onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0) }
                   : {}),
               })))
     }
@@ -963,11 +963,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
       // B1 (2026-12-11): the chapter's saved notebook opens as a tab of the
-      // pane the caller names. A pane's `＋` menu and its notes row name *this*
-      // pane (boss 2026-12-11 19:0x), so the notebook joins that pane's strip
-      // beside its PDF; only the 100% reader bar names the other half. The
-      // notebook is one per chapter, so a copy the other pane holds moves here;
-      // nothing about the layout changes, because this chapter is already split.
+      // pane the caller names. The `＋` menu names *this* pane, so the notebook
+      // joins its strip beside the PDF; the PDF notes row and the 100% reader
+      // bar name the *other* half, so the document being read stays here (boss
+      // 2026-12-11 20:3x). The notebook is one per chapter, so a copy the
+      // other pane holds moves there; nothing about the layout changes,
+      // because this chapter is already split.
       const openNotebook = useCallback(index => {
         setAddPane(-1)
         for (const action of notebookOpenActions(chapter, key, index)) dispatchWorkspace(action)

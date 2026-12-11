@@ -105,6 +105,26 @@ ok('dark mode overrides the accent for both roots',
     rule.selectors.some(s => s.endsWith('.md-side'))),
   darkAccent.map(rule => rule.selectors.join(', ')))
 
+// ── 6. The note frames: dark stage around them, white paper for print ──────
+// The note pages are Host documents in sandboxed iframes and carry their own
+// `data-theme`; the frame's own box sits on the stage. In dark it must not
+// paint the `#fff` of the print paper around the page. The print dialog's
+// frame is not a note frame and keeps that white paper.
+const noteFrameRules = rules.filter(rule => rule.selectors.some(selector =>
+  selector.endsWith('.md-note-view-frame') || selector.endsWith('.md-note-task-preview')))
+ok('both note frames take the dark stage background',
+  noteFrameRules.some(rule =>
+    rule.selectors.includes('body[data-ds-dark-theme] .md-note-view-frame')
+    && rule.selectors.includes('body[data-ds-dark-theme] .md-note-task-preview')
+    && /background:\s*var\(--pdf-bg,\s*var\(--dsw-alias-bg-base\)\)/.test(rule.body)),
+  noteFrameRules.map(rule => rule.selectors))
+const printFrameRule = rules.filter(rule => rule.selectors.includes('.md-print-frame')).at(-1)
+ok('the print dialog frame keeps the white paper',
+  printFrameRule !== undefined && /background:\s*#fff/.test(printFrameRule.body), printFrameRule?.body)
+ok('no dark rule repaints the print dialog frame',
+  !rules.some(rule => rule.selectors.some(selector =>
+    selector.includes('data-ds-dark-theme') && selector.endsWith('.md-print-frame'))))
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`${failures} failing`)

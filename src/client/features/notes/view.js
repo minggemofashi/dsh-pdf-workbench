@@ -20,6 +20,7 @@ import { errorText, requestRaw } from '../../shared/api.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
+import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, registerAddressFrame } from '../workspace/address-bridge.js'
 import { noteTaskFailureText } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
@@ -409,8 +410,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * The self-contained page in its sandboxed frame. Exported so the plain-Node
      * test can render it and pin the sandbox/srcDoc pair.
      * `fill` makes the page take the height the stage leaves it (B1); the
-     * panel's own look stays the default.
-     * @param {{ html: string, title?: string, frameRef?: object|Function, fill?: boolean, onLoad?: Function }} props - the Host page, its title, the print handle, the height mode and the load hook.
+     * panel's own look stays the default. `dark` says which palette the shell is
+     * showing; the page is stamped with it before it reaches `srcDoc`, and a
+     * caller that does not say gets the light page unchanged.
+     * @param {{ html: string, title?: string, frameRef?: object|Function, fill?: boolean, onLoad?: Function, dark?: boolean }} props - the Host page, its title, the print handle, the height mode, the load hook and the shell palette.
      * @returns {import('react').ReactElement} the frame.
      */
     function NoteViewFrame(props) {
@@ -419,7 +422,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       return h('iframe', {
         className: 'md-print-frame md-note-view-frame',
         title,
-        srcDoc: html,
+        srcDoc: withDocumentTheme(html, props.dark === true),
         // The Host page may run its own formula renderer and open the print
         // dialog, but it must never share this origin: the same flags the HTML
         // tab uses, minus same-origin.
@@ -612,6 +615,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const frame = useRef(null)
       const root = useRef(null)
       const mounted = useRef(true)
+      const dark = useThemeDark()
 
       useEffect(() => {
         mounted.current = true
@@ -669,6 +673,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           html: page.html,
           title: `${format('noteViewTitle')} · ${noteViewLabel(view)}`,
           frameRef: frame,
+          dark,
         })
       }
 
@@ -763,6 +768,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       // key, measured bytes and the one-way pause flag (the N2c panel's shape).
       const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
       const generation = useRef(0)
+      const dark = useThemeDark()
 
       /**
        * The frame's ref callback: a stable function, so React does not detach
@@ -1060,6 +1066,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             frameRef: attachFrame,
             onLoad: bindFrame,
             fill,
+            dark,
           })
         }
       } else if (showProgress) {
@@ -1077,6 +1084,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           frameRef: attachFrame,
           onLoad: bindFrame,
           fill,
+          dark,
         })
       } else if (preview.paused) {
         content = h('p', {

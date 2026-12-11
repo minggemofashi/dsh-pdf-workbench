@@ -250,11 +250,29 @@ ok('the ⋯ tail belongs to both surfaces',
   moreAt >= 0 && !/paneMode\s*\n\s*\? null/u.test(moreText)
   && /onClick: event => openSideMenu\(event\)/u.test(sideText), true)
 const handleAt = sideText.indexOf("className: 'md-btn md-btn-small md-side-handle'")
-const handleText = handleAt < 0 ? '' : sideText.slice(handleAt, handleAt + 600)
+const handleEnd = handleAt < 0 ? -1 : sideText.indexOf("}, '⋯')", handleAt)
+const handleText = handleAt < 0 || handleEnd < 0 ? '' : sideText.slice(handleAt, handleEnd)
 ok('a hidden toolbar reopens the menu from the ⋯ handle',
-  handleText.includes("'aria-haspopup': 'menu'")
+  handleText !== ''
+  && handleText.includes("'aria-haspopup': 'menu'")
   && /onClick: event => openSideMenu\(event\)/u.test(handleText)
-  && !/toggleTools\(\)/u.test(handleText), handleText.slice(0, 300))
+  && !/toggleTools\(\)|md-side-quick/u.test(handleText), handleText.slice(0, 300))
+// Boss 2026-12-11: the ⋯ handle only opens the menu, so with the toolbar hidden
+// the way back was two presses. A chip beside the handle restores the toolbar
+// in one press; the shared menu keeps its own 「显示工具条」 row untouched.
+const quickAt = sideText.indexOf("className: 'md-btn md-btn-small md-side-quick'")
+const quickEnd = quickAt < 0 ? -1 : sideText.indexOf('}, annotIcon(', quickAt)
+const quickText = quickAt < 0 || quickEnd < 0 ? '' : sideText.slice(quickAt, quickEnd)
+ok('a hidden toolbar has a one-press way back beside the ⋯ handle',
+  quickAt > handleAt && quickEnd > quickAt
+  && quickText.includes("title: format('sideShowToolbar')")
+  && quickText.includes("'aria-label': format('sideShowToolbar')")
+  && /onClick: \(\) => toggleTools\(\)/u.test(quickText)
+  && !/openSideMenu|aria-haspopup|disabled:/u.test(quickText)
+  && !/sideHideToolbar|md-side-more/u.test(quickText)
+  && sideText.slice(quickEnd, quickEnd + 14) === "}, annotIcon('", quickText.slice(0, 300))
+ok('the shared menu keeps its own show-toolbar row',
+  /id: 'toolbar', label: format\(state\.toolsHidden \? 'sideShowToolbar' : 'sideHideToolbar'\), run: \(\) => toggleTools\(\)/u.test(sideText), true)
 ok('a pane menu keeps the preview rows and drops the tab rows',
   /item\.id !== 'sessions' && item\.id !== 'desk'/u.test(sideText)
   && /children\.filter\(child => child\.id !== 'close'\)/u.test(sideText)
@@ -969,6 +987,22 @@ ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
   && /onClick: event => openSideMenu\(event\)/u.test(sideText)
   && !/paneMode \? toggleTools\(\) : openSideMenu/u.test(sideText), true)
+// The quick chip is the handle's quiet chip (one hover wash, no new shadow, no
+// new colour): position, a fixed 28px width and the token background. The 8px
+// between the pair is a fixed schedule, not a guess at the ⋯ glyph width.
+ok('the quick chip is a token-only 28px sibling of the ⋯ handle', (() => {
+  const quickRule = themeText.match(/\.md-side-quick \{[^}]*\}/u)
+  const handleRule = themeText.match(/\.md-side-handle \{[^}]*\}/u)
+  return quickRule !== null && handleRule !== null
+    && /position: absolute; top: 6px; right: 8px; z-index: 7;/u.test(quickRule[0])
+    && /width: 28px; min-width: 28px;/u.test(quickRule[0])
+    && /background: color-mix\(in srgb, var\(--pdf-surface, var\(--dsw-alias-bg-layer-2\)\) 90%, transparent\);/u.test(quickRule[0])
+    && !/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/iu.test(quickRule[0])
+    && !/box-shadow/u.test(quickRule[0])
+    && /right: 44px;/u.test(handleRule[0])
+    && /\.md-side\[data-pane='true'\] \.md-side-quick \{ opacity: 1; \}/u.test(themeText)
+    && /\.md-side:hover \.md-side-quick, \.md-side-quick:focus-visible \{ opacity: 1; \}/u.test(themeText)
+})(), true)
 /* ------------- split-bar rows and group boxes (T-20261210-32) -- */
 // The split pane and the right column are one component: the top row folds the
 // occasional controls into click-open group boxes, and the marking row keeps

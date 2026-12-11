@@ -144,7 +144,7 @@ ok('the resolved record carries the Host task id', liveId === 'task-live' && set
 ok('the store starts through the existing adapter',
   startTransport.calls.length === 1 && startTransport.calls[0].method === 'POST'
   && startTransport.calls[0].path === 'note-task'
-  && JSON.stringify(startTransport.calls[0].body) === JSON.stringify({ kind: 'generate', book: 'book 1', code: 'c/01' }),
+  && JSON.stringify(startTransport.calls[0].body) === JSON.stringify({ kind: 'generate', book: 'book 1', code: 'c/01', replace: true }),
   startTransport.calls)
 ok('the record keeps when the generation started', settled.startedAt > 0, settled.startedAt)
 ok('listeners saw the settled id',
@@ -323,6 +323,20 @@ ok('the live preview is the existing sandboxed frame',
   && /srcDoc="&lt;!doctype html&gt;&lt;p&gt;live&lt;\/p&gt;"/u.test(liveFrame), liveFrame.slice(0, 300))
 ok('the live preview takes the height its stage leaves',
   liveFrame.includes('height:auto') && liveFrame.includes('flex:1 1 auto'), liveFrame.slice(0, 300))
+// 2026-12-11: the live preview is the same Host page, so it follows the shell
+// palette exactly like the official one; the stage passes one `dark` to both.
+const themedLive = renderToStaticMarkup(createElement(NoteViewFrame, {
+  html: '<!doctype html>\n<html lang="zh"><body>live</body></html>',
+  title: zh.notePreviewTitle, fill: true, dark: true,
+}))
+ok('a dark shell stamps the live preview page',
+  /data-theme=&quot;dark&quot;/u.test(themedLive), themedLive.slice(0, 400))
+const lightLive = renderToStaticMarkup(createElement(NoteViewFrame, {
+  html: '<!doctype html>\n<html lang="zh"><body>live</body></html>',
+  title: zh.notePreviewTitle, fill: true,
+}))
+ok('the live preview stays light when told nothing',
+  /data-theme=&quot;light&quot;/u.test(lightLive), lightLive.slice(0, 400))
 ok('the preview pause copy covers every reason',
   notePreviewPauseText('too-large') === zh.notePreviewPausedSize
   && notePreviewPauseText('time-limit') === zh.notePreviewPausedTime
@@ -421,6 +435,9 @@ ok('the stage polls the Host task',
   stageText.includes('listNoteTask(taskId)') && stageText.includes('noteTaskNextDelay(next)'), true)
 ok('the stage renders accumulated cards through note-preview',
   stageText.includes('postNotePreview(bookId, code, cards)') && stageText.includes('h(NoteViewFrame'), true)
+ok('the stage hands the shell palette to both note frames',
+  stageText.includes('const dark = useThemeDark()')
+  && (stageText.match(/fill,\s*\n\s*dark,/gu) ?? []).length === 2, stageText.slice(0, 500))
 ok('the stage renders every Host status',
   ['noteStarting', 'noteWaiting', 'noteRunning', 'noteDone', 'noteFailed']
     .every(key => stageText.includes(`format('${key}')`)), true)
@@ -538,16 +555,15 @@ ok('the side notes row hands the task entry the pane opener',
 ok('the side row keeps the right column on the old panel',
   notesRowText.includes("open: activeNotesPanel === 'task'")
   && notesRowText.includes("onToggle: () => toggleNotesPanel('task')"), notesRowText.slice(0, 600))
-// Boss 2026-12-11 19:0x: the 100% reader bar still opens the notebook beside
-// the document in the *other* half, while a split pane's own notes row names
-// that same pane (the lead asked for only these two patterns to follow the new
-// semantics).
+// Boss 2026-12-11 20:3x: the 100% reader bar and a split pane's notes row open
+// the notebook beside the document in the *other* half, while the pane's `＋`
+// menu keeps it in its own strip (the lead asked for only these two patterns
+// to follow the other-half semantics).
 ok('the page hands the reader bar the same notebook opener it gives the strip',
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length >= 2,
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)
 ok('the split pane threads its opener through the side viewer',
-  splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index)')
-  && !splitText.includes('props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
+  splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
 ok('both notebook stages read the store instead of taking task props',
   !/NoteViewStage, \{[^}]*taskId/u.test(splitText)
   && !/NoteViewStage, \{[^}]*taskId/u.test(paneText), true)

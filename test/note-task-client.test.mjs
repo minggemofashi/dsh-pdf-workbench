@@ -215,7 +215,9 @@ ok('the start body carries the chapter and kind', JSON.stringify(startOk.calls[0
   kind: 'generate',
   book: 'book 1',
   code: 'c/01',
+  replace: true,
 }))
+ok('every start asks the Host to replace the old guide blocks', startOk.calls[0].body.replace === true)
 
 const conflict = recorder(() => response(409, { code: 'need-prefix', message: '先做前缀' }))
 let conflictError = null
@@ -427,6 +429,10 @@ ok('the panel stops polling on the shared delay rule', panelText.includes('noteT
 ok('the panel sandboxes the preview with scripts and modals', panelText.includes("sandbox: 'allow-scripts allow-modals'"))
 ok('the preview frame never gets same-origin', !panelText.includes('allow-same-origin'))
 ok('the preview frame is fed from srcDoc', panelText.includes('srcDoc:'))
+ok('the preview frame follows the shell palette',
+  panelText.includes('withDocumentTheme(') && panelText.includes('useThemeDark()'))
+ok('the panel hands its preview frame the shell palette',
+  /h\(NotePreviewFrame, \{ html: preview\.html, title: format\('notePreviewTitle'\), dark \}\)/u.test(panelText), true)
 
 /* ------------------------------------------------------ 13. rendered bits -- */
 
@@ -479,6 +485,11 @@ const frameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, { html: '
 ok('the rendered frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scripts allow-modals"'))
 ok('the rendered frame carries the HTML in srcDoc', /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(frameHtml), frameHtml)
 ok('the rendered frame has no same-origin', !frameHtml.includes('allow-same-origin'))
+const themedFrameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, {
+  html: '<!doctype html>\n<html lang="zh"><body>x</body></html>', title: 't', dark: true,
+}))
+ok('a dark shell stamps the preview page',
+  /data-theme=&quot;dark&quot;/u.test(themedFrameHtml), themedFrameHtml.slice(0, 400))
 
 // The footer is a rendering fact, not only a source shape: the log button is
 // outside the scrolling body and after it.

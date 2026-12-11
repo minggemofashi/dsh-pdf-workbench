@@ -168,7 +168,11 @@ import { requestRaw } from '../../shared/api.js'
       }
       const transport = noteTaskTransport(options)
       const pending = Promise.resolve()
-        .then(() => transport('POST', 'note-task', { kind: 'generate', book, code: chapter }, NOTE_TASK_TIMEOUT_MS))
+        // The panel's only generate entry is 「生成本章笔记」/ 重试, so every call
+        // is an explicit run: replace an old guide class instead of only
+        // filling the missing ones. A first generation has no notebook to
+        // replace, so the flag is inert there; an older Host ignores it.
+        .then(() => transport('POST', 'note-task', { kind: 'generate', book, code: chapter, replace: true }, NOTE_TASK_TIMEOUT_MS))
         .then(result => {
           const payload = parsePayload(result)
           if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {

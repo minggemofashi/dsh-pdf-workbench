@@ -170,6 +170,18 @@ ok('the frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scri
 ok('the frame never gets same-origin', !frameHtml.includes('allow-same-origin'))
 ok('the frame carries the page in srcDoc', /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(frameHtml), frameHtml)
 ok('the frame has a title', frameHtml.includes('title="t"'))
+// 2026-12-11: the Host page is a complete document and cannot see the shell,
+// so the frame stamps the shell palette on its `<html>` before `srcDoc`.
+const darkFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, {
+  html: '<!doctype html>\n<html lang="zh"><body>x</body></html>', title: 't', dark: true,
+}))
+ok('a dark shell stamps data-theme="dark" on the Host html tag',
+  /data-theme=&quot;dark&quot;/u.test(darkFrameHtml), darkFrameHtml.slice(0, 400))
+const lightFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, {
+  html: '<!doctype html>\n<html lang="zh"><body>x</body></html>', title: 't',
+}))
+ok('a frame told nothing stays light', /data-theme=&quot;light&quot;/u.test(lightFrameHtml), lightFrameHtml.slice(0, 400))
+ok('stamping keeps the Host lang attribute', /lang=&quot;zh&quot;/u.test(darkFrameHtml), darkFrameHtml.slice(0, 400))
 
 /* ----------------------------------------------------- 5. rendered entry -- */
 
@@ -301,8 +313,12 @@ ok('the stage renders the live generation from the task store',
 ok('the stage reads the official page once the saved mode or the task is done',
   /if \(!active \|\| mode !== 'saved'\)/u.test(viewText) && /if \(!active \|\| !done\)/u.test(viewText))
 ok('the view feature writes no localStorage', !viewCode.includes('localStorage'))
-ok('the view feature adds no stylesheet or theme change',
-  !viewText.includes('app/theme') && !viewText.includes('theme.js') && !viewText.includes('document.createElement(\'style\')'))
+ok('the view feature adds no stylesheet of its own',
+  !viewText.includes('app/theme') && !viewText.includes('document.createElement(\'style\')'))
+ok('the saved page follows the shell palette through the shared helper',
+  viewText.includes("from '../../shared/theme.js'")
+  && viewText.includes('withDocumentTheme(html, props.dark === true)')
+  && viewText.includes('useThemeDark()'), true)
 ok('the view page is fed from srcDoc', viewText.includes('srcDoc:'))
 ok('the page is sandboxed with scripts and modals', viewText.includes("sandbox: 'allow-scripts allow-modals'"))
 ok('the page never gets same-origin', !viewCode.includes('allow-same-origin'))

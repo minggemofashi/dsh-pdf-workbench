@@ -16,6 +16,7 @@
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import {
   forgetNoteTask,
   listNoteTask,
@@ -175,14 +176,16 @@ import { startNoteTaskFor } from './task-store.js'
     /**
      * The self-contained preview page in its sandboxed frame. Exported so the
      * plain-Node test can render it and pin the sandbox/srcDoc pair.
-     * @param {{ html: string, title?: string }} props - the Host page and its title.
+     * `dark` is the shell's palette: the page is stamped with it before it
+     * becomes `srcDoc`, and a caller that does not say gets the light page.
+     * @param {{ html: string, title?: string, dark?: boolean }} props - the Host page, its title and the shell palette.
      * @returns {import('react').ReactElement} the frame.
      */
     function NotePreviewFrame(props) {
       return h('iframe', {
         className: 'md-print-frame md-note-task-preview',
         title: typeof props.title === 'string' && props.title !== '' ? props.title : format('notePreviewTitle'),
-        srcDoc: typeof props.html === 'string' ? props.html : '',
+        srcDoc: withDocumentTheme(typeof props.html === 'string' ? props.html : '', props.dark === true),
         // The Host page may run its own formula renderer and open the print
         // dialog, but it must never share this origin: the same flags the HTML
         // tab uses, minus same-origin.
@@ -242,6 +245,7 @@ import { startNoteTaskFor } from './task-store.js'
       const generation = useRef(0)
       const mounted = useRef(true)
       const root = useRef(null)
+      const dark = useThemeDark()
 
       // Elapsed time and the throttled preview both need a repaint even while
       // the poll is waiting on the Host; one second is the poll cadence too.
@@ -459,7 +463,7 @@ import { startNoteTaskFor } from './task-store.js'
             ? h('p', { style: META_STYLE }, format('notePreviewLoading'))
             : null,
           preview.html !== ''
-            ? h(NotePreviewFrame, { html: preview.html, title: format('notePreviewTitle') })
+            ? h(NotePreviewFrame, { html: preview.html, title: format('notePreviewTitle'), dark })
             : null,
           preview.loading ? h('p', { style: META_STYLE, role: 'status' }, format('notePreviewLoading')) : null,
           preview.paused

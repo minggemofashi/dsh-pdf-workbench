@@ -346,6 +346,13 @@ body[data-ds-dark-theme] .md-env-guide-modal.md-env-guide-modal { --pdf-accent: 
 .md-print-modal { width: min(980px, 96vw); }
 .md-print-content { display: flex; flex-direction: column; gap: 10px; }
 .md-print-frame { width: 100%; height: min(70vh, 720px); border: 1px solid var(--pdf-hairline, var(--dsw-alias-border-l2)); border-radius: 10px; background: #fff; }
+/* The note frames are the Host's printable page, so the white above is still
+   the paper. In dark the stage around them is dark: the iframe's own box would
+   paint a white rectangle behind the rounded corners and before the page's
+   first paint. Only the note frames follow the shell; the print dialog's frame
+   keeps the white paper. */
+body[data-ds-dark-theme] .md-note-view-frame,
+body[data-ds-dark-theme] .md-note-task-preview { background: var(--pdf-bg, var(--dsw-alias-bg-base)); }
 .md-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
 .md-card { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px 12px; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 10px; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; position: relative; }
 .md-card-selected { border-color: var(--dsw-alias-brand-primary); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent); }
@@ -1554,12 +1561,19 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-side .md-side-bar .md-side-section { display: flex; align-items: center; flex-wrap: wrap; box-sizing: border-box; flex: 0 0 auto; min-width: 0; max-width: 100%; gap: 4px; min-height: 40px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
 .md-side .md-side-bar .md-side-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 /* With the toolbar hidden, the handle fades in on hover and sits in the stage's
-   top padding so it never covers the page itself. */
-.md-side-handle { position: absolute; top: 6px; right: 8px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
+   top padding so it never covers the page itself. Its right offset is the quick
+   chip's fixed 28px plus the 8px gap: the chip keeps the corner. */
+.md-side-handle { position: absolute; top: 6px; right: 44px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
+/* The one-press way back to a hidden toolbar (boss 2026-12-11): the same quiet
+   chip as the handle, at the same corner, without the menu round trip. Its
+   width is fixed so the pair's 8px gap never depends on the ⋯ glyph. */
+.md-side-quick { position: absolute; top: 6px; right: 8px; z-index: 7; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; padding: 2px 0; line-height: 1; opacity: 0; transition: opacity .12s ease; background: color-mix(in srgb, var(--pdf-surface, var(--dsw-alias-bg-layer-2)) 90%, transparent); }
 /* A split pane has no host tab strip around it, so its way back to a hidden
    toolbar is always visible instead of only on hover. */
 .md-side[data-pane='true'] .md-side-handle { opacity: 1; }
+.md-side[data-pane='true'] .md-side-quick { opacity: 1; }
 .md-side:hover .md-side-handle, .md-side-handle:focus-visible { opacity: 1; }
+.md-side:hover .md-side-quick, .md-side-quick:focus-visible { opacity: 1; }
 .md-side[data-toolbar='hidden'] .md-side-body .md-reader-stage { padding-top: 32px; }
 .md-side-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 /* Horizontal padding must stay in step with the width minus twenty in

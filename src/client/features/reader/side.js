@@ -2575,6 +2575,22 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             onClick: event => openSideMenu(event),
           }, '⋯')
           : null,
+        // Boss 2026-12-11: with the toolbar hidden, reaching the menu just to
+        // bring it back was two presses. A chip beside the ⋯ handle restores
+        // the toolbar at once; the handle keeps the menu and the menu keeps its
+        // 「显示工具条」 row. The chip's fixed 28px width in the stylesheet is
+        // what spaces the pair an exact 8px apart, so nothing here measures it.
+        // It stays live without a menu target: the toolbar preference is the
+        // preview's own, so the way back must not depend on an open document.
+        hideTools
+          ? h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-side-quick',
+            title: format('sideShowToolbar'),
+            'aria-label': format('sideShowToolbar'),
+            onClick: () => toggleTools(),
+          }, annotIcon('M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'))
+          : null,
         hideTools ? null : h('div', {
           className: 'md-side-bar',
           // The hide control below is placed against this bar, not the pane

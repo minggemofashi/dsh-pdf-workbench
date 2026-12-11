@@ -380,6 +380,13 @@ if (renderToStaticMarkup !== null) {
     && /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(fillFrame), fillFrame.slice(0, 300))
   const panelFrame = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>' }))
   ok('the panel frame keeps its printable height', panelFrame.includes('height:min(60vh, 560px)'), panelFrame.slice(0, 300))
+  // 2026-12-11: the notebook is the Host page in a sandboxed frame, so it
+  // follows the shell palette; the pane passes the same `dark` as the reader.
+  const themedFrame = renderToStaticMarkup(createElement(NoteViewFrame, {
+    html: '<!doctype html>\n<html lang="zh"><body>x</body></html>', fill: true, dark: true,
+  }))
+  ok('the notebook frame follows the shell palette',
+    /data-theme=&quot;dark&quot;/u.test(themedFrame), themedFrame.slice(0, 400))
 
   const tabEntry = renderToStaticMarkup(createElement(NoteViewButton, { bookId: 'book', code: 'c04', onOpen: noop, review: false }))
   ok('the tab entry opens a tab instead of a panel',
@@ -444,10 +451,9 @@ ok('the reader stage is the same sandboxed frame', readerText.includes("from '..
 ok('the split wires the notebook opener into both panes',
   (splitText.match(/onOpenNotebook: openNotebook,/gu) ?? []).length === 2,
   (splitText.match(/onOpenNotebook: openNotebook,/gu) ?? []).length)
-ok('the split opens the notebook in the pane whose entry asked for it',
+ok('the split opens the notebook in the pane opposite its notes row',
   /const openNotebook = useCallback\(index => \{[\s\S]{0,160}notebookOpenActions\(chapter, key, index\)/u.test(splitText)
-  && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index)')
-  && !splitText.includes('props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
+  && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
 ok('a pane tab draws the notebook stage and not the viewer',
   /: tab\.kind === 'notebook'\s*\n\s*\? h\(NoteViewStage, \{[\s\S]{0,260}fill: true,/u.test(splitText)
   && /import \{ NoteViewStage \} from '\.\.\/notes\/view\.js'/u.test(splitText), true)
@@ -501,7 +507,7 @@ ok('the 100% notebook stage keeps the no-op bridge verb',
   /onOpenAddress: ignoreNoteAddress/u.test(paneText) && /const ignoreNoteAddress = \(\) => \{\}/u.test(paneText), true)
 ok('the bridge does not take over the notebook entry',
   splitText.includes('onNotebook: () => props.onOpenNotebook(props.index)')
-  && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index)')
+  && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)')
   && !/onOpenAddress: props\.onOpenNotebook/u.test(splitText), true)
 
 
