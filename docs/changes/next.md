@@ -2590,6 +2590,25 @@
 - 风险/未覆盖：窄 pane 下笔记/标注 section 换行、右下浮钮与已开面板叠放需真机目测；client.js 需重启生效；笔记 tab 化未做。
 - **CHANGELOG 草稿**：笔记入口并入标注行；生成本章笔记面板的日志按钮固定在底部；分栏「隐藏工具条」移到 pane 右下角浮层。
 
+## T-20261211-31 · 产物回收：trash-artifact 收紧同源/路径/目录校验
+
+- 用户可感知：产物「移入回收站」只删除**本章真实产物目录**里的那一个文件；跨站请求被拒绝；自定义「产物目录」里的文件现在能正确删除（不再误找默认 `产物/`）。
+- 入口：`src/host/routes/trash.js` 的 `POST /pdfdesk/trash-artifact`：改 `mutationBody`（同源）、`resolveChapter(await catalog())`（未知 404/非法 400）、`artifactFilePath({artifactDir})`（双重 `isInside`、单 plain 名、`isFile`），`artifactDir` 缺失回退 `<库根>/产物`；成功仍移动 `<库根>/回收站`、按 stem 判最后一份 `forgetProduct`、响应 `{ok,path}`。
+- 原因：旧实现硬编码 `产物/`、无同源、不查 catalog（P4/N5 recon 已记风险）。
+- 契约：路由数/路径不变（arch 零 diff：routes 120 / endpoints 99）；`回收站` 命名与 `products.json` schema 不变；错误码 403 `cross-origin`、400 `invalid-body`/`invalid-book`/`invalid-code`/`bad-name`、404 `unknown-chapter`/`missing`。
+- 验证：`trash-artifact-hardening` **33**、`trash-restore` 25、`artifact-html` 50、`products` 31、`stores` 127、`shelf-tree` 68、`artifact-source-session` 19、`hook-bindings` 33 均 0；`check-routes` 0；`arch-snapshot` 零 diff；`node --check` host/index/client 0。未 build。
+- 风险/未覆盖：自定义 `artifactDir` 在库根之外时回收站条目 `from` 为空（`trash-store.toTrash` 既有约束、恢复兜底）；坏 JSON 由 500→400、同名目录由搬走→404（仅错误路径）；未真机。
+- **CHANGELOG 草稿**：产物「移入回收站」加同源与目录校验：只删除本章真实产物目录里的文件，支持自定义产物目录；跨站请求被拒绝。
+
+## T-20261211-32 · 修既有红 prefix-confirm（对齐 baseCreated 契约）
+
+- 用户可感知：无行为变化；修正「章节前缀完成」弹窗的架构测试——token 花费只在本次**新建**前缀时展示；复用已建前缀时显示「无法确定消耗」。
+- 根因：`create.js:735` 自 e6b3731 起 `usage` 只在 `branchInfo.baseCreated === true` 时传（复用 base 无 usage 是有意契约）；测试仍按旧表达式 `branchInfo.usage ?? null` 断言，长期红。
+- 改动：只改 `test/prefix-confirm.test.mjs`（+5/−1），断言对齐实际表达式并注明契约；源码/路由/locale/snapshot 未动。
+- 验证：`prefix-confirm` **12/12 exit 0**；`node --check` 测试与 `create.js` 0；`chapter-prefix`/`chat-prefix`/`chat-create-inline`/`chat-pane`/`base-usage`/`branch-brief`/`model-choice`/`ocr` 全 0。
+- 风险：测试仍按源码子串匹配，日后重构 `create.js:735` 需同步；未真机 UI 复测。
+- **CHANGELOG 草稿**：无用户可见变化；内部测试对齐前缀完成弹窗的 token 口径。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

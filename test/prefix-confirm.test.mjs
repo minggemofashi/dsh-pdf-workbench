@@ -36,7 +36,12 @@ ok('the base session sums per-step token usage',
 ok('the route returns the base usage with the branch',
   chapterRoute.includes('usage: base.usage ?? null'))
 ok('the client forwards the token total to the modal',
-  sessions.includes('total: Number(base.usage.total)') && create.includes('usage: branchInfo.usage ?? null'))
+  // The gate is deliberate: a reused (cached) prefix paid nothing, so the done
+  // state gets `null` and the modal shows the "cost unknown" line instead of a
+  // historical total. Only a base this click created carries a token cost.
+  sessions.includes('total: Number(base.usage.total)')
+  && create.includes('usage: branchInfo')
+  && create.includes('baseCreated === true ? branchInfo.usage ?? null : null'))
 ok('the confirm only fires when the base session was created',
   create.includes('branchInfo.baseCreated === true'))
 ok('the done modal waits for the user',

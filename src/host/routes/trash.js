@@ -9,6 +9,7 @@
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 
+import { artifactFilePath, isFileName, resolveChapter } from '../artifacts.js'
 import { resolveDerived } from '../derived.js'
 import { pickBookName } from '../book-match.js'
 import { fail, isSameOrigin, readJson, sendJson } from '../http.js'
@@ -22,7 +23,7 @@ import { PREFIX } from '../contracts.js'
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createTrashRoutes(context) {
-  const { catalog, requireLibrary, invalidateCatalog, activeLibrary, chapterPdf } = context
+  const { catalog, requireLibrary, invalidateCatalog, activeLibrary, chapterPdf, mutationBody } = context
 
   return [
     {
@@ -164,23 +165,56 @@ export function createTrashRoutes(context) {
       },
     },
     {
+      // Moving one produced file into the trash is a write like any other: it
+      // goes through the same-origin fence, the browser may only name a row, and
+      // the path is rebuilt from the catalog (`<artifactDir>/<book>/<code>/`).
       path: `${PREFIX}/trash-artifact`,
-      async handler(request, response, url) {
+      async handler(request, response) {
         if (request.method !== 'POST') {
           fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
           return
         }
-        const body = await readJson(request)
-        const name = basename(String(body.name ?? ''))
-        if (name === '') {
-          fail(response, 400, 'bad-name', '文件名不能为空')
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const name = typeof record.name === 'string' ? record.name : ''
+        // A dotfile never appears in the listing, and a name carrying a
+        // separator is a path, not a row: neither may reach the filesystem.
+        if (!isFileName(name) || name.startsWith('.')) {
+          fail(response, 400, 'bad-name', '文件名不合法')
           return
         }
-        const library = await activeLibrary()
-        const source = join(library.libraryDir, '产物', body.book, body.code, name)
+        const library = await requireLibrary(response)
+        if (library === null) return
+        // Only a real chapter may lose a file; an unknown book/chapter is a 404
+        // instead of a stray folder lookup.
+        const match = resolveChapter(await catalog(), record.book, record.code)
+        if (!match.ok) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        // A library entry written before `artifactDir` was stored still keeps
+        // its products in the standard `<库根>/产物`.
+        const config = {
+          artifactDir: typeof library.artifactDir === 'string' && library.artifactDir !== ''
+            ? library.artifactDir
+            : join(library.libraryDir, '产物'),
+        }
+        // `artifactFilePath` is the double fence: one plain name, a catalog
+        // chapter, and the resolved path under both the chapter and the root.
+        const source = artifactFilePath(config, match.book, match.chapter, name)
+        if (source === null) {
+          fail(response, 400, 'bad-name', '文件名不合法')
+          return
+        }
+        let info = null
         try {
-          await stat(source)
+          info = await stat(source)
         } catch {
+          info = null
+        }
+        // A directory named like a product is not a product: the row is a file.
+        if (info === null || !info.isFile()) {
           fail(response, 404, 'missing', '文件不存在（可能已被删除）')
           return
         }
@@ -189,13 +223,14 @@ export function createTrashRoutes(context) {
         const moved = await toTrash({ libraryDir: library.libraryDir, source, kind: 'artifact' })
         // The provenance row belongs to the product, not to one format: it goes
         // only when the last `<stem>.md`/`<stem>.pdf` left the chapter folder.
-        const dir = join(library.libraryDir, '产物', String(body.book ?? ''), String(body.code ?? ''))
+        // `meta 残留`（`<stem>.html.meta.json`）is a sidecar, not a format, and
+        // never keeps the product alive.
+        const dir = dirname(source)
         const stem = basename(name, extname(name))
         const siblings = await readdir(dir).catch(() => [])
         const stillThere = siblings.some(entry => basename(entry, extname(entry)) === stem)
-        if (!stillThere) await forgetProduct(library.libraryDir, String(body.book ?? ''), String(body.code ?? ''), stem).catch(() => false)
+        if (!stillThere) await forgetProduct(library.libraryDir, match.book.id, match.chapter.code, stem).catch(() => false)
         sendJson(response, 200, { ok: true, path: moved.path })
-        return
       },
     },
       // Empties one library's `回收站`. Deleting a book only moves it there, so
