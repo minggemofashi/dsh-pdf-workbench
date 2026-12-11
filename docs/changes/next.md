@@ -2442,6 +2442,17 @@
 - 风险/未覆盖：未真机截图；`guide/extract` 旧槽暂用旧头像（删改留给聊天槽位收敛片）；旧会话按当前模式显示头像（不记录每条消息创建时的模式）。
 - **CHANGELOG 草稿**：聊天里的 AI 头像现在会跟着当前模式换：会话、答疑、习题各有一张自己的头像，导读/提取暂用原头像。
 
+## T-20261211-13 · P4a：ChapterSource 解析器 + source store（只读契约）
+
+- 用户可感知：无 UI 变化；为「按地址记笔记」打底——章文本/OCR 可解析出节、定理（定义/例/习题）、证明、证明步的稳定地址，后续地址 chip/跳转与卡片身份都用它。
+- 入口：新增 `src/host/chapter-source.js`（`parseChapterSource`/`buildSourceRecord`、`THEOREM_KINDS`、ID 规则、降级）；新增 `src/host/stores/source.js`（`<库根>/.pdfdesk/source/<书>/<章>.json`、`format:1`、原子写、坏文件读空）；`stores/registry.js` 登记 `source`；`docs/EXTENDING.md` 存储域表。
+- 原因：笔记工作流要求「书/章/定理/证明步」稳定地址，且 boss 拍板先做 P4 完整地址空间；本片只做纯解析 + 存储，不触发 OCR/PyMuPDF、不加路由/客户端。
+- 实现口径：输入为**已存在的** `text.md`/`ocr.md` 文本（`## 第 N 页` 分页），provider `text|ocr`；节/定理/证明/步的确定性 ID（`s-<number>`、`thm-<kind>-<number>`、`proof-<theoremId>`、`step-<theoremId>-<n>`，无号/重号用 section/page 前缀去重）；图/表 v1 只留页级字段；`labelLoss`/warnings 记录字体丢字与降级；同输入重复解析不重编号。
+- 契约：扩 P0 `SourceRecord`（sections/theorems/proofs/proofSteps/figures/tables + quality），**已获 boss 批准**；新增存储域 `source`（不是 localStorage 键）；无新路由/端点；不写 `cache/`（避免 `clearSharedPrefixCache` 清掉）。
+- 验证：`chapter-source` **117**、`stores` **114**、`chapter-prefix` 48、`chapter-index` 10、`check-routes` 0、`arch-snapshot` 零 diff（routes=115 zh=1516 en=1514 localStorage=50 endpoints=97）均 0。
+- 风险/未覆盖：扫描件只在 OCR 成功且质量可用时解析（P4a 不新跑 OCR）；字体丢字章可能只靠编号/页；多栏、跨页、图表 bbox 仍降级；人工校正 v1 不做。
+- **CHANGELOG 草稿**：内部准备：章节现在可以被解析成「节/定理/定义/例/习题/证明/证明步」的稳定地址（暂无可视入口），为后续按地址记笔记、跳转与复习打底。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

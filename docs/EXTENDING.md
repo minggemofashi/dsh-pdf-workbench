@@ -38,6 +38,13 @@
 3. `test/stores.test.mjs` 会自动要求：注册表里的文件存在、schema 版本正确、坏文件读默认。
 4. 若涉及浏览器端，键进 `shared/storage-keys.js`。
 
+5. 已登记的存储域位置 / 格式 / 写者（新增时补一行）：
+
+| 域 | 位置 | 格式 | 写者 |
+| --- | --- | --- | --- |
+| `source` | `<库根>/.pdfdesk/source/<书>/<章>.json`（2026-12-11 P4a；**不放 `cache/`**，`clearSharedPrefixCache` 会清掉 cache 整棵树） | `format: 1`：`{ book, code, provider, quality, sections, theorems, proofs, figures, tables, updatedAt }` | `src/host/chapter-source.js` 的 `buildSourceRecord`（经 `src/host/stores/source.js` 原子写；P4a 只有 store，没有路由） |
+
+
 ## 4. 一个工具
 
 1. 工具模块导出 `create<X>Tool(deps)` 并导出 `export const X_TOOL_NAME = 'xxx'`。

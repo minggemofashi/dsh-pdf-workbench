@@ -11,7 +11,7 @@
  * The fixtures are written by the stores themselves, so this test also freezes
  * the on-disk shape: a field rename or a version bump fails here first.
  */
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -41,6 +41,7 @@ import {
   upsertProduct,
 } from '../src/host/stores/products.js'
 import { STORES, STORE_IDS } from '../src/host/stores/registry.js'
+import { readSource, sourceFile } from '../src/host/stores/source.js'
 
 let checks = 0
 let failures = 0
@@ -405,6 +406,17 @@ same('removing an unknown product is a no-op', await removeProduct(productsLibra
 same('an id for another chapter removes nothing', await removeProduct(productsLibrary, '数学分析', 'c01', '数学分析|c02|第一章 笔记'), false)
 ok('a product can be removed by id', await removeProduct(productsLibrary, '数学分析', 'c01', '数学分析|c01|第一章 笔记'))
 same('the removed product is gone', (await readProductRecords(productsLibrary, '数学分析', 'c01')).products['第一章 笔记'], undefined)
+
+/* ------------------------------------------------------------------- source -- */
+// P4a: one chapter's parsed structure lives beside the library (never under
+// `cache/`, which is wiped wholesale) and a damaged file reads as `null`.
+const sourceLibrary = join(root, 'source-library')
+same('the source file lives under .pdfdesk/source', sourceFile(sourceLibrary, '数学分析', 'c01'),
+  join(sourceLibrary, '.pdfdesk', 'source', '数学分析', 'c01.json'))
+same('a missing source record reads as null', await readSource(sourceLibrary, '数学分析', 'c01'), null)
+await mkdir(join(sourceLibrary, '.pdfdesk', 'source', '数学分析'), { recursive: true })
+await writeFile(join(sourceLibrary, '.pdfdesk', 'source', '数学分析', 'c01.json'), '{"format":1,"sections":', 'utf8')
+same('a damaged source record reads as null', await readSource(sourceLibrary, '数学分析', 'c01'), null)
 
 await rm(root, { recursive: true, force: true })
 

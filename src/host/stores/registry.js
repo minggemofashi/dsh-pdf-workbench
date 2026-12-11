@@ -31,6 +31,7 @@ export const STORES = /** @type {StoreEntry[]} */ ([
   { id: 'attachments', module: './attachments.js', scope: 'library', format: 'files under .pdfdesk/attachments/<书>/<章>/ (name + size rules, no version field)' },
   { id: 'annotations', module: './annotations.js', scope: 'library', format: 'format 1: { book, code, pages: { <page>: { marks, masks } }, updatedAt }' },
   { id: 'products', module: './products.js', scope: 'library', format: 'format 2: { book, code, products: { <stem>: { id, stem, book, code, files: [{ name, kind }], source: { sessionId, mode }, createdAt, updatedAt, title } } } }; format 1 rows are adapted on read' },
+  { id: 'source', module: './source.js', scope: 'library', format: 'format 1: { book, code, provider, pdf, quality, sections: [ { id, number, title, page, order } ], theorems: [ { id, kind, number, title, page, pageEnd, statement, proofId } ], proofs: [ { id, theoremId, steps: [ { n, page, text } ] } ], figures, tables, updatedAt }' },
 ])
 
 /** The store ids, for a quick membership check. */

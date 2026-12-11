@@ -1,0 +1,1021 @@
+/**
+ * One chapter's addressable structure: its sections, the theorem-like
+ * statements inside them, the proofs, and the steps a proof is made of.
+ *
+ * P4 v1 works off the chapter **text** the caller already has — the native
+ * `text.md` layer, or a finished OCR sidecar whose quality verdict is usable —
+ * and turns it into ids a citation can point at. This module is a pure function
+ * over that text: it never opens a file, never starts OCR and never spawns
+ * PyMuPDF. A chapter with no usable text yields an empty, degraded record
+ * instead of throwing, because "this chapter has no addressable structure" is
+ * an answer, not an error.
+ *
+ * Ids are derived from the text alone (numbers plus the section they sit in),
+ * so parsing the same chapter twice gives the same id list:
+ *
+ *   section      `s-<number>`             unnumbered: `s-p<page>-<i>`
+ *   theorem      `thm-<kind>-<number>`    unnumbered: `<kind>-s<section>-n<i>`
+ *   proof        `proof-<theoremId>`      unattached: `proof-p<page>-<n>`
+ *   step         `step-<theoremId>-<n>`
+ *   figure/table `fig-p<page>-<i>` / `tbl-p<page>-<i>` (v1 keeps these empty)
+ *
+ * Real books restart numbering per section (`例 1` in §2.1, again in §2.3), so
+ * the first occurrence keeps the bare id and a later collision gets the
+ * section appended (`thm-ex-1-s2.3`). Allocation is a single deterministic pass
+ * in document order; nothing is globally renumbered.
+ *
+ * @module dsh-pdf-workbench/chapter-source
+ */
+
+/** On-disk schema version of a source record. */
+export const SOURCE_FORMAT = 1
+
+/** Record shape version, bumped when a field changes meaning. */
+export const SOURCE_VERSION = 1
+
+/** Every `kind` a theorem-like item may carry. */
+export const THEOREM_KINDS = ['thm', 'def', 'lem', 'cor', 'prop', 'ex', 'ax', 'exr']
+
+/** Longest statement kept: a chapter is context, not a database. */
+export const MAX_STATEMENT = 4000
+
+/** Most steps one proof may keep. */
+export const MAX_PROOF_STEPS = 400
+
+/** Longest accepted title. */
+const MAX_TITLE = 160
+
+/** A page marker: what `chapter-text.js` and `ocr.js` both write. */
+const PAGE_MARKER = /^#{1,3}\s*第\s*(\d+)\s*页\s*$/u
+
+/** The extractor's marker for a page it could not read. */
+const SCAN_MARKER = /^[（(]\s*本页无文本[^）)]*[）)]$/u
+
+/** Private-use glyphs: a font whose ToUnicode table is broken. */
+const PRIVATE_USE = /[\uE000-\uF8FF]/gu
+
+/** Replacement characters: text that was decoded but not understood. */
+const REPLACEMENT = /\uFFFD/gu
+
+/** A Markdown heading, with its level. */
+const HEADING = /^(#{1,6})\s*(.*)$/u
+
+/** `§2.1 环的零因子和单位` (the `§` may or may not be inside a heading). */
+const SECTION_SIGN = /^§\s*(\d+(?:\.\d+)*)\s*[.．]?\s*(.*)$/u
+
+/** `## 2.1 环的零因子和单位`: a numbered section written as a heading. */
+const NUMBERED_SECTION = /^(\d+(?:\.\d+)+)\s*[.．、]?\s+(\S.*)$/u
+
+/** Chinese theorem-like labels. `例如` never matches because `如` is not a delimiter. */
+const CN_LABEL = /^(定理|命题|引理|推论|定义|例|习题|公理)(?=[\s\d（(:：]|$)/u
+
+/** English theorem-like labels; OCR sometimes lowercases them. */
+const EN_LABEL = /^(theorem|proposition|lemma|corollary|definition|example|exercise|problem|axiom|claim)(?=[\s\d(（:：.]|$)/iu
+
+/** Label → stored kind. `命题`/`Proposition` are theorem-like (P4 v1 contract). */
+const LABEL_KINDS = {
+  定理: 'thm',
+  命题: 'thm',
+  引理: 'lem',
+  推论: 'cor',
+  定义: 'def',
+  例: 'ex',
+  习题: 'exr',
+  公理: 'ax',
+  theorem: 'thm',
+  proposition: 'thm',
+  lemma: 'lem',
+  corollary: 'cor',
+  definition: 'def',
+  example: 'ex',
+  exercise: 'exr',
+  problem: 'exr',
+  axiom: 'ax',
+  claim: 'thm',
+}
+
+/** The number after a label: `2.3.5`, `1'`, `Proposition 1.`. */
+const NUMBER_PREFIX = /^([0-9]+(?:[.．][0-9]+)*)([′'’″"“”*]*)[.．、)）]?\s*(.*)$/u
+
+/** `证明` / `Proof`, with an optional colon or period. */
+const PROOF_LABEL = /^(证明|proof)(?=[\s:：.]|$)/iu
+
+/** A proof the book does not print (`证明留给读者`). */
+const PROOF_OMITTED = /^(?:留给|略|从略|留作|此处略|不证)/u
+
+/** The English spelling of an omitted proof. */
+const PROOF_OMITTED_EN = /^(?:is\s+)?(?:omitted|left|straightforward|similar|clear)\b/iu
+
+/** A proof-ending mark. */
+const END_MARKER = /(?:□|■|∎|◻|证毕[。.]?)\s*$/u
+
+/** A line that is nothing but a proof-ending mark. */
+const END_ONLY = /^(?:□|■|∎|◻|证毕[。.]?)$/u
+
+/** `(i) 任取 …`: a parenthesised step marker, with its text on the same line. */
+const PAREN_STEP = /^[(（]\s*(?:\d{1,3}|[ivxIVX]{1,5}|[a-zA-Z])\s*[)）]\s*(\S.*)$/u
+
+/** `第一步：令 …` / `第 2 步 …`. */
+const CN_STEP = /^第\s*[一二三四五六七八九十百零〇\d]{1,3}\s*步\s*[，,：:、.]?\s*(.*)$/u
+
+/** `Step 1: Then …`. */
+const EN_STEP = /^step\s+\d{1,3}\s*[:：.、]?\s*(.*)$/iu
+
+/** A numbered item inside an exercise block: `1. 验证公式`, `11*. 设 …`. */
+const EXERCISE_ITEM = /^(\d{1,2})\s*([*]?)\s*[.、)）](?!\d)\s*(\S.*)$/u
+
+/** A heading or divider that is not content. */
+const DIVIDER = /^(?:[-*_]{3,}|\$\$)$/u
+
+/**
+ * Whether a line could be a running header: short, plain, and not structure.
+ * @param {string} text - the trimmed line.
+ * @returns {boolean} true when the line may repeat at the top of a page.
+ */
+function isHeaderCandidate(text) {
+  if (text === '' || text.length > 40) return false
+  if (/^[#§$*]/u.test(text)) return false
+  if (CN_LABEL.test(text) || EN_LABEL.test(text) || PROOF_LABEL.test(text)) return false
+  if (PAREN_STEP.test(text) || CN_STEP.test(text) || EN_STEP.test(text)) return false
+  return true
+}
+
+/**
+ * Whether a page-top line is a running header, a page number, or the book title.
+ * @param {string} text - the trimmed line.
+ * @param {Set<string>} repeated - lines seen at the top of at least two pages.
+ * @returns {boolean} true when the line is output furniture, not prose.
+ */
+function isNoiseLine(text, repeated) {
+  if (text === '') return false
+  if (PAGE_MARKER.test(text)) return true
+  if (/^\d{1,4}$/u.test(text)) return true
+  if (/^第\s*\d+\s*页$/u.test(text) || /^page\s+\d+$/iu.test(text)) return true
+  if (repeated.has(text)) return true
+  if (text.length <= 40 && /^\d{1,4}\s+\S/u.test(text)) return true
+  return false
+}
+
+/**
+ * Visible characters: page markers and scan markers count as nothing.
+ * @param {string} text - the chapter text.
+ * @returns {number} the character count.
+ */
+function visibleChars(text) {
+  let total = 0
+  for (const line of String(text).split(/\r?\n/u)) {
+    const trimmed = line.trim()
+    if (trimmed === '' || PAGE_MARKER.test(trimmed) || SCAN_MARKER.test(trimmed)) continue
+    for (const char of trimmed) if (!/\s/u.test(char)) total += 1
+  }
+  return total
+}
+
+/**
+ * Whether the text lost its glyphs: broken fonts and undecodable bytes.
+ * @param {string} text - the chapter text.
+ * @param {number} visible - the visible character count.
+ * @returns {boolean} true when labels cannot be trusted.
+ */
+function detectLabelLoss(text, visible) {
+  if (visible === 0) return false
+  const privateUse = (text.match(PRIVATE_USE) ?? []).length
+  const broken = (text.match(REPLACEMENT) ?? []).length
+  return privateUse / visible > 0.005 || broken / visible > 0.02
+}
+
+/**
+ * Split the chapter into pages. Text before the first marker belongs to the
+ * first marked page, so an extractor that prints a preamble cannot invent one.
+ * @param {string} text - the chapter text.
+ * @returns {{ pages: { n: number, lines: string[] }[], marked: boolean }} pages.
+ */
+function splitPages(text) {
+  const lines = String(text).split(/\r?\n/u)
+  const pages = []
+  let pending = []
+  let current = null
+  let marked = false
+  for (const line of lines) {
+    const match = PAGE_MARKER.exec(line.trim())
+    if (match !== null) {
+      marked = true
+      const n = Number(match[1])
+      const existing = pages.find(page => page.n === n)
+      if (existing === undefined) {
+        current = { n, lines: pending }
+        pages.push(current)
+      } else {
+        existing.lines.push(...pending)
+        current = existing
+      }
+      pending = []
+      continue
+    }
+    if (current === null) {
+      pending.push(line)
+      continue
+    }
+    current.lines.push(line)
+  }
+  if (!marked) return { pages: [{ n: 1, lines }], marked: false }
+  if (pending.length > 0 && pages.length > 0) pages[0].lines.unshift(...pending)
+  return { pages, marked }
+}
+
+/**
+ * Flatten the pages into lines and mark the running furniture at the top of
+ * each one. Only the first four non-empty lines of a page are candidates: a
+ * repeated sentence inside the body is prose, not a header.
+ * @param {{ n: number, lines: string[] }[]} pages - the split pages.
+ * @param {boolean} marked - whether the input had page markers at all.
+ * @returns {{ text: string, page: number, noise: boolean }[]} the lines.
+ */
+function buildLines(pages, marked) {
+  const tops = new Map()
+  if (marked) {
+    for (const page of pages) {
+      let seen = 0
+      const counted = new Set()
+      for (const line of page.lines) {
+        const text = line.trim()
+        if (text === '') continue
+        seen += 1
+        if (seen > 4) break
+        if (!isHeaderCandidate(text) || counted.has(text)) continue
+        counted.add(text)
+        tops.set(text, (tops.get(text) ?? 0) + 1)
+      }
+    }
+  }
+  const repeated = new Set()
+  for (const [text, count] of tops) if (count >= 2) repeated.add(text)
+
+  const lines = []
+  for (const page of pages) {
+    let seen = 0
+    for (const line of page.lines) {
+      const text = line.trim()
+      const top = text !== '' && seen < 4
+      if (text !== '') seen += 1
+      const noise = marked && top && isNoiseLine(text, repeated)
+      lines.push({ text, page: page.n, noise })
+    }
+  }
+  return lines
+}
+
+/**
+ * Drop Markdown decoration around a label line.
+ * @param {string} line - the raw line.
+ * @returns {string} the line without leading hashes, emphasis, or quotes.
+ */
+function stripDecoration(line) {
+  return String(line).replace(/^[\s#*_>]+/u, '').replace(/\s+$/u, '')
+}
+
+/**
+ * Keep a title one line and bounded.
+ * @param {string} value - proposed title.
+ * @returns {string} the trimmed title.
+ */
+function cleanTitle(value) {
+  return String(value)
+    .replace(/^[\s#*_]+/u, '')
+    .replace(/[\s#*_：:，,。.]+$/u, '')
+    .slice(0, MAX_TITLE)
+    .trim()
+}
+
+/**
+ * Match a theorem-like label line.
+ * @param {string} line - the (heading-stripped) line.
+ * @returns {{ label: string, kind: string, number: string, body: string } | null} the label.
+ */
+function matchLabel(line) {
+  const text = stripDecoration(line)
+  if (text === '') return null
+  let label = ''
+  let consumed = 0
+  const chinese = CN_LABEL.exec(text)
+  if (chinese !== null) {
+    label = chinese[1]
+    consumed = chinese[0].length
+  } else {
+    const english = EN_LABEL.exec(text)
+    if (english === null) return null
+    label = english[1].toLowerCase()
+    consumed = english[0].length
+  }
+  const kind = LABEL_KINDS[label]
+  if (kind === undefined) return null
+  const rest = text.slice(consumed).replace(/^[\s:：]+/u, '')
+  const number = NUMBER_PREFIX.exec(rest)
+  if (number === null) return { label, kind, number: '', body: rest }
+  return {
+    label,
+    kind,
+    number: `${number[1]}${number[2]}`,
+    body: number[3].trim(),
+  }
+}
+
+/**
+ * Match a `证明` / `Proof` line, including the "proof omitted" spelling.
+ * @param {string} line - the raw line.
+ * @returns {{ body: string, omitted: boolean } | null} the proof line.
+ */
+function matchProof(line) {
+  const text = stripDecoration(line)
+  const match = PROOF_LABEL.exec(text)
+  if (match === null) return null
+  const body = text.slice(match[0].length).replace(/^[\s:：.]+/u, '')
+  const omitted = match[1].toLowerCase() === 'proof'
+    ? PROOF_OMITTED_EN.test(body)
+    : PROOF_OMITTED.test(body)
+  return { body, omitted }
+}
+
+/**
+ * Whether a parenthesised group is a title, not a step marker: `(环同态基本
+ *定理)` is a title, `(i)` and `(1)` are not.
+ * @param {string} inner - the text inside the parentheses.
+ * @returns {boolean} true when it can be shown as this item's title.
+ */
+function isTitleGroup(inner) {
+  if (inner === '') return false
+  if (/^[ivxIVX\d]+$/u.test(inner)) return false
+  if (/[。；;，,]$/u.test(inner)) return false
+  return /[\u4E00-\u9FFF A-Za-z]/u.test(inner)
+}
+
+/**
+ * Split `<title>` off the front of a body when it is parenthesised.
+ * @param {string} body - the text after label and number.
+ * @returns {{ title: string, body: string }} the title and the remaining body.
+ */
+function splitTitle(body) {
+  const match = /^[（(]\s*([^（()）]{1,40})\s*[)）]\s*(.*)$/u.exec(body)
+  if (match === null) return { title: '', body }
+  const inner = cleanTitle(match[1])
+  if (!isTitleGroup(inner)) return { title: '', body }
+  return { title: inner, body: match[2].trim() }
+}
+
+/**
+ * A number as it may appear inside an id: dots kept, primes spelled out, other
+ * punctuation dropped. `1'` → `1p`, `2.3.5` → `2.3.5`.
+ * @param {string} value - the printed number.
+ * @returns {string} the id fragment, or '' when there is no usable number.
+ */
+function idNumber(value) {
+  if (typeof value !== 'string') return ''
+  return value
+    .trim()
+    .replace(/[．]/gu, '.')
+    .replace(/[′’']/gu, 'p')
+    .replace(/[″“”"]/gu, 'pp')
+    .replace(/[*]/gu, 'x')
+    .replace(/[^0-9A-Za-z.]/gu, '')
+    .replace(/^\.+|\.+$/gu, '')
+}
+
+/**
+ * A step marker on one line, if the line starts with one and carries text.
+ * A lone `(1)` is an equation number, not a step, so it is ignored.
+ * @param {string} text - the trimmed line.
+ * @returns {string | null} the step text, or null.
+ */
+function stepText(text) {
+  const paren = PAREN_STEP.exec(text)
+  if (paren !== null) return paren[1].trim()
+  const chinese = CN_STEP.exec(text)
+  if (chinese !== null) {
+    const body = chinese[1].trim()
+    return body === '' ? text : body
+  }
+  const english = EN_STEP.exec(text)
+  if (english !== null) {
+    const body = english[1].trim()
+    return body === '' ? text : body
+  }
+  return null
+}
+
+/**
+ * Claim an id, suffixing a counter on a collision. Deterministic: ids are
+ * allocated in document order, so two parses of the same text agree.
+ * @param {Set<string>} used - ids already taken.
+ * @param {string} base - the wanted id.
+ * @returns {string} a free id.
+ */
+function claimId(used, base) {
+  if (!used.has(base)) {
+    used.add(base)
+    return base
+  }
+  let index = 2
+  while (used.has(`${base}-${index}`)) index += 1
+  const id = `${base}-${index}`
+  used.add(id)
+  return id
+}
+
+/**
+ * A fresh parse state.
+ * @returns {object} the mutable state one chapter is built in.
+ */
+function createState(labelLoss) {
+  return {
+    labelLoss,
+    sections: [],
+    theorems: [],
+    proofs: [],
+    figures: [],
+    tables: [],
+    used: new Set(),
+    theoremKeys: new Set(),
+    proofCounts: new Map(),
+    unnumbered: new Map(),
+    unnumberedSections: new Map(),
+    warnings: [],
+    truncated: false,
+    stepsCapped: false,
+    section: null,
+    openTheorem: null,
+    lastTheorem: null,
+    proof: null,
+    exerciseMode: false,
+    titleTaken: false,
+    unattachedProofs: 0,
+  }
+}
+
+/**
+ * Record a diagnostic once.
+ * @param {object} state - the parse state.
+ * @param {string} warning - the message.
+ * @returns {void}
+ */
+function warn(state, warning) {
+  if (!state.warnings.includes(warning)) state.warnings.push(warning)
+}
+
+/**
+ * End the open statement.
+ * @param {object} state - the parse state.
+ * @returns {void}
+ */
+function closeTheorem(state) {
+  if (state.openTheorem === null) return
+  state.openTheorem.statement = state.openTheorem.statement.trim()
+  state.openTheorem = null
+}
+
+/**
+ * End the open proof.
+ * @param {object} state - the parse state.
+ * @returns {void}
+ */
+function closeProof(state) {
+  state.proof = null
+}
+
+/**
+ * Append one line to the open statement.
+ * @param {object} state - the parse state.
+ * @param {string} text - the line.
+ * @param {number} page - its page.
+ * @returns {void}
+ */
+function appendStatement(state, text, page) {
+  const theorem = state.openTheorem
+  if (theorem === null || text === '') return
+  if (theorem.statement.length >= MAX_STATEMENT) {
+    state.truncated = true
+    return
+  }
+  const joined = theorem.statement === '' ? text : `${theorem.statement}\n${text}`
+  if (joined.length > MAX_STATEMENT) {
+    theorem.statement = `${joined.slice(0, MAX_STATEMENT - 1)}…`
+    theorem.pageEnd = page
+    state.truncated = true
+    return
+  }
+  theorem.statement = joined
+  theorem.pageEnd = page
+}
+
+/**
+ * The id of one theorem-like item.
+ * @param {object} state - the parse state.
+ * @param {string} kind - the stored kind.
+ * @param {string} number - the printed number.
+ * @param {number} page - the page the label sits on.
+ * @returns {string} the id.
+ */
+function allocateTheoremId(state, kind, number, page) {
+  const digits = idNumber(number)
+  const sectionNumber = state.section === null ? '' : idNumber(state.section.number)
+  if (digits === '') {
+    const region = sectionNumber === '' ? `p${page}` : `s${sectionNumber}`
+    const key = `${kind}|${region}`
+    const count = (state.unnumbered.get(key) ?? 0) + 1
+    state.unnumbered.set(key, count)
+    return claimId(state.used, `${kind}-${region}-n${count}`)
+  }
+  const base = `thm-${kind}-${digits}`
+  if (!state.used.has(base)) {
+    state.used.add(base)
+    return base
+  }
+  // A number that restarts per section (`例 1`) is disambiguated by its section,
+  // or by its page when it sits outside one.
+  const region = sectionNumber === '' ? `p${page}` : `s${sectionNumber}`
+  return claimId(state.used, `${base}-${region}`)
+}
+
+/**
+ * Start a section.
+ * @param {object} state - the parse state.
+ * @param {string} number - the printed number, '' when unnumbered.
+ * @param {string} title - the title.
+ * @param {number} page - the page.
+ * @returns {void}
+ */
+function startSection(state, number, title, page) {
+  closeProof(state)
+  closeTheorem(state)
+  state.exerciseMode = false
+  state.lastTheorem = null
+  const cleanNumber = String(number).replace(/[.．]+$/u, '')
+  let id
+  if (cleanNumber !== '') {
+    id = claimId(state.used, `s-${cleanNumber}`)
+  } else {
+    const count = (state.unnumberedSections.get(page) ?? 0) + 1
+    state.unnumberedSections.set(page, count)
+    id = claimId(state.used, `s-p${page}-${count}`)
+  }
+  const section = { id, number: cleanNumber, title, page, order: state.sections.length }
+  state.sections.push(section)
+  state.section = section
+}
+
+/**
+ * The identity one numbered item shares with a later back-reference to it:
+ * `推论 2.2.2 …` after the corollary itself is a mention, not a second item.
+ * @param {object} state - the parse state.
+ * @param {string} kind - the stored kind.
+ * @param {string} number - the printed number.
+ * @returns {string} the duplicate-detection key.
+ */
+function theoremKey(state, kind, number) {
+  const sectionNumber = state.section === null ? '' : idNumber(state.section.number)
+  return `${kind}|${idNumber(number)}|${sectionNumber}`
+}
+
+/**
+ * Start one theorem-like statement.
+ * @param {object} state - the parse state.
+ * @param {{ kind: string, number: string, body: string }} label - the parsed label.
+ * @param {number} page - the page.
+ * @param {boolean} [keepExercise] - true when the item is part of an exercise list.
+ * @returns {object} the new theorem.
+ */
+function startTheorem(state, label, page, keepExercise = false) {
+  closeProof(state)
+  closeTheorem(state)
+  if (!keepExercise) state.exerciseMode = false
+  if (label.number !== '') state.theoremKeys.add(theoremKey(state, label.kind, label.number))
+  const title = splitTitle(label.body)
+  const theorem = {
+    id: allocateTheoremId(state, label.kind, label.number, page),
+    kind: label.kind,
+    number: label.number,
+    title: title.title,
+    page,
+    pageEnd: page,
+    statement: '',
+    proofId: '',
+  }
+  state.theorems.push(theorem)
+  state.openTheorem = theorem
+  state.lastTheorem = theorem
+  if (title.body !== '') appendStatement(state, title.body, page)
+  return theorem
+}
+
+/**
+ * Start a proof and attach it to the latest theorem when that theorem has no
+ * proof yet. A second `证明` (an unread page between two proofs, say) stays
+ * unattached instead of claiming a theorem it cannot be proved to belong to.
+ * @param {object} state - the parse state.
+ * @param {string} body - the text after the label.
+ * @param {number} page - the page.
+ * @returns {void}
+ */
+function startProof(state, body, page) {
+  closeTheorem(state)
+  closeProof(state)
+  const theorem = state.lastTheorem !== null && state.lastTheorem.proofId === ''
+    ? state.lastTheorem
+    : null
+  let id
+  if (theorem !== null) {
+    id = claimId(state.used, `proof-${theorem.id}`)
+    theorem.proofId = id
+  } else {
+    state.unattachedProofs += 1
+    id = claimId(state.used, `proof-p${page}-n${state.unattachedProofs}`)
+  }
+  const proof = { id, theoremId: theorem === null ? '' : theorem.id, steps: [] }
+  state.proofs.push(proof)
+  state.proof = proof
+  if (body !== '' && stepText(body) !== null) addStep(state, body, page)
+}
+
+/**
+ * Add one step to the open proof when the line starts with a step marker.
+ * @param {object} state - the parse state.
+ * @param {string} text - the line.
+ * @param {number} page - its page.
+ * @returns {boolean} true when the line was a step (kept or capped).
+ */
+function addStep(state, text, page) {
+  const proof = state.proof
+  if (proof === null) return false
+  const body = stepText(text)
+  if (body === null) return false
+  if (proof.steps.length >= MAX_PROOF_STEPS) {
+    state.stepsCapped = true
+    return true
+  }
+  proof.steps.push({ n: proof.steps.length + 1, page, text: body })
+  return true
+}
+
+/**
+ * Start an exercise block (`习题二`); its numbered items become `exr` items.
+ * @param {object} state - the parse state.
+ * @returns {void}
+ */
+function startExerciseBlock(state) {
+  closeProof(state)
+  closeTheorem(state)
+  state.exerciseMode = true
+  state.lastTheorem = null
+}
+
+/**
+ * Recognise a label under a broken font: 1-3 odd glyphs or a short word in
+ * front of a dotted number, or a bare dotted number at the start of a line.
+ * Only consulted when the text already looks glyph-lossy, so ordinary prose
+ * never enters here.
+ * @param {string} line - the trimmed line.
+ * @returns {{ kind: string, number: string, body: string } | null} the label.
+ */
+function matchGarbledLabel(line) {
+  const text = stripDecoration(line)
+  const lead = /^([^\d\s]{1,3})[\s\u3000]*(\d+(?:[.．]\d+){1,3})[.．、]?\s+(\S.*)$/u.exec(text)
+  if (lead !== null) {
+    const prefix = lead[1]
+    const odd = /[\uE000-\uF8FF\uFFFD]/u.test(prefix) || /^[A-Za-z]{1,3}$/u.test(prefix)
+    if (!odd) return null
+    return { kind: 'thm', number: lead[2].replace(/[．]/gu, '.'), body: lead[3] }
+  }
+  const bare = /^(\d+(?:[.．]\d+){2,3})[.．、]?\s+(\S.*)$/u.exec(text)
+  if (bare !== null) return { kind: 'thm', number: bare[1].replace(/[．]/gu, '.'), body: bare[2] }
+  return null
+}
+
+/**
+ * Fold one line into the structure.
+ * @param {object} state - the parse state.
+ * @param {string} raw - the trimmed line.
+ * @param {number} page - its page.
+ * @returns {void}
+ */
+function parseLine(state, raw, page) {
+  if (raw === '' || DIVIDER.test(raw)) return
+  const heading = HEADING.exec(raw)
+  const text = heading === null ? raw : heading[2].trim()
+  if (text === '') return
+
+  // 1. A section: `§x.y` with or without a heading marker, or `## x.y title`.
+  const section = SECTION_SIGN.exec(text)
+  if (section !== null) {
+    startSection(state, section[1], cleanTitle(section[2]), page)
+    return
+  }
+  if (heading !== null) {
+    const numbered = NUMBERED_SECTION.exec(text)
+    if (numbered !== null && matchLabel(text) === null) {
+      startSection(state, numbered[1], cleanTitle(numbered[2]), page)
+      return
+    }
+  }
+
+  // 2. A proof. Inside an exercise list `证明 …` is item text, not a proof.
+  const proof = matchProof(raw)
+  if (proof !== null) {
+    if (state.exerciseMode) {
+      appendStatement(state, text, page)
+      return
+    }
+    if (proof.omitted) {
+      appendStatement(state, text, page)
+      return
+    }
+    startProof(state, proof.body, page)
+    return
+  }
+
+  // 3. A theorem-like label, which also covers `习题 2.1 设 …`.
+  const label = matchLabel(text)
+  if (label !== null) {
+    if (label.label === '习题' && label.body === '') {
+      startExerciseBlock(state)
+      return
+    }
+    // A numbered item repeated inside the same section is a back-reference
+    // (`推论 2.2.2 告诉我们 …`), not a second statement. Re-numbering per
+    // section lives in a different section, so `例 1` still becomes a new item.
+    if (label.number !== '' && state.theoremKeys.has(theoremKey(state, label.kind, label.number))) {
+      appendStatement(state, text, page)
+      return
+    }
+    startTheorem(state, label, page)
+    return
+  }
+
+  // 4. A glyph-lossy label: the number is what survives a broken font.
+  if (state.labelLoss) {
+    const garbled = matchGarbledLabel(raw)
+    if (garbled !== null) {
+      startTheorem(state, garbled, page)
+      return
+    }
+  }
+
+  // 5. A heading that is not a section: an exercise block, or the chapter title.
+  if (/^习题/u.test(text)) {
+    startExerciseBlock(state)
+    return
+  }
+  if (heading !== null) {
+    closeProof(state)
+    closeTheorem(state)
+    state.exerciseMode = false
+    state.lastTheorem = null
+    if (!state.titleTaken) {
+      state.titleTaken = true
+      startSection(state, '', cleanTitle(text), page)
+    }
+    return
+  }
+
+  // 6. A numbered item inside an exercise block.
+  if (state.exerciseMode) {
+    const item = EXERCISE_ITEM.exec(raw)
+    if (item !== null) {
+      startTheorem(state, { kind: 'exr', number: `${item[1]}${item[2]}`, body: item[3].trim() }, page, true)
+      return
+    }
+    appendStatement(state, text, page)
+    return
+  }
+
+  // 7. A proof body: only marked steps are addressable in v1.
+  if (state.proof !== null) {
+    if (END_ONLY.test(raw)) {
+      closeProof(state)
+      return
+    }
+    addStep(state, raw, page)
+    if (END_MARKER.test(raw)) closeProof(state)
+    return
+  }
+
+  // 8. A statement line. A trailing `□` is a proof mark, not prose.
+  if (state.openTheorem !== null) {
+    const line = raw.replace(END_MARKER, '').trim()
+    if (line !== '') appendStatement(state, line, page)
+  }
+}
+
+/**
+ * Walk every line and build the structure.
+ * @param {{ text: string, page: number, noise: boolean }[]} lines - the chapter lines.
+ * @param {{ labelLoss: boolean }} options - parse facts.
+ * @returns {object} the parse state.
+ */
+function parseLines(lines, options) {
+  const state = createState(options.labelLoss)
+  for (const entry of lines) {
+    if (entry.noise) continue
+    const text = entry.text.trim()
+    if (text === '' || SCAN_MARKER.test(text)) continue
+    parseLine(state, text, entry.page)
+  }
+  closeProof(state)
+  closeTheorem(state)
+  return state
+}
+
+/**
+ * Count the pages the extractor could not read.
+ * @param {{ lines: string[] }[]} pages - the split pages.
+ * @returns {number} how many pages carry a scan marker.
+ */
+function countScanPages(pages) {
+  let count = 0
+  for (const page of pages) {
+    if (page.lines.some(line => SCAN_MARKER.test(line.trim()))) count += 1
+  }
+  return count
+}
+
+/**
+ * The parse result for a chapter with no usable text.
+ * @param {string} provider - `text` or `ocr`.
+ * @param {number} pages - page count.
+ * @param {number} chars - visible characters.
+ * @param {boolean} labelLoss - whether glyphs were lost.
+ * @param {{ labelLoss: boolean, warnings: string[] }} extras - glyph facts.
+ * @returns {object} the degraded result.
+ */
+function emptyResult(provider, pages, chars, labelLoss, warnings) {
+  return {
+    provider,
+    pages,
+    chars,
+    sections: [],
+    theorems: [],
+    proofs: [],
+    figures: [],
+    tables: [],
+    labelLoss,
+    warnings,
+  }
+}
+
+/**
+ * Parse one chapter's text into its addressable structure. Pure: no file, no
+ * clock, no randomness; an unusable input yields a degraded result, never a
+ * throw.
+ * @param {{ text?: string, provider?: 'text' | 'ocr', quality?: 'ok' | 'low' }} input - the chapter text and what produced it.
+ * @returns {{ provider: string, pages: number, chars: number, sections: object[],
+ *   theorems: object[], proofs: object[], figures: object[], tables: object[],
+ *   labelLoss: boolean, warnings: string[] }} the structure.
+ */
+export function parseChapterSource(input) {
+  const source = input !== null && typeof input === 'object' ? input : {}
+  const text = typeof source.text === 'string' ? source.text : ''
+  const provider = source.provider === 'ocr' ? 'ocr' : 'text'
+  const verdict = source.quality === 'low' ? 'low' : 'ok'
+  const chars = visibleChars(text)
+  const labelLoss = detectLabelLoss(text, chars)
+
+  if (chars === 0) {
+    return emptyResult(provider, 0, 0, labelLoss, ['no-text'])
+  }
+
+  const split = splitPages(text)
+  const pages = split.pages.length
+  if (provider === 'ocr' && verdict === 'low') {
+    // OCR that came back with a low-quality verdict is not a source at all:
+    // enumerating broken labels would be worse than saying so.
+    return emptyResult(provider, pages, chars, labelLoss, ['ocr-low-quality'])
+  }
+
+  const state = parseLines(buildLines(split.pages, split.marked), { labelLoss })
+  const warnings = []
+  const push = value => {
+    if (!warnings.includes(value)) warnings.push(value)
+  }
+  if (!split.marked) push('no-page-markers')
+  if (verdict === 'low') push('quality-low')
+  if (labelLoss) push('label-loss')
+  const scans = countScanPages(split.pages)
+  if (scans > 0 && scans < pages) push(`scan-pages:${scans}`)
+  for (const warning of state.warnings) push(warning)
+  if (state.truncated) push('statement-truncated')
+  if (state.stepsCapped) push('steps-capped')
+
+  return {
+    provider,
+    pages,
+    chars,
+    sections: state.sections,
+    theorems: state.theorems,
+    proofs: state.proofs,
+    figures: state.figures,
+    tables: state.tables,
+    labelLoss,
+    warnings,
+  }
+}
+
+/**
+ * One PDF identity, or null when the caller has none.
+ * @param {unknown} value - `{ size, mtimeMs, pages }`.
+ * @returns {{ size: number, mtimeMs: number, pages: number } | null} the identity.
+ */
+function readPdf(value) {
+  if (value === null || typeof value !== 'object') return null
+  const size = Number(value.size)
+  const mtimeMs = Number(value.mtimeMs)
+  const pages = Math.round(Number(value.pages))
+  if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null
+  return { size, mtimeMs, pages: Number.isFinite(pages) && pages > 0 ? pages : 0 }
+}
+
+/**
+ * Build the on-disk record for one chapter. This is the schema the `source`
+ * store writes; `format` and `version` are stamped here, never by a caller.
+ * @param {{ book?: string, code?: string, text?: string, provider?: 'text' | 'ocr',
+ *   quality?: 'ok' | 'low', pdf?: { size: number, mtimeMs: number, pages: number } | null }} input - the chapter.
+ * @returns {object} the source record.
+ */
+export function buildSourceRecord(input) {
+  const source = input !== null && typeof input === 'object' ? input : {}
+  const parsed = parseChapterSource(source)
+  return {
+    format: SOURCE_FORMAT,
+    version: SOURCE_VERSION,
+    book: typeof source.book === 'string' ? source.book : '',
+    code: typeof source.code === 'string' ? source.code : '',
+    provider: parsed.provider,
+    pdf: readPdf(source.pdf),
+    quality: {
+      chars: parsed.chars,
+      pageCount: parsed.pages,
+      provider: parsed.provider,
+      labelLoss: parsed.labelLoss,
+      warnings: parsed.warnings,
+    },
+    sections: parsed.sections,
+    theorems: parsed.theorems,
+    proofs: parsed.proofs,
+    figures: parsed.figures,
+    tables: parsed.tables,
+    updatedAt: Date.now(),
+  }
+}
+
+/**
+ * The id of a page-level figure or table placeholder, `fig-p<page>-<i>`.
+ * P4a stores no figures or tables — v1 never guesses one from text — but the
+ * id rule is fixed here so P4b can fill the two lists without inventing a new
+ * scheme.
+ * @param {'fig' | 'tbl'} prefix - the row family.
+ * @param {number} page - the page the row sits on.
+ * @param {number} index - the 1-based position on that page.
+ * @returns {string} the id, or '' when the inputs are unusable.
+ */
+export function placeholderId(prefix, page, index) {
+  const family = prefix === 'tbl' ? 'tbl' : 'fig'
+  const n = Math.round(Number(page))
+  const i = Math.round(Number(index))
+  if (!Number.isFinite(n) || n < 1 || !Number.isFinite(i) || i < 1) return ''
+  return `${family}-p${n}-${i}`
+}
+
+/**
+ * The id of one proof step. A proof that could not be attached to a theorem
+ * falls back to its own id, so the id stays unique and stable.
+ * @param {object | string} proof - a proof record, or a theorem id.
+ * @param {number} n - the 1-based step number.
+ * @returns {string} the step id, or '' when there is no base id.
+ */
+export function stepId(proof, n) {
+  const base = typeof proof === 'string'
+    ? proof
+    : proof !== null && typeof proof === 'object'
+      ? (proof.theoremId !== '' ? proof.theoremId : proof.id)
+      : ''
+  if (typeof base !== 'string' || base === '') return ''
+  return `step-${base}-${n}`
+}
+
+/**
+ * Every id in one record, grouped by kind. Two parses of the same chapter must
+ * return the same lists, which is what `test/chapter-source.test.mjs` freezes.
+ * @param {object} record - a source record.
+ * @returns {{ sections: string[], theorems: string[], proofs: string[], steps: string[],
+ *   figures: string[], tables: string[] }} the ids.
+ */
+export function sourceIds(record) {
+  const value = record !== null && typeof record === 'object' ? record : {}
+  const list = key => (Array.isArray(value[key]) ? value[key] : [])
+  const proofs = list('proofs')
+  return {
+    sections: list('sections').map(item => item.id),
+    theorems: list('theorems').map(item => item.id),
+    proofs: proofs.map(item => item.id),
+    steps: proofs.flatMap(proof => (Array.isArray(proof.steps) ? proof.steps : []).map(step => stepId(proof, step.n))),
+    figures: list('figures').map(item => item.id),
+    tables: list('tables').map(item => item.id),
+  }
+}
