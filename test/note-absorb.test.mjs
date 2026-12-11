@@ -411,9 +411,18 @@ async function postNotebook(harness, body) {
   ok('a qa block with only dropped fields is a 400 bad-card',
     emptyBlock.statusCode === 400 && emptyBlock.json.error.code === 'bad-card', emptyBlock.json)
 
-  const invalidAction = await postNotebook(harness, { action: 'hide', book: 'book1', code: 'c01', address: 's-1.1' })
-  ok('only add-block/upsert are exposed', invalidAction.statusCode === 400
-    && invalidAction.json.error.code === 'invalid-action', invalidAction.json)
+  // N3 pinned "only add-block/upsert"; N5 deliberately adds the three pruning
+  // verbs (hide / restore / review) but still refuses purge/delete.
+  const hide = await postNotebook(harness, { action: 'hide', book: 'book1', code: 'c01', address: 's-1.1' })
+  const review = await postNotebook(harness, { action: 'review', book: 'book1', code: 'c01', address: 's-1.1', result: 'pass' })
+  const restore = await postNotebook(harness, { action: 'restore', book: 'book1', code: 'c01', address: 's-1.1' })
+  const purge = await postNotebook(harness, { action: 'purge', book: 'book1', code: 'c01', address: 's-1.1' })
+  const remove = await postNotebook(harness, { action: 'delete', book: 'book1', code: 'c01', address: 's-1.1' })
+  ok('notebook 只暴露 add-block/upsert/hide/restore/review（无 purge）',
+    hide.statusCode === 200 && review.statusCode === 200 && restore.statusCode === 200
+    && purge.statusCode === 400 && purge.json.error.code === 'invalid-action'
+    && remove.statusCode === 400 && remove.json.error.code === 'invalid-action',
+    { hide: hide.json, review: review.json, restore: restore.json, purge: purge.json, remove: remove.json })
 
   const upsert = await postNotebook(harness, { action: 'upsert', book: 'book1', code: 'c01', card: ANSWER_CARD })
   const created = upsert.json?.notebook?.cards?.find(item => item.address === 's-1.1')

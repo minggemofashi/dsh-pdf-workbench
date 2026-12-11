@@ -713,7 +713,13 @@ export function addBlock(notebook, handle, input, now) {
 }
 
 /**
- * Hide one card from the 精品 view.
+ * Hide one card from the 精品 view and schedule its first silent review.
+ *
+ * Pruning is a downgrade, never a removal: `deletedAt` is left exactly as it
+ * was (a tombstone stays a tombstone), and the card is due one day from now at
+ * the first step of the 1/3/7/30 ladder. Hiding an already-scheduled card is a
+ * no-op, so the schedule is not repeatedly restarted by redundant writes; a
+ * card hidden before this schedule existed is picked up once.
  * @param {object} notebook - the notebook.
  * @param {string} handle - card id or address.
  * @param {number} [now] - action time.
@@ -724,13 +730,25 @@ export function hideCard(notebook, handle, now) {
   const index = locateCard(notebook, handle)
   if (index < 0) return notebook
   const card = cardsOf(notebook)[index]
-  if (card.hidden === true) return notebook
+  if (card.hidden === true) {
+    const dueAt = isRecord(card.review) ? stampOf(card.review.dueAt) : 0
+    if (dueAt > 0) return notebook
+  }
   const at = nowOf(now)
-  return withCard(notebook, index, { ...card, hidden: true }, { cardId: card.id, at, action: 'hide' }, at)
+  const review = { dueAt: at + DAY_MS, lastAt: null, intervalDays: 1, streak: 0 }
+  return withCard(
+    notebook,
+    index,
+    { ...card, hidden: true, review },
+    { cardId: card.id, at, action: 'hide' },
+    at,
+  )
 }
 
 /**
  * Un-hide and un-delete one card (the explicit way back from a tombstone).
+ * The review schedule is cleared with the tombstone: a restored card is visible
+ * in both views again, so it must not keep coming back in the pruning queue.
  * @param {object} notebook - the notebook.
  * @param {string} handle - card id or address.
  * @param {number} [now] - action time.
@@ -746,7 +764,7 @@ export function restoreCard(notebook, handle, now) {
   return withCard(
     notebook,
     index,
-    { ...card, hidden: false, deletedAt: null },
+    { ...card, hidden: false, deletedAt: null, review: blankReview() },
     { cardId: card.id, at, action: 'restore' },
     at,
   )
@@ -789,27 +807,68 @@ export function projectNotebook(notebook, options = {}) {
 }
 
 /**
- * Schedule the next review of one card: 1 → 3 → 7 → 30 days, then 30.
+ * Record one review of a card and schedule the next one.
+ *
+ * The N5 call is `advanceReview(notebook, handle, { result }, now)`:
+ *   pass → streak + 1, interval `nextReviewDays(streak)` (1 → 3 → 7 → 30),
+ *   fail → streak 0, one day again.
+ * Spike scheduling is deliberately not an acceptance test: a fail only resets
+ * the ladder, a pass only moves it, and neither restores the tombstone. The
+ * older positional form `advanceReview(notebook, handle, now)` keeps its
+ * pre-N5 behaviour (first interval 1 day) for existing callers and tests.
  * @param {object} notebook - the notebook.
  * @param {string} handle - card id or address.
- * @param {number} [now] - review time.
- * @returns {object} the new notebook (the same one when the card is missing).
+ * @param {{ result?: 'pass' | 'fail' } | number} [options] - review result, or the legacy timestamp.
+ * @param {number} [now] - review time (result form only).
+ * @returns {object} the new notebook (the same one when the card is missing or the result is unusable).
  */
-export function advanceReview(notebook, handle, now) {
+export function advanceReview(notebook, handle, options, now) {
   if (!isRecord(notebook)) return notebook
   const index = locateCard(notebook, handle)
   if (index < 0) return notebook
-  const at = nowOf(now)
+  const modern = isRecord(options)
+  if (modern && options.result !== 'pass' && options.result !== 'fail') return notebook
+  const at = nowOf(modern ? now : options)
   const card = cardsOf(notebook)[index]
-  const previous = isRecord(card.review) ? card.review : blankReview()
-  const intervalDays = nextReviewDays(previous.streak)
-  const review = {
-    dueAt: at + intervalDays * DAY_MS,
-    lastAt: at,
-    intervalDays,
-    streak: countOf(previous.streak) + 1,
+  const previous = sanitizeReview(card.review)
+  let review
+  if (!modern) {
+    const intervalDays = nextReviewDays(previous.streak)
+    review = {
+      dueAt: at + intervalDays * DAY_MS,
+      lastAt: at,
+      intervalDays,
+      streak: countOf(previous.streak) + 1,
+    }
+  } else if (options.result === 'fail') {
+    review = { dueAt: at + DAY_MS, lastAt: at, intervalDays: 1, streak: 0 }
+  } else {
+    const streak = countOf(previous.streak) + 1
+    const intervalDays = nextReviewDays(streak)
+    review = { dueAt: at + intervalDays * DAY_MS, lastAt: at, intervalDays, streak }
   }
   return withCard(notebook, index, { ...card, review }, null, at)
+}
+
+/**
+ * The cards due for a silent pruning review now, earliest first.
+ *
+ * Only hidden cards with no tombstone qualify: a deleted card is not reviewed,
+ * and a visible card belongs to `dueCards` instead. `restoreCard` is the way
+ * out, so 30-day completion never removes the card.
+ * @param {object} notebook - the notebook.
+ * @param {number} [now] - the moment to compare against.
+ * @returns {object[]} the due, pruned cards.
+ */
+export function duePruned(notebook, now) {
+  const at = nowOf(now)
+  return cardsOf(notebook)
+    .filter(card => {
+      if (card.hidden !== true || card.deletedAt != null) return false
+      const dueAt = isRecord(card.review) ? stampOf(card.review.dueAt) : 0
+      return dueAt > 0 && dueAt <= at
+    })
+    .sort((left, right) => left.review.dueAt - right.review.dueAt || (left.id < right.id ? -1 : 1))
 }
 
 /**

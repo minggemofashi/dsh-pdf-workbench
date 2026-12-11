@@ -2541,6 +2541,15 @@
 - 风险/未覆盖：absorb 与 generate 一样会把 `manifest.branches.guide` 指向归档后的任务分支（既有行为）；真实模型 token/时延未测；双击竞态理论可重复 add-block（按钮 phase 已禁用）；旧会话无围栏无按钮；未真机/深色截图。
 - **CHANGELOG 草稿**：答疑回答后新增「收入笔记」：本章已有卡片时直接插入，否则征得同意后用一次笔记会话整理收入；回答中的 `pdfdesk-card` 协议围栏不再显示。
 
+## T-20261211-24 · N5：剪枝 tombstone + 复查 1/3/7/30（永不物理删除）
+
+- 用户可感知：笔记新增「复习」：剪枝卡片按 1/3/7/30 天无提示抽查（只显示地址/页码，先回想再看答案），记得推进、不记得重置，可随时恢复；**30 天通过也只保持隐藏，不删除卡片**；精品隐藏、全程仍保留并标「已剪枝」。
+- 入口：`src/host/stores/notebook.js`（`hideCard` 排 1 天、`advanceReview({result})`、`duePruned`、`restoreCard` 清 review；无 purge/物理删）；`src/host/routes/notes.js`（`POST /pdfdesk/notebook` 新增 hide/restore/review、`GET …&due=1` 返回 `due`）；新 `src/client/features/notes/review.js`（`NotesReviewButton/Panel/ReviewCard`，只显示地址/页码、查看答案后才显示内容、记得/不记得/恢复）；`notes/view.js` 复习入口；`locale.js` +16 键 ×2。
+- 契约：无新路由（`/pdfdesk/notebook` 已存在；routes 120、endpoints 99 不变）；notebook `format/schema` 不变；`purge/delete` 仍不暴露；locale zh **1590** / en **1588**；snapshot 已 `--write`。
+- 验证：`notebook-prune` **57**、`notes-review` **69**、`notebook` 138、`stores` 127、`note-html` 33、`note-view` 58、`note-task` 61、`note-projection` 89、`note-cards` 157、`note-preview` 25、`note-absorb` 56、全部 chat-* 绿；全套 **106 个 test 105 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,132,433 B（2082.5 KB）**，`client-build` 16 → 0；arch compare 0。
+- 风险/未覆盖：每章多一次 `notebook?due=1` 探测；复习一次只显示最早一张；旧 hidden 无 review 的卡下次 hide 补排期；不物理删、不新增存储键；未真机手测。
+- **CHANGELOG 草稿**：笔记新增「复习」：剪枝卡片按 1/3/7/30 天抽查，只显示地址和页码；记得推进、不记得重置，可恢复；通过 30 天仍只隐藏不删除。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -17,7 +17,7 @@ import { chapterConcepts, markConcepts, sessionConcepts } from '../stores/concep
 import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { listJournalDays, readJournal, writeJournal } from '../stores/journal.js'
-import { addBlock, cardOf, readNotebook, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardOf, duePruned, hideCard, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readQuestions, writeQuestions } from '../stores/questions.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
@@ -490,8 +490,10 @@ export function createNoteRoutes(context) {
       // N3: the chapter notebook the answer card is saved into. GET reads it
       // (missing file is an empty notebook, never a 404); POST only applies the
       // two client verbs — append a block to an existing card, or create/merge
-      // one card — with the N0 schema as the validator. Pruning/review belong
-      // to N5 and are deliberately not exposed here.
+      // one card — with the N0 schema as the validator. N5 adds the pruning
+      // verbs (hide / restore / review) and `due=1`, which also returns the
+      // pruned cards whose silent review is due. There is deliberately no
+      // delete/purge verb: a tombstone stays a tombstone.
     {
       path: `${PREFIX}/notebook`,
       async handler(request, response, url) {
@@ -504,7 +506,13 @@ export function createNoteRoutes(context) {
           }
           try {
             const library = await activeLibrary()
-            sendJson(response, 200, { ok: true, notebook: await readNotebook(library, match.book.id, match.chapter.code) })
+            const notebook = await readNotebook(library, match.book.id, match.chapter.code)
+            const payload = { ok: true, notebook }
+            // The review queue is the same notebook filtered by duePruned; the
+            // full notebook still travels so the client can show the card and
+            // keep one shape for both reads.
+            if (url.searchParams.get('due') === '1') payload.due = duePruned(notebook, Date.now())
+            sendJson(response, 200, payload)
           } catch (error) {
             fail(response, 500, 'notebook-failed', String(error && error.message ? error.message : error))
           }
@@ -519,8 +527,8 @@ export function createNoteRoutes(context) {
         if (body === undefined) return
         const record = body !== null && typeof body === 'object' ? body : {}
         const action = String(record.action ?? '')
-        if (action !== 'add-block' && action !== 'upsert') {
-          fail(response, 400, 'invalid-action', '这个接口只接受 add-block 或 upsert')
+        if (action !== 'add-block' && action !== 'upsert' && action !== 'hide' && action !== 'restore' && action !== 'review') {
+          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore 或 review')
           return
         }
         const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
@@ -534,6 +542,32 @@ export function createNoteRoutes(context) {
             readNotebook(library, match.book.id, match.chapter.code),
             readSource(library, match.book.id, match.chapter.code),
           ])
+          // N5 pruning verbs only touch a card the notebook already has: an
+          // address that exists merely in the source is not a card yet, so
+          // there is nothing to hide, restore or review.
+          if (action === 'hide' || action === 'restore' || action === 'review') {
+            const address = String(record.address ?? '')
+            const target = cardOf(notebook, address)
+            if (target === null) {
+              fail(response, 400, 'no-card', '这张卡还没有收入笔记')
+              return
+            }
+            if (action === 'review' && record.result !== 'pass' && record.result !== 'fail') {
+              fail(response, 400, 'invalid-result', 'review 需要 result: pass 或 fail')
+              return
+            }
+            const at = Date.now()
+            const next = action === 'hide'
+              ? hideCard(notebook, target.address, at)
+              : action === 'restore'
+                ? restoreCard(notebook, target.address, at)
+                : advanceReview(notebook, target.address, { result: record.result }, at)
+            sendJson(response, 200, {
+              ok: true,
+              notebook: await writeNotebook(library, match.book.id, match.chapter.code, next),
+            })
+            return
+          }
           // A chapter P4b has not touched yet has no stored source record. The
           // address space is still derivable from its text, and a card must be
           // validatable before the reader opens the chapter in the new reader;
