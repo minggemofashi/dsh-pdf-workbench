@@ -1,0 +1,215 @@
+/**
+ * T-20261211-05: the chat chrome renovation (boss 2026-12-11 08:1x–08:3x).
+ *
+ *   node test/chat-chrome.test.mjs
+ *
+ * Four user-visible decisions are pinned here, all server-side:
+ *   1. the model chip is a button + self-drawn menu (no native <select> popup),
+ *      with the catalogue rows and the selected-row rule;
+ *   2. the status bar moved below the textarea, onto the composer's bottom line,
+ *      beside the create verbs (另起 included there);
+ *   3. the message list is a bordered `.md-chat-log` region whose lower hairline
+ *      is a drag handle; the clamp is a pure function and nothing is persisted;
+ *   4. the assistant avatar is the vendored 128×128 PNG, served with the new
+ *      `image/png` vendor type; the user avatar stays a plain circle.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/chat-chrome
+ */
+import { readFileSync } from 'node:fs'
+
+import {
+  ChatAvatar,
+  ChatPane,
+  chatLogBounds,
+  chatLogDragHeight,
+  chatModelMenuRows,
+  chatModelOptions,
+} from '../src/client/features/chat/pane.js'
+import { en, zh } from '../src/client/shared/locale.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
+const paneText = source('features/chat/pane.js')
+const themeText = source('app/theme.js')
+const pdfText = readFileSync(new URL('../src/host/routes/pdf.js', import.meta.url), 'utf8')
+
+/* ------------------------------------------- 1. model rows / menu state -- */
+const followOnly = chatModelOptions(null)
+ok('no catalogue still leaves exactly the follow row',
+  followOnly.length === 1 && followOnly[0].value === 'follow', followOnly)
+ok('the follow label reuses the existing settings key',
+  followOnly[0].label === 'settingsAiFollow', followOnly[0])
+
+const catalog = {
+  providers: [
+    { id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model One' }, { id: '', name: 'gap' }] },
+    { id: 'p2', models: [{ id: 'm2' }, { name: 'no id' }] },
+    null,
+  ],
+}
+const options = chatModelOptions(catalog)
+ok('the catalogue becomes follow + provider/model rows, malformed rows skipped',
+  options.length === 3 && options.map(option => option.value).join(',') === 'follow,p1|m1,p2|m2', options)
+ok('one row is labelled "provider / model"',
+  options[1].label === 'Provider One / Model One', options[1])
+ok('a missing name falls back to the id',
+  options[2].label === 'p2 / m2', options[2])
+ok('a junk catalogue degrades to the follow row instead of throwing',
+  chatModelOptions({ providers: 'nope' }).length === 1)
+
+const rows = chatModelMenuRows(options, 'p1|m1')
+ok('the menu marks the current pinned row', rows.filter(row => row.selected).length === 1
+  && rows[1].selected === true, rows)
+ok('the menu marks follow when the value is follow',
+  chatModelMenuRows(options, 'follow')[0].selected === true)
+ok('a value outside the catalogue marks nothing',
+  chatModelMenuRows(options, 'gone|away').every(row => row.selected === false))
+ok('menu rows are a copy: the options are left untouched',
+  options.every(option => option.selected === undefined))
+
+/* --------------------------------------------- 2. message-region clamp -- */
+ok('a drag below the minimum stops at 80px', chatLogBounds(600, 10) === 80, chatLogBounds(600, 10))
+ok('a drag above the maximum stops at containerHeight - 140',
+  chatLogBounds(600, 9999) === 460, chatLogBounds(600, 9999))
+ok('a drag inside the range keeps the wanted height', chatLogBounds(600, 300) === 300)
+ok('a fractional drag height is rounded', chatLogBounds(600, 300.6) === 301)
+ok('a non-finite wanted height falls back to the maximum', chatLogBounds(600, Number.NaN) === 460)
+ok('a pane shorter than the minimums still leaves the minimum',
+  chatLogBounds(150, 300) === 80 && chatLogBounds(0, 200) === 80,
+  [chatLogBounds(150, 300), chatLogBounds(0, 200)])
+// boss 2026-12-11 08:2x: the region's height follows the bottom hairline, so
+// dragging it down grows the messages and dragging it up shrinks them.
+ok('dragging the bottom hairline down grows the message region',
+  chatLogDragHeight(300, 400, 460) === 360, chatLogDragHeight(300, 400, 460))
+ok('dragging the bottom hairline up shrinks the message region',
+  chatLogDragHeight(300, 400, 340) === 240, chatLogDragHeight(300, 400, 340))
+
+/* ---------------------------------------------------- 3. assistant mark -- */
+let renderToStaticMarkup = null
+try {
+  ({ renderToStaticMarkup } = await import('react-dom/server'))
+} catch {
+  console.log('SKIP  react-dom/server is not installed; the render checks are skipped')
+}
+if (renderToStaticMarkup !== null) {
+  const { createElement } = await import('react')
+  const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
+  const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
+  ok('the assistant avatar is an image at the vendored path',
+    avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"'), avatar)
+  ok('the assistant avatar is a 20px round cover image',
+    avatar.includes('width:20px') && avatar.includes('height:20px')
+    && avatar.includes('border-radius:50%') && avatar.includes('object-fit:cover')
+    && avatar.includes('display:block'), avatar)
+  ok('the assistant image stays decorative but titled',
+    avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
+    && avatar.includes('alt=""'), avatar)
+  ok('the user avatar is still the plain secondary-colour circle',
+    userAvatar.startsWith('<span') && !userAvatar.includes('<img')
+    && userAvatar.includes('aria-hidden="true"') && userAvatar.includes('title="chatRoleUser"')
+    && userAvatar.includes('background:var(--pdf-text-sub)'), userAvatar)
+
+  /* ------------------------------------------------- 4. pane first paint -- */
+  const originalWindow = globalThis.window
+  globalThis.window = {}
+  try {
+    const html = renderToStaticMarkup(createElement(ChatPane, {
+      bookId: 'book-1',
+      code: 'c01',
+      title: '第一章',
+      bookTitle: '代数学基础',
+      products: [],
+    }))
+    ok('the chat pane still renders with nothing configured',
+      html.includes('class="md-chat-pane"'), html.slice(0, 200))
+    ok('the model chip is a button, never a native select',
+      /<div class="md-chat-model-wrap"><button[^>]*aria-label="chatModel"/u.test(html)
+      && !/<select[^>]*aria-label="chatModel"/u.test(html), html.slice(0, 1200))
+    ok('with no catalogue the model chip is disabled and reads 模型…',
+      /<button[^>]*aria-label="chatModel"[^>]*disabled=""/u.test(html)
+      && html.includes('md-chat-chip-value') && html.includes('chatModel…'), html.slice(0, 1400))
+    ok('the message list is wrapped in one .md-chat-log region',
+      /<div class="md-chat-log"[^>]*><ul/u.test(html), html.slice(0, 600))
+    ok('the message region carries a top and a bottom hairline',
+      /class="md-chat-log"[^>]*border-top:1px solid var\(--pdf-border\);border-bottom:1px solid var\(--pdf-border\)/u.test(html),
+      html.slice(0, 1200))
+    ok('the lower hairline carries the resize hot zone',
+      /class="md-chat-log-resize"[^>]*cursor:row-resize[^>]*touch-action:none/u.test(html)
+      || /class="md-chat-log-resize"[^>]*touch-action:none[^>]*cursor:row-resize/u.test(html),
+      html.slice(0, 1600))
+    ok('the handle comes after the scrolling list, inside the region',
+      html.indexOf('</ul>') < html.lastIndexOf('md-chat-log-resize'),
+      [html.indexOf('</ul>'), html.lastIndexOf('md-chat-log-resize')])
+    ok('the status bar now sits after the textarea and after the message region',
+      html.indexOf('</textarea>') < html.indexOf('md-chat-status')
+      && html.indexOf('md-chat-log') < html.indexOf('md-chat-status'),
+      [html.indexOf('</textarea>'), html.indexOf('md-chat-log'), html.indexOf('md-chat-status')])
+    ok('the status bar keeps its three blocks and the four labels',
+      html.includes('data-block="steps"') && html.includes('data-block="tokens"')
+      && html.includes('data-block="context"') && html.includes('chatStatusSteps')
+      && html.includes('chatStatusTokens') && html.includes('chatStatusCache')
+      && html.includes('chatStatusContext'), html.slice(0, 1400))
+    ok('the mode picker is still above the textarea and the bottom line',
+      html.indexOf('aria-label="chatChooseMode"') < html.indexOf('<textarea')
+      && html.indexOf('<textarea') < html.indexOf('md-chat-status'),
+      [html.indexOf('aria-label="chatChooseMode"'), html.indexOf('<textarea')])
+    ok('另起 and the workspace chip are not offered before they apply',
+      !html.includes('chatNewSession') && !html.includes('chatChooseWorkspace'), html.slice(0, 900))
+  } finally {
+    globalThis.window = originalWindow
+  }
+}
+
+/* ------------------------------------------- 5. source / asset guards -- */
+ok('the composer tool row keeps the mode picker and both chips, not 另起',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip\)/u.test(paneText)
+  && !/const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}newSessionButton\)/u.test(paneText))
+ok('the composer bottom line carries the status bar and 另起',
+  /h\('div', \{ style: BOTTOM_BAR_STYLE \},[\s\S]{0,300}BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,300}newSessionButton,/u.test(paneText)
+  && /chatLog,\s*composer,\s*sessionPanel\)/u.test(paneText))
+ok('the drag captures the pointer, freezes text selection and restores it',
+  paneText.includes('setPointerCapture(event.pointerId)')
+  && paneText.includes("document.body.style.userSelect = 'none'")
+  && paneText.includes('restoreBodyUserSelect(drag)'), paneText.slice(0, 200))
+ok('the drag only updates local height state', /setLogHeight\(chatLogBounds\(/u.test(paneText))
+ok('the model chip block contains no native select and no storage write',
+  !/h\('select'/u.test(paneText.slice(paneText.indexOf('function ChatModelChip'), paneText.indexOf('function ChatPane(')))
+  && !/localStorage|sessionStorage|writeAiChoice|readAiChoice/u.test(paneText))
+ok('the pane asks only for locale keys both dictionaries already carry',
+  (() => {
+    const keys = [...new Set([...paneText.matchAll(/format\('([A-Za-z0-9_.]+)'/gu)].map(match => match[1]))]
+    const missing = keys.filter(key => typeof zh[key] !== 'string' || typeof en[key] !== 'string')
+    return missing.length === 0
+  })())
+ok('the model menu and its selected row are styled with the sheet tokens',
+  themeText.includes('.md-chat-model-menu {') && themeText.includes(".md-chat-model-option[aria-selected='true']")
+  && themeText.includes('.md-chat-log-resize:hover'))
+ok('the vendor route maps the chat PNG to image/png',
+  pdfText.includes("if (/^chat\\/[A-Za-z0-9._-]+\\.png$/.test(name)) return 'image/png'"))
+const image = readFileSync(new URL('../vendor/chat/assistant.png', import.meta.url))
+ok('the assistant picture is a real PNG',
+  image.length > 0 && image[0] === 0x89 && image[1] === 0x50 && image[2] === 0x4e && image[3] === 0x47, image.length)
+ok('the assistant picture is 128x128',
+  image.readUInt32BE(16) === 128 && image.readUInt32BE(20) === 128,
+  [image.readUInt32BE(16), image.readUInt32BE(20)])
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`CHAT CHROME FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('chat chrome ok')

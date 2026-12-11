@@ -64,6 +64,32 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       return PANE_TAB_INFO
     }
 
+    // A group popover narrower than this no longer fits its buttons in a
+    // 300–420px column; the clamp moves it left instead.
+    const MIN_GROUP_POPOVER_WIDTH = 180
+
+    /**
+     * Inline placement for the group popover: its left edge sits on the pressed
+     * box, its width follows the content, and both stay inside the top row. The
+     * row is the popover's containing block (`position: relative`), so the
+     * numbers are always relative to the pane — never to `window.innerWidth`.
+     * @param {{ left: number, width: number, rowWidth: number } | null} anchor - box measured on the press, or null before one.
+     * @returns {object | undefined} the inline style that overrides the row-spanning base rule.
+     */
+    function groupPopoverStyle(anchor) {
+      if (anchor === null) return undefined
+      const rowWidth = Math.max(0, anchor.rowWidth)
+      const minWidth = Math.max(MIN_GROUP_POPOVER_WIDTH, Math.min(anchor.width, rowWidth))
+      const left = Math.max(0, Math.min(anchor.left, rowWidth - minWidth))
+      return {
+        left: `${left}px`,
+        right: 'auto',
+        top: 'calc(100% + 4px)',
+        width: 'auto',
+        maxWidth: `${Math.max(0, rowWidth - left - 4)}px`,
+      }
+    }
+
     /**
      * One chapter in the right column: the same document the workbench reader
      * shows, with the reader's page and reading mode, and the page's freehand
@@ -236,6 +262,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // box is open at a time, and it closes on a second press, an outside
       // press, Escape, or when the whole bar is hidden.
       const [openGroup, setOpenGroup] = useState(null)
+      // Where the pressed box sits in the top row, measured on the press: the
+      // popover opens under that box (boss 2026-12-11 08:2x), not as a strip
+      // across the whole row. `rowWidth` keeps it inside a narrow split pane.
+      const [groupAnchor, setGroupAnchor] = useState(null)
       useEffect(() => {
         if (openGroup === null) return undefined
         const close = event => {
@@ -2165,10 +2195,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       const hideTools = toolsHidden
 
       // Word-style group boxes (T-20261210-32): the top row keeps the paging
-      // controls visible and folds the rest into four title buttons. The group
-      // contents open in ONE strip under the whole row, not under each box: a
-      // box wraps on narrow panes, and a per-box popover would then clip either
-      // left or right. The split pane and the right column are one component.
+      // controls visible and folds the rest into four title buttons. A group
+      // opens in ONE popover under the pressed box (boss 2026-12-11 08:2x), not
+      // as a strip across the row: the press measures the box against the row,
+      // and the inline style clamps that anchor inside the pane. The split pane
+      // and the right column are one component.
       const groupBox = key => h('div', {
         className: 'md-side-groupbox',
         'data-group': key,
@@ -2178,12 +2209,25 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           className: 'md-side-group-btn',
           'aria-haspopup': 'true',
           'aria-expanded': openGroup === key ? 'true' : 'false',
-          onClick: () => setOpenGroup(current => (current === key ? null : key)),
+          onClick: event => {
+            // The button's offsetParent is its group box, so measure the box
+            // against the row, which is the popover's containing block.
+            const box = event.currentTarget.closest('.md-side-groupbox')
+            const row = box === null ? null : box.closest('.md-side-row-top')
+            if (box !== null && row !== null) {
+              setGroupAnchor({
+                left: box.offsetLeft,
+                width: box.offsetWidth,
+                rowWidth: row.clientWidth,
+              })
+            }
+            setOpenGroup(current => (current === key ? null : key))
+          },
         }, format(key)),
       )
 
       // The controls each top-row box unfolds; the popover renders the matching
-      // array under the full row, so its width is the pane's, never the box's.
+      // array under the pressed box, so it shows only that group's controls.
       const readGroup = [
         h(KitButton, {
           type: 'button',
@@ -2442,12 +2486,14 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 disabled: target === null,
                 onClick: event => openSideMenu(event),
               }, '⋯'),
-            // ONE popover for the whole row, as its last child: the strip spans
-            // the pane, so a wrapped box can never push it off an edge.
+            // ONE popover, as the row's last child, opens under the box that
+            // was pressed: the inline style overrides the base rule's
+            // full-row left/right, so its width follows its content.
             openGroup === null
               ? null
               : h('div', {
                 className: 'md-side-popover',
+                style: groupPopoverStyle(groupAnchor),
                 role: 'group',
                 'aria-label': format(openGroup),
               }, ...(groupContent[openGroup] ?? [])),

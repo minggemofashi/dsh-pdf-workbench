@@ -25,6 +25,7 @@ import { request } from '../../shared/api.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { createPortal } from 'react-dom'
 import { chatContextQuery, useChatContext } from './context.js'
 import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
@@ -608,6 +609,67 @@ import { chatMessageNodes } from './message.js'
       return options
     }
 
+    /**
+     * The model menu's rows: every chip option tagged with whether it is the
+     * current one. Pure, so the "check mark on the chosen row" rule is testable
+     * without opening the portal.
+     * @param {Array<{ value: string, label: string }>} options - {@link chatModelOptions}.
+     * @param {string} current - the chip's value (`follow` or `provider|model`).
+     * @returns {Array<{ value: string, label: string, selected: boolean }>} the rows.
+     */
+    function chatModelMenuRows(options, current) {
+      const rows = Array.isArray(options) ? options : []
+      const value = typeof current === 'string' ? current : ''
+      return rows.map(option => ({
+        value: option.value,
+        label: option.label,
+        selected: option.value === value,
+      }))
+    }
+
+    /** The smallest message region a drag may leave on screen. */
+    const CHAT_LOG_MIN_HEIGHT = 80
+    /** The room the composer/gap keeps below the message region. */
+    const CHAT_LOG_MIN_COMPOSER = 140
+
+    /**
+     * Clamp one dragged message-region height (boss 2026-12-11 08:2x).
+     *
+     * The drag is ephemeral: it only changes a local state while the pointer is
+     * down and is never stored, so a pane that shrinks later keeps its old
+     * height until the next drag clamps again. A non-finite wanted height (or a
+     * zero-size container during the first paint) falls back to the maximum.
+     * @param {number} containerHeight - the chat pane's height.
+     * @param {number} wanted - the height the pointer asked for, in px.
+     * @returns {number} the clamped, integer height in px.
+     */
+    function chatLogBounds(containerHeight, wanted) {
+      const container = Number(containerHeight)
+      const max = Number.isFinite(container) && container > 0
+        ? Math.max(CHAT_LOG_MIN_HEIGHT, Math.round(container - CHAT_LOG_MIN_COMPOSER))
+        : CHAT_LOG_MIN_HEIGHT
+      const number = Number(wanted)
+      const target = Number.isFinite(number) ? number : max
+      return Math.max(CHAT_LOG_MIN_HEIGHT, Math.min(max, Math.round(target)))
+    }
+
+    /**
+     * The height a pointer move asks for. The region's bottom hairline is the
+     * handle: dragging it down grows the messages, dragging it up shrinks them.
+     * Pure, so the direction is pinned by a test instead of by geometry.
+     * @param {number} startHeight - the region height when the drag began.
+     * @param {number} startY - the pointer's clientY when the drag began.
+     * @param {number} currentY - the pointer's clientY now.
+     * @returns {number} the wanted height (still to be clamped by {@link chatLogBounds}).
+     */
+    function chatLogDragHeight(startHeight, startY, currentY) {
+      const base = Number(startHeight)
+      const from = Number(startY)
+      const to = Number(currentY)
+      if (!Number.isFinite(base) || !Number.isFinite(from) || !Number.isFinite(to)) return base
+      return base + (to - from)
+    }
+
     /* ------------------------------------------------------------- styles -- */
     // Inline only, with the same token names the rest of the pane chrome uses:
     // no new palette, no new stylesheet rules.
@@ -659,7 +721,14 @@ import { chatMessageNodes } from './message.js'
       borderRadius: '50%',
       flex: '0 0 auto',
     }
-    const AVATAR_ASSISTANT_STYLE = { ...AVATAR_STYLE, background: 'var(--pdf-accent)' }
+    // boss 2026-12-11 08:1x: the assistant keeps its round marker but paints the
+    // supplied picture inside it; the user stays a plain secondary-colour dot.
+    const ASSISTANT_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
+    const AVATAR_ASSISTANT_STYLE = {
+      ...AVATAR_STYLE,
+      display: 'block',
+      objectFit: 'cover',
+    }
     const AVATAR_USER_STYLE = { ...AVATAR_STYLE, background: 'var(--pdf-text-sub)' }
     const BUBBLE_STYLE = {
       maxWidth: '78%',
@@ -690,8 +759,36 @@ import { chatMessageNodes } from './message.js'
       whiteSpace: 'nowrap',
     }
     const ERROR_STYLE = { color: 'var(--pdf-danger)', fontSize: '12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
-    const COMPOSER_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px', flex: '0 0 auto' }
+    const COMPOSER_STYLE = { display: 'flex', flexDirection: 'column', gap: '8px', flex: '0 0 auto', marginTop: 'auto' }
     const INPUT_STYLE = { minHeight: '56px', resize: 'vertical', font: 'inherit', boxSizing: 'border-box' }
+    // boss 2026-12-11 08:2x: the message list is one region bounded by two
+    // hairlines. Only the lower one is a handle; it stays 1px visually but the
+    // invisible 8px band straddles the border so the pointer can find it.
+    const LOG_STYLE = {
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'column',
+      flex: '1 1 auto',
+      minHeight: 0,
+      boxSizing: 'border-box',
+      borderTop: '1px solid var(--pdf-border)',
+      borderBottom: '1px solid var(--pdf-border)',
+    }
+    const LOG_RESIZE_STYLE = {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: '-4px',
+      height: '8px',
+      zIndex: 1,
+      cursor: 'row-resize',
+      touchAction: 'none',
+    }
+    // The composer's bottom line: the status bar on the left, the create/stop
+    // verbs on the right. Both halves wrap instead of overflowing a narrow pane.
+    const BOTTOM_BAR_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
+    const BOTTOM_STATUS_STYLE = { flex: '1 1 220px', minWidth: 0 }
+    const BOTTOM_ACTIONS_STYLE = { display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }
 
     // 13px inline icons for the composer chips. `annotIcon` strokes with
     // currentColor, so the chip's token decides the colour.
@@ -700,17 +797,26 @@ import { chatMessageNodes } from './message.js'
     const PLUS_ICON = 'M12 5v14M5 12h14'
 
     /**
-     * One round, letterless role marker (20px): accent for the assistant,
-     * secondary text colour for the user. Pure markup, no image or font icon.
+     * One round, letterless role marker (20px): the supplied assistant picture
+     * for the model, secondary text colour for the user. The tag is chosen per
+     * role, so the user marker stays a real empty circle; both keep only an
+     * `aria-hidden`/`title` pair, never visible initials.
      * @param {{ role: string }} props - `user` or `assistant`.
-     * @returns {import('react').ReactElement} the circle.
+     * @returns {import('react').ReactElement} the circle or image.
      */
     function ChatAvatar(props) {
       const user = props.role === 'user'
-      return h('span', {
+      return h(user ? 'span' : 'img', {
         'aria-hidden': 'true',
         title: user ? format('chatRoleUser') : format('chatRoleAssistant'),
-        style: user ? AVATAR_USER_STYLE : AVATAR_ASSISTANT_STYLE,
+        ...(user
+          ? { style: AVATAR_USER_STYLE }
+          : {
+            src: ASSISTANT_AVATAR_SRC,
+            alt: '',
+            draggable: 'false',
+            style: AVATAR_ASSISTANT_STYLE,
+          }),
       })
     }
 
@@ -776,6 +882,130 @@ import { chatMessageNodes } from './message.js'
             })
             : props.children,
           streaming ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`) : null))
+    }
+
+    /**
+     * The model chip (C2b, rebuilt 2026-12-11 08:1x). A native <select> paints
+     * its popup with the OS palette, which turned white-on-light in dark mode
+     * and washed the light one out; this chip opens a self-drawn menu portaled
+     * to the reader (outside the pane's `overflow:hidden`) instead. The value
+     * still comes from the page (`pdfdesk:ai:session`); the chip only reports
+     * it and forwards a new pick through `onPick`, never touching storage.
+     * @param {{ options: Array<{ value: string, label: string }>, value: string, modelReady: boolean, onPick: Function }} props - the rows, current value, readiness and the page's writer.
+     * @returns {import('react').ReactElement} the chip and, while open, its menu.
+     */
+    function ChatModelChip(props) {
+      const [open, setOpen] = useState(false)
+      const [menuAt, setMenuAt] = useState(null)
+      const chipRef = useRef(null)
+      const options = Array.isArray(props.options) ? props.options : []
+      const value = typeof props.value === 'string' ? props.value : 'follow'
+      const modelReady = props.modelReady === true
+      // An open menu is a one-shot surface: pointerdown outside, Escape, any
+      // scroll and a window resize all put it away, and every listener is
+      // removed with the same effect that added it.
+      useEffect(() => {
+        if (!open) return undefined
+        const close = () => setOpen(false)
+        const onPointerDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function') {
+            if (target.closest('.md-chat-model-menu') !== null) return
+            const chip = chipRef.current
+            if (chip !== null && chip !== undefined && typeof chip.contains === 'function' && chip.contains(target)) return
+          }
+          close()
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          close()
+          const chip = chipRef.current
+          if (chip !== null && chip !== undefined && typeof chip.focus === 'function') chip.focus()
+        }
+        // A scroll inside the menu itself must not close it; anything else does.
+        const onScroll = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-chat-model-menu') !== null) return
+          close()
+        }
+        document.addEventListener('pointerdown', onPointerDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        document.addEventListener('scroll', onScroll, true)
+        window.addEventListener('resize', close)
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+          document.removeEventListener('scroll', onScroll, true)
+          window.removeEventListener('resize', close)
+        }
+      }, [open])
+      // Computed at render time, after the ref exists: the first click stores a
+      // position and re-renders, so the portal target is always the live reader.
+      const reader = chipRef.current === null || typeof chipRef.current.closest !== 'function'
+        ? null
+        : chipRef.current.closest('.md-reader')
+      const toggleMenu = () => {
+        if (!modelReady) return
+        if (open) {
+          setOpen(false)
+          return
+        }
+        const node = chipRef.current
+        const target = node === null || typeof node.closest !== 'function' ? null : node.closest('.md-reader')
+        if (node === null || target === null) return
+        const box = node.getBoundingClientRect()
+        const frame = target.getBoundingClientRect()
+        // Open upwards: the menu's bottom edge sits just above the chip, so its
+        // height never has to be known before it renders.
+        const maxLeft = Math.max(8, frame.width - 288)
+        setMenuAt({
+          bottom: Math.round(frame.bottom - box.top + 4),
+          left: Math.round(Math.max(8, Math.min(box.left - frame.left, maxLeft))),
+        })
+        setOpen(true)
+      }
+      const current = modelReady ? options.find(option => option.value === value) ?? null : null
+      const label = current === null ? `${format('chatModel')}…` : current.label
+      const rows = chatModelMenuRows(options, value)
+      const pick = option => {
+        setOpen(false)
+        if (typeof props.onPick === 'function') props.onPick(option.value)
+      }
+      const menu = open && menuAt !== null && reader !== null
+        ? createPortal(h('div', {
+          className: 'md-pane-menu md-chat-model-menu',
+          role: 'listbox',
+          'aria-label': format('chatModel'),
+          style: { top: 'auto', bottom: menuAt.bottom, left: menuAt.left, right: 'auto' },
+        }, rows.map(row => h('button', {
+          key: row.value,
+          type: 'button',
+          role: 'option',
+          className: 'md-chat-model-option',
+          'aria-selected': row.selected ? 'true' : 'false',
+          onClick: () => pick(row),
+        },
+          h('span', { className: 'md-chat-model-check', 'aria-hidden': 'true' }, row.selected ? '✓' : ''),
+          h('span', { style: { minWidth: 0, overflow: 'hidden', overflowWrap: 'anywhere' } }, row.label)))), reader)
+        : null
+      return h('div', { className: 'md-chat-model-wrap' },
+        h('button', {
+          ref: chipRef,
+          type: 'button',
+          className: 'md-chat-chip md-chat-chip-select',
+          title: format('chatModel'),
+          'aria-label': format('chatModel'),
+          'aria-haspopup': 'listbox',
+          'aria-expanded': open ? 'true' : 'false',
+          disabled: !modelReady,
+          onClick: toggleMenu,
+        },
+          annotIcon(MODEL_ICON, 13),
+          h('span', { className: 'md-chat-chip-value' }, label)),
+        menu)
     }
 
     /**
@@ -898,6 +1128,13 @@ import { chatMessageNodes } from './message.js'
       const [sending, setSending] = useState(false)
       const faceRef = useRef(null)
       const listRef = useRef(null)
+      // boss 2026-12-11 08:2x: the message list is one bordered region whose
+      // lower hairline is a drag handle. The height is a local, unsaved value:
+      // `null` means "the flex layout takes the room", a number pins the region
+      // until the next drag re-clamps it. Nothing is written to storage.
+      const logRef = useRef(null)
+      const dragRef = useRef(null)
+      const [logHeight, setLogHeight] = useState(null)
       const scrolls = useRef({})
       const mounted = useRef(true)
       const sendingRef = useRef(false)
@@ -938,6 +1175,17 @@ import { chatMessageNodes } from './message.js'
       useEffect(() => {
         mounted.current = true
         return () => { mounted.current = false }
+      }, [])
+
+      // A drag still on when the pane unmounts must not leave the whole
+      // document unselectable; the saved value is restored exactly once.
+      useEffect(() => () => {
+        const drag = dragRef.current
+        if (drag === null) return
+        dragRef.current = null
+        if (typeof document !== 'undefined' && document.body !== null && document.body !== undefined) {
+          document.body.style.userSelect = drag.userSelect
+        }
       }, [])
 
       // P3 W3: consume 开始聊天's chapter request once per nonce. The request
@@ -1094,6 +1342,73 @@ import { chatMessageNodes } from './message.js'
       const writeDraft = (mode, value) => {
         const key = chatKey
         setDrafts(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: value } }))
+      }
+
+      // boss 2026-12-11 08:2x: dragging the message region's lower hairline
+      // resizes it. Pointer capture keeps the moves even when the cursor leaves
+      // the 8px hot zone; the body selection is frozen only while the drag is
+      // live, and the height is clamped on every move. No storage, no resize
+      // observer: a shrunken pane re-clamps on the next drag.
+      const restoreBodyUserSelect = drag => {
+        if (drag === null || drag === undefined) return
+        if (typeof document !== 'undefined' && document.body !== null && document.body !== undefined) {
+          document.body.style.userSelect = drag.userSelect
+        }
+      }
+      const startLogDrag = event => {
+        if (event === null || event === undefined) return
+        if (event.pointerType === 'mouse' && event.button !== 0) return
+        const node = logRef.current
+        const container = node === null || node === undefined ? null : node.parentElement
+        if (node === null || container === null) return
+        event.preventDefault()
+        const box = node.getBoundingClientRect()
+        const frame = container.getBoundingClientRect()
+        // The pane's padding, header rows and the gaps above the region are
+        // already spent; the split only owns what is left below the region's
+        // top edge, minus one gap and the pane's bottom padding.
+        const above = Math.max(0, Math.round(box.top - frame.top))
+        const available = Math.max(CHAT_LOG_MIN_HEIGHT, Math.round(frame.height - above - 16))
+        const previous = typeof document !== 'undefined' && document.body !== null && document.body !== undefined
+          ? document.body.style.userSelect
+          : ''
+        dragRef.current = {
+          pointerId: event.pointerId,
+          startY: event.clientY,
+          startHeight: box.height,
+          containerHeight: available,
+          userSelect: previous,
+        }
+        if (typeof document !== 'undefined' && document.body !== null && document.body !== undefined) {
+          document.body.style.userSelect = 'none'
+        }
+        setLogHeight(chatLogBounds(available, box.height))
+        if (typeof event.currentTarget.setPointerCapture === 'function') {
+          try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* pointer already gone */ }
+        }
+      }
+      const moveLogDrag = event => {
+        const drag = dragRef.current
+        if (drag === null || event === null || event === undefined) return
+        if (event.pointerId !== drag.pointerId) return
+        setLogHeight(chatLogBounds(drag.containerHeight,
+          chatLogDragHeight(drag.startHeight, drag.startY, event.clientY)))
+      }
+      const endLogDrag = event => {
+        const drag = dragRef.current
+        if (drag === null) return
+        if (event !== null && event !== undefined && event.pointerId !== undefined
+          && event.pointerId !== drag.pointerId) return
+        dragRef.current = null
+        restoreBodyUserSelect(drag)
+        const target = event === null || event === undefined ? null : event.currentTarget
+        if (target !== null && target !== undefined && typeof target.releasePointerCapture === 'function') {
+          try {
+            if (typeof target.hasPointerCapture !== 'function' || target.hasPointerCapture(event.pointerId)) {
+              target.releasePointerCapture(event.pointerId)
+            }
+          } catch { /* capture already released */ }
+        }
       }
       // C4: picking a panel row switches the conversation to the row's chapter
       // first, then retains the session under that chapter's key. A chapter
@@ -1435,6 +1750,31 @@ import { chatMessageNodes } from './message.js'
               openLabel: format('artifactOpen'),
             }))))
 
+      // boss 2026-12-11 08:2x: the messages are one bordered region above the
+      // composer. Its top hairline separates it from the header rows; the
+      // bottom one is the drag handle that trades height with the composer.
+      const chatLog = h('div', {
+        className: 'md-chat-log',
+        ref: logRef,
+        'data-resized': logHeight === null ? 'false' : 'true',
+        style: logHeight === null
+          ? LOG_STYLE
+          : { ...LOG_STYLE, flex: '0 0 auto', height: `${logHeight}px` },
+      },
+        messageList,
+        h('div', {
+          className: 'md-chat-log-resize',
+          role: 'separator',
+          'aria-orientation': 'horizontal',
+          tabIndex: -1,
+          style: LOG_RESIZE_STYLE,
+          onPointerDown: startLogDrag,
+          onPointerMove: moveLogDrag,
+          onPointerUp: endLogDrag,
+          onPointerCancel: endLogDrag,
+          onLostPointerCapture: endLogDrag,
+        }))
+
       // While the prefix gate is on, the send/stop slot becomes one build
       // action: 新建前缀与 OCR (shared base only) / 新建<模式>会话 (this slot's
       // branch) / 重试 / 正在建立…. The textarea stays editable, so a draft
@@ -1460,8 +1800,8 @@ import { chatMessageNodes } from './message.js'
             ? format('chatPrefixSession', { mode: format(slotSpec.labelKey) })
             : format('chatPrefixCreate'))
 
-      // C2b: the composer's tool row also carries the session model chip, the
-      // workspace chip and 另起. The model choice is the page's
+      // C2b: the composer's tool row also carries the session model chip and
+      // the workspace chip. The model choice is the page's
       // (`pdfdesk:ai:session`); this chip only reports it and writes a new one,
       // and only the next base/branch is created with it — an open
       // conversation keeps the model it was created with.
@@ -1474,32 +1814,29 @@ import { chatMessageNodes } from './message.js'
       const modelValue = pinnedModel === null ? 'follow' : `${pinnedModel.provider}|${pinnedModel.model}`
       const modelKnown = modelOptions.some(option => option.value === modelValue)
       // A pin the current inventory no longer lists still shows its own name
-      // instead of a blank select; the value stays what prefs will send.
+      // instead of a blank chip; the value stays what prefs will send.
       const shownModelOptions = modelKnown || pinnedModel === null
         ? modelOptions
         : [...modelOptions, { value: modelValue, label: `${pinnedModel.provider} / ${pinnedModel.model}` }]
       const modelReady = modelOptions.length > 1
-      const modelChip = h('label', { className: 'md-chat-chip', title: format('chatModel') },
-        annotIcon(MODEL_ICON, 13),
-        h('select', {
-          className: 'md-chat-chip-select',
-          'aria-label': format('chatModel'),
-          value: modelValue,
-          disabled: !modelReady,
-          onChange: event => {
-            if (typeof props.onChooseSessionModel !== 'function') return
-            const value = String(event.target.value)
-            if (value === 'follow') {
-              props.onChooseSessionModel({ mode: 'follow' })
-              return
-            }
-            const parts = value.split('|')
-            if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return
-            props.onChooseSessionModel({ mode: 'pinned', provider: parts[0], model: parts[1] })
-          },
-        }, modelReady
-          ? shownModelOptions.map(option => h('option', { key: option.value, value: option.value }, option.label))
-          : [h('option', { key: 'loading', value: 'follow' }, `${format('chatModel')}…`)]))
+      // boss 2026-12-11 08:1x: the pick still lands on the page's callback
+      // (which writes `pdfdesk:ai:session`); the chip only reports it.
+      const chooseModel = value => {
+        if (typeof props.onChooseSessionModel !== 'function') return
+        if (value === 'follow') {
+          props.onChooseSessionModel({ mode: 'follow' })
+          return
+        }
+        const parts = value.split('|')
+        if (parts.length !== 2 || parts[0] === '' || parts[1] === '') return
+        props.onChooseSessionModel({ mode: 'pinned', provider: parts[0], model: parts[1] })
+      }
+      const modelChip = h(ChatModelChip, {
+        options: shownModelOptions,
+        value: modelValue,
+        modelReady,
+        onPick: chooseModel,
+      })
       // C2b: a workspace is needed per session, not per conversation. The chip
       // exists only while none is chosen (the first create asks as well and
       // blocks until one is picked), so the toolbar loses it once chosen.
@@ -1538,7 +1875,8 @@ import { chatMessageNodes } from './message.js'
       // The mode picker lives in the composer's tool row (rendered below, above
       // the textarea), not between the header and the messages. One KitSelect
       // replaces the old four-button switch; `data-slot` on the root still
-      // names the active conversation.
+      // names the active conversation. 另起 moved to the composer's bottom line
+      // (boss 2026-12-11 08:2x) so the create verbs sit together on the right.
       const slotSwitch = h('div', { style: BAR_STYLE },
         h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
         h(KitSelect, {
@@ -1548,8 +1886,31 @@ import { chatMessageNodes } from './message.js'
           onChange: value => setSlot(value),
         }),
         modelChip,
-        workspaceChip,
-        newSessionButton)
+        workspaceChip)
+
+      // boss 2026-12-11 08:2x: the status line moved off the header and onto the
+      // composer's bottom line. The send/stop slot is unchanged; it now shares
+      // that line with the status bar and the create verbs.
+      const sendAction = prefixLocked && prefixAction !== 'loading'
+        ? prefixButton
+        : sending === true
+          ? h('button', {
+            type: 'button',
+            className: 'md-btn md-btn-small',
+            disabled: true,
+          }, format('chatSending'))
+          : running
+            ? h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small',
+              onClick: () => { void stopRun() },
+            }, format('chatStop'))
+            : h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small',
+              disabled: face === null || draft.trim() === '',
+              onClick: () => { void sendDraft() },
+            }, format('chatSend'))
 
       const composer = h('div', { style: COMPOSER_STYLE },
         slotSwitch,
@@ -1572,30 +1933,11 @@ import { chatMessageNodes } from './message.js'
             void sendDraft()
           },
         }),
-        h('div', { style: BAR_STYLE },
-          // `loading` deliberately falls through to the normal send button
-          // (disabled: no session yet) instead of a build action: before the
-          // status answers, nothing is being built and the pane must not say so.
-          prefixLocked && prefixAction !== 'loading'
-            ? prefixButton
-            : sending === true
-              ? h('button', {
-                type: 'button',
-                className: 'md-btn md-btn-small',
-                disabled: true,
-              }, format('chatSending'))
-              : running
-                ? h('button', {
-                  type: 'button',
-                  className: 'md-btn md-btn-small',
-                  onClick: () => { void stopRun() },
-                }, format('chatStop'))
-                : h('button', {
-                  type: 'button',
-                  className: 'md-btn md-btn-small',
-                  disabled: face === null || draft.trim() === '',
-                  onClick: () => { void sendDraft() },
-                }, format('chatSend'))))
+        h('div', { style: BOTTOM_BAR_STYLE },
+          h('div', { style: BOTTOM_STATUS_STYLE }, status),
+          h('div', { style: BOTTOM_ACTIONS_STYLE },
+            newSessionButton,
+            sendAction)))
 
       // C4: the overlay is the pane's last child, so it paints over the
       // conversation without a portal. `open !== true` renders nothing; the
@@ -1628,12 +1970,11 @@ import { chatMessageNodes } from './message.js'
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
         head,
         sessionSwitcher,
-        status,
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
         shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
         agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),
         view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
-        messageList,
+        chatLog,
         composer,
         sessionPanel)
     }
@@ -1653,6 +1994,9 @@ export {
   chatTargetsOf,
   chatPromptText,
   chatModelOptions,
+  chatModelMenuRows,
+  chatLogBounds,
+  chatLogDragHeight,
   sessionsForSlot,
   ChatAvatar,
   ChatBubble,

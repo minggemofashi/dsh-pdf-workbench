@@ -1,13 +1,16 @@
 /**
  * The HTML print path: Markdown to a self-contained printable page.
  *
- * TeX is not required. The page uses the browser's own print dialog (no
- * temporary PDF), and formula rendering is an optional online enhancement:
- * KaTeX is fetched from a CDN when the network allows it, and the source TeX
- * stays readable when it does not.
+ * TeX is not required, and neither is the network: formulas are rendered in the
+ * Host by the vendored KaTeX and the page inlines every style, font and image it
+ * uses (see `html-render.js`). The browser's own print dialog produces the PDF.
+ *
+ * `markdownToHtml` is the pre-2026-12 shallow parser. It stays exported only
+ * until S2 removes the old path; `printPageHtml` no longer uses it.
  *
  * @module dsh-pdf-workbench/print
  */
+import { renderMarkdownHtml } from './html-render.js'
 
 /**
  * Escape text for HTML body content.
@@ -48,11 +51,12 @@ function inline(raw) {
 }
 
 /**
- * Convert Markdown to the simple HTML the print page needs. It deliberately
- * covers headings, paragraphs, lists, quotes, code, rules and inline styles;
- * anything fancier prints as plain text rather than being dropped.
+ * Markdown to the simple HTML the old print page needed. Kept for callers and
+ * tests that still pin the shallow parser's output; the print page itself now
+ * renders through `renderMarkdownHtml` (table/callout/math/TOC aware).
  * @param {string} markdown - the file's text.
  * @returns {string} the article body.
+ * @deprecated use `renderMarkdownHtml`/`renderMarkdownFragment` instead.
  */
 export function markdownToHtml(markdown) {
   const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n')
@@ -139,53 +143,16 @@ export function markdownToHtml(markdown) {
 }
 
 /**
- * Wrap a rendered body in the printable page.
- * @param {string} title - document title shown in the print header.
- * @param {string} body - rendered article HTML.
- * @returns {string} a complete HTML document.
+ * Render one Markdown product as the printable, self-contained page.
+ *
+ * The response shape of `POST /pdfdesk/print-page` is unchanged: this function
+ * now owns the whole document instead of wrapping a body rendered elsewhere.
+ *
+ * @param {string} title - document title shown in the browser tab / print header.
+ * @param {string} markdown - the artifact's Markdown text.
+ * @param {{ assetDir?: string, inlineFonts?: boolean }} [options] - image base directory and font inlining.
+ * @returns {Promise<string>} a complete HTML document (no network references).
  */
-export function printPageHtml(title, body) {
-  const safeTitle = escapeHtml(title)
-  return `<!doctype html>
-<html lang="zh">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${safeTitle}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<style>
-  @page { size: A4; margin: 18mm 16mm; }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 32px 40px; color: #1f1f1f; background: #fff;
-    font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
-  article { max-width: 860px; margin: 0 auto; }
-  h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.2em 0 .5em; page-break-after: avoid; }
-  h1 { font-size: 1.7em; } h2 { font-size: 1.4em; } h3 { font-size: 1.2em; }
-  p { margin: .6em 0; }
-  a { color: #2f6df6; text-decoration: underline; }
-  img { max-width: 100%; height: auto; }
-  code { padding: 1px 5px; border-radius: 4px; background: #f3f4f6; font-size: .92em;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  pre { padding: 12px 14px; overflow-x: auto; background: #f7f8fa; border: 1px solid #e5e7eb;
-    border-radius: 8px; page-break-inside: avoid; }
-  pre code { padding: 0; background: none; }
-  blockquote { margin: .8em 0; padding: .2em 0 .2em 14px; border-left: 3px solid #d1d5db; color: #4b5563; }
-  ul, ol { margin: .6em 0; padding-left: 1.6em; }
-  li { margin: .2em 0; }
-  hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.4em 0; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { border: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; }
-  @media print { body { padding: 0; } a { color: inherit; } }
-</style>
-</head>
-<body>
-<article>
-${body}
-</article>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
-  onload="try{renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false})}catch(e){}"></script>
-</body>
-</html>
-`
+export function printPageHtml(title, markdown, options = {}) {
+  return renderMarkdownHtml(markdown, { ...options, title })
 }

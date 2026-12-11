@@ -1,0 +1,1297 @@
+/**
+ * Self-contained HTML for produced Markdown artifacts.
+ *
+ * The Markdown file stays the source; this module turns it into one HTML file
+ * that opens without a network: CSS, KaTeX styles and the fonts a page really
+ * uses are inlined, local images become `data:` URLs, and no CDN is referenced.
+ * It is the Host half of the HTML product (S1: renderer + the existing print /
+ * HTML preview path); it does not write `.html` files yet.
+ *
+ * Scope of the output:
+ *
+ *   - Markdown: vendored markdown-it 14.3.3 (raw HTML disabled, so a note
+ *     cannot inject a `<script>`); headings, paragraphs, lists, quotes, fences,
+ *     tables, inline code / strong / em / del, plus `==highlight==`.
+ *   - Math: vendored KaTeX 0.19.1, rendered in the Host to static HTML. The
+ *     KaTeX script is never shipped, only the CSS and the woff2 files used.
+ *   - Notes callouts: `> [!类型] 标题`, the types in `tools/规范/04_习题PDF格式.md`
+ *     §10; `> [!答案]-` / `> [!提示]-` become `<details>` (collapsed with `-`),
+ *     and the handout aliases `stmt/prf/note/aside` reuse the same cards.
+ *   - TOC: a collapsed-by-choice `<details open>` list built from h1–h4, with
+ *     stable slugs (a repeated title gets `-2`, `-3`, …) and heading anchors.
+ *     `[文字](#id)` jumps inside the note; a missing id degrades to plain text.
+ *
+ * Everything that leaves this module is escaped or generated here; the only
+ * `<script>` in the document is the fixed print helper below.
+ *
+ * @module dsh-pdf-workbench/html-render
+ */
+import { readFile, stat } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { extname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+
+/** Repository root, so the vendored files are found from any working directory. */
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+/** The vendored Markdown parser (MIT, 14.3.3). */
+const MARKDOWN_IT_FILE = join(ROOT, 'vendor', 'markdown-it', 'markdown-it.min.js')
+/** The vendored KaTeX build and its stylesheet (MIT, 0.19.1). */
+const KATEX_FILE = join(ROOT, 'vendor', 'katex', 'katex.min.js')
+const KATEX_CSS_FILE = join(ROOT, 'vendor', 'katex', 'katex.min.css')
+const KATEX_FONT_DIR = join(ROOT, 'vendor', 'katex', 'fonts')
+
+/** One inlined image may not exceed this; bigger files degrade to a note. */
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+
+/** Total inlined image budget for one page (spec §1.6: keep the document small). */
+const MAX_TOTAL_IMAGE_BYTES = 16 * 1024 * 1024
+
+/** Image extensions that become a `data:` URL, with their MIME type. */
+const IMAGE_TYPES = new Map([
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['webp', 'image/webp'],
+  ['gif', 'image/gif'],
+  ['bmp', 'image/bmp'],
+  ['avif', 'image/avif'],
+])
+
+/** The print helper; fixed content, no network, no state that outlives a print. */
+const PRINT_SCRIPT = `(function () {
+  var restored = [];
+  function openAll() {
+    restored = [];
+    var list = document.querySelectorAll('details');
+    for (var index = 0; index < list.length; index += 1) {
+      if (!list[index].open) {
+        restored.push(list[index]);
+        list[index].open = true;
+      }
+    }
+  }
+  function closeRestored() {
+    for (var index = 0; index < restored.length; index += 1) restored[index].open = false;
+    restored = [];
+  }
+  window.addEventListener('beforeprint', openAll);
+  window.addEventListener('afterprint', closeRestored);
+})();
+`
+
+/* ------------------------------------------------------------------------- *
+ * Escaping and small helpers
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Escape text for HTML body content.
+ * @param {string} text - raw text.
+ * @returns {string} escaped text.
+ */
+function escapeHtml(text) {
+  return String(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+
+/**
+ * Escape one attribute value.
+ * @param {string} text - raw value.
+ * @returns {string} escaped value.
+ */
+function escapeAttr(text) {
+  return escapeHtml(text).replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+/**
+ * Percent-decode a link without ever throwing.
+ * @param {string} value - encoded value.
+ * @returns {string} decoded value, or the input when it is not valid UTF-8.
+ */
+function decodeSafe(value) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+/**
+ * Plain text of one inline token list, for heading slugs.
+ * @param {object[]} children - inline children.
+ * @returns {string} the text.
+ */
+function inlineText(children) {
+  const parts = []
+  for (const child of children ?? []) {
+    if (child.type === 'text' || child.type === 'code_inline' || child.type === 'math_inline') {
+      parts.push(child.content ?? '')
+      continue
+    }
+    if (child.type === 'image') {
+      parts.push(child.content ?? '')
+      continue
+    }
+    if (Array.isArray(child.children)) parts.push(inlineText(child.children))
+    else if (typeof child.content === 'string') parts.push(child.content)
+  }
+  return parts.join(' ')
+}
+
+/**
+ * A heading slug that survives Chinese, spaces and punctuation.
+ * @param {string} text - heading text.
+ * @returns {string} the base slug.
+ */
+function slugify(text) {
+  const base = String(text)
+    .toLowerCase()
+    .replace(/[`*_~\\$^{}[\]()]/gu, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+  return base === '' ? 'section' : base
+}
+
+/* ------------------------------------------------------------------------- *
+ * Vendored libraries, loaded once
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Evaluate one vendored UMD file in an isolated context and return its global.
+ * A plain `require` is not an option: these builds test for `exports` and then
+ * attach to `self`, which a `type: module` package does not provide.
+ * @param {string} file - absolute path of the vendored file.
+ * @param {string} globalName - the global the build exports.
+ * @returns {any} the exported value.
+ */
+function loadVendored(file, globalName) {
+  const source = readFileSync(file, 'utf8')
+  const sandbox = {}
+  sandbox.self = sandbox
+  sandbox.window = sandbox
+  vm.runInContext(source, vm.createContext(sandbox), { filename: file })
+  const value = sandbox[globalName]
+  if (value === undefined || value === null) throw new Error(`${file} did not expose ${globalName}`)
+  return value
+}
+
+/** @type {object | null} */
+let markdown = null
+/** @type {object | null} */
+let katex = null
+
+/**
+ * The shared markdown-it instance, with this module's rules installed.
+ * @returns {object} configured markdown-it.
+ */
+function getMarkdown() {
+  if (markdown !== null) return markdown
+  const factory = loadVendored(MARKDOWN_IT_FILE, 'markdownit')
+  const instance = factory({ html: false, linkify: false, typographer: false })
+  installRules(instance)
+  markdown = instance
+  return markdown
+}
+
+/**
+ * The shared KaTeX instance.
+ * @returns {object} KaTeX.
+ */
+function getKatex() {
+  if (katex !== null) return katex
+  katex = loadVendored(KATEX_FILE, 'katex')
+  return katex
+}
+
+/* ------------------------------------------------------------------------- *
+ * markdown-it rules
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Register math, highlight, callout and heading rules on one instance.
+ * @param {object} md - markdown-it instance.
+ * @returns {void}
+ */
+function installRules(md) {
+  installMath(md)
+  installHighlight(md)
+  md.core.ruler.push('pdfdesk_callouts', calloutCoreRule)
+  md.renderer.rules.blockquote_open = renderBlockquoteOpen
+  md.renderer.rules.blockquote_close = renderBlockquoteClose
+  md.renderer.rules.heading_open = renderHeadingOpen
+  md.renderer.rules.image = renderImage
+}
+
+/**
+ * Render one TeX snippet, falling back to the escaped source.
+ * @param {string} source - TeX without delimiters.
+ * @param {boolean} displayMode - whether this is display math.
+ * @returns {string} KaTeX HTML, or escaped source when KaTeX rejects it.
+ */
+function renderMath(source, displayMode) {
+  try {
+    return getKatex().renderToString(source, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      output: 'html',
+      trust: false,
+    })
+  } catch {
+    const delimiters = displayMode ? ['$$', '$$'] : ['$', '$']
+    return `<code class="pdfdesk-math-source">${escapeHtml(delimiters[0] + source + delimiters[1])}</code>`
+  }
+}
+
+/**
+ * Inline `$…$` math. `$$…$$` is left to the block rule; a `$` inside code
+ * spans is never seen here because markdown-it tokenises code first.
+ * @param {object} state - markdown-it inline state.
+ * @param {boolean} silent - parse-only mode.
+ * @returns {boolean} whether the rule consumed input.
+ */
+function mathInlineRule(state, silent) {
+  if (state.src.charCodeAt(state.pos) !== 0x24) return false
+  if (state.src.charCodeAt(state.pos + 1) === 0x24) return false
+  const start = state.pos + 1
+  let cursor = start
+  while (cursor < state.posMax) {
+    const code = state.src.charCodeAt(cursor)
+    if (code === 0x5c) {
+      cursor += 2
+      continue
+    }
+    if (code === 0x24) {
+      const content = state.src.slice(start, cursor)
+      if (content === '' || /^\s/u.test(content) || /\s$/u.test(content)) return false
+      if (!silent) {
+        const token = state.push('math_inline', 'math', 0)
+        token.markup = '$'
+        token.content = content
+      }
+      state.pos = cursor + 1
+      return true
+    }
+    if (code === 0x0a) return false
+    cursor += 1
+  }
+  return false
+}
+
+/**
+ * Block `$$…$$` math, single line or spanning lines.
+ * @param {object} state - markdown-it block state.
+ * @param {number} startLine - first line.
+ * @param {number} endLine - line limit.
+ * @param {boolean} silent - parse-only mode.
+ * @returns {boolean} whether the rule consumed input.
+ */
+function mathBlockRule(state, startLine, endLine, silent) {
+  const lineStart = state.bMarks[startLine] + state.tShift[startLine]
+  const lineEnd = state.eMarks[startLine]
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  if (state.src.slice(lineStart, lineStart + 2) !== '$$') return false
+  if (silent) return true
+
+  const firstText = state.src.slice(lineStart + 2, lineEnd)
+  let first = firstText
+  let last = ''
+  let closeLine = startLine
+  let found = false
+  if (firstText.trimEnd().endsWith('$$')) {
+    first = firstText.trimEnd().slice(0, -2)
+    found = true
+  } else {
+    for (let line = startLine + 1; line < endLine; line += 1) {
+      const begin = state.bMarks[line] + state.tShift[line]
+      const end = state.eMarks[line]
+      if (begin < end && state.tShift[line] < state.blkIndent) break
+      const text = state.src.slice(begin, end)
+      if (!text.trimEnd().endsWith('$$')) continue
+      last = text.trimEnd().slice(0, -2)
+      closeLine = line
+      found = true
+      break
+    }
+  }
+  if (!found) return false
+
+  const middle = closeLine > startLine
+    ? state.getLines(startLine + 1, closeLine, state.tShift[startLine], true)
+    : ''
+  const content = `${first === '' ? '' : `${first}\n`}${middle}${last === '' ? '' : `${last}\n`}`.trim()
+  if (content === '') return false
+
+  const token = state.push('math_block', 'math', 0)
+  token.block = true
+  token.content = content
+  token.map = [startLine, closeLine + 1]
+  token.markup = '$$'
+  state.line = closeLine + 1
+  return true
+}
+
+/**
+ * Register the math rules and renderers.
+ * @param {object} md - markdown-it instance.
+ * @returns {void}
+ */
+function installMath(md) {
+  md.inline.ruler.after('escape', 'math_inline', mathInlineRule)
+  md.block.ruler.before('fence', 'math_block', mathBlockRule, {
+    alt: ['paragraph', 'reference', 'blockquote', 'list'],
+  })
+  md.renderer.rules.math_inline = (tokens, index) => renderMath(tokens[index].content, false)
+  md.renderer.rules.math_block = (tokens, index) => `<div class="pdfdesk-math-block">${renderMath(tokens[index].content, true)}</div>\n`
+}
+
+/**
+ * Inline `==highlight==`, the notes' highlight syntax (`04` §10.4).
+ * @param {object} state - markdown-it inline state.
+ * @param {boolean} silent - parse-only mode.
+ * @returns {boolean} whether the rule consumed input.
+ */
+function highlightRule(state, silent) {
+  if (state.src.charCodeAt(state.pos) !== 0x3d) return false
+  if (state.src.charCodeAt(state.pos + 1) !== 0x3d) return false
+  const start = state.pos + 2
+  let cursor = start
+  while (cursor < state.posMax) {
+    if (state.src.charCodeAt(cursor) === 0x0a) return false
+    if (state.src.charCodeAt(cursor) === 0x3d && state.src.charCodeAt(cursor + 1) === 0x3d) {
+      const content = state.src.slice(start, cursor)
+      if (content.trim() === '') return false
+      if (!silent) {
+        const token = state.push('pdfdesk_highlight', 'mark', 0)
+        token.markup = '=='
+        token.content = content
+        const children = []
+        state.md.inline.parse(content, state.md, state.env, children)
+        token.children = children
+      }
+      state.pos = cursor + 2
+      return true
+    }
+    cursor += 1
+  }
+  return false
+}
+
+/**
+ * Register the highlight rule and renderer.
+ * @param {object} md - markdown-it instance.
+ * @returns {void}
+ */
+function installHighlight(md) {
+  md.inline.ruler.after('emphasis', 'pdfdesk_highlight', highlightRule)
+  md.renderer.rules.pdfdesk_highlight = (tokens, index, options, env, renderer) =>
+    `<mark class="pdfdesk-mark">${renderer.renderInline(tokens[index].children, options, env)}</mark>`
+}
+
+/* ------------------------------------------------------------------------- *
+ * Callouts
+ * ------------------------------------------------------------------------- */
+
+/**
+ * One callout tag line: `> [!类型] 标题`, with `-` meaning "start collapsed".
+ * The value is matched against the inline content (the blockquote marker is
+ * already stripped by markdown-it).
+ */
+const CALLOUT_TAG = /^\[!([^\]\n]+)\]([+-]?)[ \t]*([\s\S]*)$/u
+
+/** Type aliases: English names the models also write, and the handout names. */
+const KIND_ALIASES = new Map([
+  ['定义', '定义'], ['definition', '定义'], ['def', '定义'],
+  ['定理', '定理'], ['theorem', '定理'], ['thm', '定理'], ['命题', '定理'],
+  ['引理', '引理'], ['lemma', '引理'],
+  ['推论', '推论'], ['corollary', '推论'],
+  ['公式', '公式'], ['formula', '公式'],
+  ['例子', '例子'], ['例', '例子'], ['example', '例子'], ['eg', '例子'], ['例题', '例子'],
+  ['情景', '情景'], ['scene', '情景'],
+  ['证明', '证明'], ['proof', '证明'], ['prf', '证明'], ['证', '证明'],
+  ['推导', '推导'], ['derivation', '推导'],
+  ['注意', '注意'], ['注', '注意'], ['caution', '注意'], ['warning', '注意'], ['警示', '注意'],
+  ['问题', '问题'], ['question', '问题'], ['gap', '问题'],
+  ['答案', '答案'], ['answer', '答案'], ['sol', '答案'], ['solution', '答案'],
+  ['提示', '提示'], ['hint', '提示'], ['tip', '提示'],
+  ['重要', '重要'], ['important', '重要'],
+  ['说明', '说明'], ['remark', '说明'], ['explain', '说明'], ['note', '说明'],
+  ['补注', '补注'], ['aside', '补注'], ['extra', '补注'],
+  ['章首', '章首'], ['chapter', '章首'],
+  ['stmt', '题干'], ['题干', '题干'],
+])
+
+/**
+ * How each type is shown: CSS slug, label, title prefix and title mode.
+ *
+ * `prefix` types always print `类型：标题` (and just the type when the title is
+ * empty); `title` types print the title as written (the converters do the same
+ * for 引理/推论); `fixed` types print `证明`/`推导` plus an optional title.
+ * `details` types are foldable even without `-`; a trailing `-` folds any type.
+ */
+const CALLOUT_STYLES = new Map([
+  ['章首', { slug: 'chapter', label: '章首', prefix: '', mode: 'title' }],
+  ['定义', { slug: 'definition', label: '定义', prefix: '定义：', mode: 'prefix' }],
+  ['定理', { slug: 'theorem', label: '定理', prefix: '定理：', mode: 'prefix' }],
+  ['引理', { slug: 'lemma', label: '引理', prefix: '', mode: 'title' }],
+  ['推论', { slug: 'corollary', label: '推论', prefix: '', mode: 'title' }],
+  ['公式', { slug: 'formula', label: '公式', prefix: '公式：', mode: 'prefix' }],
+  ['例子', { slug: 'example', label: '例子', prefix: '例子：', mode: 'prefix' }],
+  ['情景', { slug: 'scene', label: '情景', prefix: '情景：', mode: 'prefix' }],
+  ['证明', { slug: 'proof', label: '证明', prefix: '', mode: 'fixed', qed: true }],
+  ['推导', { slug: 'proof', label: '推导', prefix: '', mode: 'fixed', qed: true }],
+  ['注意', { slug: 'note', label: '注意', prefix: '注意：', mode: 'prefix' }],
+  ['问题', { slug: 'question', label: '问题', prefix: '问题：', mode: 'prefix' }],
+  ['答案', { slug: 'answer', label: '答案', prefix: '答案：', mode: 'prefix', details: true }],
+  ['提示', { slug: 'hint', label: '提示', prefix: '提示：', mode: 'prefix', details: true }],
+  ['重要', { slug: 'important', label: '重要', prefix: '重要：', mode: 'prefix' }],
+  ['说明', { slug: 'remark', label: '说明', prefix: '', mode: 'title' }],
+  ['补注', { slug: 'aside', label: '补注', prefix: '', mode: 'title' }],
+  ['题干', { slug: 'stmt', label: '题干', prefix: '', mode: 'title' }],
+  ['缺口', { slug: 'gap', label: '缺口', prefix: '', mode: 'title' }],
+  ['出处', { slug: 'source', label: '出处', prefix: '', mode: 'title' }],
+  ['解', { slug: 'solution', label: '解', prefix: '', mode: 'fixed' }],
+])
+
+/**
+ * Normalise one callout type.
+ * @param {string} raw - the text between `[!` and `]`.
+ * @returns {string} a canonical kind, or the trimmed raw text when unknown.
+ */
+function canonicalKind(raw) {
+  const trimmed = String(raw).trim()
+  return KIND_ALIASES.get(trimmed.toLowerCase()) ?? KIND_ALIASES.get(trimmed) ?? trimmed
+}
+
+/**
+ * Style row for one canonical kind; unknown types get a neutral card.
+ * @param {string} kind - canonical kind.
+ * @returns {{ slug: string, label: string, prefix: string, mode: string, details?: boolean, qed?: boolean }} style.
+ */
+function styleOf(kind) {
+  return CALLOUT_STYLES.get(kind) ?? { slug: 'unknown', label: kind, prefix: '', mode: 'title' }
+}
+
+/**
+ * Remove the leading `[!类型]-` marker from an already-tokenised inline run.
+ * The marker is always inside the first text child; `[!` is not markup.
+ * @param {object} inline - the inline token.
+ * @param {number} length - characters to drop.
+ * @returns {void}
+ */
+function stripInlinePrefix(inline, length) {
+  const children = inline.children ?? []
+  const first = children[0]
+  if (first !== undefined && first.type === 'text' && first.content.length >= length) {
+    first.content = first.content.slice(length)
+    if (first.content === '') children.shift()
+  }
+  inline.content = String(inline.content).slice(length)
+}
+
+/**
+ * Annotate callout blockquotes and split them from their neighbours.
+ *
+ * The Markdown parser merges `> a` lines into one blockquote, while the notes
+ * spec starts a new callout at every `[!类型]` line even without a blank line.
+ * `prepareCalloutSource` inserts that blank line outside fenced code, so each
+ * callout arrives here as one blockquote.
+ * @param {object} state - markdown-it core state.
+ * @returns {void}
+ */
+function calloutCoreRule(state) {
+  const tokens = state.tokens
+  const drops = new Set()
+  for (let index = 0; index < tokens.length; index += 1) {
+    const open = tokens[index]
+    if (open.type !== 'blockquote_open') continue
+
+    // Find the matching close token, so both ends carry the same callout meta.
+    let depth = 0
+    let closeIndex = -1
+    for (let cursor = index; cursor < tokens.length; cursor += 1) {
+      if (tokens[cursor].type === 'blockquote_open') depth += 1
+      else if (tokens[cursor].type === 'blockquote_close') {
+        depth -= 1
+        if (depth === 0) {
+          closeIndex = cursor
+          break
+        }
+      }
+    }
+    if (closeIndex === -1) continue
+
+    // The first inline run that is not inside a nested blockquote is the tag line.
+    let inlineIndex = -1
+    let nested = 0
+    for (let cursor = index + 1; cursor < closeIndex; cursor += 1) {
+      const token = tokens[cursor]
+      if (token.type === 'blockquote_open') {
+        nested += 1
+        continue
+      }
+      if (token.type === 'blockquote_close') {
+        nested -= 1
+        continue
+      }
+      if (nested === 0 && token.type === 'inline') {
+        inlineIndex = cursor
+        break
+      }
+    }
+    if (inlineIndex === -1) continue
+
+    const inline = tokens[inlineIndex]
+    const match = CALLOUT_TAG.exec(inline.content)
+    if (match === null) continue
+
+    // Models sometimes write `> [!命题 18] 张量积刻画`; keep the number visible
+    // by reading the tag as 命题 + number and putting it before the title.
+    const rawKind = match[1].trim()
+    let kind = canonicalKind(rawKind)
+    let kindPrefix = ''
+    if (kind === rawKind) {
+      const numbered = /^([^\d\s]+)\s+(\d[\d.]*)$/u.exec(rawKind)
+      const mapped = numbered === null ? undefined : KIND_ALIASES.get(numbered[1])
+      if (mapped !== undefined) {
+        kind = mapped
+        kindPrefix = rawKind
+      }
+    }
+    const style = styleOf(kind)
+    const markerLength = match[0].length - match[3].length
+    stripInlinePrefix(inline, markerLength)
+
+    // The tag line and the body's first line share one paragraph in Markdown;
+    // the first soft break is the line between them (see 04 §10.1).
+    const children = inline.children ?? []
+    let breakIndex = children.findIndex(child => child.type === 'softbreak' || child.type === 'hardbreak')
+    if (breakIndex === -1) breakIndex = children.length
+    const titleChildren = children.slice(0, breakIndex)
+    inline.children = children.slice(breakIndex + 1)
+    const lineBreak = inline.content.indexOf('\n')
+    inline.content = lineBreak === -1 ? '' : inline.content.slice(lineBreak + 1)
+    const bodyEmpty = inline.children.length === 0
+
+    const callout = {
+      kind,
+      kindPrefix,
+      style,
+      collapse: match[2] === '-',
+      details: style.details === true || match[2] === '-',
+      qed: style.qed === true,
+      titleChildren,
+    }
+    open.meta = { ...(open.meta ?? {}), callout }
+    tokens[closeIndex].meta = { ...(tokens[closeIndex].meta ?? {}), callout }
+
+    // A callout whose only paragraph was the tag line leaves an empty one; drop it.
+    if (bodyEmpty) {
+      const paragraphOpen = inlineIndex - 1
+      const paragraphClose = inlineIndex + 1
+      if (tokens[paragraphOpen]?.type === 'paragraph_open' && tokens[paragraphClose]?.type === 'paragraph_close') {
+        drops.add(paragraphOpen)
+        drops.add(inlineIndex)
+        drops.add(paragraphClose)
+      }
+    }
+  }
+  if (drops.size > 0) state.tokens = tokens.filter((token, index) => !drops.has(index))
+}
+
+/**
+ * Build the callout header HTML.
+ * @param {{ style: object, titleChildren: object[] }} callout - callout meta.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} header HTML.
+ */
+function calloutHeader(callout, options, env, renderer) {
+  const { style } = callout
+  const title = callout.titleChildren.length > 0
+    ? renderer.renderInline(callout.titleChildren, options, env)
+    : ''
+  const hasTitle = title.trim() !== ''
+  const extra = typeof callout.kindPrefix === 'string' && callout.kindPrefix !== ''
+    ? escapeHtml(callout.kindPrefix)
+    : ''
+  if (style.mode === 'prefix') {
+    if (!hasTitle) return extra === '' ? escapeHtml(style.label) : `${escapeHtml(style.prefix)}${extra}`
+    return `${escapeHtml(style.prefix)}${extra === '' ? '' : `${extra} `}${title}`
+  }
+  if (style.mode === 'fixed') {
+    const head = extra === '' ? escapeHtml(style.label) : `${escapeHtml(style.label)}：${extra}`
+    return hasTitle ? `${head}：${title}` : head
+  }
+  if (extra !== '') return hasTitle ? `${extra} ${title}` : extra
+  return hasTitle ? title : escapeHtml(style.label)
+}
+
+/**
+ * Open a callout: a card, or a `<details>` when the type/`-` asks for folding.
+ * A plain quote block falls through to markdown-it's own renderer.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - open token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} HTML.
+ */
+function renderBlockquoteOpen(tokens, index, options, env, renderer) {
+  const callout = tokens[index].meta?.callout
+  if (callout === undefined) return renderer.renderToken(tokens, index, options)
+  const header = calloutHeader(callout, options, env, renderer)
+  const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
+  if (callout.details) {
+    return `<details class="${classes}"${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n`
+  }
+  return `<div class="${classes}">\n<p class="pdfdesk-co-title">${header}</p>\n`
+}
+
+/**
+ * Close a callout, adding the proof end mark when the type is a proof.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - close token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} HTML.
+ */
+function renderBlockquoteClose(tokens, index, options, env, renderer) {
+  const callout = tokens[index].meta?.callout
+  if (callout === undefined) return renderer.renderToken(tokens, index, options)
+  if (callout.details) return '</details>\n'
+  return `${callout.qed ? '<p class="pdfdesk-co-qed">□</p>' : ''}</div>\n`
+}
+
+/**
+ * Split adjacent callouts before parsing, outside fenced code, so each one is
+ * its own blockquote (the notes spec allows no blank line between them).
+ * @param {string} source - Markdown text.
+ * @returns {string} Markdown with the needed blank lines.
+ */
+function prepareCalloutSource(source) {
+  const lines = String(source).split('\n')
+  const out = []
+  let fenced = false
+  for (const line of lines) {
+    if (/^\s*(```|~~~)/u.test(line)) {
+      fenced = !fenced
+      out.push(line)
+      continue
+    }
+    const isTag = !fenced && /^\s*>\s*\[![^\]]+\]/u.test(line)
+    const previous = out.length > 0 ? out[out.length - 1] : ''
+    if (isTag && previous !== '' && /^\s*>/u.test(previous)) out.push('')
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
+/**
+ * A GFM table row, as the notes actually write them (`| a | b |`).
+ * @param {string} line - one source line.
+ * @returns {boolean} whether the line is a table row with outer pipes.
+ */
+function isTableRow(line) {
+  const trimmed = line.replace(/^\s*(?:>\s*)+/u, '').trim()
+  return trimmed.length > 2 && trimmed.startsWith('|') && trimmed.endsWith('|')
+}
+
+/**
+ * Protect `|` inside inline math on table rows.
+ *
+ * The table rule splits a row on every `|`, but a cell like `$|G|$` is one
+ * cell; KaTeX renders `\vert`, so the inner pipe becomes `\vert ` and the row
+ * keeps its real column count. Pipes outside math, and `\|`, are untouched.
+ * @param {string} line - one table row.
+ * @returns {string} the row with math pipes protected.
+ */
+function protectTableMathPipes(line) {
+  return line.replace(/(?<!\$)\$(?!\$)([^$\n]+)\$(?!\$)/gu, (match, body) =>
+    `$${body.replace(/(^|[^\\])\|/gu, '$1\\vert ')}$$`)
+}
+
+/**
+ * Rewrite table rows so a math `|` cannot be mistaken for a column separator.
+ * @param {string} source - Markdown text.
+ * @returns {string} Markdown with protected table rows.
+ */
+function prepareTableMath(source) {
+  return String(source)
+    .split('\n')
+    .map(line => (isTableRow(line) ? protectTableMathPipes(line) : line))
+    .join('\n')
+}
+
+/* ------------------------------------------------------------------------- *
+ * Headings, TOC and self links
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Assign a stable id to one heading and remember it for the TOC.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - heading open index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @param {object} renderer - markdown-it renderer.
+ * @returns {string} the opening tag.
+ */
+function renderHeadingOpen(tokens, index, options, env, renderer) {
+  const token = tokens[index]
+  const inline = tokens[index + 1]
+  if (inline !== undefined && inline.type === 'inline') {
+    const level = Number.parseInt(String(token.tag).slice(1), 10) || 1
+    const base = slugify(inlineText(inline.children))
+    const counts = env.pdfdesk.slugs
+    const seen = counts.get(base) ?? 0
+    counts.set(base, seen + 1)
+    const slug = seen === 0 ? base : `${base}-${seen + 1}`
+    token.attrSet('id', slug)
+    env.pdfdesk.headings.push({ level, slug, titleChildren: inline.children })
+  }
+  return renderer.renderToken(tokens, index, options)
+}
+
+/**
+ * Build the `<details open>` table of contents from h1–h4.
+ * @param {Array<{ level: number, slug: string, titleChildren: object[] }>} headings - collected headings.
+ * @param {object} md - markdown-it instance.
+ * @param {object} env - render environment.
+ * @returns {string} TOC HTML, or '' when there is nothing to list.
+ */
+function buildToc(headings, md, env) {
+  const items = headings.filter(heading => heading.level >= 1 && heading.level <= 4)
+  if (items.length < 2) return ''
+  const root = []
+  const stack = [{ level: 0, children: root }]
+  for (const heading of items) {
+    while (stack.length > 1 && stack[stack.length - 1].level >= heading.level) stack.pop()
+    const node = { heading, children: [] }
+    stack[stack.length - 1].children.push(node)
+    stack.push({ level: heading.level, children: node.children })
+  }
+  const titleOf = heading => {
+    const html = md.renderer.renderInline(heading.titleChildren, md.options, env).trim()
+    return html === '' ? escapeHtml(heading.slug) : html
+  }
+  const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
+    .map(node => `<li><a href="#${escapeAttr(node.heading.slug)}">${titleOf(node.heading)}</a>${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
+    .join('')}</ol>`
+  return `<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
+}
+
+/**
+ * Degrade `[文字](#id)` links whose id does not exist to plain text.
+ * @param {string} body - rendered body HTML.
+ * @param {Array<{ slug: string }>} headings - headings with anchors.
+ * @returns {string} body with missing self-links flattened.
+ */
+function finalizeLinks(body, headings) {
+  const anchors = new Set(headings.map(heading => heading.slug))
+  return body.replace(/<a href="#([^"]+)"([^>]*)>([\s\S]*?)<\/a>/gu, (match, rawId, attributes, inner) => {
+    const id = decodeSafe(rawId)
+    return anchors.has(id) ? match : inner
+  })
+}
+
+/* ------------------------------------------------------------------------- *
+ * Images
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Resolve one image reference and read it as a data URL.
+ * Only local raster files are accepted: an `http(s)`/`data:` reference is
+ * refused instead of leaked into the page, and anything above the byte cap or
+ * unreadable degrades to a note.
+ * @param {string} reference - `src` as written in the Markdown.
+ * @param {string} assetDir - directory relative paths resolve against.
+ * @returns {Promise<{ ok: true, dataUrl: string, bytes: number } | { ok: false, reason: string }>} result.
+ */
+async function loadImage(reference, assetDir) {
+  const raw = String(reference ?? '').trim()
+  if (raw === '') return { ok: false, reason: '图片地址为空' }
+  if (/^(?:https?|ftp|data|blob|file):/iu.test(raw) || raw.startsWith('//')) {
+    return { ok: false, reason: '只内联本地图片，不引用网络或 data 地址' }
+  }
+  let target = raw
+  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
+  target = decodeSafe(target)
+  const extension = extname(target).replace(/^\./u, '').toLowerCase()
+  const mime = IMAGE_TYPES.get(extension)
+  if (mime === undefined) {
+    return { ok: false, reason: extension === 'svg' ? '暂不内联 SVG' : '不支持的图片格式' }
+  }
+  const path = isAbsolute(target) ? target : resolve(assetDir === '' ? process.cwd() : assetDir, target)
+  try {
+    const info = await stat(path)
+    if (!info.isFile()) return { ok: false, reason: '读不到图片文件' }
+    if (info.size > MAX_IMAGE_BYTES) return { ok: false, reason: '图片超过 2MB，未内联' }
+    const bytes = await readFile(path)
+    return { ok: true, dataUrl: `data:${mime};base64,${bytes.toString('base64')}`, bytes: bytes.length }
+  } catch {
+    return { ok: false, reason: '读不到图片文件' }
+  }
+}
+
+/**
+ * Walk every token, including inline children.
+ * @param {object[]} tokens - token list.
+ * @param {(token: object) => void} visit - callback.
+ * @returns {void}
+ */
+function walkTokens(tokens, visit) {
+  for (const token of tokens) {
+    visit(token)
+    if (Array.isArray(token.children)) walkTokens(token.children, visit)
+  }
+}
+
+/**
+ * Read all referenced local images before rendering (the renderer is sync).
+ * @param {object[]} tokens - parsed token list.
+ * @param {object} env - render environment with `images` map and `assetDir`.
+ * @returns {Promise<void>} resolves when every image is loaded or degraded.
+ */
+async function preloadImages(tokens, env) {
+  const references = []
+  walkTokens(tokens, token => {
+    if (token.type !== 'image') return
+    const source = token.attrGet('src')
+    if (typeof source === 'string' && source !== '') references.push(source)
+  })
+  const unique = [...new Set(references)]
+  const loaded = await Promise.all(unique.map(source => loadImage(source, env.assetDir)))
+  let total = 0
+  for (let index = 0; index < unique.length; index += 1) {
+    const result = loaded[index]
+    if (result.ok === true) {
+      total += result.bytes
+      if (total > MAX_TOTAL_IMAGE_BYTES) {
+        env.images.set(unique[index], { ok: false, reason: '整份图片总大小超过 16MB，后续图片未内联' })
+        continue
+      }
+    }
+    env.images.set(unique[index], result)
+  }
+}
+
+/**
+ * Draw one image from the preloaded map; degrade instead of pointing outward.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - image token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
+ * @returns {string} HTML.
+ */
+function renderImage(tokens, index, options, env) {
+  const token = tokens[index]
+  const source = token.attrGet('src') ?? ''
+  const alt = token.content ?? ''
+  const loaded = env.pdfdesk.images.get(source)
+  if (loaded !== undefined && loaded.ok === true) {
+    const title = token.attrGet('title')
+    const titleAttr = typeof title === 'string' && title !== '' ? ` title="${escapeAttr(title)}"` : ''
+    return `<img class="pdfdesk-image" src="${loaded.dataUrl}" alt="${escapeAttr(alt)}"${titleAttr}>`
+  }
+  const reason = loaded !== undefined && loaded.ok === false ? loaded.reason : '未找到本地文件'
+  return `<span class="pdfdesk-image-missing">[图片：${escapeHtml(alt === '' ? '无图注' : alt)}]</span>`
+    + `<span class="pdfdesk-image-note">（未能内联：${escapeHtml(reason)}）</span>`
+}
+
+/* ------------------------------------------------------------------------- *
+ * KaTeX stylesheet
+ * ------------------------------------------------------------------------- */
+
+/** One `@font-face { … }` block. The vendored CSS has no nested braces there. */
+const FONT_FACE = /@font-face\{([^}]*)\}/gu
+
+/**
+ * Read one woff2 file as a data URL, cached for the process lifetime.
+ * @type {Map<string, Promise<string>>}
+ */
+const fontDataUrls = new Map()
+
+/**
+ * @param {string} file - file name inside `vendor/katex/fonts`.
+ * @returns {Promise<string>} a `data:font/woff2` URL.
+ */
+function fontDataUrl(file) {
+  let pending = fontDataUrls.get(file)
+  if (pending === undefined) {
+    pending = readFile(join(KATEX_FONT_DIR, file)).then(bytes => `data:font/woff2;base64,${bytes.toString('base64')}`)
+    fontDataUrls.set(file, pending)
+  }
+  return pending
+}
+
+/**
+ * Which vendored font families the page actually used.
+ *
+ * KaTeX puts a class on the span that selects each family (`mathbb`,
+ * `mathcal`, …), so the rendered HTML tells us exactly which extra files are
+ * worth inlining; bold/italic text-mode faces are only kept when a `\textbf` /
+ * `\textit` / `\mathbf` span asked for them.
+ * @param {string} body - rendered body HTML.
+ * @returns {{ families: Set<string>, boldMath: boolean, mainBold: boolean, mainItalic: boolean }} the selection.
+ */
+function fontUsage(body) {
+  const classes = new Set()
+  for (const match of body.matchAll(/class="([^"]*)"/gu)) {
+    for (const name of match[1].split(/\s+/u)) classes.add(name)
+  }
+  const families = new Set(['KaTeX_Main', 'KaTeX_Math', 'KaTeX_Size1', 'KaTeX_Size2', 'KaTeX_Size3', 'KaTeX_Size4'])
+  if (classes.has('mathbb')) families.add('KaTeX_AMS')
+  if (classes.has('mathcal')) families.add('KaTeX_Caligraphic')
+  if (classes.has('mathscr')) families.add('KaTeX_Script')
+  if (classes.has('mathfrak')) families.add('KaTeX_Fraktur')
+  if (classes.has('mathsf')) families.add('KaTeX_SansSerif')
+  if (classes.has('mathtt')) families.add('KaTeX_Typewriter')
+  return {
+    families,
+    boldMath: classes.has('boldsymbol'),
+    mainBold: classes.has('mathbf') || classes.has('textbf'),
+    mainItalic: classes.has('mathit') || classes.has('textit'),
+  }
+}
+
+/**
+ * Keep a `@font-face` only when the page used it: the regular body faces and
+ * delimiter sizes always, bold/italic and the fancy math alphabets on demand.
+ * @param {{ family: string, style: string, weight: string }} face - parsed face.
+ * @param {ReturnType<typeof fontUsage>} usage - detected usage.
+ * @returns {boolean} whether to inline it.
+ */
+function includeFace(face, usage) {
+  if (face.family === 'KaTeX_Main') {
+    if (face.weight === '700' && face.style === 'italic') return usage.mainBold && usage.mainItalic
+    if (face.weight === '700') return usage.mainBold
+    if (face.style === 'italic') return usage.mainItalic
+    return true
+  }
+  if (face.family === 'KaTeX_Math') return face.weight !== '700' || usage.boldMath
+  return usage.families.has(face.family)
+}
+
+/**
+ * Prefix every selector in a stylesheet with one scope.
+ * `@font-face` must be removed first; `@media` is handled recursively.
+ * @param {string} css - stylesheet text.
+ * @param {string} scope - e.g. `.pdfdesk-doc`.
+ * @returns {string} scoped CSS.
+ */
+function scopeCss(css, scope) {
+  const out = []
+  let cursor = 0
+  while (cursor < css.length) {
+    const open = css.indexOf('{', cursor)
+    if (open === -1) break
+    const selector = css.slice(cursor, open).trim()
+    const close = closingBrace(css, open)
+    const body = css.slice(open + 1, close)
+    if (selector.startsWith('@media')) {
+      out.push(`${selector}{${scopeCss(body, scope)}}`)
+    } else if (selector.startsWith('@')) {
+      out.push(`${selector}{${body}}`)
+    } else {
+      out.push(`${scopedSelectors(selector, scope)}{${body}}`)
+    }
+    cursor = close + 1
+  }
+  return out.join('\n')
+}
+
+/**
+ * Index of the `}` matching the `{` at `open`.
+ * @param {string} css - stylesheet text.
+ * @param {number} open - index of `{`.
+ * @returns {number} index of the matching `}`, or the end of the string.
+ */
+function closingBrace(css, open) {
+  let depth = 0
+  for (let index = open; index < css.length; index += 1) {
+    if (css[index] === '{') depth += 1
+    else if (css[index] === '}') {
+      depth -= 1
+      if (depth === 0) return index
+    }
+  }
+  return css.length - 1
+}
+
+/**
+ * Scope one comma-separated selector list.
+ * @param {string} selector - raw selector list.
+ * @param {string} scope - scope selector.
+ * @returns {string} scoped selector list.
+ */
+function scopedSelectors(selector, scope) {
+  return selector.split(',').map(part => {
+    const single = part.trim()
+    if (single === '') return scope
+    if (single === 'body' || single === 'html' || single === ':root') return scope
+    if (single.startsWith(scope)) return single
+    return `${scope} ${single}`
+  }).join(',')
+}
+
+/**
+ * Parse one `@font-face` body.
+ * @param {string} body - declarations.
+ * @returns {{ family: string, style: string, weight: string, file: string } | null} face, or null when it has no woff2.
+ */
+function parseFontFace(body) {
+  const family = /font-family:("?)([^;"]+)\1/u.exec(body)?.[2]?.trim() ?? ''
+  const style = /font-style:([a-z]+)/u.exec(body)?.[1] ?? 'normal'
+  const weight = /font-weight:(\d+)/u.exec(body)?.[1] ?? '400'
+  const file = /url\(fonts\/([^)]+\.woff2)\)/u.exec(body)?.[1] ?? ''
+  if (family === '' || !/^[A-Za-z0-9_.-]+\.woff2$/u.test(file)) return null
+  return { family, style, weight, file }
+}
+
+/**
+ * Build the scoped KaTeX stylesheet with the used fonts inlined.
+ * @param {string} body - rendered body HTML, used to detect the font families.
+ * @param {boolean} inlineFonts - when false, ship the rules without `@font-face`.
+ * @returns {Promise<string>} CSS safe to embed in `<style>`.
+ */
+async function katexStylesheet(body, inlineFonts) {
+  const css = await readFile(KATEX_CSS_FILE, 'utf8')
+  const faces = []
+  for (const match of css.matchAll(FONT_FACE)) {
+    const face = parseFontFace(match[1])
+    if (face !== null) faces.push(face)
+  }
+  const scoped = scopeCss(css.replace(FONT_FACE, ''), '.pdfdesk-doc')
+  if (!inlineFonts) return scoped
+  const selection = fontUsage(body)
+  const rules = []
+  for (const face of faces) {
+    if (!includeFace(face, selection)) continue
+    const url = await fontDataUrl(face.file)
+    rules.push(`@font-face{font-family:"${face.family}";font-style:${face.style};font-weight:${face.weight};font-display:block;src:url(${url}) format("woff2")}`)
+  }
+  return `${rules.join('\n')}\n${scoped}`
+}
+
+/* ------------------------------------------------------------------------- *
+ * Stylesheet and document
+ * ------------------------------------------------------------------------- */
+
+/** Screen + print styles. Scoped to `.pdfdesk-doc`; `@page` stays top level. */
+const DOCUMENT_CSS = `@page { size: A4; margin: 18mm 16mm; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; }
+body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+.pdfdesk-doc { max-width: 860px; margin: 0 auto; padding: 32px 40px 72px; color: #1f2328; font: inherit; }
+.pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4, .pdfdesk-doc h5, .pdfdesk-doc h6 {
+  line-height: 1.32; margin: 1.25em 0 .5em; color: #151a21; break-after: avoid; page-break-after: avoid; }
+.pdfdesk-doc h1 { font-size: 1.72em; letter-spacing: -.01em; }
+.pdfdesk-doc h2 { font-size: 1.4em; padding-bottom: .22em; border-bottom: 1px solid #e5e7eb; }
+.pdfdesk-doc h3 { font-size: 1.18em; }
+.pdfdesk-doc h4 { font-size: 1.05em; }
+.pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; color: #57606a; }
+.pdfdesk-doc p { margin: .6em 0; }
+.pdfdesk-doc a { color: #1c5fd6; text-decoration: underline; text-underline-offset: 2px; }
+.pdfdesk-doc strong { font-weight: 650; }
+.pdfdesk-doc hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.6em 0; }
+.pdfdesk-doc ul, .pdfdesk-doc ol { margin: .6em 0; padding-left: 1.7em; }
+.pdfdesk-doc li { margin: .22em 0; }
+.pdfdesk-doc li > p { margin: .25em 0; }
+.pdfdesk-doc code { padding: 1px 5px; border-radius: 4px; background: #f1f3f5; font-size: .92em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace; }
+.pdfdesk-doc pre { margin: .9em 0; padding: 12px 14px; overflow-x: auto; background: #f7f8fa;
+  border: 1px solid #e5e7eb; border-radius: 8px; line-height: 1.55; break-inside: avoid; page-break-inside: avoid; }
+.pdfdesk-doc pre code { padding: 0; background: none; font-size: .88em; white-space: pre; }
+.pdfdesk-doc blockquote { margin: .9em 0; padding: .1em 0 .1em 14px; border-left: 3px solid #d1d5db; color: #4b5563; }
+.pdfdesk-doc blockquote > :first-child { margin-top: 0; }
+.pdfdesk-doc blockquote > :last-child { margin-bottom: 0; }
+.pdfdesk-doc table { border-collapse: collapse; width: 100%; margin: .9em 0; font-size: .95em;
+  break-inside: avoid; page-break-inside: avoid; }
+.pdfdesk-doc th, .pdfdesk-doc td { border: 1px solid #e5e7eb; padding: 6px 9px; text-align: left; vertical-align: top; }
+.pdfdesk-doc thead th { background: #f6f7f9; font-weight: 600; }
+.pdfdesk-doc tbody tr:nth-child(even) { background: #fbfbfc; }
+.pdfdesk-doc .pdfdesk-image { display: block; max-width: 100%; height: auto; margin: .8em auto; }
+.pdfdesk-doc .pdfdesk-image-missing { color: #57606a; background: #f6f7f9; border: 1px dashed #d1d5db;
+  border-radius: 6px; padding: 2px 8px; }
+.pdfdesk-doc .pdfdesk-image-note { color: #8a6d3b; font-size: .9em; }
+.pdfdesk-doc .pdfdesk-mark { background: #fff1ad; color: inherit; padding: 0 .1em; border-radius: 2px; }
+.pdfdesk-doc .pdfdesk-math-block { margin: .9em 0; text-align: center; overflow-x: auto; overflow-y: hidden; }
+.pdfdesk-doc .pdfdesk-math-source { color: #8a4b00; background: #fff7e6; }
+.pdfdesk-doc .katex { font-size: 1.06em; }
+
+/* TOC */
+.pdfdesk-doc .pdfdesk-toc { margin: 0 0 1.7em; padding: .55em .95em .75em; background: #fafbfc;
+  border: 1px solid #e5e7eb; border-radius: 8px; }
+.pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: pointer; font-weight: 650; color: #1c345e;
+  list-style: none; margin: 0; }
+.pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::-webkit-details-marker { display: none; }
+.pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: "▸"; display: inline-block;
+  margin-right: .4em; transition: transform .15s ease; }
+.pdfdesk-doc .pdfdesk-toc[open] > .pdfdesk-toc-title::before { transform: rotate(90deg); }
+.pdfdesk-doc .pdfdesk-toc-list { margin: .55em 0 0; padding-left: 1.25em; }
+.pdfdesk-doc .pdfdesk-toc-list .pdfdesk-toc-list { margin: .15em 0; }
+.pdfdesk-doc .pdfdesk-toc-list li { margin: .12em 0; }
+.pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
+.pdfdesk-doc .pdfdesk-toc-list a:hover { color: #1c5fd6; text-decoration: underline; }
+
+/* Callouts: colours and rhythm follow 04 §10.3 (screen, not PDF pixels). */
+.pdfdesk-doc .pdfdesk-co { margin: .95em 0; padding: .55em .9em .6em; border-radius: 6px;
+  border-left: 3px solid #d1d5db; background: #f6f7f9; break-inside: avoid; }
+.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 .3em; font-weight: 650; font-size: .97em; color: #283040; }
+.pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
+.pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
+.pdfdesk-doc .pdfdesk-co > p { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-co-qed { margin: .25em 0 0; text-align: right; color: #283040; }
+.pdfdesk-doc .pdfdesk-co--chapter { background: #e9eff9; border-left: 0; border-top: 1px solid #1c345e;
+  border-bottom: 1px solid #1c345e; border-radius: 4px; padding: .7em 1em; }
+.pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { color: #1c345e; font-size: 1.02em; }
+.pdfdesk-doc .pdfdesk-co--definition { background: #f3f4f6; border-left-color: #828791; }
+.pdfdesk-doc .pdfdesk-co--definition > .pdfdesk-co-title { color: #283040; }
+.pdfdesk-doc .pdfdesk-co--theorem, .pdfdesk-doc .pdfdesk-co--lemma, .pdfdesk-doc .pdfdesk-co--corollary {
+  background: #e4edfb; border-left-color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--theorem > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--lemma > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--corollary > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--formula { background: #fff; border: 1px solid #1c345e; border-left: 3px solid #1c345e; }
+.pdfdesk-doc .pdfdesk-co--formula > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--example, .pdfdesk-doc .pdfdesk-co--proof, .pdfdesk-doc .pdfdesk-co--stmt {
+  background: transparent; border-left: 0; border-radius: 0; padding-left: 0; padding-right: 0;
+  margin: .8em 0; }
+.pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title { color: #34583a; }
+.pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--stmt > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--scene { background: #fcf0eb; border-left-color: #aa6e5a; }
+.pdfdesk-doc .pdfdesk-co--scene > .pdfdesk-co-title { color: #8c5037; }
+.pdfdesk-doc .pdfdesk-co--note { background: #fcf6e9; border-left-color: #a8843a; }
+.pdfdesk-doc .pdfdesk-co--note > .pdfdesk-co-title { color: #765a20; }
+.pdfdesk-doc .pdfdesk-co--question { background: #f6f1f8; border-left-color: #76608c; }
+.pdfdesk-doc .pdfdesk-co--question > .pdfdesk-co-title { color: #523e66; }
+.pdfdesk-doc .pdfdesk-co--answer { background: #eef7f0; border-left-color: #3f7a4f; }
+.pdfdesk-doc .pdfdesk-co--answer > .pdfdesk-co-title { color: #2f5c3a; }
+.pdfdesk-doc .pdfdesk-co--hint { background: #fff8e6; border-left-color: #b58b2a; }
+.pdfdesk-doc .pdfdesk-co--hint > .pdfdesk-co-title { color: #765a20; }
+.pdfdesk-doc .pdfdesk-co--important { background: #fdf0f0; border-left-color: #a24545; }
+.pdfdesk-doc .pdfdesk-co--important > .pdfdesk-co-title { color: #7d2f2f; }
+.pdfdesk-doc .pdfdesk-co--remark, .pdfdesk-doc .pdfdesk-co--aside { background: #f6f7f9; border-left-color: #9aa1ab; }
+.pdfdesk-doc .pdfdesk-co--gap { background: #fffaf0; border-left-color: #b08a4a; }
+.pdfdesk-doc .pdfdesk-co--gap > .pdfdesk-co-title { color: #765a20; }
+.pdfdesk-doc .pdfdesk-co--source { background: transparent; border-left-color: #c4c9d1; }
+.pdfdesk-doc .pdfdesk-co--source > .pdfdesk-co-title { color: #57606a; }
+.pdfdesk-doc .pdfdesk-co--solution { background: transparent; border-left: 0; padding-left: 0; padding-right: 0; }
+.pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--unknown { background: #f6f7f9; border-left-color: #9aa1ab; }
+
+/* Folded answers/hints */
+.pdfdesk-doc .pdfdesk-co--details { padding-top: .5em; }
+.pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title { cursor: pointer; list-style: none; }
+.pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::-webkit-details-marker { display: none; }
+.pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: "▸"; display: inline-block;
+  margin-right: .4em; transition: transform .15s ease; }
+.pdfdesk-doc .pdfdesk-co--details[open] > .pdfdesk-co-title::before { transform: rotate(90deg); }
+
+@media print {
+  html, body { background: #fff; }
+  body { font-size: 10.5pt; line-height: 1.62; }
+  .pdfdesk-doc { max-width: none; padding: 0; }
+  .pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4 { break-after: avoid; page-break-after: avoid; }
+  .pdfdesk-doc .pdfdesk-toc { break-inside: avoid; page-break-inside: avoid; border-color: #d1d5db; background: #fff; }
+  .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: none; }
+  .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: none; }
+  .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; }
+  .pdfdesk-doc pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+  .pdfdesk-doc a, .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
+  .pdfdesk-doc a[href]::after, .pdfdesk-doc .pdfdesk-toc-list a[href]::after { content: ""; }
+  .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: default; }
+}`
+
+/**
+ * Wrap the rendered body in a complete, self-contained document.
+ * @param {string} title - document title.
+ * @param {string} body - rendered body HTML (TOC included).
+ * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
+ * @returns {string} a complete HTML document.
+ */
+function documentHtml(title, body, mathCss) {
+  const safeTitle = escapeHtml(title)
+  return `<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="dsh-pdf-workbench">
+<title>${safeTitle}</title>
+<style>
+${DOCUMENT_CSS}
+${mathCss}
+</style>
+</head>
+<body>
+<article class="pdfdesk-doc">
+${body}
+</article>
+<script>
+${PRINT_SCRIPT}</script>
+</body>
+</html>
+`
+}
+
+/* ------------------------------------------------------------------------- *
+ * Public API
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Render Markdown to the body fragment (no `<html>`/`<body>`), for reuse by a
+ * pane that injects the HTML instead of opening a document.
+ * @param {string} markdown - the artifact's text.
+ * @param {{ assetDir?: string }} [options] - base directory for local images.
+ * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }> }>} rendered fragment and its anchors.
+ */
+export async function renderMarkdownFragment(markdown, options = {}) {
+  const md = getMarkdown()
+  const env = {
+    pdfdesk: {
+      images: new Map(),
+      headings: [],
+      slugs: new Map(),
+      assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
+    },
+  }
+  const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
+  const tokens = md.parse(prepareTableMath(prepareCalloutSource(source)), env)
+  await preloadImages(tokens, env.pdfdesk)
+  let body = md.renderer.render(tokens, md.options, env)
+  body = finalizeLinks(body, env.pdfdesk.headings)
+  const toc = buildToc(env.pdfdesk.headings, md, env)
+  if (toc !== '') body = `${toc}\n${body}`
+  return {
+    body,
+    headings: env.pdfdesk.headings.map(heading => ({ level: heading.level, slug: heading.slug })),
+  }
+}
+
+/**
+ * Render one Markdown artifact to a self-contained HTML document.
+ *
+ * No network is used or referenced: the parser and KaTeX come from `vendor/`,
+ * images must be local (and are inlined), and the only script is the fixed
+ * print helper. A missing/oversized/unreadable image degrades to its alt text
+ * plus one line of explanation instead of a broken `<img>`.
+ *
+ * @param {string} markdown - the artifact's Markdown text.
+ * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean }} [options] - document title, image base directory, and whether to inline woff2 fonts.
+ * @returns {Promise<string>} a complete HTML document.
+ */
+export async function renderMarkdownHtml(markdown, options = {}) {
+  const title = typeof options.title === 'string' ? options.title : ''
+  const fragment = await renderMarkdownFragment(markdown, {
+    assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
+  })
+  const hasMath = fragment.body.includes('class="katex')
+  const mathCss = hasMath
+    ? await katexStylesheet(fragment.body, options.inlineFonts !== false)
+    : ''
+  return documentHtml(title, fragment.body, mathCss)
+}

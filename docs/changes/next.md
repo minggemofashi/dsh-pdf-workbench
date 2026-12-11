@@ -2327,6 +2327,39 @@
 - 回退：本片未提交，由 lead 复核后整体 commit；回退时 `git revert` 该 commit 并重建 `client.js`。无 schema/存储迁移、无 Host 改动。
 - **CHANGELOG 草稿**：聊天内容只显示人读的信息——内部注入的提示文本不再显示成用户消息；数学公式按 KaTeX 排版；回复支持粗体、代码、列表、引用、表格等轻量 Markdown，`http(s)` 链接可点；AI 交付的产物以文件卡片显示，点一下即可打开。
 
+## T-20261211-03 · HTML S1：自包含渲染器（markdown-it + KaTeX）与打印/预览链路
+
+- 用户可感知：产物的「打印」预览不再依赖网络；表格、callout、公式、文首目录、答案/提示折叠都保留，打印时自动展开折叠；公式密集页变大但仍可离线打开。
+- 入口：`POST /pdfdesk/print-page`（`src/host/routes/chapter.js`）→ `printPageHtml`（`src/host/print.js`）→ 新模块 `src/host/html-render.js`（`renderMarkdownHtml` / `renderMarkdownFragment`）。vendor 新增 `markdown-it/markdown-it.min.js` 14.3.3（MIT，125,847 B）+ LICENSE + README（sha384），KaTeX 复用 `vendor/katex` 0.19.1。
+- 原因：旧打印页是手写浅解析器 + CDN KaTeX 0.16.11（离线公式必失效），覆盖不了现有笔记的表格/callout/题框/公式/TOC；HTML 要成为屏幕主产物，先升级现有预览链路。
+- 实现口径：VM（`vm.runInContext` + `sandbox.self`）加载两个 UMD，避免 `type:module` 下 `this===undefined`（不是 DOM 问题）；`html:false`，raw HTML 全转义；KaTeX 在 Host 静态 `renderToString`，只内联实际用到的 woff2；图片仅本地、data URL（单张 ≤2MB、合计 ≤16MB，超限降级 alt+提示）；`$|G|$` 表格单元格的 `|` 先保护；callout 形如 `> [!答案]-`/`> [!提示]-`（`-` 收起），handout 的 `stmt/prf/note/aside` 别名复用 callout，不新造语法；固定 `beforeprint/afterprint` 脚本展开/还原 details；文首 `<details open>` TOC（h1–h4、重复 slug `-2`、缺失锚点降级文字）。
+- 契约：路由/请求/响应 `{ok,title,html}` 一字不变；无新路由/端点/locale/存储键；`print.js` 旧 `markdownToHtml` 保留并标 deprecated（S2 再清）；`chapter.js` 仅 3 行接线（await + assetDir）。
+- 验证：`node test/html-render.test.mjs` 63 条 → 0（含 2 条 route 端到端、3 个真实产物抽样）；arch 零 diff（routes=114 / zh=1516 / en=1514 / localStorage=50 / endpoints=97）；`check-routes` 0；tools 13、handout-format 8、notes-callout 82、chapter-prefix 48、model-choice 27 均 0；本机 79 个真实 `.md` 产物 0 失败、0 http(s) 引用，总 1.99s。
+- 风险/未覆盖：公式密集页 0.7–2.1MB（低于 spec 8–16MB 上限，超出 400KB 软目标，需 S2 做公式/字体优化）；页眉页脚只能由打印对话框控制；未真机截图；S1 仍走现有打印入口（未加 HTML tab）。
+- **CHANGELOG 草稿**：Markdown 产物现在可以离线预览/打印为标准 HTML：表格、公式、笔记卡片、答案折叠与文首目录都会保留，打印时自动展开；不再依赖网络字体。
+
+## T-20261211-04 · 分栏/右栏工具条浮层贴盒下方 + 分栏标签拖动回归修复
+
+- 用户可感知：分栏工具条与右侧栏的「阅读/翻译/撤销/显示」浮层不再横跨整条工具条，改为贴在所点盒子下方、宽度随内容；窄 pane 自动左移/换行。分栏 pane 的标签拖动从「只有落点指示」恢复为松手生效。
+- 入口：`src/client/features/reader/side.js`（`groupPopoverStyle`、`groupBox` onClick、popover inline style）、`src/client/features/workspace/split.js`（`PaneTabStrip` 的 `index`/`onMove` 接线）、`src/client/app/theme.js`（`.md-side-popover` base 改为 `left:0; right:auto; max-width:100%` 作为 fallback）。
+- 原因：boss 2026-12-11 08:2x 截图「不用搞一场条，在盒子底下就可以了」；同批实测标签拖动有指示无效果，根因是 `PaneTabStrip` 少了 `index` prop 且 `SplitPane` 重复绑定 pane 索引 → dispatch `pane:undefined` 被 reducer 拒绝。
+- 实现口径：锚点用 `box.offsetLeft/offsetWidth` 与 `row.clientWidth`（不用 `window.innerWidth`），`left` 夹取、`maxWidth` 跟随行宽，inline style 覆盖 CSS；`PaneTabStrip` 收 `index`，`onMove` 直接透传 `SplitWorkspace` 的 `move(index, from, to)`。
+- 契约：无新 locale/存储键/路由；`aria-expanded`/`role=group`/外部点击/Escape 关闭不变；`theme.js` 仅 base 规则与注释。
+- 验证：`workspace-split` 191 → 0、`workspace-pane-chapters` 59 → 0、`workspace-tab-drag` 40 → 0（修正钉住双绑 bug 的旧断言）、`panes-render` 7、`hook-bindings` 33、`theme-scope` 7、`client-modules` 9、`imports` 5 均 0。
+- 风险/未覆盖：未真机截图；窗口 resize 不追踪锚点；顶行换行时浮层落在整行下方（水平仍对齐盒子）；标签拖动仍只在同 pane 内。
+- **CHANGELOG 草稿**：分栏与右侧栏的工具浮层改为贴在所点按钮下方，窄窗格自动避让；修复分栏窗格标签拖动后顺序不生效的问题。
+
+## T-20261211-05 · 聊天 chrome：模型自绘下拉 + 状态条置底 + 新建右下 + 消息区可拖拽 + AI 头像
+
+- 用户可感知：模型选择改为与深浅色一致的自绘弹层（深色不再白底浅字、浅色文字更清楚，当前项打勾）；「步数 · tok/s / 总 tok · 缓存命中 / 环形占用」移到输入框下方左侧；「新建<模式>会话 / 另起」在底部右端；消息区有上下 1px 细线，拖动下边线可调整消息区与输入区比例；AI 消息换成 boss 提供的圆头像，用户头像不变。
+- 入口：`src/client/features/chat/pane.js`（`ChatModelChip`、`chatModelMenuRows`、`chatLogBounds`、`chatLogDragHeight`、`ChatAvatar`、composer 底部行）、`src/client/app/theme.js`（`.md-chat-model-*`、`.md-chat-log-resize`）、`src/host/routes/pdf.js`（`vendorContentType` 增加 `chat/*.png` → `image/png`）、`vendor/chat/assistant.png`（128×128，33,491 B）。
+- 原因：boss 2026-12-11 08:1x–08:3x 两轮截图反馈：原生 `<select>` 弹层在深色下白底浅字、浅色下文字发淡；状态条/新建按钮位置；消息区需要清晰边界且可拖拽；AI 头像。
+- 实现口径：模型菜单 portal 到最近 `.md-reader`（避开 pane `overflow:hidden`），向上开、外部 pointerdown/Escape/scroll/resize 关闭、监听清理；值仍只经 `props.onChooseSessionModel` 写回，无 localStorage 直写。状态条移到 composer 底部行左侧，动作按钮 `margin-left:auto` 到右端，动作条件/disabled 原样。消息区 `.md-chat-log` 上下 `1px var(--pdf-border)`，下边 8px 透明热区（视觉 1px）、`row-resize`、指针捕获、拖动期 `body.userSelect:none`、夹取 `80 … 容器高−140`，高度只存本地 state，无新存储键。头像 assistant 用 `<img src="/pdfdesk/vendor/chat/assistant.png">` 20px 圆、`object-fit:cover`，user 保持纯色圆。
+- 契约：无新 locale 键（复用 `chatModel`/`artifactOpen` 等）、无新 localStorage 键、路由表不变（仅 vendor MIME 白名单 +1 行）；arch 零 diff（routes=114 / zh=1516 / en=1514 / localStorage=50 / endpoints=97）。
+- 验证：`chat-pane` 267、`chat-chapter` 86、`chat-prefix` 56、`chat-message` 68、`chat-chrome` 43（新）、`chat-status-bar` 39、`chat-session-groups` 55、`chat-session-panel` 55、`workspace-split` 191、`panes-render` 7、`client-modules` 9、`imports` 5、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` 2,022,296 B（1974.9 KB），`client-build` 16 → 0。
+- 风险/未覆盖：未真机点开菜单/拖动；拖到极值（composer 保底 140px）时 textarea 手动拉高可能挤压；消息区高度不持久化；窗口变矮不自动重夹。
+- **CHANGELOG 草稿**：聊天：模型选择改为自绘弹层，深浅色都清楚；状态条移到底部，新建/另起放到右下；消息区加上下细线，拖动下边线可调整消息区与输入区比例；AI 消息使用新头像，用户头像不变。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

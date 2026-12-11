@@ -597,6 +597,7 @@ if (renderToStaticMarkup !== null) {
     && !menuHtml.includes('▸') && !menuHtml.includes('▾'), menuHtml)
   const stripProps = pane => ({
     pane,
+    index: 0,
     focus: false,
     title: '第一章',
     onActivate() {},
@@ -690,7 +691,7 @@ ok('the pane add button follows the last tab instead of a spacer',
 // through the same hook and tab block the 100% strip uses.
 ok('the pane strip reorders its own tabs through the shared drag hook',
   /const drag = useTabDrag\(\{/u.test(stripText) && /h\(TabItem, \{/u.test(stripText)
-  && /onMove: \(from, to\) => props\.onMove\(props\.index, from, to\)/u.test(splitText), true)
+  && /onMove: props\.onMove,/u.test(splitText), true)
 ok('the dragged tab and its drop line are styled for both strips',
   /\.md-workspace-tab\[data-dragging='true'\]/u.test(themeText)
   && /\.md-workspace-tab\[data-drop='before'\]::after/u.test(themeText), true)
@@ -698,6 +699,21 @@ ok('the pane strip uses the same tab block at a smaller budget',
   /\.md-split-tabs \.md-workspace-tab \{ max-width: 180px; \}/u.test(themeText)
   && /\.md-split-tabs \.md-workspace-tab-label \{ max-width: 180px; \}/u.test(themeText)
   && /\.md-split-tabs \{[^}]*padding: 2px 8px;/u.test(themeText), true)
+// T-20261211-04: SplitPane never passed `index`, and its `onMove` wrapper also
+// re-bound the pane index that PaneTabStrip already supplies. The result was a
+// shifted (pane, from, to) call, so the drop indicator moved nothing. Pin the
+// whole chain: index prop, the raw callback, and the strip's own binding.
+const paneStripCall = splitText.slice(
+  splitText.indexOf('h(PaneTabStrip, {'),
+  splitText.indexOf('addOpen: props.addOpen', splitText.indexOf('h(PaneTabStrip, {')),
+)
+ok('a pane strip is told its pane index for the drag callback',
+  paneStripCall.includes('index: props.index,')
+  && paneStripCall.includes('onMove: props.onMove,')
+  && !/onMove: \(from, to\) => props\.onMove/u.test(paneStripCall), paneStripCall.slice(0, 300))
+ok('the pane strip hands the drag callback its own index',
+  /onMove: move === null \? null : \(from, to\) => move\(props\.index, from, to\)/u.test(stripText)
+  && (splitText.match(/onMove: move,/gu) ?? []).length === 2, stripText.slice(0, 300))
 ok('the foldable group caret turns down without changing type',
   /\.md-pane-menu \.md-view-row \{ font-size: 13px; \}/u.test(themeText)
   && /\.md-pane-menu-toggle \{[^}]*font-size: 13px;[^}]*color: var\(--pdf-text, var\(--dsw-alias-label-primary\)\);/u.test(themeText)
@@ -769,7 +785,11 @@ ok('the reading group turns single, continuous and center into icons', (() => {
     && /'aria-label': format\('canvasCenter'\)/.test(read)
     && !/mode === 'single' \? format\('readerModeSingle'\)/u.test(sideText)
 })(), true)
-ok('one popover spans the whole top row', (() => {
+// Boss 2026-12-11 08:2x: the popover used to be one strip across the whole top
+// row. It now opens under the box that was pressed, so the base rule's
+// left/right (still in the stylesheet) is only a fallback the inline style
+// overrides; the assertions below follow that change.
+ok('one popover opens under the pressed box, not across the row', (() => {
   const popover = topRowText.slice(topRowText.indexOf('openGroup === null'))
   return (topRowText.match(/className: 'md-side-popover'/gu) ?? []).length === 1
     && popover.includes("'aria-label': format(openGroup)")
@@ -781,9 +801,40 @@ ok('one popover spans the whole top row', (() => {
     && /window\.addEventListener\('pointerdown', close\)/u.test(sideText)
     && /event\.key !== 'Escape'/u.test(sideText)
     && /closest\('\.md-side-groupbox'\) !== null\s*\n\s*\|\| event\.target\.closest\('\.md-side-popover'\) !== null/u.test(sideText)
-    && /\.md-side \.md-side-bar \.md-side-popover \{ position: absolute; top: calc\(100% \+ 4px\); left: 0; right: 0; z-index: 44;[^}]*width: auto; max-width: none;/u.test(themeText)
+    && /\.md-side \.md-side-bar \.md-side-popover \{ position: absolute; top: calc\(100% \+ 4px\);[^}]*z-index: 44;/u.test(themeText)
     && !/data-group=[^\]]*\] \.md-side-popover/u.test(themeText)
     && /box-shadow: var\(--pdf-shadow, var\(--dsw-elevation-soft\)\);/u.test(themeText)
+})(), true)
+ok('the popover anchor is measured on the pressed box, against its row', (() => {
+  const open = sideText.indexOf('const groupBox = key =>')
+  const end = sideText.indexOf('const readGroup = [')
+  const box = sideText.slice(open, end)
+  return open >= 0 && end > open
+    && /event\.currentTarget\.closest\('\.md-side-groupbox'\)/u.test(box)
+    && /box\.closest\('\.md-side-row-top'\)/u.test(box)
+    && /left: box\.offsetLeft,/u.test(box)
+    && /width: box\.offsetWidth,/u.test(box)
+    && /rowWidth: row\.clientWidth,/u.test(box)
+    && !/window\.innerWidth/u.test(box)
+})(), true)
+ok('the popover clamps inside the row and follows its content width', (() => {
+  const open = sideText.indexOf('function groupPopoverStyle(anchor)')
+  const end = sideText.indexOf('function SidePdfView(props)')
+  const helper = sideText.slice(open, end)
+  return open >= 0 && end > open
+    && /Math\.max\(MIN_GROUP_POPOVER_WIDTH, Math\.min\(anchor\.width, rowWidth\)\)/u.test(helper)
+    && /Math\.max\(0, Math\.min\(anchor\.left, rowWidth - minWidth\)\)/u.test(helper)
+    && /right: 'auto',/u.test(helper)
+    && /top: 'calc\(100% \+ 4px\)',/u.test(helper)
+    && /width: 'auto',/u.test(helper)
+    && /maxWidth: `\$\{Math\.max\(0, rowWidth - left - 4\)\}px`/u.test(helper)
+})(), true)
+ok('the stylesheet is no longer the popover width source', (() => {
+  const popover = topRowText.slice(topRowText.indexOf('openGroup === null'))
+  return popover.includes('style: groupPopoverStyle(groupAnchor)')
+    && /right: 'auto'/u.test(sideText)
+    && /maxWidth: `\$\{/u.test(sideText)
+    && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
 })(), true)
 ok('the bottom row keeps the six marking tools unfolded', (() => {
   const open = sideText.indexOf("className: 'md-side-row md-side-row-annot'")

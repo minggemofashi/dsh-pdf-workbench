@@ -385,7 +385,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * Tabs are reordered by dragging within this strip (T-20261211-01), through
      * the same hook and tab block the 100% strip uses.
      * @param {{
-     *   pane: object, focus: boolean, title: string,
+     *   pane: object, index: number, focus: boolean, title: string,
      *   onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, addOpen: boolean,
      * }} props - the pane and its verbs.
@@ -496,11 +496,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       },
         h(PaneTabStrip, {
           pane,
+          index: props.index,
           focus: focused,
           title: props.title,
           onActivate: index => props.onActivate(props.index, index),
           onClose: index => props.onClose(props.index, index),
-          onMove: (from, to) => props.onMove(props.index, from, to),
+          // PaneTabStrip pairs `props.index` with the strip-local from/to
+          // itself; wrapping it here again would shift both arguments.
+          onMove: props.onMove,
           onAdd: () => props.onAdd(props.index),
           addOpen: props.addOpen,
         }),

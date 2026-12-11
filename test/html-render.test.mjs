@@ -1,0 +1,417 @@
+/**
+ * The HTML renderer: self-contained output, notes callouts, math, TOC, images,
+ * print CSS and the old `print.js` contract.
+ *
+ *   node test/html-render.test.mjs
+ *
+ * The renderer is the Host half of the HTML product (S1). It must not depend on
+ * the network: the parser and KaTeX come from `vendor/`, images are inlined,
+ * and raw HTML from a note is escaped. Real artifacts are rendered when the
+ * local library is readable, so a synthetic sample cannot hide a regression in
+ * the callout/math syntax the models actually write.
+ */
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { markdownToHtml, printPageHtml } from '../src/host/print.js'
+import { renderMarkdownFragment, renderMarkdownHtml } from '../src/host/html-render.js'
+import { createChapterRoutes } from '../src/host/routes/chapter.js'
+
+let checks = 0
+let failures = 0
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** Body between `<article>` and `</article>`. */
+function article(html) {
+  const start = html.indexOf('<article class="pdfdesk-doc">')
+  const end = html.indexOf('</article>')
+  if (start < 0 || end < 0) return ''
+  return html.slice(start + '<article class="pdfdesk-doc">'.length, end)
+}
+
+/** One 1×1 PNG, enough for the data-URL path. */
+const TINY_PNG = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
+  'hex',
+)
+
+const work = await mkdtemp(join(tmpdir(), 'pdfdesk-html-'))
+try {
+  await mkdir(join(work, '图 片'), { recursive: true })
+  await writeFile(join(work, 'tiny.png'), TINY_PNG)
+  await writeFile(join(work, '图 片', '空格.png'), TINY_PNG)
+  await writeFile(join(work, 'big.png'), Buffer.alloc(2 * 1024 * 1024 + 1, 7))
+
+  const source = [
+    '# 第一章 结构',
+    '',
+    '段落里有 **粗体**、*斜体*、~~删除~~、`代码` 和 $\\frac{1}{2}$。',
+    '',
+    '- 列表一',
+    '- 列表二',
+    '',
+    '1. 有序一',
+    '2. 有序二',
+    '',
+    '| 列一 | 列二 |',
+    '| --- | --- |',
+    '| $a$ | b |',
+    '| $|G|$ | c |',
+    '',
+    '~~~js',
+    'const x = 1 < 2 && "$not math$"',
+    '~~~',
+    '',
+    '> 普通引用，不是 callout。',
+    '',
+    '> [!定义] 迹',
+    '> 设 $V$ 是复向量空间，$\\chi(s)=\\operatorname{Tr}(\\rho_s)$。',
+    '> 第二段，含 ==高亮 $x^2$==。',
+    '',
+    '> [!定理] 命题 1（p.12）',
+    '> $$\\sum_{i=1}^n i = \\frac{n(n+1)}{2}$$',
+    '',
+    '> [!答案]- 习题 1.1',
+    '> 答案是 $42$。',
+    '',
+    '> [!提示]- 只看提示',
+    '> 提示内容。',
+    '',
+    '> [!提示] 提示默认展开',
+    '> 展开内容。',
+    '',
+    '> [!prf]',
+    '> 由定义直接得到。',
+    '',
+    '> [!stmt] 习题 1.2',
+    '> 求 $x$。',
+    '',
+    '> [!命题 18] 张量积刻画（p.54）',
+    '> 张量积的刻画。',
+    '',
+    '> [!缺口] 本节没展开的（p.54）',
+    '> 缺口正文。',
+    '',
+    '> [!出处] 本节（p.54–55）',
+    '> 出处正文。',
+    '',
+    '> [!note] 说明一条',
+    '> 说明正文。',
+    '',
+    '> [!aside] 补注一条',
+    '> 补注正文。',
+    '',
+    '## 1.1 小节',
+    '',
+    '![本地图](tiny.png)',
+    '',
+    '![带空格](<图 片/空格.png>)',
+    '',
+    '![外部图](https://example.com/x.png)',
+    '',
+    '![超大图](big.png)',
+    '',
+    '![缺图](missing.png)',
+    '',
+    '## 1.1 小节',
+    '',
+    '##### 深层标题不进目录',
+    '',
+    '[跳到第一章](#第一章-结构) 与 [缺失](#nope) 与 [外链](https://example.com/a?b=1&c=2)。',
+    '',
+    '<script>alert(1)</script>',
+    '',
+    '> [!未知类型] 保留标题',
+    '> 正文。',
+    '',
+    '> [!答案]- 相邻一',
+    '> 一',
+    '> [!答案]- 相邻二',
+    '> 二',
+    '> [!答案]- 相邻三',
+    '> 三',
+  ].join('\n')
+
+  const safe = await renderMarkdownHtml('# 安全\n\n$z$ 与 **文本**', { title: '安全' })
+
+  const html = await renderMarkdownHtml(source, { title: '基础 <测试>', assetDir: work })
+  const body = article(html)
+
+  // ---- document shell -----------------------------------------------------
+  ok('starts as a complete HTML document', html.startsWith('<!doctype html>\n<html lang="zh">'))
+  ok('has one inline style block', (html.match(/<style>/gu) ?? []).length === 1)
+  ok('has exactly one fixed script', (html.match(/<script>/gu) ?? []).length === 1
+    && (html.match(/<\/script>/gu) ?? []).length === 1)
+  ok('title uses the passed title and escapes it', html.includes('<title>基础 &lt;测试&gt;</title>'))
+  ok('no external stylesheet or CDN reference', !/cdn\.jsdelivr|<link\b|@import/iu.test(html)
+    && !/katex@\d/u.test(html))
+  ok('no http(s) resource reference', !/src="https?:|url\(https?:/u.test(html))
+  ok('a math-only document has no network reference at all', !safe.includes('http')
+    && safe.includes('data:font/woff2;base64,'))
+
+  // ---- Markdown coverage --------------------------------------------------
+  ok('heading has an id', /<h1 id="第一章-结构">第一章 结构<\/h1>/u.test(body))
+  ok('paragraph inline strong/em/del/code', body.includes('<strong>粗体</strong>')
+    && body.includes('<em>斜体</em>') && body.includes('<s>删除</s>') && body.includes('<code>代码</code>'))
+  ok('unordered and ordered lists', body.includes('<ul>') && body.includes('<ol>')
+    && body.includes('<li>列表一</li>') && body.includes('<li>有序一</li>'))
+  ok('table with head and body', body.includes('<table>') && body.includes('<thead>')
+    && body.includes('<td><span class="katex">'))
+  ok('a | inside table math stays in one cell', (body.match(/<td>/gu) ?? []).length === 4
+    && body.includes('<td>c</td>'))
+  ok('fenced code keeps its language and escapes <', body.includes('<code class="language-js">')
+    && body.includes('const x = 1 &lt; 2'))
+  ok('a plain quote stays a blockquote', body.includes('<blockquote>') && body.includes('普通引用'))
+  ok('inline format keeps links', body.includes('<a href="https://example.com/a?b=1&amp;c=2">外链</a>'))
+
+  // ---- callouts -----------------------------------------------------------
+  ok('definition callout becomes a card with the type prefix', body.includes('pdfdesk-co--definition')
+    && body.includes('<p class="pdfdesk-co-title">定义：迹</p>'))
+  ok('definition body does not repeat the title line', !body.includes('定义：迹\n设'))
+  ok('theorem callout has its own class', body.includes('pdfdesk-co--theorem'))
+  ok('answer callout is a <details> without open', /<details class="pdfdesk-co[^"]*pdfdesk-co--answer[^"]*"[^>]*>\s*<summary[^>]*>答案：习题 1\.1<\/summary>/u.test(body)
+    && !/<details class="pdfdesk-co[^"]*pdfdesk-co--answer[^"]*" open/u.test(body))
+  ok('hint callout with - is collapsed', /<details class="pdfdesk-co[^"]*pdfdesk-co--hint[^"]*"[^>]*>\s*<summary[^>]*>提示：只看提示<\/summary>/u.test(body))
+  ok('hint callout without - is expanded', /<details class="pdfdesk-co[^"]*pdfdesk-co--hint[^"]*" open>/u.test(body))
+  ok('proof callout is the blank layer and ends with □', body.includes('pdfdesk-co--proof')
+    && body.includes('pdfdesk-co-qed') && body.includes('□'))
+  ok('handout stmt alias reuses a card', body.includes('pdfdesk-co--stmt')
+    && body.includes('<p class="pdfdesk-co-title">习题 1.2</p>'))
+  ok('handout note/aside aliases reuse cards', body.includes('pdfdesk-co--remark')
+    && body.includes('pdfdesk-co--aside'))
+  ok('a numbered tag keeps its number before the title', body.includes('定理：命题 18 张量积刻画（p.54）'))
+  ok('end markers 缺口/出处 get their own neutral cards', body.includes('pdfdesk-co--gap')
+    && body.includes('pdfdesk-co--source'))
+  ok('unknown callout type still renders its title', /pdfdesk-co--unknown[\s\S]{0,200}保留标题/u.test(body))
+  ok('adjacent callouts split into separate blocks',
+    (body.match(/pdfdesk-co--answer/gu) ?? []).length === 4)
+  ok('highlight becomes <mark>', body.includes('<mark class="pdfdesk-mark">高亮'))
+
+  // ---- math ---------------------------------------------------------------
+  ok('inline math renders KaTeX', (body.match(/class="katex"/gu) ?? []).length >= 3)
+  ok('display math is a display block', body.includes('pdfdesk-math-block')
+    && body.includes('katex-display'))
+  ok('KaTeX CSS is inlined with woff2 data URLs', html.includes('@font-face')
+    && html.includes('data:font/woff2;base64,') && !html.includes('url(fonts/'))
+  ok('the KaTeX script is not shipped', !html.includes('katex.min.js'))
+
+  // ---- TOC and anchors ----------------------------------------------------
+  ok('TOC is a <details open> at the top of the article', body.includes('<details class="pdfdesk-toc" open>')
+    && body.indexOf('pdfdesk-toc') < body.indexOf('<h1'))
+  ok('TOC lists only h1–h4', !body.slice(0, body.indexOf('</details>')).includes('深层标题'))
+  ok('repeated heading gets a -2 slug', body.includes('<h2 id="1-1-小节">') && body.includes('<h2 id="1-1-小节-2">'))
+  ok('existing self link survives', /<a href="#[^"]+">跳到第一章<\/a>/u.test(body))
+  ok('missing self link degrades to text', !body.includes('href="#nope"') && body.includes('缺失'))
+
+  // ---- images -------------------------------------------------------------
+  ok('local image becomes a data URL', body.includes('class="pdfdesk-image"')
+    && body.includes('src="data:image/png;base64,'))
+  ok('an image path with a space is decoded', (body.match(/src="data:image\/png;base64,/gu) ?? []).length >= 2)
+  ok('http image is refused, alt text kept', body.includes('pdfdesk-image-missing')
+    && body.includes('[图片：外部图]') && !body.includes('example.com/x.png'))
+  ok('oversized image degrades with a reason', body.includes('[图片：超大图]')
+    && body.includes('2MB'))
+  ok('missing image degrades with a reason', body.includes('[图片：缺图]')
+    && body.includes('读不到图片文件'))
+
+  // ---- raw HTML and print CSS --------------------------------------------
+  ok('raw HTML is escaped, no injected script', body.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
+    && !body.includes('<script'))
+  ok('print CSS declares the page, margins and break rules', html.includes('@page')
+    && html.includes('margin: 18mm 16mm') && html.includes('break-inside: avoid'))
+  ok('print helper expands details before print and restores after', html.includes("addEventListener('beforeprint'")
+    && html.includes("addEventListener('afterprint'") && html.includes('details'))
+  ok('print CSS hides the URL suffix', html.includes('a[href]::after') && html.includes('content: ""'))
+  ok('document stays under the 400KB target for a normal note', Buffer.byteLength(html) < 400 * 1024, Buffer.byteLength(html))
+
+  // ---- options and old print.js contract ----------------------------------
+  const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })
+  ok('inlineFonts:false drops @font-face and font bytes', !noFonts.includes('@font-face')
+    && !noFonts.includes('data:font/woff2'))
+
+  const legacy = markdownToHtml('# 旧标题\n\n正文')
+  ok('print.js still exports the old shallow parser', legacy === '<h1>旧标题</h1>\n<p>正文</p>', legacy)
+  const printed = await printPageHtml('标题', '# 新标题\n\n$y$', {})
+  ok('printPageHtml renders the self-contained document', printed.includes('<!doctype html>')
+    && printed.includes('<h1 id="新标题">新标题</h1>') && printed.includes('class="katex"')
+    && !printed.includes('cdn.jsdelivr'))
+
+  const fragment = await renderMarkdownFragment('## 一\n\n## 一\n\ntext')
+  ok('fragment API returns the body and de-duplicated anchors', fragment.body.includes('<h2 id="一">')
+    && fragment.body.includes('<h2 id="一-2">') && fragment.headings.length === 2
+    && fragment.headings[1].slug === '一-2')
+
+  // ---- the existing print-page route wiring -------------------------------
+  const artifactDir = join(work, '产物')
+  await mkdir(join(artifactDir, 'b01', 'c01'), { recursive: true })
+  await writeFile(join(artifactDir, 'b01', 'c01', '笔记.md'),
+    '# 路由\n\n> [!答案]- 习题\n> $42$\n\n| a | b |\n| - | - |\n| $x$ | $|G|$ |\n\n![图](图.png)\n')
+  await writeFile(join(artifactDir, 'b01', 'c01', '图.png'), TINY_PNG)
+  const printRoute = createChapterRoutes({
+    config: { artifactDir },
+    options: {},
+    catalog: async () => ({ books: [{ id: 'b01', chapters: [{ code: 'c01' }] }] }),
+    activeLibrary: async () => ({ artifactDir }),
+    mutationBody: async () => ({ book: 'b01', code: 'c01', name: '笔记.md' }),
+  }).find(item => item.path.endsWith('/print-page'))
+  const response = {
+    writableEnded: false,
+    destroyed: false,
+    status: 0,
+    headers: {},
+    writeHead(status, headers) { this.status = status; this.headers = headers },
+    end(body) { this.body = body; this.writableEnded = true },
+  }
+  await printRoute.handler({ method: 'POST' }, response, new URL('http://localhost/pdfdesk/print-page'))
+  const payload = JSON.parse(response.body)
+  ok('print-page route keeps its {ok,title,html} contract', response.status === 200
+    && JSON.stringify(Object.keys(payload)) === '["ok","title","html"]' && payload.title === '笔记.md',
+  JSON.stringify({ status: response.status, keys: Object.keys(payload) }))
+  const routed = payload.html ?? ''
+  const routedBody = article(routed)
+  ok('print-page route renders with the artifact dir for images',
+    routed.startsWith('<!doctype html>') && routedBody.includes('data:image/png;base64,')
+    && routedBody.includes('class="katex"') && (routedBody.match(/<td>/gu) ?? []).length === 2
+    && !/(?:src|url\()https?:/u.test(routed))
+
+  // ---- real artifact: embedded excerpt from a library note ---------------
+  // Excerpt from `Serre表示论 第六章 6.2 笔记.md` (2026-12-11): the callout,
+  // `$$` and `==…==` shapes the model actually writes.
+  const realExcerpt = [
+    '> [!情景] 分解的出发点（p.48）',
+    '> 取 $K=\\mathbb{C}$（任何特征 $0$ 的代数闭域都行）。设 $\\rho_i:G\\to GL(W_i)$ 是互不同构的不可约表示。',
+    '',
+    '> [!定理] 命题 10（p.48）',
+    '> 上面定义的 $\\hat\\rho$ 是同构。',
+    '> $$\\hat\\rho(a+bt)=(a+b,\\ a-b)\\in\\mathbb{C}\\times\\mathbb{C}.$$',
+    '',
+    '> [!证明] 命题 10（p.48）',
+    '> 接上例。==$\\hat\\rho$ 是满射，再比维数==。',
+    '',
+    '> [!例子] 命题 11 的最小实例：$C_3$（p.49）',
+    '> $G=C_3=\\{1,t,t^2\\}$，$\\omega=e^{2\\pi i/3}$。',
+  ].join('\n')
+  const real = await renderMarkdownHtml(realExcerpt, { title: '真实片段', assetDir: work })
+  const realBody = article(real)
+  ok('real excerpt: four callouts render', (realBody.match(/class="pdfdesk-co /gu) ?? []).length === 4)
+  ok('real excerpt: math and highlight survive', realBody.includes('class="katex"')
+    && realBody.includes('<mark class="pdfdesk-mark">')
+    && realBody.includes('mathbb'))
+  ok('real excerpt: proof ends with □ and no box', realBody.includes('pdfdesk-co--proof')
+    && realBody.includes('□'))
+  ok('real excerpt: no script and no network reference', !realBody.includes('<script')
+    && !/(?:src|href)="https?:/u.test(real))
+
+  // ---- real artifact: a repo document ------------------------------------
+  const features = await readFile(new URL('../docs/features.md', import.meta.url), 'utf8')
+  const repoDoc = await renderMarkdownHtml(features, { title: 'features' })
+  const repoBody = article(repoDoc)
+  ok('repo doc: headings, table and TOC', repoBody.includes('<h1 id="功能全貌-features">')
+    && repoBody.includes('<table>') && repoBody.includes('pdfdesk-toc'))
+  ok('repo doc: no external resource reference', !/(?:src|url\()https?:/u.test(repoDoc))
+
+  // ---- real artifacts from the local library (skipped when absent) ---------
+  const library = await findLibrarySamples()
+  if (library.note !== null) {
+    const text = await readFile(library.note, 'utf8')
+    const rendered = await renderMarkdownHtml(text, { title: '库内笔记', assetDir: dirname(library.note) })
+    const noteBody = article(rendered)
+    ok('library note: renders callouts and KaTeX', noteBody.includes('pdfdesk-co ')
+      && noteBody.includes('class="katex"'))
+    ok('library note: no script injection or network resources', !noteBody.includes('<script')
+      && !/(?:src|url\()https?:/u.test(rendered))
+    console.log(`INFO  library note: ${library.note} (${text.length} B → ${Buffer.byteLength(rendered)} B)`)
+  } else {
+    console.log('INFO  library note sample: not available on this machine')
+  }
+  if (library.image !== null) {
+    const text = await readFile(library.image, 'utf8')
+    const rendered = await renderMarkdownHtml(text, { title: '库内插图', assetDir: dirname(library.image) })
+    ok('library note with a picture inlines it as a data URL', rendered.includes('src="data:image/'))
+    console.log(`INFO  library image sample: ${library.image}`)
+  } else {
+    console.log('INFO  library image sample: not available on this machine')
+  }
+} finally {
+  await rm(work, { recursive: true, force: true })
+}
+
+/**
+ * Find one note with callouts/math and one note with a local image under the
+ * active library, bounded so the test never walks a whole disk.
+ * @returns {Promise<{ note: string | null, image: string | null }>} sample paths.
+ */
+async function findLibrarySamples() {
+  const registry = join(homedir(), '.dsh', 'pdfdesk', 'libraries.json')
+  let data
+  try {
+    data = JSON.parse(await readFile(registry, 'utf8'))
+  } catch {
+    return { note: null, image: null }
+  }
+  const roots = (Array.isArray(data.items) ? data.items : [])
+    .map(item => item?.artifactDir)
+    .filter(root => typeof root === 'string' && root !== '')
+  let note = null
+  let image = null
+  for (const root of roots) {
+    let books
+    try {
+      books = await readdir(root, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const book of books.filter(entry => entry.isDirectory()).slice(0, 4)) {
+      if (note !== null && image !== null) break
+      let chapters
+      try {
+        chapters = await readdir(join(root, book.name), { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const chapter of chapters.filter(entry => entry.isDirectory() && /^c\d{2,3}$/u.test(entry.name)).slice(0, 6)) {
+        const dir = join(root, book.name, chapter.name)
+        let names
+        try {
+          names = await readdir(dir)
+        } catch {
+          continue
+        }
+        for (const name of names.filter(entry => /\.md$/iu.test(entry)).slice(0, 40)) {
+          const path = join(dir, name)
+          let info
+          try {
+            info = await stat(path)
+          } catch {
+            continue
+          }
+          if (info.size > 80 * 1024) continue
+          const text = await readFile(path, 'utf8').catch(() => '')
+          if (text === '') continue
+          if (note === null && /^>\s*\[![^\]]+\]/mu.test(text) && /\\?\$\\?[^$\n]+\\?\$/u.test(text)) note = path
+          if (image === null && /!\[[^\]]*\]\([^)]*\.(?:png|jpe?g|webp|gif|bmp|avif)\)/iu.test(text)) image = path
+          if (note !== null && image !== null) break
+        }
+      }
+    }
+    if (note !== null && image !== null) break
+  }
+  return { note, image }
+}
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`HTML RENDER FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('html render ok')

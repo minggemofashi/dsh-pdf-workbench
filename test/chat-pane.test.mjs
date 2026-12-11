@@ -664,8 +664,11 @@ ok('另起 is offered only once the slot has a conversation and creates fresh',
   /const newSessionButton = prefixAction === 'none'/u.test(paneText)
   && /prefix\.create\('session', activeSlot, \{ fresh: true \}\)/u.test(paneText)
   && /disabled: prefix\.building === true \|\| sending === true \|\| running \|\| newSessionReady !== true/u.test(paneText))
-ok('the composer tool row carries the mode picker, both chips and 另起',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip,[\s\S]{0,80}newSessionButton\)/u.test(paneText))
+// boss 2026-12-11 08:2x: 另起 moved from the tool row to the composer's
+// bottom line, so the tool row keeps only the picker and the two chips.
+ok('the composer tool row carries the mode picker and both chips',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}modelChip,[\s\S]{0,80}workspaceChip\)/u.test(paneText)
+  && !/const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,800}newSessionButton\)/u.test(paneText))
 
 /* --------------------------------------------- C3/C4: status / panel -- */
 // C3: the status line is the module's bar, fed by the context hook. C4: the
@@ -849,9 +852,12 @@ if (renderToStaticMarkup !== null) {
 
     // C2b: the model/workspace chips and 另起 must degrade, not throw, when the
     // page passes nothing at all (an older caller or a bare render).
-    ok('with no model inventory the model chip is present but disabled',
-      /<label class="md-chat-chip"[^>]*chatModel[\s\S]{0,400}<select[^>]*aria-label="chatModel" disabled=""/u.test(html)
-      && html.includes('chatModel…'), html.slice(0, 900))
+    // boss 2026-12-11 08:1x: the model chip is a button opening a self-drawn
+    // menu; a native <select> would paint its OS popup white in dark mode.
+    ok('with no model inventory the model chip is a disabled button, not a native select',
+      /<div class="md-chat-model-wrap"><button[^>]*aria-label="chatModel"[^>]*disabled=""/u.test(html)
+      && !/<select[^>]*aria-label="chatModel"/u.test(html)
+      && html.includes('md-chat-chip-value') && html.includes('chatModel…'), html.slice(0, 1400))
     ok('with no workspace prop the workspace chip stays hidden',
       !html.includes('chatChooseWorkspace'), html.slice(0, 600))
     ok('另起 is not offered before a session exists',
@@ -871,9 +877,13 @@ if (renderToStaticMarkup !== null) {
       sessionModel: { provider: 'p1', model: 'm1', images: false },
       sessionModelPinned: true,
     }))
-    ok('the model chip lists the catalogue and selects the pinned model',
-      chipHtml.includes('aria-label="chatModel"') && chipHtml.includes('value="p1|m1" selected=""')
-      && chipHtml.includes('Provider One / Model One') && chipHtml.includes('settingsAiFollow'), chipHtml.slice(0, 1200))
+    // boss 2026-12-11 08:1x: the options live in the self-drawn menu, which is
+    // closed on the first paint; the chip itself names the pinned model.
+    ok('the model chip shows the pinned model name (its menu stays closed on first paint)',
+      /<button[^>]*aria-label="chatModel"[^>]*aria-expanded="false"/u.test(chipHtml)
+      && !/<button[^>]*aria-label="chatModel"[^>]*disabled=""/u.test(chipHtml)
+      && chipHtml.includes('Provider One / Model One')
+      && !chipHtml.includes('settingsAiFollow'), chipHtml.slice(0, 1200))
     const workspaceNull = renderToStaticMarkup(createElement(ChatPane, {
       bookId: 'book-1',
       code: 'c01',
@@ -898,10 +908,14 @@ if (renderToStaticMarkup !== null) {
     const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
     const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
     const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
-    ok('the avatar is an empty 20px circle using the assistant token',
-      avatar.includes('aria-hidden="true"') && avatar.includes('width:20px')
-      && avatar.includes('border-radius:50%') && avatar.includes('background:var(--pdf-accent)')
-      && /<span[^>]*><\/span>/u.test(avatar), avatar)
+    // boss 2026-12-11 08:1x: the assistant marker is the supplied picture now;
+    // the user marker stays the plain secondary-colour circle.
+    ok('the assistant avatar is the 20px round vendor image',
+      avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
+      && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"')
+      && avatar.includes('width:20px') && avatar.includes('height:20px')
+      && avatar.includes('border-radius:50%') && avatar.includes('object-fit:cover')
+      && avatar.includes('display:block') && /^<img[^>]*\/>$/u.test(avatar), avatar)
     ok('the user bubble row is mirrored with a round avatar and a 78% bubble',
       userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:50%')
       && userRow.includes('max-width:78%') && userRow.includes('你好')

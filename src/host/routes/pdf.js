@@ -256,6 +256,7 @@ function vendorContentType(name) {
   if (name === 'katex/katex.min.css') return 'text/css; charset=utf-8'
   if (/^katex\/fonts\/[A-Za-z0-9._-]+\.woff2$/.test(name)) return 'font/woff2'
   if (name === 'katex/LICENSE') return 'text/plain; charset=utf-8'
+  if (/^chat\/[A-Za-z0-9._-]+\.png$/.test(name)) return 'image/png'
   if (name === 'host-ui.cjs') return 'text/javascript; charset=utf-8'
   if (name === 'host-ui.css') return 'text/css; charset=utf-8'
   return null

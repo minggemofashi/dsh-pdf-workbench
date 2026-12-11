@@ -11,14 +11,14 @@ import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { readArtifact, resolveChapter } from '../artifacts.js'
+import { chapterArtifactDir, readArtifact, resolveChapter } from '../artifacts.js'
 import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
 import { prepareChapterText } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { loadOcr } from '../ocr.js'
-import { markdownToHtml, printPageHtml } from '../print.js'
+import { printPageHtml } from '../print.js'
 import { renderMarkdown } from '../render.js'
 import { chapterCacheDir } from '../translation-cache.js'
 import { allows, PREFIX } from '../contracts.js'
@@ -96,7 +96,11 @@ export function createChapterRoutes(context) {
           fail(response, artifact.reason === 'not-found' ? 404 : 400, 'print-read-failed', '读不到这个产物')
           return
         }
-        const html = printPageHtml(`${match.book.id} / ${match.chapter.code} / ${name}`, markdownToHtml(artifact.text))
+        const html = await printPageHtml(
+          `${match.book.id} / ${match.chapter.code} / ${name}`,
+          artifact.text,
+          { assetDir: chapterArtifactDir(library, match.book.id, match.chapter.code) },
+        )
         sendJson(response, 200, { ok: true, title: name, html })
         return
       },

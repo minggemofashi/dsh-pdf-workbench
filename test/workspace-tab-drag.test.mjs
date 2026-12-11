@@ -130,7 +130,7 @@ ok('the label click consumes a drag tail before it activates',
   && /if \(drag\.consumeClick\(\)\) return\s*\n\s*props\.onActivate\(index\)/u.test(splitText), true)
 ok('the split hands the move to both panes',
   (splitText.match(/onMove: move,/gu) ?? []).length === 2
-  && /onMove: \(from, to\) => props\.onMove\(props\.index, from, to\)/u.test(splitText), true)
+  && /onMove: props\.onMove,/u.test(splitText), true)
 ok('the reducer owns the moveTab action', /action\.type === 'moveTab'/u.test(layoutText), true)
 ok('the stylesheet paints the dragged tab and the drop line',
   /\.md-workspace-tab\[data-dragging='true'\]/u.test(themeText)

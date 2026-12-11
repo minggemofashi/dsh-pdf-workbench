@@ -1545,10 +1545,8 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-side .md-side-bar .md-side-group-btn { padding: 0 4px; }
 .md-side .md-side-bar .md-side-group-btn::after { content: '▾'; margin-left: 4px; font-size: 9px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); transition: transform .12s ease; }
 .md-side .md-side-bar .md-side-group-btn[aria-expanded='true']::after { transform: rotate(180deg); }
-/* One popover per row, not per box: it is the row's last child and spans the
-   whole row, so a box that wraps on a narrow pane can never push its panel
-   past an edge. Its contents wrap inside this strip. */
-.md-side .md-side-bar .md-side-popover { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 44; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; width: auto; max-width: none; padding: 4px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
+/* opens under the pressed box; side.js supplies the inline left/max-width */
+.md-side .md-side-bar .md-side-popover { position: absolute; top: calc(100% + 4px); left: 0; right: auto; z-index: 44; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; width: auto; max-width: 100%; padding: 4px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft)); }
 .md-side .md-side-bar .md-side-zoom { min-width: 36px; font-size: 12px; line-height: 1.4; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .md-side-gap { flex: 1 1 auto; }
 .md-side-count { font-variant-numeric: tabular-nums; }
@@ -2258,14 +2256,24 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 
 /* The chat composer's model / workspace chips (C2b): one quiet pill each —
    hairline border, surface fill, 12px type — that only gains a hover wash. The
-   model chip is a native <select> (its options need no kit passthrough); the
-   workspace chip is a plain button; 另起 stays an ordinary ghost button. */
+   model chip used to be a native <select>; boss 2026-12-11 08:1x replaced it
+   with a button + a self-drawn menu (the OS popup painted white-on-light in
+   dark mode and washed the light one out). The menu is portaled to the reader
+   as .md-pane-menu and opens upward, so the pane's overflow:hidden cannot
+   clip it. The workspace chip stays a plain button; 另起 stays an ordinary
+   ghost button. */
 .md-chat-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font: inherit; font-size: 12px; line-height: 1.6; cursor: pointer; }
-button.md-chat-chip:hover:not(:disabled),
-label.md-chat-chip:has(select:not(:disabled)):hover { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
-label.md-chat-chip:has(select:disabled) { opacity: .55; cursor: default; }
-.md-chat-chip-select { min-width: 0; max-width: 180px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-.md-chat-chip-select:disabled { cursor: default; }
+button.md-chat-chip:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+button.md-chat-chip:disabled { opacity: .55; cursor: default; }
+.md-chat-chip-select { min-width: 0; max-width: 220px; }
+.md-chat-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-chat-model-wrap { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.md-chat-model-menu { top: auto; min-width: 200px; max-width: min(280px, 80vw); max-height: min(320px, 48vh); overflow-y: auto; }
+.md-chat-model-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--pdf-text, var(--dsw-alias-label-primary)); font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
+.md-chat-model-option:hover, .md-chat-model-option:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-chat-model-option[aria-selected='true'] { color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }
+.md-chat-model-check { flex: 0 0 auto; width: 12px; font-size: 12px; line-height: 1; text-align: center; }
+.md-chat-log-resize:hover { background: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 32%, transparent); }
 
 `
 
