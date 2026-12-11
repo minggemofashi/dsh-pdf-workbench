@@ -2502,6 +2502,26 @@
 - 风险/未覆盖：字段超限整批拒（不是裁剪）；source 缺 theorem→section 字段，同页跨节可能归错；full 的「已剪枝」按块标可重复；N2b 任务/路由、N3 absorb、N4 note-html/打印、N5 只 tombstone 未做。
 - **CHANGELOG 草稿**：内部准备：章笔记的卡片生成有了固定 JSONL 契约与整批校验（未知地址/坏行/超限零写入），并可按书序投影成全程/精品两种 Markdown。
 
+## T-20261211-20 · N2b：「生成本章笔记」Host 后台任务 + 预览路由
+
+- 用户可感知：阅读器顶栏「生成本章笔记」现在会启动 Host 后台任务：点击立即返回、可轮询进度与实时预览；完成时整批校验并**单次**写 notebook；失败零写入、日志可查、可重试；扫描章要求 OCR 质量可用（coverage≥0.8、needsReview 空），不新跑 OCR。
+- 入口：新增 `src/host/note-task.js`（`startNoteTask`/`readNoteTask`/`readNotePreviewSource`/`noteTaskPrompt`/任务表/超时/归档/pending）；新增 `src/host/note-log.js`；`src/host/routes/notes.js` 追加 `POST/GET /pdfdesk/note-task` 与 `POST /pdfdesk/note-preview`（`createNoteRoutes` 早已在 `routes.js` 注册，未改 routes.js）；新增 `test/note-task.test.mjs`（61）、`test/note-preview.test.mjs`（25）。
+- 行为：预检（章 PDF 身份 → prefix 不 stale → text/ocr 源 → OCR 质量门 → `agentOptions(choice)` → reuse/build SourceRecord）→ 注册 task 并 202；runner 用 `ensureBranchSession({mode:'guide',fresh:true,section:true,…})` + `agents.get/followup/whenIdle`（setup 3min/回合 15min 超时），运行中每秒读 session 更新累计 cards；结束取最后 assistant 文本 → `parseNoteJsonl` → `validateNoteCards` → `toNotebookCards` → 按地址合并 → 单次 `writeNotebook`；分支归档、临时 pending 写后删；日志落 `config.dataDir/note-tasks/`（元数据+原始 prompt/输出，不进库/备份）。`note-preview` 用 cards→`projectNoteMarkdown`→`renderMarkdownHtml`，只渲不写、no-store、artifact 同款 CSP、16MB 上限。
+- 契约：新增 2 条 `/pdfdesk/*` 路由（routes 116→118）；无新 locale/存储键；不改 P4a/P4b/N0 语义；任务分支不写 links/pending/title、不出现在聊天会话列表。
+- 验证：`note-task` **61**、`note-preview` **25**、`note-cards` 157、`note-projection` 89、`notebook` 138、`stores` 127、`chapter-prefix` 48、`chapter-source-route` 33、`check-routes` 0；`arch-snapshot` 零 diff（routes=118 / zh=1560 / en=1558 / endpoints=98）。
+- 风险/未覆盖：单轮模型输出可能截断/超限 → failed 零写入，无分片；复用 `guide` 分支会覆盖 `sessions.json.branches.guide`（旧 guide 会话仍可读）；临时 pending 崩溃可能残留；OCR identity 未复检；notebook read-modify-write 无锁；日志有单文件截断无总量轮转；客户端未带 `choice`（默认模型）；仅 fake agents/文件测试，未真模型/OCR/手测。
+- **CHANGELOG 草稿**：阅读器顶栏的「生成本章笔记」现在会在后台生成整章笔记卡片：点击后立即开始，可查看进度与实时预览；生成完成才一次性写入笔记，失败不会留下半份笔记、可重试；扫描章要求 OCR 质量可用；生成日志可在本机查看。
+
+## T-20261211-21 · N2c：阅读器「生成本章笔记」按钮 + 状态/重试/日志 + 节流实时预览
+
+- 用户可感知：100% 阅读器顶栏出现「生成本章笔记」按钮；点开小面板显示任务状态、已用时/卡片数、失败原因与「重试」、本机日志；运行中每 ~1s 把累计卡片 POST 到 Host 渲染，iframe 实时显示整章笔记（≤1 次/秒、200KB/8s 上限，超限暂停）；完成后提示已生成，不自动跳转。
+- 入口：新增 `src/client/features/notes/task.js`（`startNoteTask` 单飞/409 映射、`listNoteTask` 轮询停止、`postNotePreview`、`notePreview*` 纯函数、`logText`）与 `src/client/features/notes/panel.js`（`NoteTaskButton`/`NoteTaskPanel`/`NotePreviewFrame`，reader 内 absolute 浮层）；`reader.js` 的 `.md-reader-bar` 地址 chip 旁挂按钮（仅章 PDF、非整本）；`shared/api.js` 新增 `requestRaw`；`shared/locale.js` 新增 33 对键；新增 `test/note-task-client.test.mjs`（119）。
+- 行为：按钮点击 → POST note-task；409 `need-prefix/no-source/no-ocr/no-text` 显示可读原因；轮询 1s，done/failed 停止；预览 iframe `srcDoc` + `sandbox='allow-scripts allow-modals'`（无 same-origin）；节流按 cards key/时间/字节；卸载清 timer（Host 任务继续）；不写 localStorage、不写 notebook、不新增路由。
+- 契约：新增 33 对 locale 键（zh 1560 / en 1558）；routes 118 不变（客户端用 `requestRaw`，endpoints 仍 98）；theme 未改，面板用 inline style/既有 class。
+- 验证：`note-task-client` **119**、`reader-note` 16、`reader-presence` 17、`address` 62、`panes-render` 7、`html-tab` 59、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` **2,079,198 B（2030.5 KB）**，`client-build` 16 → 0；全套 **100 个 test 99 绿 + 既有红 prefix-confirm**；arch 已 `--write`。
+- 风险/未覆盖：client.js 需重启生效；未真机截图；极窄顶栏可能拥挤；done 任务在页面会话内保留、重开显示上次结果而非自动重生成；客户端未把当前模型 `choice` 传给 Host（默认模型）；预览只覆盖前半段（8s/200KB 后暂停）。
+- **CHANGELOG 草稿**：阅读器顶栏新增「生成本章笔记」：点开即可看生成进度与实时预览，失败可重试、可看本机日志；预览超长时自动暂停，完成后提示已生成。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -1,8 +1,10 @@
 /**
  * The chapter's own records: page-mark questions, book id repair, the journal,
- * bookmarks, blank pages and the concept ledger.
+ * bookmarks, blank pages and the concept ledger, plus the two note-generation
+ * endpoints (`note-task`, `note-preview`).
  *
- * Moved out of `routes.js` in Phase 1.2 without a behaviour change.
+ * Moved out of `routes.js` in Phase 1.2 without a behaviour change; the note
+ * endpoints were added in N2b.
  *
  * @module dsh-pdf-workbench/routes/notes
  */
@@ -16,16 +18,65 @@ import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { listJournalDays, readJournal, writeJournal } from '../stores/journal.js'
 import { readQuestions, writeQuestions } from '../stores/questions.js'
-import { PREFIX } from '../contracts.js'
+import { allows, PREFIX } from '../contracts.js'
+import { renderMarkdownHtml } from '../html-render.js'
+import { readNoteLog } from '../note-log.js'
+import { toNotebookCards, validateNoteCards } from '../note-cards.js'
+import { projectNoteMarkdown } from '../note-projection.js'
+import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { renameBook } from '../book-rename.js'
 import { yearStats } from '../year-stats.js'
+
+/** Body and rendered-document ceiling for the note preview (same as artifact HTML). */
+const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
+
+/**
+ * The preview document is self-contained exactly like `artifact-html`: no
+ * network, inline styles, inline fonts as data URLs, one fixed print helper.
+ */
+const NOTE_PREVIEW_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'"
+
+/**
+ * Answer with a complete HTML document.
+ * @param {import('node:http').ServerResponse} response - outbound response.
+ * @param {Buffer} body - UTF-8 document bytes.
+ * @returns {void}
+ */
+function sendNoteHtml(response, body) {
+  if (response.writableEnded || response.destroyed) return
+  response.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': body.length,
+    'content-security-policy': NOTE_PREVIEW_CSP,
+  })
+  response.end(body)
+}
 
 /**
  * @param {object} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createNoteRoutes(context) {
-  const { config, libraries, catalog, chapterFromQuery, activeLibrary, mutationBody, links, invalidateCatalog } = context
+  const { config, options, libraries, catalog, chapterFromQuery, activeLibrary, mutationBody, links, invalidateCatalog, chapterPdf, pending } = context
+
+  /**
+   * The session services the note task runs on. Read at call time: the Host
+   * may still be settling its agent registry when the route is mounted.
+   * @returns {object | null} `{ agents, query, workspace, presets, agentOptions }`, or null.
+   */
+  function sessionServices() {
+    if (options === null || options === undefined || typeof options.sessionServices !== 'function') return null
+    try {
+      return options.sessionServices()
+    } catch {
+      return null
+    }
+  }
+
+  /** Rendered-document ceiling; a test may lower it through the context. */
+  const previewMaxHtml = Number(options !== null && options !== undefined ? options.notePreviewMaxHtml : 0)
+  const maxPreviewHtml = Number.isFinite(previewMaxHtml) && previewMaxHtml > 0 ? previewMaxHtml : NOTE_PREVIEW_MAX_BYTES
 
   return [
     {
@@ -425,6 +476,137 @@ export function createNoteRoutes(context) {
           const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'rename-failed'
           const status = code === 'unknown-book' ? 404 : code === 'conflict' ? 409 : code === 'rename-failed' ? 500 : 400
           fail(response, status, code, String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // 「生成本章笔记」后台任务. POST starts (or joins) one chapter's single-flight
+      // generation; GET polls its state and, with `log=1`, the raw support log.
+      // A missing prefix/source/OCR answers a 409 code the client can turn into
+      // the matching action; missing session/model services answer 503.
+    {
+      path: `${PREFIX}/note-task`,
+      async handler(request, response, url) {
+        if (request.method === 'GET') {
+          if (!allows(request, response, 'GET')) return
+          const taskId = url.searchParams.get('task') ?? ''
+          const task = readNoteTask(taskId)
+          if (task === null) {
+            fail(response, 404, 'unknown-task', '这个任务不存在或已过期（Host 可能重启过），请重试')
+            return
+          }
+          const payload = { ok: true, task }
+          if (url.searchParams.get('log') === '1') {
+            payload.log = await readNoteLog(config.dataDir, taskId)
+          }
+          sendJson(response, 200, payload)
+          return
+        }
+        if (!allows(request, response, 'POST')) return
+        const body = await mutationBody(request, response, 64 * 1024)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        if (record.kind !== 'generate') {
+          fail(response, 400, 'invalid-kind', '这个接口目前只支持生成本章笔记（kind:generate）')
+          return
+        }
+        const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
+        if (match.ok !== true) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        const services = sessionServices()
+        if (services === null || services.agents === undefined || services.agents === null
+          || services.query === undefined || services.query === null
+          || typeof services.query.readSession !== 'function') {
+          fail(response, 503, 'session-unavailable', '会话服务尚未就绪，请稍后再试')
+          return
+        }
+        if (typeof chapterPdf !== 'function') {
+          fail(response, 503, 'unavailable', '会话服务尚未就绪，请稍后再试')
+          return
+        }
+        try {
+          const library = await activeLibrary()
+          const result = await startNoteTask({
+            library,
+            book: match.book.id,
+            code: match.chapter.code,
+            chapter: match.chapter,
+            bookTitle: String(match.book.title ?? ''),
+            chapterTitle: String(match.chapter.title ?? ''),
+            choice: record.choice !== null && typeof record.choice === 'object' ? record.choice : null,
+            chapterPdf,
+            pending,
+            services,
+            config,
+          })
+          if (result.ok !== true) {
+            fail(response, result.status, result.code, result.message)
+            return
+          }
+          sendJson(response, 202, { ok: true, taskId: result.taskId })
+        } catch (error) {
+          fail(response, 500, 'task-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // The live preview: render the cards the client has so far, against the
+      // same address space the task validates against. It writes nothing — no
+      // notebook, no HTML file, not even the derived source record (the preview
+      // builds it in memory when P4b has not run yet).
+    {
+      path: `${PREFIX}/note-preview`,
+      async handler(request, response) {
+        if (!allows(request, response, 'POST')) return
+        const body = await mutationBody(request, response, NOTE_PREVIEW_MAX_BYTES)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
+        if (match.ok !== true) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        if (!Array.isArray(record.cards)) {
+          fail(response, 400, 'bad-cards', 'cards 必须是数组')
+          return
+        }
+        try {
+          const library = await activeLibrary()
+          const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+          if (prepared.ok !== true) {
+            fail(response, prepared.status, prepared.code, prepared.message)
+            return
+          }
+          const verdict = validateNoteCards(record.cards, prepared.source)
+          if (verdict.ok !== true) {
+            fail(response, 400, 'bad-cards', describeNoteCardErrors(verdict.errors))
+            return
+          }
+          const cards = toNotebookCards(verdict.cards, prepared.source)
+          const notebook = {
+            format: 1,
+            version: 1,
+            book: match.book.id,
+            code: match.chapter.code,
+            updatedAt: 0,
+            cards,
+            prune: [],
+          }
+          const markdown = projectNoteMarkdown(notebook, prepared.source, { view: 'full' })
+          const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
+            .filter(part => part !== '')
+            .join(' · ')
+          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记` })
+          const bytes = Buffer.from(html, 'utf8')
+          if (bytes.length > maxPreviewHtml) {
+            fail(response, 413, 'too-large', '笔记预览超过 16MB，请减少卡片后再试')
+            return
+          }
+          sendNoteHtml(response, bytes)
+        } catch (error) {
+          fail(response, 500, 'preview-failed', String(error && error.message ? error.message : error))
         }
         return
       },

@@ -17,6 +17,7 @@ import { TRANSLATED_DOCUMENT, createAnnotationStore, sameMasks, useInkEditorStat
 import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
+import { NoteTaskButton } from '../notes/panel.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
 import { AddressChip } from './address.js'
 import { DiagPanel, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
@@ -3035,6 +3036,18 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               // page, then calls setChapterPage(…, 'reader') in panel.js.
               onJump: row => props.onPage(row.page),
             }),
+            // N2c: the chapter's notes job. A produced PDF or a whole book has
+            // no chapter source to read, so the entry only exists on a chapter
+            // document; a chapter that is merely missing its prefix/OCR keeps
+            // the button clickable, because the Host's 409 explains which part
+            // is missing.
+            chapterDocument && props.wholeBook !== true
+              ? h(NoteTaskButton, {
+                key: chapterKey(reader.bookId, reader.code),
+                bookId: reader.bookId,
+                code: reader.code,
+              })
+              : null,
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,

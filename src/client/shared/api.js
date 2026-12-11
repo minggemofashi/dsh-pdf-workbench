@@ -73,6 +73,49 @@ import { format } from './locale.js'
     }
 
     /**
+     * Call one plugin route and return the response as-is (`{ status, ok, text }`).
+     *
+     * The `{ ok }` envelope is not universal: `note-task`/`note-preview` answer
+     * JSON errors (flat or nested under `error`) and the preview answers
+     * text/html. Those callers still need the route prefix and the timeout rule,
+     * so this helper is the raw sibling of `request()`; parsing and envelope
+     * checks stay with the caller that knows its contract.
+     *
+     * @param {string} method - HTTP method.
+     * @param {string} path - route suffix under `/pdfdesk/`.
+     * @param {unknown} [body] - JSON body for mutations.
+     * @param {number} [timeoutMs] - how long to wait, in milliseconds.
+     * @returns {Promise<{ status: number, ok: boolean, text: string }>} the raw response.
+     */
+    function requestRaw(method, path, body, timeoutMs) {
+      const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : REQUEST_TIMEOUT_MS
+      const controller = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = controller === null ? null : setTimeout(() => controller.abort(), budget)
+      const init = {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined
+          ? { accept: 'application/json, text/html' }
+          : { accept: 'application/json, text/html', 'content-type': 'application/json' },
+      }
+      if (body !== undefined) init.body = JSON.stringify(body)
+      if (controller !== null) init.signal = controller.signal
+      return fetch(ENDPOINT + path, init)
+        .then(response => response.text().then(text => ({ status: response.status, ok: response.ok, text })))
+        .catch(error => {
+          if (error !== null && error !== undefined && error.name === 'AbortError') {
+            const timeout = new Error('timeout')
+            timeout.code = 'timeout'
+            throw timeout
+          }
+          throw error
+        })
+        .finally(() => {
+          if (timer !== null) clearTimeout(timer)
+        })
+    }
+
+    /**
      * Turn a thrown value into display text.
      * @param {unknown} reason - thrown value.
      * @returns {string} localized text.
@@ -107,4 +150,4 @@ import { format } from './locale.js'
       return `/pdfdesk/artifact-html?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`
     }
 
-export { ENDPOINT, REQUEST_TIMEOUT_MS, request, errorText, artifactHtmlUrl }
+export { ENDPOINT, REQUEST_TIMEOUT_MS, request, requestRaw, errorText, artifactHtmlUrl }

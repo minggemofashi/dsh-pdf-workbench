@@ -1,0 +1,447 @@
+/**
+ * The chapter-notes panel (N2c): the reader-bar entry, the running task's
+ * status, the throttled live HTML preview and the Host log.
+ *
+ * It is a small absolute layer inside the reader pane rather than a third modal
+ * system: the button opens it under the top bar, it keeps the `--pdf-*` tokens
+ * (inline styles, because the stylesheet is not this feature's to change), and
+ * it closes on Escape or its own ×.
+ *
+ * All Host shapes live in `./task.js`; this file only renders state and decides
+ * when to refresh the preview.
+ * @module dsh-pdf-workbench/client/features/notes/panel
+ */
+import { KitButton } from '../../shared/kit.js'
+import { format } from '../../shared/locale.js'
+import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import {
+  forgetNoteTask,
+  listNoteTask,
+  noteLogText,
+  notePreviewBytes,
+  notePreviewDecision,
+  notePreviewKey,
+  noteTaskElapsed,
+  noteTaskError,
+  noteTaskNextDelay,
+  noteTaskStatus,
+  postNotePreview,
+  startNoteTask,
+} from './task.js'
+
+    /** The floating layer's chrome: tokens only, no new stylesheet rules. */
+    const PANEL_STYLE = {
+      position: 'absolute',
+      top: '56px',
+      right: '12px',
+      zIndex: 60,
+      boxSizing: 'border-box',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '12px',
+      width: 'min(560px, calc(100% - 24px))',
+      maxHeight: 'calc(100% - 72px)',
+      overflowY: 'auto',
+      padding: '12px 16px 16px',
+      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
+      borderRadius: '12px',
+      background: 'var(--pdf-surface, var(--dsw-alias-bg-layer-2))',
+      boxShadow: 'var(--pdf-shadow, var(--dsw-elevation-soft))',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
+      fontSize: '13px',
+      lineHeight: '1.6',
+    }
+
+    /** The status line is the one piece of primary text in the panel. */
+    const STATUS_STYLE = {
+      margin: 0,
+      fontSize: '14px',
+      lineHeight: '1.6',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
+    }
+
+    /** Secondary lines (elapsed time, card count, preview hints). */
+    const META_STYLE = {
+      margin: 0,
+      fontSize: '12px',
+      lineHeight: '1.6',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+    }
+
+    /** The read-only Host log, truncated by `noteLogText`. */
+    const LOG_STYLE = {
+      margin: 0,
+      maxHeight: '220px',
+      overflow: 'auto',
+      padding: '8px 12px',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: '12px',
+      lineHeight: '1.5',
+      whiteSpace: 'pre-wrap',
+      wordBreak: 'break-word',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
+      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
+      borderRadius: '6px',
+    }
+
+    /** The error line keeps the danger colour and the retry button on one row. */
+    const FAILURE_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      flexWrap: 'wrap',
+    }
+
+    /** Danger text without importing anything from the stylesheet. */
+    const DANGER_STYLE = {
+      margin: 0,
+      color: 'var(--pdf-danger, var(--dsw-alias-state-error-primary))',
+    }
+
+    /** The iframe keeps the print frame's paper look and only changes height. */
+    const FRAME_STYLE = {
+      height: '300px',
+      minHeight: '200px',
+      display: 'block',
+    }
+
+    /**
+     * The self-contained preview page in its sandboxed frame. Exported so the
+     * plain-Node test can render it and pin the sandbox/srcDoc pair.
+     * @param {{ html: string, title?: string }} props - the Host page and its title.
+     * @returns {import('react').ReactElement} the frame.
+     */
+    function NotePreviewFrame(props) {
+      return h('iframe', {
+        className: 'md-print-frame md-note-task-preview',
+        title: typeof props.title === 'string' && props.title !== '' ? props.title : format('notePreviewTitle'),
+        srcDoc: typeof props.html === 'string' ? props.html : '',
+        // The Host page may run its own formula renderer and open the print
+        // dialog, but it must never share this origin: the same flags the HTML
+        // tab uses, minus same-origin.
+        sandbox: 'allow-scripts allow-modals',
+        style: FRAME_STYLE,
+      })
+    }
+
+    /** The copy for a paused preview, by reason. */
+    function pauseText(reason) {
+      if (reason === 'too-large') return format('notePreviewPausedSize')
+      if (reason === 'time-limit') return format('notePreviewPausedTime')
+      if (reason === 'preview-failed') return format('notePreviewPausedFailed')
+      if (reason === 'task-failed') return format('notePreviewPausedTask')
+      return format('notePreviewPaused')
+    }
+
+    /** The copy for a task failure: known codes get their own sentence. */
+    function failureText(failure) {
+      if (failure === null || failure === undefined) return ''
+      if (failure.key === 'noteErrorGeneric') {
+        const detail = failure.detail === '' ? format('noteErrorUnknown') : failure.detail
+        return format('noteErrorGeneric', { message: detail })
+      }
+      return format(failure.key)
+    }
+
+    /**
+     * The running panel. Mounting it starts (or joins) the chapter's task;
+     * unmounting stops its poll and preview timers. The task itself keeps going
+     * on the Host — the panel never owns the notebook.
+     * @param {{ bookId: string, code: string, onClose: Function }} props - the chapter and the close handler.
+     * @returns {import('react').ReactElement} the panel.
+     */
+    function NoteTaskPanel(props) {
+      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+      const code = typeof props.code === 'string' ? props.code : ''
+      const close = typeof props.onClose === 'function' ? props.onClose : () => {}
+      const [attempt, setAttempt] = useState(0)
+      const [starting, setStarting] = useState(true)
+      const [task, setTask] = useState(null)
+      const [taskId, setTaskId] = useState('')
+      const [error, setError] = useState(null)
+      const [clock, setClock] = useState(0)
+      const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
+      const [logOpen, setLogOpen] = useState(false)
+      const [log, setLog] = useState({ text: '', truncated: false, busy: false, failed: false })
+      // The preview's own clock: first request, last request, last cards key,
+      // measured bytes and the one-way pause flag.
+      const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
+      const generation = useRef(0)
+      const mounted = useRef(true)
+      const root = useRef(null)
+
+      // Elapsed time and the throttled preview both need a repaint even while
+      // the poll is waiting on the Host; one second is the poll cadence too.
+      useEffect(() => {
+        const timer = setInterval(() => setClock(value => value + 1), 1000)
+        return () => clearInterval(timer)
+      }, [])
+
+      useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+      }, [])
+
+      useEffect(() => {
+        const node = root.current
+        if (node !== null && node !== undefined && typeof node.focus === 'function') node.focus()
+      }, [])
+
+      // Start (or join) the task, then poll until it is done or failed. The
+      // cleanup is the unmount path: no timer and no state write after close.
+      useEffect(() => {
+        let cancelled = false
+        let timer = null
+        let id = ''
+        generation.current += 1
+        setStarting(true)
+        setTask(null)
+        setTaskId('')
+        setError(null)
+        setPreview({ html: '', loading: false, paused: false, reason: '' })
+        previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
+        setLogOpen(false)
+        setLog({ text: '', truncated: false, busy: false, failed: false })
+
+        const poll = async () => {
+          if (cancelled || id === '') return
+          try {
+            const next = await listNoteTask(id)
+            if (cancelled) return
+            setStarting(false)
+            setTask(next)
+            const delay = noteTaskNextDelay(next)
+            if (delay > 0) timer = setTimeout(() => { void poll() }, delay)
+          } catch (reason) {
+            if (cancelled) return
+            setStarting(false)
+            setError(noteTaskError(reason))
+          }
+        }
+
+        const run = async () => {
+          try {
+            id = await startNoteTask(bookId, code)
+            if (cancelled) return
+            setTaskId(id)
+            setStarting(false)
+            await poll()
+          } catch (reason) {
+            if (cancelled) return
+            setStarting(false)
+            setError(noteTaskError(reason))
+          }
+        }
+
+        void run()
+        return () => {
+          cancelled = true
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [bookId, code, attempt])
+
+      // The preview refresh: only new cards, at most once a second, until the
+      // 8 s window or the 200 KB cap says stop. The decision itself is pure and
+      // tested in `test/note-task-client.test.mjs`; this effect just performs it.
+      useEffect(() => {
+        if (task === null) return
+        const cards = Array.isArray(task.cards) ? task.cards : []
+        const state = previewClock.current
+        if (state.paused || state.inFlight) return
+        const now = Date.now()
+        const key = notePreviewKey(cards)
+        const bytes = notePreviewBytes(cards)
+        const status = noteTaskStatus(task)
+        const decision = notePreviewDecision({
+          cards,
+          key,
+          lastKey: state.lastKey,
+          lastAt: state.lastAt,
+          startedAt: state.startedAt,
+          bytes,
+          now,
+          failed: status === 'failed',
+          finished: status === 'done',
+        })
+        if (decision.action === 'stop') {
+          state.paused = true
+          setPreview(previous => ({ ...previous, paused: true, reason: decision.reason }))
+          return
+        }
+        if (decision.action !== 'request') return
+        state.inFlight = true
+        if (state.startedAt === 0) state.startedAt = now
+        setPreview(previous => ({ ...previous, loading: true }))
+        const token = generation.current
+        postNotePreview(bookId, code, cards).then(html => {
+          if (generation.current !== token) return
+          state.inFlight = false
+          if (!mounted.current) return
+          state.lastAt = Date.now()
+          state.lastKey = key
+          state.bytes = bytes
+          setPreview({ html, loading: false, paused: false, reason: '' })
+        }, () => {
+          if (generation.current !== token) return
+          state.inFlight = false
+          if (!mounted.current) return
+          state.paused = true
+          setPreview(previous => ({ ...previous, loading: false, paused: true, reason: 'preview-failed' }))
+        })
+      }, [task, bookId, code, attempt, clock])
+
+      // The log is read on open and refreshed when the task's state changes, so
+      // a log opened while waiting does not stay stale once the task finishes.
+      useEffect(() => {
+        if (!logOpen || taskId === '') return undefined
+        let cancelled = false
+        setLog(previous => ({ ...previous, busy: true, failed: false }))
+        listNoteTask(taskId, { log: true }).then(full => {
+          if (cancelled || !mounted.current) return
+          const cut = noteLogText(full !== null && full !== undefined && typeof full === 'object' ? full.log : '')
+          setLog({ text: cut.text, truncated: cut.truncated, busy: false, failed: false })
+        }, () => {
+          if (cancelled || !mounted.current) return
+          setLog(previous => ({ ...previous, busy: false, failed: true }))
+        })
+        return () => { cancelled = true }
+      }, [logOpen, taskId, noteTaskStatus(task)])
+
+      const state = noteTaskStatus(task)
+      const cards = task !== null && Array.isArray(task.cards) ? task.cards : []
+      const seconds = noteTaskElapsed(task, Date.now())
+      const failure = error !== null ? error : (state === 'failed' ? noteTaskError(task.error) : null)
+      let statusText = format('noteStarting')
+      if (!starting) {
+        if (failure !== null || state === 'failed') statusText = format('noteFailed')
+        else if (state === 'done') statusText = format('noteDone')
+        else if (state === 'running') statusText = format('noteRunning')
+        else statusText = format('noteWaiting')
+      }
+      const showMeta = !starting && failure === null && (state === 'waiting' || state === 'running')
+
+      const retry = () => {
+        forgetNoteTask(bookId, code)
+        previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
+        setTask(null)
+        setError(null)
+        setStarting(true)
+        setPreview({ html: '', loading: false, paused: false, reason: '' })
+        setAttempt(value => value + 1)
+      }
+
+      const logNodes = () => {
+        if (log.busy) return [h('p', { key: 'log-busy', style: META_STYLE }, format('noteLogLoading'))]
+        if (log.failed) return [h('p', { key: 'log-failed', style: DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
+        if (log.text === '') return [h('p', { key: 'log-empty', style: META_STYLE }, format('noteLogEmpty'))]
+        const nodes = [h('pre', { key: 'log-text', style: LOG_STYLE }, log.text)]
+        if (log.truncated) {
+          nodes.push(h('p', { key: 'log-cut', style: META_STYLE }, format('noteLogTruncated', { n: log.text.length })))
+        }
+        return nodes
+      }
+
+      return h('section', {
+        className: 'md-note-task-panel',
+        'data-note-task': state,
+        role: 'dialog',
+        'aria-modal': 'false',
+        'aria-label': format('notePanelTitle'),
+        tabIndex: -1,
+        ref: root,
+        style: PANEL_STYLE,
+        onKeyDown: event => {
+          if (event.key !== 'Escape') return
+          event.stopPropagation()
+          close()
+        },
+      },
+        h('div', { className: 'md-modal-head' },
+          h('h3', { className: 'md-env-title' }, format('notePanelTitle')),
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+            title: format('close'), 'aria-label': format('close'),
+            onClick: close,
+          }, '×')
+        ),
+        h('p', { style: STATUS_STYLE, role: 'status', 'aria-live': 'polite' }, statusText),
+        showMeta
+          ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px' } },
+            seconds > 0 ? h('span', { style: META_STYLE }, format('noteElapsed', { s: seconds })) : null,
+            cards.length > 0 ? h('span', { style: META_STYLE }, format('noteCards', { n: cards.length })) : null
+          )
+          : null,
+        state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
+        failure !== null
+          ? h('div', { style: FAILURE_STYLE },
+            h('p', { style: { ...META_STYLE, ...DANGER_STYLE }, role: 'alert' }, failureText(failure)),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small',
+              onClick: retry,
+            }, format('noteRetry'))
+          )
+          : null,
+        cards.length > 0 && preview.html === '' && preview.loading !== true && preview.paused !== true
+          ? h('p', { style: META_STYLE }, format('notePreviewLoading'))
+          : null,
+        preview.html !== ''
+          ? h(NotePreviewFrame, { html: preview.html, title: format('notePreviewTitle') })
+          : null,
+        preview.loading ? h('p', { style: META_STYLE, role: 'status' }, format('notePreviewLoading')) : null,
+        preview.paused
+          ? h('p', { style: META_STYLE, role: 'status', 'data-note-preview': 'paused' }, pauseText(preview.reason))
+          : null,
+        logOpen
+          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, ...logNodes())
+          : null,
+        h('div', { className: 'md-settings-actions', style: { justifyContent: 'flex-end', paddingTop: 0 } },
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
+            disabled: taskId === '',
+            onClick: () => setLogOpen(value => !value),
+          }, logOpen ? format('noteLogHide') : format('noteLog')),
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small',
+            onClick: close,
+          }, format('close'))
+        )
+      )
+    }
+
+    /**
+     * The reader-bar entry: one text button plus the panel while it is open.
+     *
+     * The button is not disabled when the chapter has no source: the Host's 409
+     * says which prerequisite is missing, and a dead button would hide why.
+     * @param {{ bookId: string, code: string }} props - the open chapter.
+     * @returns {import('react').ReactElement} the entry.
+     */
+    function NoteTaskButton(props) {
+      const [open, setOpen] = useState(false)
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
+        h(KitButton, {
+          type: 'button',
+          className: 'md-btn md-btn-small md-note-task-open',
+          title: format('noteGenerateHint'),
+          'aria-label': format('noteGenerate'),
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => setOpen(value => !value),
+        }, format('noteGenerate')),
+        open
+          ? h(NoteTaskPanel, {
+            key: `${props.bookId ?? ''}|${props.code ?? ''}`,
+            bookId: props.bookId,
+            code: props.code,
+            onClose: () => setOpen(false),
+          })
+          : null
+      )
+    }
+
+export {
+  NotePreviewFrame,
+  NoteTaskButton,
+  NoteTaskPanel,
+}

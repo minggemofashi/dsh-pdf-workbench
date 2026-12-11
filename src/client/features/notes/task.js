@@ -1,0 +1,455 @@
+/**
+ * The chapter-notes task adapter (N2c).
+ *
+ * The Host owns the job: `POST /pdfdesk/note-task` starts one per chapter,
+ * `GET /pdfdesk/note-task?task=<id>` reports it, and `POST /pdfdesk/note-preview`
+ * turns the cards accumulated so far into the self-contained preview page. This
+ * module is the one place the browser half knows those three shapes, so a Host
+ * tweak is a one-file change here.
+ *
+ * It also owns the two client-side policies the panel would otherwise repeat:
+ * same-chapter single-flight (a second click joins the running job instead of
+ * starting another) and the preview throttle limits, kept as pure functions so
+ * plain Node can test them without a DOM or a network.
+ *
+ * No localStorage: an in-memory map is deliberately enough for "one running
+ * task per chapter"; the Host notebook is the durable record.
+ * @module dsh-pdf-workbench/client/features/notes/task
+ */
+import { requestRaw } from '../../shared/api.js'
+
+    /** Poll cadence while a task is waiting or running. */
+    const NOTE_POLL_MS = 1000
+    /** The most often the live preview may be refreshed. */
+    const NOTE_PREVIEW_MIN_MS = 1000
+    /** How long the live preview keeps refreshing after its first request. */
+    const NOTE_PREVIEW_MAX_MS = 8000
+    /** Stop requesting previews once the accumulated cards pass this size. */
+    const NOTE_PREVIEW_MAX_BYTES = 200 * 1024
+    /** Characters of Host log the panel keeps. */
+    const NOTE_LOG_MAX_CHARS = 12000
+    /** Budget for starting/reading a task. */
+    const NOTE_TASK_TIMEOUT_MS = 20000
+    /** Rendering a preview can walk every card, so it gets a wider budget. */
+    const NOTE_PREVIEW_TIMEOUT_MS = 30000
+
+    /** The 409/404 codes the Host names, mapped to the panel's copy. */
+    const NOTE_TASK_ERROR_KEYS = {
+      'need-prefix': 'noteErrorNeedPrefix',
+      'no-source': 'noteErrorNoSource',
+      'no-ocr': 'noteErrorNoOcr',
+      'no-text': 'noteErrorNoText',
+      'missing-chapter': 'noteErrorMissing',
+      timeout: 'noteErrorTimeout',
+    }
+
+    /** One in-flight or finished task per chapter, for the component's lifetime. */
+    const noteTasks = new Map()
+
+    /* ------------------------------------------------------------- helpers -- */
+
+    /** A trimmed string, or '' for anything else. */
+    function textOf(value) {
+      if (typeof value === 'string') return value.trim()
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return ''
+    }
+
+    /** Epoch milliseconds from a number, an ISO string or a Date; 0 otherwise. */
+    function noteTime(value) {
+      if (typeof value === 'number' && Number.isFinite(value)) return value
+      if (value instanceof Date) return value.getTime()
+      if (typeof value === 'string' && value !== '') {
+        const parsed = Date.parse(value)
+        return Number.isFinite(parsed) ? parsed : 0
+      }
+      return 0
+    }
+
+    /** Parse a response body that may not be JSON at all. */
+    function parsePayload(result) {
+      if (result === null || result === undefined || typeof result !== 'object') return null
+      if (typeof result.text !== 'string' || result.text === '') return null
+      try {
+        return JSON.parse(result.text)
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * Build one Error from a failed response. The Host answers flat
+     * `{ code, message }` on 409/404 and the generic envelope elsewhere; both
+     * shapes are accepted so the panel never shows "HTTP 409".
+     * @param {object | null} result - `{ status, ok, text }`.
+     * @param {object | null} payload - parsed body, when it was JSON.
+     * @param {string} [fallback] - code when the body carries none.
+     * @returns {Error} the failure with `code` and optional `status`.
+     */
+    function failureOf(result, payload, fallback) {
+      const status = result !== null && result !== undefined && Number.isFinite(result.status) ? result.status : 0
+      const record = payload !== null && payload !== undefined && typeof payload === 'object' ? payload : {}
+      const nested = record.error !== null && record.error !== undefined && typeof record.error === 'object'
+        ? record.error
+        : null
+      const code = textOf(record.code)
+        || (nested === null ? '' : textOf(nested.code))
+        || fallback
+        || (status > 0 ? `http-${status}` : 'request-failed')
+      const message = textOf(record.message)
+        || (nested === null ? '' : textOf(nested.message))
+        || (status > 0 ? `HTTP ${status}` : 'request failed')
+      const failure = new Error(message)
+      failure.code = code
+      if (status > 0) failure.status = status
+      return failure
+    }
+
+    /** The transport the panel passes; tests inject a fake. */
+    function noteTaskTransport(options) {
+      return options !== null && options !== undefined && typeof options === 'object'
+        && typeof options.request === 'function'
+        ? options.request
+        : requestRaw
+    }
+
+    /** One key per chapter, matching the reader's chapter identity. */
+    function noteChapterKey(bookId, code) {
+      return `${textOf(bookId)}|${textOf(code)}`
+    }
+
+    /**
+     * Stop remembering one chapter's task. The next start posts again; used by
+     * the panel's Retry and by tests.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {void}
+     */
+    function forgetNoteTask(bookId, code) {
+      noteTasks.delete(noteChapterKey(bookId, code))
+    }
+
+    /**
+     * Drop every remembered task (tests; also a reader-level reset).
+     * @returns {void}
+     */
+    function clearNoteTaskFlights() {
+      noteTasks.clear()
+    }
+
+    /* ------------------------------------------------------------- the task -- */
+
+    /**
+     * Start the chapter's notes job, or join the one already running.
+     *
+     * Same-chapter clicks share one POST: the first call stores its promise,
+     * every later call gets that same promise (or the settled id). A failed
+     * start is forgotten so the user can retry, and a successful one is kept so
+     * closing and reopening the panel attaches to the job instead of starting a
+     * second one.
+     *
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @returns {Promise<string>} the Host task id.
+     */
+    function startNoteTask(bookId, code, options) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') {
+        const failure = new Error('missing chapter')
+        failure.code = 'missing-chapter'
+        return Promise.reject(failure)
+      }
+      const key = `${book}|${chapter}`
+      const active = noteTasks.get(key)
+      if (active !== undefined) {
+        return active.pending === null ? Promise.resolve(active.taskId) : active.pending
+      }
+      const transport = noteTaskTransport(options)
+      const pending = Promise.resolve()
+        .then(() => transport('POST', 'note-task', { kind: 'generate', book, code: chapter }, NOTE_TASK_TIMEOUT_MS))
+        .then(result => {
+          const payload = parsePayload(result)
+          if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {
+            throw failureOf(result, payload)
+          }
+          const taskId = textOf(payload.taskId)
+          if (taskId === '') throw failureOf(result, payload, 'missing-task-id')
+          noteTasks.set(key, { taskId, pending: null })
+          return taskId
+        })
+        .catch(reason => {
+          noteTasks.delete(key)
+          throw reason
+        })
+      noteTasks.set(key, { taskId: '', pending })
+      return pending
+    }
+
+    /**
+     * Read one task. `options.log` asks the Host to attach the plain-text log;
+     * the returned task carries it as `task.log` whether the Host put it in the
+     * task or beside it.
+     * @param {string} taskId - the id `startNoteTask` returned.
+     * @param {{ log?: boolean, request?: Function }} [options] - log switch and test transport.
+     * @returns {Promise<object>} the task record.
+     */
+    function listNoteTask(taskId, options) {
+      const id = textOf(taskId)
+      if (id === '') {
+        const failure = new Error('missing task id')
+        failure.code = 'missing-task-id'
+        return Promise.reject(failure)
+      }
+      const wantLog = options !== null && options !== undefined && typeof options === 'object' && options.log === true
+      const path = `note-task?task=${encodeURIComponent(id)}${wantLog ? '&log=1' : ''}`
+      const transport = noteTaskTransport(options)
+      return Promise.resolve()
+        .then(() => transport('GET', path, undefined, NOTE_TASK_TIMEOUT_MS))
+        .then(result => {
+          const payload = parsePayload(result)
+          if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {
+            throw failureOf(result, payload)
+          }
+          const task = payload.task !== null && payload.task !== undefined && typeof payload.task === 'object'
+            ? payload.task
+            : null
+          if (task === null) throw failureOf(result, payload, 'missing-task')
+          if (task.log === undefined && payload.log !== undefined) task.log = payload.log
+          return task
+        })
+    }
+
+    /**
+     * Ask the Host to render the cards accumulated so far as one self-contained
+     * HTML page. The response is HTML, not the `{ ok }` JSON envelope, so this
+     * goes through the raw request helper.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {object[]} cards - the task's cumulative cards.
+     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @returns {Promise<string>} the HTML page.
+     */
+    function postNotePreview(bookId, code, cards, options) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') {
+        const failure = new Error('missing chapter')
+        failure.code = 'missing-chapter'
+        return Promise.reject(failure)
+      }
+      const list = Array.isArray(cards) ? cards : []
+      const transport = noteTaskTransport(options)
+      return Promise.resolve()
+        .then(() => transport('POST', 'note-preview', { book, code: chapter, cards: list }, NOTE_PREVIEW_TIMEOUT_MS))
+        .then(result => {
+          if (result === null || result === undefined || result.ok !== true) {
+            throw failureOf(result, parsePayload(result))
+          }
+          const html = typeof result.text === 'string' ? result.text : ''
+          if (html === '') {
+            const failure = new Error('empty preview')
+            failure.code = 'empty-preview'
+            throw failure
+          }
+          return html
+        })
+    }
+
+    /* ---------------------------------------------------- pure status/text -- */
+
+    /**
+     * The task's state, normalized for the panel. `idle` means "no task yet";
+     * an unknown non-empty state is treated as running so polling continues
+     * instead of silently stopping on a Host addition.
+     * @param {object | null} task - a task record.
+     * @returns {'idle' | 'waiting' | 'running' | 'done' | 'failed'} the state.
+     */
+    function noteTaskStatus(task) {
+      if (task === null || task === undefined || typeof task !== 'object') return 'idle'
+      const state = textOf(task.state)
+      if (state === 'waiting' || state === 'running' || state === 'done' || state === 'failed') return state
+      return state === '' ? 'waiting' : 'running'
+    }
+
+    /**
+     * Milliseconds until the next poll; 0 stops the loop.
+     * @param {object | null} task - a task record.
+     * @returns {number} the delay.
+     */
+    function noteTaskNextDelay(task) {
+      const state = noteTaskStatus(task)
+      return state === 'done' || state === 'failed' ? 0 : NOTE_POLL_MS
+    }
+
+    /**
+     * Whole seconds a task has taken: `endedAt` when it is finished, otherwise
+     * the supplied clock (or the wall clock).
+     * @param {object | null} task - a task record.
+     * @param {number} [now] - the render clock, in epoch milliseconds.
+     * @returns {number} seconds, 0 when the Host gave no start time.
+     */
+    function noteTaskElapsed(task, now) {
+      if (task === null || task === undefined || typeof task !== 'object') return 0
+      const started = noteTime(task.startedAt)
+      if (started <= 0) return 0
+      const ended = noteTime(task.endedAt)
+      const current = noteTime(now) || Date.now()
+      return Math.max(0, Math.round(((ended > 0 ? ended : current) - started) / 1000))
+    }
+
+    /**
+     * Map any thrown/recorded failure to display copy.
+     * @param {unknown} reason - an Error, its `.code`, or the task's `error` field.
+     * @returns {{ code: string, key: string, detail: string }} the mapping.
+     */
+    function noteTaskError(reason) {
+      const record = reason !== null && reason !== undefined && typeof reason === 'object' ? reason : {}
+      let code = textOf(record.code)
+      let message = textOf(record.message)
+      if (code === '' && typeof reason === 'string') {
+        message = reason
+        if (reason === 'timeout') code = 'timeout'
+      }
+      if (code === '') code = 'unknown'
+      const key = NOTE_TASK_ERROR_KEYS[code] === undefined ? 'noteErrorGeneric' : NOTE_TASK_ERROR_KEYS[code]
+      return { code, key, detail: message }
+    }
+
+    /** A short, stable hash for a card with no id/title to name it. */
+    function shortHash(text) {
+      let hash = 2166136261
+      for (let index = 0; index < text.length; index += 1) {
+        hash ^= text.charCodeAt(index)
+        hash = Math.imul(hash, 16777619)
+      }
+      return (hash >>> 0).toString(36)
+    }
+
+    /**
+     * A comparable key for the accumulated cards, so the panel requests a
+     * preview only when something was actually added. The count alone misses a
+     * retry that rewrites the last card; its id (or a short hash of its shape)
+     * closes that gap.
+     * @param {object[]} cards - the task's cards.
+     * @returns {string} the key, '' with no cards.
+     */
+    function notePreviewKey(cards) {
+      if (!Array.isArray(cards) || cards.length === 0) return ''
+      const last = cards[cards.length - 1]
+      let fingerprint = ''
+      if (last !== null && last !== undefined && typeof last === 'object') {
+        if (typeof last.id === 'string' && last.id !== '') fingerprint = last.id
+        else if (typeof last.title === 'string' && last.title !== '') fingerprint = last.title
+      }
+      if (fingerprint === '') {
+        let encoded = ''
+        try {
+          encoded = JSON.stringify(last) ?? ''
+        } catch {
+          encoded = String(last)
+        }
+        fingerprint = `${encoded.length}:${shortHash(encoded)}`
+      }
+      return `${cards.length}:${fingerprint}`
+    }
+
+    /**
+     * Byte size of the cards as they travel to the Host. The UI language is
+     * approximate ("cards over 200 KB"), so JSON bytes are the honest measure.
+     * @param {object[]} cards - the task's cards.
+     * @returns {number} bytes, 0 with no cards.
+     */
+    function notePreviewBytes(cards) {
+      if (!Array.isArray(cards) || cards.length === 0) return 0
+      let text = ''
+      try {
+        text = JSON.stringify(cards) ?? ''
+      } catch {
+        return Number.MAX_SAFE_INTEGER
+      }
+      if (typeof TextEncoder === 'function') return new TextEncoder().encode(text).length
+      return text.length
+    }
+
+    /**
+     * Decide whether this tick should refresh the preview. Pure so the three
+     * limits (1 s throttle, 200 KB cap, 8 s window) are testable without timers.
+     *
+     * `action` is `request`, `wait` or `stop`; `reason` names why. A `stop`
+     * means the panel shows "预览已暂停"; a `wait` is not a failure. A finished
+     * task skips the 8 s window so the final cards still get one render (the
+     * window is about streaming refreshes, not the last preview).
+     *
+     * @param {{ cards?: object[], key?: string, lastKey?: string, lastAt?: number, startedAt?: number, bytes?: number, now?: number, paused?: boolean, failed?: boolean, finished?: boolean }} input - the preview clock.
+     * @returns {{ action: 'request' | 'wait' | 'stop', reason: string }} the decision.
+     */
+    function notePreviewDecision(input) {
+      const record = input !== null && input !== undefined && typeof input === 'object' ? input : {}
+      const cards = Array.isArray(record.cards) ? record.cards : []
+      const key = typeof record.key === 'string' ? record.key : notePreviewKey(cards)
+      const now = noteTime(record.now)
+      if (record.paused === true) return { action: 'stop', reason: 'paused' }
+      if (record.failed === true) return { action: 'stop', reason: 'task-failed' }
+      if (cards.length === 0 || key === '') return { action: 'wait', reason: 'no-cards' }
+      if (Number(record.bytes) > NOTE_PREVIEW_MAX_BYTES) return { action: 'stop', reason: 'too-large' }
+      const startedAt = noteTime(record.startedAt)
+      if (record.finished !== true && startedAt > 0 && now > 0 && now - startedAt >= NOTE_PREVIEW_MAX_MS) {
+        return { action: 'stop', reason: 'time-limit' }
+      }
+      if (typeof record.lastKey === 'string' && record.lastKey === key) return { action: 'wait', reason: 'no-new' }
+      const lastAt = noteTime(record.lastAt)
+      if (lastAt > 0 && now > 0 && now - lastAt < NOTE_PREVIEW_MIN_MS) return { action: 'wait', reason: 'throttled' }
+      return { action: 'request', reason: '' }
+    }
+
+    /**
+     * The Host log as display text, cut to a readable length.
+     *
+     * `log=1` returns the support-log JSON object, not a string: pretty-print it
+     * so the read-only pane still shows the prompt, output and error as text.
+     * @param {string | string[] | object | null} log - the Host log.
+     * @param {number} [maxChars] - cap; the panel uses the default.
+     * @returns {{ text: string, truncated: boolean, total: number }} the cut log.
+     */
+    function noteLogText(log, maxChars) {
+      let text = ''
+      if (Array.isArray(log)) text = log.map(item => String(item)).join('\n')
+      else if (typeof log === 'string') text = log
+      else if (log !== null && log !== undefined && typeof log === 'object') {
+        try {
+          text = JSON.stringify(log, null, 2) ?? ''
+        } catch {
+          text = String(log)
+        }
+      } else if (log !== null && log !== undefined) text = String(log)
+      const limit = typeof maxChars === 'number' && Number.isFinite(maxChars) && maxChars > 0
+        ? Math.floor(maxChars)
+        : NOTE_LOG_MAX_CHARS
+      if (text.length <= limit) return { text, truncated: false, total: text.length }
+      return { text: text.slice(0, limit), truncated: true, total: text.length }
+    }
+
+export {
+  NOTE_LOG_MAX_CHARS,
+  NOTE_POLL_MS,
+  NOTE_PREVIEW_MAX_BYTES,
+  NOTE_PREVIEW_MAX_MS,
+  NOTE_PREVIEW_MIN_MS,
+  NOTE_PREVIEW_TIMEOUT_MS,
+  NOTE_TASK_TIMEOUT_MS,
+  clearNoteTaskFlights,
+  forgetNoteTask,
+  listNoteTask,
+  noteLogText,
+  notePreviewBytes,
+  notePreviewDecision,
+  notePreviewKey,
+  noteTaskElapsed,
+  noteTaskError,
+  noteTaskNextDelay,
+  noteTaskStatus,
+  postNotePreview,
+  startNoteTask,
+}

@@ -1,0 +1,730 @@
+/**
+ * N2b: the `/pdfdesk/note-task` background generation task.
+ *
+ *   node test/note-task.test.mjs
+ *
+ * Plain Node: a temp library with a prefix map and chapter texts, a fake agent
+ * registry and a fake session reader. Nothing calls a model, OCR or PyMuPDF;
+ * the fake agent's output is the session log the runner reads. The route is
+ * exercised end to end (POST → 202 → GET until done/failed), including the
+ * single-flight, retry, zero-write and log paths.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/note-task
+ */
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
+import { chapterTextPath } from '../src/host/chapter-text.js'
+import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
+import { createNoteRoutes } from '../src/host/routes/notes.js'
+import { emptyNotebook, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
+import { readSource } from '../src/host/stores/source.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** A response object `sendJson`/`fail`/`sendNoteHtml` can write to. */
+function fakeResponse() {
+  const response = {
+    statusCode: 0,
+    headers: {},
+    writableEnded: false,
+    destroyed: false,
+    writeHead(status, headers) {
+      response.statusCode = status
+      response.headers = headers
+    },
+    end(body) {
+      response.raw = body
+      response.writableEnded = true
+      if (typeof body === 'string' || Buffer.isBuffer(body)) {
+        const text = Buffer.isBuffer(body) ? body.toString('utf8') : body
+        try {
+          response.json = JSON.parse(text)
+        } catch {
+          response.text = text
+        }
+      }
+    },
+  }
+  return response
+}
+
+/* ----------------------------------------------------------- fixtures -- */
+const libraryDir = await mkdtemp(join(tmpdir(), 'pdfdesk-note-task-'))
+const dataDir = join(libraryDir, 'plugin-data')
+const fragmentDir = join(libraryDir, '分片')
+const bookDir = join(fragmentDir, 'book1')
+await mkdir(bookDir, { recursive: true })
+
+const GOOD_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 集合',
+  '',
+  '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
+  '',
+  '证明 由定义直接得到。 □',
+  '',
+  '## 第 2 页',
+  '',
+  '推论 1.2 空集是唯一的。',
+].join('\n')
+
+const SCAN_TEXT = [
+  '## 第 1 页',
+  '',
+  '（本页无文本，可能是扫描页）',
+  '',
+  '## 第 2 页',
+  '',
+  '（本页无文本，可能是扫描页）',
+].join('\n')
+
+const CARD_OUTPUT = [
+  '{"address":"s-1.1","blocks":[{"type":"guide-card","fields":{"condition":"A 是集合","conclusion":"A 包含于自身","trigger":"看到自反","example":"A={1}"}},{"type":"guide-derivation","text":"取任意 x∈A，则 x∈A，所以 A⊆A。"}]}',
+  '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
+].join('\n')
+
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14']
+const pdfPaths = {}
+const chapters = []
+for (let index = 0; index < codes.length; index += 1) {
+  const code = codes[index]
+  const from = index * 2 + 1
+  const to = from + 1
+  const file = `book1_${code}_p${from}-${to}`
+  const path = join(bookDir, `${file}.pdf`)
+  await writeFile(path, Buffer.from(`%PDF-1.4 note-task ${code}`, 'utf8'))
+  pdfPaths[code] = path
+  chapters.push({ code, title: String(index + 1), file, from, to })
+}
+
+const catalog = {
+  books: [{
+    id: 'book1',
+    dir: 'book1',
+    title: '一本书',
+    chapters,
+  }],
+}
+const library = { id: 'lib', name: '测试库', libraryDir, fragmentDir }
+
+/** The text a chapter has, or null for "no source". */
+const chapterTexts = {
+  c01: GOOD_TEXT,
+  c02: GOOD_TEXT,
+  c03: null,
+  c04: SCAN_TEXT,
+  c05: GOOD_TEXT,
+  c06: null,
+  c07: GOOD_TEXT,
+  c08: null,
+  c09: GOOD_TEXT,
+  c10: GOOD_TEXT,
+  c11: GOOD_TEXT,
+  c12: GOOD_TEXT,
+  c13: SCAN_TEXT,
+  c14: SCAN_TEXT,
+}
+
+for (const [code, text] of Object.entries(chapterTexts)) {
+  if (text === null) continue
+  await mkdir(join(libraryDir, '.pdfdesk', 'cache', 'book1', code), { recursive: true })
+  await writeFile(chapterTextPath(libraryDir, 'book1', code), `${text}\n`, 'utf8')
+}
+
+for (const code of codes) {
+  if (code === 'c06') continue // no shared prefix at all
+  const info = await stat(pdfPaths[code])
+  await writeChapterSessions(libraryDir, 'book1', code, {
+    format: CHAPTER_SESSIONS_FORMAT,
+    base: { id: `base-${code}`, atSeq: 3 },
+    pdf: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+    branches: {},
+  })
+}
+
+/* Two scan chapters: c13 has an OCR that passes the N2 gate, c14 one that does not. */
+const OCR_PAGES = [
+  { n: 1, text: '## 1.1 集合\n\n定理 1.1 对任意集合 A，都有 A 包含于 A 自身。', chars: 0 },
+  { n: 2, text: '推论 1.2 空集是唯一的。', chars: 0 },
+]
+const c13info = await stat(pdfPaths.c13)
+await writeChapterSessions(libraryDir, 'book1', 'c13', {
+  format: CHAPTER_SESSIONS_FORMAT,
+  base: { id: 'base-c13', atSeq: 3 },
+  pdf: { size: c13info.size, mtimeMs: Math.round(c13info.mtimeMs) },
+  branches: {},
+  scan: true,
+  scanText: '## 章节地图\n1.1 集合：p1–2，定理 1.1。',
+})
+const c13Ocr = {
+  version: 1,
+  engine: { id: 'deepseek-ocr', mode: 'text_recognition', api: 'v1/tools/ocr' },
+  pdf: { size: c13info.size, mtimeMs: Math.round(c13info.mtimeMs), pages: 2 },
+  quality: { text: 'ocr', coverage: 1, needsReview: [] },
+  pages: OCR_PAGES.map(page => ({ ...page, chars: page.text.length })),
+}
+await writeOcr(ocrPaths(libraryDir, 'book1', 'c13'), c13Ocr, formatOcrMarkdown(c13Ocr))
+const c14info = await stat(pdfPaths.c14)
+const c14Ocr = {
+  version: 1,
+  engine: { id: 'deepseek-ocr', mode: 'text_recognition', api: 'v1/tools/ocr' },
+  pdf: { size: c14info.size, mtimeMs: Math.round(c14info.mtimeMs), pages: 2 },
+  quality: { text: 'ocr', coverage: 0.5, needsReview: [2] },
+  pages: OCR_PAGES.map(page => ({ ...page, chars: page.text.length })),
+}
+await writeOcr(ocrPaths(libraryDir, 'book1', 'c14'), c14Ocr, formatOcrMarkdown(c14Ocr))
+
+
+/* -------------------------------------------------------- fake host -- */
+/**
+ * One session log built from a model answer.
+ * @param {string} output - the raw answer.
+ * @param {{ turnFailure?: string }} [options] - turn verdict.
+ * @returns {object[]} the log events.
+ */
+function eventsFor(output, options = {}) {
+  return [
+    { type: 'user/message', seq: 1, time: 1, data: { message: { content: [{ type: 'text', text: '生成本章笔记' }] } } },
+    { type: 'assistant/chunk', seq: 2, time: 2, data: { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: output } } },
+    {
+      type: 'assistant/message',
+      seq: 3,
+      time: 3,
+      data: {
+        turn: 1,
+        step: 1,
+        message: { content: [{ type: 'text', text: output }] },
+        usage: { inputTokens: 10, outputTokens: 20, totalTokens: 30 },
+      },
+    },
+    {
+      type: 'turn/end',
+      seq: 4,
+      time: 4,
+      data: { reason: options.turnFailure === undefined || options.turnFailure === ''
+        ? { kind: 'completed' }
+        : { kind: 'error', error: { message: options.turnFailure } } },
+    },
+  ]
+}
+
+/**
+ * Build one route context with fake session services.
+ * @param {{ output?: string, turnFailure?: string, agentOptions?: Function, noServices?: boolean, events?: Function }} [options] - harness switches.
+ * @returns {object} the harness.
+ */
+function makeHarness(options = {}) {
+  const state = {
+    body: null,
+    bodyLimit: 0,
+    output: options.output ?? '',
+    turnFailure: options.turnFailure ?? '',
+    archived: [],
+    created: [],
+    messages: [],
+    pendingPuts: [],
+    pendingRemoves: [],
+    cancelled: false,
+    whenIdle: () => Promise.resolve(),
+    sessionId: '',
+    events: options.events ?? (() => eventsFor(state.output, { turnFailure: state.turnFailure })),
+  }
+  const agent = {
+    id: '',
+    ctx: {
+      get: name => options.noPromptService === true ? undefined : name === 'systemPrompt' ? promptService : undefined,
+    },
+    followup(message) {
+      state.messages.push(message)
+    },
+    whenIdle() {
+      return state.whenIdle()
+    },
+    cancel() {
+      state.cancelled = true
+    },
+  }
+  const promptService = {
+    section: () => {
+      state.sectionApplied = true
+    },
+  }
+  const agents = {
+    async create(createOptions) {
+      state.created.push(createOptions)
+      state.sessionId = createOptions.sessionId
+      agent.id = createOptions.sessionId
+      if (typeof createOptions.setup === 'function') await createOptions.setup(agent.ctx)
+      return { agent }
+    },
+    get(sessionId) {
+      return sessionId === state.sessionId ? agent : null
+    },
+  }
+  const query = {
+    async readSession(sessionId) {
+      return { sessionId, events: state.events() }
+    },
+  }
+  const workspace = {
+    async archiveSession(sessionId, archiveOptions) {
+      state.archived.push({ sessionId, archiveOptions })
+    },
+  }
+  const pendingStore = {
+    entries: new Map(),
+    puts: [],
+    removes: [],
+    async put(sessionId, value) {
+      state.pendingPuts.push({ sessionId, value })
+      pendingStore.entries.set(sessionId, value)
+    },
+    async get(sessionId) {
+      return pendingStore.entries.get(sessionId) ?? null
+    },
+    async remove(sessionId) {
+      state.pendingRemoves.push(sessionId)
+      pendingStore.entries.delete(sessionId)
+    },
+  }
+  const services = {
+    agents,
+    query,
+    workspace,
+    presets: undefined,
+    agentOptions: options.agentOptions ?? (() => ({ provider: 'fake', model: 'fake-model' })),
+  }
+  const context = {
+    config: { dataDir, toolsDir: join(dataDir, 'tools') },
+    options: options.noServices === true ? {} : { sessionServices: () => services },
+    catalog: async () => catalog,
+    activeLibrary: async () => library,
+    chapterPdf: async (activeLibrary, book, code) => pdfPaths[code] ?? null,
+    pending: pendingStore,
+    mutationBody: async (request, response, limit) => {
+      state.bodyLimit = limit
+      return state.body
+    },
+  }
+  const routes = createNoteRoutes(context)
+  const noteRoute = routes.find(route => route.path === '/pdfdesk/note-task')
+  const previewRoute = routes.find(route => route.path === '/pdfdesk/note-preview')
+  return { state, context, routes, noteRoute, previewRoute, services }
+}
+
+/**
+ * One route call.
+ * @param {object} harness - the harness.
+ * @param {object} route - the route entry.
+ * @param {string} method - HTTP method.
+ * @param {string} path - path plus query.
+ * @returns {Promise<object>} the fake response.
+ */
+async function call(harness, route, method, path) {
+  const response = fakeResponse()
+  const url = new URL(`http://127.0.0.1${path}`)
+  await route.handler({ method, headers: {}, socket: { remoteAddress: '127.0.0.1' } }, response, url)
+  return response
+}
+
+/**
+ * POST /note-task for one chapter.
+ * @param {object} harness - the harness.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {object} [extra] - extra body fields.
+ * @returns {Promise<object>} the response.
+ */
+async function startTask(harness, book, code, extra = {}) {
+  harness.state.body = { kind: 'generate', book, code, ...extra }
+  return call(harness, harness.noteRoute, 'POST', '/pdfdesk/note-task')
+}
+
+/**
+ * GET one task's status.
+ * @param {object} harness - the harness.
+ * @param {string} taskId - the id.
+ * @param {boolean} [withLog] - whether to ask for the raw log.
+ * @returns {Promise<object>} the response.
+ */
+async function getTask(harness, taskId, withLog = false) {
+  harness.state.body = null
+  return call(harness, harness.noteRoute, 'GET', `/pdfdesk/note-task?task=${encodeURIComponent(taskId)}${withLog ? '&log=1' : ''}`)
+}
+
+/**
+ * Poll a task until it settles.
+ * @param {object} harness - the harness.
+ * @param {string} taskId - the id.
+ * @param {string} wanted - state to wait for.
+ * @param {number} [timeoutMs] - deadline.
+ * @returns {Promise<object>} the final `task` payload.
+ */
+async function waitTask(harness, taskId, wanted, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    const response = await getTask(harness, taskId)
+    last = response.json
+    if (last !== undefined && last.task !== undefined && last.task.state === wanted) return last.task
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error(`task ${taskId} did not reach ${wanted}: ${JSON.stringify(last)}`)
+}
+
+/**
+ * The notebook as read from disk.
+ * @param {object} harness - unused.
+ * @param {string} code - chapter code.
+ * @returns {Promise<object>} the notebook.
+ */
+async function readChapterNotebook(harness, code) {
+  return readNotebook(library, 'book1', code)
+}
+
+/* ------------------------------------------------------ route surface -- */
+{
+  const harness = makeHarness()
+  ok('the notes domain gains the note-task and note-preview routes',
+    harness.noteRoute !== undefined && harness.previewRoute !== undefined
+    && harness.routes.length === 13, harness.routes.map(route => route.path))
+  const put = await call(harness, harness.noteRoute, 'PUT', '/pdfdesk/note-task')
+  ok('note-task refuses a PUT with 405 method-not-allowed',
+    put.statusCode === 405 && put.json.ok === false && put.json.error.code === 'method-not-allowed', put.json)
+  const getPreview = await call(harness, harness.previewRoute, 'GET', '/pdfdesk/note-preview')
+  ok('note-preview refuses a GET with 405 method-not-allowed',
+    getPreview.statusCode === 405 && getPreview.json.error.code === 'method-not-allowed', getPreview.json)
+  const unknownTask = await call(harness, harness.noteRoute, 'GET', '/pdfdesk/note-task?task=missing')
+  ok('an unknown task is a 404 unknown-task',
+    unknownTask.statusCode === 404 && unknownTask.json.error.code === 'unknown-task', unknownTask.json)
+  harness.state.body = { kind: 'absorb', book: 'book1', code: 'c01' }
+  const wrongKind = await call(harness, harness.noteRoute, 'POST', '/pdfdesk/note-task')
+  ok('an unknown kind is a 400 invalid-kind',
+    wrongKind.statusCode === 400 && wrongKind.json.error.code === 'invalid-kind', wrongKind.json)
+  const badChapter = await startTask(harness, 'book1', 'c99')
+  ok('an unknown chapter is a 404 unknown-chapter',
+    badChapter.statusCode === 404 && badChapter.json.error.code === 'unknown-chapter', badChapter.json)
+  const noServices = makeHarness({ noServices: true })
+  const unavailable = await startTask(noServices, 'book1', 'c08')
+  ok('a host without session services answers 503 session-unavailable',
+    unavailable.statusCode === 503 && unavailable.json.error.code === 'session-unavailable', unavailable.json)
+  ok('the failed start created no session', noServices.state.created.length === 0)
+}
+
+/* ------------------------------------------- preconditions are 409 -- */
+{
+  const harness = makeHarness()
+  const noPrefix = await startTask(harness, 'book1', 'c06')
+  ok('a chapter without a shared prefix is a 409 need-prefix',
+    noPrefix.statusCode === 409 && noPrefix.json.error.code === 'need-prefix', noPrefix.json)
+
+  const noSource = await startTask(harness, 'book1', 'c03')
+  ok('a ready prefix with no text/OCR is a 409 no-source',
+    noSource.statusCode === 409 && noSource.json.error.code === 'no-source', noSource.json)
+
+  const noOcr = await startTask(harness, 'book1', 'c04')
+  ok('a scanned chapter without usable OCR is a 409 no-ocr',
+    noOcr.statusCode === 409 && noOcr.json.error.code === 'no-ocr', noOcr.json)
+
+  const noModel = makeHarness({ agentOptions: () => null })
+  const missingModel = await startTask(noModel, 'book1', 'c10')
+  ok('a chapter with no model selection is a 503 no-model',
+    missingModel.statusCode === 503 && missingModel.json.error.code === 'no-model', missingModel.json)
+  ok('the no-model refusal created no session', noModel.state.created.length === 0)
+}
+
+/* ------------------------------------------------ success + log -- */
+{
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  const started = await startTask(harness, 'book1', 'c01')
+  ok('a generation starts with 202 { ok, taskId }',
+    started.statusCode === 202 && started.json.ok === true
+    && typeof started.json.taskId === 'string' && started.json.taskId.startsWith('note-'), started.json)
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('the task reports done with the agreed shape',
+    task.state === 'done' && task.book === 'book1' && task.code === 'c01'
+    && Number.isFinite(task.startedAt) && Number.isFinite(task.endedAt)
+    && Array.isArray(task.cards) && task.cards.length === 2
+    && task.error === undefined, task)
+  ok('the status carries the model token usage',
+    task.usage !== null && typeof task.usage === 'object' && task.usage.total === 30, task.usage)
+  ok('the parsed preview cards carry only address and blocks',
+    task.cards.every(card => Object.keys(card).sort().join(',') === 'address,blocks'), task.cards)
+
+  const notebook = await readChapterNotebook(harness, 'c01')
+  const sectionCard = notebook.cards.find(card => card.address === 's-1.1')
+  const theoremCard = notebook.cards.find(card => card.address === 'thm-thm-1.1')
+  ok('the accepted batch is written to the chapter notebook',
+    notebook.cards.length === 2
+    && sectionCard !== undefined && sectionCard.kind === 'guide'
+    && sectionCard.blocks.length === 2
+    && sectionCard.blocks.some(block => block.type === 'guide-card')
+    && sectionCard.blocks.some(block => block.type === 'guide-derivation'), notebook.cards)
+  ok('the Host fills the card kind/title/page from the source',
+    sectionCard.title === '§1.1 集合' && sectionCard.page === 1
+    && theoremCard !== undefined && theoremCard.kind === 'theorem', [sectionCard, theoremCard])
+  ok('every written block carries the task session as provenance',
+    sectionCard.blocks.every(block => block.source !== undefined && block.source.sessionId === harness.state.sessionId),
+    sectionCard.blocks)
+  ok('the generation branch is archived out of the chat session list',
+    harness.state.archived.length === 1
+    && harness.state.archived[0].archiveOptions.stopActivity === true, harness.state.archived)
+  ok('the task writes one temporary pending intent for the reader tools',
+    harness.state.pendingPuts.length === 1
+    && harness.state.pendingPuts[0].value.bookId === 'book1'
+    && harness.state.pendingPuts[0].value.code === 'c01'
+    && harness.state.pendingPuts[0].value.mode === 'guide', harness.state.pendingPuts)
+  ok('the temporary pending intent is removed when the task ends',
+    harness.state.pendingRemoves.length === 1 && harness.state.pendingRemoves[0] === harness.state.sessionId,
+    { removes: harness.state.pendingRemoves, session: harness.state.sessionId })
+  ok('the runner created one fresh section branch with the guide mode',
+    harness.state.created.length === 1
+    && harness.state.created[0].meta.isSeeded === false
+    && typeof harness.state.created[0].agentOptions.provider === 'string', harness.state.created[0])
+
+  const logResponse = await getTask(harness, started.json.taskId, true)
+  const log = logResponse.json.log
+  ok('log=1 returns the raw support log',
+    log !== null && typeof log === 'object' && log.format === 1
+    && log.taskId === started.json.taskId && log.state === 'done', log)
+  ok('the log holds the raw prompt, the raw answer and the model',
+    typeof log.prompt === 'string' && log.prompt.includes('s-1.1')
+    && log.output === CARD_OUTPUT
+    && log.model !== null && log.model.model === 'fake-model', { prompt: log.prompt?.slice(0, 80), model: log.model })
+  ok('the log records the prefix provider, section kind and counts',
+    log.prefix.provider === 'text' && log.prefix.scan === false
+    && log.section.kind === 'chapter-text'
+    && log.cards.parsed === 2 && log.cards.accepted === 2 && log.cards.blocksWritten === 3
+    && log.usage.total === 30 && log.archived === true, {
+      prefix: log.prefix,
+      section: log.section,
+      cards: log.cards,
+      usage: log.usage,
+      archived: log.archived,
+    })
+  ok('the log file lives under config.dataDir/note-tasks',
+    (await stat(join(dataDir, 'note-tasks', `${started.json.taskId}.json`))).isFile())
+
+  const again = await startTask(harness, 'book1', 'c01')
+  ok('a chapter whose task finished starts a new task',
+    again.statusCode === 202 && again.json.taskId !== started.json.taskId, again.json)
+  await waitTask(harness, again.json.taskId, 'done')
+  const rerun = await readChapterNotebook(harness, 'c01')
+  ok('a rerun fills missing classes without duplicating the first block',
+    rerun.cards.length === 2
+    && rerun.cards.find(card => card.address === 's-1.1').blocks.length === 2, rerun.cards)
+}
+
+/* --------------------------------------------- scan chapter + OCR gate -- */
+{
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  const started = await startTask(harness, 'book1', 'c13')
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('a scanned chapter whose OCR passes the gate generates normally',
+    task.state === 'done' && Array.isArray(task.cards) && task.cards.length === 2, task)
+  const source = await readSource(library, 'book1', 'c13')
+  ok('the scan source is parsed from the OCR file',
+    source !== null && source.provider === 'ocr', source === null ? null : source.provider)
+  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  ok('the scan task log records the OCR provider and the scan-map section',
+    log.prefix.provider === 'ocr' && log.prefix.scan === true
+    && log.section.kind === 'scan-map' && log.section.chars > 0, {
+      prefix: log.prefix,
+      section: log.section,
+    })
+  const notebook = await readChapterNotebook(harness, 'c13')
+  ok('the scan batch is written to the notebook', notebook.cards.length === 2, notebook.cards)
+  ok('the scan task bound and removed the temporary pending intent',
+    harness.state.pendingPuts.length === 1
+    && harness.state.pendingPuts[0].value.code === 'c13'
+    && harness.state.pendingRemoves.length === 1, {
+      puts: harness.state.pendingPuts,
+      removes: harness.state.pendingRemoves,
+    })
+
+  const belowGate = makeHarness({ output: CARD_OUTPUT })
+  const refused = await startTask(belowGate, 'book1', 'c14')
+  ok('an OCR sidecar below the quality gate is a 409 no-ocr',
+    refused.statusCode === 409 && refused.json.error.code === 'no-ocr', refused.json)
+  ok('the OCR gate refusal creates no session', belowGate.state.created.length === 0)
+}
+
+/* ------------------------------------------- batch merge semantics -- */
+{
+  const base = emptyNotebook('book1', 'c07')
+  const seeded = upsertCard(base, {
+    address: 's-1.1',
+    kind: 'guide',
+    title: '§1.1 集合',
+    page: 1,
+    blocks: [
+      { type: 'guide-card', fields: { condition: '原有条件' } },
+      { type: 'qa', fields: { position: 'p1', stuck: '不懂', answer: '嗯' } },
+    ],
+  }, 1000)
+  await writeNotebook(library, 'book1', 'c07', seeded)
+
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  const first = await startTask(harness, 'book1', 'c07')
+  await waitTask(harness, first.json.taskId, 'done')
+  let notebook = await readChapterNotebook(harness, 'c07')
+  let card = notebook.cards.find(item => item.address === 's-1.1')
+  ok('a pre-existing guide-card wins over the generated one',
+    card.blocks.filter(block => block.type === 'guide-card').length === 1
+    && card.blocks.find(block => block.type === 'guide-card').fields.condition === '原有条件', card.blocks)
+  ok('an existing qa block is preserved',
+    card.blocks.filter(block => block.type === 'qa').length === 1, card.blocks)
+  ok('a missing class is added to the existing card',
+    card.blocks.some(block => block.type === 'guide-derivation')
+    && notebook.cards.find(item => item.address === 'thm-thm-1.1').blocks.some(block => block.type === 'guide-gap'),
+    [card.blocks, notebook.cards])
+
+  const second = await startTask(harness, 'book1', 'c07')
+  await waitTask(harness, second.json.taskId, 'done')
+  notebook = await readChapterNotebook(harness, 'c07')
+  card = notebook.cards.find(item => item.address === 's-1.1')
+  const gapCard = notebook.cards.find(item => item.address === 'thm-thm-1.1')
+  ok('a second run duplicates neither guide-card nor derivation nor gap',
+    card.blocks.filter(block => block.type === 'guide-card').length === 1
+    && card.blocks.filter(block => block.type === 'guide-derivation').length === 1
+    && gapCard.blocks.filter(block => block.type === 'guide-gap').length === 1, [card.blocks, gapCard.blocks])
+  ok('the second run leaves the notebook otherwise unchanged', notebook.cards.length === 2, notebook.cards)
+}
+
+/* -------------------------------------------------- bad output -- */
+{
+  const harness = makeHarness({ output: '这不是 JSONL' })
+  const started = await startTask(harness, 'book1', 'c05')
+  const task = await waitTask(harness, started.json.taskId, 'failed')
+  ok('a non-JSONL answer fails the task with bad-jsonl',
+    task.error !== undefined && task.error.code === 'bad-jsonl', task.error)
+  ok('a failed task leaves no notebook file behind',
+    await readFile(notebookFile(library, 'book1', 'c05'), 'utf8').catch(() => null) === null)
+  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  ok('a failed task keeps its log with the output and the error',
+    log.state === 'failed' && log.output === '这不是 JSONL'
+    && log.error.code === 'bad-jsonl', log)
+}
+
+/* --------------------------------------- unknown address then retry -- */
+{
+  const harness = makeHarness({ output: '{"address":"s-9.9","blocks":[{"type":"guide-gap","text":"跨章"}]}' })
+  const bad = await startTask(harness, 'book1', 'c05')
+  const badTask = await waitTask(harness, bad.json.taskId, 'failed')
+  ok('an unknown address fails the whole batch with bad-cards',
+    badTask.error !== undefined && badTask.error.code === 'bad-cards', badTask.error)
+  ok('an unknown address writes nothing',
+    await readFile(notebookFile(library, 'book1', 'c05'), 'utf8').catch(() => null) === null)
+
+  harness.state.output = CARD_OUTPUT
+  const retried = await startTask(harness, 'book1', 'c05')
+  ok('a retry after a failure gets a new task id',
+    retried.statusCode === 202 && retried.json.taskId !== bad.json.taskId, retried.json)
+  await waitTask(harness, retried.json.taskId, 'done')
+  const notebook = await readChapterNotebook(harness, 'c05')
+  ok('the retried task writes the whole batch', notebook.cards.length === 2, notebook.cards)
+}
+
+/* ---------------------------------------------------- truncation -- */
+{
+  const partial = '{"address":"s-1.1","blocks":[{"type":"guide-card","fields":{"condition":"x"}}'
+  const harness = makeHarness({ output: partial })
+  const started = await startTask(harness, 'book1', 'c02')
+  const task = await waitTask(harness, started.json.taskId, 'failed')
+  ok('a truncated last line fails the task with truncated and the flag set',
+    task.error !== undefined && task.error.code === 'truncated' && task.truncated === true, task)
+  ok('a truncated answer writes nothing',
+    await readFile(notebookFile(library, 'book1', 'c02'), 'utf8').catch(() => null) === null)
+}
+
+/* ------------------------------------------------- single-flight -- */
+{
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  harness.state.whenIdle = () => gate
+  const first = await startTask(harness, 'book1', 'c09')
+  const second = await startTask(harness, 'book1', 'c09')
+  ok('two POSTs for the same chapter share the one live task id',
+    first.statusCode === 202 && second.statusCode === 202 && first.json.taskId === second.json.taskId,
+    { first: first.json, second: second.json })
+  release()
+  const task = await waitTask(harness, first.json.taskId, 'done')
+  ok('the shared task finishes once', task.state === 'done' && harness.state.created.length === 1, harness.state.created.length)
+}
+
+/* ------------------------------------------------ running preview -- */
+{
+  const partial = CARD_OUTPUT.split('\n')[0]
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const harness = makeHarness({ output: partial })
+  harness.state.whenIdle = () => gate
+  const started = await startTask(harness, 'book1', 'c11')
+  let running = null
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    running = await getTask(harness, started.json.taskId)
+    if (running.json !== undefined && running.json.task !== undefined
+      && Array.isArray(running.json.task.cards) && running.json.task.cards.length > 0) break
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  ok('a running task exposes the complete JSONL lines parsed so far',
+    running !== null && running.json.task.state === 'running'
+    && running.json.task.cards.length === 1, running === null ? null : running.json)
+  release()
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('the complete partial batch is written once the turn finishes',
+    task.state === 'done' && (await readChapterNotebook(harness, 'c11')).cards.length === 1, task)
+}
+
+/* ------------------------------------------- missing chapter section -- */
+{
+  const harness = makeHarness({ output: CARD_OUTPUT, noPromptService: true })
+  const started = await startTask(harness, 'book1', 'c12')
+  const task = await waitTask(harness, started.json.taskId, 'failed')
+  ok('a branch without the hidden chapter section fails as section-failed',
+    task.error !== undefined && task.error.code === 'section-failed', task.error)
+  ok('the model is never asked without the chapter', harness.state.messages.length === 0)
+  ok('the unused session is still archived', harness.state.archived.length === 1, harness.state.archived)
+}
+
+/* ---------------------------------------------------- failure turn -- */
+{
+  const harness = makeHarness({ output: CARD_OUTPUT, turnFailure: '模型调用失败' })
+  const started = await startTask(harness, 'book1', 'c10')
+  const task = await waitTask(harness, started.json.taskId, 'failed')
+  ok('a failed turn is reported as turn-failed with the model message',
+    task.error !== undefined && task.error.code === 'turn-failed'
+    && task.error.message.includes('模型调用失败'), task.error)
+  ok('a failed turn writes nothing',
+    await readFile(notebookFile(library, 'book1', 'c10'), 'utf8').catch(() => null) === null)
+}
+
+/* --------------------------------------------------- done-report -- */
+const hashless = await readChapterNotebook(null, 'c07')
+ok('the merge fixture still has two addressed cards', hashless.cards.length === 2, hashless.cards)
+
+/* ------------------------------------------------------------ teardown -- */
+const { resetNoteTasks } = await import('../src/host/note-task.js')
+resetNoteTasks()
+await rm(libraryDir, { recursive: true, force: true })
+console.log(`\n${checks - failures}/${checks} checks passed`)
+process.exit(failures === 0 ? 0 : 1)

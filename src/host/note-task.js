@@ -1,0 +1,1025 @@
+/**
+ * The 「生成本章笔记」 background task.
+ *
+ * One request asks the model to turn a whole chapter into notebook cards. The
+ * model runs in a hidden `guide` branch (the same fresh, section-only branch the
+ * chat uses) and answers with JSONL under the N2 contract (`note-cards.js`).
+ * This module owns everything around that one turn:
+ *
+ *   - the preconditions (a ready shared prefix, a usable chapter source, OCR
+ *     quality on scanned chapters);
+ *   - an in-memory task registry (`waiting/running/done/failed`) with
+ *     single-flight per chapter, a run timeout and a finished-task TTL;
+ *   - the progressive preview cards a polling client reads while the turn runs;
+ *   - the all-or-nothing merge into the chapter's notebook (one `writeNotebook`);
+ *   - the support log (`note-log.js`) with the raw prompt, raw answer and error.
+ *
+ * The registry is process memory only: a Host restart loses every task, and the
+ * client's 404 means 「重新生成」, never a half-written notebook. The notebook is
+ * the only durable output; this task writes no links or titles and leaves no
+ * pending record behind (a temporary pending intent binds the reader tools for
+ * the one turn), and its branch is archived when the turn ends.
+ *
+ * @module dsh-pdf-workbench/note-task
+ */
+import { randomUUID } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+
+import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } from './base-session.js'
+import { buildSourceRecord } from './chapter-source.js'
+import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
+import { chapterTextPath, textQualityOf } from './chapter-text.js'
+import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards } from './note-cards.js'
+import { writeNoteLog } from './note-log.js'
+import { ocrPaths } from './ocr.js'
+import { cardOf, readNotebook, upsertCard, writeNotebook } from './stores/notebook.js'
+import { readSource, writeSource } from './stores/source.js'
+
+/** One generation may run this long before it is failed and cancelled. */
+export const NOTE_TASK_TIMEOUT_MS = 15 * 60 * 1000
+
+/** Creating the branch (preset mount) may take this long at most. */
+export const NOTE_TASK_SETUP_TIMEOUT_MS = 3 * 60 * 1000
+
+/** How often the runner polls the session log for partial cards (the client polls at 1 s). */
+export const NOTE_TASK_POLL_MS = 1000
+
+/** How long a finished task stays readable from memory. */
+export const NOTE_TASK_TTL_MS = 30 * 60 * 1000
+
+/** Address lines sent to the model; longer chapters are listed only in part. */
+export const NOTE_ADDRESS_LINES = 4000
+
+/** Characters of the address index sent to the model. */
+export const NOTE_ADDRESS_CHARS = 240_000
+
+/** Longest raw prompt kept in the support log. */
+const NOTE_LOG_PROMPT_CHARS = 2 * 1024 * 1024
+
+/** Longest raw model answer kept in the support log. */
+const NOTE_LOG_OUTPUT_CHARS = 8 * 1024 * 1024
+
+/** The OCR quality gate the spec fixed for scanned chapters. */
+const OCR_MIN_COVERAGE = 0.8
+
+/**
+ * Live tasks by id, and the one live task per chapter. Module memory: never
+ * written, gone on restart (the client then shows 「重新生成」).
+ * @type {Map<string, object>}
+ */
+const tasks = new Map()
+
+/** `${library}|${book}|${code}` → the id of the chapter's waiting/running task. */
+const activeTasks = new Map()
+
+/** `${library}|${book}|${code}` → the promise of a start request still in its preflight. */
+const startingTasks = new Map()
+
+/**
+ * The single-flight key of one chapter. The library scope is part of it: two
+ * libraries may hold a book with the same id and code.
+ * @param {object | null | undefined} library - the active library.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {string} the key.
+ */
+function noteTaskKey(library, book, code) {
+  const scope = library !== null && library !== undefined
+    ? String(library.id ?? library.libraryDir ?? '')
+    : ''
+  return `${scope}|${book}|${code}`
+}
+
+/**
+ * Whether a value is a non-array object.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true for records.
+ */
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * A short message from any thrown value.
+ * @param {unknown} error - the thrown value.
+ * @returns {string} the message.
+ */
+function messageOf(error) {
+  if (error !== null && error !== undefined && typeof error.message === 'string' && error.message !== '') {
+    return error.message.slice(0, 2000)
+  }
+  return String(error).slice(0, 2000)
+}
+
+/**
+ * An error carrying the stable code the task status reports.
+ * @param {string} code - the machine code.
+ * @param {string} message - the text a person reads.
+ * @returns {Error} the error.
+ */
+function taskFailure(code, message) {
+  return Object.assign(new Error(message), { code })
+}
+
+/**
+ * A precondition refusal the route answers with a JSON fail envelope.
+ * @param {number} status - HTTP status.
+ * @param {string} code - stable machine code.
+ * @param {string} message - human-readable message.
+ * @returns {{ ok: false, status: number, code: string, message: string }} the refusal.
+ */
+function refuse(status, code, message) {
+  return { ok: false, status, code, message }
+}
+
+/**
+ * How many `## 第 N 页` markers one text has.
+ * @param {string | null} text - the chapter text.
+ * @returns {number} the page count.
+ */
+function pageCountOf(text) {
+  if (typeof text !== 'string') return 0
+  return (text.match(/^## 第 /gmu) ?? []).length
+}
+
+/**
+ * The PDF page span of one catalog chapter, or the text's page count.
+ * @param {{ from?: number, to?: number }} chapter - the catalog row.
+ * @param {string} text - the chosen chapter text.
+ * @returns {number} a positive page count (0 when unknown).
+ */
+function pageSpanOf(chapter, text) {
+  const from = Number(chapter !== null && typeof chapter === 'object' ? chapter.from : 0)
+  const to = Number(chapter !== null && typeof chapter === 'object' ? chapter.to : 0)
+  if (Number.isFinite(from) && Number.isFinite(to) && from > 0 && to >= from) {
+    return Math.round(to - from + 1)
+  }
+  return pageCountOf(text)
+}
+
+/**
+ * Read a chapter's OCR sidecar and Markdown, if both are present.
+ *
+ * `qualityOk` applies the N2 gate the spec fixed: the P4b source selection only
+ * checked `quality.text === 'ocr'`, which would accept a recognition that
+ * covered a fifth of the pages. The sidecar's PDF identity is *not* re-checked,
+ * mirroring `existingChapterSource`; a stale sidecar is a known P4b gap.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<{ markdown: string, mtimeMs: number, qualityOk: boolean, coverage: number, needsReview: number[] } | null>} the OCR files.
+ */
+async function readOcrCandidate(libraryDir, book, code) {
+  const paths = ocrPaths(libraryDir, book, code)
+  let sidecar = null
+  try {
+    sidecar = JSON.parse(await readFile(paths.json, 'utf8'))
+  } catch {
+    return null
+  }
+  if (!isRecord(sidecar)) return null
+  const info = await stat(paths.markdown).catch(() => null)
+  if (info === null || !info.isFile() || info.size === 0) return null
+  const markdown = await readFile(paths.markdown, 'utf8').catch(() => null)
+  if (typeof markdown !== 'string' || markdown.trim() === '') return null
+  const quality = isRecord(sidecar.quality) ? sidecar.quality : {}
+  const coverage = Number(quality.coverage)
+  const needsReview = Array.isArray(quality.needsReview)
+    ? quality.needsReview.filter(page => Number.isFinite(Number(page)))
+    : []
+  const qualityOk = quality.text === 'ocr'
+    && Number.isFinite(coverage)
+    && coverage >= OCR_MIN_COVERAGE
+    && needsReview.length === 0
+  return { markdown, mtimeMs: Math.round(info.mtimeMs), qualityOk, coverage: Number.isFinite(coverage) ? coverage : 0, needsReview }
+}
+
+/**
+ * Decide which existing text is this chapter's note source.
+ *
+ * The native `text.md` layer decides whether the chapter is a scan
+ * (`textQualityOf`); a scanned chapter needs an OCR sidecar that passes the
+ * quality gate, because there is no usable text layer to address cards against.
+ * A usable text layer may still prefer the OCR view when the gate passes (P4b
+ * does the same); without OCR it falls back to the text layer.
+ *
+ * This is the only place that decides; the task and the preview route share it.
+ * It never runs OCR, never runs the extractor and never writes.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<{ ok: true, provider: 'text' | 'ocr', text: string, quality: 'ok' | 'low', mtimeMs: number, scan: boolean } | { ok: false, status: number, code: string, message: string }>} the choice or the refusal.
+ */
+async function chooseNoteText(libraryDir, book, code) {
+  const textPath = chapterTextPath(libraryDir, book, code)
+  const textInfo = await stat(textPath).catch(() => null)
+  let text = null
+  if (textInfo !== null && textInfo.isFile() && textInfo.size > 0) {
+    const raw = await readFile(textPath, 'utf8').catch(() => null)
+    if (typeof raw === 'string' && raw.trim() !== '') text = raw
+  }
+  const ocr = await readOcrCandidate(libraryDir, book, code)
+  const textQuality = text === null ? 'low' : textQualityOf(text, pageCountOf(text))
+  const scan = textQuality === 'low'
+  const ocrUsable = ocr !== null && ocr.qualityOk
+  if (text === null && ocr === null) {
+    return refuse(409, 'no-source', '这一章还没有可用的文本源：先提取章节文本或完成 OCR')
+  }
+  if (scan && !ocrUsable) {
+    return refuse(409, 'no-ocr', '这是扫描章：需要先完成 OCR，且识别质量可用（覆盖率 ≥80% 且没有待复核页）')
+  }
+  if (ocrUsable && ocr !== null) {
+    return { ok: true, provider: 'ocr', text: ocr.markdown, quality: 'ok', mtimeMs: ocr.mtimeMs, scan }
+  }
+  return { ok: true, provider: 'text', text, quality: textQuality, mtimeMs: Math.round(textInfo.mtimeMs), scan }
+}
+
+/**
+ * Build the `ChapterSource` a task should parse, reusing P4b's stored record
+ * when it is still the same provider for the same file, otherwise writing a
+ * fresh one (it is derived data, exactly like `GET chapter-source` writes).
+ * @param {{ library: object, book: string, code: string, chosen: object, chapter: object, pdf: { size: number, mtimeMs: number } }} input - the chapter and its chosen text.
+ * @returns {Promise<{ ok: true, source: object } | { ok: false, status: number, code: string, message: string }>} the source.
+ */
+async function ensureTaskSource(input) {
+  const { library, book, code, chosen, chapter, pdf } = input
+  const stored = await readSource(library, book, code)
+  if (stored !== null
+    && stored.provider === chosen.provider
+    && stored.updatedAt >= Math.floor(chosen.mtimeMs)) {
+    return { ok: true, source: stored }
+  }
+  const record = buildSourceRecord({
+    book,
+    code,
+    text: chosen.text,
+    provider: chosen.provider,
+    quality: chosen.provider === 'ocr' ? 'ok' : chosen.quality,
+    pdf: { size: pdf.size, mtimeMs: pdf.mtimeMs, pages: pageSpanOf(chapter, chosen.text) },
+  })
+  try {
+    const source = await writeSource(library, book, code, record)
+    return { ok: true, source }
+  } catch (error) {
+    return refuse(500, 'source-failed', `章节地址解析没有写入：${messageOf(error)}`)
+  }
+}
+
+/**
+ * Read a notebook-ready `ChapterSource` for the preview route without writing
+ * anything: the stored record when present, otherwise the same record built in
+ * memory from the existing text. 「只渲不写」 must stay true even when P4b has
+ * not run yet.
+ * @param {{ library: object, book: string, code: string }} input - the chapter.
+ * @returns {Promise<{ ok: true, source: object } | { ok: false, status: number, code: string, message: string }>} the source or the refusal.
+ */
+export async function readNotePreviewSource(input) {
+  const { library, book, code } = input
+  const chosen = await chooseNoteText(library.libraryDir, book, code)
+  if (chosen.ok !== true) return chosen
+  const stored = await readSource(library, book, code)
+  // Use a stored record only when it describes the same provider and is at
+  // least as new as the file, exactly like the task's source reuse. A record
+  // P4b built from a low-quality OCR (before N2's gate existed) must not
+  // validate cards that the task generated against the text layer.
+  const fresh = stored !== null
+    && stored.provider === chosen.provider
+    && stored.updatedAt >= Math.floor(chosen.mtimeMs)
+    && buildNoteIndex(stored).byAddress.size > 0
+  const source = fresh
+    ? stored
+    : buildSourceRecord({
+      book,
+      code,
+      text: chosen.text,
+      provider: chosen.provider,
+      quality: chosen.provider === 'ocr' ? 'ok' : chosen.quality,
+      pdf: null,
+    })
+  if (buildNoteIndex(source).byAddress.size === 0) {
+    return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能生成或预览笔记卡片')
+  }
+  return { ok: true, source }
+}
+
+/**
+ * Describe the first few card-contract errors in one line.
+ * @param {Array<{ line?: number, code?: string, message?: string }>} errors - validation errors.
+ * @returns {string} the description.
+ */
+export function describeNoteCardErrors(errors) {
+  const list = Array.isArray(errors) ? errors : []
+  const parts = list.slice(0, 3).map(error => {
+    const line = Number(error !== null && typeof error === 'object' ? error.line : 0)
+    const message = String(error !== null && typeof error === 'object' && error.message !== undefined ? error.message : '卡片不合法')
+    return line > 0 ? `第 ${line} 行：${message}` : message
+  })
+  if (list.length > 3) parts.push(`另有 ${list.length - 3} 处错误`)
+  return parts.join('；')
+}
+
+/**
+ * One address line for the model's index.
+ * @param {string} address - the P4 address.
+ * @param {object} entry - its `buildNoteIndex` entry.
+ * @returns {string} the line.
+ */
+function addressLine(address, entry) {
+  const title = String(entry.title ?? '').replace(/\s+/gu, ' ').slice(0, 240)
+  const page = Number(entry.page) > 0 ? `p.${Math.round(Number(entry.page))}` : ''
+  return `${address} | ${entry.family} | ${title} | ${page}`
+}
+
+/**
+ * The user turn that asks for one chapter's cards.
+ *
+ * The chapter's own text rides in the branch's hidden system section (or its
+ * quick-browse map on a scan), so this prompt carries only the output contract
+ * and the address index the model may cite. Sending the chapter twice would
+ * double the input cost and make two copies disagree.
+ * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean }} input - the chapter.
+ * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and index sizes.
+ */
+export function noteTaskPrompt(input) {
+  const index = buildNoteIndex(input.source)
+  const lines = []
+  let chars = 0
+  for (const [address, entry] of index.byAddress) {
+    const line = addressLine(address, entry)
+    if (lines.length >= NOTE_ADDRESS_LINES || chars + line.length + 1 > NOTE_ADDRESS_CHARS) break
+    lines.push(line)
+    chars += line.length + 1
+  }
+  const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
+  const head = [
+    '你在为一章数学书生成笔记卡片。只输出 JSONL：一行一张卡片，不要解释，不要 Markdown 围栏，不要写文件。',
+    '每行格式：{"address":"...","blocks":[...]}',
+    'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会让整批作废）。',
+    '',
+    'blocks 类型（只使用下面四种；不要输出 qa）：',
+    '- guide-card：一张命题骨架。fields 用 condition（条件）、conclusion（结论）、trigger（什么时候想到它）、example（一个最小例子）。',
+    '- guide-derivation：一次完整推导或一个例子，说明该定理怎么用。用 text；步骤分行，最多 12 步。',
+    '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
+    '- exercise：练习结果或解答摘要（没有可以不写）。用 text。',
+    '不要输出 qa 块（答疑由另一条流程写入）；不要输出 title/page/id/kind/createdAt/source，这些由程序填写。',
+    '限制：全章最多 2000 张卡；每张卡 1–4 块；每块 text ≤20000 字；每个字段 ≤8000 字。',
+    '只写有把握的地址；宁可少写，不要编造。按地址索引顺序输出。',
+    '',
+    `本章：${title === '' ? input.source.code ?? '' : title}`,
+    input.scan === true
+      ? '本章是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 按页读，地址索引仍是唯一可用的 address。'
+      : '本章全文在系统说明里，直接依据它和地址索引作答。',
+    '',
+    `地址索引（address | 类型 | 标题 | 页；共 ${index.byAddress.size} 个，下面列出 ${lines.length} 个）：`,
+    ...lines,
+  ]
+  return { prompt: head.join('\n'), addresses: index.byAddress.size, listed: lines.length }
+}
+
+/**
+ * The text of one assistant message, reading both the SessionEvent shape and
+ * the flattened one older fixtures use.
+ * @param {object} event - one session log event.
+ * @returns {string} the text blocks, joined.
+ */
+function messageTextOf(event) {
+  const data = isRecord(event.data) ? event.data : {}
+  const message = isRecord(data.message) ? data.message : isRecord(event.message) ? event.message : {}
+  const content = Array.isArray(message.content)
+    ? message.content
+    : Array.isArray(event.content) ? event.content : []
+  return content
+    .filter(block => isRecord(block) && block.type === 'text' && typeof block.text === 'string')
+    .map(block => block.text)
+    .join('\n')
+}
+
+/**
+ * The model text of the last completed or streaming step.
+ *
+ * Durable `assistant/message` events are the settled answer; `assistant/chunk`
+ * text deltas give a partial answer while the turn runs (a compacted or older
+ * log may carry only the former). Each new `turn|step` starts a fresh
+ * accumulator, so tool-step chatter from an earlier step is not glued to the
+ * final JSONL.
+ * @param {object[]} events - the session log events.
+ * @returns {string} the text, trimmed.
+ */
+function assistantTextOf(events) {
+  let key = ''
+  let settledKey = ''
+  let text = ''
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!isRecord(event)) continue
+    if (event.type === 'assistant/chunk') {
+      const data = isRecord(event.data) ? event.data : {}
+      const chunk = isRecord(data.chunk) ? data.chunk : isRecord(event.chunk) ? event.chunk : null
+      if (chunk === null || chunk.type !== 'text-delta' || typeof chunk.text !== 'string') continue
+      const nextKey = `${data.turn ?? ''}|${data.step ?? ''}`
+      if (nextKey !== key) {
+        key = nextKey
+        text = ''
+      }
+      if (nextKey === settledKey) continue
+      text += chunk.text
+      continue
+    }
+    if (event.type === 'assistant/message') {
+      const data = isRecord(event.data) ? event.data : {}
+      const nextKey = `${data.turn ?? ''}|${data.step ?? ''}`
+      if (nextKey !== key) {
+        key = nextKey
+        text = ''
+      }
+      settledKey = nextKey
+      const messageText = messageTextOf(event)
+      if (messageText.trim() !== '') text = messageText
+    }
+  }
+  return text.trim()
+}
+
+/**
+ * The final answer of a finished turn.
+ *
+ * The last step's text is the normal answer. A turn whose last step is only a
+ * tool call still leaves its JSONL in an earlier step's message, so fall back to
+ * the last non-empty assistant message anywhere in the log instead of failing
+ * an answer that is there.
+ * @param {object[]} events - the session log events.
+ * @returns {string} the answer, trimmed.
+ */
+function finalAssistantText(events) {
+  const last = assistantTextOf(events)
+  if (last !== '') return last
+  let text = ''
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!isRecord(event) || event.type !== 'assistant/message') continue
+    const messageText = messageTextOf(event)
+    if (messageText.trim() !== '') text = messageText
+  }
+  return text.trim()
+}
+
+/**
+ * The failure a log's last `turn/end` records, or ''.
+ * @param {object[]} events - the session log events.
+ * @returns {string} the failure message, or '' when the turn completed.
+ */
+function turnFailureOf(events) {
+  let last = null
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!isRecord(event) || event.type !== 'turn/end' || !Number.isFinite(event.seq)) continue
+    if (last === null || Number(event.seq) > Number(last.seq)) last = event
+  }
+  if (last === null) return ''
+  const kind = turnEndKind(last)
+  if (kind === '' || kind === 'completed') return ''
+  const message = turnEndMessage(last)
+  // `turnEndMessage`'s fallback names the hidden base session's read turn;
+  // this is the note turn, so use a neutral sentence instead.
+  return message === '基础会话通读失败' ? `任务回合没有完成（${kind}）` : message
+}
+
+/**
+ * Read one session's durable log.
+ * @param {object} sessionQuery - the host session reader.
+ * @param {string} sessionId - the session.
+ * @returns {Promise<object[]>} its events (empty when the log is unreadable).
+ */
+async function readSessionEvents(sessionQuery, sessionId) {
+  if (sessionQuery === null || sessionQuery === undefined || typeof sessionQuery.readSession !== 'function') {
+    throw taskFailure('session-unavailable', '会话日志服务尚未就绪')
+  }
+  const snapshot = await sessionQuery.readSession(sessionId)
+  return isRecord(snapshot) && Array.isArray(snapshot.events) ? snapshot.events : []
+}
+
+/**
+ * The card shape the status route exposes for preview: address plus blocks,
+ * never the Host-owned fields.
+ * @param {object[]} cards - parsed cards.
+ * @returns {{ address: string, blocks: object[] }[]} the public cards.
+ */
+function publicCards(cards) {
+  return (Array.isArray(cards) ? cards : [])
+    .filter(card => isRecord(card) && typeof card.address === 'string')
+    .map(card => ({
+      address: card.address,
+      blocks: Array.isArray(card.blocks) ? card.blocks : [],
+    }))
+}
+
+/**
+ * The incoming blocks a re-run may add to one existing card.
+ *
+ * §2.3: a second `guide-card` / `guide-derivation` at the same address leaves
+ * the stored block alone (a re-run fills the missing class), a `guide-gap` is
+ * appended unless its text already exists, and `exercise` appends. `qa` never
+ * arrives from N2; an existing qa block is preserved by `upsertCard`.
+ * @param {object} notebook - the current notebook.
+ * @param {object} input - one `upsertCard` input.
+ * @returns {object[]} the blocks to append.
+ */
+function blocksToAdd(notebook, input) {
+  const existing = cardOf(notebook, input.address)
+  const blocks = existing !== null && Array.isArray(existing.blocks) ? existing.blocks : []
+  const kept = []
+  for (const block of Array.isArray(input.blocks) ? input.blocks : []) {
+    if (!isRecord(block)) continue
+    if (block.type === 'guide-card' || block.type === 'guide-derivation') {
+      if (blocks.some(item => isRecord(item) && item.type === block.type)) continue
+    } else if (block.type === 'guide-gap') {
+      const text = typeof block.text === 'string' ? block.text : ''
+      if (blocks.some(item => isRecord(item) && item.type === 'guide-gap' && item.text === text)) continue
+    }
+    kept.push(block)
+  }
+  return kept
+}
+
+/**
+ * Run one promise against a wall-clock timeout.
+ * @param {Promise<unknown>} promise - the work.
+ * @param {number} milliseconds - the deadline.
+ * @param {() => void} onTimeout - called once when the deadline passes.
+ * @param {string} [message] - the failure message.
+ * @returns {Promise<unknown>} the work's value.
+ */
+function withTimeout(promise, milliseconds, onTimeout, message = '笔记生成超时（15 分钟），请重试') {
+  let timer = null
+  const deadline = new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        onTimeout()
+      } catch {
+        // Cancelling is best-effort; the task still fails.
+      }
+      reject(taskFailure('timeout', message))
+    }, milliseconds)
+    if (typeof timer.unref === 'function') timer.unref()
+  })
+  return Promise.race([promise, deadline]).finally(() => {
+    if (timer !== null) clearTimeout(timer)
+  })
+}
+
+/**
+ * Archive the task's branch so a generation never appears as a chat session.
+ * @param {object | undefined} workspace - `workspaceRegistry`.
+ * @param {string} sessionId - the branch.
+ * @returns {Promise<boolean>} whether the archive landed.
+ */
+async function archiveTaskSession(workspace, sessionId) {
+  if (sessionId === '') return false
+  if (workspace === undefined || workspace === null || typeof workspace.archiveSession !== 'function') return false
+  try {
+    await workspace.archiveSession(sessionId, { stopActivity: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Cap one text kept in the support log.
+ * @param {string} value - the text.
+ * @param {number} limit - characters.
+ * @returns {{ text: string, truncated: boolean }} the capped text.
+ */
+function capLogText(value, limit) {
+  const text = typeof value === 'string' ? value : ''
+  return text.length > limit ? { text: text.slice(0, limit), truncated: true } : { text, truncated: false }
+}
+
+/**
+ * Write the task's support log. A log failure must never change the task's
+ * outcome: the notebook was already written (or refused) by then.
+ * @param {object} task - the task.
+ * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean }} facts - the outcome.
+ * @returns {Promise<void>}
+ */
+async function writeTaskLog(task, facts) {
+  const prompt = capLogText(task.prompt, NOTE_LOG_PROMPT_CHARS)
+  const output = capLogText(facts.output, NOTE_LOG_OUTPUT_CHARS)
+  try {
+    await writeNoteLog(task.config.dataDir, task.id, {
+      format: 1,
+      taskId: task.id,
+      kind: 'generate',
+      book: task.book,
+      code: task.code,
+      state: task.state,
+      startedAt: task.startedAt,
+      endedAt: task.endedAt ?? Date.now(),
+      sessionId: task.sessionId ?? '',
+      model: task.model ?? null,
+      prefix: task.prefix,
+      section: task.section,
+      usage: task.usage ?? null,
+      prompt: prompt.text,
+      output: output.text,
+      promptTruncated: prompt.truncated,
+      outputTruncated: output.truncated,
+      truncated: task.truncated === true,
+      archived: facts.archived === true,
+      error: task.error ?? null,
+      cards: {
+        parsed: facts.parsed !== null && Array.isArray(facts.parsed.cards) ? facts.parsed.cards.length : 0,
+        accepted: facts.accepted,
+        blocksWritten: facts.written,
+      },
+    })
+  } catch {
+    // The support trail is a bonus; the task's own state stays authoritative.
+  }
+}
+
+/**
+ * Run one task to completion. Every exit funnels through `finally`, so the
+ * branch is archived, the log is written and the chapter's single-flight slot
+ * is released even when the model, the session reader or the notebook store
+ * throw.
+ * @param {object} task - the registered task.
+ * @returns {Promise<void>}
+ */
+async function runTask(task) {
+  const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  let sessionId = ''
+  let createdSessionId = ''
+  let agent = null
+  let poller = null
+  let boundPending = false
+  let output = ''
+  let parsed = null
+  let accepted = 0
+  let written = 0
+  let archived = false
+  let events = []
+  try {
+    // A chat click between the preflight and the run may have forked a branch;
+    // re-reading keeps this run from writing back an older branch map.
+    const currentManifest = await readChapterSessions(library.libraryDir, book, code)
+    const branch = await withTimeout(ensureBranchSession({
+      agents: services.agents,
+      sessionQuery: services.query,
+      presets: services.presets,
+      workspace: services.workspace,
+      libraryDir: library.libraryDir,
+      book,
+      code,
+      cwd: config.dataDir,
+      manifest: currentManifest ?? task.manifest,
+      mode: 'guide',
+      brief: '',
+      fresh: true,
+      section: true,
+      chapterText: chosen.scan ? '' : chapterText,
+      scan: chosen.scan,
+      scanMap: chosen.scan ? scanMap : '',
+      agentOptions: task.model,
+      newId: () => {
+        createdSessionId = `session-${randomUUID()}`
+        task.sessionId = createdSessionId
+        return createdSessionId
+      },
+    }), NOTE_TASK_SETUP_TIMEOUT_MS, () => {}, '任务会话启动超时，请重试')
+    sessionId = branch.sessionId
+    createdSessionId = sessionId
+    task.sessionId = sessionId
+    if (branch.briefApplied !== true) {
+      // The whole chapter rides in a hidden system section. Without it the
+      // model would see only the address index and answer from nothing.
+      throw taskFailure('section-failed', '章节全文没有注入任务会话，请重试')
+    }
+    agent = typeof services.agents.get === 'function' ? services.agents.get(sessionId) : null
+    if (agent === null || agent === undefined) {
+      throw taskFailure('session-unavailable', '任务会话没有启动')
+    }
+    if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
+      throw taskFailure('session-unavailable', '任务会话缺少 followup/whenIdle')
+    }
+    // The reader tools resolve a session's chapter from this temporary intent.
+    // A scan's map names pages, but reading them still goes through pdf_text /
+    // pdf_page; without the record those tools refuse. It is removed in the
+    // finally below, so the task leaves no links/pending/title behind.
+    if (task.pending !== null && typeof task.pending.put === 'function') {
+      try {
+        await task.pending.put(sessionId, {
+          title: `[${book} ${code}] 笔记`.slice(0, 200),
+          bookId: book,
+          code,
+          mode: 'guide',
+        })
+        boundPending = true
+      } catch {
+        // A text chapter carries its whole content in the system section; a scan
+        // without the intent will fail at its first tool call, which the model
+        // reports in its turn.
+      }
+    }
+    // The branch exists and answers to the agent service: from here on the
+    // task is running, not waiting for its session.
+    task.state = 'running'
+    const built = noteTaskPrompt({ source: task.source, bookTitle, chapterTitle, scan: chosen.scan })
+    task.prompt = built.prompt
+    task.section = {
+      kind: chosen.scan ? 'scan-map' : 'chapter-text',
+      chars: chosen.scan ? scanMap.length : chapterText.length,
+    }
+    agent.followup({
+      role: 'user',
+      id: `pdfdesk-${randomUUID()}`,
+      content: [{ type: 'text', text: built.prompt }],
+      source: { kind: 'user' },
+    })
+    // The live session log is the only progressive source of truth; each poll
+    // replaces the preview cards with the complete JSONL lines parsed so far.
+    const refreshProgress = async () => {
+      if (sessionId === '') return
+      try {
+        const snapshot = await services.query.readSession(sessionId)
+        const live = isRecord(snapshot) && Array.isArray(snapshot.events) ? snapshot.events : []
+        const liveText = assistantTextOf(live)
+        if (liveText === '') return
+        task.output = liveText
+        const liveParsed = parseNoteJsonl(liveText)
+        if (liveParsed.cards.length === 0) return
+        const cards = publicCards(liveParsed.cards)
+        const key = JSON.stringify(cards)
+        if (key !== task.cardsKey) {
+          task.cards = cards
+          task.cardsKey = key
+        }
+      } catch {
+        // A session being written can be unreadable for a moment; the next poll retries.
+      }
+    }
+    void refreshProgress()
+    poller = setInterval(() => { void refreshProgress() }, NOTE_TASK_POLL_MS)
+    if (typeof poller.unref === 'function') poller.unref()
+    await withTimeout(agent.whenIdle(), NOTE_TASK_TIMEOUT_MS, () => {
+      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
+    })
+    if (poller !== null) clearInterval(poller)
+    poller = null
+    await refreshProgress()
+    try {
+      events = await readSessionEvents(services.query, sessionId)
+    } catch (error) {
+      throw taskFailure('session-log-failed', `读不到任务会话日志：${messageOf(error)}`)
+    }
+    output = finalAssistantText(events)
+    task.output = output
+    task.usage = sumSessionUsage(events)
+    const turnFailure = turnFailureOf(events)
+    if (turnFailure !== '') throw taskFailure('turn-failed', turnFailure)
+    if (output === '') throw taskFailure('empty-output', '模型没有输出任何笔记卡片')
+    parsed = parseNoteJsonl(output)
+    task.truncated = parsed.truncated === true
+    if (parsed.truncated) throw taskFailure('truncated', '模型输出被截断，最后一行 JSON 不完整')
+    if (parsed.errors.length > 0) throw taskFailure('bad-jsonl', describeNoteCardErrors(parsed.errors))
+    if (parsed.cards.length === 0) throw taskFailure('no-cards', '模型没有输出任何笔记卡片')
+    task.cards = publicCards(parsed.cards)
+    const verdict = validateNoteCards(parsed.cards, task.source)
+    if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
+    accepted = verdict.cards.length
+    const now = Date.now()
+    const inputs = toNotebookCards(verdict.cards, task.source, { sessionId, createdAt: now })
+    let notebook = await readNotebook(library, book, code)
+    let next = notebook
+    for (const input of inputs) {
+      const blocks = blocksToAdd(next, input)
+      if (blocks.length === 0) continue
+      next = upsertCard(next, { ...input, blocks }, now)
+      written += blocks.length
+    }
+    // One write per run: an all-or-nothing batch merged into whatever the
+    // reader already had. The notebook store replaces the file atomically.
+    if (written > 0) await writeNotebook(library, book, code, next)
+    task.endedAt = Date.now()
+    task.state = 'done'
+  } catch (error) {
+    task.state = 'failed'
+    task.endedAt = Date.now()
+    task.error = {
+      code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
+      message: messageOf(error),
+    }
+    if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
+  } finally {
+    if (poller !== null) clearInterval(poller)
+    if (boundPending && task.pending !== null && typeof task.pending.remove === 'function') {
+      try {
+        await task.pending.remove(sessionId)
+      } catch {
+        // A stale pending record is harmless; the archived session is ignored by
+        // the chapter rows and a retry overwrites the entry.
+      }
+    }
+    archived = await archiveTaskSession(services.workspace, sessionId !== '' ? sessionId : createdSessionId)
+    await writeTaskLog(task, {
+      output: typeof task.output === 'string' && task.output !== '' ? task.output : output,
+      parsed,
+      accepted,
+      written,
+      archived,
+    })
+    const key = noteTaskKey(library, book, code)
+    if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    const prune = setTimeout(() => {
+      tasks.delete(task.id)
+      if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    }, NOTE_TASK_TTL_MS)
+    if (typeof prune.unref === 'function') prune.unref()
+  }
+}
+
+/**
+ * The public shape of one task.
+ * @param {object} task - the registered task.
+ * @returns {object} `{ id, book, code, state, cards?, error?, truncated?, usage?, startedAt, endedAt? }`.
+ */
+function publicTask(task) {
+  const value = {
+    id: task.id,
+    book: task.book,
+    code: task.code,
+    state: task.state,
+    startedAt: task.startedAt,
+  }
+  if (Array.isArray(task.cards) && task.cards.length > 0) value.cards = task.cards
+  if (task.error !== undefined && task.error !== null) value.error = task.error
+  if (task.truncated === true) value.truncated = true
+  if (task.usage !== undefined && task.usage !== null) value.usage = task.usage
+  if (Number.isFinite(task.endedAt)) value.endedAt = task.endedAt
+  return value
+}
+
+/**
+ * Read one task's status.
+ * @param {string} taskId - the task id.
+ * @returns {object | null} the public task, or null when unknown/expired.
+ */
+export function readNoteTask(taskId) {
+  if (typeof taskId !== 'string' || taskId === '') return null
+  const task = tasks.get(taskId)
+  return task === undefined ? null : publicTask(task)
+}
+
+/**
+ * Forget every task and single-flight slot. Only the tests call this;
+ * production relies on the process lifetime and the finished-task TTL.
+ * @returns {void}
+ */
+export function resetNoteTasks() {
+  tasks.clear()
+  activeTasks.clear()
+  startingTasks.clear()
+}
+
+/**
+ * Start one generation task, or return the chapter's live one.
+ *
+ * The preflight is synchronous with respect to a chapter: a second POST while
+ * the first is still checking preconditions shares its promise, and a POST for
+ * a chapter that already waits/runs gets the same `taskId` back (single-flight).
+ * @param {{
+ *   library: object, book: string, code: string, chapter: object,
+ *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
+ *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
+ *   pending?: { put: Function, remove: Function } | null,
+ *   services: { agents: object, query: object, workspace?: object, presets?: object, agentOptions?: Function },
+ *   config: { dataDir: string },
+ * }} input - the chapter, its services and paths.
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
+ */
+export async function startNoteTask(input) {
+  const book = typeof input.book === 'string' ? input.book : ''
+  const code = typeof input.code === 'string' ? input.code : ''
+  const pending = input.pending !== null && input.pending !== undefined && typeof input.pending === 'object' ? input.pending : null
+  const key = noteTaskKey(input.library, book, code)
+  const live = activeTasks.get(key)
+  if (live !== undefined) {
+    const task = tasks.get(live)
+    if (task !== undefined && (task.state === 'waiting' || task.state === 'running')) {
+      return { ok: true, taskId: live }
+    }
+    activeTasks.delete(key)
+  }
+  const starting = startingTasks.get(key)
+  if (starting !== undefined) return starting
+  const promise = (async () => {
+    try {
+      return await beginNoteTask({ ...input, pending })
+    } finally {
+      startingTasks.delete(key)
+    }
+  })()
+  startingTasks.set(key, promise)
+  return promise
+}
+
+/**
+ * The precondition checks and registration half of {@link startNoteTask}.
+ * @param {object} input - the start request.
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
+ */
+async function beginNoteTask(input) {
+  const { library, book, code, chapter, services, config } = input
+  // 1. A ready shared prefix: the branch setup below reuses its map, and a
+  //    missing/stale base means the model has never read this chapter.
+  let pdfPath = null
+  try {
+    pdfPath = await input.chapterPdf(library, book, code)
+  } catch {
+    pdfPath = null
+  }
+  if (typeof pdfPath !== 'string' || pdfPath === '') {
+    return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再生成笔记')
+  }
+  const info = await stat(pdfPath).catch(() => null)
+  if (info === null || !info.isFile()) {
+    return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再生成笔记')
+  }
+  const identity = { size: info.size, mtimeMs: Math.round(info.mtimeMs) }
+  const manifest = await readChapterSessions(library.libraryDir, book, code)
+  const storedBase = manifest !== null && isRecord(manifest.base)
+    && typeof manifest.base.id === 'string' && manifest.base.id !== ''
+    && Number(manifest.base.atSeq) >= 1
+    ? manifest.base
+    : null
+  if (manifest === null || storedBase === null || chapterSessionsStale(manifest, identity)) {
+    return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再生成笔记')
+  }
+  // 2. A usable chapter source. A scan needs OCR that passes the quality gate;
+  //    no source means nothing to address cards against.
+  const chosen = await chooseNoteText(library.libraryDir, book, code)
+  if (chosen.ok !== true) return chosen
+  const scanMap = manifest.scan === true && typeof manifest.scanText === 'string' ? manifest.scanText : ''
+  if (chosen.scan && scanMap.trim() === '') {
+    return refuse(409, 'no-text', '扫描章还没有快速浏览地图：请先重建本章共享前缀，再生成笔记')
+  }
+  const chapterText = chosen.text
+  // 3. The model route. Without one the branch would be created only to fail.
+  let model = null
+  try {
+    model = typeof input.services.agentOptions === 'function' ? input.services.agentOptions(input.choice ?? null) : null
+  } catch (error) {
+    return refuse(503, 'no-model', `没有可用的默认模型：${messageOf(error)}`)
+  }
+  if (model === null || typeof model !== 'object'
+    || typeof model.provider !== 'string' || model.provider === ''
+    || typeof model.model !== 'string' || model.model === '') {
+    return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再生成笔记')
+  }
+  // 4. The address space. Building it may write the derived source record,
+  //    exactly like the read-only chapter-source route would on its next read.
+  const prepared = await ensureTaskSource({
+    library,
+    book,
+    code,
+    chosen,
+    chapter,
+    pdf: { size: identity.size, mtimeMs: identity.mtimeMs },
+  })
+  if (prepared.ok !== true) return prepared
+  if (buildNoteIndex(prepared.source).byAddress.size === 0) {
+    return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能生成笔记卡片')
+  }
+  const task = {
+    id: `note-${randomUUID()}`,
+    kind: 'generate',
+    book,
+    code,
+    state: 'waiting',
+    startedAt: Date.now(),
+    endedAt: undefined,
+    cards: [],
+    cardsKey: '',
+    truncated: false,
+    usage: undefined,
+    error: null,
+    model,
+    prefix: { provider: chosen.provider, scan: chosen.scan === true, quality: chosen.quality },
+    section: null,
+    prompt: '',
+    output: '',
+    sessionId: '',
+    source: prepared.source,
+    manifest,
+    chosen,
+    scanMap,
+    chapterText,
+    bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
+    chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',
+    library,
+    services,
+    config,
+    pending: input.pending ?? null,
+  }
+  tasks.set(task.id, task)
+  activeTasks.set(noteTaskKey(library, book, code), task.id)
+  void runTask(task).catch(() => {})
+  return { ok: true, taskId: task.id }
+}

@@ -1,0 +1,413 @@
+/**
+ * N2c: the chapter-notes task adapter, the reader-bar panel and its seams.
+ *
+ *   node test/note-task-client.test.mjs
+ *
+ * Plain Node. The pure policy functions (status, error mapping, preview
+ * throttle, log cut, elapsed) are called directly; the HTTP adapter is driven
+ * through an injected transport (no route, no network); the panel's iframe and
+ * button are rendered with `react-dom/server`; and the wiring that cannot run
+ * without a browser (the reader bar, the sandbox flags, the no-localStorage and
+ * no-notebook-write promises) is read at the source seam.
+ *
+ * The Host half has its own `test/note-task.test.mjs`; this file is the client
+ * half and keeps a distinct name so the two can run side by side.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/note-task-client
+ */
+import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+import { NotePreviewFrame, NoteTaskButton } from '../src/client/features/notes/panel.js'
+import {
+  clearNoteTaskFlights,
+  forgetNoteTask,
+  listNoteTask,
+  noteLogText,
+  notePreviewBytes,
+  notePreviewDecision,
+  notePreviewKey,
+  noteTaskElapsed,
+  noteTaskError,
+  noteTaskNextDelay,
+  noteTaskStatus,
+  postNotePreview,
+  startNoteTask,
+  NOTE_LOG_MAX_CHARS,
+  NOTE_POLL_MS,
+  NOTE_PREVIEW_MAX_BYTES,
+  NOTE_PREVIEW_MAX_MS,
+  NOTE_PREVIEW_MIN_MS,
+} from '../src/client/features/notes/task.js'
+import { bindLocale, en, zh } from '../src/client/shared/locale.js'
+import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** Bind a dictionary so `format()` resolves the labels under test. */
+function useDictionary(table) {
+  bindLocale({ bind: () => key => (typeof table[key] === 'string' ? table[key] : key) }, 'test')
+}
+
+/** A response object like `requestRaw` resolves. */
+function response(status, payload, text) {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    text: text !== undefined ? text : (payload === null || payload === undefined ? '' : JSON.stringify(payload)),
+  }
+}
+
+/** A transport that records each call and delegates the answer. */
+function recorder(handler) {
+  const calls = []
+  const request = async (method, path, body, timeoutMs) => {
+    calls.push({ method, path, body, timeoutMs })
+    return handler(calls.length, method, path, body)
+  }
+  return { request, calls }
+}
+
+useDictionary(zh)
+
+/* ------------------------------------------------------------ 1. status -- */
+
+ok('no task is idle', noteTaskStatus(null) === 'idle')
+ok('waiting is waiting', noteTaskStatus({ state: 'waiting' }) === 'waiting')
+ok('running is running', noteTaskStatus({ state: 'running' }) === 'running')
+ok('done is done', noteTaskStatus({ state: 'done' }) === 'done')
+ok('failed is failed', noteTaskStatus({ state: 'failed' }) === 'failed')
+ok('an unknown Host state keeps polling as running',
+  noteTaskStatus({ state: 'queued' }) === 'running')
+ok('a task with no state is waiting', noteTaskStatus({}) === 'waiting')
+ok('poll delay is one second while waiting', noteTaskNextDelay({ state: 'waiting' }) === NOTE_POLL_MS)
+ok('poll delay is one second while running', noteTaskNextDelay({ state: 'running' }) === NOTE_POLL_MS)
+ok('done stops the poll', noteTaskNextDelay({ state: 'done' }) === 0)
+ok('failed stops the poll', noteTaskNextDelay({ state: 'failed' }) === 0)
+ok('no task yet still polls', noteTaskNextDelay(null) === NOTE_POLL_MS)
+
+/* --------------------------------------------------------- 2. error copy -- */
+
+ok('need-prefix maps to its own copy', noteTaskError({ code: 'need-prefix' }).key === 'noteErrorNeedPrefix')
+ok('no-source maps to its own copy', noteTaskError({ code: 'no-source' }).key === 'noteErrorNoSource')
+ok('no-ocr maps to its own copy', noteTaskError({ code: 'no-ocr' }).key === 'noteErrorNoOcr')
+ok('no-text maps to its own copy', noteTaskError({ code: 'no-text' }).key === 'noteErrorNoText')
+ok('missing-chapter maps to its own copy', noteTaskError({ code: 'missing-chapter' }).key === 'noteErrorMissing')
+ok('timeout maps to its own copy', noteTaskError({ code: 'timeout' }).key === 'noteErrorTimeout')
+ok('an unknown code keeps the Host message', (() => {
+  const mapped = noteTaskError({ code: 'boom', message: 'kaput' })
+  return mapped.key === 'noteErrorGeneric' && mapped.detail === 'kaput'
+})())
+ok('a bare timeout string is a timeout', noteTaskError('timeout').code === 'timeout')
+ok('anything else is generic', noteTaskError(null).key === 'noteErrorGeneric')
+
+/* ------------------------------------------------------- 3. preview key -- */
+
+ok('no cards has no preview key', notePreviewKey([]) === '')
+ok('one card has a key', notePreviewKey([{ id: 'n1' }]) === '1:n1')
+ok('appending a card changes the key', notePreviewKey([{ id: 'n1' }, { id: 'n2' }]) === '2:n2')
+ok('the same cards keep the same key',
+  notePreviewKey([{ id: 'n1' }, { id: 'n2' }]) === notePreviewKey([{ id: 'n1' }, { id: 'n2' }]))
+ok('a rewritten last card changes the key', (() => {
+  const first = notePreviewKey([{ id: 'n1' }])
+  const second = notePreviewKey([{ id: 'n2' }])
+  return first !== second
+})())
+ok('a card without an id falls back to its shape', notePreviewKey([{ title: 'T' }]) === '1:T')
+ok('same-length cards with different content still differ',
+  notePreviewKey([{ address: { a: 'x' } }]) !== notePreviewKey([{ address: { a: 'y' } }]))
+
+/* ------------------------------------------------------- 4. preview size -- */
+
+ok('zero cards weigh nothing', notePreviewBytes([]) === 0)
+ok('cards carry a positive byte weight', notePreviewBytes([{ id: 'n1', body: 'x' }]) > 0)
+ok('the 200 KB constant is 204800', NOTE_PREVIEW_MAX_BYTES === 200 * 1024)
+ok('the 8 s constant is 8000', NOTE_PREVIEW_MAX_MS === 8000)
+ok('the throttle constant is 1000', NOTE_PREVIEW_MIN_MS === 1000)
+
+/* -------------------------------------------------- 5. preview decision -- */
+
+const CARDS = [{ id: 'n1' }]
+const BASE = { cards: CARDS, key: '1:n1', lastKey: '', lastAt: 0, startedAt: 0, bytes: 10, now: 10000 }
+
+ok('no cards waits', notePreviewDecision({ cards: [], now: 10000 }).reason === 'no-cards')
+ok('new cards request a preview', notePreviewDecision(BASE).action === 'request')
+ok('the same cards do not request again',
+  notePreviewDecision({ ...BASE, lastKey: '1:n1' }).reason === 'no-new')
+ok('the preview is throttled under one second',
+  notePreviewDecision({ ...BASE, lastAt: 9500, now: 10000 }).reason === 'throttled')
+ok('exactly one second is allowed',
+  notePreviewDecision({ ...BASE, lastAt: 9000, now: 10000 }).action === 'request')
+ok('a paused preview stays stopped',
+  notePreviewDecision({ ...BASE, paused: true }).action === 'stop')
+ok('a failed task stops the preview',
+  notePreviewDecision({ ...BASE, failed: true }).reason === 'task-failed')
+ok('204800 bytes is still allowed',
+  notePreviewDecision({ ...BASE, bytes: NOTE_PREVIEW_MAX_BYTES }).action === 'request')
+ok('204801 bytes stops the preview',
+  notePreviewDecision({ ...BASE, bytes: NOTE_PREVIEW_MAX_BYTES + 1 }).reason === 'too-large')
+ok('7999 ms is still allowed',
+  notePreviewDecision({ ...BASE, startedAt: 1000, now: 8999 }).action === 'request')
+ok('8000 ms stops the preview',
+  notePreviewDecision({ ...BASE, startedAt: 1000, now: 9000 }).reason === 'time-limit')
+ok('a finished task still gets one final preview after 8 s',
+  notePreviewDecision({ ...BASE, startedAt: 1000, now: 9000, finished: true }).action === 'request')
+ok('a finished task with no new cards quietly waits',
+  notePreviewDecision({ ...BASE, lastKey: '1:n1', startedAt: 1000, now: 9000, finished: true }).reason === 'no-new')
+ok('a missing key is derived from the cards',
+  notePreviewDecision({ cards: CARDS, now: 10000 }).action === 'request')
+
+/* ------------------------------------------------------------- 6. log cut -- */
+
+ok('a short log is unchanged',
+  noteLogText('a\nb').text === 'a\nb' && noteLogText('a\nb').truncated === false)
+ok('an array log is joined', noteLogText(['a', 'b']).text === 'a\nb')
+ok('a null log is empty', noteLogText(null).text === '' && noteLogText(null).total === 0)
+ok('the default cap is 12000', NOTE_LOG_MAX_CHARS === 12000)
+const longLog = 'x'.repeat(13000)
+ok('a long log is cut to the default cap',
+  noteLogText(longLog).text.length === NOTE_LOG_MAX_CHARS && noteLogText(longLog).truncated === true)
+ok('the cut reports the original length', noteLogText(longLog).total === 13000)
+ok('an explicit cap wins',
+  noteLogText('abcdef', 3).text === 'abc' && noteLogText('abcdef', 3).truncated === true)
+const objectLog = noteLogText({ format: 1, prompt: 'P', output: 'O', error: null })
+ok('a support-log object is pretty-printed, not [object Object]',
+  objectLog.text.includes('"prompt": "P"') && !objectLog.text.includes('[object Object]'), objectLog.text)
+ok('a support-log object is still cut',
+  noteLogText({ prompt: 'x'.repeat(13000) }).truncated === true)
+
+/* --------------------------------------------------------- 7. elapsed -- */
+
+ok('a task without a start time has no elapsed time', noteTaskElapsed(null) === 0)
+ok('elapsed counts whole seconds',
+  noteTaskElapsed({ startedAt: 1000, state: 'running' }, 6000) === 5)
+ok('a finished task uses endedAt',
+  noteTaskElapsed({ startedAt: 1000, endedAt: 9000, state: 'done' }, 20000) === 8)
+ok('an ISO start time is accepted',
+  noteTaskElapsed({ startedAt: '2026-12-11T05:00:00.000Z', endedAt: '2026-12-11T05:00:03.000Z' }) === 3)
+ok('an invalid clock falls back to now without going negative',
+  noteTaskElapsed({ startedAt: 1000 }, 0) >= 0)
+
+/* ------------------------------------------------- 8. HTTP adapter: start -- */
+
+clearNoteTaskFlights()
+const startOk = recorder(() => response(202, { ok: true, taskId: 'task-1' }))
+const startedId = await startNoteTask('book 1', 'c/01', { request: startOk.request })
+ok('a successful start returns the Host task id', startedId === 'task-1')
+ok('the start is a POST to note-task',
+  startOk.calls.length === 1 && startOk.calls[0].method === 'POST' && startOk.calls[0].path === 'note-task',
+  startOk.calls)
+ok('the start body carries the chapter and kind', JSON.stringify(startOk.calls[0].body) === JSON.stringify({
+  kind: 'generate',
+  book: 'book 1',
+  code: 'c/01',
+}))
+
+const conflict = recorder(() => response(409, { code: 'need-prefix', message: '先做前缀' }))
+let conflictError = null
+try {
+  await startNoteTask('book-2', 'c02', { request: conflict.request })
+} catch (reason) {
+  conflictError = reason
+}
+ok('a 409 keeps its code', conflictError !== null && conflictError.code === 'need-prefix')
+ok('a 409 keeps its Host message', conflictError !== null && conflictError.message === '先做前缀')
+ok('a 409 maps to readable copy', noteTaskError(conflictError).key === 'noteErrorNeedPrefix')
+ok('a failed start is not remembered', await startNoteTask('book-2', 'c02', {
+  request: recorder(() => response(200, { ok: true, taskId: 'task-2' })).request,
+}) === 'task-2')
+
+clearNoteTaskFlights()
+const nestedConflict = recorder(() => response(404, { ok: false, error: { code: 'no-source', message: 'gone' } }))
+let nestedError = null
+try {
+  await startNoteTask('book-2b', 'c02b', { request: nestedConflict.request })
+} catch (reason) {
+  nestedError = reason
+}
+ok('a nested envelope error still maps', nestedError !== null && nestedError.code === 'no-source')
+ok('a generic HTTP failure is legible', (() => {
+  const mapped = noteTaskError({ code: 'http-500', message: 'HTTP 500' })
+  return mapped.key === 'noteErrorGeneric' && mapped.detail === 'HTTP 500'
+})())
+ok('starting without a chapter is refused', await startNoteTask('', 'c03', {
+  request: recorder(() => response(200, { ok: true, taskId: 'never' })).request,
+}).then(() => false, reason => reason.code === 'missing-chapter'))
+ok('a start answer without a task id is a failure', await startNoteTask('book-3', 'c03', {
+  request: recorder(() => response(200, { ok: true })).request,
+}).then(() => false, reason => reason.code === 'missing-task-id'))
+
+/* ---------------------------------------------- 9. HTTP adapter: one task -- */
+
+clearNoteTaskFlights()
+const oneTask = recorder(() => response(200, { ok: true, task: { id: 'task 9', state: 'running', cards: CARDS } }))
+const readTask = await listNoteTask('task 9', { request: oneTask.request })
+ok('a task read returns the record', readTask.id === 'task 9' && readTask.state === 'running')
+ok('the task query URL-encodes its id', oneTask.calls[0].path === 'note-task?task=task%209', oneTask.calls[0].path)
+ok('the default read does not ask for the log', !oneTask.calls[0].path.includes('log=1'))
+
+const logTask = recorder(() => response(200, { ok: true, task: { id: 't1', state: 'done' }, log: 'line one' }))
+const logged = await listNoteTask('t1', { request: logTask.request, log: true })
+ok('a log read asks for the log', logTask.calls[0].path === 'note-task?task=t1&log=1', logTask.calls[0].path)
+ok('a top-level log lands on the task', logged.log === 'line one')
+ok('a failed task read maps its code', await listNoteTask('t2', {
+  request: recorder(() => response(409, { code: 'no-source', message: 'none' })).request,
+}).then(() => false, reason => reason.code === 'no-source'))
+ok('a missing task record is a failure', await listNoteTask('t3', {
+  request: recorder(() => response(200, { ok: true })).request,
+}).then(() => false, reason => reason.code === 'missing-task'))
+
+/* ------------------------------------------------- 10. HTTP adapter: preview -- */
+
+const previewOk = recorder(() => response(200, null, '<!doctype html><p>x</p>'))
+const html = await postNotePreview('b', 'c04', CARDS, { request: previewOk.request })
+ok('the preview returns the Host HTML', html === '<!doctype html><p>x</p>')
+ok('the preview is a POST to note-preview',
+  previewOk.calls[0].method === 'POST' && previewOk.calls[0].path === 'note-preview', previewOk.calls)
+ok('the preview body carries the cumulative cards',
+  JSON.stringify(previewOk.calls[0].body) === JSON.stringify({ book: 'b', code: 'c04', cards: CARDS }))
+ok('an empty preview is a failure', await postNotePreview('b', 'c04', CARDS, {
+  request: recorder(() => response(200, null, '')).request,
+}).then(() => false, reason => reason.code === 'empty-preview'))
+ok('a preview 409 maps to copy', await postNotePreview('b', 'c04', CARDS, {
+  request: recorder(() => response(409, { code: 'no-ocr', message: 'no ocr' })).request,
+}).then(() => false, reason => noteTaskError(reason).key === 'noteErrorNoOcr'))
+
+/* ------------------------------------------------------- 11. single flight -- */
+
+clearNoteTaskFlights()
+let gateOpen = null
+const gate = new Promise(resolve => { gateOpen = resolve })
+let gateCalls = 0
+const gatedRequest = async () => {
+  gateCalls += 1
+  await gate
+  return response(200, { ok: true, taskId: 'task-shared' })
+}
+const first = startNoteTask('book-s', 'c05', { request: gatedRequest })
+const second = startNoteTask('book-s', 'c05', { request: gatedRequest })
+gateOpen()
+const [left, right] = await Promise.all([first, second])
+ok('two clicks on one chapter share one POST', gateCalls === 1, gateCalls)
+ok('both callers get the same task id', left === 'task-shared' && right === 'task-shared')
+ok('a settled task joins without another POST', await startNoteTask('book-s', 'c05', { request: gatedRequest }) === 'task-shared'
+  && gateCalls === 1)
+
+clearNoteTaskFlights()
+let attempts = 0
+const flaky = async () => {
+  attempts += 1
+  if (attempts === 1) {
+    const failure = new Error('transient')
+    failure.code = 'transient'
+    throw failure
+  }
+  return response(200, { ok: true, taskId: 'task-retried' })
+}
+let flakyError = null
+try {
+  await startNoteTask('book-r', 'c06', { request: flaky })
+} catch (reason) {
+  flakyError = reason
+}
+ok('a thrown start error reaches the caller', flakyError !== null && flakyError.code === 'transient')
+ok('a failed start can be retried', await startNoteTask('book-r', 'c06', { request: flaky }) === 'task-retried' && attempts === 2)
+
+clearNoteTaskFlights()
+const forgetful = recorder(() => response(200, { ok: true, taskId: 'task-f' }))
+await startNoteTask('book-f', 'c07', { request: forgetful.request })
+forgetNoteTask('book-f', 'c07')
+await startNoteTask('book-f', 'c07', { request: forgetful.request })
+ok('forgetNoteTask allows a fresh start', forgetful.calls.length === 2, forgetful.calls.length)
+
+/* ------------------------------------------------- 12. panel / reader seams -- */
+
+const readerText = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
+const panelText = readFileSync(new URL('../src/client/features/notes/panel.js', import.meta.url), 'utf8')
+const taskText = readFileSync(new URL('../src/client/features/notes/task.js', import.meta.url), 'utf8')
+
+const barStart = readerText.indexOf("className: 'md-reader-bar'")
+const subbarStart = readerText.indexOf("className: 'md-reader-subbar'")
+const barBlock = barStart < 0 || subbarStart < 0 ? '' : readerText.slice(barStart, subbarStart)
+const subbarBlock = subbarStart < 0 ? '' : readerText.slice(subbarStart)
+ok('the reader imports the notes entry', readerText.includes("from '../notes/panel.js'"))
+ok('the button is inside the reader top bar', barBlock.includes('h(NoteTaskButton'))
+ok('the button is not in the chat tool row', !subbarBlock.includes('NoteTaskButton'))
+ok('only a chapter document gets the button', readerText.includes('chapterDocument && props.wholeBook !== true'))
+ok('the chapter key remounts the panel on chapter change', barBlock.includes('chapterKey(reader.bookId, reader.code)'))
+
+ok('the task adapter knows the task route', taskText.includes("'note-task'"))
+ok('the task adapter knows the preview route', taskText.includes("'note-preview'"))
+ok('the task adapter uses the raw request helper', taskText.includes('requestRaw'))
+const taskCode = stripCommentsAndStrings(taskText)
+const panelCode = stripCommentsAndStrings(panelText)
+ok('the notes feature writes no localStorage',
+  !taskCode.includes('localStorage') && !panelCode.includes('localStorage'))
+ok('the notes feature never writes the notebook itself',
+  !taskCode.includes('notebook') && !panelCode.includes('notebook') && !panelCode.includes('note-cards'))
+ok('the panel is a reader-pane absolute layer, not a new modal',
+  panelText.includes("position: 'absolute'") && panelText.includes("role: 'dialog'"))
+ok('the panel styles with --pdf-* tokens',
+  panelText.includes('var(--pdf-border') && panelText.includes('var(--pdf-surface'))
+ok('the panel adds no hardcoded colour', !/#[0-9a-f]{3,8}\b/iu.test(panelText))
+ok('the panel reuses the pure preview decision', panelText.includes('notePreviewDecision') && panelText.includes('notePreviewKey'))
+ok('the panel measures the cards for the cap', panelText.includes('notePreviewBytes'))
+ok('the panel truncates the Host log', panelText.includes('noteLogText'))
+ok('the panel stops polling on the shared delay rule', panelText.includes('noteTaskNextDelay'))
+ok('the panel sandboxes the preview with scripts and modals', panelText.includes("sandbox: 'allow-scripts allow-modals'"))
+ok('the preview frame never gets same-origin', !panelText.includes('allow-same-origin'))
+ok('the preview frame is fed from srcDoc', panelText.includes('srcDoc:'))
+
+/* ------------------------------------------------------ 13. rendered bits -- */
+
+useDictionary(zh)
+const buttonHtml = renderToStaticMarkup(createElement(NoteTaskButton, { bookId: 'b', code: 'c' }))
+ok('the entry is the exact chapter-notes copy', buttonHtml.includes('生成本章笔记'))
+ok('the entry is a dialog trigger', buttonHtml.includes('aria-haspopup="dialog"') && buttonHtml.includes('aria-expanded="false"'))
+ok('the entry is not disabled before a source check', !buttonHtml.includes('disabled'))
+
+const frameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, { html: '<p>x</p>', title: 't' }))
+ok('the rendered frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scripts allow-modals"'))
+ok('the rendered frame carries the HTML in srcDoc', /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(frameHtml), frameHtml)
+ok('the rendered frame has no same-origin', !frameHtml.includes('allow-same-origin'))
+
+/* -------------------------------------------------------- 14. locale keys -- */
+
+const NOTE_KEYS = [
+  'noteGenerate', 'noteGenerateHint', 'notePanelTitle', 'noteStarting', 'noteWaiting', 'noteRunning',
+  'noteDone', 'noteDoneHint', 'noteFailed', 'noteRetry', 'noteElapsed', 'noteCards',
+  'notePreviewTitle', 'notePreviewLoading', 'notePreviewPaused', 'notePreviewPausedSize',
+  'notePreviewPausedTime', 'notePreviewPausedFailed', 'notePreviewPausedTask',
+  'noteLog', 'noteLogHide', 'noteLogEmpty', 'noteLogLoading', 'noteLogFailed', 'noteLogTruncated',
+  'noteErrorNeedPrefix', 'noteErrorNoSource', 'noteErrorNoOcr', 'noteErrorNoText', 'noteErrorTimeout',
+  'noteErrorMissing', 'noteErrorGeneric', 'noteErrorUnknown',
+]
+ok('every new key exists in zh', NOTE_KEYS.every(key => typeof zh[key] === 'string' && zh[key] !== ''))
+ok('every new key exists in en', NOTE_KEYS.every(key => typeof en[key] === 'string' && en[key] !== ''))
+ok('the error copy covers the Host 409 codes',
+  typeof zh.noteErrorNeedPrefix === 'string' && typeof zh.noteErrorNoSource === 'string'
+  && typeof zh.noteErrorNoOcr === 'string' && typeof zh.noteErrorNoText === 'string')
+
+console.log(`\n${checks} checks`)
+if (checks < 30) {
+  console.log('FAIL  fewer than 30 checks')
+  process.exitCode = 1
+}
+if (failures > 0) {
+  console.log(`${failures} failing`)
+  process.exitCode = 1
+}
