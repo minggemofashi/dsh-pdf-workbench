@@ -89,4 +89,22 @@ import { format } from './locale.js'
       return message === 'timeout' ? format('timeout') : message
     }
 
-export { ENDPOINT, REQUEST_TIMEOUT_MS, request, errorText }
+    /**
+     * The URL one produced file's self-contained HTML is served from (S2b).
+     *
+     * The Host renders the page lazily from the product's Markdown and returns
+     * it inline (CSS/fonts/images embedded), so the address is all the split's
+     * iframe needs. `name` may be the `.html` product or its `.md` source. The
+     * path is absolute like the other document routes the app embeds
+     * (`/pdfdesk/attachments/file`): the plugin's routes sit at the origin root,
+     * not beside the page.
+     * @param {string} bookId - catalog book id.
+     * @param {string} code - chapter code.
+     * @param {string} name - the produced file's name.
+     * @returns {string} the URL to load in the iframe.
+     */
+    function artifactHtmlUrl(bookId, code, name) {
+      return `/pdfdesk/artifact-html?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`
+    }
+
+export { ENDPOINT, REQUEST_TIMEOUT_MS, request, errorText, artifactHtmlUrl }

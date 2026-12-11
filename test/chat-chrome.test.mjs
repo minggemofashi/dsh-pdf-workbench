@@ -16,8 +16,9 @@
  * Plus the boss 2026-12-11 09:2x hand-test fixes: the model menu now portals to
  * <body> as fixed chrome (the chat pane has no .md-reader ancestor, so the old
  * reader portal never mounted), the two message hairlines keep 10px clear of
- * the first and last bubble, and the assistant avatar is 28px with a 6px corner
- * instead of the unreadable 20px full circle.
+ * the first and last bubble, and the assistant avatar matches a one-line
+ * bubble's height (39px) with an 8px corner instead of the unreadable 20px full
+ * circle.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-chrome
@@ -117,9 +118,9 @@ if (renderToStaticMarkup !== null) {
   const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
   ok('the assistant avatar is an image at the vendored path',
     avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"'), avatar)
-  ok('the assistant avatar is a 28px slightly-rounded cover image (boss 09:2x)',
-    avatar.includes('width:28px') && avatar.includes('height:28px')
-    && avatar.includes('border-radius:6px') && avatar.includes('object-fit:cover')
+  ok('the assistant avatar is a 39px slightly-rounded cover image (boss 09:2x)',
+    avatar.includes('width:39px') && avatar.includes('height:39px')
+    && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
     && avatar.includes('display:block'), avatar)
   ok('the assistant image stays decorative but titled',
     avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
@@ -236,9 +237,9 @@ ok('boss 09:2x: the theme pins the body-portaled menu above the pane layers',
 ok('boss 09:2x: the message region keeps 10px between both hairlines and the bubbles',
   /const LOG_STYLE = \{[\s\S]{0,500}borderTop: '1px solid var\(--pdf-border\)'[\s\S]{0,140}borderBottom: '1px solid var\(--pdf-border\)'/u.test(paneText)
   && /const LOG_STYLE = \{[\s\S]{0,500}padding: '10px 2px'/u.test(paneText))
-ok('boss 09:2x: the assistant marker is 28px/6px while the user circle stays 20px/50%',
+ok('boss 09:2x: the assistant marker is 39px/8px while the user circle stays 20px/50%',
   /const AVATAR_STYLE = \{[\s\S]{0,160}width: '20px'[\s\S]{0,100}borderRadius: '50%'/u.test(paneText)
-  && /const AVATAR_ASSISTANT_STYLE = \{[\s\S]{0,300}width: '28px'[\s\S]{0,100}height: '28px'[\s\S]{0,100}borderRadius: '6px'/u.test(paneText)
+  && /const AVATAR_ASSISTANT_STYLE = \{[\s\S]{0,300}width: '39px'[\s\S]{0,100}height: '39px'[\s\S]{0,100}borderRadius: '8px'/u.test(paneText)
   && /const AVATAR_USER_STYLE = \{ \.\.\.AVATAR_STYLE, background: 'var\(--pdf-text-sub\)' \}/u.test(paneText))
 
 console.log(`\n${checks} checks`)

@@ -61,6 +61,7 @@ const readerTab = { kind: 'reader' }
 const foreign = { kind: 'reader', bookId: 'b', code: 'c05', title: '第5章' }
 const foreignB = { kind: 'reader', bookId: 'b', code: 'c06' }
 const noteTab = { kind: 'note', name: 'a.pdf' }
+const htmlTab = { kind: 'html', name: 'a 笔记.html' }
 const chatTab = { kind: 'chat', name: 'chat' }
 const blankTab = { kind: 'blank' }
 const translatedTab = { kind: 'translated' }
@@ -111,6 +112,16 @@ ok('an empty focused pane falls back to a displayable base tab',
 ok('the exit target of a foreign-only split is null, not a foreign document',
   exitTargetOf(chap(1, [foreign], [foreignB]), { ...base, fileName: '' }, pageOf) === null,
   exitTargetOf(chap(1, [foreign], [foreignB]), { ...base, fileName: '' }, pageOf))
+// S2b: an html tab is a split-only surface, so the exit hand-over skips it and
+// keeps looking at the other pane.
+ok('an html tab is skipped on exit (the other pane still hands back)',
+  (() => {
+    const target = exitTargetOf(chap(1, [readerTab], [htmlTab]), { ...base, fileName: '' }, pageOf)
+    return target !== null && target.name === '' && target.page === 33
+  })(), exitTargetOf(chap(1, [readerTab], [htmlTab]), { ...base, fileName: '' }, pageOf))
+ok('an html-only split hands nothing back',
+  exitTargetOf(chap(0, [htmlTab], []), { ...base, fileName: '' }, pageOf) === null,
+  exitTargetOf(chap(0, [htmlTab], []), { ...base, fileName: '' }, pageOf))
 
 /* ------------------------------------------------------ bilingual preset -- */
 const KEY = 'b|c04'
@@ -152,6 +163,10 @@ ok('this chapter\'s translated tab still gets the pair from its menu',
   bilingualPaneActions(chap(1, [], [translatedTab]), KEY, 1))
 ok('a note tab still gets no pair', bilingualPaneActions(chap(1, [], [noteTab]), KEY, 1).length === 0,
   bilingualPaneActions(chap(1, [], [noteTab]), KEY, 1))
+ok('an html tab gets no bilingual pair either', bilingualPaneActions(chap(1, [], [htmlTab]), KEY, 1).length === 0,
+  bilingualPaneActions(chap(1, [], [htmlTab]), KEY, 1))
+ok('an html pane still starts at page one', paneStartPage(htmlTab, at('b', 'c04', 0)) === 1,
+  paneStartPage(htmlTab, at('b', 'c04', 0)))
 
 /* ---------------------------------------------------------- chat chapter -- */
 ok('a foreign reader starts the chat on its own chapter',

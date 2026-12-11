@@ -724,15 +724,17 @@ import { chatMessageNodes } from './message.js'
     // boss 2026-12-11 08:1x: the assistant paints the supplied picture inside
     // its marker; the user stays a plain secondary-colour circle.
     // boss 2026-12-11 09:2x: at 20px the picture was too small to read and its
-    // 50% radius rounded it into a dot. It grows to 28px with a slight (6px)
-    // corner, so the picture reads as a portrait, not another circle. The user
-    // marker keeps the 20px circle untouched.
+    // 50% radius rounded it into a dot. Boss then asked for it to match the
+    // height of a one-line bubble (13px × 1.65 + 8px padding × 2 + 1px border
+    // × 2 ≈ 39.45px), so it is 39px with a slight (8px) corner and reads as a
+    // portrait, not another circle. The user marker keeps the 20px circle
+    // untouched.
     const ASSISTANT_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
     const AVATAR_ASSISTANT_STYLE = {
       ...AVATAR_STYLE,
-      width: '28px',
-      height: '28px',
-      borderRadius: '6px',
+      width: '39px',
+      height: '39px',
+      borderRadius: '8px',
       display: 'block',
       objectFit: 'cover',
     }
@@ -808,7 +810,7 @@ import { chatMessageNodes } from './message.js'
     const PLUS_ICON = 'M12 5v14M5 12h14'
 
     /**
-     * One letterless role marker: the supplied assistant picture (28px, 6px
+     * One letterless role marker: the supplied assistant picture (39px, 8px
      * corner) for the model, a 20px secondary-colour circle for the user. The
      * tag is chosen per role, so the user marker stays a real empty circle;
      * both keep only an `aria-hidden`/`title` pair, never visible initials.

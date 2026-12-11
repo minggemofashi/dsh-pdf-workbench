@@ -28,7 +28,7 @@ const MIN_STEM = 2
  * these extensions is evidence; the old rule only knew `.pdf`/`.md`, so images
  * and Office documents copied by a shell call stayed "source unknown".
  */
-const PRODUCT_EXTENSIONS = ['pdf', 'md', 'markdown', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']
+const PRODUCT_EXTENSIONS = ['pdf', 'md', 'markdown', 'html', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']
 
 /**
  * One file mention with a real boundary on both sides: `c18_logic` must not

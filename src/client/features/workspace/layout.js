@@ -27,10 +27,10 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     const PANE_COUNT = 2
     const LAYOUT_SINGLE = 'single'
     const LAYOUT_SPLIT = 'split'
-    /** Content kinds the contract names. `chat` is P3 but already a valid tab. */
-    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat'])
+    /** Content kinds the contract names. `chat` is P3; `html` is a produced product (S2b). */
+    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat', 'html'])
     /** Kinds whose tab names one file; the others are the chapter itself. */
-    const NAMED_KINDS = new Set(['note', 'chat'])
+    const NAMED_KINDS = new Set(['note', 'chat', 'html'])
 
     /**
      * A ratio inside `[0.25, 0.75]`, rounded to three decimals so a drag cannot
@@ -132,11 +132,12 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * The `openReader` target a tab names.
      *
      * `reader` and `translated` are the chapter itself, so only the variant
-     * changes. A `note` tab names one produced PDF. `blank` and `chat` have no
-     * reader target yet (P1/P3), so the caller must not switch to them.
-     * A `reader` tab owned by another chapter has no target here: P3 W1 keeps
-     * the 100% reader on one chapter, so the tab strip hides it and leaving the
-     * split cannot open a foreign PDF under this chapter's name.
+     * changes. A `note` tab names one produced PDF. `blank`, `chat` and `html`
+     * have no reader target (P1/P3/S2b), so the caller must not switch to them:
+     * the single layout hides them and leaving the split cannot open them.
+     * A `reader` tab owned by another chapter has no target here too: P3 W1
+     * keeps the 100% reader on one chapter, so the tab strip hides it and
+     * leaving the split cannot open a foreign PDF under this chapter's name.
      * @param {{ kind: string, name?: string, bookId?: string, code?: string }} tab - a valid tab.
      * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around it.
      * @returns {object | null} an `openReader` target, or null when unsupported.
@@ -303,9 +304,9 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /**
      * The actions that close every tab of one deleted document (P2 2.3): a
-     * produced PDF may sit in either pane, and a stale tab would open a file
-     * that no longer exists. Indices are emitted high-to-low per pane, so
-     * applying them in order stays valid.
+     * produced PDF or HTML (S2b) may sit in either pane, and a stale tab would
+     * open a file that no longer exists. Indices are emitted high-to-low per
+     * pane, so applying them in order stays valid.
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
      * @param {string} name - the document's file name.
@@ -319,7 +320,7 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
         const tabs = Array.isArray(panes[pane].tabs) ? panes[pane].tabs : []
         for (let index = tabs.length - 1; index >= 0; index -= 1) {
           const tab = tabs[index]
-          if (tab !== null && typeof tab === 'object' && tab.kind === 'note' && tab.name === name) {
+          if (tab !== null && typeof tab === 'object' && (tab.kind === 'note' || tab.kind === 'html') && tab.name === name) {
             actions.push({ type: 'closeTab', chapter: key, pane, index })
           }
         }

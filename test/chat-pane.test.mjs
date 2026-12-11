@@ -917,13 +917,13 @@ if (renderToStaticMarkup !== null) {
     const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
     // boss 2026-12-11 08:1x: the assistant marker is the supplied picture now;
     // the user marker stays the plain secondary-colour circle.
-    // boss 2026-12-11 09:2x: the picture grew to 28px with a 6px corner so it
-    // can be read, instead of the old 20px full circle.
-    ok('the assistant avatar is a 28px slightly-rounded vendor image',
+    // boss 2026-12-11 09:2x: the picture matches a one-line bubble's height
+    // (39px) with an 8px corner, instead of the old 20px full circle.
+    ok('the assistant avatar is a 39px slightly-rounded vendor image',
       avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
       && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"')
-      && avatar.includes('width:28px') && avatar.includes('height:28px')
-      && avatar.includes('border-radius:6px') && avatar.includes('object-fit:cover')
+      && avatar.includes('width:39px') && avatar.includes('height:39px')
+      && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
       && avatar.includes('display:block') && /^<img[^>]*\/>$/u.test(avatar), avatar)
     ok('the user bubble row is mirrored with a round avatar and a 78% bubble',
       userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:50%')

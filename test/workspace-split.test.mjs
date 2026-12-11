@@ -91,6 +91,7 @@ const items = [
   { name: 'a 笔记.pdf', kind: 'pdf' },
   { name: 'a 笔记.pdf', kind: 'pdf' },
   { name: 'b 笔记.md', kind: 'text' },
+  { name: 'a 笔记.html', kind: 'html' },
   { name: 'c.png', kind: 'image' },
 ]
 const products = productPdfs({ items })
@@ -132,6 +133,11 @@ const fileChapter = exitTargetOf(chapterOf(0, [readerTab], []), { ...chapterBase
 ok('the exit target keeps the chapter file name', fileChapter !== null && fileChapter.fileName === 'serre.pdf', fileChapter)
 ok('two empty panes hand nothing back', exitTargetOf(chapterOf(0, [], []), chapterBase, pageOf) === null, exitTargetOf(chapterOf(0, [], []), chapterBase, pageOf))
 ok('a kind without a reader target is skipped', exitTargetOf(chapterOf(0, [{ kind: 'blank' }], []), chapterBase, pageOf) === null, exitTargetOf(chapterOf(0, [{ kind: 'blank' }], []), chapterBase, pageOf))
+// S2b: an html tab is a split-only surface, exactly like `blank`: the 100%
+// reader has no document to hand back for it.
+ok('an html tab has no reader target on exit',
+  exitTargetOf(chapterOf(0, [{ kind: 'html', name: 'a 笔记.html' }], []), chapterBase, pageOf) === null,
+  exitTargetOf(chapterOf(0, [{ kind: 'html', name: 'a 笔记.html' }], []), chapterBase, pageOf))
 
 /* ------------------------------------------------------------- the viewer -- */
 ok('the split mounts the right column viewer', /import \{ SidePdfView, usePaneInfo \} from '\.\.\/reader\/side\.js'/u.test(splitText), splitText.slice(0, 200))
@@ -267,6 +273,22 @@ ok('deleting one product leaves another product tab alone',
 ok('deleting without a name or chapter does nothing',
   closeDocumentTabActions(withDeleted, KEY, '').length === 0
   && closeDocumentTabActions(withDeleted, '', 'a 笔记.pdf').length === 0, true)
+// S2b: the HTML screen product opens the same way as a produced PDF (beside
+// the chapter), and deleting the HTML closes its own tab in either pane.
+const htmlTab = { kind: 'html', name: 'a 笔记.html' }
+const openedHtml = applyActions(singleChapter, documentOpenActions(singleChapter, KEY, htmlTab))
+ok('an html product from a single chapter opens the right pane',
+  openedHtml.layout === 'split'
+  && openedHtml.panes[1].tabs.some(tab => tab.kind === 'html' && tab.name === 'a 笔记.html')
+  && openedHtml.focus === 1, openedHtml)
+const withHtmlDeleted = splitRecord([readerTab, htmlTab], [{ kind: 'note', name: 'a 笔记.pdf' }, { kind: 'html', name: 'a 笔记.html' }])
+const afterHtmlDelete = applyActions(withHtmlDeleted, closeDocumentTabActions(withHtmlDeleted, KEY, 'a 笔记.html'))
+ok('a deleted html product loses its tab in either pane',
+  afterHtmlDelete.panes.every(pane => pane.tabs.every(tab => !(tab.kind === 'html' && tab.name === 'a 笔记.html')))
+  && afterHtmlDelete.panes[0].tabs.some(tab => tab.kind === 'reader')
+  && afterHtmlDelete.panes[1].tabs.some(tab => tab.kind === 'note'), afterHtmlDelete.panes)
+ok('deleting an html product leaves the other product tab alone',
+  afterHtmlDelete.panes[1].tabs.some(tab => tab.kind === 'note' && tab.name === 'a 笔记.pdf'), afterHtmlDelete.panes)
 
 /* ----------------------------------------------------- the blank tab set -- */
 const singleRecord = (left, right, focus = 0) => ({

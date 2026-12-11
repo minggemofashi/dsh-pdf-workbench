@@ -10,6 +10,7 @@
     "/pdfdesk/annotations-bulk",
     "/pdfdesk/artifact",
     "/pdfdesk/artifact-counts",
+    "/pdfdesk/artifact-html",
     "/pdfdesk/artifact-ref",
     "/pdfdesk/artifact/reveal",
     "/pdfdesk/artifacts",

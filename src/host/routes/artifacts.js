@@ -1,20 +1,136 @@
 /**
- * The produced files of a chapter: their counts, the list, and one file's text
- * for the preview pane.
+ * The produced files of a chapter: their counts, the list, one file's text for
+ * the preview pane, and the rendered HTML document of one product (S2a).
  *
  * Moved out of `routes.js` in Phase 1.2 without a behaviour change.
  *
  * @module dsh-pdf-workbench/routes/artifacts
  */
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
-import { chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, productsInListing, readArtifact } from '../artifacts.js'
+import { artifactFilePath, chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, MAX_ARTIFACT_BYTES, productsInListing, readArtifact, readArtifactText } from '../artifacts.js'
 import { revealInFileManager } from '../exports.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
+import { renderMarkdownHtml } from '../html-render.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
 import { traceAndRecord } from '../trace-products.js'
+
+/** Format of the `<stem>.html.meta.json` sidecar written beside a rendered document. */
+const HTML_META_FORMAT = 1
+
+/** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
+const HTML_RENDERER_VERSION = 1
+
+/**
+ * The served document is self-contained: no network, inline styles, inline
+ * fonts as data URLs, and the one fixed print helper.
+ */
+const HTML_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'"
+
+/**
+ * A name this route can serve as a document: `<stem>.md`, `<stem>.markdown` or
+ * `<stem>.html`. A dotfile or a name without one of those extensions is refused.
+ * @param {unknown} value - the `name` query parameter.
+ * @returns {{ stem: string, html: string, sources: string[] } | null} the document name and the Markdown sources in priority order, or null.
+ */
+function htmlNameOf(value) {
+  if (typeof value !== 'string' || !isFileName(value) || value.startsWith('.')) return null
+  const match = /\.(md|markdown|html)$/i.exec(value)
+  if (match === null) return null
+  const stem = value.slice(0, -match[0].length)
+  if (stem === '' || stem === '.' || stem === '..') return null
+  return { stem, html: `${stem}.html`, sources: [`${stem}.md`, `${stem}.markdown`] }
+}
+
+/**
+ * Read the sidecar that says which Markdown version a generated document came
+ * from. An unreadable, damaged or foreign sidecar reads as "no sidecar": the
+ * document is then treated as the user's own file and never overwritten.
+ * @param {string} path - the `<stem>.html.meta.json` path.
+ * @returns {Promise<{ size: number, mtimeMs: number } | null>} the source identity, or null.
+ */
+async function readHtmlMeta(path) {
+  let parsed
+  try {
+    parsed = JSON.parse(await readFile(path, 'utf8'))
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object') return null
+  if (parsed.format !== HTML_META_FORMAT || parsed.renderer !== HTML_RENDERER_VERSION) return null
+  const source = parsed.source
+  if (source === null || typeof source !== 'object') return null
+  const size = Number(source.size)
+  const mtimeMs = Number(source.mtimeMs)
+  if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null
+  return { size, mtimeMs }
+}
+
+/**
+ * Write one file atomically: a sibling temporary file, then a rename.
+ * @param {string} target - final path.
+ * @param {Buffer | string} body - content.
+ * @returns {Promise<void>} when the rename landed.
+ */
+async function writeAtomic(target, body) {
+  await mkdir(dirname(target), { recursive: true })
+  const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, body)
+    await rename(temporary, target)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {})
+    throw error
+  }
+}
+
+/**
+ * The sidecar body for one render.
+ * @param {{ size: number, mtimeMs: number }} source - the Markdown identity that was rendered.
+ * @returns {string} JSON text.
+ */
+function htmlMetaBody(source) {
+  return `${JSON.stringify({
+    format: HTML_META_FORMAT,
+    source: { size: source.size, mtimeMs: source.mtimeMs },
+    renderer: HTML_RENDERER_VERSION,
+    generatedAt: Date.now(),
+  }, null, 2)}\n`
+}
+
+/**
+ * A regular file's stat, or null when it is missing or not a file.
+ * @param {string} path - candidate.
+ * @returns {Promise<import('node:fs').Stats | null>} the stat.
+ */
+async function fileInfo(path) {
+  try {
+    const info = await stat(path)
+    return info.isFile() ? info : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Answer with a complete HTML document.
+ * @param {import('node:http').ServerResponse} response - outbound response.
+ * @param {Buffer} body - UTF-8 document bytes.
+ * @returns {void}
+ */
+function sendHtmlDocument(response, body) {
+  if (response.writableEnded || response.destroyed) return
+  response.writeHead(200, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': body.length,
+    'content-security-policy': HTML_CSP,
+  })
+  response.end(body)
+}
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -22,6 +138,35 @@ import { traceAndRecord } from '../trace-products.js'
  */
 export function createArtifactRoutes(context) {
   const { catalog, chapterFromQuery, activeLibrary, options, mutationBody } = context
+
+  /**
+   * Render one chapter's Markdown artifact to a self-contained document.
+   * The source is the first of `sources` that exists (`.md` before `.markdown`),
+   * so a product with either spelling opens the same way.
+   * @param {object} library - the active library.
+   * @param {object} book - catalog book row.
+   * @param {object} chapter - catalog chapter row.
+   * @param {string[]} sources - Markdown file names in priority order.
+   * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number } } | { ok: false, reason: string }>} the document and the source identity, or why it failed.
+   */
+  async function renderArtifactHtml(library, book, chapter, sources) {
+    for (const markdownName of sources) {
+      const source = await readArtifactText(library, book, chapter, markdownName)
+      if (source.ok !== true) {
+        // A missing preferred spelling falls through to the next one; any other
+        // refusal (binary, too large) is the answer for this product.
+        if (source.reason === 'not-found') continue
+        return { ok: false, reason: source.reason }
+      }
+      const html = await renderMarkdownHtml(source.text, {
+        title: `${book.id} / ${chapter.code} / ${markdownName}`,
+        assetDir: chapterArtifactDir(library, book.id, chapter.code),
+        inlineFonts: true,
+      })
+      return { ok: true, html, source: { size: source.size, mtimeMs: Math.round(source.mtime) } }
+    }
+    return { ok: false, reason: 'not-found' }
+  }
 
   return [
     {
@@ -165,6 +310,113 @@ export function createArtifactRoutes(context) {
           return
         }
         sendJson(response, 200, { ok: true, ...preview })
+        return
+      },
+    },
+    {
+      // One chapter artifact as a complete, self-contained HTML document.
+      //
+      // The Markdown stays the source. A same-stem `.html` with no sidecar is
+      // the user's own file: it is served untouched and never overwritten. Our
+      // own documents carry `<stem>.html.meta.json` with the Markdown identity
+      // (size + mtime) and are rendered again only when that identity moved.
+      path: `${PREFIX}/artifact-html`,
+      async handler(request, response, url) {
+        if (request.method !== 'GET') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        const match = await chapterFromQuery(url)
+        if (!match.ok) {
+          fail(response, match.status, match.code, match.message)
+          return
+        }
+        const requested = htmlNameOf(url.searchParams.get('name') ?? '')
+        if (requested === null) {
+          fail(response, 400, 'bad-name', '只有 .md / .markdown / .html 产物可以按 HTML 打开')
+          return
+        }
+        const library = await activeLibrary()
+        const htmlPath = artifactFilePath(library, match.book, match.chapter, requested.html)
+        if (htmlPath === null) {
+          fail(response, 400, 'bad-name', '文件名不合法')
+          return
+        }
+        // The product may be sourced from `.md` or `.markdown`; the first one
+        // that exists is the source, and `.md` wins when both are present.
+        let markdownInfo = null
+        for (const name of requested.sources) {
+          const candidate = artifactFilePath(library, match.book, match.chapter, name)
+          if (candidate === null) continue
+          const info = await fileInfo(candidate)
+          if (info === null) continue
+          markdownInfo = info
+          break
+        }
+        const metaPath = `${htmlPath}.meta.json`
+        try {
+          const htmlInfo = await fileInfo(htmlPath)
+          if (htmlInfo !== null && htmlInfo.size > MAX_ARTIFACT_BYTES) {
+            fail(response, 413, 'too-large', '这个 HTML 产物超过 16MB')
+            return
+          }
+          const meta = await readHtmlMeta(metaPath)
+          const current = htmlInfo !== null && markdownInfo !== null && meta !== null
+            && meta.size === markdownInfo.size
+            && meta.mtimeMs === Math.round(markdownInfo.mtimeMs)
+          // No sidecar: a file the user put there themselves. It wins even when
+          // a same-stem Markdown exists, so a custom export is never replaced.
+          const userFile = htmlInfo !== null && meta === null
+          // The Markdown was deleted after the render; the document is the only
+          // artifact left, so keep serving it instead of failing.
+          const orphaned = htmlInfo !== null && markdownInfo === null
+          if (current || userFile || orphaned) {
+            const bytes = await readFile(htmlPath)
+            if (bytes.length > MAX_ARTIFACT_BYTES) {
+              fail(response, 413, 'too-large', '这个 HTML 产物超过 16MB')
+              return
+            }
+            sendHtmlDocument(response, bytes)
+            return
+          }
+          if (markdownInfo === null) {
+            fail(response, 404, 'not-found', `这一章没有 ${requested.sources.join(' / ')} 或 ${requested.html}`)
+            return
+          }
+          if (markdownInfo.size > MAX_ARTIFACT_BYTES) {
+            fail(response, 413, 'too-large', '这份 Markdown 产物超过 16MB')
+            return
+          }
+          const rendered = await renderArtifactHtml(library, match.book, match.chapter, requested.sources)
+          if (rendered.ok !== true) {
+            const tooLarge = rendered.reason === 'too-large'
+            const missing = rendered.reason === 'not-found'
+            fail(
+              response,
+              tooLarge ? 413 : missing ? 404 : 400,
+              tooLarge ? 'too-large' : missing ? 'not-found' : 'render-failed',
+              tooLarge ? '这份 Markdown 产物超过 16MB' : missing ? '读不到这份 Markdown 产物' : '这份产物不能渲染成 HTML',
+            )
+            return
+          }
+          const body = Buffer.from(rendered.html, 'utf8')
+          if (body.length > MAX_ARTIFACT_BYTES) {
+            fail(response, 413, 'too-large', '生成出来的 HTML 超过 16MB')
+            return
+          }
+          await writeAtomic(htmlPath, body)
+          try {
+            await writeAtomic(metaPath, htmlMetaBody(rendered.source))
+          } catch (error) {
+            // A document without its sidecar would be mistaken for the user's
+            // file on the next request; if this render created it, take it back.
+            if (htmlInfo === null) await rm(htmlPath, { force: true }).catch(() => {})
+            throw error
+          }
+          sendHtmlDocument(response, body)
+        } catch (error) {
+          fail(response, 500, 'artifact-html-failed', String(error && error.message ? error.message : error))
+        }
         return
       },
     },

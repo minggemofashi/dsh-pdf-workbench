@@ -94,6 +94,14 @@ ok('a chat tab (P3) is already a valid kind', JSON.stringify(validTab({ kind: 'c
 ok('an unknown tab kind is dropped', validTab({ kind: 'video' }) === null, validTab({ kind: 'video' }))
 ok('a blank tab carries no name', JSON.stringify(validTab({ kind: 'blank', name: 'x' })) === JSON.stringify({ kind: 'blank' }), validTab({ kind: 'blank', name: 'x' }))
 ok('note tabs are identified by file name', layoutTabId({ kind: 'note', name: 'a.pdf' }) !== layoutTabId({ kind: 'note', name: 'b.pdf' }), [layoutTabId({ kind: 'note', name: 'a.pdf' }), layoutTabId({ kind: 'note', name: 'b.pdf' })])
+// S2b: the produced HTML is a named tab, persisted with the same version 1
+// contract so an older client only drops it instead of wiping the layout.
+ok('an html tab is a valid kind', JSON.stringify(validTab({ kind: 'html', name: 'a.html' })) === JSON.stringify({ kind: 'html', name: 'a.html' }), validTab({ kind: 'html', name: 'a.html' }))
+ok('an html tab needs its file name', validTab({ kind: 'html' }) === null, validTab({ kind: 'html' }))
+ok('an html tab drops fields that are not its kind or name',
+  JSON.stringify(validTab({ kind: 'html', name: 'a.html', bookId: 'b', code: 'c01' })) === JSON.stringify({ kind: 'html', name: 'a.html' }),
+  validTab({ kind: 'html', name: 'a.html', bookId: 'b', code: 'c01' }))
+ok('html tabs are identified by file name', layoutTabId({ kind: 'html', name: 'a.html' }) === 'html|a.html' && layoutTabId({ kind: 'html', name: 'a.html' }) !== layoutTabId({ kind: 'html', name: 'b.html' }), [layoutTabId({ kind: 'html', name: 'a.html' }), layoutTabId({ kind: 'html', name: 'b.html' })])
 ok('the chapter PDF is the reader tab', layoutTabOfDocument({ name: '' }).kind === 'reader', layoutTabOfDocument({ name: '' }))
 ok('a produced PDF is a note tab', JSON.stringify(layoutTabOfDocument({ name: 'a.pdf' })) === JSON.stringify({ kind: 'note', name: 'a.pdf' }), layoutTabOfDocument({ name: 'a.pdf' }))
 ok('a translated document is a translated tab', layoutTabOfDocument({ name: '', variant: 'translated' }).kind === 'translated', layoutTabOfDocument({ name: '', variant: 'translated' }))
@@ -113,6 +121,9 @@ ok('a translated target keeps the chapter file name',
   layoutTabTarget({ kind: 'translated' }, namedBase).fileName === 'serre.pdf',
   layoutTabTarget({ kind: 'translated' }, namedBase))
 ok('a blank tab has no reader target yet', layoutTabTarget({ kind: 'blank' }, base) === null, layoutTabTarget({ kind: 'blank' }, base))
+// S2b: the HTML is a split surface, not a reader document; the single layout
+// hides it (`showable` is this same null) and leaving the split skips it.
+ok('an html tab has no reader target', layoutTabTarget({ kind: 'html', name: 'a.html' }, base) === null, layoutTabTarget({ kind: 'html', name: 'a.html' }, base))
 
 /* -------------------------------------------------------------- reducer -- */
 const key = 'book|c04'
@@ -316,6 +327,31 @@ ok('unnamed and unknown tabs are dropped, duplicates collapse', JSON.stringify(c
 ok('an out-of-range active is clamped', cleaned.panes[0].active === 0, cleaned.panes[0].active)
 ok('a chapter with no panes falls back to the chapter PDF', JSON.stringify(readLayout({ version: 1, chapters: { 'b|c': {} } }).chapters['b|c'].panes[0]) === JSON.stringify({ tabs: [{ kind: 'reader' }], active: 0 }), readLayout({ version: 1, chapters: { 'b|c': {} } }).chapters['b|c'].panes)
 ok('a bad defaultRatio falls back to 0.5', readLayout({ version: 1, defaultRatio: 'wide', chapters: {} }).defaultRatio === DEFAULT_RATIO, readLayout({ version: 1, defaultRatio: 'wide' }).defaultRatio)
+
+// S2b: an html tab is part of the version-1 contract; a record written by this
+// build reads back unchanged, and a nameless one is still dropped like a note.
+const htmlRecord = readLayout({
+  version: 1,
+  defaultRatio: 0.5,
+  chapters: {
+    'b|c04': {
+      layout: 'split',
+      ratio: 0.5,
+      focus: 1,
+      panes: [
+        { tabs: [{ kind: 'reader' }], active: 0 },
+        { tabs: [{ kind: 'html', name: '4.1 笔记.html' }, { kind: 'html' }], active: 0 },
+      ],
+    },
+  },
+})
+ok('a stored html tab survives the version-1 read',
+  JSON.stringify(htmlRecord.chapters['b|c04'].panes[1].tabs) === JSON.stringify([{ kind: 'html', name: '4.1 笔记.html' }]),
+  htmlRecord.chapters['b|c04'].panes[1].tabs)
+ok('a nameless stored html tab is dropped',
+  htmlRecord.chapters['b|c04'].panes[1].tabs.length === 1, htmlRecord.chapters['b|c04'].panes[1].tabs)
+ok('the html kind does not bump the workspace version',
+  htmlRecord.version === WORKSPACE_VERSION && WORKSPACE_VERSION === 1, htmlRecord.version)
 
 /* --------------------------------------------------------------- storage -- */
 const storage = fakeStorage()

@@ -69,18 +69,21 @@ async function copyLibraryData(source, target) {
 }
 
 /**
- * Copy one library's produced notes: `<artifactDir>/<book>/<cNN>/*.md|*.pdf`.
+ * Copy one library's produced notes: `<artifactDir>/<book>/<cNN>/*.md|*.pdf|*.html`
+ * plus each generated document's `.html.meta.json` sidecar.
  *
  * Only top-level regular files two levels down travel. `*.pdf.work/` (Typst
  * intermediates), `_PDF附件/` (book-level derived PDFs), images and office
  * files are build debris or previews rather than the note itself, so they stay
  * out; book PDFs (`分片/`, `整本/`) are never looked at. A produced PDF whose
  * note is gone has no `.md` to rebuild from, which is why both formats travel
- * together (DEC-0014 补充, 2026-12-10).
+ * together (DEC-0014 补充, 2026-12-10). A generated `.html` is a first-class
+ * product now: it travels with its sidecar so the receiving machine can tell
+ * our render from a hand-written file (S2, 2026-12-11).
  * @param {{ artifactDir?: string, libraryDir: string }} library - the library entry.
  * @param {string} root - the staging root.
  * @param {string} id - the library id already made safe for a zip entry.
- * @returns {Promise<boolean>} whether any note or PDF was copied.
+ * @returns {Promise<boolean>} whether any note, PDF or document was copied.
  */
 async function copyArtifactSources(library, root, id) {
   const source = typeof library.artifactDir === 'string' && library.artifactDir !== ''
@@ -98,8 +101,13 @@ async function copyArtifactSources(library, root, id) {
       const chapterDir = join(bookDir, chapter.name)
       for (const entry of await readdir(chapterDir, { withFileTypes: true }).catch(() => [])) {
         if (entry.isDirectory()) continue
-        const extension = extname(entry.name).toLowerCase()
-        if (extension !== '.md' && extension !== '.pdf') continue
+        const name = entry.name.toLowerCase()
+        const extension = extname(name)
+        const documentSource = extension === '.md' || extension === '.pdf' || extension === '.html'
+        // The sidecar is what marks a generated document as ours; without it a
+        // restored `.html` would read as a hand-written file.
+        const documentMeta = name.endsWith('.html.meta.json')
+        if (!documentSource && !documentMeta) continue
         const file = join(chapterDir, entry.name)
         // Follow a linked file; a link to a folder is not a note.
         const fileInfo = await stat(file).catch(() => null)
@@ -118,8 +126,8 @@ async function copyArtifactSources(library, root, id) {
  *
  * `libraryData` carries each library's `.pdfdesk` (minus translation/cache),
  * covers, the produced notes under `产物/` (`artifacts` lists the ids that had
- * at least one `.md`/`.pdf`) and the library's `索引.json`. Book PDFs under
- * `分片/`/`整本/` never enter the tree.
+ * at least one `.md`/`.pdf`/`.html`) and the library's `索引.json`. Book PDFs
+ * under `分片/`/`整本/` never enter the tree.
  * @param {{ dataDir: string, dshHome?: string,
  *   libraries?: Array<{ id?: string, name?: string, libraryDir: string, artifactDir?: string, coverDir?: string, indexPath?: string }>,
  *   include?: object, root?: string }} options - source locations and selection.

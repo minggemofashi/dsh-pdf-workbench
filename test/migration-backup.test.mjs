@@ -61,6 +61,8 @@ try {
   await put(join(libraryA, '.pdfdesk', 'cache', 'c.json'))
   await put(join(libraryA, '产物', 'Book', 'c01', 'a.md'), '# note')
   await put(join(libraryA, '产物', 'Book', 'c01', 'a.pdf'), '%PDF-1.7 produced')
+  await put(join(libraryA, '产物', 'Book', 'c01', 'a.html'), '<!doctype html><p>note</p>')
+  await put(join(libraryA, '产物', 'Book', 'c01', 'a.html.meta.json'), '{"format":1}')
   await put(join(libraryA, '产物', 'Book', 'c01', 'a.png'))
   await put(join(libraryA, '产物', 'Book', 'c01', 'a.tex'))
   await put(join(libraryA, '产物', 'Book', 'c01', 'a.pdf.work', 'doc.pdf'))
@@ -101,6 +103,8 @@ try {
   ok('cache is not in the package', !existsSync(join(stagedA, '.pdfdesk', 'cache')))
   ok('produced markdown is in the package', existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.md')))
   ok('produced PDF is in the package', existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.pdf')))
+  ok('generated HTML is in the package', existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.html')))
+  ok('the generated HTML sidecar is in the package', existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.html.meta.json')))
   ok('produced image is not in the package', !existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.png')))
   ok('produced tex is not in the package', !existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.tex')))
   ok('Typst work dir is not in the package', !existsSync(join(stagedA, '产物', 'Book', 'c01', 'a.pdf.work')))
@@ -138,6 +142,16 @@ try {
     destinationOf('libraries/lib-a/产物/Book/c01/a.pdf', roots),
     join(newRoot, '产物', 'Book', 'c01', 'a.pdf'),
   )
+  same(
+    'destination of a generated HTML document',
+    destinationOf('libraries/lib-a/产物/Book/c01/a.html', roots),
+    join(newRoot, '产物', 'Book', 'c01', 'a.html'),
+  )
+  same(
+    'destination of the generated HTML sidecar',
+    destinationOf('libraries/lib-a/产物/Book/c01/a.html.meta.json', roots),
+    join(newRoot, '产物', 'Book', 'c01', 'a.html.meta.json'),
+  )
   same('destination of the library index', destinationOf('libraries/lib-a/索引.json', roots), join(newRoot, '索引.json'))
   same('an unknown library entry maps nowhere', destinationOf('libraries/lib-x/产物/a.md', roots), null)
   same('an unknown library entry kind maps nowhere', destinationOf('libraries/lib-a/notes.txt', roots), null)
@@ -156,6 +170,8 @@ try {
   const read = await readBackup(made.outPath)
   ok('the zip holds the produced markdown', read.entries.has('libraries/lib-a/产物/Book/c01/a.md'))
   ok('the zip holds the produced PDF', read.entries.has('libraries/lib-a/产物/Book/c01/a.pdf'))
+  ok('the zip holds the generated HTML', read.entries.has('libraries/lib-a/产物/Book/c01/a.html'))
+  ok('the zip holds the generated HTML sidecar', read.entries.has('libraries/lib-a/产物/Book/c01/a.html.meta.json'))
   ok('the zip holds the library index', read.entries.has('libraries/lib-a/索引.json'))
   ok('the zip holds no book PDF', !read.entries.has('libraries/lib-a/分片/Book_c01_第一章.pdf'))
 
@@ -170,6 +186,8 @@ try {
   })
   ok('importBackup restores the produced markdown', existsSync(join(importRoot, '产物', 'Book', 'c01', 'a.md')))
   ok('importBackup restores the produced PDF', existsSync(join(importRoot, '产物', 'Book', 'c01', 'a.pdf')))
+  ok('importBackup restores the generated HTML', existsSync(join(importRoot, '产物', 'Book', 'c01', 'a.html')))
+  ok('importBackup restores the generated HTML sidecar', existsSync(join(importRoot, '产物', 'Book', 'c01', 'a.html.meta.json')))
   ok('importBackup restores the library index', existsSync(join(importRoot, '索引.json')))
   ok(
     'importBackup never creates book PDF zones',
@@ -177,7 +195,7 @@ try {
   )
   ok(
     'importBackup reports the restored entries',
-    ['产物/Book/c01/a.md', '产物/Book/c01/a.pdf', '索引.json']
+    ['产物/Book/c01/a.md', '产物/Book/c01/a.pdf', '产物/Book/c01/a.html', '产物/Book/c01/a.html.meta.json', '索引.json']
       .every(rest => imported.imported.includes(`libraries/lib-a/${rest}`)),
     imported,
   )

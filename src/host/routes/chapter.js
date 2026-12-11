@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { chapterArtifactDir, readArtifact, resolveChapter } from '../artifacts.js'
+import { chapterArtifactDir, readArtifactText, resolveChapter } from '../artifacts.js'
 import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
@@ -91,9 +91,17 @@ export function createChapterRoutes(context) {
           return
         }
         const library = await activeLibrary()
-        const artifact = await readArtifact(library, match.book, match.chapter, name)
+        // Read the whole note, not the 512 KiB preview: a long chapter must
+        // print completely. The ceiling is the artifact limit and reports 413.
+        const artifact = await readArtifactText(library, match.book, match.chapter, name)
         if (artifact.ok !== true) {
-          fail(response, artifact.reason === 'not-found' ? 404 : 400, 'print-read-failed', '读不到这个产物')
+          const tooLarge = artifact.reason === 'too-large'
+          fail(
+            response,
+            artifact.reason === 'not-found' ? 404 : tooLarge ? 413 : 400,
+            'print-read-failed',
+            tooLarge ? '这个产物超过 16MB，无法生成打印页' : '读不到这个产物',
+          )
           return
         }
         const html = await printPageHtml(

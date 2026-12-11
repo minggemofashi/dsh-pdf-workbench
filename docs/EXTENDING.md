@@ -7,7 +7,7 @@
 
 | 要新增 | 登记点 | 必须同步 | 守住它的测试 |
 | --- | --- | --- | --- |
-| 一个 Host 接口 | `src/host/routes.js` 的 `ROUTES` + `src/host/routes/<域>.js` | `src/host/contracts.js` 的 `PREFIX` / `allows()`、客户端 `shared/api.js` 的 `ENDPOINT` | `node scripts/arch-snapshot.mjs`（路由 98 / 前缀 2 冻结）、`node scripts/check-routes.mjs` |
+| 一个 Host 接口 | `src/host/routes.js` 的 `ROUTES` + `src/host/routes/<域>.js` | `src/host/contracts.js` 的 `PREFIX` / `allows()`、客户端 `shared/api.js` 的 `ENDPOINT` | `node scripts/arch-snapshot.mjs`（路由 115 / 前缀 2 冻结，2026-12-11 实测；旧文写的 98 已过期）、`node scripts/check-routes.mjs` |
 | 一个设置页签 | `src/client/features/settings/tabs.js` 的 `SETTINGS_TABS` | `settings/dialog.js` 里加一个 pane 分支（最后一个 `about` 是兜底）、zh/en 各一条 `settingsTabX` 文案 | `node test/settings-tabs.test.mjs` |
 | 一个存储域 | `src/host/stores/registry.js` 的 `STORES` + `src/host/stores/<域>.js` | 备份清单、`docs/decisions.md`、host 侧的读写路由 | `node test/stores.test.mjs`（双向校验） |
 | 一个工具 | `src/host/tools.js` 的 `TOOLS` + 工具模块导出自己的 `*_TOOL_NAME` | `index.js` 里 `created` Map 加一行；`applies` 谓词 | `node test/tools.test.mjs` + `node .dsh-scratch/host-test.mjs` 的 `tools=` 行 |
@@ -17,10 +17,12 @@
 
 ## 1. 一个 Host 接口
 
-1. 在 `src/host/routes/<域>.js` 里 `router.add('GET', 'xxx', handler)`，路径不带 `/pdfdesk`（`PREFIX` 统一拼）。
+1. 在 `src/host/routes/<域>.js` 的域工厂返回的数组里加一条 `{ path: \`${PREFIX}/xxx\`, handler }`（`PREFIX` 统一拼）；新域的工厂还要在 `src/host/routes.js` 里 `router.add(create<X>Routes(context))` 注册。现有域（如 `routes/artifacts.js`）加路由不需要改 `routes.js`。
 2. 客户端通过 `request('GET', 'xxx')` 调（`shared/api.js` 的 `request` 会拼前缀）。
 3. 只读接口不需要登记权限；写接口在 `contracts.js` 的 `allows()` 里确认方法/来源。
 4. 跑 `arch-snapshot`：路由快照会因为你多加一条而 diff——**那正是要你确认的地方**，确认后用 `--write` 并写进 `docs/changes/next.md`。
+
+> 2026-12-11 S2a：`GET /pdfdesk/artifact-html` 加在 `routes/artifacts.js`（域工厂此前已在 `routes.js` 注册），路由快照 114→115；该路由返回 `text/html` 文档字节而不是 JSON，是本表"一个 Host 接口"里第一个非 JSON 的读接口。
 
 ## 2. 一个设置页签
 

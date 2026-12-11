@@ -13,7 +13,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { PRODUCTS_FORMAT, forgetProduct, productsFile, readProducts, recordProduct } from '../src/host/stores/products.js'
+import { PRODUCTS_FORMAT, adaptDirectoryFiles, forgetProduct, productFileKind, productsFile, readProducts, recordProduct } from '../src/host/stores/products.js'
 import { productsInListing } from '../src/host/artifacts.js'
 import { LinksStore } from '../src/host/stores/links.js'
 import { createArticleTool, modeOfTitle, productOwnerOf } from '../src/host/article-tool.js'
@@ -74,6 +74,22 @@ try {
     [{ name: '产物甲.pdf' }, { name: '产物甲.md' }, { name: '别的.md' }],
   )
   ok('rows without files are dropped', Object.keys(listed).length === 1 && listed['产物甲'] !== undefined, listed)
+  const withHtml = productsInListing({ 产物甲: { sessionId: 's' } }, [{ name: '产物甲.html' }])
+  ok('an html-only product keeps its provenance row', withHtml['产物甲'] !== undefined, withHtml)
+
+  /* -------------------------------------------------------- html vocabulary -- */
+  ok('a generated document is its own product format', productFileKind('笔记.html') === 'html')
+  const scannedHtml = adaptDirectoryFiles('书', 'c07', [
+    { name: '笔记.md', mtime: 1000 },
+    { name: '笔记.html', mtime: 2000 },
+    { name: '笔记.html.meta.json' },
+  ])
+  ok('a document folds into its Markdown product',
+    scannedHtml['笔记'] !== undefined
+    && scannedHtml['笔记'].files.map(file => file.kind).join(',') === 'md,html',
+    scannedHtml['笔记']?.files)
+  ok('the generated document sidecar is not a product file',
+    Object.keys(scannedHtml).length === 1 && scannedHtml['笔记.html.meta.json'] === undefined)
 
   /* --------------------------------------------------------- title shape -- */
   ok('a product title names its product', productOwnerOf('[书 c18] 产物甲 · 提取') === '产物甲')

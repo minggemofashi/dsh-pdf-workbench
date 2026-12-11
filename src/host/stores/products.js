@@ -20,10 +20,10 @@
  *     id       `book|code|stem`; the middle segment of the ink key
  *              `product:<id>:<page>`. Recomputed on every read and write — an
  *              id on disk is a cache, never trusted.
- *     files    the formats that exist right now, `md` / `pdf` / `image` /
- *              `office`. Empty means "not recorded": 2.1 publishers pass
- *              provenance only, and 2.2 fills the list from the directory scan
- *              (the folder stays the authority; `files` is a snapshot).
+ *     files    the formats that exist right now, `md` / `pdf` / `html` /
+ *              `image` / `office`. Empty means "not recorded": 2.1 publishers
+ *              pass provenance only, and 2.2 fills the list from the directory
+ *              scan (the folder stays the authority; `files` is a snapshot).
  *     source   the session that first published it. The first writer stays the
  *              creator, so "来由" never silently becomes "last touched by".
  *     title    legacy display cache (the publishing session's title). P3
@@ -119,15 +119,18 @@ export function productStem(name) {
 
 /**
  * The contract kind of one produced file. This is the product vocabulary
- * (`md` / `pdf` / `image` / `office`), deliberately not the listing's display
- * kind: a record says what a file *is*, the listing says how to draw a badge.
+ * (`md` / `pdf` / `html` / `image` / `office`), deliberately not the listing's
+ * display kind: a record says what a file *is*, the listing says how to draw a
+ * badge. `html` is the generated document of the same product, so it shares the
+ * stem with its Markdown source instead of opening a product of its own.
  * @param {string} name - file name.
- * @returns {'pdf' | 'md' | 'image' | 'office' | 'other'} the kind.
+ * @returns {'pdf' | 'md' | 'html' | 'image' | 'office' | 'other'} the kind.
  */
 export function productFileKind(name) {
   const extension = extname(typeof name === 'string' ? name : '').replace(/^\./, '').toLowerCase()
   if (extension === 'pdf') return 'pdf'
   if (extension === 'md' || extension === 'markdown') return 'md'
+  if (extension === 'html') return 'html'
   if (IMAGE_EXTENSIONS.has(extension)) return 'image'
   if (OFFICE_EXTENSIONS.has(extension)) return 'office'
   return 'other'

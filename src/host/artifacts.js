@@ -9,15 +9,24 @@
  *
  * The browser never touches the filesystem, so a previewed file arrives here in
  * full, decoded, and bounded: 512 KiB and a hard line cap is enough for notes
- * and extracts, and the response says when it stopped early.
+ * and extracts, and the response says when it stopped early. A `.html` artifact
+ * is a document rather than a preview: it is listed like any other product and
+ * read whole (up to `MAX_ARTIFACT_BYTES`) by `readArtifactText`.
  *
  * @module dsh-pdf-workbench/artifacts
  */
-import { open, readdir, stat } from 'node:fs/promises'
+import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve, sep } from 'node:path'
 
 /** Bytes served for one text preview. */
 export const MAX_TEXT_BYTES = 512 * 1024
+
+/**
+ * Ceiling for one `.html` artifact, on both the source Markdown and the
+ * generated document. The preview keeps its 512 KiB cap; this is the limit for
+ * a file that is a whole, printable document rather than a preview.
+ */
+export const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024
 
 /** Rows one chapter may list before it says the list is cut. */
 const MAX_ROWS = 300
@@ -55,7 +64,7 @@ const OFFICE_EXTENSIONS = new Set(['doc', 'docx'])
  * ignores them.
  */
 const VISIBLE_EXTENSIONS = new Set([
-  'pdf', 'md', 'markdown', 'doc', 'docx',
+  'pdf', 'md', 'markdown', 'html', 'doc', 'docx',
   'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif',
 ])
 
@@ -74,12 +83,15 @@ const DECODERS = ['utf-8', 'gb18030']
 
 /**
  * The kind shown as a badge and used to decide whether the reader can draw it.
+ * `.html` is its own kind, checked before the text vocabulary: the document
+ * path renders and prints it as a page, not as a text preview.
  * @param {string} name - file name.
- * @returns {'pdf' | 'text' | 'image' | 'office' | 'other'} the kind.
+ * @returns {'pdf' | 'html' | 'text' | 'image' | 'office' | 'other'} the kind.
  */
 export function kindOf(name) {
   const extension = extname(name).replace(/^\./, '').toLowerCase()
   if (extension === 'pdf') return 'pdf'
+  if (extension === 'html') return 'html'
   if (TEXT_EXTENSIONS.has(extension)) return 'text'
   if (IMAGE_EXTENSIONS.has(extension)) return 'image'
   if (OFFICE_EXTENSIONS.has(extension)) return 'office'
@@ -280,7 +292,32 @@ export function decodeText(bytes) {
 }
 
 /**
+ * The absolute path of one produced file, or null when the name cannot be one.
+ * The two fences are the same the listing and the preview have always used: the
+ * chapter must be a catalog chapter with a canonical code, the name must be one
+ * plain file name, and the resolved path must stay under both the chapter
+ * directory and the artifact root.
+ * @param {{ artifactDir: string }} config - resolved paths.
+ * @param {object} book - catalog book row.
+ * @param {object} chapter - catalog chapter row.
+ * @param {string} name - file name inside the chapter directory.
+ * @returns {string | null} the absolute path, or null when it is not allowed.
+ */
+export function artifactFilePath(config, book, chapter, name) {
+  if (!isFileName(name)) return null
+  if (!isSegment(book.id) || !CODE.test(chapter.code)) return null
+  const dir = chapterArtifactDir(config, book.id, chapter.code)
+  const target = resolve(dir, name)
+  if (!isInside(config.artifactDir, target) || !isInside(dir, target)) return null
+  return target
+}
+
+/**
  * Read one produced file for the preview.
+ *
+ * The cap is the preview's own (`MAX_TEXT_BYTES`): a `.html` document is text
+ * bytes, so the preview keeps working, but a whole document is read by
+ * `readArtifactText` instead. The response says when the preview stopped early.
  * @param {{ artifactDir: string }} config - resolved paths.
  * @param {object} book - catalog book row.
  * @param {object} chapter - catalog chapter row.
@@ -288,13 +325,10 @@ export function decodeText(bytes) {
  * @returns {Promise<{ ok: true, name: string, kind: string, size: number, mtime: number, text: string, encoding: string, truncated: boolean } | { ok: false, reason: 'bad-name' | 'not-found' | 'not-text' | 'binary' | 'directory' }>} the preview or why it cannot be drawn.
  */
 export async function readArtifact(config, book, chapter, name) {
-  if (!isFileName(name)) return { ok: false, reason: 'bad-name' }
-  if (!isSegment(book.id) || !CODE.test(chapter.code)) return { ok: false, reason: 'bad-name' }
-  const dir = chapterArtifactDir(config, book.id, chapter.code)
-  const target = resolve(dir, name)
-  if (!isInside(config.artifactDir, target) || !isInside(dir, target)) return { ok: false, reason: 'bad-name' }
+  const target = artifactFilePath(config, book, chapter, name)
+  if (target === null) return { ok: false, reason: 'bad-name' }
   const kind = kindOf(name)
-  if (kind !== 'text') return { ok: false, reason: 'not-text' }
+  if (kind !== 'text' && kind !== 'html') return { ok: false, reason: 'not-text' }
 
   let handle
   let info
@@ -329,6 +363,55 @@ export async function readArtifact(config, book, chapter, name) {
     }
   } finally {
     await handle.close().catch(() => {})
+  }
+}
+
+/**
+ * Read one produced text file whole, for a caller that is about to render it
+ * (the print page and the generated HTML document). Unlike the preview this
+ * never truncates: a note above 512 KiB must render completely. The ceiling is
+ * `MAX_ARTIFACT_BYTES`; anything above it is refused as `too-large` instead of
+ * being read into memory.
+ * @param {{ artifactDir: string }} config - resolved paths.
+ * @param {object} book - catalog book row.
+ * @param {object} chapter - catalog chapter row.
+ * @param {string} name - file name inside the chapter directory.
+ * @param {number} [maxBytes] - byte ceiling (defaults to `MAX_ARTIFACT_BYTES`).
+ * @returns {Promise<{ ok: true, name: string, kind: string, size: number, mtime: number, text: string, encoding: string, truncated: false } | { ok: false, reason: 'bad-name' | 'not-found' | 'not-text' | 'binary' | 'directory' | 'too-large' }>} the text or why it cannot be read.
+ */
+export async function readArtifactText(config, book, chapter, name, maxBytes = MAX_ARTIFACT_BYTES) {
+  const target = artifactFilePath(config, book, chapter, name)
+  if (target === null) return { ok: false, reason: 'bad-name' }
+  const kind = kindOf(name)
+  if (kind !== 'text' && kind !== 'html') return { ok: false, reason: 'not-text' }
+
+  let info
+  try {
+    info = await stat(target)
+  } catch {
+    return { ok: false, reason: 'not-found' }
+  }
+  if (!info.isFile()) return { ok: false, reason: 'directory' }
+  const ceiling = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_ARTIFACT_BYTES
+  if (info.size > ceiling) return { ok: false, reason: 'too-large' }
+
+  let bytes
+  try {
+    bytes = await readFile(target)
+  } catch {
+    return { ok: false, reason: 'not-found' }
+  }
+  if (bytes.includes(0)) return { ok: false, reason: 'binary' }
+  const { text, encoding } = decodeText(bytes)
+  return {
+    ok: true,
+    name,
+    kind,
+    size: info.size,
+    mtime: info.mtimeMs,
+    text,
+    encoding,
+    truncated: false,
   }
 }
 

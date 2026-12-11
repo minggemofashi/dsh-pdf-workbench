@@ -269,6 +269,25 @@ import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpen
           })
           return
         }
+        // S2b: a produced HTML is the screen product, so it opens as a split
+        // tab beside the chapter — never in the text preview and never as the
+        // artifact's own 100% page. `openReader` only brings the chapter's
+        // reader up (the tab was found in the book drawer); the tab itself is
+        // drawn by the split's iframe, which asks the Host for the page.
+        if (item.kind === 'html') {
+          const key = layoutKey(book.id, chapter.code)
+          const tab = { kind: 'html', name: item.name }
+          for (const action of documentOpenActions(chapterLayout(getWorkspace(), key), key, tab)) dispatchWorkspace(action)
+          openReader({
+            bookId: book.id,
+            code: chapter.code,
+            title: chapter.title,
+            fileName: typeof chapter.file === 'string' ? chapter.file : '',
+            name: '',
+            bookTitle: book.title,
+          })
+          return
+        }
         // Word documents go to DSH's own document preview: the preview tab
         // speaks dsh-resource session addresses, and the chapter's existing
         // conversation gives us a session that can resolve the artifact path.

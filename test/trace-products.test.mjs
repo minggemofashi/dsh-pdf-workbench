@@ -48,6 +48,8 @@ const logs = {
     call(4, 5300, 'pwsh', { command: "Copy-Item /tmp/rendered.png 'D:\\库\\产物\\书\\c18\\c18_logic.png'" }),
     // A longer CJK name that merely ends with the stem is not this product.
     call(5, 5400, 'pwsh', { command: 'render /库/产物/书/c18/总结逻辑图.pdf' }),
+    // The generated HTML document is a product file too (S2a).
+    call(6, 5500, 'pwsh', { command: 'render /库/产物/书/c18/网页产物.html' }),
   ] },
   's-late': { events: [
     call(1, 4000, 'pwsh', { command: 'render /库/产物/书/c18/产物甲.pdf' }),
@@ -82,6 +84,15 @@ try {
   ok('an image name in a shell call is evidence', byStem.get('c18_logic')?.sessionId === 's-qa', byStem.get('c18_logic'))
   ok('an Office document name is evidence', byStem.get('报告')?.sessionId === 's-late', byStem.get('报告'))
   ok('a longer name ending with the stem is not this product', byStem.get('逻辑图') === undefined, byStem.get('逻辑图'))
+
+  const htmlRows = await traceProducts({
+    sessionIds: ['s-qa'],
+    stems: ['网页产物'],
+    readSession,
+    titleOf,
+  })
+  ok('a .html file name in a tool call is evidence',
+    htmlRows.length === 1 && htmlRows[0].sessionId === 's-qa', htmlRows)
 
   const tracked = await traceAndRecord({
     libraryDir: root,

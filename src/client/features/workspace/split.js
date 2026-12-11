@@ -3,7 +3,8 @@
  * own tab strip and its content, plus a draggable divider whose ratio is
  * remembered per chapter. A PDF tab is the right column's `SidePdfView` in
  * `pane` mode; a blank tab (P1.5b) is the chapter's sheet editor, which owns no
- * document at all.
+ * document at all; an html tab (S2b) is the product's self-contained page in an
+ * iframe.
  *
  * The layout record (`features/workspace/layout.js`) is the only stored truth:
  * which tabs each pane has, which one is lit, which pane has the focus and how
@@ -25,6 +26,7 @@ import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
+import { artifactHtmlUrl } from '../../shared/api.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import {
@@ -572,7 +574,29 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   bookChapters: props.bookChapters,
                   onOpenChatChapter: item => props.onOpenChapter(props.index === 0 ? 1 : 0, item),
                 })
-                : h(SidePdfView, {
+                // S2b: a produced HTML is the screen product. The Host serves
+                // the finished, self-contained page, so the pane embeds it in an
+                // iframe instead of handing it to the PDF viewer. `validTab`
+                // stores no owner for an html tab, so it always reads the
+                // chapter this pane shows; a foreign html tab cannot be
+                // produced (one written by hand would only ask this chapter for
+                // a file of that name, never read another chapter's file).
+                : tab.kind === 'html'
+                  ? h('iframe', {
+                    // One frame per tab: switching tabs drops the old document
+                    // (and its script state) instead of reusing the element.
+                    key: `${props.index}|${layoutTabId(tab)}`,
+                    className: 'md-artifact-html',
+                    src: artifactHtmlUrl(props.bookId, props.code, tab.name),
+                    title: tab.name,
+                    // The page is inert data with inline CSS/fonts/images; only
+                    // its fixed print helper may run. No `allow-same-origin`:
+                    // the artifact must not reach the workbench's storage or
+                    // parent document.
+                    sandbox: 'allow-scripts allow-modals',
+                    style: { border: '0', width: '100%', height: '100%', background: '#fff', display: 'block' },
+                  })
+                  : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
                 // old file's page, drafts or zoom into the new one.
                 key: `${props.index}|${layoutTabId(tab)}`,

@@ -2362,14 +2362,34 @@
 
 ## T-20261211-06 · 聊天三处界面返修：模型菜单 portal、消息区留白、AI 头像放大微圆角
 
-- 用户可感知：分栏聊天里点「模型」chip 能正常弹出菜单（向上展开、窄窗自动夹取、超高可滚动）；消息区上下 1px 线与首/末条消息之间留 10px；AI 头像从 20px 全圆改为 28px 微圆角（6px），用户头像仍 20px 纯色圆。
+- 用户可感知：分栏聊天里点「模型」chip 能正常弹出菜单（向上展开、窄窗自动夹取、超高可滚动）；消息区上下 1px 线与首/末条消息之间留 10px；AI 头像从 20px 全圆改为 **39px 微圆角（8px，与单行气泡同高；09:5x boss 追加放大）**，用户头像仍 20px 纯色圆。
 - 入口：`src/client/features/chat/pane.js`（`ChatModelChip`、`LOG_STYLE`、`AVATAR_ASSISTANT_STYLE`）、`src/client/app/theme.js`（`.md-chat-model-menu` 的 fixed/z-index/token 重声明）。
 - 原因：boss 2026-12-11 09:2x 手测——①模型 chip 点击无菜单：聊天只在分栏，外层是 `.md-reader-area`，**没有 `.md-reader` 祖先**，旧 `closest('.md-reader')` portal 目标恒 null；②消息区两条 hairline 紧贴气泡；③头像太小且圆角过大。
-- 实现口径：菜单 `createPortal(..., document.body)` + inline `position:fixed`，`left` 夹取 `8..innerWidth-288`、`bottom = innerHeight - chip.top + 4`、`maxHeight = max(120, chip.top-12)`，保留外部 pointerdown/Escape/scroll/resize 关闭与 focus 回 chip；theme 给 `.md-chat-model-menu` 补 `position:fixed; z-index:90` 并在该规则内重声明 body portal 需要的 `--pdf-*` token（同 `.md-color-pop` 先例）。消息区 `LOG_STYLE` 加 `padding:10px 2px`，拖拽热区/夹取不变。头像 assistant `28px/6px` + `object-fit:cover`，user 不动。
+- 实现口径：菜单 `createPortal(..., document.body)` + inline `position:fixed`，`left` 夹取 `8..innerWidth-288`、`bottom = innerHeight - chip.top + 4`、`maxHeight = max(120, chip.top-12)`，保留外部 pointerdown/Escape/scroll/resize 关闭与 focus 回 chip；theme 给 `.md-chat-model-menu` 补 `position:fixed; z-index:90` 并在该规则内重声明 body portal 需要的 `--pdf-*` token（同 `.md-color-pop` 先例）。消息区 `LOG_STYLE` 加 `padding:10px 2px`，拖拽热区/夹取不变。头像 assistant **39px/8px**（初版 28px/6px，09:5x 按「与一句话气泡同高」放大） + `object-fit:cover`，user 不动。
 - 契约：无新 locale/存储键/路由/端点；菜单 DOM 位置从 reader 内改为 body 直挂，class/行逻辑/aria 不变。
 - 验证：`chat-pane` **268**（+1 body portal 断言）、`chat-chrome` **48**（+5）、chat-message 68、chat-chapter 86、chat-prefix 56、chat-status-bar 39、chat-session-groups 55、chat-session-panel 55、panes-render OK、theme-scope 7、imports OK、client-modules 9、hook-bindings 33 全部 exit 0；arch 零 diff；重建 `client.js` **2,023,120 B（1975.7 KB）**，`client-build` 16 → 0。
 - 风险/未覆盖：真机未点开菜单/未拖热区；菜单在极窄窗口（<288px）仍按 8px 左边距；`maxHeight` 是打开瞬间的高度，窗口在打开期间变矮不重算（resize 会直接关闭）。
-- **CHANGELOG 草稿**：修复聊天分栏三处界面问题：模型选择菜单在分栏中不弹出（改为浮于页面、向上展开并自动适配窗口）、消息区上下边线与首尾消息贴得过紧、AI 头像过小且圆角过大（改为 28px 微圆角，用户头像不变）。
+- **CHANGELOG 草稿**：修复聊天分栏三处界面问题：模型选择菜单在分栏中不弹出（改为浮于页面、向上展开并自动适配窗口）、消息区上下边线与首尾消息贴得过紧、AI 头像过小且圆角过大（改为 39px 微圆角，与单行气泡同高；用户头像不变）。
+
+## T-20261211-07 · HTML S2a（Host）：`.html` 可见 + 懒生成路由 + 备份
+
+- 用户可感知：产物列表出现 `.html`（`HTML` 徽标）；首次打开有 `.md` 源的产物时，Host 生成自包含 `.html`（样式/公式字体/图片全内嵌、无网络），可离线看/打印；旧产物不批量转换，打开才生成；手写的同名 `.html` 不会被覆盖；`.html` 随迁移包一起备份。
+- 入口：`src/host/routes/artifacts.js` 新增 `GET /pdfdesk/artifact-html?book&code&name`（`renderArtifactHtml` / `htmlNameOf` / `readHtmlMeta` / `writeAtomic` / `sendHtmlDocument`）；`src/host/artifacts.js`（`MAX_ARTIFACT_BYTES=16MB`、`kindOf` html、`VISIBLE_EXTENSIONS`、`artifactFilePath`、`readArtifactText` 全量读）；`src/host/routes/chapter.js` print-page 改全量读；`src/host/backup.js` 收 `.html`+`.html.meta.json`；`stores/products.js` `productFileKind` html；`trace-products.js` 词表。
+- 实现口径：HTML 以**字节**返回（`text/html; charset=utf-8`、`cache-control:no-store`、CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'`），不走 `/artifact` 的 512KB JSON 截断；懒生成 `<stem>.html` + `<stem>.html.meta.json`（`{format:1, source:{size,mtimeMs}, renderer:1, generatedAt}`），md 源 size/mtime 变化才重渲，**无 meta 的同名 html = 用户文件，不覆盖**；md 已删则继续返回既有 html（orphan）；源支持 `.md` 优先、`.markdown` 兜底；16MB 上限（md/既有 html/渲染结果任一超限 413）；原子 temp+rename 写，meta 写失败回删本次生成的 html。
+- 契约：新增 1 条只读路由（arch routes **114→115**，endpoints 仍 97）；`/artifact`、`/artifact/reveal`、`/trash-artifact` 形状不变；`products.json` schema/版本不变；新增本地 sidecar `.html.meta.json`（不是存储键、不进 locale）。
+- 验证：`artifact-html` **48**、`html-render` 63、`migration-backup` 47、`products` 31、`stores` 111、`trace-products` 13、`shelf-tree` 68、`check-routes` 0；arch `--write` 后 `routes=115 zh=1516 en=1514 localStorage=50 endpoints=97`。
+- 风险/未覆盖：并发两次请求可能各渲一次（原子 rename 保证不坏文件，最后写者胜）；生成物被用户手改后再改 md 会重渲覆盖；`trash-artifact` 既有缺口（无同源校验、无视自定义 `artifactDir`）未在本片修；print-page 对 >16MB md 从静默截断变为 413。
+- **CHANGELOG 草稿**：产物现在支持 HTML——章节里的 `.md` 笔记可以按需生成自包含 `.html`（样式、公式字体、图片全部内嵌，离线可看可打印），旧 `.md` 打开时才生成，不会改动原文件；手写的 `.html` 不会被覆盖；HTML 会随备份一起迁移（含生成标记），单个产物上限 16MB。
+
+## T-20261211-08 · HTML S2b（客户端）：产物行 HTML 优先 + 分栏 `html` tab
+
+- 用户可感知：有 `.md` 源的产物行主点击/「打开」直接进入 HTML 屏幕版（首次打开触发 Host 懒生成），不再先开 PDF 或文本预览；HTML 在分栏里以独立页签显示（iframe，非活动/关闭即卸载），可读可打印；没有 `.md` 的纯 PDF/图片产物行为不变；生成出的 `.html` 可单独移入回收站，删除后页签自动关闭。
+- 入口：`src/client/features/artifacts/artifacts.js`（`productRank` html0/text1/pdf2/other3、`productsOf` 的 `generatedHtmlOf` 合成名、`canDelete` 放行 html、`revealTargetOf` 回退真实文件）；`features/artifacts/panel.js`（`openArtifact` html 分支 → `documentOpenActions` 放 `{kind:'html'}` + `openReader`）；`features/workspace/layout.js`（`TAB_KINDS`/`NAMED_KINDS` +html、`layoutTabTarget` 返回 null、`closeDocumentTabActions` 认 html、`WORKSPACE_VERSION` 仍 1）；`tabs.js`（`tabLabel` 剥 `.html`）；`split.js`（html iframe 分支，`sandbox="allow-scripts allow-modals"`，无 `allow-same-origin`）；`shared/api.js`（`artifactHtmlUrl`）。
+- 实现口径：**bootstrap**——列表里还没有 `.html` 时，有 `.md`/`.markdown` 源的产物 `primary` 合成为 `<stem>.html`（描述符不进 `files`，徽标/大小/删除菜单仍只认真实文件），首次 iframe 请求即触发 Host 生成；生成后刷新列表出现真实 HTML 徽标。单栏（100%）继续隐藏 html tab（与 blank/chat 同策略），从产物打开会切分栏放进焦点 pane。
+- 契约：`pdfdesk:workspace` 新增 `html` tab kind，**version 仍 1**（旧客户端只丢 html tab，不清空布局）；无新 locale 键、无 storage 键、无 Host/theme 改动。
+- 验证：`html-tab` **59**、`artifact-source-session` 19、`workspace-layout` 120、`workspace-split` 195、`workspace-chapters` 52、`workspace-pane-chapters` 63、`workspace-tab-drag` 40、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` **2,025,577 B（1978.1 KB）**，`client-build` 16 → 0；全套 **91 个 test：90 绿 + 唯一既有红 `prefix-confirm`**。
+- 风险/未覆盖：未真机点开 iframe（加载/打印/尺寸待手测）；旧客户端读到 `html` tab 只丢该 tab；`artifactHtmlUrl` 硬编码 `/pdfdesk` 前缀（与现有路由一致）；`.markdown` 源由 S2a 的兜底支持。
+- **CHANGELOG 草稿**：产物现在优先以 HTML 屏幕版打开——点一行即可在分栏里阅读/打印排版好的页面（含公式、表格、折叠答案），不再先开 PDF；没有 Markdown 源的产物保持原样；生成出的 HTML 可单独删除，删除后页签自动关闭。
 
 ## 附：本批之后仍待做
 

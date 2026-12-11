@@ -324,6 +324,16 @@ ok('a build intermediate is not a product file', scanned.doc === undefined, Obje
 same('a scanned product has no source', scanned['第一章 笔记'].source, { sessionId: '', mode: '' })
 same('a scanned product takes its file times', [scanned['第一章 笔记'].createdAt, scanned['第一章 笔记'].updatedAt], [1000, 2000])
 same('a product with only one format lists only that file', adaptDirectoryFiles('数学分析', 'c01', ['缺 md 的产物.pdf'])['缺 md 的产物'].files.map(file => file.name), ['缺 md 的产物.pdf'])
+const scannedDocument = adaptDirectoryFiles('数学分析', 'c06', [
+  { name: '文档.md', mtime: 1000 },
+  { name: '文档.html', mtime: 2000 },
+  { name: '文档.html.meta.json' },
+])
+same('a generated document folds into its Markdown product', scannedDocument['文档'].files, [
+  { name: '文档.md', kind: 'md' },
+  { name: '文档.html', kind: 'html' },
+])
+same('the generated document sidecar is not a product file', Object.keys(scannedDocument), ['文档'])
 const otherChapter = adaptDirectoryFiles('数学分析', 'c02', [{ name: '第一章 笔记.pdf' }])
 ok('the same stem in another chapter is another product', otherChapter['第一章 笔记'].id === '数学分析|c02|第一章 笔记' && otherChapter['第一章 笔记'].id !== scanned['第一章 笔记'].id)
 

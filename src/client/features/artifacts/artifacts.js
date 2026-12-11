@@ -33,17 +33,45 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return String(name === null || name === undefined ? '' : name).replace(/\.[^.]+$/u, '')
     }
 
-    /** Display rank inside one product: Markdown first, then PDF, then anything else. */
+    /**
+     * Display rank inside one product: the screen product (`html`) first, then
+     * Markdown, then PDF, then anything else. A product with Markdown but no
+     * HTML file yet is opened through its generated HTML (see `productsOf`), so
+     * for the primary choice Markdown stands in the html slot.
+     */
     function productRank(kind) {
-      if (kind === 'text') return 0
-      if (kind === 'pdf') return 1
-      return 2
+      if (kind === 'html') return 0
+      if (kind === 'text') return 1
+      if (kind === 'pdf') return 2
+      return 3
+    }
+
+    /**
+     * The screen product of one product, when its HTML file has not been
+     * written yet.
+     *
+     * The Host only generates `<stem>.html` on the first request for it, so a
+     * product made before S2b has Markdown but no HTML on disk. Opening the
+     * generated name is what makes that first request: the iframe asks for
+     * `<stem>.html` and the Host renders (and writes) it then. The descriptor
+     * deliberately stays out of `product.files`: the badges, sizes and the
+     * delete menu describe real files only.
+     * @param {object|null} markdown - the product's Markdown file, or null.
+     * @returns {{ name: string, kind: string, size: number, mtime: number } | null} the descriptor, or null.
+     */
+    function generatedHtmlOf(markdown) {
+      if (markdown === null || markdown === undefined) return null
+      const name = String(markdown.name).replace(/\.(?:md|markdown)$/iu, '')
+      if (name === '') return null
+      return { name: `${name}.html`, kind: 'html', size: 0, mtime: Number(markdown.mtime) || 0 }
     }
 
     /**
      * The files of one chapter, folded into products (P2 2.3, boss 2026-12-10):
      * `<stem>.md` and `<stem>.pdf` are one row with two format badges, so the
-     * list stays short. The row opens its PDF (or Markdown when there is none).
+     * list stays short. The row opens its screen product (S2b: the HTML file,
+     * or the `generatedHtmlOf` name the Host renders on first request), else
+     * its PDF, else its Markdown.
      * @param {object[]} items - `{ name, kind, size, mtime }` rows from the Host.
      * @returns {object[]} one row per product, with its files sorted.
      */
@@ -60,10 +88,17 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const products = [...byStem.values()]
       for (const product of products) {
         product.files.sort((left, right) => productRank(left.kind) - productRank(right.kind) || left.name.localeCompare(right.name))
-        product.primary = product.files.find(file => file.kind === 'pdf')
+        product.markdown = product.files.find(file => /\.md$/i.test(file.name)) ?? null
+        // The render/print actions stay `.md`-only (`product.markdown`); the
+        // bootstrap accepts `.markdown` too so the generated name follows the
+        // Host, which renders either source.
+        const markdownSource = product.files.find(file => /\.(?:md|markdown)$/iu.test(file.name)) ?? null
+        const html = product.files.find(file => file.kind === 'html')
+        product.primary = html
+          ?? generatedHtmlOf(markdownSource)
+          ?? product.files.find(file => file.kind === 'pdf')
           ?? product.files.find(file => file.kind === 'text')
           ?? product.files[0]
-        product.markdown = product.files.find(file => /\.md$/i.test(file.name)) ?? null
         product.mtime = product.files.reduce((max, file) => Math.max(max, Number(file.mtime) || 0), 0)
         product.size = product.files.reduce((sum, file) => sum + (Number(file.size) || 0), 0)
       }
@@ -253,12 +288,21 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         if (props.canRender === true && typeof props.onRender === 'function') props.onRender(file, props.code)
         else if (typeof props.onEnvRequired === 'function') props.onEnvRequired('render')
       }
-      const canDelete = file => file.kind === 'pdf' || props.allowNonPdfDelete === true || /_export\.annots\.json$/i.test(file.name)
+      // S2b: the generated HTML is a build product of the Markdown, so it is
+      // always deletable — unlike a hand-written note, it never needs the
+      // `allowNonPdfDelete` opt-in.
+      const canDelete = file => file.kind === 'pdf' || file.kind === 'html' || props.allowNonPdfDelete === true || /_export\.annots\.json$/i.test(file.name)
+      // A row's primary may name the HTML the Host has not written yet (S2b's
+      // bootstrap); the file manager can only reveal a real file, so that verb
+      // falls back to the product's Markdown (or its first listed file).
+      const revealTargetOf = product => product.files.find(file => file.name === product.primary.name)
+        ?? product.markdown
+        ?? product.files[0]
       /** One product's "more" rows: disk verbs, the source conversation, delete. */
       const menuFor = product => {
         const rows = []
         if (typeof props.onReveal === 'function') {
-          rows.push({ id: 'reveal', label: format('revealAction'), run: () => props.onReveal(product.primary, props.code) })
+          rows.push({ id: 'reveal', label: format('revealAction'), run: () => props.onReveal(revealTargetOf(product), props.code) })
         }
         if (product.markdown !== null) {
           if (typeof props.onRender === 'function') rows.push({ id: 'render', label: format('renderAction'), run: () => renderMarkdown(product.markdown) })
@@ -476,5 +520,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
 export {
   ChapterFiles,
   PreviewPane,
+  productRank,
+  productsOf,
   sourceSessionState,
 }

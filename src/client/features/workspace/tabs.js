@@ -37,7 +37,8 @@ import { createPortal } from 'react-dom'
     /**
      * The name a tab shows. The chapter tab is the chapter title; a foreign
      * chapter's PDF (P3 W1) shows the title stored with the tab, or its code;
-     * a produced PDF drops its extension; the rest use the reader's own words.
+     * a produced PDF or HTML (S2b) drops its extension; the rest use the
+     * reader's own words.
      * @param {{ kind: string, name?: string, bookId?: string, code?: string, title?: string }} tab - the tab.
      * @param {string} title - the chapter title.
      * @returns {string} the label.
@@ -52,7 +53,7 @@ import { createPortal } from 'react-dom'
       if (tab.kind === 'translated') return format('translatedLabel')
       if (tab.kind === 'blank') return format('blankTitle')
       if (tab.kind === 'chat') return format('chatTabLabel')
-      return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.pdf$/iu, '')
+      return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.(?:pdf|html)$/iu, '')
     }
 
     /**

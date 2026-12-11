@@ -199,6 +199,10 @@ ok('a foreign tab without a title shows its code', tabLabel(foreignB, '第4章')
 ok('this chapter still shows the chapter title', tabLabel({ kind: 'reader' }, '第4章') === '第4章', tabLabel({ kind: 'reader' }, '第4章'))
 ok('this chapter with no title still says pdf', tabLabel({ kind: 'reader' }, '') === 'pdfLabel', tabLabel({ kind: 'reader' }, ''))
 ok('a note tab still drops its extension', tabLabel({ kind: 'note', name: 'a.pdf' }, '') === 'a', tabLabel({ kind: 'note', name: 'a.pdf' }, ''))
+// S2b: the produced HTML is a named tab like a note, and its label drops the
+// `.html` extension too.
+ok('an html tab drops its extension', tabLabel({ kind: 'html', name: '4.1 笔记.html' }, '') === '4.1 笔记', tabLabel({ kind: 'html', name: '4.1 笔记.html' }, ''))
+ok('an html label keeps a stem that only contains dots', tabLabel({ kind: 'html', name: '4.1.2.html' }, '') === '4.1.2', tabLabel({ kind: 'html', name: '4.1.2.html' }, ''))
 
 /* --------------------------------------------------------------- wiring -- */
 const paneText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')

@@ -15,7 +15,7 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { sourceSessionState } from '../src/client/features/artifacts/artifacts.js'
+import { productsOf, sourceSessionState } from '../src/client/features/artifacts/artifacts.js'
 
 const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
 const artifactsText = source('features/artifacts/artifacts.js')
@@ -81,6 +81,21 @@ ok('a product row opens its primary file',
   /products\.map\(product =>/.test(artifactsText)
   && /props\.onOpen\(product\.primary\)/.test(artifactsText)
   && /className: 'md-product-formats'/.test(artifactsText), true)
+// S2b: the primary is the screen product now. A product that has all three
+// formats opens its `.html`; the `.md` and `.pdf` stay one row's other badges.
+const formats = productsOf([
+  { name: '4.1 笔记.md', kind: 'text' },
+  { name: '4.1 笔记.pdf', kind: 'pdf' },
+  { name: '4.1 笔记.html', kind: 'html' },
+])
+ok('a product with all three formats stays one row', formats.length === 1, formats.length)
+ok('the product row opens the html screen product', formats[0].primary.kind === 'html', formats[0].primary)
+ok('the product formats sort html, md, pdf', formats[0].files.map(file => file.kind).join(',') === 'html,text,pdf', formats[0].files.map(file => file.kind))
+// The Host writes `<stem>.html` on the first request, so a Markdown product
+// made before its HTML exists still opens the name the Host will render.
+const mdOnly = productsOf([{ name: '4.2 笔记.md', kind: 'text' }])
+ok('a markdown product opens the html the Host will generate',
+  mdOnly[0].primary.kind === 'html' && mdOnly[0].primary.name === '4.2 笔记.html', mdOnly[0].primary)
 const openCount = (localeText.match(/^\s{6}artifactSourceOpen:/gmu) ?? []).length
 ok('both locale tables carry the open label', openCount === 2, openCount)
 const productsCount = (localeText.match(/^\s{6}artifactProductsCount:/gmu) ?? []).length
