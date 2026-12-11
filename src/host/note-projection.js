@@ -17,10 +17,17 @@
  * what lets the print view and the preview agree. An empty (or fully pruned)
  * notebook returns a fixed empty-state text; it is Host copy, not a locale key.
  *
+ * `projectNoteDocument` returns the same Markdown plus one descriptor per
+ * rendered callout, in render order, so `html-render.js` can put a source-known
+ * card's address on the element it actually opens (`id="addr-<address>"` on the
+ * first callout, `data-pdfdesk-address` on every block of the card). The
+ * descriptor unit is the rendered callout, not the stored block: a block with
+ * nothing to show is skipped here exactly as it is skipped from the Markdown.
+ *
  * @module dsh-pdf-workbench/note-projection
  */
 import { stepId } from './chapter-source.js'
-import { buildNoteIndex, cardKindOf, NOTE_BLOCK_TYPES } from './note-cards.js'
+import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES } from './note-cards.js'
 
 /** The two views a notebook can be projected as. */
 export const NOTE_VIEWS = Object.freeze(['full', 'polished'])
@@ -265,15 +272,34 @@ function renderCallout(block, context) {
 
 /**
  * Every callout one card renders, in stored block order.
+ *
+ * A block with nothing to show renders `''` here, so the descriptors pushed to
+ * `sink` are one per **rendered callout**, never one per stored block: that is
+ * the unit `html-render.js` opens a blockquote for. Only the first callout of a
+ * card gets `anchorId: true`; later blocks keep the address (they belong to the
+ * same card) but may not repeat the `id`. `address` is emitted only for a card
+ * the chapter source actually owns; a card with no/unusable address, or with an
+ * address the source does not know (rendered under 未归类), contributes
+ * `address: ''`, so the descriptor still occupies its slot and later cards stay
+ * aligned.
  * @param {object} card - a notebook card.
- * @param {{ label: string, page: number, kind: string, pruned: boolean }} context - item facts.
+ * @param {{ label: string, page: number, kind: string, pruned: boolean, address: string, known: boolean }} context - item facts.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - where to record anchors, or null.
  * @returns {string[]} the callouts.
  */
-function cardCallouts(card, context) {
+function cardCallouts(card, context, sink) {
   const chunks = []
+  const address = context.known === true && isNoteAddress(context.address) ? context.address : ''
+  let anchored = false
   for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
     const chunk = renderCallout(block, context)
-    if (chunk !== '') chunks.push(chunk)
+    if (chunk === '') continue
+    chunks.push(chunk)
+    if (sink !== null) {
+      const anchorId = address !== '' && !anchored
+      sink.push({ address, anchorId })
+      if (anchorId) anchored = true
+    }
   }
   return chunks
 }
@@ -296,7 +322,7 @@ function renderableCard(card) {
  * @param {object} card - the card.
  * @param {{ title: string, page: number, kind: string }} entry - its source entry.
  * @param {'full' | 'polished'} view - the view.
- * @returns {{ label: string, page: number, kind: string, pruned: boolean }} the context.
+ * @returns {{ label: string, page: number, kind: string, pruned: boolean, address: string, known: boolean }} the context.
  */
 function contextOf(card, entry, view) {
   return {
@@ -304,6 +330,8 @@ function contextOf(card, entry, view) {
     page: entry.page,
     kind: entry.kind,
     pruned: view === 'full' && isPruned(card),
+    address: trimOf(card.address),
+    known: true,
   }
 }
 
@@ -456,15 +484,16 @@ function stepsOf(proof) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
  * @returns {string[]} callout chunks.
  */
-function renderTheorem(node, index, layout, view) {
+function renderTheorem(node, index, layout, view, sink) {
   const chunks = []
   const theorem = node.theorem
   const theoremEntry = entryOf(index, theorem.id)
   if (theoremEntry !== null) {
     for (const card of layout.theorem.get(theorem.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, theoremEntry, view)))
+      chunks.push(...cardCallouts(card, contextOf(card, theoremEntry, view), sink))
     }
   }
   if (node.proof === null) return chunks
@@ -472,7 +501,7 @@ function renderTheorem(node, index, layout, view) {
   const proofEntry = entryOf(index, proof.id)
   if (proofEntry !== null) {
     for (const card of layout.proof.get(proof.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view)))
+      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), sink))
     }
   }
   for (const step of stepsOf(proof)) {
@@ -480,7 +509,7 @@ function renderTheorem(node, index, layout, view) {
     const stepEntry = entryOf(index, address)
     if (stepEntry === null) continue
     for (const card of layout.step.get(address) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view)))
+      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), sink))
     }
   }
   return chunks
@@ -493,14 +522,15 @@ function renderTheorem(node, index, layout, view) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
  * @returns {string[]} callout chunks.
  */
-function renderProof(proof, index, layout, view) {
+function renderProof(proof, index, layout, view, sink) {
   const chunks = []
   const proofEntry = entryOf(index, proof.id)
   if (proofEntry !== null) {
     for (const card of layout.proof.get(proof.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view)))
+      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), sink))
     }
   }
   for (const step of stepsOf(proof)) {
@@ -508,7 +538,7 @@ function renderProof(proof, index, layout, view) {
     const stepEntry = entryOf(index, address)
     if (stepEntry === null) continue
     for (const card of layout.step.get(address) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view)))
+      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), sink))
     }
   }
   return chunks
@@ -520,14 +550,15 @@ function renderProof(proof, index, layout, view) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
  * @returns {string[]} callout chunks.
  */
-function renderFigure(node, index, layout, view) {
+function renderFigure(node, index, layout, view, sink) {
   const chunks = []
   const entry = entryOf(index, node.record.id)
   if (entry === null) return chunks
   for (const card of layout[node.type].get(node.record.id) ?? []) {
-    chunks.push(...cardCallouts(card, contextOf(card, entry, view)))
+    chunks.push(...cardCallouts(card, contextOf(card, entry, view), sink))
   }
   return chunks
 }
@@ -538,12 +569,13 @@ function renderFigure(node, index, layout, view) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
  * @returns {string[]} callout chunks.
  */
-function renderNode(node, index, layout, view) {
-  if (node.type === 'theorem') return renderTheorem(node, index, layout, view)
-  if (node.type === 'proof') return renderProof(node.record, index, layout, view)
-  return renderFigure(node, index, layout, view)
+function renderNode(node, index, layout, view, sink) {
+  if (node.type === 'theorem') return renderTheorem(node, index, layout, view, sink)
+  if (node.type === 'proof') return renderProof(node.record, index, layout, view, sink)
+  return renderFigure(node, index, layout, view, sink)
 }
 
 /**
@@ -554,16 +586,17 @@ function renderNode(node, index, layout, view) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view) {
+function renderSection(section, direct, nodes, index, layout, view, sink) {
   const entry = entryOf(index, section.id)
   const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
   const chunks = [`## ${label}`]
   if (entry !== null) {
-    for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view)))
+    for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view), sink))
   }
-  for (const node of nodes) chunks.push(...renderNode(node, index, layout, view))
+  for (const node of nodes) chunks.push(...renderNode(node, index, layout, view, sink))
   return chunks.join('\n\n')
 }
 
@@ -571,9 +604,10 @@ function renderSection(section, direct, nodes, index, layout, view) {
  * Render one unknown-address card with its own fallback title and page.
  * @param {object} card - a card whose address is not in the source.
  * @param {'full' | 'polished'} view - the view.
+ * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
  * @returns {string[]} callout chunks.
  */
-function renderUnknown(card, view) {
+function renderUnknown(card, view, sink) {
   const address = trimOf(card.address)
   const label = trimOf(card.title) || address
   const kind = textOf(card.kind) || cardKindOf(address) || 'guide'
@@ -582,8 +616,10 @@ function renderUnknown(card, view) {
     page: pageOf(card.page),
     kind,
     pruned: view === 'full' && isPruned(card),
+    address,
+    known: false,
   }
-  return cardCallouts(card, context)
+  return cardCallouts(card, context, sink)
 }
 
 /**
@@ -653,7 +689,8 @@ function buildNodes(index, layout) {
 }
 
 /**
- * Project one chapter's notebook as Markdown in book order.
+ * Project one chapter's notebook as Markdown in book order, plus one anchor
+ * descriptor per rendered callout.
  *
  * `full` includes hidden/deleted cards and appends 已剪枝 to their callout
  * headline; `polished` drops them before any ordering, so a section whose only
@@ -663,12 +700,24 @@ function buildNodes(index, layout) {
  * theorem's own cards. Cards whose address is not in the source are sorted by
  * `page` + `address` at the end under `## 未归类`. No clock is read, so two
  * calls with the same inputs return byte-identical output.
+ *
+ * `callouts` is in render order and describes exactly the callouts the
+ * Markdown will open: `{ address, anchorId }`. `address` is the card's address
+ * only when the card belongs to the chapter source and the address has the P4
+ * shape; a card the source does not own (rendered under `## 未归类`) keeps its
+ * fallback label but gets `''`, so no anchor can point at an address N6b-3's
+ * source-membership check would refuse. `anchorId` is true only for the first
+ * callout of a card, because a card with several blocks renders several
+ * callouts and only one element may own `id="addr-<address>"`. A block with
+ * nothing to show renders no callout, hence no descriptor — the unit is the
+ * rendered callout, not `card.blocks`. The list is empty exactly when the
+ * Markdown is the fixed empty state.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
- * @returns {string} the Markdown projection, always ending in one newline.
+ * @returns {{ markdown: string, callouts: Array<{ address: string, anchorId: boolean }> }} the projection and its anchors.
  */
-export function projectNoteMarkdown(notebook, source, options = {}) {
+export function projectNoteDocument(notebook, source, options = {}) {
   const view = viewOf(options)
   const index = buildNoteIndex(source)
   const cards = cardsOf(notebook).filter(card => {
@@ -676,7 +725,8 @@ export function projectNoteMarkdown(notebook, source, options = {}) {
     if (view !== 'polished') return true
     return !isPruned(card)
   })
-  if (cards.length === 0) return EMPTY_NOTE_MARKDOWN
+  const callouts = []
+  if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts }
 
   const layout = layoutCards(cards, index)
   const orderedSections = index.sections.map((section, position) => ({ section, position }))
@@ -712,27 +762,41 @@ export function projectNoteMarkdown(notebook, source, options = {}) {
     const direct = layout.section.get(section.id) ?? []
     const assigned = grouped.get(section.id) ?? []
     if (direct.length === 0 && assigned.length === 0) continue
-    blocks.push(renderSection(section, direct, assigned.sort(compareNode), index, layout, view))
+    blocks.push(renderSection(section, direct, assigned.sort(compareNode), index, layout, view, callouts))
   }
 
   if (sections.length === 0) {
     for (const node of orphans.sort(compareNode)) {
-      const chunks = renderNode(node, index, layout, view)
+      const chunks = renderNode(node, index, layout, view, callouts)
       if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
     }
   }
 
   const unsorted = []
   if (sections.length > 0 && orphans.length > 0) {
-    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view)))
+    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, callouts)))
   }
   for (const card of layout.unknown.slice().sort(compareUnknown)) {
-    unsorted.push(...renderUnknown(card, view))
+    unsorted.push(...renderUnknown(card, view, callouts))
   }
   if (unsorted.length > 0) {
     blocks.push(`## ${UNSORTED_HEADING}`)
     blocks.push(...unsorted)
   }
 
-  return `${blocks.join('\n\n')}\n`
+  return { markdown: `${blocks.join('\n\n')}\n`, callouts }
+}
+
+/**
+ * Project one chapter's notebook as Markdown in book order.
+ *
+ * The Markdown half of {@link projectNoteDocument}; callers that only need the
+ * text keep this signature and its byte-identical output.
+ * @param {object | null} notebook - a `format: 1` notebook (or anything).
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
+ * @returns {string} the Markdown projection, always ending in one newline.
+ */
+export function projectNoteMarkdown(notebook, source, options = {}) {
+  return projectNoteDocument(notebook, source, options).markdown
 }

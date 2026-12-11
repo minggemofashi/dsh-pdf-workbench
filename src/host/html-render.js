@@ -39,6 +39,8 @@ import { extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
+import { isNoteAddress } from './note-cards.js'
+
 /** Repository root, so the vendored files are found from any working directory. */
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 /** The vendored Markdown parser (MIT, 14.3.3). */
@@ -433,6 +435,9 @@ function installHighlight(md) {
  */
 const CALLOUT_TAG = /^\[!([^\]\n]+)\]([+-]?)[ \t]*([\s\S]*)$/u
 
+/** Prefix of one note-card anchor id: `addr-<address>`. */
+const ADDRESS_ANCHOR_PREFIX = 'addr-'
+
 /** Type aliases: English names the models also write, and the handout names. */
 const KIND_ALIASES = new Map([
   ['定义', '定义'], ['definition', '定义'], ['def', '定义'],
@@ -663,6 +668,56 @@ function calloutHeader(callout, options, env, renderer) {
 }
 
 /**
+ * Count the top-level callouts a parsed token list will render.
+ *
+ * A note projection's descriptor list is indexed by top-level callout order.
+ * Counting the parse first lets the renderer refuse a list that does not
+ * describe it exactly (a body line that starts another callout, a caller
+ * passing the wrong array) instead of putting an address on the wrong card.
+ * @param {object[]} tokens - parsed token list.
+ * @returns {number} the number of top-level callout opens.
+ */
+function countTopLevelCallouts(tokens) {
+  let count = 0
+  for (const token of tokens) {
+    if (token.type === 'blockquote_open' && token.level === 0 && token.meta?.callout !== undefined) count += 1
+  }
+  return count
+}
+
+/**
+ * The note-card deep-link attributes one callout may carry.
+ *
+ * `callouts` is a per-render list from `note-projection.js`, in callout order:
+ * `{ address, anchorId }`. Only a **top-level** callout consumes one. A plain
+ * quote has no callout meta and never reaches here; a quote nested inside a
+ * callout body is not a card either, and consuming at a nested level would put
+ * every later address on the wrong block. A non-object entry and an address
+ * that fails the P4 rule render no attributes, so a caller that does not pass
+ * `callouts` gets exactly the old HTML. The fragment renderer drops the whole
+ * list when its length does not match the parsed top-level callout count, so a
+ * mismatch never shifts an address onto another card.
+ * @param {object} token - the blockquote open token.
+ * @param {object} env - render environment.
+ * @returns {string} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or ''.
+ */
+function calloutAnchorAttributes(token, env) {
+  const state = env.pdfdesk
+  const list = state.calloutAnchors
+  if (!Array.isArray(list) || token.level !== 0 || state.calloutCursor >= list.length) return ''
+  state.calloutCursor += 1
+  const entry = list[state.calloutCursor - 1]
+  if (entry === null || typeof entry !== 'object') return ''
+  const address = typeof entry.address === 'string' ? entry.address : ''
+  if (!isNoteAddress(address)) return ''
+  const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
+  if (entry.anchorId !== true) return data
+  const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
+  state.addressAnchors.add(anchor)
+  return ` id="${escapeAttr(anchor)}"${data}`
+}
+
+/**
  * Open a callout: a card, or a `<details>` when the type/`-` asks for folding.
  * A plain quote block falls through to markdown-it's own renderer.
  * @param {object[]} tokens - token list.
@@ -677,10 +732,11 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
   const header = calloutHeader(callout, options, env, renderer)
   const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
+  const anchor = calloutAnchorAttributes(tokens[index], env)
   if (callout.details) {
-    return `<details class="${classes}"${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n`
+    return `<details class="${classes}"${anchor}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n`
   }
-  return `<div class="${classes}">\n<p class="pdfdesk-co-title">${header}</p>\n`
+  return `<div class="${classes}"${anchor}>\n<p class="pdfdesk-co-title">${header}</p>\n`
 }
 
 /**
@@ -1089,10 +1145,14 @@ function buildToc(headings, md, env) {
  * their own rule and are never touched here.
  * @param {string} body - rendered body HTML.
  * @param {Array<{ slug: string }>} headings - headings with anchors.
+ * @param {Set<string>} [extraAnchors] - other ids this render generated, e.g. note-card anchors.
  * @returns {string} body with only self links left.
  */
-function finalizeLinks(body, headings) {
+function finalizeLinks(body, headings, extraAnchors) {
   const anchors = new Set(headings.map(heading => heading.slug))
+  if (extraAnchors instanceof Set) {
+    for (const anchor of extraAnchors) anchors.add(anchor)
+  }
   return body.replace(/<a href="([^"]*)"(?:[^>"]|"[^"]*")*>([\s\S]*?)<\/a>/gu, (match, rawHref, inner) => {
     if (!rawHref.startsWith('#')) return inner
     return anchors.has(decodeSafe(rawHref.slice(1))) ? match : inner
@@ -1558,8 +1618,14 @@ ${PRINT_SCRIPT}</script>
 /**
  * Render Markdown to the body fragment (no `<html>`/`<body>`), for reuse by a
  * pane that injects the HTML instead of opening a document.
+ *
+ * `callouts` is the note projection's per-render list (`note-projection.js`):
+ * when passed, each top-level callout consumes one entry and gets
+ * `id="addr-<address>"` (first block of a card) and/or
+ * `data-pdfdesk-address="<address>"`, and a `[文字](#addr-…)` link to a rendered
+ * card survives the self-link pass. Without the option the body is unchanged.
  * @param {string} markdown - the artifact's text.
- * @param {{ assetDir?: string }} [options] - base directory for local images.
+ * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean }> }} [options] - image base directory and note-card anchors.
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }> }>} rendered fragment and its anchors.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
@@ -1570,17 +1636,27 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       headings: [],
       slugs: new Set(),
       assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
+      calloutAnchors: [],
+      calloutCursor: 0,
+      addressAnchors: new Set(),
     },
   }
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
   const tokens = md.parse(prepareTableMath(prepareCalloutSource(source)), env)
+  // The descriptors are only meaningful when they describe exactly this parse.
+  // A card body line that itself starts a callout (or a caller passing the wrong
+  // array) would shift every later address; render that page without anchors
+  // rather than attach the wrong address. Normal projections match exactly.
+  const projected = Array.isArray(options.callouts) ? options.callouts : []
+  env.pdfdesk.calloutAnchors = countTopLevelCallouts(tokens) === projected.length ? projected : []
   await preloadImages(tokens, env.pdfdesk)
   const rendered = md.renderer.render(tokens, md.options, env)
   const toc = buildToc(env.pdfdesk.headings, md, env)
   // Self links are judged against the final heading list, and the TOC goes in
   // front before that pass: the TOC's own anchors point at those very ids, and
   // a link inside a heading title cannot slip through the TOC re-render either.
-  const body = finalizeLinks(toc === '' ? rendered : `${toc}\n${rendered}`, env.pdfdesk.headings)
+  // Note-card anchors rendered above are the only other ids a link may target.
+  const body = finalizeLinks(toc === '' ? rendered : `${toc}\n${rendered}`, env.pdfdesk.headings, env.pdfdesk.addressAnchors)
   return {
     body,
     headings: env.pdfdesk.headings.map(heading => ({ level: heading.level, slug: heading.slug })),
@@ -1596,13 +1672,15 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  * plus one line of explanation instead of a broken `<img>`.
  *
  * @param {string} markdown - the artifact's Markdown text.
- * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean }} [options] - document title, image base directory, and whether to inline woff2 fonts.
+ * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
+ *   callouts?: Array<{ address: string, anchorId: boolean }> }} [options] - document title, image base directory, whether to inline woff2 fonts, and note-card anchors.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
   const title = typeof options.title === 'string' ? options.title : ''
   const fragment = await renderMarkdownFragment(markdown, {
     assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
+    callouts: options.callouts,
   })
   const hasMath = fragment.body.includes('class="katex')
   const mathCss = hasMath

@@ -24,7 +24,7 @@ import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
-import { projectNoteMarkdown } from '../note-projection.js'
+import { projectNoteDocument } from '../note-projection.js'
 import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { renameBook } from '../book-rename.js'
 import { yearStats } from '../year-stats.js'
@@ -762,11 +762,11 @@ export function createNoteRoutes(context) {
             cards,
             prune: [],
           }
-          const markdown = projectNoteMarkdown(notebook, prepared.source, { view: 'full' })
+          const { markdown, callouts } = projectNoteDocument(notebook, prepared.source, { view: 'full' })
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
-          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记` })
+          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记`, callouts })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxPreviewHtml) {
             fail(response, 413, 'too-large', '笔记预览超过 16MB，请减少卡片后再试')
@@ -806,11 +806,11 @@ export function createNoteRoutes(context) {
             readNotebook(library, match.book.id, match.chapter.code),
             readSource(library, match.book.id, match.chapter.code),
           ])
-          const markdown = projectNoteMarkdown(notebook, source, { view })
+          const { markdown, callouts } = projectNoteDocument(notebook, source, { view })
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
-          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记` })
+          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记`, callouts })
           const bytes = Buffer.from(html, 'utf8')
           if (bytes.length > maxNoteHtml) {
             fail(response, 413, 'too-large', '笔记页面超过 16MB，请减少卡片后再试')

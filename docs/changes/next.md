@@ -2696,6 +2696,22 @@
 - 风险/未覆盖：真实模型流式未在本机验证（测试用手动帧）；只累加 `text-delta`，只发 `block-end` 完整块的 provider 仍不会实时涨字；timeout/cancel 未单独断言 dispose；Host 改动需重载插件/重启 DSH；`note-task.test` 既有 scan 段偶发时序 flake（log 在 finally 异步写），与本片无关。
 - **CHANGELOG 草稿**：生成章笔记时，「已用时」后面会实时显示已接收多少字/行（从 0 开始），不再等到模型整段输出完才出现。
 
+## T-20261211-40 · N6b-1：笔记卡地址锚点 + 同文档深链
+
+- 用户可感知：笔记页（实时预览与已保存笔记）里每张 source 已知卡的第一个 callout 是稳定锚点 `#addr-<地址>`，同文档里写 `[文字](#addr-thm-exr-1)` 能跳到对应卡片；一张卡有多个块时只有首块带 `id`，后续块带 `data-pdfdesk-address`，不会出现重复 id。地址不合法或本章 source 没有的卡不加锚点、不报错（`## 未归类` 卡仍按原有标题/地址显示）。
+- 入口：`src/host/note-projection.js`（新增 `projectNoteDocument`；`cardCallouts` 增加 anchor sink；`projectNoteMarkdown` 保留原签名/字节）；`src/host/html-render.js`（`calloutAnchorAttributes`、`renderBlockquoteOpen`、`finalizeLinks` 的额外锚点白名单、`renderMarkdownFragment`/`renderMarkdownHtml` 新增可选 `callouts`）；`src/host/routes/notes.js` 的 `note-preview`/`note-html`；`src/host/note-cards.js` 导出 `isNoteAddress` 复用地址语法。
+- 原因：N6b 双向互链第一步（spec §4 N6b-1）；笔记 HTML 之前只有 heading slug，卡片没有地址锚点。
+- 设计：`callouts` 按渲染顺序一条对应一个**渲染出来的 callout**（空 block 不产生 callout，故不占位；无地址/坏地址/未知地址的卡仍占位 `{address:'',anchorId:false}`）；`address` 只在卡属于本章 source 且地址语法合法时给出（`contextOf` 的 `known:true`，`renderUnknown` 的 `known:false`），与 spec §3.1「只接受本章 source 已知地址」一致。同一卡第一块 `anchorId:true`，后续块 `false`。`html-render` 只让顶层 callout（`token.level===0`）消费下一条，普通引用/嵌套 callout 不消费；解析后先数顶层 callout，数量与 descriptors 不符则本页**不加任何锚点**（宁可无锚，不把地址挂到错误的卡上）。地址合法性复用 `isNoteAddress`。`finalizeLinks` 白名单 = heading slug + 本次实际生成的 `addr-*` id；缺失目标仍降级为文字。
+- 契约：无新路由/locale/存储键/schema；`/pdfdesk/note-preview` `/pdfdesk/note-html` 响应形状、CSP、16MB 上限、no-store 不变；`projectNoteMarkdown` 字节不变（测试钉住）；arch 零 diff（routes 120 / zh 1596 / en 1594 / localStorage 50 / endpoints 99）。
+- 验证：`node test\note-projection.test.mjs` → 0（104）；`note-html` → 0（44）；`html-render` → 0（106）；`note-preview` → 0（31）；`note-cards` → 0（190）；`note-task` → 0（85）；`artifact-html` → 0（50）；`imports` → 0（5）；`node scripts\check-routes.mjs` → 0；`node scripts\arch-snapshot.mjs` → 0；`node --check` 4 个改动源文件 + 4 个测试 → 0。未 build（无客户端改动）。
+- 风险/未覆盖：
+  - 未知地址卡不再有锚点：`## 未归类` 里若有旧地址卡，深链只能降级为文字；要链它得等 source 收录该地址（N6b-3 父级同样按本章 source 校验）。
+  - 极端内容：若某个 block 的正文有一行以 `[!类型]` 开头，`prepareCalloutSource` 会把它当新 callout 拆开，`cardCallouts` 的 chunk 数会少于 HTML callout 数；数量校验会命中并让**整页**没有卡片锚点（链接降级为文字），不会错位。正常笔记正文（不以 `[!` 开头）不受影响；要恢复这类页的锚点，可按同一拆分规则在投影里补占位（未做）。
+  - 多块卡只有首块有 `id`，后续块只有 `data`；DOM 形状是首块 `<div class="pdfdesk-co" id="addr-…" data-pdfdesk-address="…">` + 若干 `<div class="pdfdesk-co" data-pdfdesk-address="…">`。跳转到首块。
+  - 跨文档/习题侧未做（N6b-2/3）；打印页未传 `callouts`，不带锚点（同文档跳转不受影响）。
+- 回退：单个 commit 整体 `git revert`；只读投影/渲染，不改 notebook 与产物文件。
+- **CHANGELOG 草稿**：笔记页里本章 source 已知的卡片现在有稳定的地址锚点，同文档里可以点击 `#addr-…` 直接跳到对应卡片；多块卡片的后续块不会产生重复 id，未归类的未知地址卡不生成锚点。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

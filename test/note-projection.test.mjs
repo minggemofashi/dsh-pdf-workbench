@@ -17,6 +17,7 @@
 import {
   EMPTY_NOTE_MARKDOWN,
   NOTE_VIEWS,
+  projectNoteDocument,
   projectNoteMarkdown,
 } from '../src/host/note-projection.js'
 
@@ -347,6 +348,65 @@ ok('an unknown view falls back to full',
   projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'weird' }) === full)
 ok('the default view is full',
   projectNoteMarkdown(NOTEBOOK, SOURCE) === full)
+
+/* ------------------------------------------------------------- anchors -- */
+
+const documentFull = projectNoteDocument(NOTEBOOK, SOURCE, { view: 'full' })
+const documentPolished = projectNoteDocument(NOTEBOOK, SOURCE, { view: 'polished' })
+
+same('the document keeps the Markdown byte-identical', documentFull.markdown, full)
+same('projectNoteMarkdown is the document\'s Markdown half',
+  projectNoteMarkdown(NOTEBOOK, SOURCE, { view: 'full' }), documentFull.markdown)
+same('the empty state carries no callouts', projectNoteDocument(null, SOURCE).callouts, [])
+same('a fully pruned polished notebook has no callouts',
+  projectNoteDocument(allPruned, SOURCE, 'polished').callouts, [])
+
+const tagCount = full.split('\n').filter(line => /^> \[![^\]]+\]/u.test(line)).length
+same('one descriptor per rendered callout', documentFull.callouts.length, tagCount)
+same('descriptors follow the render order',
+  documentFull.callouts.slice(0, 3).map(item => item.address), ['s-1', 'thm-ex-1.1', 'fig-p2-1'])
+
+const theoremCallout = documentFull.callouts.findIndex(item => item.address === 'thm-thm-2.1')
+same('a multi-block card anchors only its first callout',
+  documentFull.callouts.slice(theoremCallout, theoremCallout + 2),
+  [{ address: 'thm-thm-2.1', anchorId: true }, { address: 'thm-thm-2.1', anchorId: false }])
+
+const skippedBlock = {
+  cards: [card('thm-thm-2.1', 'theorem', [
+    { type: 'guide-gap' },
+    block('guide-card', { fields: { condition: '只此一块' } }),
+  ])],
+}
+const skipped = projectNoteDocument(skippedBlock, SOURCE, { view: 'full' })
+same('a block with nothing to show contributes no descriptor',
+  skipped.callouts, [{ address: 'thm-thm-2.1', anchorId: true }])
+same('that block is absent from the Markdown too', skipped.markdown.split('> [!').length - 1, 1)
+ok('the first rendered block still owns the anchor', skipped.markdown.includes('只此一块'))
+
+const badAddresses = projectNoteDocument({
+  cards: [
+    card('', 'guide', [block('guide-gap', { text: '无地址' })]),
+    card('bad address!', 'guide', [block('guide-gap', { text: '坏地址' })]),
+    card('s-1', 'guide', [block('guide-gap', { text: '好地址' })]),
+  ],
+}, SOURCE, { view: 'full' })
+same('no-address and bad-address callouts keep their slot without an anchor',
+  badAddresses.callouts,
+  [{ address: 's-1', anchorId: true }, { address: '', anchorId: false }, { address: '', anchorId: false }])
+
+const unknownSource = projectNoteDocument({
+  cards: [card('thm-thm-9.9', 'theorem', [block('guide-gap', { text: '源里没有的卡' })], { page: 9 })],
+}, SOURCE, { view: 'full' })
+same('a card absent from the source keeps its slot but gets no anchor address',
+  unknownSource.callouts, [{ address: '', anchorId: false }])
+ok('that card still renders under 未归类 with its address as the label',
+  unknownSource.markdown.includes('## 未归类')
+  && unknownSource.markdown.includes('> [!问题] thm-thm-9.9 · 第 9 页'))
+
+same('two document projections are identical',
+  projectNoteDocument(NOTEBOOK, SOURCE, { view: 'full' }), documentFull)
+same('the polished document has no anchor for a pruned card',
+  documentPolished.callouts.some(item => item.address === 's-2'), false)
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {

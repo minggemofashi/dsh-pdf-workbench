@@ -126,11 +126,18 @@ await writeNotebook(library, 'book1', 'c01', {
   code: 'c01',
   updatedAt: 1,
   cards: [
-    card(theoremA, 'theorem', [{
-      id: 'blk-1',
-      type: 'guide-card',
-      fields: { condition: '可见条件甲', conclusion: '可见结论乙' },
-    }]),
+    card(theoremA, 'theorem', [
+      {
+        id: 'blk-1',
+        type: 'guide-card',
+        fields: { condition: '可见条件甲', conclusion: '可见结论乙' },
+      },
+      {
+        id: 'blk-4',
+        type: 'guide-gap',
+        text: `同文档 [看卡](#addr-${sectionB}) 与 [缺卡](#addr-missing)`,
+      },
+    ]),
     card(sectionA, 'guide', [{ id: 'blk-2', type: 'guide-gap', text: '整枝隐藏卡' }], { hidden: true }),
     card(sectionB, 'guide', [{ id: 'blk-3', type: 'guide-gap', text: '整枝删除卡' }], { deletedAt: PRUNED_AT }),
   ],
@@ -229,6 +236,25 @@ async function noteHtml(harness, input = {}) {
   ok('full keeps the tombstoned card and marks it 已剪枝',
     full.text.includes('整枝删除卡') && (full.text.match(/已剪枝/gu) ?? []).length >= 2)
   ok('full keeps the section that only a pruned card belongs to', full.text.includes('映射论'))
+  ok('the first block of a card owns one address anchor',
+    full.text.split(`id="addr-${theoremA}"`).length - 1 === 1)
+  ok('every rendered block of the same card carries the address attribute',
+    full.text.split(`data-pdfdesk-address="${theoremA}"`).length - 1 === 2)
+  ok('no page id repeats',
+    (() => {
+      const ids = [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1])
+      return ids.length > 0 && new Set(ids).size === ids.length
+    })(), [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1]))
+  ok('only rendered cards carry a data address',
+    [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)]
+      .every(match => [theoremA, sectionA, sectionB].includes(match[1])))
+  ok('a pruned card still has its data address', full.text.split('data-pdfdesk-address=').length - 1 === 4)
+  ok('a same-document link to a rendered card stays a link',
+    full.text.includes(`<a href="#addr-${sectionB}">看卡</a>`))
+  ok('a same-document link with no target degrades to text',
+    !full.text.includes('href="#addr-missing"') && full.text.includes('缺卡'))
+  ok('heading ids keep their own shape, none is a card anchor',
+    [...full.text.matchAll(/<h[1-4] id="([^"]+)"/gu)].every(match => !match[1].startsWith('addr-')))
 
   const polished = await noteHtml(harness, { query: '?book=book1&code=c01&view=polished' })
   ok('polished answers 200 HTML', polished.statusCode === 200 && polished.text.startsWith('<!doctype html'),
@@ -238,6 +264,8 @@ async function noteHtml(harness, input = {}) {
   ok('polished drops the tombstoned card', !polished.text.includes('整枝删除卡'))
   ok('polished marks nothing 已剪枝', !polished.text.includes('已剪枝'))
   ok('polished drops a section whose only card was pruned', !polished.text.includes('映射论'))
+  ok('polished degrades a link to a pruned card',
+    !polished.text.includes(`href="#addr-${sectionB}"`) && polished.text.includes('看卡'))
   ok('the two views are different documents', !full.bytes.equals(polished.bytes))
 
   const again = await noteHtml(harness, { query: '?book=book1&code=c01&view=full' })
@@ -256,6 +284,7 @@ async function noteHtml(harness, input = {}) {
     { status: empty.statusCode, body: empty.json })
   ok('the empty notebook renders the fixed empty state',
     empty.text.includes('本章还没有笔记卡片') && empty.text.includes('<!doctype html'), empty.text?.slice(0, 300))
+  ok('the empty notebook has no card anchors', !empty.text.includes('id="addr-'))
   ok('the empty state is the same on both views', (await noteHtml(harness, {
     query: '?book=book1&code=c02&view=polished',
   })).bytes.equals(empty.bytes))
@@ -271,6 +300,10 @@ async function noteHtml(harness, input = {}) {
     { status: noSource.statusCode, body: noSource.json })
   ok('the source-less cards fall under 未归类',
     noSource.text.includes('无源未归类卡') && noSource.text.includes('未归类'), noSource.text?.slice(0, 400))
+  ok('a source-less valid address gets no card anchor',
+    noSource.statusCode === 200
+    && !noSource.text.includes('id="addr-s-9.9"')
+    && !noSource.text.includes('data-pdfdesk-address="s-9.9"'))
   ok('the source-less render writes no source record',
     await readFile(sourceFile(library, 'book1', 'c03'), 'utf8').catch(() => null) === null)
 }

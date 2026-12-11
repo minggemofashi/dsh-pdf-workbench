@@ -93,6 +93,21 @@ const SESSION_ID = /^[\w-]{1,80}$/u
 /** A P4 address: the same shape `stores/notebook.js` accepts. */
 const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
 
+/**
+ * Whether a value is a usable P4 address.
+ *
+ * This is the syntax rule the notebook store, the note projection and an HTML
+ * note's deep-link attributes all share; it says nothing about whether the
+ * address exists in the chapter source. The store keeps its own copy on
+ * purpose (see the module header), so callers that already depend on this
+ * module should import this predicate instead of writing the pattern again.
+ * @param {unknown} value - candidate.
+ * @returns {boolean} true when a card may carry it.
+ */
+export function isNoteAddress(value) {
+  return typeof value === 'string' && ADDRESS.test(value)
+}
+
 /** Block types as a set, for the hot checks. */
 const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
 

@@ -422,6 +422,93 @@ try {
     && fragment.body.includes('<h2 id="一-2">') && fragment.headings.length === 2
     && fragment.headings[1].slug === '一-2')
 
+  // ---- note-card anchors (N6b-1) ------------------------------------------
+  const anchorMarkdown = [
+    '# 锚',
+    '',
+    '> 普通引用，不是 callout。',
+    '',
+    '> [!说明] 卡片甲',
+    '> 甲正文',
+    '',
+    '> [!问题] 卡片乙',
+    '> 乙正文',
+    '',
+    '[看甲](#addr-thm-thm-1.1) [看无](#addr-missing)',
+  ].join('\n')
+  const anchorFragment = await renderMarkdownFragment(anchorMarkdown, {
+    callouts: [
+      { address: 'thm-thm-1.1', anchorId: true },
+      { address: 's-1', anchorId: false },
+    ],
+  })
+  ok('a projected first callout gets its address id and data attribute',
+    anchorFragment.body.includes('id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1"'))
+  ok('a later block of the same card keeps only the data attribute',
+    anchorFragment.body.includes('data-pdfdesk-address="s-1"')
+    && !anchorFragment.body.includes('id="addr-s-1"'))
+  ok('a plain quote consumes no anchor',
+    anchorFragment.body.indexOf('data-pdfdesk-address="thm-thm-1.1"') > anchorFragment.body.indexOf('普通引用'))
+  ok('a link to a rendered card anchor survives',
+    anchorFragment.body.includes('<a href="#addr-thm-thm-1.1">看甲</a>'))
+  ok('a link to a missing card anchor degrades to text',
+    !anchorFragment.body.includes('href="#addr-missing"') && anchorFragment.body.includes('看无'))
+  ok('card anchors do not change the heading ids',
+    anchorFragment.body.includes('<h1 id="锚">') && anchorFragment.headings.length === 1)
+
+  const badAnchor = await renderMarkdownFragment('> [!说明] 坏地址\n> 正文', {
+    callouts: [{ address: 'bad address" onmouseover="x', anchorId: true }],
+  })
+  ok('an invalid address adds no attribute and no injection',
+    !badAnchor.body.includes('data-pdfdesk-address') && !badAnchor.body.includes('onmouseover'))
+
+  const shortAnchor = await renderMarkdownFragment('> [!说明] 甲\n> 一\n\n> [!问题] 乙\n> 二', {
+    callouts: [{ address: 's-1', anchorId: true }],
+  })
+  ok('a descriptor list shorter than the callouts renders no anchors',
+    !shortAnchor.body.includes('data-pdfdesk-address') && !shortAnchor.body.includes('id="addr-'))
+
+  const longAnchor = await renderMarkdownFragment('> [!说明] 甲\n> 一', {
+    callouts: [{ address: 's-1', anchorId: true }, { address: 's-2', anchorId: true }],
+  })
+  ok('a descriptor list longer than the callouts renders no anchors',
+    !longAnchor.body.includes('data-pdfdesk-address'))
+
+  const splitAnchor = await renderMarkdownFragment(
+    '> [!说明] 甲\n> 一\n> [!注意] 正文里的标签\n\n> [!问题] 乙\n> 二',
+    { callouts: [{ address: 's-1', anchorId: true }, { address: 's-2', anchorId: true }] },
+  )
+  ok('a body line that opens an extra callout disables anchors instead of shifting them',
+    (splitAnchor.body.match(/class="pdfdesk-co /gu) ?? []).length === 3
+    && !splitAnchor.body.includes('data-pdfdesk-address'))
+
+  const noAnchor = await renderMarkdownFragment('> [!说明] 甲\n> 一')
+  ok('omitting callouts leaves the old callout HTML',
+    !noAnchor.body.includes('data-pdfdesk-address') && !noAnchor.body.includes('id="addr-'))
+
+  const nestedAnchor = await renderMarkdownFragment(
+    '> [!说明] 外层\n> > [!问题] 内层\n> > 内文\n\n> [!提示] 第二个\n> 二',
+    { callouts: [{ address: 's-1', anchorId: true }, { address: 's-2', anchorId: true }] },
+  )
+  ok('a nested callout does not consume the next card address',
+    nestedAnchor.body.indexOf('data-pdfdesk-address="s-1"') < nestedAnchor.body.indexOf('内层')
+    && nestedAnchor.body.indexOf('data-pdfdesk-address="s-2"') > nestedAnchor.body.indexOf('内层'))
+
+  const anchorHtml = await renderMarkdownHtml('> [!说明] 甲\n> 正文\n\n[看](#addr-s-1)', {
+    title: '锚',
+    callouts: [{ address: 's-1', anchorId: true }],
+  })
+  ok('renderMarkdownHtml passes callouts through to the body',
+    article(anchorHtml).includes('id="addr-s-1"')
+    && article(anchorHtml).includes('<a href="#addr-s-1">看</a>'))
+
+  const detailsAnchor = await renderMarkdownFragment('> [!答案]- 习题\n> 正文', {
+    callouts: [{ address: 'thm-exr-1.1', anchorId: true }],
+  })
+  const detailsTag = /<details[^>]*>/u.exec(detailsAnchor.body)?.[0] ?? ''
+  ok('a folded callout carries its anchor on <details>',
+    detailsTag.includes('id="addr-thm-exr-1.1"') && detailsTag.includes('data-pdfdesk-address="thm-exr-1.1"'))
+
   // ---- the existing print-page route wiring -------------------------------
   const artifactDir = join(work, '产物')
   await mkdir(join(artifactDir, 'b01', 'c01'), { recursive: true })

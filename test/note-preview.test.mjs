@@ -132,6 +132,8 @@ const storedSource = await writeSource(library, 'book1', 'c01', buildSourceRecor
   pdf: null,
 }))
 
+const proofA = storedSource.proofs[0]?.id ?? ''
+
 const VALID_CARDS = [{
   address: 's-1.1',
   blocks: [{
@@ -218,6 +220,9 @@ async function preview(harness, method = 'POST', body) {
     })
   ok('the rendered card carries its fields',
     response.text.includes('条件甲') && response.text.includes('结论乙'), response.text.slice(0, 400))
+  ok('the previewed card carries its address anchor',
+    response.text.includes('id="addr-s-1.1"') && response.text.includes('data-pdfdesk-address="s-1.1"'),
+    response.text.slice(0, 800))
   ok('the rendered section uses the source title',
     response.text.includes('§1.1') && response.text.includes('集合'), response.text.slice(0, 800))
   ok('the document is self-contained (no external URL)',
@@ -266,6 +271,8 @@ async function preview(harness, method = 'POST', body) {
     })
   ok('the aliased card is not rendered as an unknown address',
     alias.text.includes('证明（定理 1.1）') || alias.text.includes('定理 1.1'), alias.text.slice(0, 800))
+  ok('the alias preview anchors the canonical address',
+    alias.text.includes(`id="addr-${proofA}"`), { proofA, body: alias.text.slice(0, 1200) })
 
   const mixedHarness = makeHarness({
     body: {
@@ -301,6 +308,7 @@ async function preview(harness, method = 'POST', body) {
       status: allUnknown.statusCode,
       body: allUnknown.text?.slice(0, 300) ?? allUnknown.json,
     })
+  ok('the all-unknown empty preview has no card anchors', !allUnknown.text.includes('id="addr-'))
 }
 
 /* -------------------------------------------------------- bad input -- */
