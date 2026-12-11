@@ -2580,6 +2580,16 @@
 - 风险/未覆盖：面板 `maxHeight` 用 `min(72vh, 100vh-240px)`（zone 只有一行高，百分比会压扁），极矮窗口可能延伸出 pane 底部（可滚动）；<280px pane 按钮/标题会换行；未真机视觉验证；client.js 需重启生效。
 - **CHANGELOG 草稿**：分栏工具条的笔记入口移到独立一行，不再挤占分页/工具组盒；生成/查看/复习面板放大到整条工具条宽度，同一时刻只开一个。
 
+## T-20261211-28 · 笔记入口并入标注行 + 日志固定 footer + 隐藏工具条右下角
+
+- 用户可感知：①「生成本章笔记 / 查看笔记 / 复习」与标注工具同一行（末尾「笔记」小节，空间不足整节换行），不再独立一行；②生成本章笔记面板的「查看日志」固定在底部 footer，日志区在 footer 上方独立滚动；③分栏 pane 的「隐藏工具条」固定在 pane 右下角浮层，不随工具条换行；隐藏后仍用原有 ⋯ 恢复。
+- 入口：`src/client/features/reader/side.js`（删独立 notes 行，三按钮收成 `.md-side-section.md-side-notes` 放进 `md-side-row-annot`；`.md-side-hide` 绝对定位右下；顶行仍 6 盒）；`features/notes/panel.js`（`NoteTaskPanel` 拆 body/log/footer，footer 常显）；测试更新。
+- 原因：boss 2026-12-11 16:1x 截图三点反馈。
+- 契约：无路由/locale/存储/schema/theme 变更；单一 popover 锚点逻辑不变；arch 零 diff（routes 120 / zh 1593 / en 1591 / endpoints 99）。
+- 验证：`workspace-split` **212**、`note-task-client` **130**、`note-view` 65、`notes-review` 73、`workspace-pane-chapters` 66、`reader-note` 16、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；全套 **107 个 test 106 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,141,101 B（2090.9 KB）**，`client-build` 16 → 0。
+- 风险/未覆盖：窄 pane 下笔记/标注 section 换行、右下浮钮与已开面板叠放需真机目测；client.js 需重启生效；笔记 tab 化未做。
+- **CHANGELOG 草稿**：笔记入口并入标注行；生成本章笔记面板的日志按钮固定在底部；分栏「隐藏工具条」移到 pane 右下角浮层。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

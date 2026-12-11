@@ -813,37 +813,42 @@ ok('a pane shrinks instead of spilling into its neighbour',
   /\.md-side \{ position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; height: 100%;/u.test(themeText)
   && /\.md-split-doc \{ position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; \}/u.test(themeText), true)
 ok('a pane toolbar can be hidden from a visible button',
-  /\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-icon-btn',\s*\n\s*title: format\('sideHideToolbar'\)/u.test(sideText)
+  /paneMode && !hideTools\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-side-hide',/u.test(sideText)
+  && /'aria-label': format\('sideHideToolbar'\)/u.test(sideText)
   && /onClick: \(\) => toggleTools\(\)/u.test(sideText), true)
 ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
   && /onClick: event => \(paneMode \? toggleTools\(\) : openSideMenu\(event\)\)/u.test(sideText), true)
 /* ------------- split-bar rows and group boxes (T-20261210-32) -- */
 // The split pane and the right column are one component: the top row folds the
-// occasional controls into click-open group boxes, a notes row below it keeps
-// the three note entries, and the bottom one keeps the marking tools unfolded.
+// occasional controls into click-open group boxes, and the marking row keeps
+// the marking tools unfolded with the three note entries closing it.
 // Boss 2026-12-11 15:2x: 疑问 and 定理 left the row and became boxes too.
-// Boss 2026-12-11 15:5x: the 笔记 box wrapped under the pager in a narrow pane,
-// so the three note entries moved to a row of their own instead of a box.
+// Boss 2026-12-11 16:1x: the note entries left their own row for the marking
+// row (the 笔记 label keeps them apart), and the pane's hide action moved to a
+// fixed bottom-right button instead of the top row's tail.
 const groupKeys = ['question', 'address', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
 const topRowStart = sideText.indexOf("className: 'md-side-row md-side-row-top'")
-const topRowText = sideText.slice(topRowStart, sideText.indexOf('notesRow,', topRowStart))
+const annotRowStart = sideText.indexOf("className: 'md-side-row md-side-row-annot'")
+const topRowText = sideText.slice(topRowStart, annotRowStart)
 const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
 const notesRowText = sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
+const annotRowText = annotRowStart < 0 ? '' : sideText.slice(annotRowStart, sideText.indexOf('// The pointer layer lives beside the scroller', annotRowStart))
 const groupOrder = groupKeys.map(key => topRowText.indexOf(`groupBox('${key}')`))
-ok('a split bar stacks its top, notes and marking rows',
+ok('a split bar stacks its top and marking rows, with the notes in the marking row',
   /\.md-side-bar \{ position: relative; z-index: 41; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var\(--dsw-alias-border-l3\); \}/u.test(themeText)
   && /\.md-side-row \{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 40px; \}/u.test(themeText)
   && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
   && (sideText.match(/className: 'md-side-row md-side-row-top'/gu) ?? []).length === 1
-  && (sideText.match(/className: 'md-side-row md-side-row-notes'/gu) ?? []).length === 1
-  && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1, true)
-ok('the top row keeps paging, six boxes and the tail, with no inline jump',
+  && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1
+  && !sideText.includes('md-side-row-notes')
+  && !sideText.includes('md-side-notes-zone'), true)
+ok('the top row keeps paging, six boxes and the menu tail, with no inline jump',
   topRowText.includes("className: 'md-side-pager'")
   && !topRowText.includes("className: 'md-question-jump'")
   && !topRowText.includes('h(AddressChip,')
   && topRowText.includes("className: 'md-side-gap'")
-  && topRowText.includes("title: format('sideHideToolbar')")
+  && !topRowText.includes("title: format('sideHideToolbar')")
   && topRowText.includes("className: 'md-btn md-btn-small md-side-more'")
   && groupOrder.every((index, position) => index >= 0 && (position === 0 || index > groupOrder[position - 1]))
   && (topRowText.match(/groupBox\('/gu) ?? []).length === 6
@@ -870,11 +875,10 @@ ok('the theorem box holds the old inline address chip', (() => {
     && group.includes('goPage(row.page)')
     && group.includes("setChapterPage(bookId, code, 'side', row.page)")
 })(), true)
-ok('the notes entries get their own row with the full-width zone', (() => {
+ok('the notes entries close the marking row, labelled 笔记', (() => {
   return notesRowStart >= 0
-    && notesRowText.includes('md-side-notes-zone')
-    && /style: \{ position: 'relative', width: '100%' \}/u.test(notesRowText)
-    && notesRowText.includes('md-side-row md-side-row-notes')
+    && notesRowText.includes("className: 'md-side-section md-side-notes'")
+    && notesRowText.includes("'data-label': format('noteGroup')")
     && notesRowText.includes('h(NoteTaskButton,')
     && notesRowText.includes('h(NoteViewButton,')
     && notesRowText.includes('h(NotesReviewButton,')
@@ -883,17 +887,18 @@ ok('the notes entries get their own row with the full-width zone', (() => {
     && notesRowText.includes('activeNotesPanel === \'view\'')
     && notesRowText.includes('activeNotesPanel === \'review\'')
     && notesRowText.includes('h(NotesReviewPanel,')
-    && notesRowText.includes("format('noteGroup')")
+    && annotRowText.includes('notesRow,')
+    && annotRowText.indexOf('notesRow,') > annotRowText.indexOf("format('readerSectionAnnot')")
 })(), notesRowText.slice(0, 300))
-ok('the notes row only exists on a chapter document', (() => {
+ok('the notes group only exists on a chapter document', (() => {
   return /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
     && /const notesRow = chapterDocument\s*\n\s*\? h\('div', \{/u.test(sideText)
 })(), true)
-ok('the notes row sits between the top and marking rows', (() => {
-  const topEnd = sideText.indexOf('notesRow,', topRowStart)
-  const annot = sideText.indexOf("className: 'md-side-row md-side-row-annot'", topRowStart)
-  return topEnd > topRowStart && annot > topEnd
-    && sideText.slice(topEnd, annot).includes('notesRow,')
+ok('the marking row is the notes panels\' full-width relative zone', (() => {
+  const rowOpen = sideText.slice(annotRowStart, sideText.indexOf("'data-label': format('readerSectionAnnot')", annotRowStart))
+  return annotRowStart >= 0
+    && rowOpen.includes("style: { position: 'relative' }")
+    && annotRowText.includes('notesRow,')
 })(), true)
 ok('one notes panel opens at a time and a second press closes it', (() => {
   const open = sideText.indexOf('const toggleNotesPanel = name => {')
@@ -929,7 +934,7 @@ ok('one popover opens under the pressed box, not across the row', (() => {
     && popover.includes("'aria-label': groupLabel(openGroup)")
     && popover.includes("role: 'group'")
     && /groupContent\[openGroup\] \?\? \[\]/u.test(popover)
-    && topRowText.indexOf("className: 'md-side-popover'") > topRowText.indexOf("title: format('sideHideToolbar')")
+    && topRowText.indexOf("className: 'md-side-popover'") > topRowText.indexOf("className: 'md-side-gap'")
     && groupKeys.every(key => new RegExp(`^\\s{8}${key}: `, 'mu').test(sideText))
     && /current === key \? null : key/u.test(sideText)
     && /window\.addEventListener\('pointerdown', close\)/u.test(sideText)
@@ -986,8 +991,11 @@ ok('the 100% reader keeps its words for the reading modes',
   /\}, format\('readerModeSingle'\)\)/u.test(readerText)
   && /\}, format\('readerModeContinuous'\)\)/u.test(readerText)
   && /\}, format\('canvasCenter'\)\)/u.test(readerText), true)
-ok('the hide button stays visible in the top tail, with the read-only doors unchanged',
-  /paneMode\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-icon-btn',\s*\n\s*title: format\('sideHideToolbar'\)/u.test(sideText)
+ok('the pane hide button floats at the bottom-right, with the read-only doors unchanged',
+  /paneMode && !hideTools\s*\n\s*\? h\(KitButton, \{\s*\n\s*type: 'button',\s*\n\s*className: 'md-btn md-btn-small md-side-hide',/u.test(sideText)
+  && /style: \{\s*\n\s*position: 'absolute',\s*\n\s*right: '8px',\s*\n\s*bottom: '8px',\s*\n\s*zIndex: 42,/u.test(sideText)
+  && /title: format\('sideHideToolbar'\)/u.test(sideText)
+  && !topRowText.includes("title: format('sideHideToolbar')")
   && (sideText.match(/disabled: paneReadOnly/gu) ?? []).length === 1
   && (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
   && /\.md-side-gap \{ flex: 1 1 auto; \}/u.test(themeText), true)

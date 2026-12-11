@@ -5,7 +5,9 @@
  * It is a small absolute layer inside the reader pane rather than a third modal
  * system: the button opens it under the top bar, it keeps the `--pdf-*` tokens
  * (inline styles, because the stylesheet is not this feature's to change), and
- * it closes on Escape or its own ×.
+ * it closes on Escape or its own ×. The head and the footer are fixed bands;
+ * only the middle scrolls, so the log toggle never leaves the screen (boss
+ * 2026-12-11 16:1x).
  *
  * All Host shapes live in `./task.js`; this file only renders state and decides
  * when to refresh the preview.
@@ -45,7 +47,9 @@ import {
       gap: '12px',
       width: 'min(560px, calc(100% - 24px))',
       maxHeight: 'calc(100% - 72px)',
-      overflowY: 'auto',
+      // The panel is a flex column: only its body scrolls, so the head and the
+      // footer (with the log toggle) stay visible at any content size.
+      overflow: 'hidden',
       padding: '12px 16px 16px',
       border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
       borderRadius: '12px',
@@ -91,8 +95,9 @@ import {
     /** The read-only Host log, truncated by `noteLogText`. */
     const LOG_STYLE = {
       margin: 0,
-      maxHeight: '220px',
-      overflow: 'auto',
+      // The log window below owns the scrolling and the height cap, so the
+      // text itself is one uninterrupted block.
+      overflow: 'visible',
       padding: '8px 12px',
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       fontSize: '12px',
@@ -103,6 +108,46 @@ import {
       background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
       border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
       borderRadius: '6px',
+    }
+
+    /**
+     * The panel's scrolling middle. The head and the footer are the fixed
+     * bands around it; a long preview scrolls here instead of moving them.
+     */
+    const BODY_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '12px',
+      flex: '1 1 auto',
+      minHeight: 0,
+      overflowY: 'auto',
+      overflowX: 'hidden',
+    }
+
+    /**
+     * The log window opens between the body and the footer (boss 2026-12-11
+     * 16:1x): the toggle stays in the footer, and the log scrolls in its own
+     * box, so neither a long log nor a long preview can push it out of reach.
+     */
+    const LOG_REGION_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '4px',
+      flex: '0 1 auto',
+      minHeight: 0,
+      maxHeight: '240px',
+      overflowY: 'auto',
+    }
+
+    /** The footer is the panel's one always-visible action row. */
+    const FOOTER_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: '8px',
+      flex: '0 0 auto',
+      paddingTop: '8px',
+      borderTop: '1px solid var(--pdf-hairline, var(--dsw-alias-border-l2))',
     }
 
     /** The error line keeps the danger colour and the retry button on one row. */
@@ -168,7 +213,7 @@ import {
      * The running panel. Mounting it starts (or joins) the chapter's task;
      * unmounting stops its poll and preview timers. The task itself keeps going
      * on the Host — the panel never owns the notebook. `zone` is set by the side
-     * toolbar's notes row: the panel then uses the full-width zone geometry.
+     * toolbar's notes group: the panel then uses the full-width row geometry.
      * @param {{ bookId: string, code: string, onClose: Function, zone?: boolean }} props - the chapter, the close handler and the optional zone anchor.
      * @returns {import('react').ReactElement} the panel.
      */
@@ -386,40 +431,47 @@ import {
             onClick: close,
           }, '×')
         ),
-        h('p', { style: STATUS_STYLE, role: 'status', 'aria-live': 'polite' }, statusText),
-        showMeta
-          ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px' } },
-            seconds > 0 ? h('span', { style: META_STYLE }, format('noteElapsed', { s: seconds })) : null,
-            cards.length > 0 ? h('span', { style: META_STYLE }, format('noteCards', { n: cards.length })) : null
-          )
-          : null,
-        state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
-        failure !== null
-          ? h('div', { style: FAILURE_STYLE },
-            h('p', { style: { ...META_STYLE, ...DANGER_STYLE }, role: 'alert' }, failureText(failure)),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: retry,
-            }, format('noteRetry'))
-          )
-          : null,
-        cards.length > 0 && preview.html === '' && preview.loading !== true && preview.paused !== true
-          ? h('p', { style: META_STYLE }, format('notePreviewLoading'))
-          : null,
-        preview.html !== ''
-          ? h(NotePreviewFrame, { html: preview.html, title: format('notePreviewTitle') })
-          : null,
-        preview.loading ? h('p', { style: META_STYLE, role: 'status' }, format('notePreviewLoading')) : null,
-        preview.paused
-          ? h('p', { style: META_STYLE, role: 'status', 'data-note-preview': 'paused' }, pauseText(preview.reason))
-          : null,
+        h('div', { className: 'md-note-task-body', style: BODY_STYLE },
+          h('p', { style: STATUS_STYLE, role: 'status', 'aria-live': 'polite' }, statusText),
+          showMeta
+            ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px' } },
+              seconds > 0 ? h('span', { style: META_STYLE }, format('noteElapsed', { s: seconds })) : null,
+              cards.length > 0 ? h('span', { style: META_STYLE }, format('noteCards', { n: cards.length })) : null
+            )
+            : null,
+          state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
+          failure !== null
+            ? h('div', { style: FAILURE_STYLE },
+              h('p', { style: { ...META_STYLE, ...DANGER_STYLE }, role: 'alert' }, failureText(failure)),
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small',
+                onClick: retry,
+              }, format('noteRetry'))
+            )
+            : null,
+          cards.length > 0 && preview.html === '' && preview.loading !== true && preview.paused !== true
+            ? h('p', { style: META_STYLE }, format('notePreviewLoading'))
+            : null,
+          preview.html !== ''
+            ? h(NotePreviewFrame, { html: preview.html, title: format('notePreviewTitle') })
+            : null,
+          preview.loading ? h('p', { style: META_STYLE, role: 'status' }, format('notePreviewLoading')) : null,
+          preview.paused
+            ? h('p', { style: META_STYLE, role: 'status', 'data-note-preview': 'paused' }, pauseText(preview.reason))
+            : null
+        ),
         logOpen
-          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, ...logNodes())
+          ? h('div', {
+            className: 'md-note-task-log',
+            style: LOG_REGION_STYLE,
+            'data-note-log': 'open',
+          }, ...logNodes())
           : null,
-        h('div', { className: 'md-settings-actions', style: { justifyContent: 'flex-end', paddingTop: 0 } },
+        h('div', { className: 'md-settings-actions md-note-task-footer', style: FOOTER_STYLE },
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
             disabled: taskId === '',
+            'aria-expanded': logOpen ? 'true' : 'false',
             onClick: () => setLogOpen(value => !value),
           }, logOpen ? format('noteLogHide') : format('noteLog')),
           h(KitButton, {
@@ -434,7 +486,7 @@ import {
      * The reader-bar entry: one text button plus the panel while it is open.
      *
      * The open state can be controlled (`open` + `onToggle`, used by the side
-     * toolbar's notes row so only one of its three panels is up at a time);
+     * toolbar's notes group so only one of its three panels is up at a time);
      * without those props the entry keeps owning it, as the 100% reader bar
      * expects.
      *

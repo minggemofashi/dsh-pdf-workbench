@@ -74,7 +74,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
     // The top row's group buttons carry a short title of their own; the group
     // ids stay stable so the anchor logic and tests do not depend on copy. The
-    // notes entries are no box any more: they have their own row below.
+    // notes entries are no box any more: they close the marking row.
     const GROUP_LABEL_KEYS = {
       question: 'questionGroup',
       address: 'addressGroup',
@@ -2442,16 +2442,17 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       ]
       // N2c/N4/N5: the chapter's notes job, its saved notebook and its review.
       // Only a chapter document has a source and a notebook: a produced PDF pane
-      // (`paneName` names a file) has neither, so it shows no notes row. A
-      // translated chapter is still the same chapter, so it keeps the row.
+      // (`paneName` names a file) has neither, so it shows no notes group. A
+      // translated chapter is still the same chapter, so it keeps the group.
       //
-      // The three entries sit on a row of their own under the top toolbar (boss
-      // 2026-12-11 15:5x): as a top-row box they crowded the paging and tool
-      // boxes until the row wrapped. The row is one zone with `position:
-      // relative` and the bar's full width, so each panel anchors to the zone
-      // and uses the whole pane width instead of a narrow popover. Opening one
-      // entry closes the other two, and a second press on the same entry closes
-      // its panel.
+      // The three entries close the marking row (boss 2026-12-11 16:1x,
+      // screenshot): as a top-row box they crowded the paging and tool boxes
+      // until the row wrapped, and a row of their own read as a second toolbar
+      // line. They are a `.md-side-section` with the 「笔记」 label, so they wrap
+      // on a narrow pane without leaving the row. The row itself is the
+      // `position: relative` zone, so each panel opens under the bar's full
+      // width instead of under its own button. Opening one entry closes the
+      // other two, and a second press on the same entry closes its panel.
       const chapterDocument = paneName === '' && bookId !== '' && code !== ''
       // Which owner the open panel belongs to; a switch reads as closed.
       const notesOwner = `${bookId}|${code}|${paneKey}`
@@ -2466,67 +2467,48 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       }
       const notesRow = chapterDocument
         ? h('div', {
-          className: 'md-side-notes-zone',
-          style: { position: 'relative', width: '100%' },
+          className: 'md-side-section md-side-notes',
+          'data-label': format('noteGroup'),
         },
-          h('div', {
-            className: 'md-side-row md-side-row-notes',
-            style: {
-              display: 'flex',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '6px',
-              padding: '2px 0 0',
-            },
-          },
-            h('span', {
-              className: 'md-side-notes-label',
-              style: {
-                marginRight: '2px',
-                fontSize: '11px',
-                lineHeight: '1.4',
-                color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
-              },
-            }, format('noteGroup')),
-            h(NoteTaskButton, {
-              key: chapterKey(bookId, code),
+          h(NoteTaskButton, {
+            key: chapterKey(bookId, code),
+            bookId,
+            code,
+            zone: true,
+            open: activeNotesPanel === 'task',
+            onToggle: () => toggleNotesPanel('task'),
+            onClose: closeNotesPanel,
+          }),
+          h(NoteViewButton, {
+            key: `note-view|${chapterKey(bookId, code)}`,
+            bookId,
+            code,
+            zone: true,
+            open: activeNotesPanel === 'view',
+            onToggle: () => toggleNotesPanel('view'),
+            onClose: closeNotesPanel,
+            // The row owns the review entry and its panel; the view entry
+            // drops the nested copy it keeps for the 100% reader bar.
+            review: false,
+          }),
+          h(NotesReviewButton, {
+            key: `note-review|${chapterKey(bookId, code)}|${notesReviewRevision}`,
+            bookId,
+            code,
+            open: activeNotesPanel === 'review',
+            onToggle: () => toggleNotesPanel('review'),
+          }),
+          activeNotesPanel === 'review'
+            ? h(NotesReviewPanel, {
+              key: `review|${chapterKey(bookId, code)}`,
               bookId,
               code,
               zone: true,
-              open: activeNotesPanel === 'task',
-              onToggle: () => toggleNotesPanel('task'),
               onClose: closeNotesPanel,
-            }),
-            h(NoteViewButton, {
-              key: `note-view|${chapterKey(bookId, code)}`,
-              bookId,
-              code,
-              zone: true,
-              open: activeNotesPanel === 'view',
-              onToggle: () => toggleNotesPanel('view'),
-              onClose: closeNotesPanel,
-              // The row owns the review entry and its panel; the view entry
-              // drops the nested copy it keeps for the 100% reader bar.
-              review: false,
-            }),
-            h(NotesReviewButton, {
-              key: `note-review|${chapterKey(bookId, code)}|${notesReviewRevision}`,
-              bookId,
-              code,
-              open: activeNotesPanel === 'review',
-              onToggle: () => toggleNotesPanel('review'),
-            }),
-            activeNotesPanel === 'review'
-              ? h(NotesReviewPanel, {
-                key: `review|${chapterKey(bookId, code)}`,
-                bookId,
-                code,
-                zone: true,
-                onClose: closeNotesPanel,
-                onChanged: () => setNotesReviewRevision(value => value + 1),
-              })
-              : null
-          ))
+              onChanged: () => setNotesReviewRevision(value => value + 1),
+            })
+            : null
+        )
         : null
       const groupContent = {
         question: questionGroup,
@@ -2626,17 +2608,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             groupBox('undo'),
             groupBox('readerSectionView'),
             h('span', { className: 'md-side-gap', 'aria-hidden': true }),
-            // A split pane has no host tab strip around it, so the hide action
-            // gets a visible button of its own; the right column opens its menu
-            // with ⋯, a pane has no menu at all. Both stay in the top row's tail.
+            // The right column opens its menu with ⋯; a pane has no menu, and
+            // its hide action floats at the pane's bottom-right corner (below),
+            // so the top row's tail holds the menu for the right column only.
             paneMode
-              ? h(KitButton, {
-                type: 'button',
-                className: 'md-btn md-btn-small md-icon-btn',
-                title: format('sideHideToolbar'),
-                'aria-label': format('sideHideToolbar'),
-                onClick: () => toggleTools(),
-              }, annotIcon('M4 15l8-8 8 8M5 20h14'))
+              ? null
               : h(KitButton, {
                 type: 'button',
                 className: 'md-btn md-btn-small md-side-more',
@@ -2658,11 +2634,13 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 'aria-label': groupLabel(openGroup),
               }, ...(groupContent[openGroup] ?? [])),
           ),
-          // The notes entries keep their own row under the top toolbar; the
-          // zone above anchors their panels to the bar's full width.
-          notesRow,
-          // The tools used all the time stay unfolded on the row below.
-          h('div', { className: 'md-side-row md-side-row-annot' },
+          // The marking tools stay unfolded on the row below; the notes entries
+          // close that same row. The row is the panels' `position: relative`
+          // zone, so they open under the bar's full width.
+          h('div', {
+            className: 'md-side-row md-side-row-annot',
+            style: { position: 'relative' },
+          },
             h('div', {
               className: 'md-side-section',
               'data-label': format('readerSectionAnnot'),
@@ -2717,8 +2695,38 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 onClick: () => toggleTool('question'),
               }, annotIcon('M4 4h16v16H4zM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .8-1 1.4v.4M12 16.6h.01')),
             ),
+            notesRow,
           ),
         ),
+        // A pane has no tab strip and no menu, so its hide action floats at
+        // the pane's bottom-right corner (boss 2026-12-11 16:1x): above the
+        // preview and the rail, always in reach even when the toolbar wraps.
+        // The hidden state still restores through the existing ⋯ handle.
+        paneMode && !hideTools
+          ? h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-side-hide',
+            title: format('sideHideToolbar'),
+            'aria-label': format('sideHideToolbar'),
+            onClick: () => toggleTools(),
+            // Inline only: the shared stylesheet is not this change's to edit.
+            // The `.md-btn` chrome keeps its normal hover; only the placement
+            // and the compact square are set here.
+            style: {
+              position: 'absolute',
+              right: '8px',
+              bottom: '8px',
+              zIndex: 42,
+              boxSizing: 'border-box',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '32px',
+              height: '32px',
+              padding: 0,
+            },
+          }, annotIcon('M4 15l8-8 8 8M5 20h14'))
+          : null,
         // The pointer layer lives beside the scroller, not inside it: it must
         // cover the visible preview at any scroll offset, and it must not be
         // pushed around by the stage's own positioning.

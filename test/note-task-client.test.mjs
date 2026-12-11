@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { NotePreviewFrame, NoteTaskButton } from '../src/client/features/notes/panel.js'
+import { NotePreviewFrame, NoteTaskButton, NoteTaskPanel } from '../src/client/features/notes/panel.js'
 import {
   clearNoteTaskFlights,
   forgetNoteTask,
@@ -374,22 +374,46 @@ ok('the task panel keeps the reader-bar geometry and adds a zone anchor',
   && panelText.includes("maxHeight: 'min(72vh, calc(100vh - 240px))'")
   && panelText.includes("top: 'calc(100% + 4px)'") && panelText.includes("left: '8px'"), true)
 ok('the live preview keeps a tall frame', panelText.includes("height: 'min(52vh, 520px)'"), true)
+// Boss 2026-12-11 16:1x: 「查看日志」 scrolled away with the content. The panel
+// is a fixed head / scrolling middle / fixed footer, and the log has its own
+// capped window above the footer, so the toggle is always on screen.
+ok('the task panel fixes its head and footer around a scrolling body',
+  panelText.includes("className: 'md-note-task-body'")
+  && panelText.includes("overflow: 'hidden'")
+  && panelText.includes("flex: '1 1 auto'")
+  && panelText.includes('md-note-task-footer')
+  && panelText.includes("flex: '0 0 auto'")
+  && panelText.includes("borderTop: '1px solid var(--pdf-hairline"), true)
+ok('the log toggle sits in the fixed footer over a capped log window', (() => {
+  const footer = panelText.indexOf('md-note-task-footer')
+  const toggle = panelText.indexOf('onClick: () => setLogOpen(value => !value)')
+  const log = panelText.indexOf("className: 'md-note-task-log'")
+  return footer >= 0 && toggle > footer && log >= 0 && log < footer
+    && panelText.includes("maxHeight: '240px'")
+    && panelText.includes("'data-note-log': 'open'")
+})(), true)
 
 const sideText = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
 const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
 const notesRowText = notesRowStart < 0 ? '' : sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
-ok('the side notes row anchors the panels to a full-width relative zone',
-  notesRowText.includes('md-side-notes-zone')
-  && notesRowText.includes("style: { position: 'relative', width: '100%' }")
-  && notesRowText.includes('md-side-row md-side-row-notes'), notesRowText.slice(0, 300))
-ok('the notes row controls the task panel it owns',
+const annotRowStart = sideText.indexOf("className: 'md-side-row md-side-row-annot'")
+const annotRowText = annotRowStart < 0 ? '' : sideText.slice(annotRowStart, sideText.indexOf('// The pointer layer lives beside the scroller', annotRowStart))
+// Boss 2026-12-11 16:1x: the three notes entries left their own row and close
+// the marking row; the row is the full-width relative zone their panels use.
+ok('the side notes entries close the marking row with the 笔记 label',
+  notesRowText.includes("className: 'md-side-section md-side-notes'")
+  && notesRowText.includes("'data-label': format('noteGroup')")
+  && annotRowText.includes('notesRow,')
+  && annotRowText.includes("style: { position: 'relative' }")
+  && annotRowText.indexOf('notesRow,') > annotRowText.indexOf("format('readerSectionAnnot')"), notesRowText.slice(0, 300))
+ok('the notes group controls the task panel it owns',
   notesRowText.includes('h(NoteTaskButton,')
   && notesRowText.includes('zone: true')
   && notesRowText.includes("open: activeNotesPanel === 'task'")
   && notesRowText.includes("onToggle: () => toggleNotesPanel('task')")
   && notesRowText.includes('h(NoteViewButton,')
   && notesRowText.includes('h(NotesReviewButton,'), notesRowText.slice(0, 400))
-ok('the notes row only shows on a chapter PDF',
+ok('the notes group only shows on a chapter PDF',
   /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
   && /const notesRow = chapterDocument\s*\n\s*\? h\('div', \{/u.test(sideText), true)
 ok('only one notes panel can be open at a time',
@@ -429,6 +453,19 @@ const frameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, { html: '
 ok('the rendered frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scripts allow-modals"'))
 ok('the rendered frame carries the HTML in srcDoc', /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(frameHtml), frameHtml)
 ok('the rendered frame has no same-origin', !frameHtml.includes('allow-same-origin'))
+
+// The footer is a rendering fact, not only a source shape: the log button is
+// outside the scrolling body and after it.
+const panelHtml = renderToStaticMarkup(createElement(NoteTaskPanel, {
+  bookId: 'b', code: 'c', zone: true, onClose: () => {},
+}))
+ok('an open task panel renders the log button outside its scrolling body',
+  panelHtml.includes('md-note-task-footer')
+  && panelHtml.includes('md-note-task-body')
+  && panelHtml.includes('查看日志')
+  && panelHtml.indexOf('md-note-task-body') < panelHtml.indexOf('md-note-task-footer')
+  && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes('查看日志'),
+  panelHtml.slice(-500))
 
 /* -------------------------------------------------------- 14. locale keys -- */
 
