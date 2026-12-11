@@ -2848,6 +2848,16 @@
 - 风险：仓库外旧链接仍可能指向原 `docs/reviews/` 等路径；历史内容未改，需要时按 `docs/archive/README.md` 找回。
 - **CHANGELOG 草稿**：无（文档整理，不影响使用）。
 
+## T-20261212-53 · 英文设置页补 2 个缺失键（P0-2a）
+
+- 用户可感知：英文界面「设置 → 数据」的「模型附件」「图片请求缓存」不再显示原始键名。
+- 入口：`src/client/shared/locale.js` en 表（`storageAttachments`/`storageImageCache`；zh 1116-1117 已有）。
+- 原因：审计 §3.1/§7.2 的 locale 成对缺口；只补 en，不删键。
+- 契约：locale 键结构新增 2 个 en 键（zh 不变）；arch `en=1596`（原 1594），其余 `routes=120 zh=1596 localStorage=50 endpoints=99` 不变。
+- 验证：`node scripts/build-client.mjs --out client.js` 0（client.js **2148.0 KB**）；`node scripts/arch-snapshot.mjs --write` 0（`zh=1596 en=1596`）；`node test/client-build.test.mjs` 0（16）；`node test/chat-pane.test.mjs` 0（318）；`node --check client.js`/`index.js` 0。
+- 风险：无行为/路由/存储变化；只影响英文文案。
+- **CHANGELOG 草稿**：英文界面的设置/数据页不再显示 `storageAttachments`/`storageImageCache` 原始键名。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

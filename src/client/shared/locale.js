@@ -2712,6 +2712,8 @@ import { useEffect, useState } from './react.js'
       storagePreImport: 'Pre-import snapshot (for rollback)',
       storagePackages: 'Packages you created',
       storageTrash: '回收站 (deleted books and artifacts)',
+      storageAttachments: 'Model attachments (DSH attachment library)',
+      storageImageCache: 'Image request cache',
       storageThumbs: 'Split thumbnails and previews',
       storageEmpty: 'Nothing is using space',
       storageRefresh: 'Refresh',
