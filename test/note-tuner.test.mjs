@@ -1,6 +1,7 @@
 /**
- * The offline note-tuner: fixtures, classification, aggregation, filters and
- * the privacy promise that no prompt/output body ever reaches stdout.
+ * The offline note-tuner: fixtures, classification, aggregation, filters, the
+ * development-feedback input and the privacy promise that no note prompt/output
+ * body ever reaches stdout.
  *
  *   node test/note-tuner.test.mjs
  *
@@ -11,16 +12,18 @@
  * answer, broken JSONL, `bad-cards` unknown-address / empty-block / source drift,
  * a missing answer, no cards, a timeout, an absorb run, repeated book+code,
  * `--since`/`--limit`, a damaged log file, a missing directory, an unknown
- * library id, redaction and bad arguments.
+ * library id, redaction and bad arguments. Development feedback adds markdown
+ * and JSON files, metadata, truncation, skipping, linking, `--feedback-dir` and
+ * `--no-feedback`.
  *
  * Exit: 0 = every check passed, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/note-tuner
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { runCli } from '../scripts/note-tuner.mjs'
+import { FEEDBACK_TEXT_LIMIT, runCli } from '../scripts/note-tuner.mjs'
 
 let checks = 0
 let failures = 0
@@ -69,6 +72,8 @@ async function runJson(args) {
 const BASE = 1_700_000_000_000
 const PROMPT_SENTINEL = 'PROMPT_SENTINEL_9f3 这是绝不能被打印的提示词正文'
 const OUTPUT_SENTINEL = 'OUTPUT_SENTINEL_9f3'
+const FEEDBACK_SENTINEL = 'FEEDBACK_SENTINEL_7a1 这条开发期反馈正文必须能打印给调音师'
+const FEEDBACK_AT = Date.parse('2026-12-11T20:50:00+08:00')
 const BAD_JSONL_OUTPUT = `${JSON.stringify({ address: 's-1', blocks: [{ type: 'guide-card', text: OUTPUT_SENTINEL }] })}\nnot json`
 const NO_CARDS_OUTPUT = '```json\n```\n'
 const TRUNCATED_OUTPUT = '{"address":"s-1","blocks":['
@@ -249,6 +254,50 @@ async function writeMainFixture(dataDir, libraryDir) {
   await writeSource(libraryDir, '数学分析', 'c07')
 }
 
+/**
+ * The development-feedback fixture under `<dataDir>/tuner-feedback`: two valid
+ * markdown files (one with a header, one bare), one over-long markdown, one
+ * linked JSON, a damaged JSON, a body-less JSON and a file with the wrong
+ * extension. Timestamps are explicit so the newest-first order is deterministic;
+ * `plain.md` deliberately relies on its mtime.
+ * @param {string} dataDir - plugin data directory.
+ * @returns {Promise<void>}
+ */
+async function writeFeedbackFixture(dataDir) {
+  const dir = join(dataDir, 'tuner-feedback')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'article-pdf.md'), [
+    '# article_pdf 习题 PDF 反馈',
+    'tags: article_pdf, pdf, ux',
+    `at: ${new Date(FEEDBACK_AT).toISOString()}`,
+    '',
+    '题框 stmt/prf 语法不可发现，失败静默降级。',
+    FEEDBACK_SENTINEL,
+    '',
+  ].join('\n'), 'utf8')
+  await writeFile(join(dir, 'reuse-last.json'), JSON.stringify({
+    title: 'reuse_last 试错成本高',
+    at: FEEDBACK_AT - 10 * 60_000,
+    tags: ['reuse_last', 'dry_run'],
+    text: `dry_run 不能看版式。\n${FEEDBACK_SENTINEL}`,
+    taskId: 'note-ok-01',
+    book: '数学分析',
+    code: 'c01',
+  }, null, 2), 'utf8')
+  await writeFile(join(dir, 'long.md'), [
+    '# 长反馈',
+    `at: ${new Date(FEEDBACK_AT - 20 * 60_000).toISOString()}`,
+    '',
+    '长'.repeat(2500),
+  ].join('\n'), 'utf8')
+  await writeFile(join(dir, 'plain.md'), '默认页眉用文件名，lint 太晚。\n', 'utf8')
+  const plainAt = new Date(FEEDBACK_AT - 30 * 60_000)
+  await utimes(join(dir, 'plain.md'), plainAt, plainAt)
+  await writeFile(join(dir, 'broken.json'), '{ "title": "坏 JSON"', 'utf8')
+  await writeFile(join(dir, 'no-body.json'), JSON.stringify({ title: '没有正文' }), 'utf8')
+  await writeFile(join(dir, 'notes.txt'), '这不是反馈文件', 'utf8')
+}
+
 /* -------------------------------------------------------------------- test -- */
 
 async function main() {
@@ -257,11 +306,14 @@ async function main() {
   const libraryDir = join(root, 'library')
   try {
     await writeMainFixture(dataDir, libraryDir)
+    await writeFeedbackFixture(dataDir)
 
     const help = await run(['--help'])
     ok('help exits 0 and documents the contract', help.code === 0
       && help.out.includes('--data-dir')
       && help.out.includes('--library')
+      && help.out.includes('--feedback-dir')
+      && help.out.includes('--no-feedback')
       && help.out.includes('--json')
       && help.out.includes('prompt/output 正文永不输出'), { code: help.code })
 
@@ -282,6 +334,7 @@ async function main() {
     same('stable top-level key order', Object.keys(report), [
       'format', 'tool', 'readOnly', 'dataDir', 'options', 'library', 'files',
       'filters', 'timeRange', 'entries', 'groups', 'summary',
+      'feedback', 'feedbackFiles', 'feedbackRefs',
     ])
     same('stable entry key order', Object.keys(report.entries[0]), [
       'file', 'taskId', 'kind', 'book', 'code', 'state', 'startedAt', 'endedAt',
@@ -292,6 +345,75 @@ async function main() {
     same('stable classification key order', Object.keys(report.entries[0].classification), [
       'code', 'detail', 'basis', 'consistent', 'derived',
     ])
+
+    same('stable feedbackFiles key order', Object.keys(report.feedbackFiles), [
+      'dir', 'seen', 'parsed', 'skipped', 'skippedList',
+    ])
+    ok('feedback: markdown and JSON parsed, damage and missing body skipped', report.feedback.length === 4
+      && report.feedbackFiles.dir === 'ok'
+      && report.feedbackFiles.seen === 6
+      && report.feedbackFiles.parsed === 4
+      && report.feedbackFiles.skipped === 2
+      && report.feedbackFiles.skippedList.some(item => item.file === 'broken.json' && item.reason === 'bad-json')
+      && report.feedbackFiles.skippedList.some(item => item.file === 'no-body.json' && item.reason === 'no-text'),
+    report.feedbackFiles)
+    same('stable feedback key order', Object.keys(report.feedback[0]), [
+      'file', 'title', 'at', 'tags', 'text', 'truncated',
+    ])
+    same('feedback is newest first', report.feedback.map(item => item.file), [
+      'article-pdf.md', 'reuse-last.json', 'long.md', 'plain.md',
+    ])
+
+    const feedbackByFile = new Map(report.feedback.map(item => [item.file, item]))
+    const article = feedbackByFile.get('article-pdf.md')
+    ok('markdown heading, tags and at are parsed; header lines leave the body', article !== undefined
+      && article.title === 'article_pdf 习题 PDF 反馈'
+      && JSON.stringify(article.tags) === JSON.stringify(['article_pdf', 'pdf', 'ux'])
+      && article.at === FEEDBACK_AT
+      && article.text.includes('stmt/prf 语法不可发现')
+      && article.text.includes(FEEDBACK_SENTINEL)
+      && !article.text.includes('# article_pdf')
+      && !article.text.includes('tags:')
+      && article.truncated === false, article)
+
+    const reuse = feedbackByFile.get('reuse-last.json')
+    ok('JSON feedback takes text/tags/at and keeps exactly the public fields', reuse !== undefined
+      && reuse.title === 'reuse_last 试错成本高'
+      && reuse.at === FEEDBACK_AT - 10 * 60_000
+      && reuse.tags.length === 2
+      && reuse.tags[0] === 'reuse_last'
+      && reuse.tags[1] === 'dry_run'
+      && reuse.text.includes('dry_run 不能看版式')
+      && reuse.text.includes(FEEDBACK_SENTINEL)
+      && Object.keys(reuse).length === 6, reuse)
+
+    const plain = feedbackByFile.get('plain.md')
+    ok('bare markdown falls back to the file name and the file mtime', plain !== undefined
+      && plain.title === 'plain'
+      && plain.at !== null
+      && Math.abs(plain.at - (FEEDBACK_AT - 30 * 60_000)) < 1000
+      && plain.tags.length === 0
+      && plain.text.includes('默认页眉用文件名'), plain)
+
+    const long = feedbackByFile.get('long.md')
+    ok('an over-long body is capped and clearly marked', long !== undefined
+      && long.truncated === true
+      && long.text.length === FEEDBACK_TEXT_LIMIT, long === undefined ? null : {
+      truncated: long.truncated,
+      length: long.text.length,
+      limit: FEEDBACK_TEXT_LIMIT,
+    })
+
+    const links = report.feedbackRefs
+    same('stable feedbackRefs key order', Object.keys(links[0]), ['file', 'field', 'value', 'matched'])
+    ok('feedback refs link back to note logs by taskId, book and code', links.length === 3
+      && links.some(link => link.file === 'reuse-last.json' && link.field === 'taskId'
+        && link.value === 'note-ok-01' && link.matched === 1)
+      && links.some(link => link.file === 'reuse-last.json' && link.field === 'book'
+        && link.value === '数学分析' && link.matched === 11)
+      && links.some(link => link.file === 'reuse-last.json' && link.field === 'code'
+        && link.value === 'c01' && link.matched === 1)
+      && links.every(link => link.matched > 0), links)
 
     const byId = new Map(report.entries.map(entry => [entry.taskId, entry]))
     const success = byId.get('note-ok-01')
@@ -468,6 +590,88 @@ async function main() {
       humanHasSummary: human.out.includes('汇总'),
       humanHasPrompt: human.out.includes(PROMPT_SENTINEL),
       jsonHasPrompt: mainRun.out.includes(PROMPT_SENTINEL),
+    })
+
+    ok('human report ends with the development-feedback section and prints bodies', human.code === 0
+      && human.out.includes('开发期反馈（4 条）')
+      && human.out.indexOf('开发期反馈') > human.out.indexOf('汇总')
+      && human.out.includes('article_pdf 习题 PDF 反馈')
+      && human.out.includes('tags: article_pdf, pdf, ux')
+      && human.out.includes(FEEDBACK_SENTINEL)
+      && human.out.includes('关联日志：taskId=note-ok-01（命中 1 条）')
+      && human.out.includes('已截断到前 2000 字')
+      && human.out.includes('[4] plain ·')
+      && human.out.indexOf('article_pdf 习题 PDF 反馈') < human.out.indexOf('reuse_last 试错成本高'), {
+      hasSection: human.out.includes('开发期反馈（4 条）'),
+      hasSentinel: human.out.includes(FEEDBACK_SENTINEL),
+      hasTruncation: human.out.includes('已截断到前 2000 字'),
+    })
+
+    const noFeedback = await runJson(['--data-dir', dataDir, '--no-feedback', '--json'])
+    const noFeedbackHuman = await run(['--data-dir', dataDir, '--no-feedback'])
+    ok('--no-feedback turns the section off and skips the scan', noFeedback.code === 0
+      && noFeedback.report !== null
+      && noFeedback.report.options.feedback === false
+      && noFeedback.report.options.feedbackDir === null
+      && noFeedback.report.feedback.length === 0
+      && noFeedback.report.feedbackRefs.length === 0
+      && noFeedback.report.feedbackFiles.dir === 'off'
+      && noFeedback.report.feedbackFiles.seen === 0
+      && noFeedbackHuman.code === 0
+      && noFeedbackHuman.out.includes('开发期反馈：已关闭')
+      && !noFeedbackHuman.out.includes(FEEDBACK_SENTINEL), noFeedback.report === null ? null : {
+      options: noFeedback.report.options,
+      files: noFeedback.report.feedbackFiles,
+    })
+
+    const altFeedback = join(root, 'alt-feedback')
+    await mkdir(altFeedback, { recursive: true })
+    await writeFile(join(altFeedback, 'custom.md'), '自定义反馈目录里的正文。\n', 'utf8')
+    const override = await runJson([
+      '--data-dir', dataDir,
+      '--library', libraryDir,
+      '--feedback-dir', altFeedback,
+      '--json',
+    ])
+    ok('--feedback-dir replaces the default directory without touching note logs', override.code === 0
+      && override.report !== null
+      && override.report.options.feedbackDir === altFeedback
+      && override.report.feedback.length === 1
+      && override.report.feedback[0].file === 'custom.md'
+      && override.report.feedbackFiles.dir === 'ok'
+      && override.report.feedbackFiles.seen === 1
+      && override.report.entries.length === 11, override.report === null ? null : {
+      dir: override.report.options.feedbackDir,
+      feedback: override.report.feedback.map(item => item.file),
+      entries: override.report.entries.length,
+    })
+
+    const quietDir = join(root, 'quiet')
+    await mkdir(quietDir, { recursive: true })
+    const quiet = await runJson(['--data-dir', quietDir, '--json'])
+    const quietHuman = await run(['--data-dir', quietDir])
+    ok('a missing feedback directory is a 0-file success, never an error', quiet.code === 0
+      && quiet.report !== null
+      && quiet.report.feedback.length === 0
+      && quiet.report.feedbackRefs.length === 0
+      && quiet.report.feedbackFiles.dir === 'missing'
+      && quiet.report.feedbackFiles.seen === 0
+      && quietHuman.code === 0
+      && quietHuman.out.includes('开发期反馈（0 条）')
+      && quietHuman.out.includes('不存在，按 0 条处理'), quiet.report === null ? null : quiet.report.feedbackFiles)
+
+    const feedbackMissingValue = await run(['--feedback-dir'])
+    const feedbackEmptyValue = await run(['--feedback-dir', ''])
+    const feedbackConflict = await run(['--no-feedback', '--feedback-dir', altFeedback])
+    ok('feedback flags reject empty values and the contradictory pair', feedbackMissingValue.code === 2
+      && feedbackMissingValue.err.includes('--feedback-dir')
+      && feedbackEmptyValue.code === 2
+      && feedbackEmptyValue.err.includes('--feedback-dir')
+      && feedbackConflict.code === 2
+      && feedbackConflict.err.includes('不能同时使用'), {
+      missing: feedbackMissingValue.code,
+      empty: feedbackEmptyValue.code,
+      conflict: feedbackConflict.code,
     })
   } finally {
     await rm(root, { recursive: true, force: true })

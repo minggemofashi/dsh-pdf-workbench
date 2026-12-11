@@ -2798,6 +2798,16 @@
 - 回退：本片是 3 个改动源文件 + 1 个新模块 + 3 个改动测试 + 1 个新测试的独立改动，`git revert`/回退工作树即可；不回退 Host 半段时，页面仍带桥脚本，只是没人监听，行为等同无桥。
 - **CHANGELOG 草稿**：分栏里点笔记卡片或习题题节，会把另一栏的对照页切到前台并定位到那道题/那张卡；单栏、直接打开 HTML 和打印页行为不变。
 
+## T-20261211-48 · 调音师接入开发期反馈（tuner-feedback）
+
+- 用户可感知：无（开发者 CLI）。`note-tuner` 新增 `--feedback-dir` / `--no-feedback`，默认读取 `<dataDir>/tuner-feedback/*.{md,json}`，在人类报告末尾和 `--json` 的 `feedback`/`feedbackFiles`/`feedbackRefs` 字段中呈现。
+- 入口：`scripts/note-tuner.mjs`；`test/note-tuner.test.mjs`。
+- 原因：boss 明确「这类开发期反馈都应该生成并发给调音师」；本片把反馈目录接入分析报告，note 日志的脱敏/只读契约不变。
+- 契约：反馈目录 `$DSH_HOME/pdfdesk/tuner-feedback/`（可用 `--feedback-dir` 覆盖，`--no-feedback` 关闭）；`.md` 整份正文/可选标题+tags/at；`.json` 接受 `{title,at,tags,text|content|body,taskId,book,code}`；坏文件跳过计数；反馈正文单条截断 2000 字；JSON 顶层新增字段为 additive；无新路由/locale/存储键/依赖。
+- 验证：`node test/note-tuner.test.mjs` → **39/39**；`node --check scripts/note-tuner.mjs` → 0；既有 note 日志分类/脱敏断言不变。
+- 风险：反馈正文会进 stdout（可能含个人信息/教材原文/路径），`--no-feedback` 可关闭；反馈目录不进备份；只扫顶层；`at` 缺省用 mtime；超长正文以文件为准。
+- **CHANGELOG 草稿**：无用户可见变化（开发用离线分析器新增开发期反馈读取）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

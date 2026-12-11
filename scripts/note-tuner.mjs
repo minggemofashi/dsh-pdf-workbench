@@ -1,5 +1,6 @@
 /**
- * Offline, read-only tuner for the note-generation task logs.
+ * Offline, read-only tuner for the note-generation task logs and the
+ * development feedback written next to them.
  *
  * A note task writes one support log per run (`src/host/note-log.js`):
  * the task identity, the model, the prefix/section facts, usage, the raw prompt
@@ -21,9 +22,16 @@
  * or the source file is absent the classification degrades with a recorded
  * reason instead of failing.
  *
- * Read-only by construction: this module opens log/source files for reading,
- * never writes, never calls a model and never imports the Host runtime. The
- * pure JSONL parser and validator are reused from `src/host/note-cards.js`
+ * Development feedback is a second, independent input:
+ * `<dataDir>/tuner-feedback/*.{md,json}` holds the notes a developer writes
+ * while using the plugin (a form defect, a syntax that is not discoverable, a
+ * retry that costs too much). Those files are not note logs and are not tied to
+ * a task; the report prints their bodies on purpose, because the tuner is the
+ * intended reader. Note prompts/outputs stay private either way.
+ *
+ * Read-only by construction: this module opens log/source/feedback files for
+ * reading, never writes, never calls a model and never imports the Host runtime.
+ * The pure JSONL parser and validator are reused from `src/host/note-cards.js`
  * rather than copied.
  *
  * Usage (repo root):
@@ -31,9 +39,12 @@
  *   node scripts/note-tuner.mjs
  *   node scripts/note-tuner.mjs --data-dir ~/.dsh/pdfdesk --library lib-default --limit 20
  *   node scripts/note-tuner.mjs --since 2026-12-01T00:00:00+08:00 --json
+ *   node scripts/note-tuner.mjs --feedback-dir ./dev-feedback
+ *   node scripts/note-tuner.mjs --no-feedback
  *
- * Exit codes: 0 = analysis completed (zero logs is still 0), 2 = bad arguments,
- * 1 = unexpected failure. The report goes to stdout; diagnostics to stderr.
+ * Exit codes: 0 = analysis completed (zero logs or no feedback is still 0),
+ * 2 = bad arguments, 1 = unexpected failure. The report goes to stdout;
+ * diagnostics to stderr.
  *
  * @module dsh-pdf-workbench/scripts/note-tuner
  */
@@ -52,8 +63,14 @@ export const REPORT_FORMAT = 1
 /** Longest `error.message` kept and shown (characters). */
 export const MESSAGE_LIMIT = 200
 
+/** Longest feedback body kept and shown, per file (characters). */
+export const FEEDBACK_TEXT_LIMIT = 2000
+
 /** Directory under the plugin data directory that holds the task logs. */
 const NOTE_TASKS_DIR = 'note-tasks'
+
+/** Directory under the plugin data directory that holds development feedback. */
+const FEEDBACK_DIR = 'tuner-feedback'
 
 /** Task states the runner writes; anything else reads as `unknown`. */
 const STATES = new Set(['waiting', 'running', 'done', 'failed'])
@@ -87,6 +104,21 @@ const SKIP_TEXT = {
   unreadable: '读取失败',
 }
 
+/** Human labels for skipped feedback files. */
+const FEEDBACK_SKIP_TEXT = {
+  'bad-json': 'JSON 损坏',
+  'not-object': '不是 JSON 对象',
+  'no-text': '缺正文',
+  unreadable: '读取失败',
+}
+
+/** Human labels for an absent or unreadable feedback directory. */
+const FEEDBACK_DIR_TEXT = {
+  missing: '不存在',
+  unreadable: '读取失败',
+  'not-dir': '不是目录',
+}
+
 /** Human labels for an unresolved `--library`. */
 const LIBRARY_TEXT = {
   'no-libraries': '没有 libraries.json',
@@ -108,6 +140,8 @@ export const USAGE = `笔记调音师 · 离线只读分析
                       .pdfdesk/source 复验 bad-cards。找不到时降级跳过，不报错
   --since <ISO|ms>    只看 startedAt 不早于该时刻的日志（不带时区的 ISO 按本机时区）
   --limit <n>         只看筛选后最近的 n 条（按 startedAt 倒序）
+  --feedback-dir <dir>  开发期反馈目录（默认 <data-dir>/tuner-feedback）
+  --no-feedback         不读开发期反馈；与 --feedback-dir 互斥
   --json              输出稳定 JSON（固定键序，便于测试断言）
   --help, -h          显示本帮助
 
@@ -115,15 +149,27 @@ export const USAGE = `笔记调音师 · 离线只读分析
   ok / truncated / bad-jsonl / bad-cards（unknown-address、empty-block、other）/
   no-cards / empty-output / timeout / turn-failed / other:<error.code>
 
+开发期反馈：
+  默认读取 <data-dir>/tuner-feedback/*.{md,json}；只读，不改写任何文件。
+  .md：整份文本为正文；文件名兜底为标题；首行「# 标题」与紧随其后的
+       tags: / at: / taskId: / book: / code: 行可选（这些行不入正文）。
+  .json：{title?, at?, tags?, text|content|body, taskId?|book?|code?}；
+         坏 JSON、非对象或缺正文会跳过并计数。
+  缺 at 或 at 不合法时用文件 mtime；正文最多显示 ${FEEDBACK_TEXT_LIMIT} 字。
+  人类报告末尾输出「开发期反馈」；--json 输出 feedback / feedbackFiles /
+  feedbackRefs（按 taskId/book/code 命中 note 日志时给「关联日志」提示）。
+  正文超出 ${FEEDBACK_TEXT_LIMIT} 字时明确标注截断。
+
 隐私：
-  默认只输出元数据、错误码、行号与统计；prompt/output 正文永不输出。
+  默认只输出元数据、错误码、行号与统计；note prompt/output 正文永不输出。
   error.message 只保留前 ${MESSAGE_LIMIT} 字。
+  开发期反馈的正文会输出（它就是要交给调音师的）；note prompt/output 仍不输出。
 
 只读：
-  不写盘、不调用模型、不改任务/笔记/备份；日志目录不存在时按 0 条处理。
+  不写盘、不调用模型、不改任务/笔记/备份；日志或反馈目录不存在时按 0 条处理。
 
 退出码：
-  0 = 分析完成（没有日志也是 0）；2 = 参数错误；1 = 未预期错误。
+  0 = 分析完成（没有日志、没有反馈也是 0）；2 = 参数错误；1 = 未预期错误。
 `
 
 /* ------------------------------------------------------------------ basics -- */
@@ -273,14 +319,22 @@ export function parseArgs(argv, env = process.env) {
     since: null,
     limit: null,
     json: false,
+    feedback: true,
+    feedbackDir: null,
   }
+  let feedbackDirGiven = false
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index]
     if (flag === '--json') {
       options.json = true
       continue
     }
-    if (flag === '--data-dir' || flag === '--library' || flag === '--since' || flag === '--limit') {
+    if (flag === '--no-feedback') {
+      options.feedback = false
+      continue
+    }
+    if (flag === '--data-dir' || flag === '--library' || flag === '--since' || flag === '--limit'
+      || flag === '--feedback-dir') {
       const value = args[index + 1]
       if (value === undefined || value.startsWith('--')) {
         return { help: false, error: `${flag} 需要一个值`, options: null }
@@ -289,6 +343,12 @@ export function parseArgs(argv, env = process.env) {
       if (flag === '--data-dir') {
         if (value.trim() === '') return { help: false, error: '--data-dir 不能为空', options: null }
         options.dataDir = resolve(value)
+        continue
+      }
+      if (flag === '--feedback-dir') {
+        if (value.trim() === '') return { help: false, error: '--feedback-dir 不能为空', options: null }
+        options.feedbackDir = resolve(value)
+        feedbackDirGiven = true
         continue
       }
       if (flag === '--library') {
@@ -312,6 +372,9 @@ export function parseArgs(argv, env = process.env) {
       continue
     }
     return { help: false, error: `未知参数：${flag}`, options: null }
+  }
+  if (!options.feedback && feedbackDirGiven) {
+    return { help: false, error: '--no-feedback 与 --feedback-dir 不能同时使用', options: null }
   }
   return { help: false, error: null, options }
 }
@@ -533,6 +596,290 @@ async function loadLogs(dataDir) {
   }
   files.skipped = files.skippedList.length
   return { files, records }
+}
+
+/* ----------------------------------------------------------------- feedback -- */
+
+/**
+ * Normalize a body for display: BOM, line endings and outer whitespace.
+ * @param {string} value - raw body.
+ * @returns {string} normalized body.
+ */
+function normalizeBody(value) {
+  return value.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').trim()
+}
+
+/**
+ * Parse a feedback `at`: non-negative milliseconds or any `Date.parse` input.
+ * An unusable value is treated as absent so the file mtime can stand in.
+ * @param {unknown} value - candidate.
+ * @returns {number | null} the timestamp.
+ */
+function parseFeedbackTime(value) {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  }
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (raw === '') return null
+  if (/^\d+$/u.test(raw)) {
+    const number = Number(raw)
+    return Number.isSafeInteger(number) && number > 0 ? number : null
+  }
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+/**
+ * Normalize tags from an array or a comma / 顿号 separated string.
+ * @param {unknown} value - candidate.
+ * @returns {string[]} unique tags, in first-seen order.
+ */
+function normalizeTags(value) {
+  const items = Array.isArray(value)
+    ? value
+    : typeof value === 'string' ? value.split(/[,，、;；]/u) : []
+  const tags = []
+  for (const item of items) {
+    if (typeof item !== 'string') continue
+    const tag = item.replace(/\s+/gu, ' ').trim()
+    if (tag !== '' && !tags.includes(tag)) tags.push(tag)
+  }
+  return tags
+}
+
+/**
+ * A one-line feedback title; the file name is the fallback.
+ * @param {unknown} value - candidate.
+ * @param {string} file - feedback file name.
+ * @returns {string} the title.
+ */
+function normalizeTitle(value, file) {
+  const title = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : ''
+  return title === '' ? basename(file).replace(/\.[^.]+$/u, '') : title
+}
+
+/**
+ * Pick the optional note-task references out of a feedback record.
+ * @param {object} raw - JSON record or the markdown header map.
+ * @returns {{ taskId: string, book: string, code: string }} refs.
+ */
+function refsOf(raw) {
+  return {
+    taskId: textOf(raw.taskId).trim(),
+    book: textOf(raw.book).trim(),
+    code: textOf(raw.code).trim(),
+  }
+}
+
+/**
+ * Build one public feedback entry and the refs kept beside it. The body is
+ * capped at `FEEDBACK_TEXT_LIMIT`; `truncated` is the explicit marker.
+ * @param {string} file - feedback file name.
+ * @param {string} title - display title.
+ * @param {number | null} at - timestamp.
+ * @param {string[]} tags - tags.
+ * @param {string} body - normalized body.
+ * @param {{ taskId: string, book: string, code: string }} refs - note refs.
+ * @returns {{ item: object, refs: object }} the parsed feedback.
+ */
+function feedbackOf(file, title, at, tags, body, refs) {
+  return {
+    item: {
+      file,
+      title,
+      at,
+      tags,
+      text: body.slice(0, FEEDBACK_TEXT_LIMIT),
+      truncated: body.length > FEEDBACK_TEXT_LIMIT,
+    },
+    refs,
+  }
+}
+
+/** Header keys accepted in a markdown feedback file (lower-case). */
+const MARKDOWN_META_KEYS = new Set(['tags', 'at', 'taskid', 'book', 'code'])
+
+/**
+ * Parse a `.md` feedback file. The whole text is the body; a leading `# title`
+ * and the meta lines directly under it are optional metadata, not body.
+ * @param {string} source - file text.
+ * @param {string} file - file name.
+ * @param {number | null} mtime - file mtime, the fallback `at`.
+ * @returns {{ item: object, refs: object } | { item: null, reason: string }} the parse.
+ */
+function parseFeedbackMarkdown(source, file, mtime) {
+  const lines = source.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n').split('\n')
+  let index = 0
+  while (index < lines.length && lines[index].trim() === '') index += 1
+  let title = ''
+  if (index < lines.length) {
+    const heading = /^#\s+(.+)$/u.exec(lines[index].trim())
+    if (heading !== null) {
+      title = heading[1]
+      index += 1
+    }
+  }
+  const meta = {}
+  while (index < lines.length) {
+    const line = lines[index].trim()
+    if (line === '') break
+    const match = /^([A-Za-z][A-Za-z0-9_-]*)\s*[:：]\s*(.*)$/u.exec(line)
+    if (match === null) break
+    const key = match[1].toLowerCase()
+    if (!MARKDOWN_META_KEYS.has(key)) break
+    meta[key] = match[2]
+    index += 1
+  }
+  const body = normalizeBody(lines.slice(index).join('\n'))
+  if (body === '') return { item: null, reason: 'no-text' }
+  return feedbackOf(
+    file,
+    normalizeTitle(title, file),
+    parseFeedbackTime(meta.at) ?? mtime,
+    normalizeTags(meta.tags),
+    body,
+    refsOf(meta),
+  )
+}
+
+/**
+ * Parse a `.json` feedback file. `text`, `content` and `body` are aliases; the
+ * first non-empty one wins, and a record without any of them is skipped.
+ * @param {object} raw - parsed JSON object.
+ * @param {string} file - file name.
+ * @param {number | null} mtime - file mtime, the fallback `at`.
+ * @returns {{ item: object, refs: object } | { item: null, reason: string }} the parse.
+ */
+function parseFeedbackJson(raw, file, mtime) {
+  let body = ''
+  for (const candidate of [raw.text, raw.content, raw.body]) {
+    if (typeof candidate === 'string' && candidate.trim() !== '') {
+      body = normalizeBody(candidate)
+      break
+    }
+  }
+  if (body === '') return { item: null, reason: 'no-text' }
+  return feedbackOf(
+    file,
+    normalizeTitle(raw.title, file),
+    parseFeedbackTime(raw.at) ?? mtime,
+    normalizeTags(raw.tags),
+    body,
+    refsOf(raw),
+  )
+}
+
+/**
+ * Newest first; an unknown time goes last, ties by file name.
+ * @param {object} left - first entry.
+ * @param {object} right - second entry.
+ * @returns {number} comparison.
+ */
+function compareFeedback(left, right) {
+  if (left.at !== right.at) {
+    if (left.at === null) return 1
+    if (right.at === null) return -1
+    return right.at - left.at
+  }
+  return compareStrings(left.file, right.file)
+}
+
+/**
+ * Read every `tuner-feedback/*.{md,json}` under a directory. Damaged or
+ * body-less files are skipped and counted; a missing directory is an empty
+ * result, never an error.
+ * @param {string} dir - feedback directory.
+ * @returns {Promise<{ files: object, items: object[], refs: Map<string, object> }>} the scan.
+ */
+async function loadFeedback(dir) {
+  const files = { dir: 'ok', seen: 0, parsed: 0, skipped: 0, skippedList: [] }
+  const items = []
+  const refs = new Map()
+  let names
+  try {
+    names = await readdir(dir)
+  } catch (error) {
+    files.dir = error !== null && typeof error === 'object' && error.code === 'ENOENT'
+      ? 'missing'
+      : error !== null && typeof error === 'object' && error.code === 'ENOTDIR' ? 'not-dir' : 'unreadable'
+    return { files, items, refs }
+  }
+  names = names.filter(name => /\.(md|json)$/iu.test(name)).sort(compareStrings)
+  for (const name of names) {
+    files.seen += 1
+    let source = ''
+    try {
+      source = await readFile(join(dir, name), 'utf8')
+    } catch {
+      files.skippedList.push({ file: name, reason: 'unreadable' })
+      continue
+    }
+    const info = await stat(join(dir, name)).catch(() => null)
+    const mtime = info !== null && Number.isFinite(info.mtimeMs) && info.mtimeMs > 0
+      ? Math.trunc(info.mtimeMs)
+      : null
+    let parsed
+    if (/\.json$/iu.test(name)) {
+      let raw
+      try {
+        raw = JSON.parse(source.replace(/^\uFEFF/u, ''))
+      } catch {
+        files.skippedList.push({ file: name, reason: 'bad-json' })
+        continue
+      }
+      if (!isRecord(raw)) {
+        files.skippedList.push({ file: name, reason: 'not-object' })
+        continue
+      }
+      parsed = parseFeedbackJson(raw, name, mtime)
+    } else {
+      parsed = parseFeedbackMarkdown(source, name, mtime)
+    }
+    if (parsed.item === null) {
+      files.skippedList.push({ file: name, reason: parsed.reason })
+      continue
+    }
+    files.parsed += 1
+    items.push(parsed.item)
+    refs.set(name, parsed.refs)
+  }
+  files.skipped = files.skippedList.length
+  items.sort(compareFeedback)
+  return { files, items, refs }
+}
+
+/**
+ * The optional `taskId` / `book` / `code` links between feedback and note logs.
+ * A feedback file with no reference, or a reference that matches no log, adds
+ * no row; the hint is a bonus, never a requirement.
+ * @param {{ entry: object }[]} records - every scanned log record.
+ * @param {Map<string, object>} refs - feedback file name -> refs.
+ * @returns {{ file: string, field: string, value: string, matched: number }[]} the links.
+ */
+function feedbackLinksOf(records, refs) {
+  const taskIds = new Set()
+  const books = new Map()
+  const codes = new Map()
+  for (const record of records) {
+    const entry = record.entry
+    if (entry.taskId !== '') taskIds.add(entry.taskId)
+    if (entry.book !== '') books.set(entry.book, (books.get(entry.book) ?? 0) + 1)
+    if (entry.code !== '') codes.set(entry.code, (codes.get(entry.code) ?? 0) + 1)
+  }
+  const links = []
+  for (const [file, ref] of [...refs.entries()].sort((left, right) => compareStrings(left[0], right[0]))) {
+    const candidates = [
+      ['taskId', taskIds.has(ref.taskId) ? 1 : 0],
+      ['book', books.get(ref.book) ?? 0],
+      ['code', codes.get(ref.code) ?? 0],
+    ]
+    for (const [field, matched] of candidates) {
+      if (ref[field] === '' || matched === 0) continue
+      links.push({ file, field, value: ref[field], matched })
+    }
+  }
+  return links
 }
 
 /* ------------------------------------------------------------ classification -- */
@@ -935,10 +1282,11 @@ function summarize(entries, groups) {
 }
 
 /**
- * Analyze the note-task logs. Read-only; no clock is read, so the report is
- * deterministic for a given set of files and arguments.
+ * Analyze the note-task logs and the development feedback. Read-only; no clock
+ * is read, so the report is deterministic for a given set of files and
+ * arguments (a feedback file without `at` uses its mtime, which is a file fact).
  * @param {{ dataDir?: string, library?: string | null, since?: number | null,
- *   limit?: number | null }} [input] - options (normally from `parseArgs`).
+ *   limit?: number | null, feedback?: boolean, feedbackDir?: string | null }} [input] - options (normally from `parseArgs`).
  * @returns {Promise<object>} the stable report.
  */
 export async function analyze(input = {}) {
@@ -951,9 +1299,17 @@ export async function analyze(input = {}) {
   if (since !== null && (!Number.isFinite(since) || since < 0)) throw new Error('since 不合法')
   const limit = options.limit === null || options.limit === undefined ? null : Number(options.limit)
   if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) throw new Error('limit 不合法')
+  const feedbackEnabled = options.feedback !== false
+  const feedbackRequested = textOf(options.feedbackDir).trim()
+  const feedbackDir = feedbackEnabled
+    ? resolve(feedbackRequested === '' ? join(dataDir, FEEDBACK_DIR) : feedbackRequested)
+    : null
 
   const library = await resolveLibrary(libraryRequested, dataDir)
   const scan = await loadLogs(dataDir)
+  const feedback = feedbackDir === null
+    ? { files: { dir: 'off', seen: 0, parsed: 0, skipped: 0, skippedList: [] }, items: [], refs: new Map() }
+    : await loadFeedback(feedbackDir)
   const matched = since === null
     ? scan.records.slice()
     : scan.records.filter(record => record.entry.startedAt !== null && record.entry.startedAt >= since)
@@ -987,7 +1343,7 @@ export async function analyze(input = {}) {
     tool: TOOL,
     readOnly: true,
     dataDir,
-    options: { library: libraryRequested, since, limit },
+    options: { library: libraryRequested, since, limit, feedback: feedbackEnabled, feedbackDir },
     library,
     files: scan.files,
     filters: {
@@ -1002,6 +1358,9 @@ export async function analyze(input = {}) {
     entries,
     groups,
     summary,
+    feedback: feedback.items,
+    feedbackFiles: feedback.files,
+    feedbackRefs: feedbackLinksOf(scan.records, feedback.refs),
   }
 }
 
@@ -1149,8 +1508,78 @@ function formatClassification(classification) {
 }
 
 /**
- * Render the default human report. It never contains prompt/output text: the
- * fixture with a sentinel body is the test's guarantee.
+ * Whether the report says the feedback scan was switched off.
+ * @param {object} report - `analyze` output.
+ * @returns {boolean} true when `--no-feedback` was used.
+ */
+function feedbackDisabled(report) {
+  return isRecord(report.options) && report.options.feedback === false
+}
+
+/**
+ * Append the development-feedback section. Unlike a note log, the feedback body
+ * is printed on purpose: the tuner is the reader it is written for.
+ * @param {string[]} lines - report lines.
+ * @param {object} report - `analyze` output.
+ * @returns {void}
+ */
+function renderFeedback(lines, report) {
+  const files = isRecord(report.feedbackFiles)
+    ? report.feedbackFiles
+    : { dir: 'missing', seen: 0, parsed: 0, skipped: 0, skippedList: [] }
+  const items = Array.isArray(report.feedback) ? report.feedback : []
+  lines.push('')
+  if (feedbackDisabled(report) || files.dir === 'off') {
+    lines.push('开发期反馈：已关闭（--no-feedback）')
+    return
+  }
+  lines.push(`开发期反馈（${formatInteger(items.length)} 条）`)
+  const dir = isRecord(report.options) && typeof report.options.feedbackDir === 'string'
+    ? report.options.feedbackDir
+    : ''
+  if (dir !== '') {
+    const status = FEEDBACK_DIR_TEXT[files.dir]
+    lines.push(`  目录：${dir}${status === undefined ? '' : `（${status}，按 0 条处理）`}`)
+  }
+  if (files.dir === 'ok') {
+    lines.push(`  文件：${formatInteger(files.seen)} 个（解析 ${formatInteger(files.parsed)}，跳过 ${formatInteger(files.skipped)}）`)
+    if (files.skippedList.length > 0) {
+      const skipped = files.skippedList
+        .map(item => `${item.file}（${FEEDBACK_SKIP_TEXT[item.reason] ?? item.reason}）`)
+        .join('；')
+      lines.push(`  跳过：${skipped}`)
+    }
+  }
+  if (items.length === 0) {
+    if (files.dir === 'ok') lines.push('  无反馈。')
+    return
+  }
+  const links = Array.isArray(report.feedbackRefs) ? report.feedbackRefs : []
+  items.forEach((item, index) => {
+    const when = item.at === null ? '时间未知' : formatTime(item.at)
+    const tags = item.tags.length === 0 ? 'tags: -' : `tags: ${item.tags.join(', ')}`
+    lines.push('')
+    lines.push(`  [${index + 1}] ${item.title} · ${when} · ${tags}`)
+    const owned = links.filter(link => link.file === item.file)
+    if (owned.length > 0) {
+      const hint = owned.map(link => `${link.field}=${link.value}（命中 ${formatInteger(link.matched)} 条）`)
+      lines.push(`      关联日志：${hint.join('；')}`)
+    }
+    if (item.truncated) {
+      lines.push(`      正文（已截断到前 ${FEEDBACK_TEXT_LIMIT} 字）：`)
+    } else {
+      lines.push(`      正文（${formatInteger(item.text.length)} 字）：`)
+    }
+    for (const bodyLine of item.text.split('\n')) {
+      lines.push(bodyLine === '' ? '' : `        ${bodyLine}`)
+    }
+  })
+}
+
+/**
+ * Render the default human report. It never contains note prompt/output text:
+ * the fixture with a sentinel body is the test's guarantee. Feedback bodies are
+ * printed on purpose and are a separate file family.
  * @param {object} report - `analyze` output.
  * @returns {string} the text.
  */
@@ -1192,6 +1621,7 @@ export function renderHuman(report) {
   if (report.entries.length === 0) {
     lines.push('')
     lines.push('没有匹配的任务日志。')
+    renderFeedback(lines, report)
     return `${lines.join('\n')}\n`
   }
   lines.push('')
@@ -1266,6 +1696,7 @@ export function renderHuman(report) {
     + ` · accepted ${formatInteger(summary.writeback.accepted)}`)
   lines.push(`  warnings：${formatInteger(summary.warnings.total)} 条`)
   lines.push(`  文件：解析 ${formatInteger(report.files.parsed)} 个，跳过 ${formatInteger(report.files.skipped)} 个`)
+  renderFeedback(lines, report)
   return `${lines.join('\n')}\n`
 }
 
