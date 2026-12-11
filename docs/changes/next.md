@@ -2838,6 +2838,16 @@
 - 风险：外部脚本若直接 import 这些内部导出会断（均非公开包接口）；`test/html-render` 少 1 条旧断言（预期）；无数据迁移。
 - **CHANGELOG 草稿**：清理不可达的旧阅读器/打印解析代码，阅读与打印行为不变。
 
+## T-20261211-52 · 历史文档归档（无可见变化）
+
+- 用户可感知：无（只移动历史记录，内容未改）。
+- 入口：`docs/requirements/`→`docs/archive/requirements/`、`docs/reviews/`→`docs/archive/reviews/`、`docs/tests/`→`docs/archive/tests/`、`docs/changes/手测清单-2026-11-29.md` 与 `验收清单-2026-11-30.md`→`docs/archive/acceptance/`；新增 `docs/archive/README.md`；修正 `docs/todo.md` 指向归档的验收清单与交接。
+- 原因：审计规则盘点；AGENTS 已把这些目录定义为历史记录，继续堆在 `docs/` 顶层会干扰五类权威。
+- 契约：无代码/路由/locale/存储变化；`docs/DETAIL.md` 仍留在原位（`package.json` exports 与市场详情依赖它）；历史版本 `v*.md` 未动。
+- 验证：`git status` 全部为 rename；文档链接人工核对（`docs/todo.md` 两处已改指向）；不改代码，未跑测试。
+- 风险：仓库外旧链接仍可能指向原 `docs/reviews/` 等路径；历史内容未改，需要时按 `docs/archive/README.md` 找回。
+- **CHANGELOG 草稿**：无（文档整理，不影响使用）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

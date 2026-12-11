@@ -371,7 +371,7 @@
 1. **收缩为 3 张身份卡**：`requirements`（需求详细化，只在对话/消息里，不写文件）、`programmer`（唯一写者，全包：复现/根因/最小修复/自查/测试/文档更新）、`ci`（构建、版本、tag、Release、npm、市场，仅用户明确发布时启动）。**日常默认单会话 = programmer**；`requirements` 作为同一会话的前置模式；`ci` 按需开独立会话。路由由用户/队长承担，不依赖 AgentTeams，不再设 boss 角色文档。
 2. **删除** `auditor`、`boss`、`code-reviewer`、`tester`、`release-manager`、`feedback-collector`、`feature-inventory`、`ui-copywriter` 角色卡；`docs/roles/` 只保留 3 份文档；删除 `docs/boss-handover.md`。
 3. **写审分离降级**为"单写者 + 自查清单 + 用户手测"；高风险改动（≥3 文件、受保护契约、数据迁移）可由用户临时要求一次只读复核，不作为常驻门禁。
-4. **需求块不落盘**：不再新增 `docs/requirements/`；需求全文直接写进 programmer 的任务描述/消息。历史 requirements/reviews/tests 保留，不新增。
+4. **需求块不落盘**：不再新增 `docs/requirements/`；需求全文直接写进 programmer 的任务描述/消息。历史 requirements/reviews/tests 已移至 `docs/archive/`，保留、不新增。
 5. **不再写** `docs/reviews/` 与 `docs/tests/` 报告；证据留在任务结果/对话里（命令、退出码、文件:行号、未覆盖）。
 6. 发布仍由用户明确指令触发；`ci` 的"发布前检查"替代原 review/test 双门禁，缺证据即停。
 
