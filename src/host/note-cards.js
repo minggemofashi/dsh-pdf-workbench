@@ -55,6 +55,13 @@ export const NOTE_FIELD_KEYS = Object.freeze([
   'check',
 ])
 
+/**
+ * The only fields a `qa` block may carry (N3). The notebook store accepts all
+ * eight keys, but N3's answer card is a four-field exchange; a helper field on a
+ * qa block would render as guide copy under a Q&A headline.
+ */
+export const QA_FIELD_KEYS = Object.freeze(['position', 'stuck', 'answer', 'check'])
+
 /** Cards one N2 run may produce (N0's per-chapter cap). */
 export const NOTE_CARD_LIMIT = 2_000
 
@@ -546,13 +553,17 @@ export function parseNoteJsonl(text) {
  * carries no content at all is an error.
  * @param {unknown} value - one incoming block.
  * @param {{ maxText: number, maxField: number }} limits - effective limits.
+ * @param {{ allowQa?: boolean }} [options] - N3's notebook route accepts qa
+ *   blocks (`allowQa: true`); its qa fields are narrowed to
+ *   {@link QA_FIELD_KEYS}.
  * @returns {{ block: object } | { code: string }} the block or the error code.
  */
-function readBlock(value, limits) {
+function readBlock(value, limits, options = {}) {
   if (!isRecord(value)) return { code: 'bad-block' }
+  const allowQa = isRecord(options) && options.allowQa === true
   const type = textOf(value.type)
   if (!BLOCK_TYPES.has(type)) return { code: 'bad-block-type' }
-  if (type === 'qa') return { code: 'qa-not-allowed' }
+  if (type === 'qa' && allowQa !== true) return { code: 'qa-not-allowed' }
 
   const block = { type }
   if (value.text !== undefined) {
@@ -563,8 +574,9 @@ function readBlock(value, limits) {
 
   if (value.fields !== undefined) {
     if (!isRecord(value.fields)) return { code: 'bad-fields' }
+    const keys = type === 'qa' ? QA_FIELD_KEYS : NOTE_FIELD_KEYS
     const fields = {}
-    for (const key of NOTE_FIELD_KEYS) {
+    for (const key of keys) {
       if (!(key in value.fields)) continue
       const field = value.fields[key]
       if (typeof field !== 'string') return { code: 'bad-field' }
@@ -692,6 +704,70 @@ export function validateNoteCards(cards, source, options = {}) {
 
   if (errors.length > 0) return { ok: false, cards: [], errors }
   return { ok: true, cards: [...merged.values()], errors: [] }
+}
+
+/**
+ * Validate one card/block patch for N3's notebook route.
+ *
+ * N2's `validateNoteCards` rejects `qa` by design (the generator must not write
+ * Q&A blocks). The notebook route is the one that does, so it needs the same
+ * address and block checks with qa allowed and a narrowed qa field list. The
+ * address must be in the chapter's `ChapterSource` **or** already on a card of
+ * the notebook: a qa card for a figure/proof step is as legitimate as one for a
+ * section, while a typo or a cross-chapter address is still refused.
+ *
+ * @param {{ address?: unknown, block?: unknown, blocks?: unknown }} input - the
+ *   patch; `block` (one) or `blocks` (a list) is accepted.
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {{ knownAddresses?: string[], maxCards?: number, maxBlocks?: number,
+ *   maxText?: number, maxField?: number }} [options] - addresses already on
+ *   cards and optional lowered limits.
+ * @returns {{ ok: true, address: string, blocks: object[] } |
+ *   { ok: false, errors: object[] }} the patch or every contract error.
+ */
+export function validateNotePatch(input, source, options = {}) {
+  const value = isRecord(input) ? input : {}
+  const settings = isRecord(options) ? options : {}
+  const limits = limitsOf(settings)
+  const index = buildNoteIndex(source)
+  const known = new Set(
+    (Array.isArray(settings.knownAddresses) ? settings.knownAddresses : [])
+      .filter(item => typeof item === 'string' && item !== ''),
+  )
+  const errors = []
+  const address = trimOf(value.address)
+  if (!ADDRESS.test(address)) {
+    errors.push({ line: 0, code: 'bad-address', message: CARD_MESSAGES['bad-address'] })
+  } else if (!index.byAddress.has(address) && !known.has(address)) {
+    errors.push({ line: 0, code: 'unknown-address', message: CARD_MESSAGES['unknown-address'] })
+  }
+
+  let candidates = null
+  if (Array.isArray(value.blocks)) candidates = value.blocks
+  else if (isRecord(value.block)) candidates = [value.block]
+  else errors.push({ line: 0, code: 'bad-blocks', message: PARSE_MESSAGES['bad-blocks'] })
+  if (candidates !== null && candidates.length === 0) {
+    errors.push({ line: 0, code: 'no-blocks', message: CARD_MESSAGES['no-blocks'] })
+  }
+
+  const blocks = []
+  for (const candidate of candidates ?? []) {
+    const result = readBlock(candidate, limits, { allowQa: true })
+    if (result.block === undefined) {
+      errors.push({ line: 0, code: result.code, message: blockMessage(result.code, limits) })
+      continue
+    }
+    blocks.push(result.block)
+  }
+  if (blocks.length > limits.maxBlocks) {
+    errors.push({
+      line: 0,
+      code: 'too-many-blocks',
+      message: `单卡块数超过 ${limits.maxBlocks}`,
+    })
+  }
+  if (errors.length > 0) return { ok: false, errors }
+  return { ok: true, address, blocks }
 }
 
 /**

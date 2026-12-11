@@ -17,13 +17,13 @@ import { chapterConcepts, markConcepts, sessionConcepts } from '../stores/concep
 import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { listJournalDays, readJournal, writeJournal } from '../stores/journal.js'
-import { readNotebook } from '../stores/notebook.js'
+import { addBlock, cardOf, readNotebook, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readQuestions, writeQuestions } from '../stores/questions.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { readNoteLog } from '../note-log.js'
-import { toNotebookCards, validateNoteCards } from '../note-cards.js'
+import { buildNoteIndex, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteMarkdown } from '../note-projection.js'
 import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { renameBook } from '../book-rename.js'
@@ -487,6 +487,112 @@ export function createNoteRoutes(context) {
         return
       },
     },
+      // N3: the chapter notebook the answer card is saved into. GET reads it
+      // (missing file is an empty notebook, never a 404); POST only applies the
+      // two client verbs — append a block to an existing card, or create/merge
+      // one card — with the N0 schema as the validator. Pruning/review belong
+      // to N5 and are deliberately not exposed here.
+    {
+      path: `${PREFIX}/notebook`,
+      async handler(request, response, url) {
+        if (request.method === 'GET') {
+          if (!allows(request, response, 'GET')) return
+          const match = await chapterFromQuery(url)
+          if (match.ok !== true) {
+            fail(response, match.status, match.code, match.message)
+            return
+          }
+          try {
+            const library = await activeLibrary()
+            sendJson(response, 200, { ok: true, notebook: await readNotebook(library, match.book.id, match.chapter.code) })
+          } catch (error) {
+            fail(response, 500, 'notebook-failed', String(error && error.message ? error.message : error))
+          }
+          return
+        }
+        if (!allows(request, response, 'POST')) return
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        const body = await mutationBody(request, response, 256 * 1024)
+        if (body === undefined) return
+        const record = body !== null && typeof body === 'object' ? body : {}
+        const action = String(record.action ?? '')
+        if (action !== 'add-block' && action !== 'upsert') {
+          fail(response, 400, 'invalid-action', '这个接口只接受 add-block 或 upsert')
+          return
+        }
+        const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
+        if (match.ok !== true) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        try {
+          const library = await activeLibrary()
+          const [notebook, storedSource] = await Promise.all([
+            readNotebook(library, match.book.id, match.chapter.code),
+            readSource(library, match.book.id, match.chapter.code),
+          ])
+          // A chapter P4b has not touched yet has no stored source record. The
+          // address space is still derivable from its text, and a card must be
+          // validatable before the reader opens the chapter in the new reader;
+          // the preview route builds the same record in memory.
+          let source = storedSource
+          if (source === null) {
+            const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+            source = prepared.ok === true ? prepared.source : null
+          }
+          const card = record.card !== null && typeof record.card === 'object' ? record.card : null
+          const knownAddresses = (Array.isArray(notebook.cards) ? notebook.cards : [])
+            .map(item => (item !== null && typeof item === 'object' ? item.address : ''))
+            .filter(item => typeof item === 'string' && item !== '')
+          const patch = validateNotePatch({
+            address: record.address ?? (card === null ? '' : card.address),
+            block: record.block,
+            blocks: Array.isArray(record.blocks) ? record.blocks : (card === null ? undefined : card.blocks),
+          }, source, { knownAddresses })
+          if (patch.ok !== true) {
+            fail(response, 400, 'bad-card', describeNoteCardErrors(patch.errors))
+            return
+          }
+          const now = Date.now()
+          let next = notebook
+          if (action === 'add-block') {
+            // Inserting into a card needs that card: an address only in the
+            // source is what kind `upsert` is for (the client asks exactly that).
+            if (cardOf(next, patch.address) === null) {
+              fail(response, 400, 'no-card', '这张卡还没有收入笔记，先用 upsert 建卡')
+              return
+            }
+            for (const block of patch.blocks) next = addBlock(next, patch.address, block, now)
+          } else {
+            const meta = buildNoteIndex(source).byAddress.get(patch.address)
+            const existing = cardOf(next, patch.address)
+            const kind = meta === undefined || meta === null
+              ? (existing === null ? '' : existing.kind)
+              : meta.kind
+            if (kind === '') {
+              fail(response, 400, 'bad-card', '这个地址在 source 里没有卡片类型')
+              return
+            }
+            next = upsertCard(next, {
+              address: patch.address,
+              kind,
+              ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
+              blocks: patch.blocks,
+            }, now)
+          }
+          sendJson(response, 200, {
+            ok: true,
+            notebook: await writeNotebook(library, match.book.id, match.chapter.code, next),
+          })
+        } catch (error) {
+          fail(response, 400, 'notebook-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
       // 「生成本章笔记」后台任务. POST starts (or joins) one chapter's single-flight
       // generation; GET polls its state and, with `log=1`, the raw support log.
       // A missing prefix/source/OCR answers a 409 code the client can turn into
@@ -513,8 +619,13 @@ export function createNoteRoutes(context) {
         const body = await mutationBody(request, response, 64 * 1024)
         if (body === undefined) return
         const record = body !== null && typeof body === 'object' ? body : {}
-        if (record.kind !== 'generate') {
-          fail(response, 400, 'invalid-kind', '这个接口目前只支持生成本章笔记（kind:generate）')
+        const kind = record.kind === 'absorb' ? 'absorb' : (record.kind === 'generate' ? 'generate' : '')
+        if (kind === '') {
+          fail(response, 400, 'invalid-kind', '这个接口只支持生成本章笔记（kind:generate）或收入笔记（kind:absorb）')
+          return
+        }
+        if (kind === 'absorb' && (record.card === null || typeof record.card !== 'object' || Array.isArray(record.card))) {
+          fail(response, 400, 'bad-card', '缺少要收入的卡片（card）')
           return
         }
         const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
@@ -536,6 +647,7 @@ export function createNoteRoutes(context) {
         try {
           const library = await activeLibrary()
           const result = await startNoteTask({
+            kind,
             library,
             book: match.book.id,
             code: match.chapter.code,
@@ -543,6 +655,7 @@ export function createNoteRoutes(context) {
             bookTitle: String(match.book.title ?? ''),
             chapterTitle: String(match.chapter.title ?? ''),
             choice: record.choice !== null && typeof record.choice === 'object' ? record.choice : null,
+            card: kind === 'absorb' ? record.card : null,
             chapterPdf,
             pending,
             services,

@@ -31,6 +31,23 @@ import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
 import { chatMessageNodes } from './message.js'
+import {
+  absorbErrorText,
+  absorbTaskState,
+  addNotebookBlock,
+  cardHasAddress,
+  cardTokenEstimate,
+  extractCard,
+  fetchNotebook,
+  incomeLabelKey,
+  incomePhaseAfter,
+  incomeState,
+  nextAbsorbDelay,
+  qaCardOf,
+  readAbsorbTask,
+  startAbsorbTask,
+  stripCardFence,
+} from './card.js'
 
     /**
      * The text blocks of one message content.
@@ -893,22 +910,27 @@ import { chatMessageNodes } from './message.js'
      * would flicker half-typed Markdown), so a streaming row stays pre-wrapped
      * text; the final durable message, which replaces it, is the one rendered
      * rich. The KaTeX result is memoised per message.
+     *
+     * N3: the `pdfdesk-card` fence is a protocol block, never visible content.
+     * Both paths render the stripped text, and a live row's unclosed fence is
+     * cut at its opener, so a half-written JSON never paints.
      * @param {{ text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string }} props - one message's body.
      * @returns {import('react').ReactElement} the body.
      */
     function ChatMessageBody(props) {
       const text = typeof props.text === 'string' ? props.text : ''
       const rich = props.streaming !== true
+      const visible = useMemo(() => stripCardFence(text), [text])
       const nodes = useMemo(() => (rich
-        ? chatMessageNodes(text, {
+        ? chatMessageNodes(visible, {
           katex: props.katex,
           products: props.products,
           onOpenFile: props.onOpenFile,
           openLabel: props.openLabel,
         })
-        : []), [rich, text, props.katex, props.products, props.onOpenFile, props.openLabel])
+        : []), [rich, visible, props.katex, props.products, props.onOpenFile, props.openLabel])
       if (!rich) {
-        return h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, text)
+        return h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, visible)
       }
       return h('div', {
         style: {
@@ -1019,6 +1041,188 @@ import { chatMessageNodes } from './message.js'
       return h('li', { 'data-pending': 'true', 'data-role': 'assistant' },
         h(ChatBubble, { role: 'assistant', mode: props.mode },
           h('span', null, format('chatGeneratingElapsed', { seconds }))))
+    }
+
+    /* ------------------------------------------------ income (N3) -- */
+    // The 「收入笔记」 row under one settled answer. It is the only path from the
+    // chat into the chapter notebook, and every phase is local: the only durable
+    // record is the notebook on disk. Hidden unless the chapter has notes and
+    // the message carries a usable card (an older answer has none).
+    const INCOME_ROW_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
+      gap: '6px',
+      paddingLeft: '47px',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
+    }
+    const INCOME_ASK_STYLE = { ...MUTED_STYLE, lineHeight: 1.5, overflowWrap: 'anywhere' }
+    const INCOME_ACTIONS_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }
+
+    /**
+     * The income row of one answer.
+     *
+     * The click first re-reads the notebook (the Host is the authority): an
+     * existing card at the address is a direct `add-block` insert, a missing one
+     * shows the paid-turn question with the coarse token estimate. 「收入」 starts
+     * one absorb task and polls it at 1 s until done/failed; 「暂不」 writes
+     * nothing. A done/working row is disabled, an error row may retry.
+     * @param {{ bookId: string, code: string, card: object, notebook: object, onRefresh?: Function }} props - the answer's card and the chapter's notebook.
+     * @returns {import('react').ReactElement | null} the row, or null when it must not show.
+     */
+    function ChatIncome(props) {
+      const card = props.card !== null && props.card !== undefined && typeof props.card === 'object' ? props.card : null
+      const qa = qaCardOf(card)
+      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+      const code = typeof props.code === 'string' ? props.code : ''
+      const notebook = props.notebook !== null && props.notebook !== undefined && typeof props.notebook === 'object'
+        ? props.notebook
+        : null
+      const [phase, setPhase] = useState('idle')
+      const [tokens, setTokens] = useState(0)
+      const [taskId, setTaskId] = useState('')
+      const [error, setError] = useState('')
+      const alive = useRef(true)
+
+      useEffect(() => {
+        alive.current = true
+        return () => { alive.current = false }
+      }, [])
+
+      const refresh = payload => {
+        if (typeof props.onRefresh === 'function') props.onRefresh(payload)
+      }
+
+      // One absorb task, polled at 1 s. done/failed stops the loop; the timer
+      // belongs to this effect and is cleared on unmount/chapter switch.
+      useEffect(() => {
+        if (taskId === '') return undefined
+        let stopped = false
+        let timer = null
+        const finish = (ok, task) => {
+          stopped = true
+          if (!alive.current) return
+          if (ok === true) {
+            setPhase(incomePhaseAfter('working', 'ok', true))
+            refresh()
+            return
+          }
+          setError(absorbErrorText(task))
+          setPhase(incomePhaseAfter('working', 'fail', false))
+        }
+        const poll = () => {
+          readAbsorbTask(taskId).then(task => {
+            if (stopped || !alive.current) return
+            const delay = nextAbsorbDelay(task)
+            if (delay === 0) {
+              finish(absorbTaskState(task) === 'done', task)
+              return
+            }
+            timer = setTimeout(poll, delay)
+          }).catch(reason => {
+            if (stopped || !alive.current) return
+            stopped = true
+            setError(errorTextOf(reason))
+            setPhase(incomePhaseAfter('working', 'fail', false))
+          })
+        }
+        timer = setTimeout(poll, nextAbsorbDelay(null))
+        return () => {
+          stopped = true
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [taskId])
+
+      /** Re-read the notebook, then insert directly or ask about the paid turn. */
+      const begin = async () => {
+        if (qa === null || phase === 'working' || phase === 'done' || bookId === '' || code === '') return
+        setError('')
+        let current = null
+        try {
+          current = await fetchNotebook(bookId, code)
+        } catch (reason) {
+          if (alive.current) {
+            setError(errorTextOf(reason))
+            setPhase(incomePhaseAfter(phase, 'fail', false))
+          }
+          return
+        }
+        if (!alive.current) return
+        refresh(current)
+        if (cardHasAddress(current, qa.address)) {
+          setPhase(incomePhaseAfter(phase, 'click', true))
+          try {
+            const stored = await addNotebookBlock(bookId, code, qa.address, qa.block)
+            if (!alive.current) return
+            refresh(stored)
+            setPhase(incomePhaseAfter('working', 'ok', true))
+          } catch (reason) {
+            if (!alive.current) return
+            setError(errorTextOf(reason))
+            setPhase(incomePhaseAfter('working', 'fail', false))
+          }
+          return
+        }
+        setTokens(cardTokenEstimate(card, current))
+        setPhase(incomePhaseAfter(phase, 'click', false))
+      }
+
+      /** The paid turn the reader confirmed. */
+      const confirmYes = async () => {
+        if (qa === null || phase !== 'asking') return
+        setError('')
+        setPhase(incomePhaseAfter(phase, 'yes', false))
+        try {
+          const started = await startAbsorbTask(bookId, code, card)
+          if (!alive.current) return
+          setTaskId(started.taskId)
+        } catch (reason) {
+          if (!alive.current) return
+          setError(errorTextOf(reason))
+          setPhase(incomePhaseAfter('working', 'fail', false))
+        }
+      }
+
+      /** 「暂不」: no request at all. */
+      const confirmNo = () => {
+        setError('')
+        setPhase(incomePhaseAfter(phase, 'no', false))
+      }
+
+      const state = incomeState({ notebook, hasCard: qa !== null, phase })
+      if (state === 'hidden') return null
+      const disabled = state === 'working' || state === 'done'
+      const label = format(incomeLabelKey(state))
+      const problem = state === 'error' && error !== ''
+        ? h('span', { style: ERROR_STYLE, role: 'status' }, format('chatIncomeFailed', { message: error }))
+        : null
+      if (state === 'asking') {
+        return h('div', { className: 'md-chat-income', 'data-income': state, style: INCOME_ROW_STYLE },
+          h('div', { style: INCOME_ASK_STYLE }, format('chatIncomeAsk', { tokens })),
+          h('div', { style: INCOME_ACTIONS_STYLE },
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small',
+              onClick: () => { void confirmYes() },
+            }, format('chatIncomeYes')),
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost',
+              onClick: confirmNo,
+            }, format('chatIncomeNo'))))
+      }
+      return h('div', { className: 'md-chat-income', 'data-income': state, style: INCOME_ROW_STYLE },
+        h('div', { style: INCOME_ACTIONS_STYLE },
+          h('button', {
+            type: 'button',
+            className: 'md-btn md-btn-small md-btn-ghost',
+            title: label,
+            'aria-label': label,
+            disabled,
+            onClick: () => { void begin() },
+          }, label),
+          problem))
     }
 
     /**
@@ -1278,6 +1482,11 @@ import { chatMessageNodes } from './message.js'
       // stylesheet/script twice. Until it lands (or if it fails), formulas stay
       // their source text.
       const [katex, setKatex] = useState(null)
+      // N3: the chapter's notebook, as the 「收入笔记」 row needs it. `null` means
+      // "the probe has not answered yet" (the row hides); a failed read is the
+      // empty notebook, never an error banner. Nothing here is persisted.
+      const [notebook, setNotebook] = useState(null)
+      const [notebookRevision, setNotebookRevision] = useState(0)
       const [face, setFace] = useState(null)
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
@@ -1421,6 +1630,57 @@ import { chatMessageNodes } from './message.js'
       useEffect(() => {
         if (typeof props.loadArtifacts === 'function') props.loadArtifacts(chatChapter.bookId, chatChapter.code)
       }, [chatChapter.bookId, chatChapter.code, props.loadArtifacts])
+
+      // N3: read the chapter's notebook so an answer can show 收入笔记. The probe
+      // re-runs on a chapter change and on a refresh (a card was inserted or
+      // absorbed, or a new answer landed). A failed read behaves as an empty
+      // notebook: the row simply hides.
+      const notebookKeyRef = useRef('')
+      const refreshNotebook = useCallback(payload => {
+        if (payload !== null && payload !== undefined && typeof payload === 'object' && Array.isArray(payload.cards)) {
+          setNotebook(payload)
+          return
+        }
+        setNotebookRevision(value => value + 1)
+      }, [])
+      useEffect(() => {
+        const chapterKey = `${chatChapter.bookId}|${chatChapter.code}`
+        const changed = notebookKeyRef.current !== chapterKey
+        notebookKeyRef.current = chapterKey
+        let alive = true
+        if (changed) setNotebook(null)
+        fetchNotebook(chatChapter.bookId, chatChapter.code).then(next => {
+          if (alive) setNotebook(next)
+        }).catch(() => {
+          if (alive) {
+            setNotebook({
+              book: chatChapter.bookId,
+              code: chatChapter.code,
+              cards: [],
+            })
+          }
+        })
+        return () => { alive = false }
+      }, [chatKey, notebookRevision, chatChapter.bookId, chatChapter.code])
+
+      // A settled answer may be the first one after the notebook appeared, so
+      // every new answer refreshes the probe once (the new row needs to know).
+      const lastAnswerKey = useMemo(() => {
+        for (let index = view.messages.length - 1; index >= 0; index -= 1) {
+          const message = view.messages[index]
+          if (message !== null && typeof message === 'object'
+            && message.role === 'assistant' && message.streaming !== true) {
+            return String(message.key ?? '')
+          }
+        }
+        return ''
+      }, [view.messages])
+      const lastAnswerRef = useRef('')
+      useEffect(() => {
+        if (lastAnswerKey === '' || lastAnswerRef.current === lastAnswerKey) return
+        lastAnswerRef.current = lastAnswerKey
+        setNotebookRevision(value => value + 1)
+      }, [lastAnswerKey])
 
       // C4: the session panel's context column. One bounded, one-shot read of
       // the conversation chapter's rows when the panel opens; results land in a
@@ -1732,10 +1992,11 @@ import { chatMessageNodes } from './message.js'
 
       // B: only a settled message with a formula needs KaTeX. Streaming rows
       // stay plain text, so a live answer never asks for the loader; the final
-      // durable message (which replaces it) does, once.
+      // durable message (which replaces it) does, once. The N3 card fence is a
+      // protocol block, so its JSON never counts as a formula source.
       const wantsMath = useMemo(
         () => view.messages.some(message => message.streaming !== true
-          && typeof message.text === 'string' && message.text.includes('$')),
+          && typeof message.text === 'string' && stripCardFence(message.text).includes('$')),
         [view.messages],
       )
       useEffect(() => {
@@ -1956,6 +2217,19 @@ import { chatMessageNodes } from './message.js'
         ? h(ChatPendingBubble, { seconds: pendingElapsed, mode: activeSlot })
         : null
 
+      // N3: the parsed card of every settled assistant answer, by message key.
+      // Memoised so typing a draft does not re-parse every answer's fence.
+      const answerCards = useMemo(() => {
+        const found = new Map()
+        for (const message of view.messages) {
+          if (message === null || typeof message !== 'object') continue
+          if (message.role !== 'assistant' || message.streaming === true) continue
+          const parsed = extractCard(message.text)
+          if (parsed !== null && parsed.card !== null) found.set(String(message.key), parsed.card)
+        }
+        return found
+      }, [view.messages])
+
       const messageList = h('ul', {
         style: LIST_STYLE,
         ref: listRef,
@@ -1964,20 +2238,33 @@ import { chatMessageNodes } from './message.js'
         prefixMessage,
         view.messages.length === 0 && pendingMessage === null
           ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
-          : view.messages.map(message => h('li', {
-            key: message.key,
-            'data-role': message.role,
-          },
-            h(ChatBubble, {
-              role: message.role,
-              mode: activeSlot,
-              text: message.text,
-              streaming: message.streaming,
-              katex,
-              products,
-              onOpenFile: openChatProduct,
-              openLabel: format('artifactOpen'),
-            }))),
+          : view.messages.map(message => {
+            const card = answerCards.get(String(message.key)) ?? null
+            return h('li', {
+              key: message.key,
+              'data-role': message.role,
+            },
+              h(ChatBubble, {
+                role: message.role,
+                mode: activeSlot,
+                text: message.text,
+                streaming: message.streaming,
+                katex,
+                products,
+                onOpenFile: openChatProduct,
+                openLabel: format('artifactOpen'),
+              }),
+              card === null || notebook === null
+                ? null
+                : h(ChatIncome, {
+                  key: `income:${scrollKey}`,
+                  bookId: chatChapter.bookId,
+                  code: chatChapter.code,
+                  card,
+                  notebook,
+                  onRefresh: refreshNotebook,
+                }))
+          }),
         pendingMessage)
 
       // boss 2026-12-11 08:2x: the messages are one bordered region above the
@@ -2238,6 +2525,8 @@ export {
   chatPendingSeconds,
   ChatAvatar,
   ChatBubble,
+  ChatMessageBody,
   ChatPendingBubble,
+  ChatIncome,
   ChatPane,
 }

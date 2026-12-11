@@ -1,5 +1,5 @@
 /**
- * The 「生成本章笔记」 background task.
+ * The 「生成本章笔记」 background task, and N3's 「收入笔记」 absorb task.
  *
  * One request asks the model to turn a whole chapter into notebook cards. The
  * model runs in a hidden `guide` branch (the same fresh, section-only branch the
@@ -13,6 +13,15 @@
  *   - the progressive preview cards a polling client reads while the turn runs;
  *   - the all-or-nothing merge into the chapter's notebook (one `writeNotebook`);
  *   - the support log (`note-log.js`) with the raw prompt, raw answer and error.
+ *
+ * N3 adds `kind: 'absorb'`: one answer card plus the current notebook projection
+ * go into one short note turn, which must answer with one card at the same
+ * address (qa blocks). It shares the branch/prompt/timeout/log scaffolding, is
+ * serialized with a generation of the same chapter (a live task means 409
+ * `busy`), and writes at most one `upsertCard` + `writeNotebook` — a failed
+ * absorb writes nothing. The branch used is still the hidden section branch:
+ * reusing the reader's 导读 conversation would inject a hidden task turn into
+ * it, and the N2 branch is archived by the time a card is absorbed.
  *
  * The registry is process memory only: a Host restart loses every task, and the
  * client's 404 means 「重新生成」, never a half-written notebook. The notebook is
@@ -29,8 +38,9 @@ import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } fro
 import { buildSourceRecord } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
 import { chapterTextPath, textQualityOf } from './chapter-text.js'
-import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards } from './note-cards.js'
+import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards, validateNotePatch } from './note-cards.js'
 import { writeNoteLog } from './note-log.js'
+import { projectNoteMarkdown } from './note-projection.js'
 import { ocrPaths } from './ocr.js'
 import { cardOf, readNotebook, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
@@ -52,6 +62,9 @@ export const NOTE_ADDRESS_LINES = 4000
 
 /** Characters of the address index sent to the model. */
 export const NOTE_ADDRESS_CHARS = 240_000
+
+/** Characters of the current notebook projection one absorb prompt carries. */
+export const NOTE_ABSORB_NOTEBOOK_CHARS = 60_000
 
 /** Longest raw prompt kept in the support log. */
 const NOTE_LOG_PROMPT_CHARS = 2 * 1024 * 1024
@@ -270,8 +283,12 @@ async function ensureTaskSource(input) {
  * anything: the stored record when present, otherwise the same record built in
  * memory from the existing text. 「只渲不写」 must stay true even when P4b has
  * not run yet.
+ *
+ * N3's absorb task reuses this: it needs the same address space and the same
+ * chosen text, and the extra `chosen` return value saves it a second read of
+ * the chapter/OCR files. Existing callers ignore it.
  * @param {{ library: object, book: string, code: string }} input - the chapter.
- * @returns {Promise<{ ok: true, source: object } | { ok: false, status: number, code: string, message: string }>} the source or the refusal.
+ * @returns {Promise<{ ok: true, source: object, chosen: object } | { ok: false, status: number, code: string, message: string }>} the source or the refusal.
  */
 export async function readNotePreviewSource(input) {
   const { library, book, code } = input
@@ -299,7 +316,7 @@ export async function readNotePreviewSource(input) {
   if (buildNoteIndex(source).byAddress.size === 0) {
     return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能生成或预览笔记卡片')
   }
-  return { ok: true, source }
+  return { ok: true, source, chosen }
 }
 
 /**
@@ -374,6 +391,43 @@ export function noteTaskPrompt(input) {
     ...lines,
   ]
   return { prompt: head.join('\n'), addresses: index.byAddress.size, listed: lines.length }
+}
+
+/**
+ * The user turn that asks for one answer card to be absorbed into the notebook.
+ *
+ * The answer card and the current notebook projection are the whole input: one
+ * short note turn, no chapter text in the prompt (the hidden section already
+ * carries it). The model must answer with one card at the requested address,
+ * using qa blocks only.
+ * @param {{ address: string, card: object, notebookMarkdown: string, bookTitle?: string, chapterTitle?: string }} input - the card and the notebook.
+ * @returns {{ prompt: string, truncated: boolean }} the prompt and whether the notebook projection was cut.
+ */
+export function absorbTaskPrompt(input) {
+  const address = typeof input.address === 'string' ? input.address : ''
+  const card = input.card !== null && typeof input.card === 'object' ? input.card : { address, blocks: [] }
+  const rawNotebook = typeof input.notebookMarkdown === 'string' ? input.notebookMarkdown.trim() : ''
+  const truncated = rawNotebook.length > NOTE_ABSORB_NOTEBOOK_CHARS
+  const notebook = rawNotebook === ''
+    ? '（这一章还没有其它笔记）'
+    : rawNotebook.slice(0, NOTE_ABSORB_NOTEBOOK_CHARS)
+  const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
+  const head = [
+    '你在把一张答疑卡收入本章的笔记。只输出一张卡的 JSON（一行），不要解释，不要 Markdown 围栏，不要写文件。',
+    '格式：{"address":"…","blocks":[…]}; address 必须原样使用下面给定的地址。',
+    '只输出 qa 块（最多 2 块），fields 只用 position（题目/位置）、stuck（卡住的地方）、answer（答案要点）、check（自检或边界）。',
+    '内容只来自下面的答疑卡：只做整理，不要新增事实、不要抄整章、不要重复已有的同地址 qa 块。',
+    '',
+    `地址：${address}`,
+    `本章：${title === '' ? String(card.address ?? '') : title}`,
+    '',
+    '答疑卡（JSON）：',
+    JSON.stringify(card),
+    '',
+    `本章笔记（Markdown，只用于判断已有内容，不要重写它${truncated ? '；已截断' : ''}）：`,
+    notebook,
+  ]
+  return { prompt: head.join('\n'), truncated }
 }
 
 /**
@@ -596,17 +650,18 @@ function capLogText(value, limit) {
  * Write the task's support log. A log failure must never change the task's
  * outcome: the notebook was already written (or refused) by then.
  * @param {object} task - the task.
- * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean }} facts - the outcome.
+ * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null }} facts - the outcome.
  * @returns {Promise<void>}
  */
 async function writeTaskLog(task, facts) {
   const prompt = capLogText(task.prompt, NOTE_LOG_PROMPT_CHARS)
   const output = capLogText(facts.output, NOTE_LOG_OUTPUT_CHARS)
+  const kind = task.kind === 'absorb' ? 'absorb' : 'generate'
   try {
     await writeNoteLog(task.config.dataDir, task.id, {
       format: 1,
       taskId: task.id,
-      kind: 'generate',
+      kind,
       book: task.book,
       code: task.code,
       state: task.state,
@@ -624,6 +679,7 @@ async function writeTaskLog(task, facts) {
       truncated: task.truncated === true,
       archived: facts.archived === true,
       error: task.error ?? null,
+      ...(kind === 'absorb' ? { address: task.address ?? '', card: facts.card ?? null } : {}),
       cards: {
         parsed: facts.parsed !== null && Array.isArray(facts.parsed.cards) ? facts.parsed.cards.length : 0,
         accepted: facts.accepted,
@@ -836,13 +892,230 @@ async function runTask(task) {
 }
 
 /**
+ * A value-level signature of one block, ignoring the Host-owned `id`,
+ * `createdAt` and `source`. Absorb uses it to skip a block the card already
+ * carries (a retry must not append the same qa exchange twice).
+ * @param {unknown} block - a stored or incoming block.
+ * @returns {string} a stable signature ('' for garbage).
+ */
+function blockSignature(block) {
+  if (!isRecord(block)) return ''
+  return JSON.stringify({
+    type: typeof block.type === 'string' ? block.type : '',
+    text: typeof block.text === 'string' ? block.text : '',
+    fields: isRecord(block.fields) ? block.fields : {},
+  })
+}
+
+/**
+ * Run one absorb task to completion.
+ *
+ * Same scaffolding as {@link runTask}: one hidden fresh section branch, one
+ * followup, a wall-clock timeout, a support log and an archived branch. The
+ * differences are the input (one answer card plus the notebook projection) and
+ * the output contract: one card at the requested address, qa blocks only,
+ * validated with `validateNotePatch`, and at most one `upsertCard` +
+ * `writeNotebook`. Every failure path leaves the notebook untouched.
+ * @param {object} task - the registered absorb task.
+ * @returns {Promise<void>}
+ */
+async function runAbsorbTask(task) {
+  const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  let sessionId = ''
+  let createdSessionId = ''
+  let agent = null
+  let boundPending = false
+  let output = ''
+  let parsed = null
+  let accepted = 0
+  let written = 0
+  let archived = false
+  let events = []
+  let writtenBlocks = []
+  try {
+    const currentManifest = await readChapterSessions(library.libraryDir, book, code)
+    const branch = await withTimeout(ensureBranchSession({
+      agents: services.agents,
+      sessionQuery: services.query,
+      presets: services.presets,
+      workspace: services.workspace,
+      libraryDir: library.libraryDir,
+      book,
+      code,
+      cwd: config.dataDir,
+      manifest: currentManifest ?? task.manifest,
+      mode: 'guide',
+      brief: '',
+      fresh: true,
+      section: true,
+      chapterText: chosen.scan ? '' : chapterText,
+      scan: chosen.scan,
+      scanMap: chosen.scan ? scanMap : '',
+      agentOptions: task.model,
+      newId: () => {
+        createdSessionId = `session-${randomUUID()}`
+        task.sessionId = createdSessionId
+        return createdSessionId
+      },
+    }), NOTE_TASK_SETUP_TIMEOUT_MS, () => {}, '任务会话启动超时，请重试')
+    sessionId = branch.sessionId
+    createdSessionId = sessionId
+    task.sessionId = sessionId
+    if (branch.briefApplied !== true) {
+      throw taskFailure('section-failed', '章节全文没有注入任务会话，请重试')
+    }
+    agent = typeof services.agents.get === 'function' ? services.agents.get(sessionId) : null
+    if (agent === null || agent === undefined) {
+      throw taskFailure('session-unavailable', '任务会话没有启动')
+    }
+    if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
+      throw taskFailure('session-unavailable', '任务会话缺少 followup/whenIdle')
+    }
+    if (task.pending !== null && typeof task.pending.put === 'function') {
+      try {
+        await task.pending.put(sessionId, {
+          title: `[${book} ${code}] 收入笔记`.slice(0, 200),
+          bookId: book,
+          code,
+          mode: 'guide',
+        })
+        boundPending = true
+      } catch {
+        // The prompt carries the card itself; a scan chapter's page reads would
+        // fail without the intent, and the model reports that in its turn.
+      }
+    }
+    task.state = 'running'
+    const built = absorbTaskPrompt({
+      address: task.address,
+      card: task.card,
+      notebookMarkdown: task.notebookMarkdown,
+      bookTitle,
+      chapterTitle,
+    })
+    task.prompt = built.prompt
+    task.truncated = built.truncated === true
+    task.section = {
+      kind: chosen.scan ? 'scan-map' : 'chapter-text',
+      chars: chosen.scan ? scanMap.length : chapterText.length,
+    }
+    agent.followup({
+      role: 'user',
+      id: `pdfdesk-${randomUUID()}`,
+      content: [{ type: 'text', text: built.prompt }],
+      source: { kind: 'user' },
+    })
+    await withTimeout(agent.whenIdle(), NOTE_TASK_TIMEOUT_MS, () => {
+      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
+    })
+    try {
+      events = await readSessionEvents(services.query, sessionId)
+    } catch (error) {
+      throw taskFailure('session-log-failed', `读不到任务会话日志：${messageOf(error)}`)
+    }
+    output = finalAssistantText(events)
+    task.output = output
+    task.usage = sumSessionUsage(events)
+    const turnFailure = turnFailureOf(events)
+    if (turnFailure !== '') throw taskFailure('turn-failed', turnFailure)
+    if (output === '') throw taskFailure('empty-output', '模型没有输出任何笔记卡片')
+    parsed = parseNoteJsonl(output)
+    if (parsed.truncated) throw taskFailure('truncated', '模型输出被截断，最后一行 JSON 不完整')
+    if (parsed.errors.length > 0) throw taskFailure('bad-jsonl', describeNoteCardErrors(parsed.errors))
+    if (parsed.cards.length === 0) throw taskFailure('no-cards', '模型没有输出任何笔记卡片')
+
+    // One write at the end: merge the validated blocks into the one card the
+    // request named, skipping blocks it already carries.
+    const notebook = await readNotebook(library, book, code)
+    const existing = cardOf(notebook, task.address)
+    const existingSignatures = new Set(
+      (existing === null || !Array.isArray(existing.blocks) ? [] : existing.blocks).map(blockSignature),
+    )
+    const knownAddresses = (Array.isArray(notebook.cards) ? notebook.cards : [])
+      .map(item => (isRecord(item) ? item.address : ''))
+      .filter(item => typeof item === 'string' && item !== '')
+    const collected = []
+    for (const parsedCard of parsed.cards) {
+      const address = isRecord(parsedCard) ? parsedCard.address : ''
+      if (address !== task.address) {
+        throw taskFailure('bad-cards', `模型写了别的地址：${String(address ?? '')}`)
+      }
+      const verdict = validateNotePatch({ address, blocks: parsedCard.blocks }, task.source, { knownAddresses })
+      if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
+      accepted += verdict.blocks.length
+      for (const block of verdict.blocks) {
+        const signature = blockSignature(block)
+        if (existingSignatures.has(signature)) continue
+        if (collected.some(item => blockSignature(item) === signature)) continue
+        collected.push(block)
+      }
+    }
+    if (accepted === 0) throw taskFailure('no-cards', '收入笔记没有输出可用的 qa 块')
+    const meta = buildNoteIndex(task.source).byAddress.get(task.address)
+    const kind = meta === undefined || meta === null
+      ? (existing === null ? '' : existing.kind)
+      : meta.kind
+    if (kind === '') throw taskFailure('bad-cards', '这个地址在 source 里没有卡片类型')
+    if (collected.length > 0) {
+      const now = Date.now()
+      const next = upsertCard(notebook, {
+        address: task.address,
+        kind,
+        ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
+        blocks: collected,
+      }, now)
+      await writeNotebook(library, book, code, next)
+      written = collected.length
+      writtenBlocks = collected
+    }
+    task.cards = [{ address: task.address, blocks: writtenBlocks }]
+    task.endedAt = Date.now()
+    task.state = 'done'
+  } catch (error) {
+    task.state = 'failed'
+    task.endedAt = Date.now()
+    task.error = {
+      code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
+      message: messageOf(error),
+    }
+    if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
+  } finally {
+    if (boundPending && task.pending !== null && typeof task.pending.remove === 'function') {
+      try {
+        await task.pending.remove(sessionId)
+      } catch {
+        // A stale pending record is harmless; the archived session is ignored by
+        // the chapter rows and a retry overwrites the entry.
+      }
+    }
+    archived = await archiveTaskSession(services.workspace, sessionId !== '' ? sessionId : createdSessionId)
+    await writeTaskLog(task, {
+      output: typeof task.output === 'string' && task.output !== '' ? task.output : output,
+      parsed,
+      accepted,
+      written,
+      archived,
+      card: { address: task.address, blocks: writtenBlocks.length },
+    })
+    const key = noteTaskKey(library, book, code)
+    if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    const prune = setTimeout(() => {
+      tasks.delete(task.id)
+      if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    }, NOTE_TASK_TTL_MS)
+    if (typeof prune.unref === 'function') prune.unref()
+  }
+}
+
+/**
  * The public shape of one task.
  * @param {object} task - the registered task.
- * @returns {object} `{ id, book, code, state, cards?, error?, truncated?, usage?, startedAt, endedAt? }`.
+ * @returns {object} `{ id, kind, book, code, state, cards?, error?, truncated?, usage?, startedAt, endedAt? }`.
  */
 function publicTask(task) {
   const value = {
     id: task.id,
+    kind: task.kind === 'absorb' ? 'absorb' : 'generate',
     book: task.book,
     code: task.code,
     state: task.state,
@@ -879,14 +1152,44 @@ export function resetNoteTasks() {
 }
 
 /**
- * Start one generation task, or return the chapter's live one.
+ * The live task of one chapter, when it should answer this start.
+ *
+ * generate + generate keeps N2's single-flight (the second POST gets the same
+ * `taskId`). Every other combination (absorb while anything runs, generate while
+ * an absorb runs, absorb + absorb) is refused with 409 `busy`: an absorb turn
+ * rewrites one card while a generation rewrites the whole notebook, so the two
+ * must not interleave.
+ * @param {object | null | undefined} library - the active library.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {'generate' | 'absorb'} kind - the incoming kind.
+ * @returns {{ taskId: string } | { refusal: object } | null} the live task, a refusal, or null.
+ */
+function liveStartOf(library, book, code, kind) {
+  const key = noteTaskKey(library, book, code)
+  const live = activeTasks.get(key)
+  if (live === undefined) return null
+  const task = tasks.get(live)
+  if (task === undefined || (task.state !== 'waiting' && task.state !== 'running')) {
+    activeTasks.delete(key)
+    return null
+  }
+  if (kind === 'generate' && task.kind !== 'absorb') return { taskId: live }
+  return { refusal: refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试') }
+}
+
+/**
+ * Start one note task, or return the chapter's live one.
  *
  * The preflight is synchronous with respect to a chapter: a second POST while
  * the first is still checking preconditions shares its promise, and a POST for
- * a chapter that already waits/runs gets the same `taskId` back (single-flight).
+ * a chapter that already waits/runs gets the same `taskId` back (single-flight)
+ * for a generation. An absorb start is refused with 409 `busy` while anything
+ * of the chapter runs (see {@link liveStartOf}).
  * @param {{
- *   library: object, book: string, code: string, chapter: object,
+ *   kind?: 'generate' | 'absorb', library: object, book: string, code: string, chapter: object,
  *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
+ *   card?: object | null,
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
  *   services: { agents: object, query: object, workspace?: object, presets?: object, agentOptions?: Function },
@@ -897,26 +1200,27 @@ export function resetNoteTasks() {
 export async function startNoteTask(input) {
   const book = typeof input.book === 'string' ? input.book : ''
   const code = typeof input.code === 'string' ? input.code : ''
+  const kind = input.kind === 'absorb' ? 'absorb' : 'generate'
   const pending = input.pending !== null && input.pending !== undefined && typeof input.pending === 'object' ? input.pending : null
-  const key = noteTaskKey(input.library, book, code)
-  const live = activeTasks.get(key)
-  if (live !== undefined) {
-    const task = tasks.get(live)
-    if (task !== undefined && (task.state === 'waiting' || task.state === 'running')) {
-      return { ok: true, taskId: live }
-    }
-    activeTasks.delete(key)
+  const live = liveStartOf(input.library, book, code, kind)
+  if (live !== null) {
+    if (live.taskId !== undefined) return { ok: true, taskId: live.taskId }
+    return live.refusal
   }
-  const starting = startingTasks.get(key)
+  const chapterKey = noteTaskKey(input.library, book, code)
+  const startingKey = `${chapterKey}|${kind}`
+  const starting = startingTasks.get(startingKey)
   if (starting !== undefined) return starting
   const promise = (async () => {
     try {
-      return await beginNoteTask({ ...input, pending })
+      return kind === 'absorb'
+        ? await beginAbsorbTask({ ...input, kind, pending })
+        : await beginNoteTask({ ...input, kind, pending })
     } finally {
-      startingTasks.delete(key)
+      startingTasks.delete(startingKey)
     }
   })()
-  startingTasks.set(key, promise)
+  startingTasks.set(startingKey, promise)
   return promise
 }
 
@@ -1018,8 +1322,119 @@ async function beginNoteTask(input) {
     config,
     pending: input.pending ?? null,
   }
+  // A preflight yields to the event loop (file reads, source build), so a
+  // concurrent start of the other kind may have registered meanwhile. Re-check
+  // synchronously before registering: the check and the set cannot interleave.
+  const liveNow = liveStartOf(library, book, code, 'generate')
+  if (liveNow !== null) {
+    if (liveNow.taskId !== undefined) return { ok: true, taskId: liveNow.taskId }
+    return liveNow.refusal
+  }
   tasks.set(task.id, task)
   activeTasks.set(noteTaskKey(library, book, code), task.id)
   void runTask(task).catch(() => {})
+  return { ok: true, taskId: task.id }
+}
+
+/**
+ * The preflight and registration half of an absorb start.
+ *
+ * Absorb differs from a generation in what must exist before the turn: the
+ * chapter already has a notebook (an absorb inserts into it), and the answer
+ * card is validated against the chapter source before any model call. The
+ * branch is still the hidden fresh section branch, so a scan chapter needs the
+ * same usable map a generation needs.
+ * @param {object} input - the start request (`card` carries the answered card).
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
+ */
+async function beginAbsorbTask(input) {
+  const { library, book, code, services, config } = input
+  const requested = isRecord(input.card) ? input.card : null
+  if (requested === null) {
+    return refuse(400, 'bad-card', '缺少要收入的卡片')
+  }
+  // 1. The notebook is the target and must exist: an absorb is an insert, not a
+  //    generation. A chapter without notes is the client's 「先不显示」 case.
+  const notebook = await readNotebook(library, book, code)
+  const knownAddresses = (Array.isArray(notebook.cards) ? notebook.cards : [])
+    .map(item => (isRecord(item) ? item.address : ''))
+    .filter(item => typeof item === 'string' && item !== '')
+  if (notebook.cards.length === 0) {
+    return refuse(409, 'no-notebook', '这一章还没有笔记：先生成笔记，再收入答疑卡')
+  }
+  // 2. The address space, read-only (a preview never writes the source record).
+  const prepared = await readNotePreviewSource({ library, book, code })
+  if (prepared.ok !== true) return prepared
+  // 3. The answered card itself: one address, qa blocks only.
+  const verdict = validateNotePatch({ address: requested.address, blocks: requested.blocks }, prepared.source, { knownAddresses })
+  if (verdict.ok !== true) {
+    return refuse(400, 'bad-card', describeNoteCardErrors(verdict.errors))
+  }
+  // 4. The hidden branch still needs the chapter's base map; the section text
+  //    is read from the same chosen source the generation uses.
+  const manifest = await readChapterSessions(library.libraryDir, book, code)
+  if (manifest === null || !isRecord(manifest.base) || typeof manifest.base.id !== 'string' || manifest.base.id === '') {
+    return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再收入笔记')
+  }
+  const chosen = prepared.chosen
+  const scanMap = manifest.scan === true && typeof manifest.scanText === 'string' ? manifest.scanText : ''
+  if (chosen.scan && scanMap.trim() === '') {
+    return refuse(409, 'no-text', '扫描章还没有快速浏览地图：请先重建本章共享前缀，再收入笔记')
+  }
+  const chapterText = chosen.text
+  // 5. The model route.
+  let model = null
+  try {
+    model = typeof services.agentOptions === 'function' ? services.agentOptions(input.choice ?? null) : null
+  } catch (error) {
+    return refuse(503, 'no-model', `没有可用的默认模型：${messageOf(error)}`)
+  }
+  if (model === null || typeof model !== 'object'
+    || typeof model.provider !== 'string' || model.provider === ''
+    || typeof model.model !== 'string' || model.model === '') {
+    return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再收入笔记')
+  }
+  // 6. The current notebook as the model's context, rendered by the same
+  //    projection the saved page uses so the two can never disagree.
+  const notebookMarkdown = projectNoteMarkdown(notebook, prepared.source, { view: 'full' })
+  const task = {
+    id: `note-${randomUUID()}`,
+    kind: 'absorb',
+    book,
+    code,
+    address: verdict.address,
+    card: { address: verdict.address, blocks: verdict.blocks },
+    notebookMarkdown,
+    state: 'waiting',
+    startedAt: Date.now(),
+    endedAt: undefined,
+    cards: [],
+    cardsKey: '',
+    truncated: false,
+    usage: undefined,
+    error: null,
+    model,
+    prefix: { provider: chosen.provider, scan: chosen.scan === true, quality: chosen.quality },
+    section: null,
+    prompt: '',
+    output: '',
+    sessionId: '',
+    source: prepared.source,
+    manifest,
+    chosen,
+    scanMap,
+    chapterText,
+    bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
+    chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',
+    library,
+    services,
+    config,
+    pending: input.pending ?? null,
+  }
+  const liveNow = liveStartOf(library, book, code, 'absorb')
+  if (liveNow !== null) return liveNow.refusal ?? refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试')
+  tasks.set(task.id, task)
+  activeTasks.set(noteTaskKey(library, book, code), task.id)
+  void runAbsorbTask(task).catch(() => {})
   return { ok: true, taskId: task.id }
 }

@@ -402,9 +402,10 @@ async function readChapterNotebook(harness, code) {
 /* ------------------------------------------------------ route surface -- */
 {
   const harness = makeHarness()
-  ok('the notes domain gains the note-task, note-preview and note-html routes',
+  ok('the notes domain gains the notebook, note-task, note-preview and note-html routes',
     harness.noteRoute !== undefined && harness.previewRoute !== undefined
-    && harness.routes.length === 14, harness.routes.map(route => route.path))
+    && harness.routes.some(route => route.path === '/pdfdesk/notebook')
+    && harness.routes.length === 15, harness.routes.map(route => route.path))
   const put = await call(harness, harness.noteRoute, 'PUT', '/pdfdesk/note-task')
   ok('note-task refuses a PUT with 405 method-not-allowed',
     put.statusCode === 405 && put.json.ok === false && put.json.error.code === 'method-not-allowed', put.json)
@@ -414,7 +415,7 @@ async function readChapterNotebook(harness, code) {
   const unknownTask = await call(harness, harness.noteRoute, 'GET', '/pdfdesk/note-task?task=missing')
   ok('an unknown task is a 404 unknown-task',
     unknownTask.statusCode === 404 && unknownTask.json.error.code === 'unknown-task', unknownTask.json)
-  harness.state.body = { kind: 'absorb', book: 'book1', code: 'c01' }
+  harness.state.body = { kind: 'hide', book: 'book1', code: 'c01' }
   const wrongKind = await call(harness, harness.noteRoute, 'POST', '/pdfdesk/note-task')
   ok('an unknown kind is a 400 invalid-kind',
     wrongKind.statusCode === 400 && wrongKind.json.error.code === 'invalid-kind', wrongKind.json)

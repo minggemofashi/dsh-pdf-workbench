@@ -2531,6 +2531,16 @@
 - 风险/未覆盖：跨源 sandbox iframe 的 `contentWindow.print()` 未真机验证（失败显示 `printBlocked`，可后续加页内打印按钮/新窗口）；笔记缓存为内存、打开即清本章，打开期间不自动刷新；空态是 Host 固定中文；client.js 需重启生效；未做 N3/N5/N6。
 - **CHANGELOG 草稿**：阅读器顶栏的「查看笔记」可打开本章已生成的笔记，按「全程 / 精品」两种视图阅读并直接打印；全程保留你隐藏或删除的卡片并标注「已剪枝」，精品只显示保留内容；本章还没有笔记时显示空态。
 
+## T-20261211-23 · N3：答疑卡 `pdfdesk-card` + 「收入笔记中」（直插/吸收）
+
+- 用户可感知：每次答疑回答下方出现「收入笔记」；本章已有该地址卡片时**直接插入**（不耗模型）；没有时先问「会调用一次笔记会话，约 N tokens」/「暂不」，确认后后台吸收并刷新；AI 回答不再显示 `pdfdesk-card` 协议围栏；旧回答无围栏则无按钮。
+- 入口：新增 `src/client/features/chat/card.js`（`extractCard`/`stripCardFence`/`qaCardOf`/`cardTokenEstimate`/`cardHasAddress`/`incomeState`/`notebookQuery`/`addBlockBody`/`absorbBody`/`fetchNotebook`/`addNotebookBlock`/`startAbsorbTask`/`readAbsorbTask`/`absorbTaskState`/`nextAbsorbDelay`）；`chat/pane.js` 的 `ChatMessageBody` 先剥围栏再渲染、assistant 气泡下挂 `ChatIncome`；`shared/locale.js` +7 键 ×2 与 `qaContract` 值追加围栏段；`src/host/routes/notes.js` 新增 GET/POST `/pdfdesk/notebook`（仅 add-block/upsert，qa 字段白名单，地址须在 source 或已有卡）；`src/host/note-task.js` 新增 `kind:'absorb'`（fresh 隐藏 section 分支、卡片+当前投影、`validateNotePatch`、单次写入、失败零写入、日志）；`src/host/note-cards.js` 新增 `QA_FIELD_KEYS`/`validateNotePatch`（N2 `validateNoteCards` 仍拒 qa）。
+- 行为：收入按钮显示 = 有笔记（notebook `cards.length>0`）且解析到卡片；直插 POST notebook；缺板块询问含 token 估算 `max(10, round((card+notebook 字符)/20)*10)`；「是」起 absorb 任务、1s 轮询、done 刷新、failed 停；「暂不」零请求；全程不写 localStorage。跨 kind 同章串行（generate 与 absorb 冲突 409 `busy`；generate+generate 复用 taskId）。
+- 契约：+1 路由（`/pdfdesk/notebook`，routes 119→120）、endpoints 98→99、locale zh **1574** / en **1572**（各 +7）；note-task 增加 `kind:'absorb'`（原 generate 形状不变）；notebook 磁盘 schema 未变。
+- 验证：`chat-card` **131**、`note-absorb` **56**、`chat-pane` 318（未改）、`note-task` 61、`note-html` 33、`notebook` 138、`stores` 127、`chat-message` 68、`chat-chrome` 59、`hook-bindings` 33、`client-modules` 9、`imports` 7、`theme-scope` 7 均 0；全套 **104 个 test 103 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,112,170 B（2062.7 KB）**，`client-build` 16 → 0；arch 已 `--write`。
+- 风险/未覆盖：absorb 与 generate 一样会把 `manifest.branches.guide` 指向归档后的任务分支（既有行为）；真实模型 token/时延未测；双击竞态理论可重复 add-block（按钮 phase 已禁用）；旧会话无围栏无按钮；未真机/深色截图。
+- **CHANGELOG 草稿**：答疑回答后新增「收入笔记」：本章已有卡片时直接插入，否则征得同意后用一次笔记会话整理收入；回答中的 `pdfdesk-card` 协议围栏不再显示。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

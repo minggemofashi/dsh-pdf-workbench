@@ -1,0 +1,477 @@
+/**
+ * N3: the answer card a Q&A turn appends, and the two notebook verbs it feeds.
+ *
+ * Every 答疑 answer now ends with one fenced block:
+ *
+ *   ```pdfdesk-card
+ *   {"address":"s-1.1","blocks":[{"type":"qa","fields":{…}}]}
+ *   ```
+ *
+ * The fence is a protocol, not content: the bubble strips it before rendering,
+ * `extractCard` parses the first one, and the 「收入笔记」 button under the answer
+ * reads it. A missing or broken fence is never an error — an older answer has no
+ * card at all, and a transport failure only hides/says what the button tried.
+ *
+ * The pure half here is testable without React or a network: the fence scan (a
+ * streaming row can have an unclosed fence, whose half-written JSON must never
+ * paint), the qa card projection, the token estimate the confirm question
+ * shows, and the small button state machine. The transport half is the only
+ * place the browser knows the notebook/absorb shapes:
+ *
+ *   GET  notebook?book&code        → { ok, notebook }
+ *   POST notebook                  → { ok, notebook }   (action add-block)
+ *   POST note-task { kind: absorb }→ { ok, taskId }
+ *   GET  note-task?task            → { ok, task }
+ *
+ * No storage key: the notebook on disk is the durable record, and the button's
+ * own phase lives in the component.
+ * @module dsh-pdf-workbench/client/features/chat/card
+ */
+import { request, requestRaw } from '../../shared/api.js'
+
+    /** The fence info string the answer card uses. */
+    const CARD_FENCE_TAG = 'pdfdesk-card'
+
+    /**
+     * An opening line: ```pdfdesk-card / ~~~pdfdesk-card.
+     * `\x60` is the backtick; spelling it out keeps the character out of the
+     * source, where the repo's naive comment/string scanner would read it as an
+     * unclosed template literal.
+     */
+    const CARD_FENCE_OPEN = /^\s{0,3}(\x60{3,}|~{3,})\s*pdfdesk-card\s*$/iu
+
+    /** The button phases; `hidden` is the no-notes/no-card state, not a phase. */
+    const INCOME_PHASES = Object.freeze(['idle', 'asking', 'working', 'done', 'error'])
+
+    /** Poll cadence of one absorb task. */
+    const INCOME_POLL_MS = 1000
+
+    /** A trimmed string, or '' for anything else. */
+    function textOf(value) {
+      return typeof value === 'string' ? value.trim() : ''
+    }
+
+    /** Whether a value is a plain object. */
+    function isRecord(value) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+    }
+
+    /** The cards of anything notebook-shaped. */
+    function cardsOf(notebook) {
+      if (Array.isArray(notebook)) return notebook
+      return isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+    }
+
+    /**
+     * Whether one line closes a fence opened with `marker`.
+     * @param {string} line - one source line.
+     * @param {string} marker - the opening run (``` or ~~~).
+     * @returns {boolean} true for a closing fence.
+     */
+    function isClosingFence(line, marker) {
+      const text = String(line ?? '').trim()
+      if (text === '') return false
+      const char = marker[0]
+      let run = 0
+      while (run < text.length && text[run] === char) run += 1
+      return run >= marker.length && text.slice(run).trim() === ''
+    }
+
+    /**
+     * Remove every `pdfdesk-card` fence from a message and collect its bodies.
+     *
+     * An unclosed fence (a live stream) removes everything from its opener to
+     * the end: the half-written JSON must never be visible, and its `closed`
+     * flag keeps `extractCard` from parsing a body the model has not finished.
+     * @param {unknown} source - the message text.
+     * @returns {{ blocks: Array<{ json: string, closed: boolean }>, text: string }} the fence bodies and the remaining text.
+     */
+    function scanCardFences(source) {
+      const text = String(source === null || source === undefined ? '' : source).replace(/\r\n?/gu, '\n')
+      const lines = text.split('\n')
+      const kept = []
+      const blocks = []
+      let index = 0
+      while (index < lines.length) {
+        const open = CARD_FENCE_OPEN.exec(lines[index])
+        if (open === null) {
+          kept.push(lines[index])
+          index += 1
+          continue
+        }
+        const marker = open[1]
+        const body = []
+        let cursor = index + 1
+        let closed = false
+        while (cursor < lines.length) {
+          if (isClosingFence(lines[cursor], marker)) {
+            closed = true
+            break
+          }
+          body.push(lines[cursor])
+          cursor += 1
+        }
+        blocks.push({ json: body.join('\n').trim(), closed })
+        index = closed ? cursor + 1 : cursor
+        // The fence leaves one blank line where it stood, so the words before
+        // and after it stay separate paragraphs instead of merging.
+        kept.push('')
+      }
+      // A message without the fence is returned untouched (no trim, no line
+      // collapsing), so this helper cannot restyle an old answer.
+      if (blocks.length === 0) return { blocks, text }
+      return { blocks, text: kept.join('\n').replace(/\n{3,}/gu, '\n\n').trim() }
+    }
+
+    /**
+     * The visible text of a message: the same words without the card fence.
+     * Safe for a streaming row whose fence is not closed yet.
+     * @param {unknown} text - the message text.
+     * @returns {string} the text a person should read.
+     */
+    function stripCardFence(text) {
+      if (typeof text !== 'string') return ''
+      return scanCardFences(text).text
+    }
+
+    /**
+     * Read the first answer card out of a message.
+     *
+     * The returned `card` is null whenever the fence is missing, unclosed or its
+     * JSON is not a `{ address, blocks }` envelope — the caller hides the button
+     * and never reports an error. `textWithoutFence` is still the stripped text
+     * in that case, so a broken card cannot leak its JSON into the bubble.
+     * @param {unknown} text - the message text.
+     * @returns {{ card: object | null, textWithoutFence: string } | null} the card, or null for a non-string input.
+     */
+    function extractCard(text) {
+      if (typeof text !== 'string') return null
+      const scan = scanCardFences(text)
+      const first = scan.blocks.find(block => block.closed === true)
+      let card = null
+      if (first !== undefined) {
+        let parsed = null
+        try {
+          parsed = JSON.parse(first.json)
+        } catch {
+          parsed = null
+        }
+        if (isRecord(parsed)
+          && typeof parsed.address === 'string' && parsed.address.trim() !== ''
+          && Array.isArray(parsed.blocks) && parsed.blocks.length > 0) {
+          card = parsed
+        }
+      }
+      return { card, textWithoutFence: scan.text }
+    }
+
+    /**
+     * The qa block of one answer card, if it has one.
+     *
+     * Only a card with a usable address and at least one qa block can be
+     * absorbed; a fence carrying another block type is a plain chat message and
+     * keeps no button.
+     * @param {unknown} card - the parsed card.
+     * @returns {{ address: string, block: object, fields: Record<string, string> } | null} the qa block, or null.
+     */
+    function qaCardOf(card) {
+      if (!isRecord(card)) return null
+      const address = textOf(card.address)
+      if (address === '' || !Array.isArray(card.blocks)) return null
+      for (const block of card.blocks) {
+        if (!isRecord(block) || block.type !== 'qa') continue
+        return { address, block, fields: isRecord(block.fields) ? block.fields : {} }
+      }
+      return null
+    }
+
+    /** JSON length of a value, 0 when it cannot be serialised. */
+    function jsonSize(value) {
+      try {
+        const text = JSON.stringify(value)
+        return typeof text === 'string' ? text.length : 0
+      } catch {
+        return 0
+      }
+    }
+
+    /**
+     * What the confirm question's 「约 {tokens} tokens」 says.
+     *
+     * The estimate is deliberately coarse (the card plus the notebook projection,
+     * 20 characters per token, rounded to 10, never below 10) because it is a
+     * warning about a paid turn, not a bill. The copy always shows 约.
+     * @param {unknown} card - the parsed card.
+     * @param {unknown} notebook - the current notebook.
+     * @returns {number} a positive multiple of 10.
+     */
+    function cardTokenEstimate(card, notebook) {
+      const chars = jsonSize(card) + jsonSize(notebook)
+      return Math.max(10, Math.round(chars / 20) * 10)
+    }
+
+    /**
+     * Whether the notebook already has a card at an address.
+     * @param {unknown} notebook - the current notebook.
+     * @param {unknown} address - a P4 address.
+     * @returns {boolean} true when the address is already stored.
+     */
+    function cardHasAddress(notebook, address) {
+      const wanted = textOf(address)
+      if (wanted === '') return false
+      return cardsOf(notebook).some(card => isRecord(card) && textOf(card.address) === wanted)
+    }
+
+    /**
+     * The button state one message shows.
+     *
+     * Hidden unless the chapter has notes **and** the message carries a usable
+     * card: an old answer without a fence has nothing to insert, and a chapter
+     * without notes has nothing to insert into. Otherwise the phase decides
+     * (idle / asking / working / done / error).
+     * @param {{ cards?: object[], notebook?: object, hasCard?: boolean, phase?: string }} input - the notebook cards, whether this message has a card, and the phase.
+     * @returns {'hidden' | 'idle' | 'asking' | 'working' | 'done' | 'error'} the state.
+     */
+    function incomeState(input) {
+      const record = isRecord(input) ? input : {}
+      const cards = record.notebook !== undefined ? cardsOf(record.notebook) : (Array.isArray(record.cards) ? record.cards : [])
+      if (cards.length === 0) return 'hidden'
+      if (record.hasCard !== true) return 'hidden'
+      const phase = textOf(record.phase)
+      return INCOME_PHASES.includes(phase) ? phase : 'idle'
+    }
+
+    /**
+     * The next phase for one button event. Pure so the click/yes/no/ok/fail
+     * transitions are pinned without a component.
+     * @param {string} phase - the current phase.
+     * @param {string} event - `click`, `yes`, `no`, `ok`, `fail` or `retry`.
+     * @param {boolean} hasCard - whether the notebook already has this address.
+     * @returns {string} the next phase.
+     */
+    function incomePhaseAfter(phase, event, hasCard) {
+      const current = INCOME_PHASES.includes(textOf(phase)) ? textOf(phase) : 'idle'
+      const action = textOf(event)
+      if (action === 'click') {
+        if (current === 'working') return 'working'
+        return hasCard === true ? 'working' : 'asking'
+      }
+      if (action === 'yes') return 'working'
+      if (action === 'no') return 'idle'
+      if (action === 'ok') return 'done'
+      if (action === 'fail') return 'error'
+      if (action === 'retry') return 'idle'
+      return current
+    }
+
+    /**
+     * The locale key of the button's visible label for one state.
+     * @param {string} state - {@link incomeState}.
+     * @returns {string} the key (`chatIncomeNote` when the state has no own label).
+     */
+    function incomeLabelKey(state) {
+      if (state === 'working') return 'chatIncomeWorking'
+      if (state === 'done') return 'chatIncomeDone'
+      return 'chatIncomeNote'
+    }
+
+    /** The query string of one chapter's notebook read. */
+    function notebookQuery(bookId, code) {
+      return `book=${encodeURIComponent(textOf(bookId))}&code=${encodeURIComponent(textOf(code))}`
+    }
+
+    /**
+     * The body of one direct insert (the card already exists in the notebook).
+     * @param {{ book?: unknown, code?: unknown, address?: unknown, block?: unknown }} input - the insert.
+     * @returns {{ action: string, book: string, code: string, address: string, block: object }} the request body.
+     */
+    function addBlockBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        action: 'add-block',
+        book: textOf(record.book),
+        code: textOf(record.code),
+        address: textOf(record.address),
+        block: isRecord(record.block) ? record.block : {},
+      }
+    }
+
+    /**
+     * The body of one absorb start.
+     * @param {{ book?: unknown, code?: unknown, card?: unknown }} input - the answered card.
+     * @returns {{ kind: string, book: string, code: string, card: object }} the request body.
+     */
+    function absorbBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        kind: 'absorb',
+        book: textOf(record.book),
+        code: textOf(record.code),
+        card: isRecord(record.card) ? record.card : { address: '', blocks: [] },
+      }
+    }
+
+    /** Parse a raw response body that may not be JSON. */
+    function parseRaw(result) {
+      if (!isRecord(result) || typeof result.text !== 'string' || result.text === '') return null
+      try {
+        return JSON.parse(result.text)
+      } catch {
+        return null
+      }
+    }
+
+    /**
+     * The Error behind a failed raw response (flat `{ code, message }` or the
+     * generic `{ error: { code, message } }`, like the notes task adapter).
+     * @param {object | null} result - `{ status, ok, text }`.
+     * @param {object | null} payload - the parsed body.
+     * @param {string} [fallback] - code when the body carries none.
+     * @returns {Error} the failure.
+     */
+    function rawFailure(result, payload, fallback) {
+      const status = isRecord(result) && Number.isFinite(result.status) ? result.status : 0
+      const body = isRecord(payload) ? payload : {}
+      const nested = isRecord(body.error) ? body.error : {}
+      const code = textOf(body.code) || textOf(nested.code) || fallback || (status > 0 ? `http-${status}` : 'request-failed')
+      const message = textOf(body.message) || textOf(nested.message) || (status > 0 ? `HTTP ${status}` : 'request failed')
+      const failure = new Error(message)
+      failure.code = code
+      if (status > 0) failure.status = status
+      return failure
+    }
+
+    /**
+     * Read one chapter's notebook. A missing file is the Host's empty notebook,
+     * not an error; an unreadable body reads as an empty one too, so the button
+     * simply hides instead of blocking the chat.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {Promise<object>} `{ cards: [], … }` when the chapter has no notebook.
+     */
+    async function fetchNotebook(bookId, code) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') throw new Error('missing chapter')
+      const payload = await request('GET', `notebook?${notebookQuery(book, chapter)}`)
+      const notebook = isRecord(payload) && isRecord(payload.notebook) ? payload.notebook : null
+      if (notebook === null || !Array.isArray(notebook.cards)) {
+        // The browser only reads `cards`; a malformed body must hide the row,
+        // not fail the chat.
+        return { book, code: chapter, cards: [] }
+      }
+      return notebook
+    }
+
+    /**
+     * Insert one block into a card the notebook already has (the direct path:
+     * no model turn, no absorb task).
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} address - the card's P4 address.
+     * @param {object} block - one qa block.
+     * @returns {Promise<object>} the stored notebook.
+     */
+    async function addNotebookBlock(bookId, code, address, block) {
+      const body = addBlockBody({ book: bookId, code, address, block })
+      if (body.book === '' || body.code === '' || body.address === '') throw new Error('missing chapter or address')
+      const payload = await request('POST', 'notebook', body)
+      return isRecord(payload) && isRecord(payload.notebook)
+        ? payload.notebook
+        : { book: body.book, code: body.code, cards: [] }
+    }
+
+    /**
+     * Start the one paid note turn that absorbs a card.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {object} card - the parsed answer card.
+     * @returns {Promise<{ taskId: string }>} the Host task id.
+     */
+    async function startAbsorbTask(bookId, code, card) {
+      const body = absorbBody({ book: bookId, code, card })
+      if (body.book === '' || body.code === '') throw new Error('missing chapter')
+      const result = await requestRaw('POST', 'note-task', body)
+      const payload = parseRaw(result)
+      if (!isRecord(result) || result.ok !== true || !isRecord(payload) || payload.ok !== true) {
+        throw rawFailure(result, payload)
+      }
+      const taskId = textOf(payload.taskId)
+      if (taskId === '') throw rawFailure(result, payload, 'missing-task-id')
+      return { taskId }
+    }
+
+    /**
+     * Read one absorb task. A lost task (a Host restart) throws `unknown-task`,
+     * which the button shows as a failure instead of polling forever.
+     * @param {string} taskId - the id `startAbsorbTask` returned.
+     * @returns {Promise<object>} the task record.
+     */
+    async function readAbsorbTask(taskId) {
+      const id = textOf(taskId)
+      if (id === '') {
+        const failure = new Error('missing task id')
+        failure.code = 'missing-task-id'
+        throw failure
+      }
+      const result = await requestRaw('GET', `note-task?task=${encodeURIComponent(id)}`)
+      const payload = parseRaw(result)
+      if (!isRecord(result) || result.ok !== true || !isRecord(payload) || payload.ok !== true) {
+        throw rawFailure(result, payload)
+      }
+      if (!isRecord(payload.task)) throw rawFailure(result, payload, 'missing-task')
+      return payload.task
+    }
+
+    /**
+     * The task state the button polls on. An unknown non-empty state keeps the
+     * loop alive (a Host addition must not stop the poll silently).
+     * @param {object | null} task - one task record.
+     * @returns {'waiting' | 'running' | 'done' | 'failed'} the state.
+     */
+    function absorbTaskState(task) {
+      if (!isRecord(task)) return 'waiting'
+      const state = textOf(task.state)
+      if (state === 'waiting' || state === 'running' || state === 'done' || state === 'failed') return state
+      return state === '' ? 'waiting' : 'running'
+    }
+
+    /**
+     * Milliseconds until the next poll; 0 stops the loop after done/failed.
+     * @param {object | null} task - one task record.
+     * @returns {number} the delay.
+     */
+    function nextAbsorbDelay(task) {
+      const state = absorbTaskState(task)
+      return state === 'done' || state === 'failed' ? 0 : INCOME_POLL_MS
+    }
+
+    /** The failure message a task records, or ''. */
+    function absorbErrorText(task) {
+      if (!isRecord(task) || !isRecord(task.error)) return ''
+      return textOf(task.error.message)
+    }
+
+export {
+  CARD_FENCE_TAG,
+  INCOME_PHASES,
+  INCOME_POLL_MS,
+  absorbBody,
+  absorbErrorText,
+  absorbTaskState,
+  addBlockBody,
+  addNotebookBlock,
+  cardHasAddress,
+  cardTokenEstimate,
+  extractCard,
+  fetchNotebook,
+  incomeLabelKey,
+  incomePhaseAfter,
+  incomeState,
+  nextAbsorbDelay,
+  notebookQuery,
+  qaCardOf,
+  readAbsorbTask,
+  startAbsorbTask,
+  stripCardFence,
+}
