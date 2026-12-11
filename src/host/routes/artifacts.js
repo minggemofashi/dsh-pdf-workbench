@@ -11,6 +11,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { artifactFilePath, chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, MAX_ARTIFACT_BYTES, productsInListing, readArtifact, readArtifactText } from '../artifacts.js'
+import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { revealInFileManager } from '../exports.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -22,7 +23,7 @@ import { traceAndRecord } from '../trace-products.js'
 const HTML_META_FORMAT = 1
 
 /** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 2
+const HTML_RENDERER_VERSION = 3
 
 /**
  * The served document is self-contained: no network, inline styles, inline
@@ -145,7 +146,9 @@ export function createArtifactRoutes(context) {
   /**
    * Render one chapter's Markdown artifact to a self-contained document.
    * The source is the first of `sources` that exists (`.md` before `.markdown`),
-   * so a product with either spelling opens the same way.
+   * so a product with either spelling opens the same way. The exercise address
+   * sidecar is read only while rendering (never for the print page) and only
+   * when it still names this exact Markdown; anything else yields no anchors.
    * @param {object} library - the active library.
    * @param {object} book - catalog book row.
    * @param {object} chapter - catalog chapter row.
@@ -153,6 +156,7 @@ export function createArtifactRoutes(context) {
    * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number } } | { ok: false, reason: string }>} the document and the source identity, or why it failed.
    */
   async function renderArtifactHtml(library, book, chapter, sources) {
+    const dir = chapterArtifactDir(library, book.id, chapter.code)
     for (const markdownName of sources) {
       const source = await readArtifactText(library, book, chapter, markdownName)
       if (source.ok !== true) {
@@ -161,12 +165,19 @@ export function createArtifactRoutes(context) {
         if (source.reason === 'not-found') continue
         return { ok: false, reason: source.reason }
       }
+      const identity = { size: source.size, mtimeMs: Math.round(source.mtime) }
+      const headingAnchors = await readHeadingAnchors(join(dir, addressesNameOf(markdownName)), {
+        book: book.id,
+        code: chapter.code,
+        source: identity,
+      })
       const html = await renderMarkdownHtml(source.text, {
         title: `${book.id} / ${chapter.code} / ${markdownName}`,
-        assetDir: chapterArtifactDir(library, book.id, chapter.code),
+        assetDir: dir,
         inlineFonts: true,
+        headingAnchors,
       })
-      return { ok: true, html, source: { size: source.size, mtimeMs: Math.round(source.mtime) } }
+      return { ok: true, html, source: identity }
     }
     return { ok: false, reason: 'not-found' }
   }

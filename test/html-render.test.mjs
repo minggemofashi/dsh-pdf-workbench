@@ -509,6 +509,101 @@ try {
   ok('a folded callout carries its anchor on <details>',
     detailsTag.includes('id="addr-thm-exr-1.1"') && detailsTag.includes('data-pdfdesk-address="thm-exr-1.1"'))
 
+  // ---- exercise heading anchors (N6b-2b) ----------------------------------
+  // The exercise sidecar maps a 0-based `^##\s` line index to a P4 address.
+  // Only `##` headings take one; fenced code, `###`, indented and quoted
+  // headings are outside the writer's numbering, so the renderer has to use the
+  // same line rule when it decides where an anchor lands.
+  const headingAnchorSource = [
+    '# 习题',
+    '',
+    '```',
+    '## 不是题节',
+    '```',
+    '',
+    '### 三级不算题节',
+    '',
+    '  ## 缩进标题不算',
+    '',
+    '> ## 引用标题不算',
+    '',
+    '## 1. 第一题',
+    '',
+    '题干一。',
+    '',
+    '## 2. 第二题',
+    '',
+    '题干二。',
+    '',
+    '[到第一题](#addr-thm-exr-1) [到缺失](#addr-thm-exr-9)',
+  ].join('\n')
+  const headingAnchored = await renderMarkdownFragment(headingAnchorSource, {
+    headingAnchors: [
+      { headingIndex: 0, address: 'thm-exr-1' },
+      { headingIndex: 1, address: 'thm-exr-2' },
+      { headingIndex: 7, address: 'thm-exr-7' },
+      { headingIndex: -1, address: 'thm-exr-neg' },
+      { headingIndex: 1, address: 'bad address!' },
+      { headingIndex: 1, address: 'thm-exr-1' },
+    ],
+  })
+  ok('a sidecar index addresses the same ## line the writer counted',
+    headingAnchored.body.includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">')
+    && headingAnchored.body.includes('<a id="addr-thm-exr-2"></a>\n<h2 id="2-第二题" data-pdfdesk-address="thm-exr-2">'),
+    headingAnchored.body)
+  ok('fenced, ###, indented and quoted headings never take an address',
+    (headingAnchored.body.match(/data-pdfdesk-address=/gu) ?? []).length === 2
+    && !headingAnchored.body.includes('addr-thm-exr-7')
+    && !headingAnchored.body.includes('addr-thm-exr-neg')
+    && !headingAnchored.body.includes('addr-bad'))
+  ok('the heading keeps its original slug id for the TOC and #slug links',
+    headingAnchored.body.includes('<a href="#1-第一题">1. 第一题</a>')
+    && headingAnchored.headings.some(heading => heading.slug === '1-第一题'))
+  ok('a link to a rendered exercise anchor survives',
+    headingAnchored.body.includes('<a href="#addr-thm-exr-1">到第一题</a>'))
+  ok('a link to a missing exercise anchor degrades to text',
+    !headingAnchored.body.includes('href="#addr-thm-exr-9"') && headingAnchored.body.includes('到缺失'))
+
+  const calloutShift = await renderMarkdownFragment([
+    '# 习题',
+    '',
+    '> [!说明] 甲',
+    '> 甲正文',
+    '> [!提示] 乙',
+    '> 乙正文',
+    '',
+    '## 1. 第一题',
+    '',
+    '题干一。',
+  ].join('\n'), {
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+  })
+  ok('callout preparation inserting blank lines does not shift the ## line map',
+    calloutShift.body.includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'),
+    calloutShift.body)
+
+  const plainHeading = await renderMarkdownFragment('## 一\n\n正文')
+  ok('omitting headingAnchors leaves exactly the old heading bytes',
+    plainHeading.body === '<h2 id="一">一</h2>\n<p>正文</p>\n', plainHeading.body)
+  const emptyHeadingAnchors = await renderMarkdownFragment('## 一\n\n正文', { headingAnchors: [] })
+  ok('an empty headingAnchors list changes nothing', emptyHeadingAnchors.body === plainHeading.body)
+
+  const h3Only = await renderMarkdownFragment('### 三\n\n正文', {
+    headingAnchors: [{ headingIndex: 0, address: 's-1' }],
+  })
+  ok('only ## headings can take an exercise address',
+    !h3Only.body.includes('addr-s-1') && !h3Only.body.includes('data-pdfdesk-address'))
+
+  const headingAnchorHtml = await renderMarkdownHtml('## 一\n\n[看](#addr-s-1)', {
+    title: '题锚',
+    headingAnchors: [{ headingIndex: 0, address: 's-1' }],
+  })
+  ok('renderMarkdownHtml passes heading anchors through',
+    article(headingAnchorHtml).includes('<a id="addr-s-1"></a>\n<h2 id="一" data-pdfdesk-address="s-1">')
+    && article(headingAnchorHtml).includes('<a href="#addr-s-1">看</a>'))
+  ok('heading anchors add no second script',
+    (headingAnchorHtml.match(/<script>/gu) ?? []).length === 1)
+
   // ---- the existing print-page route wiring -------------------------------
   const artifactDir = join(work, '产物')
   await mkdir(join(artifactDir, 'b01', 'c01'), { recursive: true })

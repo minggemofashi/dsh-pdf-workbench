@@ -143,7 +143,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 2 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 3 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -195,7 +195,9 @@ try {
   /* -------------------------------------------------- renderer version -- */
   // A sidecar from an older renderer still proves the page is ours, so the
   // document is rendered again with the current renderer instead of being
-  // served as-is (the Markdown did not move at all here).
+  // served as-is (the Markdown did not move at all here). Version 2 is the
+  // renderer before exercise address anchors (N6b-2b), so this also pins the
+  // deliberate bump that re-renders every old document.
   const legacyMd = join(chapterDir, '旧版.md')
   await writeFile(legacyMd, '# 旧版\n\n新版渲染器生成的内容。\n', 'utf8')
   const legacyInfo = await stat(legacyMd)
@@ -203,7 +205,7 @@ try {
   await writeFile(join(chapterDir, '旧版.html.meta.json'), `${JSON.stringify({
     format: 1,
     source: { size: legacyInfo.size, mtimeMs: Math.round(legacyInfo.mtimeMs) },
-    renderer: 1,
+    renderer: 2,
     generatedAt: 1,
   }, null, 2)}\n`, 'utf8')
   const upgraded = await requestHtml({ name: '旧版.md' })
@@ -214,7 +216,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-    upgradedMeta.renderer === 2 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 3 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
 
   /* ------------------------------------------------- .markdown fallback -- */
@@ -249,6 +251,143 @@ try {
     && !bothSources.body.toString('utf8').includes('这是 .markdown 的内容')
     && bothMeta.source.size === (await stat(join(chapterDir, '双源.md'))).size,
     { status: bothSources.status, meta: bothMeta.source })
+
+  /* ------------------------------------ exercise address anchors (N6b-2b) -- */
+  // `article_pdf({ addresses })` writes `<stem>.addresses.json`; the document
+  // route reads it only while rendering, and only while it still names this
+  // exact Markdown. A stale, damaged or missing sidecar must not fail the page:
+  // it renders without anchors, exactly like a product published before
+  // addresses existed.
+  const exercisePath = join(chapterDir, '习题.md')
+  const exerciseSidecarPath = join(chapterDir, '习题.addresses.json')
+  const exerciseMd = [
+    '# 习题',
+    '',
+    '## 1. 第一题',
+    '',
+    '**题.** 求 $x$。',
+    '',
+    '## 2. 第二题',
+    '',
+    '**题.** 求 $y$。',
+    '',
+  ].join('\n')
+  await writeFile(exercisePath, exerciseMd, 'utf8')
+
+  /** Rewrite the sidecar against the current Markdown, optionally overriding fields. */
+  async function writeExerciseSidecar(overrides = {}) {
+    const info = await stat(exercisePath)
+    const body = {
+      format: 1,
+      book: '书',
+      code: 'c01',
+      source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+      items: [
+        { headingIndex: 0, address: 'thm-exr-1' },
+        { headingIndex: 1, address: 'thm-exr-2' },
+      ],
+      ...overrides,
+    }
+    await writeFile(exerciseSidecarPath, `${JSON.stringify(body, null, 2)}\n`, 'utf8')
+  }
+
+  /** Force a fresh render of 习题.md (the route otherwise serves its current .html). */
+  async function renderExerciseDocument() {
+    await rm(join(chapterDir, '习题.html'), { force: true })
+    await rm(join(chapterDir, '习题.html.meta.json'), { force: true })
+    return requestHtml({ name: '习题.md' })
+  }
+
+  await writeExerciseSidecar()
+  const anchoredExercise = await renderExerciseDocument()
+  const anchoredExerciseText = anchoredExercise.body.toString('utf8')
+  ok('a ## exercise section gets an address anchor before its heading',
+    anchoredExercise.status === 200
+    && /<a id="addr-thm-exr-1"><\/a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">/u.test(anchoredExerciseText)
+    && /<a id="addr-thm-exr-2"><\/a>\n<h2 id="2-第二题" data-pdfdesk-address="thm-exr-2">/u.test(anchoredExerciseText),
+    { status: anchoredExercise.status })
+  ok('the exercise heading keeps its original slug id next to the address',
+    anchoredExerciseText.includes('<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
+  const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
+  ok('the anchored document is recorded as the current renderer',
+    anchoredExerciseMeta.renderer === 3)
+
+  await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
+  await delay(15)
+  const staleExercise = await requestHtml({ name: '习题.md' })
+  ok('editing the Markdown invalidates the sidecar and renders no anchors',
+    staleExercise.status === 200
+    && !staleExercise.body.toString('utf8').includes('addr-thm-exr-')
+    && !staleExercise.body.toString('utf8').includes('data-pdfdesk-address'),
+    { status: staleExercise.status })
+
+  await writeExerciseSidecar()
+  const restoredExercise = await renderExerciseDocument()
+  ok('a matching sidecar brings the anchors back',
+    restoredExercise.body.toString('utf8').includes('addr-thm-exr-1'))
+  await utimes(exercisePath, new Date(), new Date(Date.now() + 5000))
+  await delay(15)
+  const movedExercise = await requestHtml({ name: '习题.md' })
+  ok('an mtime-only change invalidates the sidecar too',
+    movedExercise.status === 200
+    && !movedExercise.body.toString('utf8').includes('addr-thm-exr-'),
+    { status: movedExercise.status })
+
+  const sidecarVariants = [
+    ['a missing sidecar', async () => rm(exerciseSidecarPath, { force: true })],
+    ['damaged JSON', async () => writeFile(exerciseSidecarPath, '{ this is not json', 'utf8')],
+    ['an unknown format', async () => writeExerciseSidecar({ format: 2 })],
+    ['another book', async () => writeExerciseSidecar({ book: '别的书' })],
+    ['another chapter', async () => writeExerciseSidecar({ code: 'c02' })],
+    ['a non-array items', async () => writeExerciseSidecar({ items: { 0: 'thm-exr-1' } })],
+    ['no source identity', async () => writeExerciseSidecar({ source: undefined })],
+    ['a source for another Markdown version', async () => writeExerciseSidecar({ source: { size: 1, mtimeMs: 1 } })],
+  ]
+  for (const [label, prepare] of sidecarVariants) {
+    await prepare()
+    const response = await renderExerciseDocument()
+    const text = response.body.toString('utf8')
+    ok(`${label} renders 200 without anchors`,
+      response.status === 200 && text.includes('1. 第一题')
+      && !text.includes('addr-thm-exr-') && !text.includes('data-pdfdesk-address'),
+      { status: response.status })
+  }
+
+  await writeExerciseSidecar({
+    items: [
+      { headingIndex: -1, address: 'thm-exr-1' },
+      { headingIndex: 0, address: 'bad address!' },
+      { headingIndex: 0, address: 'thm-exr-1' },
+      { headingIndex: 9, address: 'thm-exr-9' },
+      { headingIndex: 1, address: 'thm-exr-2' },
+      'not an object',
+    ],
+  })
+  const partialExercise = await renderExerciseDocument()
+  const partialText = partialExercise.body.toString('utf8')
+  ok('bad sidecar entries are dropped one by one, not the whole map',
+    partialExercise.status === 200
+    && /<a id="addr-thm-exr-1"><\/a>\n<h2 id="1-第一题"/u.test(partialText)
+    && /<a id="addr-thm-exr-2"><\/a>\n<h2 id="2-第二题"/u.test(partialText)
+    && !partialText.includes('addr-thm-exr-9') && !partialText.includes('addr-bad'),
+    { status: partialExercise.status })
+
+  await writeExerciseSidecar()
+  const exercisePrintRoute = createChapterRoutes({
+    config: { artifactDir },
+    options: {},
+    catalog: async () => catalog,
+    activeLibrary: async () => library,
+    mutationBody: async () => ({ book: '书', code: 'c01', name: '习题.md' }),
+  }).find(route => route.path === '/pdfdesk/print-page')
+  const exercisePrintResponse = responseStub()
+  await exercisePrintRoute.handler({ method: 'POST' }, exercisePrintResponse, new URL('http://127.0.0.1/pdfdesk/print-page'))
+  const exercisePrinted = JSON.parse(exercisePrintResponse.body)
+  ok('print-page never applies exercise address anchors',
+    exercisePrintResponse.status === 200 && exercisePrinted.html.includes('1. 第一题')
+    && !exercisePrinted.html.includes('addr-thm-exr-')
+    && !exercisePrinted.html.includes('data-pdfdesk-address'),
+    { status: exercisePrintResponse.status })
 
   /* ------------------------------------------------------------- user files -- */
   const handmade = await requestHtml({ name: '手工.html' })

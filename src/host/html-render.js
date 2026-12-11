@@ -1083,7 +1083,80 @@ function renderExerciseBlockClose() {
  * ------------------------------------------------------------------------- */
 
 /**
+ * The `##` heading lines of one source, in document order.
+ *
+ * This mirrors the writer's `headingIndex` rule (`article-tool.js`
+ * `headingCountOf`): a line counts only when it starts with `##` plus
+ * whitespace at column 0, outside a ``` / ~~~ fence. `###` therefore never
+ * counts, and an indented or quoted heading is outside the sidecar's numbering.
+ * The renderer must not invent a different rule, or an address would land on
+ * the wrong section. Callout/table preparation may insert blank lines but
+ * never adds or removes one of these lines.
+ * @param {string} source - the Markdown that is parsed.
+ * @returns {number[]} 0-based line indexes.
+ */
+function h2HeadingLines(source) {
+  const lines = String(source).split('\n')
+  const found = []
+  let fence = ''
+  for (let index = 0; index < lines.length; index += 1) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(lines[index])
+    if (marker !== null) {
+      if (fence === '') fence = marker[1][0]
+      else if (marker[1][0] === fence) fence = ''
+      continue
+    }
+    if (fence === '' && /^##\s/u.test(lines[index])) found.push(index)
+  }
+  return found
+}
+
+/**
+ * Map an exercise sidecar's heading indexes onto the parsed `##` tokens.
+ *
+ * Only an entry whose `headingIndex` names a counted `##` line that the parser
+ * really turned into an `<h2>` is kept; an out-of-range index, a duplicate
+ * address, a bad address or a line the parser did not make a heading drops that
+ * one entry. There is deliberately no whole-page guard (unlike note callouts):
+ * one unknown exercise must not cost every other anchor on the page.
+ * @param {string} source - the source handed to the parser.
+ * @param {object[]} tokens - its token list.
+ * @param {unknown} anchors - the `headingAnchors` option.
+ * @returns {Map<object, string>} heading-open token → P4 address.
+ */
+function headingAnchorTargets(source, tokens, anchors) {
+  const targets = new Map()
+  if (!Array.isArray(anchors) || anchors.length === 0) return targets
+  const lines = h2HeadingLines(source)
+  if (lines.length === 0) return targets
+  const headingAt = new Map()
+  for (const token of tokens) {
+    if (token.type !== 'heading_open' || token.tag !== 'h2') continue
+    const line = Array.isArray(token.map) ? token.map[0] : undefined
+    if (Number.isInteger(line)) headingAt.set(line, token)
+  }
+  const used = new Set()
+  for (const entry of anchors) {
+    if (entry === null || typeof entry !== 'object') continue
+    const index = entry.headingIndex
+    if (!Number.isInteger(index) || index < 0 || index >= lines.length) continue
+    const token = headingAt.get(lines[index])
+    if (token === undefined) continue
+    const address = typeof entry.address === 'string' ? entry.address : ''
+    if (!isNoteAddress(address) || used.has(address)) continue
+    used.add(address)
+    targets.set(token, address)
+  }
+  return targets
+}
+
+/**
  * Assign a unique id to one heading and remember it for the TOC.
+ *
+ * An exercise `##` heading may also carry the P4 address its sidecar maps to
+ * it: an empty `<a id="addr-…">` is put in front (so `#addr-…` lands on the
+ * section), and the heading gets `data-pdfdesk-address`. The heading's own
+ * slug id stays, so the TOC and `#slug` links are unchanged.
  * @param {object[]} tokens - token list.
  * @param {number} index - heading open index.
  * @param {object} options - markdown-it options.
@@ -1100,7 +1173,13 @@ function renderHeadingOpen(tokens, index, options, env, renderer) {
     token.attrSet('id', slug)
     env.pdfdesk.headings.push({ level, slug, titleChildren: inline.children })
   }
-  return renderer.renderToken(tokens, index, options)
+  const targets = env.pdfdesk.headingAnchors
+  const address = targets instanceof Map ? targets.get(token) : undefined
+  if (address === undefined) return renderer.renderToken(tokens, index, options)
+  const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
+  token.attrSet('data-pdfdesk-address', address)
+  env.pdfdesk.addressAnchors.add(anchor)
+  return `<a id="${escapeAttr(anchor)}"></a>\n${renderer.renderToken(tokens, index, options)}`
 }
 
 /**
@@ -1624,8 +1703,15 @@ ${PRINT_SCRIPT}</script>
  * `id="addr-<address>"` (first block of a card) and/or
  * `data-pdfdesk-address="<address>"`, and a `[文字](#addr-…)` link to a rendered
  * card survives the self-link pass. Without the option the body is unchanged.
+ *
+ * `headingAnchors` is the exercise sidecar's `[{ headingIndex, address }]`
+ * list: `headingIndex` counts the document's `^##\s` lines (fenced code
+ * skipped), and the matching `<h2>` gets an empty `<a id="addr-<address>">`
+ * before it plus `data-pdfdesk-address`. Missing, out-of-range and invalid
+ * entries are dropped one at a time; without the option the body is unchanged.
  * @param {string} markdown - the artifact's text.
- * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean }> }} [options] - image base directory and note-card anchors.
+ * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean }>,
+ *   headingAnchors?: Array<{ headingIndex: number, address: string }> }} [options] - image base directory, note-card anchors and exercise heading anchors.
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }> }>} rendered fragment and its anchors.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
@@ -1639,10 +1725,16 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       calloutAnchors: [],
       calloutCursor: 0,
       addressAnchors: new Set(),
+      headingAnchors: new Map(),
     },
   }
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  const tokens = md.parse(prepareTableMath(prepareCalloutSource(source)), env)
+  const prepared = prepareTableMath(prepareCalloutSource(source))
+  const tokens = md.parse(prepared, env)
+  // A heading index is a position among the `##` lines the writer counted; map
+  // it onto the parsed headings before rendering, so a token without a sidecar
+  // entry renders exactly as before.
+  env.pdfdesk.headingAnchors = headingAnchorTargets(prepared, tokens, options.headingAnchors)
   // The descriptors are only meaningful when they describe exactly this parse.
   // A card body line that itself starts a callout (or a caller passing the wrong
   // array) would shift every later address; render that page without anchors
@@ -1673,7 +1765,8 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *
  * @param {string} markdown - the artifact's Markdown text.
  * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
- *   callouts?: Array<{ address: string, anchorId: boolean }> }} [options] - document title, image base directory, whether to inline woff2 fonts, and note-card anchors.
+ *   callouts?: Array<{ address: string, anchorId: boolean }>,
+ *   headingAnchors?: Array<{ headingIndex: number, address: string }> }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors and exercise heading anchors.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -1681,6 +1774,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
   const fragment = await renderMarkdownFragment(markdown, {
     assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
     callouts: options.callouts,
+    headingAnchors: options.headingAnchors,
   })
   const hasMath = fragment.body.includes('class="katex')
   const mathCss = hasMath
