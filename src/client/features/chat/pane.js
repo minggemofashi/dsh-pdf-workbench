@@ -15,18 +15,21 @@
 
 import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
+import { chapterLayout, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey } from '../workspace/layout.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { OcrProgressLine } from '../ocr/progress.js'
 import { annotIcon } from '../reader/icons.js'
+import { loadKatex } from '../reader/overlay.js'
 import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
 import { request } from '../../shared/api.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
-import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { chatContextQuery, useChatContext } from './context.js'
 import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
+import { chatMessageNodes } from './message.js'
 
     /**
      * The text blocks of one message content.
@@ -88,6 +91,34 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
       return ''
     }
 
+    /**
+     * Whether a `user/message` row is one of the runtime's injected,
+     * non-human-readable messages rather than something the reader typed.
+     *
+     * DSH injects the workspace instruction files as a user-role session
+     * message whose `source.kind` is not `user` (`agent-instructions`), and the
+     * Host creates its hidden base session with an id prefixed `pdfdesk-`.
+     * Both used to render as a bubble full of `<system-reminder>…`. The plugin
+     * cannot stop the injection; this is a display-layer filter only. A
+     * missing/unknown source is kept: an older projection or a flat fixture has
+     * no source at all, and those rows are real messages.
+     * @param {object} data - the event's `data`.
+     * @returns {boolean} true when the row must not become a bubble.
+     */
+    function isInjectedUserMessage(data) {
+      if (data === null || typeof data !== 'object') return false
+      const message = data.message !== null && typeof data.message === 'object' ? data.message : null
+      for (const source of [data.source, message?.source]) {
+        if (source !== null && typeof source === 'object'
+          && typeof source.kind === 'string' && source.kind !== 'user') return true
+      }
+      const ids = [data.id, message?.id]
+      for (const id of ids) {
+        if (typeof id === 'string' && id.startsWith('pdfdesk-')) return true
+      }
+      return false
+    }
+
     /** What a live row says before (or instead of) its first text delta. */
     const STREAMING_TEXT = '生成中…'
 
@@ -142,6 +173,10 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
         if (type !== 'user/message' && type !== 'assistant/message') return
         if (!markSeen(event)) return
         const data = event.data !== null && typeof event.data === 'object' ? event.data : {}
+        // A hidden instruction/base-session row is not a chat line (T-20261211-02
+        // A). It is dropped after `markSeen`, so the window itself is untouched
+        // and the row still counts toward the window's `hasMore`/paging.
+        if (type === 'user/message' && isInjectedUserMessage(data)) return
         // A tool-only assistant message has no text but still settles its live
         // row; record the turn/step before the empty-text early return.
         if (type === 'assistant/message') settled.add(`${data.turn ?? ''}|${data.step ?? ''}`)
@@ -680,12 +715,48 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
     }
 
     /**
+     * One bubble's text: Markdown and maths for a settled message, plain text
+     * while the answer is still streaming.
+     *
+     * Re-parsing the whole run on every text delta would be wasted work (and
+     * would flicker half-typed Markdown), so a streaming row stays pre-wrapped
+     * text; the final durable message, which replaces it, is the one rendered
+     * rich. The KaTeX result is memoised per message.
+     * @param {{ text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string }} props - one message's body.
+     * @returns {import('react').ReactElement} the body.
+     */
+    function ChatMessageBody(props) {
+      const text = typeof props.text === 'string' ? props.text : ''
+      const rich = props.streaming !== true
+      const nodes = useMemo(() => (rich
+        ? chatMessageNodes(text, {
+          katex: props.katex,
+          products: props.products,
+          onOpenFile: props.onOpenFile,
+          openLabel: props.openLabel,
+        })
+        : []), [rich, text, props.katex, props.products, props.onOpenFile, props.openLabel])
+      if (!rich) {
+        return h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, text)
+      }
+      return h('div', {
+        style: {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6px',
+          whiteSpace: 'normal',
+          wordBreak: 'break-word',
+        },
+      }, nodes)
+    }
+
+    /**
      * One message row: avatar plus bubble. The assistant row reads left to
      * right; the user row reverses so the avatar sits on the right. A streaming
      * row keeps the existing trailing `生成中…` note. `children` is only for the
      * fixed prefix placeholder, which needs the custom bubble body plus the OCR
      * progress line.
-     * @param {{ role: string, text?: string, streaming?: boolean, children?: any }} props - the row.
+     * @param {{ role: string, text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, children?: any }} props - the row.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
@@ -694,7 +765,16 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
       return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
         h(ChatAvatar, { role: props.role }),
         h('div', { style: user ? BUBBLE_USER_STYLE : BUBBLE_STYLE },
-          props.children === undefined ? props.text : props.children,
+          props.children === undefined
+            ? h(ChatMessageBody, {
+              text: props.text,
+              streaming: props.streaming,
+              katex: props.katex,
+              products: props.products,
+              onOpenFile: props.onOpenFile,
+              openLabel: props.openLabel,
+            })
+            : props.children,
           streaming ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`) : null))
     }
 
@@ -763,6 +843,20 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
         () => chatTargetsOf(chapter, products, chatChapter.bookId, chatChapter.code),
         [chapter, products, chatChapter.bookId, chatChapter.code],
       )
+      // D: a matched file card opens the chapter's produced PDF the way the
+      // artifacts panel does (a `note` tab beside the chapter). Only the
+      // product name resolved against this chapter's listing reaches the
+      // workspace; the model-supplied path never leaves message.js.
+      const openChatProduct = useCallback(product => {
+        if (product === null || typeof product !== 'object') return
+        if (typeof product.name !== 'string' || product.name === '') return
+        const key = layoutKey(chatChapter.bookId, chatChapter.code)
+        if (key === '') return
+        const tab = { kind: 'note', name: product.name }
+        for (const action of documentOpenActions(chapterLayout(getWorkspace(), key), key, tab)) {
+          dispatchWorkspace(action)
+        }
+      }, [chatChapter.bookId, chatChapter.code])
       const sessions = useMemo(
         () => chapterSessionOptions(records, chatChapter.bookId, chatChapter.code),
         [records, chatChapter.bookId, chatChapter.code],
@@ -793,6 +887,11 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
       const [drafts, setDrafts] = useState(() => ({}))
       const [targetKey, setTargetKey] = useState(() => chatTargetKey(chapterTarget(chatChapter.bookId, chatChapter.code)))
       const [view, setView] = useState(emptyChatView)
+      // B: the vendored KaTeX instance once a settled message contains `$`.
+      // `loadKatex` is the reader's own singleton, so the two never inject the
+      // stylesheet/script twice. Until it lands (or if it fails), formulas stay
+      // their source text.
+      const [katex, setKatex] = useState(null)
       const [face, setFace] = useState(null)
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
@@ -1112,6 +1211,23 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
         node.scrollTop = scrolls.current[scrollKey] ?? 0
       }, [scrollKey])
 
+      // B: only a settled message with a formula needs KaTeX. Streaming rows
+      // stay plain text, so a live answer never asks for the loader; the final
+      // durable message (which replaces it) does, once.
+      const wantsMath = useMemo(
+        () => view.messages.some(message => message.streaming !== true
+          && typeof message.text === 'string' && message.text.includes('$')),
+        [view.messages],
+      )
+      useEffect(() => {
+        if (wantsMath !== true) return undefined
+        let alive = true
+        void loadKatex().then(loaded => {
+          if (alive) setKatex(loaded ?? null)
+        }).catch(() => {})
+        return () => { alive = false }
+      }, [wantsMath])
+
       /** Send the draft into the retained face; the event stream paints it. */
       const sendDraft = async () => {
         // The prefix gate is also enforced here: Enter and a stray click on the
@@ -1313,6 +1429,10 @@ import { ChatStatusBar, chatStatusData } from './status-bar.js'
               role: message.role,
               text: message.text,
               streaming: message.streaming,
+              katex,
+              products,
+              onOpenFile: openChatProduct,
+              openLabel: format('artifactOpen'),
             }))))
 
       // While the prefix gate is on, the send/stop slot becomes one build

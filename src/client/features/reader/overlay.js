@@ -386,4 +386,6 @@ export {
   overlayBlockPlacement,
   overlayMathOnly,
   overlayTextPageOk,
+  loadKatex,
+  overlayMathNode,
 }

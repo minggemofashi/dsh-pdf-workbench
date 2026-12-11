@@ -2292,6 +2292,41 @@
 - 回退：本片未提交，由 lead 复核后整体 commit；回退 `git revert` 该 commit 并重建 `client.js`（或 `git checkout -- client.js` 后重跑 build）。schema 未变，无数据/存储迁移需要回退。
 - **CHANGELOG 草稿**：标签页支持拖动排序——在 100% 阅读器顶部标签条或分栏任一窗格的标签条上按住拖动，即可在同一窗格内重新排列；拖动时有半透明拖动块与 2px 落点竖线，松手即写入本地工作区，刷新后顺序保持。跨窗格放置仍用「视图」按钮，拖到标签条外即取消。
 
+## T-20261211-02 · 聊天内容只显示人读信息：过滤注入 + 公式 + 轻量 Markdown + 文件卡片
+
+- 用户可感知：聊天里不再出现整段 `<system-reminder>…</system-reminder>` 和隐藏基础会话的注入文本；AI 发来的公式按 KaTeX 排版（`$…$` 行内、`$$…$$` 独立成块）；回复里的粗体/斜体/行内代码/标题/列表/引用/代码块/表格按 Markdown 显示；`http(s)` 链接可点（新标签页打开）；`文件：[名称](<路径>)` 这类产物引用显示成「文件卡片」（PDF 徽标 + 文件名 + 打开），点一下用现有产物打开路径打开该 PDF；对不上本章产物的引用仍是普通文本，不会变成死链。
+- 入口：
+  - `src/client/features/chat/pane.js`：新增 `isInjectedUserMessage`（:108-120，按 `user/message` 的 `data.source.kind !== 'user'` 或 `data.id` / `data.message.id` 以 `pdfdesk-` 开头丢弃），在 `chatMessages` 的 `pushMessage`（:171-188，过滤点 :179）里调用；新增 `ChatMessageBody`（:728-751，稳定消息走富文本、流式消息保持纯文本 + `pre-wrap`）与 `openChatProduct`（:850-859，`documentOpenActions` + `dispatchWorkspace` 把命中产物按 `note` tab 打开）；消息行把 `katex` / `products` / `onOpenFile` / `openLabel` 传给 `ChatBubble`（:1428-1436）。
+  - `src/client/features/reader/overlay.js`：`export` 追加 `loadKatex` / `overlayMathNode`（:389-390）。聊天复用阅读器的 KaTeX 单例（`katexLoading`、`<style id="pdfdesk-katex">`），不复制 loader；公式在客户端 `renderToString`，`trust` 保持默认 false，加载中/失败显示 LaTeX 原文。
+  - 新增 `src/client/features/chat/message.js`（496 行）：纯函数 `chatFileReference` / `chatFileProduct` / `chatMessageBlocks` / `chatInlineParts` 与 React 输出 `chatMessageNodes`；不渲染图片、不渲染 raw HTML、只把 `http(s)` 变成链接。
+  - `test/chat-message.test.mjs`（新增，324 行，68 checks）：过滤、公式、Markdown、文件卡片解析、安全转义、无死链。
+- 原因：boss 手测聊天（C2a–C4）整体通过，但内容有三类问题：①聊天里出现大段 `<system-reminder>…</system-reminder>`；②AI 发来的数学公式原样 LaTeX；③AI 发的文件链接不可点。方向：**聊天只显示人读的信息**；文件像微信「发送文件」一样以卡片发。本片只做显示层，不改提示词/工具契约/Host。
+- 行为：
+  - **A 过滤**：只过滤 `user/message`。`source` 是对象且 `kind` 是字符串且 `!== 'user'` → 丢弃（DSH 把 AGENTS.md 指令作为 user 角色注入，`source.kind='agent-instructions'`）；`id` 前缀 `pdfdesk-` → 丢弃（Host 隐藏 base 会话的种子消息，`source.kind` 是 `'user'`，只能按 id 认）。**source 缺失/未知（无 `kind` 或 `kind` 非字符串）一律保留**，旧投影/扁平 fixture 不会被误删。事件窗口、历史与 Host 未改；被隐藏的行仍在窗口里，因此仍计入 `hasMore`/分页。
+  - **B 公式**：稳定消息里出现 `$` 才懒加载 KaTeX（`wantsMath` → `loadKatex()`），每条消息的渲染结果用 `useMemo` 缓存；流式行保持纯文本，逐 chunk 不重排，也避免半截 Markdown 闪烁。KaTeX 未加载/失败时 `overlayMathNode` 降级为原文（`md-ov-math-source`）。行内公式 `$…$`（要求 `$` 后不是空白）；块级 `$$…$$` 支持单行与多行，输出 `data-chat-math="display"` 的块。
+  - **C 轻量 Markdown**：段落/`h1–h3`/无序与有序列表/引用/围栏代码块（保留语言）/基础管道表格；行内 `**粗**`、`*斜*`、`` `code` ``、`http(s)` 自动链接与 `[文字](https://…)`。**不渲染图片**（`![图注](路径)` 只留图注）、不渲染 raw HTML（React 文本节点自动转义）；`javascript:` / `data:` / `file:` / 本地绝对路径一律不生成 `href`，`[文字](<路径>)` 只保留文字。链接统一 `target="_blank"` + `rel="noopener noreferrer"`。
+  - **D 文件卡片 v1**：识别 canonical `文件：[name](<path>)`（尖括号可带空格）与兜底 `产物/…`、`` `章号/名称.pdf` ``、裸路径行。解析出的 name 必须命中**本章产物白名单**（chat pane 已有的 `products`，即本章产物 PDF；按 name / stem / 路径 basename 匹配）才渲染卡片；卡片显示 PDF 徽标 + 文件名 + 「打开」（复用既有 locale 键 `artifactOpen`，**未新增 locale 键**）。点击只把命中后的 `{ name }` 交给 `documentOpenActions` → `dispatchWorkspace`，按现有 `note` tab 路径打开；模型给的路径不会进入打开/揭示接口。未命中 → 转义后的普通文本，不做可点链接。
+- 契约：
+  - **无新 locale 键、无新存储键、无新路由/端点、无新 ChatPane props、未改 Host/`workspace/*`/`sessions/*`**。`arch-snapshot` 零 diff（routes=114 / source=modules / prefix=2 / zh=1516 / en=1514 / localStorage=50 / endpoints=97）。新模块只 import `shared/react.js` 与 `reader/overlay.js`，无环。
+  - `chatMessages` 的返回视图仍是 `{ messages, streaming, hasMore }` 三个键（既有断言未放宽）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**2,008,882 B（1961.8 KB）**（HEAD `d848f41` 1,988,478 B，+20,404 B）；`node --check client.js` → 0；`node --check index.js` → 0；`src\host\*.js` + `src\host\routes\*.js` 逐个 `node --check` → 0。
+  - `node test\client-build.test.mjs` → 0（16）。
+  - 新增 `node test\chat-message.test.mjs` → 0（**68** checks）。
+  - 受影响测试（全部 0）：`chat-pane` **267**、`chat-chapter` 86、`chat-prefix` 56、`chat-session-groups` 55、`chat-session-panel` 55、`workspace-split` 186、`workspace-pane-chapters` 59、`panes-render`（7 PASS）、`imports`（5 PASS）、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7。
+  - 全套 `test/*.test.mjs` **87 个**：**86 个 exit 0** + 唯一既有红 `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`；HEAD `d848f41` 的 `src/client/features/sessions/create.js` 就缺 `usage: branchInfo.usage ?? null`，与 T-20261211-01 / T-20261210-37 记录的同一条基线红一致，本片未改该文件）。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=114 source=modules prefix=2 zh=1516 en=1514 localStorage=50 endpoints=97`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+- 风险 / 未覆盖：
+  - **未真机、未重启 DSH**（按指令）。重启后重点手测：① 打开带 AGENTS.md 注入的会话，确认不再出现 `<system-reminder>` 气泡；② 让 AI 发一条带 `$…$` / `$$…$$` 的回复；③ 让 AI 用 `article_pdf` 交付，确认「文件：」行变成卡片、点击能打开该 PDF；④ 点一条 `https` 链接确认新标签页打开；⑤ 发一条含 `<script>` 的文本确认原样显示。
+  - **文件卡片只覆盖本章产物 PDF**：chat pane 只拿到 `products`（PDF 列表），没有 artifacts 全量列表；`.md` / office 等非 PDF 产物仍按普通文本显示。这是本片「不新增 ChatPane props / 不碰 `workspace/*`」的取舍，v2 可再补。
+  - **跨章会话的文件卡片**：卡片按该会话所在章的 layout 打开；若聊天已切到另一章、而屏幕上显示的是工作区章，`note` tab 落在那一章的布局里，当前分栏不会自动切过去（沿用 `documentOpenActions` 的既有语义）。
+  - **公式误判**：正文里成对的 `$…$`（如「$5 到 $10」）可能被当成公式；KaTeX `throwOnError:false` 不会抛错，最坏是原文显示异常。用户消息也按同一规则渲染。
+  - **流式期间**：只显示纯文本；若回合被中断且没有最终消息，该行不会补做富文本（正常结算会由最终 durable 消息替换）。
+  - **过滤只在显示层**：被过滤的行仍留在会话历史/窗口里；若未来 DSH 用新的 `source.kind` 或不再写 `pdfdesk-` 前缀，需要同步过滤器。
+  - 工作树里出现未跟踪的 `vendor/chat/assistant.png`（本次改动未引用、非本片产物），lead 提交时请勿误带。
+- 回退：本片未提交，由 lead 复核后整体 commit；回退时 `git revert` 该 commit 并重建 `client.js`。无 schema/存储迁移、无 Host 改动。
+- **CHANGELOG 草稿**：聊天内容只显示人读的信息——内部注入的提示文本不再显示成用户消息；数学公式按 KaTeX 排版；回复支持粗体、代码、列表、引用、表格等轻量 Markdown，`http(s)` 链接可点；AI 交付的产物以文件卡片显示，点一下即可打开。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
