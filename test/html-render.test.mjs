@@ -172,7 +172,10 @@ try {
   ok('fenced code keeps its language and escapes <', body.includes('<code class="language-js">')
     && body.includes('const x = 1 &lt; 2'))
   ok('a plain quote stays a blockquote', body.includes('<blockquote>') && body.includes('普通引用'))
-  ok('inline format keeps links', body.includes('<a href="https://example.com/a?b=1&amp;c=2">外链</a>'))
+  // Link contract v1: only note-internal `#heading` links stay `<a>`; an
+  // external link is printed as its text so a click cannot navigate the pane.
+  ok('inline format flattens the external link to its text', body.includes('外链')
+    && !body.includes('example.com/a') && !/<a href="https?:/u.test(body))
 
   // ---- callouts -----------------------------------------------------------
   ok('definition callout becomes a card with the type prefix', body.includes('pdfdesk-co--definition')
@@ -312,6 +315,75 @@ try {
   ok('existing self link survives', /<a href="#[^"]+">跳到第一章<\/a>/u.test(body))
   ok('missing self link degrades to text', !body.includes('href="#nope"') && body.includes('缺失'))
 
+  // ---- link contract v1: a note links only inside itself -------------------
+  // The document is injected into the split pane's sandboxed iframe, so a
+  // working `href` other than `#<heading id>` would navigate the pane itself
+  // (or leave the product). v1 keeps self links and prints every other link —
+  // http(s), protocol-relative, mailto, relative, absolute, javascript: — as
+  // plain text. Images are rendered by their own rule and are not links.
+  ok('every <a> in the rendered note is a #heading self link',
+    [...body.matchAll(/<a href="([^"]*)"/gu)].every(match => match[1].startsWith('#')))
+
+  const slugSource = [
+    '# X',
+    '',
+    '## X',
+    '',
+    '## X 2',
+    '',
+    '[到第二个](#x-2) [到第三个](#x-2-2) [缺](#x-9)',
+  ].join('\n')
+  const slugBody = article(await renderMarkdownHtml(slugSource, { title: 'slug' }))
+  const slugIds = [...slugBody.matchAll(/<h[1-6] id="([^"]+)"/gu)].map(match => match[1])
+  const tocHrefs = [...slugBody.slice(0, slugBody.indexOf('</details>')).matchAll(/<a href="#([^"]+)"/gu)]
+    .map(match => match[1])
+  ok('duplicate headings get an unused suffix, none shadows a later heading',
+    JSON.stringify(slugIds) === '["x","x-2","x-2-2"]', slugIds)
+  ok('the TOC points at exactly those final slugs',
+    JSON.stringify(tocHrefs) === '["x","x-2","x-2-2"]', tocHrefs)
+  ok('self links to the final slugs survive; a missing id degrades to text',
+    slugBody.includes('<a href="#x-2">到第二个</a>')
+    && slugBody.includes('<a href="#x-2-2">到第三个</a>')
+    && !slugBody.includes('href="#x-9"') && slugBody.includes('缺</p>'))
+  const sectioned = await renderMarkdownFragment('##\n\n##\n\n### 空标题')
+  ok('headings without text fall back to section, section-2',
+    sectioned.headings.map(heading => heading.slug).join(',') === 'section,section-2,空标题',
+    sectioned.headings.map(heading => heading.slug))
+
+  const linkSource = [
+    '# 内链',
+    '',
+    '[跳自己](#内链) [缺锚点](#nope)',
+    '',
+    '[外链](https://example.com/a?b=1&c=2) [协议相对](//example.com/y) [邮件](mailto:a@b.c)',
+    '',
+    '[相对](other.html) [深一层](a/b.md) [点斜杠](./x) [上一层](../x) [绝对](/abs)',
+    '',
+    '[脚本](javascript:alert(1)) [数据](data:text/html,x)',
+    '',
+    '[带标题](#内链 "标题 > 一个")',
+    '',
+    '[![图](tiny.png)](https://example.com/z)',
+  ].join('\n')
+  const linkHtml = await renderMarkdownHtml(linkSource, { title: '链接', assetDir: work })
+  const linkBody = article(linkHtml)
+  ok('a self link keeps its href, and a title containing > stays intact',
+    /<a href="#[^"]+" title="标题 &gt; 一个">带标题<\/a>/u.test(linkBody))
+  ok('http(s), protocol-relative and mailto links keep only their text',
+    !/href="(?:https?:|\/\/|mailto:)/u.test(linkBody) && !linkBody.includes('example.com')
+    && linkBody.includes('外链') && linkBody.includes('协议相对') && linkBody.includes('邮件'))
+  ok('relative and absolute-path links keep only their text',
+    !/href="(?:\.{0,2}\/|other\.html|a\/b\.md)/u.test(linkBody) && linkBody.includes('相对'))
+  ok('javascript: and data: never become links, a missing anchor stays text',
+    !/href="(?:javascript:|data:|#nope)/u.test(linkBody)
+    && linkBody.includes('脚本') && linkBody.includes('数据') && linkBody.includes('缺锚点'))
+  ok('an external link wrapping an image keeps the <img>, drops the <a>',
+    /<img class="pdfdesk-image" src="data:image\/png;base64,[^"]+" alt="图">/u.test(linkBody)
+    && !/<a [^>]*><img/u.test(linkBody))
+  ok('external text has no <a> for the print URL rule to annotate',
+    linkHtml.includes('a[href]::after') && linkBody.includes('外链')
+    && !/<a [^>]*>外链<\/a>/u.test(linkBody))
+
   // ---- images -------------------------------------------------------------
   ok('local image becomes a data URL', body.includes('class="pdfdesk-image"')
     && body.includes('src="data:image/png;base64,'))
@@ -409,7 +481,7 @@ try {
   ok('real excerpt: proof ends with □ and no box', realBody.includes('pdfdesk-co--proof')
     && realBody.includes('□'))
   ok('real excerpt: no script and no network reference', !realBody.includes('<script')
-    && !/(?:src|href)="https?:/u.test(real))
+    && !/(?:src|href)="https?:/u.test(real) && !/<a href="(?!#)/u.test(realBody))
 
   // ---- real artifact: a repo document ------------------------------------
   const features = await readFile(new URL('../docs/features.md', import.meta.url), 'utf8')
@@ -428,7 +500,7 @@ try {
     ok('library note: renders callouts and KaTeX', noteBody.includes('pdfdesk-co ')
       && noteBody.includes('class="katex"'))
     ok('library note: no script injection or network resources', !noteBody.includes('<script')
-      && !/(?:src|url\()https?:/u.test(rendered))
+      && !/(?:src|url\()https?:/u.test(rendered) && !/<a href="(?!#)/u.test(noteBody))
     console.log(`INFO  library note: ${library.note} (${text.length} B → ${Buffer.byteLength(rendered)} B)`)
   } else {
     console.log('INFO  library note sample: not available on this machine')
@@ -459,7 +531,7 @@ try {
         && !/<details class="pdfdesk-ex[^"]*">\s*<summary[^>]*>[^<]*<\/summary>\s*<\/details>/u.test(sampleBody),
         { stems, solutions })
       ok(`exercise sample ${name}: no external link or script`,
-        !/(?:src|url\()https?:/u.test(rendered) && !/href="https?:/u.test(sampleBody)
+        !/(?:src|url\()https?:/u.test(rendered) && !/<a href="(?!#)/u.test(sampleBody)
         && !sampleBody.includes('<script'))
       console.log(`INFO  exercise sample: ${sample.path} (${sample.text.length} B → ${Buffer.byteLength(rendered)} B, ${stems} stems / ${solutions} solutions)`)
     }

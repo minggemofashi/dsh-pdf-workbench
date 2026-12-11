@@ -161,6 +161,26 @@ function slugify(text) {
   return base === '' ? 'section' : base
 }
 
+/**
+ * A heading id that no earlier heading has taken: the base slug, then `-2`,
+ * `-3`, … until free. A generated suffix is never reused, so `X`, `X`, `X 2`
+ * become `x`, `x-2`, `x-2-2` — every heading keeps its own anchor and a self
+ * link always lands on exactly one heading.
+ * @param {string} base - slug from `slugify`.
+ * @param {Set<string>} usedSlugs - ids already handed out in this document.
+ * @returns {string} the free slug, recorded in `usedSlugs`.
+ */
+function uniqueSlug(base, usedSlugs) {
+  let slug = base
+  let suffix = 2
+  while (usedSlugs.has(slug)) {
+    slug = `${base}-${suffix}`
+    suffix += 1
+  }
+  usedSlugs.add(slug)
+  return slug
+}
+
 /* ------------------------------------------------------------------------- *
  * Vendored libraries, loaded once
  * ------------------------------------------------------------------------- */
@@ -1007,7 +1027,7 @@ function renderExerciseBlockClose() {
  * ------------------------------------------------------------------------- */
 
 /**
- * Assign a stable id to one heading and remember it for the TOC.
+ * Assign a unique id to one heading and remember it for the TOC.
  * @param {object[]} tokens - token list.
  * @param {number} index - heading open index.
  * @param {object} options - markdown-it options.
@@ -1020,11 +1040,7 @@ function renderHeadingOpen(tokens, index, options, env, renderer) {
   const inline = tokens[index + 1]
   if (inline !== undefined && inline.type === 'inline') {
     const level = Number.parseInt(String(token.tag).slice(1), 10) || 1
-    const base = slugify(inlineText(inline.children))
-    const counts = env.pdfdesk.slugs
-    const seen = counts.get(base) ?? 0
-    counts.set(base, seen + 1)
-    const slug = seen === 0 ? base : `${base}-${seen + 1}`
+    const slug = uniqueSlug(slugify(inlineText(inline.children)), env.pdfdesk.slugs)
     token.attrSet('id', slug)
     env.pdfdesk.headings.push({ level, slug, titleChildren: inline.children })
   }
@@ -1050,7 +1066,10 @@ function buildToc(headings, md, env) {
     stack.push({ level: heading.level, children: node.children })
   }
   const titleOf = heading => {
-    const html = md.renderer.renderInline(heading.titleChildren, md.options, env).trim()
+    // A TOC entry is itself a link, so a link written in the heading title is
+    // flattened to its text here: `<a>` inside `<a>` is invalid HTML.
+    const children = heading.titleChildren.filter(child => child.type !== 'link_open' && child.type !== 'link_close')
+    const html = md.renderer.renderInline(children, md.options, env).trim()
     return html === '' ? escapeHtml(heading.slug) : html
   }
   const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
@@ -1060,16 +1079,23 @@ function buildToc(headings, md, env) {
 }
 
 /**
- * Degrade `[文字](#id)` links whose id does not exist to plain text.
+ * Keep only in-note self links.
+ *
+ * Link contract v1: the page is shown in the split pane's sandboxed iframe, so
+ * an `href` that is not `#<heading id>` would navigate the pane itself — a
+ * relative path breaks the page, `http(s)`/`mailto:` leaves the product, and a
+ * `javascript:` URL is an injection route. Every such link degrades to its
+ * text, exactly like a `#id` with no heading behind it. Images are rendered by
+ * their own rule and are never touched here.
  * @param {string} body - rendered body HTML.
  * @param {Array<{ slug: string }>} headings - headings with anchors.
- * @returns {string} body with missing self-links flattened.
+ * @returns {string} body with only self links left.
  */
 function finalizeLinks(body, headings) {
   const anchors = new Set(headings.map(heading => heading.slug))
-  return body.replace(/<a href="#([^"]+)"([^>]*)>([\s\S]*?)<\/a>/gu, (match, rawId, attributes, inner) => {
-    const id = decodeSafe(rawId)
-    return anchors.has(id) ? match : inner
+  return body.replace(/<a href="([^"]*)"(?:[^>"]|"[^"]*")*>([\s\S]*?)<\/a>/gu, (match, rawHref, inner) => {
+    if (!rawHref.startsWith('#')) return inner
+    return anchors.has(decodeSafe(rawHref.slice(1))) ? match : inner
   })
 }
 
@@ -1542,17 +1568,19 @@ export async function renderMarkdownFragment(markdown, options = {}) {
     pdfdesk: {
       images: new Map(),
       headings: [],
-      slugs: new Map(),
+      slugs: new Set(),
       assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
     },
   }
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
   const tokens = md.parse(prepareTableMath(prepareCalloutSource(source)), env)
   await preloadImages(tokens, env.pdfdesk)
-  let body = md.renderer.render(tokens, md.options, env)
-  body = finalizeLinks(body, env.pdfdesk.headings)
+  const rendered = md.renderer.render(tokens, md.options, env)
   const toc = buildToc(env.pdfdesk.headings, md, env)
-  if (toc !== '') body = `${toc}\n${body}`
+  // Self links are judged against the final heading list, and the TOC goes in
+  // front before that pass: the TOC's own anchors point at those very ids, and
+  // a link inside a heading title cannot slip through the TOC re-render either.
+  const body = finalizeLinks(toc === '' ? rendered : `${toc}\n${rendered}`, env.pdfdesk.headings)
   return {
     body,
     headings: env.pdfdesk.headings.map(heading => ({ level: heading.level, slug: heading.slug })),

@@ -2422,6 +2422,16 @@
 - 风险/未覆盖：生成型 HTML 首次打开依赖 Host 懒生成；同 stem 的旧 PDF tab 先出现时保留 PDF；真机 iframe/下拉未手测。
 - **CHANGELOG 草稿**：聊天「参照产物」现在包含本章生成的 HTML（没有 HTML 时由 Markdown 自动生成），每个产物只保留一项（HTML 优先，纯 PDF 才显示 PDF）；提问会自动注明所参照的产物；AI 回复中的产物文件卡片可直接打开对应 HTML 页签。
 
+## T-20261211-12 · HTML S4b：链接 v1 只留笔记内自跳 + heading slug 唯一化
+
+- 用户可感知：HTML 笔记页里只有「本笔记内 `#标题`」跳转可点；http(s)、相对、`mailto:`、`data:`、`javascript:` 链接只显示文字，分栏 iframe 不会再被链接点坏；同名标题的锚点不再互相覆盖（`x`、`x-2`、`x-2-2`），目录跳转更稳。
+- 入口：`src/host/html-render.js`（新增 `uniqueSlug`；`renderHeadingOpen` 用它并改 `pdfdesk.slugs` 为 Set；`finalizeLinks` 扩为全部 `<a href="…">` 按 v1 口径处理；`buildToc` 过滤标题内 link；`renderMarkdownFragment` 先拼 TOC 再统一 finalize）。
+- 原因：分栏 html tab 的 iframe sandbox 无 `allow-same-origin/popups`，任何非 `#id` 的 `<a href>` 点击都会把 iframe 自身导航走；旧 slug 只按 base 计数，第三个同名会撞。
+- 契约：HTML 链接 v1 = 仅笔记内自跳（`#heading-id`）；Markdown 源、路由、locale、客户端、iframe sandbox、callout/exercise/打印脚本均未改；TOC 标题内的链接降为文字（避免 `<a>` 嵌套）。
+- 验证：`html-render` **92**、`artifact-html` 50、`html-tab` 59、`notes-callout` 82、`article-exercise-default` 36、`handout-format` 8、`check-routes` 0、`arch-snapshot` 零 diff 均 0；真实样本（Serre 6.1 笔记、袁荣/代数习题）无 `<a href="非#">`。
+- 风险/未覆盖：外链 v1 有意不可点；正则只认双引号属性（markdown-it 固定双引号）；未构建、未手测。
+- **CHANGELOG 草稿**：HTML 笔记页只保留笔记内跳转，外链与相对链接显示为文字，分栏预览不会再被链接点坏；同名标题的锚点唯一，目录跳转更稳。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
