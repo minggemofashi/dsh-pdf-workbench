@@ -89,6 +89,51 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
       display: 'block',
     }
 
+    /**
+     * The same frame as a pane/reader stage: the page takes whatever height the
+     * stage has left instead of the panel's fixed look (B1, 2026-12-11).
+     */
+    const FILL_FRAME_STYLE = {
+      ...FRAME_STYLE,
+      height: 'auto',
+      minHeight: '0',
+      flex: '1 1 auto',
+    }
+
+    /**
+     * The notebook stage: the tab's content in the 100% column and in a split
+     * pane. `fill` says which surface it is in — the stage under the pane's tab
+     * strip or under the reader's top bar. Only inline `--pdf-*` tokens and no
+     * new stylesheet: the theme file stays untouched (B1).
+     */
+    const STAGE_STYLE = {
+      flex: '1 1 auto',
+      minWidth: 0,
+      minHeight: 0,
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '8px',
+      padding: '12px 24px 24px',
+      boxSizing: 'border-box',
+      background: 'var(--pdf-bg, var(--dsw-alias-bg-base))',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
+    }
+
+    /** A pane is narrower than the reader: tighter padding, no second gutter. */
+    const STAGE_FILL_STYLE = {
+      ...STAGE_STYLE,
+      gap: '6px',
+      padding: '6px 8px 8px',
+    }
+
+    /** The stage's own row: the two views and the print shortcut. */
+    const STAGE_BAR_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      flexWrap: 'wrap',
+    }
+
     /* ------------------------------------------------------------- the data -- */
 
     /** A trimmed string, or '' for anything else. */
@@ -221,7 +266,9 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
     /**
      * The self-contained page in its sandboxed frame. Exported so the plain-Node
      * test can render it and pin the sandbox/srcDoc pair.
-     * @param {{ html: string, title?: string, frameRef?: object }} props - the Host page, its title and the print handle.
+     * `fill` makes the page take the height the stage leaves it (B1); the
+     * panel's own look stays the default.
+     * @param {{ html: string, title?: string, frameRef?: object, fill?: boolean }} props - the Host page, its title, the print handle and the height mode.
      * @returns {import('react').ReactElement} the frame.
      */
     function NoteViewFrame(props) {
@@ -236,7 +283,7 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
         // tab uses, minus same-origin.
         sandbox: 'allow-scripts allow-modals',
         ref: props.frameRef,
-        style: FRAME_STYLE,
+        style: props.fill === true ? FILL_FRAME_STYLE : FRAME_STYLE,
       })
     }
 
@@ -372,6 +419,114 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
     }
 
     /**
+     * The saved notebook as a tab's content (B1, 2026-12-11): the two views,
+     * the Host page and its print shortcut — no close button, because the tab
+     * strip owns that.
+     *
+     * Both surfaces render this one component: the 100% reader column passes
+     * `fill: false`, a split pane `fill: true`. It only mounts while the tab is
+     * lit, so opening the tab fetches the page and the `book|code|view` cache
+     * keeps a switch back free; the view buttons ask the Host for the other
+     * projection instead of re-rendering a second copy in the browser.
+     * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean }} props - the chapter, the surface and whether it is the lit tab.
+     * @returns {import('react').ReactElement} the stage.
+     */
+    function NoteViewStage(props) {
+      const bookId = textOf(props.bookId)
+      const code = textOf(props.code)
+      const fill = props.fill === true
+      const active = props.active !== false
+      const [view, setView] = useState('full')
+      const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
+      const [blocked, setBlocked] = useState('')
+      const frame = useRef(null)
+      const mounted = useRef(true)
+
+      useEffect(() => {
+        mounted.current = true
+        return () => { mounted.current = false }
+      }, [])
+
+      // One projection at a time, exactly like the floating panel: a slow answer
+      // for the view the user left cannot replace the one now on screen.
+      useEffect(() => {
+        if (!active) return undefined
+        let cancelled = false
+        setPage({ state: 'loading', html: '', error: '' })
+        setBlocked('')
+        void fetchNoteHtml(bookId, code, view).then(html => {
+          if (cancelled || !mounted.current) return
+          setPage({ state: 'ready', html, error: '' })
+        }, reason => {
+          if (cancelled || !mounted.current) return
+          setPage({ state: 'failed', html: '', error: errorText(reason) })
+        })
+        return () => { cancelled = true }
+      }, [bookId, code, view, active])
+
+      // The panel's print path, kept here too: the tab has no other way to the
+      // print dialog, and the Host page owns that dialog.
+      const print = () => {
+        const node = frame.current
+        const win = node === null || node === undefined ? null : node.contentWindow
+        if (win === null) {
+          setBlocked(format('printBlocked'))
+          return
+        }
+        try {
+          win.focus()
+          win.print()
+        } catch {
+          setBlocked(format('printBlocked'))
+        }
+      }
+
+      let content = null
+      if (page.state === 'loading') {
+        content = h('p', { className: 'md-shelf-sub', role: 'status' }, format('noteViewLoading'))
+      } else if (page.state === 'failed') {
+        content = h('p', { className: 'md-alert-text', role: 'alert' }, format('noteViewFailed', { message: page.error }))
+      } else {
+        content = h(NoteViewFrame, {
+          html: page.html,
+          title: `${format('noteViewTitle')} · ${noteViewLabel(view)}`,
+          frameRef: frame,
+          fill,
+        })
+      }
+
+      return h('div', {
+        className: 'md-note-stage',
+        'data-note-view': view,
+        'data-fill': fill ? 'true' : undefined,
+        style: fill ? STAGE_FILL_STYLE : STAGE_STYLE,
+      },
+        h('div', { className: 'md-note-stage-bar', style: STAGE_BAR_STYLE },
+          h('div', {
+            className: 'md-reader-modes',
+            role: 'group',
+            'aria-label': format('noteViewTitle'),
+            style: TOGGLE_STYLE,
+          },
+            ...NOTE_VIEWS.map(item => h(KitButton, {
+              key: item,
+              type: 'button',
+              className: 'md-btn md-btn-small md-note-view-tab',
+              'aria-pressed': view === item ? 'true' : 'false',
+              onClick: () => setView(item),
+            }, noteViewLabel(item)))),
+          h('span', { style: { flex: '1 1 auto' } }),
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-note-stage-print',
+            disabled: page.state !== 'ready',
+            onClick: print,
+          }, format('printAction'))),
+        content,
+        blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked))
+    }
+
+    /**
      * The reader-bar entry: one text button plus the panel while it is open.
      *
      * Opening re-reads the chapter's notebook (the cache is dropped first), so
@@ -385,12 +540,19 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
      * keeps one panel up at a time; `review: false` drops the nested review
      * entry there so the row can own it. Without those props the 100% reader
      * bar keeps the component's own state and its nested review entry.
-     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean }} props - the open chapter and the optional controlled state.
+     *
+     * B1 (2026-12-11): `onOpen` turns the entry into a tab opener — the 100%
+     * reader bar and a split pane's notes row pass it, because the notebook is
+     * a tab there. The floating panel (and its print button) then stays out of
+     * the way; `active` marks the tab as the one being shown. The right column
+     * has no tab strip, so it keeps the panel.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean, onOpen?: Function, active?: boolean }} props - the open chapter and the optional controlled state.
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteViewButton(props) {
       const bookId = textOf(props.bookId)
       const code = textOf(props.code)
+      const openTab = typeof props.onOpen === 'function' ? props.onOpen : null
       const controlled = typeof props.onToggle === 'function'
       const withReview = props.review !== false
       const [selfOpen, setSelfOpen] = useState(false)
@@ -407,6 +569,13 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
         else props.onToggle()
       }
       const toggle = () => {
+        if (openTab !== null) {
+          // The lit tab is already the notebook: only a tab that is about to be
+          // shown re-reads the chapter's page.
+          if (props.active !== true) forgetNoteHtml(bookId, code)
+          openTab()
+          return
+        }
         if (!open) forgetNoteHtml(bookId, code)
         if (controlled) {
           props.onToggle()
@@ -429,8 +598,9 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
           className: 'md-btn md-btn-small md-note-view-open',
           title: format('noteViewHint'),
           'aria-label': format('noteView'),
-          'aria-haspopup': 'dialog',
-          'aria-expanded': open ? 'true' : 'false',
+          'aria-haspopup': openTab === null ? 'dialog' : undefined,
+          'aria-expanded': openTab === null ? (open ? 'true' : 'false') : undefined,
+          'aria-pressed': openTab === null ? undefined : (props.active === true ? 'true' : 'false'),
           onClick: toggle,
         }, format('noteView')),
         withReview
@@ -442,7 +612,7 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
             onToggle: toggleReview,
           })
           : null,
-        open
+        openTab === null && open
           ? h(NoteViewPanel, {
             key: `${bookId}|${code}`,
             bookId,
@@ -470,6 +640,7 @@ export {
   NoteViewButton,
   NoteViewFrame,
   NoteViewPanel,
+  NoteViewStage,
   clearNoteHtmlCache,
   fetchNoteHtml,
   forgetNoteHtml,

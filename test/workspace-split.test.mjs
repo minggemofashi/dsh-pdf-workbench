@@ -610,8 +610,8 @@ ok('the blank cards and their CSS are gone',
   !/BlankCards/u.test(splitText)
   && !/md-blank-card|md-blank-grip|--md-blank-pane/u.test(themeText)
   && !/pdfdesk:edit-blank|EDIT_BLANK_EVENT/u.test(eventsText), true)
-ok('the single strip hides split-only tabs',
-  /const showable = tab => layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
+ok('the single strip hides split-only tabs, and shows the notebook (B1)',
+  /const showable = tab => tab\.kind === 'notebook' \|\| layoutTabTarget\(tab, base\) !== null/u.test(tabsText)
   && /filter\(entry => showable\(entry\.tab\)\)/u.test(tabsText)
   && /showableIndex\(nextPane\.tabs, nextPane\.active, showable\)/u.test(tabsText), true)
 

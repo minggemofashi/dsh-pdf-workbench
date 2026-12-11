@@ -6,8 +6,9 @@
 
 import { ReaderView } from '../../features/reader/reader.js'
 import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, chatOpenActions, dispatchWorkspace, layoutKey, layoutTabOfDocument, placeTabActions } from '../../features/workspace/layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chatOpenActions, dispatchWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
+import { NoteViewStage } from '../../features/notes/view.js'
 import { format } from '../../shared/locale.js'
 import { h, useRef } from '../../shared/react.js'
 
@@ -147,6 +148,21 @@ import { h, useRef } from '../../shared/react.js'
       }
 
       /**
+       * The notebook entry (B1, 2026-12-11): the chapter's saved notes page is
+       * a tab like any other, so the 100% column lights it in the pane its strip
+       * is reading and stays in the single layout. The notebook is not a
+       * document, so no `openReader` runs and the PDF being read — its page,
+       * zoom and ink — is still there when the user lights its tab again.
+       * @param {number} pane - the pane to light the tab in (0 or 1).
+       * @returns {void}
+       */
+      const openNotebook = pane => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        for (const action of notebookOpenActions(chapter, key, pane)) dispatchWorkspace(action)
+      }
+
+      /**
        * Leaving the split: the workspace hands back the reader target it chose
        * (slice §3.2), already carrying the chapter page when there is one.
        * @param {object|null} target - an `openReader` target, or null to keep the reader as it was.
@@ -168,6 +184,22 @@ import { h, useRef } from '../../shared/react.js'
       const sessionRecords = paneProps.sessionIndex !== null && paneProps.sessionIndex !== undefined
         && Array.isArray(paneProps.sessionIndex.records) ? paneProps.sessionIndex.records : []
 
+      // B1 (2026-12-11): the notebook is a tab, so the column derives what it
+      // shows from the store instead of keeping a second "notes open" flag. The
+      // lit tab of the pane the strip reads is the only truth; the index is
+      // clamped the way the reader reads it, because a stale record must not
+      // point past the list.
+      const stripPane = chapter.panes[chapter.focus === 1 ? 1 : 0] ?? { tabs: [], active: 0 }
+      const stripTabs = Array.isArray(stripPane.tabs) ? stripPane.tabs : []
+      const stripActive = Number.isInteger(stripPane.active) ? stripPane.active : 0
+      const litTab = stripTabs[stripActive]
+      const notebookActive = litTab !== undefined && litTab.kind === 'notebook'
+      // The same stage a split pane draws, without the pane's tight padding.
+      // One instance per chapter: switching chapters starts on 全程 again.
+      const notebook = notebookActive
+        ? h(NoteViewStage, { key: `notebook|${bookId}|${code}`, bookId, code, fill: false, active: true })
+        : null
+
       const viewMenu = h(ViewMenu, { bookId, code, onPick: switchView })
 
       // The workspace strip (1.2): one tab per open document of this chapter
@@ -182,6 +214,8 @@ import { h, useRef } from '../../shared/react.js'
         page: reader.page,
         onOpen: openReader,
         onCloseReader: closeReader,
+        // B1: the strip lights the notebook tab in the pane it is reading.
+        onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 1 : 0),
       })
 
       const showSplit = chapter.layout === LAYOUT_SPLIT && !tooNarrow
@@ -232,6 +266,9 @@ import { h, useRef } from '../../shared/react.js'
           mathMode,
           tabStrip,
           viewMenu,
+          // B1: the notebook stage takes the document's place while its tab is
+          // lit; the reader keeps its own document behind it.
+          notebook,
           onBilingual: openBilingual,
           onStartChat: openChat,
           onEnvRequired: setEnvPrompt,

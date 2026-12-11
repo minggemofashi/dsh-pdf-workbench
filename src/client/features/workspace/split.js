@@ -4,7 +4,8 @@
  * remembered per chapter. A PDF tab is the right column's `SidePdfView` in
  * `pane` mode; a blank tab (P1.5b) is the chapter's sheet editor, which owns no
  * document at all; an html tab (S2b) is the product's self-contained page in an
- * iframe.
+ * iframe; a notebook tab (B1) is the chapter's saved notes page, the same stage
+ * the 100% column draws.
  *
  * The layout record (`features/workspace/layout.js`) is the only stored truth:
  * which tabs each pane has, which one is lit, which pane has the focus and how
@@ -24,6 +25,7 @@
 import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
+import { NoteViewStage } from '../notes/view.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { artifactHtmlUrl } from '../../shared/api.js'
@@ -37,6 +39,7 @@ import {
   layoutTabId,
   layoutTabOfDocument,
   layoutTabTarget,
+  notebookOpenActions,
   openChapterOptions,
   placeTabActions,
   tabChapterOf,
@@ -200,6 +203,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *
      * A chapter document carries its pane's page into the target; a produced
      * PDF does not (its page is not persisted in this slice).
+     *
+     * The notebook (B1) is not a document: a focused pane showing it is showing
+     * the chapter's notes, not some PDF. Leaving the split then keeps the
+     * reader exactly as it was (null) instead of borrowing the other pane's
+     * document — which may be another chapter's PDF — and the single layout
+     * draws the notebook again, because the tab stays lit in the record.
      * @param {object} chapter - the chapter layout.
      * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around the tabs.
      * @param {Function} [pageOf] - `(paneIndex, tab) => page`.
@@ -215,10 +224,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const tab = pane.tabs[pane.active]
         if (tab === undefined) continue
         const target = layoutTabTarget(tab, base)
-        // `blank`/`chat` have no reader target in this slice: fall through to
-        // the other pane instead of leaving the reader on a document the tab
-        // strip does not show.
-        if (target === null) continue
+        // `blank`/`chat`/`html` have no reader target in this slice: fall
+        // through to the other pane instead of leaving the reader on a document
+        // the tab strip does not show. A notebook stops here: it is the surface
+        // the user was reading, and the reader's own document is the answer.
+        if (target === null) {
+          if (tab.kind === 'notebook') return null
+          continue
+        }
         if (tab.kind === 'reader' || tab.kind === 'translated') {
           const page = typeof pageOf === 'function' ? Number(pageOf(index, tab)) : NaN
           if (Number.isFinite(page) && page > 0) target.page = Math.round(page)
@@ -326,19 +339,21 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 
     /**
      * The `＋` menu of one pane: the chapter PDF, the chapter's blank sheet, the
-     * translation (only when the chapter has one), the chat, then two folded
-     * groups — the book's other chapters and the chapter's produced PDFs. Boss
-     * 2026-12-10 19:0x moved the chat row here from the strip; boss 2026-12-11
-     * 10:2x made it open the conversation in *this* pane, beside the PDF it was
-     * started from, and leave the other pane alone; a pane already showing the
-     * chat hides that row.
+     * chapter's saved notes (B1), the translation (only when the chapter has
+     * one), the chat, then two folded groups — the book's other chapters and
+     * the chapter's produced PDFs. Boss 2026-12-10 19:0x moved the chat row
+     * here from the strip; boss 2026-12-11 10:2x made it open the conversation
+     * in *this* pane, beside the PDF it was started from, and leave the other
+     * pane alone; a pane already showing the chat (or the notebook) hides that
+     * row.
      * @param {{
      *   products: Array<{ name: string }>,
      *   chapters: Array<{ code: string, title: string }>,
      *   translation: { exists: boolean | null, translating: boolean },
      *   chatActive: boolean,
+     *   notebookActive?: boolean,
      *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
-     *   onChapter: Function, onStartChat: Function,
+     *   onChapter: Function, onStartChat: Function, onNotebook?: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -366,6 +381,17 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           title: format('blankNewHint'),
           onClick: () => props.onBlank(),
         }, format('blankNew')),
+        // B1 (2026-12-11): the chapter's saved notebook is a tab of this pane,
+        // exactly like the chat below; the row disappears once it is the lit
+        // tab, because picking it again would only re-light it.
+        props.notebookActive === true
+          ? null
+          : h('button', {
+            type: 'button',
+            className: 'md-view-row',
+            role: 'menuitem',
+            onClick: () => props.onNotebook(),
+          }, format('noteGroup')),
         // Boss 2026-12-10 19:0x: no translation means no row at all; a greyed
         // sentinel row only made the menu look broken.
         translated
@@ -496,7 +522,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
-     *   onOpenTranslated: Function, onOpenBilingual: Function,
+     *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenNotebook?: Function,
      *   onOpenChapter: Function, openChapters: Array<object>, productsFor: Function,
      *   loadArtifacts: Function, chatRequest: object|null, onChatRequest: Function,
      *   onStartChat: Function, sessionRecords: Array<object>, onCreateChatSession: Function,
@@ -519,6 +545,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // A pane already showing the chat keeps the `＋` menu free of the chat row:
       // starting it here would only re-light the tab that is already open.
       const chatActive = tab !== undefined && tab.kind === 'chat'
+      // The same holds for the notebook (B1): it is a tab of this pane too.
+      const notebookActive = tab !== undefined && tab.kind === 'notebook'
       // P3 W2: a `reader` tab may belong to another chapter of the book. Its
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
@@ -528,9 +556,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         chapters: props.chapters,
         translation: props.translation,
         chatActive,
+        notebookActive,
         onReader: () => props.onOpenReader(props.index),
         onChapter: item => props.onOpenChapter(props.index, item),
         onBlank: () => props.onOpenBlank(props.index),
+        onNotebook: () => props.onOpenNotebook(props.index),
         onTranslated: () => props.onOpenTranslated(props.index),
         onProduct: name => props.onOpenProduct(props.index, name),
         // Boss 2026-12-11 10:2x: the chat row opens in this pane — the one whose
@@ -643,7 +673,19 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                     sandbox: 'allow-scripts allow-modals',
                     style: { border: '0', width: '100%', height: '100%', background: '#fff', display: 'block' },
                   })
-                  : h(SidePdfView, {
+                  // B1 (2026-12-11): the chapter's saved notebook is a tab like
+                  // any other, so a pane can hold it beside the PDF in the other
+                  // half. It owns no document and asks the Host for its page;
+                  // the key carries the chapter so a switch starts on 全程.
+                  : tab.kind === 'notebook'
+                    ? h(NoteViewStage, {
+                      key: `${props.index}|${layoutTabId(tab)}|${props.bookId}|${props.code}`,
+                      bookId: props.bookId,
+                      code: props.code,
+                      fill: true,
+                      active: true,
+                    })
+                    : h(SidePdfView, {
                 // One instance per tab: switching documents must not carry the
                 // old file's page, drafts or zoom into the new one.
                 key: `${props.index}|${layoutTabId(tab)}`,
@@ -666,6 +708,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // chapter's original with its translation, so another chapter's
                 // PDF (P3 W2) has no such pair to offer.
                 ...(owner === null ? { onBilingual: () => props.onOpenBilingual(props.index) } : {}),
+                // B1: a pane's notes row lights the notebook tab of *this*
+                // pane, so the row opens a tab instead of a floating panel.
+                ...(typeof props.onOpenNotebook === 'function'
+                  ? { onOpenNotebook: () => props.onOpenNotebook(props.index) }
+                  : {}),
               })))
     }
 
@@ -835,6 +882,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
       const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
+      // B1 (2026-12-11): the chapter's saved notebook opens as a tab of the
+      // pane whose `＋` menu (or notes row) asked for it. The notebook is one
+      // per chapter, so a copy the other pane holds moves here; nothing about
+      // the layout changes, because this pane is already the surface.
+      const openNotebook = useCallback(index => {
+        setAddPane(-1)
+        for (const action of notebookOpenActions(chapter, key, index)) dispatchWorkspace(action)
+      }, [chapter, key])
       // P3 W2: another chapter's PDF opens as a `reader` tab that names its
       // owner chapter, in the pane whose `＋` menu was used.
       const openChapter = useCallback((index, item) => {
@@ -1017,6 +1072,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
+            onOpenNotebook: openNotebook,
             onStartChat: startChat,
           }),
           h('div', {
@@ -1068,6 +1124,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onOpenTranslated: openTranslated,
             onOpenChapter: openChapter,
             onOpenBilingual: openBilingualInPane,
+            onOpenNotebook: openNotebook,
             onStartChat: startChat,
           })))
     }

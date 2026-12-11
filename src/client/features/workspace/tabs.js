@@ -37,8 +37,9 @@ import { createPortal } from 'react-dom'
     /**
      * The name a tab shows. The chapter tab is the chapter title; a foreign
      * chapter's PDF (P3 W1) shows the title stored with the tab, or its code;
-     * a produced PDF or HTML (S2b) drops its extension; the rest use the
-     * reader's own words.
+     * a produced PDF or HTML (S2b) drops its extension; the notebook (B1) is
+     * the chapter's notes page, named by the reader's own word for it; the rest
+     * use the reader's own words.
      * @param {{ kind: string, name?: string, bookId?: string, code?: string, title?: string }} tab - the tab.
      * @param {string} title - the chapter title.
      * @returns {string} the label.
@@ -53,6 +54,7 @@ import { createPortal } from 'react-dom'
       if (tab.kind === 'translated') return format('translatedLabel')
       if (tab.kind === 'blank') return format('blankTitle')
       if (tab.kind === 'chat') return format('chatTabLabel')
+      if (tab.kind === 'notebook') return format('noteGroup')
       return tab.name === undefined ? format('pdfLabel') : tab.name.replace(/\.(?:pdf|html)$/iu, '')
     }
 
@@ -82,17 +84,20 @@ import { createPortal } from 'react-dom'
     /**
      * The tab strip under the reader's top bar: one entry per open document of
      * the focused pane, with the active one lit. Clicking a tab opens that
-     * document; `×` closes it. Closing the last tab leaves the reader.
+     * document (or shows the notebook, B1); `×` closes it. Closing the last tab
+     * leaves the reader.
      *
-     * Only tabs with a reader target are shown: `blank` and `chat` describe
-     * split-pane content (P1.5b/P2), and the single layout has no place for
-     * them. They stay in the stored record, so entering the split brings them
-     * back.
+     * Only tabs this column can draw are shown: `blank` and `chat` describe
+     * split-pane content (P1.5b/P2), `html` is a produced page the split frames
+     * (S2b), and the single layout has no place for them. A `notebook` (B1) is
+     * the exception: it is the chapter's saved notes page, and the column draws
+     * it in place of the document. The hidden kinds stay in the stored record,
+     * so entering the split brings them back.
      * @param {{
      *   bookId: string, code: string, title: string, bookTitle: string,
      *   name: string, variant: string, page: number,
-     *   onOpen: Function, onCloseReader: Function,
-     * }} props - the open document and the reader's verbs.
+     *   onOpen: Function, onCloseReader: Function, onOpenNotebook?: Function,
+     * }} props - the open document, the reader's verbs and the notebook's entry.
      * @returns {import('react').ReactElement} the strip.
      */
     function WorkspaceTabs(props) {
@@ -110,11 +115,28 @@ import { createPortal } from 'react-dom'
       const documentTab = layoutTabOfDocument({ name: props.name, variant: props.variant })
       const documentId = layoutTabId(documentTab)
       const pageKey = tab => `${props.bookId}|${props.code}|${layoutTabId(tab)}`
+      // The reader's own document, as this strip last followed it. The first
+      // look at a chapter is a restore: a notebook the record lights is what
+      // the page is showing (B1), so the document tab must not take the
+      // activation back. A later change of the reader's document is a real
+      // jump (the right column, a history step) and is followed as before; a
+      // pane switch with nothing new to follow is no reason to steal a tab.
+      const followed = useRef({ key: '', documentId: '' })
       // Keep the open document in the strip. A restored reader or a jump from
       // the right column also opens a document without touching the tabs, so
       // the strip follows the reader instead of the other way round.
       useEffect(() => {
         if (key === '') return
+        const before = followed.current
+        const first = before.key !== key
+        const changed = before.documentId !== documentId
+        followed.current = { key, documentId }
+        if (!first && !changed) return
+        if (first) {
+          const live = chapterLayout(getWorkspace(), key).panes[paneIndex]
+          const lit = live.tabs[live.active]
+          if (lit !== undefined && lit.kind === 'notebook') return
+        }
         dispatchWorkspace({ type: 'openTab', chapter: key, pane: paneIndex, tab: documentTab })
       }, [key, paneIndex, documentTab.kind, documentTab.name])
       const base = {
@@ -123,9 +145,10 @@ import { createPortal } from 'react-dom'
         title: props.title,
         bookTitle: props.bookTitle,
       }
-      // A blank/chat tab has no reader target, so the single layout cannot show
-      // it; it stays stored for the split (P1.5b).
-      const showable = tab => layoutTabTarget(tab, base) !== null
+      // A blank/chat/html tab has no reader target, so the single layout cannot
+      // show it; it stays stored for the split (P1.5b/S2b). The notebook is the
+      // one exception: the reader draws it where the document would be.
+      const showable = tab => tab.kind === 'notebook' || layoutTabTarget(tab, base) !== null
       const shown = pane.tabs
         .map((tab, index) => ({ tab, index }))
         .filter(entry => showable(entry.tab))
@@ -144,12 +167,22 @@ import { createPortal } from 'react-dom'
         if (index === pane.active) return
         const tab = pane.tabs[index]
         if (tab === undefined) return
+        // Remember where the document being left was read whichever way the
+        // user leaves it: closing the notebook returns to that same page.
+        pages.current.set(pageKey(documentTab), props.page)
+        if (tab.kind === 'notebook') {
+          // The notebook is a tab, not a reader document (B1): lighting it is
+          // the whole switch — the page draws it from the layout, and the
+          // document being read, its page and its ink stay where they were.
+          dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
+          if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook()
+          return
+        }
         const target = layoutTabTarget(tab, base)
         if (target === null) return
         // Light the tab before the reader swaps documents, so the strip does
         // not show the old tab while the new one loads.
         dispatchWorkspace({ type: 'activateTab', chapter: key, pane: paneIndex, index })
-        pages.current.set(pageKey(documentTab), props.page)
         const saved = pages.current.get(pageKey(tab))
         if (typeof saved === 'number' && saved > 0) target.page = saved
         props.onOpen(target)
@@ -171,6 +204,12 @@ import { createPortal } from 'react-dom'
           return
         }
         const nextTab = nextPane.tabs[nextIndex]
+        if (nextTab.kind === 'notebook') {
+          // The notebook took the light (B1): the page shows it, so the reader
+          // keeps its document instead of opening a stale one.
+          if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook()
+          return
+        }
         const target = layoutTabTarget(nextTab, base)
         if (target === null) {
           // A kind this slice cannot show (blank/chat are P1/P3): leaving the

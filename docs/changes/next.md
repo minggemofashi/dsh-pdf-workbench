@@ -2609,6 +2609,25 @@
 - 风险：测试仍按源码子串匹配，日后重构 `create.js:735` 需同步；未真机 UI 复测。
 - **CHANGELOG 草稿**：无用户可见变化；内部测试对齐前缀完成弹窗的 token 口径。
 
+## T-20261211-29 · B1：笔记成为标签页（100% 主栏 + 分栏，tab 内切全程/精品）
+
+- 用户可感知：笔记现在是真正的标签页——100% 主栏与分栏都能打开，标签名「笔记」；tab 内切「全程 / 精品」；分栏时笔记可与 PDF 并排；关掉笔记 tab 回到原 PDF 与页码；右侧预览栏保留原浮层笔记。
+- 入口：`layout.js`（`TAB_KINDS` + `notebook`，无名章级单例，`layoutTabTarget` 仍 null；新增 `notebookOpenActions`：另一 pane 先 close、目标 pane openTab、focusPane，不 setLayout）；`tabs.js`（`tabLabel`→「笔记」、`showable` 放行 notebook、`activate` notebook 分支调 `onOpenNotebook`、`close` 对 notebook 处理、同步 effect 守卫不抢激活）；`split.js`（`exitTargetOf` 遇 notebook 返回 null、`PaneAddMenu`「笔记」行、`SplitPane` notebook 分支 `NoteViewStage`、`openNotebook` 传两 pane）；`notes/view.js`（新增 `NoteViewStage`：全程/精品 + iframe + 打印、`NoteViewFrame(fill)`、`NoteViewButton(onOpen/active)`；旧 panel 保留）；`app/panes/reader.js`（派生 `notebookActive`、`openNotebook`、传 `notebook` stage）；`reader.js`（stage 用 `props.notebook` 覆盖、顶栏按钮 `onOpen/active`）；`side.js`（笔记行开 tab）。
+- 契约：`pdfdesk:workspace` 仍 version 1，新增 tab kind `notebook`（无名、一章一份、无 reader target）；旧客户端按未知 kind 丢弃；无新 locale 键/路由/端点/存储键；Host/theme 未改。
+- 验证：`notebook-tab` **82**、`workspace-layout` 120、`workspace-split` 212、`html-tab` 59、`note-view` 72、`workspace-chapters` 52、`workspace-pane-chapters` 66、`note-task-client` 130、`notes-review` 73、`reader-note` 16、`workspace-tab-drag` **42**、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；`arch-snapshot` 零 diff（120/1593/1591/50/99）。
+- 风险/未覆盖：100% 笔记页右侧悬浮标注栏约 40px 未让位（本片不改 theme）；点已亮的「查看笔记」不再 toggle 关闭（走 tab ×）；生成过程实时 tab 属 B2；未真机。
+- **CHANGELOG 草稿**：笔记是标签页了：主栏与分栏都能打开，标签内切「全程 / 精品」，分栏时能与 PDF 并排；切回 PDF 仍在原页码；右侧预览栏保留原浮层笔记。
+
+## T-20261211-30 · S5：HTML 零依赖口径贯通（locale 值 + 数据面文档）
+
+- 用户可感知：设置→环境、首跑检查、书库说明书与渲染失败提示不再笼统说「Markdown 转 PDF 需要 Python」；明确「导出打印版 PDF 要阅读工具包 + 排版引擎；HTML 笔记的查看与打印什么都不用装」。
+- 入口：`src/client/shared/locale.js` 17 键只改值（zh/en 成对：`manualEnvLead/envReady/envMissing/envImpact/envToolkitHint/envStepsHint/envStepEngineBody/envStepsFoot/envGuideReadFree/envNeedPython/envNeedEngine/envGuideIntro`（前两句保持）/`envUseRender/envHint/renderFailed/libraryExportHint/libraryExportArtifacts`）；`README.md`、`docs/features.md`、`docs/PREFLIGHT.md`、`docs/decisions.md`（仅 DEC-0014 补充）、`docs/LAYOUT.md`。
+- 原因：S2–S4 后 HTML 已是屏幕主产物，文案仍停在 md→PDF 口径。
+- 契约：零新增 locale 键/路由/存储键/schema；arch 零 diff（120/1593/1591/50/99）。
+- 验证：`node --check locale.js` 0；`env-steps` 37/37、`client-modules` 9、`theme-scope` 7 均 0；`arch-snapshot` 0；`git diff --check` 0。
+- 风险/未覆盖：client.js 已随本波重建；文案未真机手测；`docs/copy/readme-rules.md` 仍留 md+PDF 旧口径（待另改）。
+- **CHANGELOG 草稿**：环境说明与首跑检查拆分——导出打印版 PDF 才需要工具包/引擎，HTML 笔记查看与打印零依赖；README 与数据面/布局文档同步 `.html` 与 `.html.meta.json` 的迁移口径。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

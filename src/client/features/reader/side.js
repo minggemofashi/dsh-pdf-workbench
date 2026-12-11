@@ -115,7 +115,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      * own `doc:<file name>` key, the same key the 100% reader uses; its
      * questions and translation wait for P3's session choice (boss 2026-12-10
      * 10:0x).
-     * @param {{ useTabInfo: Function, pane?: object }} props - the slot's tab information hook, or the pane's document.
+     * @param {{ useTabInfo: Function, pane?: object, onOpenNotebook?: Function }} props - the slot's tab information hook, the pane's document, and the split pane's notebook-tab opener.
      * @returns {import('react').ReactElement} the preview.
      */
     function SidePdfView(props) {
@@ -2454,6 +2454,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // width instead of under its own button. Opening one entry closes the
       // other two, and a second press on the same entry closes its panel.
       const chapterDocument = paneName === '' && bookId !== '' && code !== ''
+      // B1 (2026-12-11): a split pane hands the chapter's notebook entry an
+      // `onOpen`, so the entry lights the notebook tab instead of opening the
+      // floating panel. The right column has no tab strip and keeps the panel,
+      // which is why the row's own controlled state stays wired below.
+      const openNotebook = typeof props.onOpenNotebook === 'function' ? props.onOpenNotebook : null
       // Which owner the open panel belongs to; a switch reads as closed.
       const notesOwner = `${bookId}|${code}|${paneKey}`
       const activeNotesPanel = notesPanel.owner === notesOwner ? notesPanel.name : null
@@ -2487,6 +2492,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             open: activeNotesPanel === 'view',
             onToggle: () => toggleNotesPanel('view'),
             onClose: closeNotesPanel,
+            // A pane's entry opens the notebook tab; the right column's opens
+            // the panel above. `active` is never true here: a pane showing the
+            // notebook draws that instead of this toolbar.
+            onOpen: openNotebook,
+            active: false,
             // The row owns the review entry and its panel; the view entry
             // drops the nested copy it keeps for the 100% reader bar.
             review: false,

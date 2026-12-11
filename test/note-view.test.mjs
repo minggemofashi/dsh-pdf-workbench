@@ -22,6 +22,7 @@ import {
   NoteViewButton,
   NoteViewFrame,
   NoteViewPanel,
+  NoteViewStage,
   clearNoteHtmlCache,
   fetchNoteHtml,
   forgetNoteHtml,
@@ -214,6 +215,14 @@ ok('the side notes row controls the view panel it owns',
   && sideRowView.includes('onToggle: () => toggleNotesPanel(\'view\')')
   && sideRowView.includes('review: false')
   && sideRowView.includes('h(NotesReviewButton,'), sideRowView.slice(0, 300))
+// B1 (2026-12-11): a split pane hands the row an `onOpen`, so the entry lights
+// the notebook tab there instead of opening the panel; the right column keeps
+// the panel because it has no tab strip to open.
+ok('the side notes row hands a split pane the tab opener',
+  sideRowView.includes('onOpen: openNotebook,')
+  && readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+    .includes("const openNotebook = typeof props.onOpenNotebook === 'function' ? props.onOpenNotebook : null"),
+  sideRowView.slice(0, 400))
 
 // Controlled use: the side row owns `open`, while the default (the 100% reader
 // bar) keeps the component's own state and its nested 复习 entry.
@@ -229,6 +238,30 @@ const controlledClosed = renderToStaticMarkup(createElement(NoteViewButton, {
 }))
 ok('a controlled view entry stays closed when told so',
   !controlledClosed.includes('md-note-view-panel') && controlledClosed.includes('md-note-review-open'), controlledClosed.slice(0, 300))
+
+// B1 (2026-12-11): the notebook is a tab in the 100% column and in a split
+// pane. With an `onOpen` the entry lights that tab and renders no panel; the
+// right column (no tab strip) keeps the panel above.
+const tabEntryHtml = renderToStaticMarkup(createElement(NoteViewButton, {
+  bookId: 'b', code: 'c', onOpen: () => {}, review: false,
+}))
+ok('a tab entry opens a tab and renders no panel',
+  !tabEntryHtml.includes('md-note-view-panel') && tabEntryHtml.includes('aria-pressed="false"')
+  && !tabEntryHtml.includes('aria-haspopup'), tabEntryHtml.slice(0, 300))
+ok('a lit tab entry reads as pressed',
+  renderToStaticMarkup(createElement(NoteViewButton, {
+    bookId: 'b', code: 'c', onOpen: () => {}, review: false, active: true,
+  })).includes('aria-pressed="true"'), true)
+ok('the notebook stage is exported for the two surfaces', typeof NoteViewStage === 'function')
+const stageHtml = renderToStaticMarkup(createElement(NoteViewStage, { bookId: 'b', code: 'c', fill: false, active: true }))
+ok('the tab stage carries its own view switch and print',
+  stageHtml.includes('md-note-stage') && stageHtml.includes('>全程</button>')
+  && stageHtml.includes('>精品</button>') && stageHtml.includes('>打印</button>'), stageHtml.slice(0, 600))
+ok('the tab stage has no close button of its own', !stageHtml.includes('md-note-view-panel'))
+const fillFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>', fill: true }))
+ok('a filling frame takes the height its stage leaves',
+  fillFrameHtml.includes('height:auto') && fillFrameHtml.includes('flex:1 1 auto')
+  && fillFrameHtml.includes('sandbox="allow-scripts allow-modals"'), fillFrameHtml.slice(0, 300))
 
 /* ------------------------------------------------------ 6. source seams -- */
 

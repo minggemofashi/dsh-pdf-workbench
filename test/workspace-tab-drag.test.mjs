@@ -122,9 +122,37 @@ ok('the 100% strip turns a drop into one moveTab',
 ok('the split strip turns a drop into one moveTab',
   (splitText.match(/type: 'moveTab'/gu) ?? []).length === 1
   && /type: 'moveTab', chapter: key, pane: index, from, to/u.test(splitText), true)
+// A drop is one `moveTab` and nothing else, so the strip's only `activateTab`
+// dispatches come from a label click. B1 (2026-12-11) added the notebook tab's
+// branch: lighting it also asks the page to open the notes, and that branch is
+// pinned separately below so the extra dispatch is not a second light of the
+// same document.
+const activateBlock = (() => {
+  const start = tabsText.indexOf('const activate = useCallback(')
+  const end = tabsText.indexOf('}, [identity, key, paneIndex, documentId, pane, props.page])', start)
+  return start < 0 || end < start ? '' : tabsText.slice(start, end)
+})()
+const notebookBranch = (() => {
+  const start = activateBlock.indexOf("if (tab.kind === 'notebook') {")
+  const end = activateBlock.indexOf('const target = layoutTabTarget(tab, base)', start)
+  return start < 0 || end < start ? '' : activateBlock.slice(start, end)
+})()
+const documentBranch = notebookBranch === '' ? '' : activateBlock.replace(notebookBranch, '')
 ok('the drag does not re-add activateTab',
-  (tabsText.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1
+  (tabsText.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 2
   && (splitText.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1, true)
+ok('the notebook branch is the one extra activateTab and it opens the tab',
+  notebookBranch !== ''
+  && (notebookBranch.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1
+  && /props\.onOpenNotebook\(\)/u.test(notebookBranch)
+  && !/props\.onOpen\(/u.test(notebookBranch)
+  && (notebookBranch.match(/type: 'moveTab'/gu) ?? []).length === 0,
+  [activateBlock.length, notebookBranch.length])
+ok('the document branch keeps exactly one activateTab and no notebook call',
+  documentBranch !== ''
+  && (documentBranch.match(/dispatchWorkspace\(\{ type: 'activateTab'/gu) ?? []).length === 1
+  && !/props\.onOpenNotebook/u.test(documentBranch)
+  && (documentBranch.match(/type: 'moveTab'/gu) ?? []).length === 0, documentBranch.slice(0, 300))
 ok('the label click consumes a drag tail before it activates',
   /if \(drag\.consumeClick\(\)\) return\s*\n\s*activate\(index\)/u.test(tabsText)
   && /if \(drag\.consumeClick\(\)\) return\s*\n\s*props\.onActivate\(index\)/u.test(splitText), true)

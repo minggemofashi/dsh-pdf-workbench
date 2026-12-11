@@ -61,7 +61,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * (start the chat, open the blank sheet) as the tab strip's `＋` menu.
      * `tabStrip` (the workspace tabs, 1.2) and `viewMenu` (the `视图` switch)
      * are rendered by the page and placed here; the reader does not own them.
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode }} props - the open reader and its handlers.
+     * `notebook` (B1) is the saved-notes stage the page derives from the layout;
+     * while it is handed in it stands in for the document's stages.
+     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat?: Function, onOpenNotebook?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode }} props - the open reader and its handlers.
      * @returns {import('react').ReactElement} the reader.
      */
     function ReaderView(props) {
@@ -2944,6 +2946,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           notifyBlank(`${format('blankCreateFailed')}${error !== null && error !== undefined && error.message !== undefined ? error.message : String(error)}`)
         }
       }, [reader.bookId, reader.code, reader.page, notifyBlank])
+      // B1 (2026-12-11): the page derives the notebook tab from the store and
+      // hands its stage in here. Null means the document's own stages own the
+      // page; otherwise the stage replaces them and the top-bar entry reads as
+      // pressed. The reader itself never learns a second "notes open" flag.
+      const noteStage = props.notebook === null || props.notebook === undefined ? null : props.notebook
       const planeBoundsLayer = h(PlaneBounds, { margins: planeMargins, onExpand: expandPlane })
       const readerPane = h(PaperInvertProvider, { value: inverted }, h('section', {
         className: 'md-reader',
@@ -3053,11 +3060,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             // document has a notebook (a produced PDF or a whole book has no
             // chapter source), and the Host answers an empty notebook with the
             // empty state rather than a 404, so the entry stays clickable.
+            // B1 (2026-12-11): the notebook is a tab now, so the entry lights
+            // that tab and the page draws the stage in place of the document;
+            // the entry reads as pressed while the tab is the lit one.
             chapterDocument && props.wholeBook !== true
               ? h(NoteViewButton, {
                 key: `note-view|${chapterKey(reader.bookId, reader.code)}`,
                 bookId: reader.bookId,
                 code: reader.code,
+                onOpen: props.onOpenNotebook,
+                active: noteStage !== null,
               })
               : null,
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
@@ -3375,90 +3387,96 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           ? h('div', { className: 'md-reader-note md-reader-note-overlay', role: 'status' },
             format('overlayReflow'))
           : null,
-        cover && translatedDoc === null
-          ? h('div', { className: 'md-reader-stage' },
-            h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
-          : reader.phase === 'loading'
+        // B1 (2026-12-11): the saved notebook is a tab's content, not a
+        // document. When the page hands its stage in, that stage takes the
+        // document's place; the reader's own document, its page and its ink
+        // wait untouched behind the tab.
+        noteStage === null
+          ? cover && translatedDoc === null
             ? h('div', { className: 'md-reader-stage' },
               h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
-            : reader.phase === 'error'
+            : reader.phase === 'loading'
               ? h('div', { className: 'md-reader-stage' },
-                h('div', { className: 'md-reader-state md-state-error', role: 'alert' },
-                  h('div', null, reader.error === '' ? format('readerFailed') : reader.error),
-                  h('div', { className: 'md-state-actions' },
-                    h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: props.onRetry }, format('readerRetry'))
-                  )
-                ))
-              : h(PdfViewer, {
-                variant: 'stage',
-                mode: reader.mode,
-                doc: stageDoc,
-                page: stagePage,
-                count: stageCount,
-                scale: reader.scale,
-                fitScale: props.fitScale,
-                fitMode: props.fitMode,
-                onRefit: props.onRefit,
-                stageRef: props.stageRef,
-                onScale: props.onScale,
-                showBlocks,
-                bookId: reader.bookId,
-                code: reader.code,
-                // The stage derives its page from the scroll position (below),
-                // not from IntersectionObserver ratios: those are measured
-                // inside the 900px prefetch margin, so they call a page "half
-                // visible" while it is still off screen. The bilingual column
-                // keeps the observer's report.
-                onVisible: null,
-                // A far scroll outside the mounted band still has to tell the
-                // column where the reader is, or the band never follows.
-                onFollow: props.onVisible,
-                isSettling,
-                registerSlot,
-                onError: props.onError,
-                pan: extended ? inkPan : null,
-                panNeeds,
-                margins: planeMargins,
-                onPan: setInkPan,
-                panEnabled: extended && handActive && noteEdit === null,
-                scrollGrab: reader.mode === 'continuous' && handActive && noteEdit === null,
-                captureLayer: canvasCapture,
-                stableHost: true,
-                onExpandPlane: expandPlane,
-                onPageNode: (page, node) => {
-                  if (node === null || node === undefined) pageNodes.current.delete(page)
-                  else pageNodes.current.set(page, node)
-                },
-                children: [
-                  masksLayer,
-                  annotLayer('main'),
-                  questionLayer,
-                  h(BlockOverlay, { key: 'blocks', bookId: reader.bookId, code: reader.code, pageNumber: reader.page, show: showBlocks }),
-                ],
-                // The editing page owns the interactive layer. In continuous
-                // mode that is the page under the pen (`inkPage`), which can be
-                // ahead of the debounced reader page; every other page shows its
-                // committed marks read-only, so a page turn never paints the
-                // previous page's ink on the new page for a frame and never
-                // leaves a page bare.
-                overlay: (masksLayer === null
-                  ? [planeBoundsLayer, annotLayer('main'), questionLayer]
-                  : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer]),
-                // Every other page keeps a read-only copy of its own marks, so a
-                // page turn never shows a page bare or drags the previous page's
-                // ink onto it for a frame.
-                overlayFor: page => h(StaticInk, {
-                  key: `ink-${page}`,
+                h('div', { className: 'md-reader-state', role: 'status' }, format('readerLoading')))
+              : reader.phase === 'error'
+                ? h('div', { className: 'md-reader-stage' },
+                  h('div', { className: 'md-reader-state md-state-error', role: 'alert' },
+                    h('div', null, reader.error === '' ? format('readerFailed') : reader.error),
+                    h('div', { className: 'md-state-actions' },
+                      h(KitButton, { type: 'button', className: 'md-btn md-btn-small', onClick: props.onRetry }, format('readerRetry'))
+                    )
+                  ))
+                : h(PdfViewer, {
+                  variant: 'stage',
+                  mode: reader.mode,
+                  doc: stageDoc,
+                  page: stagePage,
+                  count: stageCount,
+                  scale: reader.scale,
+                  fitScale: props.fitScale,
+                  fitMode: props.fitMode,
+                  onRefit: props.onRefit,
+                  stageRef: props.stageRef,
+                  onScale: props.onScale,
+                  showBlocks,
                   bookId: reader.bookId,
                   code: reader.code,
-                  page,
-                  // The same document key the store uses: a product or translated
-                  // page must not paint the chapter's neighbour-page ink.
-                  document: documentKey,
-                  rev: remoteAnnotRev + inkRev,
-                }),
-                overlayPage: inkPage,
-              }),
+                  // The stage derives its page from the scroll position (below),
+                  // not from IntersectionObserver ratios: those are measured
+                  // inside the 900px prefetch margin, so they call a page "half
+                  // visible" while it is still off screen. The bilingual column
+                  // keeps the observer's report.
+                  onVisible: null,
+                  // A far scroll outside the mounted band still has to tell the
+                  // column where the reader is, or the band never follows.
+                  onFollow: props.onVisible,
+                  isSettling,
+                  registerSlot,
+                  onError: props.onError,
+                  pan: extended ? inkPan : null,
+                  panNeeds,
+                  margins: planeMargins,
+                  onPan: setInkPan,
+                  panEnabled: extended && handActive && noteEdit === null,
+                  scrollGrab: reader.mode === 'continuous' && handActive && noteEdit === null,
+                  captureLayer: canvasCapture,
+                  stableHost: true,
+                  onExpandPlane: expandPlane,
+                  onPageNode: (page, node) => {
+                    if (node === null || node === undefined) pageNodes.current.delete(page)
+                    else pageNodes.current.set(page, node)
+                  },
+                  children: [
+                    masksLayer,
+                    annotLayer('main'),
+                    questionLayer,
+                    h(BlockOverlay, { key: 'blocks', bookId: reader.bookId, code: reader.code, pageNumber: reader.page, show: showBlocks }),
+                  ],
+                  // The editing page owns the interactive layer. In continuous
+                  // mode that is the page under the pen (`inkPage`), which can be
+                  // ahead of the debounced reader page; every other page shows its
+                  // committed marks read-only, so a page turn never paints the
+                  // previous page's ink on the new page for a frame and never
+                  // leaves a page bare.
+                  overlay: (masksLayer === null
+                    ? [planeBoundsLayer, annotLayer('main'), questionLayer]
+                    : [planeBoundsLayer, masksLayer, annotLayer('main'), questionLayer]),
+                  // Every other page keeps a read-only copy of its own marks, so a
+                  // page turn never shows a page bare or drags the previous page's
+                  // ink onto it for a frame.
+                  overlayFor: page => h(StaticInk, {
+                    key: `ink-${page}`,
+                    bookId: reader.bookId,
+                    code: reader.code,
+                    page,
+                    // The same document key the store uses: a product or translated
+                    // page must not paint the chapter's neighbour-page ink.
+                    document: documentKey,
+                    rev: remoteAnnotRev + inkRev,
+                  }),
+                  overlayPage: inkPage,
+                })
+          : noteStage,
         diag
           ? h(DiagPanel, {
             lines: [

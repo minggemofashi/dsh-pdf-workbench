@@ -27,8 +27,12 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     const PANE_COUNT = 2
     const LAYOUT_SINGLE = 'single'
     const LAYOUT_SPLIT = 'split'
-    /** Content kinds the contract names. `chat` is P3; `html` is a produced product (S2b). */
-    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat', 'html'])
+    /**
+     * Content kinds the contract names. `chat` is P3; `html` is a produced
+     * product (S2b); `notebook` is the chapter's saved notes page (B1,
+     * 2026-12-11), one per chapter and shown in either surface.
+     */
+    const TAB_KINDS = new Set(['reader', 'note', 'blank', 'translated', 'chat', 'html', 'notebook'])
     /** Kinds whose tab names one file; the others are the chapter itself. */
     const NAMED_KINDS = new Set(['note', 'chat', 'html'])
 
@@ -132,9 +136,10 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * The `openReader` target a tab names.
      *
      * `reader` and `translated` are the chapter itself, so only the variant
-     * changes. A `note` tab names one produced PDF. `blank`, `chat` and `html`
-     * have no reader target (P1/P3/S2b), so the caller must not switch to them:
-     * the single layout hides them and leaving the split cannot open them.
+     * changes. A `note` tab names one produced PDF. `blank`, `chat`, `html`
+     * and `notebook` have no reader target (P1/P3/S2b/B1), so the caller must
+     * not switch to them: the single layout draws them itself and leaving the
+     * split cannot open them.
      * A `reader` tab owned by another chapter has no target here too: P3 W1
      * keeps the 100% reader on one chapter, so the tab strip hides it and
      * leaving the split cannot open a foreign PDF under this chapter's name.
@@ -299,6 +304,44 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
       const actions = placeTabActions(chapter, key, tab, 0)
       actions.push(...placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, 1))
       actions.push({ type: 'focusPane', chapter: key, pane: 1 })
+      return actions
+    }
+
+    /**
+     * The actions that light the chapter's saved notebook in one pane (B1,
+     * 2026-12-11). The notebook is a tab, not a document: it names the chapter
+     * and the page draws it, so there is no reader target and no layout switch.
+     *
+     * Boss's pick: both surfaces show it, the 100% column and a split pane. The
+     * caller names the pane explicitly — the 100% column passes the pane its
+     * strip reads, so the store cannot light the other pane and take the focus
+     * with it. The store keeps one copy of a content per chapter, so a copy the
+     * other pane still holds is closed first (that close moves no focus), and
+     * the explicit `focusPane` keeps the outcome even when the tab was already
+     * open in the target pane.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {number} pane - the pane the notebook belongs in (0 or 1).
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function notebookOpenActions(chapter, key, pane) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const target = pane === 1 ? 1 : 0
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const actions = []
+      for (let index = 0; index < panes.length; index += 1) {
+        if (index === target) continue
+        const other = panes[index]
+        if (other === null || typeof other !== 'object') continue
+        const tabs = Array.isArray(other.tabs) ? other.tabs : []
+        const found = tabs.findIndex(tab => tab !== null && typeof tab === 'object' && tab.kind === 'notebook')
+        if (found >= 0) {
+          actions.push({ type: 'closeTab', chapter: key, pane: index, index: found })
+          break
+        }
+      }
+      actions.push({ type: 'openTab', chapter: key, pane: target, tab: { kind: 'notebook' } })
+      actions.push({ type: 'focusPane', chapter: key, pane: target })
       return actions
     }
 
@@ -701,6 +744,7 @@ export {
   placeTabActions,
   documentOpenActions,
   chatOpenActions,
+  notebookOpenActions,
   closeDocumentTabActions,
   emptyChapter,
   emptyLayout,

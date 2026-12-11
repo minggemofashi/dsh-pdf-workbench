@@ -9,17 +9,18 @@
 
 | 通路 | 覆盖什么 | 代码位置 |
 | --- | --- | --- |
-| 迁移备份（整机搬家） | 会话、`~/.dsh/pdfdesk/` 白名单、**每个库的 `.pdfdesk/`（translation / cache 除外）**、封面、**`产物/` 下的 `.md` 与 `.pdf`**、库根 `索引.json` | `src/host/backup.js` 的 `PLUGIN_STATE_FILES` / `collectBackup` |
+| 迁移备份（整机搬家） | 会话、`~/.dsh/pdfdesk/` 白名单、**每个库的 `.pdfdesk/`（translation / cache 除外）**、封面、**`产物/` 下的 `.md`、`.html`、`.pdf` 与 `.html.meta.json` 生成标记**、库根 `索引.json` | `src/host/backup.js` 的 `PLUGIN_STATE_FILES` / `collectBackup` |
 | 库导出（单库搬运） | `索引.json`、`.pdfdesk/`（translation 除外）、可选 `产物/` | `src/host/library-export.js` 的 `exportLibrary` |
 | 不备份（有意） | 凭据、可重建缓存、教材 PDF | 见下表 |
 
-**当前覆盖情况**（2026-12-06 核过一遍，2026-12-10 P2.4 补过一遍）：
+**当前覆盖情况**（2026-12-06 核过一遍，2026-12-10 P2.4 补过一遍，2026-12-11 补 HTML/S2）：
 
 | 数据 | 位置 | 迁移备份 | 库导出 | 备注 |
 | --- | --- | --- | --- | --- |
 | 标注 / 白纸 / 提问 / 概念 / 附件 / 日记 | `<库>/.pdfdesk/…` | ✓ | ✓ | translation 与 cache 除外（可重建） |
 | **产物来由** `products/<书>/<章>.json` | `<库>/.pdfdesk/products/` | ✓ | ✓ | T-20261206-03 加的，随 `.pdfdesk/` 整体复制 |
-| **产物笔记 / PDF** `产物/<书>/<章>/*.md`、`*.pdf` | `<库>/产物/` | ✓ | ✓（可选产物） | T-20261210-04 起进迁移包；迁移包只收 `<书>/<cNN>/` 顶层的 md+PDF，图片 / office / `*.pdf.work` / `_PDF附件` 不进 |
+| **笔记卡 / 章节地址** `notebook/<书>/<章>.json`、`source/<书>/<章>.json` | `<库>/.pdfdesk/` | ✓ | ✓ | N 系列（2026-12-11）新增；随 `.pdfdesk/` 整体复制。地址可从原文重建，笔记卡（含剪枝 tombstone）是用户成果，丢了不能重建 |
+| **产物笔记 / HTML / PDF** `产物/<书>/<章>/*.md`、`*.html`、`*.pdf`、`*.html.meta.json` | `<库>/产物/` | ✓ | ✓（可选产物） | T-20261210-04 起进迁移包；迁移包只收 `<书>/<cNN>/` 顶层的 md / html / PDF 与 `.html.meta.json`，图片 / office / `*.pdf.work` / `_PDF附件` 不进 |
 | **库索引** `索引.json` | `<库>/索引.json` | ✓ | ✓ | T-20261210-04 起进迁移包；扫描可重建，但会丢手改过的名字 |
 | **教材 PDF** `分片/`、`整本/` | `<库>/分片/`、`<库>/整本/` | ✗ | ✗ | **有意**：版权（DEC-0014），任何包都不含 |
 | 阅读位置 / 展开状态 | `state.json` | ✓ | — | 白名单 |
@@ -32,11 +33,21 @@
 | 关掉的提示记忆 | 浏览器 `localStorage: pdfdesk:note-closed:*` | ✗ | ✗ | 跟浏览器 profile 走，不跟库走 |
 | 渲染图 / `_idx` 索引 / `pdfbuild` | `<库>/缓存/…` | ✗ | ✗ | 可重建 |
 
-**每轮要做的**：新功能写盘时，先判断它属于上面哪一类；属于前四行的，确认真的随目录/白名单走；属于「不备份」的，在 `next.md` 的「风险」里写明理由。
+**每轮要做的**：新功能写盘时，先判断它属于上面哪一类；属于上表 ✓ 的，确认真的随目录/白名单走；属于「不备份」的，在 `next.md` 的「风险」里写明理由。
+
+**HTML 产物与 sidecar（2026-12-11 补，S2）**：
+
+- `GET /pdfdesk/artifact-html` 是**唯一**会把 `.html` 写进 `产物/` 的入口：有 `.md` / `.markdown` 源、还没有当前版 `.html` 时懒生成，**不改原 Markdown**；同名的、没有 sidecar 的 `.html` 视为用户自己放的文件，原样返回，永不覆盖。
+- 生成的页旁边写 `<stem>.html.meta.json`（`format`、`source` 的 size + mtime、`renderer` 版本、`generatedAt`）。迁移包与库导出随 `产物/` 一起带走它——**丢了它，换机后自渲染页会被当成手写文件**；sidecar 版本旧或源 `.md` 已改动时，下次打开重写一次 HTML。
+- `.html.meta.json` 的扩展名是 `.json`，**不在产物可见列表里**（列表只认 `.pdf` / `.md` / `.markdown` / `.html` / office / 图片）；文件仍在磁盘上，别手删，否则生成页失去来源标记。
+- 单个 HTML 产物上限 **16MB**：Markdown 源、已存在的 `.html`、新生成的页面都按这个上限拒绝（413）。
+- `GET /pdfdesk/note-html?book&code&view=full|polished` **只读**：把 `notebook/<书>/<章>.json` 投影成 Markdown 再渲染，不写 notebook、也不写 HTML 文件；没有 notebook 时返回固定空态（200），页面同样 16MB 上限。
 
 ## 2 环境面：新命令的依赖，插件自带环境有没有
 
 插件能替用户装的环境只有两样：**阅读工具包**（便携 CPython 3.12 + PyMuPDF + Pillow）与 **Typst**。poppler 与 TeX **不在其中**，只能靠用户自己装。
+
+另有一类**零依赖**能力：Markdown 产物的 HTML 屏幕版（`artifact-html`）与本章笔记页（`note-html`）由 Host 的 `src/host/html-render.js` 自己渲染（markdown-it + KaTeX 随包、字体内嵌、无网络），**不调用 Python、Typst 或 TeX**，也不进环境门控；只有「导出打印版 PDF」才走阅读工具包 + 引擎。新增依赖文档时别把这条零依赖口径写丢。
 
 | 命令 | 依赖 | 自带环境 | 现状 |
 | --- | --- | --- | --- |
@@ -56,6 +67,7 @@
 
 - 存储 schema（`format` 版本、字段增删）→ 读旧文件要能降级，`test/stores.test.mjs` 跑一遍；
 - 路由 / locale / localStorage 键 / 端点 → `node scripts/arch-snapshot.mjs` 必须无 diff 或显式 `--write` 并说明；
+- HTML 文档面：`artifact-html` / `note-html` 的响应（`text/html`、自包含 CSP、16MB 上限）与 `<stem>.html.meta.json` 的 `format` / `source` / `renderer` 字段；改渲染器要 bump `HTML_RENDERER_VERSION`（旧 sidecar 视为过期、按需重渲），别让旧页面被错当手写文件；
 - 工具入参与输出 schema → 新增参数一律可选，旧调用照常；
 - 打包/快照有 diff 的，在 `next.md` 的「契约」段写清是**新增**还是**改义**。
 
