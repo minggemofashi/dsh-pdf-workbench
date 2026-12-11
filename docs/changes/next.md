@@ -2432,6 +2432,16 @@
 - 风险/未覆盖：外链 v1 有意不可点；正则只认双引号属性（markdown-it 固定双引号）；未构建、未手测。
 - **CHANGELOG 草稿**：HTML 笔记页只保留笔记内跳转，外链与相对链接显示为文字，分栏预览不会再被链接点坏；同名标题的锚点唯一，目录跳转更稳。
 
+## T-20261211-14 · 聊天 AI 头像按模式切换
+
+- 用户可感知：聊天里的 AI 头像跟当前模式换图——`会话`（general）、`答疑`（qa）、`习题`（exercise）各一张；`导读/提取` 暂用旧通用头像；用户头像仍是 20px 纯色圆，不变。
+- 入口：`src/client/features/chat/pane.js`（`CHAT_AVATAR_SOURCES`、`chatAvatarSrc(mode)`、`ChatAvatar` 增加 `mode`、`ChatBubble` 透传、消息列表与前缀占位都传 `mode: activeSlot`）；资产 `vendor/chat/{general,qa,exercise}.png`（160×160，boss 指定 2=习题/3=答疑/4=会话；旧 `assistant.png` 保留兜底）。
+- 原因：boss 2026-12-11 11:3x 指定按模式区分 AI 角色头像。
+- 契约：无新 locale/路由/存储/schema；`/pdfdesk/vendor/chat/*.png` 沿用既有 `chat/*.png` MIME；头像 39px/8px 圆角/`object-fit:cover` 不变。
+- 验证：`chat-pane` **293**、`chat-chrome` **57**、`chat-message` 68、`chat-chapter` 86、`chat-prefix` 56、`chat-status-bar` 39、`chat-session-groups` 55、`chat-session-panel` 55、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；重建 `client.js` **2,028,178 B（1980.6 KB）**，`client-build` 16 → 0；arch 零 diff。
+- 风险/未覆盖：未真机截图；`guide/extract` 旧槽暂用旧头像（删改留给聊天槽位收敛片）；旧会话按当前模式显示头像（不记录每条消息创建时的模式）。
+- **CHANGELOG 草稿**：聊天里的 AI 头像现在会跟着当前模式换：会话、答疑、习题各有一张自己的头像，导读/提取暂用原头像。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

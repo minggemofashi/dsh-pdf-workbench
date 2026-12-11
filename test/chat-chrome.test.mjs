@@ -20,14 +20,20 @@
  * bubble's height (39px) with an 8px corner instead of the unreadable 20px full
  * circle.
  *
+ * T-20261211-14 adds the per-mode faces: 会话 / 答疑 / 习题 each have their own
+ * vendored picture, the old assistant picture stays the guide/extract fallback
+ * and 答疑 is the default; the 39px/8px marker styling is shared by all faces.
+ *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-chrome
  */
 import { readFileSync } from 'node:fs'
 
 import {
+  CHAT_AVATAR_SOURCES,
   ChatAvatar,
   ChatPane,
+  chatAvatarSrc,
   chatLogBounds,
   chatLogDragHeight,
   chatModelMenuRows,
@@ -106,6 +112,29 @@ ok('dragging the bottom hairline up shrinks the message region',
   chatLogDragHeight(300, 400, 340) === 240, chatLogDragHeight(300, 400, 340))
 
 /* ---------------------------------------------------- 3. assistant mark -- */
+// T-20261211-14: one chat character per mode. The table below is the contract
+// the pane's lookup must answer; the old assistant picture is the fallback for
+// the legacy guide/extract slots and a missing mode reads as 答疑.
+const AVATAR_PATHS = {
+  general: '/pdfdesk/vendor/chat/general.png',
+  qa: '/pdfdesk/vendor/chat/qa.png',
+  exercise: '/pdfdesk/vendor/chat/exercise.png',
+}
+const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
+ok('the mode table holds exactly the three faces and their vendor paths',
+  JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
+  && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
+ok('every face is a PNG under the /pdfdesk/vendor/chat route',
+  Object.values(CHAT_AVATAR_SOURCES).every(src => /^\/pdfdesk\/vendor\/chat\/[a-z]+\.png$/u.test(src)), CHAT_AVATAR_SOURCES)
+ok('the lookup answers general/qa/exercise, defaults to qa and falls back to assistant',
+  chatAvatarSrc('general') === AVATAR_PATHS.general
+  && chatAvatarSrc('qa') === AVATAR_PATHS.qa
+  && chatAvatarSrc('exercise') === AVATAR_PATHS.exercise
+  && chatAvatarSrc() === AVATAR_PATHS.qa && chatAvatarSrc('') === AVATAR_PATHS.qa
+  && chatAvatarSrc('guide') === LEGACY_AVATAR_SRC
+  && chatAvatarSrc('extract') === LEGACY_AVATAR_SRC,
+  [chatAvatarSrc('general'), chatAvatarSrc('qa'), chatAvatarSrc('exercise'), chatAvatarSrc(), chatAvatarSrc('guide')])
+
 let renderToStaticMarkup = null
 try {
   ({ renderToStaticMarkup } = await import('react-dom/server'))
@@ -116,8 +145,10 @@ if (renderToStaticMarkup !== null) {
   const { createElement } = await import('react')
   const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
   const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
-  ok('the assistant avatar is an image at the vendored path',
-    avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"'), avatar)
+  // T-20261211-14: this old assistant.png assertion now pins the default qa
+  // face, because a marker with no mode renders as the pane's default slot.
+  ok('the assistant avatar is an image at the default qa path',
+    avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/qa.png"'), avatar)
   ok('the assistant avatar is a 39px slightly-rounded cover image (boss 09:2x)',
     avatar.includes('width:39px') && avatar.includes('height:39px')
     && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
@@ -125,12 +156,27 @@ if (renderToStaticMarkup !== null) {
   ok('the assistant image stays decorative but titled',
     avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
     && avatar.includes('alt=""'), avatar)
+  for (const [mode, src] of Object.entries(AVATAR_PATHS)) {
+    const face = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode }))
+    ok(`the ${mode} mode renders its own face with the shared 39px/8px mark`,
+      face.startsWith('<img') && face.includes(`src="${src}"`)
+      && face.includes('width:39px') && face.includes('height:39px')
+      && face.includes('border-radius:8px'), face)
+  }
+  const legacyFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'extract' }))
+  ok('the extract slot keeps the legacy assistant picture',
+    legacyFace.includes(`src="${LEGACY_AVATAR_SRC}"`), legacyFace)
   ok('the user avatar is still the plain 20px secondary-colour circle',
     userAvatar.startsWith('<span') && !userAvatar.includes('<img')
     && userAvatar.includes('width:20px') && userAvatar.includes('height:20px')
     && userAvatar.includes('border-radius:50%')
     && userAvatar.includes('aria-hidden="true"') && userAvatar.includes('title="chatRoleUser"')
     && userAvatar.includes('background:var(--pdf-text-sub)'), userAvatar)
+  const userFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
+  ok('a mode never reaches the user marker: it stays the same plain circle',
+    userFace.startsWith('<span') && !userFace.includes('<img')
+    && !userFace.includes('/pdfdesk/vendor/chat/')
+    && userFace.includes('width:20px') && userFace.includes('border-radius:50%'), userFace)
 
   /* ------------------------------------------------- 4. pane first paint -- */
   const originalWindow = globalThis.window
@@ -215,6 +261,13 @@ ok('the assistant picture is a real PNG',
 ok('the assistant picture is 128x128',
   image.readUInt32BE(16) === 128 && image.readUInt32BE(20) === 128,
   [image.readUInt32BE(16), image.readUInt32BE(20)])
+// T-20261211-14: the three per-mode faces must exist as real PNGs, or the
+// marker would show a broken image instead of the mode's character.
+ok('every mode face on the table is a real vendored PNG',
+  Object.keys(AVATAR_PATHS).every(mode => {
+    const bytes = readFileSync(new URL(`../vendor/chat/${mode}.png`, import.meta.url))
+    return bytes.length > 0 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+  }), Object.keys(AVATAR_PATHS))
 
 /* ------------- 6. boss 2026-12-11 09:2x: three hand-test fixes ---------- */
 // The chat lives only in the split pane, whose `.md-reader-area` has no

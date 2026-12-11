@@ -14,18 +14,25 @@
  *      Enter/Shift+Enter, and no native-session open / session creation;
  *   6. a server render proving the tab renders with no flag set.
  *
+ * T-20261211-14 adds the per-mode assistant faces: `chatAvatarSrc` maps the
+ * slot being shown to its vendored picture (答疑 / 习题 / 会话, with the old
+ * assistant picture as the guide/extract fallback and 答疑 as the default), and
+ * the message list plus the prefix placeholder hand the active slot down.
+ *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-pane
  */
 import { readFileSync } from 'node:fs'
 
 import {
+  CHAT_AVATAR_SOURCES,
   CHAT_DEFAULT_SLOT,
   CHAT_SLOTS,
   ChatAvatar,
   ChatBubble,
   ChatPane,
   chapterSessionOptions,
+  chatAvatarSrc,
   chatMessages,
   chatPromptText,
   chatTargetKey,
@@ -537,8 +544,17 @@ ok('the user row is mirrored and both bubbles cap at 78%',
   && /maxWidth: '78%'/u.test(paneText))
 ok('the message list keeps one data-role li and renders a ChatBubble inside',
   /h\('li', \{\s*key: message\.key,\s*'data-role': message\.role,\s*\},[\s\S]{0,120}h\(ChatBubble,/u.test(paneText))
+// T-20261211-14: this old assertion was tightened, not relaxed: the fixed
+// placeholder must now also hand the slot it is shown in to the bubble, so its
+// marker is the current mode's face (the previous form pinned `{ role:
+// 'assistant' }` alone, which a future drop of `mode` would have kept green).
 ok('the fixed prefix placeholder uses the assistant bubble and keeps its attributes',
-  /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant' \}/u.test(paneText))
+  /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant', mode: activeSlot \}/u.test(paneText))
+ok('the message list hands the active slot to every bubble',
+  /h\(ChatBubble, \{\s*role: message\.role,\s*mode: activeSlot,/u.test(paneText))
+ok('the bubble forwards its mode to the marker and the marker reads it',
+  /h\(ChatAvatar, \{ role: props\.role, mode: props\.mode \}\)/u.test(paneText)
+  && /src: chatAvatarSrc\(props\.mode\)/u.test(paneText))
 const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
   'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant',
   'chatChooseMode', 'chatModel', 'chatChooseWorkspace', 'chatNewSession']
@@ -843,6 +859,36 @@ ok('the unlocked composer keeps the sending/running/send branches',
 ok('the prefix module adds no storage, history write or model turn',
   !/localStorage\s*\./u.test(prefixText) && !/prompt\s*\(/u.test(prefixText) && !/addEventListener\s*\(/u.test(prefixText))
 
+/* -------------------------------------------- assistant faces by mode -- */
+// T-20261211-14: the assistant marker is the chat character of the mode the
+// pane is showing. The table holds exactly the three modes that got their own
+// picture; the old generic picture is the guide/extract fallback, and a
+// missing mode reads as the pane's default slot (答疑).
+const AVATAR_PATHS = {
+  general: '/pdfdesk/vendor/chat/general.png',
+  qa: '/pdfdesk/vendor/chat/qa.png',
+  exercise: '/pdfdesk/vendor/chat/exercise.png',
+}
+const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
+ok('the mode table maps exactly general / qa / exercise to their vendored pictures',
+  JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
+  && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
+ok('every mapped picture is a chat PNG under the vendor route',
+  Object.values(CHAT_AVATAR_SOURCES).every(src => /^\/pdfdesk\/vendor\/chat\/[a-z]+\.png$/u.test(src)), CHAT_AVATAR_SOURCES)
+for (const [mode, src] of Object.entries(AVATAR_PATHS)) {
+  ok(`the ${mode} mode shows its own picture`, chatAvatarSrc(mode) === src, chatAvatarSrc(mode))
+}
+ok('a missing or blank mode falls back to the qa default picture',
+  chatAvatarSrc() === AVATAR_PATHS.qa && chatAvatarSrc('') === AVATAR_PATHS.qa
+  && chatAvatarSrc(null) === AVATAR_PATHS.qa && chatAvatarSrc(42) === AVATAR_PATHS.qa,
+  [chatAvatarSrc(), chatAvatarSrc(''), chatAvatarSrc(null), chatAvatarSrc(42)])
+ok('the legacy guide/extract slots and an unknown mode keep the old assistant picture',
+  chatAvatarSrc('guide') === LEGACY_AVATAR_SRC && chatAvatarSrc('extract') === LEGACY_AVATAR_SRC
+  && chatAvatarSrc('mystery') === LEGACY_AVATAR_SRC,
+  [chatAvatarSrc('guide'), chatAvatarSrc('extract'), chatAvatarSrc('mystery')])
+ok('the default slot is the qa slot the table resolves to',
+  CHAT_DEFAULT_SLOT === 'qa' && chatAvatarSrc(CHAT_DEFAULT_SLOT) === AVATAR_PATHS[CHAT_DEFAULT_SLOT], CHAT_DEFAULT_SLOT)
+
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render
 // with a bare `window` (no `sessionStorage`/`localStorage`) must already show
@@ -969,18 +1015,50 @@ if (renderToStaticMarkup !== null) {
     ok('a chosen workspace hides the chip', !workspaceChosen.includes('chatChooseWorkspace'), workspaceChosen.slice(0, 800))
 
     const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
+    const qaAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'qa' }))
+    const generalAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'general' }))
+    const exerciseAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'exercise' }))
+    const legacyAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'guide' }))
+    const userWithMode = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
     const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
     const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
     // boss 2026-12-11 08:1x: the assistant marker is the supplied picture now;
     // the user marker stays the plain secondary-colour circle.
     // boss 2026-12-11 09:2x: the picture matches a one-line bubble's height
     // (39px) with an 8px corner, instead of the old 20px full circle.
+    // T-20261211-14: the picture is the current mode's face; without a mode the
+    // pane's default slot (答疑) decides, so this default assertion changed
+    // from assistant.png to qa.png. The style assertions are untouched.
     ok('the assistant avatar is a 39px slightly-rounded vendor image',
       avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
-      && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"')
+      && avatar.includes('src="/pdfdesk/vendor/chat/qa.png"')
       && avatar.includes('width:39px') && avatar.includes('height:39px')
       && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
       && avatar.includes('display:block') && /^<img[^>]*\/>$/u.test(avatar), avatar)
+    ok('the marker shows the picture of the mode it is given',
+      qaAvatar.includes(`src="${AVATAR_PATHS.qa}"`)
+      && generalAvatar.includes(`src="${AVATAR_PATHS.general}"`)
+      && exerciseAvatar.includes(`src="${AVATAR_PATHS.exercise}"`),
+      [qaAvatar, generalAvatar, exerciseAvatar])
+    ok('the guide slot keeps the old assistant picture',
+      legacyAvatar.includes(`src="${LEGACY_AVATAR_SRC}"`), legacyAvatar)
+    ok('the user marker stays a 20px plain circle even when a mode is passed',
+      userWithMode.startsWith('<span') && !userWithMode.includes('<img')
+      && userWithMode.includes('width:20px') && userWithMode.includes('height:20px')
+      && userWithMode.includes('border-radius:50%')
+      && userWithMode.includes('background:var(--pdf-text-sub)'), userWithMode)
+    // The same conversation repainted in another slot: only the face changes.
+    const bubbleQa = renderToStaticMarkup(createElement(ChatBubble, {
+      role: 'assistant', mode: 'qa', text: '同一段答案', streaming: false,
+    }))
+    const bubbleGeneral = renderToStaticMarkup(createElement(ChatBubble, {
+      role: 'assistant', mode: 'general', text: '同一段答案', streaming: false,
+    }))
+    ok('switching the mode repaints an already rendered message with the new face',
+      bubbleQa.includes(`src="${AVATAR_PATHS.qa}"`)
+      && bubbleGeneral.includes(`src="${AVATAR_PATHS.general}"`)
+      && bubbleQa.includes('同一段答案') && bubbleGeneral.includes('同一段答案'),
+      [bubbleQa.slice(0, 400), bubbleGeneral.slice(0, 400)])
     ok('the user bubble row is mirrored with a round avatar and a 78% bubble',
       userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:50%')
       && userRow.includes('max-width:78%') && userRow.includes('你好')

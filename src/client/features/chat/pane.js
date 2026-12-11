@@ -750,6 +750,17 @@ import { chatMessageNodes } from './message.js'
     // × 2 ≈ 39.45px), so it is 39px with a slight (8px) corner and reads as a
     // portrait, not another circle. The user marker keeps the 20px circle
     // untouched.
+    // boss 2026-12-11 11:3x: the assistant marker now shows the chat character
+    // of the mode being read (答疑 / 习题 / 会话), so one pane has one face per
+    // mode instead of one generic picture everywhere. Only `src` changes: the
+    // 39px/8px-cover styling below stays, and the user marker is untouched.
+    const CHAT_AVATAR_SOURCES = {
+      general: '/pdfdesk/vendor/chat/general.png',
+      qa: '/pdfdesk/vendor/chat/qa.png',
+      exercise: '/pdfdesk/vendor/chat/exercise.png',
+    }
+    // The picture every slot used before the per-mode faces; kept as the
+    // fallback for the legacy guide/extract slots and any unknown mode.
     const ASSISTANT_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
     const AVATAR_ASSISTANT_STYLE = {
       ...AVATAR_STYLE,
@@ -760,6 +771,26 @@ import { chatMessageNodes } from './message.js'
       objectFit: 'cover',
     }
     const AVATAR_USER_STYLE = { ...AVATAR_STYLE, background: 'var(--pdf-text-sub)' }
+
+    /**
+     * The assistant picture for one chat mode.
+     *
+     * The marker follows the slot the pane is showing right now, not the mode a
+     * message was created in: boss asked for the mode's chat character, so a
+     * mode switch repaints the whole visible history with the new face. A
+     * missing/blank mode reads as the pane's default slot (答疑, `qa`); a mode
+     * without its own picture (the legacy guide/extract slots, or an unknown
+     * name) keeps the old assistant picture. Pure, so the rule is pinned by a
+     * unit test instead of by a render.
+     * @param {string} [mode] - one of `ALL_MODES`, or nothing.
+     * @returns {string} the vendored picture path.
+     */
+    function chatAvatarSrc(mode) {
+      const key = typeof mode === 'string' && mode !== '' ? mode : CHAT_DEFAULT_SLOT
+      if (key === 'general' || key === 'qa' || key === 'exercise') return CHAT_AVATAR_SOURCES[key]
+      return ASSISTANT_AVATAR_SRC
+    }
+
     const BUBBLE_STYLE = {
       maxWidth: '78%',
       minWidth: 0,
@@ -831,11 +862,11 @@ import { chatMessageNodes } from './message.js'
     const PLUS_ICON = 'M12 5v14M5 12h14'
 
     /**
-     * One letterless role marker: the supplied assistant picture (39px, 8px
-     * corner) for the model, a 20px secondary-colour circle for the user. The
-     * tag is chosen per role, so the user marker stays a real empty circle;
+     * One letterless role marker: the current mode's assistant picture (39px,
+     * 8px corner) for the model, a 20px secondary-colour circle for the user.
+     * The tag is chosen per role, so the user marker stays a real empty circle;
      * both keep only an `aria-hidden`/`title` pair, never visible initials.
-     * @param {{ role: string }} props - `user` or `assistant`.
+     * @param {{ role: string, mode?: string }} props - `user` or `assistant`, plus the chat slot the assistant picture follows.
      * @returns {import('react').ReactElement} the circle or image.
      */
     function ChatAvatar(props) {
@@ -846,7 +877,7 @@ import { chatMessageNodes } from './message.js'
         ...(user
           ? { style: AVATAR_USER_STYLE }
           : {
-            src: ASSISTANT_AVATAR_SRC,
+            src: chatAvatarSrc(props.mode),
             alt: '',
             draggable: 'false',
             style: AVATAR_ASSISTANT_STYLE,
@@ -896,14 +927,14 @@ import { chatMessageNodes } from './message.js'
      * row keeps the existing trailing `生成中…` note. `children` is only for the
      * fixed prefix placeholder, which needs the custom bubble body plus the OCR
      * progress line.
-     * @param {{ role: string, text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, children?: any }} props - the row.
+     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, children?: any }} props - the row.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
       const user = props.role === 'user'
       const streaming = props.streaming === true && props.text !== STREAMING_TEXT
       return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
-        h(ChatAvatar, { role: props.role }),
+        h(ChatAvatar, { role: props.role, mode: props.mode }),
         h('div', { style: user ? BUBBLE_USER_STYLE : BUBBLE_STYLE },
           props.children === undefined
             ? h(ChatMessageBody, {
@@ -1775,7 +1806,7 @@ import { chatMessageNodes } from './message.js'
       const prefixMessage = prefixAction === 'none' || placeholderText === ''
         ? null
         : h('li', { 'data-prefix': prefixAction, 'data-role': 'assistant' },
-          h(ChatBubble, { role: 'assistant' },
+          h(ChatBubble, { role: 'assistant', mode: activeSlot },
             h('span', null, placeholderText),
             prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
               ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
@@ -1795,6 +1826,7 @@ import { chatMessageNodes } from './message.js'
           },
             h(ChatBubble, {
               role: message.role,
+              mode: activeSlot,
               text: message.text,
               streaming: message.streaming,
               katex,
@@ -2052,6 +2084,8 @@ export {
   chatLogBounds,
   chatLogDragHeight,
   sessionsForSlot,
+  CHAT_AVATAR_SOURCES,
+  chatAvatarSrc,
   ChatAvatar,
   ChatBubble,
   ChatPane,
