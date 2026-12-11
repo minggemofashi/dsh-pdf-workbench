@@ -1,10 +1,10 @@
 /**
  * The chapter's own records: page-mark questions, book id repair, the journal,
- * bookmarks, blank pages and the concept ledger, plus the two note-generation
- * endpoints (`note-task`, `note-preview`).
+ * bookmarks, blank pages and the concept ledger, plus the note endpoints
+ * (`note-task`, `note-preview`, `note-html`).
  *
  * Moved out of `routes.js` in Phase 1.2 without a behaviour change; the note
- * endpoints were added in N2b.
+ * endpoints were added in N2b (task/preview) and N4 (the saved notebook view).
  *
  * @module dsh-pdf-workbench/routes/notes
  */
@@ -17,7 +17,9 @@ import { chapterConcepts, markConcepts, sessionConcepts } from '../stores/concep
 import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { listJournalDays, readJournal, writeJournal } from '../stores/journal.js'
+import { readNotebook } from '../stores/notebook.js'
 import { readQuestions, writeQuestions } from '../stores/questions.js'
+import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { readNoteLog } from '../note-log.js'
@@ -27,12 +29,13 @@ import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteT
 import { renameBook } from '../book-rename.js'
 import { yearStats } from '../year-stats.js'
 
-/** Body and rendered-document ceiling for the note preview (same as artifact HTML). */
+/** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
 const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 
 /**
- * The preview document is self-contained exactly like `artifact-html`: no
- * network, inline styles, inline fonts as data URLs, one fixed print helper.
+ * The note documents (live preview and the saved `note-html` view) are
+ * self-contained exactly like `artifact-html`: no network, inline styles,
+ * inline fonts as data URLs, one fixed print helper.
  */
 const NOTE_PREVIEW_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'"
 
@@ -77,6 +80,10 @@ export function createNoteRoutes(context) {
   /** Rendered-document ceiling; a test may lower it through the context. */
   const previewMaxHtml = Number(options !== null && options !== undefined ? options.notePreviewMaxHtml : 0)
   const maxPreviewHtml = Number.isFinite(previewMaxHtml) && previewMaxHtml > 0 ? previewMaxHtml : NOTE_PREVIEW_MAX_BYTES
+  // The saved notebook page has its own ceiling so a test can exercise the 413
+  // path without building a 16 MB document; both default to the same limit.
+  const noteViewMaxHtml = Number(options !== null && options !== undefined ? options.noteHtmlMaxHtml : 0)
+  const maxNoteHtml = Number.isFinite(noteViewMaxHtml) && noteViewMaxHtml > 0 ? noteViewMaxHtml : NOTE_PREVIEW_MAX_BYTES
 
   return [
     {
@@ -607,6 +614,50 @@ export function createNoteRoutes(context) {
           sendNoteHtml(response, bytes)
         } catch (error) {
           fail(response, 500, 'preview-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // The saved notebook as one self-contained, printable page (N4). Both
+      // views are projections of the same cards: `full` keeps hidden/tombstoned
+      // cards and marks them 已剪枝, `polished` drops them. Reading only — it
+      // writes no notebook and no HTML file. A chapter with no notebook renders
+      // the projection's fixed empty state (200, never a 404); a notebook whose
+      // source record is missing still renders, with its cards under 未归类.
+    {
+      path: `${PREFIX}/note-html`,
+      async handler(request, response, url) {
+        if (!allows(request, response, 'GET')) return
+        const match = await chapterFromQuery(url)
+        if (match.ok !== true) {
+          fail(response, match.status, match.code, match.message)
+          return
+        }
+        const requested = url.searchParams.get('view') ?? ''
+        const view = requested === '' ? 'full' : requested
+        if (view !== 'full' && view !== 'polished') {
+          fail(response, 400, 'invalid-view', 'view 只能是 full 或 polished')
+          return
+        }
+        try {
+          const library = await activeLibrary()
+          const [notebook, source] = await Promise.all([
+            readNotebook(library, match.book.id, match.chapter.code),
+            readSource(library, match.book.id, match.chapter.code),
+          ])
+          const markdown = projectNoteMarkdown(notebook, source, { view })
+          const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
+            .filter(part => part !== '')
+            .join(' · ')
+          const html = await renderMarkdownHtml(markdown, { title: title === '' ? '本章笔记' : `${title} · 笔记` })
+          const bytes = Buffer.from(html, 'utf8')
+          if (bytes.length > maxNoteHtml) {
+            fail(response, 413, 'too-large', '笔记页面超过 16MB，请减少卡片后再试')
+            return
+          }
+          sendNoteHtml(response, bytes)
+        } catch (error) {
+          fail(response, 500, 'note-html-failed', String(error && error.message ? error.message : error))
         }
         return
       },

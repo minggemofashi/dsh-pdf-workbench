@@ -402,9 +402,9 @@ async function readChapterNotebook(harness, code) {
 /* ------------------------------------------------------ route surface -- */
 {
   const harness = makeHarness()
-  ok('the notes domain gains the note-task and note-preview routes',
+  ok('the notes domain gains the note-task, note-preview and note-html routes',
     harness.noteRoute !== undefined && harness.previewRoute !== undefined
-    && harness.routes.length === 13, harness.routes.map(route => route.path))
+    && harness.routes.length === 14, harness.routes.map(route => route.path))
   const put = await call(harness, harness.noteRoute, 'PUT', '/pdfdesk/note-task')
   ok('note-task refuses a PUT with 405 method-not-allowed',
     put.statusCode === 405 && put.json.ok === false && put.json.error.code === 'method-not-allowed', put.json)

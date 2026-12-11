@@ -1,0 +1,309 @@
+/**
+ * N4: the `/pdfdesk/note-html` saved-notebook page.
+ *
+ *   node test/note-html.test.mjs
+ *
+ * Plain Node: a temp library with one parsed source record, notebooks, and a
+ * fake response. The route may only read: it projects the stored notebook (full
+ * or polished) through `projectNoteMarkdown` + `renderMarkdownHtml` and answers
+ * one self-contained HTML page. The checks cover the two views (a hidden card
+ * and a tombstoned card: kept + marked 已剪枝 in full, gone in polished), the
+ * empty notebook (200 with the fixed empty state, never a 404), a notebook with
+ * no source record (200, cards under 未归类), bad input (400/404/405), the
+ * configured 16 MB ceiling (413), the artifact-html headers/CSP, determinism,
+ * and the read-only promise (no notebook/source write).
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/note-html
+ */
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { resolveChapter } from '../src/host/artifacts.js'
+import { buildSourceRecord } from '../src/host/chapter-source.js'
+import { createNoteRoutes } from '../src/host/routes/notes.js'
+import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
+import { sourceFile, writeSource } from '../src/host/stores/source.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** A response object `sendJson`/`fail`/`sendNoteHtml` can write to. */
+function fakeResponse() {
+  const response = {
+    statusCode: 0,
+    headers: {},
+    writableEnded: false,
+    destroyed: false,
+    writeHead(status, headers) {
+      response.statusCode = status
+      response.headers = headers
+    },
+    end(body) {
+      response.raw = body
+      response.writableEnded = true
+      const text = Buffer.isBuffer(body) ? body.toString('utf8') : typeof body === 'string' ? body : ''
+      response.bytes = Buffer.isBuffer(body) ? body : Buffer.from(text, 'utf8')
+      response.text = text
+      try {
+        response.json = JSON.parse(text)
+      } catch {
+        response.json = undefined
+      }
+    },
+  }
+  return response
+}
+
+/* ----------------------------------------------------------- fixtures -- */
+const libraryDir = await mkdtemp(join(tmpdir(), 'pdfdesk-note-html-'))
+const dataDir = join(libraryDir, 'plugin-data')
+const fragmentDir = join(libraryDir, '分片')
+const bookDir = join(fragmentDir, 'book1')
+await mkdir(bookDir, { recursive: true })
+
+const GOOD_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 集合',
+  '',
+  '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
+  '',
+  '## 第 2 页',
+  '',
+  '## 1.2 映射论',
+  '',
+  '这一节只有一段说明文字。',
+].join('\n')
+
+const codes = ['c01', 'c02', 'c03']
+const chapters = []
+for (let index = 0; index < codes.length; index += 1) {
+  const code = codes[index]
+  const file = `book1_${code}_p1-2`
+  await writeFile(join(bookDir, `${file}.pdf`), Buffer.from(`%PDF-1.4 note-html ${code}`, 'utf8'))
+  chapters.push({ code, title: code === 'c01' ? '集合章' : `第 ${index + 1} 章`, file, from: 1, to: 2 })
+}
+
+const catalog = { books: [{ id: 'book1', dir: 'book1', title: '一本书', chapters }] }
+const library = { id: 'lib', name: '测试库', libraryDir, fragmentDir }
+
+const storedSource = await writeSource(library, 'book1', 'c01', buildSourceRecord({
+  book: 'book1',
+  code: 'c01',
+  text: GOOD_TEXT,
+  provider: 'text',
+  quality: 'ok',
+  pdf: null,
+}))
+
+const sectionA = storedSource.sections[0].id
+const sectionB = storedSource.sections[1].id
+const theoremA = storedSource.theorems[0].id
+
+/** A card in the stored shape; ids are recomputed by the store. */
+function card(address, kind, blocks, extra = {}) {
+  return { id: `card-${address}`, address, kind, blocks, hidden: false, deletedAt: null, ...extra }
+}
+
+const PRUNED_AT = 1_768_000_000_001
+await writeNotebook(library, 'book1', 'c01', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c01',
+  updatedAt: 1,
+  cards: [
+    card(theoremA, 'theorem', [{
+      id: 'blk-1',
+      type: 'guide-card',
+      fields: { condition: '可见条件甲', conclusion: '可见结论乙' },
+    }]),
+    card(sectionA, 'guide', [{ id: 'blk-2', type: 'guide-gap', text: '整枝隐藏卡' }], { hidden: true }),
+    card(sectionB, 'guide', [{ id: 'blk-3', type: 'guide-gap', text: '整枝删除卡' }], { deletedAt: PRUNED_AT }),
+  ],
+  prune: [],
+})
+
+// c03 has a notebook but deliberately no source record.
+await writeNotebook(library, 'book1', 'c03', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c03',
+  updatedAt: 1,
+  cards: [card('s-9.9', 'guide', [{ id: 'blk-1', type: 'guide-gap', text: '无源未归类卡' }])],
+  prune: [],
+})
+
+/* -------------------------------------------------------- fake host -- */
+/**
+ * Build the note-html harness.
+ * @param {{ options?: object }} [config] - route context options.
+ * @returns {object} the harness.
+ */
+function makeHarness(config = {}) {
+  const context = {
+    config: { dataDir, toolsDir: join(dataDir, 'tools') },
+    options: config.options ?? {},
+    catalog: async () => catalog,
+    activeLibrary: async () => library,
+    chapterFromQuery: async url => {
+      const match = resolveChapter(catalog, url.searchParams.get('book') ?? '', (url.searchParams.get('code') ?? '').toLowerCase())
+      if (match.ok) return match
+      return { ...match, status: match.code === 'unknown-chapter' ? 404 : 400 }
+    },
+  }
+  const routes = createNoteRoutes(context)
+  const route = routes.find(item => item.path === '/pdfdesk/note-html')
+  return { context, routes, route }
+}
+
+/**
+ * One note-html request.
+ * @param {object} harness - the harness.
+ * @param {object} [input] - method and query string.
+ * @returns {Promise<object>} the fake response.
+ */
+async function noteHtml(harness, input = {}) {
+  const method = input.method ?? 'GET'
+  const query = input.query ?? ''
+  const response = fakeResponse()
+  await harness.route.handler(
+    { method, headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+    response,
+    new URL(`http://127.0.0.1/pdfdesk/note-html${query}`),
+  )
+  return response
+}
+
+/* ------------------------------------------------------ route shape -- */
+{
+  const harness = makeHarness()
+  ok('the notes domain gains the note-html route',
+    harness.route !== undefined
+    && harness.routes.some(item => item.path === '/pdfdesk/note-task')
+    && harness.routes.some(item => item.path === '/pdfdesk/note-preview'),
+    harness.routes.map(item => item.path))
+  const post = await noteHtml(harness, { method: 'POST' })
+  ok('a POST is refused with 405 method-not-allowed',
+    post.statusCode === 405 && post.json?.error?.code === 'method-not-allowed', post.json)
+}
+
+/* ---------------------------------------------------- full / polished -- */
+{
+  const harness = makeHarness()
+  const notebookBefore = await readFile(notebookFile(library, 'book1', 'c01'), 'utf8')
+  const sourceBefore = await readFile(sourceFile(library, 'book1', 'c01'), 'utf8')
+
+  const full = await noteHtml(harness, { query: '?book=book1&code=c01' })
+  ok('a missing view defaults to the full projection',
+    full.statusCode === 200 && full.text.startsWith('<!doctype html'), { status: full.statusCode, head: full.text?.slice(0, 60) })
+  ok('the page is served as self-contained HTML with no-store',
+    full.headers['content-type'] === 'text/html; charset=utf-8'
+    && full.headers['cache-control'] === 'no-store', full.headers)
+  ok('the page carries the artifact-html CSP',
+    full.headers['content-security-policy']
+    === "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'",
+    full.headers['content-security-policy'])
+  ok('the body is bytes with a matching content-length',
+    Number(full.headers['content-length']) === full.bytes.length, {
+      header: full.headers['content-length'],
+      bytes: full.bytes.length,
+    })
+  ok('full renders the visible card', full.text.includes('可见条件甲') && full.text.includes('可见结论乙'))
+  ok('full keeps the hidden card and marks it 已剪枝',
+    full.text.includes('整枝隐藏卡') && full.text.includes('已剪枝'), full.text?.slice(0, 400))
+  ok('full keeps the tombstoned card and marks it 已剪枝',
+    full.text.includes('整枝删除卡') && (full.text.match(/已剪枝/gu) ?? []).length >= 2)
+  ok('full keeps the section that only a pruned card belongs to', full.text.includes('映射论'))
+
+  const polished = await noteHtml(harness, { query: '?book=book1&code=c01&view=polished' })
+  ok('polished answers 200 HTML', polished.statusCode === 200 && polished.text.startsWith('<!doctype html'),
+    { status: polished.statusCode, body: polished.json })
+  ok('polished keeps the visible card', polished.text.includes('可见条件甲'))
+  ok('polished drops the hidden card', !polished.text.includes('整枝隐藏卡'))
+  ok('polished drops the tombstoned card', !polished.text.includes('整枝删除卡'))
+  ok('polished marks nothing 已剪枝', !polished.text.includes('已剪枝'))
+  ok('polished drops a section whose only card was pruned', !polished.text.includes('映射论'))
+  ok('the two views are different documents', !full.bytes.equals(polished.bytes))
+
+  const again = await noteHtml(harness, { query: '?book=book1&code=c01&view=full' })
+  ok('the same projection is byte-identical on a second request', full.bytes.equals(again.bytes))
+  ok('the route did not rewrite the notebook',
+    (await readFile(notebookFile(library, 'book1', 'c01'), 'utf8')) === notebookBefore)
+  ok('the route did not rewrite the source record',
+    (await readFile(sourceFile(library, 'book1', 'c01'), 'utf8')) === sourceBefore)
+}
+
+/* ---------------------------------------------------- empty notebook -- */
+{
+  const harness = makeHarness()
+  const empty = await noteHtml(harness, { query: '?book=book1&code=c02' })
+  ok('a chapter with no notebook answers 200, not 404', empty.statusCode === 200,
+    { status: empty.statusCode, body: empty.json })
+  ok('the empty notebook renders the fixed empty state',
+    empty.text.includes('本章还没有笔记卡片') && empty.text.includes('<!doctype html'), empty.text?.slice(0, 300))
+  ok('the empty state is the same on both views', (await noteHtml(harness, {
+    query: '?book=book1&code=c02&view=polished',
+  })).bytes.equals(empty.bytes))
+  ok('reading an absent notebook creates no file',
+    await readFile(notebookFile(library, 'book1', 'c02'), 'utf8').catch(() => null) === null)
+}
+
+/* ---------------------------------------------------- missing source -- */
+{
+  const harness = makeHarness()
+  const noSource = await noteHtml(harness, { query: '?book=book1&code=c03' })
+  ok('a notebook with no source record still renders', noSource.statusCode === 200,
+    { status: noSource.statusCode, body: noSource.json })
+  ok('the source-less cards fall under 未归类',
+    noSource.text.includes('无源未归类卡') && noSource.text.includes('未归类'), noSource.text?.slice(0, 400))
+  ok('the source-less render writes no source record',
+    await readFile(sourceFile(library, 'book1', 'c03'), 'utf8').catch(() => null) === null)
+}
+
+/* ----------------------------------------------------------- bad input -- */
+{
+  const harness = makeHarness()
+  const badView = await noteHtml(harness, { query: '?book=book1&code=c01&view=all' })
+  ok('an unknown view is a 400 invalid-view',
+    badView.statusCode === 400 && badView.json?.error?.code === 'invalid-view', badView.json)
+  const upperView = await noteHtml(harness, { query: '?book=book1&code=c01&view=FULL' })
+  ok('the view name is case-sensitive', upperView.statusCode === 400 && upperView.json?.error?.code === 'invalid-view',
+    upperView.json)
+
+  const badBook = await noteHtml(harness, { query: '?book=..%2Fbook1&code=c01' })
+  ok('an invalid book is a 400 invalid-book',
+    badBook.statusCode === 400 && badBook.json?.error?.code === 'invalid-book', badBook.json)
+  const badCode = await noteHtml(harness, { query: '?book=book1&code=x' })
+  ok('an invalid code is a 400 invalid-code',
+    badCode.statusCode === 400 && badCode.json?.error?.code === 'invalid-code', badCode.json)
+  const unknown = await noteHtml(harness, { query: '?book=book1&code=c99' })
+  ok('an unknown chapter is a 404 unknown-chapter',
+    unknown.statusCode === 404 && unknown.json?.error?.code === 'unknown-chapter', unknown.json)
+}
+
+/* ------------------------------------------------------- document ceiling -- */
+{
+  const harness = makeHarness({ options: { noteHtmlMaxHtml: 200 } })
+  const tooBig = await noteHtml(harness, { query: '?book=book1&code=c01' })
+  ok('a page over the configured ceiling is a 413 too-large',
+    tooBig.statusCode === 413 && tooBig.json?.error?.code === 'too-large', tooBig.json)
+}
+
+await rm(libraryDir, { recursive: true, force: true })
+console.log(`\n${checks - failures}/${checks} checks passed`)
+process.exit(failures === 0 ? 0 : 1)

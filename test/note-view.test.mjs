@@ -1,0 +1,237 @@
+/**
+ * N4: the saved chapter-notes view (全程 / 精品 + print), client half.
+ *
+ *   node test/note-view.test.mjs
+ *
+ * Plain Node. The URL/cache/HTTP adapter is called directly through an injected
+ * transport (no route, no network); the frame, the entry and the panel are
+ * rendered with `react-dom/server`; the wiring that cannot run without a
+ * browser (the reader-bar entry, the sandbox flags, the print path and the
+ * no-localStorage promise) is read at the source seam.
+ *
+ * Exit: 0 = all checks pass, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/note-view
+ */
+import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+
+import {
+  NOTE_VIEW_TIMEOUT_MS,
+  NOTE_VIEWS,
+  NoteViewButton,
+  NoteViewFrame,
+  NoteViewPanel,
+  clearNoteHtmlCache,
+  fetchNoteHtml,
+  forgetNoteHtml,
+  noteHtmlKey,
+  noteHtmlPath,
+} from '../src/client/features/notes/view.js'
+import { bindLocale, en, zh } from '../src/client/shared/locale.js'
+import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** Bind a dictionary so `format()` resolves the labels under test. */
+function useDictionary(table) {
+  bindLocale({ bind: () => key => (typeof table[key] === 'string' ? table[key] : key) }, 'test')
+}
+
+/** A response like `requestRaw` resolves. */
+function response(status, text) {
+  return { status, ok: status >= 200 && status < 300, text }
+}
+
+/** A transport that records each call and delegates the answer. */
+function recorder(handler) {
+  const calls = []
+  const request = async (method, path, body, timeoutMs) => {
+    calls.push({ method, path, body, timeoutMs })
+    return handler(calls.length, method, path)
+  }
+  return { request, calls }
+}
+
+useDictionary(zh)
+
+/* ---------------------------------------------------------- 1. views -- */
+
+ok('the view list is full then polished', JSON.stringify(NOTE_VIEWS) === JSON.stringify(['full', 'polished']))
+ok('the view list is frozen', Object.isFrozen(NOTE_VIEWS))
+ok('the page budget is wide enough for a whole chapter', NOTE_VIEW_TIMEOUT_MS >= 20000, NOTE_VIEW_TIMEOUT_MS)
+
+/* ------------------------------------------------------ 2. URL encoding -- */
+
+ok('both ids and the view are in the query',
+  noteHtmlPath('book 1', 'c/01', 'polished') === 'note-html?book=book%201&code=c%2F01&view=polished',
+  noteHtmlPath('book 1', 'c/01', 'polished'))
+ok('a Chinese book id is percent-encoded',
+  noteHtmlPath('数学分析', 'c01', 'full') === `note-html?book=${encodeURIComponent('数学分析')}&code=c01&view=full`)
+ok('a missing view means full', noteHtmlPath('b', 'c01', '') === 'note-html?book=b&code=c01&view=full')
+ok('an unknown view means full', noteHtmlPath('b', 'c01', 'all') === 'note-html?book=b&code=c01&view=full')
+ok('missing ids become empty values', noteHtmlPath(undefined, null, 'polished') === 'note-html?book=&code=&view=polished')
+ok('the cache key names the same three facts', noteHtmlKey('b', 'c01', 'polished') === 'b|c01|polished')
+
+/* -------------------------------------------------------- 3. fetch/cache -- */
+
+clearNoteHtmlCache()
+const shared = recorder(() => response(200, '<!doctype html><p>full</p>'))
+const first = await fetchNoteHtml('b', 'c01', 'full', { request: shared.request })
+ok('a successful fetch returns the Host HTML', first === '<!doctype html><p>full</p>')
+ok('the fetch is a GET to note-html', shared.calls.length === 1 && shared.calls[0].method === 'GET'
+  && shared.calls[0].path === 'note-html?book=b&code=c01&view=full', shared.calls)
+ok('the fetch carries the wide budget', shared.calls[0].timeoutMs === NOTE_VIEW_TIMEOUT_MS)
+ok('a repeated view reuses the memory copy without a request',
+  await fetchNoteHtml('b', 'c01', 'full', { request: shared.request }) === first && shared.calls.length === 1)
+
+const polished = recorder(() => response(200, '<!doctype html><p>polished</p>'))
+ok('switching the view asks for the other projection',
+  await fetchNoteHtml('b', 'c01', 'polished', { request: polished.request }) === '<!doctype html><p>polished</p>'
+  && polished.calls.length === 1)
+
+forgetNoteHtml('b', 'c01')
+const afterForget = recorder(() => response(200, '<!doctype html><p>fresh</p>'))
+ok('forgetNoteHtml drops both projections of the chapter',
+  await fetchNoteHtml('b', 'c01', 'full', { request: afterForget.request }) === '<!doctype html><p>fresh</p>'
+  && afterForget.calls.length === 1)
+
+clearNoteHtmlCache()
+const afterClear = recorder(() => response(200, '<!doctype html><p>fresh2</p>'))
+ok('clearNoteHtmlCache drops everything',
+  await fetchNoteHtml('b', 'c01', 'full', { request: afterClear.request }) === '<!doctype html><p>fresh2</p>')
+
+const failing = recorder(() => response(404, JSON.stringify({ ok: false, error: { code: 'unknown-chapter', message: '没有这章' } })))
+let failure = null
+try {
+  await fetchNoteHtml('b-missing', 'c99', 'full', { request: failing.request })
+} catch (reason) {
+  failure = reason
+}
+ok('a failed page keeps its Host code', failure !== null && failure.code === 'unknown-chapter', failure)
+ok('a failed page keeps the Host sentence', failure !== null && failure.message === '没有这章')
+ok('a failed page is not cached',
+  await fetchNoteHtml('b-missing', 'c99', 'full', { request: recorder(() => response(200, '<p>ok</p>')).request }) === '<p>ok</p>')
+
+const empty = recorder(() => response(200, '   '))
+let emptyError = null
+try {
+  await fetchNoteHtml('b2', 'c01', 'full', { request: empty.request })
+} catch (reason) {
+  emptyError = reason
+}
+ok('an empty page is a failure', emptyError !== null && emptyError.code === 'empty-note')
+ok('an empty page is not cached',
+  await fetchNoteHtml('b2', 'c01', 'full', { request: recorder(() => response(200, '<p>later</p>')).request }) === '<p>later</p>')
+
+let missingError = null
+try {
+  await fetchNoteHtml('', 'c01', 'full', { request: recorder(() => response(200, '<p>x</p>')).request })
+} catch (reason) {
+  missingError = reason
+}
+ok('fetching without a chapter is refused locally', missingError !== null && missingError.code === 'missing-chapter')
+
+let timeoutError = null
+const timeoutRequest = async () => {
+  const error = new Error('timeout')
+  error.code = 'timeout'
+  throw error
+}
+try {
+  await fetchNoteHtml('b3', 'c01', 'full', { request: timeoutRequest })
+} catch (reason) {
+  timeoutError = reason
+}
+ok('a transport timeout reaches the panel', timeoutError !== null && timeoutError.code === 'timeout')
+ok('a timeout is not cached',
+  await fetchNoteHtml('b3', 'c01', 'full', { request: recorder(() => response(200, '<p>retry</p>')).request }) === '<p>retry</p>')
+
+/* ---------------------------------------------------- 4. rendered frame -- */
+
+const frameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>', title: 't' }))
+ok('the frame is the print frame', frameHtml.includes('class="md-print-frame md-note-view-frame"'), frameHtml)
+ok('the frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scripts allow-modals"'), frameHtml)
+ok('the frame never gets same-origin', !frameHtml.includes('allow-same-origin'))
+ok('the frame carries the page in srcDoc', /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(frameHtml), frameHtml)
+ok('the frame has a title', frameHtml.includes('title="t"'))
+
+/* ----------------------------------------------------- 5. rendered entry -- */
+
+const buttonHtml = renderToStaticMarkup(createElement(NoteViewButton, { bookId: 'b', code: 'c' }))
+ok('the reader entry is the saved-notes copy', buttonHtml.includes('查看笔记'), buttonHtml)
+ok('the entry is a collapsed dialog trigger',
+  buttonHtml.includes('aria-haspopup="dialog"') && buttonHtml.includes('aria-expanded="false"'), buttonHtml)
+ok('the closed entry renders no panel', !buttonHtml.includes('md-note-view-panel'))
+
+const panelHtml = renderToStaticMarkup(createElement(NoteViewPanel, { bookId: 'b', code: 'c', onClose: () => {} }))
+ok('the panel is a dialog layer', panelHtml.includes('role="dialog"') && panelHtml.includes('data-note-view="full"'), panelHtml.slice(0, 300))
+ok('the panel is absolute, not a modal', panelHtml.includes('position:absolute'), panelHtml.slice(0, 400))
+ok('both views are offered with a pressed state',
+  panelHtml.includes('>全程</button>') && panelHtml.includes('>精品</button>')
+  && panelHtml.includes('aria-pressed="true"') && panelHtml.includes('aria-pressed="false"'), panelHtml.slice(0, 700))
+ok('the panel reads the Host page', panelHtml.includes('正在读取笔记…'))
+ok('print starts disabled while the page loads', /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(panelHtml), panelHtml.slice(-500))
+ok('the panel closes with the shared copy', panelHtml.includes('>关闭</button>'))
+
+/* ------------------------------------------------------ 6. source seams -- */
+
+const viewText = readFileSync(new URL('../src/client/features/notes/view.js', import.meta.url), 'utf8')
+const viewCode = stripCommentsAndStrings(viewText)
+const readerText = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
+const barStart = readerText.indexOf("className: 'md-reader-bar'")
+const subbarStart = readerText.indexOf("className: 'md-reader-subbar'")
+const barBlock = barStart < 0 || subbarStart < 0 ? '' : readerText.slice(barStart, subbarStart)
+const subbarBlock = subbarStart < 0 ? '' : readerText.slice(subbarStart)
+
+ok('the adapter uses the raw request helper', viewText.includes('requestRaw'))
+ok('the adapter knows the note-html route', viewText.includes('note-html?'))
+ok('the view feature writes no localStorage', !viewCode.includes('localStorage'))
+ok('the view feature adds no stylesheet or theme change',
+  !viewText.includes('app/theme') && !viewText.includes('theme.js') && !viewText.includes('document.createElement(\'style\')'))
+ok('the view page is fed from srcDoc', viewText.includes('srcDoc:'))
+ok('the page is sandboxed with scripts and modals', viewText.includes("sandbox: 'allow-scripts allow-modals'"))
+ok('the page never gets same-origin', !viewCode.includes('allow-same-origin'))
+ok('print follows the existing iframe path',
+  viewText.includes('contentWindow') && viewText.includes('win.focus()') && viewText.includes('win.print()'))
+ok('a refused print dialog is said out loud', viewText.includes("format('printBlocked')"))
+ok('the panel styles with --pdf-* tokens',
+  viewText.includes('var(--pdf-border') && viewText.includes('var(--pdf-surface'))
+ok('the panel adds no hardcoded colour', !/#[0-9a-f]{3,8}\b/iu.test(viewText))
+ok('the panel is a reader-pane absolute layer, not a new modal',
+  viewText.includes("position: 'absolute'") && viewText.includes("role: 'dialog'"))
+
+ok('the reader imports the saved-notes entry', readerText.includes("from '../notes/view.js'"))
+ok('the entry is inside the reader top bar', barBlock.includes('h(NoteViewButton'))
+ok('the entry is beside the generate-notes button',
+  barBlock.indexOf('h(NoteTaskButton') >= 0 && barBlock.indexOf('h(NoteViewButton') > barBlock.indexOf('h(NoteTaskButton'), barBlock.slice(0, 200))
+ok('the entry is not in the chat tool row', !subbarBlock.includes('NoteViewButton'))
+ok('the entry only exists on a chapter document',
+  (readerText.match(/chapterDocument && props\.wholeBook !== true/gu) ?? []).length >= 2)
+
+/* -------------------------------------------------------- 7. locale keys -- */
+
+const NOTE_VIEW_KEYS = [
+  'noteView', 'noteViewHint', 'noteViewTitle', 'noteViewFull', 'noteViewPolished',
+  'noteViewLoading', 'noteViewFailed',
+]
+ok('every view key exists in zh', NOTE_VIEW_KEYS.every(key => typeof zh[key] === 'string' && zh[key] !== ''))
+ok('every view key exists in en', NOTE_VIEW_KEYS.every(key => typeof en[key] === 'string' && en[key] !== ''))
+ok('the view names are the agreed copy',
+  zh.noteViewFull === '全程' && zh.noteViewPolished === '精品'
+  && zh.noteView === '查看笔记' && zh.noteViewFailed.includes('{message}'))
+
+console.log(`\n${checks - failures}/${checks} checks passed`)
+process.exit(failures === 0 ? 0 : 1)

@@ -18,6 +18,7 @@ import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { NoteTaskButton } from '../notes/panel.js'
+import { NoteViewButton } from '../notes/view.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
 import { AddressChip } from './address.js'
 import { DiagPanel, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
@@ -3044,6 +3045,17 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             chapterDocument && props.wholeBook !== true
               ? h(NoteTaskButton, {
                 key: chapterKey(reader.bookId, reader.code),
+                bookId: reader.bookId,
+                code: reader.code,
+              })
+              : null,
+            // N4: the saved notebook as 全程 / 精品 pages. Only a chapter
+            // document has a notebook (a produced PDF or a whole book has no
+            // chapter source), and the Host answers an empty notebook with the
+            // empty state rather than a 404, so the entry stays clickable.
+            chapterDocument && props.wholeBook !== true
+              ? h(NoteViewButton, {
+                key: `note-view|${chapterKey(reader.bookId, reader.code)}`,
                 bookId: reader.bookId,
                 code: reader.code,
               })

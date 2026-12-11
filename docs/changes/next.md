@@ -2522,6 +2522,15 @@
 - 风险/未覆盖：client.js 需重启生效；未真机截图；极窄顶栏可能拥挤；done 任务在页面会话内保留、重开显示上次结果而非自动重生成；客户端未把当前模型 `choice` 传给 Host（默认模型）；预览只覆盖前半段（8s/200KB 后暂停）。
 - **CHANGELOG 草稿**：阅读器顶栏新增「生成本章笔记」：点开即可看生成进度与实时预览，失败可重试、可看本机日志；预览超长时自动暂停，完成后提示已生成。
 
+## T-20261211-22 · N4：全程/精品笔记视图 + 打印
+
+- 用户可感知：阅读器顶栏新增「查看笔记」；浮层切换「全程 / 精品」两视图，均可打印；全程保留隐藏/删除的卡片并标注「已剪枝」，精品只显示保留内容；本章还没有笔记时显示空态。
+- 入口：Host `GET /pdfdesk/note-html?book&code&view=full|polished`（`routes/notes.js`）：`readNotebook`+`readSource`（source 缺失降级到「未归类」）→`projectNoteMarkdown`→`renderMarkdownHtml`，自包含、no-store、artifact 同款 CSP、16MB 上限；无 notebook 200 空态、非法 view 400、坏 book/code 400/404。客户端新增 `features/notes/view.js`（`NoteViewButton/Panel/Frame`、`noteHtmlPath/fetchNoteHtml/forgetNoteHtml`、按 `book|code|view` 内存缓存、打印走既有 PrintDialog 的 `contentWindow.print` 假设、iframe sandbox 无 same-origin）；`reader.js` 顶栏入口；`locale.js` +7 键 ×2。
+- 契约：routes **118→119**（endpoints 98 不变，客户端 `requestRaw` 不进扫描）；locale zh **1567** / en **1565**；localStorage 50、prefix 2 不变；snapshot 已 `--write`。
+- 验证：`note-html` **33**、`note-view` **58**、`note-task` 61、`note-cards` 157、`note-projection` 89、`notebook` 138、`stores` 127、`reader-note` 16、`address` 62、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；全套 **102 个 test 101 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,091,031 B（2042.0 KB）**，`client-build` 16 → 0；arch compare 0。
+- 风险/未覆盖：跨源 sandbox iframe 的 `contentWindow.print()` 未真机验证（失败显示 `printBlocked`，可后续加页内打印按钮/新窗口）；笔记缓存为内存、打开即清本章，打开期间不自动刷新；空态是 Host 固定中文；client.js 需重启生效；未做 N3/N5/N6。
+- **CHANGELOG 草稿**：阅读器顶栏的「查看笔记」可打开本章已生成的笔记，按「全程 / 精品」两种视图阅读并直接打印；全程保留你隐藏或删除的卡片并标注「已剪枝」，精品只显示保留内容；本章还没有笔记时显示空态。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
