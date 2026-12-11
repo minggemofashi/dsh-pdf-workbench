@@ -2360,6 +2360,17 @@
 - 风险/未覆盖：未真机点开菜单/拖动；拖到极值（composer 保底 140px）时 textarea 手动拉高可能挤压；消息区高度不持久化；窗口变矮不自动重夹。
 - **CHANGELOG 草稿**：聊天：模型选择改为自绘弹层，深浅色都清楚；状态条移到底部，新建/另起放到右下；消息区加上下细线，拖动下边线可调整消息区与输入区比例；AI 消息使用新头像，用户头像不变。
 
+## T-20261211-06 · 聊天三处界面返修：模型菜单 portal、消息区留白、AI 头像放大微圆角
+
+- 用户可感知：分栏聊天里点「模型」chip 能正常弹出菜单（向上展开、窄窗自动夹取、超高可滚动）；消息区上下 1px 线与首/末条消息之间留 10px；AI 头像从 20px 全圆改为 28px 微圆角（6px），用户头像仍 20px 纯色圆。
+- 入口：`src/client/features/chat/pane.js`（`ChatModelChip`、`LOG_STYLE`、`AVATAR_ASSISTANT_STYLE`）、`src/client/app/theme.js`（`.md-chat-model-menu` 的 fixed/z-index/token 重声明）。
+- 原因：boss 2026-12-11 09:2x 手测——①模型 chip 点击无菜单：聊天只在分栏，外层是 `.md-reader-area`，**没有 `.md-reader` 祖先**，旧 `closest('.md-reader')` portal 目标恒 null；②消息区两条 hairline 紧贴气泡；③头像太小且圆角过大。
+- 实现口径：菜单 `createPortal(..., document.body)` + inline `position:fixed`，`left` 夹取 `8..innerWidth-288`、`bottom = innerHeight - chip.top + 4`、`maxHeight = max(120, chip.top-12)`，保留外部 pointerdown/Escape/scroll/resize 关闭与 focus 回 chip；theme 给 `.md-chat-model-menu` 补 `position:fixed; z-index:90` 并在该规则内重声明 body portal 需要的 `--pdf-*` token（同 `.md-color-pop` 先例）。消息区 `LOG_STYLE` 加 `padding:10px 2px`，拖拽热区/夹取不变。头像 assistant `28px/6px` + `object-fit:cover`，user 不动。
+- 契约：无新 locale/存储键/路由/端点；菜单 DOM 位置从 reader 内改为 body 直挂，class/行逻辑/aria 不变。
+- 验证：`chat-pane` **268**（+1 body portal 断言）、`chat-chrome` **48**（+5）、chat-message 68、chat-chapter 86、chat-prefix 56、chat-status-bar 39、chat-session-groups 55、chat-session-panel 55、panes-render OK、theme-scope 7、imports OK、client-modules 9、hook-bindings 33 全部 exit 0；arch 零 diff；重建 `client.js` **2,023,120 B（1975.7 KB）**，`client-build` 16 → 0。
+- 风险/未覆盖：真机未点开菜单/未拖热区；菜单在极窄窗口（<288px）仍按 8px 左边距；`maxHeight` 是打开瞬间的高度，窗口在打开期间变矮不重算（resize 会直接关闭）。
+- **CHANGELOG 草稿**：修复聊天分栏三处界面问题：模型选择菜单在分栏中不弹出（改为浮于页面、向上展开并自动适配窗口）、消息区上下边线与首尾消息贴得过紧、AI 头像过小且圆角过大（改为 28px 微圆角，用户头像不变）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

@@ -13,6 +13,12 @@
  *   4. the assistant avatar is the vendored 128×128 PNG, served with the new
  *      `image/png` vendor type; the user avatar stays a plain circle.
  *
+ * Plus the boss 2026-12-11 09:2x hand-test fixes: the model menu now portals to
+ * <body> as fixed chrome (the chat pane has no .md-reader ancestor, so the old
+ * reader portal never mounted), the two message hairlines keep 10px clear of
+ * the first and last bubble, and the assistant avatar is 28px with a 6px corner
+ * instead of the unreadable 20px full circle.
+ *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-chrome
  */
@@ -111,15 +117,17 @@ if (renderToStaticMarkup !== null) {
   const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
   ok('the assistant avatar is an image at the vendored path',
     avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/assistant.png"'), avatar)
-  ok('the assistant avatar is a 20px round cover image',
-    avatar.includes('width:20px') && avatar.includes('height:20px')
-    && avatar.includes('border-radius:50%') && avatar.includes('object-fit:cover')
+  ok('the assistant avatar is a 28px slightly-rounded cover image (boss 09:2x)',
+    avatar.includes('width:28px') && avatar.includes('height:28px')
+    && avatar.includes('border-radius:6px') && avatar.includes('object-fit:cover')
     && avatar.includes('display:block'), avatar)
   ok('the assistant image stays decorative but titled',
     avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
     && avatar.includes('alt=""'), avatar)
-  ok('the user avatar is still the plain secondary-colour circle',
+  ok('the user avatar is still the plain 20px secondary-colour circle',
     userAvatar.startsWith('<span') && !userAvatar.includes('<img')
+    && userAvatar.includes('width:20px') && userAvatar.includes('height:20px')
+    && userAvatar.includes('border-radius:50%')
     && userAvatar.includes('aria-hidden="true"') && userAvatar.includes('title="chatRoleUser"')
     && userAvatar.includes('background:var(--pdf-text-sub)'), userAvatar)
 
@@ -206,6 +214,32 @@ ok('the assistant picture is a real PNG',
 ok('the assistant picture is 128x128',
   image.readUInt32BE(16) === 128 && image.readUInt32BE(20) === 128,
   [image.readUInt32BE(16), image.readUInt32BE(20)])
+
+/* ------------- 6. boss 2026-12-11 09:2x: three hand-test fixes ---------- */
+// The chat lives only in the split pane, whose `.md-reader-area` has no
+// `.md-reader` ancestor; the old reader lookup returned null and the menu never
+// rendered. It now portals to <body> and is positioned against the viewport.
+ok('boss 09:2x: the model menu portals to <body> with position:fixed',
+  /createPortal\([\s\S]{0,2400}, document\.body\)/u.test(paneText)
+  && /md-chat-model-menu[\s\S]{0,800}position: 'fixed'/u.test(paneText)
+  && !/closest\('\.md-reader'\)/u.test(paneText), paneText.slice(0, 200))
+ok('boss 09:2x: the menu opens above the chip, clamps left and caps its height',
+  /window\.innerWidth - menuWidth/u.test(paneText)
+  && /Math\.max\(8, Math\.min\(box\.left, maxLeft\)\)/u.test(paneText)
+  && /window\.innerHeight - box\.top \+ 4/u.test(paneText)
+  && /maxHeight: Math\.round\(Math\.max\(120, box\.top - 12\)\)/u.test(paneText)
+  && /overflowY: 'auto'/u.test(paneText),
+  paneText.slice(paneText.indexOf('const toggleMenu'), paneText.indexOf('const current = modelReady')))
+ok('boss 09:2x: the theme pins the body-portaled menu above the pane layers',
+  /\.md-chat-model-menu \{[^}]*position: fixed;[^}]*z-index: 90;/u.test(themeText)
+  && /\.md-chat-model-menu \{[^}]*--pdf-surface: var\(--dsw-alias-bg-layer-2\)/u.test(themeText))
+ok('boss 09:2x: the message region keeps 10px between both hairlines and the bubbles',
+  /const LOG_STYLE = \{[\s\S]{0,500}borderTop: '1px solid var\(--pdf-border\)'[\s\S]{0,140}borderBottom: '1px solid var\(--pdf-border\)'/u.test(paneText)
+  && /const LOG_STYLE = \{[\s\S]{0,500}padding: '10px 2px'/u.test(paneText))
+ok('boss 09:2x: the assistant marker is 28px/6px while the user circle stays 20px/50%',
+  /const AVATAR_STYLE = \{[\s\S]{0,160}width: '20px'[\s\S]{0,100}borderRadius: '50%'/u.test(paneText)
+  && /const AVATAR_ASSISTANT_STYLE = \{[\s\S]{0,300}width: '28px'[\s\S]{0,100}height: '28px'[\s\S]{0,100}borderRadius: '6px'/u.test(paneText)
+  && /const AVATAR_USER_STYLE = \{ \.\.\.AVATAR_STYLE, background: 'var\(--pdf-text-sub\)' \}/u.test(paneText))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

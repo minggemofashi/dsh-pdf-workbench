@@ -2258,17 +2258,21 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    hairline border, surface fill, 12px type — that only gains a hover wash. The
    model chip used to be a native <select>; boss 2026-12-11 08:1x replaced it
    with a button + a self-drawn menu (the OS popup painted white-on-light in
-   dark mode and washed the light one out). The menu is portaled to the reader
-   as .md-pane-menu and opens upward, so the pane's overflow:hidden cannot
-   clip it. The workspace chip stays a plain button; 另起 stays an ordinary
-   ghost button. */
+   dark mode and washed the light one out). Boss 2026-12-11 09:2x: the chat only
+   lives in a split pane, which has no .md-reader ancestor, so the old reader
+   portal never mounted; the menu now portals to <body> as .md-pane-menu and is
+   pinned with position:fixed just above the chip. The portal also leaves the
+   .md-root token scope, so this one rule re-declares the few --pdf-* values the
+   menu reads; the pane supplies the live fixed coordinates inline. The
+   workspace chip stays a plain button; 另起 stays an ordinary ghost button. */
 .md-chat-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 8px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); font: inherit; font-size: 12px; line-height: 1.6; cursor: pointer; }
 button.md-chat-chip:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
 button.md-chat-chip:disabled { opacity: .55; cursor: default; }
 .md-chat-chip-select { min-width: 0; max-width: 220px; }
 .md-chat-chip-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md-chat-model-wrap { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
-.md-chat-model-menu { top: auto; min-width: 200px; max-width: min(280px, 80vw); max-height: min(320px, 48vh); overflow-y: auto; }
+.md-chat-model-menu { --pdf-bg-sub: var(--dsw-alias-bg-layer-1); --pdf-surface: var(--dsw-alias-bg-layer-2); --pdf-border: var(--dsw-alias-border-l2); --pdf-text: var(--dsw-alias-label-primary); --pdf-text-sub: var(--dsw-alias-label-secondary); --pdf-shadow: var(--dsw-elevation-soft); --pdf-accent: var(--dsw-static-blue-600); position: fixed; z-index: 90; top: auto; min-width: 200px; max-width: min(280px, 80vw); max-height: min(320px, 48vh); overflow-y: auto; }
+body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-blue-400); }
 .md-chat-model-option { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--pdf-text, var(--dsw-alias-label-primary)); font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
 .md-chat-model-option:hover, .md-chat-model-option:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
 .md-chat-model-option[aria-selected='true'] { color: var(--pdf-accent, var(--dsw-alias-brand-primary)); }

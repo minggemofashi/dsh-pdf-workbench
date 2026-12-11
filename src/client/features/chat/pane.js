@@ -705,7 +705,7 @@ import { chatMessageNodes } from './message.js'
       flexDirection: 'column',
       gap: '8px',
     }
-    // WeChat-style rows: a round avatar next to a bubble. The user row is
+    // Chat-style rows: a role marker next to a bubble. The user row is
     // mirrored (avatar on the right) and every bubble caps at 78% of the pane,
     // so a long answer still wraps inside a narrow split pane.
     const MESSAGE_ROW_STYLE = {
@@ -721,11 +721,18 @@ import { chatMessageNodes } from './message.js'
       borderRadius: '50%',
       flex: '0 0 auto',
     }
-    // boss 2026-12-11 08:1x: the assistant keeps its round marker but paints the
-    // supplied picture inside it; the user stays a plain secondary-colour dot.
+    // boss 2026-12-11 08:1x: the assistant paints the supplied picture inside
+    // its marker; the user stays a plain secondary-colour circle.
+    // boss 2026-12-11 09:2x: at 20px the picture was too small to read and its
+    // 50% radius rounded it into a dot. It grows to 28px with a slight (6px)
+    // corner, so the picture reads as a portrait, not another circle. The user
+    // marker keeps the 20px circle untouched.
     const ASSISTANT_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
     const AVATAR_ASSISTANT_STYLE = {
       ...AVATAR_STYLE,
+      width: '28px',
+      height: '28px',
+      borderRadius: '6px',
       display: 'block',
       objectFit: 'cover',
     }
@@ -764,6 +771,9 @@ import { chatMessageNodes } from './message.js'
     // boss 2026-12-11 08:2x: the message list is one region bounded by two
     // hairlines. Only the lower one is a handle; it stays 1px visually but the
     // invisible 8px band straddles the border so the pointer can find it.
+    // boss 2026-12-11 09:2x: the two hairlines were touching the first and the
+    // last bubble; the region now keeps 10px of breathing room inside both
+    // borders, while the list itself still owns the scrolling.
     const LOG_STYLE = {
       position: 'relative',
       display: 'flex',
@@ -773,6 +783,7 @@ import { chatMessageNodes } from './message.js'
       boxSizing: 'border-box',
       borderTop: '1px solid var(--pdf-border)',
       borderBottom: '1px solid var(--pdf-border)',
+      padding: '10px 2px',
     }
     const LOG_RESIZE_STYLE = {
       position: 'absolute',
@@ -797,10 +808,10 @@ import { chatMessageNodes } from './message.js'
     const PLUS_ICON = 'M12 5v14M5 12h14'
 
     /**
-     * One round, letterless role marker (20px): the supplied assistant picture
-     * for the model, secondary text colour for the user. The tag is chosen per
-     * role, so the user marker stays a real empty circle; both keep only an
-     * `aria-hidden`/`title` pair, never visible initials.
+     * One letterless role marker: the supplied assistant picture (28px, 6px
+     * corner) for the model, a 20px secondary-colour circle for the user. The
+     * tag is chosen per role, so the user marker stays a real empty circle;
+     * both keep only an `aria-hidden`/`title` pair, never visible initials.
      * @param {{ role: string }} props - `user` or `assistant`.
      * @returns {import('react').ReactElement} the circle or image.
      */
@@ -885,12 +896,17 @@ import { chatMessageNodes } from './message.js'
     }
 
     /**
-     * The model chip (C2b, rebuilt 2026-12-11 08:1x). A native <select> paints
-     * its popup with the OS palette, which turned white-on-light in dark mode
-     * and washed the light one out; this chip opens a self-drawn menu portaled
-     * to the reader (outside the pane's `overflow:hidden`) instead. The value
-     * still comes from the page (`pdfdesk:ai:session`); the chip only reports
-     * it and forwards a new pick through `onPick`, never touching storage.
+     * The model chip (C2b, rebuilt 2026-12-11 08:1x, fixed 2026-12-11 09:2x).
+     * A native <select> paints its popup with the OS palette, which turned
+     * white-on-light in dark mode and washed the light one out; this chip opens
+     * a self-drawn menu instead. The chat only lives in a split pane, whose
+     * `.md-reader-area` has no `.md-reader` ancestor, so the menu is portalled
+     * to <body> and pinned with `position: fixed` just above the chip: the
+     * pane's `overflow:hidden` cannot clip it, and a narrow window cannot push
+     * it off the top (its height is capped at the room above the chip). The
+     * value still comes from the page (`pdfdesk:ai:session`); the chip only
+     * reports it and forwards a new pick through `onPick`, never touching
+     * storage.
      * @param {{ options: Array<{ value: string, label: string }>, value: string, modelReady: boolean, onPick: Function }} props - the rows, current value, readiness and the page's writer.
      * @returns {import('react').ReactElement} the chip and, while open, its menu.
      */
@@ -942,11 +958,9 @@ import { chatMessageNodes } from './message.js'
           window.removeEventListener('resize', close)
         }
       }, [open])
-      // Computed at render time, after the ref exists: the first click stores a
-      // position and re-renders, so the portal target is always the live reader.
-      const reader = chipRef.current === null || typeof chipRef.current.closest !== 'function'
-        ? null
-        : chipRef.current.closest('.md-reader')
+      // The menu is portalled to <body>, so its coordinates are measured
+      // against the viewport. The first click stores a position and the second
+      // render paints the portal; there is no reader ancestor to look for.
       const toggleMenu = () => {
         if (!modelReady) return
         if (open) {
@@ -954,16 +968,19 @@ import { chatMessageNodes } from './message.js'
           return
         }
         const node = chipRef.current
-        const target = node === null || typeof node.closest !== 'function' ? null : node.closest('.md-reader')
-        if (node === null || target === null) return
+        if (node === null || node === undefined || typeof node.getBoundingClientRect !== 'function') return
         const box = node.getBoundingClientRect()
-        const frame = target.getBoundingClientRect()
-        // Open upwards: the menu's bottom edge sits just above the chip, so its
-        // height never has to be known before it renders.
-        const maxLeft = Math.max(8, frame.width - 288)
+        const menuWidth = 288
+        // Open upwards: the menu's bottom edge sits 4px above the chip, so its
+        // height never has to be known before it renders. Keep it 8px off the
+        // left edge and its right edge inside the viewport, and cap its height
+        // at the room above the chip so a short window scrolls the menu instead
+        // of running it off the top.
+        const maxLeft = window.innerWidth - menuWidth
         setMenuAt({
-          bottom: Math.round(frame.bottom - box.top + 4),
-          left: Math.round(Math.max(8, Math.min(box.left - frame.left, maxLeft))),
+          bottom: Math.round(window.innerHeight - box.top + 4),
+          left: Math.round(Math.max(8, Math.min(box.left, maxLeft))),
+          maxHeight: Math.round(Math.max(120, box.top - 12)),
         })
         setOpen(true)
       }
@@ -974,12 +991,22 @@ import { chatMessageNodes } from './message.js'
         setOpen(false)
         if (typeof props.onPick === 'function') props.onPick(option.value)
       }
-      const menu = open && menuAt !== null && reader !== null
+      // No reader lookup and no portal target from render time: once the chip
+      // has been clicked, the menu paints on <body> with fixed coordinates.
+      const menu = open && menuAt !== null
         ? createPortal(h('div', {
           className: 'md-pane-menu md-chat-model-menu',
           role: 'listbox',
           'aria-label': format('chatModel'),
-          style: { top: 'auto', bottom: menuAt.bottom, left: menuAt.left, right: 'auto' },
+          style: {
+            position: 'fixed',
+            top: 'auto',
+            bottom: menuAt.bottom,
+            left: menuAt.left,
+            right: 'auto',
+            maxHeight: menuAt.maxHeight,
+            overflowY: 'auto',
+          },
         }, rows.map(row => h('button', {
           key: row.value,
           type: 'button',
@@ -989,7 +1016,7 @@ import { chatMessageNodes } from './message.js'
           onClick: () => pick(row),
         },
           h('span', { className: 'md-chat-model-check', 'aria-hidden': 'true' }, row.selected ? '✓' : ''),
-          h('span', { style: { minWidth: 0, overflow: 'hidden', overflowWrap: 'anywhere' } }, row.label)))), reader)
+          h('span', { style: { minWidth: 0, overflow: 'hidden', overflowWrap: 'anywhere' } }, row.label)))), document.body)
         : null
       return h('div', { className: 'md-chat-model-wrap' },
         h('button', {
