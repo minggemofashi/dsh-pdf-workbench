@@ -51,6 +51,27 @@ const UNSORTED_HEADING = '未归类'
 const NODE_RANK = new Map([['theorem', 0], ['figure', 1], ['table', 1], ['proof', 2]])
 
 /**
+ * Most entries one note TOC may carry. The HTML renderer caps an explicit TOC
+ * at the same number; the projection truncates first so the Markdown and the
+ * TOC agree on which cards are listed.
+ */
+const TOC_LIMIT = 200
+
+/**
+ * The source record kinds that make a card a reference card for the TOC:
+ * a theorem-like item the reader can look up by its printed type and number.
+ * Proofs and steps are theorem-family cards too, but their records have no
+ * `kind`, so they stay out — a TOC of every proof would bury the sections.
+ */
+const TOC_SOURCE_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'exr'])
+
+/** The prefix `html-render.js` uses for a note-card address anchor. */
+const ADDRESS_ANCHOR_PREFIX = 'addr-'
+
+/** The document's fixed h1; it always takes this heading slug first. */
+const NOTE_TITLE = '笔记'
+
+/**
  * Whether a value is a plain object.
  * @param {unknown} value - candidate.
  * @returns {boolean} true for an object that is not null and not an array.
@@ -199,17 +220,30 @@ function blockLines(block) {
 }
 
 /**
- * The callout type for one block, given its card's notebook kind.
+ * The callout type for one block, given its card's notebook kind and the
+ * source record's own kind.
+ *
+ * `cardKind` is the notebook kind (`theorem`/`definition`/…), which is too
+ * coarse for the printed type: `thm`/`lem`/`cor`/`prop`/`ax` are all
+ * `theorem`. `sourceKind` is the source record's `kind` (`thm`, `lem`, `cor`,
+ * `prop`, `ax`, `def`, `ex`, `exr`) when the source has one; a proof/step
+ * record has no `kind`, so the caller falls back to the card kind and the
+ * proof still prints as a theorem.
  * @param {string} type - block type.
  * @param {string} cardKind - notebook card kind.
- * @returns {string} the callout type (`定理`, `推导`, `问题`, …).
+ * @param {string} [sourceKind] - source record kind, when known.
+ * @returns {string} the callout type (`定理`, `引理`, `推导`, `问题`, …).
  */
-function calloutKindOf(type, cardKind) {
+function calloutKindOf(type, cardKind, sourceKind) {
   if (type === 'guide-card') {
-    if (cardKind === 'definition') return '定义'
-    if (cardKind === 'example') return '例子'
-    if (cardKind === 'exercise') return '题干'
-    if (cardKind === 'theorem') return '定理'
+    if (sourceKind === 'exr' || sourceKind === 'exercise' || cardKind === 'exercise') return '习题'
+    if (sourceKind === 'lem') return '引理'
+    if (sourceKind === 'cor') return '推论'
+    if (sourceKind === 'prop') return '命题'
+    if (sourceKind === 'ax') return '公理'
+    if (sourceKind === 'def' || cardKind === 'definition') return '定义'
+    if (sourceKind === 'ex' || cardKind === 'example') return '例子'
+    if (sourceKind === 'thm' || cardKind === 'theorem') return '定理'
     return '说明'
   }
   if (type === 'guide-derivation') return '推导'
@@ -226,6 +260,95 @@ function calloutKindOf(type, cardKind) {
  */
 function oneLine(value) {
   return trimOf(value).replace(/\s*\r?\n\s*/gu, ' ')
+}
+
+/**
+ * A heading slug that survives Chinese, spaces and punctuation.
+ *
+ * This is the same rule `html-render.js` applies to every heading, because the
+ * TOC's section links must point at the very ids that renderer assigns. The
+ * two modules cannot share the helper without a new dependency edge, so the
+ * rule is duplicated here; a section title written as plain text (the source's
+ * own section label) slugs identically under both.
+ * @param {string} text - heading text.
+ * @returns {string} the base slug.
+ */
+function slugify(text) {
+  const base = String(text)
+    .toLowerCase()
+    .replace(/[`*_~\\$^{}[\]()]/gu, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+  return base === '' ? 'section' : base
+}
+
+/**
+ * A heading slug no earlier heading has taken (base, base-2, base-3, …).
+ * @param {string} base - slug from {@link slugify}.
+ * @param {Set<string>} used - slugs already handed out.
+ * @returns {string} the free slug, recorded in `used`.
+ */
+function uniqueSlug(base, used) {
+  let slug = base
+  let suffix = 2
+  while (used.has(slug)) {
+    slug = `${base}-${suffix}`
+    suffix += 1
+  }
+  used.add(slug)
+  return slug
+}
+
+/**
+ * Whether one source entry is a reference card the TOC may list.
+ *
+ * Only a theorem-family record with a printed kind is a reference: its card
+ * can be looked up by `定理 18` / `定义 3` / `习题 6`. A proof or step is
+ * theorem-family too but its record has no `kind`, so it is not.
+ * @param {object | null} entry - a `buildNoteIndex` entry.
+ * @returns {boolean} true when the card is a reference entry.
+ */
+function isTocReference(entry) {
+  return entry !== null && entry.family === 'theorem' && TOC_SOURCE_KINDS.has(textOf(entry.record?.kind))
+}
+
+/**
+ * Turn the in-render-order candidates into the final TOC entries.
+ *
+ * `sections` candidates get the heading slug the renderer will assign:
+ * `# 笔记` always renders first and takes `笔记`, so it is reserved, and the
+ * sections that actually render follow in document order. A `card` candidate
+ * is listed only while the render is inside a section; an `unsorted` marker
+ * (the `## 未归类` heading) ends that, so a known card the projection could not
+ * place under a section is not listed either. Card candidates already carry
+ * their `addr-…` anchor; a card with no usable anchor never reaches this
+ * function. The whole list is capped at {@link TOC_LIMIT}.
+ * @param {Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }>} candidates - collected in document order.
+ * @returns {Array<{ level: number, label: string, anchor: string }>} the TOC.
+ */
+function tocEntriesOf(candidates) {
+  const entries = []
+  const used = new Set([NOTE_TITLE])
+  let inSection = false
+  for (const candidate of candidates) {
+    if (entries.length >= TOC_LIMIT) break
+    if (candidate.kind === 'section') {
+      const label = oneLine(candidate.label)
+      inSection = true
+      if (label === '') continue
+      entries.push({ level: 1, label, anchor: uniqueSlug(slugify(label), used) })
+      continue
+    }
+    if (candidate.kind === 'unsorted') {
+      inSection = false
+      continue
+    }
+    if (!inSection) continue
+    if (typeof candidate.anchor !== 'string' || candidate.anchor === '') continue
+    if (typeof candidate.label !== 'string' || candidate.label === '') continue
+    entries.push({ level: 2, label: candidate.label, anchor: candidate.anchor })
+  }
+  return entries
 }
 
 /**
@@ -256,14 +379,14 @@ function quoteLine(line) {
 /**
  * Render one block as a notes callout.
  * @param {object} block - a stored block.
- * @param {{ label: string, page: number, kind: string, pruned: boolean }} context - item facts.
+ * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
  * @returns {string} the callout Markdown, or '' when the block is empty.
  */
 function renderCallout(block, context) {
   const body = blockLines(block)
   if (body === null) return ''
   const type = textOf(block.type)
-  const kind = calloutKindOf(type, context.kind)
+  const kind = calloutKindOf(type, context.kind, context.sourceKind)
   const headline = headlineOf(context.label, context.page, context.pruned)
   const lines = [`> [!${kind}] ${headline}`]
   for (const line of body) lines.push(quoteLine(line))
@@ -274,31 +397,42 @@ function renderCallout(block, context) {
  * Every callout one card renders, in stored block order.
  *
  * A block with nothing to show renders `''` here, so the descriptors pushed to
- * `sink` are one per **rendered callout**, never one per stored block: that is
- * the unit `html-render.js` opens a blockquote for. Only the first callout of a
- * card gets `anchorId: true`; later blocks keep the address (they belong to the
- * same card) but may not repeat the `id`. `address` is emitted only for a card
- * the chapter source actually owns; a card with no/unusable address, or with an
- * address the source does not know (rendered under 未归类), contributes
- * `address: ''`, so the descriptor still occupies its slot and later cards stay
- * aligned.
+ * `output.callouts` are one per **rendered callout**, never one per stored
+ * block: that is the unit `html-render.js` opens a blockquote for. Only the
+ * first callout of a card gets `anchorId: true`; later blocks keep the address
+ * (they belong to the same card) but may not repeat the `id`. `address` is
+ * emitted only for a card the chapter source actually owns; a card with
+ * no/unusable address, or with an address the source does not know (rendered
+ * under 未归类), contributes `address: ''`, so the descriptor still occupies
+ * its slot and later cards stay aligned.
+ *
+ * A reference card is listed in the TOC at its first rendered `guide-card`
+ * block. The entry's anchor is the card's `addr-…` id, which the first
+ * rendered callout owns; a card whose address is unusable has no such id and
+ * is therefore not listed (its callout cannot be jumped to anyway).
  * @param {object} card - a notebook card.
- * @param {{ label: string, page: number, kind: string, pruned: boolean, address: string, known: boolean }} context - item facts.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - where to record anchors, or null.
+ * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean, address: string, known: boolean, reference: boolean, tocLabel: string }} context - item facts.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - where to record anchors and TOC candidates, or null.
  * @returns {string[]} the callouts.
  */
-function cardCallouts(card, context, sink) {
+function cardCallouts(card, context, output) {
   const chunks = []
   const address = context.known === true && isNoteAddress(context.address) ? context.address : ''
+  const tocAnchor = context.reference === true && address !== '' ? `${ADDRESS_ANCHOR_PREFIX}${address}` : ''
   let anchored = false
+  let listed = false
   for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
     const chunk = renderCallout(block, context)
     if (chunk === '') continue
     chunks.push(chunk)
-    if (sink !== null) {
+    if (output !== null) {
       const anchorId = address !== '' && !anchored
-      sink.push({ address, anchorId })
+      output.callouts.push({ address, anchorId })
       if (anchorId) anchored = true
+      if (!listed && tocAnchor !== '' && textOf(block.type) === 'guide-card') {
+        output.toc.push({ kind: 'card', label: context.tocLabel, anchor: tocAnchor })
+        listed = true
+      }
     }
   }
   return chunks
@@ -320,18 +454,22 @@ function renderableCard(card) {
 /**
  * The context for one card at one source entry.
  * @param {object} card - the card.
- * @param {{ title: string, page: number, kind: string }} entry - its source entry.
+ * @param {{ title: string, page: number, kind: string, family: string, record?: object }} entry - its source entry.
  * @param {'full' | 'polished'} view - the view.
- * @returns {{ label: string, page: number, kind: string, pruned: boolean, address: string, known: boolean }} the context.
+ * @returns {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean, address: string, known: boolean, reference: boolean, tocLabel: string }} the context.
  */
 function contextOf(card, entry, view) {
+  const reference = isTocReference(entry)
   return {
     label: entry.title,
     page: entry.page,
     kind: entry.kind,
+    sourceKind: textOf(entry.record?.kind) || entry.kind,
     pruned: view === 'full' && isPruned(card),
     address: trimOf(card.address),
     known: true,
+    reference,
+    tocLabel: reference ? oneLine(entry.title) || trimOf(card.address) : '',
   }
 }
 
@@ -484,16 +622,16 @@ function stepsOf(proof) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
-function renderTheorem(node, index, layout, view, sink) {
+function renderTheorem(node, index, layout, view, output) {
   const chunks = []
   const theorem = node.theorem
   const theoremEntry = entryOf(index, theorem.id)
   if (theoremEntry !== null) {
     for (const card of layout.theorem.get(theorem.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, theoremEntry, view), sink))
+      chunks.push(...cardCallouts(card, contextOf(card, theoremEntry, view), output))
     }
   }
   if (node.proof === null) return chunks
@@ -501,7 +639,7 @@ function renderTheorem(node, index, layout, view, sink) {
   const proofEntry = entryOf(index, proof.id)
   if (proofEntry !== null) {
     for (const card of layout.proof.get(proof.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), sink))
+      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), output))
     }
   }
   for (const step of stepsOf(proof)) {
@@ -509,7 +647,7 @@ function renderTheorem(node, index, layout, view, sink) {
     const stepEntry = entryOf(index, address)
     if (stepEntry === null) continue
     for (const card of layout.step.get(address) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), sink))
+      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), output))
     }
   }
   return chunks
@@ -522,15 +660,15 @@ function renderTheorem(node, index, layout, view, sink) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
-function renderProof(proof, index, layout, view, sink) {
+function renderProof(proof, index, layout, view, output) {
   const chunks = []
   const proofEntry = entryOf(index, proof.id)
   if (proofEntry !== null) {
     for (const card of layout.proof.get(proof.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), sink))
+      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), output))
     }
   }
   for (const step of stepsOf(proof)) {
@@ -538,7 +676,7 @@ function renderProof(proof, index, layout, view, sink) {
     const stepEntry = entryOf(index, address)
     if (stepEntry === null) continue
     for (const card of layout.step.get(address) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), sink))
+      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), output))
     }
   }
   return chunks
@@ -550,15 +688,15 @@ function renderProof(proof, index, layout, view, sink) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
-function renderFigure(node, index, layout, view, sink) {
+function renderFigure(node, index, layout, view, output) {
   const chunks = []
   const entry = entryOf(index, node.record.id)
   if (entry === null) return chunks
   for (const card of layout[node.type].get(node.record.id) ?? []) {
-    chunks.push(...cardCallouts(card, contextOf(card, entry, view), sink))
+    chunks.push(...cardCallouts(card, contextOf(card, entry, view), output))
   }
   return chunks
 }
@@ -569,34 +707,39 @@ function renderFigure(node, index, layout, view, sink) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
-function renderNode(node, index, layout, view, sink) {
-  if (node.type === 'theorem') return renderTheorem(node, index, layout, view, sink)
-  if (node.type === 'proof') return renderProof(node.record, index, layout, view, sink)
-  return renderFigure(node, index, layout, view, sink)
+function renderNode(node, index, layout, view, output) {
+  if (node.type === 'theorem') return renderTheorem(node, index, layout, view, output)
+  if (node.type === 'proof') return renderProof(node.record, index, layout, view, output)
+  return renderFigure(node, index, layout, view, output)
 }
 
 /**
  * Render one section: its heading, its direct cards, then its nodes in book order.
+ *
+ * The heading is also a TOC candidate; it is recorded here, where the exact
+ * label the Markdown renders is known, and its slug is assigned only after the
+ * whole document has been walked (see {@link tocEntriesOf}).
  * @param {object} section - a source section.
  * @param {object[]} direct - cards addressed at the section.
  * @param {object[]} nodes - theorem/proof/figure nodes assigned to it.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view, sink) {
+function renderSection(section, direct, nodes, index, layout, view, output) {
   const entry = entryOf(index, section.id)
   const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
   const chunks = [`## ${label}`]
+  if (output !== null) output.toc.push({ kind: 'section', label })
   if (entry !== null) {
-    for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view), sink))
+    for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view), output))
   }
-  for (const node of nodes) chunks.push(...renderNode(node, index, layout, view, sink))
+  for (const node of nodes) chunks.push(...renderNode(node, index, layout, view, output))
   return chunks.join('\n\n')
 }
 
@@ -604,10 +747,10 @@ function renderSection(section, direct, nodes, index, layout, view, sink) {
  * Render one unknown-address card with its own fallback title and page.
  * @param {object} card - a card whose address is not in the source.
  * @param {'full' | 'polished'} view - the view.
- * @param {Array<{ address: string, anchorId: boolean }> | null} sink - anchor descriptors.
+ * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
-function renderUnknown(card, view, sink) {
+function renderUnknown(card, view, output) {
   const address = trimOf(card.address)
   const label = trimOf(card.title) || address
   const kind = textOf(card.kind) || cardKindOf(address) || 'guide'
@@ -615,11 +758,14 @@ function renderUnknown(card, view, sink) {
     label,
     page: pageOf(card.page),
     kind,
+    sourceKind: kind,
     pruned: view === 'full' && isPruned(card),
     address,
     known: false,
+    reference: false,
+    tocLabel: '',
   }
-  return cardCallouts(card, context, sink)
+  return cardCallouts(card, context, output)
 }
 
 /**
@@ -712,10 +858,20 @@ function buildNodes(index, layout) {
  * nothing to show renders no callout, hence no descriptor — the unit is the
  * rendered callout, not `card.blocks`. The list is empty exactly when the
  * Markdown is the fixed empty state.
+ *
+ * `toc` is what the note page's own table of contents should list, in document
+ * order: `{ level: 1, label, anchor }` for every section that actually renders
+ * (its heading slug) and `{ level: 2, label, anchor }` for every reference card
+ * that renders at least one `guide-card` block under a known theorem-like
+ * address (`addr-<address>`). Derivation/gap/Q&A/exercise-only cards, proofs,
+ * steps, figures, tables and cards under `## 未归类` are not reference cards
+ * and stay out. The whole list is capped at 200; it is empty exactly when the
+ * Markdown has no section to list.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
- * @returns {{ markdown: string, callouts: Array<{ address: string, anchorId: boolean }> }} the projection and its anchors.
+ * @returns {{ markdown: string, callouts: Array<{ address: string, anchorId: boolean }>,
+ *   toc: Array<{ level: number, label: string, anchor: string }> }} the projection, its anchors and its TOC.
  */
 export function projectNoteDocument(notebook, source, options = {}) {
   const view = viewOf(options)
@@ -725,8 +881,8 @@ export function projectNoteDocument(notebook, source, options = {}) {
     if (view !== 'polished') return true
     return !isPruned(card)
   })
-  const callouts = []
-  if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts }
+  const output = { callouts: [], toc: [] }
+  if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [] }
 
   const layout = layoutCards(cards, index)
   const orderedSections = index.sections.map((section, position) => ({ section, position }))
@@ -757,34 +913,35 @@ export function projectNoteDocument(notebook, source, options = {}) {
     else list.push(node)
   }
 
-  const blocks = ['# 笔记']
+  const blocks = [`# ${NOTE_TITLE}`]
   for (const section of sections) {
     const direct = layout.section.get(section.id) ?? []
     const assigned = grouped.get(section.id) ?? []
     if (direct.length === 0 && assigned.length === 0) continue
-    blocks.push(renderSection(section, direct, assigned.sort(compareNode), index, layout, view, callouts))
+    blocks.push(renderSection(section, direct, assigned.sort(compareNode), index, layout, view, output))
   }
 
   if (sections.length === 0) {
     for (const node of orphans.sort(compareNode)) {
-      const chunks = renderNode(node, index, layout, view, callouts)
+      const chunks = renderNode(node, index, layout, view, output)
       if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
     }
   }
 
   const unsorted = []
   if (sections.length > 0 && orphans.length > 0) {
-    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, callouts)))
+    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output)))
   }
   for (const card of layout.unknown.slice().sort(compareUnknown)) {
-    unsorted.push(...renderUnknown(card, view, callouts))
+    unsorted.push(...renderUnknown(card, view, output))
   }
   if (unsorted.length > 0) {
+    if (output !== null) output.toc.push({ kind: 'unsorted' })
     blocks.push(`## ${UNSORTED_HEADING}`)
     blocks.push(...unsorted)
   }
 
-  return { markdown: `${blocks.join('\n\n')}\n`, callouts }
+  return { markdown: `${blocks.join('\n\n')}\n`, callouts: output.callouts, toc: tocEntriesOf(output.toc) }
 }
 
 /**

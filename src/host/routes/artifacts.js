@@ -23,7 +23,7 @@ import { traceAndRecord } from '../trace-products.js'
 const HTML_META_FORMAT = 1
 
 /** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 4
+const HTML_RENDERER_VERSION = 5
 
 /**
  * The served document is self-contained: no network, inline styles, inline

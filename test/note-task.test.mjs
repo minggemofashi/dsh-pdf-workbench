@@ -19,9 +19,10 @@ import { join } from 'node:path'
 
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
+import { noteTaskPrompt } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
-import { emptyNotebook, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
+import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
 import { readSource } from '../src/host/stores/source.js'
 
 let checks = 0
@@ -609,6 +610,14 @@ async function readChapterNotebook(harness, code) {
     && log.model !== null && log.model.model === 'fake-model', { prompt: log.prompt?.slice(0, 80), model: log.model })
   ok('the prompt asks the model to copy addresses verbatim and names the proof address shape',
     log.prompt.includes('逐字复制') && log.prompt.includes('proof-thm-thm-2.3.2'), log.prompt?.slice(0, 240))
+  ok('the prompt fixes `$…$` / `$$…$$` and forbids the bracket delimiters',
+    log.prompt.includes('$…$') && log.prompt.includes('$$…$$')
+    && log.prompt.includes('\\(...\\)') && log.prompt.includes('\\[...\\]')
+    && log.prompt.includes('禁止'), log.prompt?.slice(0, 600))
+  ok('the prompt bans bare notation and gives a rendered inline example',
+    log.prompt.includes('禁止裸写') && log.prompt.includes('Ind_H^G')
+    && log.prompt.includes('$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$')
+    && log.prompt.includes('只把公式放进 $…$'), log.prompt?.slice(0, 600))
   ok('the log records the prefix provider, section kind and counts',
     log.prefix.provider === 'text' && log.prefix.scan === false
     && log.section.kind === 'chapter-text'
@@ -631,6 +640,43 @@ async function readChapterNotebook(harness, code) {
   ok('a rerun fills missing classes without duplicating the first block',
     rerun.cards.length === 2
     && rerun.cards.find(card => card.address === 's-1.1').blocks.length === 2, rerun.cards)
+}
+
+/* ------------------------------ address index kind + exercise hint -- */
+{
+  // The c07 failure: the index printed the address family (`theorem`) for
+  // `thm-exr-6`, so the model wrote an exercise as a theorem skeleton. This
+  // synthetic source pins the kind contract without touching the fixtures.
+  const source = {
+    code: 'c07',
+    sections: [{ id: 's-1.1', number: '1.1', title: '集合', page: 1 }],
+    theorems: [
+      { id: 'thm-thm-6', kind: 'thm', number: '6', title: '主定理', page: 2 },
+      { id: 'thm-exr-6', kind: 'exr', number: '6', title: '习题六', page: 9 },
+    ],
+    proofs: [{ id: 'proof-thm-thm-6', theoremId: 'thm-thm-6', steps: [] }],
+    figures: [],
+    tables: [],
+  }
+  const built = noteTaskPrompt({ source, bookTitle: '一本书', chapterTitle: '第 6 章', scan: false })
+  const lines = built.prompt.split('\n')
+  const theoremLine = lines.find(line => line.startsWith('thm-thm-6 |'))
+  const exerciseLine = lines.find(line => line.startsWith('thm-exr-6 |'))
+  ok('the address index prints the notebook kind, not the address family',
+    built.prompt.includes('地址索引（address | kind | 印刷标题 | 页')
+    && theoremLine !== undefined && theoremLine.includes(' | theorem | ')
+    && exerciseLine !== undefined && exerciseLine.includes(' | exercise | ')
+    && !exerciseLine.includes(' | theorem | '), { theoremLine, exerciseLine })
+  ok('an exercise line says how to shape its guide-card and derivation',
+    exerciseLine !== undefined
+    && exerciseLine.includes('习题：guide-card 写题干要点/条件与结论，不要写成定理骨架；推导写解题思路'),
+    exerciseLine)
+  ok('the guide-card note branches on kind instead of calling everything a theorem skeleton',
+    built.prompt.includes('exercise 写题干骨架（条件/结论/触发/最小检验）')
+    && built.prompt.includes('definition 写定义的条件与要点')
+    && built.prompt.includes('example 写例子的设置与结论'), built.prompt.slice(0, 1400))
+  ok('the kind column keeps every address and the per-line cut logic',
+    built.addresses === 4 && built.listed === 4, { addresses: built.addresses, listed: built.listed })
 }
 
 /* --------------------------------------------- scan chapter + OCR gate -- */
@@ -707,6 +753,83 @@ async function readChapterNotebook(harness, code) {
     && card.blocks.filter(block => block.type === 'guide-derivation').length === 1
     && gapCard.blocks.filter(block => block.type === 'guide-gap').length === 1, [card.blocks, gapCard.blocks])
   ok('the second run leaves the notebook otherwise unchanged', notebook.cards.length === 2, notebook.cards)
+}
+
+/* ----------------------------- explicit regeneration (replace) -- */
+{
+  // The accepted fix for notes written before the formula contract: an
+  // explicit 「重新生成本章笔记」 must swap the guide blocks this answer writes,
+  // never the 答疑/习题 it does not own, and never the pruning state.
+  const base = emptyNotebook('book1', 'c12')
+  let seeded = upsertCard(base, {
+    address: 's-1.1',
+    kind: 'guide',
+    title: '§1.1 集合',
+    page: 1,
+    blocks: [
+      { type: 'guide-card', fields: { condition: '旧条件 A 是集合', conclusion: '旧结论' } },
+      { type: 'qa', fields: { position: 'p1', stuck: '旧疑问', answer: '旧回答' } },
+      { type: 'exercise', text: '旧练习摘要' },
+      { type: 'guide-derivation', text: '旧推导：由定义直接得到。' },
+    ],
+  }, 1000)
+  seeded = upsertCard(seeded, {
+    address: 'thm-thm-1.1',
+    kind: 'theorem',
+    title: '定理 1.1',
+    page: 1,
+    blocks: [
+      { type: 'guide-card', fields: { condition: '旧定理条件' } },
+      { type: 'guide-derivation', text: '旧定理推导。' },
+    ],
+  }, 1000)
+  seeded = hideCard(seeded, 's-1.1', 2000)
+  seeded = deleteCard(seeded, 'thm-thm-1.1', 3000)
+  const oldGuideId = cardOf(seeded, 's-1.1').blocks[0].id
+  await writeNotebook(library, 'book1', 'c12', seeded)
+  const hiddenReview = cardOf(seeded, 's-1.1').review
+  const deletedAt = cardOf(seeded, 'thm-thm-1.1').deletedAt
+
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  const started = await startTask(harness, 'book1', 'c12', { replace: true })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('replace:true finishes and writes the batch', task.state === 'done', task)
+  let notebook = await readChapterNotebook(harness, 'c12')
+  let card = cardOf(notebook, 's-1.1')
+  const types = card.blocks.map(block => block.type)
+  ok('replace:true swaps the old guide-card for the generated one',
+    card.blocks.some(block => block.type === 'guide-card' && block.fields.condition === 'A 是集合')
+    && !JSON.stringify(card.blocks).includes('旧条件'), card.blocks)
+  ok('replace:true swaps the old derivation for the generated one',
+    card.blocks.some(block => block.type === 'guide-derivation' && block.text.includes('取任意 x∈A'))
+    && !JSON.stringify(card.blocks).includes('旧推导'), card.blocks)
+  ok('replace:true allocates a new block id instead of rewriting the old block',
+    !card.blocks.some(block => block.id === oldGuideId), { oldGuideId, ids: card.blocks.map(block => block.id) })
+  ok('replace:true keeps qa and exercise at their original positions',
+    JSON.stringify(types) === JSON.stringify(['guide-card', 'qa', 'exercise', 'guide-derivation'])
+    && card.blocks[1].fields.stuck === '旧疑问' && card.blocks[2].text === '旧练习摘要', types)
+  ok('replace:true leaves hidden and the review schedule unchanged',
+    card.hidden === true && JSON.stringify(card.review) === JSON.stringify(hiddenReview),
+    { hidden: card.hidden, review: card.review })
+  const theorem = cardOf(notebook, 'thm-thm-1.1')
+  ok('replace:true keeps a class the answer did not write',
+    theorem.blocks.filter(block => block.type === 'guide-card').length === 1
+    && theorem.blocks.find(block => block.type === 'guide-card').fields.condition === '旧定理条件'
+    && theorem.blocks.filter(block => block.type === 'guide-derivation').length === 1
+    && theorem.blocks.some(block => block.type === 'guide-gap'), theorem.blocks)
+  ok('replace:true leaves the deleted tombstone unchanged', theorem.deletedAt === deletedAt, theorem.deletedAt)
+
+  harness.state.output = '{"address":"s-1.1","blocks":[{"type":"guide-derivation","text":"第二次推导：用自反性。"}]}'
+  const again = await startTask(harness, 'book1', 'c12', { replace: true })
+  await waitTask(harness, again.json.taskId, 'done')
+  notebook = await readChapterNotebook(harness, 'c12')
+  card = cardOf(notebook, 's-1.1')
+  ok('replace:true keeps an omitted class and replaces the class it writes',
+    card.blocks.filter(block => block.type === 'guide-card').length === 1
+    && card.blocks.find(block => block.type === 'guide-card').fields.condition === 'A 是集合'
+    && card.blocks.filter(block => block.type === 'guide-derivation').length === 1
+    && card.blocks.find(block => block.type === 'guide-derivation').text === '第二次推导：用自反性。',
+    card.blocks)
 }
 
 /* -------------------------------------------------- bad output -- */

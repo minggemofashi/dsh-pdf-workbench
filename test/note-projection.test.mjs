@@ -329,6 +329,57 @@ ok('a later section with content is emitted', thirdSection.includes('## §3 连�
 ok('the later section appears after the earlier one',
   thirdSection.indexOf('## §3 连续') > thirdSection.indexOf('## §2 极限'))
 
+/* ---------------------------------------------------------- printed types -- */
+
+// The notebook kind is too coarse for the printed type: thm/lem/cor/prop/ax are
+// all `theorem`. The projection must pass the source record's own `kind` through
+// so a 引理 card does not print as 定理, and an exr guide card prints 习题.
+const TYPED_SOURCE = {
+  sections: [{ id: 's-1', number: '1', title: '类型', page: 1, order: 0 }],
+  theorems: [
+    { id: 'thm-exr-6', kind: 'exr', number: '6', title: '', page: 6, proofId: '' },
+    { id: 'thm-lem-1.1', kind: 'lem', number: '1.1', title: '', page: 6, proofId: '' },
+    { id: 'thm-cor-1.2', kind: 'cor', number: '1.2', title: '', page: 6, proofId: '' },
+    { id: 'thm-prop-1.3', kind: 'prop', number: '1.3', title: '', page: 6, proofId: '' },
+    { id: 'thm-ax-1.4', kind: 'ax', number: '1.4', title: '', page: 6, proofId: '' },
+    { id: 'thm-thm-1.5', kind: 'thm', number: '1.5', title: '', page: 6, proofId: 'proof-thm-1.5' },
+  ],
+  proofs: [{ id: 'proof-thm-1.5', theoremId: 'thm-thm-1.5', steps: [{ n: 1, page: 6, text: '' }] }],
+  figures: [],
+  tables: [],
+}
+const typedGuide = fields => [block('guide-card', { fields })]
+const typed = projectNoteMarkdown({
+  cards: [
+    card('thm-exr-6', 'exercise', typedGuide({ condition: '习题条件' })),
+    card('thm-lem-1.1', 'theorem', typedGuide({ condition: '引理条件' })),
+    card('thm-cor-1.2', 'theorem', typedGuide({ condition: '推论条件' })),
+    card('thm-prop-1.3', 'theorem', typedGuide({ condition: '命题条件' })),
+    card('thm-ax-1.4', 'theorem', typedGuide({ condition: '公理条件' })),
+    card('thm-thm-1.5', 'theorem', typedGuide({ condition: '定理条件' })),
+    card('proof-thm-1.5', 'theorem', typedGuide({ condition: '证明条件' })),
+    card('step-thm-thm-1.5-1', 'theorem', typedGuide({ condition: '步骤条件' })),
+  ],
+}, TYPED_SOURCE, 'full')
+
+ok('an exr guide card prints 习题 with its own headline',
+  typed.includes('> [!习题] 习题 6 · 第 6 页'))
+ok('a lem guide card prints 引理', typed.includes('> [!引理] 引理 1.1 · 第 6 页'))
+ok('a cor guide card prints 推论', typed.includes('> [!推论] 推论 1.2 · 第 6 页'))
+ok('a prop guide card prints 命题', typed.includes('> [!命题] 命题 1.3 · 第 6 页'))
+ok('an ax guide card prints 公理', typed.includes('> [!公理] 公理 1.4 · 第 6 页'))
+ok('a thm guide card still prints 定理', typed.includes('> [!定理] 定理 1.5 · 第 6 页'))
+ok('a proof guide card falls back to 定理', typed.includes('> [!定理] 证明（定理 1.5） · 第 6 页'))
+ok('a step guide card falls back to 定理', typed.includes('> [!定理] 步骤 1（定理 1.5） · 第 6 页'))
+
+const unknownTyped = projectNoteMarkdown({
+  cards: [card('thm-exr-9.9', 'exercise', typedGuide({ condition: '未知习题条件' }), {
+    title: '未知习题卡', page: 9,
+  })],
+}, TYPED_SOURCE, 'full')
+ok('an unknown exercise card falls back to its own kind and title',
+  unknownTyped.includes('> [!习题] 未知习题卡 · 第 9 页'))
+
 /* ----------------------------------------------------------- determinism -- */
 
 same('two full projections are byte-identical',
@@ -407,6 +458,146 @@ same('two document projections are identical',
   projectNoteDocument(NOTEBOOK, SOURCE, { view: 'full' }), documentFull)
 same('the polished document has no anchor for a pruned card',
   documentPolished.callouts.some(item => item.address === 's-2'), false)
+
+/* ------------------------------------------------------------------ toc -- */
+
+const tocFull = documentFull.toc
+same('the TOC lists rendered sections and reference cards in document order', tocFull, [
+  { level: 1, label: '§1 集合', anchor: '1-集合' },
+  { level: 2, label: '例 1.1 例子', anchor: 'addr-thm-ex-1.1' },
+  { level: 1, label: '§2 极限', anchor: '2-极限' },
+  { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+])
+ok('a Q&A-only definition card is not a TOC entry',
+  !tocFull.some(entry => entry.anchor === 'addr-thm-def-2.2'))
+ok('an exercise-block-only exercise card is not a TOC entry',
+  !tocFull.some(entry => entry.anchor === 'addr-thm-exr-3.1'))
+ok('figure and table guide cards are not TOC entries',
+  !tocFull.some(entry => entry.anchor === 'addr-fig-p2-1' || entry.anchor === 'addr-tbl-p6-1'))
+ok('proof and step cards are not TOC entries',
+  !tocFull.some(entry => entry.anchor.includes('proof-') || entry.anchor.includes('step-')))
+ok('every TOC entry has a level, a label and an anchor',
+  tocFull.every(entry => (entry.level === 1 || entry.level === 2) && entry.label !== '' && entry.anchor !== ''))
+same('the polished TOC follows the polished sections', documentPolished.toc, tocFull)
+
+const prunedReference = {
+  cards: [card('thm-thm-2.1', 'theorem', [block('guide-card', { fields: { condition: '剪枝条件' } })], { hidden: true })],
+}
+same('the full TOC lists a pruned reference card whose block still renders',
+  projectNoteDocument(prunedReference, SOURCE, 'full').toc, [
+    { level: 1, label: '§2 极限', anchor: '2-极限' },
+    { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+  ])
+same('the polished TOC drops a section whose only card was pruned',
+  projectNoteDocument(prunedReference, SOURCE, 'polished').toc, [])
+
+const typedDocument = projectNoteDocument({
+  cards: [
+    card('thm-exr-6', 'exercise', typedGuide({ condition: '习题条件' })),
+    card('thm-lem-1.1', 'theorem', typedGuide({ condition: '引理条件' })),
+    card('thm-cor-1.2', 'theorem', typedGuide({ condition: '推论条件' })),
+    card('thm-prop-1.3', 'theorem', typedGuide({ condition: '命题条件' })),
+    card('thm-ax-1.4', 'theorem', typedGuide({ condition: '公理条件' })),
+    card('thm-thm-1.5', 'theorem', typedGuide({ condition: '定理条件' })),
+    card('proof-thm-1.5', 'theorem', typedGuide({ condition: '证明条件' })),
+    card('step-thm-thm-1.5-1', 'theorem', typedGuide({ condition: '步骤条件' })),
+  ],
+}, TYPED_SOURCE, 'full')
+same('every reference kind is listed with its printed label, proofs and steps are not', typedDocument.toc, [
+  { level: 1, label: '§1 类型', anchor: '1-类型' },
+  { level: 2, label: '习题 6', anchor: 'addr-thm-exr-6' },
+  { level: 2, label: '引理 1.1', anchor: 'addr-thm-lem-1.1' },
+  { level: 2, label: '推论 1.2', anchor: 'addr-thm-cor-1.2' },
+  { level: 2, label: '命题 1.3', anchor: 'addr-thm-prop-1.3' },
+  { level: 2, label: '公理 1.4', anchor: 'addr-thm-ax-1.4' },
+  { level: 2, label: '定理 1.5', anchor: 'addr-thm-thm-1.5' },
+])
+same('a card under 未归类 is not a TOC entry', unknownSource.toc, [])
+same('a source-less reference card is not a TOC entry',
+  projectNoteDocument({
+    cards: [card('thm-thm-9.9', 'theorem', [block('guide-card', { fields: { condition: '无源' } })], { page: 9 })],
+  }, SOURCE, 'full').toc, [])
+
+const orphanSource = {
+  sections: [{ id: 's-1', number: '1', title: '集合', page: 1, order: 0 }],
+  theorems: [{ id: 'thm-thm-9.1', kind: 'thm', number: '9.1', title: '孤儿定理', page: 0, proofId: '' }],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+const orphanDocument = projectNoteDocument({
+  cards: [card('thm-thm-9.1', 'theorem', [block('guide-card', { fields: { condition: '孤儿条件' } })])],
+}, orphanSource, 'full')
+same('a known reference card rendered under 未归类 is not a TOC entry', orphanDocument.toc, [])
+ok('that card still renders under 未归类',
+  orphanDocument.markdown.includes('## 未归类') && orphanDocument.markdown.includes('孤儿定理'))
+same('a sectionless projection has no TOC',
+  projectNoteDocument({
+    cards: [card('thm-thm-2.1', 'theorem', [block('guide-card', { fields: { condition: '无节条件' } })])],
+  }, { ...SOURCE, sections: [] }, 'full').toc, [])
+same('a derivation-only theorem card adds no reference entry',
+  projectNoteDocument({
+    cards: [card('thm-thm-2.1', 'theorem', [block('guide-derivation', { text: '只有推导' })])],
+  }, SOURCE, 'full').toc, [{ level: 1, label: '§2 极限', anchor: '2-极限' }])
+same('a gap-only theorem card adds no reference entry',
+  projectNoteDocument({
+    cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '只有缺口' })])],
+  }, SOURCE, 'full').toc, [{ level: 1, label: '§2 极限', anchor: '2-极限' }])
+
+const slugSource = {
+  sections: [
+    { id: 's-a', number: '', title: '笔记', page: 1, order: 0 },
+    { id: 's-b', number: '', title: '同名', page: 1, order: 1 },
+    { id: 's-c', number: '', title: '同名', page: 1, order: 2 },
+  ],
+  theorems: [],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+const slugDocument = projectNoteDocument({
+  cards: [
+    card('s-a', 'guide', [block('guide-gap', { text: '第一节' })]),
+    card('s-b', 'guide', [block('guide-gap', { text: '第二节' })]),
+    card('s-c', 'guide', [block('guide-gap', { text: '第三节' })]),
+  ],
+}, slugSource, 'full')
+same('section anchors reserve the fixed h1 slug and dedupe repeated labels', slugDocument.toc, [
+  { level: 1, label: '笔记', anchor: '笔记-2' },
+  { level: 1, label: '同名', anchor: '同名' },
+  { level: 1, label: '同名', anchor: '同名-2' },
+])
+
+const manyTheorems = []
+const manyCards = []
+for (let index = 1; index <= 205; index += 1) {
+  manyTheorems.push({
+    id: `thm-thm-1.${index}`, kind: 'thm', number: `1.${index}`, title: '', page: 1, proofId: '',
+  })
+  manyCards.push(card(`thm-thm-1.${index}`, 'theorem', [block('guide-card', { fields: { condition: `条件 ${index}` } })]))
+}
+const manySource = {
+  sections: [{ id: 's-1', number: '1', title: '多', page: 1, order: 0 }],
+  theorems: manyTheorems,
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+const manyDocument = projectNoteDocument({ cards: manyCards }, manySource, 'full')
+same('the TOC is capped at 200 entries', manyDocument.toc.length, 200)
+same('the cap keeps document order and truncates the tail', [
+  manyDocument.toc[0], manyDocument.toc[1], manyDocument.toc[199],
+], [
+  { level: 1, label: '§1 多', anchor: '1-多' },
+  { level: 2, label: '定理 1.1', anchor: 'addr-thm-thm-1.1' },
+  { level: 2, label: '定理 1.199', anchor: 'addr-thm-thm-1.199' },
+])
+ok('the TOC limit is never written into the Markdown',
+  !manyDocument.markdown.includes('共 200') && !manyDocument.markdown.includes('目录'))
+
+same('the empty state carries no TOC', projectNoteDocument(null, SOURCE).toc, [])
+same('a fully pruned polished notebook has no TOC',
+  projectNoteDocument(allPruned, SOURCE, 'polished').toc, [])
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {

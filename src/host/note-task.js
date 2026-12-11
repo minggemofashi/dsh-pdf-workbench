@@ -338,7 +338,13 @@ export function describeNoteCardErrors(errors) {
 }
 
 /**
- * One address line for the model's index.
+ * One address line for the model's index: `address | kind | printed title | page`.
+ *
+ * The second column is the notebook kind (`exercise`, `definition`, …), never
+ * the address family (`theorem`): `thm-exr-6` belongs to the theorem family but
+ * must be written as an exercise, and the old family column made the model read
+ * it as a theorem skeleton. An exercise row appends the one instruction that
+ * differs for it.
  * @param {string} address - the P4 address.
  * @param {object} entry - its `buildNoteIndex` entry.
  * @returns {string} the line.
@@ -346,7 +352,9 @@ export function describeNoteCardErrors(errors) {
 function addressLine(address, entry) {
   const title = String(entry.title ?? '').replace(/\s+/gu, ' ').slice(0, 240)
   const page = Number(entry.page) > 0 ? `p.${Math.round(Number(entry.page))}` : ''
-  return `${address} | ${entry.family} | ${title} | ${page}`
+  const line = `${address} | ${entry.kind} | ${title} | ${page}`
+  if (entry.kind !== 'exercise') return line
+  return `${line}；习题：guide-card 写题干要点/条件与结论，不要写成定理骨架；推导写解题思路`
 }
 
 /**
@@ -377,10 +385,16 @@ export function noteTaskPrompt(input) {
     '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
     '',
     'blocks 类型（只使用下面四种；不要输出 qa）：',
-    '- guide-card：一张命题骨架。fields 用 condition（条件）、conclusion（结论）、trigger（什么时候想到它）、example（一个最小例子）。',
-    '- guide-derivation：一次完整推导或一个例子，说明该定理怎么用。用 text；步骤分行，最多 12 步。',
+    '- guide-card：按该地址的 kind 写骨架：theorem（定理/引理/推论/命题/公理）写命题骨架，definition 写定义的条件与要点，example 写例子的设置与结论，exercise 写题干骨架（条件/结论/触发/最小检验）。fields 用 condition（条件）、conclusion（结论）、trigger（什么时候想到它）、example（一个最小例子）。',
+    '- guide-derivation：一次完整推导或一个例子，说明该定理怎么用；习题地址写解题思路（关键一步与用到的条件）。用 text；步骤分行，最多 12 步。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
-    '- exercise：练习结果或解答摘要（没有可以不写）。用 text。',
+    '- exercise：习题的练习结果或解答摘要（没有可以不写）。用 text。',
+    '',
+    '数学写法（所有块都要遵守）：',
+    '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`（独立式子）；禁止 `\\(...\\)` / `\\[...\\]`，也禁止裸写 Ind_H^G、t^{-1}st、H ≤ G、C[G] ⊗_{C[H]} W 这类式子（那样只会当普通文字，渲染不出公式）。',
+    '正例：`$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$`；独立式子单独一行：`$$H \\le G$$`。输出 JSONL 时 LaTeX 的反斜杠按 JSON 规则转义，如 \\frac 写成 \\\\frac。',
+    '中文说明与公式混排时，只把公式放进 $…$，不要把整句包进公式；guide-card 的 condition/conclusion/trigger/example、guide-derivation/guide-gap 的 text、exercise 摘要都按这个写法。',
+    '',
     '不要输出 qa 块（答疑由另一条流程写入）；不要输出 title/page/id/kind/createdAt/source，这些由程序填写。',
     '限制：全章最多 2000 张卡；每张卡 1–4 块；每块 text ≤20000 字；每个字段 ≤8000 字。',
     '只写有把握的地址；宁可少写，不要编造。按地址索引顺序输出。',
@@ -390,7 +404,7 @@ export function noteTaskPrompt(input) {
       ? '本章是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 按页读，地址索引仍是唯一可用的 address。'
       : '本章全文在系统说明里，直接依据它和地址索引作答。',
     '',
-    `地址索引（address | 类型 | 标题 | 页；共 ${index.byAddress.size} 个，下面列出 ${lines.length} 个）：`,
+    `地址索引（address | kind | 印刷标题 | 页；共 ${index.byAddress.size} 个，下面列出 ${lines.length} 个）：`,
     ...lines,
   ]
   return { prompt: head.join('\n'), addresses: index.byAddress.size, listed: lines.length }
@@ -633,22 +647,31 @@ function noteProgress(liveText, cards) {
 /**
  * The incoming blocks a re-run may add to one existing card.
  *
- * §2.3: a second `guide-card` / `guide-derivation` at the same address leaves
- * the stored block alone (a re-run fills the missing class), a `guide-gap` is
- * appended unless its text already exists, and `exercise` appends. `qa` never
- * arrives from N2; an existing qa block is preserved by `upsertCard`.
+ * §2.3 (the default): a second `guide-card` / `guide-derivation` at the same
+ * address leaves the stored block alone (a re-run fills the missing class), a
+ * `guide-gap` is appended unless its text already exists, and `exercise`
+ * appends. `qa` never arrives from N2; an existing qa block is preserved by
+ * `upsertCard`.
+ *
+ * With `replace` the re-run is an explicit regeneration: every incoming
+ * `guide-card` / `guide-derivation` is kept even when the card already has that
+ * class, so {@link mergeCardWithReplacement} can swap the old blocks for this
+ * answer's. `guide-gap` still dedupes by text, and every other class still
+ * appends.
  * @param {object} notebook - the current notebook.
  * @param {object} input - one `upsertCard` input.
+ * @param {boolean} [replace] - whether guide classes replace the stored ones.
  * @returns {object[]} the blocks to append.
  */
-function blocksToAdd(notebook, input) {
+function blocksToAdd(notebook, input, replace) {
+  const replacing = replace === true
   const existing = cardOf(notebook, input.address)
   const blocks = existing !== null && Array.isArray(existing.blocks) ? existing.blocks : []
   const kept = []
   for (const block of Array.isArray(input.blocks) ? input.blocks : []) {
     if (!isRecord(block)) continue
     if (block.type === 'guide-card' || block.type === 'guide-derivation') {
-      if (blocks.some(item => isRecord(item) && item.type === block.type)) continue
+      if (!replacing && blocks.some(item => isRecord(item) && item.type === block.type)) continue
     } else if (block.type === 'guide-gap') {
       const text = typeof block.text === 'string' ? block.text : ''
       if (blocks.some(item => isRecord(item) && item.type === 'guide-gap' && item.text === text)) continue
@@ -656,6 +679,71 @@ function blocksToAdd(notebook, input) {
     kept.push(block)
   }
   return kept
+}
+
+/**
+ * Merge one card, letting this answer's guide blocks take over the stored
+ * slots when `replace` is set.
+ *
+ * The default merge is plain `upsertCard`. In replace mode the answer's
+ * `guide-card` / `guide-derivation` blocks replace the stored blocks of the
+ * class they write, deterministically:
+ * - a stored slot of a replaced class takes the next answer block of a
+ *   replaced class, in answer order;
+ * - a stored slot with no answer block left is deleted, so an old class the
+ *   answer writes can shrink;
+ * - a class the answer does not write keeps every stored block, so an omitted
+ *   class never loses content;
+ * - every other block (`qa`, `exercise`, `guide-gap`, …) keeps its exact
+ *   position, and answer blocks that found no slot append at the end in answer
+ *   order.
+ * `upsertCard` runs first so the new blocks still get its ids, caps and
+ * provenance; only the resulting order is rebuilt here.
+ * @param {object} notebook - the current notebook.
+ * @param {object} input - one `upsertCard` input.
+ * @param {object[]} blocks - the blocks {@link blocksToAdd} kept.
+ * @param {number} now - the write time.
+ * @returns {object} the merged notebook.
+ */
+function mergeCardWithReplacement(notebook, input, blocks, now) {
+  const existing = cardOf(notebook, input.address)
+  const oldBlocks = existing !== null && Array.isArray(existing.blocks) ? existing.blocks : []
+  const updated = upsertCard(notebook, { ...input, blocks }, now)
+  const card = cardOf(updated, input.address)
+  if (card === null || !Array.isArray(card.blocks) || card.blocks.length <= oldBlocks.length) return updated
+  // `upsertCard` appends the new blocks (they carry no id), so the suffix is
+  // exactly what was accepted. A cap may shorten it; only stored blocks count.
+  const appended = card.blocks.slice(oldBlocks.length)
+  const replacing = new Set()
+  for (const block of appended) {
+    if (isRecord(block) && (block.type === 'guide-card' || block.type === 'guide-derivation')) replacing.add(block.type)
+  }
+  if (replacing.size === 0) return updated
+  const queue = []
+  for (let index = 0; index < appended.length; index += 1) {
+    const block = appended[index]
+    if (isRecord(block) && replacing.has(block.type)) queue.push({ block, index })
+  }
+  const placed = new Set()
+  const ordered = []
+  let nextGuide = 0
+  for (const block of oldBlocks) {
+    if (isRecord(block) && replacing.has(block.type)) {
+      if (nextGuide < queue.length) {
+        ordered.push(queue[nextGuide].block)
+        placed.add(queue[nextGuide].index)
+        nextGuide += 1
+      }
+      continue
+    }
+    ordered.push(block)
+  }
+  for (let index = 0; index < appended.length; index += 1) {
+    if (!placed.has(index)) ordered.push(appended[index])
+  }
+  const cards = (Array.isArray(updated.cards) ? updated.cards : [])
+    .map(item => (isRecord(item) && item.address === card.address ? { ...item, blocks: ordered } : item))
+  return { ...updated, cards }
 }
 
 /**
@@ -954,12 +1042,15 @@ async function runTask(task) {
     accepted = verdict.cards.length
     const now = Date.now()
     const inputs = toNotebookCards(verdict.cards, task.source, { sessionId, createdAt: now })
+    const replaceGuides = task.replace === true
     let notebook = await readNotebook(library, book, code)
     let next = notebook
     for (const input of inputs) {
-      const blocks = blocksToAdd(next, input)
+      const blocks = blocksToAdd(next, input, replaceGuides)
       if (blocks.length === 0) continue
-      next = upsertCard(next, { ...input, blocks }, now)
+      next = replaceGuides
+        ? mergeCardWithReplacement(next, input, blocks, now)
+        : upsertCard(next, { ...input, blocks }, now)
       written += blocks.length
     }
     // One write per run: an all-or-nothing batch merged into whatever the
@@ -1315,10 +1406,16 @@ function liveStartOf(library, book, code, kind) {
  * a chapter that already waits/runs gets the same `taskId` back (single-flight)
  * for a generation. An absorb start is refused with 409 `busy` while anything
  * of the chapter runs (see {@link liveStartOf}).
+ *
+ * A `generate` start may carry `replace: true`: the run swaps the stored
+ * `guide-card` / `guide-derivation` classes this answer writes instead of only
+ * filling the classes the card is missing, while `qa`/`exercise` and the
+ * pruning state stay put. The default (`false`) keeps the additive N2 merge,
+ * so an older client sees no change.
  * @param {{
  *   kind?: 'generate' | 'absorb', library: object, book: string, code: string, chapter: object,
  *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
- *   card?: object | null,
+ *   card?: object | null, replace?: boolean,
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
  *   services: { agents: object, query: object, workspace?: object, presets?: object, agentOptions?: Function },
@@ -1425,6 +1522,10 @@ async function beginNoteTask(input) {
     kind: 'generate',
     book,
     code,
+    // An explicit regeneration replaces the guide classes this answer writes
+    // instead of only filling the classes the card is missing. The route
+    // defaults it to false, so an older client keeps the additive merge.
+    replace: input.replace === true,
     state: 'waiting',
     startedAt: Date.now(),
     endedAt: undefined,

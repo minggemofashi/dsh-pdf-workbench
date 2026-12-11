@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 import { markdownToHtml, printPageHtml } from '../src/host/print.js'
-import { renderMarkdownFragment, renderMarkdownHtml } from '../src/host/html-render.js'
+import { normalizeMathDelimiters, renderMarkdownFragment, renderMarkdownHtml } from '../src/host/html-render.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 
 let checks = 0
@@ -50,6 +50,27 @@ function lastScriptOf(html) {
   const open = html.lastIndexOf('<script>')
   const close = html.lastIndexOf('</script>')
   return open < 0 || close < open ? '' : html.slice(open + '<script>'.length, close)
+}
+
+/**
+ * The first CSS block whose header matches, braces balanced.
+ * @param {string} css - stylesheet text.
+ * @param {string} header - opening text, e.g. `@media print {`.
+ * @returns {{ start: number, end: number, body: string } | null} offsets and inner text.
+ */
+function cssBlock(css, header) {
+  const start = css.indexOf(header)
+  const open = start < 0 ? -1 : css.indexOf('{', start)
+  if (open < 0) return null
+  let depth = 0
+  for (let index = open; index < css.length; index += 1) {
+    if (css[index] === '{') depth += 1
+    else if (css[index] === '}') {
+      depth -= 1
+      if (depth === 0) return { start, end: index + 1, body: css.slice(open + 1, index) }
+    }
+  }
+  return null
 }
 
 /**
@@ -257,6 +278,53 @@ try {
 
   const safe = await renderMarkdownHtml('# 安全\n\n$z$ 与 **文本**', { title: '安全' })
 
+  // ---- LaTeX-style math delimiters (\(…\) / \[…\]) -------------------------
+  // Models write both pairs; the renderer's own rules only speak `$…$` and
+  // `$$…$$`, so the source is normalised before parsing. Code (inline spans and
+  // fenced blocks) and an escaped backslash must never be rewritten.
+  const bs = '\\'
+  const inlineMath = normalizeMathDelimiters(`行内 ${bs}(x^2${bs}) 结束`)
+  ok('normalize: \\(…\\) becomes $…$', inlineMath === '行内 $x^2$ 结束', inlineMath)
+  const displayMath = normalizeMathDelimiters(`单行 ${bs}[x${bs}]`)
+  ok('normalize: \\[…\\] becomes $$…$$', displayMath === '单行 $$x$$', displayMath)
+  const multilineMath = normalizeMathDelimiters(['行间', `${bs}[`, 'x + y', `${bs}]`, '结束'].join('\n'))
+  ok('normalize: a display pair may span lines', multilineMath === '行间\n$$x + y$$\n结束', multilineMath)
+  const codeSpanMath = '`' + bs + '(x' + bs + ')`'
+  ok('normalize: inline code keeps \\(…\\)', normalizeMathDelimiters(codeSpanMath) === codeSpanMath, codeSpanMath)
+  const fencedMath = ['```', bs + '[x' + bs + ']', '```'].join('\n')
+  ok('normalize: a fence keeps \\[…\\]', normalizeMathDelimiters(fencedMath) === fencedMath, fencedMath)
+  const existingMath = '已有 $y$ 与 ' + bs + '(x' + bs + ')'
+  ok('normalize: existing $…$ is not rewritten', normalizeMathDelimiters(existingMath) === '已有 $y$ 与 $x$', existingMath)
+  const existingDisplay = '已有 $$z$$ 与 ' + bs + '(x' + bs + ')'
+  ok('normalize: existing $$…$$ is not rewritten',
+    normalizeMathDelimiters(existingDisplay) === '已有 $$z$$ 与 $x$', existingDisplay)
+  const escapedMath = bs + bs + '(x' + bs + bs + ')'
+  ok('normalize: an escaped backslash is not a delimiter', normalizeMathDelimiters(escapedMath) === escapedMath, escapedMath)
+  const unclosedMath = '未闭合 ' + bs + '(x'
+  ok('normalize: an unclosed pair stays literal', normalizeMathDelimiters(unclosedMath) === unclosedMath, unclosedMath)
+
+  const delimiterSource = [
+    '行内 ' + bs + '(a^2+b^2=c^2' + bs + ') 结束。',
+    '',
+    bs + '[',
+    bs + 'int_0^1 x' + bs + ',dx',
+    bs + ']',
+    '',
+    '代码里的 `' + bs + '(x' + bs + ')` 不变。',
+    '',
+    '```',
+    bs + '[fenced' + bs + ']',
+    '```',
+  ].join('\n')
+  const delimiterBody = article(await renderMarkdownHtml(delimiterSource, { title: '定界符' }))
+  ok('normalize: inline math renders KaTeX', delimiterBody.includes('class="katex"')
+    && !delimiterBody.includes(bs + '(a^2'), delimiterBody)
+  ok('normalize: display math renders KaTeX', delimiterBody.includes('katex-display')
+    && delimiterBody.includes('pdfdesk-math-block'), delimiterBody)
+  ok('normalize: code keeps its literal delimiters',
+    delimiterBody.includes('<code>' + bs + '(x' + bs + ')</code>')
+    && delimiterBody.includes(bs + '[fenced' + bs + ']'), delimiterBody)
+
   const html = await renderMarkdownHtml(source, { title: '基础 <测试>', assetDir: work })
   const body = article(html)
 
@@ -291,9 +359,9 @@ try {
     && !body.includes('example.com/a') && !/<a href="https?:/u.test(body))
 
   // ---- callouts -----------------------------------------------------------
-  ok('definition callout becomes a card with the type prefix', body.includes('pdfdesk-co--definition')
-    && body.includes('<p class="pdfdesk-co-title">定义：迹</p>'))
-  ok('definition body does not repeat the title line', !body.includes('定义：迹\n设'))
+  ok('definition callout becomes a card without a duplicate type prefix', body.includes('pdfdesk-co--definition')
+    && body.includes('<p class="pdfdesk-co-title">迹</p>'))
+  ok('definition body does not repeat the title line', !body.includes('迹\n设'))
   ok('theorem callout has its own class', body.includes('pdfdesk-co--theorem'))
   ok('answer callout is a <details> without open', /<details class="pdfdesk-co[^"]*pdfdesk-co--answer[^"]*"[^>]*>\s*<summary[^>]*>答案：习题 1\.1<\/summary>/u.test(body)
     && !/<details class="pdfdesk-co[^"]*pdfdesk-co--answer[^"]*" open/u.test(body))
@@ -305,13 +373,65 @@ try {
     && body.includes('<p class="pdfdesk-co-title">习题 1.2</p>'))
   ok('handout note/aside aliases reuse cards', body.includes('pdfdesk-co--remark')
     && body.includes('pdfdesk-co--aside'))
-  ok('a numbered tag keeps its number before the title', body.includes('定理：命题 18 张量积刻画（p.54）'))
+  ok('a numbered tag keeps its number before the title', body.includes('<p class="pdfdesk-co-title">命题 18 张量积刻画（p.54）</p>'))
+  ok('命题 uses the proposition card', body.includes('pdfdesk-co--proposition'))
   ok('end markers 缺口/出处 get their own neutral cards', body.includes('pdfdesk-co--gap')
     && body.includes('pdfdesk-co--source'))
   ok('unknown callout type still renders its title', /pdfdesk-co--unknown[\s\S]{0,200}保留标题/u.test(body))
   ok('adjacent callouts split into separate blocks',
     (body.match(/pdfdesk-co--answer/gu) ?? []).length === 4)
   ok('highlight becomes <mark>', body.includes('<mark class="pdfdesk-mark">高亮'))
+
+  // ---- printed types: one prefix at most, and the new card families ---------
+  // The projection already writes the printed label into the headline
+  // (`定理 18`, `引理 2`, `习题 6`); the style must not add `定理：` again.
+  const typedSource = [
+    '> [!定理] 定理 18',
+    '> 定理正文。',
+    '',
+    '> [!引理] 引理 2',
+    '> 引理正文。',
+    '',
+    '> [!推论] 推论 3',
+    '> 推论正文。',
+    '',
+    '> [!命题] 命题 4',
+    '> 命题正文。',
+    '',
+    '> [!公理] 公理 5',
+    '> 公理正文。',
+    '',
+    '> [!定义] 定义 6',
+    '> 定义正文。',
+    '',
+    '> [!例子] 例 1.1 例子',
+    '> 例子正文。',
+    '',
+    '> [!习题] 习题 7',
+    '> 习题正文。',
+    '',
+    '> [!引理]',
+    '> 无标题引理。',
+  ].join('\n')
+  const typed = article(await renderMarkdownHtml(typedSource, { title: '类型' }))
+  for (const [title, slug] of [
+    ['定理 18', 'theorem'],
+    ['引理 2', 'lemma'],
+    ['推论 3', 'corollary'],
+    ['命题 4', 'proposition'],
+    ['公理 5', 'axiom'],
+    ['定义 6', 'definition'],
+    ['例 1.1 例子', 'example'],
+    ['习题 7', 'exercise'],
+  ]) {
+    ok(`typed callout ${title} keeps its printed title once`,
+      typed.includes(`<p class="pdfdesk-co-title">${title}</p>`) && typed.includes(`pdfdesk-co--${slug}`), typed)
+  }
+  ok('an empty typed title falls back to its label',
+    typed.includes('<p class="pdfdesk-co-title">引理</p>'))
+  ok('typed callouts add no second type prefix',
+    !typed.includes('定理：定理') && !typed.includes('定义：定义') && !typed.includes('例子：例')
+    && !typed.includes('引理：引理'))
 
   // ---- exercise lead words: how real handouts actually mark a problem ------
   // The local library's exercise products use no `> [!…]` callout: the lead is
@@ -463,6 +583,89 @@ try {
     sectioned.headings.map(heading => heading.slug).join(',') === 'section,section-2,空标题',
     sectioned.headings.map(heading => heading.slug))
 
+  // ---- explicit TOC (the note projection's list) --------------------------
+  const noteSource = [
+    '# 笔记',
+    '',
+    '## §1 集合',
+    '',
+    '> [!定理] 定理 1.1',
+    '> 正文',
+    '',
+    '## §2 极限',
+    '',
+    '> [!问题] 缺口',
+    '> 正文',
+  ].join('\n')
+  const noteCallouts = [
+    { address: 'thm-thm-1.1', anchorId: true },
+    { address: 's-2', anchorId: true },
+  ]
+  const noteEntries = [
+    { level: 1, label: '§1 集合', anchor: '1-集合' },
+    { level: 2, label: '定理 1.1', anchor: 'addr-thm-thm-1.1' },
+    { level: 1, label: '§2 极限', anchor: '2-极限' },
+  ]
+  const noteFragment = await renderMarkdownFragment(noteSource, {
+    callouts: noteCallouts,
+    tocEntries: noteEntries,
+  })
+  const noteTocStart = noteFragment.body.indexOf('<details class="pdfdesk-toc"')
+  const noteTocEnd = noteFragment.body.indexOf('</details>')
+  const noteToc = noteTocStart < 0 || noteTocEnd < noteTocStart ? '' : noteFragment.body.slice(noteTocStart, noteTocEnd)
+  ok('an explicit TOC replaces the heading TOC',
+    noteToc.includes('href="#1-集合"') && noteToc.includes('href="#2-极限"')
+    && !noteToc.includes('href="#笔记"'), noteToc)
+  ok('an explicit TOC nests a reference card under its section',
+    noteToc.includes('<li><a href="#1-集合">§1 集合</a><ol class="pdfdesk-toc-list"><li><a href="#addr-thm-thm-1.1">定理 1.1</a></li></ol></li>'),
+    noteToc)
+  ok('an explicit TOC keeps the fixed details/summary shell at the top',
+    noteFragment.body.startsWith('<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
+  ok('an explicit TOC link to a rendered card survives the self-link pass',
+    noteFragment.body.includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>'), noteFragment.body.slice(0, 500))
+
+  const droppedEntries = await renderMarkdownFragment(noteSource, {
+    callouts: noteCallouts,
+    tocEntries: [
+      { level: 1, label: '不存在的节', anchor: 'nope' },
+      { level: 2, label: '没渲染的卡', anchor: 'addr-missing' },
+      { level: 2, label: '注入', anchor: 'addr-"><script>' },
+      { level: 1, label: '§1 集合', anchor: '1-集合' },
+    ],
+  })
+  const droppedToc = droppedEntries.body.slice(0, droppedEntries.body.indexOf('</details>'))
+  ok('an explicit TOC drops entries whose anchor was not rendered',
+    !droppedToc.includes('不存在的节') && !droppedToc.includes('没渲染的卡')
+    && !droppedToc.includes('<script>') && droppedToc.includes('§1 集合'), droppedToc)
+  ok('an explicit TOC escapes its labels instead of injecting HTML',
+    (await renderMarkdownFragment(noteSource, {
+      tocEntries: [{ level: 2, label: '<img src=x onerror=alert(1)>', anchor: '1-集合' }],
+    })).body.includes('&lt;img src=x onerror=alert(1)&gt;'))
+  const emptyToc = await renderMarkdownFragment(noteSource, { callouts: noteCallouts, tocEntries: [] })
+  ok('an empty explicit TOC renders no TOC at all',
+    !emptyToc.body.includes('<details class="pdfdesk-toc"'))
+  const cappedEntries = Array.from({ length: 250 }, (_, index) => ({
+    level: 2, label: `条目 ${index + 1}`, anchor: '1-集合',
+  }))
+  const capped = await renderMarkdownFragment('# 笔记\n\n## §1 集合\n\n正文', { tocEntries: cappedEntries })
+  ok('an explicit TOC is capped at 200 entries',
+    (capped.body.slice(0, capped.body.indexOf('</details>')).match(/<li>/gu) ?? []).length === 200)
+
+  const defaultToc = await renderMarkdownFragment(noteSource, { callouts: noteCallouts })
+  ok('without tocEntries the heading TOC is unchanged',
+    defaultToc.body.includes('href="#笔记"') && defaultToc.body.includes('href="#1-集合"')
+    && defaultToc.body.includes('href="#2-极限"'))
+  ok('an undefined tocEntries is exactly the old render', defaultToc.body
+    === (await renderMarkdownFragment(noteSource, { callouts: noteCallouts, tocEntries: undefined })).body)
+  const noteHtml = await renderMarkdownHtml(noteSource, {
+    title: '显式目录',
+    callouts: noteCallouts,
+    tocEntries: noteEntries,
+  })
+  ok('renderMarkdownHtml passes an explicit TOC through',
+    article(noteHtml).includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>')
+    && !article(noteHtml).includes('href="#笔记"'))
+
   const linkSource = [
     '# 内链',
     '',
@@ -517,6 +720,87 @@ try {
     && html.includes("addEventListener('afterprint'") && html.includes('details'))
   ok('print CSS hides the URL suffix', html.includes('a[href]::after') && html.includes('content: ""'))
   ok('document stays under the 400KB target for a normal note', Buffer.byteLength(html) < 400 * 1024, Buffer.byteLength(html))
+
+  // ---- theme: screen-only dark palette, print keeps white paper -----------
+  // The client stamps `data-theme="light|dark"` on a note document's `<html>`
+  // before it becomes an iframe's srcDoc. The Host answers with variables; every
+  // dark value sits in `@media screen`, so a printed note still gets the light
+  // `:root` palette on white paper.
+  const styleText = html.slice(html.indexOf('<style>') + '<style>'.length, html.indexOf('</style>'))
+  const rootBlock = cssBlock(styleText, ':root {')
+  const screenBlock = cssBlock(styleText, '@media screen {')
+  const printBlock = cssBlock(styleText, '@media print {')
+  const darkAt = [...styleText.matchAll(/html\[data-theme="dark"\]/gu)].map(match => match.index)
+  ok('the document declares the light palette on :root',
+    rootBlock !== null
+    && /--note-bg:\s*#fff/u.test(rootBlock.body)
+    && /--note-text:\s*#1f2328/u.test(rootBlock.body)
+    && /--note-heading:\s*#151a21/u.test(rootBlock.body)
+    && /--note-border:\s*#e5e7eb/u.test(rootBlock.body)
+    && /--note-link:\s*#1c5fd6/u.test(rootBlock.body),
+    rootBlock === null ? 'no :root block' : rootBlock.body)
+  const paletteVars = [...(rootBlock === null ? '' : rootBlock.body).matchAll(/(--note-[a-z-]+)\s*:/gu)]
+    .map(match => match[1])
+  ok('the light structural rules consume the palette variables',
+    /(?:^|\n)html, body\s*\{[^}]*background:\s*var\(--note-bg\)/u.test(styleText)
+    && /(?:^|\n)body\s*\{[^}]*color:\s*var\(--note-text\)/u.test(styleText)
+    && /\.pdfdesk-doc a\s*\{[^}]*color:\s*var\(--note-link\)/u.test(styleText)
+    && /\.pdfdesk-doc h2\s*\{[^}]*border-bottom:\s*1px solid var\(--note-border\)/u.test(styleText)
+    && /\.pdfdesk-doc code\s*\{[^}]*background:\s*var\(--note-code-bg\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-toc\s*\{[^}]*background:\s*var\(--note-toc-bg\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-mark\s*\{[^}]*background:\s*var\(--note-highlight\)/u.test(styleText),
+    paletteVars)
+  const unusedVars = paletteVars.filter(name => !styleText.includes(`var(${name})`))
+  ok('every declared palette variable is used', paletteVars.length >= 15 && unusedVars.length === 0, unusedVars)
+
+  ok('the dark palette is entirely inside @media screen',
+    screenBlock !== null && darkAt.length > 0
+    && darkAt.every(index => index > screenBlock.start && index < screenBlock.end)
+    && /color-scheme:\s*dark/u.test(screenBlock.body)
+    && /--note-bg:\s*#151517/u.test(screenBlock.body)
+    && /--note-text:\s*#f9fafb/u.test(screenBlock.body)
+    && /--note-link:\s*#60a5fa/u.test(screenBlock.body)
+    && /--note-border:\s*rgba\(255,\s*255,\s*255,\s*\.12\)/u.test(screenBlock.body),
+    screenBlock === null ? 'no @media screen block' : screenBlock.body)
+  ok('color-scheme: dark is declared only once and only on screen',
+    (styleText.match(/color-scheme:\s*dark/gu) ?? []).length === 1
+    && screenBlock !== null && screenBlock.body.includes('color-scheme: dark'))
+  const darkTokens = ['#151517', '#f9fafb', '#60a5fa', '#232324', '#1e1f21', '#1b1c1f', '#5a4a12', '#93c5fd']
+  ok('the print block keeps the paper palette and carries no dark token',
+    printBlock !== null && /background:\s*#fff/u.test(printBlock.body)
+    && !printBlock.body.includes('data-theme') && !/color-scheme/u.test(printBlock.body)
+    && darkTokens.every(token => !printBlock.body.toLowerCase().includes(token)),
+    printBlock === null ? 'no @media print block' : printBlock.body)
+  ok('the print block is outside the dark screen block',
+    printBlock !== null && screenBlock !== null
+    && (printBlock.end < screenBlock.start || printBlock.start > screenBlock.end))
+
+  const screen = screenBlock === null ? '' : screenBlock.body
+  const darkRule = slug => new RegExp(`html\\[data-theme="dark"\\] \\.pdfdesk-co--${slug}\\b`, 'u').test(screen)
+  const familyTint = name => new RegExp(`color-mix\\(in srgb, var\\(--note-co-${name}\\)`, 'u').test(screen)
+  ok('dark callout blue family tints its card and title',
+    darkRule('theorem') && darkRule('lemma') && darkRule('proposition') && darkRule('axiom')
+    && darkRule('exercise') && darkRule('formula') && darkRule('chapter') && darkRule('proof')
+    && familyTint('blue')
+    && /--note-co-blue:\s*#60a5fa/u.test(screen) && /--note-co-blue-ink:\s*#93c5fd/u.test(screen))
+  ok('dark callout green family tints its card and title',
+    darkRule('answer') && darkRule('example') && familyTint('green')
+    && /--note-co-green-ink:\s*#86efac/u.test(screen))
+  ok('dark callout orange family tints its card and title',
+    darkRule('scene') && familyTint('orange') && /--note-co-orange-ink:\s*#fdba74/u.test(screen))
+  ok('dark callout amber family tints its card and title',
+    darkRule('note') && darkRule('hint') && darkRule('gap') && familyTint('amber')
+    && /--note-co-amber-ink:\s*#fcd34d/u.test(screen))
+  ok('dark callout purple family tints its card and title',
+    darkRule('question') && familyTint('purple') && /--note-co-purple-ink:\s*#c4b5fd/u.test(screen))
+  ok('dark callout red family tints its card and title',
+    darkRule('important') && familyTint('red') && /--note-co-red-ink:\s*#fca5a5/u.test(screen))
+  ok('dark callout gray family tints definition, remark and source',
+    darkRule('definition') && darkRule('remark') && darkRule('unknown') && darkRule('source')
+    && familyTint('gray') && /--note-co-gray-ink:\s*#d1d5db/u.test(screen))
+  ok('dark exercise cards tint the problem side and the solution title',
+    /html\[data-theme="dark"\] \.pdfdesk-ex--stem/u.test(screen)
+    && /html\[data-theme="dark"\] \.pdfdesk-ex--sol/u.test(screen))
 
   // ---- options and old print.js contract ----------------------------------
   const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })

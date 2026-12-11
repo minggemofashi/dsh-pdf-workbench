@@ -237,6 +237,44 @@ async function preview(harness, method = 'POST', body) {
     await readFile(notebookFile(library, 'book1', 'c01'), 'utf8').catch(() => null) === null)
   ok('the preview did not rewrite the stored source record',
     (await readFile(sourceFile(library, 'book1', 'c01'), 'utf8')) === sourceBefore)
+
+  const tocStart = response.text.indexOf('<details class="pdfdesk-toc"')
+  const tocEnd = tocStart < 0 ? -1 : response.text.indexOf('</details>', tocStart)
+  const toc = tocStart < 0 || tocEnd < 0 ? '' : response.text.slice(tocStart, tocEnd)
+  ok('the preview renders a TOC from the projected sections',
+    toc.includes('§1.1 集合') && toc.includes('href="#1-1-集合"'), toc)
+  ok('the preview TOC does not list a section-only card',
+    !toc.includes('href="#addr-'), toc)
+  ok('the preview TOC link targets a heading the page rendered',
+    toc.includes('href="#1-1-集合"') && response.text.includes('<h2 id="1-1-集合"'))
+}
+
+/* ---------------------------------------------- preview TOC follows cards -- */
+{
+  const theorem = storedSource.theorems[0]
+  const harness = makeHarness({
+    body: {
+      book: 'book1',
+      code: 'c01',
+      cards: [{
+        address: theorem.id,
+        blocks: [{ type: 'guide-card', fields: { condition: '预览定理条件' } }],
+      }],
+    },
+  })
+  const response = await preview(harness)
+  const tocStart = response.text.indexOf('<details class="pdfdesk-toc"')
+  const tocEnd = tocStart < 0 ? -1 : response.text.indexOf('</details>', tocStart)
+  const toc = tocStart < 0 || tocEnd < 0 ? '' : response.text.slice(tocStart, tocEnd)
+  ok('the preview TOC lists a reference card once it arrives',
+    response.statusCode === 200 && toc.includes('定理 1.1')
+    && toc.includes(`href="#addr-${theorem.id}"`), { toc, body: response.text?.slice(0, 600) ?? response.json })
+  ok('the preview TOC and the card anchor name the same target',
+    toc.includes(`href="#addr-${theorem.id}"`)
+    && response.text.includes(`id="addr-${theorem.id}"`))
+  ok('the preview TOC nests the card under its section',
+    toc.indexOf('§1.1 集合') < toc.indexOf('定理 1.1') && toc.includes('pdfdesk-toc-list'),
+    toc)
 }
 
 /* ----------------------------------------- an absent source is built in memory -- */
@@ -313,6 +351,8 @@ async function preview(harness, method = 'POST', body) {
       body: allUnknown.text?.slice(0, 300) ?? allUnknown.json,
     })
   ok('the all-unknown empty preview has no card anchors', !allUnknown.text.includes('id="addr-'))
+  ok('the all-unknown empty preview has no TOC',
+    !allUnknown.text.includes('<details class="pdfdesk-toc"'))
 }
 
 /* -------------------------------------------------------- bad input -- */
@@ -340,7 +380,8 @@ async function preview(harness, method = 'POST', body) {
 
   const empty = await preview(harness, 'POST', { book: 'book1', code: 'c01', cards: [] })
   ok('an empty card list renders the fixed empty state',
-    empty.statusCode === 200 && empty.text.includes('本章还没有笔记卡片'), {
+    empty.statusCode === 200 && empty.text.includes('本章还没有笔记卡片')
+    && !empty.text.includes('<details class="pdfdesk-toc"'), {
       status: empty.statusCode,
       body: empty.text?.slice(0, 200) ?? empty.json,
     })

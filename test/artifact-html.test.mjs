@@ -147,7 +147,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 4 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 5 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -199,9 +199,9 @@ try {
   /* -------------------------------------------------- renderer version -- */
   // A sidecar from an older renderer still proves the page is ours, so the
   // document is rendered again with the current renderer instead of being
-  // served as-is (the Markdown did not move at all here). Version 3 is the
-  // renderer before the iframe bridge (N6b-3), so this also pins the deliberate
-  // bump that re-renders every old document.
+  // served as-is (the Markdown did not move at all here). Version 4 is the
+  // renderer before the `\(…\)`/`\[…\]` normalization, so this also pins the
+  // deliberate bump that re-renders every old document.
   const legacyMd = join(chapterDir, '旧版.md')
   await writeFile(legacyMd, '# 旧版\n\n新版渲染器生成的内容。\n', 'utf8')
   const legacyInfo = await stat(legacyMd)
@@ -209,7 +209,7 @@ try {
   await writeFile(join(chapterDir, '旧版.html.meta.json'), `${JSON.stringify({
     format: 1,
     source: { size: legacyInfo.size, mtimeMs: Math.round(legacyInfo.mtimeMs) },
-    renderer: 3,
+    renderer: 4,
     generatedAt: 1,
   }, null, 2)}\n`, 'utf8')
   const upgraded = await requestHtml({ name: '旧版.md' })
@@ -220,7 +220,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-    upgradedMeta.renderer === 4 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 5 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
@@ -315,9 +315,15 @@ try {
     { status: anchoredExercise.status })
   ok('the exercise heading keeps its original slug id next to the address',
     anchoredExerciseText.includes('<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
+  ok('an artifact page still builds its TOC from the headings',
+    anchoredExerciseText.includes('<details class="pdfdesk-toc" open>')
+    && anchoredExerciseText.includes('href="#1-第一题"')
+    && anchoredExerciseText.includes('href="#2-第二题"')
+    && !anchoredExerciseText.includes('href="#addr-thm-exr-1"'),
+    anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-    anchoredExerciseMeta.renderer === 4)
+    anchoredExerciseMeta.renderer === 5)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)

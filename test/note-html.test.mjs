@@ -86,6 +86,10 @@ const GOOD_TEXT = [
   '## 1.2 映射论',
   '',
   '这一节只有一段说明文字。',
+  '',
+  '## 1.3 习题',
+  '',
+  '习题 3.1 求值。',
 ].join('\n')
 
 const codes = ['c01', 'c02', 'c03']
@@ -112,6 +116,7 @@ const storedSource = await writeSource(library, 'book1', 'c01', buildSourceRecor
 const sectionA = storedSource.sections[0].id
 const sectionB = storedSource.sections[1].id
 const theoremA = storedSource.theorems[0].id
+const exerciseA = storedSource.theorems.find(theorem => theorem.kind === 'exr')?.id ?? ''
 
 /** A card in the stored shape; ids are recomputed by the store. */
 function card(address, kind, blocks, extra = {}) {
@@ -140,6 +145,9 @@ await writeNotebook(library, 'book1', 'c01', {
     ]),
     card(sectionA, 'guide', [{ id: 'blk-2', type: 'guide-gap', text: '整枝隐藏卡' }], { hidden: true }),
     card(sectionB, 'guide', [{ id: 'blk-3', type: 'guide-gap', text: '整枝删除卡' }], { deletedAt: PRUNED_AT }),
+    card(exerciseA, 'exercise', [
+      { id: 'blk-5', type: 'guide-card', fields: { condition: '习题题干条件', conclusion: '习题结论' } },
+    ]),
   ],
   prune: [],
 })
@@ -235,6 +243,10 @@ async function noteHtml(harness, input = {}) {
       bytes: full.bytes.length,
     })
   ok('full renders the visible card', full.text.includes('可见条件甲') && full.text.includes('可见结论乙'))
+  ok('a typed card title keeps its printed type once',
+    full.text.includes('<p class="pdfdesk-co-title">定理 1.1') && !full.text.includes('定理：定理 1.1'),
+    full.text?.slice(0, 600))
+  ok('the old double type prefix is gone', !full.text.includes('定理：定理'))
   ok('full keeps the hidden card and marks it 已剪枝',
     full.text.includes('整枝隐藏卡') && full.text.includes('已剪枝'), full.text?.slice(0, 400))
   ok('full keeps the tombstoned card and marks it 已剪枝',
@@ -251,14 +263,37 @@ async function noteHtml(harness, input = {}) {
     })(), [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1]))
   ok('only rendered cards carry a data address',
     [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)]
-      .every(match => [theoremA, sectionA, sectionB].includes(match[1])))
-  ok('a pruned card still has its data address', full.text.split('data-pdfdesk-address=').length - 1 === 4)
+      .every(match => [theoremA, sectionA, sectionB, exerciseA].includes(match[1])))
+  ok('a pruned card still has its data address', full.text.split('data-pdfdesk-address=').length - 1 === 5)
   ok('a same-document link to a rendered card stays a link',
     full.text.includes(`<a href="#addr-${sectionB}">看卡</a>`))
   ok('a same-document link with no target degrades to text',
     !full.text.includes('href="#addr-missing"') && full.text.includes('缺卡'))
   ok('heading ids keep their own shape, none is a card anchor',
     [...full.text.matchAll(/<h[1-4] id="([^"]+)"/gu)].every(match => !match[1].startsWith('addr-')))
+
+  const fullTocStart = full.text.indexOf('<details class="pdfdesk-toc"')
+  const fullTocEnd = fullTocStart < 0 ? -1 : full.text.indexOf('</details>', fullTocStart)
+  const fullToc = fullTocStart < 0 || fullTocEnd < 0 ? '' : full.text.slice(fullTocStart, fullTocEnd)
+  const fullTocHrefs = [...fullToc.matchAll(/<a href="#([^"]+)"/gu)].map(match => match[1])
+  const fullIds = new Set([...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1]))
+  ok('the note page TOC lists both sections and the reference cards',
+    fullToc.includes('§1.1 集合') && fullToc.includes('§1.2 映射论')
+    && fullToc.includes('定理 1.1') && fullToc.includes('习题 3.1'), fullToc)
+  ok('the note TOC nests the theorem card under its section',
+    fullToc.indexOf('§1.1 集合') < fullToc.indexOf('定理 1.1')
+    && fullToc.indexOf('定理 1.1') < fullToc.indexOf('§1.2 映射论')
+    && fullToc.indexOf('§1.2 映射论') < fullToc.indexOf('§1.3 习题')
+    && fullToc.indexOf('§1.3 习题') < fullToc.indexOf('习题 3.1'), fullToc)
+  ok('every note TOC link targets an id the page actually rendered',
+    fullTocHrefs.length === 5 && fullTocHrefs.every(href => fullIds.has(href)),
+    { fullTocHrefs, ids: [...fullIds] })
+  ok('the note TOC links each card to its addr anchor',
+    fullTocHrefs.includes(`addr-${theoremA}`) && fullTocHrefs.includes(`addr-${exerciseA}`)
+    && (fullToc.split('href="#addr-').length - 1) === 2, fullTocHrefs)
+  ok('the note TOC lists no derivation or gap card',
+    !fullToc.includes('已剪枝') && !fullToc.includes('证明（')
+    && !fullToc.includes('推导') && !fullToc.includes('问题'), fullToc)
 
   const polished = await noteHtml(harness, { query: '?book=book1&code=c01&view=polished' })
   ok('polished answers 200 HTML', polished.statusCode === 200 && polished.text.startsWith('<!doctype html'),
@@ -268,6 +303,14 @@ async function noteHtml(harness, input = {}) {
   ok('polished drops the tombstoned card', !polished.text.includes('整枝删除卡'))
   ok('polished marks nothing 已剪枝', !polished.text.includes('已剪枝'))
   ok('polished drops a section whose only card was pruned', !polished.text.includes('映射论'))
+  const polishedTocStart = polished.text.indexOf('<details class="pdfdesk-toc"')
+  const polishedTocEnd = polishedTocStart < 0 ? -1 : polished.text.indexOf('</details>', polishedTocStart)
+  const polishedToc = polishedTocStart < 0 || polishedTocEnd < 0 ? '' : polished.text.slice(polishedTocStart, polishedTocEnd)
+  ok('the polished TOC drops the section whose only card was pruned',
+    polishedToc.includes('§1.1 集合') && !polishedToc.includes('映射论'), polishedToc)
+  ok('the polished TOC still links the theorem and exercise cards',
+    polishedToc.includes(`href="#addr-${theoremA}"`)
+    && polishedToc.includes(`href="#addr-${exerciseA}"`) && polishedToc.includes('习题 3.1'), polishedToc)
   ok('polished degrades a link to a pruned card',
     !polished.text.includes(`href="#addr-${sectionB}"`) && polished.text.includes('看卡'))
   ok('the two views are different documents', !full.bytes.equals(polished.bytes))
@@ -289,6 +332,8 @@ async function noteHtml(harness, input = {}) {
   ok('the empty notebook renders the fixed empty state',
     empty.text.includes('本章还没有笔记卡片') && empty.text.includes('<!doctype html'), empty.text?.slice(0, 300))
   ok('the empty notebook has no card anchors', !empty.text.includes('id="addr-'))
+  ok('the empty notebook renders no table of contents',
+    !empty.text.includes('<details class="pdfdesk-toc"'), empty.text?.slice(0, 400))
   ok('even the empty note page keeps the fixed bridge',
     (empty.text.match(/<script>/gu) ?? []).length === 2 && empty.text.includes("'pdfdesk:focus-address'"))
   ok('the empty state is the same on both views', (await noteHtml(harness, {
@@ -310,6 +355,8 @@ async function noteHtml(harness, input = {}) {
     noSource.statusCode === 200
     && !noSource.text.includes('id="addr-s-9.9"')
     && !noSource.text.includes('data-pdfdesk-address="s-9.9"'))
+  ok('a source-less page has no table of contents',
+    !noSource.text.includes('<details class="pdfdesk-toc"'), noSource.text?.slice(0, 400))
   ok('the source-less render writes no source record',
     await readFile(sourceFile(library, 'book1', 'c03'), 'utf8').catch(() => null) === null)
 }

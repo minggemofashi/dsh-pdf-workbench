@@ -14,6 +14,7 @@
  *     tables, inline code / strong / em / del, plus `==highlight==`.
  *   - Math: vendored KaTeX 0.19.1, rendered in the Host to static HTML. The
  *     KaTeX script is never shipped, only the CSS and the woff2 files used.
+ *     `\(…\)` / `\[…\]` are normalised to `$…$` / `$$…$$` before parsing.
  *   - Notes callouts: `> [!类型] 标题`, the types in `tools/规范/04_习题PDF格式.md`
  *     §10; `> [!答案]-` / `> [!提示]-` become `<details>` (collapsed with `-`),
  *     and the handout aliases `stmt/prf/note/aside` reuse the same cards.
@@ -511,12 +512,18 @@ const CALLOUT_TAG = /^\[!([^\]\n]+)\]([+-]?)[ \t]*([\s\S]*)$/u
 /** Prefix of one note-card anchor id: `addr-<address>`. */
 const ADDRESS_ANCHOR_PREFIX = 'addr-'
 
+/** Most entries one explicit TOC may list; `note-projection.js` caps at the same number. */
+const TOC_LIMIT = 200
+
 /** Type aliases: English names the models also write, and the handout names. */
 const KIND_ALIASES = new Map([
   ['定义', '定义'], ['definition', '定义'], ['def', '定义'],
-  ['定理', '定理'], ['theorem', '定理'], ['thm', '定理'], ['命题', '定理'],
-  ['引理', '引理'], ['lemma', '引理'],
-  ['推论', '推论'], ['corollary', '推论'],
+  ['定理', '定理'], ['theorem', '定理'], ['thm', '定理'],
+  ['引理', '引理'], ['lemma', '引理'], ['lem', '引理'],
+  ['推论', '推论'], ['corollary', '推论'], ['cor', '推论'],
+  ['命题', '命题'], ['proposition', '命题'], ['prop', '命题'],
+  ['公理', '公理'], ['axiom', '公理'], ['ax', '公理'],
+  ['习题', '习题'], ['exercise', '习题'], ['exr', '习题'],
   ['公式', '公式'], ['formula', '公式'],
   ['例子', '例子'], ['例', '例子'], ['example', '例子'], ['eg', '例子'], ['例题', '例子'],
   ['情景', '情景'], ['scene', '情景'],
@@ -536,19 +543,26 @@ const KIND_ALIASES = new Map([
 /**
  * How each type is shown: CSS slug, label, title prefix and title mode.
  *
- * `prefix` types always print `类型：标题` (and just the type when the title is
- * empty); `title` types print the title as written (the converters do the same
- * for 引理/推论); `fixed` types print `证明`/`推导` plus an optional title.
- * `details` types are foldable even without `-`; a trailing `-` folds any type.
+ * A typed style (定理/定义/引理/推论/命题/公理/例子/习题) keeps `prefix: ''`
+ * because a projected headline already contains the printed type (`定理 18`,
+ * `引理 2`); adding `定理：` would duplicate it. The label is still the fallback
+ * when the title is empty. `prefix` types always print `类型：标题` (and just the
+ * type when the title is empty); `title` types print the title as written (the
+ * converters do the same for 引理/推论); `fixed` types print `证明`/`推导` plus
+ * an optional title. `details` types are foldable even without `-`; a trailing
+ * `-` folds any type.
  */
 const CALLOUT_STYLES = new Map([
   ['章首', { slug: 'chapter', label: '章首', prefix: '', mode: 'title' }],
-  ['定义', { slug: 'definition', label: '定义', prefix: '定义：', mode: 'prefix' }],
-  ['定理', { slug: 'theorem', label: '定理', prefix: '定理：', mode: 'prefix' }],
+  ['定义', { slug: 'definition', label: '定义', prefix: '', mode: 'prefix' }],
+  ['定理', { slug: 'theorem', label: '定理', prefix: '', mode: 'title' }],
   ['引理', { slug: 'lemma', label: '引理', prefix: '', mode: 'title' }],
   ['推论', { slug: 'corollary', label: '推论', prefix: '', mode: 'title' }],
+  ['命题', { slug: 'proposition', label: '命题', prefix: '', mode: 'title' }],
+  ['公理', { slug: 'axiom', label: '公理', prefix: '', mode: 'title' }],
   ['公式', { slug: 'formula', label: '公式', prefix: '公式：', mode: 'prefix' }],
-  ['例子', { slug: 'example', label: '例子', prefix: '例子：', mode: 'prefix' }],
+  ['例子', { slug: 'example', label: '例子', prefix: '', mode: 'prefix' }],
+  ['习题', { slug: 'exercise', label: '习题', prefix: '', mode: 'title' }],
   ['情景', { slug: 'scene', label: '情景', prefix: '情景：', mode: 'prefix' }],
   ['证明', { slug: 'proof', label: '证明', prefix: '', mode: 'fixed', qed: true }],
   ['推导', { slug: 'proof', label: '推导', prefix: '', mode: 'fixed', qed: true }],
@@ -886,6 +900,224 @@ function prepareTableMath(source) {
     .split('\n')
     .map(line => (isTableRow(line) ? protectTableMathPipes(line) : line))
     .join('\n')
+}
+
+/* ------------------------------------------------------------------------- *
+ * Math delimiters
+ * ------------------------------------------------------------------------- */
+
+/** Opening fence line: up to three spaces, ```` ``` ```` / `~~~`, then any info string. */
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/u
+/** Closing fence line: the same character, at least as long, nothing after it. */
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u
+
+/**
+ * Length of the run of one character starting at `index`.
+ * @param {string} text - source text.
+ * @param {number} index - run start.
+ * @param {string} character - repeated character.
+ * @returns {number} the run length.
+ */
+function runLength(text, index, character) {
+  let length = 0
+  while (text[index + length] === character) length += 1
+  return length
+}
+
+/**
+ * End of an inline code span that opens at `start`, or -1 when it never closes.
+ * A span opens with a run of N backticks and closes with the next run of exactly
+ * N backticks (CommonMark's rule), so a longer/shorter run is content.
+ * @param {string} text - source text.
+ * @param {number} start - index of the opening backtick run.
+ * @param {number} length - length of that run.
+ * @returns {number} index just after the closing run, or -1.
+ */
+function codeSpanEnd(text, start, length) {
+  let index = start + length
+  while (index < text.length) {
+    if (text[index] !== '`') {
+      index += 1
+      continue
+    }
+    const run = runLength(text, index, '`')
+    if (run === length) return index + run
+    index += run
+  }
+  return -1
+}
+
+/**
+ * Closing `\)` of an inline `\(…\)`, respecting escaped backslashes.
+ *
+ * A run of backslashes before `)` closes only when its length is odd: `\)` is
+ * the delimiter, `\\)` is a literal backslash plus a plain `)`. Inline math
+ * stops at a line break, because the renderer's `$…$` rule is single-line.
+ * @param {string} text - source text.
+ * @param {number} from - first character after `\(`.
+ * @returns {{ contentEnd: number, end: number } | null} content end and span end.
+ */
+function findInlineMathClose(text, from) {
+  let index = from
+  while (index < text.length) {
+    const character = text[index]
+    if (character === '\n') return null
+    if (character !== '\\') {
+      index += 1
+      continue
+    }
+    const run = runLength(text, index, '\\')
+    if (run % 2 === 1 && text[index + run] === ')') {
+      return { contentEnd: index + run - 1, end: index + run + 1 }
+    }
+    index += run
+  }
+  return null
+}
+
+/**
+ * Closing `\]` of a display `\[…\]`, across lines and outside inline code.
+ *
+ * A run of backslashes before `]` closes only when its length is odd, exactly
+ * like {@link findInlineMathClose}; code spans are copied through untouched.
+ * @param {string} text - source text.
+ * @param {number} from - first character after `\[`.
+ * @returns {{ contentEnd: number, end: number } | null} content end and span end.
+ */
+function findDisplayMathClose(text, from) {
+  let index = from
+  while (index < text.length) {
+    const character = text[index]
+    if (character === '`') {
+      const run = runLength(text, index, '`')
+      const end = codeSpanEnd(text, index, run)
+      if (end !== -1) {
+        index = end
+        continue
+      }
+      index += run
+      continue
+    }
+    if (character !== '\\') {
+      index += 1
+      continue
+    }
+    const run = runLength(text, index, '\\')
+    if (run % 2 === 1 && text[index + run] === ']') {
+      return { contentEnd: index + run - 1, end: index + run + 1 }
+    }
+    index += run
+  }
+  return null
+}
+
+/**
+ * Rewrite `\(…\)` / `\[…\]` in one fenced-code-free text block.
+ *
+ * Existing `$…$` / `$$…$$` is copied as written; inline code spans are skipped;
+ * an unclosed delimiter is left as written. Inline math is single-line, display
+ * math may span lines.
+ * @param {string} text - source text without fenced code.
+ * @returns {string} the text with `$…$` / `$$…$$` delimiters.
+ */
+function normalizeMathText(text) {
+  let out = ''
+  let cursor = 0
+  let index = 0
+  while (index < text.length) {
+    const character = text[index]
+    if (character === '`') {
+      const run = runLength(text, index, '`')
+      const end = codeSpanEnd(text, index, run)
+      if (end !== -1) {
+        index = end
+        continue
+      }
+      index += run
+      continue
+    }
+    if (character !== '\\') {
+      index += 1
+      continue
+    }
+    const run = runLength(text, index, '\\')
+    if (run % 2 === 0) {
+      index += run
+      continue
+    }
+    const delimiter = index + run - 1
+    const next = text[index + run]
+    if (next === '(') {
+      const close = findInlineMathClose(text, delimiter + 2)
+      const content = close === null ? '' : text.slice(delimiter + 2, close.contentEnd).trim()
+      if (close !== null && content !== '') {
+        out += text.slice(cursor, delimiter) + '$' + content + '$'
+        cursor = close.end
+        index = close.end
+        continue
+      }
+      index += run
+      continue
+    }
+    if (next === '[') {
+      const close = findDisplayMathClose(text, delimiter + 2)
+      const content = close === null ? '' : text.slice(delimiter + 2, close.contentEnd).trim()
+      if (close !== null && content !== '') {
+        const replacement = content.includes('\n') ? '$$\n' + content + '\n$$' : '$$' + content + '$$'
+        out += text.slice(cursor, delimiter) + replacement
+        cursor = close.end
+        index = close.end
+        continue
+      }
+      index += run
+      continue
+    }
+    index += run
+  }
+  return out + text.slice(cursor)
+}
+
+/**
+ * Normalise the LaTeX-style math delimiters models write into the renderer's
+ * `$…$` / `$$…$$` pair.
+ *
+ * Only body text is touched: fenced code (```` ``` ```` / `~~~`) and inline code
+ * spans are copied through unchanged, as is any delimiter whose backslash is
+ * itself escaped (`\\(`). The pass is deterministic and rewrites nothing outside
+ * a delimiter pair.
+ * @param {string} source - Markdown text.
+ * @returns {string} Markdown with the canonical math delimiters.
+ */
+export function normalizeMathDelimiters(source) {
+  const text = String(source ?? '')
+  if (!text.includes('\\(') && !text.includes('\\[')) return text
+  const lines = text.split('\n')
+  const out = []
+  let body = []
+  let fence = null
+  const flush = () => {
+    if (body.length === 0) return
+    out.push(...normalizeMathText(body.join('\n')).split('\n'))
+    body = []
+  }
+  for (const line of lines) {
+    if (fence !== null) {
+      out.push(line)
+      const close = FENCE_CLOSE.exec(line)
+      if (close !== null && close[1][0] === fence.character && close[1].length >= fence.length) fence = null
+      continue
+    }
+    const open = FENCE_OPEN.exec(line)
+    if (open !== null) {
+      flush()
+      out.push(line)
+      fence = { character: open[1][0], length: open[1].length }
+      continue
+    }
+    body.push(line)
+  }
+  flush()
+  return out.join('\n')
 }
 
 /* ------------------------------------------------------------------------- *
@@ -1256,6 +1488,40 @@ function renderHeadingOpen(tokens, index, options, env, renderer) {
 }
 
 /**
+ * Nest TOC entries by level: each entry is a child of the closest earlier
+ * entry with a smaller level. Levels are relative, not h1–h4: an explicit
+ * entry list may start at 0 (`# 笔记`) or 1 (the first section).
+ * @param {Array<{ level: number }>} items - entries in document order.
+ * @returns {Array<{ item: object, children: object[] }>} the tree roots.
+ */
+function tocTree(items) {
+  const root = []
+  const stack = [{ level: 0, children: root }]
+  for (const item of items) {
+    while (stack.length > 1 && stack[stack.length - 1].level >= item.level) stack.pop()
+    const node = { item, children: [] }
+    stack[stack.length - 1].children.push(node)
+    stack.push({ level: item.level, children: node.children })
+  }
+  return root
+}
+
+/**
+ * Render one TOC tree as the fixed `<details>` block.
+ * @param {Array<{ level: number, anchor: string }>} items - entries to nest.
+ * @param {(item: object) => string} titleOf - the entry's already-safe label HTML.
+ * @returns {string} TOC HTML, or '' when there is nothing to list.
+ */
+function tocHtml(items, titleOf) {
+  if (items.length === 0) return ''
+  const root = tocTree(items)
+  const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
+    .map(node => `<li><a href="#${escapeAttr(node.item.anchor)}">${titleOf(node.item)}</a>${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
+    .join('')}</ol>`
+  return `<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
+}
+
+/**
  * Build the `<details open>` table of contents from h1–h4.
  * @param {Array<{ level: number, slug: string, titleChildren: object[] }>} headings - collected headings.
  * @param {object} md - markdown-it instance.
@@ -1263,27 +1529,55 @@ function renderHeadingOpen(tokens, index, options, env, renderer) {
  * @returns {string} TOC HTML, or '' when there is nothing to list.
  */
 function buildToc(headings, md, env) {
-  const items = headings.filter(heading => heading.level >= 1 && heading.level <= 4)
+  const items = headings
+    .filter(heading => heading.level >= 1 && heading.level <= 4)
+    .map(heading => ({ level: heading.level, anchor: heading.slug, heading }))
   if (items.length < 2) return ''
-  const root = []
-  const stack = [{ level: 0, children: root }]
-  for (const heading of items) {
-    while (stack.length > 1 && stack[stack.length - 1].level >= heading.level) stack.pop()
-    const node = { heading, children: [] }
-    stack[stack.length - 1].children.push(node)
-    stack.push({ level: heading.level, children: node.children })
-  }
-  const titleOf = heading => {
+  const titleOf = item => {
     // A TOC entry is itself a link, so a link written in the heading title is
     // flattened to its text here: `<a>` inside `<a>` is invalid HTML.
-    const children = heading.titleChildren.filter(child => child.type !== 'link_open' && child.type !== 'link_close')
+    const children = item.heading.titleChildren.filter(child => child.type !== 'link_open' && child.type !== 'link_close')
     const html = md.renderer.renderInline(children, md.options, env).trim()
-    return html === '' ? escapeHtml(heading.slug) : html
+    return html === '' ? escapeHtml(item.heading.slug) : html
   }
-  const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
-    .map(node => `<li><a href="#${escapeAttr(node.heading.slug)}">${titleOf(node.heading)}</a>${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
-    .join('')}</ol>`
-  return `<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
+  return tocHtml(items, titleOf)
+}
+
+/**
+ * Build the TOC from a caller's explicit entries instead of the headings.
+ *
+ * `note-projection.js` owns what a note's TOC should list (sections and
+ * reference cards); this function only turns that list into the same
+ * `<details>` markup `buildToc` produces. An entry is kept only when its
+ * anchor was actually rendered — a heading slug or an `addr-…` id the note
+ * callouts emitted — so a TOC never contains a link `finalizeLinks` would
+ * have to degrade to text. Labels are plain text and are escaped, never
+ * rendered as Markdown/HTML. The list is capped at {@link TOC_LIMIT}; an
+ * empty result renders no TOC.
+ * @param {unknown} entries - the caller's `{ level, label, anchor }` list.
+ * @param {Array<{ slug: string }>} headings - headings the render actually produced.
+ * @param {Set<string>} addressAnchors - note-card ids the render actually produced.
+ * @returns {string} TOC HTML, or '' when no entry survives.
+ */
+function buildTocFromEntries(entries, headings, addressAnchors) {
+  if (!Array.isArray(entries)) return ''
+  const anchors = new Set(headings.map(heading => heading.slug))
+  if (addressAnchors instanceof Set) {
+    for (const anchor of addressAnchors) anchors.add(anchor)
+  }
+  const items = []
+  for (const entry of entries) {
+    if (items.length >= TOC_LIMIT) break
+    if (entry === null || typeof entry !== 'object') continue
+    const level = entry.level
+    if (!Number.isInteger(level) || level < 0 || level > 4) continue
+    const anchor = typeof entry.anchor === 'string' ? entry.anchor : ''
+    const label = typeof entry.label === 'string' ? entry.label : ''
+    if (anchor === '' || label.trim() === '') continue
+    if (!anchors.has(anchor)) continue
+    items.push({ level, anchor, label })
+  }
+  return tocHtml(items, item => escapeHtml(item.label))
 }
 
 /**
@@ -1595,51 +1889,76 @@ async function katexStylesheet(body, inlineFonts) {
  * ------------------------------------------------------------------------- */
 
 /** Screen + print styles. Scoped to `.pdfdesk-doc`; `@page` stays top level. */
-const DOCUMENT_CSS = `@page { size: A4; margin: 18mm 16mm; }
+const DOCUMENT_CSS = `:root {
+  --note-bg: #fff;
+  --note-text: #1f2328;
+  --note-text-sub: #57606a;
+  --note-heading: #151a21;
+  --note-border: #e5e7eb;
+  --note-border-strong: #d1d5db;
+  --note-link: #1c5fd6;
+  --note-accent-ink: #1c345e;
+  --note-quote-text: #4b5563;
+  --note-code-bg: #f1f3f5;
+  --note-pre-bg: #f7f8fa;
+  --note-table-head-bg: #f6f7f9;
+  --note-zebra-bg: #fbfbfc;
+  --note-toc-bg: #fafbfc;
+  --note-highlight: #fff1ad;
+  --note-formula-source-bg: #fff7e6;
+  --note-formula-source-text: #8a4b00;
+  --note-missing-bg: #f6f7f9;
+  --note-missing-text: #57606a;
+  --note-caption: #8a6d3b;
+  --note-co-bg: #f6f7f9;
+  --note-co-edge: #d1d5db;
+  --note-co-title: #283040;
+}
+@page { size: A4; margin: 18mm 16mm; }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #fff; }
-body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
-.pdfdesk-doc { max-width: 860px; margin: 0 auto; padding: 32px 40px 72px; color: #1f2328; font: inherit; }
+html, body { margin: 0; padding: 0; background: var(--note-bg); }
+body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+.pdfdesk-doc { max-width: 860px; margin: 0 auto; padding: 32px 40px 72px; color: var(--note-text); font: inherit; }
 .pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4, .pdfdesk-doc h5, .pdfdesk-doc h6 {
-  line-height: 1.32; margin: 1.25em 0 .5em; color: #151a21; break-after: avoid; page-break-after: avoid; }
+  line-height: 1.32; margin: 1.25em 0 .5em; color: var(--note-heading); break-after: avoid; page-break-after: avoid; }
 .pdfdesk-doc h1 { font-size: 1.72em; letter-spacing: -.01em; }
-.pdfdesk-doc h2 { font-size: 1.4em; padding-bottom: .22em; border-bottom: 1px solid #e5e7eb; }
+.pdfdesk-doc h2 { font-size: 1.4em; padding-bottom: .22em; border-bottom: 1px solid var(--note-border); }
 .pdfdesk-doc h3 { font-size: 1.18em; }
 .pdfdesk-doc h4 { font-size: 1.05em; }
-.pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; color: #57606a; }
+.pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; color: var(--note-text-sub); }
 .pdfdesk-doc p { margin: .6em 0; }
-.pdfdesk-doc a { color: #1c5fd6; text-decoration: underline; text-underline-offset: 2px; }
+.pdfdesk-doc a { color: var(--note-link); text-decoration: underline; text-underline-offset: 2px; }
 .pdfdesk-doc strong { font-weight: 650; }
-.pdfdesk-doc hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.6em 0; }
+.pdfdesk-doc hr { border: none; border-top: 1px solid var(--note-border); margin: 1.6em 0; }
 .pdfdesk-doc ul, .pdfdesk-doc ol { margin: .6em 0; padding-left: 1.7em; }
 .pdfdesk-doc li { margin: .22em 0; }
 .pdfdesk-doc li > p { margin: .25em 0; }
-.pdfdesk-doc code { padding: 1px 5px; border-radius: 4px; background: #f1f3f5; font-size: .92em;
+.pdfdesk-doc code { padding: 1px 5px; border-radius: 4px; background: var(--note-code-bg); font-size: .92em;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace; }
-.pdfdesk-doc pre { margin: .9em 0; padding: 12px 14px; overflow-x: auto; background: #f7f8fa;
-  border: 1px solid #e5e7eb; border-radius: 8px; line-height: 1.55; break-inside: avoid; page-break-inside: avoid; }
+.pdfdesk-doc pre { margin: .9em 0; padding: 12px 14px; overflow-x: auto; background: var(--note-pre-bg);
+  border: 1px solid var(--note-border); border-radius: 8px; line-height: 1.55; break-inside: avoid; page-break-inside: avoid; }
 .pdfdesk-doc pre code { padding: 0; background: none; font-size: .88em; white-space: pre; }
-.pdfdesk-doc blockquote { margin: .9em 0; padding: .1em 0 .1em 14px; border-left: 3px solid #d1d5db; color: #4b5563; }
+.pdfdesk-doc blockquote { margin: .9em 0; padding: .1em 0 .1em 14px; border-left: 3px solid var(--note-border-strong); color: var(--note-quote-text); }
 .pdfdesk-doc blockquote > :first-child { margin-top: 0; }
 .pdfdesk-doc blockquote > :last-child { margin-bottom: 0; }
 .pdfdesk-doc table { border-collapse: collapse; width: 100%; margin: .9em 0; font-size: .95em;
   break-inside: avoid; page-break-inside: avoid; }
-.pdfdesk-doc th, .pdfdesk-doc td { border: 1px solid #e5e7eb; padding: 6px 9px; text-align: left; vertical-align: top; }
-.pdfdesk-doc thead th { background: #f6f7f9; font-weight: 600; }
-.pdfdesk-doc tbody tr:nth-child(even) { background: #fbfbfc; }
+.pdfdesk-doc th, .pdfdesk-doc td { border: 1px solid var(--note-border); padding: 6px 9px; text-align: left; vertical-align: top; }
+.pdfdesk-doc thead th { background: var(--note-table-head-bg); font-weight: 600; }
+.pdfdesk-doc tbody tr:nth-child(even) { background: var(--note-zebra-bg); }
 .pdfdesk-doc .pdfdesk-image { display: block; max-width: 100%; height: auto; margin: .8em auto; }
-.pdfdesk-doc .pdfdesk-image-missing { color: #57606a; background: #f6f7f9; border: 1px dashed #d1d5db;
+.pdfdesk-doc .pdfdesk-image-missing { color: var(--note-missing-text); background: var(--note-missing-bg); border: 1px dashed var(--note-border-strong);
   border-radius: 6px; padding: 2px 8px; }
-.pdfdesk-doc .pdfdesk-image-note { color: #8a6d3b; font-size: .9em; }
-.pdfdesk-doc .pdfdesk-mark { background: #fff1ad; color: inherit; padding: 0 .1em; border-radius: 2px; }
+.pdfdesk-doc .pdfdesk-image-note { color: var(--note-caption); font-size: .9em; }
+.pdfdesk-doc .pdfdesk-mark { background: var(--note-highlight); color: inherit; padding: 0 .1em; border-radius: 2px; }
 .pdfdesk-doc .pdfdesk-math-block { margin: .9em 0; text-align: center; overflow-x: auto; overflow-y: hidden; }
-.pdfdesk-doc .pdfdesk-math-source { color: #8a4b00; background: #fff7e6; }
+.pdfdesk-doc .pdfdesk-math-source { color: var(--note-formula-source-text); background: var(--note-formula-source-bg); }
 .pdfdesk-doc .katex { font-size: 1.06em; }
 
 /* TOC */
-.pdfdesk-doc .pdfdesk-toc { margin: 0 0 1.7em; padding: .55em .95em .75em; background: #fafbfc;
-  border: 1px solid #e5e7eb; border-radius: 8px; }
-.pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: pointer; font-weight: 650; color: #1c345e;
+.pdfdesk-doc .pdfdesk-toc { margin: 0 0 1.7em; padding: .55em .95em .75em; background: var(--note-toc-bg);
+  border: 1px solid var(--note-border); border-radius: 8px; }
+.pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: pointer; font-weight: 650; color: var(--note-accent-ink);
   list-style: none; margin: 0; }
 .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::-webkit-details-marker { display: none; }
 .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: "▸"; display: inline-block;
@@ -1649,32 +1968,34 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
 .pdfdesk-doc .pdfdesk-toc-list .pdfdesk-toc-list { margin: .15em 0; }
 .pdfdesk-doc .pdfdesk-toc-list li { margin: .12em 0; }
 .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
-.pdfdesk-doc .pdfdesk-toc-list a:hover { color: #1c5fd6; text-decoration: underline; }
+.pdfdesk-doc .pdfdesk-toc-list a:hover { color: var(--note-link); text-decoration: underline; }
 
 /* Callouts: colours and rhythm follow 04 §10.3 (screen, not PDF pixels). */
 .pdfdesk-doc .pdfdesk-co { margin: .95em 0; padding: .55em .9em .6em; border-radius: 6px;
-  border-left: 3px solid #d1d5db; background: #f6f7f9; break-inside: avoid; }
-.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 .3em; font-weight: 650; font-size: .97em; color: #283040; }
+  border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg); break-inside: avoid; }
+.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 .3em; font-weight: 650; font-size: .97em; color: var(--note-co-title); }
 .pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > p { margin: .38em 0; }
-.pdfdesk-doc .pdfdesk-co-qed { margin: .25em 0 0; text-align: right; color: #283040; }
-.pdfdesk-doc .pdfdesk-co--chapter { background: #e9eff9; border-left: 0; border-top: 1px solid #1c345e;
-  border-bottom: 1px solid #1c345e; border-radius: 4px; padding: .7em 1em; }
-.pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { color: #1c345e; font-size: 1.02em; }
+.pdfdesk-doc .pdfdesk-co-qed { margin: .25em 0 0; text-align: right; color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-co--chapter { background: #e9eff9; border-left: 0; border-top: 1px solid var(--note-accent-ink);
+  border-bottom: 1px solid var(--note-accent-ink); border-radius: 4px; padding: .7em 1em; }
+.pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { color: var(--note-accent-ink); font-size: 1.02em; }
 .pdfdesk-doc .pdfdesk-co--definition { background: #f3f4f6; border-left-color: #828791; }
-.pdfdesk-doc .pdfdesk-co--definition > .pdfdesk-co-title { color: #283040; }
-.pdfdesk-doc .pdfdesk-co--theorem, .pdfdesk-doc .pdfdesk-co--lemma, .pdfdesk-doc .pdfdesk-co--corollary {
-  background: #e4edfb; border-left-color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--definition > .pdfdesk-co-title { color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-co--theorem, .pdfdesk-doc .pdfdesk-co--lemma, .pdfdesk-doc .pdfdesk-co--corollary,
+.pdfdesk-doc .pdfdesk-co--proposition, .pdfdesk-doc .pdfdesk-co--axiom, .pdfdesk-doc .pdfdesk-co--exercise {
+  background: #e4edfb; border-left-color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-co--theorem > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--lemma > .pdfdesk-co-title,
-.pdfdesk-doc .pdfdesk-co--corollary > .pdfdesk-co-title { color: #1c345e; }
-.pdfdesk-doc .pdfdesk-co--formula { background: #fff; border: 1px solid #1c345e; border-left: 3px solid #1c345e; }
-.pdfdesk-doc .pdfdesk-co--formula > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--corollary > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--proposition > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--axiom > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--exercise > .pdfdesk-co-title { color: var(--note-accent-ink); }
+.pdfdesk-doc .pdfdesk-co--formula { background: var(--note-bg); border: 1px solid var(--note-accent-ink); border-left: 3px solid var(--note-accent-ink); }
+.pdfdesk-doc .pdfdesk-co--formula > .pdfdesk-co-title { color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-co--example, .pdfdesk-doc .pdfdesk-co--proof, .pdfdesk-doc .pdfdesk-co--stmt {
   background: transparent; border-left: 0; border-radius: 0; padding-left: 0; padding-right: 0;
   margin: .8em 0; }
 .pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title { color: #34583a; }
-.pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--stmt > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--stmt > .pdfdesk-co-title { color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-co--scene { background: #fcf0eb; border-left-color: #aa6e5a; }
 .pdfdesk-doc .pdfdesk-co--scene > .pdfdesk-co-title { color: #8c5037; }
 .pdfdesk-doc .pdfdesk-co--note { background: #fcf6e9; border-left-color: #a8843a; }
@@ -1691,9 +2012,9 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
 .pdfdesk-doc .pdfdesk-co--gap { background: #fffaf0; border-left-color: #b08a4a; }
 .pdfdesk-doc .pdfdesk-co--gap > .pdfdesk-co-title { color: #765a20; }
 .pdfdesk-doc .pdfdesk-co--source { background: transparent; border-left-color: #c4c9d1; }
-.pdfdesk-doc .pdfdesk-co--source > .pdfdesk-co-title { color: #57606a; }
+.pdfdesk-doc .pdfdesk-co--source > .pdfdesk-co-title { color: var(--note-text-sub); }
 .pdfdesk-doc .pdfdesk-co--solution { background: transparent; border-left: 0; padding-left: 0; padding-right: 0; }
-.pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title { color: #1c345e; }
+.pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title { color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-co--unknown { background: #f6f7f9; border-left-color: #9aa1ab; }
 
 /* Folded answers/hints */
@@ -1706,11 +2027,11 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
 
 /* Exercise cards: real handouts lead with a bold 题./解./证明, not a callout. */
 .pdfdesk-doc .pdfdesk-ex { margin: .95em 0; padding: .55em .9em .6em; border-radius: 6px;
-  border-left: 3px solid #d1d5db; background: #f6f7f9; }
-.pdfdesk-doc .pdfdesk-ex--stem { background: #f5f8fd; border-left-color: #1c345e; }
+  border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg); }
+.pdfdesk-doc .pdfdesk-ex--stem { background: #f5f8fd; border-left-color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-ex--stem > p { margin: .38em 0; }
 .pdfdesk-doc .pdfdesk-ex--sol { padding-top: .5em; }
-.pdfdesk-doc .pdfdesk-ex--sol > .pdfdesk-ex-title { color: #1c345e; font-weight: 650; }
+.pdfdesk-doc .pdfdesk-ex--sol > .pdfdesk-ex-title { color: var(--note-accent-ink); font-weight: 650; }
 .pdfdesk-doc .pdfdesk-ex-body { margin: .38em 0; }
 .pdfdesk-doc .pdfdesk-ex-body:last-child { margin-bottom: 0; }
 
@@ -1729,6 +2050,146 @@ body { color: #1f2328; font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Mi
   .pdfdesk-doc a, .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
   .pdfdesk-doc a[href]::after, .pdfdesk-doc .pdfdesk-toc-list a[href]::after { content: ""; }
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: default; }
+}
+
+/* Dark palette: the client stamps data-theme on a note document before it
+   becomes an iframe's srcDoc. Every dark declaration stays under @media
+   screen; a printed note keeps the light :root palette on white paper. */
+@media screen {
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --note-bg: #151517;
+    --note-text: #f9fafb;
+    --note-text-sub: #cfd3d6;
+    --note-heading: #fff;
+    --note-border: rgba(255, 255, 255, .12);
+    --note-border-strong: rgba(255, 255, 255, .16);
+    --note-link: #60a5fa;
+    --note-accent-ink: #93c5fd;
+    --note-quote-text: #adb2b8;
+    --note-code-bg: #2c2c2e;
+    --note-pre-bg: #1e1f21;
+    --note-table-head-bg: #232324;
+    --note-zebra-bg: #1a1b1d;
+    --note-toc-bg: #1b1c1f;
+    --note-highlight: #5a4a12;
+    --note-formula-source-bg: #2a2214;
+    --note-formula-source-text: #f0b35a;
+    --note-missing-bg: #232324;
+    --note-missing-text: #adb2b8;
+    --note-caption: #d9b06a;
+    --note-co-bg: #232324;
+    --note-co-edge: rgba(255, 255, 255, .16);
+    --note-co-title: #e5e7eb;
+    --note-co-blue: #60a5fa;
+    --note-co-blue-ink: #93c5fd;
+    --note-co-green: #4ade80;
+    --note-co-green-ink: #86efac;
+    --note-co-orange: #fb923c;
+    --note-co-orange-ink: #fdba74;
+    --note-co-amber: #fbbf24;
+    --note-co-amber-ink: #fcd34d;
+    --note-co-purple: #a78bfa;
+    --note-co-purple-ink: #c4b5fd;
+    --note-co-red: #f87171;
+    --note-co-red-ink: #fca5a5;
+    --note-co-gray: #9ca3af;
+    --note-co-gray-ink: #d1d5db;
+  }
+  html[data-theme="dark"] .pdfdesk-co--theorem,
+  html[data-theme="dark"] .pdfdesk-co--lemma,
+  html[data-theme="dark"] .pdfdesk-co--corollary,
+  html[data-theme="dark"] .pdfdesk-co--proposition,
+  html[data-theme="dark"] .pdfdesk-co--axiom,
+  html[data-theme="dark"] .pdfdesk-co--exercise {
+    border-left-color: var(--note-co-blue);
+    background: color-mix(in srgb, var(--note-co-blue) 14%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--theorem > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--lemma > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--corollary > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--proposition > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--axiom > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--exercise > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--formula > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--chapter > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--proof > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--stmt > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--solution > .pdfdesk-co-title {
+    color: var(--note-co-blue-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--formula {
+    border-color: var(--note-co-blue);
+    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--chapter {
+    border-top-color: var(--note-co-blue);
+    border-bottom-color: var(--note-co-blue);
+    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--answer {
+    border-left-color: var(--note-co-green);
+    background: color-mix(in srgb, var(--note-co-green) 12%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--answer > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--example > .pdfdesk-co-title {
+    color: var(--note-co-green-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--scene {
+    border-left-color: var(--note-co-orange);
+    background: color-mix(in srgb, var(--note-co-orange) 14%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--scene > .pdfdesk-co-title {
+    color: var(--note-co-orange-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--note,
+  html[data-theme="dark"] .pdfdesk-co--hint,
+  html[data-theme="dark"] .pdfdesk-co--gap {
+    border-left-color: var(--note-co-amber);
+    background: color-mix(in srgb, var(--note-co-amber) 12%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--note > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--hint > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--gap > .pdfdesk-co-title {
+    color: var(--note-co-amber-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--question {
+    border-left-color: var(--note-co-purple);
+    background: color-mix(in srgb, var(--note-co-purple) 12%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--question > .pdfdesk-co-title {
+    color: var(--note-co-purple-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--important {
+    border-left-color: var(--note-co-red);
+    background: color-mix(in srgb, var(--note-co-red) 12%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--important > .pdfdesk-co-title {
+    color: var(--note-co-red-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--definition {
+    border-left-color: var(--note-co-gray);
+    background: color-mix(in srgb, var(--note-co-gray) 8%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--definition > .pdfdesk-co-title {
+    color: var(--note-co-gray-ink);
+  }
+  html[data-theme="dark"] .pdfdesk-co--remark,
+  html[data-theme="dark"] .pdfdesk-co--aside,
+  html[data-theme="dark"] .pdfdesk-co--unknown {
+    border-left-color: var(--note-co-gray);
+    background: color-mix(in srgb, var(--note-co-gray) 6%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--source {
+    border-left-color: var(--note-co-gray);
+  }
+  html[data-theme="dark"] .pdfdesk-ex--stem {
+    border-left-color: var(--note-co-blue);
+    background: color-mix(in srgb, var(--note-co-blue) 8%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-ex--sol > .pdfdesk-ex-title {
+    color: var(--note-co-blue-ink);
+  }
 }`
 
 /**
@@ -1784,11 +2245,19 @@ ${scripts}</body>
  * before it plus `data-pdfdesk-address`. Missing, out-of-range and invalid
  * entries are dropped one at a time; without the option the body is unchanged.
  *
+ * `tocEntries` replaces the heading-built TOC with a caller's explicit list
+ * (`{ level, label, anchor }`, from `note-projection.js`). The same
+ * `<details class="pdfdesk-toc">` structure is kept, nesting by `level`, but
+ * only entries whose anchor the render actually produced are listed (a heading
+ * slug or a rendered `addr-…` card id), and labels are escaped text. Without
+ * the option the TOC is built from the headings exactly as before.
+ *
  * The fragment never carries a script: the fixed print helper and the optional
  * iframe bridge belong to the complete document (`renderMarkdownHtml`).
  * @param {string} markdown - the artifact's text.
  * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean }>,
- *   headingAnchors?: Array<{ headingIndex: number, address: string }> }} [options] - image base directory, note-card anchors and exercise heading anchors.
+ *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
+ *   tocEntries?: Array<{ level: number, label: string, anchor: string }> }} [options] - image base directory, note-card anchors, exercise heading anchors and an explicit TOC.
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }> }>} rendered fragment and its anchors.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
@@ -1806,7 +2275,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
     },
   }
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  const prepared = prepareTableMath(prepareCalloutSource(source))
+  const prepared = prepareTableMath(prepareCalloutSource(normalizeMathDelimiters(source)))
   const tokens = md.parse(prepared, env)
   // A heading index is a position among the `##` lines the writer counted; map
   // it onto the parsed headings before rendering, so a token without a sidecar
@@ -1820,7 +2289,12 @@ export async function renderMarkdownFragment(markdown, options = {}) {
   env.pdfdesk.calloutAnchors = countTopLevelCallouts(tokens) === projected.length ? projected : []
   await preloadImages(tokens, env.pdfdesk)
   const rendered = md.renderer.render(tokens, md.options, env)
-  const toc = buildToc(env.pdfdesk.headings, md, env)
+  // An explicit list is the note projection's answer; a plain page (every
+  // artifact) still lists its own headings. Either way the TOC is built after
+  // rendering, so the anchors it may point at already exist.
+  const toc = Array.isArray(options.tocEntries)
+    ? buildTocFromEntries(options.tocEntries, env.pdfdesk.headings, env.pdfdesk.addressAnchors)
+    : buildToc(env.pdfdesk.headings, md, env)
   // Self links are judged against the final heading list, and the TOC goes in
   // front before that pass: the TOC's own anchors point at those very ids, and
   // a link inside a heading title cannot slip through the TOC re-render either.
@@ -1846,7 +2320,8 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
  *   callouts?: Array<{ address: string, anchorId: boolean }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
- *   bridge?: boolean }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors and whether to ship the fixed iframe bridge.
+ *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
+ *   bridge?: boolean }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, an explicit TOC and whether to ship the fixed iframe bridge.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -1855,6 +2330,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
     callouts: options.callouts,
     headingAnchors: options.headingAnchors,
+    tocEntries: options.tocEntries,
   })
   const hasMath = fragment.body.includes('class="katex')
   const mathCss = hasMath

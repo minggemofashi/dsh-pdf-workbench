@@ -2808,6 +2808,26 @@
 - 风险：反馈正文会进 stdout（可能含个人信息/教材原文/路径），`--no-feedback` 可关闭；反馈目录不进备份；只扫顶层；`at` 缺省用 mtime；超长正文以文件为准。
 - **CHANGELOG 草稿**：无用户可见变化（开发用离线分析器新增开发期反馈读取）。
 
+## T-20261211-49 · 笔记生成/渲染：公式契约、类型识别、TOC、深色、重生成
+
+- 用户可感知：新生成的笔记公式用 `$…$`/`$$…$$` 真正渲染；引理/推论/命题/习题不再统一显示「定理：…」双重前缀；笔记目录从「只有节」扩展为「节 + 参考型卡片（定义/定理/引理/推论/命题/公式/例子/题干）」，最多 200 条；笔记 HTML 可跟随 DSH 深色主题；「重新生成本章笔记」会替换旧导读块（答疑/习题/剪枝保留）。旧笔记需要重新生成一次才会应用新公式契约。
+- 入口：`src/host/note-task.js`（prompt 公式契约、地址索引 `kind`、`replace` 合并）；`src/host/routes/notes.js`（`replace` 透传、`tocEntries` 透传）；`src/host/note-projection.js`（类型细分、TOC entries、source-known anchor）；`src/host/html-render.js`（`normalizeMathDelimiters`、typed callout 去重、显式 TOC、深色 CSS 变量与 `@media screen` 块）；`src/host/routes/artifacts.js`（`HTML_RENDERER_VERSION=5`）。
+- 原因：boss 手测 c07 笔记：目录只有 1 节、公式 0 个（卡片里无 `$`）、引理/推论被标成定理；另反馈习题 HTML 的 `\[…\]` display 公式未渲染。
+- 契约：`POST /pdfdesk/note-task` 的 `kind:'generate'` 新增可选 `replace:true`（默认旧行为）；`note-html`/`note-preview` 内部新增 `tocEntries` 参数（不新增路由/响应字段）；TOC 上限 200；`HTML_RENDERER_VERSION` 5（旧 artifact HTML 首次打开重渲）；无新 locale/存储键/schema。
+- 验证：`note-task` **100**、`note-projection` **136**、`note-html` **57**、`html-render` **186**、`note-preview` **39**、`artifact-html` **70**、`note-task-client` 141；arch 零 diff（120/1596/1594/50/99）；全套 **116/116**。
+- 风险：旧笔记不自动替换（需重新生成；`replace` 已在客户端入口带 `true`）；TOC 200 条打印可能过长；深色对比度未真机；KaTeX 字体在笔记 `srcDoc` 继承外壳 CSP 仍可能被拦（真机再定）；artifact HTML 深色本片未做、仍浅色；`HTML_RENDERER_VERSION` 5 会让旧缓存页首次重渲。
+- **CHANGELOG 草稿**：笔记的公式、目录和类型标记都重做了——新笔记公式真正排版，目录可列定理/习题等条目，引理/推论/习题不再被标成“定理”，并支持深色主题；已有笔记点“重新生成”即可更新。
+
+## T-20261211-50 · 分栏笔记入口、工具栏快速恢复、笔记深色注入
+
+- 用户可感知：分栏 `＋` 菜单的「笔记」仍在**本栏**打开；分栏 PDF 工具条/笔记行的「生成本章笔记/查看笔记」回到**另一栏**；工具条隐藏时，浮动 `⋯` 旁多一个快速「显示工具条」按钮（不用先点菜单）；笔记页跟随 DSH 明暗主题。
+- 入口：`src/client/features/workspace/split.js`（notes 行回另一栏；`menuKey` 保留）；`src/client/features/reader/side.js` + `src/client/app/theme.js`（快速恢复按钮，复用 `sideShowToolbar`/`annotIcon`，无新 locale）；`src/client/shared/theme.js`（`readThemeDark`/`useThemeDark`/`withDocumentTheme`）；`src/client/features/notes/view.js`/`panel.js`（srcDoc 注入 `data-theme`，打印不注入）；`src/client/features/notes/task.js`（生成 body `replace:true`）。
+- 原因：boss 2026-12-11 20:3x 手测：`＋` 与 notes 行落点要分开；工具条隐藏后想一键恢复；笔记样式要跟 DSH 深色。
+- 契约：无新路由/locale/存储键/事件；`pdfdesk:workspace` 不变；`client.js` 重建。
+- 验证：`note-view` 92、`note-live-tab` 116、`notebook-tab` 89、`note-task-client` 141、`theme-scope` 10、`workspace-split` 244、`note-theme` 49、`client-build` 16；arch 零 diff；client.js **2148.9 KB**。
+- 风险：切主题会重载笔记 iframe 并丢滚动；artifact HTML 仍浅色；快速按钮未真机截图（窄 pane/深色几何待手测）；notes 行回另一栏后与 `＋` 的分工需真机确认。
+- **CHANGELOG 草稿**：分栏里从 `＋` 加的笔记留在本栏，从 PDF 工具条点“笔记/生成本章笔记”放到另一栏；工具条隐藏后 `⋯` 旁可一键恢复；笔记页支持深色主题。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
