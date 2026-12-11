@@ -686,6 +686,14 @@ ok('the pane add button is quiet, not dashed', (() => {
 ok('the pane add button follows the last tab instead of a spacer',
   /props\.pane\.tabs\.map\([\s\S]{0,1200}md-pane-add-wrap/u.test(stripText)
   && !/margin-left: auto/u.test(stripText), true)
+// T-20261211-01: a pane's tabs are reordered by dragging inside that pane,
+// through the same hook and tab block the 100% strip uses.
+ok('the pane strip reorders its own tabs through the shared drag hook',
+  /const drag = useTabDrag\(\{/u.test(stripText) && /h\(TabItem, \{/u.test(stripText)
+  && /onMove: \(from, to\) => props\.onMove\(props\.index, from, to\)/u.test(splitText), true)
+ok('the dragged tab and its drop line are styled for both strips',
+  /\.md-workspace-tab\[data-dragging='true'\]/u.test(themeText)
+  && /\.md-workspace-tab\[data-drop='before'\]::after/u.test(themeText), true)
 ok('the pane strip uses the same tab block at a smaller budget',
   /\.md-split-tabs \.md-workspace-tab \{ max-width: 180px; \}/u.test(themeText)
   && /\.md-split-tabs \.md-workspace-tab-label \{ max-width: 180px; \}/u.test(themeText)

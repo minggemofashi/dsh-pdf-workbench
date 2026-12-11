@@ -4,9 +4,9 @@
  *   node test/workspace-layout.test.mjs
  *
  * The layout rules are pure, so this runs in plain Node with a fake
- * `localStorage`: the schema/P0 §3.1 shape, the reducer's six actions, the
- * validation that turns bad stored JSON into the empty layout, and the one
- * writer that persists and notifies.
+ * `localStorage`: the schema/P0 §3.1 shape, the reducer's seven actions
+ * (including the tab drag's `moveTab`), the validation that turns bad stored
+ * JSON into the empty layout, and the one writer that persists and notifies.
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/workspace-layout
@@ -160,6 +160,73 @@ ok('closing the active last tab lights the previous one', closeLast.chapters[key
 ok('an unknown action is a no-op', reduceWorkspace(openNote, { type: 'explode', chapter: key }) === openNote, true)
 ok('an action without a chapter is a no-op', reduceWorkspace(openNote, { type: 'openTab', chapter: '', pane: 0, tab: { kind: 'reader' } }) === openNote, true)
 
+/* --------------------------------------------- moveTab (drag, T-1) -- */
+// T-20261211-01: dragging a tab reorders one pane. `to` is the index in the
+// list *after* the source was removed (the strip maps its drop slot to that),
+// and the active tab follows the content it pointed at.
+const idsOf = (layout, paneIndex = 0) => layout.chapters[key].panes[paneIndex].tabs.map(layoutTabId).join(',')
+const moveBase = reduceWorkspace(openNote, { type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: '导读.pdf' } })
+ok('the move fixture has three tabs and lights the new one',
+  idsOf(moveBase) === 'reader|,note|笔记.pdf,note|导读.pdf' && moveBase.chapters[key].panes[0].active === 2,
+  moveBase.chapters[key].panes[0])
+
+const movedToEnd = reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 0, to: 2 })
+ok('moveTab moves the first tab to the end',
+  idsOf(movedToEnd) === 'note|笔记.pdf,note|导读.pdf,reader|', idsOf(movedToEnd))
+ok('moving a tab from before the active one shifts the active index left',
+  movedToEnd.chapters[key].panes[0].active === 1, movedToEnd.chapters[key].panes[0].active)
+
+const movedToFront = reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 2, to: 0 })
+ok('moveTab moves the last tab to the front',
+  idsOf(movedToFront) === 'note|导读.pdf,reader|,note|笔记.pdf', idsOf(movedToFront))
+ok('moving the active tab carries the active index with it',
+  movedToFront.chapters[key].panes[0].active === 0, movedToFront.chapters[key].panes[0].active)
+
+const movedMiddle = reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 0, to: 1 })
+ok('a move that stops before the active tab keeps it',
+  idsOf(movedMiddle) === 'note|笔记.pdf,reader|,note|导读.pdf' && movedMiddle.chapters[key].panes[0].active === 2,
+  movedMiddle.chapters[key].panes[0])
+
+const activeFirst = reduceWorkspace(moveBase, { type: 'activateTab', chapter: key, pane: 0, index: 0 })
+const overActive = reduceWorkspace(activeFirst, { type: 'moveTab', chapter: key, pane: 0, from: 2, to: 0 })
+ok('moving a tab from after the active one shifts the active index right',
+  idsOf(overActive) === 'note|导读.pdf,reader|,note|笔记.pdf' && overActive.chapters[key].panes[0].active === 1,
+  overActive.chapters[key].panes[0])
+
+ok('from === to is a no-op and returns the same layout',
+  reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 1, to: 1 }) === moveBase, true)
+ok('a move out of range is a no-op',
+  reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 3, to: 0 }) === moveBase
+  && reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 0, to: 3 }) === moveBase
+  && reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: -1, to: 1 }) === moveBase, true)
+ok('a non-integer move is a no-op',
+  reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 0.5, to: 1 }) === moveBase
+  && reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 0, from: 0, to: '1' }) === moveBase, true)
+const oneTab = reduceWorkspace(openNote, { type: 'closeTab', chapter: key, pane: 0, index: 1 })
+ok('a pane with one tab cannot be reordered',
+  reduceWorkspace(oneTab, { type: 'moveTab', chapter: key, pane: 0, from: 0, to: 0 }) === oneTab
+  && reduceWorkspace(oneTab, { type: 'moveTab', chapter: key, pane: 0, from: 0, to: 1 }) === oneTab, true)
+ok('a move without a chapter key is a no-op',
+  reduceWorkspace(moveBase, { type: 'moveTab', chapter: '', pane: 0, from: 0, to: 1 }) === moveBase, true)
+// A pane outside 0/1 is refused rather than normalised: only the two strips
+// emit this action. A chapter that is actually missing the pane is a no-op too.
+ok('a pane outside 0/1 is a no-op',
+  reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: 2, from: 0, to: 1 }) === moveBase
+  && reduceWorkspace(moveBase, { type: 'moveTab', chapter: key, pane: -1, from: 0, to: 1 }) === moveBase, true)
+const shortPanes = {
+  ...moveBase,
+  chapters: { [key]: { ...moveBase.chapters[key], panes: [moveBase.chapters[key].panes[0]] } },
+}
+ok('a pane the chapter does not have is a no-op',
+  reduceWorkspace(shortPanes, { type: 'moveTab', chapter: key, pane: 1, from: 0, to: 1 }) === shortPanes, true)
+
+const rightTwo = reduceWorkspace(empty, { type: 'openTab', chapter: key, pane: 1, tab: { kind: 'note', name: 'a.pdf' } })
+const rightThree = reduceWorkspace(rightTwo, { type: 'openTab', chapter: key, pane: 1, tab: { kind: 'note', name: 'b.pdf' } })
+const rightMoved = reduceWorkspace(rightThree, { type: 'moveTab', chapter: key, pane: 1, from: 1, to: 0 })
+ok('moveTab reorders the right pane too',
+  idsOf(rightMoved, 1) === 'note|b.pdf,note|a.pdf' && idsOf(rightMoved, 0) === 'reader|',
+  [idsOf(rightMoved, 1), idsOf(rightMoved, 0)])
+
 /* ---------------------------------------------------- blank tab actions -- */
 const blankPreset = blankTabActions(split.chapters[key], key)
 ok('the blank preset opens the sheet in the right pane',
@@ -305,6 +372,13 @@ ok('a subscriber can unsubscribe', (() => {
 ok('a no-op dispatch does not notify', (() => {
   dispatchWorkspace({ type: 'openTab', chapter: key, pane: 0, tab: { kind: 'note', name: 'b.pdf' } })
   return notifications.length === 1
+})(), notifications.length)
+ok('a from === to moveTab neither writes nor notifies', (() => {
+  const layoutBefore = getWorkspace()
+  const stored = truthy.store.get(WORKSPACE_LAYOUT_KEY)
+  dispatchWorkspace({ type: 'moveTab', chapter: key, pane: 0, from: 1, to: 1 })
+  return getWorkspace() === layoutBefore && truthy.store.get(WORKSPACE_LAYOUT_KEY) === stored
+    && notifications.length === 1
 })(), notifications.length)
 ok('getWorkspace reflects the last dispatch', getWorkspace().chapters[key].panes[0].tabs.length === 3, getWorkspace().chapters[key].panes[0].tabs.length)
 resetWorkspace()

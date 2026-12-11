@@ -11,6 +11,7 @@
  */
 
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
+import { TabItem, useTabDrag } from './tab-drag.js'
 import { annotIcon } from '../reader/icons.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
@@ -128,6 +129,13 @@ import { createPortal } from 'react-dom'
         .map((tab, index) => ({ tab, index }))
         .filter(entry => showable(entry.tab))
       const shownActive = pane.tabs[pane.active] === undefined || !showable(pane.tabs[pane.active]) ? -1 : pane.active
+      // Reorder the shown tabs by dragging (T-20261211-01): the drop is one
+      // `moveTab` on release, and a click the drag leaves behind is swallowed.
+      const drag = useTabDrag({
+        items: shown,
+        enabled: shown.length > 1,
+        onMove: (from, to) => dispatchWorkspace({ type: 'moveTab', chapter: key, pane: paneIndex, from, to }),
+      })
       // Rebuild the callbacks when the chapter or the open document changes,
       // not on every render: the strip is a child of the scrolling reader.
       const identity = `${props.bookId}|${props.code}|${props.title}|${props.bookTitle}`
@@ -175,27 +183,23 @@ import { createPortal } from 'react-dom'
         props.onOpen(target)
       }, [identity, key, pane, paneIndex])
       if (shown.length === 0) return null
-      return h('div', { className: 'md-workspace-tabs', role: 'tablist', 'aria-label': format('workspaceTabs') },
-        shown.map(({ tab, index }) => {
+      return h('div', { ...drag.rootProps, className: 'md-workspace-tabs', role: 'tablist', 'aria-label': format('workspaceTabs') },
+        shown.map(({ tab, index }, position) => {
           const label = tabLabel(tab, props.title)
           const active = index === shownActive
-          return h('div', { key: layoutTabId(tab), className: 'md-workspace-tab', 'data-on': active ? 'true' : 'false' },
-            h('button', {
-              type: 'button',
-              role: 'tab',
-              className: 'md-workspace-tab-label',
-              title: label,
-              'aria-selected': active ? 'true' : 'false',
-              'data-on': active ? 'true' : 'false',
-              onClick: () => activate(index),
-            }, label),
-            h('button', {
-              type: 'button',
-              className: 'md-workspace-tab-close',
-              title: format('workspaceTabClose'),
-              'aria-label': `${format('workspaceTabClose')}：${label}`,
-              onClick: event => close(event, index),
-            }, '×'))
+          return h(TabItem, {
+            key: layoutTabId(tab),
+            label,
+            index,
+            active,
+            dragging: drag.draggingIndex === index,
+            drop: drag.dropAt(position),
+            onActivate: () => {
+              if (drag.consumeClick()) return
+              activate(index)
+            },
+            onClose: event => close(event, index),
+          })
         }))
     }
 

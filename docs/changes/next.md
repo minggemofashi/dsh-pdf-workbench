@@ -2255,6 +2255,43 @@
 - 回退：本片未提交，由 lead 复核后整体 commit；回退时 `git revert` 该 commit 并重建 `client.js`（或 `git checkout -- client.js` 后重跑 build），locale 7 键与快照随之回退；无数据/存储迁移、无 Host 逻辑改动（Host 字段来自 `c85be62`，回退 C3 模块才需要另做）。
 - **CHANGELOG 草稿**：聊天面板新增一条状态行（本轮步数/生成速度、总 token/缓存命中、上下文占用环形）和「选择会话」总面板（按章节与模式浏览、搜索、跨章切换）；切换会话时会同时打开对应章节的 PDF，不再被自动回退打回。
 
+## T-20261211-01 · 标签页拖动排序（同 pane 内）
+
+- 用户可感知：100% 阅读器顶部标签条与分栏任一 pane 的标签条，都可以按住标签拖动重排；拖动块半透明、目标边出现 2px 落点竖线，松手后顺序写入本地工作区，刷新/重开章节后保持。跨 pane 不搬 tab（仍用「视图」半区放置），拖到条外取消。
+- 入口：
+  - `src/client/features/workspace/tab-drag.js`（新增，325 行）：纯函数 `dropSlotAt(rects, clientX)` / `tabMoveTarget(shown, slot, from)`；共享 hook `useTabDrag({ items, onMove, enabled })`（返回 `rootProps` / `draggingIndex` / `dropAt` / `consumeClick`）；共享 tab 块 `TabItem`。两处标签条共用同一套逻辑与 DOM 标记（`data-tab-index` / `data-dragging` / `data-drop`）。
+  - `src/client/features/workspace/layout.js`：`reduceChapter` 新增 `moveTab` action（`{ type: 'moveTab', chapter, pane, from, to }`），纯函数，无变化返回同一 chapter；`to` 是移除源之后数组里的目标下标。
+  - `src/client/features/workspace/tabs.js`：`WorkspaceTabs` 改用 `useTabDrag` + `TabItem`，`onMove` 调 `dispatchWorkspace({ type: 'moveTab', chapter: key, pane: paneIndex, from, to })`；`items` 用过滤后的 `shown`，隐藏 tab 不参与槽位。
+  - `src/client/features/workspace/split.js`：`PaneTabStrip` 用同一 hook/组件；`SplitWorkspace` 新增 `move` useCallback，**对称**传给两个 `SplitPane`；`SplitPane` 把 `onMove` 透传给 `PaneTabStrip`。
+  - `src/client/app/theme.js`：只追加 4 条规则（`[data-dragging]` 半透明、`[data-drop="before"]` / `[data-drop="after"]` 的 `::after` 2px 竖线）；既有 `.md-workspace-tab` 规则未动。
+  - 测试：`test/workspace-layout.test.mjs`（+16 条，112）、`test/workspace-split.test.mjs`（+2 条，186）、新增 `test/workspace-tab-drag.test.mjs`（149 行，40 条）。
+- 原因：标签条此前只有「点击激活 / × 关闭」，多文档（本章 PDF、产物、译本、白纸、聊天）的顺序完全由打开顺序决定；用户要按自己的阅读习惯排列，且顺序必须跟工作区一起记住，不能新增存储域。
+- 行为：
+  - 指针在标签块上按下 → 移动 ≥4px 才进入拖动（单击、`×`、两个 `＋` 都保持原行为）；拖动中窗口级 `pointermove` 用 `[data-tab-index]` 的矩形中点算插入槽位，槽位变化才 setState；拖动激活时 `setPointerCapture` 到标签条根，松手/取消/卸载都清理监听、指针捕获与 `body.userSelect`/`cursor`。
+  - 松手才 dispatch 一次 `moveTab`；拖动过程不写盘、不 notify。落点指示：被拖块 `data-dragging="true"` 半透明，目标标签在插入侧 `data-drop` 画 2px 竖线（`::after`，`pointer-events: none`，颜色 `var(--pdf-accent, var(--dsw-static-blue-600))`）。
+  - 只支持同一 pane 内重排：两个 pane 各拖各的，跨 pane 仍走「视图」半区放置（未改）；拖出条外 / 槽位正好是自身两侧 = 取消，不写盘。
+  - 隐藏 tab（100% 条不显示 `blank`/`chat`）：末尾槽位 = 最后一个 shown 项的存储下标 + 1，向前移动再减 1（`to = 插入位-1`）；不拿 `tabs.length` 当末尾。隐藏 tab 与可见 tab 的相对顺序由同一次 move 决定，隐藏 tab 之间互不换位。
+  - active 跟随内容：被拖的是 active → `active = to`；从 active 前移到 active 后 → `active-1`；从 active 后移到 active 前 → `active+1`；否则不变。
+  - 拖动结束的那一次 click 被吞（`suppressClickRef` + `window.setTimeout(…, 0)`，抄 shelf），不会误激活；`pointerdown` 命中 `×`/`＋`/标签条根外直接放弃，且不 `stopPropagation`，不破坏 `TabAddMenu` / `PaneAddMenu` 的全局关闭逻辑。
+- 契约：
+  - **schema 不变**：`pdfdesk:workspace` 仍是 `version: 1`，不新增 `order` 字段，顺序即 `panes[i].tabs` 数组顺序；无数据迁移、无旧数据兼容问题。
+  - **无新 locale 键、无新存储键、无新路由/端点**：`arch-snapshot` 零 diff（routes=114 / source=modules / prefix=2 / zh=1516 / en=1514 / localStorage=50 / endpoints=97）。
+  - `moveTab` 是 reducer 内部 action，不新增公开包接口；新 prop `onMove` 只在 split 内部，两个 `SplitPane` 实例对称传入（`workspace-pane-chapters` 的既有计数断言未放宽）。
+  - `tab-drag.js` 不 import `tabs.js`/`split.js`（import 图无环），模块顶层不碰 `document`/`window`（`panes-render` 的假 React 通过）。
+- 验证（仓库根目录，实跑）：
+  - `node scripts\build-client.mjs --out client.js` → 0，**1,988,478 B（1941.9 KB）**（HEAD `d957dca` 1,976,712 B，+11,766 B）；`node --check client.js` → 0；`node --check index.js` → 0。
+  - `node test\workspace-layout.test.mjs` → 0（**112**）；`node test\workspace-tab-drag.test.mjs` → 0（**40**）；`node test\workspace-split.test.mjs` → 0（**186**）；`node test\workspace-chapters.test.mjs` → 0（**50**）；`node test\workspace-pane-chapters.test.mjs` → 0（**59**）；`node test\panes-render.test.mjs` → 0（PANES RENDER OK）；`node test\client-modules.test.mjs` → 0（9）；`node test\imports.test.mjs` → 0（IMPORT GRAPH OK）；`node test\hook-bindings.test.mjs` → 0（33）；`node test\theme-scope.test.mjs` → 0（7）；`node test\client-build.test.mjs` → 0（16）。
+  - `node scripts\arch-snapshot.mjs` → 0（`snapshot ok (routes=114 source=modules prefix=2 zh=1516 en=1514 localStorage=50 endpoints=97)`）；`node scripts\check-routes.mjs` → 0（21 files / 36 context names）。
+  - 全套 `test/*.test.mjs` **86 个**：**85 个 exit 0** + 唯一既有红 `prefix-confirm.test.mjs`（`the client forwards the token total to the modal`）；HEAD `d957dca` 的 `src/client/features/sessions/create.js` 就缺 `usage: branchInfo.usage ?? null`，与 T-20261210-37 记录的基线红一致，本片未改该文件。
+- 风险 / 未覆盖：
+  - **未真机、未截图**（按指令不重启 DSH、不发版）。重启后重点手测：① 100% 条拖 2–3 个 tab，落点正确且刷新后顺序仍在；② 分栏左右 pane 各自拖动互不串；③ 拖动后松手不误激活，`×`/`＋` 单击仍正常；④ 拖出条外 / 切窗口后状态复位；⑤ 含隐藏 tab（白纸/聊天）的章：100% 条拖动后切分栏，顺序与存储一致。
+  - **触屏/手写笔未验证**：只按鼠标口径做了 4px 阈值与 pointer capture；标签条本身仍可横向滚动，触屏长标签条上可能同时触发滚动，需真机看。
+  - 拖动中不自动横向滚动长标签条（超出可视宽度时拖到边缘不会自动滚）；可先滚动再拖。
+  - 隐藏 tab 的绝对存储下标可能随一次 move 平移（被拖 tab 跨过隐藏项时），但其相对可见顺序不变，未单测隐藏项绝对下标。
+  - `moveTab` 对 `pane` 越界（非 0/1）直接 no-op，与其它 6 个 action 的「归一到左 pane」口径不同（按本片需求；只有两处标签条会发这个 action）。
+- 回退：本片未提交，由 lead 复核后整体 commit；回退 `git revert` 该 commit 并重建 `client.js`（或 `git checkout -- client.js` 后重跑 build）。schema 未变，无数据/存储迁移需要回退。
+- **CHANGELOG 草稿**：标签页支持拖动排序——在 100% 阅读器顶部标签条或分栏任一窗格的标签条上按住拖动，即可在同一窗格内重新排列；拖动时有半透明拖动块与 2px 落点竖线，松手即写入本地工作区，刷新后顺序保持。跨窗格放置仍用「视图」按钮，拖到标签条外即取消。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

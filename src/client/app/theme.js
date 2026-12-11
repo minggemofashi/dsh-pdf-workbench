@@ -912,6 +912,14 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-workspace-tab-close:focus-visible { opacity: 1; }
 .md-workspace-tab-close:hover,
 .md-workspace-tab-close:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+/* Reordering a tab (T-20261211-01): the block being dragged drops its contrast,
+   and the edge it would snap to paints a 2px line. The line is a ::after on the
+   tab itself, so a drop costs no extra node and no layout shift. */
+.md-workspace-tab[data-dragging='true'] { opacity: .55; }
+.md-workspace-tab[data-drop='before']::after,
+.md-workspace-tab[data-drop='after']::after { content: ''; position: absolute; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--pdf-accent, var(--dsw-static-blue-600)); pointer-events: none; }
+.md-workspace-tab[data-drop='before']::after { left: -3px; }
+.md-workspace-tab[data-drop='after']::after { right: -3px; }
 .md-workspace-add-wrap { display: inline-flex; flex: 0 0 auto; }
 /* The 100% add menu is portaled under its button (the strip scrolls). */
 .md-workspace-add-menu { z-index: 61; }

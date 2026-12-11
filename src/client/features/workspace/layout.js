@@ -524,8 +524,8 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      *
      * Actions: `setLayout` (chapter `layout`), `setRatio` (chapter `ratio`),
      * `openTab` (`pane`, `tab`), `closeTab` (`pane`, `index`), `activateTab`
-     * (`pane`, `index`) and `focusPane` (`pane`). Every action names its
-     * `chapter`, the `book|code` key.
+     * (`pane`, `index`), `moveTab` (`pane`, `from`, `to`) and `focusPane`
+     * (`pane`). Every action names its `chapter`, the `book|code` key.
      * @param {object} layout - the layout.
      * @param {object} action - the action.
      * @returns {object} the next layout.
@@ -585,6 +585,32 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
         const tabs = [...target.tabs, tab]
         const panes = chapter.panes.map((item, position) => (position === pane ? { tabs, active: tabs.length - 1 } : item))
         return { ...chapter, focus: pane, panes }
+      }
+      if (action.type === 'moveTab') {
+        // Dragging a tab within its pane (T-20261211-01). `to` is the target
+        // index in the list *after* the source was removed, so the strip's
+        // drop slot maps directly. The active tab follows the content it
+        // pointed at, not the index it happened to have. Unlike the older
+        // actions, a `pane` outside 0/1 is refused instead of normalised: only
+        // the two strips ever emit this action.
+        if (action.pane !== 0 && action.pane !== 1) return chapter
+        const target = chapter.panes[pane]
+        if (target === undefined) return chapter
+        if (target.tabs.length < 2) return chapter
+        const from = Number.isInteger(action.from) ? action.from : -1
+        const to = Number.isInteger(action.to) ? action.to : -1
+        if (from < 0 || from >= target.tabs.length) return chapter
+        if (to < 0 || to >= target.tabs.length) return chapter
+        if (from === to) return chapter
+        const tabs = [...target.tabs]
+        const moved = tabs.splice(from, 1)[0]
+        tabs.splice(Math.min(Math.max(0, to), tabs.length), 0, moved)
+        let active = target.active
+        if (active === from) active = to
+        else if (from < active && to >= active) active -= 1
+        else if (from > active && to <= active) active += 1
+        const panes = chapter.panes.map((item, position) => (position === pane ? { tabs, active } : item))
+        return { ...chapter, panes }
       }
       if (action.type === 'closeTab') {
         const target = chapter.panes[pane]

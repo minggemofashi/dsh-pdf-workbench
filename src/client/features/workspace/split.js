@@ -40,6 +40,7 @@ import {
   tabChapterOf,
 } from './layout.js'
 import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
+import { TabItem, useTabDrag } from './tab-drag.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 
     /** The divider's width in CSS pixels; the body's grid and the drag share it. */
@@ -381,14 +382,26 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * One pane's tab strip: the chapter's tabs for this pane, with the lit one,
      * `×` on each and the `＋` that opens the add menu. Starting the chat is a
      * row in that menu (boss 2026-12-10 19:0x), not a button on the strip.
+     * Tabs are reordered by dragging within this strip (T-20261211-01), through
+     * the same hook and tab block the 100% strip uses.
      * @param {{
      *   pane: object, focus: boolean, title: string,
-     *   onActivate: Function, onClose: Function, onAdd: Function, addOpen: boolean,
+     *   onActivate: Function, onClose: Function, onMove: Function,
+     *   onAdd: Function, addOpen: boolean,
      * }} props - the pane and its verbs.
      * @returns {import('react').ReactElement} the strip.
      */
     function PaneTabStrip(props) {
+      const paneTabs = props.pane.tabs
+      const items = paneTabs.map((tab, index) => ({ tab, index }))
+      const move = typeof props.onMove === 'function' ? props.onMove : null
+      const drag = useTabDrag({
+        items,
+        enabled: move !== null && items.length > 1,
+        onMove: move === null ? null : (from, to) => move(props.index, from, to),
+      })
       return h('div', {
+        ...drag.rootProps,
         className: 'md-split-tabs',
         role: 'tablist',
         'aria-label': format('workspaceTabs'),
@@ -397,26 +410,22 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         props.pane.tabs.map((tab, index) => {
           const label = tabLabel(tab, props.title)
           const active = index === props.pane.active
-          return h('div', { key: layoutTabId(tab), className: 'md-workspace-tab', 'data-on': active ? 'true' : 'false' },
-            h('button', {
-              type: 'button',
-              role: 'tab',
-              className: 'md-workspace-tab-label',
-              title: label,
-              'aria-selected': active ? 'true' : 'false',
-              'data-on': active ? 'true' : 'false',
-              onClick: () => props.onActivate(index),
-            }, label),
-            h('button', {
-              type: 'button',
-              className: 'md-workspace-tab-close',
-              title: format('workspaceTabClose'),
-              'aria-label': `${format('workspaceTabClose')}：${label}`,
-              onClick: event => {
-                event.stopPropagation()
-                props.onClose(index)
-              },
-            }, '×'))
+          return h(TabItem, {
+            key: layoutTabId(tab),
+            label,
+            index,
+            active,
+            dragging: drag.draggingIndex === index,
+            drop: drag.dropAt(index),
+            onActivate: () => {
+              if (drag.consumeClick()) return
+              props.onActivate(index)
+            },
+            onClose: event => {
+              event.stopPropagation()
+              props.onClose(index)
+            },
+          })
         }),
         h('span', { className: 'md-pane-add-wrap' },
           h('button', {
@@ -436,7 +445,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   chapter: object, index: number, bookId: string, code: string, title: string,
      *   products: Array<object>, chapters: Array<object>, addOpen: boolean, bookTitle: string,
      *   pageOf: Function, onPageChange: Function,
-     *   onFocus: Function, onActivate: Function, onClose: Function,
+     *   onFocus: Function, onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
      *   onOpenTranslated: Function, onOpenBilingual: Function,
      *   onOpenChapter: Function, openChapters: Array<object>, productsFor: Function,
@@ -491,6 +500,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           title: props.title,
           onActivate: index => props.onActivate(props.index, index),
           onClose: index => props.onClose(props.index, index),
+          onMove: (from, to) => props.onMove(props.index, from, to),
           onAdd: () => props.onAdd(props.index),
           addOpen: props.addOpen,
         }),
@@ -723,6 +733,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         dispatchWorkspace({ type: 'activateTab', chapter: key, pane: index, index: tabIndex })
       }, [key])
 
+      // Dragging a tab inside one pane (T-20261211-01): the drop is one
+      // `moveTab` on release, never a dispatch during the drag.
+      const move = useCallback((index, from, to) => {
+        dispatchWorkspace({ type: 'moveTab', chapter: key, pane: index, from, to })
+      }, [key])
+
       const close = useCallback((index, tabIndex) => {
         const pane = chapter.panes[index]
         const tab = pane === undefined ? undefined : pane.tabs[tabIndex]
@@ -912,6 +928,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onFocus: focus,
             onActivate: activate,
             onClose: close,
+            onMove: move,
             onAdd: index => setAddPane(current => (current === index ? -1 : index)),
             onOpenReader: openReader,
             onOpenBlank: openBlank,
@@ -961,6 +978,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onFocus: focus,
             onActivate: activate,
             onClose: close,
+            onMove: move,
             onAdd: index => setAddPane(current => (current === index ? -1 : index)),
             onOpenReader: openReader,
             onOpenBlank: openBlank,
