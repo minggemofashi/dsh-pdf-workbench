@@ -2480,6 +2480,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             bookId,
             code,
             zone: true,
+            // B2 (2026-12-11): a pane's entry opens the notebook tab and starts
+            // the job there; the right column (no tab strip) passes no opener
+            // and keeps the N2c panel and its controlled state.
+            onOpen: openNotebook,
             open: activeNotesPanel === 'task',
             onToggle: () => toggleNotesPanel('task'),
             onClose: closeNotesPanel,

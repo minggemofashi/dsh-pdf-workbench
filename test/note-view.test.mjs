@@ -28,6 +28,8 @@ import {
   forgetNoteHtml,
   noteHtmlKey,
   noteHtmlPath,
+  noteStageMode,
+  noteStageStatus,
 } from '../src/client/features/notes/view.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
@@ -258,6 +260,24 @@ ok('the tab stage carries its own view switch and print',
   stageHtml.includes('md-note-stage') && stageHtml.includes('>全程</button>')
   && stageHtml.includes('>精品</button>') && stageHtml.includes('>打印</button>'), stageHtml.slice(0, 600))
 ok('the tab stage has no close button of its own', !stageHtml.includes('md-note-view-panel'))
+// B2 (2026-12-11): the stage is also the generation surface; with no task it
+// keeps B1's saved page and always ends on the fixed action footer.
+ok('with no task the stage is the saved page',
+  noteStageMode(null) === 'saved' && noteStageStatus(null, null) === 'idle')
+ok('a stored task switches the stage to the live generation',
+  noteStageMode({ taskId: 't1' }) === 'task' && noteStageStatus({ taskId: '' }, null) === 'starting')
+ok('a failed start falls back to the saved page',
+  noteStageMode({ taskId: '', error: { key: 'noteErrorNoOcr' } }) === 'saved')
+ok('the stage footer offers the log and a fresh generation',
+  stageHtml.includes('md-note-stage-footer') && stageHtml.includes('查看日志')
+  && stageHtml.includes('生成本章笔记'), stageHtml.slice(-500))
+ok('the stage footer sits outside the scrolling body',
+  stageHtml.includes('md-note-stage-body')
+  && stageHtml.indexOf('md-note-stage-body') < stageHtml.indexOf('md-note-stage-footer')
+  && !stageHtml.slice(stageHtml.indexOf('md-note-stage-body'), stageHtml.indexOf('md-note-stage-footer'))
+    .includes('查看日志'), stageHtml.slice(-700))
+ok('the log toggle waits for a task id',
+  /<button[^>]*disabled=""[^>]*>查看日志<\/button>/u.test(stageHtml), stageHtml.slice(-500))
 const fillFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>', fill: true }))
 ok('a filling frame takes the height its stage leaves',
   fillFrameHtml.includes('height:auto') && fillFrameHtml.includes('flex:1 1 auto')
@@ -275,6 +295,11 @@ const subbarBlock = subbarStart < 0 ? '' : readerText.slice(subbarStart)
 
 ok('the adapter uses the raw request helper', viewText.includes('requestRaw'))
 ok('the adapter knows the note-html route', viewText.includes('note-html?'))
+ok('the stage renders the live generation from the task store',
+  viewText.includes('getNoteTask(bookId, code)') && viewText.includes('listNoteTask(taskId)')
+  && viewText.includes('postNotePreview(bookId, code, cards)'))
+ok('the stage reads the official page once the saved mode or the task is done',
+  /if \(!active \|\| mode !== 'saved'\)/u.test(viewText) && /if \(!active \|\| !done\)/u.test(viewText))
 ok('the view feature writes no localStorage', !viewCode.includes('localStorage'))
 ok('the view feature adds no stylesheet or theme change',
   !viewText.includes('app/theme') && !viewText.includes('theme.js') && !viewText.includes('document.createElement(\'style\')'))

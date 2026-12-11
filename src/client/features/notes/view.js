@@ -20,7 +20,22 @@ import { errorText, requestRaw } from '../../shared/api.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { noteTaskFailureText } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
+import {
+  forgetNoteTask,
+  listNoteTask,
+  noteLogText,
+  notePreviewBytes,
+  notePreviewDecision,
+  notePreviewKey,
+  noteTaskElapsed,
+  noteTaskError,
+  noteTaskNextDelay,
+  noteTaskStatus,
+  postNotePreview,
+} from './task.js'
+import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNoteTask } from './task-store.js'
 
     /** The two projections of one notebook, in display order. */
     const NOTE_VIEWS = Object.freeze(['full', 'polished'])
@@ -132,6 +147,85 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
       alignItems: 'center',
       gap: '8px',
       flexWrap: 'wrap',
+    }
+
+    /** Everything between the bar and the footer scrolls; the bands stay put. */
+    const STAGE_BODY_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '8px',
+      flex: '1 1 auto',
+      minHeight: 0,
+      overflowY: 'auto',
+      overflowX: 'hidden',
+    }
+
+    /** The task's state line, the one piece of primary text in the stage. */
+    const STAGE_STATUS_STYLE = {
+      margin: 0,
+      fontSize: '14px',
+      lineHeight: '1.6',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
+    }
+
+    /** Secondary lines (elapsed time, card count, preview hints). */
+    const STAGE_META_STYLE = {
+      margin: 0,
+      fontSize: '12px',
+      lineHeight: '1.6',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+    }
+
+    /** The error line keeps the danger colour and the retry button on one row. */
+    const STAGE_FAILURE_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      flexWrap: 'wrap',
+    }
+
+    /** Danger text without importing anything from the stylesheet. */
+    const STAGE_DANGER_STYLE = {
+      margin: 0,
+      color: 'var(--pdf-danger, var(--dsw-alias-state-error-primary))',
+    }
+
+    /** The read-only Host log, truncated by `noteLogText` (the N2c look). */
+    const STAGE_LOG_STYLE = {
+      margin: 0,
+      overflow: 'visible',
+      padding: '8px 12px',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontSize: '12px',
+      lineHeight: '1.5',
+      whiteSpace: 'pre-wrap',
+      wordBreak: 'break-word',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
+      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
+      borderRadius: '6px',
+    }
+
+    /** The log window sits above the footer and scrolls on its own (N2c). */
+    const STAGE_LOG_REGION_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '4px',
+      flex: '0 1 auto',
+      minHeight: 0,
+      maxHeight: '240px',
+      overflowY: 'auto',
+    }
+
+    /** The stage's footer is the one always-visible action row. */
+    const STAGE_FOOTER_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: '8px',
+      flex: '0 0 auto',
+      paddingTop: '8px',
+      borderTop: '1px solid var(--pdf-hairline, var(--dsw-alias-border-l2))',
     }
 
     /* ------------------------------------------------------------- the data -- */
@@ -297,6 +391,47 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
     }
 
     /**
+     * Which surface the stage shows: the saved page, or the live generation.
+     *
+     * A record with a task id means the tab follows that Host job. A record
+     * without one is the start still in flight (`task` mode: 「正在提交…」). A
+     * start that failed keeps its mapped error but no task id: the tab then
+     * shows the saved notes plus the error and a retry, so a chapter that is
+     * not ready yet never loses its already-written notes.
+     * @param {{ taskId?: string, error?: object|null }|null} record - the task-store record.
+     * @returns {'saved' | 'task'} the mode.
+     */
+    function noteStageMode(record) {
+      if (record === null || record === undefined || typeof record !== 'object') return 'saved'
+      const taskId = typeof record.taskId === 'string' ? record.taskId.trim() : ''
+      const failed = record.error !== null && record.error !== undefined
+      if (taskId === '' && failed) return 'saved'
+      return 'task'
+    }
+
+    /**
+     * The status line's state: `starting` until the first poll answers, then
+     * the adapter's normalized Host state; `idle` with no task to follow.
+     * @param {object|null} record - the task-store record.
+     * @param {object|null} task - the last polled task.
+     * @returns {'idle' | 'starting' | 'waiting' | 'running' | 'done' | 'failed'} the state.
+     */
+    function noteStageStatus(record, task) {
+      if (noteStageMode(record) !== 'task') return 'idle'
+      if (task === null || task === undefined) return 'starting'
+      return noteTaskStatus(task)
+    }
+
+    /** The copy for a paused live preview, by reason (the N2c panel's keys). */
+    function notePreviewPauseText(reason) {
+      if (reason === 'too-large') return format('notePreviewPausedSize')
+      if (reason === 'time-limit') return format('notePreviewPausedTime')
+      if (reason === 'preview-failed') return format('notePreviewPausedFailed')
+      if (reason === 'task-failed') return format('notePreviewPausedTask')
+      return format('notePreviewPaused')
+    }
+
+    /**
      * The floating note reader: view switch, the Host page, print and close.
      * `zone` is set by the side toolbar's notes row: the panel then uses the
      * full-width zone geometry.
@@ -419,15 +554,23 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
     }
 
     /**
-     * The saved notebook as a tab's content (B1, 2026-12-11): the two views,
-     * the Host page and its print shortcut — no close button, because the tab
-     * strip owns that.
+     * The chapter notebook as a tab's content (B1/B2, 2026-12-11): the two
+     * views, the Host page and its print shortcut — no close button, because
+     * the tab strip owns that.
      *
      * Both surfaces render this one component: the 100% reader column passes
      * `fill: false`, a split pane `fill: true`. It only mounts while the tab is
-     * lit, so opening the tab fetches the page and the `book|code|view` cache
-     * keeps a switch back free; the view buttons ask the Host for the other
-     * projection instead of re-rendering a second copy in the browser.
+     * lit.
+     *
+     * B2 (2026-12-11): the stage also *is* the generation surface. The entry
+     * button opens this tab and starts the task; `task-store.js` says which job
+     * the chapter owns, so the stage polls it, renders the accumulating cards
+     * through the existing throttled `note-preview` page, and finally reads the
+     * finished `note-html` projection (全程 / 精品, switchable at any time).
+     * With no task record it behaves exactly like B1 and shows the saved page.
+     * The footer (查看日志 / 生成本章笔记) is always on screen; the middle
+     * scrolls, so a long preview or log never pushes the actions away.
+     *
      * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean }} props - the chapter, the surface and whether it is the lit tab.
      * @returns {import('react').ReactElement} the stage.
      */
@@ -437,20 +580,96 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
       const fill = props.fill === true
       const active = props.active !== false
       const [view, setView] = useState('full')
+      const [record, setRecord] = useState(() => getNoteTask(bookId, code))
+      const [task, setTask] = useState(null)
+      const [pollFailure, setPollFailure] = useState(null)
+      const [clock, setClock] = useState(0)
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
+      const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
+      const [logOpen, setLogOpen] = useState(false)
+      const [log, setLog] = useState({ text: '', truncated: false, busy: false, failed: false })
       const [blocked, setBlocked] = useState('')
       const frame = useRef(null)
       const mounted = useRef(true)
+      // The live preview's own clock: first request, last request, last cards
+      // key, measured bytes and the one-way pause flag (the N2c panel's shape).
+      const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
+      const generation = useRef(0)
 
       useEffect(() => {
         mounted.current = true
         return () => { mounted.current = false }
       }, [])
 
-      // One projection at a time, exactly like the floating panel: a slow answer
-      // for the view the user left cannot replace the one now on screen.
+      // Elapsed time and the throttled preview both need a repaint even while
+      // the poll is waiting on the Host; one second is the poll cadence too.
       useEffect(() => {
-        if (!active) return undefined
+        const timer = setInterval(() => setClock(value => value + 1), 1000)
+        return () => clearInterval(timer)
+      }, [])
+
+      // The entry starts the task outside this component, so the store is the
+      // hand-over. A notification only says "something changed"; the stage
+      // re-reads its own chapter and ignores every other key.
+      useEffect(() => {
+        const key = noteTaskKey(bookId, code)
+        const sync = () => setRecord(getNoteTask(bookId, code))
+        sync()
+        return subscribeNoteTask(changed => {
+          if (changed === key) sync()
+        })
+      }, [bookId, code])
+
+      const mode = noteStageMode(record)
+      const taskId = record !== null && record !== undefined && typeof record.taskId === 'string' ? record.taskId : ''
+      const status = noteStageStatus(record, task)
+
+      // A different task starts a fresh poll and drops the previous job's cards,
+      // preview time limits and log. The generation token makes a late preview
+      // answer unable to paint over the new task.
+      useEffect(() => {
+        generation.current += 1
+        setTask(null)
+        setPollFailure(null)
+        setPreview({ html: '', loading: false, paused: false, reason: '' })
+        previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
+        setLogOpen(false)
+        setLog({ text: '', truncated: false, busy: false, failed: false })
+      }, [taskId])
+
+      // Poll the task the store handed over. Done and failed stop the loop; the
+      // cleanup is also the unmount path, so no timer or state write outlives
+      // the lit tab.
+      useEffect(() => {
+        if (taskId === '') return undefined
+        let cancelled = false
+        let timer = null
+        const poll = async () => {
+          if (cancelled) return
+          try {
+            const next = await listNoteTask(taskId)
+            if (cancelled || !mounted.current) return
+            setTask(next)
+            const delay = noteTaskNextDelay(next)
+            if (delay > 0) timer = setTimeout(() => { void poll() }, delay)
+          } catch (reason) {
+            if (cancelled || !mounted.current) return
+            setPollFailure(noteTaskError(reason))
+          }
+        }
+        void poll()
+        return () => {
+          cancelled = true
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [taskId])
+
+      // One projection at a time, exactly like the floating panel: a slow answer
+      // for the view the user left cannot replace the one now on screen. Only
+      // the saved mode reads note-html here; a running task owns the stage, and
+      // the finished one re-reads its page below.
+      useEffect(() => {
+        if (!active || mode !== 'saved') return undefined
         let cancelled = false
         setPage({ state: 'loading', html: '', error: '' })
         setBlocked('')
@@ -462,7 +681,119 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
           setPage({ state: 'failed', html: '', error: errorText(reason) })
         })
         return () => { cancelled = true }
-      }, [bookId, code, view, active])
+      }, [bookId, code, view, active, mode])
+
+      const done = mode === 'task' && status === 'done'
+
+      // The task just wrote the chapter's notebook: drop the page cached before
+      // it started and read the official projection again, in whichever view is
+      // showing. Switching 全程 / 精品 after done also lands here.
+      useEffect(() => {
+        if (!active || !done) return undefined
+        let cancelled = false
+        setPage({ state: 'loading', html: '', error: '' })
+        forgetNoteHtml(bookId, code)
+        void fetchNoteHtml(bookId, code, view).then(html => {
+          if (cancelled || !mounted.current) return
+          setPage({ state: 'ready', html, error: '' })
+        }, reason => {
+          if (cancelled || !mounted.current) return
+          setPage({ state: 'failed', html: '', error: errorText(reason) })
+        })
+        return () => { cancelled = true }
+      }, [bookId, code, view, active, done])
+
+      // The live preview: only new cards, at most once a second, until the 8 s
+      // window or the 200 KB cap says stop. The decision itself is pure and
+      // tested in `test/note-task-client.test.mjs`; this effect performs it.
+      useEffect(() => {
+        if (mode !== 'task' || task === null) return
+        const state = noteTaskStatus(task)
+        if (state !== 'waiting' && state !== 'running') return
+        const cards = Array.isArray(task.cards) ? task.cards : []
+        const clockState = previewClock.current
+        if (clockState.paused || clockState.inFlight) return
+        const now = Date.now()
+        const key = notePreviewKey(cards)
+        const bytes = notePreviewBytes(cards)
+        const decision = notePreviewDecision({
+          cards,
+          key,
+          lastKey: clockState.lastKey,
+          lastAt: clockState.lastAt,
+          startedAt: clockState.startedAt,
+          bytes,
+          now,
+          finished: false,
+        })
+        if (decision.action === 'stop') {
+          clockState.paused = true
+          setPreview(previous => ({ ...previous, paused: true, reason: decision.reason }))
+          return
+        }
+        if (decision.action !== 'request') return
+        clockState.inFlight = true
+        if (clockState.startedAt === 0) clockState.startedAt = now
+        setPreview(previous => ({ ...previous, loading: true }))
+        const token = generation.current
+        postNotePreview(bookId, code, cards).then(html => {
+          if (generation.current !== token) return
+          clockState.inFlight = false
+          if (!mounted.current) return
+          clockState.lastAt = Date.now()
+          clockState.lastKey = key
+          clockState.bytes = bytes
+          setPreview({ html, loading: false, paused: false, reason: '' })
+        }, () => {
+          if (generation.current !== token) return
+          clockState.inFlight = false
+          if (!mounted.current) return
+          clockState.paused = true
+          setPreview(previous => ({ ...previous, loading: false, paused: true, reason: 'preview-failed' }))
+        })
+      }, [task, bookId, code, clock, mode])
+
+      // The log is read on open and refreshed when the task's state changes, so
+      // a log opened while waiting does not stay stale once the task finishes.
+      useEffect(() => {
+        if (!logOpen || taskId === '') return undefined
+        let cancelled = false
+        setLog(previous => ({ ...previous, busy: true, failed: false }))
+        listNoteTask(taskId, { log: true }).then(full => {
+          if (cancelled || !mounted.current) return
+          const cut = noteLogText(full !== null && full !== undefined && typeof full === 'object' ? full.log : '')
+          setLog({ text: cut.text, truncated: cut.truncated, busy: false, failed: false })
+        }, () => {
+          if (cancelled || !mounted.current) return
+          setLog(previous => ({ ...previous, busy: false, failed: true }))
+        })
+        return () => { cancelled = true }
+      }, [logOpen, taskId, status])
+
+      const cards = task !== null && Array.isArray(task.cards) ? task.cards : []
+      const seconds = noteTaskElapsed(task, Date.now())
+      const taskFailure = pollFailure !== null
+        ? pollFailure
+        : (status === 'failed' ? noteTaskError(task === null || task === undefined ? null : task.error) : null)
+      const failure = mode === 'task'
+        ? taskFailure
+        : (record !== null && record !== undefined && record.error !== null && record.error !== undefined
+          ? record.error
+          : null)
+      const showMeta = mode === 'task' && taskFailure === null && (seconds > 0 || cards.length > 0)
+      const printable = page.state === 'ready' && (mode === 'saved' || done)
+      // Regeneration is a new POST: only after the current job settled (or when
+      // no task exists), never beside a running one.
+      const canRestart = mode === 'saved' || status === 'done' || status === 'failed'
+
+      let statusText = ''
+      if (mode === 'task') {
+        if (failure !== null || status === 'failed') statusText = format('noteFailed')
+        else if (status === 'done') statusText = format('noteDone')
+        else if (status === 'running') statusText = format('noteRunning')
+        else if (status === 'waiting') statusText = format('noteWaiting')
+        else statusText = format('noteStarting')
+      }
 
       // The panel's print path, kept here too: the tab has no other way to the
       // print dialog, and the Host page owns that dialog.
@@ -481,23 +812,65 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
         }
       }
 
+      // A finished task and the saved mode both show the Host's official page;
+      // a running one shows the accumulated cards instead.
       let content = null
-      if (page.state === 'loading') {
-        content = h('p', { className: 'md-shelf-sub', role: 'status' }, format('noteViewLoading'))
-      } else if (page.state === 'failed') {
-        content = h('p', { className: 'md-alert-text', role: 'alert' }, format('noteViewFailed', { message: page.error }))
-      } else {
+      if (mode === 'saved' || done) {
+        if (page.state === 'loading') {
+          content = h('p', { className: 'md-shelf-sub', role: 'status' }, format('noteViewLoading'))
+        } else if (page.state === 'failed') {
+          content = h('p', { className: 'md-alert-text', role: 'alert' }, format('noteViewFailed', { message: page.error }))
+        } else {
+          content = h(NoteViewFrame, {
+            html: page.html,
+            title: `${format('noteViewTitle')} · ${noteViewLabel(view)}`,
+            frameRef: frame,
+            fill,
+          })
+        }
+      } else if (preview.html !== '') {
         content = h(NoteViewFrame, {
-          html: page.html,
-          title: `${format('noteViewTitle')} · ${noteViewLabel(view)}`,
-          frameRef: frame,
+          html: preview.html,
+          title: format('notePreviewTitle'),
           fill,
         })
+      } else if (preview.paused) {
+        content = h('p', {
+          style: STAGE_META_STYLE,
+          role: 'status',
+          'data-note-preview': 'paused',
+        }, notePreviewPauseText(preview.reason))
+      } else if (preview.loading || cards.length > 0) {
+        content = h('p', { style: STAGE_META_STYLE, role: 'status' }, format('notePreviewLoading'))
+      }
+
+      const retry = () => {
+        // A retry must not join the old failed Host job: drop both the store
+        // record and the adapter's single-flight entry, then start again.
+        clearNoteTask(bookId, code)
+        forgetNoteTask(bookId, code)
+        setTask(null)
+        setPollFailure(null)
+        setPreview({ html: '', loading: false, paused: false, reason: '' })
+        previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
+        void startNoteTaskFor(bookId, code).catch(() => {})
+      }
+
+      const logNodes = () => {
+        if (log.busy) return [h('p', { key: 'log-busy', style: STAGE_META_STYLE }, format('noteLogLoading'))]
+        if (log.failed) return [h('p', { key: 'log-failed', style: STAGE_DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
+        if (log.text === '') return [h('p', { key: 'log-empty', style: STAGE_META_STYLE }, format('noteLogEmpty'))]
+        const nodes = [h('pre', { key: 'log-text', style: STAGE_LOG_STYLE }, log.text)]
+        if (log.truncated) {
+          nodes.push(h('p', { key: 'log-cut', style: STAGE_META_STYLE }, format('noteLogTruncated', { n: log.text.length })))
+        }
+        return nodes
       }
 
       return h('div', {
         className: 'md-note-stage',
         'data-note-view': view,
+        'data-note-task': mode === 'task' ? status : undefined,
         'data-fill': fill ? 'true' : undefined,
         style: fill ? STAGE_FILL_STYLE : STAGE_STYLE,
       },
@@ -519,11 +892,51 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-note-stage-print',
-            disabled: page.state !== 'ready',
+            disabled: !printable,
             onClick: print,
           }, format('printAction'))),
-        content,
-        blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked))
+        h('div', { className: 'md-note-stage-body', style: STAGE_BODY_STYLE },
+          mode === 'task'
+            ? h('div', { className: 'md-note-stage-status', style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+              h('p', { style: STAGE_STATUS_STYLE, role: 'status', 'aria-live': 'polite' }, statusText),
+              showMeta
+                ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px' } },
+                  seconds > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteElapsed', { s: seconds })) : null,
+                  cards.length > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteCards', { n: cards.length })) : null
+                )
+                : null)
+            : null,
+          failure !== null
+            ? h('div', { style: STAGE_FAILURE_STYLE },
+              h('p', { style: { ...STAGE_META_STYLE, ...STAGE_DANGER_STYLE }, role: 'alert' },
+                noteTaskFailureText(failure)),
+              h(KitButton, {
+                type: 'button', className: 'md-btn md-btn-small md-note-stage-retry',
+                onClick: retry,
+              }, format('noteRetry')))
+            : null,
+          content,
+          blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked)),
+        logOpen
+          ? h('div', {
+            className: 'md-note-task-log md-note-stage-log',
+            style: STAGE_LOG_REGION_STYLE,
+            'data-note-log': 'open',
+          }, ...logNodes())
+          : null,
+        h('div', { className: 'md-settings-actions md-note-stage-footer', style: STAGE_FOOTER_STYLE },
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-note-stage-log-toggle',
+            disabled: taskId === '',
+            'aria-expanded': logOpen ? 'true' : 'false',
+            onClick: () => setLogOpen(value => !value),
+          }, logOpen ? format('noteLogHide') : format('noteLog')),
+          h(KitButton, {
+            type: 'button', className: 'md-btn md-btn-small md-note-stage-generate',
+            disabled: !canRestart,
+            onClick: retry,
+          }, format('noteGenerate')))
+      )
     }
 
     /**
@@ -646,4 +1059,7 @@ export {
   forgetNoteHtml,
   noteHtmlKey,
   noteHtmlPath,
+  notePreviewPauseText,
+  noteStageMode,
+  noteStageStatus,
 }

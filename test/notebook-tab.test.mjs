@@ -456,7 +456,8 @@ ok('the tab entry drops a stale page before it opens',
 ok('the tab entry only renders the panel without an opener',
   /openTab === null && open\s*\n\s*\? h\(NoteViewPanel/u.test(viewText), true)
 ok('the stage asks for one projection at a time',
-  /fetchNoteHtml\(bookId, code, view\)/u.test(viewText) && /\[bookId, code, view, active\]/u.test(viewText), true)
+  /fetchNoteHtml\(bookId, code, view\)/u.test(viewText)
+  && /\[bookId, code, view, active, mode\]/u.test(viewText), true)
 ok('the notebook keeps the existing note-html route',
   /fetchNoteHtml\(bookId, code, view\)/u.test(viewText) && noteHtmlPath('book', 'c04', 'polished') === 'note-html?book=book&code=c04&view=polished',
   noteHtmlPath('book', 'c04', 'polished'))

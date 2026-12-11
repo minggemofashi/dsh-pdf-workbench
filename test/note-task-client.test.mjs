@@ -449,6 +449,32 @@ ok('a controlled task entry stays closed when told so',
   !controlledClosedHtml.includes('md-note-task-panel') && controlledClosedHtml.includes('aria-expanded="false"'),
   controlledClosedHtml.slice(0, 300))
 
+// B2 (2026-12-11): with a notebook-tab opener the entry opens/starts the tab
+// instead of mounting the panel — even when an old controlled `open` is passed.
+const tabEntryHtml = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', onOpen: () => {},
+}))
+ok('an opener turns the task entry into a tab action',
+  tabEntryHtml.includes('data-note-task-tab="true"') && !tabEntryHtml.includes('md-note-task-panel'),
+  tabEntryHtml.slice(0, 300))
+ok('the tab entry is not a dialog trigger',
+  !tabEntryHtml.includes('aria-haspopup') && !tabEntryHtml.includes('aria-expanded'), tabEntryHtml.slice(0, 300))
+ok('the tab entry keeps the generate copy', tabEntryHtml.includes('生成本章笔记'))
+const controlledTabHtml = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', open: true, onToggle: () => {}, onOpen: () => {},
+}))
+ok('an open controlled entry with an opener still mounts no panel',
+  !controlledTabHtml.includes('md-note-task-panel'), controlledTabHtml.slice(0, 300))
+const taskButtonStart = panelText.indexOf('function NoteTaskButton')
+const taskButtonText = taskButtonStart < 0 ? '' : panelText.slice(taskButtonStart)
+ok('the tab entry starts the chapter job through the task store',
+  taskButtonText.includes('startNoteTaskFor(props.bookId, props.code)'), true)
+ok('the tab entry opens the notebook tab before it starts',
+  taskButtonText.indexOf('openTab()') >= 0
+  && taskButtonText.indexOf('startForTab()') > taskButtonText.indexOf('openTab()'), true)
+ok('the tab entry maps a failed start beside the button',
+  taskButtonText.includes('noteTaskError(reason)') && taskButtonText.includes('noteTaskFailureText(startError)'), true)
+
 const frameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, { html: '<p>x</p>', title: 't' }))
 ok('the rendered frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scripts allow-modals"'))
 ok('the rendered frame carries the HTML in srcDoc', /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(frameHtml), frameHtml)

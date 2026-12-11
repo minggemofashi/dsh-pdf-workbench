@@ -1,0 +1,174 @@
+/**
+ * The one in-memory record of the chapter-notes task a tab follows (B2).
+ *
+ * The 100% reader bar and a split pane's notes row are outside the notebook
+ * tab, so "生成本章笔记" needs to tell the tab which Host job it belongs to.
+ * This module is that hand-over: one module-level `book|code → { taskId,
+ * startedAt, error }` map plus a tiny subscription, no React and no storage.
+ * `NoteViewStage` reads it, polls the task and renders the generation; the
+ * entry button only starts it. The Host notebook stays the durable record.
+ *
+ * Deliberately not localStorage: a page refresh loses the task id while the
+ * Host job keeps running, and the reopened tab falls back to the saved notes
+ * (the footer still offers a fresh generation).
+ * @module dsh-pdf-workbench/client/features/notes/task-store
+ */
+import { noteTaskError, startNoteTask } from './task.js'
+
+    /** One record per `book|code`, for the lifetime of this page. */
+    const noteTaskRecords = new Map()
+
+    /** Everything currently listening for a change. */
+    const noteTaskListeners = new Set()
+
+    /* ------------------------------------------------------------- helpers -- */
+
+    /** A trimmed string, or '' for anything else (same rule as the adapter). */
+    function textOf(value) {
+      if (typeof value === 'string') return value.trim()
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return ''
+    }
+
+    /**
+     * The map key for one chapter, matching the task adapter's identity.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {string} `book|code`.
+     */
+    function noteTaskKey(bookId, code) {
+      return `${textOf(bookId)}|${textOf(code)}`
+    }
+
+    /**
+     * A caller-safe copy of one record: the tab may render it, but never edit
+     * the map entry by accident.
+     * @param {object|null} record - the stored record.
+     * @returns {{ taskId: string, startedAt: number, error: object|null }|null} the copy.
+     */
+    function noteTaskSnapshot(record) {
+      if (record === null || record === undefined || typeof record !== 'object') return null
+      return {
+        taskId: textOf(record.taskId),
+        startedAt: typeof record.startedAt === 'number' && Number.isFinite(record.startedAt) ? record.startedAt : 0,
+        error: record.error !== null && record.error !== undefined && typeof record.error === 'object'
+          ? record.error
+          : null,
+      }
+    }
+
+    /** Tell every listener about one chapter's new record; a bad listener cannot break the rest. */
+    function notifyNoteTask(key, record) {
+      for (const listener of [...noteTaskListeners]) {
+        try {
+          listener(key, noteTaskSnapshot(record))
+        } catch {
+          // A listener is a render callback, not a transaction: one throw must
+          // not stop the others or the start itself.
+        }
+      }
+    }
+
+    /* ------------------------------------------------------------- the map -- */
+
+    /**
+     * The task this chapter's notebook tab should follow, when there is one.
+     * A `taskId` of '' with no `error` means "the start is still in flight".
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {{ taskId: string, startedAt: number, error: object|null }|null} the record.
+     */
+    function getNoteTask(bookId, code) {
+      return noteTaskSnapshot(noteTaskRecords.get(noteTaskKey(bookId, code)))
+    }
+
+    /**
+     * Listen for records being started, replaced or cleared.
+     * @param {(key: string, record: object|null) => void} listener - the callback.
+     * @returns {() => void} unsubscribe.
+     */
+    function subscribeNoteTask(listener) {
+      if (typeof listener !== 'function') return () => {}
+      noteTaskListeners.add(listener)
+      return () => { noteTaskListeners.delete(listener) }
+    }
+
+    /**
+     * Forget one chapter's task. The next `getNoteTask` is null and a reopened
+     * tab shows the saved notes again. Does not touch the Host job; pair with
+     * `forgetNoteTask` from the adapter when a fresh POST is wanted.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {void}
+     */
+    function clearNoteTask(bookId, code) {
+      const key = noteTaskKey(bookId, code)
+      noteTaskRecords.delete(key)
+      notifyNoteTask(key, null)
+    }
+
+    /**
+     * Drop every chapter's record (tests; a reader-level reset). Subscriptions
+     * stay in place, because they belong to live components.
+     * @returns {void}
+     */
+    function clearNoteTasks() {
+      for (const key of [...noteTaskRecords.keys()]) {
+        noteTaskRecords.delete(key)
+        notifyNoteTask(key, null)
+      }
+    }
+
+    /* ------------------------------------------------------------- the task -- */
+
+    /**
+     * Start the chapter's notes job and make it the tab's task.
+     *
+     * The pending record is written before the POST resolves, so the tab that
+     * just opened shows 「正在提交生成任务…」 instead of the saved page while
+     * the Host answers. A failure keeps the mapped `noteTaskError` in the
+     * record: the tab renders it with a retry button instead of silently
+     * falling back, and the rethrow still reaches the entry button's own copy.
+     *
+     * Same-chapter single-flight is the adapter's job; calling this again while
+     * the POST is in flight joins that promise and ends on the same record.
+     *
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @returns {Promise<string>} the Host task id.
+     */
+    function startNoteTaskFor(bookId, code, options) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') {
+        const failure = new Error('missing chapter')
+        failure.code = 'missing-chapter'
+        return Promise.reject(failure)
+      }
+      const key = `${book}|${chapter}`
+      const startedAt = Date.now()
+      const pending = { taskId: '', startedAt, error: null }
+      noteTaskRecords.set(key, pending)
+      notifyNoteTask(key, pending)
+      return startNoteTask(book, chapter, options).then(taskId => {
+        const record = { taskId, startedAt, error: null }
+        noteTaskRecords.set(key, record)
+        notifyNoteTask(key, record)
+        return taskId
+      }, reason => {
+        const record = { taskId: '', startedAt, error: noteTaskError(reason) }
+        noteTaskRecords.set(key, record)
+        notifyNoteTask(key, record)
+        throw reason
+      })
+    }
+
+export {
+  clearNoteTask,
+  clearNoteTasks,
+  getNoteTask,
+  noteTaskKey,
+  startNoteTaskFor,
+  subscribeNoteTask,
+}

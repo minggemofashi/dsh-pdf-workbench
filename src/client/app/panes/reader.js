@@ -269,6 +269,9 @@ import { h, useRef } from '../../shared/react.js'
           // B1: the notebook stage takes the document's place while its tab is
           // lit; the reader keeps its own document behind it.
           notebook,
+          // B2: the 100% bar's 生成本章笔记 uses the same opener, so the entry
+          // lights/focuses the notebook tab instead of mounting the N2c panel.
+          onOpenNotebook: () => openNotebook(chapter.focus === 1 ? 1 : 0),
           onBilingual: openBilingual,
           onStartChat: openChat,
           onEnvRequired: setEnvPrompt,

@@ -2628,6 +2628,16 @@
 - 风险/未覆盖：client.js 已随本波重建；文案未真机手测；`docs/copy/readme-rules.md` 仍留 md+PDF 旧口径（待另改）。
 - **CHANGELOG 草稿**：环境说明与首跑检查拆分——导出打印版 PDF 才需要工具包/引擎，HTML 笔记查看与打印零依赖；README 与数据面/布局文档同步 `.html` 与 `.html.meta.json` 的迁移口径。
 
+## T-20261211-33 · B2：「生成本章笔记」直接开笔记 tab，生成过程实时渲染
+
+- 用户可感知：点「生成本章笔记」不再弹小面板，而是**立即打开/聚焦「笔记」tab**（主栏或分栏当前 pane），tab 内显示提交/生成中状态、已用时/卡片数，并把累计卡片节流渲染成实时 HTML；完成后同一 tab 自动变成正式「全程/精品」笔记；底部固定「查看日志 / 生成本章笔记」；失败显示原因并可重试。
+- 入口：新增 `src/client/features/notes/task-store.js`（内存 `book|code → {taskId,startedAt,error}`、`startNoteTaskFor/get/subscribe/clear`，无 localStorage）；`notes/view.js` 的 `NoteViewStage` 订阅 store + 1s 轮询 `listNoteTask`、`notePreviewDecision/notePreviewBytes/notePreviewKey` 节流 POST `note-preview`、`NoteViewFrame(srcDoc)` 实时预览、done 后 `forgetNoteHtml`+`fetchNoteHtml` 显示正式页、footer 日志/重生成、状态纯函数；`notes/panel.js` 的 `NoteTaskButton` 新增 `onOpen`：先开 tab 再 `startNoteTaskFor`，不挂旧 panel，409 用 `noteTaskError` 浮提示；`reader.js` 顶栏与 `side.js` 笔记行的按钮传 `onOpen`；`app/panes/reader.js` 把 `openNotebook(chapter.focus)` 传给 ReaderView。
+- 行为：submit→pending→taskId→轮询→cards 预览→done 正式页；failed/409 原因+重试（clear+forget 再 start）；刷新页面丢 taskId（Host 任务继续），footer 可重新生成；无 task 时保持 B1 已保存笔记页。
+- 契约：无新路由/locale/存储键（task-store 只内存）；arch 零 diff（routes 120 / zh 1593 / en 1591 / localStorage 50 / endpoints 99）。
+- 验证：`note-live-tab` **90**、`note-task-client` **137**、`note-view` **80**、`notebook-tab` 82、全部 note/notebook/reader-note 及 workspace/chat 回归均 0；全套 **110 个 test 110 绿**；重建 `client.js` **2,174,000 B（2123.0 KB）**，`client-build` 16 → 0；arch compare 0。
+- 风险/未覆盖：完成后顶栏再点「生成本章笔记」会加入已完成任务（重生成走 footer）；无 DOM 测试环境，100% tab/分栏两入口/409 需真机；右栏仍走旧面板；错误浮提示极窄栏可能贴边；client.js 需重启生效。
+- **CHANGELOG 草稿**：生成本章笔记现在直接打开「笔记」标签页，并在页内实时显示生成进度与卡片预览；完成后自动变为全程/精品正式笔记，底部可查看日志或重新生成。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

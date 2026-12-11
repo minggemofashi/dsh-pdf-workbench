@@ -3049,11 +3049,15 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             // document; a chapter that is merely missing its prefix/OCR keeps
             // the button clickable, because the Host's 409 explains which part
             // is missing.
+            // B2 (2026-12-11): the entry opens the notebook tab and starts the
+            // job there; the tab renders the live generation, so the old
+            // floating panel never mounts from this bar.
             chapterDocument && props.wholeBook !== true
               ? h(NoteTaskButton, {
                 key: chapterKey(reader.bookId, reader.code),
                 bookId: reader.bookId,
                 code: reader.code,
+                onOpen: props.onOpenNotebook,
               })
               : null,
             // N4: the saved notebook as 全程 / 精品 pages. Only a chapter

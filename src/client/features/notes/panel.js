@@ -30,6 +30,7 @@ import {
   postNotePreview,
   startNoteTask,
 } from './task.js'
+import { startNoteTaskFor } from './task-store.js'
 
     /**
      * The floating layer's chrome: tokens only, no new stylesheet rules. This is
@@ -199,8 +200,13 @@ import {
       return format('notePreviewPaused')
     }
 
-    /** The copy for a task failure: known codes get their own sentence. */
-    function failureText(failure) {
+    /**
+     * The copy for a task failure: known codes get their own sentence.
+     * Shared with the notebook tab, which renders the same record's error.
+     * @param {{ key: string, detail: string }|null} failure - `noteTaskError` output.
+     * @returns {string} the sentence.
+     */
+    function noteTaskFailureText(failure) {
       if (failure === null || failure === undefined) return ''
       if (failure.key === 'noteErrorGeneric') {
         const detail = failure.detail === '' ? format('noteErrorUnknown') : failure.detail
@@ -442,7 +448,7 @@ import {
           state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
           failure !== null
             ? h('div', { style: FAILURE_STYLE },
-              h('p', { style: { ...META_STYLE, ...DANGER_STYLE }, role: 'alert' }, failureText(failure)),
+              h('p', { style: { ...META_STYLE, ...DANGER_STYLE }, role: 'alert' }, noteTaskFailureText(failure)),
               h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
                 onClick: retry,
@@ -483,22 +489,46 @@ import {
     }
 
     /**
-     * The reader-bar entry: one text button plus the panel while it is open.
+     * The reader-bar entry: one text button, plus the panel while it is open.
      *
-     * The open state can be controlled (`open` + `onToggle`, used by the side
-     * toolbar's notes group so only one of its three panels is up at a time);
-     * without those props the entry keeps owning it, as the 100% reader bar
-     * expects.
+     * B2 (2026-12-11): `onOpen` makes the entry a tab entry — the 100% reader
+     * bar and a split pane's notes row pass it. One press opens (or focuses)
+     * the chapter's notebook tab and starts the task there; the tab follows the
+     * job through `task-store.js` and draws the live generation itself, so no
+     * floating panel mounts. A 409/404 is shown beside the button (and kept in
+     * the store for the tab) instead of being swallowed.
+     *
+     * Without `onOpen` the entry keeps its old role: the side column with no
+     * tab strip still opens the N2c panel, whose controlled state (`open` +
+     * `onToggle`, or its own) is unchanged.
      *
      * The button is not disabled when the chapter has no source: the Host's 409
      * says which prerequisite is missing, and a dead button would hide why.
-     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, onClose?: Function, zone?: boolean }} props - the open chapter and the optional controlled state.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, onClose?: Function, zone?: boolean, onOpen?: Function }} props - the open chapter and the optional controlled/tab state.
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteTaskButton(props) {
       const controlled = typeof props.onToggle === 'function'
+      const openTab = typeof props.onOpen === 'function' ? props.onOpen : null
       const [selfOpen, setSelfOpen] = useState(false)
+      const [startError, setStartError] = useState(null)
+      const [status, setStatus] = useState('idle')
       const open = controlled ? props.open === true : selfOpen
+
+      // The store is the tab's hand-over, not a second UI state: writing the
+      // pending record before the POST resolves is what makes the tab show the
+      // generation instead of the saved page.
+      const startForTab = () => {
+        setStartError(null)
+        setStatus('starting')
+        void startNoteTaskFor(props.bookId, props.code).then(() => {
+          setStatus('started')
+        }, reason => {
+          setStatus('failed')
+          setStartError(noteTaskError(reason))
+        })
+      }
+
       const close = () => {
         if (!controlled) {
           setSelfOpen(false)
@@ -508,12 +538,61 @@ import {
         else props.onToggle()
       }
       const toggle = () => {
+        if (openTab !== null) {
+          // The tab is the surface now: focus it first, then the task. The
+          // store notifies the newly mounted stage, so the order matters.
+          openTab()
+          startForTab()
+          return
+        }
         if (controlled) {
           props.onToggle()
           return
         }
         setSelfOpen(value => !value)
       }
+
+      if (openTab !== null) {
+        return h('span', {
+          className: 'md-note-task-entry md-note-task-entry-tab',
+          style: { display: 'inline-flex', alignItems: 'center', gap: '6px', position: 'relative' },
+        },
+          h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-note-task-open',
+            title: format('noteGenerateHint'),
+            'aria-label': format('noteGenerate'),
+            'data-note-task-tab': 'true',
+            'data-note-task-start': status,
+            onClick: toggle,
+          }, format('noteGenerate')),
+          startError === null
+            ? null
+            : h('span', {
+              className: 'md-alert-text md-note-task-error',
+              role: 'alert',
+              style: {
+                // The reader bar never wraps, so the reason floats under the
+                // entry instead of squeezing the paging/zoom controls aside.
+                position: 'absolute',
+                top: 'calc(100% + 4px)',
+                left: 0,
+                zIndex: 70,
+                width: 'min(320px, calc(100vw - 48px))',
+                padding: '6px 10px',
+                border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
+                borderRadius: '8px',
+                background: 'var(--pdf-surface, var(--dsw-alias-bg-layer-2))',
+                boxShadow: 'var(--pdf-shadow, var(--dsw-elevation-soft))',
+                fontSize: '12px',
+                lineHeight: '1.5',
+                whiteSpace: 'normal',
+                color: 'var(--pdf-danger, var(--dsw-alias-state-error-primary))',
+              },
+            }, noteTaskFailureText(startError))
+        )
+      }
+
       return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
         h(KitButton, {
           type: 'button',
@@ -540,4 +619,5 @@ export {
   NotePreviewFrame,
   NoteTaskButton,
   NoteTaskPanel,
+  noteTaskFailureText,
 }
