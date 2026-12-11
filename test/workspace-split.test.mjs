@@ -818,25 +818,27 @@ ok('a pane toolbar can be hidden from a visible button',
 ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
   && /onClick: event => \(paneMode \? toggleTools\(\) : openSideMenu\(event\)\)/u.test(sideText), true)
-/* ------------- split-bar two rows and group boxes (T-20261210-32) -- */
-// The split pane and the right column are one component: both render two rows,
-// the top one folds most controls into click-open group boxes, and the bottom
-// one keeps the marking tools unfolded.
-// Boss 2026-12-11 15:2x: 疑问 and 定理 left the row and became boxes too, and a
-// 笔记 box joins them; the row order is the order the boxes open in.
-const groupKeys = ['question', 'address', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView', 'notes']
-const topRowText = sideText.slice(
-  sideText.indexOf("className: 'md-side-row md-side-row-top'"),
-  sideText.indexOf("className: 'md-side-row md-side-row-annot'"),
-)
+/* ------------- split-bar rows and group boxes (T-20261210-32) -- */
+// The split pane and the right column are one component: the top row folds the
+// occasional controls into click-open group boxes, a notes row below it keeps
+// the three note entries, and the bottom one keeps the marking tools unfolded.
+// Boss 2026-12-11 15:2x: 疑问 and 定理 left the row and became boxes too.
+// Boss 2026-12-11 15:5x: the 笔记 box wrapped under the pager in a narrow pane,
+// so the three note entries moved to a row of their own instead of a box.
+const groupKeys = ['question', 'address', 'readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView']
+const topRowStart = sideText.indexOf("className: 'md-side-row md-side-row-top'")
+const topRowText = sideText.slice(topRowStart, sideText.indexOf('notesRow,', topRowStart))
+const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
+const notesRowText = sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
 const groupOrder = groupKeys.map(key => topRowText.indexOf(`groupBox('${key}')`))
-ok('a split bar is two stacked rows',
+ok('a split bar stacks its top, notes and marking rows',
   /\.md-side-bar \{ position: relative; z-index: 41; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var\(--dsw-alias-border-l3\); \}/u.test(themeText)
   && /\.md-side-row \{ display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 40px; \}/u.test(themeText)
   && /\.md-side-row-top \{ position: relative; \}/u.test(themeText)
   && (sideText.match(/className: 'md-side-row md-side-row-top'/gu) ?? []).length === 1
+  && (sideText.match(/className: 'md-side-row md-side-row-notes'/gu) ?? []).length === 1
   && (sideText.match(/className: 'md-side-row md-side-row-annot'/gu) ?? []).length === 1, true)
-ok('the top row keeps paging, seven boxes and the tail, with no inline jump',
+ok('the top row keeps paging, six boxes and the tail, with no inline jump',
   topRowText.includes("className: 'md-side-pager'")
   && !topRowText.includes("className: 'md-question-jump'")
   && !topRowText.includes('h(AddressChip,')
@@ -844,7 +846,8 @@ ok('the top row keeps paging, seven boxes and the tail, with no inline jump',
   && topRowText.includes("title: format('sideHideToolbar')")
   && topRowText.includes("className: 'md-btn md-btn-small md-side-more'")
   && groupOrder.every((index, position) => index >= 0 && (position === 0 || index > groupOrder[position - 1]))
-  && (sideText.match(/groupBox\('/gu) ?? []).length === 7
+  && (topRowText.match(/groupBox\('/gu) ?? []).length === 6
+  && !topRowText.includes("groupBox('notes')")
   && /'aria-haspopup': 'true',\s*\n\s*'aria-expanded': openGroup === key \? 'true' : 'false'/u.test(sideText)
   && /\.md-side \.md-side-bar \.md-question-jump \{ min-width: 100px; max-width: 140px;/u.test(themeText), groupOrder)
 ok('the question box holds the old inline jump', (() => {
@@ -867,15 +870,40 @@ ok('the theorem box holds the old inline address chip', (() => {
     && group.includes('goPage(row.page)')
     && group.includes("setChapterPage(bookId, code, 'side', row.page)")
 })(), true)
-ok('the notes box holds the chapter note entries', (() => {
-  const open = sideText.indexOf('const notesGroup =')
-  const end = sideText.indexOf('const groupContent =')
-  const group = sideText.slice(open, end)
+ok('the notes entries get their own row with the full-width zone', (() => {
+  return notesRowStart >= 0
+    && notesRowText.includes('md-side-notes-zone')
+    && /style: \{ position: 'relative', width: '100%' \}/u.test(notesRowText)
+    && notesRowText.includes('md-side-row md-side-row-notes')
+    && notesRowText.includes('h(NoteTaskButton,')
+    && notesRowText.includes('h(NoteViewButton,')
+    && notesRowText.includes('h(NotesReviewButton,')
+    && notesRowText.includes('review: false')
+    && notesRowText.includes('activeNotesPanel === \'task\'')
+    && notesRowText.includes('activeNotesPanel === \'view\'')
+    && notesRowText.includes('activeNotesPanel === \'review\'')
+    && notesRowText.includes('h(NotesReviewPanel,')
+    && notesRowText.includes("format('noteGroup')")
+})(), notesRowText.slice(0, 300))
+ok('the notes row only exists on a chapter document', (() => {
+  return /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
+    && /const notesRow = chapterDocument\s*\n\s*\? h\('div', \{/u.test(sideText)
+})(), true)
+ok('the notes row sits between the top and marking rows', (() => {
+  const topEnd = sideText.indexOf('notesRow,', topRowStart)
+  const annot = sideText.indexOf("className: 'md-side-row md-side-row-annot'", topRowStart)
+  return topEnd > topRowStart && annot > topEnd
+    && sideText.slice(topEnd, annot).includes('notesRow,')
+})(), true)
+ok('one notes panel opens at a time and a second press closes it', (() => {
+  const open = sideText.indexOf('const toggleNotesPanel = name => {')
+  const end = sideText.indexOf('const notesRow =', open)
+  const block = sideText.slice(open, end)
   return open >= 0 && end > open
-    && group.includes('h(NoteTaskButton,')
-    && group.includes('h(NoteViewButton,')
-    && /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
-    && /notesGroup\.length === 0 \? null : groupBox\('notes'\)/u.test(sideText)
+    && /setOpenGroup\(null\)/u.test(block)
+    && /current\.owner === notesOwner \? current\.name : null/u.test(block)
+    && /=== name \? null : name/u.test(block)
+    && /useEffect\(\(\) => \{\s*\n\s*setNotesPanel\(\{ owner: '', name: null \}\)\s*\n\s*\}, \[bookId, code, paneKey\]\)/u.test(sideText)
 })(), true)
 ok('the reading group turns single, continuous and center into icons', (() => {
   const open = sideText.indexOf('const readGroup = [')
@@ -966,12 +994,13 @@ ok('the hide button stays visible in the top tail, with the read-only doors unch
 ok('the box titles reuse existing locale keys',
   ['readerSectionRead', 'readerSectionTranslate', 'undo', 'readerSectionView', 'readerSectionAnnot']
     .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2)
-  && ['questionGroup', 'addressGroup', 'noteGroup']
+  && ['questionGroup', 'addressGroup']
     .every(key => (localeText.match(new RegExp(`^\\s{6}${key}:`, 'gmu')) ?? []).length === 2), true)
-ok('the three new box titles say 疑问 / 定理 / 笔记',
+ok('the two box titles say 疑问 / 定理 and 笔记 labels the notes row',
   localeText.includes("questionGroup: '疑问'")
   && localeText.includes("addressGroup: '定理'")
-  && localeText.includes("noteGroup: '笔记'"), true)
+  && localeText.includes("noteGroup: '笔记'")
+  && notesRowText.includes("format('noteGroup')"), true)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

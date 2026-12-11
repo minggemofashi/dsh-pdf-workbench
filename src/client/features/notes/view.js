@@ -31,7 +31,11 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
     /** Successful pages, one per `book|code|view`; `forgetNoteHtml` empties a chapter. */
     const noteHtmlCache = new Map()
 
-    /** The floating layer's chrome: the N2c panel's tokens, no new rules. */
+    /**
+     * The floating layer's chrome: the N2c panel's tokens, no new rules. This is
+     * the 100% reader bar's geometry (its containing block is the reader pane),
+     * kept unchanged.
+     */
     const PANEL_STYLE = {
       position: 'absolute',
       top: '56px',
@@ -54,6 +58,21 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
       lineHeight: '1.6',
     }
 
+    /**
+     * The side toolbar's notes row anchors the same panel to a full-width zone,
+     * so `100%` is the whole toolbar width. The height is viewport-based because
+     * the zone is one row tall: a percentage max-height would measure that row,
+     * not the reader pane.
+     */
+    const ZONE_PANEL_STYLE = {
+      ...PANEL_STYLE,
+      top: 'calc(100% + 4px)',
+      left: '8px',
+      right: 'auto',
+      width: 'min(760px, calc(100% - 24px))',
+      maxHeight: 'min(72vh, calc(100vh - 240px))',
+    }
+
     /** The two view buttons share the reader's own segmented control. */
     const TOGGLE_STYLE = {
       display: 'flex',
@@ -63,9 +82,9 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
       padding: 0,
     }
 
-    /** The print frame: the print dialog's paper look, shorter inside a panel. */
+    /** The print frame: the print dialog's paper look, taller inside the panel. */
     const FRAME_STYLE = {
-      height: 'min(46vh, 420px)',
+      height: 'min(60vh, 560px)',
       minHeight: '220px',
       display: 'block',
     }
@@ -232,7 +251,9 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
 
     /**
      * The floating note reader: view switch, the Host page, print and close.
-     * @param {{ bookId: string, code: string, onClose: Function }} props - the chapter and the close handler.
+     * `zone` is set by the side toolbar's notes row: the panel then uses the
+     * full-width zone geometry.
+     * @param {{ bookId: string, code: string, onClose: Function, zone?: boolean }} props - the chapter, the close handler and the optional zone anchor.
      * @returns {import('react').ReactElement} the panel.
      */
     function NoteViewPanel(props) {
@@ -313,7 +334,7 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
         'aria-label': format('noteViewTitle'),
         tabIndex: -1,
         ref: root,
-        style: PANEL_STYLE,
+        style: props.zone === true ? ZONE_PANEL_STYLE : PANEL_STYLE,
         onKeyDown: event => {
           if (event.key !== 'Escape') return
           event.stopPropagation()
@@ -358,23 +379,49 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
      * N5's 复习 entry sits beside it: only one floating layer is open at a time,
      * and the review layer is the same absolute reader-pane shape, not a third
      * modal system.
-     * @param {{ bookId: string, code: string }} props - the open chapter.
+     *
+     * The open state can be controlled (`open` + `onToggle`) by the side
+     * toolbar's notes row, which renders the three note entries separately and
+     * keeps one panel up at a time; `review: false` drops the nested review
+     * entry there so the row can own it. Without those props the 100% reader
+     * bar keeps the component's own state and its nested review entry.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean }} props - the open chapter and the optional controlled state.
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteViewButton(props) {
       const bookId = textOf(props.bookId)
       const code = textOf(props.code)
-      const [open, setOpen] = useState(false)
-      const [reviewOpen, setReviewOpen] = useState(false)
+      const controlled = typeof props.onToggle === 'function'
+      const withReview = props.review !== false
+      const [selfOpen, setSelfOpen] = useState(false)
+      const [selfReviewOpen, setSelfReviewOpen] = useState(false)
       const [reviewRevision, setReviewRevision] = useState(0)
+      const open = controlled ? props.open === true : selfOpen
+      const reviewOpen = controlled ? props.reviewOpen === true : selfReviewOpen
+      const closeView = () => {
+        if (!controlled) {
+          setSelfOpen(false)
+          return
+        }
+        if (typeof props.onClose === 'function') props.onClose()
+        else props.onToggle()
+      }
       const toggle = () => {
         if (!open) forgetNoteHtml(bookId, code)
-        setReviewOpen(false)
-        setOpen(value => !value)
+        if (controlled) {
+          props.onToggle()
+          return
+        }
+        setSelfReviewOpen(false)
+        setSelfOpen(value => !value)
       }
       const toggleReview = () => {
-        setOpen(false)
-        setReviewOpen(value => !value)
+        if (controlled && typeof props.onToggleReview === 'function') {
+          props.onToggleReview()
+          return
+        }
+        setSelfOpen(false)
+        setSelfReviewOpen(value => !value)
       }
       return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px' } },
         h(KitButton, {
@@ -386,27 +433,31 @@ import { NotesReviewButton, NotesReviewPanel } from './review.js'
           'aria-expanded': open ? 'true' : 'false',
           onClick: toggle,
         }, format('noteView')),
-        h(NotesReviewButton, {
-          key: `note-review|${bookId}|${code}|${reviewRevision}`,
-          bookId,
-          code,
-          open: reviewOpen,
-          onToggle: toggleReview,
-        }),
+        withReview
+          ? h(NotesReviewButton, {
+            key: `note-review|${bookId}|${code}|${reviewRevision}`,
+            bookId,
+            code,
+            open: reviewOpen,
+            onToggle: toggleReview,
+          })
+          : null,
         open
           ? h(NoteViewPanel, {
             key: `${bookId}|${code}`,
             bookId,
             code,
-            onClose: () => setOpen(false),
+            zone: props.zone === true,
+            onClose: closeView,
           })
           : null,
-        reviewOpen
+        withReview && reviewOpen
           ? h(NotesReviewPanel, {
             key: `review|${bookId}|${code}`,
             bookId,
             code,
-            onClose: () => setReviewOpen(false),
+            zone: props.zone === true,
+            onClose: () => setSelfReviewOpen(false),
             onChanged: () => setReviewRevision(value => value + 1),
           })
           : null

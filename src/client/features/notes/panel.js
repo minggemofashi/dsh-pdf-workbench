@@ -29,7 +29,11 @@ import {
   startNoteTask,
 } from './task.js'
 
-    /** The floating layer's chrome: tokens only, no new stylesheet rules. */
+    /**
+     * The floating layer's chrome: tokens only, no new stylesheet rules. This is
+     * the 100% reader bar's geometry (its containing block is the reader pane),
+     * kept unchanged.
+     */
     const PANEL_STYLE = {
       position: 'absolute',
       top: '56px',
@@ -50,6 +54,22 @@ import {
       color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
       fontSize: '13px',
       lineHeight: '1.6',
+    }
+
+    /**
+     * The side toolbar's notes row anchors the same panel to a full-width zone
+     * (`position: relative`), so `100%` is the whole toolbar width instead of a
+     * narrow box. Its height is viewport-based: the zone is one row tall, so a
+     * percentage max-height would resolve against that row and collapse the
+     * panel.
+     */
+    const ZONE_PANEL_STYLE = {
+      ...PANEL_STYLE,
+      top: 'calc(100% + 4px)',
+      left: '8px',
+      right: 'auto',
+      width: 'min(760px, calc(100% - 24px))',
+      maxHeight: 'min(72vh, calc(100vh - 240px))',
     }
 
     /** The status line is the one piece of primary text in the panel. */
@@ -101,7 +121,7 @@ import {
 
     /** The iframe keeps the print frame's paper look and only changes height. */
     const FRAME_STYLE = {
-      height: '300px',
+      height: 'min(52vh, 520px)',
       minHeight: '200px',
       display: 'block',
     }
@@ -147,8 +167,9 @@ import {
     /**
      * The running panel. Mounting it starts (or joins) the chapter's task;
      * unmounting stops its poll and preview timers. The task itself keeps going
-     * on the Host — the panel never owns the notebook.
-     * @param {{ bookId: string, code: string, onClose: Function }} props - the chapter and the close handler.
+     * on the Host — the panel never owns the notebook. `zone` is set by the side
+     * toolbar's notes row: the panel then uses the full-width zone geometry.
+     * @param {{ bookId: string, code: string, onClose: Function, zone?: boolean }} props - the chapter, the close handler and the optional zone anchor.
      * @returns {import('react').ReactElement} the panel.
      */
     function NoteTaskPanel(props) {
@@ -350,7 +371,7 @@ import {
         'aria-label': format('notePanelTitle'),
         tabIndex: -1,
         ref: root,
-        style: PANEL_STYLE,
+        style: props.zone === true ? ZONE_PANEL_STYLE : PANEL_STYLE,
         onKeyDown: event => {
           if (event.key !== 'Escape') return
           event.stopPropagation()
@@ -412,13 +433,35 @@ import {
     /**
      * The reader-bar entry: one text button plus the panel while it is open.
      *
+     * The open state can be controlled (`open` + `onToggle`, used by the side
+     * toolbar's notes row so only one of its three panels is up at a time);
+     * without those props the entry keeps owning it, as the 100% reader bar
+     * expects.
+     *
      * The button is not disabled when the chapter has no source: the Host's 409
      * says which prerequisite is missing, and a dead button would hide why.
-     * @param {{ bookId: string, code: string }} props - the open chapter.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, onClose?: Function, zone?: boolean }} props - the open chapter and the optional controlled state.
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteTaskButton(props) {
-      const [open, setOpen] = useState(false)
+      const controlled = typeof props.onToggle === 'function'
+      const [selfOpen, setSelfOpen] = useState(false)
+      const open = controlled ? props.open === true : selfOpen
+      const close = () => {
+        if (!controlled) {
+          setSelfOpen(false)
+          return
+        }
+        if (typeof props.onClose === 'function') props.onClose()
+        else props.onToggle()
+      }
+      const toggle = () => {
+        if (controlled) {
+          props.onToggle()
+          return
+        }
+        setSelfOpen(value => !value)
+      }
       return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
         h(KitButton, {
           type: 'button',
@@ -427,14 +470,15 @@ import {
           'aria-label': format('noteGenerate'),
           'aria-haspopup': 'dialog',
           'aria-expanded': open ? 'true' : 'false',
-          onClick: () => setOpen(value => !value),
+          onClick: toggle,
         }, format('noteGenerate')),
         open
           ? h(NoteTaskPanel, {
             key: `${props.bookId ?? ''}|${props.code ?? ''}`,
             bookId: props.bookId,
             code: props.code,
-            onClose: () => setOpen(false),
+            zone: props.zone === true,
+            onClose: close,
           })
           : null
       )

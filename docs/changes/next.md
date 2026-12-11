@@ -2570,6 +2570,16 @@
 - 风险/未覆盖：地址需「先开定理盒、再点 chip」两次点击；笔记面板挂在 popover 内，窄栏宽度/溢出未真机；<400px pane 七个组盒仍可能换行；client.js 需重启生效。
 - **CHANGELOG 草稿**：分栏与右栏工具条的「疑问」「定理」收进组盒，新增「笔记」盒，可直接生成本章笔记或查看已存笔记；窄栏工具条不再被地址/疑问控件撑开。
 
+## T-20261211-27 · 分栏笔记入口下移 + 笔记面板放大
+
+- 用户可感知：分栏/右栏顶行回到 6 个组盒（疑问/定理/阅读/翻译/撤销/显示），不再被「笔记」挤成两行；顶线下新增**笔记行**（生成本章笔记 / 查看笔记 / 复习，仅章 PDF 显示）；三个笔记面板放大到整条工具条宽（任务/查看 760、复习 640，最大 72vh；预览 52vh/60vh，复习列表 60vh）；同一时刻只开一个笔记面板。
+- 入口：`src/client/features/reader/side.js`（删 `groupBox('notes')`/`groupContent.notes`；新增 `.md-side-notes-zone` + `.md-side-row-notes` + `NoteTaskButton`/`NoteViewButton`/`NotesReviewButton`；`notesOwner` 单一互斥；打开组盒会收起笔记面板）；`features/notes/panel.js`、`view.js`、`review.js`（`ZONE_PANEL_STYLE`、放大 `FRAME_STYLE`/列表 `maxHeight`；`NoteTaskButton`/`NoteViewButton` 新增可选 `open/onToggle/onClose`，不传保持原内部 state，100% 顶栏不变；`NoteViewButton` 新增 `review:false`）；4 个测试更新。
+- 原因：boss 2026-12-11 15:5x 截图——「笔记」盒被顶行挤下、笔记面板太小。
+- 契约：无 Host/存储/locale/theme/路由变更（`noteGroup` 复用为行标签，locale 零 diff）；新增可选组件 props，默认兼容。
+- 验证：`workspace-split` **212**、`note-task-client` **127**、`note-view` **65**、`notes-review` **73**、`side-jump` 14、`reader-note` 16、`panes-render` 7、`imports` 5、`client-modules` 9、`hook-bindings` 33、`theme-scope` 7 均 0；全套 **107 个 test 106 绿 + 既有红 prefix-confirm**；重建 `client.js` **2,139,585 B（2089.4 KB）**，`client-build` 16 → 0；arch 零 diff（routes 120 / zh 1593 / en 1591 / endpoints 99）。
+- 风险/未覆盖：面板 `maxHeight` 用 `min(72vh, 100vh-240px)`（zone 只有一行高，百分比会压扁），极矮窗口可能延伸出 pane 底部（可滚动）；<280px pane 按钮/标题会换行；未真机视觉验证；client.js 需重启生效。
+- **CHANGELOG 草稿**：分栏工具条的笔记入口移到独立一行，不再挤占分页/工具组盒；生成/查看/复习面板放大到整条工具条宽度，同一时刻只开一个。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

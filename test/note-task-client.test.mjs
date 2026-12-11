@@ -364,6 +364,38 @@ ok('the panel is a reader-pane absolute layer, not a new modal',
 ok('the panel styles with --pdf-* tokens',
   panelText.includes('var(--pdf-border') && panelText.includes('var(--pdf-surface'))
 ok('the panel adds no hardcoded colour', !/#[0-9a-f]{3,8}\b/iu.test(panelText))
+// Boss 2026-12-11 15:5x: the task panel was too small. It keeps the 100% bar
+// geometry and gains a full-zone variant for the side toolbar's notes row; its
+// live preview is much taller.
+ok('the task panel keeps the reader-bar geometry and adds a zone anchor',
+  panelText.includes("top: '56px'") && panelText.includes("right: '12px'")
+  && panelText.includes("width: 'min(560px, calc(100% - 24px))'")
+  && panelText.includes("width: 'min(760px, calc(100% - 24px))'")
+  && panelText.includes("maxHeight: 'min(72vh, calc(100vh - 240px))'")
+  && panelText.includes("top: 'calc(100% + 4px)'") && panelText.includes("left: '8px'"), true)
+ok('the live preview keeps a tall frame', panelText.includes("height: 'min(52vh, 520px)'"), true)
+
+const sideText = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
+const notesRowText = notesRowStart < 0 ? '' : sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
+ok('the side notes row anchors the panels to a full-width relative zone',
+  notesRowText.includes('md-side-notes-zone')
+  && notesRowText.includes("style: { position: 'relative', width: '100%' }")
+  && notesRowText.includes('md-side-row md-side-row-notes'), notesRowText.slice(0, 300))
+ok('the notes row controls the task panel it owns',
+  notesRowText.includes('h(NoteTaskButton,')
+  && notesRowText.includes('zone: true')
+  && notesRowText.includes("open: activeNotesPanel === 'task'")
+  && notesRowText.includes("onToggle: () => toggleNotesPanel('task')")
+  && notesRowText.includes('h(NoteViewButton,')
+  && notesRowText.includes('h(NotesReviewButton,'), notesRowText.slice(0, 400))
+ok('the notes row only shows on a chapter PDF',
+  /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
+  && /const notesRow = chapterDocument\s*\n\s*\? h\('div', \{/u.test(sideText), true)
+ok('only one notes panel can be open at a time',
+  /const toggleNotesPanel = name => \{\s*\n\s*setOpenGroup\(null\)\s*\n\s*setNotesPanel\(current => \(\{/u.test(sideText)
+  && /current\.owner === notesOwner \? current\.name : null/u.test(sideText)
+  && /const activeNotesPanel = notesPanel\.owner === notesOwner \? notesPanel\.name : null/u.test(sideText), true)
 ok('the panel reuses the pure preview decision', panelText.includes('notePreviewDecision') && panelText.includes('notePreviewKey'))
 ok('the panel measures the cards for the cap', panelText.includes('notePreviewBytes'))
 ok('the panel truncates the Host log', panelText.includes('noteLogText'))
@@ -379,6 +411,19 @@ const buttonHtml = renderToStaticMarkup(createElement(NoteTaskButton, { bookId: 
 ok('the entry is the exact chapter-notes copy', buttonHtml.includes('生成本章笔记'))
 ok('the entry is a dialog trigger', buttonHtml.includes('aria-haspopup="dialog"') && buttonHtml.includes('aria-expanded="false"'))
 ok('the entry is not disabled before a source check', !buttonHtml.includes('disabled'))
+
+const controlledOpenHtml = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', open: true, onToggle: () => {},
+}))
+ok('a controlled task entry renders its panel while open',
+  controlledOpenHtml.includes('md-note-task-panel') && controlledOpenHtml.includes('aria-expanded="true"'),
+  controlledOpenHtml.slice(0, 300))
+const controlledClosedHtml = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', open: false, onToggle: () => {},
+}))
+ok('a controlled task entry stays closed when told so',
+  !controlledClosedHtml.includes('md-note-task-panel') && controlledClosedHtml.includes('aria-expanded="false"'),
+  controlledClosedHtml.slice(0, 300))
 
 const frameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, { html: '<p>x</p>', title: 't' }))
 ok('the rendered frame is script-only sandboxed', frameHtml.includes('sandbox="allow-scripts allow-modals"'))

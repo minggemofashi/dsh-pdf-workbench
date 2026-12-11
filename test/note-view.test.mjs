@@ -179,12 +179,56 @@ ok('the closed entry renders no panel', !buttonHtml.includes('md-note-view-panel
 const panelHtml = renderToStaticMarkup(createElement(NoteViewPanel, { bookId: 'b', code: 'c', onClose: () => {} }))
 ok('the panel is a dialog layer', panelHtml.includes('role="dialog"') && panelHtml.includes('data-note-view="full"'), panelHtml.slice(0, 300))
 ok('the panel is absolute, not a modal', panelHtml.includes('position:absolute'), panelHtml.slice(0, 400))
+ok('the default panel keeps the 100% reader bar geometry',
+  panelHtml.includes('top:56px') && panelHtml.includes('right:12px')
+  && panelHtml.includes('width:min(720px, calc(100% - 24px))')
+  && panelHtml.includes('max-height:calc(100% - 72px)'), panelHtml.slice(0, 400))
+const zonePanelHtml = renderToStaticMarkup(createElement(NoteViewPanel, { bookId: 'b', code: 'c', zone: true, onClose: () => {} }))
+ok('the zone panel spans the notes row, not a narrow box',
+  zonePanelHtml.includes('width:min(760px, calc(100% - 24px))')
+  && zonePanelHtml.includes('max-height:min(72vh, calc(100vh - 240px))')
+  && zonePanelHtml.includes('top:calc(100% + 4px)')
+  && zonePanelHtml.includes('left:8px')
+  && !zonePanelHtml.includes('top:56px'), zonePanelHtml.slice(0, 500))
 ok('both views are offered with a pressed state',
-  panelHtml.includes('>全程</button>') && panelHtml.includes('>精品</button>')
-  && panelHtml.includes('aria-pressed="true"') && panelHtml.includes('aria-pressed="false"'), panelHtml.slice(0, 700))
-ok('the panel reads the Host page', panelHtml.includes('正在读取笔记…'))
-ok('print starts disabled while the page loads', /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(panelHtml), panelHtml.slice(-500))
-ok('the panel closes with the shared copy', panelHtml.includes('>关闭</button>'))
+  zonePanelHtml.includes('>全程</button>') && zonePanelHtml.includes('>精品</button>')
+  && zonePanelHtml.includes('aria-pressed="true"') && zonePanelHtml.includes('aria-pressed="false"'), zonePanelHtml.slice(0, 700))
+ok('the panel reads the Host page', zonePanelHtml.includes('正在读取笔记…'))
+ok('print starts disabled while the page loads', /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(zonePanelHtml), zonePanelHtml.slice(-500))
+ok('the panel closes with the shared copy', zonePanelHtml.includes('>关闭</button>'))
+
+// Boss 2026-12-11 15:5x: the saved-notes page was too small. The preview frame
+// is now taller, and the side notes row opens the panel from the full-width zone.
+const viewFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>' }))
+ok('the saved-notes page is taller', viewFrameHtml.includes('height:min(60vh, 560px)'), viewFrameHtml.slice(0, 300))
+
+const sideRowView = (() => {
+  const sideText = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+  const start = sideText.indexOf('const notesRow = chapterDocument')
+  return start < 0 ? '' : sideText.slice(start, sideText.indexOf('const groupContent = {', start))
+})()
+ok('the side notes row controls the view panel it owns',
+  sideRowView.includes('h(NoteViewButton,')
+  && sideRowView.includes('zone: true')
+  && sideRowView.includes("open: activeNotesPanel === 'view'")
+  && sideRowView.includes('onToggle: () => toggleNotesPanel(\'view\')')
+  && sideRowView.includes('review: false')
+  && sideRowView.includes('h(NotesReviewButton,'), sideRowView.slice(0, 300))
+
+// Controlled use: the side row owns `open`, while the default (the 100% reader
+// bar) keeps the component's own state and its nested 复习 entry.
+const controlledOpen = renderToStaticMarkup(createElement(NoteViewButton, {
+  bookId: 'b', code: 'c', open: true, onToggle: () => {}, review: false,
+}))
+ok('a controlled view entry renders its panel while open',
+  controlledOpen.includes('md-note-view-panel') && controlledOpen.includes('aria-expanded="true"'), controlledOpen.slice(0, 300))
+ok('a controlled view entry can drop the nested review entry',
+  !controlledOpen.includes('md-note-review-open') && !controlledOpen.includes('>复习<'), controlledOpen.slice(0, 500))
+const controlledClosed = renderToStaticMarkup(createElement(NoteViewButton, {
+  bookId: 'b', code: 'c', open: false, onToggle: () => {},
+}))
+ok('a controlled view entry stays closed when told so',
+  !controlledClosed.includes('md-note-view-panel') && controlledClosed.includes('md-note-review-open'), controlledClosed.slice(0, 300))
 
 /* ------------------------------------------------------ 6. source seams -- */
 

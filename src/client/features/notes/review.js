@@ -26,7 +26,11 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     /** One review round trip is a small JSON read/write, not a chapter render. */
     const REVIEW_TIMEOUT_MS = 15000
 
-    /** The floating layer's chrome: the same tokens as the N2c/N4 panels. */
+    /**
+     * The floating layer's chrome: the same tokens as the N2c/N4 panels. This is
+     * the 100% reader bar's geometry (its containing block is the reader pane),
+     * kept unchanged.
+     */
     const PANEL_STYLE = {
       position: 'absolute',
       top: '56px',
@@ -47,6 +51,29 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
       fontSize: '13px',
       lineHeight: '1.6',
+    }
+
+    /**
+     * The side toolbar's notes row anchors the same panel to a full-width zone,
+     * so `100%` is the whole toolbar width. The height is viewport-based because
+     * the zone is one row tall: a percentage max-height would measure that row.
+     */
+    const ZONE_PANEL_STYLE = {
+      ...PANEL_STYLE,
+      top: 'calc(100% + 4px)',
+      left: '8px',
+      right: 'auto',
+      width: 'min(640px, calc(100% - 24px))',
+      maxHeight: 'min(72vh, calc(100vh - 240px))',
+    }
+
+    /** The queue body scrolls on its own, so the panel's head/actions stay put. */
+    const BODY_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '8px',
+      maxHeight: 'min(60vh, 520px)',
+      overflowY: 'auto',
     }
 
     /** Secondary lines (progress, step, page). */
@@ -392,8 +419,10 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
 
     /**
      * The review panel: one due card at a time, refreshed from the Host after
-     * every answer. `phase.state` drives loading / failed / ready.
-     * @param {{ bookId: string, code: string, onClose?: Function, onChanged?: Function, transport?: Function }} props - the chapter, the close/refresh handlers and an optional test transport.
+     * every answer. `phase.state` drives loading / failed / ready. `zone` is set
+     * by the side toolbar's notes row: the panel then uses the full-width zone
+     * geometry.
+     * @param {{ bookId: string, code: string, onClose?: Function, onChanged?: Function, transport?: Function, zone?: boolean }} props - the chapter, the close/refresh handlers, an optional test transport and the optional zone anchor.
      * @returns {import('react').ReactElement} the panel.
      */
     function NotesReviewPanel(props) {
@@ -458,7 +487,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         }
       }
 
-      const body = h(ReviewQueue, {
+      const body = h('div', { className: 'md-note-review-list', style: BODY_STYLE }, h(ReviewQueue, {
         state: phase.state,
         error: phase.error,
         due: phase.due,
@@ -470,7 +499,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         onPass: target => { void run(() => reviewNotebookCard(bookId, code, target.address, 'pass', transport)) },
         onFail: target => { void run(() => reviewNotebookCard(bookId, code, target.address, 'fail', transport)) },
         onRestore: target => { void run(() => restoreNotebookCard(bookId, code, target.address, transport)) },
-      })
+      }))
 
       return h('section', {
         className: 'md-note-review-panel',
@@ -480,7 +509,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         'aria-label': format('noteReview'),
         tabIndex: -1,
         ref: root,
-        style: PANEL_STYLE,
+        style: props.zone === true ? ZONE_PANEL_STYLE : PANEL_STYLE,
         onKeyDown: event => {
           if (event.key !== 'Escape') return
           event.stopPropagation()

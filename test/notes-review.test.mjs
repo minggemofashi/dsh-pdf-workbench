@@ -242,8 +242,21 @@ const panelHtml = renderToStaticMarkup(createElement(NotesReviewPanel, { bookId:
 ok('the panel is an absolute reader-pane dialog',
   panelHtml.includes('role="dialog"') && panelHtml.includes('position:absolute') && panelHtml.includes('md-note-review-panel'),
   panelHtml.slice(0, 400))
-ok('the panel opens on the loading state', panelHtml.includes('正在读取复习卡片…'), panelHtml)
-ok('the panel is titled 复习 and can be closed', panelHtml.includes('>复习<') && panelHtml.includes('>关闭<'), panelHtml)
+ok('the default panel keeps the 100% reader bar geometry',
+  panelHtml.includes('top:56px') && panelHtml.includes('right:12px')
+  && panelHtml.includes('width:min(560px, calc(100% - 24px))')
+  && panelHtml.includes('max-height:calc(100% - 72px)'), panelHtml.slice(0, 400))
+const zonePanelHtml = renderToStaticMarkup(createElement(NotesReviewPanel, {
+  bookId: 'b', code: 'c01', zone: true, onClose: () => {},
+}))
+ok('the zone panel spans the notes row and the list scrolls on its own',
+  zonePanelHtml.includes('width:min(640px, calc(100% - 24px))')
+  && zonePanelHtml.includes('max-height:min(72vh, calc(100vh - 240px))')
+  && zonePanelHtml.includes('top:calc(100% + 4px)') && zonePanelHtml.includes('left:8px')
+  && zonePanelHtml.includes('md-note-review-list')
+  && zonePanelHtml.includes('max-height:min(60vh, 520px)'), zonePanelHtml.slice(0, 500))
+ok('the panel opens on the loading state', zonePanelHtml.includes('正在读取复习卡片…'), zonePanelHtml)
+ok('the panel is titled 复习 and can be closed', zonePanelHtml.includes('>复习<') && zonePanelHtml.includes('>关闭<'), zonePanelHtml)
 
 const entryHtml = renderToStaticMarkup(createElement(NotesReviewButton, { bookId: 'b', code: 'c01' }))
 ok('the reader entry is the 复习 button', entryHtml.includes('>复习<'), entryHtml)
@@ -272,7 +285,25 @@ ok('the entry reads the due queue without a second store',
 ok('view.js imports the review entry and panel',
   viewText.includes("from './review.js'") && viewText.includes('NotesReviewButton') && viewText.includes('NotesReviewPanel'))
 ok('view.js keeps one floating layer open at a time',
-  viewText.includes('setReviewOpen(false)') && viewText.includes('setOpen(false)'))
+  viewText.includes('setSelfReviewOpen(false)') && viewText.includes('setSelfOpen(false)'))
+// Boss 2026-12-11 15:5x: the review entry moved out of the view entry in the
+// side toolbar and onto the notes row; the row owns the panel and its open
+// state, so only one notes panel can be up there.
+const sideText = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
+const notesRowStart = sideText.indexOf('const notesRow = chapterDocument')
+const notesRowText = notesRowStart < 0 ? '' : sideText.slice(notesRowStart, sideText.indexOf('const groupContent = {', notesRowStart))
+ok('the side notes row owns the review entry and its panel',
+  notesRowText.includes('h(NotesReviewButton,')
+  && notesRowText.includes("open: activeNotesPanel === 'review'")
+  && notesRowText.includes('onToggle: () => toggleNotesPanel(\'review\')')
+  && notesRowText.includes('h(NotesReviewPanel,')
+  && notesRowText.includes('zone: true')
+  && notesRowText.includes('onClose: closeNotesPanel'), notesRowText.slice(0, 400))
+const entryOpenHtml = renderToStaticMarkup(createElement(NotesReviewButton, {
+  bookId: 'b', code: 'c01', open: true, onToggle: () => {},
+}))
+ok('a controlled review entry says it is expanded and renders no panel itself',
+  entryOpenHtml.includes('aria-expanded="true"') && !entryOpenHtml.includes('md-note-review-panel'), entryOpenHtml)
 ok('view.js adds no hardcoded colour for the review entry', !/#[0-9a-f]{3,8}\b/iu.test(viewText))
 
 /* -------------------------------------------------------- 9. locale keys -- */

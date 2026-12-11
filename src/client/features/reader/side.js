@@ -13,6 +13,7 @@ import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
 import { translateEntry } from '../ink/translate.js'
 import { NoteTaskButton } from '../notes/panel.js'
+import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
 import { NoteViewButton } from '../notes/view.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
@@ -72,11 +73,11 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
     const MIN_GROUP_POPOVER_WIDTH = 180
 
     // The top row's group buttons carry a short title of their own; the group
-    // ids stay stable so the anchor logic and tests do not depend on copy.
+    // ids stay stable so the anchor logic and tests do not depend on copy. The
+    // notes entries are no box any more: they have their own row below.
     const GROUP_LABEL_KEYS = {
       question: 'questionGroup',
       address: 'addressGroup',
-      notes: 'noteGroup',
     }
 
     /**
@@ -273,6 +274,16 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // box is open at a time, and it closes on a second press, an outside
       // press, Escape, or when the whole bar is hidden.
       const [openGroup, setOpenGroup] = useState(null)
+      // The notes entries live on a row of their own; one of their three panels
+      // is open at a time (boss 2026-12-11 15:5x). The row owns this state so
+      // the panels cannot cover each other. The value remembers which chapter
+      // and document it belongs to, so the first render after a switch already
+      // reads as closed (a stale `task` must never auto-start a new chapter's
+      // job before the reset effect runs).
+      const [notesPanel, setNotesPanel] = useState({ owner: '', name: null })
+      // The review entry re-probes its due count after a panel action; a bump
+      // remounts it so the badge is not stale.
+      const [notesReviewRevision, setNotesReviewRevision] = useState(0)
       // Where the pressed box sits in the top row, measured on the press: the
       // popover opens under that box (boss 2026-12-11 08:2x), not as a strip
       // across the whole row. `rowWidth` keeps it inside a narrow split pane.
@@ -302,8 +313,17 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         }
       }, [openGroup])
       useEffect(() => {
-        if (toolsHidden) setOpenGroup(null)
+        if (toolsHidden) {
+          setOpenGroup(null)
+          setNotesPanel({ owner: '', name: null })
+        }
       }, [toolsHidden])
+      // Another chapter or document starts with every notes panel closed: the
+      // owner check above already reads as closed on that render, and this
+      // effect drops the stale record.
+      useEffect(() => {
+        setNotesPanel({ owner: '', name: null })
+      }, [bookId, code, paneKey])
       // Annotation and box editing: this end edits too, so both the tool and the
       // in-progress shapes live here and the shared counter tells the reader.
       const [tool, setTool] = useState('')
@@ -2241,6 +2261,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 rowWidth: row.clientWidth,
               })
             }
+            // The group popover and a notes panel must not overlap: opening a
+            // box folds the notes row away.
+            setNotesPanel({ owner: '', name: null })
             setOpenGroup(current => (current === key ? null : key))
           },
         }, groupLabel(key)),
@@ -2417,25 +2440,94 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           },
         }),
       ]
-      // N2c/N4: the chapter's notes job and its saved notebook. Only a chapter
-      // document has a source and a notebook: a produced PDF pane (`paneName`
-      // names a file) has neither, so it shows no notes box. A translated
-      // chapter is still the same chapter, so it keeps the box.
+      // N2c/N4/N5: the chapter's notes job, its saved notebook and its review.
+      // Only a chapter document has a source and a notebook: a produced PDF pane
+      // (`paneName` names a file) has neither, so it shows no notes row. A
+      // translated chapter is still the same chapter, so it keeps the row.
+      //
+      // The three entries sit on a row of their own under the top toolbar (boss
+      // 2026-12-11 15:5x): as a top-row box they crowded the paging and tool
+      // boxes until the row wrapped. The row is one zone with `position:
+      // relative` and the bar's full width, so each panel anchors to the zone
+      // and uses the whole pane width instead of a narrow popover. Opening one
+      // entry closes the other two, and a second press on the same entry closes
+      // its panel.
       const chapterDocument = paneName === '' && bookId !== '' && code !== ''
-      const notesGroup = chapterDocument
-        ? [
-          h(NoteTaskButton, {
-            key: chapterKey(bookId, code),
-            bookId,
-            code,
-          }),
-          h(NoteViewButton, {
-            key: `note-view|${chapterKey(bookId, code)}`,
-            bookId,
-            code,
-          }),
-        ]
-        : []
+      // Which owner the open panel belongs to; a switch reads as closed.
+      const notesOwner = `${bookId}|${code}|${paneKey}`
+      const activeNotesPanel = notesPanel.owner === notesOwner ? notesPanel.name : null
+      const closeNotesPanel = () => setNotesPanel({ owner: '', name: null })
+      const toggleNotesPanel = name => {
+        setOpenGroup(null)
+        setNotesPanel(current => ({
+          owner: notesOwner,
+          name: (current.owner === notesOwner ? current.name : null) === name ? null : name,
+        }))
+      }
+      const notesRow = chapterDocument
+        ? h('div', {
+          className: 'md-side-notes-zone',
+          style: { position: 'relative', width: '100%' },
+        },
+          h('div', {
+            className: 'md-side-row md-side-row-notes',
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '6px',
+              padding: '2px 0 0',
+            },
+          },
+            h('span', {
+              className: 'md-side-notes-label',
+              style: {
+                marginRight: '2px',
+                fontSize: '11px',
+                lineHeight: '1.4',
+                color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+              },
+            }, format('noteGroup')),
+            h(NoteTaskButton, {
+              key: chapterKey(bookId, code),
+              bookId,
+              code,
+              zone: true,
+              open: activeNotesPanel === 'task',
+              onToggle: () => toggleNotesPanel('task'),
+              onClose: closeNotesPanel,
+            }),
+            h(NoteViewButton, {
+              key: `note-view|${chapterKey(bookId, code)}`,
+              bookId,
+              code,
+              zone: true,
+              open: activeNotesPanel === 'view',
+              onToggle: () => toggleNotesPanel('view'),
+              onClose: closeNotesPanel,
+              // The row owns the review entry and its panel; the view entry
+              // drops the nested copy it keeps for the 100% reader bar.
+              review: false,
+            }),
+            h(NotesReviewButton, {
+              key: `note-review|${chapterKey(bookId, code)}|${notesReviewRevision}`,
+              bookId,
+              code,
+              open: activeNotesPanel === 'review',
+              onToggle: () => toggleNotesPanel('review'),
+            }),
+            activeNotesPanel === 'review'
+              ? h(NotesReviewPanel, {
+                key: `review|${chapterKey(bookId, code)}`,
+                bookId,
+                code,
+                zone: true,
+                onClose: closeNotesPanel,
+                onChanged: () => setNotesReviewRevision(value => value + 1),
+              })
+              : null
+          ))
+        : null
       const groupContent = {
         question: questionGroup,
         address: addressGroup,
@@ -2443,7 +2535,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         readerSectionTranslate: translateGroup,
         undo: undoGroup,
         readerSectionView: viewGroup,
-        notes: notesGroup,
       }
 
       return h(PaperInvertProvider, { value: inverted }, h('div', {
@@ -2534,7 +2625,6 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             groupBox('readerSectionTranslate'),
             groupBox('undo'),
             groupBox('readerSectionView'),
-            notesGroup.length === 0 ? null : groupBox('notes'),
             h('span', { className: 'md-side-gap', 'aria-hidden': true }),
             // A split pane has no host tab strip around it, so the hide action
             // gets a visible button of its own; the right column opens its menu
@@ -2568,7 +2658,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                 'aria-label': groupLabel(openGroup),
               }, ...(groupContent[openGroup] ?? [])),
           ),
-          // The tools used all the time stay unfolded on the second row.
+          // The notes entries keep their own row under the top toolbar; the
+          // zone above anchors their panels to the bar's full width.
+          notesRow,
+          // The tools used all the time stay unfolded on the row below.
           h('div', { className: 'md-side-row md-side-row-annot' },
             h('div', {
               className: 'md-side-section',
