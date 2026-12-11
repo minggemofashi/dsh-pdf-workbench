@@ -79,7 +79,9 @@ async function copyLibraryData(source, target) {
  * note is gone has no `.md` to rebuild from, which is why both formats travel
  * together (DEC-0014 补充, 2026-12-10). A generated `.html` is a first-class
  * product now: it travels with its sidecar so the receiving machine can tell
- * our render from a hand-written file (S2, 2026-12-11).
+ * our render from a hand-written file (S2, 2026-12-11). An exercise product's
+ * `<stem>.addresses.json` (N6b-2) travels too: without it the restored HTML has
+ * no per-exercise anchors, while the PDF and Markdown stay complete.
  * @param {{ artifactDir?: string, libraryDir: string }} library - the library entry.
  * @param {string} root - the staging root.
  * @param {string} id - the library id already made safe for a zip entry.
@@ -107,7 +109,10 @@ async function copyArtifactSources(library, root, id) {
         // The sidecar is what marks a generated document as ours; without it a
         // restored `.html` would read as a hand-written file.
         const documentMeta = name.endsWith('.html.meta.json')
-        if (!documentSource && !documentMeta) continue
+        // 习题地址 sidecar（N6b-2）：丢了只是 HTML 没有题节锚点，但产物仍是
+        // 我们的；随 md/pdf 一起搬走，不把它当第三方 `.json` 漏掉。
+        const addressSidecar = name.endsWith('.addresses.json')
+        if (!documentSource && !documentMeta && !addressSidecar) continue
         const file = join(chapterDir, entry.name)
         // Follow a linked file; a link to a folder is not a note.
         const fileInfo = await stat(file).catch(() => null)

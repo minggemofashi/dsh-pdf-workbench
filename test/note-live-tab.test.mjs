@@ -538,14 +538,16 @@ ok('the side notes row hands the task entry the pane opener',
 ok('the side row keeps the right column on the old panel',
   notesRowText.includes("open: activeNotesPanel === 'task'")
   && notesRowText.includes("onToggle: () => toggleNotesPanel('task')"), notesRowText.slice(0, 600))
-// Boss 2026-12-11 17:5x: the notebook opens beside the document, so both
-// surfaces name the *other* half (the lead asked for only these two patterns
-// to follow the new semantics).
+// Boss 2026-12-11 19:0x: the 100% reader bar still opens the notebook beside
+// the document in the *other* half, while a split pane's own notes row names
+// that same pane (the lead asked for only these two patterns to follow the new
+// semantics).
 ok('the page hands the reader bar the same notebook opener it gives the strip',
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length >= 2,
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)
 ok('the split pane threads its opener through the side viewer',
-  splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
+  splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index)')
+  && !splitText.includes('props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
 ok('both notebook stages read the store instead of taking task props',
   !/NoteViewStage, \{[^}]*taskId/u.test(splitText)
   && !/NoteViewStage, \{[^}]*taskId/u.test(paneText), true)

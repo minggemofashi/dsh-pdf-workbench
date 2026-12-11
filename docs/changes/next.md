@@ -2712,6 +2712,46 @@
 - 回退：单个 commit 整体 `git revert`；只读投影/渲染，不改 notebook 与产物文件。
 - **CHANGELOG 草稿**：笔记页里本章 source 已知的卡片现在有稳定的地址锚点，同文档里可以点击 `#addr-…` 直接跳到对应卡片；多块卡片的后续块不会产生重复 id，未归类的未知地址卡不生成锚点。
 
+## T-20261211-41 · N6b-2a：习题地址 sidecar + article_pdf.addresses + 习题 seed 索引
+
+- 用户可感知：生成习题解答时，模型可按 `##` 题节顺序把 P4 地址传给 `article_pdf`，产物旁多一份 `<stem>.addresses.json`；Markdown/PDF 与可见文本不变。习题会话的系统段会带一份「习题地址索引」。
+- 入口：`src/host/article-tool.js`（`addresses` 可选参数、`headingCountOf`/`knownAddressesOf`/`addressItemsOf`/`writeAddressesSidecar`、发布成功后原子写 sidecar）；`src/host/base-session.js`（`exerciseAddressIndex`）；`src/host/routes/chapter.js`（仅 `mode==='exercise'` 追加到 chapterText/scanMap）；`src/host/backup.js`（`copyArtifactSources` 放行 `.addresses.json`）；`src/client/shared/locale.js`（`exerciseContract` zh/en 只改值）；`docs/PREFLIGHT.md`。
+- 原因：N6b-2 需要给习题 HTML 提供题节地址；真实 c02 的题号/页码推断会错配，只能让模型显式给出并让 Host 校验。
+- 契约：新 sidecar `format:1`，`{book,code,source:{size,mtimeMs},items:[{headingIndex,address}]}`；`source` 是写出的 md（非 PDF）；`headingIndex` 为 `^##\s` 的 0-based 序号（跳过围栏，`###` 不算）；地址须过 `isNoteAddress` 且在 `sourceIds` 内；无 source/未知/越界跳过并 warning，无有效项删旧 sidecar；`dry_run` 不写不删；backup 只放行 `.addresses.json`。无新路由/locale 键/存储键。
+- 验证：`article-addresses` **31**、`seed-exercise-addresses` **20**、`article-exercise-default` 36、`migration-backup` **55**；`seed-attachments` 7、`seed-guide-page` 12；`check-routes`/`check-imports` 0；arch 零 diff（120/1596/1594/50/99）。
+- 风险/未覆盖：章节文本 120k 上限可能把追加在末尾的索引裁掉（超长章）；旧客户端 `section:false` 分支不注入；无 `exr` 的章（如 c02 习题一）按 spec 无锚点、不猜；sidecar 写失败只 warning；md/pdf 复制失败时删旧 sidecar 的分支未单测；locale 值需重建 client。
+- **CHANGELOG 草稿**：生成习题解答时可按题节记录章节地址；习题 HTML 会用这份地址给每道题加锚点，PDF 不变。
+
+## T-20261211-42 · 分栏「＋」/笔记行点「笔记」开在本 pane（返修）
+
+- 用户可感知：分栏下在左/右 pane 点 `＋`→「笔记」（或该 pane 工具条的笔记行），笔记 tab 出现在**这个 pane**，原 PDF 留在这个 pane 的 tab 条；100% 阅读器入口仍自动分栏、笔记在另一栏。
+- 入口：`src/client/features/workspace/split.js` 两处 `onOpenNotebook(props.index === 0 ? 1 : 0)` → `props.index`（`PaneAddMenu` 笔记行、`SidePdfView` notes 行）；同步注释；`test/notebook-tab.test.mjs`、`test/note-live-tab.test.mjs` 断言更新并保留「100% 仍另一栏」。
+- 原因：boss 2026-12-11 19:0x 手测——`＋` 加笔记回到另一栏，与同一 pane 的 `＋` 语义不符。
+- 契约：无新路由/locale/存储；`layout.js#notebookOpenActions` 不动；`client.js` 需重建。
+- 验证：`notebook-tab` 84、`note-live-tab` 113、`workspace-split` 213、`workspace-pane-chapters` 66、`client-modules` 9、`hook-bindings` 33；arch 零 diff。
+- 风险：100% 入口行为不变（两处 `chapter.focus === 1 ? 0 : 1`）；真机需重载/重启。
+- **CHANGELOG 草稿**：分栏里从哪个栏点「＋→笔记」，笔记就开在哪个栏；100% 阅读器仍会分栏把笔记放另一栏。
+
+## T-20261211-43 · 右栏线 A：分栏 pane ⋯/右键菜单回归
+
+- 用户可感知：分栏 PDF 的 pane 现在有 ⋯ 按钮和右键菜单，行集与右栏同一套（翻页/阅读/工具/缩放/模式/纸色/重载/显示工具条/文字增强）；右栏 ⋯ 与菜单保持不变；产物 pane 仍只禁疑问/mask，rail 与 `pdfdesk:side-toolbar` 不动。
+- 入口：`src/client/features/reader/side.js`（`menuKey`、按 pane 裁剪菜单行、target 带 key、注册/注销 provider、右键 `openSideMenu`、隐藏后 ⋯ 手柄开菜单、pane 渲染 ⋯）；`src/client/shared/side-panel.js`（`sideMenuProviderOf`）；`src/client/app/plugin.js`（resolver）；`src/client/features/workspace/split.js`（`menuKey`）。
+- 原因：boss 2026-12-11 拍板先做 pane 菜单回归；右栏退役后置，文字增强等入口不能丢。
+- 契约：内部 `sideMenuProviders` 新增 pane key（additive），无新路由/locale/存储键/事件；右栏仍 `book:code`；arch 零 diff。
+- 验证：`workspace-split` **226**、`client-modules` 9、`theme-scope` 7、`hook-bindings` 33；side 相关 10 条静态测试全 0；arch 零 diff。
+- 风险：同章两 pane 靠 `pane:<index>` 唯一（未来多工作台同章会撞）；pane 卸载后菜单可能回退右栏 provider；右键手势与标注/框选优先级既有；窄 pane ⋯ 可能换行；未真机。
+- **CHANGELOG 草稿**：分栏阅读页的每个栏都能用 ⋯ 或右键打开工具菜单，文字增强等入口回来了；右栏行为不变。
+
+## T-20261211-44 · N6b-2b：习题 HTML 题节地址锚点（artifact-html 读 sidecar）
+
+- 用户可感知：打开有 `<stem>.addresses.json` 的习题 HTML 时，对应 `##` 题节前有稳定锚点 `#addr-<地址>`，题节标题带 `data-pdfdesk-address`；同文档 `[文字](#addr-…)` 可跳；sidecar 缺失/过期/损坏时只是没有锚点，不报错；打印页不带锚点。
+- 入口：新增 `src/host/artifact-addresses.js`（`addressesNameOf`/`parseHeadingAnchors`/`readHeadingAnchors`）；`src/host/html-render.js`（`h2HeadingLines`/`headingAnchorTargets`/`renderHeadingOpen`/`renderMarkdownFragment({headingAnchors})`）；`src/host/routes/artifacts.js`（`HTML_RENDERER_VERSION` 2→3、渲染前按实际 md 身份读 sidecar、只传给 `artifact-html`）。
+- 原因：N6b-2 渲染半段；习题地址数据已由 N6b-2a 写入。
+- 契约：sidecar 只读消费，形状/备份不变；无新路由/locale/存储键；`print-page` 不传 anchors；`HTML_RENDERER_VERSION` bump 会让旧生成 html 首次打开重渲；arch 零 diff。
+- 验证：`html-render` **117**、`artifact-html` **66**、`note-html` 44、`article-addresses` 31、`article-exercise-default` 36、`imports`/`tools` 0；arch 零 diff；真实样本 38 个 `##` → 38 个锚点。
+- 风险：缓存只认 md 身份，md 不变时手改 sidecar 不会触发已缓存 html 重渲（另一小片可把 sidecar 指纹写进 meta）；`headingIndex` 口径在 writer/renderer 双实现（测试已覆盖）；渲染端不重复校验 source（信任写入端）；旧 html 首次重渲一次。
+- **CHANGELOG 草稿**：习题 HTML 的每道题现在有稳定地址锚点，笔记卡可直接跳到对应题；没有地址或地址与当前 Markdown 不匹配时不加锚点、不报错。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

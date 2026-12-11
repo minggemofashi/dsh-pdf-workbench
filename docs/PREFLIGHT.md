@@ -20,7 +20,7 @@
 | 标注 / 白纸 / 提问 / 概念 / 附件 / 日记 | `<库>/.pdfdesk/…` | ✓ | ✓ | translation 与 cache 除外（可重建） |
 | **产物来由** `products/<书>/<章>.json` | `<库>/.pdfdesk/products/` | ✓ | ✓ | T-20261206-03 加的，随 `.pdfdesk/` 整体复制 |
 | **笔记卡 / 章节地址** `notebook/<书>/<章>.json`、`source/<书>/<章>.json` | `<库>/.pdfdesk/` | ✓ | ✓ | N 系列（2026-12-11）新增；随 `.pdfdesk/` 整体复制。地址可从原文重建，笔记卡（含剪枝 tombstone）是用户成果，丢了不能重建 |
-| **产物笔记 / HTML / PDF** `产物/<书>/<章>/*.md`、`*.html`、`*.pdf`、`*.html.meta.json` | `<库>/产物/` | ✓ | ✓（可选产物） | T-20261210-04 起进迁移包；迁移包只收 `<书>/<cNN>/` 顶层的 md / html / PDF 与 `.html.meta.json`，图片 / office / `*.pdf.work` / `_PDF附件` 不进 |
+| **产物笔记 / HTML / PDF** `产物/<书>/<章>/*.md`、`*.html`、`*.pdf`、`*.html.meta.json`、`*.addresses.json` | `<库>/产物/` | ✓ | ✓（可选产物） | T-20261210-04 起进迁移包；迁移包只收 `<书>/<cNN>/` 顶层的 md / html / PDF、`.html.meta.json` 与 `.addresses.json`，图片 / office / `*.pdf.work` / `_PDF附件` / 其它 `.json` 不进 |
 | **库索引** `索引.json` | `<库>/索引.json` | ✓ | ✓ | T-20261210-04 起进迁移包；扫描可重建，但会丢手改过的名字 |
 | **教材 PDF** `分片/`、`整本/` | `<库>/分片/`、`<库>/整本/` | ✗ | ✗ | **有意**：版权（DEC-0014），任何包都不含 |
 | 阅读位置 / 展开状态 | `state.json` | ✓ | — | 白名单 |
@@ -42,6 +42,12 @@
 - `.html.meta.json` 的扩展名是 `.json`，**不在产物可见列表里**（列表只认 `.pdf` / `.md` / `.markdown` / `.html` / office / 图片）；文件仍在磁盘上，别手删，否则生成页失去来源标记。
 - 单个 HTML 产物上限 **16MB**：Markdown 源、已存在的 `.html`、新生成的页面都按这个上限拒绝（413）。
 - `GET /pdfdesk/note-html?book&code&view=full|polished` **只读**：把 `notebook/<书>/<章>.json` 投影成 Markdown 再渲染，不写 notebook、也不写 HTML 文件；没有 notebook 时返回固定空态（200），页面同样 16MB 上限。
+
+**习题地址 sidecar（2026-12-11 补，N6b-2）**：
+
+- 习题产物旁的 `<stem>.addresses.json`（`format:1`，`book` / `code` / `source` 的 size + mtimeMs / `items:[{headingIndex,address}]`）是 HTML 题节锚点的**唯一来源**；它不改 Markdown、不改 PDF，也没有可见列表项（产物列表只认 md/pdf/html/office/图片）。
+- `source` 指向写出的 `<stem>.md`。源 md 被手改过（size/mtime 不符）、sidecar 丢失或 `format` 不认识时，只是没有题节锚点，阅读与 PDF 不受影响；Host 不猜地址。
+- 迁移包随 `产物/` 一起带走 `.addresses.json`（`copyArtifactSources` 白名单，大小写不敏感）；其它 `.json` 仍不进包。库导出整目录复制 `产物/`，同样会带上。
 
 ## 2 环境面：新命令的依赖，插件自带环境有没有
 

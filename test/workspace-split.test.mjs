@@ -31,6 +31,7 @@ import {
   ratioFromDrag,
 } from '../src/client/features/workspace/split.js'
 import { closeDocumentTabActions, documentOpenActions } from '../src/client/features/workspace/layout.js'
+import { sideMenuProviderOf, sideMenuProviders } from '../src/client/shared/side-panel.js'
 
 let checks = 0
 let failures = 0
@@ -63,6 +64,7 @@ globalThis.window = { localStorage: storage }
 const source = name => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8')
 const splitText = source('features/workspace/split.js')
 const sideText = source('features/reader/side.js')
+const pluginText = source('app/plugin.js')
 const readerText = source('features/reader/reader.js')
 const paneText = source('app/panes/reader.js')
 const themeText = source('app/theme.js')
@@ -183,7 +185,10 @@ ok('an html tab has no reader target on exit',
 
 /* ------------------------------------------------------------- the viewer -- */
 ok('the split mounts the right column viewer', /import \{ SidePdfView, usePaneInfo \} from '\.\.\/reader\/side\.js'/u.test(splitText), splitText.slice(0, 200))
-ok('a pane is told its document', /useTabInfo: usePaneInfo,\s*\n\s*pane: \{/u.test(splitText), splitText.slice(0, 200))
+ok('a pane is told its document and its menu key',
+  /useTabInfo: usePaneInfo,/u.test(splitText)
+  && /menuKey: `\$\{props\.bookId\}:\$\{props\.code\}:pane:\$\{props\.index\}`,/u.test(splitText)
+  && /pane: \{/u.test(splitText), splitText.slice(0, 900))
 ok('a pane reports its own page', /onPage: page => props\.onPageChange/u.test(splitText), true)
 ok('the pane mode owns its page', /const pane = props\.pane \?\? null/u.test(sideText) && /if \(paneMode\) \{[\s\S]{0,400}setPage\(next\)/u.test(sideText), true)
 ok('a pane never writes the chapter page', /if \(paneMode\) \{[\s\S]{0,400}return\s*\}[\s\S]{0,80}setChapterPage\(bookId, code, 'side'/u.test(sideText), true)
@@ -218,7 +223,81 @@ ok('a product pane keeps the translation door shut',
   (sideText.match(/overlayUnavailable \|\| paneReadOnly/gu) ?? []).length === 2
   && /sideRailTool\('mask',[^)]*overlayUnavailable\)/u.test(sideText), true)
 ok('a product pane loads no chapter questions', /if \(paneReadOnly\) return undefined/u.test(sideText), true)
-ok('a pane takes no shared menu slot', /if \(paneMode \|\| bookId === '' \|\| code === ''\) return undefined/u.test(sideText), true)
+
+/* ---------------------- the pane's ⋯ / right-click menu (slice A) -- */
+// The right column and a split pane contribute to ONE shared menu. The right
+// column stays `book:code`; the workspace names each pane with its own key, so
+// two panes on the same chapter are two providers instead of one slot the
+// second mount overwrites. The resolver asks the target's key first and falls
+// back to the chapter (the right column's old behaviour).
+ok('a pane has its own shared menu slot, not the chapter slot',
+  /if \(bookId === '' \|\| code === '' \|\| menuKey === ''\) return undefined/u.test(sideText)
+  && /sideMenuProviders\.set\(menuKey, provider\)/u.test(sideText)
+  && /if \(sideMenuProviders\.get\(menuKey\) === provider\) sideMenuProviders\.delete\(menuKey\)/u.test(sideText)
+  && !/if \(paneMode \|\| bookId === '' \|\| code === ''\) return undefined/u.test(sideText), true)
+ok('the right column keeps its book:code key',
+  /const menuKey = paneMode\s*\n\s*\? \([\s\S]{0,200}?\)\s*\n\s*: `\$\{bookId\}:\$\{code\}`/u.test(sideText), true)
+ok('a pane menu target carries its pane key',
+  /const value = paneMode\s*\n\s*\? \{ bookId, code, page, key: menuKey \}\s*\n\s*: \{ bookId, code, page \}/u.test(sideText)
+  && /menus\.open\(\{ kind: SIDE_MENU_KIND, value \}, point\)/u.test(sideText), true)
+ok('a pane opens the shared menu on right-click and on ⋯',
+  /onContextMenu: openSideMenu,/u.test(sideText)
+  && !sideText.includes('blockSideMenu'), true)
+const moreAt = sideText.indexOf("className: 'md-btn md-btn-small md-side-more'")
+const moreText = moreAt < 0 ? '' : sideText.slice(Math.max(0, moreAt - 500), moreAt)
+ok('the ⋯ tail belongs to both surfaces',
+  moreAt >= 0 && !/paneMode\s*\n\s*\? null/u.test(moreText)
+  && /onClick: event => openSideMenu\(event\)/u.test(sideText), true)
+const handleAt = sideText.indexOf("className: 'md-btn md-btn-small md-side-handle'")
+const handleText = handleAt < 0 ? '' : sideText.slice(handleAt, handleAt + 600)
+ok('a hidden toolbar reopens the menu from the ⋯ handle',
+  handleText.includes("'aria-haspopup': 'menu'")
+  && /onClick: event => openSideMenu\(event\)/u.test(handleText)
+  && !/toggleTools\(\)/u.test(handleText), handleText.slice(0, 300))
+ok('a pane menu keeps the preview rows and drops the tab rows',
+  /item\.id !== 'sessions' && item\.id !== 'desk'/u.test(sideText)
+  && /children\.filter\(child => child\.id !== 'close'\)/u.test(sideText)
+  && !/item\.id !== 'enhance'/u.test(sideText)
+  && /id: 'enhance',/u.test(sideText)
+  && /\[\['off', 'paperEnhanceOff'\]/u.test(sideText)
+  // The level a pane's menu sets is the level its own root paints.
+  && /'data-enh': enhActive\(sideEnhance\) \? sideEnhance : undefined/u.test(sideText), true)
+// The menu contribution is registered once, in the client entry, and resolves
+// through the shared helper; a pane never registers a second menu kind.
+const pluginResolveAt = pluginText.indexOf('sideMenuProviderOf(target)')
+ok('the menu resolver asks the target key before the chapter',
+  pluginResolveAt > 0
+  && /import \{[^}]*sideMenuProviderOf[^}]*\} from '\.\.\/shared\/side-panel\.js'/u.test(pluginText)
+  && /provider === null \? \[\] : provider\(\)/u.test(pluginText)
+  && !/sideMenuProviders\.get/u.test(pluginText), pluginText.slice(0, 200))
+ok('the 100% reader is not wired to the side menu',
+  !/sideMenuProviders|SIDE_MENU_KIND/u.test(readerText), true)
+// Runtime: the map the entry forwards to, with two panes on one chapter.
+const columnProvider = () => [{ id: 'column' }]
+const paneZeroProvider = () => [{ id: 'pane-0' }]
+const paneOneProvider = () => [{ id: 'pane-1' }]
+sideMenuProviders.set('b:c', columnProvider)
+sideMenuProviders.set('b:c:pane:0', paneZeroProvider)
+sideMenuProviders.set('b:c:pane:1', paneOneProvider)
+const paneTarget = (key, bookId = 'b', code = 'c') => ({ bookId, code, page: 3, key })
+ok('a target without a key resolves the right column',
+  sideMenuProviderOf({ bookId: 'b', code: 'c', page: 3 }) === columnProvider, sideMenuProviderOf({ bookId: 'b', code: 'c', page: 3 }))
+ok('a target with a pane key resolves that pane',
+  sideMenuProviderOf(paneTarget('b:c:pane:0')) === paneZeroProvider, sideMenuProviderOf(paneTarget('b:c:pane:0')))
+ok('a foreign chapter shown in a pane still resolves by its pane key',
+  sideMenuProviderOf(paneTarget('b:c:pane:0', 'x', 'y')) === paneZeroProvider
+  && sideMenuProviderOf(paneTarget('b:c:pane:1', 'x', 'y')) === paneOneProvider, true)
+ok('two panes on one chapter resolve apart',
+  sideMenuProviderOf(paneTarget('b:c:pane:0')) !== sideMenuProviderOf(paneTarget('b:c:pane:1'))
+  && sideMenuProviderOf(paneTarget('b:c:pane:1'))()[0].id === 'pane-1'
+  && sideMenuProviderOf(paneTarget('b:c:pane:0'))()[0].id === 'pane-0', true)
+ok('an unmounted pane key falls back to the chapter provider',
+  sideMenuProviderOf(paneTarget('b:c:pane:9')) === columnProvider, sideMenuProviderOf(paneTarget('b:c:pane:9')))
+ok('an unknown chapter and a missing target have no provider',
+  sideMenuProviderOf({ bookId: 'x', code: 'y' }) === null
+  && sideMenuProviderOf(null) === null
+  && sideMenuProviderOf(undefined) === null, true)
+sideMenuProviders.clear()
 
 /* ------------------------------------------------------ bilingual preset -- */
 const KEY = 'book|c04'
@@ -798,11 +877,10 @@ ok('a pane toolbar follows the right column preference',
   /const hideTools = toolsHidden\b/u.test(sideText), true)
 ok('a hidden pane toolbar keeps the ⋯ way back',
   /hideTools[\s\S]{0,900}md-side-handle/u.test(sideText), true)
-ok('a pane opens no chapter menu on right-click',
-  /onContextMenu: paneMode \? blockSideMenu : openSideMenu/u.test(sideText), true)
-ok('the ⋯ menu button belongs to the right column only',
+ok('the right column keeps its ⋯ entry and its chapter provider',
   (sideText.match(/md-side-more/gu) ?? []).length === 1
-  && /: h\(KitButton, \{[\s\S]{0,120}md-side-more/u.test(sideText), true)
+  && /const menuKey = paneMode[\s\S]{0,200}: `\$\{bookId\}:\$\{code\}`/u.test(sideText)
+  && /sideMenuProviderOf\(target\)/u.test(pluginText), true)
 ok('the pane translation menu offers bilingual',
   /\.\.\.\(paneMode && typeof props\.onBilingual === 'function'/u.test(sideText)
   && /props\.onBilingual\(\)/u.test(sideText), true)
@@ -818,7 +896,8 @@ ok('a pane toolbar can be hidden from a visible button',
   && /onClick: \(\) => toggleTools\(\)/u.test(sideText), true)
 ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
-  && /onClick: event => \(paneMode \? toggleTools\(\) : openSideMenu\(event\)\)/u.test(sideText), true)
+  && /onClick: event => openSideMenu\(event\)/u.test(sideText)
+  && !/paneMode \? toggleTools\(\) : openSideMenu/u.test(sideText), true)
 /* ------------- split-bar rows and group boxes (T-20261210-32) -- */
 // The split pane and the right column are one component: the top row folds the
 // occasional controls into click-open group boxes, and the marking row keeps

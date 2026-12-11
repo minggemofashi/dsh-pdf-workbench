@@ -115,7 +115,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      * own `doc:<file name>` key, the same key the 100% reader uses; its
      * questions and translation wait for P3's session choice (boss 2026-12-10
      * 10:0x).
-     * @param {{ useTabInfo: Function, pane?: object, onOpenNotebook?: Function }} props - the slot's tab information hook, the pane's document, and the split pane's notebook-tab opener.
+     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, and its notebook-tab opener.
      * @returns {import('react').ReactElement} the preview.
      */
     function SidePdfView(props) {
@@ -161,6 +161,13 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         : params !== null && typeof params === 'object' && params.variant === 'translated' ? 'translated' : ''
       const bookId = target === null ? '' : target.bookId
       const code = target === null ? '' : target.code
+      // The shared menu holds one live action provider per key. The right
+      // column is `book:code`; a split pane is named by the workspace (its pane
+      // index is part of the key), so two panes on one chapter never overwrite
+      // each other's menu and every row runs against the pane it was opened in.
+      const menuKey = paneMode
+        ? (typeof props.menuKey === 'string' && props.menuKey !== '' ? props.menuKey : `pane:${bookId}:${code}`)
+        : `${bookId}:${code}`
       const [sideEnhance, setSideEnhance] = useChapterEnhance(bookId, code)
       // The chapter's shared state, for the diagnostic overlay.
       const storeView = useChapterView(bookId, code)
@@ -2053,11 +2060,19 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             ],
           },
         ]
-          // This menu is the right column's (a split pane opens no menu of its
-          // own since P2 x): the conversation rows stay with math books only.
+          // This menu is contributed for the right column and for a split pane
+          // alike: the conversation rows stay with math books only.
           .filter(item => item.id !== 'sessions' || mathMode)
+          // A pane's menu is the preview's own (the T-38 rows): the conversation
+          // list reaches the tab it was opened from, and `在桌面打开` / `关闭 tab`
+          // belong to the right column's tab. A pane has no tab actions, so the
+          // close row would be a dead click.
+          .filter(item => !paneMode || (item.id !== 'sessions' && item.id !== 'desk'))
+          .map(item => (paneMode && item.id === 'preview' && Array.isArray(item.children)
+            ? { ...item, children: item.children.filter(child => child.id !== 'close') }
+            : item))
         // The action bodies read `menuState`, so only the constructors matter.
-      }, [fitToColumn, goPage, mathMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
+      }, [fitToColumn, goPage, mathMode, paneMode, paper.setMode, setSideEnhance, toggleAutoFit, toggleFollow, zoomTo])
 
       const openSideMenu = useCallback(event => {
         if (event !== null && event !== undefined) {
@@ -2078,23 +2093,19 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           return
         }
         setFallbackMenu(null)
+        // A pane names itself so the resolver picks this pane's provider; the
+        // right column keeps the chapter target its menu has always used.
+        const value = paneMode
+          ? { bookId, code, page, key: menuKey }
+          : { bookId, code, page }
         try {
-          menus.open({ kind: SIDE_MENU_KIND, value: { bookId, code, page } }, point)
+          menus.open({ kind: SIDE_MENU_KIND, value }, point)
         } catch (error) {
           // A mounted service that refuses to open must not eat the gesture.
           trace('side', 'menu open failed', String(error))
           setFallbackMenu({ x: point.x, y: point.y })
         }
-      }, [bookId, code, page])
-
-      // A split pane opens no menu any more (boss 23:3x): the ⋯ button and the
-      // right-click both opened the right column's rows, which are wrong for a
-      // pane. Right-click is still swallowed so the browser's own menu cannot
-      // take the gesture.
-      const blockSideMenu = useCallback(event => {
-        event.preventDefault()
-        event.stopPropagation()
-      }, [])
+      }, [bookId, code, menuKey, page, paneMode])
 
       // The shared menu closes from a document-level pointerdown listener. The
       // preview's own page surfaces stop propagation while a tool or a question
@@ -2123,16 +2134,16 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       }, [fallbackMenu])
 
       useEffect(() => {
-        // The shared menu is one provider per chapter, contributed by the right
-        // column's preview. A pane must not take that slot over.
-        if (paneMode || bookId === '' || code === '') return undefined
-        const key = `${bookId}:${code}`
+        // One provider per mounted surface, registered while it is mounted and
+        // removed on unmount. The right column contributes `book:code`; a split
+        // pane contributes its own key, so both panes stay addressable at once.
+        if (bookId === '' || code === '' || menuKey === '') return undefined
         const provider = () => menuActions()
-        sideMenuProviders.set(key, provider)
+        sideMenuProviders.set(menuKey, provider)
         return () => {
-          if (sideMenuProviders.get(key) === provider) sideMenuProviders.delete(key)
+          if (sideMenuProviders.get(menuKey) === provider) sideMenuProviders.delete(menuKey)
         }
-      }, [bookId, code, menuActions, paneMode])
+      }, [bookId, code, menuActions, menuKey])
 
       // The top bar's "叠加" frames the translated page, so it needs this
       // chapter's translation facts. It reads the shared per-chapter cache and,
@@ -2227,8 +2238,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             })
 
       // A split pane follows the right column's toolbar preference (P1.5b 收尾):
-      // hiding is about looks, not about one surface. A pane has no menu, so the
-      // only door back is this handle.
+      // hiding is about looks, not about one surface. The ⋯ handle is the door
+      // back, and its menu carries the same `显示工具条` row.
       const hideTools = toolsHidden
 
       // Word-style group boxes (T-20261210-32): the top row keeps the paging
@@ -2546,22 +2557,22 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         'data-toolbar': hideTools ? 'hidden' : 'shown',
         'data-paper': inverted ? 'invert' : undefined,
         'data-enh': enhActive(sideEnhance) ? sideEnhance : undefined,
-        onContextMenu: paneMode ? blockSideMenu : openSideMenu,
+        onContextMenu: openSideMenu,
       },
         h(EnhanceDefs, { key: 'enh-defs' }),
         hideTools
           // The way back to the toolbar: a handle that appears when the pointer
-          // is over the preview, without taking any layout space. A pane has no
-          // menu at all, so it shows the handle always and the handle itself
-          // restores the toolbar (the right column still opens its menu).
+          // is over the preview, without taking any layout space. Both surfaces
+          // open their menu here; a pane shows the handle always, and the menu's
+          // toolbar row brings the toolbar back.
           ? h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-side-handle',
             title: format('sideShowToolbar'),
             'aria-label': format('sideShowToolbar'),
-            'aria-haspopup': paneMode ? undefined : 'menu',
+            'aria-haspopup': 'menu',
             disabled: target === null,
-            onClick: event => (paneMode ? toggleTools() : openSideMenu(event)),
+            onClick: event => openSideMenu(event),
           }, '⋯')
           : null,
         hideTools ? null : h('div', {
@@ -2633,20 +2644,18 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             groupBox('undo'),
             groupBox('readerSectionView'),
             h('span', { className: 'md-side-gap', 'aria-hidden': true }),
-            // The right column opens its menu with ⋯; a pane has no menu, and
-            // its hide action floats at the pane's bottom-right corner (below),
-            // so the top row's tail holds the menu for the right column only.
-            paneMode
-              ? null
-              : h(KitButton, {
-                type: 'button',
-                className: 'md-btn md-btn-small md-side-more',
-                title: format('sideMenuHint'),
-                'aria-label': format('sideMenuMore'),
-                'aria-haspopup': 'menu',
-                disabled: target === null,
-                onClick: event => openSideMenu(event),
-              }, '⋯'),
+            // Both surfaces open the shared menu with ⋯: the right column and a
+            // split pane (whose menu rows are cut for a pane). A pane's hide
+            // action sits at the bar's bottom-right corner (below).
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-side-more',
+              title: format('sideMenuHint'),
+              'aria-label': format('sideMenuMore'),
+              'aria-haspopup': 'menu',
+              disabled: target === null,
+              onClick: event => openSideMenu(event),
+            }, '⋯'),
             // ONE popover, as the row's last child, opens under the box that
             // was pressed: the inline style overrides the base rule's
             // full-row left/right, so its width follows its content.
@@ -2725,10 +2734,10 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               notesRow,
             ),
           ),
-          // A pane has no tab strip and no menu, so its hide control rides the
-          // toolbar's own bottom-right corner (boss 2026-12-11 17:5x): inside
-          // the bar it hides, instead of floating over the preview. The hidden
-          // state still restores through the existing ⋯ handle above.
+          // A pane has no tab strip, so its hide control rides the toolbar's
+          // own bottom-right corner (boss 2026-12-11 17:5x): inside the bar it
+          // hides, instead of floating over the preview. The hidden state still
+          // restores through the ⋯ handle above, whose menu offers the same row.
           paneMode && !hideTools
             ? h(KitButton, {
               type: 'button',

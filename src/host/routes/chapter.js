@@ -12,7 +12,7 @@ import { appendFile, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { chapterArtifactDir, readArtifactText, resolveChapter } from '../artifacts.js'
-import { boundarySeq, ensureBaseSession, ensureBranchSession } from '../base-session.js'
+import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
 import { buildSourceRecord } from '../chapter-source.js'
@@ -430,7 +430,7 @@ export function createChapterRoutes(context) {
             fail(response, 503, 'pending-unavailable', '扫描件前缀需要会话意图服务')
             return
           }
-          const chapterText = !scan && section && typeof text.path === 'string' && text.path !== ''
+          let chapterText = !scan && section && typeof text.path === 'string' && text.path !== ''
             ? await readFile(text.path, 'utf8')
             : ''
           const services = typeof options.sessionServices === 'function' ? options.sessionServices() : null
@@ -479,10 +479,21 @@ export function createChapterRoutes(context) {
             newId: () => `session-${randomUUID()}`,
             atSeqOf: boundarySeq,
           })
-          const scanMap = scan && typeof base.mapText === 'string' ? base.mapText : ''
+          let scanMap = scan && typeof base.mapText === 'string' ? base.mapText : ''
           if (scan && scanMap.trim() === '') {
             fail(response, 502, 'scan-map-missing', '快速浏览没有写出章节地图，请再点一次重试')
             return
+          }
+          // N6b-2：习题分支必须看到本章的 exr 地址索引，模型才能在 article_pdf
+          // 的 addresses 里按题节顺序逐字复制（Host 会拒绝索引外的地址）。追加在
+          // 章节文本 / 章节地图末尾，不新开 section；索引里的地址只影响 HTML 锚点。
+          if (mode === 'exercise') {
+            const record = await readSource(library, book, code).catch(() => null)
+            const index = exerciseAddressIndex(record)
+            if (index !== '') {
+              if (scan) scanMap = `${scanMap.trimEnd()}\n\n${index}`
+              else if (chapterText !== '') chapterText = `${chapterText.trimEnd()}\n\n${index}`
+            }
           }
           let branch = null
           if (mode !== '') {

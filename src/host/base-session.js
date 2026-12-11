@@ -11,6 +11,7 @@
  */
 
 import { chapterTextPath } from './chapter-text.js'
+import { sourceIds } from './chapter-source.js'
 import {
   SESSION_MODES,
   branchSessionId,
@@ -83,6 +84,67 @@ export function scanSectionText(brief, map) {
   const text = typeof map === 'string' ? map.trim() : ''
   if (text !== '') parts.push(`${SCAN_MAP_INTRO}\n${text.slice(0, CHAPTER_TEXT_LIMIT)}`)
   return parts.join('\n\n')
+}
+
+/** 习题地址索引的抬头：模型只从这里逐字复制地址，不猜。 */
+const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；写 article_pdf 的 addresses 时按正文 `##` 题节的出现顺序逐字复制，索引里没有的题传空字符串 ""；地址只影响 HTML 锚点，不改变 PDF 排版）：'
+
+/** 索引最多列多少题。 */
+const EXERCISE_INDEX_ITEMS = 200
+
+/** 索引正文最多多少字符（不含抬头；习题多时宁可截断也不挤掉章节正文）。 */
+const EXERCISE_INDEX_CHARS = 4000
+
+/**
+ * One compact address line: `- 3 · thm-exr-3 · p12 · 最小二乘`.
+ * @param {object} theorem - an `exr` row of a source record.
+ * @returns {string} the line.
+ */
+function exerciseIndexLine(theorem) {
+  const number = typeof theorem.number === 'string' && theorem.number.trim() !== '' ? theorem.number.trim() : '?'
+  const page = Number(theorem.page) > 0 ? `p${Math.round(Number(theorem.page))}` : 'p?'
+  const title = typeof theorem.title === 'string' ? theorem.title.trim() : ''
+  const statement = typeof theorem.statement === 'string' ? theorem.statement.replace(/\s+/gu, ' ').trim() : ''
+  const text = (title !== '' ? title : statement !== '' ? statement : '（无标题）').slice(0, 80)
+  return `- ${number} · ${theorem.id} · ${page} · ${text}`
+}
+
+/**
+ * The exercise address index appended to an exercise branch's hidden section.
+ *
+ * N6b-2: the model can only pass `article_pdf({ addresses })` when it has seen
+ * the chapter's `exr` addresses. The index lists nothing but `kind: 'exr'`
+ * entries that `sourceIds` can resolve, in source order; a record without a
+ * resolvable `exr` row yields '' so the seed never points at an address the
+ * tool will reject.
+ * The index is not chapter text — it is capped (200 rows / 4000 chars) and says
+ * so when truncated, because a whole chapter's exercises would otherwise push
+ * the real text out of the section the model reads.
+ * @param {object | null} source - a `ChapterSource` record (or anything).
+ * @returns {string} the index text, or '' when the chapter has no usable `exr` row.
+ */
+export function exerciseAddressIndex(source) {
+  const record = source !== null && typeof source === 'object' ? source : null
+  if (record === null) return ''
+  const known = new Set(sourceIds(record).theorems)
+  const rows = (Array.isArray(record.theorems) ? record.theorems : [])
+    .filter(row => row !== null && typeof row === 'object' && row.kind === 'exr'
+      && typeof row.id === 'string' && row.id !== '' && known.has(row.id))
+  if (rows.length === 0) return ''
+  const lines = []
+  let chars = 0
+  for (const row of rows) {
+    if (lines.length >= EXERCISE_INDEX_ITEMS) break
+    const line = exerciseIndexLine(row)
+    if (chars + line.length + 1 > EXERCISE_INDEX_CHARS) break
+    lines.push(line)
+    chars += line.length + 1
+  }
+  if (lines.length === 0) return ''
+  const tail = rows.length > lines.length
+    ? `（索引共 ${rows.length} 题，上面只列 ${lines.length} 题；其余题没有地址，addresses 对应位置传空字符串）`
+    : null
+  return [EXERCISE_INDEX_HEAD, ...lines, ...(tail === null ? [] : [tail])].join('\n')
 }
 
 /**

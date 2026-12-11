@@ -19,7 +19,7 @@ import { setSessionsService } from '../features/sessions/state.js'
 import { DeskIcon } from '../features/shell/chrome.js'
 import { bindLocale, en, format, zh } from '../shared/locale.js'
 import { setClientContext } from '../shared/plugin-context.js'
-import { SIDE_ADDRESS, SIDE_BLANK_ADDRESS, SIDE_BLANK_TAB_ID, SIDE_BLANK_TAB_KIND, SIDE_MENU_KIND, SIDE_TAB_ID, SIDE_TAB_KIND, blankSideTarget, setSideMenuReady, setSideTabsReady, sideMenuProviders, sideMenuReady, sideTabsReady, sideTarget } from '../shared/side-panel.js'
+import { SIDE_ADDRESS, SIDE_BLANK_ADDRESS, SIDE_BLANK_TAB_ID, SIDE_BLANK_TAB_KIND, SIDE_MENU_KIND, SIDE_TAB_ID, SIDE_TAB_KIND, blankSideTarget, setSideMenuReady, setSideTabsReady, sideMenuProviderOf, sideMenuReady, sideTabsReady, sideTarget } from '../shared/side-panel.js'
 import { trace, traceRing } from '../shared/trace.js'
 
     const NS = 'pdfDesk'
@@ -91,9 +91,10 @@ import { trace, traceRing } from '../shared/trace.js'
             target: SIDE_MENU_KIND,
             order: 20,
             resolve: target => {
-              if (target === null || typeof target !== 'object') return []
-              const provider = sideMenuProviders.get(`${target.bookId}:${target.code}`)
-              return provider === undefined ? [] : provider()
+              // The right column targets a chapter; a split pane adds its own
+              // `key`, so two panes on one chapter resolve to their own actions.
+              const provider = sideMenuProviderOf(target)
+              return provider === null ? [] : provider()
             },
           }), 'pdfdesk: side menu')
           setSideMenuReady(true)

@@ -29,11 +29,33 @@
     let sideMenuReady = false
 
     /**
-     * The live action provider of each mounted side preview, by `book:code`.
-     * The menu contribution is registered once for the whole kind and forwards
-     * here, so opening the menu needs no per-tab wiring.
+     * The live action provider of each mounted side preview, by menu key:
+     * `book:code` for the right column's preview, `<book>:<code>:pane:<index>`
+     * for a split pane (the workspace names it, so two panes on one chapter
+     * never overwrite each other). The menu contribution is registered once for
+     * the whole kind and forwards here, so opening the menu needs no per-tab
+     * wiring.
      */
     const sideMenuProviders = new Map()
+
+    /**
+     * The provider a shared menu target belongs to. A split pane's target names
+     * itself with `key`; a target without one is the right column's, resolved by
+     * chapter. A key that is no longer mounted falls back to the chapter, which
+     * is the right column's old behaviour.
+     * @param {*} target - the target value the menu was opened with.
+     * @returns {Function | null} the provider, or null when nothing is mounted.
+     */
+    function sideMenuProviderOf(target) {
+      if (target === null || typeof target !== 'object') return null
+      const key = typeof target.key === 'string' ? target.key : ''
+      if (key !== '') {
+        const keyed = sideMenuProviders.get(key)
+        if (keyed !== undefined) return keyed
+      }
+      const fallback = sideMenuProviders.get(`${target.bookId}:${target.code}`)
+      return fallback === undefined ? null : fallback
+    }
 
     /**
      * The side preview's address for one chapter.
@@ -122,6 +144,7 @@ export {
   SIDE_MENU_KIND,
   sideMenuReady,
   sideMenuProviders,
+  sideMenuProviderOf,
   sideAddress,
   sideTarget,
   blankSideAddress,

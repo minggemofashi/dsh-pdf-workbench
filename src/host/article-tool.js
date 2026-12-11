@@ -13,11 +13,14 @@
  *
  * @module dsh-pdf-workbench/article-tool
  */
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { chapterArtifactDir } from './artifacts.js'
+import { sourceIds } from './chapter-source.js'
+import { isNoteAddress } from './note-cards.js'
 import { createChapterLocator } from './page-tool.js'
+import { readSource } from './stores/source.js'
 import { recordProduct } from './stores/products.js'
 
 /**
@@ -298,8 +301,137 @@ export const ARTICLE_TOOL_NAME = 'article_pdf'
 /** Longer than this is not an article; refuse before a slow render. */
 export const MAX_ARTICLE_CHARS = 200000
 
+/** 习题地址 sidecar 的格式版本（受保护存储面，见 docs/PREFLIGHT.md）。 */
+export const ADDRESSES_FORMAT = 1
+
+/** 一次发布最多接受的地址数；和工具参数的 `maxItems` 保持一致。 */
+export const MAX_ARTICLE_ADDRESSES = 500
+
 /** Longest accepted title. */
 const MAX_TITLE = 80
+
+/**
+ * Count the `##` headings of one Markdown body, in document order.
+ *
+ * `addresses[i]` maps to the i-th `##` heading, so this count is the upper
+ * bound the tool accepts. Fenced code is skipped (a shell snippet may start
+ * with `## `); `###` is not an exercise section because `^##\s` requires a
+ * whitespace after exactly two hashes.
+ * @param {string} markdown - the body that is about to be published.
+ * @returns {number} the number of `##` headings.
+ */
+function headingCountOf(markdown) {
+  let count = 0
+  let fence = ''
+  for (const line of String(markdown ?? '').split(/\r?\n/u)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)
+    if (marker !== null) {
+      if (fence === '') fence = marker[1][0]
+      else if (marker[1][0] === fence) fence = ''
+      continue
+    }
+    if (fence === '' && /^##\s/u.test(line)) count += 1
+  }
+  return count
+}
+
+/**
+ * The chapter's known P4 addresses, or null when it has no readable source.
+ *
+ * A sidecar may only cite an address the chapter's own source record resolves:
+ * a guessed or cross-chapter address would make the HTML anchor point at
+ * nothing. `sourceIds` is the same list the rest of the Host cites by.
+ * @param {{ libraryDir: string } | string} library - the active library.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<Set<string> | null>} the addresses, or null without a source.
+ */
+async function knownAddressesOf(library, book, code) {
+  const record = await readSource(library, book, code).catch(() => null)
+  if (record === null) return null
+  const ids = sourceIds(record)
+  return new Set([
+    ...ids.sections, ...ids.theorems, ...ids.proofs, ...ids.steps, ...ids.figures, ...ids.tables,
+  ])
+}
+
+/**
+ * Validate the model's `addresses` against the body and the chapter source.
+ *
+ * Indexes are positions in the model's own array, which the prompt promises to
+ * keep aligned with the `##` headings; empty entries mean "this exercise has no
+ * address" and are skipped without a warning. An address that fails the
+ * notebook syntax or is not in the chapter source is dropped (never guessed),
+ * and entries beyond the last `##` heading are ignored with one warning.
+ * @param {unknown} addresses - the raw `addresses` tool argument.
+ * @param {number} headings - `##` headings in the published body.
+ * @param {Set<string> | null} known - the chapter's addresses, or null without a source.
+ * @returns {{ items: Array<{ headingIndex: number, address: string }>, warnings: string[] }} the sidecar items and warnings.
+ */
+function addressItemsOf(addresses, headings, known) {
+  const input = Array.isArray(addresses) ? addresses : []
+  const warnings = []
+  const items = []
+  if (input.length > MAX_ARTICLE_ADDRESSES) {
+    warnings.push(`addresses 只处理前 ${MAX_ARTICLE_ADDRESSES} 项（共 ${input.length} 项）`)
+  }
+  const skipped = []
+  let nonEmpty = 0
+  let beyond = 0
+  const limit = Math.min(input.length, MAX_ARTICLE_ADDRESSES)
+  for (let index = 0; index < limit; index += 1) {
+    const raw = input[index]
+    const address = typeof raw === 'string' ? raw.trim() : ''
+    if (address === '') continue
+    nonEmpty += 1
+    if (!isNoteAddress(address)) {
+      skipped.push(`第 ${index + 1} 项「${address.slice(0, 60)}」不是合法地址`)
+      continue
+    }
+    if (index >= headings) {
+      beyond += 1
+      continue
+    }
+    if (known === null || !known.has(address)) {
+      skipped.push(`第 ${index + 1} 项「${address}」不在本章 source 里`)
+      continue
+    }
+    items.push({ headingIndex: index, address })
+  }
+  if (known === null && nonEmpty > 0) {
+    // One sentence, not one per item: a chapter without a source has no
+    // addresses at all, and the PDF is unaffected either way.
+    warnings.push('本章还没有可解析的 source（章节地址索引），addresses 一项也没有采用；索引里没有的题传空字符串即可，地址只影响 HTML 锚点，不影响 PDF')
+  } else if (skipped.length > 0) {
+    const detail = skipped.slice(0, 3).join('；')
+    const more = skipped.length > 3 ? `；另有 ${skipped.length - 3} 项` : ''
+    warnings.push(`addresses 没采用的地址：${detail}${more}（拿不准的题传空字符串，不要猜；地址只影响 HTML 锚点，不影响 PDF）`)
+  }
+  if (beyond > 0) {
+    warnings.push(`addresses 比正文的 ## 题节多 ${beyond} 项，多出的地址已忽略（addresses 最多 ${headings} 项；多传不会改变 PDF）`)
+  }
+  return { items, warnings }
+}
+
+/**
+ * Write one sidecar atomically: a sibling temporary file, then a rename.
+ *
+ * The Markdown and PDF are already published, so a failure here is reported as
+ * a warning by the caller; the temporary file is always cleaned up.
+ * @param {string} path - the `<stem>.addresses.json` path.
+ * @param {object} payload - the `format: 1` body.
+ * @returns {Promise<void>} when the rename landed.
+ */
+async function writeAddressesSidecar(path, payload) {
+  const temporary = `${path}.${process.pid}.tmp`
+  try {
+    await writeFile(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {})
+    throw error
+  }
+}
 
 /**
  * The first real TeX error, located down to the Markdown line.
@@ -603,6 +735,16 @@ export function createArticleTool(deps) {
     if (body.length > MAX_ARTICLE_CHARS) {
       throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
     }
+    // N6b-2：地址只在真的传了才去读 source；普通导读/长文不多付一次 JSON 读取。
+    const rawAddresses = args !== null && typeof args === 'object' && Array.isArray(args.addresses)
+      ? args.addresses
+      : []
+    const knownAddresses = rawAddresses.length > 0
+      ? await knownAddressesOf(target.library, target.book.id, target.chapter.code)
+      : null
+    const addressPlan = rawAddresses.length > 0
+      ? addressItemsOf(rawAddresses, headingCountOf(body), knownAddresses)
+      : { items: [], warnings: [] }
     await mkdir(stageDir, { recursive: true })
     await writeFile(sourceMd, body.endsWith('\n') ? body : `${body}\n`, 'utf8')
     // 只记真实稿的标题：试排标题不参与 `reuse_last` 的默认标题推断。
@@ -663,7 +805,7 @@ export function createArticleTool(deps) {
     const pages = await pageCountOf(workPdf)
     const toc = await pdfToc(workPdf, deps)
     // 机械硬约束 + 分页顺序，和转换器的告警走同一个通道（模型已经在看 ⚠ 排版告警）。
-    const warnings = [...converterWarnings, ...lintArticle(body), ...orderWarnings(toc.blocks)]
+    const warnings = [...converterWarnings, ...lintArticle(body), ...orderWarnings(toc.blocks), ...addressPlan.warnings]
     if (dryRun) {
       await rm(workPdf, { force: true }).catch(() => {})
       await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
@@ -686,6 +828,7 @@ export function createArticleTool(deps) {
     await mkdir(dir, { recursive: true })
     const mdPath = join(dir, `${title}.md`)
     const pdfPath = join(dir, `${title}.pdf`)
+    const sidecarPath = join(dir, `${title}.addresses.json`)
     try {
       await copyFile(sourceMd, mdPath)
       await copyFile(workPdf, pdfPath)
@@ -694,6 +837,9 @@ export function createArticleTool(deps) {
       // failed: that is the same half-product the staging area exists to avoid.
       await rm(mdPath, { force: true }).catch(() => {})
       await rm(pdfPath, { force: true }).catch(() => {})
+      // The old address sidecar describes the old Markdown; with the product
+      // gone it must not survive as a stale anchor map.
+      await rm(sidecarPath, { force: true }).catch(() => {})
       await rm(workPdf, { force: true }).catch(() => {})
       await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
       const detail = error !== null && error.message !== undefined ? String(error.message) : String(error)
@@ -705,6 +851,30 @@ export function createArticleTool(deps) {
     await rm(trialMd, { force: true }).catch(() => {})
     await rm(trialPdf, { force: true }).catch(() => {})
     await rm(`${trialPdf}.work`, { recursive: true, force: true }).catch(() => {})
+    // N6b-2：题节地址 sidecar（`<stem>.addresses.json`）只在发布成功后写；失败
+    // 只进 warning，不推翻已经发布的 md/pdf。没有可锚地址时删旧 sidecar，避免它
+    // 继续描述上一版 Markdown 的 `##` 顺序。
+    if (addressPlan.items.length === 0) {
+      await rm(sidecarPath, { force: true }).catch(() => {})
+    } else {
+      const mdInfo = await stat(mdPath).catch(() => null)
+      if (mdInfo === null) {
+        warnings.push('地址 sidecar 没有写入：读不到刚发布的 Markdown（地址只影响 HTML 锚点，不影响 PDF）')
+      } else {
+        try {
+          await writeAddressesSidecar(sidecarPath, {
+            format: ADDRESSES_FORMAT,
+            book: target.book.id,
+            code: target.chapter.code,
+            source: { size: mdInfo.size, mtimeMs: Math.round(mdInfo.mtimeMs) },
+            items: addressPlan.items,
+          })
+        } catch (error) {
+          const detail = error !== null && error.message !== undefined ? String(error.message) : String(error)
+          warnings.push(`地址 sidecar 写入失败（${detail.slice(0, 200)}）；md/pdf 已发布，地址只影响 HTML 锚点`)
+        }
+      }
+    }
     // The product is the user's; the provenance row is a convenience. Losing it
     // only hides "who wrote this", so a disk hiccup must not fail the call.
     await recordProduct(target.library.libraryDir, target.book.id, target.chapter.code, {
@@ -771,6 +941,12 @@ export function createArticleTool(deps) {
           maxItems: 20,
           items: { type: 'string' },
           description: '拼接：按标题把本章产物区里已发布的 `.md` 原样拼起来再排版（例如章笔记 = ["…第十八章 导读", "…第十八章 第一节 笔记", "…第二节 笔记", "…第三节 笔记"]）。给了 include 就不用传 markdown；顺序就是你给的顺序，工具不改写内容。',
+        },
+        addresses: {
+          type: 'array',
+          maxItems: 500,
+          items: { type: 'string', maxLength: 200 },
+          description: '可选：习题各题的 P4 地址，按正文 `##` 题节的出现顺序排列（第 1 项对第 1 个 `##`，第 2 项对第 2 个，依此类推）。只用于 HTML 题节锚点，**不改变 PDF 排版**；地址只从系统段的「习题地址索引」逐字复制，拿不准或索引里没有的题传空字符串 ""，不要猜、不要编。多出来的地址会被忽略，不在本章 source 里的地址会被跳过并告警；dry_run 不写 sidecar。',
         },
         page_start: {
           type: 'integer',
