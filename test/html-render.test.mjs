@@ -101,16 +101,18 @@ function fakeMatches(node, rule) {
 
 /**
  * A minimal element for the bridge harness, with a `closest` that walks parents
- * the way a browser does and records `scrollIntoView`.
- * @param {{ tag: string, attrs?: object, parent?: object | null }} input - element shape.
+ * the way a browser does, records `scrollIntoView` and exposes the visible text
+ * the action button path reads.
+ * @param {{ tag: string, attrs?: object, parent?: object | null, text?: string }} input - element shape.
  * @returns {object} the fake element.
  */
-function fakeElement({ tag, attrs = {}, parent = null }) {
+function fakeElement({ tag, attrs = {}, parent = null, text = '' }) {
   const node = {
     tag,
     attrs,
     parent,
     scrolled: null,
+    innerText: text,
     getAttribute(name) {
       const value = node.attrs[name]
       return value === undefined ? null : String(value)
@@ -164,8 +166,21 @@ function bridgeHarness(script, setup = {}) {
   return {
     posted,
     listeners,
+    /**
+     * Dispatch one click, with the two event methods the bridge may call.
+     * @param {object} target - fake element the click lands on.
+     * @returns {{ target: object, prevented: number, stopped: number }} the event.
+     */
     click(target) {
-      for (const handler of listeners.click) handler({ target })
+      const event = {
+        target,
+        prevented: 0,
+        stopped: 0,
+        preventDefault() { event.prevented += 1 },
+        stopPropagation() { event.stopped += 1 },
+      }
+      for (const handler of listeners.click) handler(event)
+      return event
     },
     message(data) {
       for (const handler of listeners.message) handler({ data })
@@ -954,6 +969,172 @@ try {
     boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
     boxRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
 
+  // ---- the box action button (「给简单题」) -----------------------------------
+  // A `::: stmt` box has no address of its own: the address of the exercise
+  // section (`## …`, from the sidecar) is the one it belongs to. Only an
+  // addressed stmt box renders the button, and only in a document that ships
+  // the bridge — the print page gets neither, so it never shows a dead control.
+  const actSource = [
+    '# 习题',
+    '',
+    '## 1. 第一题',
+    '',
+    '::: stmt',
+    '求 $x$。',
+    ':::',
+    '',
+    '::: prf',
+    '证明一。',
+    ':::',
+    '',
+    '## 2. 第二题',
+    '',
+    '::: stmt',
+    '求 $y$。',
+    ':::',
+  ].join('\n')
+  const actHtml = await renderMarkdownHtml(actSource, {
+    title: '按钮',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+  })
+  const actBody = article(actHtml)
+  const actButtons = actBody.match(/class="pdfdesk-act"/gu) ?? []
+  ok('only the stmt box under the addressed exercise section gets the action button',
+    actButtons.length === 1
+    && actBody.includes('<span class="pdfdesk-box-label">题干</span><button type="button" class="pdfdesk-act"'),
+    actButtons.length)
+  const actButtonTag = /<button type="button" class="pdfdesk-act"[^>]*>/u.exec(actBody)
+  ok('the action button carries the frozen attributes',
+    actButtonTag !== null
+    && actButtonTag[0].includes('data-pdfdesk-action="simple-exercise"')
+    && actButtonTag[0].includes('data-pdfdesk-address="thm-exr-1"')
+    && actButtonTag[0].includes('title="给简单题"')
+    && actButtonTag[0].includes('aria-label="给简单题"'),
+    actButtonTag === null ? 'no button' : actButtonTag[0])
+  ok('the action icon is an inline 14px stroke SVG',
+    /class="pdfdesk-act"[^>]*>\s*<svg width="14" height="14" viewBox="0 0 24 24"[^>]*stroke="currentColor"/u.test(actBody)
+    && !/<img/u.test(actBody))
+  const secondSection = actBody.slice(actBody.indexOf('<h2 id="2-第二题"'))
+  ok('a stmt box with no address renders no button',
+    secondSection.includes('pdfdesk-box-stmt') && !secondSection.includes('pdfdesk-act'),
+    secondSection)
+  ok('proof and the other box types never get the button',
+    actBody.includes('pdfdesk-box-proof')
+    && actBody.includes('<div class="pdfdesk-box pdfdesk-box-proof"><span class="pdfdesk-box-label">证明</span><div class="pdfdesk-box-body">'))
+  const addresslessFragment = await renderMarkdownFragment(actSource, {
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+  })
+  ok('a fragment that asks for no actions keeps the plain box bytes',
+    addresslessFragment.body.includes('<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干</span><div class="pdfdesk-box-body">'))
+  const noBridgeHtml = await renderMarkdownHtml(actSource, {
+    title: '无桥',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+  })
+  ok('a document without the bridge (the print page) renders no button',
+    !article(noBridgeHtml).includes('pdfdesk-act') && !noBridgeHtml.includes('pdfdesk:act'))
+  const printedAct = await printPageHtml('打印', actSource, {})
+  ok('printPageHtml renders no action button',
+    !article(printedAct).includes('pdfdesk-act') && !printedAct.includes('pdfdesk:act'))
+  const nestedAct = await renderMarkdownHtml([
+    '## 1. 题',
+    '',
+    '::: stmt',
+    '外壳',
+    '::: stmt',
+    '内层',
+    ':::',
+    ':::',
+  ].join('\n'), { title: '嵌套', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], bridge: true })
+  ok('a stmt box nested inside another gets no second button',
+    (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length === 1,
+    (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length)
+  const subsectionAct = await renderMarkdownHtml([
+    '## 1. 题',
+    '',
+    '### 小问',
+    '',
+    '::: stmt',
+    '求 $z$。',
+    ':::',
+  ].join('\n'), { title: '小问', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], bridge: true })
+  ok('a ### subsection inside an addressed exercise keeps the ## address',
+    (subsectionAct.match(/class="pdfdesk-act"/gu) ?? []).length === 1
+    && subsectionAct.includes('data-pdfdesk-address="thm-exr-1"'))
+  ok('the action CSS is a top-right inline-flex control reading the palette',
+    /\.pdfdesk-doc \.pdfdesk-act\s*\{[^}]*position:\s*absolute[^}]*top:\s*9px[^}]*right:\s*12px[^}]*display:\s*inline-flex[^}]*align-items:\s*center/u.test(styleText)
+    && /border:\s*1px solid var\(--note-border-strong\)/u.test(styleText)
+    && /background:\s*var\(--note-bg\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-act > svg\s*\{[^}]*width:\s*14px[^}]*height:\s*14px/u.test(styleText))
+  const actRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-act'))
+  ok('the action rules add no hardcoded colour',
+    actRuleLines.length >= 4 && actRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
+    actRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
+  ok('print CSS hides the action button',
+    printBlock !== null && /\.pdfdesk-doc \.pdfdesk-act \{ display: none; \}/u.test(printBlock.body))
+  ok('the action button leaves the ::: parsing and the addr anchor as they were',
+    actBody.includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">')
+    && (actBody.match(/class="pdfdesk-box /gu) ?? []).length === 3
+    && !actBody.includes(':::'))
+
+  // ---- the action button on note cards -------------------------------------
+  // A note page renders each card as a `> [!类型]` callout (`.pdfdesk-co`) and
+  // the projection owns its address. The same button rides on an addressed
+  // theorem-family card — 定理/定义/引理/推论/命题/公理/例子 — but never on a proof
+  // or a 说明/答案 card, and never on a card the projection left unaddressed.
+  const noteActSource = [
+    '# 笔记',
+    '',
+    '> [!定理] 定理 1.1',
+    '> 定理内容。',
+    '',
+    '> [!证明] 定理 1.1',
+    '> 证明内容。',
+    '',
+    '> [!例子] 例 1.2',
+    '> 例子内容。',
+    '',
+    '> [!说明] 说明卡',
+    '> 说明内容。',
+    '',
+    '> [!答案]- 习题 1.1',
+    '> 答案内容。',
+  ].join('\n')
+  const noteActDescriptors = [
+    { address: 'thm-thm-1.1', anchorId: true },
+    { address: 'thm-thm-1.1', anchorId: false },
+    { address: 'thm-eg-1.2', anchorId: true },
+    { address: 's-remark', anchorId: true },
+    { address: 'thm-exr-1.1', anchorId: true },
+  ]
+  const noteActHtml = await renderMarkdownHtml(noteActSource, {
+    title: '笔记按钮',
+    callouts: noteActDescriptors,
+    bridge: true,
+  })
+  const noteActBody = article(noteActHtml)
+  ok('an addressed theorem card gets the action button right after its title',
+    noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<button type="button" class="pdfdesk-act" data-pdfdesk-action="simple-exercise" data-pdfdesk-address="thm-thm-1.1"'))
+  ok('an addressed example card gets one, a proof and a remark card do not',
+    (noteActBody.match(/class="pdfdesk-act"/gu) ?? []).length === 2
+    && noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--proof" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">证明：定理 1.1</p>')
+    && noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--remark" id="addr-s-remark" data-pdfdesk-address="s-remark">\n<p class="pdfdesk-co-title">说明卡</p>'))
+  const unaddressedNoteHtml = await renderMarkdownHtml(noteActSource, {
+    title: '无地址',
+    callouts: noteActDescriptors.map(() => ({ address: '', anchorId: false })),
+    bridge: true,
+  })
+  ok('a theorem card without an address gets no button',
+    !article(unaddressedNoteHtml).includes('pdfdesk-act'))
+  const noBridgeNote = await renderMarkdownHtml(noteActSource, { title: '无桥', callouts: noteActDescriptors })
+  ok('a note document without the bridge renders no card button',
+    !article(noBridgeNote).includes('pdfdesk-act') && !noBridgeNote.includes('pdfdesk:act'))
+  ok('the fixed bridge looks for the card container as well as the box',
+    lastScriptOf(noteActHtml).includes("'.pdfdesk-box, .pdfdesk-co'"))
+  ok('the card CSS anchors the button and reserves the title row',
+    /\.pdfdesk-doc \.pdfdesk-co \{[^}]*position:\s*relative/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ padding-right: 32px; \}/u.test(styleText))
+
   // ---- options and old print.js contract ----------------------------------
   const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })
   ok('inlineFonts:false drops @font-face and font bytes', !noFonts.includes('@font-face')
@@ -1189,13 +1370,16 @@ try {
     bridgeScript === lastScriptOf(await renderMarkdownHtml('## 别的\n\n正文', { title: '别的', bridge: true })))
   ok('the bridge declares the one message protocol and the P4 address rule',
     bridgeScript.includes("'pdfdesk:open-address'") && bridgeScript.includes("'pdfdesk:focus-address'")
+    && bridgeScript.includes("'pdfdesk:act'") && bridgeScript.includes("'[data-pdfdesk-action]'")
     && bridgeScript.includes('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/')
     && bridgeScript.includes('window.parent.postMessage') && bridgeScript.includes('scrollIntoView'))
   ok('the bridge carries no eval, storage, outer URL or HTML sink',
     !/\beval\b|localStorage|sessionStorage|document\.cookie|innerHTML|https?:|fetch\(|XMLHttpRequest|import\(/u
       .test(bridgeScript), bridgeScript)
-  ok('the bridge leaves the default same-document jump alone',
-    !bridgeScript.includes('preventDefault'))
+  // `preventDefault` belongs to the action button only: it must appear after the
+  // button selector, never in the address/section click path above it.
+  ok('the bridge cancels only the action button click',
+    bridgeScript.indexOf('preventDefault') > bridgeScript.indexOf("var ACT_CLICKABLE"))
   ok('the bridge does not change the anchors the body already renders',
     article(bridgedHtml).includes('id="addr-s-1"')
     && article(bridgedHtml).includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
@@ -1231,15 +1415,110 @@ try {
     harness.click(heading)
     ok('a section heading click reports its address too',
       harness.posted.length === 3 && harness.posted[2].address === 'thm-exr-1')
-    harness.click(linkToOther)
+    const linkEvent = harness.click(linkToOther)
     ok('an #addr- link reports its target, not the card it sits in',
       harness.posted.length === 4 && harness.posted[3].address === 's-2')
+    ok('an #addr- link keeps its default same-document jump',
+      linkEvent.prevented === 0 && linkEvent.stopped === 0)
     harness.click(plainText)
     ok('a click on plain body text reports nothing', harness.posted.length === 4, harness.posted)
     harness.click(badHeading)
     ok('a card with an invalid address reports nothing', harness.posted.length === 4)
     harness.click(emptyLink)
     ok('an empty #addr- link reports nothing', harness.posted.length === 4)
+
+    // The action half of the box: one click on the `::: stmt` button posts the
+    // frozen `pdfdesk:act` message with the box's own text, and cancels both the
+    // default action and the bubble so an enclosing `#addr-` jump cannot fire.
+    const actBox = fakeElement({
+      tag: 'div',
+      attrs: { class: 'pdfdesk-box pdfdesk-box-stmt' },
+      text: '  题干\n求 $x$。\n\n给简单题  ',
+    })
+    const actButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': 'simple-exercise',
+        'data-pdfdesk-address': 'thm-exr-1',
+      },
+      parent: actBox,
+      text: '给简单题',
+    })
+    const actHarness = bridgeHarness(bridgeScript)
+    const actEvent = actHarness.click(actButton)
+    ok('an action button click reports pdfdesk:act with the address and the box text',
+      actHarness.posted.length === 1 && actHarness.posted[0].type === 'pdfdesk:act'
+      && actHarness.posted[0].action === 'simple-exercise' && actHarness.posted[0].address === 'thm-exr-1'
+      && actHarness.posted[0].text === '题干 求 $x$。', actHarness.posted)
+    ok('the action button click cancels its default action and its bubble',
+      actEvent.prevented === 1 && actEvent.stopped === 1)
+
+    const longBox = fakeElement({ tag: 'div', attrs: { class: 'pdfdesk-box' }, text: 'x'.repeat(5000) })
+    const longButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'simple-exercise', 'data-pdfdesk-address': 's-9' },
+      parent: longBox,
+    })
+    const longHarness = bridgeHarness(bridgeScript)
+    longHarness.click(longButton)
+    ok('the action text is cut at 4000 characters',
+      longHarness.posted.length === 1 && longHarness.posted[0].text.length === 4000,
+      longHarness.posted.length === 1 ? longHarness.posted[0].text.length : longHarness.posted)
+
+    const emojiBox = fakeElement({ tag: 'div', attrs: { class: 'pdfdesk-box' }, text: '😀'.repeat(5000) })
+    const emojiButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'simple-exercise', 'data-pdfdesk-address': 's-8' },
+      parent: emojiBox,
+    })
+    const emojiHarness = bridgeHarness(bridgeScript)
+    emojiHarness.click(emojiButton)
+    ok('the cut counts characters, not UTF-16 units',
+      emojiHarness.posted.length === 1
+      && Array.from(emojiHarness.posted[0].text).length === 4000
+      && Array.from(emojiHarness.posted[0].text).every(char => char === '😀'))
+
+    const loneButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'simple-exercise', 'data-pdfdesk-address': 's-1' },
+    })
+    const loneHarness = bridgeHarness(bridgeScript)
+    const loneEvent = loneHarness.click(loneButton)
+    ok('a button outside a .pdfdesk-box reports nothing and is not cancelled',
+      loneHarness.posted.length === 0 && loneEvent.prevented === 0)
+
+    const badActionButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'Bad Action!', 'data-pdfdesk-address': 's-1' },
+      parent: actBox,
+    })
+    const badAddressButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'simple-exercise', 'data-pdfdesk-address': '坏 地址' },
+      parent: actBox,
+    })
+    const guardHarness = bridgeHarness(bridgeScript)
+    guardHarness.click(badActionButton)
+    guardHarness.click(badAddressButton)
+    ok('an invalid action or address posts nothing', guardHarness.posted.length === 0, guardHarness.posted)
+
+    // A note card is the other container the button can live in.
+    const noteCard = fakeElement({
+      tag: 'div',
+      attrs: { class: 'pdfdesk-co pdfdesk-co--theorem', id: 'addr-thm-thm-1.1', 'data-pdfdesk-address': 'thm-thm-1.1' },
+      text: '定理 1.1 定理内容。',
+    })
+    const noteCardButton = fakeElement({
+      tag: 'button',
+      attrs: { class: 'pdfdesk-act', 'data-pdfdesk-action': 'simple-exercise', 'data-pdfdesk-address': 'thm-thm-1.1' },
+      parent: noteCard,
+    })
+    const noteCardHarness = bridgeHarness(bridgeScript)
+    noteCardHarness.click(noteCardButton)
+    ok('a note-card button reports the card text',
+      noteCardHarness.posted.length === 1 && noteCardHarness.posted[0].type === 'pdfdesk:act'
+      && noteCardHarness.posted[0].text === '定理 1.1 定理内容。', noteCardHarness.posted)
 
     const focus = bridgeHarness(bridgeScript, {
       anchors: new Map([['addr-thm-exr-1', heading]]),
@@ -1344,6 +1623,24 @@ try {
       && noteBody.includes('class="katex"'))
     ok('library note: no script injection or network resources', !noteBody.includes('<script')
       && !/(?:src|url\()https?:/u.test(rendered) && !/<a href="(?!#)/u.test(noteBody))
+    // The note page (`/pdfdesk/note-html`) describes every rendered callout, so
+    // a real note can be rendered that way: this is the shape the button sees in
+    // production, on a real library note rather than a synthetic one.
+    const noteCalloutCount = (noteBody.match(/class="pdfdesk-co /gu) ?? []).length
+    const noteFamilyCards = (noteBody.match(/class="pdfdesk-co pdfdesk-co--(?:theorem|definition|lemma|corollary|proposition|axiom|example)(?: pdfdesk-co--details)?"/gu) ?? []).length
+    const noteAsPage = await renderMarkdownHtml(text, {
+      title: '库内笔记页',
+      assetDir: dirname(library.note),
+      callouts: Array.from({ length: noteCalloutCount }, (_, index) => ({
+        address: `s-${index + 1}`,
+        anchorId: index === 0,
+      })),
+      bridge: true,
+    })
+    const notePageButtons = (article(noteAsPage).match(/class="pdfdesk-act"/gu) ?? []).length
+    ok('library note as a note page: one button per addressed theorem-family card',
+      notePageButtons === noteFamilyCards, { noteFamilyCards, notePageButtons })
+    console.log(`INFO  library note page: ${noteCalloutCount} cards, ${noteFamilyCards} theorem-family, ${notePageButtons} action buttons`)
     console.log(`INFO  library note: ${library.note} (${text.length} B → ${Buffer.byteLength(rendered)} B)`)
   } else {
     console.log('INFO  library note sample: not available on this machine')

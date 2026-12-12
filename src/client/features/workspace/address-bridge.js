@@ -19,6 +19,12 @@
  *   - `readOpenAddress(event, win)` is the one message gate: the event must come
  *     from *this* frame, carry the open type and a P4-shaped address. The
  *     address, never a path or product name, is the only thing it yields.
+ *   - `readActMessage(event, win)` is the same gate for the page's 给简单题
+ *     button: a registered note/html frame, the act type, one action from the
+ *     whitelist, a P4 address and 1–4000 characters of 题干 text (a longer one
+ *     is cut, not refused). It never carries the chapter — the address is
+ *     chapter-local, so the caller adds the chapter its frame was registered
+ *     with.
  *
  * The registry is memory-only: no storage key, no workspace schema change, no
  * locale key. Everything here is plain data, so the plain-Node test can drive
@@ -31,6 +37,18 @@
 
     /** The message the parent sends to scroll one anchor into view. */
     const BRIDGE_FOCUS_TYPE = 'pdfdesk:focus-address'
+
+    /** The message a note/exercise page sends when its 给简单题 button is pressed. */
+    const BRIDGE_ACT_TYPE = 'pdfdesk:act'
+
+    /** The act actions the parent accepts; `simple-exercise` is the only one today. */
+    const BRIDGE_ACT_ACTIONS = Object.freeze(['simple-exercise'])
+
+    /** The action whitelist as a set, so one lookup cannot forget `hasOwn`. */
+    const BRIDGE_ACT_ACTION_SET = new Set(BRIDGE_ACT_ACTIONS)
+
+    /** The most 题干 text one act may carry; a longer one is cut, never refused. */
+    const BRIDGE_ACT_TEXT_MAX = 4000
 
     /**
      * The addresses the bridge may carry: the P4 shape the Host renders
@@ -112,6 +130,78 @@
 
     /** One pending address per frame key; a newer request replaces an older one. */
     const pendingFocus = new Map()
+
+    /**
+     * The registered bridge frame a `message` event came from, or null.
+     *
+     * This is the fallback source gate for callers that do not hold a frame's
+     * `contentWindow` (the single 100% column hears its note stage from the
+     * page, not from the component that mounted it). The registry only ever
+     * holds frames the app registered, and a frame drops out on unmount.
+     * @param {*} source - `event.source`.
+     * @returns {{ win: *, kind: string, bookId: string, code: string } | null} the frame, or null.
+     */
+    function bridgeFrameOfSource(source) {
+      if (source === null || source === undefined) return null
+      for (const frame of addressFrames) {
+        if (frame.win === source) return frame
+      }
+      return null
+    }
+
+    /**
+     * One act's text: trimmed, and cut to {@link BRIDGE_ACT_TEXT_MAX} characters.
+     * @param {*} value - the message's `text`.
+     * @returns {string} the text to carry, or '' when there is none.
+     */
+    function bridgeActText(value) {
+      if (typeof value !== 'string') return ''
+      const trimmed = value.trim()
+      if (trimmed === '') return ''
+      // Count characters, not UTF-16 units: a 4000-character limit must not cut
+      // an astral character in half.
+      const chars = Array.from(trimmed)
+      return chars.length > BRIDGE_ACT_TEXT_MAX
+        ? chars.slice(0, BRIDGE_ACT_TEXT_MAX).join('')
+        : trimmed
+    }
+
+    /**
+     * The act a `message` event from one bridge frame reports, or null.
+     *
+     * The gate is the same one {@link readOpenAddress} applies, plus the act's
+     * own shape: the type must be `pdfdesk:act`, the action must be listed in
+     * {@link BRIDGE_ACT_ACTIONS}, the address must be P4-shaped and the text
+     * must be a non-empty string of at most {@link BRIDGE_ACT_TEXT_MAX}
+     * characters (a longer text is cut, because the page already sent it).
+     *
+     * The source is checked against `win` when the caller holds the frame. When
+     * `win` is omitted the registered-frame registry answers instead, which is
+     * how the single column hears its note stage; an explicit `null` matches
+     * nothing, like `readOpenAddress`.
+     * @param {{ source?: *, data?: * } | null} event - the DOM event.
+     * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
+     * @returns {{ action: string, address: string, text: string } | null} the act, or null.
+     */
+    function readActMessage(event, win) {
+      if (event === null || typeof event !== 'object') return null
+      const source = event.source
+      if (source === null || source === undefined) return null
+      if (win === undefined) {
+        if (bridgeFrameOfSource(source) === null) return null
+      } else if (win === null || source !== win) {
+        return null
+      }
+      const data = event.data
+      if (data === null || typeof data !== 'object') return null
+      if (data.type !== BRIDGE_ACT_TYPE) return null
+      const action = typeof data.action === 'string' ? data.action : ''
+      if (!BRIDGE_ACT_ACTION_SET.has(action)) return null
+      if (!isBridgeAddress(data.address)) return null
+      const text = bridgeActText(data.text)
+      if (text === '') return null
+      return { action, address: data.address, text }
+    }
 
     /**
      * Whether one registered frame is the one a `(kind, bookId, code)` names.
@@ -258,6 +348,9 @@
 export {
   BRIDGE_OPEN_TYPE,
   BRIDGE_FOCUS_TYPE,
+  BRIDGE_ACT_TYPE,
+  BRIDGE_ACT_ACTIONS,
+  BRIDGE_ACT_TEXT_MAX,
   BRIDGE_ADDRESS_PATTERN,
   BRIDGE_FRAME_KINDS,
   isBridgeAddress,
@@ -265,7 +358,10 @@ export {
   bridgeFocusMessage,
   bridgeFrameKey,
   bridgeFrameMatches,
+  bridgeFrameOfSource,
+  bridgeActText,
   readOpenAddress,
+  readActMessage,
   registerAddressFrame,
   postFocus,
   requestFrameFocus,

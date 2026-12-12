@@ -255,7 +255,13 @@ async function noteHtml(harness, input = {}) {
   ok('the first block of a card owns one address anchor',
     full.text.split(`id="addr-${theoremA}"`).length - 1 === 1)
   ok('every rendered block of the same card carries the address attribute',
-    full.text.split(`data-pdfdesk-address="${theoremA}"`).length - 1 === 2)
+    (full.text.match(new RegExp(`class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address="${theoremA}"`, 'gu')) ?? []).length === 2)
+  // The addressed theorem card also carries the one action button, and that
+  // button repeats the card address by design (the page contract reads it there).
+  ok('an addressed theorem card carries the action button for its address',
+    full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="simple-exercise"'
+      + ` data-pdfdesk-address="${theoremA}" title="给简单题" aria-label="给简单题">`),
+    full.text?.slice(0, 600))
   ok('no page id repeats',
     (() => {
       const ids = [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1])
@@ -264,7 +270,8 @@ async function noteHtml(harness, input = {}) {
   ok('only rendered cards carry a data address',
     [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)]
       .every(match => [theoremA, sectionA, sectionB, exerciseA].includes(match[1])))
-  ok('a pruned card still has its data address', full.text.split('data-pdfdesk-address=').length - 1 === 5)
+  // Four card addresses plus the theorem card's action button.
+  ok('a pruned card still has its data address', full.text.split('data-pdfdesk-address=').length - 1 === 6)
   ok('a same-document link to a rendered card stays a link',
     full.text.includes(`<a href="#addr-${sectionB}">看卡</a>`))
   ok('a same-document link with no target degrades to text',

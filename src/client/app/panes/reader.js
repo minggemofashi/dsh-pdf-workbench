@@ -10,8 +10,10 @@ import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpe
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { NoteViewStage } from '../../features/notes/view.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
+import { bridgeFrameOfSource, readActMessage } from '../../features/workspace/address-bridge.js'
+import { HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
-import { h, useCallback, useRef } from '../../shared/react.js'
+import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
 
     /**
      * The reader half of the page, or nothing while the shelf is showing.
@@ -249,6 +251,42 @@ import { h, useCallback, useRef } from '../../shared/react.js'
       }, [book, openAtPage, showNotice])
 
       /**
+       * Broadcast one page action to the app (N6b-3 follow-up, 给简单题).
+       *
+       * A note/exercise page sends an act to its parent; the panes gate and
+       * tag it with their chapter, and this is the one place the page layer
+       * hands it on. The chat pane listens for the same event, so no component
+       * has to reach into another. `detail` carries `{ action, address, text,
+       * kind, bookId, code }`; nothing reads it back here.
+       * @param {object} payload - the act and the chapter its frame belongs to.
+       * @returns {void}
+       */
+      const dispatchHtmlAction = useCallback(payload => {
+        if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+        if (typeof CustomEvent !== 'function') return
+        window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: payload }))
+      }, [])
+
+      // The single column has no SplitPane to forward a page's act, so the
+      // page hears its registered note frame itself. Only a `note` frame is
+      // taken here: an `html` frame belongs to a split pane, which tags the act
+      // with that pane's chapter and calls `dispatchHtmlAction` directly.
+      // `readActMessage` without a window validates the source against the
+      // bridge registry, so a message from an unregistered frame is ignored.
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onMessage = event => {
+          const act = readActMessage(event)
+          if (act === null) return
+          const frame = bridgeFrameOfSource(event.source)
+          if (frame === null || frame.kind !== 'note') return
+          dispatchHtmlAction({ ...act, kind: frame.kind, bookId: frame.bookId, code: frame.code })
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      }, [dispatchHtmlAction])
+
+      /**
        * The `视图` pick. The split picture's halves are placement targets: the
        * document the reader is showing goes into the clicked pane (the split
        * used to put it on the left and only move the focus). One store action
@@ -428,6 +466,8 @@ import { h, useCallback, useRef } from '../../shared/react.js'
           bookChapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],
           // Address misses and cold reads are visible lines, not silent no-ops.
           onNotice: showNotice,
+          // The page's 给简单题 act broadcasts from here; the chat handles it.
+          onHtmlAction: dispatchHtmlAction,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()

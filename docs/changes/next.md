@@ -3740,6 +3740,27 @@
 - 范围：临时库/脚本均在仓库外，未改仓库代码。
 - 结论口径：拆卷 e2e 从「未验收」改为「已验收（64/64）」；真库仍无合订本，未做整库 9 本复跑。
 
+## T-20261213-10 · HTML「给简单题」按钮（Host 半边）
+
+- 用户可感知：习题页每个带地址的 `##` 题节（`::: stmt` 框）和**笔记页每张带地址的定理族卡片**（定理/定义/引理/推论/命题/公理/例子）右上出现「给简单题」图标按钮；证明、说明、答案、习题卡、公式、情景卡没有；打印版一张都没有。
+- 入口：`src/host/html-render.js`（`boxActionButton`/`noteActionButton`/`ACT_CALLOUT_SLUGS`、`assignBoxAddresses` 让顶层 stmt 继承 `##` 地址、`renderBlockquoteOpen` 插卡按钮、`BRIDGE_SCRIPT` 委托选择器 `.pdfdesk-box, .pdfdesk-co` 发 `pdfdesk:act`、CSS/打印隐藏）；`src/host/routes/artifacts.js` 的 `HTML_RENDERER_VERSION` **5 → 6**（旧缓存 HTML 会自动重渲）；`test/html-render.test.mjs`（231）、`test/note-html.test.mjs`（58）、`test/artifact-html.test.mjs`。
+- 协议（冻结）：`{ type:'pdfdesk:act', action:'simple-exercise', address, text }`；`text` 取容器 innerText 去按钮、压空白、4000 码点截断。
+- 原因：boss「HTML 里现在一个按钮都没有」——设计早就有（spec §4.5），代码为零。
+- 契约：无路由/存储/locale 变化；渲染器版本是缓存失效键，非契约；arch 零 diff。
+- 实证：真实习题样张 6 按钮 / 6 个无地址框无按钮；真实笔记样张（Serre c06，56 卡）定理族 31 张全部带地址 → 31 个按钮，`:::` 残留 0；打印版按钮 0、无 act 协议。样例：`.dsh-scratch/ui-u-2026-12-12/sample-button.html`、`sample-note-button.html`。
+- 风险：sidecar 缺失/过期 → 无按钮（书库目前没有 `.addresses.json`，要等 `article_pdf({addresses})` 写出）；折叠定理卡按钮在 details 内、折叠时不显示；未投影的 md 直出没有地址。
+- 回退：单 commit `git revert`。
+
+## T-20261213-11 · 「给简单题」客户端链路：隐藏注入 + 自动写回笔记
+
+- 用户可感知：点按钮后聊天里**只出现模型回复**（「已收到你的指令，我来给你出些辅助理解这个定理的简单题」+ 题目），看不到自己那条请求；回答里的卡片自动写进笔记对应地址，重复点不重复写。
+- 入口：`src/client/features/workspace/address-bridge.js`（`readActMessage`：frame 来源校验 + action 白名单 + P4 地址 + text 1..4000 截断）、`split.js`/`app/panes/reader.js`（补 bookId/code → `dispatchHtmlAction` → `CustomEvent('pdfdesk:html-action')`，事件已登记 `shared/events.js`）、`chat/pane.js`（只收本章 → 切习题槽 → 自动建会话 → `sendDraft({bypass:true})`；`HTML_ACT_MARK` 不可见前缀 + 按 key 丢弃，重开聊天也不显示；回合稳定后 `extractCard` 地址匹配则 `addNotebookBlock`，签名 `book|code|address|JSON(block)` 去重）；`src/client/shared/locale.js` 的 `exerciseContract` 值加了固定开场白与 `pdfdesk-card` 要求。
+- 原因：boss 2026-12-13 确认的口径——请求不显示、目标是当前章习题会话（可自动建）、产出写回笔记对应地址。
+- 契约：无新路由/存储键；`exerciseContract` 只改值；arch 零 diff（`122/2/1481/1481/50/101`）。
+- 验证：新增 `act-bridge` 22、`chat-action` 27（含「重开也不显示」断言）；复跑 `chat-pane` 311、`chat-chapter` 86、`chat-guard` 32、`address` 78、`workspace-split` 247、`html-tab` 59、`events` 20、`client-modules` 9；全套 **132/132**；`client.js` 重建 **2,267,697 B**。
+- 风险：runtime 若给 user 消息加料/改行，精确文本隐藏会失效（已加不可见标记作第二道保险）；聊天未挂载时事件无人接（不会自动开聊天）；跨章只 warn；前缀/会话创建失败时请求停在队列直到切章；旧习题会话没有新契约段（需新建会话）；围栏缺失只记日志。
+- 回退：单 commit `git revert`（含 client.js）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

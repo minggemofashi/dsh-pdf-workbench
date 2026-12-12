@@ -75,6 +75,13 @@
     const STUDY_CLOCK_MESSAGES_EVENT = 'study-clock:messages-changed'
 
     /**
+     * A note/exercise page's 给简单题 button reached the page layer; the chat
+     * pane picks the request up (the page broadcasts one CustomEvent).
+     * @type {string}
+     */
+    const HTML_ACTION_EVENT = 'pdfdesk:html-action'
+
+    /**
      * A blank sheet's marks changed; the blank list re-reads it.
      * @type {string}
      */
@@ -100,6 +107,7 @@ export const CROSS_BUNDLE_EVENTS = Object.freeze([
   STUDY_CLOCK_HELLO,
   STUDY_CLOCK_SETTINGS_EVENT,
   STUDY_CLOCK_MESSAGES_EVENT,
+  HTML_ACTION_EVENT,
   BLANKS_CHANGED_EVENT,
 ])
 
@@ -115,4 +123,5 @@ export {
   STUDY_CLOCK_SETTINGS_EVENT,
   STUDY_CLOCK_MESSAGES_EVENT,
   BLANKS_CHANGED_EVENT,
+  HTML_ACTION_EVENT,
 }
