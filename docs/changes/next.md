@@ -3816,6 +3816,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：没有卡片围栏的回答也能按需生成卡片；生成失败只提示重试，不打断聊天。
 
+## T-20261213-16 · HTML S5：README / features 与 locale 说明对齐现状
+
+- 用户可感知：README 与「功能全貌」里关于产物的说法与现在真实行为一致了——HTML 屏幕版是主产物（题框、`##` 题节地址锚点、点定理跳原文页、题框/定理卡上的「给简单题」按钮、目录、KaTeX、打印样式），习题默认交付 HTML、答疑只在对话里回答不出产物、长文档只在对话里输出；环境页与排版引擎说明改成「HTML 产物与 HTML 的阅读、打印不需要排版引擎，只有导出打印版 PDF 才需要」；设置页「疑问」两行也按新行为改写（只有聊天面板开在本章答疑会话时，疑问才进那个草稿框）。
+- 入口：`docs/features.md`（附件与产物 / 导出与迁移 / 设置 / 环境检查四行）；`README.md`（要装 Python 吗 / 四种会话 / 产物区 / 依赖表 / 常见问题 5 条 / 导读描述）；`src/client/shared/locale.js`（**只改值**：`settingsTypesetHint`、`envStepsHint`、`envStepEngineBody`、`questionInjectHint`、`questionInjectToggle`，zh/en 各 5 处，键与占位符未动）。
+- 原因：HTML S5 口径——文档与说明文案要和已落地的行为对齐。实证的过期点：`article-tool.js:997`（html 只写 md、不写 PDF、同名旧 PDF 保留）、`exerciseContract`（习题默认 `format:"html"`）、`qaContract`（答疑不出产物）、`tierSeed.long`（长文只在对话输出）、`guideContract`（导读是节笔记，默认读者所在的一节）、`inject.js`（疑问只进已打开的本章答疑草稿）。README 原有三处「长文 → PDF」、一处「导读 = 一张地图 + 默认按章」已不符。
+- 契约：无。路由 / endpoints / locale 键集合 / localStorage / 事件名 / 测试 pin 全未变；`arch-snapshot` 零 diff（`122/2/1486/1486/51/101`）。`client.js` 重建 **2,266,809 B**（locale 值在 bundle 里）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check src/client/shared/locale.js`；`html-render` 231（真渲 `docs/features.md`）、`env-steps` 37、`typeset-preference` 23、`output-mode` 61、`chat-question-inject` 47、`settings-tabs` 27、`chat-guard` 32、`events` 21、`paper-mode` 20、`seed-guide-page` 12、`client-modules` 9、`client-build` 16 全 0；T1 **13 → 13** / T2 **24 → 24**（基线 HEAD `5bc7da2`，净增 0，locale.js 0 条）；`arch-snapshot` 零 diff；`check-routes` 32/36；`shelf-tree` 68；全套 **136/136**（37.3 s）。
+- 风险 / 未覆盖：未真机（纯文本）；locale 里还有 7 处用「HTML 笔记」旧称（事实正确、只是叫法不统一，未改）；`features.md` 的 v1.4.0 基线声明与「导读按 规范/04」留待 major 复核。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：说明文档与设置里的文案跟现在的产物行为对齐：HTML 屏幕版是主产物，习题默认交 HTML，答疑不产出文件，长文档只在对话里输出；HTML 的查看和打印不需要装排版引擎，只有导出打印版 PDF 才需要。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
