@@ -246,7 +246,9 @@ ok('the panel pick writer nests under the row\'s chapter key',
 ok('a created session is written under the captured chapter key',
   /setPicked\(previous => \(\{ \.\.\.previous, \[key\]: \{ \.\.\.\(previous\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: id \} \}\)\)/u.test(paneText))
 ok('the draft writer nests under the captured chapter key',
-  /setDrafts\(previous => \(\{ \.\.\.previous, \[key\]: \{ \.\.\.\(previous\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: value \} \}\)\)/u.test(paneText))
+  /const next = \{ \.\.\.\(drafts\[key\] \?\? EMPTY_SLOT_VALUES\), \[mode\]: value \}/u.test(paneText)
+  && /setDrafts\(previous => \(\{ \.\.\.previous, \[key\]: next \}\)\)/u.test(paneText)
+  && /writeDrafts\(chatChapter\.bookId, chatChapter\.code, next\)/u.test(paneText))
 ok('the pane opens the session panel instead of a native session select',
   /const \[sessionPanelOpen, setSessionPanelOpen\] = useState\(false\)/u.test(paneText)
   && !/format\(\u0027chatPickSession\u0027\)/u.test(paneText))

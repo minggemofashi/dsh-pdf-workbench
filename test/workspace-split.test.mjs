@@ -987,19 +987,23 @@ ok('a hidden pane toolbar keeps its way back visible',
   /\.md-side\[data-pane='true'\] \.md-side-handle \{ opacity: 1; \}/u.test(themeText)
   && /onClick: event => openSideMenu\(event\)/u.test(sideText)
   && !/paneMode \? toggleTools\(\) : openSideMenu/u.test(sideText), true)
-// The quick chip is the handle's quiet chip (one hover wash, no new shadow, no
-// new colour): position, a fixed 28px width and the token background. The 8px
-// between the pair is a fixed schedule, not a guess at the ⋯ glyph width.
-ok('the quick chip is a token-only 28px sibling of the ⋯ handle', (() => {
+// The two corner chips (U2/U3, 2026-12-12) are one box pair: the same quiet
+// chip, the same 32x32 box, 8px apart, with no shadow and no new colour. The
+// gap is a fixed schedule (8 + 32 + 8), not a guess at the ⋯ glyph width.
+ok('the corner chips are one 32x32 box pair, 8px apart', (() => {
   const quickRule = themeText.match(/\.md-side-quick \{[^}]*\}/u)
   const handleRule = themeText.match(/\.md-side-handle \{[^}]*\}/u)
   return quickRule !== null && handleRule !== null
     && /position: absolute; top: 6px; right: 8px; z-index: 7;/u.test(quickRule[0])
-    && /width: 28px; min-width: 28px;/u.test(quickRule[0])
+    && /width: 32px; min-width: 32px; height: 32px;/u.test(quickRule[0])
     && /background: color-mix\(in srgb, var\(--pdf-surface, var\(--dsw-alias-bg-layer-2\)\) 90%, transparent\);/u.test(quickRule[0])
     && !/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/iu.test(quickRule[0])
     && !/box-shadow/u.test(quickRule[0])
-    && /right: 44px;/u.test(handleRule[0])
+    && /position: absolute; top: 6px; right: 48px; z-index: 7;/u.test(handleRule[0])
+    && /width: 32px; min-width: 32px; height: 32px;/u.test(handleRule[0])
+    && !/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/iu.test(handleRule[0])
+    && !/box-shadow/u.test(handleRule[0])
+    && /\.md-side-quick svg \{ transform: rotate\(180deg\); \}/u.test(themeText)
     && /\.md-side\[data-pane='true'\] \.md-side-quick \{ opacity: 1; \}/u.test(themeText)
     && /\.md-side:hover \.md-side-quick, \.md-side-quick:focus-visible \{ opacity: 1; \}/u.test(themeText)
 })(), true)

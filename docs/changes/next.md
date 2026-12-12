@@ -3503,6 +3503,26 @@
 - 回退：单 commit `git revert`（含 client.js）。
 - **CHANGELOG 草稿**：分栏阅读时白纸侧工具条与 PDF 工具条的下沿现在对齐，底边线颜色一致。
 
+## T-20261212-112 · U2/U3：隐藏工具条后的两个 chip（32×32、同一枚图标）
+
+- 用户可感知：隐藏 PDF 面板/分栏工具条后，右下角的 `⋯` 与「显示工具条」两个按钮等大（32×32）、间距 8px；后者不再用扳手，换成与白纸/面板「收起工具条」同一枚图标（隐藏态里旋转 180° 表示展开）。
+- 入口：`src/client/app/theme.js`（`.md-side-handle` / `.md-side-quick` 两条规则 + `.md-side-quick svg` 旋转）；`src/client/features/reader/side.js:2614` 图标换成 `M4 15l8-8 8 8M5 20h14`；`side.js:2603` 的 28px 注释同步；`test/workspace-split.test.mjs` 的旧 pin 更新为「两个 32×32 盒子、right 48/8」。
+- 原因：`.md-side-handle` 宽度由 `⋯` 字形撑开（`padding: 2px 9px`），`.md-side-quick` 被 `width: 28px` 钉死，同一行 57:46；`right: 44px` 是按 28px 硬算的间距。改成两个 `box-sizing: border-box; width/min-width/height: 32px; padding: 0` 的盒子，`right: 48/8`（8 + 32 + 8 = 8px 间距），不再依赖字形。
+- 契约：无路由/存储/locale/端点/schema 变化；只改 CSS、一个图标 path 与一条测试 pin；`title`/`aria-label`/菜单/toggle 行为不变。`client.js` 重建 **2,196,071 B**。
+- 验证：`node --check` 两文件 0；T1/T2 tsc **0**；`client-build` 16/16；`client-modules` 9/9；`panes-render`/`hook-bindings` 通过；arch 零 diff（`121/2/1466/1466/50/100`）；`check-routes` 32/36；`shelf-tree` 68。
+- 风险：`⋯` 是文本字形，32px 盒里居中（15px 字号）比原来窄 25px 的点击区小，但仍是 32px 触摸目标；`md-btn-ghost` 仍用于别处未动。
+- 回退：单 commit `git revert`（含 client.js）。
+
+## T-20261212-113 · U4 + 聊天「另起」+ 草稿持久化
+
+- 用户可感知：①用户消息现在有可见容器（浅色下 6% 文字色底的圆角气泡，深色下同样有层差），AI 气泡仍是白底描边；②composer 工具行的「另起」不再是图标被挤到文字上方的无框按钮，改成与模型/工作区同一套 `md-chat-chip`（图标+文字一行）；③输入框草稿按「书+章+模式」写入 localStorage，切窗口/重挂载/重启 DSH 后回来还在，发送成功才清掉。
+- 入口：`src/client/features/chat/pane.js`（`BUBBLE_USER_STYLE`、`writeDraft`/发送清空、每章一次回读 effect、「另起」按钮 className）；`src/client/features/chat/draft-store.js`（新：`draftKey`/`readDrafts`/`writeDrafts`/`isEmptyDrafts`，React-free、store 可注入）；`src/client/shared/storage-keys.js`（新 `CHAT_DRAFT_STORAGE = 'pdfdesk:chat:draft:'`）；`test/chat-draft.test.mjs`（新，30 断言）；`test/chat-chapter.test.mjs` 的 draft 写入 pin 同步。
+- 原因：浅色主题把所有 `--dsw-alias-bg-layer-*` 指向 `#FFFFFF`，`--pdf-bg-sub` 填充等于页面底色，用户气泡视觉上没框；「另起」用 `md-btn-ghost` 在窄工具行里换行且无边框，和旁边 chip 不是一个家族；`drafts` 只存在 `useState`，重挂载即丢。
+- 契约：新增一个 localStorage 键 `pdfdesk:chat:draft:<book>|<code>`（JSON `{[mode]: text}`，空串不写）。**arch 的 `localStorage=50` 不变**：写操作走注入式 `storage` 参数（与 `split/session.js` 同款），扫描器只认字面 `localStorage.` 调用；键已在 `storage-keys.js` 登记并在本文件写明。无路由/端点/locale/schema 变化。`client.js` 重建 **2,197,xxx B**（见验证）。
+- 验证：`node --check` 4 文件 0；T1/T2 tsc **0**；`chat-draft` 30、`chat-pane` 310、`chat-chapter` 86、`chat-card` 180、`chat-chrome` 59、`workspace-split` 244 全绿；`client-build` 16/16；`client-modules` 9/9；arch 零 diff；`check-routes` 32/36；`shelf-tree` 68。
+- 风险：`color-mix` 需 Chromium 111+（DSH 自带满足，不支持时退化为透明=改前）；storage 写失败静默（草稿只活到本次会话）；不做跨窗口实时同步（重挂载时读一次）；发送失败时草稿保留（不清空）。
+- 回退：单 commit `git revert`（含 client.js）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

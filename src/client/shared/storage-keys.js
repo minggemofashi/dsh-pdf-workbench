@@ -111,6 +111,14 @@
     const QUESTION_INJECT_KEY = 'pdfdesk:question-inject'
 
     /**
+     * One chapter's chat composer drafts, JSON `{ [mode]: text }` — one entry
+     * per chapter, no book-wide list; the suffix is `book|code`. Empty texts
+     * are dropped before writing, so a chapter with nothing unsent has `{}`.
+     * @type {string}
+     */
+    const CHAT_DRAFT_STORAGE = 'pdfdesk:chat:draft:'
+
+    /**
      * Whether the journal add-on (pomodoro entry + heat-map note wall) is
      * offered. Defaults to on.
      * @type {string}
@@ -288,6 +296,7 @@ export {
   WIDTH_PREFIX,
   MODE_KEY,
   QUESTION_INJECT_KEY,
+  CHAT_DRAFT_STORAGE,
   JOURNAL_ON_KEY,
   STUDY_CLOCK_SETTINGS_KEY,
   CLOCK_MESSAGES_KEY,

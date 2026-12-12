@@ -35,6 +35,7 @@ import { KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { createPortal } from 'react-dom'
 import { chatContextQuery, useChatContext } from './context.js'
+import { isEmptyDrafts, readDrafts, writeDrafts } from './draft-store.js'
 import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
@@ -842,7 +843,11 @@ import {
     }
     const BUBBLE_USER_STYLE = {
       ...BUBBLE_STYLE,
-      background: 'var(--pdf-bg-sub)',
+      // The host's light theme points every layer alias at #FFFFFF, so a user
+      // bubble filled with --pdf-bg-sub is invisible against the page. Carry the
+      // second surface itself: 6% of the text colour over the page (≈5.5% darker
+      // in light, a visible lift in dark) instead of a layer token.
+      background: 'color-mix(in srgb, var(--pdf-text) 6%, transparent)',
       borderColor: 'transparent',
     }
     const MUTED_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px' }
@@ -1960,11 +1965,30 @@ import {
       }, [pendingSince, view])
 
       // P3 W3: a draft belongs to the chapter it was made in, so a switch never
-      // overwrites the other chapter's memory.
+      // overwrites the other chapter's memory. It also outlives the mount now:
+      // every edit goes to the chapter's own storage key, and the effect below
+      // reads it back after a remount (another window, a DSH restart).
       const writeDraft = (mode, value) => {
         const key = chatKey
-        setDrafts(previous => ({ ...previous, [key]: { ...(previous[key] ?? EMPTY_SLOT_VALUES), [mode]: value } }))
+        const next = { ...(drafts[key] ?? EMPTY_SLOT_VALUES), [mode]: value }
+        writeDrafts(chatChapter.bookId, chatChapter.code, next)
+        setDrafts(previous => ({ ...previous, [key]: next }))
       }
+
+      // One read per chapter and mount. A chapter already typed in this mount
+      // (or text typed while the read was in flight) is never replaced by what
+      // storage happens to hold.
+      const draftsRead = useRef(new Set())
+      useEffect(() => {
+        const key = chatKey
+        if (draftsRead.current.has(key)) return
+        draftsRead.current.add(key)
+        const stored = readDrafts(chatChapter.bookId, chatChapter.code)
+        if (isEmptyDrafts(stored)) return
+        setDrafts(previous => (previous[key] === undefined
+          ? { ...previous, [key]: { ...EMPTY_SLOT_VALUES, ...stored } }
+          : previous))
+      }, [chatKey, chatChapter.bookId, chatChapter.code])
 
       // boss 2026-12-11 08:2x: dragging the message region's lower hairline
       // resizes it. Pointer capture keeps the moves even when the cursor leaves
@@ -2182,6 +2206,8 @@ import {
         // user happens to be looking at when the prompt resolves.
         const writeKey = chatKey
         const writeSlot = activeSlot
+        const writeBookId = chatChapter.bookId
+        const writeCode = chatChapter.code
         sendingRef.current = true
         setSending(true)
         setSendError('')
@@ -2207,7 +2233,11 @@ import {
           setDrafts(previous => {
             const values = previous[writeKey] ?? EMPTY_SLOT_VALUES
             if ((values[writeSlot] ?? '').trim() !== text) return previous
-            return { ...previous, [writeKey]: { ...values, [writeSlot]: '' } }
+            const cleared = { ...values, [writeSlot]: '' }
+            // The send consumed the draft, so storage drops it with the state;
+            // the same guard keeps text typed while it was in flight.
+            writeDrafts(writeBookId, writeCode, cleared)
+            return { ...previous, [writeKey]: cleared }
           })
         } catch (reason) {
           clearPending()
@@ -2553,15 +2583,18 @@ import {
       // 新建<模式>会话 is the create entry. `fresh` asks the page for the next
       // continuation number instead of a second unnumbered session.
       const newSessionReady = typeof props.onCreateChatSession === 'function'
+      // It is a chip like the model and workspace picks beside it, not a ghost
+      // button: a ghost button wrapped its label under the icon in a narrow
+      // pane and read as a different control family from the same row.
       const newSessionButton = prefixAction === 'none'
         ? h('button', {
           type: 'button',
-          className: 'md-btn md-btn-small md-btn-ghost',
+          className: 'md-chat-chip',
           title: format('chatNewSession'),
           'aria-label': format('chatNewSession'),
           disabled: prefix.building === true || sending === true || running || newSessionReady !== true,
           onClick: () => { void prefix.create('session', activeSlot, { fresh: true }) },
-        }, annotIcon(PLUS_ICON, 13), ` ${format('chatNewSession')}`)
+        }, annotIcon(PLUS_ICON, 13), h('span', { className: 'md-chat-chip-value' }, format('chatNewSession')))
         : null
 
       // boss 2026-12-11 11:5x: 另起 is back on the composer's tool row, after
