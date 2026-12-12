@@ -3278,6 +3278,7 @@
 - 契约：无路由/状态码/文案/存储/schema 变化；`translate-job` 的 `toolsDir` 由可选改必填（唯一调用方 `routes/translation.js:260` 已传）；`import-snapshots` 的 `exec?.[1]` 只作用于已通过 `SNAPSHOT_NAME.test` 的名单，结果不变。
 - 验证：`node --check` 12/12；T1 tsc **0**；T2 本片 12 文件 **0**（全仓 176→103，含并行 T2-2）；`migration-backup`/`migration-backup-p25`/`html-render`/`routes-storage`/`imports`/`chapter-index` 全绿；arch 零 diff、`check-routes` 32/36、`shelf-tree` 68；全套 **121/121**（33.2 s）。
 - 风险：`groupsOf` 的 `{}` 兜底只在“正则匹配但无 groups”时触发，本模块所有模式都声明了命名组；`imports` 的 bucket 分支与原 `has/get` 等价；`readdir(...).catch(() => [])` 的 `Dirent[]` 标注只影响类型。
+- 补漏（同片，紧随其后的小 commit）：`import-snapshots.js` 的 `readdir(...).catch(() => [])` 提成 `entries` 局部并显式标 `Dirent[]`——全量 T2 配置下本片 12 文件已 0，但最小子集 tsconfig 会把联合数组的 `filter` 回调推成 `never`；零运行时影响，故保留。
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 

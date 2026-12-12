@@ -65,7 +65,9 @@ async function readTargets(base) {
  */
 export async function listImportSnapshots(dataDir) {
   const backupDir = join(dataDir, 'backup')
-  const names = (await readdir(backupDir, { withFileTypes: true }).catch(() => []))
+  /** @type {import('node:fs').Dirent[]} */
+  const entries = await readdir(backupDir, { withFileTypes: true }).catch(() => [])
+  const names = entries
     .filter(entry => entry.isDirectory() && SNAPSHOT_NAME.test(entry.name))
     .map(entry => entry.name)
     .sort()
