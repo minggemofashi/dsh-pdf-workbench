@@ -711,6 +711,13 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
    column would still show three stray labels; the controls alone are the bar. */
 .md-blank-side .md-blank-rail .md-blank-group[data-label]::before { display: none; }
 .md-blank-side .md-blank-rail { gap: 4px; padding: 4px 0; }
+/* Split pane only (the inline sheet): the sheet's tool band must end on the
+   same line as the PDF pane's bar. The PDF bar is 4px padding + two 40px rows
+   + a 4px gap + 4px padding + a 1px border = 93px; the rail sits behind the
+   inline wrapper's 8px top padding and keeps 8px under its last row, so pull
+   it up 4px and drop that bottom padding to 4px: 4 + 84 + 4 + 1 = 93. The seam
+   also takes the PDF bar's shade (border-l3) instead of the lighter hairline. */
+.md-blank-inline .md-blank-rail { margin-top: -4px; padding: 0 0 4px; border-bottom-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
 /* One export button, two formats (P1.5c 收尾): the sheet's own file and a PNG. */
 .md-blank-export-wrap { position: relative; display: inline-flex; }
 .md-blank-export-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 60; min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }

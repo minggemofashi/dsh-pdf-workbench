@@ -3492,6 +3492,17 @@
 - 回退：单 commit `git revert`（含 snapshot/client.js）。
 - **CHANGELOG 草稿**：答疑回答下可以按需生成卡片，并在本章笔记已有该地址时一键加载。
 
+## T-20261212-111 · U1：分栏两侧工具区下沿对齐
+
+- 用户可感知：分栏（PDF + 白纸）时白纸侧工具条下沿与 PDF 侧对齐（原低 12 CSS px）；两侧底边线同为 `--dsw-alias-border-l3`（原白纸侧是更浅的 `--pdf-hairline`）。
+- 入口：`src/client/app/theme.js`（第 714–720 行）新增 `.md-blank-inline .md-blank-rail { margin-top:-4px; padding:0 0 4px; border-bottom-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }`。
+- 原因：PDF pane 工具栏是 `.md-side[data-pane] > .md-side-bar`（4 + 40 + 4 + 40 + 4 + 1 = 93px，border-l3）；白纸 pane 是 `.md-blank-inline`（上下各 8px padding）> `.md-blank-rail`（padding 4px 0 8px），合计 105px。实测（无头 Edge 画廊，量 `.md-side-bar` 与 `.md-blank-rail` 的下沿）1280/1600 宽度：before 差 12px、after 0px；底边色 before `rgb(224,224,224)` vs `color(srgb … / .62)`、after 两侧 `rgb(224,224,224)`。
+- 契约：无路由/存储键/locale/端点/schema 变化；只加 CSS。`.md-blank-inline` 只在分栏使用（`blanks.js:1322`），单栏白纸（KitModal）不受影响。`client.js` 重建 **2,195,906 B**。
+- 验证：`node --check src/client/app/theme.js` 0；T1/T2 tsc **0**；`build-client` 899 ms；`client-build` 16/16；`client-modules` 9/9；arch 零 diff（`121/2/1466/1466/50/100`）；`check-routes` 32/36；`shelf-tree` 68；全套 **125/125**（34.7 s）。
+- 风险：宽 pane（约 ≥900px，如 1920 屏 50/50）白纸 rail 会收成一行而 PDF 栏固定两行，下沿反而高 44px（改前高 32px）；要彻底对齐需给 rail 固定两行高度（宽屏会留空白），本片未做，待拍板。真实 DOM 组更多，收成一行的阈值可能更高。
+- 回退：单 commit `git revert`（含 client.js）。
+- **CHANGELOG 草稿**：分栏阅读时白纸侧工具条与 PDF 工具条的下沿现在对齐，底边线颜色一致。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
