@@ -87,7 +87,7 @@ export function scanSectionText(brief, map) {
 }
 
 /** 习题地址索引的抬头：模型只从这里逐字复制地址，不猜。 */
-const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；写 article_pdf 的 addresses 时按正文 `##` 题节的出现顺序逐字复制，索引里没有的题传空字符串 ""；地址只影响 HTML 锚点，不改变 PDF 排版）：'
+const EXERCISE_INDEX_HEAD = '习题地址索引（本章 source 里的练习题；写 article_pdf 的 addresses 时按正文 `##` 题节的出现顺序逐字复制，索引里没有的题传空字符串 ""；地址只影响 HTML 锚点）：'
 
 /** 索引最多列多少题。 */
 const EXERCISE_INDEX_ITEMS = 200

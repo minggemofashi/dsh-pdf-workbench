@@ -3579,6 +3579,16 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：HTML 阅读视图里的习题题框（题干 / 证明 / 补注 / 说明）现在会真正画成框，`:::` 不再漏进正文。
 
+## T-20261212-119 · Host 文案：地址只影响 HTML 锚点
+
+- 用户可感知：无（模型可见的工具说明与习题地址索引抬头去掉了「不改变 PDF 排版」这句已过时的承诺；习题现在只交付 HTML）。
+- 入口：`src/host/article-tool.js`（`addresses` 参数说明）、`src/host/base-session.js`（`EXERCISE_INDEX_HEAD`）；`test/seed-exercise-addresses.test.mjs`、`test/article-addresses.test.mjs` 的断言改为「含 HTML 锚点、不含 PDF」。
+- 原因：T-116/T-117 之后习题不再出 PDF，旧句子会让模型以为还有 PDF 排版。
+- 契约：无路由/存储键/locale/schema 变化；arch 零 diff（`122/2/1474/1474/50/101`）。
+- 验证：`node --check` 2/2；`seed-exercise-addresses` 20、`article-exercise-default` 57、`tools` 13、`article-addresses` 38 全 0；arch 0。
+- 风险：无（纯文案）。
+- 回退：单 commit `git revert`。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

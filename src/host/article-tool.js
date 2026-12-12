@@ -1123,7 +1123,7 @@ export function createArticleTool(deps) {
           type: 'array',
           maxItems: 500,
           items: { type: 'string', maxLength: 200 },
-          description: '可选：习题各题的 P4 地址，按正文 `##` 题节的出现顺序排列（第 1 项对第 1 个 `##`，第 2 项对第 2 个，依此类推）。只用于 HTML 题节锚点，**不改变 PDF 排版**；地址只从系统段的「习题地址索引」逐字复制，拿不准或索引里没有的题传空字符串 ""，不要猜、不要编。多出来的地址会被忽略，不在本章 source 里的地址会被跳过并告警；dry_run 不写 sidecar。',
+          description: '可选：习题各题的 P4 地址，按正文 `##` 题节的出现顺序排列（第 1 项对第 1 个 `##`，第 2 项对第 2 个，依此类推）。只用于 HTML 题节锚点；地址只从系统段的「习题地址索引」逐字复制，拿不准或索引里没有的题传空字符串 ""，不要猜、不要编。多出来的地址会被忽略，不在本章 source 里的地址会被跳过并告警；dry_run 不写 sidecar。',
         },
         page_start: {
           type: 'integer',

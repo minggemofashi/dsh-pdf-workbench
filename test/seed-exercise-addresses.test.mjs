@@ -71,7 +71,7 @@ ok('the index names itself so the contract can point at it', index.includes('习
 ok('the index tells the model to copy verbatim and to use an empty string otherwise',
   index.includes('逐字复制') && index.includes('空字符串'), index)
 ok('the index says addresses only affect HTML anchors',
-  index.includes('HTML') && index.includes('不改变 PDF'), index)
+  index.includes('HTML 锚点') && !index.includes('PDF'), index)
 const lines = index.split('\n').filter(line => line.startsWith('- '))
 ok('only exr rows are listed, in source order',
   lines.length === 3

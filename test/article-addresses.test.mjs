@@ -300,7 +300,7 @@ try {
   ok('the parameter says addresses only affect HTML anchors',
     typeof addressesParameter?.description === 'string'
     && addressesParameter.description.includes('HTML')
-    && addressesParameter.description.includes('不改变 PDF 排版'),
+    && !addressesParameter.description.includes('PDF'),
     addressesParameter?.description)
 } finally {
   await rm(root, { recursive: true, force: true })
