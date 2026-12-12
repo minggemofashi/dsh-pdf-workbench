@@ -70,6 +70,94 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'a
 const OFFICE_EXTENSIONS = new Set(['doc', 'docx'])
 
 /**
+ * A stored product file before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredProductFile
+ * @property {unknown} [name] - file name.
+ */
+
+/**
+ * One validated product file.
+ * @typedef {object} ProductFile
+ * @property {string} name - file name.
+ * @property {string} kind - contract kind (`md` / `pdf` / `html` / `image` / `office`).
+ */
+
+/**
+ * A stored source block before validation.
+ * @typedef {object} StoredProductSource
+ * @property {unknown} [sessionId] - the session that published it.
+ * @property {unknown} [mode] - the session mode.
+ */
+
+/**
+ * The session that first published a product.
+ * @typedef {object} ProductSource
+ * @property {string} sessionId - the session that published it; '' when unknown.
+ * @property {string} mode - the session mode; '' when unknown.
+ */
+
+/**
+ * A stored product row before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredProduct
+ * @property {unknown} [id] - `book|code|stem`, as the caller sent it.
+ * @property {unknown} [stem] - product stem.
+ * @property {unknown} [book] - book id.
+ * @property {unknown} [code] - chapter code.
+ * @property {unknown} [files] - the formats that exist.
+ * @property {unknown} [source] - `{ sessionId, mode }`.
+ * @property {unknown} [sessionId] - format-1 provenance.
+ * @property {unknown} [title] - legacy display title.
+ * @property {unknown} [mode] - format-1 provenance.
+ * @property {unknown} [at] - trace file time, epoch ms.
+ * @property {unknown} [createdAt] - epoch ms.
+ * @property {unknown} [updatedAt] - epoch ms.
+ */
+
+/**
+ * One validated product record (the frozen P2 contract).
+ * @typedef {object} ProductRecord
+ * @property {string} id - `book|code|stem`, recomputed.
+ * @property {string} stem - product stem.
+ * @property {string} book - book id.
+ * @property {string} code - chapter code.
+ * @property {ProductFile[]} files - the formats that exist.
+ * @property {ProductSource} source - the session that first published it.
+ * @property {number} createdAt - epoch ms.
+ * @property {number} updatedAt - epoch ms.
+ * @property {string} title - legacy display title.
+ */
+
+/**
+ * The identity a record or a bare descriptor carries.
+ * @typedef {object} ProductIdentity
+ * @property {string} book - book id.
+ * @property {string} code - chapter code.
+ * @property {string} stem - product stem.
+ * @property {string} id - `book|code|stem`, or '' when a part is unusable.
+ */
+
+/**
+ * The pre-P2 flat provenance row.
+ * @typedef {object} LegacyProductRow
+ * @property {string} sessionId - the session that published it.
+ * @property {string} title - the publishing session's title.
+ * @property {string} mode - the session mode.
+ * @property {number} createdAt - epoch ms.
+ * @property {number} updatedAt - epoch ms.
+ */
+
+/**
+ * One chapter's products file.
+ * @typedef {object} ProductsFile
+ * @property {number} format - on-disk schema version.
+ * @property {string} book - book id.
+ * @property {string} code - chapter code.
+ * @property {Record<string, ProductRecord>} products - records by stem.
+ */
+
+/**
  * Whether a value can be one directory segment.
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
@@ -156,13 +244,13 @@ export function productId(book, code, stem) {
  * part is missing. A record read from disk therefore cannot claim someone
  * else's ink key.
  * @param {unknown} value - a `ProductRecord` or `{ book, code, stem }`.
- * @returns {{ book: string, code: string, stem: string, id: string }} the identity.
+ * @returns {ProductIdentity} the identity.
  */
 function identityOf(value) {
-  const record = value !== null && typeof value === 'object' ? value : {}
-  let book = isSegment(record.book) ? record.book : ''
+  const record = /** @type {Record<string, unknown>} */ (value !== null && typeof value === 'object' ? value : {})
+  let book = typeof record.book === 'string' && isSegment(record.book) ? record.book : ''
   let code = typeof record.code === 'string' && CODE.test(record.code) ? record.code : ''
-  let stem = isSegment(record.stem) ? record.stem : ''
+  let stem = typeof record.stem === 'string' && isSegment(record.stem) ? record.stem : ''
   if ((book === '' || code === '' || stem === '') && typeof record.id === 'string') {
     const parts = record.id.split('|')
     if (parts.length === 3) {
@@ -177,15 +265,17 @@ function identityOf(value) {
 /**
  * Keep the files of one record that a browser could ever open.
  * @param {unknown} value - supplied `files`.
- * @returns {{ name: string, kind: string }[]} the usable files.
+ * @returns {ProductFile[]} the usable files.
  */
 function filesOf(value) {
   if (!Array.isArray(value)) return []
+  /** @type {ProductFile[]} */
   const kept = []
   for (const item of value) {
+    const stored = /** @type {StoredProductFile} */ (item !== null && typeof item === 'object' ? item : {})
     const name = typeof item === 'string'
       ? item
-      : (item !== null && typeof item === 'object' && typeof item.name === 'string' ? item.name : '')
+      : (typeof stored.name === 'string' ? stored.name : '')
     if (!isFileName(name) || kept.some(file => file.name === name)) continue
     const kind = productFileKind(name)
     if (kind === 'other') continue
@@ -204,8 +294,8 @@ function filesOf(value) {
  *
  * `at` is the trace's file time: a recovered legacy product should sit at the
  * time its file was written, not at the time the record was recovered.
- * @param {unknown} input - the fields to adapt.
- * @returns {{ id: string, stem: string, book: string, code: string, files: { name: string, kind: string }[], source: { sessionId: string, mode: string }, createdAt: number, updatedAt: number, title: string } | null} the record, or null when it cannot identify a product.
+ * @param {StoredProduct} input - the fields to adapt.
+ * @returns {ProductRecord | null} the record, or null when it cannot identify a product.
  */
 export function toProductRecord(input) {
   if (input === null || typeof input !== 'object') return null
@@ -214,7 +304,7 @@ export function toProductRecord(input) {
   const stem = typeof input.stem === 'string' ? input.stem.trim().slice(0, MAX_TITLE) : ''
   const id = productId(book, code, stem)
   if (id === '') return null
-  const source = input.source !== null && typeof input.source === 'object' ? input.source : {}
+  const source = /** @type {StoredProductSource} */ (input.source !== null && typeof input.source === 'object' ? input.source : {})
   const sessionId = [source.sessionId, input.sessionId]
     .find(value => typeof value === 'string' && SESSION_ID.test(value.trim()))
   const mode = [source.mode, input.mode].find(value => typeof value === 'string' && MODES.has(value))
@@ -227,7 +317,10 @@ export function toProductRecord(input) {
     files: filesOf(input.files),
     // A directory-only product has no source; the record says "unknown" rather
     // than inventing a session.
-    source: { sessionId: sessionId === undefined ? '' : sessionId.trim(), mode: mode === undefined ? '' : mode },
+    source: {
+      sessionId: typeof sessionId === 'string' ? sessionId.trim() : '',
+      mode: typeof mode === 'string' ? mode : '',
+    },
     createdAt: created,
     updatedAt: Math.max(created, stampOf(input.updatedAt)),
     title: typeof input.title === 'string' ? input.title.trim().slice(0, MAX_TITLE) : '',
@@ -238,8 +331,8 @@ export function toProductRecord(input) {
  * The pre-P2 row shape, projected back out of a record. Kept for the callers
  * that still read the flat shape (the artifacts route, `traceAndRecord`, the
  * client's source grouping) until 2.2 moves them onto `ProductRecord`.
- * @param {object} record - a `ProductRecord`.
- * @returns {{ sessionId: string, title: string, mode: string, createdAt: number, updatedAt: number }} the flat row.
+ * @param {ProductRecord} record - a `ProductRecord`.
+ * @returns {LegacyProductRow} the flat row.
  */
 function legacyRowOf(record) {
   return {
@@ -253,8 +346,8 @@ function legacyRowOf(record) {
 
 /**
  * Keep the newest records when a chapter somehow exceeds the cap.
- * @param {Record<string, object>} products - records by stem.
- * @returns {Record<string, object>} the records to keep.
+ * @param {Record<string, ProductRecord>} products - records by stem.
+ * @returns {Record<string, ProductRecord>} the records to keep.
  */
 function capped(products) {
   const entries = Object.entries(products)
@@ -273,9 +366,10 @@ function capped(products) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, book: string, code: string, products: Record<string, object> }>} the records.
+ * @returns {Promise<ProductsFile>} the records.
  */
 export async function readProductRecords(libraryDir, book, code) {
+  /** @type {ProductsFile} */
   const empty = { format: PRODUCTS_FORMAT, book, code, products: {} }
   if (!isSegment(book) || !CODE.test(code)) return empty
   let parsed = null
@@ -287,6 +381,7 @@ export async function readProductRecords(libraryDir, book, code) {
   const raw = parsed !== null && typeof parsed === 'object' && parsed.products !== null && typeof parsed.products === 'object'
     ? parsed.products
     : {}
+  /** @type {Record<string, ProductRecord>} */
   const products = {}
   for (const [stem, value] of Object.entries(raw)) {
     if (!isSegment(stem)) continue
@@ -303,10 +398,11 @@ export async function readProductRecords(libraryDir, book, code) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, products: Record<string, { sessionId: string, title: string, mode: string, createdAt: number, updatedAt: number }> }>} the flat rows.
+ * @returns {Promise<{ format: number, products: Record<string, LegacyProductRow> }>} the flat rows.
  */
 export async function readProducts(libraryDir, book, code) {
   const records = await readProductRecords(libraryDir, book, code)
+  /** @type {Record<string, LegacyProductRow>} */
   const products = {}
   for (const [stem, record] of Object.entries(records.products)) products[stem] = legacyRowOf(record)
   return { format: PRODUCTS_FORMAT, products }
@@ -318,7 +414,7 @@ export async function readProducts(libraryDir, book, code) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {Record<string, object>} products - records to write.
+ * @param {Record<string, ProductRecord>} products - records to write.
  * @returns {Promise<void>} when the rename landed.
  */
 async function writeProductRecords(libraryDir, book, code, products) {
@@ -361,13 +457,13 @@ function serial(task) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {{ stem: string, sessionId?: string, title?: string, mode?: string, files?: unknown, source?: object, at?: number }} entry - the product and its source.
- * @returns {Promise<object | null>} the stored record, or null when refused.
+ * @param {{ stem: string, sessionId?: string, title?: string, mode?: string, files?: unknown, source?: StoredProductSource, at?: number }} entry - the product and its source.
+ * @returns {Promise<ProductRecord | null>} the stored record, or null when refused.
  */
 export function upsertProduct(libraryDir, book, code, entry) {
   return serial(async () => {
     if (!isSegment(book) || !CODE.test(code)) return null
-    const input = entry !== null && typeof entry === 'object' ? entry : {}
+    const input = /** @type {StoredProduct} */ (entry !== null && typeof entry === 'object' ? entry : {})
     const incoming = toProductRecord({ ...input, book, code })
     if (incoming === null || incoming.source.sessionId === '') return null
     const current = await readProductRecords(libraryDir, book, code)
@@ -431,7 +527,7 @@ export function removeProduct(libraryDir, book, code, target) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {{ stem: string, sessionId: string, title?: string, mode?: string, at?: number }} entry - what was published and by whom.
- * @returns {Promise<object | null>} the stored flat row, or null when refused.
+ * @returns {Promise<LegacyProductRow | null>} the stored flat row, or null when refused.
  */
 export function recordProduct(libraryDir, book, code, entry) {
   return upsertProduct(libraryDir, book, code, entry).then(record => record === null ? null : legacyRowOf(record))
@@ -457,9 +553,10 @@ export function forgetProduct(libraryDir, book, code, stem) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {unknown} rows - `{ <stem>: { sessionId, title, mode, … } }` or `Array<{ stem, … }>`.
- * @returns {Record<string, object>} records by stem.
+ * @returns {Record<string, ProductRecord>} records by stem.
  */
 export function adaptLegacyProducts(book, code, rows) {
+  /** @type {Record<string, ProductRecord>} */
   const products = {}
   if (!isSegment(book) || !CODE.test(code)) return products
   const pairs = Array.isArray(rows)
@@ -482,9 +579,10 @@ export function adaptLegacyProducts(book, code, rows) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {unknown} files - listing rows (`{ name, mtime? }`) or file names.
- * @returns {Record<string, object>} records by stem.
+ * @returns {Record<string, ProductRecord>} records by stem.
  */
 export function adaptDirectoryFiles(book, code, files) {
+  /** @type {Record<string, ProductRecord>} */
   const products = {}
   if (!isSegment(book) || !CODE.test(code)) return products
   for (const item of Array.isArray(files) ? files : []) {
@@ -521,9 +619,10 @@ export function adaptDirectoryFiles(book, code, files) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {unknown} rows - `[{ stem, sessionId, title?, mode?, at? }]`.
- * @returns {Record<string, object>} records by stem.
+ * @returns {Record<string, ProductRecord>} records by stem.
  */
 export function adaptTracedProducts(book, code, rows) {
+  /** @type {Record<string, ProductRecord>} */
   const products = {}
   if (!isSegment(book) || !CODE.test(code)) return products
   for (const row of Array.isArray(rows) ? rows : []) {

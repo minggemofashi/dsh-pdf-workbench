@@ -40,6 +40,171 @@ const SEGMENT = /^[^\\/:*?"<>|]{1,200}$/u
 const CODE = /^c\d{2,3}$/u
 
 /**
+ * A stored section row before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredSection
+ * @property {unknown} [id] - stable id.
+ * @property {unknown} [number] - printed number, e.g. `4.1`.
+ * @property {unknown} [title] - section title.
+ * @property {unknown} [page] - 1-based PDF page.
+ * @property {unknown} [order] - order inside the chapter.
+ */
+
+/**
+ * One validated section row.
+ * @typedef {object} Section
+ * @property {string} id - stable id.
+ * @property {string} number - printed number, e.g. `4.1`.
+ * @property {string} title - section title.
+ * @property {number} page - 1-based PDF page.
+ * @property {number} order - order inside the chapter.
+ */
+
+/**
+ * A stored theorem row before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredTheorem
+ * @property {unknown} [id] - stable id.
+ * @property {unknown} [kind] - theorem-like kind.
+ * @property {unknown} [number] - printed number.
+ * @property {unknown} [title] - the theorem's name, if it has one.
+ * @property {unknown} [page] - 1-based PDF page.
+ * @property {unknown} [pageEnd] - last page the statement spans.
+ * @property {unknown} [statement] - the statement text.
+ * @property {unknown} [proofId] - the proof that belongs to it.
+ */
+
+/**
+ * One validated theorem row.
+ * @typedef {object} Theorem
+ * @property {string} id - stable id.
+ * @property {string} kind - theorem-like kind; `thm` when unrecognized.
+ * @property {string} number - printed number.
+ * @property {string} title - the theorem's name, if it has one.
+ * @property {number} page - 1-based PDF page.
+ * @property {number} pageEnd - last page the statement spans.
+ * @property {string} statement - the statement text.
+ * @property {string} proofId - the proof that belongs to it.
+ */
+
+/**
+ * A stored proof step before validation.
+ * @typedef {object} StoredProofStep
+ * @property {unknown} [page] - 1-based PDF page.
+ * @property {unknown} [text] - step text.
+ */
+
+/**
+ * One validated proof step.
+ * @typedef {object} ProofStep
+ * @property {number} n - 1-based step number.
+ * @property {number} page - 1-based PDF page.
+ * @property {string} text - step text.
+ */
+
+/**
+ * A stored proof row before validation.
+ * @typedef {object} StoredProof
+ * @property {unknown} [id] - stable id.
+ * @property {unknown} [theoremId] - the theorem it proves.
+ * @property {unknown} [steps] - the steps.
+ */
+
+/**
+ * One validated proof row.
+ * @typedef {object} Proof
+ * @property {string} id - stable id.
+ * @property {string} theoremId - the theorem it proves.
+ * @property {ProofStep[]} steps - the steps.
+ */
+
+/**
+ * A stored figure/table placeholder before validation.
+ * @typedef {object} StoredPlaceholder
+ * @property {unknown} [id] - stable id.
+ * @property {unknown} [page] - 1-based PDF page.
+ * @property {unknown} [label] - printed label.
+ */
+
+/**
+ * One validated figure/table placeholder.
+ * @typedef {object} Placeholder
+ * @property {string} id - stable id.
+ * @property {number} page - 1-based PDF page.
+ * @property {string} [label] - printed label.
+ */
+
+/**
+ * A stored PDF identity before validation.
+ * @typedef {object} StoredPdf
+ * @property {unknown} [size] - bytes.
+ * @property {unknown} [mtimeMs] - file mtime, epoch ms.
+ * @property {unknown} [pages] - page count.
+ */
+
+/**
+ * The stored PDF identity.
+ * @typedef {object} PdfIdentity
+ * @property {number} size - bytes.
+ * @property {number} mtimeMs - file mtime, epoch ms.
+ * @property {number} pages - page count; 0 when unknown.
+ */
+
+/**
+ * A stored quality block before validation.
+ * @typedef {object} StoredQuality
+ * @property {unknown} [chars] - extracted characters.
+ * @property {unknown} [pageCount] - pages with text.
+ * @property {unknown} [provider] - `text` or `ocr`.
+ * @property {unknown} [labelLoss] - whether the PDF's labels were lost.
+ * @property {unknown} [warnings] - extraction warnings.
+ */
+
+/**
+ * The quality block kept beside a source record.
+ * @typedef {object} Quality
+ * @property {number} chars - extracted characters.
+ * @property {number} pageCount - pages with text.
+ * @property {'text' | 'ocr'} provider - where the text came from.
+ * @property {boolean} labelLoss - whether the PDF's labels were lost.
+ * @property {string[]} warnings - extraction warnings.
+ */
+
+/**
+ * A stored source record before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredSourceRecord
+ * @property {unknown} [format] - on-disk schema version.
+ * @property {unknown} [provider] - `text` or `ocr`.
+ * @property {StoredPdf} [pdf] - the PDF identity.
+ * @property {StoredQuality} [quality] - the quality block.
+ * @property {unknown} [sections] - section rows.
+ * @property {unknown} [theorems] - theorem rows.
+ * @property {unknown} [proofs] - proof rows.
+ * @property {unknown} [figures] - figure placeholders.
+ * @property {unknown} [tables] - table placeholders.
+ * @property {unknown} [updatedAt] - epoch ms.
+ */
+
+/**
+ * One validated chapter source record.
+ * @typedef {object} SourceRecord
+ * @property {number} format - on-disk schema version.
+ * @property {number} version - record shape version.
+ * @property {string} book - book id.
+ * @property {string} code - chapter code.
+ * @property {'text' | 'ocr'} provider - where the text came from.
+ * @property {PdfIdentity | null} pdf - the PDF identity.
+ * @property {Quality} quality - the quality block.
+ * @property {Section[]} sections - section rows.
+ * @property {Theorem[]} theorems - theorem rows.
+ * @property {Proof[]} proofs - proof rows.
+ * @property {Placeholder[]} figures - figure placeholders.
+ * @property {Placeholder[]} tables - table placeholders.
+ * @property {number} updatedAt - epoch ms.
+ */
+
+/**
  * Whether a value can be one directory segment.
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
@@ -67,7 +232,8 @@ function isInside(root, target) {
 export function libraryRootOf(target) {
   if (typeof target === 'string' && target !== '') return target
   if (target !== null && typeof target === 'object') {
-    const root = target.libraryDir
+    const entry = /** @type {Record<string, unknown>} */ (target)
+    const root = entry.libraryDir
     if (typeof root === 'string' && root !== '') return root
   }
   return ''
@@ -118,9 +284,9 @@ function pageOf(value) {
 
 /**
  * One section row, or null when it has no usable id.
- * @param {unknown} value - stored row.
+ * @param {StoredSection} value - stored row.
  * @param {number} index - position in the list.
- * @returns {object | null} the row.
+ * @returns {Section | null} the row.
  */
 function sanitizeSection(value, index) {
   if (value === null || typeof value !== 'object') return null
@@ -138,14 +304,14 @@ function sanitizeSection(value, index) {
 
 /**
  * One theorem row, or null when it has no usable id.
- * @param {unknown} value - stored row.
- * @returns {object | null} the row.
+ * @param {StoredTheorem} value - stored row.
+ * @returns {Theorem | null} the row.
  */
 function sanitizeTheorem(value) {
   if (value === null || typeof value !== 'object') return null
   const id = textOf(value.id)
   if (id === '') return null
-  const kind = KINDS.has(value.kind) ? value.kind : 'thm'
+  const kind = typeof value.kind === 'string' && KINDS.has(value.kind) ? value.kind : 'thm'
   const page = pageOf(value.page) || 1
   const pageEnd = pageOf(value.pageEnd)
   return {
@@ -162,27 +328,29 @@ function sanitizeTheorem(value) {
 
 /**
  * One proof row, or null when it has no usable id.
- * @param {unknown} value - stored row.
- * @returns {object | null} the row.
+ * @param {StoredProof} value - stored row.
+ * @returns {Proof | null} the row.
  */
 function sanitizeProof(value) {
   if (value === null || typeof value !== 'object') return null
   const id = textOf(value.id)
   if (id === '') return null
+  /** @type {ProofStep[]} */
   const steps = []
   for (const step of Array.isArray(value.steps) ? value.steps : []) {
     if (step === null || typeof step !== 'object') continue
-    const text = textOf(step.text)
+    const stored = /** @type {StoredProofStep} */ (step)
+    const text = textOf(stored.text)
     if (text === '') continue
-    steps.push({ n: steps.length + 1, page: pageOf(step.page) || 1, text })
+    steps.push({ n: steps.length + 1, page: pageOf(stored.page) || 1, text })
   }
   return { id, theoremId: textOf(value.theoremId), steps }
 }
 
 /**
  * One figure/table page-level placeholder.
- * @param {unknown} value - stored row.
- * @returns {object | null} the row.
+ * @param {StoredPlaceholder} value - stored row.
+ * @returns {Placeholder | null} the row.
  */
 function sanitizePlaceholder(value) {
   if (value === null || typeof value !== 'object') return null
@@ -195,8 +363,8 @@ function sanitizePlaceholder(value) {
 
 /**
  * The stored PDF identity, or null.
- * @param {unknown} value - stored value.
- * @returns {{ size: number, mtimeMs: number, pages: number } | null} the identity.
+ * @param {StoredPdf} value - stored value.
+ * @returns {PdfIdentity | null} the identity.
  */
 function sanitizePdf(value) {
   if (value === null || typeof value !== 'object') return null
@@ -209,13 +377,14 @@ function sanitizePdf(value) {
 
 /**
  * The stored quality block, keeping only the five agreed fields.
- * @param {unknown} value - stored value.
- * @returns {{ chars: number, pageCount: number, provider: string, labelLoss: boolean, warnings: string[] }} the block.
+ * @param {StoredQuality} value - stored value.
+ * @returns {Quality} the block.
  */
 function sanitizeQuality(value) {
-  const source = value !== null && typeof value === 'object' ? value : {}
+  const source = /** @type {StoredQuality} */ (value !== null && typeof value === 'object' ? value : {})
   const chars = Number(source.chars)
   const pageCount = Number(source.pageCount)
+  /** @type {string[]} */
   const warnings = []
   for (const warning of Array.isArray(source.warnings) ? source.warnings : []) {
     const text = textOf(warning)
@@ -233,13 +402,19 @@ function sanitizeQuality(value) {
 /**
  * Keep the agreed fields of one record, dropping anything else. The book and
  * code are the ones the file was addressed by, never the ones it claims.
- * @param {object} record - parsed JSON.
+ * @param {StoredSourceRecord} record - parsed JSON.
  * @param {string} book - addressed book.
  * @param {string} code - addressed chapter.
- * @returns {object} the sanitized record.
+ * @returns {SourceRecord} the sanitized record.
  */
 function sanitizeRecord(record, book, code) {
-  const list = key => (Array.isArray(record[key]) ? record[key] : [])
+  /**
+   * @param {keyof StoredSourceRecord} key - a stored row list.
+   */
+  function list(key) {
+    const value = record[key]
+    return Array.isArray(value) ? value : []
+  }
   return {
     format: SOURCE_FORMAT,
     version: SOURCE_VERSION,
@@ -262,7 +437,7 @@ function sanitizeRecord(record, book, code) {
  * @param {{ libraryDir: string } | string} target - the active library or its root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<object | null>} the record, or null when absent/damaged/unsupported.
+ * @returns {Promise<SourceRecord | null>} the record, or null when absent/damaged/unsupported.
  */
 export async function readSource(target, book, code) {
   const file = sourceFile(target, book, code)
@@ -283,8 +458,8 @@ export async function readSource(target, book, code) {
  * @param {{ libraryDir: string } | string} target - the active library or its root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {object} record - a `format: 1` record (`buildSourceRecord` output).
- * @returns {Promise<object>} the record as stored.
+ * @param {unknown} record - a `format: 1` record (`buildSourceRecord` output).
+ * @returns {Promise<SourceRecord>} the record as stored.
  */
 export async function writeSource(target, book, code, record) {
   const file = sourceFile(target, book, code)
@@ -292,11 +467,12 @@ export async function writeSource(target, book, code, record) {
   if (record === null || typeof record !== 'object' || Array.isArray(record)) {
     throw new Error('章节源记录不合法')
   }
-  if (record.format !== SOURCE_FORMAT) {
+  const stored = /** @type {StoredSourceRecord} */ (record)
+  if (stored.format !== SOURCE_FORMAT) {
     throw new Error(`章节源格式必须是 ${SOURCE_FORMAT}`)
   }
-  const payload = sanitizeRecord(record, book, code)
-  payload.updatedAt = stampOf(record.updatedAt) || Date.now()
+  const payload = sanitizeRecord(stored, book, code)
+  payload.updatedAt = stampOf(stored.updatedAt) || Date.now()
   await mkdir(dirname(file), { recursive: true })
   const temporary = `${file}.${process.pid}.tmp`
   await writeFile(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
@@ -319,7 +495,8 @@ export async function clearSource(target, book, code) {
     await unlink(file)
     return true
   } catch (error) {
-    if (error !== null && typeof error === 'object' && error.code === 'ENOENT') return false
+    const failure = /** @type {Error & { code?: string }} */ (error)
+    if (failure !== null && typeof failure === 'object' && failure.code === 'ENOENT') return false
     throw error
   }
 }

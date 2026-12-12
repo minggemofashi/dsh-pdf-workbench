@@ -47,7 +47,63 @@ const REPAIR = Object.freeze({
   DUPLICATE: 'duplicate-id',
 })
 
-/** One book list, sanitized: path-safe, unique, bounded. */
+/**
+ * One shelf as stored: any field may be missing or of the wrong type, and every
+ * one of them is re-checked by {@link analyzeGroups}.
+ * @typedef {object} StoredShelf
+ * @property {unknown} [id] - shelf id, as the browser generates it.
+ * @property {unknown} [name] - the shelf's name.
+ * @property {unknown} [books] - book ids filed in the shelf.
+ * @property {unknown} [parent] - parent shelf id, `'hidden'`, or absent for a root shelf.
+ */
+
+/**
+ * One validated shelf.
+ * @typedef {object} Shelf
+ * @property {string} id - shelf id.
+ * @property {string} name - the shelf's name.
+ * @property {string[]} books - book ids filed in the shelf.
+ * @property {string} [parent] - parent shelf id or `'hidden'`; absent for a root shelf.
+ */
+
+/**
+ * A stored document before normalization: any field may be missing or of the
+ * wrong type, and every one of them is re-checked by {@link analyzeGroups}.
+ * @typedef {object} StoredShelfDocument
+ * @property {unknown} [hidden] - hidden book ids.
+ * @property {unknown} [shelves] - the stored shelves.
+ * @property {unknown} [main] - the main-shelf order overlay.
+ */
+
+/**
+ * One normalized document: the shape the store writes and every pure function
+ * in this module consumes.
+ * @typedef {object} ShelfDocument
+ * @property {string[]} hidden - hidden book ids.
+ * @property {Shelf[]} shelves - the shelves, with parent links repaired.
+ * @property {string[]} main - main-shelf order overlay.
+ */
+
+/**
+ * One repair {@link analyzeGroups} made.
+ * @typedef {object} ShelfRepair
+ * @property {string} shelf - the shelf id, or '' when the entry had none.
+ * @property {string} reason - why the repair was made.
+ * @property {string} [parent] - the parent link that was dropped.
+ */
+
+/**
+ * A normalized document plus the repairs made to it.
+ * @typedef {object} ShelfAnalysis
+ * @property {ShelfDocument} groups - the repaired document.
+ * @property {ShelfRepair[]} repairs - what changed.
+ */
+
+/**
+ * One book list, sanitized: path-safe, unique, bounded.
+ * @param {unknown} value - candidate book list.
+ * @returns {string[]} the usable ids, in stored order.
+ */
 function bookIds(value) {
   if (!Array.isArray(value)) return []
   const seen = new Set()
@@ -61,7 +117,11 @@ function bookIds(value) {
   return ids
 }
 
-/** One shelf's `parent`, sanitized to a shelf id, `'hidden'` or `undefined`. */
+/**
+ * One shelf's `parent`, sanitized to a shelf id, `'hidden'` or `undefined`.
+ * @param {unknown} value - candidate parent.
+ * @returns {string | undefined} the parent, or undefined when unusable.
+ */
 function parentOf(value) {
   if (value === 'hidden') return 'hidden'
   if (typeof value === 'string' && SHELF_ID.test(value)) return value
@@ -82,7 +142,7 @@ function parentOf(value) {
  * and its books survive as a root shelf.
  *
  * @param {unknown} value - stored groups.
- * @returns {{ hidden: string[], shelves: object[], main: string[] }} a new document.
+ * @returns {ShelfDocument} a new document.
  */
 export function normalizedGroups(value) {
   return analyzeGroups(value).groups
@@ -92,14 +152,14 @@ export function normalizedGroups(value) {
  * {@link normalizedGroups} plus the list of repairs it made.
  *
  * @param {unknown} value - stored groups.
- * @returns {{ groups: { hidden: string[], shelves: object[], main: string[] }, repairs: { shelf: string, reason: string, parent?: string }[] }} the document and what changed.
+ * @returns {ShelfAnalysis} the document and what changed.
  */
 export function analyzeGroups(value) {
-  const source = value !== null && typeof value === 'object' ? value : {}
+  const source = /** @type {StoredShelfDocument} */ (value !== null && typeof value === 'object' ? value : {})
   const repairs = []
   const shelves = []
   const seen = new Set()
-  for (const entry of Array.isArray(source.shelves) ? source.shelves : []) {
+  for (const entry of /** @type {StoredShelf[]} */ (Array.isArray(source.shelves) ? source.shelves : [])) {
     if (entry === null || typeof entry !== 'object') {
       repairs.push({ shelf: '', reason: REPAIR.DROPPED })
       continue
@@ -185,18 +245,31 @@ export function analyzeGroups(value) {
   }
 }
 
-/** Normalise a document that is already known to be one. */
+/**
+ * Normalise a document that is already known to be one.
+ * @param {unknown} groups - candidate document.
+ * @returns {ShelfDocument} the document, or an empty one.
+ */
 function groupsOf(groups) {
-  return groups !== null && typeof groups === 'object' ? groups : {}
+  return /** @type {ShelfDocument} */ (groups !== null && typeof groups === 'object' ? groups : {})
 }
 
-/** The shelves of one document, as an array. */
+/**
+ * The shelves of one document, as an array.
+ * @param {unknown} groups - candidate document.
+ * @returns {Shelf[]} the shelves (not re-validated here).
+ */
 function shelvesOf(groups) {
   const source = groupsOf(groups)
   return Array.isArray(source.shelves) ? source.shelves : []
 }
 
-/** One shelf by id, or null. */
+/**
+ * One shelf by id, or null.
+ * @param {object} groups - a shelf document.
+ * @param {unknown} id - the shelf id.
+ * @returns {Shelf | null} the shelf, or null.
+ */
 export function shelfById(groups, id) {
   if (typeof id !== 'string' || id === '') return null
   return shelvesOf(groups).find(shelf => shelf !== null && typeof shelf === 'object' && shelf.id === id) ?? null
@@ -206,7 +279,7 @@ export function shelfById(groups, id) {
  * The shelves directly under one place.
  * @param {object} groups - a shelf document.
  * @param {string | null} parent - null for the root, `'hidden'` for the hidden collection, or a shelf id.
- * @returns {object[]} the direct children, in document order.
+ * @returns {Shelf[]} the direct children, in document order.
  */
 export function childrenOf(groups, parent) {
   const wanted = parent === undefined ? null : parent
@@ -358,7 +431,7 @@ export function chainOfBook(groups, bookId, hiddenLabel) {
  * a nesting deeper than {@link MAX_DEPTH}.
  * @param {object} groups - a shelf document.
  * @param {{ id: string, name: string, books?: string[], parent?: string }} shelf - the shelf to add.
- * @returns {{ groups: object, shelf: object } | null} the next document, or null when the shelf cannot be added.
+ * @returns {{ groups: ShelfDocument, shelf: Shelf } | null} the next document, or null when the shelf cannot be added.
  */
 export function addChild(groups, shelf) {
   const current = groupsOf(groups)
@@ -391,7 +464,7 @@ export function addChild(groups, shelf) {
  * @param {string | null} from - the shelf the books are shown in (null at the main shelf).
  * @param {string} shelfId - the direct child shelf to move into.
  * @param {string[]} ids - book ids.
- * @returns {{ groups: object, shelf: object, moved: number } | null} the next document, or null when the move changes nothing.
+ * @returns {{ groups: ShelfDocument, shelf: Shelf, moved: number } | null} the next document, or null when the move changes nothing.
  */
 export function moveBooks(groups, from, shelfId, ids) {
   const current = groupsOf(groups)
@@ -453,7 +526,7 @@ export function canMoveShelf(groups, shelfId, parent) {
  * @param {object} groups - a shelf document.
  * @param {string} shelfId - the shelf being moved.
  * @param {string | null} parent - the new parent (null for the root, `'hidden'` for the hidden collection).
- * @returns {{ groups: object, shelf: object } | null} the next document, or null when the move is refused.
+ * @returns {{ groups: ShelfDocument, shelf: Shelf } | null} the next document, or null when the move is refused.
  */
 export function moveShelf(groups, shelfId, parent) {
   const verdict = canMoveShelf(groups, shelfId, parent)
@@ -474,7 +547,7 @@ export function moveShelf(groups, shelfId, parent) {
  * are simply unfiled, which is what the main shelf shows.
  * @param {object} groups - a shelf document.
  * @param {string} shelfId - the shelf to delete.
- * @returns {{ groups: object, reparented: string[], books: string[] } | null} the next document, or null when the shelf is absent.
+ * @returns {{ groups: ShelfDocument, reparented: string[], books: string[] } | null} the next document, or null when the shelf is absent.
  */
 export function removeShelf(groups, shelfId) {
   const current = groupsOf(groups)
@@ -501,7 +574,12 @@ export function removeShelf(groups, shelfId) {
   }
 }
 
-/** Every book id filed in a shelf or below it. */
+/**
+ * Every book id filed in a shelf or below it.
+ * @param {object} groups - a shelf document.
+ * @param {string} shelfId - the shelf to collect from.
+ * @returns {string[]} the book ids, deduplicated.
+ */
 export function subtreeBooks(groups, shelfId) {
   const ids = []
   const shelf = shelfById(groups, shelfId)
@@ -519,8 +597,8 @@ export function subtreeBooks(groups, shelfId) {
  * in every ancestor on the way down. Two shelves that are not ancestors of one
  * another both keep the book — there is no reason to guess which one the reader
  * meant, and the view does not hide either.
- * @param {object} groups - a sanitized document.
- * @returns {{ groups: object, removed: { shelf: string, book: string }[] }} the document and what was dropped.
+ * @param {ShelfDocument} groups - a sanitized document.
+ * @returns {{ groups: ShelfDocument, removed: { shelf: string, book: string }[] }} the document and what was dropped.
  */
 export function dedupeAncestorBooks(groups) {
   const shelves = shelvesOf(groups)

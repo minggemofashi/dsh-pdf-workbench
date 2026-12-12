@@ -30,9 +30,56 @@ const SAFE_CODE = /^[\w-]{1,16}$/
 const MODES = new Set(['single', 'continuous'])
 
 /**
+ * A stored reader position before validation: any field may be missing or of
+ * the wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredReader
+ * @property {unknown} [bookId] - book id.
+ * @property {unknown} [code] - chapter code.
+ * @property {unknown} [name] - chapter name, for the title bar.
+ * @property {unknown} [page] - 1-based page number.
+ * @property {unknown} [mode] - reading mode.
+ * @property {unknown} [scale] - zoom, 0.3–4.
+ */
+
+/**
+ * One validated reader position.
+ * @typedef {object} Reader
+ * @property {string} bookId - book id.
+ * @property {string} code - chapter code.
+ * @property {string} name - chapter name, for the title bar.
+ * @property {number} page - 1-based page number.
+ * @property {string} mode - reading mode; `single` when unrecognized.
+ * @property {number | null} scale - zoom, 0.3–4, or null for fit.
+ */
+
+/**
+ * A stored workbench state before validation: any field may be missing or of
+ * the wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredState
+ * @property {unknown} [view] - which pane is open.
+ * @property {unknown} [bookId] - the open book.
+ * @property {unknown} [activeChapter] - the chapter in the reader.
+ * @property {unknown} [expandedByBook] - expanded chapter codes per book.
+ * @property {StoredReader} [reader] - the reading position.
+ * @property {unknown} [updatedAt] - epoch ms of the last write.
+ */
+
+/**
+ * One validated workbench state.
+ * @typedef {object} State
+ * @property {number} version - state format version.
+ * @property {'shelf' | 'libraries' | 'book'} view - which pane is open.
+ * @property {string | null} bookId - the open book.
+ * @property {string | null} activeChapter - the chapter in the reader.
+ * @property {Record<string, string[]>} expandedByBook - expanded chapter codes per book.
+ * @property {Reader | null} reader - the reading position.
+ * @property {number} updatedAt - epoch ms of the last write.
+ */
+
+/**
  * Keep the reader's last position if it is usable.
- * @param {unknown} value - stored reader state.
- * @returns {{ bookId: string, code: string, name: string, page: number, mode: string, scale: number | null } | null} the reading position.
+ * @param {StoredReader} value - stored reader state.
+ * @returns {Reader | null} the reading position.
  */
 function sanitizeReader(value) {
   if (value === null || typeof value !== 'object') return null
@@ -43,7 +90,7 @@ function sanitizeReader(value) {
   const page = typeof value.page === 'number' && Number.isFinite(value.page)
     ? Math.max(1, Math.min(100000, Math.round(value.page)))
     : 1
-  const mode = MODES.has(value.mode) ? value.mode : 'single'
+  const mode = typeof value.mode === 'string' && MODES.has(value.mode) ? value.mode : 'single'
   const scale = typeof value.scale === 'number' && Number.isFinite(value.scale)
     ? Math.max(0.3, Math.min(4, Math.round(value.scale * 100) / 100))
     : null
@@ -52,7 +99,7 @@ function sanitizeReader(value) {
 
 /**
  * The position a fresh profile starts at.
- * @returns {{ version: number, view: 'shelf', bookId: null, activeChapter: null, expandedByBook: Record<string, string[]>, reader: null, updatedAt: number }} the default state.
+ * @returns {State} the default state.
  */
 export function defaultState() {
   return {
@@ -68,11 +115,11 @@ export function defaultState() {
 
 /**
  * Keep only the fields that make sense, so a hand-edited file cannot break the page.
- * @param {unknown} value - parsed JSON.
- * @returns {ReturnType<typeof defaultState>} a usable state.
+ * @param {StoredState} value - parsed JSON.
+ * @returns {State} a usable state.
  */
 export function sanitizeState(value) {
-  const source = value !== null && typeof value === 'object' ? value : {}
+  const source = /** @type {StoredState} */ (value !== null && typeof value === 'object' ? value : {})
   const view = source.view === 'book' ? 'book' : source.view === 'libraries' ? 'libraries' : 'shelf'
   const bookId = typeof source.bookId === 'string' && source.bookId !== '' && source.bookId.length <= 200
     ? source.bookId
@@ -80,6 +127,7 @@ export function sanitizeState(value) {
   const activeChapter = typeof source.activeChapter === 'string' && SAFE_CODE.test(source.activeChapter)
     ? source.activeChapter
     : null
+  /** @type {Record<string, string[]>} */
   const expandedByBook = {}
   const rawMap = source.expandedByBook !== null && typeof source.expandedByBook === 'object' ? source.expandedByBook : {}
   for (const [key, codes] of Object.entries(rawMap)) {
@@ -104,7 +152,7 @@ export function sanitizeState(value) {
 /**
  * Read the stored state, falling back to the default on any failure.
  * @param {string} statePath - absolute path of `state.json`.
- * @returns {Promise<ReturnType<typeof defaultState>>} the stored or default state.
+ * @returns {Promise<State>} the stored or default state.
  */
 export async function readState(statePath) {
   try {
@@ -119,7 +167,7 @@ export async function readState(statePath) {
  * Persist one state atomically.
  * @param {string} statePath - absolute path of `state.json`.
  * @param {unknown} value - the state to store; sanitized before writing.
- * @returns {Promise<ReturnType<typeof defaultState>>} the stored state.
+ * @returns {Promise<State>} the stored state.
  */
 export async function writeState(statePath, value) {
   const state = sanitizeState({ ...(value !== null && typeof value === 'object' ? value : {}), updatedAt: Date.now() })

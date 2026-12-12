@@ -20,6 +20,37 @@ import { dirname, join } from 'node:path'
 export const ANNOTATION_FORMAT = 1
 
 /**
+ * One overlay box or annotation as stored. The browser owns this shape and the
+ * Host keeps it verbatim, so only "is an object" is checked here.
+ * @typedef {Record<string, unknown>} Mark
+ */
+
+/**
+ * One page entry before validation: any field may be missing or of the wrong
+ * type, and every one of them is re-checked below.
+ * @typedef {object} StoredPageEntry
+ * @property {unknown} [masks] - overlay boxes.
+ * @property {unknown} [annots] - annotations.
+ * @property {unknown} [updatedAt] - epoch ms.
+ */
+
+/**
+ * One validated page entry.
+ * @typedef {object} PageEntry
+ * @property {Mark[]} masks - overlay boxes.
+ * @property {Mark[]} annots - annotations.
+ * @property {number} updatedAt - epoch ms.
+ */
+
+/**
+ * One bulk-seed page before validation.
+ * @typedef {object} StoredSeedPage
+ * @property {unknown} page - 1-based page number, as the browser sends it.
+ * @property {unknown} [masks] - overlay boxes.
+ * @property {unknown} [annots] - annotations.
+ */
+
+/**
  * Reject a value that cannot be one path segment.
  * @param {unknown} value - book id or chapter code from a request body.
  * @returns {string} the value, or '' when it is not a plain segment.
@@ -45,11 +76,11 @@ export function annotationsFile(libraryDir, book, code) {
 
 /**
  * Normalize one page entry from a request body or from an older file.
- * @param {unknown} entry - `{ masks, annots, updatedAt }`.
- * @returns {{ masks: object[], annots: object[], updatedAt: number }} the entry.
+ * @param {StoredPageEntry} entry - `{ masks, annots, updatedAt }`.
+ * @returns {PageEntry} the entry.
  */
 function pageEntry(entry) {
-  const source = entry !== null && typeof entry === 'object' ? entry : {}
+  const source = /** @type {Record<string, unknown>} */ (entry !== null && typeof entry === 'object' ? entry : {})
   const masks = Array.isArray(source.masks) ? source.masks.filter(item => item !== null && typeof item === 'object') : []
   const annots = Array.isArray(source.annots) ? source.annots.filter(item => item !== null && typeof item === 'object') : []
   const stamp = Number(source.updatedAt)
@@ -61,7 +92,7 @@ function pageEntry(entry) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, pages: Record<string, object>, updatedAt: number }>} the mirror; empty when absent.
+ * @returns {Promise<{ format: number, pages: Record<string, PageEntry>, updatedAt: number }>} the mirror; empty when absent.
  */
 export async function readAnnotations(libraryDir, book, code) {
   let parsed = null
@@ -70,6 +101,7 @@ export async function readAnnotations(libraryDir, book, code) {
   } catch {
     return { format: ANNOTATION_FORMAT, pages: {}, updatedAt: 0 }
   }
+  /** @type {Record<string, PageEntry>} */
   const pages = {}
   const raw = parsed !== null && typeof parsed === 'object' && parsed.pages !== null && typeof parsed.pages === 'object'
     ? parsed.pages
@@ -92,7 +124,7 @@ export async function readAnnotations(libraryDir, book, code) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {{ pages: Record<string, object>, updatedAt: number }} record - pages to keep.
+ * @param {{ pages: Record<string, PageEntry>, updatedAt: number }} record - pages to keep.
  * @returns {Promise<number>} the stored `updatedAt`.
  */
 async function persist(libraryDir, book, code, record) {
@@ -111,7 +143,7 @@ async function persist(libraryDir, book, code, record) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {number} page - 1-based page number.
- * @param {{ masks?: unknown, annots?: unknown, updatedAt?: unknown }} body - the page payload.
+ * @param {StoredPageEntry} body - the page payload.
  * @returns {Promise<{ updatedAt: number }>} the mirror's new timestamp.
  */
 export async function writeAnnotations(libraryDir, book, code, page, body) {
@@ -129,7 +161,7 @@ export async function writeAnnotations(libraryDir, book, code, page, body) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {Array<{ page: unknown, masks?: unknown, annots?: unknown }>} pages - candidate pages.
+ * @param {StoredSeedPage[]} pages - candidate pages.
  * @returns {Promise<{ added: number }>} how many pages were new.
  */
 export async function seedAnnotations(libraryDir, book, code, pages) {

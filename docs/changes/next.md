@@ -3168,9 +3168,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-82 · T1 B2 收尾：8 个 store/domain 文件 JSDoc 形状收紧
+
+- 用户可感知：无（只改 JSDoc/类型；`client.js` 重新构建，运行语义不变）。
+- 入口：`src/host/stores/notebook.js`、`blanks.js`、`state.js`、`source.js`、`products.js`、`annotations.js`、`shelves.js`、`src/host/domain/shelf-tree.js`；按 34843dd 的 B2 配方加 `Stored*`（字段 unknown）+ 校验后 `*` typedef，解析边界 cast `Record<string, unknown>`，消费点 `typeof`/`Array.isArray` 收窄。
+- 原因：B2 试点只做了 5/16 个 store；本片收掉剩余 8 个有错误的文件（B2 余量 182 errors）。
+- 契约：无值/schema/字段名/上限/错误文案/写入顺序/原子写变化；T1 **1,061/107 → 879/99**（-182，8 文件全 0）；routes 仍 45；`client.js` 重建为 2,176,596 B（`shelf-tree.js` 是 client 共享 domain，stamp 变 + 1 处 inline cast，+5/−2 行）；`client-build` 16/16。
+- 验证：`node --check` 8/8；stores、notebook、notebook-prune、note-cards、products、chapter-source、reader-presence、shelf-tree、shelf-membership、shelf-actions 全绿；state/source/products 另跑 172 组差分 parity（`runtime parity ok`）；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（33 s）。
+- 风险：`products.toProductRecord` 的 `sessionId`/`mode` 由 `=== undefined ? … .trim()` 改为 `typeof === 'string'`，上游 `.find` 谓词已保证 string|undefined，等价；`shelf-tree` 与 client 共享，**以后改 `src/host/domain/*` 也必须重建 `client.js`**（本片已踩到，`client-build` 先红后绿）；`groupsOf` 的 inline cast 会留在 bundle 里（语义等价）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3 完成**：S1/S2/S3a–S3d + B3-4。**B1 完成**：B1-1（shared 23→0，T1 1,061/107）、B1-2（14 文件 JSDoc）、B1 收尾（剩余导出文档，delta 0）；`client.js` 2,176,535 B，stamp 与源码一致。**下一步：B5**（`src/client/features` 107 文件，分 3 轮；先只读 recon 出切片）→ **B6**（app + `use-workbench`）；每片 `npm run build:client` + `client-build` + 全套。
+- **B3 完成**：S1/S2/S3a–S3d + B3-4。**B1 完成**：B1-1/B1-2/B1 收尾。**B2 收尾完成**：8 个 store/domain 文件形状收紧，T1 **879/99**；`client.js` 2,176,596 B，stamp 与源码一致。**下一步：B4b**（`src/host` 顶层约 63 文件 / 266 errors；注意 `src/host/domain/*` 与 client 共享，改到要重建 client.js）→ **B5**（features 107 文件，recon 进行中）→ **B6**（app + `use-workbench`）；Host 片与 client 片可并行，client 片串行 build。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

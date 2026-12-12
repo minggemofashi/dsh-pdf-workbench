@@ -69,6 +69,163 @@ const DATA_IMAGE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/
 const FAMILY = /^[a-z-]{1,20}$/
 
 /**
+ * A stored viewport before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredView
+ * @property {unknown} [x] - canvas x at zoom 1.
+ * @property {unknown} [y] - canvas y at zoom 1.
+ * @property {unknown} [zoom] - 0.2..4.
+ */
+
+/**
+ * One validated viewport.
+ * @typedef {{ x: number, y: number, zoom: number }} View
+ */
+
+/**
+ * A stored placement before validation.
+ * @typedef {object} StoredPlacement
+ * @property {unknown} [page] - 1-based PDF page.
+ * @property {unknown} [x] - page fraction.
+ * @property {unknown} [y] - page fraction.
+ * @property {unknown} [w] - page-fraction width.
+ * @property {unknown} [h] - page-fraction height.
+ */
+
+/**
+ * One validated placement: the PDF page and the card's box on it.
+ * @typedef {{ page: number, x: number, y: number, w: number, h: number }} Placement
+ */
+
+/**
+ * A stored mark before validation: any field may be missing or of the wrong
+ * type, and each kind's sanitizer re-checks the fields it uses.
+ * @typedef {object} StoredElement
+ * @property {unknown} [kind] - `stroke`, `shape`, `text`, or `image`.
+ * @property {unknown} [points] - a stroke's `[x, y, pressure?]` points.
+ * @property {unknown} [color] - a stored ink colour.
+ * @property {unknown} [width] - stroke/shape line width.
+ * @property {unknown} [opacity] - 0..1.
+ * @property {unknown} [shape] - `line`, `arrow`, `rect`, `ellipse`, or `diamond`.
+ * @property {unknown} [x] - A4 fraction of the sheet width.
+ * @property {unknown} [y] - A4 fraction of the sheet height.
+ * @property {unknown} [w] - A4 fraction width.
+ * @property {unknown} [h] - A4 fraction height.
+ * @property {unknown} [x0] - a line's first anchor.
+ * @property {unknown} [y0] - a line's first anchor.
+ * @property {unknown} [x1] - a line's second anchor.
+ * @property {unknown} [y1] - a line's second anchor.
+ * @property {unknown} [seed] - the scribble seed of a shape.
+ * @property {unknown} [angle] - a shape's rotation.
+ * @property {unknown} [text] - a text box's body.
+ * @property {unknown} [fontSize] - 8..96.
+ * @property {unknown} [fontFamily] - a note font key.
+ * @property {unknown} [textAlign] - `left`, `center`, or `right`.
+ * @property {unknown} [fontWeight] - `normal` or `bold`.
+ * @property {unknown} [fontStyle] - `normal` or `italic`.
+ * @property {unknown} [src] - an inline `data:` image URL.
+ */
+
+/**
+ * One validated freehand stroke.
+ * @typedef {{ kind: 'stroke', points: number[][], color: string, width: number, opacity: number }} Stroke
+ */
+
+/**
+ * One validated shape.
+ * @typedef {object} Shape
+ * @property {'shape'} kind - the mark's kind.
+ * @property {string} shape - `line`, `arrow`, `rect`, `ellipse`, or `diamond`.
+ * @property {number} x - A4 fraction of the sheet width.
+ * @property {number} y - A4 fraction of the sheet height.
+ * @property {number} w - A4 fraction width.
+ * @property {number} h - A4 fraction height.
+ * @property {string} color - the ink colour.
+ * @property {number} width - line width.
+ * @property {number} opacity - 0..1.
+ * @property {number} [x0] - a line's first anchor.
+ * @property {number} [y0] - a line's first anchor.
+ * @property {number} [x1] - a line's second anchor.
+ * @property {number} [y1] - a line's second anchor.
+ * @property {number} [seed] - the scribble seed.
+ * @property {number} [angle] - the rotation.
+ */
+
+/**
+ * One validated text box.
+ * @typedef {object} TextBox
+ * @property {'text'} kind - the mark's kind.
+ * @property {number} x - A4 fraction of the sheet width.
+ * @property {number} y - A4 fraction of the sheet height.
+ * @property {number} [w] - A4 fraction width.
+ * @property {number} [h] - A4 fraction height.
+ * @property {string} text - the box's body.
+ * @property {string} color - the text colour.
+ * @property {number} fontSize - 8..96.
+ * @property {string} fontFamily - a note font key.
+ * @property {string} textAlign - `left`, `center`, or `right`.
+ * @property {string} fontWeight - `normal` or `bold`.
+ * @property {string} fontStyle - `normal` or `italic`.
+ * @property {number} opacity - 0..1.
+ */
+
+/**
+ * One validated pasted image.
+ * @typedef {{ kind: 'image', x: number, y: number, w: number, h: number, src: string, opacity: number }} PastedImage
+ */
+
+/**
+ * One validated mark.
+ * @typedef {Stroke | Shape | TextBox | PastedImage} Mark
+ */
+
+/**
+ * A stored blank record before validation.
+ * @typedef {object} StoredBlank
+ * @property {unknown} [id] - `b-...`, generated here.
+ * @property {unknown} [title] - the sheet's title.
+ * @property {unknown} [createdAt] - epoch ms.
+ * @property {unknown} [updatedAt] - epoch ms.
+ * @property {unknown} [size] - kept with the file; always this build's A4.
+ * @property {StoredView} [view] - the canvas viewport.
+ * @property {unknown} [elements] - the marks.
+ * @property {StoredPlacement} [placement] - the PDF page pin, or null.
+ */
+
+/**
+ * One validated blank record.
+ * @typedef {object} Blank
+ * @property {string} id - `b-...`.
+ * @property {string} title - the sheet's title.
+ * @property {number} createdAt - epoch ms.
+ * @property {number} updatedAt - epoch ms.
+ * @property {{ width: number, height: number }} size - A4 at 96 dpi.
+ * @property {View} view - the canvas viewport.
+ * @property {Mark[]} elements - the marks.
+ * @property {Placement | null} placement - the PDF page pin, or null.
+ */
+
+/**
+ * One sheet as the chapter list shows it: no marks, so the list stays small.
+ * @typedef {object} BlankSummary
+ * @property {string} id - `b-...`.
+ * @property {string} title - the sheet's title.
+ * @property {number} createdAt - epoch ms.
+ * @property {number} updatedAt - epoch ms.
+ * @property {number} count - marks on the sheet.
+ * @property {Placement | null} placement - the PDF page pin, or null.
+ */
+
+/**
+ * The on-disk chapter file.
+ * @typedef {object} StoredBlanksFile
+ * @property {number} format - on-disk schema version.
+ * @property {string} book - book id.
+ * @property {string} code - chapter code.
+ * @property {StoredBlank[]} blanks - the sheets.
+ */
+
+/**
  * Whether a value can be one directory segment.
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
@@ -142,10 +299,10 @@ function share(value) {
  * zoomed. `x`/`y` are canvas pixels at zoom 1 (the A4 sheet is 794x1123 of
  * them), so the pair may be negative and the zoom is clamped to 20%..400%.
  * @param {unknown} value - stored view, or a fresh sheet's default.
- * @returns {{ x: number, y: number, zoom: number }} the viewport.
+ * @returns {View} the viewport.
  */
 function viewOf(value) {
-  const source = value !== null && typeof value === 'object' ? value : {}
+  const source = /** @type {StoredView} */ (value !== null && typeof value === 'object' ? value : {})
   return {
     x: sizeOf(source.x, -1000000, 1000000, 0),
     y: sizeOf(source.y, -1000000, 1000000, 0),
@@ -158,16 +315,17 @@ function viewOf(value) {
  * page-fraction box, so it follows zoom and both panes. Coordinates outside
  * 0..1 are legal on purpose: a draft sheet may be parked beside the page.
  * @param {unknown} value - stored placement, or null to remove it.
- * @returns {{ page: number, x: number, y: number, w: number, h: number } | null} the placement.
+ * @returns {Placement | null} the placement.
  */
 function placementOf(value) {
   if (value === null || typeof value !== 'object') return null
-  const page = Math.floor(Number(value.page))
+  const source = /** @type {StoredPlacement} */ (value)
+  const page = Math.floor(Number(source.page))
   if (!Number.isFinite(page) || page < 1) return null
-  const x = fraction(value.x)
-  const y = fraction(value.y)
-  const w = share(value.w)
-  const h = share(value.h)
+  const x = fraction(source.x)
+  const y = fraction(source.y)
+  const w = share(source.w)
+  const h = share(source.h)
   if (x === null || y === null || w === null || h === null) return null
   return { page, x, y, w, h }
 }
@@ -222,8 +380,8 @@ function sanitizePoint(value) {
 
 /**
  * Keep one freehand stroke.
- * @param {object} source - stored entry.
- * @returns {object | null} the stroke, or null when unusable.
+ * @param {StoredElement} source - stored entry.
+ * @returns {Stroke | null} the stroke, or null when unusable.
  */
 function sanitizeStroke(source) {
   const raw = Array.isArray(source.points) ? source.points : []
@@ -235,6 +393,7 @@ function sanitizeStroke(source) {
     if (points.length >= MAX_POINTS) break
   }
   if (points.length < 2) return null
+  /** @type {Stroke} */
   const stroke = {
     kind: 'stroke',
     points,
@@ -247,8 +406,8 @@ function sanitizeStroke(source) {
 
 /**
  * Keep one shape.
- * @param {object} source - stored entry.
- * @returns {object | null} the shape, or null when unusable.
+ * @param {StoredElement} source - stored entry.
+ * @returns {Shape | null} the shape, or null when unusable.
  */
 function sanitizeShape(source) {
   const shape = typeof source.shape === 'string' && SHAPES.has(source.shape) ? source.shape : ''
@@ -272,7 +431,7 @@ function sanitizeShape(source) {
       h: Math.abs(y1 - y0),
     })
   }
-  const entry = {
+  const entry = /** @type {Shape} */ ({
     kind: 'shape',
     shape,
     x,
@@ -282,7 +441,7 @@ function sanitizeShape(source) {
     color: colorOf(source.color),
     width: sizeOf(source.width, 1, 24, 2),
     opacity: opacityOf(source.opacity),
-  }
+  })
   if (shape === 'line' || shape === 'arrow') {
     const x0 = coord(source.x0)
     const y0 = coord(source.y0)
@@ -302,8 +461,8 @@ function sanitizeShape(source) {
 
 /**
  * Keep one text box.
- * @param {object} source - stored entry.
- * @returns {object | null} the box, or null when unusable.
+ * @param {StoredElement} source - stored entry.
+ * @returns {TextBox | null} the box, or null when unusable.
  */
 function sanitizeText(source) {
   const text = typeof source.text === 'string' ? source.text.slice(0, MAX_TEXT) : ''
@@ -335,8 +494,8 @@ function sanitizeText(source) {
  * An image is stored inline as a `data:` URL: a sheet travels with the library
  * (and the extension backup), so it must not point at a file outside it. The
  * size cap keeps one sheet inside the route's 8 MiB body limit.
- * @param {object} source - stored entry.
- * @returns {object | null} the image, or null when unusable.
+ * @param {StoredElement} source - stored entry.
+ * @returns {PastedImage | null} the image, or null when unusable.
  */
 function sanitizeImage(source) {
   const src = typeof source.src === 'string' ? source.src : ''
@@ -362,21 +521,22 @@ function sanitizeImage(source) {
 /**
  * Keep one stored mark.
  * @param {unknown} value - stored entry.
- * @returns {object | null} the mark, or null when unusable.
+ * @returns {Mark | null} the mark, or null when unusable.
  */
 function sanitizeElement(value) {
   if (value === null || typeof value !== 'object') return null
-  if (value.kind === 'text') return sanitizeText(value)
-  if (value.kind === 'shape') return sanitizeShape(value)
-  if (value.kind === 'image') return sanitizeImage(value)
-  if (value.kind === 'stroke' || Array.isArray(value.points)) return sanitizeStroke(value)
+  const element = /** @type {StoredElement} */ (value)
+  if (element.kind === 'text') return sanitizeText(element)
+  if (element.kind === 'shape') return sanitizeShape(element)
+  if (element.kind === 'image') return sanitizeImage(element)
+  if (element.kind === 'stroke' || Array.isArray(element.points)) return sanitizeStroke(element)
   return null
 }
 
 /**
  * Keep a sheet's marks, in order, up to the cap.
  * @param {unknown} value - the stored list.
- * @returns {object[]} the marks to keep.
+ * @returns {Mark[]} the marks to keep.
  */
 function sanitizeElements(value) {
   const list = Array.isArray(value) ? value : []
@@ -393,24 +553,25 @@ function sanitizeElements(value) {
 /**
  * Keep one blank record; its size is always this build's A4.
  * @param {unknown} value - stored record.
- * @returns {object | null} the blank, or null when unusable.
+ * @returns {Blank | null} the blank, or null when unusable.
  */
 function sanitizeBlank(value) {
   if (value === null || typeof value !== 'object') return null
-  const id = typeof value.id === 'string' && ID.test(value.id) ? value.id : ''
+  const record = /** @type {StoredBlank} */ (value)
+  const id = typeof record.id === 'string' && ID.test(record.id) ? record.id : ''
   if (id === '') return null
-  const title = typeof value.title === 'string' ? value.title.trim().slice(0, MAX_TITLE) : ''
-  const created = Number(value.createdAt)
-  const updated = Number(value.updatedAt)
+  const title = typeof record.title === 'string' ? record.title.trim().slice(0, MAX_TITLE) : ''
+  const created = Number(record.createdAt)
+  const updated = Number(record.updatedAt)
   return {
     id,
     title,
     createdAt: Number.isFinite(created) && created > 0 ? created : Date.now(),
     updatedAt: Number.isFinite(updated) && updated > 0 ? updated : Date.now(),
     size: { ...BLANK_SIZE },
-    view: viewOf(value.view),
-    elements: sanitizeElements(value.elements),
-    placement: placementOf(value.placement),
+    view: viewOf(record.view),
+    elements: sanitizeElements(record.elements),
+    placement: placementOf(record.placement),
   }
 }
 
@@ -419,7 +580,7 @@ function sanitizeBlank(value) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, blanks: object[] }>} the stored sheets (empty when absent).
+ * @returns {Promise<{ format: number, blanks: Blank[] }>} the stored sheets (empty when absent).
  */
 export async function readBlanks(libraryDir, book, code) {
   if (!isSegment(book) || !CODE.test(code)) return { format: BLANKS_FORMAT, blanks: [] }
@@ -448,7 +609,7 @@ export async function readBlanks(libraryDir, book, code) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {string} id - blank id.
- * @returns {Promise<object | null>} the sheet, or null when absent.
+ * @returns {Promise<Blank | null>} the sheet, or null when absent.
  */
 export async function readBlank(libraryDir, book, code, id) {
   if (typeof id !== 'string' || !ID.test(id)) return null
@@ -461,7 +622,7 @@ export async function readBlank(libraryDir, book, code, id) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {object[]} blanks - the sheets to keep.
+ * @param {Blank[]} blanks - the sheets to keep.
  * @returns {Promise<void>} resolves once the file is in place.
  */
 async function persist(libraryDir, book, code, blanks) {
@@ -472,6 +633,7 @@ async function persist(libraryDir, book, code, blanks) {
     return
   }
   await mkdir(dirname(target), { recursive: true })
+  /** @type {StoredBlanksFile} */
   const payload = { format: BLANKS_FORMAT, book, code, blanks }
   const temporary = `${target}.${process.pid}.tmp`
   await writeFile(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
@@ -483,7 +645,7 @@ async function persist(libraryDir, book, code, blanks) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ items: { id: string, title: string, createdAt: number, updatedAt: number, count: number }[] }>} the cards, newest first.
+ * @returns {Promise<{ items: BlankSummary[] }>} the cards, newest first.
  */
 export async function listBlanks(libraryDir, book, code) {
   const record = await readBlanks(libraryDir, book, code)
@@ -506,17 +668,17 @@ export async function listBlanks(libraryDir, book, code) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {unknown} body - `{ title }` from the browser.
- * @returns {Promise<object>} the new blank.
+ * @returns {Promise<Blank>} the new blank.
  */
 export async function createBlank(libraryDir, book, code, body) {
   if (!isSegment(book) || !CODE.test(code)) throw new Error('书或章不合法')
   const record = await readBlanks(libraryDir, book, code)
   if (record.blanks.length >= MAX_BLANKS) {
-    const error = new Error(`每章最多 ${MAX_BLANKS} 张白纸，先删掉几张再新建`)
+    const error = /** @type {Error & { code?: string }} */ (new Error(`每章最多 ${MAX_BLANKS} 张白纸，先删掉几张再新建`))
     error.code = 'blanks-full'
     throw error
   }
-  const source = body !== null && typeof body === 'object' ? body : {}
+  const source = /** @type {Record<string, unknown>} */ (body !== null && typeof body === 'object' ? body : {})
   const title = typeof source.title === 'string' ? source.title.trim().slice(0, MAX_TITLE) : ''
   const now = Date.now()
   const suffix = Math.random().toString(36).slice(2, 8)
@@ -541,16 +703,16 @@ export async function createBlank(libraryDir, book, code, body) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {unknown} body - `{ id, title?, elements }` from the browser.
- * @returns {Promise<object>} what was stored.
+ * @returns {Promise<Blank>} what was stored.
  */
 export async function saveBlank(libraryDir, book, code, body) {
   if (!isSegment(book) || !CODE.test(code)) throw new Error('书或章不合法')
-  const source = body !== null && typeof body === 'object' ? body : {}
+  const source = /** @type {Record<string, unknown>} */ (body !== null && typeof body === 'object' ? body : {})
   const id = typeof source.id === 'string' ? source.id : ''
   const record = await readBlanks(libraryDir, book, code)
   const index = record.blanks.findIndex(blank => blank.id === id)
   if (index < 0) {
-    const error = new Error('这张白纸不存在或已删除')
+    const error = /** @type {Error & { code?: string }} */ (new Error('这张白纸不存在或已删除'))
     error.code = 'blank-not-found'
     throw error
   }
@@ -586,14 +748,14 @@ export async function saveBlank(libraryDir, book, code, body) {
 export async function deleteBlank(libraryDir, book, code, id) {
   if (!isSegment(book) || !CODE.test(code)) throw new Error('书或章不合法')
   if (typeof id !== 'string' || !ID.test(id)) {
-    const error = new Error('白纸 id 不合法')
+    const error = /** @type {Error & { code?: string }} */ (new Error('白纸 id 不合法'))
     error.code = 'blank-not-found'
     throw error
   }
   const record = await readBlanks(libraryDir, book, code)
   const kept = record.blanks.filter(blank => blank.id !== id)
   if (kept.length === record.blanks.length) {
-    const error = new Error('这张白纸不存在或已删除')
+    const error = /** @type {Error & { code?: string }} */ (new Error('这张白纸不存在或已删除'))
     error.code = 'blank-not-found'
     throw error
   }

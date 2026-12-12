@@ -16,6 +16,8 @@ import { dirname, join } from 'node:path'
 
 import { dedupeAncestorBooks, normalizedGroups } from '../domain/shelf-tree.js'
 
+/** @typedef {import('../domain/shelf-tree.js').ShelfDocument} ShelfDocument */
+
 const VERSION = 1
 
 /**
@@ -24,7 +26,7 @@ const VERSION = 1
  * The tree rules (parent must name a shelf, no cycles, bounded depth) live in
  * `domain/shelf-tree.js`; this store only decides where the document lives.
  * @param {unknown} value - stored groups.
- * @returns {{ hidden: string[], shelves: { id: string, name: string, books: string[], parent?: string }[], main: string[] }} safe groups.
+ * @returns {ShelfDocument} safe groups.
  */
 export function sanitizeGroups(value) {
   return normalizedGroups(value)
@@ -37,6 +39,7 @@ export class ShelfGroups {
    */
   constructor(file) {
     this.file = file
+    /** @type {Record<string, ShelfDocument>} */
     this.data = {}
     this.ready = this.load()
   }
@@ -75,7 +78,7 @@ export class ShelfGroups {
 
   /**
    * @param {string} libraryId - active library id.
-   * @returns {Promise<{ hidden: string[], shelves: object[], main: string[] }>} its groups.
+   * @returns {Promise<ShelfDocument>} its groups.
    */
   async get(libraryId) {
     await this.ready
@@ -87,13 +90,13 @@ export class ShelfGroups {
    * order: the ordinary save path (hide / add / delete) must not wipe sorting.
    * @param {string} libraryId - active library id.
    * @param {unknown} value - browser-provided groups.
-   * @returns {Promise<{ hidden: string[], shelves: object[], main: string[] }>} the saved groups.
+   * @returns {Promise<ShelfDocument>} the saved groups.
    */
   async put(libraryId, value) {
     await this.ready
     const sanitized = sanitizeGroups(value)
     const { groups: next } = dedupeAncestorBooks(sanitized)
-    const source = value !== null && typeof value === 'object' ? value : {}
+    const source = /** @type {Record<string, unknown>} */ (value !== null && typeof value === 'object' ? value : {})
     if (!Array.isArray(source.main)) next.main = this.data[libraryId]?.main ?? []
     this.data[libraryId] = next
     await this.flush()
