@@ -21,6 +21,7 @@ import { createAddonRoutes } from './routes/addons.js'
 import { createAnnotationRoutes } from './routes/annotations.js'
 import { createArtifactRoutes } from './routes/artifacts.js'
 import { createAttachmentRoutes } from './routes/attachments.js'
+import { createBackupRoutes } from './routes/backup.js'
 import { createBlankRoutes } from './routes/blanks.js'
 import { createBookIdentityRoutes } from './routes/book-identity.js'
 import { createBookmarkRoutes } from './routes/bookmarks.js'
@@ -67,6 +68,7 @@ export function createHandler(config, options = {}) {
   router.add(createSessionRoutes(context))
   router.add(createAddonRoutes(context))
   router.add(createStorageRoutes(context))
+  router.add(createBackupRoutes(context))
   router.add(createImportSnapshotRoutes(context))
   router.add(createRevealRoutes(context))
   router.add(createDuplicateRoutes(context))

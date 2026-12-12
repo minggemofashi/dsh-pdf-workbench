@@ -3016,6 +3016,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-68 · 抽出 backup 域（P2-1m，结构拆分）
+
+- 用户可感知：无（纯搬家；三个 handler 体逐字相同）。
+- 入口：新增 `src/host/routes/backup.js`（`createBackupRoutes`，`/backup`、`/backup/settings`、`/backup/file`）；`src/host/routes/storage.js` 271 → 122 行，只剩 `/storage`、`/storage/clean`、`/storage/prune` 三条，imports/context 同步收窄；`src/host/routes.js` 注册；`test/migration-backup.test.mjs` 的 import 与调用改为 `createBackupRoutes`。
+- 原因：P2-1 第二文件最后一片；backup / inspect / import / settings / download 组成独立的迁移包域。
+- 契约：无路由/locale/存储/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）；`check-routes` 32 files / 36 context names；parity 15/15。
+- 验证：`node --check src/host/routes/backup.js` / `storage.js` / `routes.js` → 0；`node test/migration-backup.test.mjs` → 0（55）；`node test/routes-storage.test.mjs` → 0（29/29）；`arch`/`check-routes`/`shelf-tree` → 0；全套 **118/118、0 失败**；15 个 storage.js handler 与基线逐行相同（parity 15/15）。
+- 风险：无行为变化；`/storage` 保留的 `backup/` 注释是原 handler 文案，未改。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

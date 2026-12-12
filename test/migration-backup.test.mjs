@@ -20,7 +20,7 @@ import { Readable } from 'node:stream'
 
 import { collectBackup, createBackup, destinationOf, importBackup, readBackup } from '../src/host/backup.js'
 import { mutationBody } from '../src/host/routes/context.js'
-import { createStorageRoutes } from '../src/host/routes/storage.js'
+import { createBackupRoutes } from '../src/host/routes/backup.js'
 
 let checks = 0
 let failures = 0
@@ -246,7 +246,7 @@ try {
       }
     },
   }
-  const routes = createStorageRoutes({
+  const routes = createBackupRoutes({
     config: { dataDir: routeData },
     options: {},
     libraries: routeLibraries,
