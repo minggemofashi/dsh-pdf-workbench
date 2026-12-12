@@ -3223,6 +3223,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-87 · T1 B4c：routes 目录 35 条域形状残差清零
+
+- 用户可感知：无（只改 JSDoc/类型与等价判别）。
+- 入口：`routes/pdf.js`（8）、`context.js`（8）、`sessions.js`（6）、`artifacts.js`（4）、`trash.js`（3）、`chapter.js`（3）、`exports.js`（1）、`backup.js`（1）、`imports.js`（1）；另在 `src/host/backup.js` 的 `createBackup` 补 `settings?: object`、`src/host/imports.js` 的 `importSingle` 补 `maxBytes?: number`。
+- 原因：B3/B4a 遗留的域形状残差。`strictNullChecks:false` 下 `if (!x.ok)`/`if (x.ok)` 对 `{ok:true}|{ok:false}` 联合**不收窄**，改用 `x.ok !== true` / `x.ok === true`（运行时等价，ok 只有 true/false），`.code/.message/.reason` 随之可读。
+- 契约：无路由/状态码/错误码/文案/成功响应变化；routes 目录 **35 → 0**；全仓在本片起点 157/19 上 -35（B6 并行收尾后最终 **5/2**）。
+- 验证：`node --check` 11/11；tsc routes 0；8 条目标测试全绿（routes-shared 12、routes-storage 29、chapter-source-route 41、question-crop-route 5、migration-backup、session-usage、ocr-route 20、artifact-html）；`arch` 零 diff、`check-routes` 32/36；另跑 shelf-tree/routes-notes。
+- 风险：把 `context.js:411` 的 `if (match.ok)` 改为 `if (match.ok === true)`、`pdf.js` 的 `if (sent.ok)` 改 `=== true` 等 8 处等价判别；`answerAiFailure` 的 `@param {unknown}` 收紧成 `{ code?, message? } | null | undefined`；`engineToolEnv` 的 `const env = {}` 加 `@type {Record<string,string>}`。无表达式 cast、无 `@ts-ignore`。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **B1 / B2 / B3 / B4b 完成**。**B5 完成**：R1 -240、R2 -33、R3 -136，T1 **157/19**（features 仅剩 1 条 `ink/rough.js` 的 TS2307 运行时注入 URL；app 13；routes 35；packages 97）；`client.js` 2,179,304 B。**下一步：B6**（app 13 + index/other 11 + packages 97）与 **B4c routes 尾差 35**；每片 client build + client-build + 全套；`math-figure/spec.js` 84 条单列。

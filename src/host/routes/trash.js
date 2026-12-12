@@ -196,7 +196,7 @@ export function createTrashRoutes(context) {
           typeof record.book === 'string' ? record.book : '',
           typeof record.code === 'string' ? record.code : '',
         )
-        if (!match.ok) {
+        if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
         }

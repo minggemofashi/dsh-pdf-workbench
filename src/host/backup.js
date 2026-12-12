@@ -227,7 +227,7 @@ export async function collectBackup(options) {
 /**
  * Build, pack and clean up a full backup archive.
  * @param {{ dataDir: string, dshHome?: string, libraries?: object[], include?: object,
- *   outDir?: string, pluginVersion?: string, machine?: object }} options - sources, selection and metadata.
+ *   outDir?: string, settings?: object, pluginVersion?: string, machine?: object }} options - sources, selection and metadata.
  * @returns {Promise<{ outPath: string, name: string, bytes: number, files: number, manifest: object }>} the archive and its manifest.
  */
 export async function createBackup(options) {

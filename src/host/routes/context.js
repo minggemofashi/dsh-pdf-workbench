@@ -112,6 +112,7 @@ export function runTool(script, args, env = {}) {
  * @returns {Record<string, string>} extra environment variables.
  */
 export function engineToolEnv(options) {
+  /** @type {Record<string, string>} */
   const env = {}
   if (options !== null && options !== undefined && options.typstEnv !== null && typeof options.typstEnv === 'object') {
     Object.assign(env, options.typstEnv)
@@ -277,7 +278,7 @@ export function createRouteContext(config, options = {}) {
   /**
    * Answer one model-resolution failure with the code the client can act on.
    * @param {import('node:http').ServerResponse} response - outbound response.
-   * @param {unknown} error - the thrown value.
+   * @param {{ code?: unknown, message?: unknown } | null | undefined} error - the thrown value.
    * @returns {boolean} whether the failure was answered here.
    */
   function answerAiFailure(response, error) {
@@ -407,7 +408,7 @@ export function createRouteContext(config, options = {}) {
    */
   async function chapterFromQuery(url) {
     const match = resolveChapter(await catalog(), url.searchParams.get('book') ?? '', (url.searchParams.get('code') ?? '').toLowerCase())
-    if (match.ok) return match
+    if (match.ok === true) return match
     return { ...match, status: match.code === 'unknown-chapter' ? 404 : 400 }
   }
 
@@ -503,7 +504,7 @@ export function createRouteContext(config, options = {}) {
   async function thumbSource(match) {
     const library = await activeLibrary()
     const source = chapterPdfPath(library, match.book, match.chapter)
-    if (!source.ok) {
+    if (source.ok !== true) {
       return { ok: false, status: 400, code: source.reason, message: '这个文件不能作为 PDF 打开' }
     }
     let info

@@ -53,7 +53,7 @@ function flagsReview(value) {
  * Whether a finished OCR sidecar is a usable chapter source. A sidecar written
  * before `coverage` existed has no score to trust and fails conservatively
  * (the native text layer is tried instead), rather than passing by default.
- * @param {unknown} quality - the sidecar's `quality` block.
+ * @param {{ text?: unknown, coverage?: unknown, needsReview?: unknown }} quality - the sidecar's `quality` block.
  * @returns {boolean} true when the recognition succeeded and passed the gate.
  */
 function ocrQualityUsable(quality) {

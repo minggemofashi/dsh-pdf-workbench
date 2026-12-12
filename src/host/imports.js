@@ -343,7 +343,7 @@ function withDirLock(dir, action) {
  * duplicate check and naming see, so re-importing the same text stays a
  * duplicate. The staged source is consumed or deleted either way.
  *
- * @param {{ targetDir: string, dataDir: string, name: string, kind: 'pdf'|'md', sourcePath: string, render?: (source: string, outPath: string) => Promise<string> }} options - destination, staged upload and renderer.
+ * @param {{ targetDir: string, dataDir: string, name: string, kind: 'pdf'|'md', sourcePath: string, maxBytes?: number, render?: (source: string, outPath: string) => Promise<string> }} options - destination, staged upload, optional size ceiling and renderer.
  * @returns {Promise<{ targetDir: string, imported: object[], duplicates: object[], renamed: object[], skipped: object[], rejected: object[] }>} the report.
  */
 export async function importSingle(options) {

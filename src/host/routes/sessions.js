@@ -137,7 +137,7 @@ export function createSessionRoutes(context) {
         if (body === undefined) return
         const record = bodyRecord(body)
         const match = resolveChapter(await catalog(), typeof record.bookId === 'string' ? record.bookId : '', typeof record.code === 'string' ? record.code.toLowerCase() : '')
-        if (!match.ok) {
+        if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
         }
@@ -179,7 +179,7 @@ export function createSessionRoutes(context) {
         // Only a chapter the catalog knows can be linked, so a typo cannot
         // create a placement the page would never render.
         const match = resolveChapter(await catalog(), typeof record.bookId === 'string' ? record.bookId : '', typeof record.code === 'string' ? record.code.toLowerCase() : '')
-        if (!match.ok) {
+        if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
         }

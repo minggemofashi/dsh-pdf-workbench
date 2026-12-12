@@ -78,6 +78,7 @@ export function createExportRoutes(context) {
             return
           }
           const progressPath = join(config.dataDir, 'export-jobs', `${jobId}.progress.json`)
+          /** @type {{ status: string, done: number, total: number } | { status: string, error: string }} */
           let state = { status: 'running', done: 0, total: 0 }
           try {
             state = JSON.parse(await readFile(progressPath, 'utf8'))

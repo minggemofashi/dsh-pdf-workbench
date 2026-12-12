@@ -316,7 +316,7 @@ export function createArtifactRoutes(context) {
         }
         const name = url.searchParams.get('name') ?? ''
         const preview = await readArtifact(await activeLibrary(), match.book, match.chapter, name)
-        if (!preview.ok) {
+        if (preview.ok !== true) {
           const status = preview.reason === 'not-found' ? 404 : preview.reason === 'bad-name' ? 400 : 415
           const messages = {
             'bad-name': '文件名不合法',

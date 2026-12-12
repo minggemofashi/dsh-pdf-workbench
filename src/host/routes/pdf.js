@@ -64,7 +64,7 @@ export function createPdfRoutes(context) {
           String(payload.book ?? ''),
           String(payload.code ?? '').toLowerCase(),
         )
-        if (!match.ok) {
+        if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
         }
@@ -153,7 +153,7 @@ export function createPdfRoutes(context) {
         const source = name === ''
           ? chapterPdfPath(library, match.book, match.chapter)
           : artifactPdfPath(library, match.book, match.chapter, name)
-        if (!source.ok) {
+        if (source.ok !== true) {
           fail(response, 400, source.reason, '这个文件不能作为 PDF 打开')
           return
         }
@@ -165,7 +165,7 @@ export function createPdfRoutes(context) {
           target = resolveDerivedFor(source.path, variant)
         }
         const sent = await sendPdfFile(request, response, target)
-        if (sent.ok) return
+        if (sent.ok === true) return
         if (variant !== '') {
           fail(response, 404, 'missing-file', '还没有这一页/章的译文')
           return
@@ -220,7 +220,7 @@ export function createPdfRoutes(context) {
         const source = name === ''
           ? chapterPdfPath(await activeLibrary(), match.book, match.chapter)
           : artifactPdfPath(await activeLibrary(), match.book, match.chapter, name)
-        if (!source.ok) {
+        if (source.ok !== true) {
           fail(response, 400, source.reason, '这个文件不能作为 PDF 打开')
           return
         }
