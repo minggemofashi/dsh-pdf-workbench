@@ -3091,6 +3091,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化，无可见变化）。
 
+## T-20261212-75 · T1 B3-S3b：sessions / imports bodyRecord 化
+
+- 用户可感知：无（合法输入行为不变；仅畸形 `bookId`/`code` 不再被 `String()` 强转，见风险）。
+- 入口：`src/host/routes/sessions.js` 5 个 `mutationBody` handler（`/digest`、`/links`、`/links/remove`、`/pending`、`/pending/remove`）；`src/host/routes/imports.js` 2 个（`/book-import/inspect`、`/book-import/apply`）。统一 `bodyRecord(body)`；`/digest`、`/links`、`/links/remove` 的 `String(record.code ?? '')` / `String(record.bookId ?? '')` 改为 `typeof` 窄化。
+- 原因：B3-S3 第二片（策略 A）。两文件的 47 个 body 访问点（sessions 29 / imports 18，按策略文档口径）今天来自 `context.mutationBody`（`@param {object}` → any），完全未被 tsc 检查；本片把它们落成 `RouteBody`，为 B3-4 收窄 `context` 做准备。
+- 契约：无路由/成功路径/错误码/文案/响应体变化；T1 **1,084/113 不变**（sessions 6→6、routes/imports 1→1，全非 body；本片是“静默变可检查”，不是降错误），routes 45；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check` 2/2；目标测试 session-usage 24、session-record 50、session-modes 4、imports 图 OK（264 modules）；差分 smoke 32 checks 0 failure（真实 `createHandler`，before=HEAD 快照；403/400 哨兵单响应、null/标量 body、成功路径与 store 入参一致）；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（34 s）。
+- 风险：畸形 `code`/`bookId` 不再经 `String()` 变字符串——例如 `code: ['c01']` 旧 404 unknown-chapter → 新 400 invalid-code（仍是 4xx），属策略 A 的畸形输入口径；合法请求无变化。保留 `const body = await mutationBody(...); if (body === undefined) return; const record = bodyRecord(body)` 的哨兵写法。未收窄 `context` 的 `@param {object}`（B3-4）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

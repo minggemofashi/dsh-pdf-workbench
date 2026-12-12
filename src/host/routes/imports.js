@@ -17,7 +17,7 @@ import { fail, isSameOrigin, sendJson } from '../http.js'
 import { checkArchiveFile, importArchive, importSingle, MAX_ARCHIVE_FILE_BYTES, MAX_ARCHIVE_TOTAL_BYTES, MAX_UPLOAD_BYTES, receiveUpload, RejectError } from '../imports.js'
 import { renderMarkdown } from '../render.js'
 import { PREFIX } from '../contracts.js'
-import { backupSummary, rejectStatus } from './shared.js'
+import { backupSummary, bodyRecord, rejectStatus } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -192,7 +192,7 @@ export function createImportRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const library = await requireLibrary(response)
         if (library === null) return
         const pdfPath = stagedPath(record.pdf)
@@ -235,7 +235,7 @@ export function createImportRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const library = await requireLibrary(response)
         if (library === null) return
         const pdfPath = stagedPath(record.pdf)

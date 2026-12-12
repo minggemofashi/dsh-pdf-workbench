@@ -9,6 +9,7 @@
  */
 import { resolveChapter } from '../artifacts.js'
 import { PREFIX, CROSS_ORIGIN, allows } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -134,8 +135,8 @@ export function createSessionRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const match = resolveChapter(await catalog(), typeof record.bookId === 'string' ? record.bookId : '', String(record.code ?? '').toLowerCase())
+        const record = bodyRecord(body)
+        const match = resolveChapter(await catalog(), typeof record.bookId === 'string' ? record.bookId : '', typeof record.code === 'string' ? record.code.toLowerCase() : '')
         if (!match.ok) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
@@ -170,14 +171,14 @@ export function createSessionRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         if (typeof record.sessionId !== 'string' || record.sessionId === '') {
           fail(response, 400, 'invalid-body', 'sessionId 缺失')
           return
         }
         // Only a chapter the catalog knows can be linked, so a typo cannot
         // create a placement the page would never render.
-        const match = resolveChapter(await catalog(), typeof record.bookId === 'string' ? record.bookId : '', String(record.code ?? '').toLowerCase())
+        const match = resolveChapter(await catalog(), typeof record.bookId === 'string' ? record.bookId : '', typeof record.code === 'string' ? record.code.toLowerCase() : '')
         if (!match.ok) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
@@ -205,10 +206,10 @@ export function createSessionRoutes(context) {
         if (!allows(request, response, 'POST')) return
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         if (links !== undefined && typeof record.sessionId === 'string' && record.sessionId !== '') {
           try {
-            await links.remove(record.sessionId, String(record.bookId ?? ''), String(record.code ?? '').toLowerCase())
+            await links.remove(record.sessionId, typeof record.bookId === 'string' ? record.bookId : '', typeof record.code === 'string' ? record.code.toLowerCase() : '')
           } catch (error) {
             fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
             return
@@ -227,7 +228,7 @@ export function createSessionRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         if (typeof record.sessionId !== 'string' || record.sessionId === '') {
           fail(response, 400, 'invalid-body', 'sessionId 缺失')
           return
@@ -247,7 +248,7 @@ export function createSessionRoutes(context) {
         if (!allows(request, response, 'POST')) return
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         if (pending !== undefined && typeof record.sessionId === 'string' && record.sessionId !== '') {
           await pending.remove(record.sessionId)
         }
