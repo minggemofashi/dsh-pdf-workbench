@@ -267,7 +267,14 @@ function assignUniqueIds(books) {
       seen.add(book.id)
       return book
     }
-    const unique = `${book.id}@${shortHash(book.dir === '' ? book.title : book.dir)}`
+    // Whole-book rows and hand-written index entries may omit `dir`; fall back
+    // to the title (then the id) so a missing field cannot crash the shelf.
+    const key = typeof book.dir === 'string' && book.dir !== ''
+      ? book.dir
+      : typeof book.title === 'string' && book.title !== ''
+        ? book.title
+        : String(book.id)
+    const unique = `${book.id}@${shortHash(key)}`
     seen.add(unique)
     return { ...book, id: unique }
   })
@@ -500,6 +507,10 @@ async function scanWholeBooks(libraryDir, fragmentDir) {
       id: stem,
       title: stem,
       author: '',
+      // A whole PDF has no split folder. The empty string is what `bookRow`
+      // uses for a missing dir, and it makes a stem collision with a split book
+      // hash the title instead of dereferencing `undefined`.
+      dir: '',
       whole: true,
       // A whole, unsplit PDF never followed the chapter naming either, so it
       // counts as an unrecognized book and follows the same shelf switch.

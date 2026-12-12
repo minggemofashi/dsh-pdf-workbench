@@ -3426,6 +3426,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：聊天合并为「答疑 / 习题」两模式，旧的会话记录仍可在答疑里继续。
 
+## T-20261212-105 · 修复「整本 + 同名分片」导致书架崩溃（e2e 发现）
+
+- 用户可感知：同一本书同时存在 `整本\甲.pdf` 与 `分片\甲\c01…pdf` 时，重启后书架/索引不再抛 TypeError；两张书卡都可见，整本 PDF 可打开（`chapterPdfPath` 正确）。
+- 入口：`src/host/index-source.js`（`scanWholeBooks` 的整本行补 `dir:''`；`assignUniqueIds` 的 hash key 按 `dir → title → id` 回退；同名冲突时整本得 `甲@<stem hash>`，分片保持裸 id）；`test/chapter-index.test.mjs` +8（临时库整本+分片：不抛、两本唯一 id、分片仍是裸 id、整本路径可开、整本开关可见性）。
+- 原因：整本行没有 `dir`，与同名分片书 id 相同 → 重复 id 进入 `shortHash(undefined)` → TypeError；e2e 在「保留整本」的临时库复现。
+- 契约：id 规则 additive；无冲突的整本仍用裸 id；分片书 id 不重编；整本 PDF 在 `整本/`、库根、`分片/` 间移动时 hash 只由文件名 stem 定、不变；无路由/存储键/locale 变化。
+- 验证：`chapter-index` **18/18**、`book-match` 10、`shelf-tree` 68、`book-rename`；T1/T2 tsc **0**；arch 零 diff（`routes=121` 为上片 answer-card 已提交）、`check-routes` 32/36。
+- 风险：整本与同名分片并存时整本带 `@hash`；若之后移走分片，整本 id 会回退裸 id，按旧后缀 id 存的产物不跟随（修复前该组合必崩，无此类旧数据）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：修复同时保留整本与分片时书架加载崩溃的问题。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

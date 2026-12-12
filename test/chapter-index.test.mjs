@@ -6,11 +6,16 @@
  * 2026-12-09 真机复盘：作者为「这章有几节、每节起于第几页、本章做过导读没有」
  * 花了 5 次往返；`pdf_text` 又整页返回导致 token 大头。这里钉住两件事：索引从
  * 已缓存的 OCR 文本里数出来（不取页、不猜路径），骨架只留页首行与编号条目。
+ * 2026-12-12 另加一条书架回归：`整本\甲.pdf` 与 `分片\甲\c01*.pdf` 共存时，
+ * `loadCatalog` 不崩、两本书各有唯一 id，整本行仍可见、可打开。
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { loadCatalog } from '../src/host/index-source.js'
+import { chapterPdfPath } from '../src/host/pdf-source.js'
+import { shelfView } from '../src/client/features/shelf/view.js'
 import { createTextTools, INDEX_TOOL_NAME, skeletonOf } from '../src/host/text-tool.js'
 
 let checks = 0
@@ -89,6 +94,81 @@ const skeletonText = await tools.text.execute({ pages: '1', mode: 'skeleton' }, 
 ok('pdf_text skeleton mode reports itself and stays short',
   skeletonText.skeleton === true && skeletonText.chars < pages[0].length
   && !skeletonText.text.includes('一大段推导'), skeletonText)
+
+// 书架目录回归（e2e 2026-12-12）：整本 PDF 和同名分片书同时存在时，整本行
+// 没有 `dir`，重复 id 让 `shortHash(undefined)` 抛 TypeError，重启后书架空。
+// 这里只用 os.tmpdir()，不碰真书库。
+const shelfRoot = await mkdtemp(join(tmpdir(), 'pdfdesk-shelf-'))
+const shelfLibrary = join(shelfRoot, '库')
+const shelfFragments = join(shelfLibrary, '分片')
+await mkdir(join(shelfFragments, '甲'), { recursive: true })
+await mkdir(join(shelfLibrary, '整本'), { recursive: true })
+await writeFile(join(shelfFragments, '甲', 'c01_基础_p001-010.pdf'), 'x', 'utf8')
+await writeFile(join(shelfLibrary, '整本', '甲.pdf'), 'x', 'utf8')
+
+let shelfCatalog = null
+let shelfError = null
+try {
+  shelfCatalog = await loadCatalog({
+    libraryDir: shelfLibrary,
+    fragmentDir: shelfFragments,
+    indexPath: join(shelfLibrary, '索引.json'),
+  })
+} catch (error) {
+  shelfError = error
+}
+ok('a whole PDF next to a same-stem split book does not break the catalog',
+  shelfError === null, shelfError === null ? undefined : String(shelfError && shelfError.stack))
+
+const shelfBooks = shelfCatalog === null ? [] : shelfCatalog.books
+const splitBook = shelfBooks.find(book => book.whole !== true && book.title === '甲')
+const wholeBook = shelfBooks.find(book => book.whole === true)
+ok('the split book and the whole book are both catalogued',
+  shelfBooks.length === 2 && splitBook !== undefined && wholeBook !== undefined,
+  shelfBooks.map(book => book.id))
+ok('each book has a unique id',
+  new Set(shelfBooks.map(book => book.id)).size === shelfBooks.length,
+  shelfBooks.map(book => book.id))
+ok('the split book keeps its plain id when the whole PDF appears',
+  splitBook !== undefined && splitBook.id === '甲', splitBook && splitBook.id)
+ok('the whole book gets a stable suffix instead of colliding',
+  wholeBook !== undefined && /^甲@[a-z0-9]{1,8}$/.test(wholeBook.id), wholeBook && wholeBook.id)
+
+const wholeChapter = wholeBook === undefined ? null : wholeBook.chapters[0]
+const wholePath = wholeChapter === null
+  ? { ok: false, reason: 'no-chapter' }
+  : chapterPdfPath({ libraryDir: shelfLibrary, fragmentDir: shelfFragments }, wholeBook, wholeChapter)
+ok('the whole row opens the PDF under 整本\\',
+  wholePath.ok === true && wholePath.path === join(shelfLibrary, '整本', '甲.pdf'), wholePath)
+
+const shelfWithWhole = shelfView({
+  books: shelfBooks,
+  groups: { hidden: [], shelves: [], main: [] },
+  group: null,
+  showWhole: true,
+  showLoose: false,
+  wholeAlways: [],
+  hiddenLabel: '隐藏',
+})
+ok('the whole card is visible once the 整本 switch is on',
+  wholeBook !== undefined && shelfWithWhole.visibleBooks.some(book => book.id === wholeBook.id),
+  shelfWithWhole.visibleBooks.map(book => book.id))
+const shelfWithoutWhole = shelfView({
+  books: shelfBooks,
+  groups: { hidden: [], shelves: [], main: [] },
+  group: null,
+  showWhole: false,
+  showLoose: false,
+  wholeAlways: [],
+  hiddenLabel: '隐藏',
+})
+ok('the whole switch still hides the whole card and keeps the split book',
+  wholeBook !== undefined && splitBook !== undefined
+  && !shelfWithoutWhole.visibleBooks.some(book => book.id === wholeBook.id)
+  && shelfWithoutWhole.visibleBooks.some(book => book.id === splitBook.id),
+  shelfWithoutWhole.visibleBooks.map(book => book.id))
+
+await rm(shelfRoot, { recursive: true, force: true })
 
 await rm(root, { recursive: true, force: true })
 
