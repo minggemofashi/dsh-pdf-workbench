@@ -32,6 +32,7 @@ import { createCoverRoutes } from './routes/covers.js'
 import { createDuplicateRoutes } from './routes/duplicates.js'
 import { createEnvironmentRoutes } from './routes/environment.js'
 import { createExportRoutes } from './routes/exports.js'
+import { createImportSnapshotRoutes } from './routes/import-snapshots.js'
 import { createImportRoutes } from './routes/imports.js'
 import { createJournalRoutes } from './routes/journal.js'
 import { createLibraryRoutes } from './routes/library.js'
@@ -65,6 +66,7 @@ export function createHandler(config, options = {}) {
   router.add(createSessionRoutes(context))
   router.add(createAddonRoutes(context))
   router.add(createStorageRoutes(context))
+  router.add(createImportSnapshotRoutes(context))
   router.add(createRevealRoutes(context))
   router.add(createDuplicateRoutes(context))
   router.add(createEnvironmentRoutes(context))
