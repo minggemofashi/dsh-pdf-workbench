@@ -17,7 +17,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
      * The shared plane's dashed edge with one "+" square per side. Used by the
      * reader and the right preview: the plane is chapter-wide, so both panes
      * show the same edge and the same handles.
-     * @param {{ margins: object, onExpand: Function }} props - the plane and the action.
+     * @param {{ margins: object, onExpand: Function, compact?: boolean, fixed?: boolean, anchorRef?: object, hostRef?: object, version?: string }} props - the plane and the action; `compact` insets the box, `fixed` keeps it in the stage host (anchored by `anchorRef` and `hostRef`, re-measured on every `version` change).
      * @returns {import('react').ReactElement} the edge and its handles.
      */
     function PlaneBounds(props) {
@@ -236,7 +236,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
 
     /**
      * Continuous mode: a column of lazily rendered pages.
-     * @param {{ doc: object, count: number, scale: number, rootRef: object, onVisible: Function, registerSlot: Function, onError: Function }} props - the document and callbacks.
+     * @param {{ doc: object, count: number, scale: number, rootRef: object, onVisible: Function, registerSlot: Function, onError: Function, page?: number, margins?: { left: number, right: number } | null, onFollow?: Function, isSettling?: Function, topPad?: number, bottomPad?: number, overlayPage?: number, overlay?: unknown, overlayFor?: Function, showBlocks?: boolean, bookId?: string, code?: string, onPageNode?: Function }} props - the document and callbacks; `page` is the page being read, `onFollow`/`isSettling` gate the coarse page reports, the pads are the blank plane at the two ends, and `overlay` (or `overlayFor(page)`) paints marks on `overlayPage`.
      * @returns {import('react').ReactElement} the column.
      */
     function ContinuousView(props) {
@@ -403,7 +403,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
      * so the caller owns the scroll container. Extra layers (the overlay
      * masks) arrive as children so their geometry is the page box, never the
      * stage: that is what keeps a mask on the right spot at any zoom.
-     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object }} props - the document, the position and the callbacks.
+     * @param {{ variant: string, mode: string, doc: object, page: number, count: number, scale: number | null, fitScale: Function, stageRef: object, rootRef: object, onScale: Function, onVisible: Function, onError: Function, registerSlot: Function, showBlocks: boolean, bookId: string, code: string, children: object, onRefit?: Function, fitMode?: boolean, pan?: { x: number, y: number } | null, panEnabled?: boolean, margins?: { left: number, right: number, top: number, bottom: number } | null, panNeeds?: { top?: number, bottom?: number } | null, onPan?: Function, scrollGrab?: boolean, onFollow?: Function, isSettling?: Function, onPageNode?: Function, overlay?: unknown, overlayFor?: Function, overlayPage?: number, stableHost?: boolean, onExpandPlane?: Function, captureLayer?: unknown }} props - the document, the position and the callbacks; `onRefit`/`fitMode` re-fit on a stage resize, `pan`/`panEnabled`/`panNeeds`/`onPan`/`scrollGrab` move the page or the column, `stableHost`/`onExpandPlane` keep the plane's edge, and `overlay`/`overlayFor`/`overlayPage` are the page's ink with `captureLayer` as the pointer layer.
      * @returns {import('react').ReactElement} the view.
      */
     function PdfViewer(props) {
@@ -601,7 +601,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
         const handles = targets.map(pageNumber => idle(() => { void warm(pageNumber) }))
         return () => {
           cancelled = true
-          if (typeof cancelIdleCallback === 'function') handles.forEach(handle => cancelIdleCallback(handle))
+          if (typeof cancelIdleCallback === 'function') handles.forEach(handle => cancelIdleCallback(/** @type {number} */ (handle)))
           else handles.forEach(handle => clearTimeout(handle))
           for (const render of pending.values()) {
             try { render.cancel() } catch { /* already finished */ }

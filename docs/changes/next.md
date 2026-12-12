@@ -3190,9 +3190,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-84 · T1 B5 R1：features 14 个叶子文件 props/返回类型
+
+- 用户可感知：无（只改 JSDoc/类型；`client.js` 重新构建，运行语义不变）。
+- 入口：3 组并行。A：`reader/view.js`（62）、`reader/page.js`（19）、`env/diagnostics.js`（28）；B：`shelf/shelf.js`（25）、`shelf/cover.js`（19）、`chat/status-bar.js`（14）、`chat/card.js`（7）、`heatmap/dialog.js`（10）、`heatmap/style.js`（7）；C：`split/dialog.js`（14）、`notes/view.js`（9）、`notes/task.js`（8）、`notes/review.js`（7）、`blanks/export.js`（8）。
+- 原因：B5 R1，按 `b5-recon.md` 的“单点杠杆”先做低扇入叶子；237 errors 中 157 条集中在各文件最大的一处内联 props/`{object}` 注解上。
+- 契约：无 props 解构/默认值/条件/h() 调用/事件处理变化；**只做加法**（只补 optional 字段、放宽而不收窄导出签名）；T1 **566/60 → 326/45**（-240：R1 14 文件 -237 + 3 条连带）；features 409→169；**app 侧 14 条不变**（boundary 2 / panes/dialogs 6 / plugin 5 / use-workbench 1）；routes 目录 35 不变。
+- 验证：`node --check` 14/14；tsc 326/45；`client.js` 重建 2,178,071 B（+1,475，inline cast/等价别名），`client-build` 16/16；R1 目标测试全绿（address 62、reader-presence、paint-density、paint-queue、hook-bindings、empty-shelf、shelf-actions、heat-style、heat-style-render、chat-card、chat-pane、chat-status-bar、note-view 92、note-live-tab 116、notes-review 73、note-task-client 141、blank-export、split-plan、workspace-split）；`arch`/`check-routes` 零 diff；全套 **120/120**（34 s）。
+- 风险：`notes/view.js` 的 `reviewOpen` 当前无调用方传（既有行为，未改）；`notes/review.js` 的 `isRecord` 改成 type predicate 后暴露一处既有 `dueAt` 类型谎报，用局部 `@type` 修正（求值不变）；`chat/card.js`、`chat/status-bar.js` 的局部 `record` 别名与属性读取等价；`split/dialog.js` 三处 props 字段按 `app/panes/dialogs.js` 实参写 optional，B6 可据此收紧；R1 计划里的 22 个 0 错同域陪跑文件**未改**（文档已齐，避免纯 diff）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B2 完成**、**B3 完成**、**B1 完成**。**B4b 完成**：Host 顶层 36 文件 / 298 errors → 0，T1 **566/60**；`client.js` 2,176,596 B 不变。**下一步：B5 R1**（`src/client/features`：36 文件 / 237 errors / 22 个同域陪跑，预计清 ~218；按 `b5-recon.md` 的 R1→R2→R3，先补 props @param 的“单点杠杆”）→ R2 → R3 → **B6**（app + `use-workbench`）；每片 `npm run build:client` + `client-build` + 全套，app 侧 14 条错误不得变多。
+- **B1 / B2 / B3 / B4b 完成**。**B5 R1 完成**：features 14 个叶子文件 237 errors → 0，T1 **326/45**（features 409→169，app 14 不变）；`client.js` 2,178,071 B。**下一步：B5 R2**（35 文件 / 36 errors，分散小片；7 个域尾巴 + 22 个 0 错陪跑）→ **R3**（33 文件 / 135 errors，17 个高扇入聚合器最后）→ **B6**（app + `use-workbench`）；每片 `npm run build:client` + `client-build` + 全套，app 侧 14 条不得变多。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

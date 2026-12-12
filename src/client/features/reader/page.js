@@ -69,7 +69,7 @@ import { createPaintQueue } from './paint-queue.js'
     /**
      * One page in continuous mode: renders when it comes near the viewport,
      * reports when it becomes the page a reader is looking at.
-     * @param {{ doc: object, pageNumber: number, scale: number, rootRef: object, onVisible: Function, registerSlot: Function, onError: Function }} props - the document, page, zoom and callbacks.
+     * @param {{ doc: object, pageNumber: number, scale: number, rootRef: object, onVisible: Function, registerSlot: Function, onError: Function, onMeasured?: Function, currentPage?: number, onPageNode?: Function, overlayPage?: number, overlay?: unknown, showBlocks?: boolean, bookId?: string, code?: string }} props - the document, page, zoom and callbacks; `onMeasured` says a height was cached, `currentPage` keeps the neighbours' bitmaps warm, `onPageNode` hands the paper box to the plane, and `overlay` is painted when this page is `overlayPage`.
      * @returns {import('react').ReactElement} the page slot.
      */
     function ReaderPage(props) {
@@ -216,7 +216,7 @@ import { createPaintQueue } from './paint-queue.js'
 
     /**
      * Debug overlay: draw parsed blocks over one rendered page.
-     * @param {{ doc: object, pageNumber: number, show: boolean }} props - document, page and visibility.
+     * @param {{ doc: object, pageNumber: number, show: boolean, bookId?: string, code?: string }} props - document, page and visibility; `bookId`/`code` select the chapter whose blocks are drawn.
      * @returns {import('react').ReactElement | null} the overlay.
      */
     function BlockOverlay(props) {

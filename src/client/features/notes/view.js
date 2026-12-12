@@ -356,6 +356,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const message = textOf(record.message)
         || (nested === null ? '' : textOf(nested.message))
         || (status > 0 ? `HTTP ${status}` : 'request failed')
+      /** @type {Error & { code?: string, status?: number }} */
       const failure = new Error(message)
       failure.code = code
       if (status > 0) failure.status = status
@@ -378,6 +379,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const book = textOf(bookId)
       const chapter = textOf(code)
       if (book === '' || chapter === '') {
+        /** @type {Error & { code?: string }} */
         const failure = new Error('missing chapter')
         failure.code = 'missing-chapter'
         return Promise.reject(failure)
@@ -395,6 +397,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           if (result === null || result === undefined || result.ok !== true) throw failureOf(result)
           const html = typeof result.text === 'string' ? result.text : ''
           if (html.trim() === '') {
+            /** @type {Error & { code?: string }} */
             const failure = new Error('empty note page')
             failure.code = 'empty-note'
             throw failure
@@ -438,7 +441,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
 
     /**
      * The copy for one projection.
-     * @param {'full' | 'polished'} view - the view.
+     * @param {string} view - the projection: 'full', or 'polished' for the refined page.
      * @returns {string} its localized name.
      */
     function noteViewLabel(view) {
@@ -1214,7 +1217,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * a tab there. The floating panel (and its print button) then stays out of
      * the way; `active` marks the tab as the one being shown. The right column
      * has no tab strip, so it keeps the panel.
-     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean, onOpen?: Function, active?: boolean }} props - the open chapter and the optional controlled state.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, review?: boolean, onToggleReview?: Function, zone?: boolean, onOpen?: Function, active?: boolean, reviewOpen?: boolean, onClose?: Function }} props - the open chapter and the optional controlled state.
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteViewButton(props) {

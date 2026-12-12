@@ -94,11 +94,12 @@ function clampUnit(value) {
  */
 function normalizeUsage(value) {
   if (value === null || value === undefined || typeof value !== 'object') return null
+  const record = /** @type {{ input?: unknown, output?: unknown, total?: unknown, cacheRead?: unknown }} */ (value)
   return {
-    input: nonNegative(value.input),
-    output: nonNegative(value.output),
-    total: nonNegative(value.total),
-    cacheRead: nonNegative(value.cacheRead),
+    input: nonNegative(record.input),
+    output: nonNegative(record.output),
+    total: nonNegative(record.total),
+    cacheRead: nonNegative(record.cacheRead),
   }
 }
 
@@ -112,8 +113,12 @@ function normalizeUsage(value) {
  * @returns {{ ratio: number, tokens: number, window: number, usage: { input: number, output: number, total: number, cacheRead: number } | null, steps: number, tokPerSec: number | null, cacheHit: number | null, source: string }} the view.
  */
 export function chatStatusData(payload) {
-  const source = payload !== null && typeof payload === 'object' ? payload : {}
-  const context = source.context !== null && typeof source.context === 'object' ? source.context : null
+  const source = payload !== null && typeof payload === 'object'
+    ? /** @type {{ context?: unknown, tokens?: unknown, window?: unknown, ratio?: unknown, usage?: unknown, steps?: unknown, tokPerSec?: unknown, source?: unknown }} */ (payload)
+    : {}
+  const context = source.context !== null && typeof source.context === 'object'
+    ? /** @type {{ tokens?: unknown, window?: unknown, ratio?: unknown, source?: unknown }} */ (source.context)
+    : null
   const tokens = nonNegative(context === null ? source.tokens : context.tokens)
   const windowSize = nonNegative(context === null ? source.window : context.window)
   const rawRatio = context === null ? source.ratio : context.ratio

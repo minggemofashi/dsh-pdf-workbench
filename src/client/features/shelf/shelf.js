@@ -19,7 +19,7 @@ import { BookRenameDialog } from './rename.js'
 
     /**
      * One book card on the shelf.
-     * @param {{ book: object, onOpen: (id: string) => void, registerRef: Function }} props - book row, opener, focus ref.
+     * @param {{ book: object, onOpen: (id: string) => void, registerRef: Function, selected?: boolean, dragging?: boolean, onSelect?: (id: string) => void, onContextMenu?: Function, hasCover?: boolean, generated?: boolean }} props - book row, opener, focus ref, selection/drag state, the toggle and context-menu verbs, and the cover facts.
      * @returns {import('react').ReactElement} the card.
      */
     function BookCard(props) {
@@ -67,7 +67,7 @@ import { BookRenameDialog } from './rename.js'
 
     /**
      * A multi-file tile: the "hidden books" folder or a user-made shelf.
-     * @param {{ id: string, name: string, count: number, droppable?: boolean, drop?: boolean, onOpen: Function, onDelete: Function }} props - tile content, drop state and opener.
+     * @param {{ id: string, name: string, count: number, droppable?: boolean, drop?: boolean, draggingTop?: boolean, onOpen: Function, onDelete: Function }} props - tile content, drop/drag state and opener.
      * @returns {import('react').ReactElement} the tile.
      */
     function CollectionCard(props) {
@@ -108,7 +108,7 @@ import { BookRenameDialog } from './rename.js'
      * books belong here, which are shown and how many there are arrives as
      * `view` from `shelfView`; this component only renders it and handles the
      * pointer.
-     * @param {{ view: object, showWhole: boolean, showLoose: boolean, onToggleWhole: Function, onToggleLoose: Function, cardRefs: object, selected: Set<string>, covers: Set<string>, group: string | null, showAddPdf: boolean, canAddToShelf: boolean, wholeFormApplicable: boolean, wholeFormAllPinned: boolean, onSelect: Function, onToggle: Function, onOpen: Function, registerRef: Function, onOpenGroup: Function, onDeleteGroup: Function, onCreateShelf: Function, onAddToShelf: Function, onHide: Function, onUnhide: Function, onRemoveFromShelf: Function, onWholeForm: Function, onResetWholeForms: Function, onTrashSelected: Function, onClear: Function, onImportPdf?: Function, onOpenHeatmap?: Function, onReorderDrop?: Function }} props - the view and the workbench's actions.
+     * @param {{ view: object, showWhole: boolean, showLoose: boolean, onToggleWhole: Function, onToggleLoose: Function, cardRefs: object, selected: Set<string>, covers: Set<string>, group: string | null, showAddPdf: boolean, canAddToShelf: boolean, wholeFormApplicable: boolean, wholeFormAllPinned: boolean, onSelect: Function, onToggle: Function, onOpen: Function, registerRef: Function, onOpenGroup: Function, onDeleteGroup: Function, onCreateShelf: Function, onAddToShelf: Function, onHide: Function, onUnhide: Function, onRemoveFromShelf: Function, onWholeForm: Function, onResetWholeForms: Function, onTrashSelected: Function, onClear: Function, onImportPdf?: Function, onOpenHeatmap?: Function, onReorderDrop?: Function, onReorderTop?: (input: { itemId: string, beforeId: string | null, items: string[] }) => void, showHeatmap?: boolean, topOrder?: string[], libraryId?: string, generated?: Set<string>, onRenameBook?: Function, bookRename?: object | null, onRenameClose?: Function, onRenamed?: Function }} props - the view and the workbench's actions.
      * @returns {import('react').ReactElement} the shelf.
      */
     function Shelf(props) {

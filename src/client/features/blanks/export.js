@@ -136,6 +136,7 @@ import { sheetFileText } from './sheet-file.js'
      * @returns {{ x: number, y: number, w: number, h: number } | null} the box.
      */
     function blankBounds(elements) {
+      /** @type {{ x: number, y: number, w: number, h: number } | null} */
       let box = null
       for (const entry of Array.isArray(elements) ? elements : []) {
         if (entry === null || typeof entry !== 'object') continue

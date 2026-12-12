@@ -25,7 +25,7 @@ import { useHeatmapStyle } from './style.js'
      * The title names the library, and the note wall names it too: notes and
      * the colour scale are per library, so an empty calendar here may simply be
      * another library's year.
-     * @param {{ onClose: Function, onSearch: Function, libraryId?: string, libraryName?: string }} props - closes the dialog; opens the 感悟 window; the library whose calendar it shows.
+     * @param {{ onClose: Function, onSearch: Function, libraryId?: string, libraryName?: string, clockInstalled?: boolean, onInstallClock?: Function }} props - closes the dialog; opens the 感悟 window; the library whose calendar it shows; whether the pomodoro bundle is installed and how to install it.
      * @returns {import('react').ReactElement} the dialog.
      */
     function HeatmapDialog(props) {

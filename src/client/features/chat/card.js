@@ -176,9 +176,12 @@ import { request, requestRaw } from '../../shared/api.js'
      */
     function qaCardOf(card) {
       if (!isRecord(card)) return null
-      const address = textOf(card.address)
-      if (address === '' || !Array.isArray(card.blocks)) return null
-      for (const block of card.blocks) {
+      // The envelope is validated field by field above; the cast only names the
+      // two keys this reader touches.
+      const record = /** @type {{ address?: unknown, blocks?: unknown }} */ (card)
+      const address = textOf(record.address)
+      if (address === '' || !Array.isArray(record.blocks)) return null
+      for (const block of record.blocks) {
         if (!isRecord(block) || block.type !== 'qa') continue
         return { address, block, fields: isRecord(block.fields) ? block.fields : {} }
       }
@@ -238,7 +241,11 @@ import { request, requestRaw } from '../../shared/api.js'
       if (cards.length === 0) return 'hidden'
       if (record.hasCard !== true) return 'hidden'
       const phase = textOf(record.phase)
-      return INCOME_PHASES.includes(phase) ? phase : 'idle'
+      // `INCOME_PHASES` holds exactly these five ids; the annotation only states
+      // what `includes` has already proved, so the state stays a closed union.
+      return INCOME_PHASES.includes(phase)
+        ? /** @type {'idle' | 'asking' | 'working' | 'done' | 'error'} */ (phase)
+        : 'idle'
     }
 
     /**
@@ -335,7 +342,7 @@ import { request, requestRaw } from '../../shared/api.js'
       const nested = isRecord(body.error) ? body.error : {}
       const code = textOf(body.code) || textOf(nested.code) || fallback || (status > 0 ? `http-${status}` : 'request-failed')
       const message = textOf(body.message) || textOf(nested.message) || (status > 0 ? `HTTP ${status}` : 'request failed')
-      const failure = new Error(message)
+      const failure = /** @type {Error & { code?: string, status?: number }} */ (new Error(message))
       failure.code = code
       if (status > 0) failure.status = status
       return failure
@@ -410,7 +417,7 @@ import { request, requestRaw } from '../../shared/api.js'
     async function readAbsorbTask(taskId) {
       const id = textOf(taskId)
       if (id === '') {
-        const failure = new Error('missing task id')
+        const failure = /** @type {Error & { code?: string }} */ (new Error('missing task id'))
         failure.code = 'missing-task-id'
         throw failure
       }

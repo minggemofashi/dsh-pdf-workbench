@@ -124,7 +124,11 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return typeof value === 'string' ? value.trim() : ''
     }
 
-    /** Whether a value is a plain object. */
+    /**
+     * Whether a value is a plain object.
+     * @param {unknown} value - anything.
+     * @returns {value is Record<string, unknown>} true for a plain object.
+     */
     function isRecord(value) {
       return value !== null && typeof value === 'object' && !Array.isArray(value)
     }
@@ -165,7 +169,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           && card.hidden === true
           && (card.deletedAt === null || card.deletedAt === undefined)
           && stampOf(isRecord(card.review) ? card.review.dueAt : 0) > 0
-          && stampOf(card.review.dueAt) <= at)
+          && stampOf(/** @type {{ dueAt?: number }} */ (card.review).dueAt) <= at)
         .sort((left, right) => left.review.dueAt - right.review.dueAt || (String(left.id) < String(right.id) ? -1 : 1))
     }
 
@@ -217,6 +221,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const book = textOf(bookId)
       const chapter = textOf(code)
       if (book === '' || chapter === '') {
+        /** @type {Error & { code?: string }} */
         const failure = new Error('missing chapter')
         failure.code = 'missing-chapter'
         return Promise.reject(failure)
@@ -226,6 +231,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return Promise.resolve(transport('GET', duePath(book, chapter), undefined, REVIEW_TIMEOUT_MS))
         .then(payload => {
           if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.notebook)) {
+            /** @type {Error & { code?: string }} */
             const failure = new Error('bad notebook payload')
             failure.code = 'bad-payload'
             throw failure
@@ -246,6 +252,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       return Promise.resolve(transport('POST', 'notebook', body, REVIEW_TIMEOUT_MS))
         .then(payload => {
           if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.notebook)) {
+            /** @type {Error & { code?: string }} */
             const failure = new Error('bad notebook payload')
             failure.code = 'bad-payload'
             throw failure

@@ -20,6 +20,13 @@ import { HEATMAP_LABEL_KEY, HEATMAP_STYLE_PREFIX } from '../../shared/storage-ke
 import { cleanHeatmapLabel } from '../shelf/view.js'
 import { useEffect, useState } from '../../shared/react.js'
 
+    /**
+     * What a stored style (or a caller's patch) may carry before it is
+     * sanitized: every field optional and unvalidated, because storage and the
+     * Settings tab can hand anything.
+     * @typedef {{ label?: unknown, palette?: unknown, customColor?: unknown, emojis?: unknown, levels?: unknown }} HeatmapStyleInput
+     */
+
     /** What a library with nothing stored looks like: theme accent, no label. */
     const DEFAULT_HEATMAP_STYLE = Object.freeze({
       label: '',
@@ -60,10 +67,12 @@ import { useEffect, useState } from '../../shared/react.js'
      * Sanitize a stored style into the shape every reader expects.
      * @param {unknown} value - parsed storage (may be anything).
      * @param {string} fallbackLabel - the legacy label used when none is stored.
-     * @returns {{ label: string, palette: string, customColor: string, emojis: string[] }} the style.
+     * @returns {{ label: string, palette: string, customColor: string, emojis: readonly string[], levels: readonly number[] }} the style.
      */
     function resolveHeatmapStyle(value, fallbackLabel) {
-      const source = value !== null && typeof value === 'object' ? value : {}
+      const source = value !== null && typeof value === 'object'
+        ? /** @type {HeatmapStyleInput} */ (value)
+        : {}
       const palette = heatPaletteId(source)
       const sourceEmojis = Array.isArray(source.emojis) ? source.emojis : []
       return {
@@ -84,7 +93,7 @@ import { useEffect, useState } from '../../shared/react.js'
     /**
      * Read one library's heat-map style, with the legacy label as fallback.
      * @param {unknown} libraryId - the active library id.
-     * @returns {{ label: string, palette: string, customColor: string }} the style.
+     * @returns {{ label: string, palette: string, customColor: string, emojis: readonly string[], levels: readonly number[] }} the style.
      */
     function readHeatmapStyle(libraryId) {
       const fallbackLabel = readLegacyHeatmapLabel()
@@ -106,8 +115,8 @@ import { useEffect, useState } from '../../shared/react.js'
     /**
      * Store one library's style and tell every surface to re-read it.
      * @param {unknown} libraryId - the active library id.
-     * @param {object} style - `{ label, palette, customColor }` (missing keys keep defaults).
-     * @returns {{ label: string, palette: string, customColor: string }} what was stored.
+     * @param {HeatmapStyleInput} style - `{ label, palette, customColor, emojis, levels }` (missing keys keep defaults).
+     * @returns {{ label: string, palette: string, customColor: string, emojis: readonly string[], levels: readonly number[] }} what was stored.
      */
     function writeHeatmapStyle(libraryId, style) {
       const next = resolveHeatmapStyle(style, '')
@@ -129,8 +138,8 @@ import { useEffect, useState } from '../../shared/react.js'
     /**
      * Merge a patch into the library's current style and store the result.
      * @param {unknown} libraryId - the active library id.
-     * @param {object} patch - the keys to change (`label`, `palette`, `customColor`).
-     * @returns {{ label: string, palette: string, customColor: string }} the new style.
+     * @param {HeatmapStyleInput} patch - the keys to change (`label`, `palette`, `customColor`, `emojis`, `levels`).
+     * @returns {{ label: string, palette: string, customColor: string, emojis: readonly string[], levels: readonly number[] }} the new style.
      */
     function changeHeatmapStyle(libraryId, patch) {
       const current = readHeatmapStyle(libraryId)
@@ -142,7 +151,7 @@ import { useEffect, useState } from '../../shared/react.js'
      * The live style of the active library: re-read on a library switch and on
      * the broadcast event, so the tile, the dialog and Settings never disagree.
      * @param {unknown} libraryId - the active library id.
-     * @returns {{ label: string, palette: string, customColor: string }} the style.
+     * @returns {{ label: string, palette: string, customColor: string, emojis: readonly string[], levels: readonly number[] }} the style.
      */
     function useHeatmapStyle(libraryId) {
       const [style, setStyle] = useState(() => readHeatmapStyle(libraryId))

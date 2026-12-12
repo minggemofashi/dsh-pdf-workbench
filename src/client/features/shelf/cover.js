@@ -32,9 +32,10 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
 
     /**
      * Run one cover job under the shared concurrency cap.
-     * @param {() => Promise<unknown>} task - the job.
+     * @template T
+     * @param {() => T | Promise<T>} task - the job.
      * @param {boolean} [priority] - run before background cover jobs.
-     * @returns {Promise<unknown>} the job's result.
+     * @returns {Promise<T>} the job's result.
      */
     function coverSlot(task, priority) {
       return new Promise((resolve, reject) => {
@@ -208,7 +209,9 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
      */
     function coverRecipeUsable(recipe) {
       if (recipe === null || typeof recipe !== 'object') return false
-      const item = recipe
+      // The cache is untyped JSON; this cast names only what the guard reads,
+      // every field staying `unknown` until the checks below prove it.
+      const item = /** @type {{ v?: unknown, seed?: unknown, paper?: unknown, ink?: unknown, accent?: unknown, bands?: unknown, sentences?: unknown, figure?: { url?: unknown } | null }} */ (recipe)
       return item.v === 2
         && Number.isFinite(item.seed)
         && Array.isArray(item.paper) && item.paper.length === 3 && item.paper.every(Number.isFinite)

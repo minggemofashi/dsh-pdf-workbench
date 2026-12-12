@@ -99,6 +99,7 @@ import { requestRaw } from '../../shared/api.js'
       const message = textOf(record.message)
         || (nested === null ? '' : textOf(nested.message))
         || (status > 0 ? `HTTP ${status}` : 'request failed')
+      /** @type {Error & { code?: string, status?: number }} */
       const failure = new Error(message)
       failure.code = code
       if (status > 0) failure.status = status
@@ -157,6 +158,7 @@ import { requestRaw } from '../../shared/api.js'
       const book = textOf(bookId)
       const chapter = textOf(code)
       if (book === '' || chapter === '') {
+        /** @type {Error & { code?: string }} */
         const failure = new Error('missing chapter')
         failure.code = 'missing-chapter'
         return Promise.reject(failure)
@@ -202,6 +204,7 @@ import { requestRaw } from '../../shared/api.js'
     function listNoteTask(taskId, options) {
       const id = textOf(taskId)
       if (id === '') {
+        /** @type {Error & { code?: string }} */
         const failure = new Error('missing task id')
         failure.code = 'missing-task-id'
         return Promise.reject(failure)
@@ -239,6 +242,7 @@ import { requestRaw } from '../../shared/api.js'
       const book = textOf(bookId)
       const chapter = textOf(code)
       if (book === '' || chapter === '') {
+        /** @type {Error & { code?: string }} */
         const failure = new Error('missing chapter')
         failure.code = 'missing-chapter'
         return Promise.reject(failure)
@@ -253,6 +257,7 @@ import { requestRaw } from '../../shared/api.js'
           }
           const html = typeof result.text === 'string' ? result.text : ''
           if (html === '') {
+            /** @type {Error & { code?: string }} */
             const failure = new Error('empty preview')
             failure.code = 'empty-preview'
             throw failure
@@ -309,7 +314,9 @@ import { requestRaw } from '../../shared/api.js'
      * @returns {{ code: string, key: string, detail: string }} the mapping.
      */
     function noteTaskError(reason) {
-      const record = reason !== null && reason !== undefined && typeof reason === 'object' ? reason : {}
+      const record = /** @type {Record<string, unknown>} */ (
+        reason !== null && reason !== undefined && typeof reason === 'object' ? reason : {}
+      )
       let code = textOf(record.code)
       let message = textOf(record.message)
       if (code === '' && typeof reason === 'string') {

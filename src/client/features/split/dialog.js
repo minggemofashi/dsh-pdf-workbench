@@ -137,7 +137,9 @@ import { SPLIT_PREVIEW_WIDTH, SPLIT_THUMB_WIDTH, paintSplitThumb, splitThumbUrl 
     /**
      * 拆分面板（类 WPS）：整本 PDF 的缩略图网格，点页与页之间的剪刀加拆点，
      * 右侧实时给出版本范围与输出预览，一次性拆成多份并写进 `分片/<书id>/`。
-     * @param {{ book: object, onClose: Function }} props - the whole book to split.
+     * @param {{ book: object, onClose: Function, onDone?: Function, libraryId?: string,
+     *   onOpenEnvSettings?: Function }} props - the whole book to split, the library it
+     *   was opened from, and the parent's finish / environment verbs.
      * @returns {import('react').ReactElement} the dialog.
      */
     function SplitDialog(props) {
@@ -398,7 +400,7 @@ import { SPLIT_PREVIEW_WIDTH, SPLIT_THUMB_WIDTH, paintSplitThumb, splitThumbUrl 
         const observer = new IntersectionObserver(entries => {
           for (const entry of entries) {
             if (!entry.isIntersecting) continue
-            const node = entry.target
+            const node = /** @type {HTMLElement} */ (entry.target)
             if (thumbMode === 'host') {
               const page = Number(node.dataset.page)
               if (!Number.isInteger(page) || page < 1) continue
@@ -649,7 +651,7 @@ import { SPLIT_PREVIEW_WIDTH, SPLIT_THUMB_WIDTH, paintSplitThumb, splitThumbUrl 
       useEffect(() => {
         const panel = panelRef.current
         if (panel === null || typeof document === 'undefined') return undefined
-        const previous = document.activeElement
+        const previous = /** @type {HTMLElement | null} */ (document.activeElement)
         try {
           panel.focus()
         } catch {
