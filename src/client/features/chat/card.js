@@ -46,6 +46,20 @@ import { request, requestRaw } from '../../shared/api.js'
     /** Poll cadence of one absorb task. */
     const INCOME_POLL_MS = 1000
 
+    /**
+     * The budget of one `answer-card` call. The Host caps its model fallback at
+     * 45 s, so the client must outlast that cap instead of the generic 12 s.
+     */
+    const ANSWER_CARD_TIMEOUT_MS = 60 * 1000
+
+    /**
+     * The per-message answer-card memory. A generated card is UI state only:
+     * the notebook stays the durable record, and this map is what keeps
+     * 「加载卡片」 visible after the chat list re-renders or the pane unmounts.
+     * Keys are `sessionId|messageKey`; nothing is persisted.
+     */
+    const ANSWER_CARD_MEMORY = new Map()
+
     /** A trimmed string, or '' for anything else. */
     function textOf(value) {
       return typeof value === 'string' ? value.trim() : ''
@@ -282,6 +296,201 @@ import { request, requestRaw } from '../../shared/api.js'
       return 'chatIncomeNote'
     }
 
+    /* --------------------------------------- answer card button (N7b) -- */
+    // The compact 「生成卡片」 / 「加载卡片」 entry under a 答疑 answer. Its card is
+    // generated on demand by the Host and lives in `ANSWER_CARD_MEMORY` only;
+    // loading is the existing `add-block` insert and never creates a notebook,
+    // starts an absorb task or spends a token by itself.
+
+    /**
+     * The client-memory key of one message's generated card.
+     *
+     * `sessionId|messageKey` is the stable pair the chat list already has:
+     * `messageKey` is `msg:seq` for a durable row, and the session id keeps two
+     * conversations from ever sharing an entry. A missing session falls back to
+     * the message key so a unit render still finds its own card.
+     * @param {unknown} sessionId - the active conversation id.
+     * @param {unknown} messageKey - the stable message key.
+     * @returns {string} the key, or '' when both halves are missing.
+     */
+    function answerCardKey(sessionId, messageKey) {
+      const session = textOf(sessionId)
+      const message = textOf(messageKey)
+      if (message === '') return session === '' ? '' : session
+      return session === '' ? message : `${session}|${message}`
+    }
+
+    /**
+     * The next phase of the generate/load button.
+     * @param {string} phase - `idle`, `working`, `loading` or `error`.
+     * @param {string} event - `generate`, `load`, `ok`, `fail` or `retry`.
+     * @returns {'idle' | 'working' | 'loading' | 'error'} the next phase.
+     */
+    function answerCardPhaseAfter(phase, event) {
+      const current = textOf(phase)
+      const base = current === 'working' || current === 'loading' || current === 'error' ? current : 'idle'
+      const action = textOf(event)
+      if (action === 'generate') return 'working'
+      if (action === 'load') return 'loading'
+      if (action === 'ok' || action === 'retry') return 'idle'
+      if (action === 'fail') return 'error'
+      return base
+    }
+
+    /**
+     * Which button one answer shows. Pure so the visibility rules are pinned
+     * without a component:
+     *
+     *   - no fence address → hidden (there is nothing to ask the Host about);
+     *   - no generated card → generate / generating / retry;
+     *   - generated, notebook still probing → disabled 加载卡片;
+     *   - generated, address absent from the notebook → disabled 加载卡片 with
+     *     the reason in its title;
+     *   - generated, address present → 加载卡片, then 已加载.
+     * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
+     * @returns {'hidden' | 'generate' | 'generating' | 'load' | 'loading' | 'loaded' | 'no-note' | 'pending' | 'error'} the state.
+     */
+    function answerCardState(input) {
+      const record = isRecord(input) ? input : {}
+      if (textOf(record.address) === '') return 'hidden'
+      const phase = textOf(record.phase)
+      const card = isRecord(record.card) ? record.card : null
+      if (phase === 'working') return 'generating'
+      if (phase === 'loading') return 'loading'
+      if (phase === 'error') return 'error'
+      if (record.loaded === true && card !== null) return 'loaded'
+      if (card === null) return 'generate'
+      if (record.notebookReady !== true) return 'pending'
+      return record.notebookHasAddress === true ? 'load' : 'no-note'
+    }
+
+    /**
+     * The visible label, disabled flag and hover reason of one state.
+     *
+     * No locale key is added for this row: the labels are the task's short
+     * literal copy. A state that must explain itself does so in `title`
+     * (including the Host's error), never in a dialog.
+     * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
+     * @returns {{ state: string, label: string, disabled: boolean, title: string } | null} the button, or null when hidden.
+     */
+    function answerCardButton(input) {
+      const record = isRecord(input) ? input : {}
+      const state = answerCardState(record)
+      if (state === 'hidden') return null
+      const problem = textOf(record.error)
+      const base = { state, label: '', disabled: false, title: '' }
+      if (state === 'generate') {
+        return { ...base, label: '生成卡片', title: '从这条回答生成卡片' }
+      }
+      if (state === 'generating') {
+        return { ...base, label: '生成中…', disabled: true, title: '正在生成卡片' }
+      }
+      if (state === 'load') {
+        return { ...base, label: '加载卡片', title: '把卡片加载到本章笔记' }
+      }
+      if (state === 'loading') {
+        return { ...base, label: '加载中…', disabled: true, title: '正在加载卡片' }
+      }
+      if (state === 'loaded') {
+        return { ...base, label: '已加载', disabled: true, title: '已加载到本章笔记' }
+      }
+      if (state === 'pending') {
+        return { ...base, label: '加载卡片', disabled: true, title: '正在读取本章笔记' }
+      }
+      if (state === 'no-note') {
+        return { ...base, label: '加载卡片', disabled: true, title: '本章笔记还没有这个地址' }
+      }
+      return {
+        ...base,
+        label: '重试',
+        title: problem === '' ? '生成失败，点击重试' : problem,
+      }
+    }
+
+    /**
+     * What a retry click does after a failure. A ready card whose notebook
+     * already has the address retries the insert; everything else asks the Host
+     * for the card again.
+     * @param {{ card?: unknown, notebookHasAddress?: unknown }} input - the current state.
+     * @returns {'load' | 'generate'} the retry verb.
+     */
+    function answerCardRetryAction(input) {
+      const record = isRecord(input) ? input : {}
+      return isRecord(record.card) && record.notebookHasAddress === true ? 'load' : 'generate'
+    }
+
+    /**
+     * The body of one `POST /pdfdesk/answer-card` call.
+     * @param {{ book?: unknown, code?: unknown, address?: unknown, text?: unknown }} input - the answer and its address.
+     * @returns {{ book: string, code: string, address: string, text: string }} the request body.
+     */
+    function answerCardBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        book: textOf(record.book),
+        code: textOf(record.code),
+        address: textOf(record.address),
+        text: typeof record.text === 'string' ? record.text : '',
+      }
+    }
+
+    /**
+     * Ask the Host for one answer's card. A fence answer is validated locally
+     * by the Host (zero tokens); the returned card is client-memory state until
+     * 「加载卡片」 writes its qa block through the notebook route.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {string} address - the fence's P4 address.
+     * @param {string} text - the answer text (the Host reads the fence itself).
+     * @returns {Promise<{ card: object, source: string }>} the card and its source.
+     */
+    async function fetchAnswerCard(bookId, code, address, text) {
+      const body = answerCardBody({ book: bookId, code, address, text })
+      if (body.book === '' || body.code === '' || body.address === '' || body.text.trim() === '') {
+        throw new Error('missing book, code, address or answer text')
+      }
+      const payload = await request('POST', 'answer-card', body, ANSWER_CARD_TIMEOUT_MS)
+      const card = isRecord(payload) && isRecord(payload.card) ? payload.card : null
+      if (card === null) throw new Error('answer-card returned no card')
+      return { card, source: textOf(isRecord(payload) ? payload.source : '') }
+    }
+
+    /** Read one generated card from client memory (null when absent). */
+    function readAnswerCardMemory(key) {
+      const id = textOf(key)
+      if (id === '') return null
+      const entry = ANSWER_CARD_MEMORY.get(id)
+      return isRecord(entry) ? entry : null
+    }
+
+    /**
+     * Remember one generated card under its message key.
+     * @param {string} key - {@link answerCardKey}.
+     * @param {object} card - the Host-returned card.
+     * @param {string} [source] - `fence` or `model`.
+     * @returns {object | null} the stored entry, or null for bad input.
+     */
+    function rememberAnswerCard(key, card, source) {
+      const id = textOf(key)
+      if (id === '' || !isRecord(card)) return null
+      const entry = { card, source: textOf(source), loaded: false }
+      ANSWER_CARD_MEMORY.set(id, entry)
+      return entry
+    }
+
+    /**
+     * Mark one remembered card as inserted into the chapter notebook.
+     * @param {string} key - {@link answerCardKey}.
+     * @returns {boolean} true when an entry existed.
+     */
+    function markAnswerCardLoaded(key) {
+      const id = textOf(key)
+      const entry = id === '' ? null : readAnswerCardMemory(id)
+      if (entry === null) return false
+      ANSWER_CARD_MEMORY.set(id, { ...entry, loaded: true })
+      return true
+    }
+
     /** The query string of one chapter's notebook read. */
     function notebookQuery(bookId, code) {
       return `book=${encodeURIComponent(textOf(bookId))}&code=${encodeURIComponent(textOf(code))}`
@@ -463,20 +672,31 @@ export {
   CARD_FENCE_TAG,
   INCOME_PHASES,
   INCOME_POLL_MS,
+  ANSWER_CARD_TIMEOUT_MS,
   absorbBody,
   absorbErrorText,
   absorbTaskState,
   addBlockBody,
   addNotebookBlock,
+  answerCardBody,
+  answerCardButton,
+  answerCardKey,
+  answerCardPhaseAfter,
+  answerCardRetryAction,
+  answerCardState,
   cardHasAddress,
   cardTokenEstimate,
   extractCard,
+  fetchAnswerCard,
   fetchNotebook,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookQuery,
+  readAnswerCardMemory,
+  rememberAnswerCard,
   qaCardOf,
   readAbsorbTask,
   startAbsorbTask,

@@ -43,16 +43,24 @@ import {
   absorbErrorText,
   absorbTaskState,
   addNotebookBlock,
+  answerCardButton,
+  answerCardKey,
+  answerCardPhaseAfter,
+  answerCardRetryAction,
   cardHasAddress,
   cardTokenEstimate,
   extractCard,
+  fetchAnswerCard,
   fetchNotebook,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  markAnswerCardLoaded,
   nextAbsorbDelay,
   qaCardOf,
   readAbsorbTask,
+  readAnswerCardMemory,
+  rememberAnswerCard,
   startAbsorbTask,
   stripCardFence,
 } from './card.js'
@@ -1070,6 +1078,11 @@ import {
     }
     const INCOME_ASK_STYLE = { ...MUTED_STYLE, lineHeight: 1.5, overflowWrap: 'anywhere' }
     const INCOME_ACTIONS_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }
+    // N7b: the icon is a small card sheet; the button keeps the 13px icon and
+    // 4px label gap of the composer chips. No new colour or size register.
+    const ANSWER_CARD_ICON = 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5'
+    const ANSWER_CARD_WRAP_STYLE = { display: 'inline-flex', alignItems: 'center' }
+    const ANSWER_CARD_BUTTON_STYLE = { display: 'inline-flex', alignItems: 'center', gap: '4px' }
 
     /**
      * The income row of one answer.
@@ -1233,6 +1246,138 @@ import {
             disabled,
             onClick: () => { void begin() },
           }, label),
+          problem))
+    }
+
+    /**
+     * The compact card entry under one 答疑 answer (N7b).
+     *
+     * The fence address is the only address source: an answer without a usable
+     * card fence shows nothing (no page-number guessing). 「生成卡片」 asks the
+     * Host to validate/rebuild the fence card; 「加载卡片」 inserts its qa block
+     * through the same `add-block` route the income row uses, and only when the
+     * chapter notebook already contains that address. It never creates a
+     * notebook and never starts the paid absorb task.
+     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the chapter and its notebook.
+     * @returns {import('react').ReactElement | null} the row, or null when there is no card address.
+     */
+    function ChatAnswerCard(props) {
+      const sourceCard = props.card !== null && props.card !== undefined && typeof props.card === 'object'
+        ? props.card
+        : null
+      const sourceQa = qaCardOf(sourceCard)
+      const address = sourceQa === null ? '' : sourceQa.address
+      const text = typeof props.text === 'string' ? props.text : ''
+      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+      const code = typeof props.code === 'string' ? props.code : ''
+      const memoryKey = answerCardKey(props.conversationId, props.messageKey)
+      const remembered = readAnswerCardMemory(memoryKey)
+      const [card, setCard] = useState(remembered === null ? null : remembered.card)
+      const [loaded, setLoaded] = useState(remembered !== null && remembered.loaded === true)
+      const [phase, setPhase] = useState('idle')
+      const [error, setError] = useState('')
+      const alive = useRef(true)
+      const busy = useRef(false)
+
+      useEffect(() => {
+        alive.current = true
+        return () => { alive.current = false }
+      }, [])
+
+      const notebookReady = props.notebook !== null && props.notebook !== undefined
+        && typeof props.notebook === 'object'
+      const notebookHasAddress = cardHasAddress(props.notebook, address)
+      const button = answerCardButton({
+        address,
+        card,
+        phase,
+        loaded,
+        notebookReady,
+        notebookHasAddress,
+        error,
+      })
+      if (button === null) return null
+
+      const refresh = payload => {
+        if (typeof props.onRefresh === 'function') props.onRefresh(payload)
+      }
+
+      /** Insert the generated card's qa block into the notebook that already has the address. */
+      const load = async () => {
+        const qa = qaCardOf(card)
+        if (busy.current || qa === null || address === '' || bookId === '' || code === '' || notebookHasAddress !== true) return
+        busy.current = true
+        setError('')
+        setPhase(answerCardPhaseAfter(phase, 'load'))
+        try {
+          const stored = await addNotebookBlock(bookId, code, address, qa.block)
+          markAnswerCardLoaded(memoryKey)
+          if (!alive.current) return
+          setLoaded(true)
+          setPhase(answerCardPhaseAfter('loading', 'ok'))
+          refresh(stored)
+        } catch (reason) {
+          if (!alive.current) return
+          setError(errorTextOf(reason))
+          setPhase(answerCardPhaseAfter('loading', 'fail'))
+        } finally {
+          busy.current = false
+        }
+      }
+
+      /** Ask the Host for the fence card; the answer text still carries the fence. */
+      const generate = async () => {
+        if (busy.current || sourceQa === null || bookId === '' || code === '') return
+        busy.current = true
+        setError('')
+        setPhase(answerCardPhaseAfter(phase, 'generate'))
+        try {
+          const result = await fetchAnswerCard(bookId, code, address, text)
+          rememberAnswerCard(memoryKey, result.card, result.source)
+          if (!alive.current) return
+          setCard(result.card)
+          setPhase(answerCardPhaseAfter('working', 'ok'))
+        } catch (reason) {
+          if (!alive.current) return
+          setError(errorTextOf(reason))
+          setPhase(answerCardPhaseAfter('working', 'fail'))
+        } finally {
+          busy.current = false
+        }
+      }
+
+      /** One click: generate, load, or retry whichever half failed. */
+      const act = () => {
+        if (button.disabled) return
+        if (button.state === 'error') {
+          if (answerCardRetryAction({ card, notebookHasAddress }) === 'load') void load()
+          else void generate()
+          return
+        }
+        if (button.state === 'load') {
+          void load()
+          return
+        }
+        if (button.state === 'generate') void generate()
+      }
+
+      const problem = button.state === 'error' && error !== ''
+        ? h('span', { style: ERROR_STYLE, role: 'status' }, error)
+        : null
+      return h('div', { className: 'md-chat-answer-card', 'data-card': button.state, style: INCOME_ROW_STYLE },
+        h('div', { style: INCOME_ACTIONS_STYLE },
+          h('span', { title: button.title, style: ANSWER_CARD_WRAP_STYLE },
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost',
+              style: ANSWER_CARD_BUTTON_STYLE,
+              title: button.title,
+              'aria-label': button.label,
+              disabled: button.disabled,
+              onClick: act,
+            },
+              annotIcon(ANSWER_CARD_ICON, 13),
+              h('span', null, button.label))),
           problem))
     }
 
@@ -2253,6 +2398,22 @@ import {
           ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
           : view.messages.map(message => {
             const card = answerCards.get(String(message.key)) ?? null
+            // N7b: the QA slot's compact generate/load entry. It sits before the
+            // existing income row and is absent when this answer has no usable
+            // card fence (no address, no page-number guessing).
+            const cardRow = activeSlot === 'qa' && card !== null
+              ? h(ChatAnswerCard, {
+                key: `answer-card:${answerCardKey(effectiveId, message.key)}`,
+                conversationId: effectiveId,
+                messageKey: String(message.key),
+                text: message.text,
+                card,
+                notebook,
+                bookId: chatChapter.bookId,
+                code: chatChapter.code,
+                onRefresh: refreshNotebook,
+              })
+              : null
             return h('li', {
               key: message.key,
               'data-role': message.role,
@@ -2267,6 +2428,7 @@ import {
                 onOpenFile: openChatProduct,
                 openLabel: format('artifactOpen'),
               }),
+              cardRow,
               card === null || notebook === null
                 ? null
                 : h(ChatIncome, {
@@ -2539,5 +2701,6 @@ export {
   ChatMessageBody,
   ChatPendingBubble,
   ChatIncome,
+  ChatAnswerCard,
   ChatPane,
 }

@@ -3133,6 +3133,7 @@
     "ai-session",
     "annotations",
     "annotations-bulk",
+    "answer-card",
     "artifact",
     "artifact-counts",
     "artifact-ref",

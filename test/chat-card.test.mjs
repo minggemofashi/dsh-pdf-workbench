@@ -16,7 +16,9 @@
  *   5. absorb polling stops on done/failed;
  *   6. locale pairs and the `qaContract` fence instruction;
  *   7. the pane wiring (fence stripped, row mounted, no storage);
- *   8. SSR: the fence never reaches the bubble and the row's visibility rules.
+ *   8. SSR: the fence never reaches the bubble and the row's visibility rules;
+ *   9. N7b: the compact generate/load row, its client-memory key and the
+ *      answer-card transport (no DOM).
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-card
@@ -29,21 +31,31 @@ import {
   absorbTaskState,
   addBlockBody,
   addNotebookBlock,
+  answerCardBody,
+  answerCardButton,
+  answerCardKey,
+  answerCardPhaseAfter,
+  answerCardRetryAction,
+  answerCardState,
   cardHasAddress,
   cardTokenEstimate,
   extractCard,
+  fetchAnswerCard,
   fetchNotebook,
   incomeLabelKey,
   incomePhaseAfter,
   incomeState,
+  markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookQuery,
   qaCardOf,
   readAbsorbTask,
+  readAnswerCardMemory,
+  rememberAnswerCard,
   startAbsorbTask,
   stripCardFence,
 } from '../src/client/features/chat/card.js'
-import { ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
+import { ChatAnswerCard, ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
 import { en, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -194,6 +206,79 @@ ok('the idle and error labels are the button verb', incomeLabelKey('idle') === '
 ok('the working and done labels have their own keys', incomeLabelKey('working') === 'chatIncomeWorking'
   && incomeLabelKey('done') === 'chatIncomeDone')
 
+/* ------------------------------------------------------ answer-card row -- */
+ok('the memory key is session|message', answerCardKey('session-1', 'msg:2') === 'session-1|msg:2',
+  answerCardKey('session-1', 'msg:2'))
+ok('a missing session falls back to the message key', answerCardKey('', 'msg:2') === 'msg:2')
+ok('an empty key stays empty', answerCardKey(null, null) === '' && answerCardKey('', '') === '')
+ok('a fence without an address hides the row', answerCardState({ address: '', card: CARD }) === 'hidden')
+ok('an address without a generated card offers generate',
+  answerCardState({ address: 's-1.1' }) === 'generate')
+ok('a generating row wins over the card state',
+  answerCardState({ address: 's-1.1', phase: 'working' }) === 'generating')
+ok('a loading row wins over the card state',
+  answerCardState({ address: 's-1.1', card: CARD, phase: 'loading' }) === 'loading')
+ok('a failed row offers retry even with a card',
+  answerCardState({ address: 's-1.1', card: CARD, phase: 'error' }) === 'error')
+ok('a generated card waits while the notebook probe is pending',
+  answerCardState({ address: 's-1.1', card: CARD, notebookReady: false }) === 'pending')
+ok('a generated card in an existing address offers load',
+  answerCardState({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: true }) === 'load')
+ok('a generated card missing from the notebook is explained, not loaded',
+  answerCardState({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false }) === 'no-note')
+ok('an already loaded card stays loaded',
+  answerCardState({ address: 's-1.1', card: CARD, loaded: true, notebookReady: true, notebookHasAddress: true }) === 'loaded')
+
+ok('the generate verb becomes generating', answerCardPhaseAfter('idle', 'generate') === 'working')
+ok('the load verb becomes loading', answerCardPhaseAfter('idle', 'load') === 'loading')
+ok('success returns to idle', answerCardPhaseAfter('working', 'ok') === 'idle')
+ok('a failure ends in error', answerCardPhaseAfter('loading', 'fail') === 'error')
+ok('retry returns to idle', answerCardPhaseAfter('error', 'retry') === 'idle')
+ok('an unknown event keeps the phase', answerCardPhaseAfter('loading', 'mystery') === 'loading')
+ok('a retry loads when the notebook already has the address',
+  answerCardRetryAction({ card: CARD, notebookHasAddress: true }) === 'load')
+ok('a retry generates when there is no load target',
+  answerCardRetryAction({ card: null, notebookHasAddress: true }) === 'generate')
+
+const generateButton = answerCardButton({ address: 's-1.1' })
+ok('the generate button is short and enabled',
+  generateButton.label === '生成卡片' && generateButton.disabled === false, generateButton)
+const generatingButton = answerCardButton({ address: 's-1.1', phase: 'working' })
+ok('the generating button says 生成中… and is disabled',
+  generatingButton.label === '生成中…' && generatingButton.disabled === true, generatingButton)
+const loadButton = answerCardButton({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: true })
+ok('the load button is 加载卡片', loadButton.label === '加载卡片' && loadButton.disabled === false, loadButton)
+const noNoteButton = answerCardButton({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false })
+ok('the no-note button is disabled and its title explains why',
+  noNoteButton.label === '加载卡片' && noNoteButton.disabled === true
+  && noNoteButton.title.includes('地址'), noNoteButton)
+const errorButton = answerCardButton({ address: 's-1.1', phase: 'error', error: '模型调用失败' })
+ok('the error button offers 重试 and carries the Host message',
+  errorButton.label === '重试' && errorButton.disabled === false
+  && errorButton.title === '模型调用失败', errorButton)
+ok('a hidden answer has no button', answerCardButton({ address: '' }) === null)
+
+const MEMORY_KEY = 'memory-test|msg:1'
+const remembered = rememberAnswerCard(MEMORY_KEY, CARD, 'fence')
+ok('a generated card is remembered by key',
+  remembered !== null && readAnswerCardMemory(MEMORY_KEY)?.card.address === 's-1.1')
+ok('another key sees no card', readAnswerCardMemory('memory-test|msg:2') === null)
+ok('bad memory input writes nothing',
+  rememberAnswerCard('', CARD) === null && rememberAnswerCard(MEMORY_KEY, null) === null)
+ok('marking loaded flips only that entry',
+  markAnswerCardLoaded(MEMORY_KEY) === true
+  && readAnswerCardMemory(MEMORY_KEY)?.loaded === true
+  && readAnswerCardMemory('memory-test|msg:2') === null)
+ok('marking a missing entry is a no-op', markAnswerCardLoaded('memory-test|msg:9') === false)
+
+/* ------------------------------------------------- answer-card bodies -- */
+const answerBody = answerCardBody({ book: 'book-1', code: 'c01', address: 's-1.1', text: FENCE })
+ok('the answer-card body carries book/code/address/text',
+  answerBody.book === 'book-1' && answerBody.code === 'c01'
+  && answerBody.address === 's-1.1' && answerBody.text === FENCE, answerBody)
+ok('a garbage answer-card body keeps the agreed shape',
+  answerCardBody(null).book === '' && answerCardBody(null).text === '', answerCardBody(null))
+
 /* -------------------------------------------------------------- bodies -- */
 ok('the notebook query encodes book and code',
   notebookQuery('a b', 'c01') === 'book=a%20b&code=c01', notebookQuery('a b', 'c01'))
@@ -277,6 +362,65 @@ try {
   globalThis.fetch = originalFetch
 }
 
+/* ------------------------------------------------- answer-card transport -- */
+const answerCalls = []
+const originalAnswerFetch = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  answerCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
+  return reply({ ok: true, card: CARD, source: 'fence' })
+}
+try {
+  const result = await fetchAnswerCard('book-1', 'c01', 's-1.1', FENCE)
+  const call = answerCalls[0]
+  ok('fetchAnswerCard POSTs the answer-card route',
+    call?.method === 'POST' && call?.url === 'pdfdesk/answer-card', call)
+  ok('the answer-card body carries the fence text and its address',
+    call?.body.book === 'book-1' && call?.body.code === 'c01'
+    && call?.body.address === 's-1.1' && call?.body.text === FENCE, call?.body)
+  ok('fetchAnswerCard returns the Host card and source',
+    result.card.address === 's-1.1' && result.source === 'fence', result)
+
+  globalThis.fetch = async (url, init) => {
+    answerCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
+    return reply({ ok: false, error: { code: 'bad-card', message: '卡片围栏里的 JSON 不合法' } }, { ok: false, status: 422 })
+  }
+  let answerFailure = null
+  try {
+    await fetchAnswerCard('book-1', 'c01', 's-1.1', FENCE)
+  } catch (reason) {
+    answerFailure = reason
+  }
+  ok('a 422 answer-card failure throws the Host code',
+    answerFailure !== null && answerFailure.code === 'bad-card', answerFailure)
+  ok('a 422 answer-card failure keeps the Host message',
+    answerFailure !== null && answerFailure.message.includes('JSON'), answerFailure)
+
+  globalThis.fetch = async (url, init) => {
+    answerCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
+    return reply({ ok: true, source: 'fence' })
+  }
+  let missingCard = null
+  try {
+    await fetchAnswerCard('book-1', 'c01', 's-1.1', FENCE)
+  } catch (reason) {
+    missingCard = reason
+  }
+  ok('an ok answer-card response without a card is a failure',
+    missingCard !== null && missingCard.message.includes('no card'), missingCard)
+
+  const beforeBlank = answerCalls.length
+  let blankFailure = null
+  try {
+    await fetchAnswerCard('', 'c01', '', '')
+  } catch (reason) {
+    blankFailure = reason
+  }
+  ok('a blank answer-card request is refused before the network',
+    blankFailure !== null && answerCalls.length === beforeBlank, blankFailure)
+} finally {
+  globalThis.fetch = originalAnswerFetch
+}
+
 /* -------------------------------------------------------------- polling -- */
 ok('a running absorb task polls every second', nextAbsorbDelay({ state: 'running' }) === 1000)
 ok('a waiting absorb task polls every second', nextAbsorbDelay({ state: 'waiting' }) === 1000)
@@ -349,6 +493,15 @@ ok('a done row is disabled and an error row offers retry',
 ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))
 ok('the pane does not open or create a native session',
   !/openHostSession\s*\(/u.test(paneText) && !/createSessionId|ensureSharedBranch|writeSessionRecord/u.test(paneText))
+ok('the card row is QA-only and needs a parsed fence card',
+  /activeSlot === 'qa' && card !== null/u.test(paneText))
+ok('the card row is mounted before the income row',
+  /\n\s+cardRow,\s*\n\s+card === null \|\| notebook === null/u.test(paneText)
+  && paneText.indexOf('cardRow,') < paneText.indexOf('h(ChatIncome'))
+ok('the card row receives the stable message key and the chapter',
+  /h\(ChatAnswerCard, \{[\s\S]{0,260}conversationId: effectiveId,[\s\S]{0,80}messageKey: String\(message\.key\),[\s\S]{0,80}text: message\.text,[\s\S]{0,80}card,[\s\S]{0,80}notebook,[\s\S]{0,80}bookId: chatChapter\.bookId,[\s\S]{0,80}code: chatChapter\.code,/u.test(paneText))
+ok('the card row never starts the paid absorb task',
+  !/h\(ChatAnswerCard,[\s\S]{0,700}startAbsorbTask/u.test(paneText))
 
 /* ------------------------------------------------------------------ SSR -- */
 let renderToStaticMarkup = null
@@ -409,6 +562,73 @@ if (renderToStaticMarkup !== null) {
     notebook: null,
   }))
   ok('while the notebook probe is pending the row stays hidden', pendingProbe === '', pendingProbe)
+
+  const generateRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:1',
+    text: FENCE,
+    card: CARD,
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('the answer-card row offers 生成卡片 before generation',
+    generateRow.includes('data-card="generate"') && generateRow.includes('生成卡片')
+    && !/<button[^>]*disabled=""[^>]*生成卡片/u.test(generateRow), generateRow)
+  const noFenceRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:no-fence',
+    text: '只有答案。',
+    card: null,
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('an answer without a fence renders no card row', noFenceRow === '', noFenceRow)
+
+  rememberAnswerCard('ssr|msg:2', CARD, 'fence')
+  const loadRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:2',
+    text: FENCE,
+    card: CARD,
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a generated card whose address is in the notebook offers 加载卡片',
+    loadRow.includes('data-card="load"') && loadRow.includes('加载卡片')
+    && !/<button[^>]*disabled=""[^>]*加载卡片/u.test(loadRow), loadRow)
+
+  rememberAnswerCard('ssr|msg:3', CARD, 'fence')
+  markAnswerCardLoaded('ssr|msg:3')
+  const loadedRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:3',
+    text: FENCE,
+    card: CARD,
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a loaded card says 已加载 and is disabled',
+    loadedRow.includes('data-card="loaded"') && loadedRow.includes('已加载')
+    && /<button[^>]*disabled=""[^>]*>[\s\S]*已加载/u.test(loadedRow), loadedRow)
+
+  rememberAnswerCard('ssr|msg:4', CARD, 'fence')
+  const noNoteRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:4',
+    text: FENCE,
+    card: CARD,
+    notebook: { cards: [] },
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a generated card missing from the notebook is a disabled 加载卡片',
+    noNoteRow.includes('data-card="no-note"') && noNoteRow.includes('加载卡片')
+    && /<button[^>]*disabled=""[^>]*>[\s\S]*加载卡片/u.test(noNoteRow)
+    && noNoteRow.includes('本章笔记还没有这个地址'), noNoteRow)
 }
 
 console.log(`\n${checks} checks`)

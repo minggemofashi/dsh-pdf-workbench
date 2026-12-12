@@ -3481,6 +3481,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：笔记可以按节生成（只消耗该节的文本），全章生成仍可选。
 
+## T-20261212-110 · 聊天生成/加载卡片按钮（N7b-2）
+
+- 用户可感知：答疑回答下出现「生成卡片」→「生成中…」→「加载卡片」→「加载中…」→「已加载」；仅在回答自带 `pdfdesk-card` 围栏时出现（无围栏 v1 隐藏，Host 的无围栏短调用路径暂未接）；「加载卡片」仅在本章笔记已有该地址时可用，不自动建笔记、不走付费吸收；失败可重试。
+- 入口：`src/client/features/chat/pane.js`（`ChatAnswerCard`，仅答疑/有围栏的助手消息）；`src/client/features/chat/card.js`（`cardHasAddress` 纯函数、按 `sessionId|msg:seq` 的内存 Map、`POST answer-card`、复用 `addNotebookBlock` 的 add-block）；`test/chat-card.test.mjs` 180。
+- 原因：N7b-2——卡片按人筛选、按需生成/加载；有围栏本地 0 token，不必等模型。
+- 契约：客户端新增对 `/pdfdesk/answer-card` 的调用（arch `clientEndpoints` +1 → `endpoints=100`）；无新路由/存储键/locale；`client.js` 重建 **2,195,244 B**（2143.8 KB）。
+- 验证：`chat-card` 180、`chat-pane` 310、`chat-chrome` 59、`hook-bindings` 33、`panes-render`、`client-modules`；`client-build` 16/16；T1/T2 tsc **0**；arch `routes=121`、`endpoints=100`、其余零 diff；`check-routes` 32/36。
+- 风险：按钮文案为内联中文（未新增 locale 键，英文界面暂显示中文）；无围栏回答不显示按钮；笔记探针未回时按钮禁用；重复点击加载可能重复 add-block。
+- 回退：单 commit `git revert`（含 snapshot/client.js）。
+- **CHANGELOG 草稿**：答疑回答下可以按需生成卡片，并在本章笔记已有该地址时一键加载。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
