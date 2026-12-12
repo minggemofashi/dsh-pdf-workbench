@@ -40,6 +40,7 @@ import { createNoticeLogRoutes } from './routes/notices.js'
 import { createOcrRoutes } from './routes/ocr.js'
 import { createPdfRoutes, createVendorRoute } from './routes/pdf.js'
 import { createQuestionRoutes } from './routes/questions.js'
+import { createRevealRoutes } from './routes/reveal.js'
 import { createRouteTable } from './routes/router.js'
 import { createSessionRoutes } from './routes/sessions.js'
 import { createStorageRoutes } from './routes/storage.js'
@@ -64,6 +65,7 @@ export function createHandler(config, options = {}) {
   router.add(createSessionRoutes(context))
   router.add(createAddonRoutes(context))
   router.add(createStorageRoutes(context))
+  router.add(createRevealRoutes(context))
   router.add(createDuplicateRoutes(context))
   router.add(createEnvironmentRoutes(context))
   router.add(createBootstrapRoutes(context))

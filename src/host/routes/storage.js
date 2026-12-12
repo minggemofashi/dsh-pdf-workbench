@@ -12,7 +12,7 @@ import { basename, dirname, join } from 'node:path'
 
 import { createBackup, importBackup, readBackup } from '../backup.js'
 import { PLUGIN_VERSION } from '../config.js'
-import { isExportName, listExports, listJobs, revealDirectory, revealInFileManager, startExportJob } from '../exports.js'
+import { isExportName, listExports, listJobs, startExportJob } from '../exports.js'
 import { fail, isSameOrigin, sendBytes, sendJson } from '../http.js'
 import { listImportSnapshots, restoreImportSnapshot } from '../import-snapshots.js'
 import { exportLibrary, exportPdfPack } from '../library-export.js'
@@ -25,7 +25,7 @@ import { backupSummary } from './shared.js'
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createStorageRoutes(context) {
-  const { config, options, libraries, activeLibrary, requireLibrary, mutationBody, invalidateCatalog } = context
+  const { config, libraries, activeLibrary, requireLibrary, mutationBody, invalidateCatalog } = context
 
   return [
     {
@@ -188,37 +188,6 @@ export function createStorageRoutes(context) {
         return
       },
     },
-    {
-      path: `${PREFIX}/reveal`,
-      async handler(request, response, url) {
-        if (request.method !== 'POST') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
-          return
-        }
-        const body = await mutationBody(request, response)
-        if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const name = typeof record.name === 'string' ? record.name : ''
-        if (!isExportName(name)) {
-          fail(response, 400, 'invalid-name', '不是插件的打包文件')
-          return
-        }
-        const file = join(config.dataDir, 'backup', name)
-        const info = await stat(file).catch(() => null)
-        if (info === null || !info.isFile()) {
-          fail(response, 404, 'missing-file', '找不到这个文件')
-          return
-        }
-        try {
-          const reveal = typeof options.revealFile === 'function' ? options.revealFile : revealInFileManager
-          reveal(file)
-          sendJson(response, 200, { ok: true })
-        } catch (error) {
-          fail(response, 500, 'reveal-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
       // Settings → 数据 shows where the space went. Reading is always safe and
       // costs nothing at startup: the panel asks when it opens (DEC-0014 §4).
     {
@@ -298,42 +267,6 @@ export function createStorageRoutes(context) {
           sendJson(response, 200, { ok: true })
         } catch (error) {
           fail(response, 500, 'export-delete-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // Opens one library's folder in the OS file manager. The card already
-      // shows the path; this saves the user from copying it into Explorer.
-    {
-      path: `${PREFIX}/library/reveal`,
-      async handler(request, response, url) {
-        if (request.method !== 'POST') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
-          return
-        }
-        if (!isSameOrigin(request)) {
-          fail(response, 403, 'cross-origin', '拒绝跨站写入')
-          return
-        }
-        const body = await mutationBody(request, response)
-        if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const wanted = typeof record.library === 'string' ? record.library : ''
-        const library = await requireLibrary(response)
-        if (library === null) return
-        let target = library
-        if (wanted !== '' && libraries !== undefined) {
-          const listed = await libraries.list().catch(() => ({ items: [] }))
-          const found = (Array.isArray(listed.items) ? listed.items : [])
-            .find(item => item !== null && typeof item === 'object' && item.id === wanted)
-          if (found !== undefined && typeof found.libraryDir === 'string' && found.libraryDir !== '') target = found
-        }
-        try {
-          const reveal = typeof options.revealDirectory === 'function' ? options.revealDirectory : revealDirectory
-          reveal(target.libraryDir)
-          sendJson(response, 200, { ok: true, path: target.libraryDir })
-        } catch (error) {
-          fail(response, 500, 'reveal-failed', String(error && error.message ? error.message : error))
         }
         return
       },
