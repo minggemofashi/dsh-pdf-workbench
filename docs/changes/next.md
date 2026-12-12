@@ -3761,6 +3761,17 @@
 - 风险：runtime 若给 user 消息加料/改行，精确文本隐藏会失效（已加不可见标记作第二道保险）；聊天未挂载时事件无人接（不会自动开聊天）；跨章只 warn；前缀/会话创建失败时请求停在队列直到切章；旧习题会话没有新契约段（需新建会话）；围栏缺失只记日志。
 - 回退：单 commit `git revert`（含 client.js）。
 
+## T-20261213-12 · 适配 DSH 0.3.0-rc.1：fork 带 `parentSource`
+
+- 用户可感知：升级到 DSH 0.3.0-rc.1 后，「新建答疑 / 习题 / 导读会话」（从本章共享前缀 fork 出来的分支）仍能正常创建；不再依赖后端把「重放事件的空会话」当成 fork 的兜底。
+- 入口：`src/host/base-session.js`（`ensureBranchSession` 的 seeded 分支调用 `agents.create` 时补 `parentSource: { sessionId: manifest.base.id, endSeq: prefix.length }`）；新增 `test/fork-parent-source.test.mjs`（7 断言：fork 带父来源、endSeq=继承前缀长度、seed 条数一致、fresh 分支不带 parentSource）。
+- 原因：DSH `v0.2.2-rc.3` 起的升级指南 *Fork creation takes a parent source*：fork 必须在 `seed` 之外给出 `parentSource: { sessionId, endSeq }`，前 `endSeq` 条 seed 事件必须是父会话已存储事件；0.3.0-rc.1 沿用该契约。已核对运行版本：`@deepseek-ai/dsh` **0.3.0-rc.1**（`DSH_INSTALL_DIR/package.json`），插件行 `include:pdfdesk` 为 `enabled/active`。
+- 契约：无路由/存储键/locale/schema 变化；`parentSource` 是 `agents.create` 的 additive 入参；arch 零 diff。
+- 验证：`node --check` 0；`fork-parent-source` 7/7；`chapter-prefix` 60/60；全套 **133/133**（36.2 s）。
+- 风险：只覆盖 seeded fork（fresh/scan 分支无 seed，不需要 parentSource）；未在真机上点一次「新建会话」验证（需要 UI 操作），建议重启后顺手点一次。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：适配 DSH 0.3，本章会话分支（答疑/习题/导读）在升级后仍可正常新建。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

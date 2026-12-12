@@ -880,6 +880,11 @@ export async function ensureBranchSession(options) {
     sessionId,
     seed: prefix,
     inheritedEventCount: prefix.length,
+    // DSH 0.2.2-rc.3+: a fork names the shared parent prefix beside the seed.
+    // `endSeq` is that prefix length (the first N stored events of the base),
+    // which is exactly what `prefix` holds here. Without it the JSONL/SQLite
+    // back ends cannot tell a fork from a fresh session with replayed events.
+    parentSource: { sessionId: manifest.base.id, endSeq: prefix.length },
     meta: {
       cwd: options.cwd,
       isSeeded: true,
