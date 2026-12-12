@@ -3523,6 +3523,17 @@
 - 风险：`color-mix` 需 Chromium 111+（DSH 自带满足，不支持时退化为透明=改前）；storage 写失败静默（草稿只活到本次会话）；不做跨窗口实时同步（重挂载时读一次）；发送失败时草稿保留（不清空）。
 - 回退：单 commit `git revert`（含 client.js）。
 
+## T-20261212-114 · Host：解题意图分类端点 `/pdfdesk/intent`
+
+- 用户可感知：本片只提供端点（聊天里的「这是答疑会话，你确定要我解题吗」守卫下一片接）。每次答疑发送前一次 **20s 上限**的极短分类，不写任何会话/笔记/历史，也不 fork 会话。
+- 入口：新增 `src/host/intent.js`（`INTENT_TEXT_MAX_BYTES` / `INTENT_TIMEOUT_MS` / `intentPrompt` / `parseIntentReply` / `classifyIntent`，短调用照抄 answer-card）；`src/host/routes/notes.js` 注册 `POST /pdfdesk/intent`；`test/intent.test.mjs`（54）、`test/routes-notes.test.mjs`（+4 → 47）。
+- 原因：boss 2026-12-12 22:1x 拍板——答疑里识别「要求解题」用一次极短模型判断（不用本地关键词），随后给「是的，我要你解答习题 / 切到习题会话」两个按钮。
+- 契约：新增路由属冻结契约变更（已 `arch-snapshot --write`：routes **121→122**，endpoints 100、prefix 2、zh/en 1466、localStorage 50 不变）。请求 `{text}`（trim 后空 400 `bad-request`，>4KB 413 `too-long`）；成功 200 `{ok:true,kind:'exercise'|'other'}`；模型失败/超时/空输出 502 `intent-model-failed`；无服务/无模型 503 `no-service`；错误体统一 `fail()` 的 `{ok:false,error:{code,message}}`。不写 sessions.json / notebook / 任务表 / 日志；无书库时 409 `no-library`（聊天必带章节，不触发）。
+- 验证：`node --check` 2/2；`intent` **54/54**；`routes-notes` **47/47**；`answer-card` 70/70；arch 零 diff（`122/2/1466/1466/50/100`）；`check-routes` 32/36。
+- 风险：每次发送多一次最长 20s 的短调用（客户端 fail-open，超时照常发）；带「题」的概念句可能被判 exercise（用户点「是的」即可继续）；成本约一次很短会话（≤4KB 输入、无历史、无工具）。
+- 回退：单 commit `git revert`（含 snapshot）。
+- **CHANGELOG 草稿**：聊天会先判断一条消息是不是在要求解题，再决定提醒你切到习题会话。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

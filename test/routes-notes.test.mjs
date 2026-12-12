@@ -1,5 +1,5 @@
 /**
- * S0 route freeze: the sixteen `/pdfdesk/*` endpoints owned by
+ * S0 route freeze: the seventeen `/pdfdesk/*` endpoints owned by
  * `src/host/routes/notes.js`, exercised through the real `createHandler`
  * boundary.
  *
@@ -133,6 +133,8 @@ try {
 
   /** Guide branches the reset action archived. */
   const archivedBranches = []
+  /** The one short session `/pdfdesk/intent` created, for the fake log to answer. */
+  let intentSessionId = ''
   /** The handler under test, or null when construction failed. */
   let handler = null
   /** Why construction failed, for the assertion above it. */
@@ -150,8 +152,31 @@ try {
         // The N7e body passthrough reaches `startNoteTask`, whose preflight
         // needs the session services the route checks for. No agent ever starts
         // in these checks: the requests stop at a scope/section refusal.
-        agents: { get: () => null },
-        query: { readSession: async () => ({ sessionId: '', events: [] }) },
+        // `/pdfdesk/intent` is the one route that starts a short turn here, and
+        // it reads its one-line answer back from the fake log below.
+        agents: {
+          get: () => null,
+          async create(createOptions) {
+            intentSessionId = createOptions.sessionId
+            return {
+              agent: { followup() {}, whenIdle: async () => {}, cancel() {} },
+              async dispose() {},
+            }
+          },
+        },
+        query: {
+          readSession: async sessionId => ({
+            sessionId,
+            events: sessionId !== '' && sessionId === intentSessionId
+              ? [{
+                type: 'assistant/message',
+                seq: 1,
+                time: 1,
+                data: { message: { content: [{ type: 'text', text: '{"kind":"exercise"}' }] } },
+              }]
+              : [],
+          }),
+        },
         agentOptions: () => ({ provider: 'fake', model: 'fake-model' }),
       }),
     })
@@ -211,6 +236,7 @@ try {
       ['GET', '/pdfdesk/note-preview'],
       ['POST', '/pdfdesk/note-html'],
       ['GET', '/pdfdesk/answer-card'],
+      ['GET', '/pdfdesk/intent'],
     ]
     for (const [method, path] of wrongMethods) {
       const answer = await call(method, path)
@@ -377,6 +403,23 @@ try {
     })
     ok('note-task forwards scope/section: a section start with no index is a 409 no-sections',
       noIndexSection.status === 409 && noIndexSection.json?.error?.code === 'no-sections', noIndexSection.json)
+
+    // ------------------------------------------------ the intent judgement --
+    // `/pdfdesk/intent` answers `{ ok, kind }` for a question the client will
+    // send anyway; its refusals keep the repository's `{ ok:false, error:{ code,
+    // message } }` envelope, so the client can log the code and fail-open.
+    const intentEmpty = await call('POST', '/pdfdesk/intent', { text: '   ' })
+    ok('POST /pdfdesk/intent with an empty text is a 400 bad-request',
+      intentEmpty.status === 400 && intentEmpty.json?.ok === false
+      && intentEmpty.json?.error?.code === 'bad-request', intentEmpty.json)
+    const intentLong = await call('POST', '/pdfdesk/intent', { text: 'a'.repeat(4097) })
+    ok('POST /pdfdesk/intent over 4096 bytes is a 413 too-long',
+      intentLong.status === 413 && intentLong.json?.ok === false
+      && intentLong.json?.error?.code === 'too-long', intentLong.json)
+    const intent = await call('POST', '/pdfdesk/intent', { text: '1.1 节第 3 题怎么证明？' })
+    ok('POST /pdfdesk/intent answers 200 with exactly { ok, kind }',
+      intent.status === 200 && intent.json?.ok === true && intent.json?.kind === 'exercise'
+      && JSON.stringify(Object.keys(intent.json ?? {})) === '["ok","kind"]', intent.json)
 
     // ------------------------------------------------ the 404 fallback --
     ok('a path no route owns is a 404 not-found',

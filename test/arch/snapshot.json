@@ -58,6 +58,7 @@
     "/pdfdesk/import-snapshots/restore",
     "/pdfdesk/imports",
     "/pdfdesk/imports/stage",
+    "/pdfdesk/intent",
     "/pdfdesk/journal",
     "/pdfdesk/libraries",
     "/pdfdesk/libraries/active",

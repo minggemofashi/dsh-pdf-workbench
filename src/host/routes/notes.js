@@ -18,6 +18,7 @@ import { addBlock, advanceReview, cardOf, clearGuide, duePruned, hideCard, organ
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
+import { classifyIntent } from '../intent.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteDocument } from '../note-projection.js'
@@ -29,6 +30,9 @@ const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 
 /** Body ceiling for the answer-card request: a 20KB answer plus JSON escaping. */
 const ANSWER_CARD_BODY_MAX_BYTES = 64 * 1024
+
+/** Body ceiling for the intent request: a 4KB sentence plus JSON escaping. */
+const INTENT_BODY_MAX_BYTES = 64 * 1024
 
 /**
  * The notebook POST verbs. Most address one card; `reset-guide` and `organize`
@@ -93,6 +97,9 @@ export function createNoteRoutes(context) {
   // The short answer-card call is bounded at 45 s; a test lowers it through the context.
   const answerCardMaxMs = Number(options !== null && options !== undefined ? options.answerCardTimeoutMs : 0)
   const answerCardTimeoutMs = Number.isFinite(answerCardMaxMs) && answerCardMaxMs > 0 ? answerCardMaxMs : undefined
+  // The intent judgement is bounded at 20 s; a test lowers it through the context.
+  const intentMaxMs = Number(options !== null && options !== undefined ? options.intentTimeoutMs : 0)
+  const intentTimeoutMs = Number.isFinite(intentMaxMs) && intentMaxMs > 0 ? intentMaxMs : undefined
 
   return [
       // N3: the chapter notebook the answer card is saved into. GET reads it
@@ -587,6 +594,30 @@ export function createNoteRoutes(context) {
           fail(response, 500, 'answer-card-failed', String(error && error.message ? error.message : error))
         }
         return
+      },
+    },
+      // INTENT: one very short judgement before a 答疑 send — is this asking
+      // for a specific exercise to be solved? The client asks on every send
+      // and fail-opens on any non-200, so the Host must be cheap and must not
+      // guess: no model answer is a 502, not `other`. Nothing is written — no
+      // chapter sessions.json, no notebook, no task record and no log.
+    {
+      path: `${PREFIX}/intent`,
+      async handler(request, response) {
+        if (!allows(request, response, 'POST')) return
+        const body = await mutationBody(request, response, INTENT_BODY_MAX_BYTES)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        const result = await classifyIntent(record.text, {
+          services: sessionServices(),
+          cwd: config.dataDir,
+          timeoutMs: intentTimeoutMs,
+        })
+        if (result.ok !== true) {
+          fail(response, result.status, result.code, result.message)
+          return
+        }
+        sendJson(response, 200, { ok: true, kind: result.kind })
       },
     },
   ]
