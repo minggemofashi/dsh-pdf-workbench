@@ -45,7 +45,9 @@ const chapters = {
   chapterCached: async () => ({ book: 'book', code: 'c18' }),
   chapterFile: async () => target,
 }
+let renderCalls = 0
 const renderMarkdown = async (script, mdPath, outPath) => {
+  renderCalls += 1
   await mkdir(`${outPath}.work`, { recursive: true })
   await writeFile(outPath, '%PDF-1.4\n', 'binary')
   await writeFile(join(`${outPath}.work`, 'doc.log'), 'Output written on doc.pdf (3 pages, 1 bytes).\n', 'utf8')
@@ -134,6 +136,37 @@ try {
     publishedMarkdown === body3 && !publishedMarkdown.includes('thm-exr-'), publishedMarkdown)
   ok('the sidecar write leaves no temporary file behind',
     (await readdir(dir)).every(name => !name.includes('.tmp')))
+
+  /* ------------------------------------------------------------- html mode -- */
+  // `format: "html"` 只交付 Markdown（HTML 由阅读器按需渲染），但题节地址
+  // sidecar 是给 HTML 锚点用的，必须照写；排版引擎一次都不能调。
+  const callsBeforeHtml = renderCalls
+  const htmlResult = await tool.execute({
+    markdown: body3,
+    title: 'html 地址',
+    addresses: ['thm-exr-1', '', 'thm-exr-3'],
+    format: 'html',
+  }, exec)
+  ok('format html publishes the Markdown', existsSync(join(dir, 'html 地址.md')))
+  ok('format html writes no PDF', !existsSync(join(dir, 'html 地址.pdf')))
+  ok('format html never runs the typesetter',
+    renderCalls === callsBeforeHtml, { renderCalls, callsBeforeHtml })
+  ok('format html still writes the address sidecar', existsSync(sidecarPath('html 地址')))
+  const htmlSidecar = await readSidecar('html 地址')
+  ok('the html sidecar maps the same heading indexes and addresses',
+    JSON.stringify(htmlSidecar.items) === JSON.stringify([
+      { headingIndex: 0, address: 'thm-exr-1' },
+      { headingIndex: 2, address: 'thm-exr-3' },
+    ]), htmlSidecar.items)
+  const htmlMdInfo = await stat(join(dir, 'html 地址.md'))
+  ok('the html sidecar names the published Markdown identity',
+    htmlSidecar.source?.size === htmlMdInfo.size
+    && htmlSidecar.source?.mtimeMs === Math.round(htmlMdInfo.mtimeMs), htmlSidecar.source)
+  const htmlRendered = tool.output.render({}, htmlResult).map(part => part.text ?? '').join('\n')
+  ok('the html result reports html and no page count',
+    htmlResult?.engine === 'html' && !('pages' in htmlResult)
+    && htmlResult?.path === join(dir, 'html 地址.md')
+    && !htmlRendered.includes('3 页'), htmlResult)
 
   /* ---------------------------------------------------------- fenced headings -- */
   const fencedBody = [

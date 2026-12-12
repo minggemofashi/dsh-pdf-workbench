@@ -304,6 +304,15 @@ export const MAX_ARTICLE_CHARS = 200000
 /** 习题地址 sidecar 的格式版本（受保护存储面，见 docs/PREFLIGHT.md）。 */
 export const ADDRESSES_FORMAT = 1
 
+/**
+ * `article_pdf` 的交付格式。
+ *
+ * `pdf` 是原来的行为（转换器 + 排版引擎）；`html` 只写 Markdown，不碰任何
+ * 排版引擎，HTML 由阅读器在打开产物时按需渲染（`/pdfdesk/artifact-html`），
+ * 所以它可以在一台没装 TeX/Typst 的机器上交付。
+ */
+export const ARTICLE_FORMATS = Object.freeze(['pdf', 'html'])
+
 /** 一次发布最多接受的地址数；和工具参数的 `maxItems` 保持一致。 */
 export const MAX_ARTICLE_ADDRESSES = 500
 
@@ -719,6 +728,13 @@ export function createArticleTool(deps) {
    */
   async function execute(args, exec) {
     const input = /** @type {Record<string, unknown>} */ (args !== null && typeof args === 'object' ? args : {})
+    // 交付格式：默认 pdf，行为与历史一致；html 只写 Markdown，不调用任何排版
+    // 引擎（详见文件头的契约说明）。非法值直接报错，不悄悄当成 pdf。
+    const format = input.format === undefined ? 'pdf' : input.format
+    if (!ARTICLE_FORMATS.includes(/** @type {string} */ (format))) {
+      throw new Error(`format 只接受 ${ARTICLE_FORMATS.map(item => `"${item}"`).join(' 或 ')}（收到 ${JSON.stringify(input.format)}）。`)
+    }
+    const html = format === 'html'
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
     const chapter = await chapters.chapterCached(sessionId)
     if (chapter === null) {
@@ -753,6 +769,22 @@ export function createArticleTool(deps) {
     const title = proposed !== ''
       ? safeArticleTitle(proposed)
       : safeArticleTitle(remembered !== '' ? remembered : derived)
+    // `format: "html"` 没有试排可做：只写 Markdown，读正文、跑引擎都无从谈起。
+    // 这里在读取正文之前返回，免得 `dry_run: true` 被静默当成一次 PDF 试排，
+    // 也免得没装引擎的机器先撞上「排版引擎不可用」。
+    if (html && dryRun) {
+      return {
+        book: target.book.id,
+        code: target.chapter.code,
+        title,
+        name: '',
+        path: '',
+        engine: 'html',
+        chars: 0,
+        dryRun: true,
+        warnings: [],
+      }
+    }
     const wanted = typeof input.layout === 'string' ? input.layout.trim() : ''
     let layout = wanted === 'handout' ? 'handout' : 'article'
     if (wanted === '') {
@@ -767,7 +799,8 @@ export function createArticleTool(deps) {
     const heading = typeof input.heading === 'string'
       ? input.heading.trim()
       : ''
-    if (typeset.available === false) {
+    // html 只写 Markdown，不要求本机装了 TeX/Typst。
+    if (!html && typeset.available === false) {
       const reason = typeset.reason === 'typst-missing'
         ? '设置里选的是 Typst，但没有找到可用的 Typst（%LOCALAPPDATA%\\dsh-pdf-workbench\\typst 或 MATH_DESK_TYPST）'
         : typeset.reason === 'latex-missing'
@@ -885,7 +918,8 @@ export function createArticleTool(deps) {
       env.MATH_DESK_NO_TITLE = '1'
     }
     try {
-      await renderMarkdown(typeset.readingScript, sourceMd, workPdf, env)
+      // html 只写 Markdown：不跑转换器，更不跑 TeX/Typst（见文件头的契约）。
+      if (!html) await renderMarkdown(typeset.readingScript, sourceMd, workPdf, env)
     } catch (error) {
       const failure = await firstTexError(`${workPdf}.work`, body)
       // Typst 没有 doc.log：转换器把原话写进 `<pdf>.err`，这里是唯一通道。
@@ -929,9 +963,10 @@ export function createArticleTool(deps) {
       throw new Error(`排版失败（${typeset.engine}）：${detail}${where}${snippet}。\n${advice}`)
     }
     // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
-    const converterWarnings = await readWarnings(`${workPdf}.warn`)
-    const pages = await pageCountOf(workPdf)
-    const toc = await pdfToc(workPdf, deps)
+    // html 没有这次编译，也就没有转换器 sidecar、页数和 PDF 书签。
+    const converterWarnings = html ? [] : await readWarnings(`${workPdf}.warn`)
+    const pages = html ? 0 : await pageCountOf(workPdf)
+    const toc = html ? { pages: 0, blocks: [] } : await pdfToc(workPdf, deps)
     // 机械硬约束 + 分页顺序，和转换器的告警走同一个通道（模型已经在看 ⚠ 排版告警）。
     const warnings = [...converterWarnings, ...lintArticle(body), ...orderWarnings(toc.blocks), ...addressPlan.warnings]
     if (dryRun) {
@@ -959,12 +994,14 @@ export function createArticleTool(deps) {
     const sidecarPath = join(dir, `${title}.addresses.json`)
     try {
       await copyFile(sourceMd, mdPath)
-      await copyFile(workPdf, pdfPath)
+      // html 只交付 Markdown；同名旧 .pdf 是历史文件，保留不动（既不覆盖也不删）。
+      if (!html) await copyFile(workPdf, pdfPath)
     } catch (error) {
       // Do not leave one format in the product folder when the other copy
       // failed: that is the same half-product the staging area exists to avoid.
       await rm(mdPath, { force: true }).catch(() => {})
-      await rm(pdfPath, { force: true }).catch(() => {})
+      // html 从不写 PDF，失败时也不能拿历史 PDF 陪葬。
+      if (!html) await rm(pdfPath, { force: true }).catch(() => {})
       // The old address sidecar describes the old Markdown; with the product
       // gone it must not survive as a stale anchor map.
       await rm(sidecarPath, { force: true }).catch(() => {})
@@ -1015,12 +1052,13 @@ export function createArticleTool(deps) {
       book: target.book.id,
       code: target.chapter.code,
       title,
-      name: `${title}.pdf`,
-      path: pdfPath,
-      engine: typeset.engine,
+      name: html ? `${title}.md` : `${title}.pdf`,
+      path: html ? mdPath : pdfPath,
+      engine: html ? 'html' : typeset.engine,
       chars: body.length,
-      pages,
-      blocks: toc.blocks,
+      // html 没有 PDF，也就没有页数：整个字段省略，别让模型把 0 当页数。
+      ...(html ? {} : { pages }),
+      blocks: html ? [] : toc.blocks,
       included,
       dryRun: false,
       warnings,
@@ -1031,12 +1069,13 @@ export function createArticleTool(deps) {
     ? `Typst${typeset.typstVersion === '' ? '' : ` ${typeset.typstVersion}`}（快）`
     : 'LaTeX（xelatex，质量优先）'
   const engineNote = typeset.available === false
-    ? '当前设置的引擎不可用，调用会报错并提示安装。'
-    : `当前排版引擎：${engineLabel}；由 设置 → 环境 的「PDF 排版引擎」决定（改后重启 DSH 生效）。`
+    ? '当前设置的引擎不可用：format: "pdf"（默认）会报错并提示安装；format: "html" 不需要排版引擎。'
+    : `当前排版引擎（format: "pdf" 时用）：${engineLabel}；由 设置 → 环境 的「PDF 排版引擎」决定（改后重启 DSH 生效）。`
   const layoutNote = '版式：`article`（默认，读版：居中标题 + 小节）或 `handout`（04 习题版式：题头「书名 · 第X章 章名」+ 题头大字 + 编号节 + 页眉页码）。习题和导读默认 `handout`；习题会话即使不传 layout 也按 handout 排。'
+  const formatNote = '交付格式：`format: "pdf"`（默认）跑排版引擎写 `<标题>.pdf`；`format: "html"` 只写 `<标题>.md`（习题地址 sidecar、产物来由照写），不跑 TeX/Typst、不写 PDF，同名旧 `.pdf` 保留不删。HTML 由阅读器在打开产物时按 `.md` 渲染，所以 html 没有页数。'
   return {
     name: ARTICLE_TOOL_NAME,
-    description: `把长文正文（Markdown）排版成本章产物区里的 PDF；Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；报错里带 doc.tex 行号、第几块和 md 行号，改那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`（试排稿只编译，不写暂存槽，也永远不会被 reuse_last 发布）。长文档写完后调用一次；对话里只留「一句范围 + 返回里的『文件：』那一行」（那一行原样贴，正斜杠和尖括号都不要改，不要自己拼路径），不要贴全文。不要手写 tex 或反复生成预览图改版式；返回里的 \`pages\` 就是实际页数，核对篇幅用它，不要为此把 PDF 渲成页面。`,
+    description: `把长文正文（Markdown）交付成本章产物区里的产物：默认排版成 PDF，Markdown 图片 \`![图注](本地绝对路径)\` 会嵌进 PDF，所以带逻辑图的文章也走这一个工具。${engineNote}${layoutNote}${formatNote}排版失败时正文只暂存在本章 .pdfdesk 暂存区，不会在产物区留下半成品；报错里带 doc.tex 行号、第几块和 md 行号，改那一行后用 \`reuse_last: true\` 重排，不要重发全文。只想先验证版式/公式时用 \`dry_run: true\`（试排稿只编译，不写暂存槽，也永远不会被 reuse_last 发布）。长文档写完后调用一次；对话里只留「一句范围 + 返回里的『文件：』那一行」（那一行原样贴，正斜杠和尖括号都不要改，不要自己拼路径），不要贴全文。不要手写 tex 或反复生成预览图改版式；返回里的 \`pages\` 就是实际页数，核对篇幅用它，不要为此把 PDF 渲成页面（format: "html" 没有 PDF，也就没有 \`pages\`）。`,
     parameters: {
       type: 'object',
       properties: {
@@ -1059,6 +1098,11 @@ export function createArticleTool(deps) {
           type: 'string',
           enum: ['article', 'handout'],
           description: '版式：article = 读版（默认）；handout = 04 习题版式（题头 + 编号节 + 页眉页码），习题和导读用它。',
+        },
+        format: {
+          type: 'string',
+          enum: [...ARTICLE_FORMATS],
+          description: '交付格式：pdf（默认，跑排版引擎写 `<标题>.pdf`）或 html（只写 `<标题>.md`，不跑 TeX/Typst、不写 PDF；HTML 在阅读器打开产物时由 .md 渲染，没有页数，同名旧 .pdf 保留）。习题/导读等只需阅读器交付的场景用 html。',
         },
         heading: {
           type: 'string',
@@ -1130,13 +1174,18 @@ export function createArticleTool(deps) {
         required: ['book', 'code', 'title', 'name', 'path', 'engine', 'chars', 'dryRun'],
         additionalProperties: false,
       },
-      render: (args, value) => [{
-        type: 'text',
-        text: (value.dryRun === true
-          ? `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区，也没有改暂存稿。要发布时把正文再传给 article_pdf（不带 dry_run）。`
-          : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）${stitchedNote(value.included)}${pageMap(value.blocks)}\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
-          + warningsNote(value.warnings),
-      }],
+      render: (args, value) => {
+        // html 没有 PDF：不要报页数，也不要把 PDF 的试排文案套上去。
+        const html = value.engine === 'html'
+        const text = value.dryRun === true
+          ? (html
+            ? 'HTML 不需要试排：format: "html" 只写 Markdown，不跑 TeX/Typst，也没有版式/公式可验证；去掉 dry_run 直接调用即可发布，HTML 会在阅读器打开产物时由 .md 渲染。'
+            : `试排通过（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}），没有写入产物区，也没有改暂存稿。要发布时把正文再传给 article_pdf（不带 dry_run）。`)
+          : (html
+            ? `长文已发布（html，${value.chars} 字符）：${value.name}${stitchedNote(value.included)}\n${fileLine(value)}\nHTML 在阅读器打开产物时由 .md 渲染；没有跑排版引擎，所以没有页数。把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围。`
+            : `长文已排版：${value.name}（${value.engine}，${value.chars} 字符${sizeNote(value.pages)}）${stitchedNote(value.included)}${pageMap(value.blocks)}\n${fileLine(value)}\n把「文件：」这一行原样贴进对话（正斜杠和尖括号都不要改），再加一句范围；不要自己拼路径。`)
+        return [{ type: 'text', text: text + warningsNote(value.warnings) }]
+      },
     },
     execute,
     /**

@@ -39,6 +39,7 @@ const target = {
 }
 let title = '[book c18] 习题'
 let seenEnv = null
+let renderCalls = 0
 let failRender = false
 let failNoLog = false
 let failNoLocation = false
@@ -47,6 +48,7 @@ const chapters = {
   chapterFile: async () => target,
 }
 const renderMarkdown = async (script, mdPath, outPath, env) => {
+  renderCalls += 1
   seenEnv = { ...env }
   if (failRender) {
     if (failNoLog) {
@@ -327,6 +329,121 @@ ok('an inline markdown body wins over markdown_path',
   && existsSync(join(chapterDir, '优先级测试.pdf'))
   && (await readFile(join(chapterDir, '优先级测试.md'), 'utf8')).includes('内联正文。'),
   bothSources?.title)
+
+// 2026-12-12：`article_pdf` 可以只交付 Markdown（`format: "html"`），HTML 由阅读器
+// 打开产物时按 .md 渲染。它不能跑任何排版引擎，也不能写/删同名 PDF。
+const htmlTitle = 'HTML 习题 解答'
+const htmlPdf = join(chapterDir, `${htmlTitle}.pdf`)
+const legacyPdf = '%PDF-1.4 上一版遗留\n'
+await writeFile(htmlPdf, legacyPdf, 'utf8')
+const callsBeforeHtml = renderCalls
+const htmlPublished = await tool.execute({
+  markdown: body,
+  title: htmlTitle,
+  format: 'html',
+}, { agent: { id: 'session-test' } })
+ok('format html publishes the Markdown product',
+  htmlPublished?.path === join(chapterDir, `${htmlTitle}.md`)
+  && existsSync(htmlPublished.path)
+  && (await readFile(htmlPublished.path, 'utf8')).includes('## 0. 约定'), htmlPublished)
+ok('format html names the format instead of a PDF engine',
+  htmlPublished?.engine === 'html' && htmlPublished?.name === `${htmlTitle}.md`, htmlPublished)
+ok('format html never calls the typesetter', renderCalls === callsBeforeHtml,
+  { renderCalls, callsBeforeHtml })
+ok('format html has no page count', !('pages' in htmlPublished) && htmlPublished?.dryRun === false,
+  Object.keys(htmlPublished ?? {}))
+ok('format html keeps a same-stem historical PDF untouched',
+  (await readFile(htmlPdf, 'utf8')) === legacyPdf)
+const htmlFresh = await tool.execute({
+  markdown: body,
+  title: 'HTML 无旧 PDF',
+  format: 'html',
+}, { agent: { id: 'session-test' } })
+ok('format html writes no PDF when none existed',
+  htmlFresh?.engine === 'html' && !existsSync(join(chapterDir, 'HTML 无旧 PDF.pdf')))
+const htmlText = tool.output.render({}, htmlPublished).map(part => part.text ?? '').join('\n')
+ok('the html result explains the reader renders the Markdown',
+  htmlText.includes('HTML 在阅读器打开产物时由 .md 渲染')
+  && !htmlText.includes('，6 页') && !htmlText.includes('分页：'), htmlText)
+const productsFile = join(root, '.pdfdesk', 'products', 'book', 'c18.json')
+const productRows = JSON.parse(await readFile(productsFile, 'utf8'))
+ok('format html records the product provenance',
+  productRows.products[htmlTitle] !== undefined, Object.keys(productRows.products))
+
+let htmlFormatFailure = ''
+try {
+  await tool.execute({ markdown: body, title: '非法格式', format: 'docx' }, { agent: { id: 'session-test' } })
+} catch (error) {
+  htmlFormatFailure = String(error?.message ?? error)
+}
+ok('an unknown format is a tool error instead of a silent PDF',
+  htmlFormatFailure.includes('format') && htmlFormatFailure.includes('docx')
+  && !existsSync(join(chapterDir, '非法格式.pdf')) && !existsSync(join(chapterDir, '非法格式.md')),
+  htmlFormatFailure)
+
+const htmlDry = await tool.execute({
+  markdown: body,
+  title: 'HTML 试排',
+  format: 'html',
+  dry_run: true,
+}, { agent: { id: 'session-test' } })
+const htmlDryText = tool.output.render({}, htmlDry).map(part => part.text ?? '').join('\n')
+ok('format html + dry_run says there is nothing to trial-typeset',
+  htmlDry?.dryRun === true && htmlDry?.engine === 'html' && htmlDry?.path === ''
+  && htmlDryText.includes('不需要试排') && renderCalls === callsBeforeHtml
+  && !existsSync(join(chapterDir, 'HTML 试排.md')), htmlDryText)
+
+const htmlStageDir = join(root, '.pdfdesk', 'article-stage', 'session-test')
+await mkdir(htmlStageDir, { recursive: true })
+await writeFile(join(htmlStageDir, 'HTML 复用.md'), '# 暂存 HTML\n\n复用这段正文。\n', 'utf8')
+const htmlReused = await tool.execute({
+  title: 'HTML 复用',
+  reuse_last: true,
+  format: 'html',
+}, { agent: { id: 'session-test' } })
+ok('format html + reuse_last publishes the staged Markdown without compiling',
+  htmlReused?.path === join(chapterDir, 'HTML 复用.md')
+  && existsSync(htmlReused.path) && !existsSync(join(chapterDir, 'HTML 复用.pdf'))
+  && renderCalls === callsBeforeHtml
+  && (await readFile(htmlReused.path, 'utf8')).includes('复用这段正文。'), htmlReused)
+
+const callsBeforeDefault = renderCalls
+const defaultFormat = await tool.execute({ markdown: body, title: '默认格式' }, { agent: { id: 'session-test' } })
+ok('omitting format still typesets a PDF exactly as before',
+  defaultFormat?.engine === 'latex' && defaultFormat?.path === join(chapterDir, '默认格式.pdf')
+  && defaultFormat?.pages === 6 && defaultFormat?.name === '默认格式.pdf'
+  && renderCalls === callsBeforeDefault + 1 && existsSync(join(chapterDir, '默认格式.pdf')),
+  defaultFormat)
+
+const formatParameter = tool.parameters.properties.format
+ok('the tool declares an optional pdf/html format',
+  formatParameter?.type === 'string' && formatParameter?.enum?.join(',') === 'pdf,html'
+  && !(Array.isArray(tool.parameters.required) && tool.parameters.required.includes('format')),
+  formatParameter)
+
+// html 的价值之一：这台机器没有 TeX/Typst 也能交付。pdf 仍按原样报错。
+const noEngineTool = createArticleTool({
+  config: { dataDir: root, toolsDir: root },
+  chapters,
+  renderMarkdown,
+  titleOf: async () => title,
+  typeset: { engine: 'latex', readingScript: 'md2tex.py', available: false, reason: 'latex-missing', env: {} },
+})
+let noEngineError = ''
+try {
+  await noEngineTool.execute({ markdown: body, title: '无引擎 PDF' }, { agent: { id: 'session-test' } })
+} catch (error) {
+  noEngineError = String(error?.message ?? error)
+}
+const noEngineHtml = await noEngineTool.execute({
+  markdown: body,
+  title: '无引擎 HTML',
+  format: 'html',
+}, { agent: { id: 'session-test' } })
+ok('format html publishes without an installed typesetting engine',
+  noEngineError.includes('排版引擎不可用')
+  && noEngineHtml?.engine === 'html' && existsSync(join(chapterDir, '无引擎 HTML.md'))
+  && !existsSync(join(chapterDir, '无引擎 HTML.pdf')), { noEngineError, noEngineHtml })
 
 const inject = await readFile(new URL('../src/client/features/questions/inject.js', import.meta.url), 'utf8')
 const locale = await readFile(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')

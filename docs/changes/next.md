@@ -3546,6 +3546,17 @@
 - 回退：单 commit `git revert`（含 snapshot；无 `client.js` 变更）。
 - **CHANGELOG 草稿**：答疑里要求解题时先提醒你切到习题会话；习题会话会主动问要不要解答全章；建立前缀与 OCR 成为聊天页正中的主按钮；打开聊天页就直接进当前模式的会话。
 
+## T-20261212-116 · article_pdf 支持只出 HTML（format: "html"）
+
+- 用户可感知：习题产物可以只写 Markdown（HTML 由阅读器按需渲染），不再跑 TeX/Typst、不再生成 PDF；同名旧 PDF 保留不删。习题的交付物从 PDF 变成可直接打开的 HTML，排版时间也省掉。
+- 入口：`src/host/article-tool.js`（`ARTICLE_FORMATS = ['pdf','html']`；`format` 解析/校验，缺省 pdf；html 分支跳过引擎检查、`renderMarkdown`、页数/书签，只 copy `.md` ＋ 习题 `.addresses.json` ＋ products 来由；`dry_run + html` 返回「不需要试排」；返回 `name`/`path` 指向 `.md`、`engine:'html'`、无 `pages`）；`test/article-exercise-default.test.mjs`（57）、`test/article-addresses.test.mjs`（38）。
+- 原因：boss 2026-12-12 22:1x——习题要 HTML 交付、而且要能直接检查 HTML 质量；PDF 每次都要排版引擎，慢且不便于阅读。
+- 契约：工具入参 **additive** `format`（模型可见）；无路由/存储键/locale/schema 变化；`format` 缺省时返回值逐字段、键序与旧版一致（测试钉住）；arch 零 diff（`122/2/1474/1474/50/101`）。
+- 验证：`node --check` 0；`article-exercise-default` **57/57**；`article-addresses` **38/38**；`html-tab` 59；`tools` 13；arch 0；`check-routes` 0。
+- 风险：html 下 `layout`/`heading`/`page_start` 被忽略（没有版式可排，未额外告警）；`dry_run + html` 不校验正文；旧 PDF 与 HTML 共存时产物行 `primary` 优先 HTML；模型是否传 `format` 由契约侧（T-117）保证。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：习题解答可以直接交付 HTML，不再每次都排版成 PDF。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
