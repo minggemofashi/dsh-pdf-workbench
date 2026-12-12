@@ -1,5 +1,6 @@
 /**
- * Exercise conversations publish PDFs by default, in the 04 handout layout.
+ * Exercise conversations deliver HTML by default (Markdown only, rendered by the
+ * reader), in the 04 handout layout.
  *
  *   node test/article-exercise-default.test.mjs
  *
@@ -448,8 +449,8 @@ ok('format html publishes without an installed typesetting engine',
 const inject = await readFile(new URL('../src/client/features/questions/inject.js', import.meta.url), 'utf8')
 const locale = await readFile(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')
 ok('exercise sessions inject their own contract', inject.includes("mode === 'exercise'") && inject.includes("format('exerciseContract')"))
-ok('the contract tells the model to call article_pdf with handout',
-  locale.includes('exerciseContract') && locale.includes('layout:"handout"'))
+ok('the contract tells the model to call article_pdf with format html and handout',
+  locale.includes('exerciseContract') && locale.includes('format:"html"，layout:"handout"'))
 
 await rm(root, { recursive: true, force: true })
 

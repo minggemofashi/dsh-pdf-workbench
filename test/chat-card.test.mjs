@@ -456,6 +456,9 @@ ok('the qa contract names the address/blocks/qa shape in both languages',
     .every(token => zh.qaContract.includes(token) && en.qaContract.includes(token)))
 ok('the qa contract fence is the same tag the parser reads', zh.qaContract.includes('```pdfdesk-card')
   && en.qaContract.includes('```pdfdesk-card'))
+ok('the qa contract produces nothing and refuses products in both languages',
+  zh.qaContract.includes('不调用 article_pdf') && zh.qaContract.includes('不行噢，这个会话不是干这个的')
+  && en.qaContract.includes('no article_pdf call') && en.qaContract.includes('不行噢，这个会话不是干这个的'))
 
 /* ---------------------------------------------------------- pane wiring -- */
 const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')

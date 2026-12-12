@@ -3557,6 +3557,29 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：习题解答可以直接交付 HTML，不再每次都排版成 PDF。
 
+## T-20261212-117 · Host HTML：`:::` 题框（stmt/prf/note/aside）渲染成真框
+
+- 用户可感知：习题 Markdown 里的 `::: stmt` / `::: prf` / `::: aside` 围栏在 HTML 里变成带标签的题框，正文不再出现「::: stmt 设 A 是群……」这种破排版；闭合 `:::` 粘在最后一行正文末尾也能识别，没闭合的框按到文末处理。
+- 入口：`src/host/html-render.js`（新增 `prepareBoxSource` / `gluedCloseBody` / `pushFenceLine` / `boxStyle` / `boxRule` / `boxCoreRule` / `renderBoxOpen` / `renderBoxClose` / `installBoxes`（约 910–1180 行）；`installRules` 注册 `pdfdesk_box` 块规则与 `pdfdesk_boxes` core 规则；`renderMarkdownFragment` 预处理链改为 `prepareTableMath(prepareCalloutSource(prepareBoxSource(normalizeMathDelimiters(source))))`；`DOCUMENT_CSS` 新增 `.pdfdesk-box*` 与 `@media screen` 深色覆盖）。
+- 原因：真实习题产物（`D:\长期文件\数学文件拆分稿\产物\Serre表示论\c08\Serre表示论 第八章 习题八 解答.md`）用 `::: stmt` / `::: prf` 开框，markdown-it 没有这种围栏；HTML 里 `:::` 与类型词被当正文输出，题框丢失。
+- 契约：无路由/端点/locale/存储键/schema 变化；arch 零 diff（`122/2/1474/1474/50/101`）。标签复用现有 `KIND_ALIASES`/`CALLOUT_STYLES`（stmt→题干、prf→证明、aside→补注、note→说明，模板里的其它类型词走同一张表，未知词原样作标签），与 `> [!stmt]` 等 callout 同一套叫法。
+- 行为：开围栏 `^\s*:::\s*([A-Za-z][\w-]*)\s*$`；闭围栏整行 `:::` 或行尾 `:::`（剥掉后保留该行文字）；未闭合到文末；代码块/行内代码/表格/`::::`/`\:::` 不当围栏；围栏前补空行，避免紧贴列表或表格时被当成懒续行吞掉；块规则按「打开的框数 == 当前块层级」判定，框不会从引用/列表内部误关，core 规则再兜底平衡。
+- 验证：`node --check src\host\html-render.js` → 0；`node test\html-render.test.mjs` → 0（**202** 条，+17）；`artifact-html` 74、`note-html` 57、`html-tab` 59 全 0；`arch-snapshot` → 0（122/2/1474/1474/50/101）；`check-routes` → 0。真实样例：24 个框（12 stmt / 12 prf），全文 `:::` 残留 **0**，`<div>`/`</div>` 116/116，KaTeX 661 处，954,569 B → `.dsh-scratch/ui-u-2026-12-12/sample-exercise-fixed.html`（不进 git）。
+- 风险：①嵌套框只在「框套框」时可靠，框内引用/列表里的 `:::` 按普通文字保留（不误关框）；②缩进 4 格以上的围栏按代码块处理，不识别；③缩进在列表项里的 `:::` 不识别（真实产物都是顶格）；④行内代码里反引号不配对、行尾恰好是 `:::` 的怪行不切分（保持原样）；⑤深色主题只换 `--note-co-blue*` 变量，未做单独截图验收。
+- 回退：单 commit `git revert`（只含 `src/host/html-render.js` 与 `test/html-render.test.mjs`）。
+- **CHANGELOG 草稿**：HTML 阅读视图里的习题题框（题干/证明/补注/说明）现在会真正画成框，`:::` 不再漏进正文。
+
+## T-20261212-117 · 答疑不出产物 + 习题交付 HTML（契约文案）
+
+- 用户可感知：①答疑会话只在对话里回答，不再生成 PDF/文件；用户要求产出时得到固定拒绝「不行噢，这个会话不是干这个的」，并被告知可以切到「习题」或让阅读器「生成本章笔记」拿产物；②习题解答默认交付 HTML（只写 Markdown，阅读器渲染），对话里只留 HTML 产物名与一句结构；③长文档位只在对话里输出长文，不再落 PDF。
+- 入口：`src/client/shared/locale.js` 6 个值（zh/en 的 `qaContract`、`exerciseContract`、`'tierSeed.long'`）+ 2 个 `'tierHint.long'`；`test/article-exercise-default.test.mjs` 的 `format:"html"，layout:"handout"` 断言；`test/chat-card.test.mjs` 新增「答疑契约不得调用 article_pdf 且含拒绝句」断言。
+- 原因：boss 2026-12-12 22:1x——答疑是问答不是产物工厂；习题要 HTML 交付、便于直接阅读与检查质量。
+- 契约：只改 locale 的**值**，键集合/层级/占位符不变（zh/en 仍 1474）；无路由/存储键/端点变化；arch 零 diff（`122/2/1474/1474/50/101`）；`client.js` 重建 **2,211,753 B**。
+- 验证：`node --check` locale 0；`article-exercise-default`、`chat-card`、`seed-exercise-addresses`、`seed-guide-page`、`seed-attachments`、`tools` 全 0；`client-build` 16/16；全套 **128/128**（35.8 s）。
+- 风险/遗留：`settingsTypesetHint` / `envStepEngineBody` / `aboutFeatures` 里仍有「长文/带图 PDF」的旧措辞（只影响设置页说明）；习题契约与 Host 的「地址只影响 HTML 锚点，不改变 PDF 排版」同句共三处（`locale.js`、`article-tool.js`、`base-session.js`）且被 `seed-exercise-addresses.test.mjs` 钉住，需三处同批再改。
+- 回退：单 commit `git revert`（含 client.js）。
+- **CHANGELOG 草稿**：答疑只在对话里回答、不再生成文件；习题解答改为直接交付 HTML。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
