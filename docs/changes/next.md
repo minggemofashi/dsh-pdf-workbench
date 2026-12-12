@@ -3392,6 +3392,18 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：反色快捷按钮改为三态循环，跟随深色主题不会再被快捷点击静默覆盖。
 
+## T-20261212-102 · 按需生成卡片 Host API（N7a）
+
+- 用户可感知：本片只提供 API（客户端「生成卡片」按钮下一片接）；有 `pdfdesk-card` 围栏时**本地解析 0 token**，没有围栏才走一次**45s 上限的短调用**（不 fork、不带历史、不挂 preset、不写 sessions/notebook）。
+- 入口：新增 `src/host/answer-card.js`（`extractCardFence`/`answerCardFromFence`/`answerCardPrompt`/`generateAnswerCard`）；`src/host/routes/notes.js` 注册 `POST /pdfdesk/answer-card`；新增 `test/answer-card.test.mjs`（70），`test/routes-notes.test.mjs` 30；`test/arch/snapshot.json` routes **120→121**（endpoints 仍 99）。
+- 原因：N7a（笔记重构）——答疑回答下的「生成卡片」要按需、便宜、不阻塞下一问；围栏本来就由 qa 契约产出，能本地做就不花 token。
+- 契约：新增路由属冻结契约变更（boss 已拍板笔记重构）；请求 `{book,code,address,text}`；200 `{ok,card,source}`；422 `bad-card`/`address-mismatch`；502 `card-model-failed`；413 文本超 20KB；409 无文本源；503 无服务/模型。**不写 notebook/sessions.json/任务表**；不新增存储键/locale。
+- 成本：短调用 prompt 约 0.9–1.1k tokens、输出约 200 tokens；45s 超时；失败回 idle 零落盘。
+- 验证：`answer-card` **70/70**、`routes-notes` 30/30、`note-task` 100、`note-cards`；T1/T2 tsc **0**；arch `routes=121`、其余零 diff；`check-routes` 32/36。
+- 风险：短调用的 provider/model 只来自 agentOptions，输出稳定性真机再验；地址与请求不一致直接 422；超时/坏 JSON 不写盘；成本按实际 provider 计。
+- 回退：单 commit `git revert`（含 arch 快照）。
+- **CHANGELOG 草稿**：笔记卡片可以按需生成（有结构化围栏时不花 token；没有时一次短模型调用）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

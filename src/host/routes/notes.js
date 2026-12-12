@@ -10,6 +10,7 @@
  *
  * @module dsh-pdf-workbench/routes/notes
  */
+import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard } from '../answer-card.js'
 import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardOf, duePruned, hideCard, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
@@ -17,13 +18,16 @@ import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { readNoteLog } from '../note-log.js'
-import { buildNoteIndex, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
+import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteDocument } from '../note-projection.js'
 import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
 const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
+
+/** Body ceiling for the answer-card request: a 20KB answer plus JSON escaping. */
+const ANSWER_CARD_BODY_MAX_BYTES = 64 * 1024
 
 /**
  * The note documents (live preview and the saved `note-html` view) are
@@ -78,6 +82,9 @@ export function createNoteRoutes(context) {
   // path without building a 16 MB document; both default to the same limit.
   const noteViewMaxHtml = Number(options !== null && options !== undefined ? options.noteHtmlMaxHtml : 0)
   const maxNoteHtml = Number.isFinite(noteViewMaxHtml) && noteViewMaxHtml > 0 ? noteViewMaxHtml : NOTE_PREVIEW_MAX_BYTES
+  // The short answer-card call is bounded at 45 s; a test lowers it through the context.
+  const answerCardMaxMs = Number(options !== null && options !== undefined ? options.answerCardTimeoutMs : 0)
+  const answerCardTimeoutMs = Number.isFinite(answerCardMaxMs) && answerCardMaxMs > 0 ? answerCardMaxMs : undefined
 
   return [
       // N3: the chapter notebook the answer card is saved into. GET reads it
@@ -433,6 +440,91 @@ export function createNoteRoutes(context) {
           sendNoteHtml(response, bytes)
         } catch (error) {
           fail(response, 500, 'note-html-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // N7a: one answer card, on demand. The client posts the 答疑 answer and
+      // its address; the Host returns the card and writes nothing. An answer
+      // that already carries the `pdfdesk-card` fence is parsed and validated
+      // locally (zero tokens); only a fence-less answer starts one short,
+      // history-free model turn. The card is never appended to the notebook —
+      // the client keeps that decision and the existing absorb route.
+    {
+      path: `${PREFIX}/answer-card`,
+      async handler(request, response) {
+        if (!allows(request, response, 'POST')) return
+        const body = await mutationBody(request, response, ANSWER_CARD_BODY_MAX_BYTES)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        const book = typeof record.book === 'string' ? record.book : ''
+        const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
+        const match = resolveChapter(await catalog(), book, code)
+        if (match.ok !== true) {
+          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
+          return
+        }
+        const address = typeof record.address === 'string' ? record.address.trim() : ''
+        if (!isNoteAddress(address)) {
+          fail(response, 400, 'bad-address', '缺少合法的卡片地址')
+          return
+        }
+        const text = typeof record.text === 'string' ? record.text : ''
+        if (text.trim() === '') {
+          fail(response, 400, 'bad-text', '缺少答疑回答文本')
+          return
+        }
+        if (Buffer.byteLength(text, 'utf8') > ANSWER_TEXT_MAX_BYTES) {
+          fail(response, 413, 'too-large', '回答文本超过 20KB，请缩短后再试')
+          return
+        }
+        try {
+          // The address space comes from the chapter source, built in memory
+          // when P4b has not run yet: validating a card must never write.
+          const library = await activeLibrary()
+          const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+          if (prepared.ok !== true) {
+            fail(response, prepared.status, prepared.code, prepared.message)
+            return
+          }
+          const local = answerCardFromFence({ text, address, source: prepared.source })
+          if (local.ok === true) {
+            sendJson(response, 200, { ok: true, card: local.card, source: 'fence' })
+            return
+          }
+          // Every failure except "there is no fence" is final: a broken card is
+          // reported (422), never re-asked from a model that would guess.
+          if (local.code !== 'no-fence') {
+            fail(response, local.status, local.code, local.message)
+            return
+          }
+          const services = sessionServices()
+          if (services === null || services.agents === undefined || services.agents === null
+            || services.query === undefined || services.query === null
+            || typeof services.query.readSession !== 'function') {
+            fail(response, 503, 'session-unavailable', '会话服务尚未就绪，请稍后再试')
+            return
+          }
+          const generated = await generateAnswerCard({
+            services,
+            cwd: config.dataDir,
+            address,
+            text,
+            timeoutMs: answerCardTimeoutMs,
+          })
+          if (generated.ok !== true) {
+            fail(response, generated.status, generated.code, generated.message)
+            return
+          }
+          const parsed = answerCardFromFence({ text: generated.output, address, source: prepared.source })
+          if (parsed.ok !== true) {
+            if (parsed.code === 'no-fence') fail(response, 422, 'bad-card', '模型没有按约定输出 pdfdesk-card 围栏')
+            else fail(response, parsed.status, parsed.code, parsed.message)
+            return
+          }
+          sendJson(response, 200, { ok: true, card: parsed.card, source: 'model' })
+        } catch (error) {
+          fail(response, 500, 'answer-card-failed', String(error && error.message ? error.message : error))
         }
         return
       },

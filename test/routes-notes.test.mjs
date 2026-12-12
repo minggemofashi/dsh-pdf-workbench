@@ -1,5 +1,5 @@
 /**
- * S0 route freeze: the fifteen `/pdfdesk/*` endpoints owned by
+ * S0 route freeze: the sixteen `/pdfdesk/*` endpoints owned by
  * `src/host/routes/notes.js`, exercised through the real `createHandler`
  * boundary.
  *
@@ -171,6 +171,7 @@ try {
       ['PUT', '/pdfdesk/note-task'],
       ['GET', '/pdfdesk/note-preview'],
       ['POST', '/pdfdesk/note-html'],
+      ['GET', '/pdfdesk/answer-card'],
     ]
     for (const [method, path] of wrongMethods) {
       const answer = await call(method, path)
