@@ -21,6 +21,7 @@ import { createAddonRoutes } from './routes/addons.js'
 import { createAnnotationRoutes } from './routes/annotations.js'
 import { createArtifactRoutes } from './routes/artifacts.js'
 import { createAttachmentRoutes } from './routes/attachments.js'
+import { createBlankRoutes } from './routes/blanks.js'
 import { createBookmarkRoutes } from './routes/bookmarks.js'
 import { createBootstrapRoutes } from './routes/bootstrap.js'
 import { createChapterRoutes } from './routes/chapter.js'
@@ -71,6 +72,7 @@ export function createHandler(config, options = {}) {
   router.add(createQuestionRoutes(context))
   router.add(createConceptRoutes(context))
   router.add(createJournalRoutes(context))
+  router.add(createBlankRoutes(context))
   router.add(createNoteRoutes(context))
   router.add(createNoticeLogRoutes(context))
   router.add(createAnnotationRoutes(context))
