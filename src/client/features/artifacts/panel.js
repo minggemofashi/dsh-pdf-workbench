@@ -481,7 +481,7 @@ import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpen
             ? data.workspaces.find(item => item !== null && typeof item === 'object' && item.id === storedWorkspace.workspaceId)
             : null
           if (storedWorkspace !== null && storedWorkspaceEntry === undefined) clearStoredWorkspace(libraryId)
-          const effectiveTarget = storedWorkspaceEntry !== null && storedWorkspaceEntry !== undefined
+          const effectiveTarget = storedWorkspace !== null && storedWorkspaceEntry !== null && storedWorkspaceEntry !== undefined
             ? { workspaceId: storedWorkspaceEntry.id, cwd: typeof storedWorkspaceEntry.path === 'string' ? storedWorkspaceEntry.path : storedWorkspace.cwd }
             : data.target !== null && typeof data.target === 'object'
               ? {

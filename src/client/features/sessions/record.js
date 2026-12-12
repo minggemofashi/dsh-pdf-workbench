@@ -395,7 +395,7 @@ import { parseSessionTitle } from './state.js'
         // product list, and not in `knownIds` — whatever its archive / origin /
         // workspace state is. Unlike the link branch, provenance describes
         // history, not a placement the workbench wrote.
-        const mode = ALL_MODES.includes(row.mode)
+        const mode = typeof row.mode === 'string' && ALL_MODES.includes(row.mode)
           ? row.mode
           : parsed !== null && parsed.mode !== null ? parsed.mode : 'general'
         const title = summary !== undefined && typeof summary.title === 'string' && summary.title !== ''

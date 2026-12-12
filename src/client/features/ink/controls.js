@@ -302,8 +302,8 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
       // keeps whatever it had, because only an explicit choice is copied.
       if (draft.fontWeight === 'bold' || draft.fontWeight === 'normal') style.fontWeight = draft.fontWeight
       if (draft.fontStyle === 'italic' || draft.fontStyle === 'normal') style.fontStyle = draft.fontStyle
-      if (Number.isFinite(draft.w) && draft.w > 0) style.w = draft.w
-      if (Number.isFinite(draft.h) && draft.h > 0) style.h = draft.h
+      if (typeof draft.w === 'number' && Number.isFinite(draft.w) && draft.w > 0) style.w = draft.w
+      if (typeof draft.h === 'number' && Number.isFinite(draft.h) && draft.h > 0) style.h = draft.h
       if (draft.index >= 0 && draft.index < next.length) {
         if (value === '') next.splice(draft.index, 1)
         else next[draft.index] = { ...next[draft.index], text: value, ...style }
@@ -556,10 +556,14 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
       // exact size, and older point notes fall back to a small default box.
       // The canvas mode passes `unbounded`: the box may sit outside the page.
       const unbounded = props.unbounded === true
-      const left = unbounded ? Number(draft.x) || 0 : Math.min(1, Math.max(0, draft.x))
-      const top = unbounded ? Number(draft.y) || 0 : Math.min(1, Math.max(0, draft.y))
-      const width = Math.max(0.04, Number.isFinite(draft.w) ? draft.w : 0.38)
-      const height = Math.max(0.035, Number.isFinite(draft.h) ? draft.h : 0.09)
+      // `Number()` keeps the old coercion for a draft stored without geometry:
+      // undefined still reaches the bounded branch as NaN, exactly as before.
+      const x = typeof draft.x === 'number' ? draft.x : Number(draft.x)
+      const y = typeof draft.y === 'number' ? draft.y : Number(draft.y)
+      const left = unbounded ? x || 0 : Math.min(1, Math.max(0, x))
+      const top = unbounded ? y || 0 : Math.min(1, Math.max(0, y))
+      const width = Math.max(0.04, typeof draft.w === 'number' && Number.isFinite(draft.w) ? draft.w : 0.38)
+      const height = Math.max(0.035, typeof draft.h === 'number' && Number.isFinite(draft.h) ? draft.h : 0.09)
       const pageWidth = unbounded ? width : Math.min(1 - left, width)
       const pageHeight = unbounded ? height : Math.min(1 - top, height)
       return h('div', {

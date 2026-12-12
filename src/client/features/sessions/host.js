@@ -97,7 +97,7 @@ import { trace } from '../../shared/trace.js'
      * Ask for a chapter's reader page, switching the main panel back to the workbench.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {number} page - 1-based page.
+     * @param {number} [page] - 1-based page.
      * @param {string} [blankId] - a blank sheet to open beside the PDF once the page is up.
      * @returns {void}
      */

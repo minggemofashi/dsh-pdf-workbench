@@ -238,7 +238,7 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * @param {object} chapter - the chapter layout.
      * @param {string} key - the `book|code` key.
      * @param {{ kind: string, name?: string } | null | undefined} tab - the content to place.
-     * @param {number} pane - the target pane (0 or 1).
+     * @param {number} [pane] - the target pane (0 or 1).
      * @returns {object[]} actions, in the order they must be dispatched.
      */
     function placeTabActions(chapter, key, tab, pane) {

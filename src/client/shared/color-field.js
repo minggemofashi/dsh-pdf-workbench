@@ -173,6 +173,9 @@ import { h, useEffect, useRef, useState } from './react.js'
       const currentHex = hsvToHex(hsv.h, hsv.s, hsv.v)
       const presets = Array.isArray(props.presets) ? props.presets : []
       const label = typeof props.label === 'string' && props.label !== '' ? props.label : format('colorFieldLabel')
+      // Read once: the `typeof` guard below narrows this const, not a
+      // `props.onClear` read inside the button's click closure.
+      const onClear = props.onClear
 
       const channelRow = (name, channel, value) => h('label', { className: 'md-color-channel' },
         h('span', { className: 'md-color-channel-name' }, name),
@@ -284,14 +287,14 @@ import { h, useEffect, useRef, useState } from './react.js'
                 if (next !== null) applyHsv(next)
               },
             }))),
-        typeof props.onClear === 'function'
+        typeof onClear === 'function'
           ? h('div', { className: 'md-color-field-foot' },
             h(KitButton, {
               type: 'button',
               className: 'md-btn md-btn-small md-btn-ghost',
               onClick: () => {
                 setHexText('')
-                props.onClear()
+                onClear()
               },
             }, format('colorFieldClear')))
           : null)

@@ -171,7 +171,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
      */
     function readWorkflowMode() {
       try {
-        const value = window.localStorage.getItem(WORKFLOW_STORAGE)
+        const value = window.localStorage.getItem(WORKFLOW_STORAGE) ?? ''
         return WORKFLOWS.some(item => item.id === value) ? value : ''
       } catch {
         return ''
@@ -407,7 +407,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
      */
     function readPaperMode() {
       try {
-        const raw = window.localStorage.getItem(PAPER_MODE_KEY)
+        const raw = window.localStorage.getItem(PAPER_MODE_KEY) ?? ''
         return PAPER_MODES.includes(raw) ? /** @type {'auto'|'on'|'off'} */ (raw) : 'auto'
       } catch {
         return 'auto'
@@ -516,7 +516,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
      */
     function readImportSplitChoice() {
       try {
-        const raw = window.localStorage.getItem(IMPORT_SPLIT_KEY)
+        const raw = window.localStorage.getItem(IMPORT_SPLIT_KEY) ?? ''
         return IMPORT_SPLIT_CHOICES.includes(raw) ? /** @type {'ask'|'split'|'later'} */ (raw) : 'ask'
       } catch {
         return 'ask'

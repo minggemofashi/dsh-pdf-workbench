@@ -741,7 +741,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
                   resolve(true)
                 },
               })
-              if (gateOnOcr) {
+              if (gateOnOcr && ocrTarget !== null) {
                 void waitOcrSettled(ocrTarget).then(result => {
                   setPrefixWait(previous => previous === null
                     ? null

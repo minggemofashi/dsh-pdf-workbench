@@ -301,12 +301,18 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       /** One product's "more" rows: disk verbs, the source conversation, delete. */
       const menuFor = product => {
         const rows = []
-        if (typeof props.onReveal === 'function') {
-          rows.push({ id: 'reveal', label: format('revealAction'), run: () => props.onReveal(revealTargetOf(product), props.code) })
+        // The store verbs are read once: a `typeof` guard outside a row's
+        // closure narrows a const, not a `props.x` read inside it.
+        const onReveal = props.onReveal
+        const onRender = props.onRender
+        const onPrint = props.onPrint
+        const onTrashArtifact = props.onTrashArtifact
+        if (typeof onReveal === 'function') {
+          rows.push({ id: 'reveal', label: format('revealAction'), run: () => onReveal(revealTargetOf(product), props.code) })
         }
         if (product.markdown !== null) {
-          if (typeof props.onRender === 'function') rows.push({ id: 'render', label: format('renderAction'), run: () => renderMarkdown(product.markdown) })
-          if (typeof props.onPrint === 'function') rows.push({ id: 'print', label: format('printAction'), run: () => props.onPrint(product.markdown, props.code) })
+          if (typeof onRender === 'function') rows.push({ id: 'render', label: format('renderAction'), run: () => renderMarkdown(product.markdown) })
+          if (typeof onPrint === 'function') rows.push({ id: 'print', label: format('printAction'), run: () => onPrint(product.markdown, props.code) })
         }
         const source = sourceSessionState(records[product.stem], props.sessionIndex)
         if (source.sessionId !== '') {
@@ -321,13 +327,13 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           })
         }
         const deletable = product.files.filter(canDelete)
-        if (deletable.length > 0 && typeof props.onTrashArtifact === 'function') {
+        if (deletable.length > 0 && typeof onTrashArtifact === 'function') {
           if (rows.length > 0) rows.push({ id: 'sep-trash', separator: true })
           for (const file of deletable) {
             rows.push({
               id: `trash-${file.name}`,
               label: `${format('trashAction')} ${artifactBadge(file)}`,
-              run: () => props.onTrashArtifact(file, props.code),
+              run: () => onTrashArtifact(file, props.code),
             })
           }
         }

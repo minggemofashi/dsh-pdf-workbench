@@ -3315,6 +3315,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-95 · T2-5：client B（墨迹/分栏/设置/会话/零散）34 条清零（T2 收口）
+
+- 用户可感知：无（JSDoc/局部 const；仅设置迁移在旧键缺失时不再把 `"null"` 写进新键、`create` 在 `ocrTarget` 缺失时不再等待 OCR 的不可达路径）。
+- 入口：`ink/controls.js`（`normalizeHex` 收 `string | undefined`；`draft.w/h` 先 `typeof`；`x/y` 先 `Number` 局部）、`ink/marks.js`（`unit.u0/v0` 改必填、3 个 note 回调局部 const）、`workspace/split.js`（`onNotebook`/`onOpenNotebook` 必填；`onMove` 的类型根因在 `tab-drag.js` 放宽为 `Function | null`）、`workspace/layout.js`（`placeTabActions` 的 `pane` 可选）、`sessions/host.js`（`requestDeskOpen` 的 `page` 可选）、`artifacts/artifacts.js` + `panel.js`（回调局部 const、`storedWorkspace` 与非空判断同表达式）、`settings/prefs.js`（`getItem(...) ?? ''` ×3）、`settings/dialog.js`（`null` 值只 `removeItem`，不再 `setItem`）、`sessions/record.js`（`mode` 先 `typeof`）、`sessions/state.js`（`getItem(...) ?? ''`）、`sessions/create.js`（`gateOnOcr && ocrTarget !== null`）、`blanks/export.js`（`Promise<void>`）、`env/diagnostics.js` + `shared/color-field.js`（回调局部 const）。
+- 原因：T2 第 5 片（收口）；34 条；另有 3 个文件（`tab-drag.js`/`layout.js`/`host.js`）只改定义处 JSDoc 一行。
+- 契约：无路由/文案/存储/schema 变化；`client.js` 重建 **2,181,327 B**（2130.2 KB）；`onNotebook`/`onOpenNotebook` 由 optional 改必填属纯类型（仓内构造点全传）。
+- 验证：`node --check` 16/16；T1 tsc **0**；T2 全仓 **34→0**（exit 0）；`client-build` 16/16；18 个目标测试全绿（含 `workspace-tab-drag`/`workspace-split`/`blank-open`）；arch 零 diff、`check-routes` 32/36、`shelf-tree` 68；全套 **121/121**（34.1 s）。
+- 风险：`settings/dialog` 的 null 跳过只在旧键缺失时触发（原逻辑会把字符串 `"null"` 写进新键）；`create` 的 `ocrTarget` 守卫不可达；`ink/marks` 的 `unit.u0/v0` 必填依赖所有构造点已传（渲染处仍 `Number.isFinite` 兜底）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。

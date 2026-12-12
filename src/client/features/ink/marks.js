@@ -36,7 +36,7 @@ import { translateEntry } from './translate.js'
      * Normalize a colour to `#rrggbb` so two stored values compare the same.
      * Only the short and long hex forms used by the palette and old marks are
      * accepted; named colours and rgb() are left untouched.
-     * @param {string} color - the stored colour.
+     * @param {string | undefined} color - the stored colour.
      * @returns {string | null} lowercase hex, or null when not a hex colour.
      */
     function normalizeHex(color) {
@@ -299,7 +299,7 @@ import { translateEntry } from './translate.js'
      *   onNotePointerDown?: Function, onNoteDoubleClick?: Function,
      *   onNoteContextMenu?: Function, drafts?: object[],
      *   dragGroup?: { indices?: number[], dx: number, dy: number },
-     *   unit?: { w: number, h: number, u0?: number, v0?: number },
+     *   unit?: { w: number, h: number, u0: number, v0: number },
      *   hiddenNoteIndex?: number, viewBox?: string,
      *   paperInvert?: boolean }} props - the marks and the view's interaction state.
      *   `paperInvert` pins the paper mode: a blank sheet is always white, whatever
@@ -386,6 +386,11 @@ import { translateEntry } from './translate.js'
           v0: Number.isFinite(props.unit.v0) ? props.unit.v0 : 0,
         }
         : null
+      // Read the note callbacks once: the `typeof` guard outside a row's
+      // closure narrows a const, not a `props.x` read inside it.
+      const onNotePointerDown = props.onNotePointerDown
+      const onNoteContextMenu = props.onNoteContextMenu
+      const onNoteDoubleClick = props.onNoteDoubleClick
       const noteNodes = entries.map((entry, index) => {
         if (entry.kind !== 'text') return null
         if (typeof props.hiddenNoteIndex === 'number' && props.hiddenNoteIndex === index) return null
@@ -412,14 +417,14 @@ import { translateEntry } from './translate.js'
             fontWeight: entry.fontWeight === 'bold' ? 'bold' : 'normal',
             fontStyle: entry.fontStyle === 'italic' ? 'italic' : undefined,
           },
-          onPointerDown: interactive && typeof props.onNotePointerDown === 'function'
-            ? event => props.onNotePointerDown(index, event)
+          onPointerDown: interactive && typeof onNotePointerDown === 'function'
+            ? event => onNotePointerDown(index, event)
             : undefined,
-          onContextMenu: typeof props.onNoteContextMenu === 'function'
-            ? event => props.onNoteContextMenu(index, event)
+          onContextMenu: typeof onNoteContextMenu === 'function'
+            ? event => onNoteContextMenu(index, event)
             : undefined,
-          onDoubleClick: interactive && typeof props.onNoteDoubleClick === 'function'
-            ? event => props.onNoteDoubleClick(index, event, entry)
+          onDoubleClick: interactive && typeof onNoteDoubleClick === 'function'
+            ? event => onNoteDoubleClick(index, event, entry)
             : undefined,
         }, entry.text)
       })

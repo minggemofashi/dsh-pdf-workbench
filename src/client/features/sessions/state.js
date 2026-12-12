@@ -20,7 +20,7 @@ import { SESSION_TIER_PREFIX } from '../../shared/storage-keys.js'
      */
     function readSessionTier(sessionId) {
       try {
-        const value = window.localStorage.getItem(`${SESSION_TIER_PREFIX}${sessionId}`)
+        const value = window.localStorage.getItem(`${SESSION_TIER_PREFIX}${sessionId}`) ?? ''
         return SESSION_TIERS.includes(value) ? value : ''
       } catch {
         return ''

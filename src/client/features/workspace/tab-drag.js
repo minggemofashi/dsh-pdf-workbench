@@ -95,7 +95,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
      * drag is swallowed once by `consumeClick`.
      * @param {{
      *   items: Array<{ tab: object, index: number }>,
-     *   onMove: Function,
+     *   onMove: Function | null,
      *   enabled?: boolean,
      * }} options - the shown tabs, the store move and whether a press may drag.
      * @returns {{

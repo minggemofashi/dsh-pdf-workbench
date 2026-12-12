@@ -276,11 +276,11 @@ import { sheetFileText } from './sheet-file.js'
       const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
       try {
         const image = new Image()
-        await new Promise((resolve, reject) => {
+        await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
           image.onload = () => resolve()
           image.onerror = () => reject(new Error('svg image failed'))
           image.src = url
-        })
+        }))
         const scale = 2
         const canvas = document.createElement('canvas')
         canvas.width = Math.round(box.w * scale)

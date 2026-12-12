@@ -449,6 +449,9 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
     function BookSheet(props) {
       const book = props.book
       const chapters = Array.isArray(book.chapters) ? book.chapters : []
+      // Read once: the `typeof` guard below narrows this const, not a
+      // `props.onSplit` read inside the button's click closure.
+      const onSplit = props.onSplit
       // A 300-chapter book used to mount every row (with its observers) at once.
       // Render a window and grow it when the sentinel comes near the viewport.
       const WINDOW = 40
@@ -480,11 +483,11 @@ import { ALL_MODES, sessionModesFor } from '../../shared/session-modes.js'
             book.author === '' ? null : h('span', { className: 'md-book-author' }, book.author),
             h('span', { className: 'md-book-count' }, format('chapters', { n: chapters.length })),
             pageTotal > 0 ? h('span', { className: 'md-book-pages' }, format('pages', { range: String(pageTotal) })) : null,
-            book.whole === true && typeof props.onSplit === 'function'
+            book.whole === true && typeof onSplit === 'function'
               ? h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
                 title: format('splitHint'),
-                onClick: () => props.onSplit(book),
+                onClick: () => onSplit(book),
               }, format('splitButton'))
               : null
           )

@@ -357,7 +357,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   chatActive: boolean,
      *   notebookActive?: boolean,
      *   onReader: Function, onBlank: Function, onProduct: Function, onTranslated: Function,
-     *   onChapter: Function, onStartChat: Function, onNotebook?: Function,
+     *   onChapter: Function, onStartChat: Function, onNotebook: Function,
      * }} props - the menu entries and what picking one does.
      * @returns {import('react').ReactElement} the menu.
      */
@@ -530,7 +530,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,
-     *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenNotebook?: Function,
+     *   onOpenTranslated: Function, onOpenBilingual: Function, onOpenNotebook: Function,
      *   onOpenChapter: Function, openChapters: Array<object>, productsFor: Function,
      *   loadArtifacts: Function, chatRequest: object|null, onChatRequest: Function,
      *   onStartChat: Function, sessionRecords: Array<object>, onCreateChatSession: Function,

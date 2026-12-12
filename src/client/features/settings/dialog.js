@@ -661,7 +661,7 @@ import {
                 const nextId = rename.get(match[2])
                 if (nextId === undefined) continue
                 const value = window.localStorage.getItem(key)
-                window.localStorage.setItem(`pdfdesk:${match[1]}:${nextId}:${match[3]}`, value)
+                if (value !== null) window.localStorage.setItem(`pdfdesk:${match[1]}:${nextId}:${match[3]}`, value)
                 window.localStorage.removeItem(key)
               }
             }
