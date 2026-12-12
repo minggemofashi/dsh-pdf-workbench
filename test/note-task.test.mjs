@@ -18,12 +18,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
+import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { noteTaskPrompt } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
-import { readSource } from '../src/host/stores/source.js'
+import { readSource, writeSource } from '../src/host/stores/source.js'
 
 let checks = 0
 let failures = 0
@@ -87,6 +88,25 @@ const GOOD_TEXT = [
   '推论 1.2 空集是唯一的。',
 ].join('\n')
 
+/** Two numbered sections on pages 1–3: the N7e 「各节」 menu fixture. */
+const TWO_SECTION_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 集合',
+  '',
+  '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
+  '',
+  '## 第 2 页',
+  '',
+  '## 1.2 映射',
+  '',
+  '定理 1.2 恒等映射是双射。',
+  '',
+  '## 第 3 页',
+  '',
+  '推论 1.3 复合映射满足结合律。',
+].join('\n')
+
 const SCAN_TEXT = [
   '## 第 1 页',
   '',
@@ -102,7 +122,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -142,6 +162,8 @@ const chapterTexts = {
   c12: GOOD_TEXT,
   c13: SCAN_TEXT,
   c14: SCAN_TEXT,
+  c15: TWO_SECTION_TEXT,
+  c16: GOOD_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -339,8 +361,13 @@ function makeHarness(options = {}) {
     },
   }
   const promptService = {
-    section: () => {
+    section: config => {
       state.sectionApplied = true
+      // The hidden section is where the chapter/section text is fed; N7e's
+      // "only these pages" assertion needs the literal text, not just a flag.
+      state.sectionText = config !== null && typeof config === 'object' && typeof config.text === 'function'
+        ? String(config.text())
+        : ''
     },
   }
   const agents = {
@@ -564,6 +591,8 @@ async function readChapterNotebook(harness, code) {
     && Number.isFinite(task.startedAt) && Number.isFinite(task.endedAt)
     && Array.isArray(task.cards) && task.cards.length === 2
     && task.error === undefined, task)
+  ok('a default start is a full-chapter task and adds no scope/section fields',
+    task.scope === undefined && task.section === undefined, Object.keys(task))
   ok('the status carries the model token usage',
     task.usage !== null && typeof task.usage === 'object' && task.usage.total === 30, task.usage)
   ok('the parsed preview cards carry only address and blocks',
@@ -641,6 +670,107 @@ async function readChapterNotebook(harness, code) {
   ok('a rerun fills missing classes without duplicating the first block',
     rerun.cards.length === 2
     && rerun.cards.find(card => card.address === 's-1.1').blocks.length === 2, rerun.cards)
+}
+
+/* ------------------------------------------------- per-section scope -- */
+{
+  // N7e: 「生成本章笔记」 expands into 全章 + 各节. A section start reuses the
+  // whole generation but lists only that section, feeds only its pages to the
+  // guide branch, and writes only its addresses. The reader writes the index
+  // when it opens the chapter; a section start never builds it.
+  await writeSource(library, 'book1', 'c15', buildSourceRecord({
+    book: 'book1',
+    code: 'c15',
+    text: TWO_SECTION_TEXT,
+    provider: 'text',
+    quality: 'ok',
+    pdf: null,
+  }))
+  // A neighbouring section's card must survive the run untouched.
+  await writeNotebook(library, 'book1', 'c15', upsertCard(emptyNotebook('book1', 'c15'), {
+    address: 's-1.2',
+    kind: 'guide',
+    title: '§1.2 映射',
+    page: 2,
+    blocks: [{ type: 'guide-gap', text: '其它节的旧缺口' }],
+  }, 1000))
+
+  const SECTION_OUTPUT = [
+    '{"address":"s-1.1","blocks":[{"type":"guide-derivation","text":"本节推导：由自反性直接得到。"}]}',
+    '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"本节缺口"}]}',
+    '{"address":"s-1.2","blocks":[{"type":"guide-card","fields":{"condition":"其它节条件"}}]}',
+  ].join('\n')
+  const harness = makeHarness({ output: SECTION_OUTPUT })
+  const started = await startTask(harness, 'book1', 'c15', { scope: 'section', section: '1.1' })
+  ok('a section start is accepted with 202 { ok, taskId }',
+    started.statusCode === 202 && started.json.ok === true && typeof started.json.taskId === 'string', started.json)
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  ok('a section task reports its scope and the resolved section',
+    task.scope === 'section' && task.section !== undefined
+    && task.section.id === 's-1.1' && task.section.number === '1.1'
+    && task.section.page === 1 && task.section.pageEnd === 1, task)
+
+  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  ok('the section prompt names the section and says other sections are out',
+    log.prompt.includes('只生成 §1.1 集合（第 1–1 页）') && log.prompt.includes('其它节不要写'),
+    log.prompt.slice(0, 900))
+  ok('the section prompt lists only that section\'s address index',
+    log.prompt.includes('s-1.1') && log.prompt.includes('thm-thm-1.1')
+    && !log.prompt.includes('s-1.2') && !log.prompt.includes('thm-thm-1.2')
+    && !log.prompt.includes('thm-cor-1.3'), log.prompt.slice(-900))
+  ok('only the section page range is fed to the guide branch',
+    typeof harness.state.sectionText === 'string'
+    && harness.state.sectionText.includes('定理 1.1')
+    && !harness.state.sectionText.includes('定理 1.2')
+    && !harness.state.sectionText.includes('推论 1.3'), harness.state.sectionText)
+  ok('the section log records the page window and the sliced size',
+    log.scope === 'section' && log.target !== null && log.target.id === 's-1.1'
+    && Array.isArray(log.section.pages) && log.section.pages.join(',') === '1,1'
+    && log.section.chars < TWO_SECTION_TEXT.length, { section: log.section, target: log.target })
+
+  const notebook = await readChapterNotebook(harness, 'c15')
+  const sectionCard = cardOf(notebook, 's-1.1')
+  const theoremCard = cardOf(notebook, 'thm-thm-1.1')
+  const neighbour = cardOf(notebook, 's-1.2')
+  ok('the section batch writes the section and its theorems',
+    sectionCard !== null && sectionCard.blocks.some(block => block.type === 'guide-derivation')
+    && theoremCard !== null && theoremCard.blocks.some(block => block.type === 'guide-gap'), notebook.cards)
+  ok('the neighbouring section is neither cleared nor rewritten',
+    neighbour !== null && neighbour.blocks.length === 1
+    && neighbour.blocks[0].type === 'guide-gap' && neighbour.blocks[0].text === '其它节的旧缺口', neighbour)
+  ok('a card the model wrote for another section is dropped with a warning',
+    Array.isArray(task.warnings) && task.warnings.some(item => item.address === 's-1.2' && item.code === 'other-section')
+    && Array.isArray(log.warnings) && log.warnings.some(item => item.address === 's-1.2' && item.code === 'other-section')
+    && log.cards.parsed === 3 && log.cards.accepted === 2 && log.cards.blocksWritten === 2,
+    { warnings: task.warnings, log: log.cards })
+
+  const badSection = await startTask(harness, 'book1', 'c15', { scope: 'section', section: '9.9' })
+  ok('an unknown section is a 422 bad-section',
+    badSection.statusCode === 422 && badSection.json.error.code === 'bad-section', badSection.json)
+  const missingSection = await startTask(harness, 'book1', 'c15', { scope: 'section' })
+  ok('a section start without a section id is a 422 bad-section',
+    missingSection.statusCode === 422 && missingSection.json.error.code === 'bad-section', missingSection.json)
+  const badScope = await startTask(harness, 'book1', 'c15', { scope: 'chapter' })
+  ok('an unknown scope is a 400 invalid-scope',
+    badScope.statusCode === 400 && badScope.json.error.code === 'invalid-scope', badScope.json)
+
+  // An answer that only wrote a neighbour must not be reported as 「笔记已生成」:
+  // the filtered batch is empty, so the task fails and writes nothing.
+  harness.state.output = '{"address":"s-1.2","blocks":[{"type":"guide-card","fields":{"condition":"越界条件"}}]}'
+  const stray = await startTask(harness, 'book1', 'c15', { scope: 'section', section: '1.1' })
+  const strayTask = await waitTask(harness, stray.json.taskId, 'failed')
+  ok('a section answer that only wrote another section fails without writing',
+    strayTask.error !== undefined && strayTask.error.code === 'bad-cards'
+    && cardOf(await readChapterNotebook(harness, 'c15'), 's-1.2').blocks.length === 1, strayTask.error)
+
+  // A chapter whose index was never built (opened in the old reader, no full
+  // generation) refuses instead of silently widening to a whole-chapter run.
+  const noIndex = makeHarness({ output: SECTION_OUTPUT })
+  const refused = await startTask(noIndex, 'book1', 'c16', { scope: 'section', section: '1.1' })
+  ok('a chapter with no stored section index is a 409 no-sections',
+    refused.statusCode === 409 && refused.json.error.code === 'no-sections', refused.json)
+  ok('the no-index refusal creates no session and writes no source',
+    noIndex.state.created.length === 0 && await readSource(library, 'book1', 'c16') === null, noIndex.state.created)
 }
 
 /* ------------------------------ address index kind + exercise hint -- */

@@ -354,6 +354,11 @@ export function createNoteRoutes(context) {
             choice: optionalRecord(record.choice),
             card,
             replace: record.replace === true,
+            // Additive N7e: a section run reuses this same endpoint. An absent
+            // scope keeps the whole-chapter generation unchanged; an explicit
+            // unknown value is refused by startNoteTask, not silently widened.
+            scope: typeof record.scope === 'string' ? record.scope : undefined,
+            section: typeof record.section === 'string' ? record.section : undefined,
             chapterPdf,
             pending,
             services,

@@ -173,6 +173,154 @@ function pageSpanOf(chapter, text) {
   return pageCountOf(text)
 }
 
+/** One page marker (`## 第 N 页`), the shape both `text.md` and `ocr.md` write. */
+const PAGE_MARKER = /^#{1,3}\s*第\s*(\d+)\s*页\s*$/u
+
+/**
+ * The key a section request may be written with: `s-1.2`, `§1.2` or `1.2`.
+ * A section id normalizes to its printed number (`s-1.2` → `1.2`), so one
+ * section can be named either way; an unnumbered id (`s-p3-1`) keeps its own
+ * distinctive key.
+ * @param {unknown} value - the body's `section`.
+ * @returns {string} the comparison key, or '' when absent.
+ */
+function noteSectionKey(value) {
+  if (typeof value !== 'string') return ''
+  return value.trim().replace(/^§\s*/u, '').replace(/^s-/iu, '').toLowerCase()
+}
+
+/**
+ * The printed label of one section: `§1.2 映射`, or the title/id when it has no
+ * number.
+ * @param {object} section - the section descriptor.
+ * @returns {string} the label.
+ */
+function sectionLabelOf(section) {
+  const number = typeof section.number === 'string' ? section.number.trim() : ''
+  const title = typeof section.title === 'string' ? section.title.trim() : ''
+  if (number === '') return title === '' ? String(section.id ?? '') : title
+  return title === '' ? `§${number}` : `§${number} ${title}`
+}
+
+/**
+ * Find one section by its id (`s-1.2`) or printed number (`1.2`).
+ *
+ * The id wins (a section id is unique by construction); a number two sections
+ * share is refused instead of guessed, because writing the wrong section
+ * silently is worse than asking for the id. The section list itself is a
+ * precondition the caller enforces: a section start never builds the index.
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {unknown} wanted - the body's `section`.
+ * @returns {{ ok: true, section: object } | { ok: false, status: number, code: string, message: string }} the section or the refusal.
+ */
+export function findNoteSection(source, wanted) {
+  const index = buildNoteIndex(source)
+  const key = noteSectionKey(wanted)
+  if (key === '') {
+    return refuse(422, 'bad-section', '按节生成需要在 section 里给出节的 id 或编号（如 s-1.2 或 1.2）')
+  }
+  const raw = typeof wanted === 'string' ? wanted.trim().toLowerCase() : ''
+  const byId = index.sections.find(section => String(section.id ?? '').toLowerCase() === raw)
+  if (byId !== undefined) return { ok: true, section: byId }
+  const byNumber = index.sections.filter(section => {
+    const number = typeof section.number === 'string' ? section.number : ''
+    return number !== '' && noteSectionKey(number) === key
+  })
+  if (byNumber.length === 1) return { ok: true, section: byNumber[0] }
+  if (byNumber.length > 1) {
+    return refuse(422, 'bad-section', `§${key} 对应多节（${byNumber.map(section => section.id).join('、')}），请用节的 id 指定`)
+  }
+  return refuse(422, 'bad-section', `这一章没有 §${key} 这一节`)
+}
+
+/**
+ * The page window one section owns: its own page through the page before the
+ * next section, or the chapter's last page for the last section. The window is
+ * never empty: two sections opening on one page both get that page (page
+ * numbers cannot separate them, but feeding nothing would be worse).
+ * @param {object[]} sections - the chapter's section rows, in document order.
+ * @param {object} section - the resolved section.
+ * @param {number} lastPage - the chapter's last page (1-based), 0 when unknown.
+ * @returns {{ page: number, pageEnd: number }} the window.
+ */
+export function noteSectionRange(sections, section, lastPage) {
+  const list = Array.isArray(sections) ? sections : []
+  const from = Math.max(1, Math.round(Number(section.page)) || 1)
+  const index = list.findIndex(item => item !== null && typeof item === 'object' && item.id === section.id)
+  const next = index >= 0 && index + 1 < list.length ? list[index + 1] : null
+  const chapterEnd = Math.max(from, Math.round(Number(lastPage)) || 0)
+  const nextPage = next !== null && next !== undefined ? Math.round(Number(next.page)) : 0
+  let pageEnd = next === null
+    ? chapterEnd
+    : nextPage > 0 ? nextPage - 1 : from
+  if (pageEnd < from) pageEnd = from
+  return { page: from, pageEnd }
+}
+
+/**
+ * Slice one chapter text down to a page window, page markers included.
+ *
+ * `text.md` and `ocr.md` both mark pages as `## 第 N 页`; the section text
+ * handed to the guide branch is built from the same markers so the model sees
+ * exactly the pages it was asked about. Text before the first marker belongs to
+ * page 1 and is kept only when the window starts there. A text without markers
+ * cannot be sliced and is returned whole (`marked: false`), so the caller can
+ * fall back instead of feeding nothing.
+ * @param {string | null} text - the chosen chapter text.
+ * @param {number} fromPage - first page (inclusive).
+ * @param {number} toPage - last page (inclusive).
+ * @returns {{ text: string, marked: boolean, from: number, to: number }} the slice.
+ */
+export function sliceChapterTextByPages(text, fromPage, toPage) {
+  const source = typeof text === 'string' ? text : ''
+  const from = Math.max(1, Math.round(Number(fromPage)) || 1)
+  const to = Math.max(from, Math.round(Number(toPage)) || from)
+  const lines = source.split(/\r?\n/u)
+  let marked = false
+  let current = 0
+  const kept = []
+  for (const line of lines) {
+    const match = PAGE_MARKER.exec(line.trim())
+    if (match !== null) {
+      marked = true
+      current = Number(match[1])
+      if (current >= from && current <= to) kept.push(line)
+      continue
+    }
+    if (current === 0) {
+      if (from <= 1) kept.push(line)
+      continue
+    }
+    if (current >= from && current <= to) kept.push(line)
+  }
+  if (!marked) return { text: source, marked: false, from, to }
+  return { text: kept.join('\n').trim(), marked: true, from, to }
+}
+
+/**
+ * Every address one section owns: the section card itself plus every theorem,
+ * proof or step whose start page falls inside the section's window. A card on
+ * another page belongs to another section and must not be written by this run.
+ * @param {object | null} source - the chapter's `ChapterSource`.
+ * @param {object} section - the resolved section descriptor.
+ * @param {{ page: number, pageEnd: number }} range - the section's page window.
+ * @returns {Set<string>} the addresses.
+ */
+export function noteSectionAddresses(source, section, range) {
+  const index = buildNoteIndex(source)
+  const addresses = new Set()
+  const id = section !== null && typeof section === 'object' && typeof section.id === 'string' ? section.id : ''
+  if (id !== '' && index.byAddress.has(id)) addresses.add(id)
+  const from = Math.max(1, Math.round(Number(range.page)) || 1)
+  const to = Math.max(from, Math.round(Number(range.pageEnd)) || from)
+  for (const [address, entry] of index.byAddress) {
+    if (entry.family === 'section') continue
+    const page = Number(entry.page)
+    if (Number.isFinite(page) && page >= from && page <= to) addresses.add(address)
+  }
+  return addresses
+}
+
 /**
  * Read a chapter's OCR sidecar and Markdown, if both are present.
  *
@@ -371,25 +519,47 @@ function addressLine(address, entry) {
  * quick-browse map on a scan), so this prompt carries only the output contract
  * and the address index the model may cite. Sending the chapter twice would
  * double the input cost and make two copies disagree.
- * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean }} input - the chapter.
+ * A section-scoped turn (`input.section`) uses the same contract: only that
+ * section's address index is listed and the prompt says which page window it
+ * owns, because the branch's hidden section carries only those pages.
+ * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean,
+ *   section?: { id: string, number: string, title: string, page: number, pageEnd: number } | null }} input - the chapter and optional section.
  * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and index sizes.
  */
 export function noteTaskPrompt(input) {
   const index = buildNoteIndex(input.source)
+  const section = isRecord(input.section) ? /** @type {Record<string, unknown>} */ (input.section) : null
+  const allowed = section === null
+    ? null
+    : noteSectionAddresses(input.source, section, {
+      page: Number(section.page),
+      pageEnd: Number(section.pageEnd),
+    })
+  /** @type {[string, object][]} */
+  const entries = []
+  for (const [address, entry] of index.byAddress) {
+    if (allowed !== null && !allowed.has(address)) continue
+    entries.push([address, entry])
+  }
   const lines = []
   let chars = 0
-  for (const [address, entry] of index.byAddress) {
+  for (const [address, entry] of entries) {
     const line = addressLine(address, entry)
     if (lines.length >= NOTE_ADDRESS_LINES || chars + line.length + 1 > NOTE_ADDRESS_CHARS) break
     lines.push(line)
     chars += line.length + 1
   }
   const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
+  const label = section === null ? '' : sectionLabelOf(section)
+  const fromPage = section === null ? 0 : Math.max(1, Math.round(Number(section.page)) || 1)
+  const toPage = section === null ? 0 : Math.max(fromPage, Math.round(Number(section.pageEnd)) || fromPage)
+  const pages = section === null ? '' : `第 ${fromPage}–${toPage} 页`
   const head = [
     '你在为一章数学书生成笔记卡片。只输出 JSONL：一行一张卡片，不要解释，不要 Markdown 围栏，不要写文件。',
     '每行格式：{"address":"...","blocks":[...]}',
     'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会让整批作废）。',
     '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
+    ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
     'blocks 类型（只使用下面四种；不要输出 qa）：',
     '- guide-card：按该地址的 kind 写骨架：theorem（定理/引理/推论/命题/公理）写命题骨架，definition 写定义的条件与要点，example 写例子的设置与结论，exercise 写题干骨架（条件/结论/触发/最小检验）。fields 用 condition（条件）、conclusion（结论）、trigger（什么时候想到它）、example（一个最小例子）。',
@@ -407,14 +577,18 @@ export function noteTaskPrompt(input) {
     '只写有把握的地址；宁可少写，不要编造。按地址索引顺序输出。',
     '',
     `本章：${title === '' ? input.source.code ?? '' : title}`,
-    input.scan === true
-      ? '本章是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 按页读，地址索引仍是唯一可用的 address。'
-      : '本章全文在系统说明里，直接依据它和地址索引作答。',
+    section !== null
+      ? input.scan === true
+        ? `${label}是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 读 ${pages}，地址索引仍是唯一可用的 address。`
+        : `${label}的原文（${pages}）在系统说明里，只看这些页并按地址索引作答；其它节不在上下文里。`
+      : input.scan === true
+        ? '本章是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 按页读，地址索引仍是唯一可用的 address。'
+        : '本章全文在系统说明里，直接依据它和地址索引作答。',
     '',
-    `地址索引（address | kind | 印刷标题 | 页；共 ${index.byAddress.size} 个，下面列出 ${lines.length} 个）：`,
+    `${section === null ? '地址索引' : '本节地址索引'}（address | kind | 印刷标题 | 页；共 ${entries.length} 个，下面列出 ${lines.length} 个）：`,
     ...lines,
   ]
-  return { prompt: head.join('\n'), addresses: index.byAddress.size, listed: lines.length }
+  return { prompt: head.join('\n'), addresses: entries.length, listed: lines.length }
 }
 
 /**
@@ -619,6 +793,25 @@ function publicCards(cards) {
       address: card.address,
       blocks: Array.isArray(card.blocks) ? card.blocks : [],
     }))
+}
+
+/**
+ * The cards a run owns: everything for a whole-chapter run, and only the
+ * addresses inside the section's page window for a section run. The model is
+ * asked for one section; a card it still writes for a neighbour is dropped
+ * here (and reported as a warning by the caller) rather than merged into the
+ * neighbour's notebook.
+ * @param {object} task - the running task.
+ * @param {object[]} cards - parsed or validated cards.
+ * @returns {object[]} the cards this run may write.
+ */
+function scopedCards(task, cards) {
+  const list = Array.isArray(cards) ? cards : []
+  const allowed = task !== null && typeof task === 'object' && task.sectionAddresses instanceof Set
+    ? task.sectionAddresses
+    : null
+  if (allowed === null) return list
+  return list.filter(card => isRecord(card) && allowed.has(card.address))
 }
 
 /**
@@ -833,6 +1026,7 @@ async function writeTaskLog(task, facts) {
       model: task.model ?? null,
       prefix: task.prefix,
       section: task.section,
+      ...(task.scope === 'section' ? { scope: 'section', target: task.target } : {}),
       usage: task.usage ?? null,
       prompt: prompt.text,
       output: output.text,
@@ -968,11 +1162,15 @@ async function runTask(task) {
         // settled step.
       }
     }
-    const built = noteTaskPrompt({ source: task.source, bookTitle, chapterTitle, scan: chosen.scan })
+    const built = noteTaskPrompt({ source: task.source, bookTitle, chapterTitle, scan: chosen.scan, section: task.target })
     task.prompt = built.prompt
     task.section = {
       kind: chosen.scan ? 'scan-map' : 'chapter-text',
       chars: chosen.scan ? scanMap.length : chapterText.length,
+      ...(task.target === null ? {} : {
+        pages: [task.target.page, task.target.pageEnd],
+        slice: typeof task.slice === 'string' ? task.slice : 'pages',
+      }),
     }
     agent.followup({
       role: 'user',
@@ -996,7 +1194,7 @@ async function runTask(task) {
         if (liveText === '') return
         task.output = liveText
         const liveParsed = parseNoteJsonl(liveText)
-        const cards = publicCards(liveParsed.cards)
+        const cards = scopedCards(task, publicCards(liveParsed.cards))
         // The tab must be able to say 「已接收 N 字 / L 行」 before the first
         // complete card exists: a long JSONL answer spends a while in a
         // half-written line, and an empty preview would look like a dead job.
@@ -1036,7 +1234,7 @@ async function runTask(task) {
     if (parsed.truncated) throw taskFailure('truncated', '模型输出被截断，最后一行 JSON 不完整')
     if (parsed.errors.length > 0) throw taskFailure('bad-jsonl', describeNoteCardErrors(parsed.errors))
     if (parsed.cards.length === 0) throw taskFailure('no-cards', '模型没有输出任何笔记卡片')
-    task.cards = publicCards(parsed.cards)
+    task.cards = scopedCards(task, publicCards(parsed.cards))
     // Keep the progress line readable after the turn: the tab shows it beside
     // 「笔记已生成」, and a poll that never saw the text still reports the final
     // amount instead of dropping back to "unknown".
@@ -1047,9 +1245,24 @@ async function runTask(task) {
     // out. A batch where every card is unknown still fails below.
     if (Array.isArray(verdict.warnings) && verdict.warnings.length > 0) task.warnings = verdict.warnings
     if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
-    accepted = verdict.cards.length
+    // A section run writes only its own page window. A stray card for a
+    // neighbour is dropped with a warning instead of landing in that section's
+    // notebook; when the whole answer missed the target, the task fails so the
+    // tab never claims 「笔记已生成」 over an empty write.
+    const owned = scopedCards(task, verdict.cards)
+    if (task.target !== null && owned.length < verdict.cards.length) {
+      const dropped = verdict.cards.filter(card => !owned.includes(card))
+      task.warnings = [
+        ...(Array.isArray(task.warnings) ? task.warnings : []),
+        ...dropped.map(card => ({ line: card.line, address: card.address, code: 'other-section' })),
+      ]
+    }
+    if (task.target !== null && owned.length === 0) {
+      throw taskFailure('bad-cards', `模型只写了其它节的卡片（本次只做 ${sectionLabelOf(task.target)}），没有写入任何内容`)
+    }
+    accepted = owned.length
     const now = Date.now()
-    const inputs = toNotebookCards(verdict.cards, task.source, { sessionId, createdAt: now })
+    const inputs = toNotebookCards(owned, task.source, { sessionId, createdAt: now })
     const replaceGuides = task.replace === true
     let notebook = await readNotebook(library, book, code)
     let next = notebook
@@ -1338,6 +1551,18 @@ function publicTask(task) {
   if (task.truncated === true) value.truncated = true
   if (task.usage !== undefined && task.usage !== null) value.usage = task.usage
   if (Number.isFinite(task.endedAt)) value.endedAt = task.endedAt
+  // Additive only for a section run: a default (full-chapter) task keeps the
+  // exact shape an older client already reads.
+  if (task.scope === 'section' && isRecord(task.target)) {
+    value.scope = 'section'
+    value.section = {
+      id: task.target.id,
+      number: task.target.number,
+      title: task.target.title,
+      page: task.target.page,
+      pageEnd: task.target.pageEnd,
+    }
+  }
   return value
 }
 
@@ -1408,17 +1633,29 @@ function liveStartOf(library, book, code, kind) {
  *   kind?: 'generate' | 'absorb', library: object, book: string, code: string, chapter: object,
  *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
  *   card?: object | null, replace?: boolean,
+ *   scope?: string, section?: string,
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
  *   services: { agents: object, query: object, workspace?: object, presets?: object, agentOptions?: Function },
  *   config: { dataDir: string },
  * }} input - the chapter, its services and paths.
+ *   `scope: 'section'` plus `section` (an id like `s-1.2` or a number like
+ *   `1.2`) asks for one section only; it reuses the whole generation and only
+ *   narrows the address index, the chapter text and the write filter.
  * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
  */
 export async function startNoteTask(input) {
   const book = typeof input.book === 'string' ? input.book : ''
   const code = typeof input.code === 'string' ? input.code : ''
   const kind = input.kind === 'absorb' ? 'absorb' : 'generate'
+  // `scope` is additive: absent means the whole chapter, exactly as before. An
+  // explicit unknown value is refused instead of silently starting a (much more
+  // expensive) whole-chapter run.
+  const scopeInput = input.scope
+  if (scopeInput !== undefined && scopeInput !== null && scopeInput !== '' && scopeInput !== 'full' && scopeInput !== 'section') {
+    return refuse(400, 'invalid-scope', 'scope 只能是 full 或 section')
+  }
+  const scope = scopeInput === 'section' ? 'section' : 'full'
   const pending = input.pending !== null && input.pending !== undefined && typeof input.pending === 'object' ? input.pending : null
   const live = liveStartOf(input.library, book, code, kind)
   if (live !== null) {
@@ -1433,7 +1670,7 @@ export async function startNoteTask(input) {
     try {
       return kind === 'absorb'
         ? await beginAbsorbTask({ ...input, kind, pending })
-        : await beginNoteTask({ ...input, kind, pending })
+        : await beginNoteTask({ ...input, kind, pending, scope })
     } finally {
       startingTasks.delete(startingKey)
     }
@@ -1449,6 +1686,7 @@ export async function startNoteTask(input) {
  */
 async function beginNoteTask(input) {
   const { library, book, code, chapter, services, config } = input
+  const scope = input.scope === 'section' ? 'section' : 'full'
   // 1. A ready shared prefix: the branch setup below reuses its map, and a
   //    missing/stale base means the model has never read this chapter.
   let pdfPath = null
@@ -1495,7 +1733,17 @@ async function beginNoteTask(input) {
     || typeof model.model !== 'string' || model.model === '') {
     return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再生成笔记')
   }
-  // 4. The address space. Building it may write the derived source record,
+  // 4. A section run is incremental: the chapter's index must already exist,
+  //    because the client builds the 「各节」 menu from it. This gate never
+  //    builds the index itself (that is the chapter-level action); it only
+  //    reads the record the reader wrote when it opened the chapter.
+  if (scope === 'section') {
+    const stored = await readSource(library, book, code)
+    if (stored === null || !Array.isArray(stored.sections) || stored.sections.length === 0) {
+      return refuse(409, 'no-sections', '这一章还没有节索引：先打开一次本章（生成章节索引）后再按节生成笔记')
+    }
+  }
+  // 5. The address space. Building it may write the derived source record,
   //    exactly like the read-only chapter-source route would on its next read.
   const prepared = await ensureTaskSource({
     library,
@@ -1509,9 +1757,49 @@ async function beginNoteTask(input) {
   if (buildNoteIndex(prepared.source).byAddress.size === 0) {
     return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能生成笔记卡片')
   }
+  // 6. The section this run owns, its page window and the addresses inside it.
+  //    Only these pages ride into the branch and only these addresses may be
+  //    written; everything else is handled exactly like a whole-chapter run.
+  let target = null
+  let sectionText = chapterText
+  let slice = chosen.scan ? 'scan-map' : 'whole'
+  let sectionAddresses = null
+  if (scope === 'section') {
+    const found = findNoteSection(prepared.source, input.section)
+    if (found.ok !== true) return found
+    const sections = Array.isArray(prepared.source.sections) ? prepared.source.sections : []
+    const sectionPages = sections.map(section => Math.round(Number(section.page)) || 0)
+    const lastPage = Math.max(pageCountOf(chosen.text), ...sectionPages, 1)
+    const range = noteSectionRange(sections, found.section, lastPage)
+    target = {
+      id: found.section.id,
+      number: typeof found.section.number === 'string' ? found.section.number : '',
+      title: typeof found.section.title === 'string' ? found.section.title : '',
+      page: range.page,
+      pageEnd: range.pageEnd,
+    }
+    sectionAddresses = noteSectionAddresses(prepared.source, target, range)
+    if (!chosen.scan) {
+      const sliced = sliceChapterTextByPages(chosen.text, range.page, range.pageEnd)
+      if (sliced.marked && sliced.text !== '') {
+        sectionText = sliced.text
+        slice = 'pages'
+      } else {
+        // No page markers, or a window whose pages carry no body: fall back to
+        // the whole text instead of starting a branch with an empty section.
+        // The prompt still limits the model to this section's pages.
+        sectionText = chapterText
+        slice = sliced.marked ? 'whole-empty' : 'whole'
+      }
+    }
+  }
   const task = {
     id: `note-${randomUUID()}`,
     kind: 'generate',
+    scope,
+    target,
+    sectionAddresses,
+    slice,
     book,
     code,
     // An explicit regeneration replaces the guide classes this answer writes
@@ -1536,7 +1824,7 @@ async function beginNoteTask(input) {
     manifest,
     chosen,
     scanMap,
-    chapterText,
+    chapterText: sectionText,
     bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
     chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',
     library,

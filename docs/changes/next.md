@@ -3470,6 +3470,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：笔记可以整理（排序/去重不改文字）或删除导读内容（保留答疑/习题）。
 
+## T-20261212-109 · 笔记按节生成 Host（N7e）
+
+- 用户可感知：`/pdfdesk/note-task` 支持按节生成；选节只喂该节页范围、只写该节 guide 块，其它节不动；缺省仍是全章，全章行为不变。无 sections 的章返回 409，非法 scope 400，找不到/多义节 422。
+- 入口：`src/host/note-task.js`（body 预检 `scope:full|section`、`section` 接受 `s-1.2`/`1.2`/`§1.2`；无 source/sections 409；按 `## 第 N 页` 切本节 page→下一节 page−1（末节到章末）；prompt 限定「只生成 §X（第 A–B 页）」；写入前按本节地址集过滤其它节卡并记 warnings/日志；GET task 可带 `section` 对象）；`src/host/routes/notes.js` 透传；`test/note-task.test.mjs` 116、`test/routes-notes.test.mjs` 43。
+- 原因：boss 2026-12-12 21:1x——生成的最小单位应为「节」，全章不再默认；节生成复用原全章逻辑，更省钱。
+- 契约：body additive（`scope`/`section`）；无新路由/端点；full 形状不变；不改 OCR/PyMuPDF 流程；旧任务兼容。
+- 验证：`note-task` **116/116**、`routes-notes` 43/43、`note-cards` 190、`notebook` 166；T1/T2 tsc **0**；arch 零 diff（Host 侧 `routes=121`、`endpoints=99`；`clientEndpoints` 的 +1 属下一片客户端）；`check-routes` 32/36。
+- 风险：无 sections 需先建章索引；跨节按页近似（同页两节/跨节证明）；单飞仍按章（异节并发共享或 409）；无页码文本回退整章；输出若仍含其它节会被丢弃并记 warning。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：笔记可以按节生成（只消耗该节的文本），全章生成仍可选。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
