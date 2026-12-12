@@ -480,6 +480,27 @@ async function firstTexError(workDir, body) {
 }
 
 /**
+ * 转换器给 Typst 报错补的定位行：`定位：doc.typ 第N行；第K块「…」；md 第M行`。
+ *
+ * Typst 没有 `doc.log`，`firstTexError` 无从下手；`.err` 里只有 `doc.typ:12:3`
+ * 的原话，模型拿到行号也对不上 Markdown。`md2typst.py` 在写 sidecar 前把行号翻
+ * 成块和 md 行，这里解析成和 `firstTexError` 一样的形状，好复用同一条 `where`
+ * 与 reuse_last 建议。
+ * @param {string} text - `<pdf>.err` 的内容（Typst 原话 + 可选的定位行）。
+ * @returns {{ line: number, ordinal: number, title: string, markdownLine: number, raw: string } | null}
+ *   定位行；没有或字段不全时返回 null（走「转换器报错」旧文案）。
+ */
+function typstLocation(text) {
+  const match = /定位：doc\.typ 第\s*(\d+)\s*行；第\s*(\d+)\s*块「(.*)」；md 第\s*(\d+)\s*行/u.exec(String(text ?? ''))
+  if (match === null) return null
+  const line = Number(match[1])
+  const ordinal = Number(match[2])
+  const markdownLine = Number(match[4])
+  if (!(line > 0) || !(ordinal > 0) || !(markdownLine > 0)) return null
+  return { line, ordinal, title: match[3], markdownLine, raw: match[0] }
+}
+
+/**
  * A bookmark title as plain text for the tool result: `\ ` is just the space
  * the converter escaped, not something the author typed.
  * @param {string} title - the `\texorpdfstring` first argument.
@@ -872,19 +893,25 @@ export function createArticleTool(deps) {
       await rm(workPdf, { force: true }).catch(() => {})
       await rm(`${workPdf}.work`, { recursive: true, force: true }).catch(() => {})
       const raw = error !== null && error.message !== undefined ? String(error.message) : String(error)
+      // Typst 没有 doc.log：转换器把原话和（能定位时）一行 `定位：…` 写进 `.err`。
+      const typst = failure === null ? typstLocation(converterError) : null
+      const located = failure === null ? typst : failure
       // Hundreds of log lines are useless in a tool result: keep the first TeX
       // error, its doc.tex line, the block and the Markdown line to edit.
-      const sidecar = converterError.replace(/\s+/gu, ' ').slice(0, 1200)
+      // 定位行由下面的 `where` 统一排版；sidecar 正文里去掉它，免得同一句话出现两遍。
+      const sidecarText = typst === null ? converterError : converterError.replace(typst.raw, '')
+      const sidecar = (sidecarText.trim() === '' ? converterError : sidecarText)
+        .replace(/\s+/gu, ' ').trim().slice(0, 1200)
       const detail = failure === null
         ? (sidecar === '' ? raw.replace(/\s+/gu, ' ').slice(0, 500) : `转换器报错：${sidecar}`)
         : `首个错误：${failure.first}`
       // `include` 拼出来的是临时正文，行号不属于任何一份分节文件；只报块。
-      const mdLine = failure !== null && failure.markdownLine > 0 && bodyFrom !== 'include' ? failure.markdownLine : 0
-      const where = failure === null || failure.line === 0
+      const mdLine = located !== null && located.markdownLine > 0 && bodyFrom !== 'include' ? located.markdownLine : 0
+      const where = located === null || located.line === 0
         ? ''
-        : `（doc.tex 第 ${failure.line} 行${failure.ordinal === 0
+        : `（${failure === null ? 'doc.typ' : 'doc.tex'} 第 ${located.line} 行${located.ordinal === 0
           ? ''
-          : `；第 ${failure.ordinal} 块${failure.title === '' ? '' : `「${displayTitle(failure.title)}」`}${mdLine > 0 ? `；md 第 ${mdLine} 行` : ''}`}）`
+          : `；第 ${located.ordinal} 块${located.title === '' ? '' : `「${displayTitle(located.title)}」`}${mdLine > 0 ? `；md 第 ${mdLine} 行` : ''}`}）`
       const snippet = failure === null || failure.snippet === '' ? '' : `\n出错行：${failure.snippet}`
       // 建议里的路径用正斜杠：工具两边都收，而 JSON 转义后的 `C:\\…` 读起来像多了一个反斜杠。
       const pathArg = pathSource === '' ? '' : JSON.stringify(pathSource.replace(/\\/gu, '/'))

@@ -127,6 +127,13 @@ MAX_TABLE_COLUMNS = 12
 # 至少能打开。只有 render() 在最后一次重排期间会把它打开；CLI 单进程，不存在
 # 跨调用的残留。除了 formula() 之外没人写它。
 RAW_MATH = {"on": False, "count": 0}
+# typst 编译失败时写进 `.err` 的定位：doc.typ 行号 -> 源 md 行号（1 起），以及
+# 书签块 (doc.typ 行号, 标题, 源 md 行号)。build_document 每次重建，重试只保留
+# 最后一份 doc.typ，所以这里也只留最后一次的映射。
+TYP_LOCATION = {"lines": {}, "blocks": []}
+# callout_typst 按输出顺序记下的块标题；与 doc.typ 里 `bookmarked: true` 的行
+# 一一对应（每个带标签的 `> [!类型]` 恰好写一条书签）。
+BLOCK_LABELS = []
 
 USAGE = (
     "用法：py -3 tools/md2typst.py <src.md> <out.pdf> [title]\n"
@@ -150,13 +157,47 @@ def warn(message):
             pass
 
 
+def typst_error_location(text):
+    """Typst 报错里的 `doc.typ:<N>` -> 一行「定位：…」；定位不到时返回空串。
+
+    Typst 只报 `.typ` 行号，而作者手里只有 markdown。`build_document` 建了
+    `TYP_LOCATION`，这里把行号翻成第几块、块标题和 md 行号。前言/模板错误在正文
+    首行之前（映射里没有），第一个书签之前的错误 ordinal 也是 0——这两种都退回
+    现状，不硬编块号。
+    """
+    match = re.search(r"doc\.typ:(\d+)", text)
+    if match is None:
+        return ""
+    line = int(match.group(1))
+    md_line = TYP_LOCATION["lines"].get(line, 0)
+    if md_line <= 0:
+        return ""
+    ordinal = 0
+    title = ""
+    for block_line, block_title, _md in TYP_LOCATION["blocks"]:
+        if block_line > line:
+            break
+        ordinal += 1
+        title = block_title
+    if ordinal <= 0:
+        return ""
+    return "定位：doc.typ 第%d行；第%d块「%s」；md 第%d行" % (line, ordinal, title, md_line)
+
+
 def write_error(message):
     """编译失败的报错写进 `<输出>.err` sidecar（Host 读它回报给模型）。
 
     Host 用 `stdio: 'ignore'` 起 Python，stderr 拿不到；没有这个文件，Typst 的
     原话只会留在被删掉的 `.work` 里（2026-12-09 P0）。
+
+    Typst 的原话只带 `doc.typ` 行号；定位表还活着（`finally` 删 `.work` 之前的
+    这里），能翻成块/md 行时在末尾补一行 `定位：…`，Host 解析它复用 LaTeX 那套
+    「第几块 / md 第几行」文案。
     """
     text = str(message).strip() or "转换器失败（没有错误信息）"
+    location = typst_error_location(text)
+    if location:
+        text += "\n" + location
     if ERR_PATH:
         try:
             with open(ERR_PATH, "w", encoding="utf-8", newline="\n") as handle:
@@ -1017,10 +1058,13 @@ def band_paragraphs(body):
 def callout_typst(kind, title, body_lines, line_number, plain=False, layout="article", state=None):
     """一个 callout：书签 + 框（规范 §1/§2/§4）。"""
     kind = CALLOUT_ALIASES.get(kind, kind)
-    body = render_blocks(tokenize(body_lines), plain, layout, state).strip()
-    body = band_paragraphs(body)
     prefix = CALLOUT_PREFIX.get(kind, "")
     label = (prefix + title) if (prefix and title) else (title or kind)
+    # 书签顺序 = 输出顺序：先记下这一块的标题，再排它的正文（正文里嵌套的
+    # callout 会接着记，和它们写出的书签先后一致）。
+    BLOCK_LABELS.append(label)
+    body = render_blocks(tokenize(body_lines), plain, layout, state).strip()
+    body = band_paragraphs(body)
     # 书签分级（规范 04 §10.6）：章首 1、参考/辅助层 2、留白层 3。
     # Typst 的 outline 只按标题级别嵌套；LaTeX 侧从 0 起（章首 0、框 1、留白 2），
     # 两边语义一致、只是编号起点差一。
@@ -1114,7 +1158,12 @@ def add_list_item(levels, lines, indent_text, marker, item, line, plain=False):
     lines.append("  " * depth + ("+" if kind == "ol" else "-") + " " + text_block(item, line, plain))
 
 
-def render_blocks(tokens, plain=False, layout="article", state=None):
+def render_entries(tokens, plain=False, layout="article", state=None):
+    """逐块排版，返回 [(Typst 片段, 源 md 行号)]（`render_blocks` 的带行号版本）。
+
+    行号只用于编译失败时的定位（`doc.typ` 行 -> md 行）；片段内容和顺序与
+    `render_blocks` 完全一致。
+    """
     if state is None:
         state = {"callouts": 0}
     out = []
@@ -1122,6 +1171,7 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
     paragraph_line = 0
     list_levels = []
     list_lines = []
+    list_line = 0
 
     def flush_paragraph():
         nonlocal paragraph, paragraph_line
@@ -1129,12 +1179,12 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
             text = " ".join(part.strip() for part in paragraph if part.strip())
             paragraph = []
             if text:
-                out.append(prose(text, paragraph_line, plain, layout))
+                out.append((prose(text, paragraph_line, plain, layout), paragraph_line))
 
     def flush_list():
         nonlocal list_lines, list_levels
         if list_lines:
-            out.append("\n".join(list_lines))
+            out.append(("\n".join(list_lines), list_line))
         list_lines = []
         list_levels = []
 
@@ -1144,13 +1194,13 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
         if kind == "display":
             flush_paragraph()
             flush_list()
-            out.append(formula(value, line, display=True, suffix=suffix))
+            out.append((formula(value, line, display=True, suffix=suffix), line))
             index += 1
             continue
         if kind == "quote":
             flush_paragraph()
             flush_list()
-            out.append(callout_or_quote(value, line, plain, layout, state))
+            out.append((callout_or_quote(value, line, plain, layout, state), line))
             index += 1
             continue
         image_match = IMAGE_LINE_RE.match(value)
@@ -1159,7 +1209,7 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
             flush_list()
             rendered = figure_image(image_match.group(1), image_match.group(2))
             if rendered.strip():
-                out.append(rendered)
+                out.append((rendered, line))
             index += 1
             continue
         stripped = value.strip()
@@ -1175,7 +1225,7 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
             flush_paragraph()
             flush_list()
             block, index = code_block(tokens, index)
-            out.append(block)
+            out.append((block, line))
             continue
         if ROW_RE.match(value) and index + 1 < len(tokens) \
                 and tokens[index + 1][0] == "text" and ROW_RE.match(tokens[index + 1][1]) \
@@ -1184,7 +1234,7 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
             flush_list()
             block, index = table_block(tokens, index, plain)
             if block:
-                out.append(block)
+                out.append((block, line))
             continue
         heading = HEADING_RE.match(value)
         if heading:
@@ -1207,17 +1257,19 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
                     body = "#text(%s)" % typst_string(marker)
                     if rest:
                         body += " " + text_block(rest, line, plain)
-                    out.append("#heading(level: 1, numbering: none)[%s]" % body)
+                    out.append(("#heading(level: 1, numbering: none)[%s]" % body, line))
                 else:
-                    out.append("=" * level + " " + text_block(heading_text, line, plain))
+                    out.append(("=" * level + " " + text_block(heading_text, line, plain), line))
             else:
                 level = min(max(marks - 1, 1), 3)
-                out.append("=" * level + " " + text_block(heading_text, line, plain))
+                out.append(("=" * level + " " + text_block(heading_text, line, plain), line))
             index += 1
             continue
         item = LIST_RE.match(value)
         if item:
             flush_paragraph()
+            if not list_lines:
+                list_line = line
             add_list_item(list_levels, list_lines, item.group(1), item.group(2),
                           item.group(3), line, plain)
             index += 1
@@ -1225,16 +1277,17 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
         if stripped in RULE_LINES:
             flush_paragraph()
             flush_list()
-            out.append(
+            out.append((
                 "#block(above: 0.8em, below: 0.8em)["
-                "#line(length: 100%, stroke: 0.5pt + luma(150))]"
-            )
+                "#line(length: 100%, stroke: 0.5pt + luma(150))]",
+                line,
+            ))
             index += 1
             continue
         if stripped in PAGEBREAK_LINES:
             flush_paragraph()
             flush_list()
-            out.append("#pagebreak()")
+            out.append(("#pagebreak()", line))
             index += 1
             continue
         if paragraph and NUMBERED_LINE_RE.match(value):
@@ -1248,7 +1301,12 @@ def render_blocks(tokens, plain=False, layout="article", state=None):
         index += 1
     flush_paragraph()
     flush_list()
-    return "\n\n".join(out)
+    return out
+
+
+def render_blocks(tokens, plain=False, layout="article", state=None):
+    """render_entries 的纯文本版本（callout 内嵌套渲染与 convert 用）。"""
+    return "\n\n".join(text for text, _line in render_entries(tokens, plain, layout, state))
 
 
 # ---------------------------------------------------------------- 文档与编译
@@ -1265,20 +1323,69 @@ def convert(markdown, plain=False, layout="article"):
     return render_blocks(tokenize(markdown.split("\n")), plain, layout)
 
 
+def convert_entries(markdown, plain=False, layout="article"):
+    """markdown 全文 -> [(Typst 片段, 源 md 行号)]，供 build_document 记行号映射。"""
+    return render_entries(tokenize(markdown.split("\n")), plain, layout)
+
+
 def build_document(markdown, title, plain=False, layout="article"):
+    del BLOCK_LABELS[:]
     if layout == "handout":
-        pieces = [handout_preamble()]
-        body = convert(_strip_leading_h1(markdown), plain, "handout").strip()
-        if body:
-            pieces.append(body)
-        return "\n\n".join(pieces) + "\n"
-    pieces = [preamble()]
-    if title.strip():
-        pieces.append(title_block(title, plain))
-    body = convert(markdown, plain).strip()
+        heads = [handout_preamble()]
+        stripped = _strip_leading_h1(markdown)
+        body_entries = convert_entries(stripped, plain, "handout")
+        if stripped != markdown:
+            # 04 版式丢掉的文首 `# 标题` 占一行：报错行号要对回模型手里的 md。
+            body_entries = [(text, line + 1) for text, line in body_entries]
+    else:
+        heads = [preamble()]
+        if title.strip():
+            heads.append(title_block(title, plain))
+        body_entries = convert_entries(markdown, plain)
+    body_joined = "\n\n".join(text for text, _line in body_entries)
+    body = body_joined.strip()
+    pieces = list(heads)
     if body:
         pieces.append(body)
-    return "\n\n".join(pieces) + "\n"
+    document = "\n\n".join(pieces) + "\n"
+    _record_locations("\n\n".join(heads), body_joined, body, body_entries)
+    return document
+
+
+def _record_locations(head_text, body_joined, body, body_entries):
+    """把刚生成的 doc.typ 行号映射到源 md 行号，供 write_error 补一行定位。
+
+    行号口径是 `doc.typ` 的 1 起行；`body` 是 `body_joined.strip()` 之后真正写进
+    `doc.typ` 的正文。块 = 带 `bookmarked: true` 的书签行，照输出顺序与
+    `BLOCK_LABELS` 对齐。前言、题头和第一个书签之前的正文不记块（写错误时退回
+    现状），所以 `ordinal == 0` 不会被硬编成「第 1 块」。
+    """
+    global TYP_LOCATION
+    if body == "":
+        TYP_LOCATION = {"lines": {}, "blocks": []}
+        return
+    body_start = 1 + head_text.count("\n") + 2
+    lead_lines = body_joined[:len(body_joined) - len(body_joined.lstrip())].count("\n")
+    lines = {}
+    cursor = 1
+    for text, md_line in body_entries:
+        for offset, part in enumerate(text.split("\n")):
+            if part.strip() == "":
+                continue
+            doc_line = body_start + (cursor - lead_lines) + offset - 1
+            if doc_line >= body_start:
+                lines[doc_line] = md_line
+        cursor += text.count("\n") + 2
+    blocks = []
+    label_index = 0
+    for index, line_text in enumerate(body.split("\n")):
+        if not line_text.startswith("#place(hide[#heading(") or "bookmarked: true" not in line_text:
+            continue
+        doc_line = body_start + index
+        title = BLOCK_LABELS[label_index] if label_index < len(BLOCK_LABELS) else ""
+        label_index += 1
+        blocks.append((doc_line, title, lines.get(doc_line, 0)))
+    TYP_LOCATION = {"lines": lines, "blocks": blocks}
 
 
 def _strip_leading_h1(markdown):

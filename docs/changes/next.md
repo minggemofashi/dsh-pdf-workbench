@@ -3404,6 +3404,17 @@
 - 回退：单 commit `git revert`（含 arch 快照）。
 - **CHANGELOG 草稿**：笔记卡片可以按需生成（有结构化围栏时不花 token；没有时一次短模型调用）。
 
+## T-20261212-103 · Typst 编译错误块 / md 行映射
+
+- 用户可感知：Typst 排版失败时，错误信息除原话外给出「doc.typ 第N行；第K块「标题」；md 第M行」，与 LaTeX 的块/行定位对齐；前言/无块时退回原「转换器报错」。
+- 入口：`tools/md2typst.py`（片段带 md 行号、callout 记标题；建 `doc.typ → md/块` 表；`write_error` 前用 `doc.typ:(\d+)` 查表追加定位；`doc.typ` 字节不变）；`src/host/article-tool.js`（`typstLocation()` 返回与 `firstTexError` 同形状，复用现有 `where`/建议文案）；`test/article-exercise-default.test.mjs` +3（有定位/无定位回退）。
+- 原因：backlog「Typst 编译错误的结构化摘要」；LaTeX 已有块/行映射，Typst 只有 `.err` 原话。
+- 契约：仅错误文案与定位；不改编译流程/重试次数/文件格式/路由/存储/locale。
+- 验证：`article-exercise-default` **43/43**；`python -m py_compile tools\md2typst.py`；T1/T2 tsc **0**；arch 零 diff（`routes=121` 为上一片已提交的 answer-card，其余不变）；`check-routes` 32/36。
+- 风险：重试只保留最后一次 `doc.typ`；嵌套 callout 的 md 行退回外层；错误落在前言/模板时 `ordinal=0` 回退原话。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：Typst 排版错误现在能定位到章节块与 Markdown 行。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

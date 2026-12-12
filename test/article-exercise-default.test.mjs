@@ -41,6 +41,7 @@ let title = '[book c18] 习题'
 let seenEnv = null
 let failRender = false
 let failNoLog = false
+let failNoLocation = false
 const chapters = {
   chapterCached: async () => ({ book: 'book', code: 'c18' }),
   chapterFile: async () => target,
@@ -49,8 +50,12 @@ const renderMarkdown = async (script, mdPath, outPath, env) => {
   seenEnv = { ...env }
   if (failRender) {
     if (failNoLog) {
-      // Typst 没有 doc.log：转换器只能把原话写进 `<pdf>.err`。
-      await writeFile(`${outPath}.err`, 'error: unknown variable: x\n  ┌─ doc.typ:12:3\n', 'utf8')
+      // Typst 没有 doc.log：转换器只能把原话写进 `<pdf>.err`；能定位时再补一行
+      // `定位：…`（没定位行是旧转换器或前言错误，必须走回退文案）。
+      const location = failNoLocation
+        ? ''
+        : '定位：doc.typ 第12行；第2块「例子：第二个（p.2）」；md 第6行\n'
+      await writeFile(`${outPath}.err`, `error: unknown variable: x\n  ┌─ doc.typ:12:3\n${location}`, 'utf8')
       throw new Error('typst failed')
     }
     const work = `${outPath}.work`
@@ -216,6 +221,34 @@ failRender = false
 ok('a Typst-style failure reports the .err sidecar',
   sidecarFailure.includes('转换器报错') && sidecarFailure.includes('unknown variable'),
   sidecarFailure)
+// Typst 原话只有 `doc.typ:12:3`；转换器补的定位行要像 LaTeX 分支一样落到块和
+// Markdown 行，而且不能在正文里重复一遍。
+ok('a Typst failure names the doc.typ line, the block and the Markdown line',
+  sidecarFailure.includes('doc.typ 第 12 行') && sidecarFailure.includes('第 2 块')
+  && sidecarFailure.includes('例子：第二个（p.2）') && sidecarFailure.includes('md 第 6 行'),
+  sidecarFailure)
+ok('a Typst failure points at the Markdown line in the reuse_last advice',
+  !sidecarFailure.includes('定位：') && sidecarFailure.includes('改 md 第 6 行')
+  && sidecarFailure.includes('reuse_last: true'),
+  sidecarFailure)
+
+// 反证：没有定位行（旧转换器，或前言/模板错误写不出块号）仍走「转换器报错」旧文案。
+failRender = true
+failNoLog = true
+failNoLocation = true
+let unlocatedFailure = ''
+try {
+  await tool.execute({ markdown: badBody, title: 'Typst 无定位' }, { agent: { id: 'session-test' } })
+} catch (error) {
+  unlocatedFailure = String(error?.message ?? error)
+}
+failNoLocation = false
+failNoLog = false
+failRender = false
+ok('a Typst failure without a location line keeps the old wording',
+  unlocatedFailure.includes('转换器报错') && unlocatedFailure.includes('unknown variable')
+  && !unlocatedFailure.includes('md 第') && !unlocatedFailure.includes('第 2 块'),
+  unlocatedFailure)
 
 // 2026-12-09 真机：先发布过导读，又用同一标题 dry_run 试排了一段章首；试排稿
 // 覆盖暂存槽，随后 reuse_last 把片段当整篇发布。试排稿必须走独立槽。
