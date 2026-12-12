@@ -2917,6 +2917,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-59 · 抽出 concepts 域（P2-1d，结构拆分）
+
+- 用户可感知：无（纯搬家；三个 handler 体逐字相同，仅统一缩进）。
+- 入口：新增 `src/host/routes/concepts.js`（`createConceptRoutes`，concepts / concepts/session / concepts/mark 三端点）；`src/host/routes/notes.js` 删除三块与原注释、`stores/concepts.js` import（-86 行）；`src/host/routes.js` 注册；`test/concepts.test.mjs:111` 的 source-text 读取路径改到新模块。
+- 原因：P2-1 把 `notes.js` 的 7 域拆成独立模块；本片是 concepts 域。
+- 契约：无路由/locale/存储/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）；`check-routes` 24 files / 36 context names。
+- 验证：`node --check src/host/routes/concepts.js` / `notes.js` / `routes.js` → 0；`node test/concepts.test.mjs` → 0（34）；`node test/routes-notes.test.mjs` → 0（29/29）；`node test/stores.test.mjs` → 0（127）；`arch`/`check-routes`/`shelf-tree` → 0；全套 **117/117、0 失败**。
+- 风险：无行为变化；concepts 的读写仍由 `concepts.test.mjs` 与 `stores.test.mjs` 覆盖；`links` 解构保留（year-stats 尚在 notes.js）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

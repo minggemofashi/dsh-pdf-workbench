@@ -108,7 +108,7 @@ try {
   ok('a bad chapter code is rejected', await rejected(markConcepts(work, book, 'x', [{ name: 'x' }], { sessionId: session, kind: 'user' }), '章'))
 
   // Wiring guards: the route, the client, both locales and the style.
-  const route = readFileSync(join(root, 'src/host/routes/notes.js'), 'utf8')
+  const route = readFileSync(join(root, 'src/host/routes/concepts.js'), 'utf8')
   ok('the mark route forwards the verdict', route.includes('state: record.state'), route.slice(0, 80))
   const client = readFileSync(join(root, 'src/client/features/concepts/concepts.js'), 'utf8')
   ok('the client sends the pressed verdict', client.includes("state: 'unknown'")
