@@ -3113,9 +3113,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型与请求体窄化，无可见变化）。
 
+## T-20261212-77 · T1 B3-S3d：S1/S2 遗留 5 个 mutationBody handler record 化
+
+- 用户可感知：无（合法字符串输入逐字节等价；仅畸形非字符串 code/key 不再被 `String()` 强转，见风险）。
+- 入口：`chapter.js` `/print-page`、`trash.js` `/trash-artifact`、`attachments.js` `/attachments/remove`、`ocr.js` `/chapter-ocr`、`addons.js` `/addons/install`；统一 `bodyRecord(body)`，`code` 改 `typeof`，`ocr` 的 book/code 保持 `unknown` 直传 `resolveTarget`（它自己收窄），`addons` 的 key 改 `typeof`。
+- 原因：S1/S2 当时把混合文件里的 mutationBody handler 留给 B3-4；若直接给 context 加类型，这 5 处会一次冒出 body 错误。S3d 是 B3-4 前最后一片 body record 化。
+- 契约：无路由/成功路径/错误码/文案/响应体变化；T1 **1,084/113 不变**（chapter 10 / ocr 1 / trash 3 全非 body，仅行号位移；attachments/addons 0），routes 45；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check` 5/5；8 条目标测试全绿（ocr-route 20、trash-artifact-hardening、artifact-html、html-render、addons、seed-attachments、chapter-source-route 41、routes-storage 29）；差分 smoke **32/32**（before=HEAD 899e213 快照；403/400 哨兵单响应、null/标量 body、`/chapter-ocr` info/status/start、两处 documented diff）；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（33 s）。
+- 风险：`chapter`/`attachments` 的 `String(code)` 改 `typeof` 后，`code: ['c01']` 由 404 unknown-chapter 变 400 invalid-code；`addons` 的 `key: 42` 由 `'42'` 变 `''`（仍 400 unknown-addon）；`trash` 原值直传 `resolveChapter`，行为不变；`ocr` 的 book/code 仍原值直传 `resolveTarget`，行为完全不变。合法输入与所有成功/错误响应未变。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3 尾巴（S3d，未做）**：`chapter.js` 的 `/print-page`、`trash.js` 的 `/trash-artifact`、`attachments.js` 的 `/attachments/remove`、`ocr.js` 的 `/chapter-ocr`、`addons.js` 的 `/addons/install` 仍是 `mutationBody` + inline guard（S1/S2 当时留下的 5 个 handler）。B3-4 收窄 `context` 前需先 record 化，否则这 5 处会一次冒出 body 错误。
+- **B3-4（下一步）**：给 `createRouteContext` 加 `@returns RouteContext`、路由工厂补 `@param {RouteContext}`，让 `context.mutationBody` 变成 `unknown`；S1–S3d 已把所有已知 body 访问点 record 化，B3-4 预期只暴露尚未窄化的点（目标 0）。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

@@ -162,8 +162,12 @@ export function createAttachmentRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
+        const record = bodyRecord(body)
+        const match = resolveChapter(
+          await catalog(),
+          typeof record.book === 'string' ? record.book : '',
+          typeof record.code === 'string' ? record.code.toLowerCase() : '',
+        )
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return

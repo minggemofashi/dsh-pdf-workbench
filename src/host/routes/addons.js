@@ -9,6 +9,7 @@
  */
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -58,7 +59,8 @@ export function createAddonRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const key = body !== null && typeof body === 'object' ? String(body.key ?? '') : ''
+        const record = bodyRecord(body)
+        const key = typeof record.key === 'string' ? record.key : ''
         try {
           const installed = await addons.install(key)
           sendJson(response, 200, { ok: true, ...installed })

@@ -16,6 +16,7 @@ import { prepareChapterText } from '../chapter-text.js'
 import { PREFIX } from '../contracts.js'
 import { loadOcr, OCR_CNY_PER_PAGE, OCR_MAX_PAGES, OCR_MAX_WHOLE_PAGES } from '../ocr.js'
 import { chapterPdfPath } from '../pdf-source.js'
+import { bodyRecord } from './shared.js'
 
 /** Actions the one route accepts. */
 const ACTIONS = new Set(['start', 'status', 'cancel', 'info'])
@@ -174,7 +175,8 @@ export function createOcrRoutes(context) {
         // OCR call spends money, so a cross-site POST is refused before parsing.
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const action = body !== null && typeof body === 'object' && typeof body.action === 'string' ? body.action : 'status'
+        const record = bodyRecord(body)
+        const action = typeof record.action === 'string' ? record.action : 'status'
         if (!ACTIONS.has(action)) {
           fail(response, 400, 'bad-action', `OCR 不认识这个动作：${action}`)
           return
@@ -201,8 +203,8 @@ export function createOcrRoutes(context) {
           return
         }
         const library = await activeLibrary()
-        const book = body !== null && typeof body === 'object' ? body.book : ''
-        const code = body !== null && typeof body === 'object' ? body.code : ''
+        const book = record.book
+        const code = record.code
         const target = await resolveTarget(response, library, book, code)
         if (target === null) return
         const identity = {
@@ -267,7 +269,7 @@ export function createOcrRoutes(context) {
             pdf: identity,
             pages: identity.pages,
             whole: target.whole,
-            force: body.force === true,
+            force: record.force === true,
           })
           sendJson(response, 200, { ok: true, ...job, ...limits, estimateCny: estimate(identity.pages) })
         } catch (error) {

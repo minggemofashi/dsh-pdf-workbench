@@ -179,7 +179,7 @@ export function createTrashRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const name = typeof record.name === 'string' ? record.name : ''
         // A dotfile never appears in the listing, and a name carrying a
         // separator is a path, not a row: neither may reach the filesystem.
@@ -191,7 +191,11 @@ export function createTrashRoutes(context) {
         if (library === null) return
         // Only a real chapter may lose a file; an unknown book/chapter is a 404
         // instead of a stray folder lookup.
-        const match = resolveChapter(await catalog(), record.book, record.code)
+        const match = resolveChapter(
+          await catalog(),
+          typeof record.book === 'string' ? record.book : '',
+          typeof record.code === 'string' ? record.code : '',
+        )
         if (!match.ok) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
