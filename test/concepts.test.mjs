@@ -131,7 +131,6 @@ try {
   ok('the known chip has a style', theme.includes('.md-concept-chip[data-state="known"]'))
   ok('the prompt keeps its width in a narrow column', theme.includes('.md-concept-prompt { flex: 0 0 auto; width: max-content;')
     && theme.includes('word-break: keep-all'))
-  ok('the two buttons share one row', theme.includes('.md-concept-buttons'))
   ok('the concept ledger still writes inside the library', existsSync(join(work, '.pdfdesk', 'concepts', `${book}.json`)))
 } finally {
   await rm(work, { recursive: true, force: true })

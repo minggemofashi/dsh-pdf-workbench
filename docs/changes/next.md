@@ -2869,6 +2869,21 @@
 - 回退：单 commit 整体 revert（含 `client.js` 与 snapshot），即恢复 1596/1596 与旧测试断言。
 - **CHANGELOG 草稿**：清理 130 个不再被界面引用的旧文案键，中英键表保持成对；界面行为不变。
 
+## T-20261212-55 · 删除 36 个死 CSS 类（P0-3，视觉零变化）
+
+- 用户可感知：无（删的是审计确认无渲染点的选择器；界面、交互、路由、存储与文案不变）。
+- 入口：`src/client/app/theme.js` 的 `CSS` 模板（`.md-book-wizard` … `.md-empty-path`）；`client.js` 重建；`test/concepts.test.mjs` 删除 1 条只断言死类 `.md-concept-buttons` 存在的 source-text 检查（35→34 checks）。
+- 原因：审计 P0-3（`.dsh-scratch/audit-2026-12-11/css-verdict.json` 的 `dead`，39 个选择器 / 46 行）。这些选择器在 `src/` 中无 `className`、`classList` 或模板拼接引用；本片按规则清单删除 37 个清单项里的 36 个。共删 43 个规则块 / 45 行：42 条来自 `p02-dead-css-rules.json`，另 1 条是清单漏掉的 `@container pdfdesk (max-width: 620px)` 内 `.md-file-meta { display: none; }`（该 `@container` 只有这一条规则，空包装一并删除）。
+- 契约：无路由/locale/存储/事件/schema 变化；`arch-snapshot` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）。
+- 复核：36/37 个死类在 `theme.js` 中精确选择器 0 命中；`.md-badge-quiet` 仍剩 1 条 `.md-home .md-badge-quiet { … }`——它与 live 祖先类 `.md-home` 同处一个复合选择器，删掉死类会把规则变成 `.md-home` 而改变语义，按「绝不删含 live class 的规则 / 拿不准保留」留下并报告。`.md-digest` 的精确选择器已删，`.md-digest-text` / `.md-digest-actions` 是 live 前缀类，未动。全表已无仅由死类构成的选择器。
+- 保留 2 个特殊项：
+  - `.md-blank-page`（旧白纸壳，8 条规则）：与现役 `.md-canvas-capture` 并列在笔/橡皮光标规则里；这些规则同时含 live 选择器，删掉需单独确认。
+  - `.katex-display`（KaTeX vendor 类）：只出现在 `.md-overlay-text-block .katex-display`，与 live `.md-overlay-text-block` 复合，故保留。另 `@keyframes md-desk-spin` 也保留——它仍被 live `.md-prefix-wait-spin` 使用。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（client.js **2124.8 KB**）；`node test/client-build.test.mjs` → 0（16）、`theme-scope` → 0（10）、`workspace-split` → 0（244）、`settings-tabs` → 0（27）、`blank-sheet-file` → 0（37）、`chat-pane` → 0（310）、`concepts` → 0（34）；`node scripts/arch-snapshot.mjs` → 0（零 diff）；`node --check src/client/app/theme.js` / `client.js` / `index.js` → 0；全套 **116/116、31 s、0 失败**。
+- 风险：删的是无渲染点样式，预期视觉零变化；`.md-badge-quiet` 的复合规则仍留在表里（本身也已无渲染点）。`client.js` 是构建产物，改动需重启实例才生效；本片未重启、未改 locale/路由；仅删了 `concepts` 里 1 条死类存在性断言。无数据迁移。
+- 回退：单 commit 整体 revert（含 `client.js` 重建），即恢复 43 个规则块与 45 行。
+- **CHANGELOG 草稿**：清理 37 个不再被界面使用的 CSS 选择器（43 个规则块），界面与交互不变；旧白纸壳 `.md-blank-page` 与 KaTeX 供应商类 `.katex-display` 暂留待单独确认。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
