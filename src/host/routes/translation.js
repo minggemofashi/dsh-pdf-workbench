@@ -22,6 +22,7 @@ import { startChapterJob } from '../translate-job.js'
 import { chapterCacheDir, legacyTranslationRoot, translationRoot } from '../translation-cache.js'
 import { PREFIX } from '../contracts.js'
 import { imageBytesOf } from './covers.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * Everything the rebuild buttons can read back without a model call. Layout
@@ -229,13 +230,15 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           const target = body.target === 'zh' ? 'zh' : 'en'
           // `resume` fills pages that never came back, reusing the cached
           // per-page markdown instead of paying to translate them again.
           const resume = body.resume === true
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
@@ -253,7 +256,7 @@ export function createTranslationRoutes(context) {
           }
           const jobId = await startChapterJob({
             jobDir: join(config.dataDir, 'translate-jobs'),
-            cacheDir: chapterCacheDir(library, body.book, body.code),
+            cacheDir: chapterCacheDir(library, book, code),
             toolsDir: config.toolsDir,
             overlayPath: resolveDerivedFor(source, 'overlay'),
             rasterScript: join(config.toolsDir, 'pdf_raster.py'),
@@ -264,8 +267,8 @@ export function createTranslationRoutes(context) {
             source,
             outPath,
             target,
-            book: body.book,
-            code: body.code,
+            book,
+            code,
             resume,
           })
           sendJson(response, 200, { ok: true, jobId })
@@ -301,7 +304,7 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           const jobId = typeof body.job === 'string' ? body.job : ''
           if (!/^tr-[a-z0-9]+$/.test(jobId)) {
             fail(response, 400, 'bad-job', '任务编号不合法')
@@ -324,8 +327,8 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
-          if (body === null || typeof body !== 'object' || body.action !== 'clear') {
+          const body = bodyRecord(await readJson(request))
+          if (body.action !== 'clear') {
             fail(response, 400, 'unknown-action', '未知的共享前缀操作')
             return
           }
@@ -346,14 +349,16 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
           }
-          const cacheDir = chapterCacheDir(library, body.book, body.code)
+          const cacheDir = chapterCacheDir(library, book, code)
           const outPath = await ensureDerived(dirname(source), basename(source, '.pdf'), 'overlay')
           await runTool(join(config.toolsDir, 'rebuild_overlay.py'), [source, cacheDir, outPath, config.toolsDir],
             engineToolEnv(options))
@@ -372,14 +377,16 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
           }
-          const cacheDir = chapterCacheDir(library, body.book, body.code)
+          const cacheDir = chapterCacheDir(library, book, code)
           let pages = []
           try {
             pages = (await readdir(cacheDir)).filter(name => /^page-\d+\.md$/.test(name))
@@ -411,14 +418,16 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
           }
-          const cacheDir = chapterCacheDir(library, body.book, body.code)
+          const cacheDir = chapterCacheDir(library, book, code)
           let pages = []
           try {
             pages = (await readdir(cacheDir)).filter(name => /^page-\d+\.md$/.test(name)).sort()
@@ -489,7 +498,7 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request, 16 * 1024 * 1024)
+          const body = bodyRecord(await readJson(request, 16 * 1024 * 1024))
           const image = typeof body.image === 'string' ? body.image : ''
           if (!image.startsWith('data:image/')) {
             fail(response, 400, 'bad-image', '缺少页面图片')
@@ -505,8 +514,10 @@ export function createTranslationRoutes(context) {
             return
           }
           const target = body.target === 'zh' ? 'zh' : 'en'
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
@@ -551,14 +562,16 @@ export function createTranslationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request, 32 * 1024 * 1024)
+          const body = bodyRecord(await readJson(request, 32 * 1024 * 1024))
           const markdown = typeof body.md === 'string' ? body.md : ''
           if (markdown.trim() === '') {
             fail(response, 400, 'bad-markdown', '译文内容为空')
             return
           }
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return

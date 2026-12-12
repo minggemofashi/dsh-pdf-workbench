@@ -16,6 +16,7 @@ import { chapterPdfPath } from '../pdf-source.js'
 import { readQuestions } from '../stores/questions.js'
 import { setReaderPage } from '../reader-page.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -52,14 +53,15 @@ export function createAnnotationRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 64 * 1024)
+          body = bodyRecord(await readJson(request, 64 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = body
         const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
@@ -109,21 +111,25 @@ export function createAnnotationRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 8 * 1024)
+          body = bodyRecord(await readJson(request, 8 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const record = body !== null && typeof body === 'object' ? body : {}
-        setReaderPage(record.book, record.code, record.page)
+        const record = body
+        const book = typeof record.book === 'string' ? record.book : ''
+        const code = typeof record.code === 'string' ? record.code : ''
+        const page = Number(record.page)
+        setReaderPage(book, code, page)
         // Companion plugins mirror the same report as a heartbeat, so a reader
         // who stays on one page keeps counting as reading (the TTL is only a
         // guard for a closed window). A listener never fails the report.
         if (typeof options.onReaderPage === 'function') {
           try {
-            options.onReaderPage(record.book, record.code, record.page)
+            options.onReaderPage(book, code, page)
           } catch {
             // ignore a broken listener
           }
@@ -143,14 +149,15 @@ export function createAnnotationRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 2 * 1024 * 1024)
+          body = bodyRecord(await readJson(request, 2 * 1024 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = body
         const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
@@ -207,14 +214,15 @@ export function createAnnotationRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 2 * 1024 * 1024)
+          body = bodyRecord(await readJson(request, 2 * 1024 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = body
         const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
@@ -266,7 +274,7 @@ export function createAnnotationRoutes(context) {
         try {
           const library = await activeLibrary()
           if (request.method === 'POST') {
-            const body = await readJson(request)
+            const body = bodyRecord(await readJson(request))
             const book = pathSegment(body.book)
             const code = pathSegment(String(body.code ?? '').toLowerCase())
             const page = Number.parseInt(String(body.page ?? ''), 10)
@@ -299,7 +307,7 @@ export function createAnnotationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           const book = pathSegment(body.book)
           const code = pathSegment(String(body.code ?? '').toLowerCase())
           if (book === '' || code === '') {
@@ -307,7 +315,8 @@ export function createAnnotationRoutes(context) {
             return
           }
           const library = await activeLibrary()
-          const result = await seedAnnotations(library.libraryDir, book, code, body.pages)
+          const pages = Array.isArray(body.pages) ? body.pages : []
+          const result = await seedAnnotations(library.libraryDir, book, code, pages)
           sendJson(response, 200, { ok: true, added: result.added })
         } catch (error) {
           fail(response, 500, 'annotations-bulk-failed', String(error && error.message ? error.message : error))
@@ -323,9 +332,11 @@ export function createAnnotationRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const file = join(library.artifactDir, body.book, body.code, `${body.code}_export.annots.json`)
+          const file = join(library.artifactDir, book, code, `${code}_export.annots.json`)
           let spec = null
           try {
             spec = JSON.parse(await readFile(file, 'utf8'))

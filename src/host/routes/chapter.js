@@ -24,6 +24,7 @@ import { renderMarkdown } from '../render.js'
 import { readSource, writeSource } from '../stores/source.js'
 import { chapterCacheDir } from '../translation-cache.js'
 import { allows, PREFIX } from '../contracts.js'
+import { bodyRecord, optionalRecord } from './shared.js'
 
 /**
  * The OCR quality gate: a recognition that covered less than 80% of the
@@ -126,9 +127,11 @@ export function createChapterRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           const current = await catalog()
-          const chapter = resolveChapter(current, body.book, body.code)
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
+          const chapter = resolveChapter(current, book, code)
           if (chapter.ok !== true) {
             fail(response, 404, 'no-chapter', '找不到这一章')
             return
@@ -139,7 +142,7 @@ export function createChapterRoutes(context) {
             return
           }
           const library = await activeLibrary()
-          const dir = join(library.libraryDir, '产物', body.book, body.code)
+          const dir = join(library.libraryDir, '产物', book, code)
           const source = join(dir, name)
           try {
             await stat(source)
@@ -375,7 +378,7 @@ export function createChapterRoutes(context) {
         // while the 405/400/404 returns before it stay untracked.
         let prefixBuilding = false
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           book = typeof body.book === 'string' ? body.book : ''
           code = typeof body.code === 'string' ? body.code.toLowerCase() : ''
           mode = typeof body.mode === 'string' ? body.mode : ''
@@ -384,7 +387,7 @@ export function createChapterRoutes(context) {
           // deployment default); the value is not validated here because
           // `resolveChoice` owns that and tolerates empty provider/model. An
           // existing shared prefix is reused, so its model does not change.
-          const choice = body.choice !== null && typeof body.choice === 'object' ? body.choice : null
+          const choice = optionalRecord(body.choice)
           // The chapter brief is registered as a session-scoped system section by
           // the branch setup; cap it so a bad client cannot stuff the prompt.
           const brief = typeof body.brief === 'string' ? body.brief.slice(0, 16000) : ''

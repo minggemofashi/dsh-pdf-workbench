@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { resolveDerivedFor } from '../derived.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -30,9 +31,11 @@ export function createExportRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request, 8 * 1024 * 1024)
+          const body = bodyRecord(await readJson(request, 8 * 1024 * 1024))
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
@@ -45,12 +48,12 @@ export function createExportRoutes(context) {
           const specPath = join(jobDir, `${jobId}.spec.json`)
           await writeFile(specPath, JSON.stringify({ pages }), 'utf8')
           const overlayPath = resolveDerivedFor(source, 'overlay')
-          const outDir = join(library.artifactDir, body.book, body.code)
+          const outDir = join(library.artifactDir, book, code)
           await mkdir(outDir, { recursive: true })
-          const outName = `${body.code}_export.pdf`
-          const jsonName = `${body.code}_export.annots.json`
+          const outName = `${code}_export.pdf`
+          const jsonName = `${code}_export.annots.json`
           await writeFile(join(outDir, jsonName),
-            JSON.stringify({ version: 1, book: body.book, code: body.code, pages }, null, 2), 'utf8')
+            JSON.stringify({ version: 1, book, code, pages }, null, 2), 'utf8')
           const outPath = join(outDir, outName)
           // Compose in the background and let the client poll the progress file;
           // a long chapter must not hang one HTTP request.
@@ -97,7 +100,7 @@ export function createExportRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           const jobId = typeof body.job === 'string' ? body.job : ''
           if (!/^ex-[a-z0-9]+$/.test(jobId)) {
             fail(response, 400, 'bad-job', '任务编号不合法')
@@ -120,9 +123,11 @@ export function createExportRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request, 8 * 1024 * 1024)
+          const body = bodyRecord(await readJson(request, 8 * 1024 * 1024))
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
@@ -138,9 +143,9 @@ export function createExportRoutes(context) {
           await writeFile(masksPath, JSON.stringify(masks), 'utf8')
           await writeFile(annotsPath, JSON.stringify(annots), 'utf8')
           const overlayPath = resolveDerivedFor(source, 'overlay')
-          const outDir = join(library.artifactDir, body.book, body.code)
+          const outDir = join(library.artifactDir, book, code)
           await mkdir(outDir, { recursive: true })
-          const outName = `${body.code}_p${String(page).padStart(3, '0')}_export.pdf`
+          const outName = `${code}_p${String(page).padStart(3, '0')}_export.pdf`
           const outPath = join(outDir, outName)
           try {
             await runTool(join(config.toolsDir, 'export_page.py'), [

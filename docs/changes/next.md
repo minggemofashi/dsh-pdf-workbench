@@ -3058,6 +3058,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：框选提问的单张图片与整章批量图片恢复，不再报「裁剪失败」。
 
+## T-20261212-72 · T1 B3-S1：四路由 bodyRecord 化（类型试点）
+
+- 用户可感知：无（合法输入行为不变；畸形请求体的拒绝状态经 16/16 状态码 smoke 与 clean HEAD 一致）。
+- 入口：`src/host/routes/shared.js` 新增 `RouteBody` typedef + `bodyRecord()` / `optionalRecord()`；`translation.js` 8 个 handler、`chapter.js` 的 `/render` 与 `/base-session`、`annotations.js` 7 个 handler、`exports.js` 3 个 handler 全部包裹；`chapter.js` 的 `/print-page` 走 `mutationBody`，本片未动。新增 `test/routes-shared.test.mjs`（12 checks）；`test/model-choice.test.mjs` 的 source-text 断言从旧 inline guard 改为 `optionalRecord(body.choice)`。
+- 原因：T1 剩余 TS2339 主体是 `readJson` 返回 `unknown`/`object` 后直接取字段；按 B3 策略 A（`bodyRecord` + 每个消费点窄化）做 S1 四文件，目标 body 错误清零。
+- 契约：无路由/错误码/文案/响应体变化；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32 files / 36 context names。
+- 验证：S1 四文件 errors **111 → 12**（其中 body 访问 **99 → 0**；剩余 12 条全非 body：translation `jobDir`、chapter `ocrQualityUsable`/`prepareChapterText`/`briefReason`、exports `export-status`）；全仓 **1,231 → 1,132**（-99），routes **192 → 93**；`node --check` 5/5；`routes-shared` 12、`question-crop-route` 5、`migration-backup` 55、`chapter-source-route` 41、`model-choice` 27；全套 **120/120**。
+- 风险：畸形 body 的窄化按策略落地（book/code 非字符串 → `''`、`pages` 非数组 → `[]`、`choice` 非对象 → `null`），与旧 inline guard 的语义一致；`/shared-prefix` 的 null/typeof 分支压成 `action !== 'clear'`，状态码/文案不变。未新造校验器、未动 `context` 的 `@param {object}`（B3-4 再做）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型与请求体窄化，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

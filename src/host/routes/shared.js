@@ -6,6 +6,34 @@
  */
 
 /**
+ * One parsed request body. `readJson` returns `unknown`, so every route that
+ * reads a field needs the same guard; the fields stay `unknown` on purpose and
+ * each handler narrows only the ones it uses.
+ * @typedef {Record<string, unknown>} RouteBody
+ */
+
+/**
+ * Narrow a parsed request body to a record. Arrays pass through, exactly like
+ * the inline `body !== null && typeof body === 'object' ? body : {}` it
+ * replaces; `null` and scalars become an empty record.
+ * @param {unknown} body - the value `readJson` / `mutationBody` returned.
+ * @returns {RouteBody} the body as a record, or an empty record.
+ */
+export function bodyRecord(body) {
+  return body !== null && typeof body === 'object' ? /** @type {RouteBody} */ (body) : {}
+}
+
+/**
+ * Narrow one optional object field of a body (`choice`, `include`, a question).
+ * Every other value becomes `null`, so "absent" stays distinct from "{}".
+ * @param {unknown} value - a field of a parsed body.
+ * @returns {RouteBody | null} the object as a record, or null.
+ */
+export function optionalRecord(value) {
+  return value !== null && typeof value === 'object' ? /** @type {RouteBody} */ (value) : null
+}
+
+/**
  * The manifest summary both the JSON path-import and the upload import return,
  * so the settings page renders one shape either way.
  * @param {{ manifest: object }} verified - a checksum-verified backup.

@@ -310,7 +310,7 @@ const routeEnd = routeSource.indexOf('path: `${PREFIX}/chapter-prefix`')
 const routeBlock = routeStart >= 0 && routeEnd > routeStart ? routeSource.slice(routeStart, routeEnd) : ''
 
 ok('the base-session route reads choice only when it is an object',
-  routeBlock.includes('const choice = body.choice !== null && typeof body.choice === \'object\' ? body.choice : null'))
+  routeBlock.includes('const choice = optionalRecord(body.choice)'))
 ok('the response shape stays base/branch only',
   routeBlock.includes('base: { id: base.sessionId, created: base.created, usage: base.usage ?? null },')
   && routeBlock.includes('branch: branch === null ? null : { id: branch.sessionId, created: branch.created, briefApplied: branch.briefApplied === true },'))
