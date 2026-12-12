@@ -37,6 +37,30 @@ const CODE = /^c\d{2,3}$/
 const SEGMENT = /^[^\\/:*?"<>|]{1,200}$/
 
 /**
+ * A stored bookmark before validation: any field may be missing or of the wrong
+ * type, and every one of them is re-checked below.
+ * @typedef {object} StoredBookmark
+ * @property {unknown} [id] - bookmark id, as the browser generates it.
+ * @property {unknown} [title] - the name the reader gave the page.
+ * @property {unknown} [page] - 1-based page number.
+ * @property {unknown} [createdAt] - epoch ms.
+ */
+
+/**
+ * One validated bookmark.
+ * @typedef {object} Bookmark
+ * @property {string} id - bookmark id.
+ * @property {string} title - the name the reader gave the page.
+ * @property {number} page - 1-based page number.
+ * @property {number} createdAt - epoch ms.
+ */
+
+/**
+ * A bookmark with its sort position still attached, before `byPage` drops it.
+ * @typedef {Bookmark & { index: number }} IndexedBookmark
+ */
+
+/**
  * Whether a value can be one directory segment.
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
@@ -58,9 +82,9 @@ export function bookmarksFile(libraryDir, book, code) {
 
 /**
  * Keep one stored bookmark if it is usable.
- * @param {unknown} value - stored entry.
+ * @param {StoredBookmark} value - stored entry.
  * @param {number} index - its position, for a default title.
- * @returns {object | null} the bookmark, or null when unusable.
+ * @returns {IndexedBookmark | null} the bookmark, or null when unusable.
  */
 function sanitizeBookmark(value, index) {
   if (value === null || typeof value !== 'object') return null
@@ -82,8 +106,8 @@ function sanitizeBookmark(value, index) {
 
 /**
  * Drop the sort helper field and sort by page: the list is read top to bottom.
- * @param {object[]} items - sanitized entries.
- * @returns {object[]} page order.
+ * @param {IndexedBookmark[]} items - sanitized entries.
+ * @returns {Bookmark[]} page order.
  */
 function byPage(items) {
   return items
@@ -96,7 +120,7 @@ function byPage(items) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, bookmarks: object[] }>} the stored list (empty when absent).
+ * @returns {Promise<{ format: number, bookmarks: Bookmark[] }>} the stored list (empty when absent).
  */
 export async function readBookmarks(libraryDir, book, code) {
   if (!isSegment(book) || !CODE.test(code)) return { format: BOOKMARKS_FORMAT, bookmarks: [] }
@@ -125,11 +149,11 @@ export async function readBookmarks(libraryDir, book, code) {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {unknown} body - `{ bookmarks }` from the browser.
- * @returns {Promise<{ format: number, bookmarks: object[] }>} what was stored.
+ * @returns {Promise<{ format: number, bookmarks: Bookmark[] }>} what was stored.
  */
 export async function writeBookmarks(libraryDir, book, code, body) {
   if (!isSegment(book) || !CODE.test(code)) throw new Error('书或章不合法')
-  const record = body !== null && typeof body === 'object' ? body : {}
+  const record = /** @type {Record<string, unknown>} */ (body !== null && typeof body === 'object' ? body : {})
   const raw = Array.isArray(record.bookmarks) ? record.bookmarks : []
   const bookmarks = []
   const seen = new Set()

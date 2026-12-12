@@ -54,6 +54,51 @@ const CODE = /^c\d{2,3}$/
 const SESSION = /^[A-Za-z0-9._-]{1,200}$/
 
 /**
+ * A stored evidence entry before validation: any field may be missing or of the
+ * wrong type, and every one of them is re-checked below.
+ * @typedef {object} StoredEvidence
+ * @property {unknown} [sessionId] - the session that produced the evidence.
+ * @property {unknown} [kind] - `user` for the reader's own verdict, `answer` otherwise.
+ * @property {unknown} [at] - epoch ms.
+ */
+
+/**
+ * One validated evidence entry.
+ * @typedef {object} Evidence
+ * @property {string} sessionId - the session that produced the evidence.
+ * @property {'user' | 'answer'} kind - who produced it.
+ * @property {number} at - epoch ms.
+ */
+
+/**
+ * A stored concept before validation: any field may be missing or of the wrong
+ * type, and every one of them is re-checked below.
+ * @typedef {object} StoredConcept
+ * @property {unknown} [name] - the concept's name.
+ * @property {unknown} [chapter] - the chapter it first appeared in.
+ * @property {unknown} [state] - `known`, `shaky`, or `unknown`.
+ * @property {StoredEvidence[]} [evidence] - why the ledger says so.
+ * @property {unknown} [updatedAt] - epoch ms.
+ */
+
+/**
+ * One validated concept.
+ * @typedef {object} Concept
+ * @property {string} name - the concept's name.
+ * @property {string} chapter - the chapter it first appeared in.
+ * @property {string} state - `known`, `shaky`, or `unknown`.
+ * @property {Evidence[]} evidence - why the ledger says so.
+ * @property {number} updatedAt - epoch ms.
+ */
+
+/**
+ * One `{ name, state? }` item a writer asked to record, before validation.
+ * @typedef {object} MarkEntry
+ * @property {unknown} [name] - the concept's name.
+ * @property {unknown} [state] - the proposed state.
+ */
+
+/**
  * Whether a value can be one directory segment.
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
@@ -96,7 +141,7 @@ function nameKey(name) {
 
 /**
  * Keep one state, defaulting to `shaky`.
- * @param {unknown} value - proposed state.
+ * @param {string} value - proposed state.
  * @param {string} [fallback] - state when unusable.
  * @returns {string} a state.
  */
@@ -106,8 +151,8 @@ function cleanState(value, fallback = 'shaky') {
 
 /**
  * Keep one evidence entry.
- * @param {unknown} value - stored entry.
- * @returns {object | null} the entry, or null when unusable.
+ * @param {StoredEvidence} value - stored entry.
+ * @returns {Evidence | null} the entry, or null when unusable.
  */
 function cleanEvidence(value) {
   if (value === null || typeof value !== 'object') return null
@@ -120,8 +165,8 @@ function cleanEvidence(value) {
 
 /**
  * Keep one stored concept.
- * @param {unknown} value - stored entry.
- * @returns {object | null} the concept, or null when unusable.
+ * @param {StoredConcept} value - stored entry.
+ * @returns {Concept | null} the concept, or null when unusable.
  */
 function sanitizeConcept(value) {
   if (value === null || typeof value !== 'object') return null
@@ -139,7 +184,7 @@ function sanitizeConcept(value) {
   return {
     name,
     chapter,
-    state: cleanState(value.state),
+    state: cleanState(/** @type {string} */ (value.state)),
     evidence,
     updatedAt: Number.isFinite(stamp) && stamp > 0 ? stamp : Date.now(),
   }
@@ -149,7 +194,7 @@ function sanitizeConcept(value) {
  * Read one book's ledger.
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
- * @returns {Promise<{ format: number, book: string, concepts: object[] }>} the ledger (empty when absent).
+ * @returns {Promise<{ format: number, book: string, concepts: Concept[] }>} the ledger (empty when absent).
  */
 export async function readConcepts(libraryDir, book) {
   if (!isSegment(book)) return { format: CONCEPTS_FORMAT, book: '', concepts: [] }
@@ -178,7 +223,7 @@ export async function readConcepts(libraryDir, book) {
  * Write one book's ledger atomically.
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
- * @param {object[]} concepts - the ledger to keep.
+ * @param {Concept[]} concepts - the ledger to keep.
  * @returns {Promise<void>} resolves once the file is in place.
  */
 async function persist(libraryDir, book, concepts) {
@@ -216,7 +261,7 @@ function userState(value) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {object[]} entries - `{ name, state? }` items.
+ * @param {MarkEntry[]} entries - `{ name, state? }` items.
  * @param {{ sessionId: string, kind?: 'answer' | 'user' }} evidence - where the mark came from.
  * @returns {Promise<{ book: string, marked: { name: string, state: string }[] }>} what was stored.
  */
@@ -226,6 +271,7 @@ export async function markConcepts(libraryDir, book, code, entries, evidence) {
   if (cleanCode === '') throw new Error('章不合法')
   const sessionId = typeof evidence?.sessionId === 'string' && SESSION.test(evidence.sessionId) ? evidence.sessionId : ''
   if (sessionId === '') throw new Error('会话 id 不合法')
+  /** @type {'user' | 'answer'} */
   const kind = evidence.kind === 'user' ? 'user' : 'answer'
   const wanted = []
   const seen = new Set()
@@ -235,7 +281,7 @@ export async function markConcepts(libraryDir, book, code, entries, evidence) {
     const key = nameKey(name)
     if (seen.has(key)) continue
     seen.add(key)
-    const state = kind === 'user' ? userState(entry?.state) : cleanState(entry?.state)
+    const state = kind === 'user' ? userState(entry?.state) : cleanState(/** @type {string} */ (entry?.state))
     wanted.push({ name, state })
     if (wanted.length >= (kind === 'user' ? MAX_MARK_NAMES : MAX_MARK)) break
   }
@@ -316,7 +362,7 @@ export async function unmarkConcepts(libraryDir, book, names) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, book: string, code: string, concepts: object[] }>} the chapter's concepts.
+ * @returns {Promise<{ format: number, book: string, code: string, concepts: Concept[] }>} the chapter's concepts.
  */
 export async function chapterConcepts(libraryDir, book, code) {
   const record = await readConcepts(libraryDir, book)
@@ -334,7 +380,7 @@ export async function chapterConcepts(libraryDir, book, code) {
  * a library has a handful of books and each file is small.
  * @param {string} libraryDir - library root.
  * @param {string} sessionId - the session.
- * @returns {Promise<{ book: string, code: string, items: { name: string, state: string }[] }>} what the session covered.
+ * @returns {Promise<{ book: string, code: string, items: { name: string, state: string, chapter: string, at: number }[] }>} what the session covered.
  */
 export async function sessionConcepts(libraryDir, sessionId) {
   if (typeof sessionId !== 'string' || !SESSION.test(sessionId)) return { book: '', code: '', items: [] }

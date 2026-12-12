@@ -3037,6 +3037,16 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无用户可见变化）。
 
+## T-20261212-70 · T1 B2：stores 5 文件 JSDoc 形状收紧（类型试点）
+
+- 用户可感知：无（只改 JSDoc/类型标注，不改运行时行为）。
+- 入口：`src/host/stores/questions.js`（`StoredRect`/`Rect`/`StoredQuestion`/`Question`/`QuestionsBody`）、`concepts.js`（`StoredEvidence`/`Evidence`/`StoredConcept`/`Concept`/`MarkEntry`）、`links.js`（`StoredLink`/`Link`）、`pending.js`（`StoredPendingEntry`/`PendingEntry`）、`bookmarks.js`（`StoredBookmark`/`Bookmark`/`IndexedBookmark`）。
+- 原因：T1-0 发现剩余 TS2339 多来自 `unknown` 参数经 `typeof === 'object'` 收窄成 `object` 后取字段；本批用「入参 `Stored*` typedef（字段 unknown）+ 校验后出参 typedef」配方试点 5 个 store。
+- 验证：5 文件 tsc **16/15/12/11/10 → 全 0**（合计 64 → 0）；全仓 **1,343 → 1,233**（含 B4a 的 -46；本批 -64，另有 1 条连带）；`node --check` 5/5；`node test/stores.test.mjs` 127；全套 **118/118**。
+- 风险：4 处边界 cast（`Record<string, unknown>` / `string`）都是给已存在表达式套 `/** @type */`，未新增语句、未改控制流；无 `@ts-ignore`/`@ts-expect-error`。无「必须改代码才能消」的错误。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

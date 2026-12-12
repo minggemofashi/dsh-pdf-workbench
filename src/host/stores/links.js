@@ -45,9 +45,30 @@ const CODE = /^c\d{2,3}$/
 const MODES = new Set(['general', 'extract', 'qa', 'exercise', 'guide'])
 
 /**
+ * A stored link before validation: any field may be missing or of the wrong
+ * type, and every one of them is re-checked below.
+ * @typedef {object} StoredLink
+ * @property {unknown} [bookId] - the book id the session is attached to.
+ * @property {unknown} [code] - chapter code.
+ * @property {unknown} [mode] - the mode the chapter groups by.
+ * @property {unknown} [artifact] - product stem, when the link belongs to one.
+ * @property {unknown} [createdAt] - epoch ms.
+ */
+
+/**
+ * One validated link.
+ * @typedef {object} Link
+ * @property {string} bookId - the book id the session is attached to.
+ * @property {string} code - chapter code.
+ * @property {string} mode - the mode the chapter groups by.
+ * @property {string} artifact - product stem, or '' for a plain chapter link.
+ * @property {number} createdAt - epoch ms.
+ */
+
+/**
  * Keep one link if it is usable.
- * @param {unknown} value - stored or submitted link.
- * @returns {{ bookId: string, code: string, mode: string, artifact: string, createdAt: number } | null} the link.
+ * @param {StoredLink} value - stored or submitted link.
+ * @returns {Link | null} the link.
  */
 function sanitizeLink(value) {
   if (value === null || typeof value !== 'object') return null
@@ -68,7 +89,7 @@ function sanitizeLink(value) {
 /**
  * Read the link file; anything damaged reads as empty.
  * @param {string} file - absolute path of `links.json`.
- * @returns {Promise<Record<string, object[]>>} links by session id.
+ * @returns {Promise<Record<string, Link[]>>} links by session id.
  */
 async function readLinkFile(file) {
   let text
@@ -86,6 +107,7 @@ async function readLinkFile(file) {
   const raw = parsed !== null && typeof parsed === 'object' && parsed.links !== null && typeof parsed.links === 'object'
     ? parsed.links
     : {}
+  /** @type {Record<string, Link[]>} */
   const links = {}
   for (const [sessionId, entries] of Object.entries(raw)) {
     if (!SESSION_ID.test(sessionId) || !Array.isArray(entries)) continue
@@ -126,7 +148,7 @@ export class LinksStore {
 
   /**
    * Snapshot for one bootstrap response.
-   * @returns {Promise<Record<string, object[]>>} links by session id.
+   * @returns {Promise<Record<string, Link[]>>} links by session id.
    */
   async list() {
     await this.ready
@@ -136,7 +158,7 @@ export class LinksStore {
   /**
    * Links of one session.
    * @param {string} sessionId - the session.
-   * @returns {Promise<object[]>} its links.
+   * @returns {Promise<Link[]>} its links.
    */
   async forSession(sessionId) {
     await this.ready
@@ -149,7 +171,7 @@ export class LinksStore {
    * instead of duplicated.
    * @param {string} sessionId - the session.
    * @param {{ bookId: string, code: string, mode: string, artifact?: string }} input - the placement.
-   * @returns {Promise<object[]>} the session's links after the change.
+   * @returns {Promise<Link[]>} the session's links after the change.
    */
   async add(sessionId, input) {
     if (!SESSION_ID.test(sessionId)) throw new Error('sessionId 不合法')
@@ -175,7 +197,7 @@ export class LinksStore {
    * @param {string} sessionId - the session.
    * @param {string} bookId - the chapter's book.
    * @param {string} code - the chapter code.
-   * @returns {Promise<object[]>} the session's remaining links.
+   * @returns {Promise<Link[]>} the session's remaining links.
    */
   async remove(sessionId, bookId, code) {
     if (!SESSION_ID.test(sessionId)) throw new Error('sessionId 不合法')

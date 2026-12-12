@@ -31,9 +31,30 @@ const CODE = /^c\d{2,3}$/
 const MODES = new Set(['general', 'extract', 'qa', 'exercise', 'guide'])
 
 /**
+ * A stored entry before validation: any field may be missing or of the wrong
+ * type, and every one of them is re-checked below.
+ * @typedef {object} StoredPendingEntry
+ * @property {unknown} [title] - the session title the workbench will apply.
+ * @property {unknown} [bookId] - the book the session belongs to.
+ * @property {unknown} [code] - chapter code.
+ * @property {unknown} [mode] - the workbench mode.
+ * @property {unknown} [createdAt] - epoch ms.
+ */
+
+/**
+ * One validated pending entry.
+ * @typedef {object} PendingEntry
+ * @property {string} title - the session title the workbench will apply.
+ * @property {string} bookId - the book the session belongs to.
+ * @property {string} code - chapter code.
+ * @property {string} mode - the workbench mode.
+ * @property {number} createdAt - epoch ms.
+ */
+
+/**
  * Keep one entry if it is usable.
- * @param {unknown} value - stored entry.
- * @returns {{ title: string, bookId: string, code: string, mode: string, createdAt: number } | null} the entry.
+ * @param {StoredPendingEntry} value - stored entry.
+ * @returns {PendingEntry | null} the entry.
  */
 function sanitizeEntry(value) {
   if (value === null || typeof value !== 'object') return null
@@ -52,7 +73,7 @@ function sanitizeEntry(value) {
 /**
  * Read the pending registry; a damaged file reads as empty.
  * @param {string} file - absolute path of `pending.json`.
- * @returns {Promise<Record<string, object>>} entries by session id.
+ * @returns {Promise<Record<string, PendingEntry>>} entries by session id.
  */
 async function readFileEntries(file) {
   let text
@@ -70,6 +91,7 @@ async function readFileEntries(file) {
   const raw = parsed !== null && typeof parsed === 'object' && parsed.entries !== null && typeof parsed.entries === 'object'
     ? parsed.entries
     : {}
+  /** @type {Record<string, PendingEntry>} */
   const entries = {}
   for (const [sessionId, value] of Object.entries(raw)) {
     if (!SESSION_ID.test(sessionId)) continue
@@ -100,7 +122,7 @@ export class PendingStore {
 
   /**
    * Snapshot for one bootstrap response.
-   * @returns {Promise<Record<string, object>>} entries by session id.
+   * @returns {Promise<Record<string, PendingEntry>>} entries by session id.
    */
   async list() {
     await this.ready
@@ -110,7 +132,7 @@ export class PendingStore {
   /**
    * Record one created session. The write is serialized with removals.
    * @param {string} sessionId - the session.
-   * @param {object} value - title/bookId/code/mode.
+   * @param {StoredPendingEntry} value - title/bookId/code/mode.
    * @returns {Promise<void>} completion after durability.
    */
   async put(sessionId, value) {
@@ -126,7 +148,7 @@ export class PendingStore {
   /**
    * Read one entry without removing it.
    * @param {string} sessionId - the session.
-   * @returns {Promise<object | null>} the entry.
+   * @returns {Promise<PendingEntry | null>} the entry.
    */
   async get(sessionId) {
     await this.ready
@@ -136,7 +158,7 @@ export class PendingStore {
   /**
    * Remove one session, returning the entry when it was pending.
    * @param {string} sessionId - the session.
-   * @returns {Promise<object | null>} the removed entry.
+   * @returns {Promise<PendingEntry | null>} the removed entry.
    */
   async take(sessionId) {
     await this.ready

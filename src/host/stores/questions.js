@@ -39,6 +39,49 @@ const CODE = /^c\d{2,3}$/
 const SEGMENT = /^[^\\/:*?"<>|]{1,200}$/
 
 /**
+ * A rect before validation: any field may be missing or of the wrong type, and
+ * every one of them is re-checked below.
+ * @typedef {object} StoredRect
+ * @property {unknown} [x] - left edge, 0–1 of the page width.
+ * @property {unknown} [y] - top edge, 0–1 of the page height.
+ * @property {unknown} [w] - width, 0–1 of the page width.
+ * @property {unknown} [h] - height, 0–1 of the page height.
+ */
+
+/**
+ * One rect clamped into the page.
+ * @typedef {{ x: number, y: number, w: number, h: number }} Rect
+ */
+
+/**
+ * A stored question before validation: any field may be missing or of the wrong
+ * type, and every one of them is re-checked below.
+ * @typedef {object} StoredQuestion
+ * @property {unknown} [id] - question id, as the browser generates it.
+ * @property {unknown} [name] - the mark's name.
+ * @property {unknown} [page] - 1-based page number.
+ * @property {StoredRect} [rect] - where the mark sits on the page.
+ * @property {unknown} [createdAt] - epoch ms.
+ */
+
+/**
+ * One validated question.
+ * @typedef {object} Question
+ * @property {string} id - question id.
+ * @property {string} name - the mark's name.
+ * @property {number} page - 1-based page number.
+ * @property {Rect} rect - where the mark sits on the page.
+ * @property {number} createdAt - epoch ms.
+ */
+
+/**
+ * A `{ questions, next }` body from the browser, before any field is trusted.
+ * @typedef {object} QuestionsBody
+ * @property {unknown} [questions] - the submitted marks.
+ * @property {unknown} [next] - the number the next default name takes.
+ */
+
+/**
  * Whether a value can be one directory segment.
  * @param {unknown} value - candidate.
  * @returns {boolean} true when safe.
@@ -61,8 +104,8 @@ export function questionsFile(libraryDir, book, code) {
 /**
  * Clamp one rect into the page. A hand-edited file or a stale layout must not
  * put a mark outside the page.
- * @param {unknown} value - candidate rect.
- * @returns {{ x: number, y: number, w: number, h: number } | null} the rect, or null.
+ * @param {StoredRect} value - candidate rect.
+ * @returns {Rect | null} the rect, or null.
  */
 function sanitizeRect(value) {
   if (value === null || typeof value !== 'object') return null
@@ -84,9 +127,9 @@ function sanitizeRect(value) {
 
 /**
  * Keep one stored question if it is usable.
- * @param {unknown} value - stored entry.
+ * @param {StoredQuestion} value - stored entry.
  * @param {number} index - its position, for a missing name.
- * @returns {object | null} the question, or null when unusable.
+ * @returns {Question | null} the question, or null when unusable.
  */
 function sanitizeQuestion(value, index) {
   if (value === null || typeof value !== 'object') return null
@@ -123,7 +166,7 @@ function numberOfName(name) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @returns {Promise<{ format: number, next: number, questions: object[] }>} the stored list (empty when absent).
+ * @returns {Promise<{ format: number, next: number, questions: Question[] }>} the stored list (empty when absent).
  */
 export async function readQuestions(libraryDir, book, code) {
   if (!isSegment(book) || !CODE.test(code)) return { format: QUESTIONS_FORMAT, next: 1, questions: [] }
@@ -157,12 +200,12 @@ export async function readQuestions(libraryDir, book, code) {
  * @param {string} libraryDir - library root.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {unknown} body - `{ questions, next }` from the browser.
- * @returns {Promise<{ format: number, next: number, questions: object[] }>} what was stored.
+ * @param {QuestionsBody} body - `{ questions, next }` from the browser.
+ * @returns {Promise<{ format: number, next: number, questions: Question[] }>} what was stored.
  */
 export async function writeQuestions(libraryDir, book, code, body) {
   if (!isSegment(book) || !CODE.test(code)) throw new Error('书或章不合法')
-  const record = body !== null && typeof body === 'object' ? body : {}
+  const record = /** @type {Record<string, unknown>} */ (body !== null && typeof body === 'object' ? body : {})
   const raw = Array.isArray(record.questions) ? record.questions : []
   const questions = []
   const seen = new Set()
