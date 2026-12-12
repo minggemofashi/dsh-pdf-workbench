@@ -18,7 +18,6 @@ import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { listJournalDays, readJournal, writeJournal } from '../stores/journal.js'
 import { addBlock, advanceReview, cardOf, duePruned, hideCard, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
-import { readQuestions, writeQuestions } from '../stores/questions.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -87,39 +86,6 @@ export function createNoteRoutes(context) {
   const maxNoteHtml = Number.isFinite(noteViewMaxHtml) && noteViewMaxHtml > 0 ? noteViewMaxHtml : NOTE_PREVIEW_MAX_BYTES
 
   return [
-    {
-      path: `${PREFIX}/questions`,
-      async handler(request, response, url) {
-        const library = await activeLibrary()
-        if (request.method === 'GET') {
-          const match = await chapterFromQuery(url)
-          if (match.ok !== true) {
-            fail(response, match.status, match.code, match.message)
-            return
-          }
-          sendJson(response, 200, { ok: true, ...(await readQuestions(library.libraryDir, match.book.id, match.chapter.code)) })
-          return
-        }
-        if (request.method !== 'PUT') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET 或 PUT')
-          return
-        }
-        const body = await mutationBody(request, response)
-        if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
-        if (match.ok !== true) {
-          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
-          return
-        }
-        try {
-          sendJson(response, 200, { ok: true, ...(await writeQuestions(library.libraryDir, match.book.id, match.chapter.code, record)) })
-        } catch (error) {
-          fail(response, 400, 'questions-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
       // Book-id repair: a book renamed outside the app (its folder name is its
       // id) leaves shelf lists and remembered positions pointing at an id the
       // catalog no longer has. The splitter's rename ledger maps old → new

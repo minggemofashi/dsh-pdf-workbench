@@ -33,6 +33,7 @@ import { createNoteRoutes } from './routes/notes.js'
 import { createNoticeLogRoutes } from './routes/notices.js'
 import { createOcrRoutes } from './routes/ocr.js'
 import { createPdfRoutes, createVendorRoute } from './routes/pdf.js'
+import { createQuestionRoutes } from './routes/questions.js'
 import { createRouteTable } from './routes/router.js'
 import { createSessionRoutes } from './routes/sessions.js'
 import { createStorageRoutes } from './routes/storage.js'
@@ -63,6 +64,7 @@ export function createHandler(config, options = {}) {
   router.add(createChapterRoutes(context))
   router.add(createOcrRoutes(context))
   router.add(createTranslationRoutes(context))
+  router.add(createQuestionRoutes(context))
   router.add(createNoteRoutes(context))
   router.add(createNoticeLogRoutes(context))
   router.add(createAnnotationRoutes(context))

@@ -2895,6 +2895,17 @@
 - 回退：单 commit `git revert`；纯测试，无运行时影响。
 - **CHANGELOG 草稿**：无（开发测试）。
 
+## T-20261212-57 · 抽出 questions 域（P2-1b，结构拆分）
+
+- 用户可感知：无（纯搬家；handler 体逐字节相同，仅统一缩进）。
+- 入口：新增 `src/host/routes/questions.js`（`createQuestionRoutes`）；`src/host/routes/notes.js` 删除 questions 块与 `readQuestions`/`writeQuestions` import；`src/host/routes.js` 注册；`test/note-task.test.mjs` / `test/note-absorb.test.mjs` 里硬编码的 `routes.length === 15` 改为只断言目标 route 存在（notes 域拆出后不再含 questions）。
+- 原因：P2-1 把 `notes.js` 的 7 域拆成独立模块；本片是 questions 域。
+- 契约：无路由/locale/存储/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）；`check-routes` 22 files / 36 context names。
+- 验证：`node --check` 3 个源文件 → 0；`node test/routes-notes.test.mjs` → 0（29/29）；`node test/note-task.test.mjs` → 0（100）；`node test/note-absorb.test.mjs` → 0（56）；`arch`/`check-routes`/`shelf-tree` → 0；全套 **117/117、0 失败**。
+- 风险：无行为变化；questions 的写路径仍由 store/client 测试与 S0 冻结覆盖。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

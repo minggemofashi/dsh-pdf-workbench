@@ -323,7 +323,7 @@ async function postNotebook(harness, body) {
 {
   const harness = makeHarness()
   ok('the notes domain gains the notebook route',
-    harness.notebookRoute !== undefined && harness.routes.length === 15, harness.routes.map(route => route.path))
+    harness.notebookRoute !== undefined, harness.routes.map(route => route.path))
 
   const found = await call(harness, harness.notebookRoute, 'GET', '/pdfdesk/notebook?book=book1&code=c01')
   ok('GET notebook answers 200 with the notebook',
