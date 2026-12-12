@@ -247,6 +247,12 @@ async function chooseNoteText(libraryDir, book, code) {
   if (ocrUsable && ocr !== null) {
     return { ok: true, provider: 'ocr', text: ocr.markdown, quality: 'ok', mtimeMs: ocr.mtimeMs, scan }
   }
+  if (text === null || textInfo === null) {
+    // Unreachable: the refusals above cover every case without a usable text
+    // layer. Stated anyway so the returned provider and the declared mtime are
+    // tied to the text layer they come from.
+    return refuse(409, 'no-source', '这一章还没有可用的文本源：先提取章节文本或完成 OCR')
+  }
   return { ok: true, provider: 'text', text, quality: textQuality, mtimeMs: Math.round(textInfo.mtimeMs), scan }
 }
 
@@ -1386,7 +1392,7 @@ export function resetNoteTasks() {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {'generate' | 'absorb'} kind - the incoming kind.
- * @returns {{ taskId?: string, refusal?: { ok: false, status: number, code: string, message: string } } | null} the live task, a refusal, or null.
+ * @returns {{ taskId: string } | { refusal: { ok: false, status: number, code: string, message: string } } | null} the live task, a refusal, or null.
  */
 function liveStartOf(library, book, code, kind) {
   const key = noteTaskKey(library, book, code)
@@ -1433,7 +1439,7 @@ export async function startNoteTask(input) {
   const pending = input.pending !== null && input.pending !== undefined && typeof input.pending === 'object' ? input.pending : null
   const live = liveStartOf(input.library, book, code, kind)
   if (live !== null) {
-    if (live.taskId !== undefined) return { ok: true, taskId: live.taskId }
+    if ('taskId' in live) return { ok: true, taskId: live.taskId }
     return live.refusal
   }
   const chapterKey = noteTaskKey(input.library, book, code)
@@ -1560,7 +1566,7 @@ async function beginNoteTask(input) {
   // synchronously before registering: the check and the set cannot interleave.
   const liveNow = liveStartOf(library, book, code, 'generate')
   if (liveNow !== null) {
-    if (liveNow.taskId !== undefined) return { ok: true, taskId: liveNow.taskId }
+    if ('taskId' in liveNow) return { ok: true, taskId: liveNow.taskId }
     return liveNow.refusal
   }
   tasks.set(task.id, task)
@@ -1665,7 +1671,10 @@ async function beginAbsorbTask(input) {
     pending: input.pending ?? null,
   }
   const liveNow = liveStartOf(library, book, code, 'absorb')
-  if (liveNow !== null) return liveNow.refusal ?? refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试')
+  if (liveNow !== null) {
+    if ('refusal' in liveNow) return liveNow.refusal
+    return refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试')
+  }
   tasks.set(task.id, task)
   activeTasks.set(noteTaskKey(library, book, code), task.id)
   void runAbsorbTask(task).catch(() => {})

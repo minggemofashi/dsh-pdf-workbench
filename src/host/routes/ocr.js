@@ -61,7 +61,7 @@ export function createOcrRoutes(context) {
     const key = info === null || info === undefined
       ? source
       : `${source}\u0000${info.size}\u0000${Math.round(info.mtimeMs)}`
-    if (pageCounts.has(key)) return pageCounts.get(key)
+    if (pageCounts.has(key)) return pageCounts.get(key) ?? 0
     let count = 0
     try {
       const sizes = JSON.parse(await toolOutput(join(config.toolsDir, 'pdf_pagesizes.py'), [source]))
@@ -90,7 +90,7 @@ export function createOcrRoutes(context) {
    */
   async function nativeOf(match, library, source, identity) {
     const key = `${match.book.id}\u0000${match.chapter.code}\u0000${identity.size}\u0000${identity.mtimeMs}`
-    if (nativeVerdicts.has(key)) return nativeVerdicts.get(key)
+    if (nativeVerdicts.has(key)) return nativeVerdicts.get(key) ?? 'unknown'
     // Two independent probes, OR-ed: a chapter is a scan when its text layer is
     // unusable *or* when most pages are one full-page image (a scanned book with
     // a decent OCR layer is still a scan).

@@ -3281,6 +3281,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-92 · T2-2：Host 会话/笔记/OCR/路由 9 文件 strictNullChecks 清零
+
+- 用户可感知：无（JSDoc 与等价收窄；错误路径文案不变）。
+- 入口：`base-session.js`（`brief`/`chapterText` 可选、`pending` 存局部 const、`pageCount` 先 `typeof`）、`note-cards.js`（`blockMessage` 的 `code ?? 'bad-block'` 兜底、`toNotebookCards` 的 `meta` 守卫）、`note-task.js`（`liveStartOf` 判别联合 `{taskId} | {refusal}`、`chooseNoteText` 不可达 409 守卫、三处 `in` 收窄）、`note-projection.js`（`viewOf` 判空、`layout`/`output` 的 `@type`）、`book-wizard.js`（`row` 的 `@type`）、`ocr.js`（`requests` 归一、`job` 的 `@type`）、`routes/ocr.js`（`get ?? 0` / `?? 'unknown'`）、`routes/notes.js`（`result ?? undefined`）、`routes/artifacts.js`（`{ ...preview, ok: true }` 展开顺序）。
+- 原因：T2 第 2 片；9 文件 30 条（D 类窄化、A 类字面量、C 类 null/undefined 为主）。
+- 契约：无路由/状态码/文案/存储/schema 变化；`blockMessage` 的 `?? 'bad-block'` 在 `readBlock` 失败路径上不可达（失败必带 code）；`liveStartOf` 改判别联合只是注释级，调用点 `in` 收窄运行等价；`chooseNoteText` 新守卫在所有拒绝分支之后，不可达。
+- 验证：`node --check` 9/9；T1 tsc **0**；T2 本片 9 文件 **0**（全仓 103，含 T2-1）；9 个目标测试 + 10 个相邻测试全绿（`note-task` 100、`note-cards` 190 等）；arch 零 diff、`check-routes` 32/36；全套 **121/121**（33.2 s，与 T2-1 合并态）。
+- 风险：`routes/notes` 的 `null → undefined` 对 `advanceReview` 的 pass/fail 判定等价；`note-cards` 两处 `blockMessage` 兜底只在类型上补可空；`base-session` 的 `pending` 局部 const 与原 `options.pending` 同引用。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。

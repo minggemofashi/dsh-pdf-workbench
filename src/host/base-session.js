@@ -47,8 +47,8 @@ const CHAPTER_TEXT_TRUNCATED = '（全文过长，已截断；未显示部分请
  * rules first, then the extracted chapter text. The text is literal (the
  * section sets `interpolate: false`), so braces in LaTeX do not become prompt
  * variables.
- * @param {string} brief - the client's chapter rules (paths, reading rules).
- * @param {string} chapterText - the extracted chapter text.
+ * @param {string | undefined} brief - the client's chapter rules (paths, reading rules).
+ * @param {string} [chapterText] - the extracted chapter text.
  * @returns {string} the section text, or '' when both are empty.
  */
 export function chapterSectionText(brief, chapterText) {
@@ -73,8 +73,8 @@ const SCAN_MAP_INTRO = '以下是本章的章节地图（Host 快速浏览所得
  * plus the quick-browse map the base session wrote. The branch does not inherit
  * the base's READY turn, so the map is the shared prefix and the branch opens on
  * a clean composer; page details stay a `pdf_page` call away.
- * @param {string} brief - the client's chapter rules.
- * @param {string} map - the base session's Markdown chapter map.
+ * @param {string | undefined} brief - the client's chapter rules.
+ * @param {string} [map] - the base session's Markdown chapter map.
  * @returns {string} the section text, or '' when both are empty.
  */
 export function scanSectionText(brief, map) {
@@ -219,7 +219,7 @@ export function baseReadPrompt(input) {
 export function baseScanPrompt(input) {
   const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
   const path = typeof input.pdfPath === 'string' ? input.pdfPath : ''
-  const pages = Number.isFinite(input.pageCount) && input.pageCount > 0 ? input.pageCount : 0
+  const pages = typeof input.pageCount === 'number' && Number.isFinite(input.pageCount) && input.pageCount > 0 ? input.pageCount : 0
   const batches = pages > 0 ? Math.ceil(pages / 8) : 0
   const coverage = pages === 0
     ? '先看第 1 页确认总页数'
@@ -410,8 +410,9 @@ export async function ensureBaseSession(options) {
   // session has no title yet, so a temporary pending record binds it to this
   // chapter for the turn; it is removed before the base is archived.
   let boundPending = false
-  if (options.scan === true && options.pending !== undefined && typeof options.pending.put === 'function') {
-    await options.pending.put(id, {
+  const pending = options.pending
+  if (options.scan === true && pending !== undefined && typeof pending.put === 'function') {
+    await pending.put(id, {
       title: `[${book} ${code}] 通读`,
       bookId: book,
       code,
@@ -423,9 +424,9 @@ export async function ensureBaseSession(options) {
     agent.followup(options.createMessage(prompt))
     await agent.whenIdle()
   } finally {
-    if (boundPending) {
+    if (boundPending && pending !== undefined) {
       try {
-        await options.pending.remove(id)
+        await pending.remove(id)
       } catch {
         // A stale pending record is harmless; the chapter row ignores archived sessions.
       }
@@ -612,7 +613,7 @@ function briefSection(text) {
  * caller can fall back to the old composer draft.
  * @param {object} agents - the agent service.
  * @param {string} sessionId - the branch session id.
- * @param {string} brief - the chapter instructions.
+ * @param {string} [brief] - the chapter instructions.
  * @returns {boolean} whether a live agent received the section.
  */
 function applyBriefToAgent(agents, sessionId, brief) {

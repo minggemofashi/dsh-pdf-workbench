@@ -354,6 +354,8 @@ export async function applyBookPack(options) {
   const report = []
   for (const book of books) {
     if (!wanted.has(book.id)) continue
+    /** @type {{ id: string, kind: string, imported: string[], duplicates: string[],
+     *   skipped: boolean, notes: object | null }} */
     const row = { id: book.id, kind: book.kind, imported: [], duplicates: [], skipped: false, notes: null }
     const index = await libraryPdfIndex(options.libraryDir)
     let allExisting = book.files.length > 0

@@ -147,6 +147,7 @@ function compareText(left, right) {
  * @returns {'full' | 'polished'} the view.
  */
 function viewOf(options) {
+  if (options === null || options === undefined) return 'full'
   const value = typeof options === 'string'
     ? options
     : (isRecord(options) ? textOf(options.view) : '')
@@ -496,6 +497,9 @@ function entryOf(index, address) {
  *   figure: Map<string, object[]>, table: Map<string, object[]>, unknown: object[] }} the layout.
  */
 function layoutCards(cards, index) {
+  /** @type {{ section: Map<string, object[]>, theorem: Map<string, object[]>,
+   *   proof: Map<string, object[]>, step: Map<string, object[]>,
+   *   figure: Map<string, object[]>, table: Map<string, object[]>, unknown: object[] }} */
   const layout = {
     section: new Map(),
     theorem: new Map(),
@@ -886,6 +890,8 @@ export function projectNoteDocument(notebook, source, options = {}) {
     if (view !== 'polished') return true
     return !isPruned(card)
   })
+  /** @type {{ callouts: Array<{ address: string, anchorId: boolean }>,
+   *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }> }} */
   const output = { callouts: [], toc: [] }
   if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [] }
 

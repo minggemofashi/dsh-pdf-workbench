@@ -328,7 +328,7 @@ export function createArtifactRoutes(context) {
           fail(response, status, preview.reason, messages[preview.reason] ?? '读不了这个文件')
           return
         }
-        sendJson(response, 200, { ok: true, ...preview })
+        sendJson(response, 200, { ...preview, ok: true })
         return
       },
     },

@@ -154,6 +154,7 @@ export function toOcrSidecar(body, pdf, meta) {
     .sort((left, right) => left.n - right.n)
   const count = Number.isInteger(body.page_count) && body.page_count > 0 ? body.page_count : pages.length
   const filled = pages.filter(page => page.chars > 0).length
+  const requests = meta.requests ?? 0
   return {
     version: 1,
     engine: { id: OCR_ENGINE, mode: meta.mode, api: 'v1/tools/ocr' },
@@ -161,7 +162,7 @@ export function toOcrSidecar(body, pdf, meta) {
     job: {
       id: typeof body.id === 'string' ? body.id : '',
       elapsedMs: meta.elapsedMs,
-      requests: Number.isInteger(meta.requests) && meta.requests > 0 ? meta.requests : 1,
+      requests: Number.isInteger(requests) && requests > 0 ? requests : 1,
       pagesPerRequest: count,
       expectedPages: meta.expectedPages,
     },
@@ -451,6 +452,9 @@ export function createOcrService(deps) {
         : `这一章有 ${input.pages} 页，超过单次 OCR 的 ${cap} 页上限；先拆分再用`)
     }
     const controller = new AbortController()
+    /** @type {{ state: string, done: number, total: number, elapsedMs: number,
+     *   cny: number, error: string, startedAt: number,
+     *   controller: AbortController | null, cancelled: boolean }} */
     const job = {
       state: 'running',
       done: 0,

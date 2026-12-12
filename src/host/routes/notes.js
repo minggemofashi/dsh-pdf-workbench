@@ -159,7 +159,7 @@ export function createNoteRoutes(context) {
               ? hideCard(notebook, target.address, at)
               : action === 'restore'
                 ? restoreCard(notebook, target.address, at)
-                : advanceReview(notebook, target.address, { result }, at)
+                : advanceReview(notebook, target.address, { result: result ?? undefined }, at)
             sendJson(response, 200, {
               ok: true,
               notebook: await writeNotebook(library, match.book.id, match.chapter.code, next),

@@ -781,7 +781,7 @@ export function validateNoteCards(cards, source, options = {}) {
     for (const candidate of raw.blocks) {
       const result = readBlock(candidate, limits)
       if (result.block === undefined) {
-        errors.push({ line, code: result.code, message: blockMessage(result.code, limits) })
+        errors.push({ line, code: result.code, message: blockMessage(result.code ?? 'bad-block', limits) })
         refused = true
         continue
       }
@@ -887,7 +887,7 @@ export function validateNotePatch(input, source, options = {}) {
   for (const candidate of candidates ?? []) {
     const result = readBlock(candidate, limits, { allowQa: true })
     if (result.block === undefined) {
-      errors.push({ line: 0, code: result.code, message: blockMessage(result.code, limits) })
+      errors.push({ line: 0, code: result.code, message: blockMessage(result.code ?? 'bad-block', limits) })
       continue
     }
     blocks.push(result.block)
@@ -981,6 +981,7 @@ export function toNotebookCards(cards, source, options = {}) {
   for (const entry of collected.values()) {
     if (entry.blocks.length === 0) continue
     const meta = index.byAddress.get(entry.address)
+    if (meta === undefined) continue
     const card = { id: `card-${entry.address}`, address: entry.address, kind: meta.kind }
     const title = trimOf(meta.title).slice(0, NOTE_TITLE_LIMIT)
     if (title !== '') card.title = title
