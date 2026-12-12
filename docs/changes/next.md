@@ -3827,6 +3827,20 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：说明文档与设置里的文案跟现在的产物行为对齐：HTML 屏幕版是主产物，习题默认交 HTML，答疑不产出文件，长文档只在对话里输出；HTML 的查看和打印不需要装排版引擎，只有导出打印版 PDF 才需要。
 
+## T-20261213-18 · 修掉 note-task / note-absorb 测试「done 后直读 log」的时序 flake
+
+- 用户可感知：无（测试稳定性）。
+- 入口：
+  - `test/note-task.test.mjs`——新增 `waitTaskLog(harness, taskId, timeoutMs = 3000)`（轮询 `GET ?log=1` 直到 `json.log` 非 null，超时抛错并带最后一次响应），替换 6 处 `(await getTask(..., true)).json.log` 的直读（`:699` / `:761` / `:808` / `:918` / `:1070` / `:1131`）。
+  - `test/note-absorb.test.mjs`——照原样定义同签名的本地 `waitTaskLog`（`:319`，注释写明同 note-task 的窗口问题），替换 `:530` 一处直读。两文件互不 import，复制 8 行；**不抽公共模块**（那会把 diff 扩到新文件与引用点）。
+  - `src/**` 与断言文本、期望值一行未改。
+- 原因：`runTask` 在 `try`/`catch` 里先落终态（`src/host/note-task.js:1599` done、`:1607` failed），支撑日志却在 `finally` 里、且在 `archiveTaskSession` 之后才 `writeNoteLog`（`:1638-1645`）；`waitTask(..., 'done')` 一看到 done 就立刻 `GET ?log=1`，落进这段窗口时 `readNoteLog` 返回 `null` → `log.prompt` 抛 `TypeError`（夜跑批复现：20 次约 2 次，全套里 1 次）。同时修掉 `test/note-absorb.test.mjs` 的同型读点：absorb runner 同构（`:1831` 落 done、`:1859` 才 `writeNoteLog`）。这是测试读写时序，不是产品缺陷。
+- 契约：无——只动两个测试文件；未动 `src/**`、断言名、期望值、locale、路由、存储键、`package.json`。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check test\note-task.test.mjs` / `node --check test\note-absorb.test.mjs` → 0；`node test\note-task.test.mjs` 复跑 **20 次全绿**（每次 `131/131 checks passed`）；`node test\note-absorb.test.mjs` 复跑 **20 次全绿**（每次 `56/56 checks passed`，与改动前断言数一致）；`node test\routes-notes.test.mjs` → 0（50）；`node test\notes-callout.test.mjs` → 0。
+- 风险 / 未覆盖：超时 3 s（实测窗口毫秒级）；超时仍为 null 时抛错，不会静默通过，也不放宽任何原有断言。`waitTaskLog` 在两个测试文件里各一份（刻意不抽公共模块）。
+- 回退：单 commit `git revert`（纯测试文件，无数据/构建影响）。
+- **CHANGELOG 草稿**：无（测试稳定性：只改测试，用户可见行为不变）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

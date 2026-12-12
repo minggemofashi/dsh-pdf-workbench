@@ -308,6 +308,25 @@ async function waitTask(harness, taskId, wanted, timeoutMs = 5000) {
   throw new Error(`task ${taskId} did not reach ${wanted}: ${JSON.stringify(last)}`)
 }
 
+/**
+ * Poll a settled task's `log=1` payload until its log file is on disk.
+ *
+ * Same window as `note-task.test.mjs`: the runner sets the terminal `state`
+ * before its `finally` writes the support log, so a GET right after `waitTask`
+ * can still read `log: null`. Polling closes it; a timeout throws with the last
+ * payload instead of letting a null log pass.
+ */
+async function waitTaskLog(harness, taskId, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    last = (await getTask(harness, taskId, true)).json
+    if (last !== undefined && last !== null && last.log !== undefined && last.log !== null) return last.log
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error(`task ${taskId} had no log within ${timeoutMs}ms: ${JSON.stringify(last)}`)
+}
+
 /** The notebook as read from disk. */
 async function readChapterNotebook(code) {
   return readNotebook(library, 'book1', code)
@@ -508,7 +527,7 @@ async function postNotebook(harness, body) {
     harness.state.messages[0].content[0].text.includes('"position"')
     && harness.state.messages[0].content[0].text.includes('答疑卡'), harness.state.messages[0].content[0].text.slice(0, 200))
 
-  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('the absorb log records kind and address', log.kind === 'absorb' && log.address === 's-1.1', log)
   ok('the absorb log records the written block count', log.cards.blocksWritten === 1
     && log.cards.accepted === 1 && log.archived === true, log.cards)

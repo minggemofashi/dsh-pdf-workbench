@@ -537,6 +537,31 @@ async function waitTask(harness, taskId, wanted, timeoutMs = 5000) {
 }
 
 /**
+ * Poll a settled task's `log=1` payload until its log file is on disk.
+ *
+ * The runner sets the terminal `state` inside its `try`/`catch` and only writes
+ * the support log from the `finally` (archive first, then `writeNoteLog`), so a
+ * GET issued right after `waitTask` can still read `log: null`. Polling closes
+ * that window; a timeout throws with the last payload so a missing log can
+ * never pass as a green check.
+ * @param {object} harness - the harness.
+ * @param {string} taskId - the id.
+ * @param {number} [timeoutMs] - deadline.
+ * @returns {Promise<object>} the log record (never null).
+ */
+async function waitTaskLog(harness, taskId, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs
+  let last = null
+  while (Date.now() < deadline) {
+    const response = await getTask(harness, taskId, true)
+    last = response.json
+    if (last !== undefined && last !== null && last.log !== undefined && last.log !== null) return last.log
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  throw new Error(`task ${taskId} had no log within ${timeoutMs}ms: ${JSON.stringify(last)}`)
+}
+
+/**
  * Poll a task until a predicate holds (the live progress changes on the Host's
  * one-second poller, so a state-only wait cannot see it).
  * @param {object} harness - the harness.
@@ -671,8 +696,7 @@ async function readChapterNotebook(harness, code) {
     && harness.state.created[0].meta.isSeeded === false
     && typeof harness.state.created[0].agentOptions.provider === 'string', harness.state.created[0])
 
-  const logResponse = await getTask(harness, started.json.taskId, true)
-  const log = logResponse.json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('log=1 returns the raw support log',
     log !== null && typeof log === 'object' && log.format === 1
     && log.taskId === started.json.taskId && log.state === 'done', log)
@@ -734,7 +758,7 @@ async function readChapterNotebook(harness, code) {
   const harness = makeHarness({ output: CARD_OUTPUT, summaryFails: true })
   const started = await startTask(harness, 'book1', 'c01')
   const task = await waitTask(harness, started.json.taskId, 'done')
-  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('a failed usage summary leaves the generation done and writes no summary',
     task.state === 'done' && log !== null && typeof log === 'object'
     && !Object.hasOwn(log, 'summary'), { state: task.state, log })
@@ -781,7 +805,7 @@ async function readChapterNotebook(harness, code) {
     && task.section.id === 's-1.1' && task.section.number === '1.1'
     && task.section.page === 1 && task.section.pageEnd === 1, task)
 
-  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('the section prompt names the section and says other sections are out',
     log.prompt.includes('只生成 §1.1 集合（第 1–1 页）') && log.prompt.includes('其它节不要写'),
     log.prompt.slice(0, 900))
@@ -891,7 +915,7 @@ async function readChapterNotebook(harness, code) {
   const source = await readSource(library, 'book1', 'c13')
   ok('the scan source is parsed from the OCR file',
     source !== null && source.provider === 'ocr', source === null ? null : source.provider)
-  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('the scan task log records the OCR provider and the scan-map section',
     log.prefix.provider === 'ocr' && log.prefix.scan === true
     && log.section.kind === 'scan-map' && log.section.chars > 0, {
@@ -1043,7 +1067,7 @@ async function readChapterNotebook(harness, code) {
     task.error !== undefined && task.error.code === 'bad-jsonl', task.error)
   ok('a failed task leaves no notebook file behind',
     await readFile(notebookFile(library, 'book1', 'c05'), 'utf8').catch(() => null) === null)
-  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('a failed task keeps its log with the output and the error',
     log.state === 'failed' && log.output === '这不是 JSONL'
     && log.error.code === 'bad-jsonl', log)
@@ -1104,7 +1128,7 @@ async function readChapterNotebook(harness, code) {
     && notebook.cards.some(card => card.address === 'thm-thm-1.1')
     && notebook.cards.some(card => card.address === 'proof-thm-thm-1.1')
     && !notebook.cards.some(card => card.address === 's-9.9'), notebook.cards)
-  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  const log = await waitTaskLog(harness, started.json.taskId)
   ok('the task log records the skipped card and the repaired count',
     Array.isArray(log.warnings) && log.warnings.length === 1
     && log.cards.parsed === 3 && log.cards.accepted === 2
