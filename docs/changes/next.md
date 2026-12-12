@@ -3437,6 +3437,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：修复同时保留整本与分片时书架加载崩溃的问题。
 
+## T-20261212-106 · book_intake 拆卷 4 个缺陷（e2e 发现）
+
+- 用户可感知：①拆出的分卷不再被 `--pending` 误判为「合订本 1 册」；②二次拆章不再虚报「已写 3 段」，`--json` 新增 `written` 区分真正写入；③`--json` 输出为纯 JSON（warnings 仍在字段里，`!` 提示只在非 JSON 模式打印）；④拆卷重跑保留 `marker.volumes`，分卷 mtime/sha 不变。
+- 入口：`tools/book_intake.py`（`split_volume_base`、`whole_candidates`/`pending_wholes`、`split_chapters` 的 parts/written、marker volumes 合并、JSON 警告分流）；不改仓库测试；临时库 e2e 脚本在 `.dsh-scratch\e2e-split-2026-12-12\e2e_split.py`（scratch，不进仓库）。
+- 原因：拆卷 e2e 在临时库发现；`--split-volumes` 已能裁书签，但 pending/计数/JSON/marker 四处与逐卷流程冲突。
+- 契约：CLI 参数/退出码/成功路径不变；`--json` 仅新增 `written`/`volumeOf`（只增不改）；旧 marker（`volumes:[]`）兼容。
+- 验证：`python -m py_compile tools\book_intake.py` 0；e2e **PASS 64 / XFAIL 0 / FAIL 0**（审计前 60/4）；关键断言：pending 12（9 普通+3 分卷）、二次拆章 `written=0`、marker volumes=3、JSON 可整体 `json.loads`。
+- 风险：分卷识别依赖 marker 或同前缀多卷，两者都缺的单卷会回退合订本判断；二次拆章仍重写清单/章表并生成 `.bak`（原行为未动）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：拆卷工具不再把分卷误判为合订本、不再虚报写入、`--json` 输出纯 JSON、重跑保留卷标记。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

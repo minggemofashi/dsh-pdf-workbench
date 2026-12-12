@@ -1188,6 +1188,35 @@ def volumes_already_split(item):
     return count >= 2
 
 
+def split_volume_base(item, library):
+    r"""`整本\` 里的这个 PDF 是拆卷产物吗？是则返回原合订本的书名。
+
+    拆出来的分卷还留在 `整本\`，名字里带着原书名的「合订」二字，只看文件名会被
+    `detect_omnibus` 误判成「合订本 1 册」，`--pending` 就提示「拆分不处理」。
+    卷文件本身不该再当合订本：它的书签只有卷头 + 各章，按章拆即可。判据按可信度：
+    1. 原合订本的 `缓存\_split\<原名>.json` 标记还在（拆卷 / --mark-split 都会写）；
+    2. 旁边至少还有另一卷同名分卷（人手工拆的，没有标记）。
+    """
+    pdf = Path(item["pdf"])
+    match = VOLUME_FILE.match(pdf.stem)
+    if match is None:
+        return ""
+    base = _strip_parens(match.group("head"))
+    if len(base) < 2:
+        return ""
+    if _split_marker(library, base).is_file():
+        return base
+    count = 0
+    try:
+        for entry in pdf.parent.glob("*.pdf"):
+            other = VOLUME_FILE.match(entry.stem)
+            if other is not None and _strip_parens(other.group("head")) == base:
+                count += 1
+    except OSError:
+        return ""
+    return base if count >= 2 else ""
+
+
 def pending_wholes(library):
     """整本里**值得报**的书：只报合订本，普通整本 PDF 不打扰用户。
 
@@ -1196,6 +1225,8 @@ def pending_wholes(library):
     """
     rows = []
     for item in whole_books(library):
+        if split_volume_base(item, library):
+            continue  # 分卷不是合订本：之后交给 whole_candidates 当普通整本按章拆
         info = detect_omnibus(item["pdf"])
         if info is None:
             continue
@@ -1396,6 +1427,17 @@ def _split_marker(library, stem):
     return Path(library) / "缓存" / "_split" / (safe(stem) + ".json")
 
 
+def _split_marker_volumes(library, source):
+    r"""读 `缓存\_split` 里上次写下的 volumes：重跑拆卷时沿用，不能清空。"""
+    marker = _split_marker(library, Path(source).stem)
+    try:
+        payload = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = payload.get("volumes") if isinstance(payload, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
 def _retarget_toc(entries, start, end):
     """把整本书签裁到某一卷：只留落在卷内的条目，页码换成卷内页码。
 
@@ -1480,7 +1522,18 @@ def split_volumes(source, library, breaks, apply=False):
         return report
     if not made:
         report["warnings"].append("分卷文件都已存在，只补写「已拆」标记")
-    marker = _write_split_marker(library, source, made, pages=total)
+    # 重跑时 made 是空的：标记里的 volumes 要沿用上次的，不能清空（否则卷信息丢了）。
+    previous = {str(row.get("file")): row for row in _split_marker_volumes(library, source)
+                if isinstance(row, dict) and row.get("file")}
+    volumes = []
+    for item in plan:
+        row = previous.get(str(item["file"]))
+        if item.get("pages"):
+            row = dict(item)
+        elif row is None:
+            row = {key: item[key] for key in ("n", "from", "to", "file")}
+        volumes.append(row)
+    marker = _write_split_marker(library, source, volumes, pages=total)
     report.update({"applied": True, "marker": str(marker)})
     return report
 
@@ -1544,10 +1597,13 @@ def whole_candidates(library):
             continue
         if volumes_already_split(item):
             continue
-        info = detect_omnibus(item["pdf"])
+        volume_of = split_volume_base(item, library)
+        info = None if volume_of else detect_omnibus(item["pdf"])
         item["kind"] = "omnibus" if info else "plain"
         item["evidence"] = info["evidence"] if info else ""
         item["volumes"] = info["volumes"] if info else 0
+        if volume_of:
+            item["volumeOf"] = volume_of
         item["plan"] = outline_chapter_plan(item["pdf"]) if item["kind"] == "plain" else None
         pages = int(item.get("pages") or 0)
         if item["plan"]:
@@ -1667,13 +1723,15 @@ def split_chapters(source, library, spec, apply=False, force=False, allow_omnibu
         return report
     out_dir.mkdir(parents=True, exist_ok=True)
     src = fitz.open(str(source))
-    made = []
+    # parts = 这次计划里的全部段（含 skipped，清单/章表/标记要完整）；
+    # written = 真正写到磁盘的段（回显与 JSON 的 written 只算它）。
+    parts, written = [], []
     try:
         for row in plan:
             dst = Path(row["file"])
             if dst.exists() and not force:
                 row["skipped"] = "已存在"
-                made.append(row)
+                parts.append(row)
                 continue
             piece = fitz.open()
             piece.insert_pdf(src, from_page=row["from"] - 1, to_page=row["to"] - 1)
@@ -1683,22 +1741,24 @@ def split_chapters(source, library, spec, apply=False, force=False, allow_omnibu
             if row["pages"] != row["to"] - row["from"] + 1:
                 report["warnings"].append("%s 页数 %s，预期 %d"
                                           % (dst.name, row["pages"], row["to"] - row["from"] + 1))
-            made.append(row)
+            parts.append(row)
+            written.append(row)
     finally:
         src.close()
     (out_dir / "拆分清单.json").write_text(json.dumps({
         "input": str(source),
         "parts": [{"code": row["code"], "from": row["from"], "to": row["to"],
-                   "title": row["label"], "path": row["file"]} for row in made],
+                   "title": row["label"], "path": row["file"]} for row in parts],
     }, ensure_ascii=False, indent=1), encoding="utf-8")
-    table, problem = write_table(library, book_id, made, True,
+    table, problem = write_table(library, book_id, parts, True,
                                  title=str(spec.get("title") or book_id),
                                  author=str(spec.get("author") or ""))
-    report.update({"applied": True, "parts": made, "manifest": str(out_dir / "拆分清单.json")})
+    report.update({"applied": True, "written": len(written), "parts": parts,
+                   "manifest": str(out_dir / "拆分清单.json")})
     # 切完就打「已处理」标记：否则 --pending 还会把这本整本列出来，逼人再手工 --mark-split。
     marker = _write_split_marker(library, source,
                                  [{"n": index + 1, "from": row["from"], "to": row["to"],
-                                   "file": row["file"]} for index, row in enumerate(made)],
+                                   "file": row["file"]} for index, row in enumerate(parts)],
                                  pages=total)
     report["marker"] = str(marker)
     if table is not None:
@@ -2330,8 +2390,10 @@ def main(argv=None):
                 for item in report.get("chapters") or []:
                     print("  %s  p%d-%d  %s  %s" % (item.get("code", "?"), item["from"], item["to"],
                                                     item.get("label", ""), item["file"]))
+                written = int(report.get("written") or 0)
                 print("这是试算；加 --apply 才写文件。" if not args.apply else
-                      "已写 %d 段 + 拆分清单.json + 章表" % len(report.get("chapters") or []))
+                      ("已写 %d 段 + 拆分清单.json + 章表" % written if written else
+                       "没有新写（%d 段都已存在）" % len(report.get("parts") or [])))
                 if args.apply and report.get("ok"):
                     print("整本还在：%s" % target)
                     print("  要移进回收站吗（拆分面板同款，可在回收站还原）？"
@@ -2351,8 +2413,9 @@ def main(argv=None):
         else:
             for item in report.get("pages") or []:
                 print("p%d  %s" % (item["page"], item["path"]))
-        for line in report.get("warnings") or []:
-            print("! %s" % line)
+        if not args.json:
+            for line in report.get("warnings") or []:
+                print("! %s" % line)
         return 0 if report.get("ok") else 2
 
     if not args.book:
