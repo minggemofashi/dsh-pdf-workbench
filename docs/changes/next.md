@@ -3370,6 +3370,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：修复分栏里有笔记等标签时，从章节页打开 PDF 会显示成笔记标签的问题。
 
+## T-20261212-100 · article_pdf 支持 `markdown_path`
+
+- 用户可感知：模型可以把一个**已写好的 `.md` 路径**交给 `article_pdf` 直接排版，不必把正文塞进工具参数；只影响排版入口，不改变产物格式。
+- 入口：`src/host/article-tool.js`（schema 加 additive `markdown_path`；`body === ''` 分支只收 `.md`；优先级 `markdown > markdown_path > include > reuse_last`；标题取文件名 stem 过 `safeArticleTitle`；`bodyFrom='path'`、建议文案加 path 分支）；`src/host/artifacts.js` 导出 `isInside` 复用路径判断；`test/article-exercise-default.test.mjs` +4（本章产物命中、越界、`.pdfdesk`、markdown 优先）。
+- 原因：backlog 项；`reuse_last` 只覆盖“失败后改暂存稿再排”，没有任意路径入口。
+- 契约：工具入参 schema additive（模型可见）；不新增路由/存储键/locale。安全边界：`resolve + realpath` 后必须落在①本章产物目录、②本会话暂存目录、③书库根；拒绝 `.pdfdesk/**`（本会话暂存除外）；只收 `.md`；文件字节/字符上限复用 `MAX_ARTICLE_CHARS`。
+- 验证：`article-exercise-default` **40/40**（36+4）；T1/T2 tsc **0**；arch 零 diff（`120/2/1466/1466/50/99`）；`check-routes` 32/36；`node --check` 通过。
+- 风险：UNC 路径未覆盖；正文 `trim` 后文件前导空行会让“md 第 N 行”偏移；书库根允许 = 别章内容可排进本章产物（写栅栏仍只管写，模型需自己负责引用来源）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：`article_pdf` 现在接受 `markdown_path`，可直接排版已有 Markdown 文件。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

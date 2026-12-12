@@ -13,10 +13,10 @@
  *
  * @module dsh-pdf-workbench/article-tool
  */
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join } from 'node:path'
 
-import { chapterArtifactDir } from './artifacts.js'
+import { chapterArtifactDir, isInside } from './artifacts.js'
 import { sourceIds } from './chapter-source.js'
 import { isNoteAddress } from './note-cards.js'
 import { createChapterLocator } from './page-tool.js'
@@ -579,6 +579,69 @@ export function safeArticleTitle(value) {
 }
 
 /**
+ * The title a `markdown_path` implies: its file name without `.md`.
+ * @param {string} value - the path the model passed (any separators).
+ * @returns {string} the stem; empty when the path names no file.
+ */
+function pathTitle(value) {
+  return basename(value).replace(/\.md$/iu, '').trim()
+}
+
+/**
+ * Read the Markdown one `markdown_path` argument names.
+ *
+ * The model already writes the article with its own file tools (`write`, then
+ * `edit` on the same `.md` between calls), so sending the whole body again
+ * doubles the tokens and lets the copy inside the call drift from the file the
+ * user is reading. A path is also the one argument that could name anything on
+ * the machine, so the fence is the library: the real file must sit in the
+ * chapter's product folder, in this session's staging folder, or anywhere else
+ * in the library — except `.pdfdesk/`, which is the plugin's own area; only
+ * this session's staging folder is readable there. Both sides go through
+ * `realpath`, so `..`, a symlink or a junction cannot climb out, and `isInside`
+ * compares case-insensitively because Windows paths are.
+ *
+ * The body is trimmed exactly like the `markdown` argument: the same article
+ * must typeset the same however it is handed over.
+ * @param {string} raw - the model's argument, absolute or relative to the library.
+ * @param {{ dir: string, stageDir: string, libraryDir: string }} roots - the allowed roots.
+ * @returns {Promise<{ path: string, text: string }>} the real path and the body.
+ */
+async function readMarkdownFile(raw, roots) {
+  if (raw.includes('\u0000')) throw new Error('markdown_path 不合法（含空字符）。')
+  const libraryRoot = await realpath(roots.libraryDir).catch(() => null)
+  if (libraryRoot === null) throw new Error('当前书库目录不可用，markdown_path 读不了。')
+  const absolute = isAbsolute(raw) ? raw : join(libraryRoot, raw)
+  const file = await realpath(absolute).catch(() => null)
+  if (file === null) throw new Error(`markdown_path 找不到这个文件：${raw}`)
+  if (!/\.md$/iu.test(file)) throw new Error(`markdown_path 只接受 .md：${basename(file)}`)
+  const dir = await realpath(roots.dir).catch(() => null)
+  const stageDir = await realpath(roots.stageDir).catch(() => null)
+  const inside = (root, target) => root !== null && isInside(root, target)
+  const inPdfdesk = isInside(join(libraryRoot, '.pdfdesk'), file)
+  if (!inside(dir, file) && !inside(stageDir, file) && (!isInside(libraryRoot, file) || inPdfdesk)) {
+    throw new Error(inPdfdesk
+      ? `markdown_path 不能指向 .pdfdesk 里的文件（插件内部区，只认本章产物和本会话暂存稿）：${raw}`
+      : `markdown_path 只能指向本章产物区、本会话暂存区或书库里的 .md：${raw}`)
+  }
+  const info = await stat(file).catch(() => null)
+  if (info === null || !info.isFile()) throw new Error(`markdown_path 不是一个文件：${raw}`)
+  // UTF-8 tops out at four bytes per character, so a file above this cannot
+  // come back under the character cap; refuse before loading it into memory.
+  if (info.size > MAX_ARTICLE_CHARS * 4) {
+    throw new Error(`markdown_path 指向的正文太长（${info.size} 字节，上限 ${MAX_ARTICLE_CHARS} 字符）：${raw}。请精简这个文件后重试。`)
+  }
+  const text = await readFile(file, 'utf8').catch(() => null)
+  if (text === null) throw new Error(`markdown_path 读不了这个文件：${raw}`)
+  const body = text.replace(/^\uFEFF/u, '').trim()
+  if (body === '') throw new Error(`markdown_path 指向的 Markdown 是空的：${raw}`)
+  if (body.length > MAX_ARTICLE_CHARS) {
+    throw new Error(`markdown_path 指向的正文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}）：${raw}。请精简这个文件后重试。`)
+  }
+  return { path: file, text: body }
+}
+
+/**
  * The engine `resolveArticleTypeset` chose for article PDFs.
  * @typedef {object} ArticleTypeset
  * @property {'typst' | 'latex'} engine - the engine that will render.
@@ -649,18 +712,26 @@ export function createArticleTool(deps) {
     const owner = productOwnerOf(sessionTitle)
     const markdown = typeof input.markdown === 'string' ? input.markdown : ''
     const reuseLast = input.reuse_last === true
+    // `markdown_path`：正文已经写成文件（模型用 `write`/`edit` 写好的 `.md`），
+    // 给路径就够。优先级：markdown > markdown_path > include > reuse_last。
+    const markdownPath = typeof input.markdown_path === 'string' ? input.markdown_path.trim() : ''
     const dryRun = input.dry_run === true
     const include = Array.isArray(input.include)
       ? input.include.filter(name => typeof name === 'string' && name.trim() !== '').map(name => name.trim()).slice(0, 20)
       : []
     let included = []
     const proposed = typeof input.title === 'string' ? input.title.trim() : ''
+    // A path without a title takes the file's own name: the model named the
+    // draft when it wrote it. An inline `markdown` wins over the path, so it
+    // keeps the derived chapter name as before.
+    const pathStem = markdown === '' && markdownPath !== '' ? pathTitle(markdownPath) : ''
     // `reuse_last` without a title reuses what this session staged last; only a
     // session that never staged anything falls back to the derived name.
     const remembered = reuseLast && proposed === '' ? lastTitle.get(sessionId) ?? '' : ''
+    const derived = pathStem !== '' ? pathStem : `${target.book.id} ${target.chapter.code} 长文`
     const title = proposed !== ''
       ? safeArticleTitle(proposed)
-      : safeArticleTitle(remembered !== '' ? remembered : `${target.book.id} ${target.chapter.code} 长文`)
+      : safeArticleTitle(remembered !== '' ? remembered : derived)
     const wanted = typeof input.layout === 'string' ? input.layout.trim() : ''
     let layout = wanted === 'handout' ? 'handout' : 'article'
     if (wanted === '') {
@@ -716,6 +787,16 @@ export function createArticleTool(deps) {
     const workPdf = dryRun ? trialPdf : stagePdf
     let body = markdown.trim()
     let bodyFrom = body === '' ? '' : 'markdown'
+    // 正文来源按优先级排下去：markdown > markdown_path > include > reuse_last。
+    // `markdown_path` 只读一个已经写好的 `.md`，不复制、不改写；失败时正文照旧
+    // 暂存到本章暂存区，`reuse_last` 这条路仍然可用。
+    let pathSource = ''
+    if (body === '' && markdownPath !== '') {
+      const file = await readMarkdownFile(markdownPath, { dir, stageDir, libraryDir: target.library.libraryDir })
+      body = file.text
+      pathSource = file.path
+      bodyFrom = 'path'
+    }
     // `include`：按标题把已发布的分节笔记原样拼起来再排（章笔记 = 章首 + 各节）。
     // 2026-12-09 真机：作者要重打 58 KB 才能拼一章，改一个符号要改两处。
     if (body === '' && include.length > 0) {
@@ -744,7 +825,7 @@ export function createArticleTool(deps) {
     if (body === '') {
       throw new Error(reuseLast
         ? `没有可复用的正文：找不到 ${stageMd}，也没有同名产物 Markdown。请先传 markdown，或确认 title 与上次一致。`
-        : 'article_pdf 需要 markdown：长文的正文（或者用 include: [已发布的标题…] 拼接）。')
+        : 'article_pdf 需要 markdown：长文的正文（或者用 include: [已发布的标题…] 拼接，或者用 markdown_path 指向已经写好的 .md）。')
     }
     if (body.length > MAX_ARTICLE_CHARS) {
       throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
@@ -805,13 +886,19 @@ export function createArticleTool(deps) {
           ? ''
           : `；第 ${failure.ordinal} 块${failure.title === '' ? '' : `「${displayTitle(failure.title)}」`}${mdLine > 0 ? `；md 第 ${mdLine} 行` : ''}`}）`
       const snippet = failure === null || failure.snippet === '' ? '' : `\n出错行：${failure.snippet}`
+      // 建议里的路径用正斜杠：工具两边都收，而 JSON 转义后的 `C:\\…` 读起来像多了一个反斜杠。
+      const pathArg = pathSource === '' ? '' : JSON.stringify(pathSource.replace(/\\/gu, '/'))
       const advice = dryRun
         ? (bodyFrom === 'stage'
           ? `试排没有改动暂存稿 ${stageMd}；按上面的行号改完可直接 reuse_last。`
-          : `试排稿存为 ${trialMd}，它不会被 reuse_last 发布；改完再传一次正文（可直接排，或先再试排一次）。`)
+          : bodyFrom === 'path'
+            ? `试排没有改动 ${pathSource}；改完那一行再调一次 article_pdf({ markdown_path: ${pathArg} })。`
+            : `试排稿存为 ${trialMd}，它不会被 reuse_last 发布；改完再传一次正文（可直接排，或先再试排一次）。`)
         : bodyFrom === 'include'
           ? '按块标题回到对应的分节 md 改那一行，再重新调用 include 拼接。'
-          : `改 ${mdLine > 0 ? `md 第 ${mdLine} 行` : '出错的那一行'}后调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`
+          : bodyFrom === 'path'
+            ? `改 ${pathSource} 里出错的那一行，再调用 article_pdf({ markdown_path: ${pathArg} })；这份正文已经暂存，也可以用 reuse_last: true 重排。`
+            : `改 ${mdLine > 0 ? `md 第 ${mdLine} 行` : '出错的那一行'}后调用 article_pdf({ title: ${JSON.stringify(title)}, reuse_last: true })，不用重发全文。`
       throw new Error(`排版失败（${typeset.engine}）：${detail}${where}${snippet}。\n${advice}`)
     }
     // 转换器的 warning 走 sidecar：Host 用 stdio:'ignore' 起 Python，stderr 拿不到。
@@ -931,6 +1018,11 @@ export function createArticleTool(deps) {
           minLength: 1,
           description: '长文的完整正文（Markdown），含标题行与公式；不要包含“以下是全文”之类的前言。失败后改稿重排可省略，改用 reuse_last。',
         },
+        markdown_path: {
+          type: 'string',
+          maxLength: 400,
+          description: '正文已经写在文件里时给路径（绝对路径，或相对书库根），不必把全文再发一遍：用 `write` 写出的 `.md`，改稿就用 `edit` 改同一个文件后再调一次。只收 `.md`，且必须在本章产物区、本会话暂存区或书库目录里（`.pdfdesk` 里的其它文件不收）。同时给 markdown 时以 markdown 为准；省略 title 时用文件名（去掉 `.md`）当标题。',
+        },
         title: {
           type: 'string',
           maxLength: 120,
@@ -972,8 +1064,8 @@ export function createArticleTool(deps) {
           description: '只试排，不发布、也不写暂存稿：编译通过后返回结果，产物区不留 md/pdf，reuse_last 也不会复用它。适合先验证版式或公式（小片段优先用 test-xxx 这类一次性标题）。失败时试排稿留在本章 .pdfdesk 暂存区供查看；发布要把正文再传一次。试排同样会报告排版告警（被降级的 callout 类型等）。',
         },
       },
-      // 正文可以来自 markdown，也可以来自 reuse_last；具体在 execute 里校验，
-      // 这样 schema 不会把“只改一行再编译”挡在调用前。
+      // 正文可以来自 markdown、markdown_path、include 或 reuse_last；具体在
+      // execute 里校验，这样 schema 不会把“只改一行再编译”挡在调用前。
       additionalProperties: false,
     },
     output: {

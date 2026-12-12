@@ -118,11 +118,14 @@ export function isFileName(value) {
 
 /**
  * Whether `target` really lives under `root`.
+ *
+ * Exported for the article tool: a `markdown_path` is fenced by the same
+ * prefix rule (case-insensitive, both sides already `realpath`-ed).
  * @param {string} root - directory that must contain the target.
  * @param {string} target - resolved candidate.
  * @returns {boolean} true when contained.
  */
-function isInside(root, target) {
+export function isInside(root, target) {
   const normalize = value => value.replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase()
   const parent = normalize(root)
   const child = normalize(target)

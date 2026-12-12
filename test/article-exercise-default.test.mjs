@@ -247,6 +247,54 @@ ok('reuse_last publishes the real draft, not the dry run',
   && !(await readFile(join(artifactDir, 'book', 'c18', '试排保护.md'), 'utf8')).includes('试排片段'),
   reuseAfterDry?.title)
 
+// 2026-12-12 backlog：正文已经写成文件时只给路径（`markdown_path`），不再重发
+// 全文。路径是唯一能指向机器上任意文件的参数，所以栅栏是书库：本章产物区、本
+// 会话暂存区、书库根可以读，`.pdfdesk/` 里只有本会话暂存稿可以读。
+const chapterDir = join(artifactDir, 'book', 'c18')
+const pathBody = '# 路径正文\n\n从文件里读出来的正文。'
+const pathDraft = join(chapterDir, '路径正文.md')
+await writeFile(pathDraft, `${pathBody}\n`, 'utf8')
+const byPath = await tool.execute({ markdown_path: pathDraft }, { agent: { id: 'session-test' } })
+ok('markdown_path typesets a .md in the chapter folder and titles it by file name',
+  byPath?.title === '路径正文' && byPath?.chars === pathBody.length
+  && byPath?.path === join(chapterDir, '路径正文.pdf') && existsSync(byPath.path),
+  byPath)
+
+const outsideRoot = await mkdtemp(join(tmpdir(), 'pdfdesk-outside-'))
+const outsideDraft = join(outsideRoot, '越界.md')
+await writeFile(outsideDraft, '# 越界\n\n不该读到。\n', 'utf8')
+let outsideError = ''
+try {
+  await tool.execute({ markdown_path: outsideDraft }, { agent: { id: 'session-test' } })
+} catch (error) {
+  outsideError = String(error?.message ?? error)
+}
+await rm(outsideRoot, { recursive: true, force: true })
+ok('markdown_path refuses a .md outside the library', outsideError.includes('只能指向'), outsideError)
+
+const pdfdeskDraft = join(root, '.pdfdesk', '别人的暂存.md')
+await writeFile(pdfdeskDraft, '# 别人的\n\n不该读到。\n', 'utf8')
+let pdfdeskError = ''
+try {
+  await tool.execute({ markdown_path: pdfdeskDraft }, { agent: { id: 'session-test' } })
+} catch (error) {
+  pdfdeskError = String(error?.message ?? error)
+}
+ok('markdown_path refuses files inside .pdfdesk', pdfdeskError.includes('.pdfdesk'), pdfdeskError)
+
+// 优先级：markdown > markdown_path。路径这里故意给一个会被拒的文件：markdown 在
+// 手时它是死参数，连读都不会读。
+const bothSources = await tool.execute({
+  markdown: '# 内联\n\n内联正文。\n',
+  markdown_path: pdfdeskDraft,
+  title: '优先级测试',
+}, { agent: { id: 'session-test' } })
+ok('an inline markdown body wins over markdown_path',
+  bothSources?.title === '优先级测试'
+  && existsSync(join(chapterDir, '优先级测试.pdf'))
+  && (await readFile(join(chapterDir, '优先级测试.md'), 'utf8')).includes('内联正文。'),
+  bothSources?.title)
+
 const inject = await readFile(new URL('../src/client/features/questions/inject.js', import.meta.url), 'utf8')
 const locale = await readFile(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')
 ok('exercise sessions inject their own contract', inject.includes("mode === 'exercise'") && inject.includes("format('exerciseContract')"))
