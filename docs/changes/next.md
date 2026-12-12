@@ -3830,11 +3830,12 @@
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
-- **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
+- ~~**疑问框注入（boss 23:0x 拍板）**~~：**已做 `41ca7ac`（T-20261213-14）**——只在「聊天已打开 + 本章 + 答疑槽」时写进该聊天草稿（不发送），其它情况一律不注入。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
 - 市场 PR #21278 合入后，确认上游 `Sync READMEs from data/plugins` 为 success。
 - `article_pdf` 的 `markdown_path`（让模型直接指一个已写好的 `.md`）尚未实现；当前 `reuse_last` 覆盖了“失败后改暂存稿再排”，但没有任意路径入口。
 - 编译错误的结构化摘要：LaTeX 已从 `doc.log` 回第一条 `!` 错误并定位到块 / md 行；Typst 现在经 `.err` sidecar 回报原话（T-20261209-21），但还没有 LaTeX 那样的「块 / md 行」映射（Typst 报的是 `doc.typ` 行），需要单独做。
-- 全局「默认输出 chat / pdf / both」设置尚未做。
+- ~~全局「默认输出 chat / pdf / both」设置~~：**已做 `023c0f4`（T-20261213-15）**——`pdfdesk:output` 三档（chat / html / both，缺省 both），seed 一处生效，答疑恒对话。
+- **夜跑批（2026-12-13）之后仍待做**：①**A1 真机 smoke 没跑成**（CUA 原生通道 `NATIVE_IO` 起不来、会话进程是 Low 完整性、无 CDP 端口），重启后需人工点一遍（清单见 `PDF阅读插件-夜间跑批报告-2026-12-13.md` §6）；②**`engines.dsh` 仍 `>=0.2.2-rc.5`**——按拍板「真机 smoke 过了再提」，本轮未提；③**T1/T2 当前基线不是 0/0**（T1 13 条、T2 24 条，集中在 `host/intent.js`、`host/note-task.js`、`host/note-projection.js`、`client/chat/draft-store.js`、`client/chat/pane.js` 的 `sendDraft` 返回类型、`notes/*`、`workspace/split.js`），本轮 5 片净增 0，收口要另开一片；④右栏退役后**旧的 `dsh-resource://pdfdesk/**` tab 可能残留在宿主右栏**（需真机看一眼）、右栏不再跟随阅读页；⑤「加载卡片」对已自动写回过的同一 block 会重复 append（`addBlock` 不去重），建议加 `cardHasBlock` 守卫；⑥`docs/SIDE-PREVIEW.md` 与 `docs/todo.md` 仍在描述右栏 tab 注册的旧流程；⑦`shared/side-panel.js` 的 `SIDE_TAB_ID`/`sideAddress`/`blankSide*`、`theme.js` 的 `.md-blank-side` 规则成未使用代码（删它们要连带改测试/文档）；⑧locale 里 7 处「HTML 笔记」旧称未统一。
 - Markdown 版 handout 还排不出 04 的 `stmt`/`prf`/`aside` 题框，需要模型走 `.tex` 模板。
