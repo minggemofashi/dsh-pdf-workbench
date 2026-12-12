@@ -187,7 +187,7 @@ export function startSplitJob(options) {
     finishedAt: 0,
     cancelled: false,
     files: [],
-    child: null,
+    child: /** @type {import('node:child_process').ChildProcess | null} */ (null),
   }
   jobs.set(id, job)
   const candidates = pythonCandidates()

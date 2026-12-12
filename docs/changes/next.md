@@ -3270,6 +3270,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：修复无选中书库时整理提纲的报错文案、封面贴图上下文缺失时的崩溃，以及会话缺 header 时的提示词装配异常。
 
+## T-20261212-91 · T2-1：Host 工具/流水线 12 文件 strictNullChecks 清零
+
+- 用户可感知：无（纯 JSDoc/类型收窄；运行语义不变）。
+- 入口：`backup.js`（`included`/`report` 字面量 `@type`、`walkFiles` 的 `Dirent[]`）、`index-source.js`（`groupsOf(match)` 助手，10 条一起消）、`translation-cache.js`（`report`）、`translate-job.js`（`Promise<void>`、`failedPages: number[]`、`toolsDir` 必填）、`storage.js`（`report`）、`split-job.js`（`child: ChildProcess | null`）、`environment.js`（`pythonProbe`）、`html-render.js`（`env.pdfdesk` 的 `@type`）、`imports.js`（`maxBytes` 先归一 number；archive 的 `bucket` 分支）、`import-snapshots.js`（`exec?.[1]`）、`render.js`（`Promise<void>`）、`contracts.js`（`method` 先 `typeof`）。
+- 原因：T2 第 1 片；12 文件 43 条（A 类 never[]/null 初始化为主，辅以 D 类窄化丢失与 F 类 Promise 提示）。
+- 契约：无路由/状态码/文案/存储/schema 变化；`translate-job` 的 `toolsDir` 由可选改必填（唯一调用方 `routes/translation.js:260` 已传）；`import-snapshots` 的 `exec?.[1]` 只作用于已通过 `SNAPSHOT_NAME.test` 的名单，结果不变。
+- 验证：`node --check` 12/12；T1 tsc **0**；T2 本片 12 文件 **0**（全仓 176→103，含并行 T2-2）；`migration-backup`/`migration-backup-p25`/`html-render`/`routes-storage`/`imports`/`chapter-index` 全绿；arch 零 diff、`check-routes` 32/36、`shelf-tree` 68；全套 **121/121**（33.2 s）。
+- 风险：`groupsOf` 的 `{}` 兜底只在“正则匹配但无 groups”时触发，本模块所有模式都声明了命名组；`imports` 的 bucket 分支与原 `has/get` 等价；`readdir(...).catch(() => [])` 的 `Dirent[]` 标注只影响类型。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。

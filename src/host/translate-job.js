@@ -19,7 +19,8 @@ import { translatePageBlocks } from './translate-blocks.js'
 const CONCURRENCY = 4
 
 function rasterize(script, source, outDir) {
-  return new Promise((resolve, reject) => {
+  /** @type {Promise<void>} */
+  const promise = new Promise((resolve, reject) => {
     const pythons = pythonCandidates()
     let last = 'no Python found'
     const tryNext = index => {
@@ -38,6 +39,7 @@ function rasterize(script, source, outDir) {
     }
     tryNext(0)
   })
+  return promise
 }
 
 function capture(script, args, env) {
@@ -84,7 +86,7 @@ function fontClassOf(fontPt) {
  *   book: string,
  *   code: string,
  *   cacheDir?: string,
- *   toolsDir?: string,
+ *   toolsDir: string,
  *   overlayPath?: string,
  *   overlayScript?: string,
  *   typstEnv?: Record<string, string>,
@@ -114,7 +116,7 @@ export async function startChapterJob(options) {
     total: 0,
     done: 0,
     failed: 0,
-    failedPages: [],
+    failedPages: /** @type {number[]} */ ([]),
     pdf: '',
     error: '',
     startedAt: Date.now(),

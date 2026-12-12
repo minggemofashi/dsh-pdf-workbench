@@ -357,7 +357,8 @@ export async function importSingle(options) {
 async function importSingleLocked(options) {
   const allowed = ALLOWED[options.kind]
   if (allowed === undefined) throw new RejectError('bad-kind', `未知的导入类型：${options.kind}`)
-  const limit = Number.isFinite(options.maxBytes) && options.maxBytes > 0 ? options.maxBytes : MAX_UPLOAD_BYTES
+  const maxBytes = typeof options.maxBytes === 'number' ? options.maxBytes : 0
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_UPLOAD_BYTES
   const report = emptyReport(options.targetDir)
   await mkdir(options.targetDir, { recursive: true })
   // A Windows shortcut is never stored: the PDF behind it is imported instead.
@@ -636,8 +637,9 @@ async function importArchiveLocked(options) {
         if (exists !== null && strategy === 'overwrite') await rejectSymlink(join(targetDir, name))
         await rename(stagedPath, join(targetDir, finalName))
         moved = true
-        if (!index.has(streamed.bytes)) index.set(streamed.bytes, [])
-        index.get(streamed.bytes).push(finalName)
+        const bucket = index.get(streamed.bytes)
+        if (bucket === undefined) index.set(streamed.bytes, [finalName])
+        else bucket.push(finalName)
         report.imported.push({ name: finalName, path: join(targetDir, finalName), bytes: streamed.bytes })
         if (finalName !== name) report.renamed.push({ from: name, to: finalName })
       } finally {

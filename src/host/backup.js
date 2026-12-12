@@ -146,6 +146,7 @@ export async function collectBackup(options) {
   await rm(root, { recursive: true, force: true })
   await mkdir(root, { recursive: true })
   const copied = []
+  /** @type {{ sessions: boolean, workspace: boolean, pluginState: boolean, libraryData: string[], artifacts: string[], settings: boolean, fonts: boolean, projcache: boolean }} */
   const included = {
     sessions: false,
     workspace: false,
@@ -271,6 +272,7 @@ export function sha256(bytes) {
  * @returns {Promise<string[]>} relative names in a stable order.
  */
 export async function walkFiles(root, base = '') {
+  /** @type {import('node:fs').Dirent[]} */
   const entries = await readdir(base === '' ? root : join(root, base), { withFileTypes: true }).catch(() => [])
   const files = []
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
@@ -611,6 +613,7 @@ export async function importBackup(options) {
   const stamp = Date.now()
   const backupDir = join(dataDir, 'backup')
   const preImport = join(backupDir, `pre-import-${stamp}`)
+  /** @type {{ format: number, createdAt: number, strategy: string, imported: string[], renamed: string[], skipped: string[], warnings: string[], rewrittenLibraries: string[], libraryStateMissing?: boolean }} */
   const report = {
     format: manifest.format,
     createdAt: manifest.createdAt,

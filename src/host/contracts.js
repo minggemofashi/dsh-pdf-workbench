@@ -31,7 +31,8 @@ export const METHOD_TEXT = Object.freeze({
  * @returns {boolean} whether the request may continue.
  */
 export function allows(request, response, ...methods) {
-  if (methods.includes(request.method)) return true
+  const method = request.method
+  if (typeof method === 'string' && methods.includes(method)) return true
   fail(response, 405, 'method-not-allowed', METHOD_TEXT[methods[0]] ?? `这个接口只接受 ${methods[0]}`)
   return false
 }

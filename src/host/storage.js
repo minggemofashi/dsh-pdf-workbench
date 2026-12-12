@@ -424,6 +424,7 @@ function hashOf(path) {
  */
 export async function scanDuplicates(options) {
   const libraryDir = String(options?.library?.libraryDir ?? '')
+  /** @type {{ scanned: number, wasted: number, groups: Array<{ size: number, count: number, wasted: number, files: string[] }> }} */
   const report = { scanned: 0, wasted: 0, groups: [] }
   if (libraryDir === '') return report
   const candidates = []

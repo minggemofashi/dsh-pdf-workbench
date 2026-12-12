@@ -2262,6 +2262,7 @@ ${scripts}</body>
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
   const md = getMarkdown()
+  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any> } }} */
   const env = {
     pdfdesk: {
       images: new Map(),

@@ -143,6 +143,7 @@ async function mergeChapter(sourceChapter, targetChapter, counters) {
 export async function migrateTranslationCache(options) {
   const legacyRoot = legacyTranslationRoot(options.dataDir)
   const legacyBooks = await readdir(legacyRoot).catch(() => [])
+  /** @type {{ moved: Array<{ book: string, libraryDir: string, files: number, duplicates: number }>, skipped: Array<{ book: string, reason: string }>, warnings: string[] }} */
   const report = { moved: [], skipped: [], warnings: [] }
   if (legacyBooks.length === 0) return report
   const libraries = (Array.isArray(options.libraries) ? options.libraries : [])

@@ -71,6 +71,18 @@ function codeOrder(code) {
 }
 
 /**
+ * The named capture groups of a successful match. Every pattern in this module
+ * declares its groups, so the fallback record only satisfies the type: a match
+ * without groups is impossible here, and `undefined` would have failed at the
+ * first property read anyway.
+ * @param {RegExpExecArray} match - a successful `exec` result.
+ * @returns {Record<string, string>} the groups by name.
+ */
+function groupsOf(match) {
+  return match.groups ?? {}
+}
+
+/**
  * Turn a file-name fragment into a readable chapter title.
  * @param {string} raw - the part between the code and the page range.
  * @returns {string} the title.
@@ -95,28 +107,31 @@ export function parseChapterFile(fileName) {
     // accept it and let the scan number the chapters by page order.
     const loose = RANGE_FILE.exec(fileName)
     if (loose === null) return null
-    const from = Number(loose.groups.from)
-    const to = Number(loose.groups.to)
+    const groups = groupsOf(loose)
+    const from = Number(groups.from)
+    const to = Number(groups.to)
     if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to < from) return null
     return {
       short: '',
       code: '',
-      title: tidyChapterTitle(loose.groups.rest ?? ''),
+      title: tidyChapterTitle(groups.rest ?? ''),
       pages: `${from}-${to}`,
       kind: 'body',
       from,
     }
   }
-  const code = normalizeCode(match.groups.code)
+  const matchGroups = groupsOf(match)
+  const code = normalizeCode(matchGroups.code)
   if (code === null) return null
-  let rest = match.groups.rest ?? ''
+  let rest = matchGroups.rest ?? ''
   let pages = ''
   const range = PAGE_RANGE.exec(rest)
   if (range !== null) {
-    pages = `${Number(range.groups.from)}-${Number(range.groups.to)}`
-    rest = `${range.groups.title}${range.groups.tail ?? ''}`
+    const rangeGroups = groupsOf(range)
+    pages = `${Number(rangeGroups.from)}-${Number(rangeGroups.to)}`
+    rest = `${rangeGroups.title}${rangeGroups.tail ?? ''}`
   }
-  return { short: match.groups.short.trim(), code, title: tidyChapterTitle(rest), pages, kind: kindOf(code) }
+  return { short: matchGroups.short.trim(), code, title: tidyChapterTitle(rest), pages, kind: kindOf(code) }
 }
 
 /**

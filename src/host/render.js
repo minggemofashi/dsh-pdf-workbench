@@ -12,7 +12,8 @@ import { stat } from 'node:fs/promises'
 import { pythonCandidates } from './python-install.js'
 
 function run(python, args, env) {
-  return new Promise((resolve, reject) => {
+  /** @type {Promise<void>} */
+  const promise = new Promise((resolve, reject) => {
     // `execFile` forwards its options to `spawn` and honours `stdio: 'ignore'`
     // at runtime (the sandbox denies piped stdio), but its Node typings do not
     // include `stdio`; the assertion documents that deliberate option.
@@ -23,6 +24,7 @@ function run(python, args, env) {
       else reject(new Error(`${python}: ${error.message}`))
     })
   })
+  return promise
 }
 
 /**

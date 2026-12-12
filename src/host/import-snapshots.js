@@ -77,7 +77,7 @@ export async function listImportSnapshots(dataDir) {
     const targets = await readTargets(base)
     rows.push({
       name,
-      at: Number(SNAPSHOT_NAME.exec(name)[1]),
+      at: Number(SNAPSHOT_NAME.exec(name)?.[1]),
       files: Math.max(0, totals.files - (targets.length > 0 ? 1 : 0)),
       bytes: totals.bytes,
       restorable: targets.length > 0,

@@ -42,6 +42,7 @@ function onPath(names, extraDirs = []) {
  * The old existence check therefore said "已就绪" while every tool failed —
  * the one thing the settings page must not do. Spawning is the only honest test,
  * and two interpreters per bootstrap is cheap enough to cache for a minute.
+ * @type {{ at: number, ok: boolean | null }}
  */
 let pythonProbe = { at: 0, ok: null }
 
