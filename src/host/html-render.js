@@ -18,6 +18,11 @@
  *   - Notes callouts: `> [!类型] 标题`, the types in `tools/规范/04_习题PDF格式.md`
  *     §10; `> [!答案]-` / `> [!提示]-` become `<details>` (collapsed with `-`),
  *     and the handout aliases `stmt/prf/note/aside` reuse the same cards.
+ *   - Exercise boxes: the handout's `::: stmt` / `::: prf` / `::: note` /
+ *     `::: aside` fences (`04` §4, §8) become `.pdfdesk-box` cards with the
+ *     same type labels. The closing `:::` may sit alone or at the end of the
+ *     last body line, an unclosed box runs to the end of the document, and a
+ *     `:::` inside a code block, a code span or a table row stays literal.
  *   - Exercise lead words: real handouts lead a paragraph with `**题.**` /
  *     `**解.**` instead of a callout. A `题/题目/题位` paragraph keeps its text
  *     in a card; a `解/答/答案/分析/证明/提示/讨论` paragraph becomes a
@@ -320,6 +325,7 @@ function getKatex() {
 function installRules(md) {
   installMath(md)
   installHighlight(md)
+  installBoxes(md)
   md.core.ruler.push('pdfdesk_callouts', calloutCoreRule)
   md.core.ruler.push('pdfdesk_exercise', exerciseCoreRule)
   md.renderer.rules.blockquote_open = renderBlockquoteOpen
@@ -900,6 +906,277 @@ function prepareTableMath(source) {
     .split('\n')
     .map(line => (isTableRow(line) ? protectTableMathPipes(line) : line))
     .join('\n')
+}
+
+/* ------------------------------------------------------------------------- *
+ * `::: ` statement / proof boxes
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Opening fence: up to three spaces, `:::`, one type word, then only space.
+ *
+ * The exercise products open a box this way (`::: stmt`) and the closing `:::`
+ * is frequently glued to the end of the last body line. markdown-it only sees a
+ * fence that starts a line, so `prepareBoxSource` normalises the glued closers
+ * before parsing and the block rule below only has to know the two clean forms.
+ */
+const BOX_FENCE_OPEN = /^ {0,3}:::[ \t]*([A-Za-z][\w-]*)[ \t]*$/u
+
+/** Closing fence: a `:::` line of its own. */
+const BOX_FENCE_CLOSE = /^ {0,3}:::[ \t]*$/u
+
+/** A closing marker glued to the end of a body line (`……:::`). */
+const BOX_FENCE_TAIL = /:::[ \t]*$/u
+
+/** A ``` / ~~~ fence line: a `:::` inside one is code, never a box. */
+const BOX_CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/u
+
+/**
+ * Resolve one fence type to the card style the handout aliases already use.
+ *
+ * `stmt` / `prf` / `note` / `aside` are the PDF's own box names (`04` §4, §8):
+ * 题干, 证明, 说明, 补注. The same table serves `> [!stmt]` callouts, so both
+ * spellings of the handout boxes get one label. An unknown word keeps itself as
+ * the label and becomes its own slug instead of the shared neutral one.
+ * @param {string} type - the word after `:::`.
+ * @returns {{ slug: string, label: string }} CSS slug and visible label.
+ */
+function boxStyle(type) {
+  const style = styleOf(canonicalKind(type))
+  if (style.slug !== 'unknown') return { slug: style.slug, label: style.label }
+  const slug = String(type).toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '')
+  return { slug: slug === '' ? 'unknown' : slug, label: style.label }
+}
+
+/**
+ * Cut a closing fence that is glued to the end of its body line.
+ *
+ * The line keeps its text; the marker is re-emitted on a line of its own. A
+ * code span (`…… `:::``), a table row, an escaped `\:::` and a longer colon run
+ * (`::::`) are left exactly as written.
+ * @param {string} line - one source line.
+ * @returns {string | null} the body line, or null when this is not a glued closer.
+ */
+function gluedCloseBody(line) {
+  const trail = BOX_FENCE_TAIL.exec(line)
+  if (trail === null) return null
+  const body = line.slice(0, line.length - trail[0].length).trimEnd()
+  if (body === '' || body.endsWith(':') || body.endsWith('\\')) return null
+  if (/^\s*\|/u.test(body)) return null
+  if ((body.match(/`/gu) ?? []).length % 2 === 1) return null
+  return body
+}
+
+/**
+ * Emit one fence line with a blank line in front of it.
+ *
+ * A fence immediately under a list item or a table row would otherwise be read
+ * as a lazy paragraph continuation (a `:::` line becomes list item text) before
+ * the block rule ever sees it. The blank line ends that block, which is what a
+ * closing fence means anyway.
+ * @param {string[]} out - lines emitted so far.
+ * @param {string} line - the fence line.
+ * @returns {void}
+ */
+function pushFenceLine(out, line) {
+  const previous = out[out.length - 1]
+  if (previous !== undefined && previous.trim() !== '') out.push('')
+  out.push(line)
+}
+
+/**
+ * Normalise `::: ` fences before parsing: split a glued closing fence onto its
+ * own line. Fenced code is skipped, so a `:::` inside a code block is never
+ * touched. An unclosed box needs no rewrite here — the block rule leaves it
+ * open and `boxCoreRule` closes it at the end of the document.
+ * @param {string} source - Markdown text.
+ * @returns {string} Markdown whose closing fences each start their own line.
+ */
+function prepareBoxSource(source) {
+  const lines = String(source).split('\n')
+  const out = []
+  let fence = ''
+  let depth = 0
+  for (const line of lines) {
+    const marker = BOX_CODE_FENCE.exec(line)
+    if (marker !== null) {
+      if (fence === '') fence = marker[1][0]
+      else if (marker[1][0] === fence) fence = ''
+      out.push(line)
+      continue
+    }
+    if (fence !== '') {
+      out.push(line)
+      continue
+    }
+    if (BOX_FENCE_OPEN.test(line)) {
+      depth += 1
+      pushFenceLine(out, line)
+      continue
+    }
+    if (BOX_FENCE_CLOSE.test(line)) {
+      if (depth > 0) depth -= 1
+      pushFenceLine(out, line)
+      continue
+    }
+    const body = depth > 0 ? gluedCloseBody(line) : null
+    if (body === null) {
+      out.push(line)
+      continue
+    }
+    depth -= 1
+    out.push(body)
+    pushFenceLine(out, ':::')
+  }
+  return out.join('\n')
+}
+
+/**
+ * The stack of open boxes for one parse.
+ *
+ * Its length is the number of containers this rule added, which is exactly the
+ * block level a fence must sit at: a fence inside a quote or a list item is at a
+ * deeper level and stays literal text, so a `:::` in one container can never
+ * close a box opened in another.
+ * @param {object} state - markdown-it block state.
+ * @returns {number[]} one recorded container level per open box.
+ */
+function boxStack(state) {
+  if (!Array.isArray(state.pdfdeskBoxes)) state.pdfdeskBoxes = []
+  return state.pdfdeskBoxes
+}
+
+/**
+ * Block rule for the `::: ` fences: open a box, or close the innermost one.
+ * The content between the fences is ordinary Markdown and is parsed by the
+ * normal block rules.
+ * @param {object} state - markdown-it block state.
+ * @param {number} startLine - first line.
+ * @param {number} endLine - line limit.
+ * @param {boolean} silent - parse-only mode.
+ * @returns {boolean} whether the rule consumed the line.
+ */
+function boxRule(state, startLine, endLine, silent) {
+  if (state.sCount[startLine] - state.blkIndent >= 4) return false
+  const lineStart = state.bMarks[startLine] + state.tShift[startLine]
+  const line = state.src.slice(lineStart, state.eMarks[startLine])
+  const stack = boxStack(state)
+  // The table rule asks its terminators while its own `table_open` tokens are
+  // already pushed, so the level test cannot hold there; a fence still ends the
+  // table, and the main pass then sees it at the real level.
+  const tableTerminator = silent && state.parentType === 'table'
+  const open = BOX_FENCE_OPEN.exec(line)
+  if (open !== null) {
+    if (!tableTerminator && state.level !== stack.length) return false
+    if (silent) return true
+    const type = open[1]
+    const token = state.push('pdfdesk_box_open', 'div', 1)
+    token.block = true
+    token.map = [startLine, startLine + 1]
+    token.markup = ':::'
+    token.info = type
+    token.meta = { box: boxStyle(type) }
+    stack.push(token.level)
+    state.line = startLine + 1
+    return true
+  }
+  if (!BOX_FENCE_CLOSE.test(line)) return false
+  const top = stack[stack.length - 1]
+  if (top === undefined) return false
+  if (!tableTerminator && state.level !== top + 1) return false
+  if (silent) return true
+  stack.pop()
+  const token = state.push('pdfdesk_box_close', 'div', -1)
+  token.block = true
+  token.map = [startLine, startLine + 1]
+  token.markup = ':::'
+  state.line = startLine + 1
+  return true
+}
+
+/**
+ * A synthetic close token for a box that ran to the end of the document.
+ * @returns {object} a markdown-it token-shaped object.
+ */
+function boxCloseToken() {
+  return {
+    type: 'pdfdesk_box_close',
+    tag: 'div',
+    nesting: -1,
+    level: 0,
+    attrs: null,
+    map: null,
+    children: null,
+    content: '',
+    markup: ':::',
+    info: '',
+    block: true,
+    hidden: false,
+    meta: {},
+  }
+}
+
+/**
+ * Keep the box tokens balanced: an unclosed box ends at the end of the
+ * document, and a close token without an opener renders nothing.
+ *
+ * The block rule already refuses both cases; this is the structural guarantee
+ * for the HTML (a stray `</div>` would move every later block out of the page
+ * column). It runs before the callout/exercise rules so they see a balanced list.
+ * @param {object} state - markdown-it core state.
+ * @returns {void}
+ */
+function boxCoreRule(state) {
+  const tokens = state.tokens
+  const stack = []
+  const drops = new Set()
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index].type === 'pdfdesk_box_open') stack.push(index)
+    else if (tokens[index].type === 'pdfdesk_box_close') {
+      if (stack.length === 0) drops.add(index)
+      else stack.pop()
+    }
+  }
+  if (drops.size === 0 && stack.length === 0) return
+  const kept = drops.size === 0 ? tokens : tokens.filter((token, index) => !drops.has(index))
+  for (let index = 0; index < stack.length; index += 1) kept.push(boxCloseToken())
+  state.tokens = kept
+}
+
+/**
+ * Open one `::: ` box.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - open token index.
+ * @returns {string} HTML.
+ */
+function renderBoxOpen(tokens, index) {
+  const box = tokens[index].meta?.box
+  if (box === undefined) return ''
+  return `<div class="pdfdesk-box pdfdesk-box-${escapeAttr(box.slug)}">`
+    + `<span class="pdfdesk-box-label">${escapeHtml(box.label)}</span>`
+    + '<div class="pdfdesk-box-body">\n'
+}
+
+/**
+ * Close one `::: ` box, matching what `renderBoxOpen` opened.
+ * @returns {string} HTML.
+ */
+function renderBoxClose() {
+  return '</div>\n</div>\n'
+}
+
+/**
+ * Register the `::: ` fence rule and its renderers.
+ * @param {object} md - markdown-it instance.
+ * @returns {void}
+ */
+function installBoxes(md) {
+  md.block.ruler.before('fence', 'pdfdesk_box', boxRule, {
+    alt: ['paragraph', 'reference', 'blockquote', 'list'],
+  })
+  md.core.ruler.push('pdfdesk_boxes', boxCoreRule)
+  md.renderer.rules.pdfdesk_box_open = renderBoxOpen
+  md.renderer.rules.pdfdesk_box_close = renderBoxClose
 }
 
 /* ------------------------------------------------------------------------- *
@@ -2017,6 +2294,21 @@ body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe
 .pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title { color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-co--unknown { background: #f6f7f9; border-left-color: #9aa1ab; }
 
+/* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
+   Same rhythm as a callout, one label line above the body; colours come from
+   the palette above, so the dark theme below only swaps which variable. */
+.pdfdesk-doc .pdfdesk-box { margin: .95em 0; padding: .5em .9em .6em; border-radius: 5px;
+  border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg);
+  break-inside: avoid; page-break-inside: avoid; }
+.pdfdesk-doc .pdfdesk-box-label { display: block; margin: 0 0 .3em; font-weight: 650;
+  font-size: .84em; letter-spacing: .04em; color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
+.pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
+.pdfdesk-doc .pdfdesk-box-body > p { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-box-stmt { border-left-color: var(--note-accent-ink); }
+.pdfdesk-doc .pdfdesk-box-stmt > .pdfdesk-box-label,
+.pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label { color: var(--note-accent-ink); }
+
 /* Folded answers/hints */
 .pdfdesk-doc .pdfdesk-co--details { padding-top: .5em; }
 .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title { cursor: pointer; list-style: none; }
@@ -2190,6 +2482,13 @@ body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe
   html[data-theme="dark"] .pdfdesk-ex--sol > .pdfdesk-ex-title {
     color: var(--note-co-blue-ink);
   }
+  html[data-theme="dark"] .pdfdesk-box {
+    border-left-color: var(--note-co-blue);
+    background: color-mix(in srgb, var(--note-co-blue) 7%, var(--note-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-box > .pdfdesk-box-label {
+    color: var(--note-co-blue-ink);
+  }
 }`
 
 /**
@@ -2276,7 +2575,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
     },
   }
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  const prepared = prepareTableMath(prepareCalloutSource(normalizeMathDelimiters(source)))
+  const prepared = prepareTableMath(prepareCalloutSource(prepareBoxSource(normalizeMathDelimiters(source))))
   const tokens = md.parse(prepared, env)
   // A heading index is a position among the `##` lines the writer counted; map
   // it onto the parsed headings before rendering, so a token without a sidecar

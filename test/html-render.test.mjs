@@ -802,6 +802,158 @@ try {
     /html\[data-theme="dark"\] \.pdfdesk-ex--stem/u.test(screen)
     && /html\[data-theme="dark"\] \.pdfdesk-ex--sol/u.test(screen))
 
+  // ---- `::: ` boxes: the handout's stmt/prf/note/aside fences --------------
+  // Real exercise products open a box on its own line (`::: stmt`) and often
+  // glue the closing `:::` to the last body line. markdown-it only sees a fence
+  // that starts a line, so the renderer normalises the closer before parsing;
+  // the body is ordinary Markdown (headings, math, lists), never plain text.
+  const boxSource = [
+    '## 8.1 轨道计数与度数平方和',
+    '',
+    '::: stmt',
+    '设 $A$ 是群 $G$ 的正规子群，$a,h,h_i$ 分别为 $A,H,H_i$ 的阶。证明：',
+    '(a) $a=\\sum_i h/h_i$；',
+    '(b) 见下。',
+    ':::',
+    '',
+    '::: prf',
+    '(a) 令 $X=\\operatorname{Hom}(A,\\mathbb C^*)$，则 $|X|=a$。',
+    '$$a=|X|=\\sum_i |H\\chi_i|=\\sum_i \\frac{h}{h_i}.$$',
+    '- 第一条',
+    '- 第二条',
+    '',
+    '由 $\\operatorname{Irr}(G)$ 得证。:::',
+    '',
+    '::: aside',
+    '补注正文。',
+    ':::',
+    '',
+    '::: note',
+    '说明正文。',
+    ':::',
+    '',
+    '::: thm',
+    '定理类型复用同一张标签表。',
+    ':::',
+    '',
+    '::: weird-box',
+    '未知类型。',
+    ':::',
+  ].join('\n')
+  const boxBody = article(await renderMarkdownHtml(boxSource, { title: '题框' }))
+  ok('a ::: stmt fence becomes a real box with a label',
+    boxBody.includes('<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干</span><div class="pdfdesk-box-body">'),
+    boxBody.slice(0, 400))
+  ok('no literal ::: fence text survives in the body', !boxBody.includes(':::'), boxBody)
+  ok('a glued closing fence keeps the last body line',
+    /由 <span class="katex">[\s\S]*?得证。<\/p>\s*<\/div>\s*<\/div>/u.test(boxBody), boxBody)
+  ok('the prf/aside/note fences use the handout labels',
+    boxBody.includes('<div class="pdfdesk-box pdfdesk-box-proof"><span class="pdfdesk-box-label">证明</span>')
+    && boxBody.includes('<div class="pdfdesk-box pdfdesk-box-aside"><span class="pdfdesk-box-label">补注</span>')
+    && boxBody.includes('<div class="pdfdesk-box pdfdesk-box-remark"><span class="pdfdesk-box-label">说明</span>'))
+  ok('a known type word reuses the callout alias table',
+    boxBody.includes('pdfdesk-box-theorem"><span class="pdfdesk-box-label">定理</span>'))
+  ok('an unknown type word keeps itself as label and slug',
+    boxBody.includes('pdfdesk-box-weird-box"><span class="pdfdesk-box-label">weird-box</span>'))
+  ok('the box body is parsed Markdown: display/inline math and a list',
+    boxBody.includes('katex-display') && (boxBody.match(/class="katex"/gu) ?? []).length >= 3
+    && boxBody.includes('<li>第一条</li>') && boxBody.includes('<li>第二条</li>')
+    && /pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干<\/span><div class="pdfdesk-box-body">\s*<p>/u.test(boxBody))
+
+  const unclosedBody = article(await renderMarkdownHtml([
+    '::: stmt',
+    '未闭合的题干。',
+    '',
+    '## 之后的小节',
+    '',
+    '后文仍在框内。',
+  ].join('\n'), { title: '未闭合' }))
+  ok('an unclosed box runs to the end of the document',
+    /pdfdesk-box-stmt[\s\S]*未闭合的题干。[\s\S]*<h2[^>]*>之后的小节<\/h2>[\s\S]*后文仍在框内。[\s\S]*<\/div>\s*<\/div>\s*$/u.test(unclosedBody)
+    && !unclosedBody.includes(':::'), unclosedBody)
+
+  const fencedBody = article(await renderMarkdownHtml([
+    '```text',
+    '::: stmt',
+    ':::',
+    '```',
+  ].join('\n'), { title: '代码' }))
+  ok('a ::: inside a fenced code block stays code',
+    fencedBody.includes('<pre><code class="language-text">::: stmt\n:::')
+    && !fencedBody.includes('pdfdesk-box'), fencedBody)
+
+  const inlineBody = article(await renderMarkdownHtml('用 `::: stmt` 开框、`:::` 收尾。', { title: '行内' }))
+  ok('a ::: inside a code span is not a fence',
+    inlineBody.includes('<code>::: stmt</code>') && inlineBody.includes('<code>:::</code>')
+    && !inlineBody.includes('pdfdesk-box'), inlineBody)
+
+  const nestedBody = article(await renderMarkdownHtml([
+    '::: stmt',
+    '外壳',
+    '::: aside',
+    '内层',
+    ':::',
+    '结尾',
+    ':::',
+  ].join('\n'), { title: '嵌套' }))
+  ok('a box nested directly inside a box keeps proper nesting',
+    /pdfdesk-box-stmt[\s\S]*外壳[\s\S]*pdfdesk-box-aside[\s\S]*内层[\s\S]*<\/div>\s*<\/div>\s*<p>结尾<\/p>[\s\S]*<\/div>\s*<\/div>\s*$/u.test(nestedBody),
+    nestedBody)
+
+  const tableBoxBody = article(await renderMarkdownHtml([
+    '::: stmt',
+    '| a | b |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    ':::',
+    '',
+    '框外。',
+  ].join('\n'), { title: '表格' }))
+  ok('a table inside a box ends at the closing fence',
+    tableBoxBody.includes('</table>') && /<\/table>\s*<\/div>\s*<\/div>\s*<p>框外。<\/p>/u.test(tableBoxBody)
+    && !tableBoxBody.includes(':::'), tableBoxBody)
+
+  const colonRunBody = article(await renderMarkdownHtml([
+    '::: stmt   ',
+    '正文::::',
+    ':::   ',
+  ].join('\n'), { title: '冒号' }))
+  ok('a longer colon run is text, not a closing fence',
+    colonRunBody.includes('正文::::') && (colonRunBody.match(/pdfdesk-box /gu) ?? []).length === 1
+    && /正文::::<\/p>\s*<\/div>\s*<\/div>/u.test(colonRunBody), colonRunBody)
+
+  // A glued closer adds one source line after the fence; the sidecar's `##`
+  // indexes must still land on the same heading.
+  const boxAnchored = await renderMarkdownFragment([
+    '## 1. 第一题',
+    '',
+    '::: stmt',
+    '题干一。:::',
+    '',
+    '## 2. 第二题',
+    '',
+    '题干二。',
+  ].join('\n'), { headingAnchors: [{ headingIndex: 1, address: 'thm-exr-2' }] })
+  ok('a glued closer does not shift the ## line index used by heading anchors',
+    boxAnchored.body.includes('<a id="addr-thm-exr-2"></a>\n<h2 id="2-第二题" data-pdfdesk-address="thm-exr-2">'),
+    boxAnchored.body)
+
+  // Box CSS is scoped to `.pdfdesk-doc` and reads the palette, so both themes work.
+  ok('box CSS is scoped to the document and reads the palette variables',
+    /\.pdfdesk-doc \.pdfdesk-box\s*\{[^}]*border-left:\s*3px solid var\(--note-co-edge\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box\s*\{[^}]*background:\s*var\(--note-co-bg\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-label\s*\{[^}]*color:\s*var\(--note-co-title\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-stmt\s*\{[^}]*border-left-color:\s*var\(--note-accent-ink\)/u.test(styleText))
+  ok('the dark theme retints the boxes inside @media screen',
+    screenBlock !== null
+    && /html\[data-theme="dark"\] \.pdfdesk-box\s*\{[^}]*border-left-color:\s*var\(--note-co-blue\)/u.test(screenBlock.body)
+    && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label\s*\{[^}]*color:\s*var\(--note-co-blue-ink\)/u.test(screenBlock.body)
+    && /color-mix\(in srgb, var\(--note-co-blue\)/u.test(screenBlock.body))
+  const boxRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-box'))
+  ok('the box rules add no hardcoded colour',
+    boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
+    boxRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
+
   // ---- options and old print.js contract ----------------------------------
   const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })
   ok('inlineFonts:false drops @font-face and font bytes', !noFonts.includes('@font-face')
