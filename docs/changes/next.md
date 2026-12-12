@@ -3448,6 +3448,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：拆卷工具不再把分卷误判为合订本、不再虚报写入、`--json` 输出纯 JSON、重跑保留卷标记。
 
+## T-20261212-107 · 提示关闭后不重弹
+
+- 用户可感知：点 × 关闭「已生成 …pdf（共 N tokens）」后，同一条提示不再因任务轮询/恢复/重复完成事件重新弹出；只有**文本变化**（新任务、新失败）才重新出现。
+- 入口：新增 `src/client/shared/notice-dismiss.js`（`noteNeedsRearm(previous, next)`：`next` 非空且 ≠ `previous` 才重新武装）；`src/client/features/reader/reader.js`（`shownNote` ref，初始化与 restore effect 同步；`updateNote` 仅在 rearm 时清 closed/写 noteKey/删 closed key；失败仍记日志，`dismissNote` 不变）；新增 `test/notice-dismiss.test.mjs`（26）。
+- 原因：译文任务恢复/轮询会重复调用 `updateNote(doneNote(state))`，旧实现每次都清掉关闭态，所以点 × 后还会弹。
+- 契约：无文案/存储键变化；关闭态仍按章记在 `pdfdesk:translate-note-closed:<书>:<章>`；`client.js` 重建 **2,184,648 B**（2133.4 KB）。
+- 验证：`notice-dismiss` 26、`reader-presence` 17、`reader-note`、`hook-bindings` 33、`panes-render`、`client-modules`；T1/T2 tsc **0**；arch 零 diff（`routes=121` 为已提交 answer-card）；`check-routes` 32/36；`client-build` 16/16。
+- 风险：完全相同文本的新任务/重复失败不再重弹（预期；旧「再点一次就重弹」对相同文案失效）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：关闭「已生成」提示后，同一条提示不会再反复弹出。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

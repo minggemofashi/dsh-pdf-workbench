@@ -48,6 +48,7 @@ import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
 import { inkHit, inkPointOfFree, inkReach, noteBox, normalizeAngle, shapeAngle, shapeCenter, shapeFromDisplay, shapeRatio, shapeToDisplay } from '../../shared/geometry.js'
 import { KitButton, KitInput, KitSelect } from '../../shared/kit.js'
 import { en, format, translate, zh } from '../../shared/locale.js'
+import { noteNeedsRearm } from '../../shared/notice-dismiss.js'
 import { recordNotice } from '../../shared/notices.js'
 import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
@@ -391,6 +392,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // The note line can be closed; the dismissal is per chapter and survives a
       // reload (the Host keeps the failure itself, this only hides the bar).
       const [closedNote, setClosedNote] = useState('')
+      // The text this line last settled on. A job poll, a restore and a second
+      // completion event all hand `updateNote` the text already on the line;
+      // comparing against this ref tells a new message from an echo of one the
+      // reader may have closed.
+      const shownNote = useRef('')
       // Blank-sheet actions used to be silent: a failed pin looked like a dead
       // button. One short line says what happened.
       const [blankNotice, setBlankNotice] = useState('')
@@ -452,17 +458,25 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const rememberFailure = value => {
         void recordNotice({ book: reader.name, code: reader.code, page: reader.page, text: value })
       }
+      // A new text is never swallowed by an older dismissal. The same text
+      // arriving again (a 2 s poll tick, the restore path, a second "done") is
+      // an echo, so the close the reader made has to survive it.
       const updateNote = (value, failed = false) => {
+        const rearm = noteNeedsRearm(shownNote.current, value)
+        shownNote.current = value
         setTranslateNote(value)
-        // A fresh message is never swallowed by an older dismissal.
-        setClosedNote('')
-        try {
-          window.localStorage.setItem(noteKey, value)
-          window.localStorage.removeItem(noteClosedKey)
-        } catch {
-          // storage unavailable
-        }
+        // An echo is still evidence: a failure is logged even when the bar
+        // stays closed.
         if (failed === true) rememberFailure(value)
+        if (rearm) {
+          setClosedNote('')
+          try {
+            window.localStorage.setItem(noteKey, value)
+            window.localStorage.removeItem(noteClosedKey)
+          } catch {
+            // storage unavailable
+          }
+        }
       }
       const dismissNote = () => {
         setClosedNote(translateNote)
@@ -657,7 +671,12 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         // a dismissal made last time must still hold after reopening the chapter.
         try {
           const raw = window.localStorage.getItem(noteKey)
-          if (raw !== null) setTranslateNote(raw)
+          if (raw !== null) {
+            setTranslateNote(raw)
+            // The line's identity is restored with it, so a poll repeating this
+            // text is recognised as an echo instead of a new message.
+            shownNote.current = raw
+          }
         } catch {
           // storage unavailable
         }
