@@ -554,6 +554,7 @@ export function apply(ctx, rawConfig) {
     })
     if (text === '') throw new Error('模型没有返回内容')
     const library = await libraries.active()
+    if (library === null) throw new Error('还没有选中的书库，请先在书架上选一本书')
     const path = await saveDigest(library, request.book.id, request.chapter.code, request.mode, text)
     return { text, path, sessions: collected.used.length, dropped: collected.dropped }
   }

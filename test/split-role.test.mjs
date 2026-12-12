@@ -66,6 +66,8 @@ try {
   ok('a session outside the library does not get the card',
     section({ session: session(elsewhere, [user(splitPrompt)]) }) === '')
   ok('no session gets no card', section({}) === '')
+  ok('a session without a header gets no card',
+    section({ session: { snapshotEvents: () => [user(splitPrompt)] } }) === '')
 } finally {
   await rm(dir, { recursive: true, force: true })
 }

@@ -3259,6 +3259,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：修复手绘/形状笔在 rough.js 可用时首次绘制崩溃的问题。
 
+## T-20261212-90 · fix(T2-0)：三条 strictNullChecks 真实缺陷守卫
+
+- 用户可感知：①没有选中书库时点「整理提纲」，从原始 TypeError（routes 包成 502 digest-failed）变为明确中文「还没有选中的书库，请先在书架上选一本书」；②封面生成时若 2D 画布上下文不可用，跳过贴图而不是抛错中断（正常路径无变化）；③会话缺 header 时不再让拆分角色提示词 hook 抛错（降级为不注入）。
+- 入口：`index.js` 的 `digestChapter`（`libraries.active()` 判空）；`src/client/features/shelf/cover.js` 的 `plate.getContext('2d')` 判空；`src/host/split-role.js` 的 `createSplitRoleSection` 回调先取 `session.header` 再读 `cwd`；`test/split-role.test.mjs` 新增「无 header」回归。
+- 原因：T2（`strictNullChecks:true`）分诊确认的 3 条真实缺陷（其余 176 条为 JSDoc/窄化债务）。
+- 契约：无路由/状态码/文案键/存储/schema 变化；digest 失败仍由 routes 包成 502，仅错误文案更明确。T2 **179 → 176**（本片 3 条清零；`index.js` 另有 8 条 `readingState` 推断属 T2-3）。`client.js` 重建 **2,179,659 B**（2128.6 KB）。
+- 验证：`node --check` 4/4；T1 tsc **0**；T2 **176**（3 个目标文件 0）；`client-build` 16/16；`split-role` 9、`empty-shelf` 8、`bootstrap-view` 10；arch 零 diff（`120/2/1466/1466/50/99`）；`check-routes` 32/36；`shelf-tree` 68；全套 **121/121**（34.2 s）。
+- 风险：封面拿不到上下文时该贴图不出现（与同文件 422 行分析路径一致）；digest 在无书库时仍是 502 但文案可读；split-role 对 header 非对象的会话降级为不注入。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：修复无选中书库时整理提纲的报错文案、封面贴图上下文缺失时的崩溃，以及会话缺 header 时的提示词装配异常。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。

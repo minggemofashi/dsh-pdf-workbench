@@ -117,7 +117,8 @@ export function createSplitRoleSection(paths) {
   const splitSessions = new WeakMap()
   return context => {
     const session = context !== null && context !== undefined ? context.session : undefined
-    const cwd = session !== null && session !== undefined ? session.header.cwd : undefined
+    const header = session !== null && session !== undefined && typeof session === 'object' ? session.header : undefined
+    const cwd = header !== null && header !== undefined && typeof header === 'object' ? header.cwd : undefined
     if (typeof cwd !== 'string' || cwd === '') return ''
     load()
     if (text === '') return ''

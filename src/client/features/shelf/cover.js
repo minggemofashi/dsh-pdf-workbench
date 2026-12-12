@@ -489,8 +489,10 @@ import { h, useState, useEffect, useRef } from '../../shared/react.js'
           plate.width = 180
           plate.height = Math.max(1, Math.round(180 * (figureH / figureW)))
           const plateContext = plate.getContext('2d')
-          plateContext.drawImage(image, figureX, figureY, figureW, figureH, 0, 0, plate.width, plate.height)
-          figure = { url: plate.toDataURL('image/jpeg', 0.82), ratio: figureH / figureW }
+          if (plateContext !== null) {
+            plateContext.drawImage(image, figureX, figureY, figureW, figureH, 0, 0, plate.width, plate.height)
+            figure = { url: plate.toDataURL('image/jpeg', 0.82), ratio: figureH / figureW }
+          }
         }
       }
       return { paper: coverPaper, ink: inkRgb, accent, bands, figure }
