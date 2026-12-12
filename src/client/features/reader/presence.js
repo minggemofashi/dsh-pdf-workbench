@@ -180,7 +180,7 @@ import { readStoredPage } from './state.js'
     /**
      * Start watching the right column. Idempotent: a second call is a no-op
      * until the returned disposer runs.
-     * @returns {Function} the disposer.
+     * @returns {() => void} the disposer.
      */
     function startReadingPresence() {
       if (stopPresence !== null) return stopPresence

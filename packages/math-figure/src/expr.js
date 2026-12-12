@@ -51,11 +51,19 @@ export class ExpressionError extends Error {
 }
 
 /**
+ * One lexical token; `kind` says which variant of `value` it carries.
+ * @typedef {{ kind: 'number', value: number }
+ *   | { kind: 'name', value: string }
+ *   | { kind: 'operator', value: string }} Token
+ */
+
+/**
  * @param {string} source - one expression.
  * @param {readonly string[]} variables - variable names this type allows.
- * @returns {string[]} tokens.
+ * @returns {Token[]} tokens.
  */
 function tokenize(source, variables) {
+  /** @type {Token[]} */
   const tokens = []
   let index = 0
   while (index < source.length) {
@@ -89,7 +97,7 @@ function tokenize(source, variables) {
 
 /**
  * Parse tokens into an AST with a recursive-descent parser.
- * @param {{ kind: string, value: string|number }[]} tokens - token list.
+ * @param {Token[]} tokens - token list.
  * @param {readonly string[]} variables - variable names this type allows.
  * @returns {object} AST node.
  */

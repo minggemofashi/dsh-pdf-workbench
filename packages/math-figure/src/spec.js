@@ -19,6 +19,147 @@
  */
 import { ExpressionError, MAX_EXPRESSION, compileExpression } from './expr.js'
 
+/**
+ * A point in spec coordinates; y points up.
+ * @typedef {[number, number]} SpecPoint
+ */
+
+/**
+ * Stroke style a geometry element or curve may ask for.
+ * @typedef {'solid' | 'dashed'} LineStyle
+ */
+
+/**
+ * One normalized geometry element; `kind` selects the fields in use.
+ * @typedef {{ kind: 'point', at: SpecPoint, label: string, labelOffset?: SpecPoint }
+ *   | { kind: 'segment', from: SpecPoint, to: SpecPoint, label: string, style: LineStyle, labelAt?: SpecPoint }
+ *   | { kind: 'circle', center: SpecPoint, r: number, label: string, style: LineStyle, labelOffset?: SpecPoint }
+ *   | { kind: 'polygon', points: SpecPoint[], fill: string, style: LineStyle }
+ *   | { kind: 'angle', vertex: SpecPoint, from: SpecPoint, to: SpecPoint, right: boolean, label: string }
+ *   | { kind: 'text', at: SpecPoint, text: string, size?: number }} GeometryElement
+ */
+
+/**
+ * Explicit geometry domain, when the spec gives one.
+ * @typedef {{ x: SpecPoint, y: SpecPoint }} GeometryDomain
+ */
+
+/**
+ * Normalized `geometry` spec.
+ * @typedef {object} GeometrySpec
+ * @property {number} v
+ * @property {'geometry'} type
+ * @property {number} width
+ * @property {number} height
+ * @property {GeometryDomain | null} domain
+ * @property {GeometryElement[]} elements
+ */
+
+/**
+ * Normalized diagram node; `at` is a grid column/row.
+ * @typedef {object} DiagramNode
+ * @property {string} id
+ * @property {SpecPoint} at
+ * @property {string} label
+ * @property {'none' | 'box'} shape
+ */
+
+/**
+ * Normalized diagram arrow.
+ * @typedef {object} DiagramArrow
+ * @property {string} from
+ * @property {string} to
+ * @property {string} label
+ * @property {'solid' | 'dashed' | 'hook' | 'twohead'} style
+ * @property {'none' | 'left' | 'right'} bend
+ * @property {SpecPoint} [labelOffset]
+ */
+
+/**
+ * Normalized `diagram` spec.
+ * @typedef {object} DiagramSpec
+ * @property {number} v
+ * @property {'diagram'} type
+ * @property {number} width
+ * @property {number} height
+ * @property {DiagramNode[]} nodes
+ * @property {DiagramArrow[]} arrows
+ */
+
+/**
+ * Normalized curve of a `plot` spec.
+ * @typedef {object} PlotFunction
+ * @property {string} expr
+ * @property {string} label
+ * @property {LineStyle} style
+ * @property {string} [color]
+ */
+
+/**
+ * Normalized `plot` spec.
+ * @typedef {object} PlotSpec
+ * @property {number} v
+ * @property {'plot'} type
+ * @property {number} width
+ * @property {number} height
+ * @property {SpecPoint} x
+ * @property {SpecPoint | null} y
+ * @property {boolean} grid
+ * @property {number} samples
+ * @property {PlotFunction[]} functions
+ */
+
+/**
+ * Normalized curve of a `polar` spec.
+ * @typedef {object} PolarFunction
+ * @property {string} expr
+ * @property {string} label
+ * @property {LineStyle} style
+ * @property {string} [color]
+ */
+
+/**
+ * Normalized `polar` spec.
+ * @typedef {object} PolarSpec
+ * @property {number} v
+ * @property {'polar'} type
+ * @property {number} width
+ * @property {number} height
+ * @property {SpecPoint} theta
+ * @property {SpecPoint | null} x
+ * @property {SpecPoint | null} y
+ * @property {boolean} grid
+ * @property {number} samples
+ * @property {PolarFunction[]} functions
+ */
+
+/**
+ * Normalized curve of a `parametric` spec.
+ * @typedef {object} ParametricFunction
+ * @property {string} x
+ * @property {string} y
+ * @property {string} label
+ * @property {LineStyle} style
+ * @property {string} [color]
+ */
+
+/**
+ * Normalized `parametric` spec.
+ * @typedef {object} ParametricSpec
+ * @property {number} v
+ * @property {'parametric'} type
+ * @property {number} width
+ * @property {number} height
+ * @property {SpecPoint} t
+ * @property {SpecPoint | null} x
+ * @property {SpecPoint | null} y
+ * @property {boolean} grid
+ * @property {number} samples
+ * @property {ParametricFunction[]} functions
+ */
+
+/** @typedef {GeometrySpec | DiagramSpec | PlotSpec | PolarSpec | ParametricSpec} Spec */
+
 /** Accepted spec version. */
 export const SPEC_VERSION = 1
 
@@ -61,7 +202,7 @@ function fail(message) {
 
 /**
  * @param {unknown} value - candidate object.
- * @returns {boolean} true for a plain object.
+ * @returns {value is Record<string, unknown>} true for a plain object.
  */
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -69,7 +210,7 @@ function isObject(value) {
 
 /**
  * Reject keys the type does not know, so a typo cannot silently do nothing.
- * @param {object} value - the object to check.
+ * @param {Record<string, unknown>} value - the object to check.
  * @param {readonly string[]} allowed - its allowed keys.
  * @param {string} where - location for the message.
  * @returns {void}
@@ -111,7 +252,7 @@ function numberAt(value, where) {
 /**
  * @param {unknown} value - candidate `[x, y]`.
  * @param {string} where - location for the message.
- * @returns {[number, number]} the point.
+ * @returns {SpecPoint} the point.
  */
 function pointAt(value, where) {
   if (!Array.isArray(value) || value.length !== 2) fail(`${where} 必须是 [x, y] 两个数`)
@@ -134,18 +275,19 @@ function sizeAt(value, where, fallback) {
 }
 
 /**
+ * @template {string} T
  * @param {unknown} value - candidate style.
- * @param {readonly string[]} allowed - accepted values.
+ * @param {readonly T[]} allowed - accepted values.
  * @param {string} where - location for the message.
- * @param {string} fallback - value when omitted.
- * @returns {string} the style.
+ * @param {T} fallback - value when omitted.
+ * @returns {T} the style.
  */
 function styleAt(value, allowed, where, fallback) {
   if (value === undefined) return fallback
-  if (typeof value !== 'string' || !allowed.includes(value)) {
+  if (typeof value !== 'string' || !allowed.includes(/** @type {T} */ (value))) {
     fail(`${where} 取值必须是 ${allowed.map(item => `“${item}”`).join(' / ')}`)
   }
-  return value
+  return /** @type {T} */ (value)
 }
 
 /**
@@ -164,7 +306,7 @@ function colorAt(value, where) {
  * Parse one geometry element.
  * @param {unknown} raw - model input.
  * @param {number} index - position, for messages.
- * @returns {object} normalized element.
+ * @returns {GeometryElement} normalized element.
  */
 function geometryElement(raw, index) {
   const where = `geometry.elements[${index}]`
@@ -250,12 +392,17 @@ function geometryElement(raw, index) {
 /**
  * Parse the optional `domain` of a geometry spec.
  * @param {unknown} raw - model input.
- * @returns {{ x: [number, number], y: [number, number] } | null} normalized domain.
+ * @returns {GeometryDomain | null} normalized domain.
  */
 function domainOf(raw) {
   if (raw === undefined) return null
   if (!isObject(raw)) fail('geometry.domain 必须是 { x: [min, max], y: [min, max] }')
   onlyKeys(raw, ['x', 'y'], 'geometry.domain')
+  /**
+   * @param {unknown} value - candidate `[min, max]`.
+   * @param {string} name - axis name, for messages.
+   * @returns {SpecPoint} the ordered range.
+   */
   const axis = (value, name) => {
     if (!Array.isArray(value) || value.length !== 2) fail(`geometry.domain.${name} 必须是 [min, max]`)
     const low = numberAt(value[0], `geometry.domain.${name}[0]`)
@@ -268,8 +415,8 @@ function domainOf(raw) {
 
 /**
  * Parse a geometry spec.
- * @param {object} raw - the spec.
- * @returns {object} normalized spec.
+ * @param {Record<string, unknown>} raw - the spec.
+ * @returns {GeometrySpec} normalized spec.
  */
 function geometrySpec(raw) {
   onlyKeys(raw, ['v', 'type', 'width', 'height', 'domain', 'elements'], 'geometry')
@@ -293,7 +440,7 @@ function geometrySpec(raw) {
  * Parse one diagram node.
  * @param {unknown} raw - model input.
  * @param {number} index - position, for messages.
- * @returns {object} normalized node.
+ * @returns {DiagramNode} normalized node.
  */
 function diagramNode(raw, index) {
   const where = `diagram.nodes[${index}]`
@@ -321,7 +468,7 @@ function diagramNode(raw, index) {
  * @param {unknown} raw - model input.
  * @param {number} index - position, for messages.
  * @param {Set<string>} ids - known node ids.
- * @returns {object} normalized arrow.
+ * @returns {DiagramArrow} normalized arrow.
  */
 function diagramArrow(raw, index, ids) {
   const where = `diagram.arrows[${index}]`
@@ -332,6 +479,7 @@ function diagramArrow(raw, index, ids) {
   if (!ids.has(from)) fail(`${where}.from 引用了不存在的节点 “${from}”`)
   if (!ids.has(to)) fail(`${where}.to 引用了不存在的节点 “${to}”`)
   if (from === to) fail(`${where} 的 from 和 to 相同（“${from}”）；自环暂不支持`)
+  /** @type {'none' | 'left' | 'right'} */
   const bend = raw.bend === 'left' || raw.bend === 'right' ? raw.bend
     : raw.bend === undefined || raw.bend === 0 ? 'none'
       : fail(`${where}.bend 只能是 “left” / “right” / 0`)
@@ -348,15 +496,17 @@ function diagramArrow(raw, index, ids) {
 
 /**
  * Parse a diagram spec.
- * @param {object} raw - the spec.
- * @returns {object} normalized spec.
+ * @param {Record<string, unknown>} raw - the spec.
+ * @returns {DiagramSpec} normalized spec.
  */
 function diagramSpec(raw) {
   onlyKeys(raw, ['v', 'type', 'width', 'height', 'nodes', 'arrows'], 'diagram')
   if (!Array.isArray(raw.nodes) || raw.nodes.length === 0) fail('diagram.nodes 至少需要一个节点')
   if (raw.nodes.length > MAX_NODES) fail(`diagram.nodes 最多 ${MAX_NODES} 个，收到 ${raw.nodes.length}`)
   const nodes = raw.nodes.map(diagramNode)
+  /** @type {Set<string>} */
   const ids = new Set()
+  /** @type {Map<string, string>} */
   const spots = new Map()
   for (const node of nodes) {
     if (ids.has(node.id)) fail(`diagram.nodes 里有重复 id “${node.id}”`)
@@ -381,7 +531,7 @@ function diagramSpec(raw) {
  * Parse one `[min, max]` range.
  * @param {unknown} raw - candidate.
  * @param {string} where - location for the message.
- * @returns {[number, number]} the range.
+ * @returns {SpecPoint} the range.
  */
 function rangeOf(raw, where) {
   if (!Array.isArray(raw) || raw.length !== 2) fail(`${where} 必须是 [最小, 最大] 两个数`)
@@ -420,7 +570,7 @@ function expressionAt(raw, where, variables, example) {
  * Parse one curve of a plot.
  * @param {unknown} raw - model input.
  * @param {number} index - position, for messages.
- * @returns {object} normalized curve.
+ * @returns {PlotFunction} normalized curve.
  */
 function plotFunction(raw, index) {
   const where = `plot.functions[${index}]`
@@ -437,7 +587,7 @@ function plotFunction(raw, index) {
 
 /**
  * Samples per curve: the shared default and limits.
- * @param {object} raw - the spec.
+ * @param {Record<string, unknown>} raw - the spec.
  * @param {string} where - type name, for the message.
  * @returns {number} sample count.
  */
@@ -452,7 +602,7 @@ function samplesAt(raw, where) {
 
 /**
  * Grid flag, defaulting on.
- * @param {object} raw - the spec.
+ * @param {Record<string, unknown>} raw - the spec.
  * @param {string} where - type name, for the message.
  * @returns {boolean} whether to draw the grid.
  */
@@ -463,8 +613,8 @@ function gridAt(raw, where) {
 
 /**
  * Parse a plot spec.
- * @param {object} raw - the spec.
- * @returns {object} normalized spec.
+ * @param {Record<string, unknown>} raw - the spec.
+ * @returns {PlotSpec} normalized spec.
  */
 function plotSpec(raw) {
   onlyKeys(raw, ['v', 'type', 'width', 'height', 'x', 'y', 'grid', 'samples', 'functions'], 'plot')
@@ -494,7 +644,7 @@ function plotSpec(raw) {
  * Parse one polar curve: `r = f(t)`.
  * @param {unknown} raw - model input.
  * @param {number} index - position, for messages.
- * @returns {object} normalized curve.
+ * @returns {PolarFunction} normalized curve.
  */
 function polarFunction(raw, index) {
   const where = `polar.functions[${index}]`
@@ -510,8 +660,8 @@ function polarFunction(raw, index) {
 
 /**
  * Parse a polar spec.
- * @param {object} raw - the spec.
- * @returns {object} normalized spec.
+ * @param {Record<string, unknown>} raw - the spec.
+ * @returns {PolarSpec} normalized spec.
  */
 function polarSpec(raw) {
   onlyKeys(raw, ['v', 'type', 'width', 'height', 'theta', 'x', 'y', 'grid', 'samples', 'functions'], 'polar')
@@ -539,7 +689,7 @@ function polarSpec(raw) {
  * Parse one parametric curve: `x = f(t), y = g(t)`.
  * @param {unknown} raw - model input.
  * @param {number} index - position, for messages.
- * @returns {object} normalized curve.
+ * @returns {ParametricFunction} normalized curve.
  */
 function parametricFunction(raw, index) {
   const where = `parametric.functions[${index}]`
@@ -556,8 +706,8 @@ function parametricFunction(raw, index) {
 
 /**
  * Parse a parametric spec.
- * @param {object} raw - the spec.
- * @returns {object} normalized spec.
+ * @param {Record<string, unknown>} raw - the spec.
+ * @returns {ParametricSpec} normalized spec.
  */
 function parametricSpec(raw) {
   onlyKeys(raw, ['v', 'type', 'width', 'height', 't', 'x', 'y', 'grid', 'samples', 'functions'], 'parametric')
@@ -584,7 +734,7 @@ function parametricSpec(raw) {
 /**
  * Validate and normalize one figure spec.
  * @param {unknown} raw - the model's `spec` argument.
- * @returns {object} a normalized spec the renderers can trust.
+ * @returns {Spec} a normalized spec the renderers can trust.
  */
 export function normalizeSpec(raw) {
   if (!isObject(raw)) fail('spec 必须是对象（{ v: 1, type: "geometry", ... }）')

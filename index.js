@@ -52,12 +52,19 @@ export const name = 'pdfdesk'
  * @returns {string} a readable message.
  */
 function messageOf(error) {
-  if (error !== null && error !== undefined && typeof error.message === 'string') return error.message
+  const detail = /** @type {{ message?: unknown }} */ (error)
+  if (detail !== null && detail !== undefined && typeof detail.message === 'string') return detail.message
   return String(error)
 }
 
 /** The browser carrier and the trust fence guarding its routes. */
 export const inject = ['webServer', 'connection', 'tools']
+
+/**
+ * DSH's event map is augmented by the host bundle, which the offline check does
+ * not load; cast those names at the Cordis boundary instead of widening `on`.
+ * @typedef {Parameters<import('@deepseek-ai/cordis').Context['on']>[0]} DshEventName
+ */
 
 /**
  * Mount the `/pdfdesk/*` routes and name pending sessions on their first turn.
@@ -96,16 +103,18 @@ export function apply(ctx, rawConfig) {
    * @param {unknown} state - the sanitized `state.json` value.
    */
   function mirrorReading(state) {
-    const reader = state !== null && typeof state === 'object' ? state.reader : null
-    if (reader === null || typeof reader !== 'object' || typeof reader.bookId !== 'string' || reader.bookId === '') {
+    const stored = state !== null && typeof state === 'object' ? /** @type {Record<string, unknown>} */ (state) : null
+    const reader = stored === null ? null : stored.reader
+    const fields = reader !== null && typeof reader === 'object' ? /** @type {Record<string, unknown>} */ (reader) : null
+    if (fields === null || typeof fields.bookId !== 'string' || fields.bookId === '') {
       readingState.value = null
       readingState.at = 0
       return
     }
     readingState.value = {
-      book: { id: reader.bookId, title: reader.bookId },
-      chapter: { code: String(reader.code ?? ''), title: String(reader.name ?? reader.code ?? '') },
-      page: Number(reader.page) || 1,
+      book: { id: fields.bookId, title: fields.bookId },
+      chapter: { code: String(fields.code ?? ''), title: String(fields.name ?? fields.code ?? '') },
+      page: Number(fields.page) || 1,
       at: Date.now(),
     }
     readingState.at = Date.now()
@@ -681,7 +690,7 @@ export function apply(ctx, rawConfig) {
         // A context without the event API cannot stream: the caller then keeps
         // its readSession fallback instead of failing the task.
         if (typeof ctx.on !== 'function') return () => {}
-        return ctx.on('agent/assistant-stream', payload => {
+        return ctx.on(/** @type {DshEventName} */ ('agent/assistant-stream'), payload => {
           if (payload === null || typeof payload !== 'object') return
           const agent = payload.agent
           if (agent === null || typeof agent !== 'object' || agent.id !== id) return
@@ -794,7 +803,14 @@ export function apply(ctx, rawConfig) {
   })
   // `article_pdf` typesets the long-form answer into the chapter's products, so
   // "长文 → PDF" no longer needs a manual copy/export step.
-  const articleTool = createArticleTool({
+  /**
+   * `createArticleTool`'s options plus the `run` bridge it reads at call time;
+   * the callee's own JSDoc has not listed that field yet.
+   * @typedef {Parameters<typeof createArticleTool>[0] & {
+   *   run: (script: string, args: string[]) => Promise<string>,
+   * }} ArticleToolOptions
+   */
+  const articleTool = createArticleTool(/** @type {ArticleToolOptions} */ ({
     config,
     libraries,
     pending,
@@ -803,11 +819,22 @@ export function apply(ctx, rawConfig) {
     typeset: articleTypeset,
     chapters,
     run: (script, args) => toolOutput(script, args),
-  })
+  }))
   // `concept_mark` writes the per-book concept ledger: only what an answer says
   // it covered, so the next answer can start at the reader's real level.
   const conceptTool = createConceptTool({ libraries, pending, titleOf, chapters })
-  const toolRegistry = ctx.tools ?? ctx.get('tools')
+  /**
+   * The host tool registry. `register` returns the Cordis disposer this plugin
+   * hands to `ctx.effect`; the offline shim types it as `void`, so the contract
+   * is written out here.
+   * @typedef {{
+   *   register: (
+   *     tool: unknown,
+   *     options?: { when?: (context: { agent: { id: string } }) => boolean | Promise<boolean> },
+   *   ) => () => void,
+   * }} ToolRegistry
+   */
+  const toolRegistry = /** @type {ToolRegistry | undefined} */ (ctx.tools ?? ctx.get('tools'))
   if (toolRegistry !== undefined && toolRegistry !== null && typeof toolRegistry.register === 'function') {
     const created = new Map([
       [pageTool.name, pageTool],
@@ -830,7 +857,7 @@ export function apply(ctx, rawConfig) {
 
   // The first turn names a created session; every finished turn records how full
   // its context is, so "New" can decide between continuing and starting over.
-  ctx.effect(() => ctx.on('session/event', (session, event) => {
+  ctx.effect(() => ctx.on(/** @type {DshEventName} */ ('session/event'), (session, event) => {
     if (event === null || typeof event !== 'object') return
     if (event.type === 'turn/end') {
       const meter = ctx.get('tokenMeter')

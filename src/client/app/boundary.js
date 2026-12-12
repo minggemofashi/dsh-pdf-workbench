@@ -12,6 +12,16 @@ import { format } from '../shared/locale.js'
 import { h } from '../shared/react.js'
 
     /**
+     * The React class surface these methods use. The offline checker has no
+     * `@types/react`, so the base class contributes no members; the two the
+     * boundary touches are declared here.
+     * @typedef {{
+     *   props: { children?: import('react').ReactNode },
+     *   setState: (state: { error: Error | null }) => void,
+     * }} PageBoundarySurface
+     */
+
+    /**
      * Last-resort error panel: a render bug in this page must not blank the
      * whole workbench (a blank panel looks like broken data). React's error
      * boundaries need a class component; this is the only one in the plugin.
@@ -40,12 +50,17 @@ import { h } from '../shared/react.js'
         console.error('pdfdesk: page crashed', error, info)
       }
 
-      /** Let the user try the same page again after a transient failure. */
+      /**
+       * Let the user try the same page again after a transient failure.
+       * @this {PageBoundary & PageBoundarySurface}
+       * @returns {void}
+       */
       retry() {
         this.setState({ error: null })
       }
 
       /**
+       * @this {PageBoundary & PageBoundarySurface}
        * @returns {import('react').ReactElement} the page, or the fallback.
        */
       render() {

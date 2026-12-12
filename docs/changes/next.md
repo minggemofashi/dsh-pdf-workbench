@@ -3234,9 +3234,23 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-88 · T1 B6：app / index / host-ui / math-figure 收尾（T1 类型全量收口）
+
+- 用户可感知：无（只改 JSDoc/类型；`client.js` 重建，运行语义不变）。
+- 入口：`index.js`（7）、`src/client/app/boundary.js`（2）、`panes/dialogs.js`（6）、`plugin.js`（5）、`packages/math-figure/src/spec.js`（84）、`diagram.js`（6）、`geometry.js`（4）、`expr.js`（3）；另把 `features/reader/presence.js` 的 `startReadingPresence` `@returns` 改为 `() => void`，恢复 `plugin.js` 里被 `reader-presence.test.mjs` 源码钉住的 `ctx.effect(() => startReadingPresence(), …)` 原文。
+- 原因：T1 最后一批。packages 的 97 条来自 spec 校验器的 `unknown`/`object` 形状；app/index 的 24 条是 cordis 事件名边界、`window` 扩展、boundary 的 `@this` 与 `run` 选项。
+- 契约：无路由/文案/事件注册顺序/返回形状变化；T1 **157/19 → 5/2**（B4c -35、B6 -117；最终只剩 5 条工具链残差）；`client.js` 重建 2,179,547 B（+243），`client-build` 16/16；全套 **120/120**（约 34 s）。
+- 验证：`node --check` 9/9；tsc 5/2；目标测试 panes-render/hook-bindings/bootstrap-view/settings-request/session-usage/events/client-modules 与 figure-types 29/figure-plot 28/figure-visibility 16/page-spec 15 全绿；math-figure 140 组差分 `0 mismatches`；arch 零 diff。
+- 残差（工具链，非源码类型）：
+  1. `src/client/host-ui-entry.js` 4×TS6142——`@deepseek-ai/dsh-client-ui-primitives/src/*.tsx` 未开 `--jsx`。干净修法是在仓库外 `.dsh-scratch/tools/tsconfig.checkjs.t1.json` 的 `paths` 加 4 条到 `lib/types/*.d.ts`（已验证可清 4 条），但属于 T1 冻结的验证基建，未擅自改。
+  2. `src/client/features/ink/rough.js` 1×TS2307——`import('/pdfdesk/vendor/rough/rough.mjs')` 是 Host 运行时注入的绝对 URL，源码类型无法声明；要清需仓库外 `declare module`。
+- 另发现（B5 范围外、本片未修）：`ink/marks.js` 的 `sketchPaths.cache` 全仓没有初始化，rough.js 加载成功且 roughness>0 时 `.cache.get` 会 TypeError；建议独立 P1 修复。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B1 / B2 / B3 / B4b 完成**。**B5 完成**：R1 -240、R2 -33、R3 -136，T1 **157/19**（features 仅剩 1 条 `ink/rough.js` 的 TS2307 运行时注入 URL；app 13；routes 35；packages 97）；`client.js` 2,179,304 B。**下一步：B6**（app 13 + index/other 11 + packages 97）与 **B4c routes 尾差 35**；每片 client build + client-build + 全套；`math-figure/spec.js` 84 条单列。
+- **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

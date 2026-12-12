@@ -33,7 +33,16 @@ import { shelfChildShelves } from '../../features/shelf/view.js'
      * The shared-prefix wait: a spinner while the base reads the chapter, then
      * a done state with the token note and one 确定 action. The done state is
      * why the reader does not jump away before the user has read the cost.
-     * @param {{ wait: { pages: number, seconds: number, done?: boolean, onConfirm?: Function } }} props - the wait record.
+     * @param {{
+     *   wait: {
+     *     pages: number,
+     *     seconds: number,
+     *     done?: boolean,
+     *     usage?: { total?: number, input?: number, output?: number } | null,
+     *     ocr?: { book: string, code: string } | null,
+     *     onConfirm?: Function,
+     *   }
+     * }} props - the wait record.
      * @returns {import('react').ReactElement} the modal.
      */
     function PrefixWaitDialog(props) {

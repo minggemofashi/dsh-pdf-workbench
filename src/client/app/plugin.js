@@ -22,6 +22,15 @@ import { setClientContext } from '../shared/plugin-context.js'
 import { SIDE_ADDRESS, SIDE_BLANK_ADDRESS, SIDE_BLANK_TAB_ID, SIDE_BLANK_TAB_KIND, SIDE_MENU_KIND, SIDE_TAB_ID, SIDE_TAB_KIND, blankSideTarget, setSideMenuReady, setSideTabsReady, sideMenuProviderOf, sideMenuReady, sideTabsReady, sideTarget } from '../shared/side-panel.js'
 import { trace, traceRing } from '../shared/trace.js'
 
+    /**
+     * The browser window with this plugin's two debug bridges. The offline
+     * checker has no DSH client types, so the bridges are declared here.
+     * @typedef {Window & {
+     *   __pdfdeskTrace?: string[],
+     *   pdfdeskOpenSettings?: (tab?: string) => void,
+     * }} PdfDeskWindow
+     */
+
     const NS = 'pdfDesk'
 
     /**
@@ -128,7 +137,7 @@ import { trace, traceRing } from '../shared/trace.js'
      */
     function apply(ctx) {
       setClientContext(ctx)
-      if (typeof window !== 'undefined') window.__pdfdeskTrace = traceRing
+      if (typeof window !== 'undefined') /** @type {PdfDeskWindow} */ (window).__pdfdeskTrace = traceRing
       bindLocale(ctx.get('locale') ?? null, NS)
       setSessionsService(ctx.get('sessions') ?? null)
       ctx.effect(() => {
@@ -156,10 +165,11 @@ import { trace, traceRing } from '../shared/trace.js'
       // it was still mounting.
       ctx.effect(() => {
         if (typeof window === 'undefined') return () => {}
+        const win = /** @type {PdfDeskWindow} */ (window)
         const bridge = tab => { requestDeskSettings(tab) }
-        window.pdfdeskOpenSettings = bridge
+        win.pdfdeskOpenSettings = bridge
         return () => {
-          if (window.pdfdeskOpenSettings === bridge) delete window.pdfdeskOpenSettings
+          if (win.pdfdeskOpenSettings === bridge) delete win.pdfdeskOpenSettings
         }
       }, 'pdfdesk: settings bridge')
 
@@ -203,6 +213,8 @@ import { trace, traceRing } from '../shared/trace.js'
       // Reading presence: while the right column shows a chapter PDF (our own
       // preview or the host's file viewer) the study clock should count reading,
       // even when nothing of this plugin is mounted in that tab.
+      // The feature types the returned disposer as `Function`; narrow it here
+      // rather than widening the feature's export.
       ctx.effect(() => startReadingPresence(), 'pdfdesk: reading presence')
     }
 

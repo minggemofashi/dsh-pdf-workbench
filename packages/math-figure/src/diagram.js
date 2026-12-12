@@ -54,8 +54,8 @@ function halfExtent(node, direction) {
 }
 
 /**
- * @param {[number, number]} from - start point.
- * @param {[number, number]} to - end point.
+ * @param {readonly number[]} from - start point.
+ * @param {readonly number[]} to - end point.
  * @returns {[number, number]} unit vector.
  */
 function unit(from, to) {
@@ -67,8 +67,8 @@ function unit(from, to) {
 
 /**
  * Filled arrow head at `tip`, pointing along `direction`.
- * @param {[number, number]} tip - the tip point.
- * @param {[number, number]} direction - unit direction of travel.
+ * @param {readonly number[]} tip - the tip point.
+ * @param {readonly number[]} direction - unit direction of travel.
  * @returns {string} SVG markup.
  */
 function head(tip, direction) {
@@ -100,7 +100,11 @@ export function renderDiagram(spec) {
   const centerX = (minColumn + maxColumn) / 2
   const centerY = (minRow + maxRow) / 2
 
-  /** Grid cell → screen point. */
+  /**
+   * Grid cell → screen point.
+   * @param {{ at: [number, number] }} node - normalized node.
+   * @returns {[number, number]} screen point.
+   */
   const place = node => [
     spanColumn === 0
       ? width / 2 + (node.at[0] - centerX) * 60

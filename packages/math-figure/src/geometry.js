@@ -25,6 +25,7 @@ const ANGLE_R = 26
  * @returns {Array<[number, number]>} points that must fit.
  */
 function pointsOf(elements) {
+  /** @type {Array<[number, number]>} */
   const points = []
   const push = point => points.push(point)
   for (const element of elements) {
@@ -164,8 +165,11 @@ export function renderGeometry(spec) {
       const u1 = [Math.cos(a1), Math.sin(a1)]
       const u2 = [Math.cos(a2), Math.sin(a2)]
       const size = 12
+      /** @type {[number, number]} */
       const p1 = [vx + u1[0] * size, vy + u1[1] * size]
+      /** @type {[number, number]} */
       const p2 = [vx + u2[0] * size, vy + u2[1] * size]
+      /** @type {[number, number]} */
       const corner = [p1[0] + u2[0] * size, p1[1] + u2[1] * size]
       body.push(pathFrom([p1, corner, p2], { stroke: STYLE.guide, width: 1 }))
     } else {
