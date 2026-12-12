@@ -13,8 +13,9 @@
 
 import { createPortal } from 'react-dom'
 import { request } from '../../shared/api.js'
-import { format, useT } from '../../shared/locale.js'
+import { en, format, useT, zh } from '../../shared/locale.js'
 import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
+import { documentLang } from '../../shared/text-lang.js'
 import { setChapterPage } from './state.js'
 
     /** Successful source reads kept per browser session; failures are not cached. */
@@ -34,6 +35,13 @@ import { setChapterPage } from './state.js'
       ax: 'addressAx',
       exr: 'mode.exercise',
     }
+
+    /**
+     * The two dictionaries, by the language the document itself is written in.
+     * The Chinese table is the one every other table mirrors, so a key that is
+     * missing in `en` falls back to the UI language below, never to a blank.
+     */
+    const LABELS_BY_LANG = { zh, en }
 
     /**
      * A trimmed string, or ''.
@@ -213,32 +221,57 @@ import { setChapterPage } from './state.js'
     }
 
     /**
-     * The locale word for one theorem-like kind.
+     * One label read from a document language's dictionary, not the UI's.
+     *
+     * `format()` follows the active UI locale. A book's own labels must not, so
+     * this is the "read a key by language" path: the caller supplies the
+     * language (`documentLang` derives it from the chapter's text), and an
+     * unknown language — or a key the table does not have — reads through
+     * `format()` exactly as before, which keeps the UI locale's word.
+     * @param {string} lang - 'zh', 'en', or '' when the document has no text.
+     * @param {string} key - a locale key.
+     * @returns {string} the label.
+     */
+    function labelIn(lang, key) {
+      const table = LABELS_BY_LANG[lang]
+      const value = table === undefined ? undefined : table[key]
+      return typeof value === 'string' && value !== '' ? value : format(key)
+    }
+
+    /**
+     * The locale word for one theorem-like kind, in the document's language.
      * @param {string} kind - stored theorem kind.
+     * @param {string} lang - the document language, '' when unknown.
      * @returns {string} the word.
      */
-    function kindLabel(kind) {
+    function kindLabel(kind, lang) {
       const key = KIND_LABEL_KEYS[textOf(kind)]
-      if (key !== undefined) return format(key)
+      if (key !== undefined) return labelIn(lang, key)
       const fallback = textOf(kind)
-      return fallback === '' ? format('addressThm') : fallback
+      return fallback === '' ? labelIn(lang, 'addressThm') : fallback
     }
 
     /**
      * The short label one address shows.
-     * @param {object | null} source - a source record (kept in the signature so callers pass the pair).
+     *
+     * The kind word follows the document, not the UI: an English chapter says
+     * `Theorem 9` under a Chinese UI, a Chinese chapter keeps `定理 9` under an
+     * English one. A chapter whose text cannot be judged keeps the UI word.
+     * @param {object | null} source - the chapter's source record: its titles and first statement name the document's language.
      * @param {object | null} address - a row from `addressAtPage` / `sourceMenuRows`.
+     * @param {string} [lang] - the document language when the caller already knows it (the chip derives it once per source).
      * @returns {string} the label, '' without an address.
      */
-    function addressLabel(source, address) {
+    function addressLabel(source, address, lang) {
       if (address === null || address === undefined || typeof address !== 'object') return ''
+      const language = typeof lang === 'string' ? lang : documentLang(source)
       const number = textOf(address.number)
       const title = textOf(address.title)
       if (address.type === 'section') {
-        if (number === '') return title === '' ? format('addressSection') : title
+        if (number === '') return title === '' ? labelIn(language, 'addressSection') : title
         return title === '' ? `§${number}` : `§${number} ${title}`
       }
-      const kind = kindLabel(address.kind)
+      const kind = kindLabel(address.kind, language)
       const head = number === '' ? kind : `${kind} ${number}`
       return title === '' ? head : `${head} ${title}`
     }
@@ -284,6 +317,9 @@ import { setChapterPage } from './state.js'
       const pages = typeof props.pages === 'string' ? props.pages : ''
       const rows = useMemo(() => (source === null ? [] : sourceMenuRows(source)), [source])
       const current = useMemo(() => (source === null ? null : addressAtPage(source, page)), [source, page])
+      // The book's own language, read once per source: every row label below
+      // switches on it, so an English chapter never says 「定理」.
+      const lang = useMemo(() => documentLang(source), [source])
       const [open, setOpen] = useState(false)
       const [menuAt, setMenuAt] = useState(null)
       const chipRef = useRef(null)
@@ -326,7 +362,7 @@ import { setChapterPage } from './state.js'
         }
       }, [open])
       if (props.enabled === false || source === null || current === null || rows.length === 0) return null
-      const label = addressLabel(source, current)
+      const label = addressLabel(source, current, lang)
       const jump = row => {
         setOpen(false)
         if (typeof props.onJump === 'function') {
@@ -375,7 +411,7 @@ import { setChapterPage } from './state.js'
           },
         }, rows.map(row => {
           const selected = row.id === current.id
-          const rowLabel = addressLabel(source, row)
+          const rowLabel = addressLabel(source, row, lang)
           // The chapter page first, then the book's own page when the
           // catalog's range makes it exact: `第 3 页 · p13`.
           const bookPage = bookPageOf(pages, row.page)

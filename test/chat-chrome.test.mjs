@@ -195,13 +195,13 @@ if (renderToStaticMarkup !== null) {
     ok('the generating stopwatch is a pending assistant list row with the seconds copy',
       pending.startsWith('<li data-pending="true" data-role="assistant">')
       && pending.includes('src="/pdfdesk/vendor/chat/general.png"')
-      && pending.includes('当前正在生成，已用时：7 秒')
+      && pending.includes('正在奋笔疾书，耗时 7 秒')
       && !pending.includes('<p>'), pending)
     ok('a missing or negative seconds value falls back to zero',
       renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: -3, mode: 'qa' }))
-        .includes('已用时：0 秒')
+        .includes('耗时 0 秒')
       && renderToStaticMarkup(createElement(ChatPendingBubble, { mode: 'qa' }))
-        .includes('已用时：0 秒'))
+        .includes('耗时 0 秒'))
   } finally {
     bindLocale(null, 'chat-chrome-test')
   }

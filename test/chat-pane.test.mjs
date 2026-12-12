@@ -461,7 +461,7 @@ const CHAT_KEYS = {
   chatSend: ['发送', 'Send'],
   chatStop: ['停止', 'Stop'],
   chatSending: ['发送中…', 'Sending…'],
-  chatGeneratingElapsed: ['当前正在生成，已用时：{seconds} 秒', 'Generating… {seconds}s'],
+  chatGeneratingElapsed: ['正在奋笔疾书，耗时 {seconds} 秒', 'Writing hard… {seconds}s'],
   chatSendFailed: ['发送失败：{message}', 'Send failed: {message}'],
   chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
   chatRoleUser: ['我', 'You'],

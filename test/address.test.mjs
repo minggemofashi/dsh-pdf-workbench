@@ -72,6 +72,21 @@ const OVERLAP = {
   ],
 }
 
+/** An English chapter: the labels must read Theorem / Definition, not 定理. */
+const EN_SOURCE = {
+  book: 'book-en',
+  code: 'c09',
+  provider: 'text',
+  sections: [
+    { id: 's-9.1', number: '9.1', title: 'Groups and homomorphisms', page: 1, order: 0 },
+    { id: 's-9.2', number: '9.2', title: 'Normal subgroups', page: 4, order: 1 },
+  ],
+  theorems: [
+    { id: 'thm-thm-9.2', kind: 'thm', number: '9.2', title: 'First isomorphism theorem', page: 6, pageEnd: 7, statement: 'Let f be a homomorphism; then G/ker f is isomorphic to im f.' },
+    { id: 'thm-def-9.1', kind: 'def', number: '9.1', title: 'Group', page: 1, pageEnd: 1, statement: 'A group is a set with an associative operation, an identity and inverses.' },
+  ],
+}
+
 /** A request function that records what it was asked for. */
 function fakeRequest(handler) {
   const calls = []
@@ -180,12 +195,29 @@ ok('an exercise row reuses the session mode word',
   addressLabel(SOURCE, { type: 'theorem', kind: 'exr', number: '', title: '第一组' }))
 ok('a missing address has no label', addressLabel(SOURCE, null) === '')
 
+// The label follows the book, not the UI: each block below binds one
+// dictionary and proves the other language still wins where the text says so.
+useDictionary(zh)
+ok('an English chapter says Theorem under a Chinese UI',
+  addressLabel(EN_SOURCE, { type: 'theorem', kind: 'thm', number: '9', title: 'Simple groups' }) === 'Theorem 9 Simple groups',
+  addressLabel(EN_SOURCE, { type: 'theorem', kind: 'thm', number: '9', title: 'Simple groups' }))
+ok('an English chapter says Definition without a title',
+  addressLabel(EN_SOURCE, { type: 'theorem', kind: 'def', number: '2', title: '' }) === 'Definition 2',
+  addressLabel(EN_SOURCE, { type: 'theorem', kind: 'def', number: '2', title: '' }))
+
 useDictionary(en)
-ok('the English dictionary renames the kind',
-  addressLabel(SOURCE, { type: 'theorem', kind: 'thm', number: '1.2', title: '并集' }) === 'Theorem 1.2 并集',
+ok('a Chinese chapter keeps its Chinese labels under an English UI',
+  addressLabel(SOURCE, { type: 'theorem', kind: 'thm', number: '1.2', title: '并集' }) === '定理 1.2 并集',
   addressLabel(SOURCE, { type: 'theorem', kind: 'thm', number: '1.2', title: '并集' }))
-ok('an English section label keeps its number and title',
-  addressLabel(SOURCE, { type: 'section', number: '1.1', title: '集合' }) === '§1.1 集合')
+ok('an English chapter keeps §number title',
+  addressLabel(EN_SOURCE, { type: 'section', number: '9.1', title: 'Groups' }) === '§9.1 Groups',
+  addressLabel(EN_SOURCE, { type: 'section', number: '9.1', title: 'Groups' }))
+ok('an English chapter’s unnumbered section still has a word',
+  addressLabel(EN_SOURCE, { type: 'section', number: '', title: '' }) === 'Section',
+  addressLabel(EN_SOURCE, { type: 'section', number: '', title: '' }))
+ok('a chapter with no text falls back to the UI language',
+  addressLabel({}, { type: 'theorem', kind: 'lem', number: '', title: '' }) === 'Lemma',
+  addressLabel({}, { type: 'theorem', kind: 'lem', number: '', title: '' }))
 
 /* ------------------------------------------------------ 4. menu rows -- */
 
@@ -282,6 +314,10 @@ ok('the menu page label pairs the chapter page with the book page',
   && address.includes('` · p${bookPage}`'), address.slice(address.indexOf('const pageLabel')))
 ok('the menu row title carries the same two page numbers',
   address.includes('title: `${rowLabel} · ${pageLabel}`'))
+ok('the chip reads the document language once and hands it to every label',
+  address.includes('const lang = useMemo(() => documentLang(source), [source])')
+  && address.includes('addressLabel(source, row, lang)')
+  && address.includes('addressLabel(source, current, lang)'))
 ok('no book page is guessed without a range', bookPageOf(undefined, 3) === 0)
 
 /* -------------------------------------------------------- 6. locale -- */

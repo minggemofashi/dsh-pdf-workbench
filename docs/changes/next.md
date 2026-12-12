@@ -3589,6 +3589,36 @@
 - 风险：无（纯文案）。
 - 回退：单 commit `git revert`。
 
+## T-20261212-120 · 阅读器顶栏不换行 + 白纸带宽屏固定高度
+
+- 用户可感知：窄窗口或地址很长时，「返回章节 / 生成本章笔记 / 查看笔记 / 复习 / 适应宽度」不再被挤成竖排两行；地址 chip 缩短显示省略号。宽 pane（1920 屏 50/50）下白纸工具条固定 93px，与 PDF 栏下沿始终对齐（单行时留白）。
+- 入口：`src/client/app/theme.js`（`.md-reader-bar` 内文字/图标按钮 `white-space: nowrap; flex: 0 0 auto`；`.md-reader-bar .md-question-jump` 可收缩 + 省略号；`.md-reader-bar { overflow: hidden }`；`.md-blank-inline .md-blank-rail` 补 `box-sizing: border-box; min-height: 89px; align-content: flex-start`）。
+- 原因：`.md-reader-bar` 虽然 `nowrap`，但子按钮没有 `nowrap/不收缩`，长 chip 会把文字挤到第二行；白纸 rail 在宽 pane 会收成一行，与固定两行的 PDF 栏错开。
+- 契约：无路由/存储键/locale/schema 变化；只改 CSS。
+- 验证：`workspace-split` 244、`theme-scope`、`client-modules`、`client-build` 16/16、全套 **129/129**。
+- 风险：极窄窗口下地址 chip 可能缩得很短（省略号）；宽屏白纸单行时工具条下方留白（boss 已拍板彻底对齐优先）。
+- 回退：单 commit `git revert`。
+
+## T-20261212-121 · 英文书的定义/定理标签跟随文档语言
+
+- 用户可感知：英文课本（如 Serre 表示论）的地址菜单与定义/定理索引显示英文标签（Theorem / Definition …），不再和中文标签混排；中文书显示不变。
+- 入口：新增 `src/client/shared/text-lang.js`（按标题 + 首条陈述的 CJK 比例判定文档语言，纯函数）；`src/client/features/reader/address.js` 按文档语言取标签（复用 locale 里已有的英文键，**不新增/不改 locale 键**）。
+- 原因：标签此前固定取当前 UI 语言，英文正文配中文标签「不伦不类」。
+- 契约：无路由/存储键/locale 键变化；arch 零 diff。
+- 验证：`text-lang` 26、`address` 78、`client-modules` 9/9、arch 零 diff、全套 **129/129**。
+- 风险：中英混排文档按比例判定（阈值 0.15）；取不到文本时回退 UI 语言。
+- 回退：单 commit `git revert`。
+
+## T-20261212-122 · 文案：奋笔疾书 / 本章无习题 / 设置页旧措辞
+
+- 用户可感知：等待与流式行统一显示「正在奋笔疾书，耗时 {seconds} 秒」（替换「当前正在生成，已用时」与流式的「生成中…」）；新增「本章没有习题」文案（下一片接线）；设置页/环境页/关于页删去「长文要出 PDF」的旧措辞。
+- 入口：`src/client/shared/locale.js`（`chatGeneratingElapsed` 值、新增 `chatNoExercises`、`settingsTypesetHint` / `envStepEngineBody` / `aboutFeatures` 措辞）；`test/chat-chrome.test.mjs`、`test/chat-pane.test.mjs` 同值断言同步。
+- 原因：答疑与长文档位已不出产物，旧文案与真实行为冲突；流式行丢了秒数。
+- 契约：locale 键 **+1**（zh/en **1474 → 1475**），已 `arch-snapshot --write`；无路由/存储/schema 变化；`client.js` 重建 **2,215,766 B**。
+- 验证：`settings-request`、`chat-pane`、`chat-card` 全 0；arch 零 diff（`122/2/1475/1475/50/101`）；全套 **129/129**。
+- 风险：`chatNoExercises` 暂无调用点（T-125 接线）；`client.js` 需重启 DSH 才生效。
+- 回退：单 commit `git revert`（含 client.js 与 snapshot）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

@@ -715,9 +715,13 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
    same line as the PDF pane's bar. The PDF bar is 4px padding + two 40px rows
    + a 4px gap + 4px padding + a 1px border = 93px; the rail sits behind the
    inline wrapper's 8px top padding and keeps 8px under its last row, so pull
-   it up 4px and drop that bottom padding to 4px: 4 + 84 + 4 + 1 = 93. The seam
-   also takes the PDF bar's shade (border-l3) instead of the lighter hairline. */
-.md-blank-inline .md-blank-rail { margin-top: -4px; padding: 0 0 4px; border-bottom-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
+   it up 4px and drop that bottom padding to 4px: 4 + 84 + 4 + 1 = 93. A wide
+   pane fits all six groups on one 40px row, so min-height pins that same 93px
+   band; border-box includes the 4px bottom padding and the 1px border (89),
+   and flex-start keeps the lone row at the top instead of stretching it. The
+   seam also takes the PDF bar's shade (border-l3) instead of the lighter
+   hairline. */
+.md-blank-inline .md-blank-rail { box-sizing: border-box; min-height: 89px; align-content: flex-start; margin-top: -4px; padding: 0 0 4px; border-bottom-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)); }
 /* One export button, two formats (P1.5c 收尾): the sheet's own file and a PNG. */
 .md-blank-export-wrap { position: relative; display: inline-flex; }
 .md-blank-export-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 60; min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 2px; background: var(--pdf-surface, var(--dsw-alias-bg-layer-2)); border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); border-radius: 10px; box-shadow: var(--pdf-shadow, none); }
@@ -1001,6 +1005,22 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader .md-reader-bar .md-reader-back { background: transparent; border-color: transparent; }
 .md-reader .md-reader-bar .md-reader-back:hover:not(:disabled),
 .md-reader .md-reader-bar .md-reader-back:focus-visible { border-color: var(--pdf-border, var(--dsw-alias-border-l2)); background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+/* The bar is one line by contract: its parent is a column, so a wrapped entry
+   grows the whole chrome. A long address chip must not squeeze the text entries
+   into two lines — every text/icon entry keeps its own line and width, and the
+   chip yields with an ellipsis. The note entries reach the bar as the host
+   Button, and the kit drops every md-btn-* class before the host gets the list,
+   so they are named here by the classes that survive that hand-off. */
+.md-reader-bar { overflow-x: clip; }
+.md-reader .md-reader-bar > .md-btn,
+.md-reader .md-reader-bar .md-reader-back,
+.md-reader .md-reader-bar .md-reader-shelf,
+.md-reader .md-reader-bar .md-view-toggle,
+.md-reader .md-reader-bar .md-note-task-open,
+.md-reader .md-reader-bar .md-note-view-open,
+.md-reader .md-reader-bar .md-note-review-open,
+.md-reader .md-reader-bar .md-reader-fit { white-space: nowrap; flex: 0 0 auto; }
+.md-reader .md-reader-bar .md-question-jump { flex: 0 1 auto; min-width: 0; max-width: min(420px, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The enhancement picker is a compact select in the tool row, not in the top
    bar: the bar has to stay on one line. */
 .md-reader-enh { display: inline-flex; align-items: center; gap: 4px; }
