@@ -12,6 +12,7 @@
 import { fail, sendJson } from '../http.js'
 import { commitReorder } from '../reorder.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord, optionalRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -57,8 +58,9 @@ export function createLibraryRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        if (body === null || typeof body !== 'object' || body.groups === null || typeof body.groups !== 'object'
-          || !Array.isArray(body.groups.hidden) || !Array.isArray(body.groups.shelves) || !Array.isArray(body.main)) {
+        const record = bodyRecord(body)
+        const groups = optionalRecord(record.groups)
+        if (groups === null || !Array.isArray(groups.hidden) || !Array.isArray(groups.shelves) || !Array.isArray(record.main)) {
           fail(response, 400, 'invalid-order', '重排请求需要 groups 与 main')
           return
         }
@@ -69,8 +71,8 @@ export function createLibraryRoutes(context) {
             shelves: options.shelves,
             indexPath: library.indexPath,
             libraryId: library.id,
-            groups: body.groups,
-            main: body.main,
+            groups,
+            main: record.main,
           })
           invalidateCatalog()
           sendJson(response, 200, { ok: true, ...result })
@@ -108,7 +110,7 @@ export function createLibraryRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         try {
           const library = await libraries.add({
             libraryDir: typeof record.libraryDir === 'string' ? record.libraryDir : '',
@@ -135,7 +137,7 @@ export function createLibraryRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const changed = typeof record.id === 'string' && await libraries.setActive(record.id)
         if (!changed) {
           fail(response, 404, 'unknown-library', '没有这个书库')
@@ -159,7 +161,7 @@ export function createLibraryRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         if (typeof record.id === 'string') await libraries.remove(record.id)
         invalidateCatalog()
         sendJson(response, 200, { ok: true, ...(await libraries.list()) })

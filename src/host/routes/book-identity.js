@@ -13,6 +13,7 @@ import { collectBookIds, repairBookIds, scanBookIds } from '../book-ids.js'
 import { renameBook } from '../book-rename.js'
 import { PREFIX } from '../contracts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -95,7 +96,7 @@ export function createBookIdentityRoutes(context) {
         }
         const body = await mutationBody(request, response, 64 * 1024)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         try {
           const library = await activeLibrary()
           const result = await renameBook({
@@ -108,7 +109,7 @@ export function createBookIdentityRoutes(context) {
             },
             dataDir: config.dataDir,
             catalog: await catalog(),
-            bookId: String(record.bookId ?? ''),
+            bookId: typeof record.bookId === 'string' ? record.bookId : '',
             title: record.title,
             dryRun: record.dryRun === true,
           })

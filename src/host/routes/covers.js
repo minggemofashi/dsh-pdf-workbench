@@ -12,6 +12,7 @@ import { join } from 'node:path'
 
 import { fail, sendBytes, sendJson, sendNotModified } from '../http.js'
 import { PREFIX } from '../contracts.js'
+import { optionalRecord } from './shared.js'
 
 /** Cover image extensions the shelf accepts, in preference order. */
 const COVER_TYPES = {
@@ -154,7 +155,7 @@ export function createCoverRoutes(context) {
         }
         const body = await mutationBody(request, response, COVER_BODY_MAX_BYTES)
         if (body === undefined) return
-        const payload = body !== null && typeof body === 'object' ? body : null
+        const payload = optionalRecord(body)
         const bookId = payload !== null && typeof payload.book === 'string' ? payload.book : ''
         if (payload === null || bookId === '' || bookId.includes('/') || bookId.includes('\\')) {
           fail(response, 400, 'invalid-cover', '缺少书名')

@@ -13,6 +13,7 @@ import { isExportName, listExports, listJobs, startExportJob } from '../exports.
 import { exportLibrary, exportPdfPack } from '../library-export.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -53,7 +54,7 @@ export function createExportPackageRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const name = typeof record.name === 'string' ? record.name : ''
         if (!isExportName(name)) {
           fail(response, 400, 'invalid-name', '不是插件的打包文件')
@@ -83,7 +84,7 @@ export function createExportPackageRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const library = await requireLibrary(response)
         if (library === null) return
         const runExport = () => exportLibrary({
@@ -121,7 +122,7 @@ export function createExportPackageRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const library = await requireLibrary(response)
         if (library === null) return
         const runExport = () => exportPdfPack({

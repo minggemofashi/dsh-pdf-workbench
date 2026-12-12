@@ -11,6 +11,7 @@ import { PREFIX } from '../contracts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { listJournalDays, readJournal, writeJournal } from '../stores/journal.js'
 import { yearStats } from '../year-stats.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -54,10 +55,10 @@ export function createJournalRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         try {
           const library = await activeLibrary()
-          sendJson(response, 200, { ok: true, ...(await writeJournal(library.libraryDir, String(record.day ?? ''), record.markdown)) })
+          sendJson(response, 200, { ok: true, ...(await writeJournal(library.libraryDir, typeof record.day === 'string' ? record.day : '', record.markdown)) })
         } catch (error) {
           fail(response, 400, 'journal-failed', String(error && error.message ? error.message : error))
         }

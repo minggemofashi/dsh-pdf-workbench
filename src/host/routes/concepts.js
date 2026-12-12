@@ -11,6 +11,7 @@
 import { PREFIX } from '../contracts.js'
 import { fail, sendJson } from '../http.js'
 import { chapterConcepts, markConcepts, sessionConcepts } from '../stores/concepts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -80,7 +81,7 @@ export function createConceptRoutes(context) {
         }
         const body = await mutationBody(request, response, 16 * 1024)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const names = Array.isArray(record.names) ? record.names : []
         if (names.length === 0) {
           fail(response, 400, 'invalid-body', '没有给概念')
@@ -90,10 +91,10 @@ export function createConceptRoutes(context) {
           const library = await activeLibrary()
           const saved = await markConcepts(
             library.libraryDir,
-            String(record.book ?? ''),
-            String(record.code ?? ''),
+            typeof record.book === 'string' ? record.book : '',
+            typeof record.code === 'string' ? record.code : '',
             names.map(name => ({ name, state: record.state })),
-            { sessionId: String(record.session ?? ''), kind: 'user' },
+            { sessionId: typeof record.session === 'string' ? record.session : '', kind: 'user' },
           )
           sendJson(response, 200, { ok: true, ...saved })
         } catch (error) {

@@ -15,7 +15,7 @@ import { PLUGIN_VERSION } from '../config.js'
 import { isExportName, startExportJob } from '../exports.js'
 import { fail, sendBytes, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
-import { backupSummary } from './shared.js'
+import { backupSummary, bodyRecord, optionalRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -37,11 +37,11 @@ export function createBackupRoutes(context) {
         // (the page showed net::ERR_UNEXPECTED instead of a readable error).
         const body = await mutationBody(request, response, 16 * 1024 * 1024)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const action = typeof record.action === 'string' ? record.action : ''
         try {
           if (action === 'create' || action === 'create-async') {
-            const source = record.include !== null && typeof record.include === 'object' ? record.include : {}
+            const source = optionalRecord(record.include) ?? {}
             const include = {
               sessions: source.sessions !== false,
               workspace: source.workspace !== false,
@@ -51,6 +51,9 @@ export function createBackupRoutes(context) {
               fonts: source.fonts === true,
               projcache: source.projcache === true,
             }
+            const settings = include.settings && record.settings !== null && typeof record.settings === 'object'
+              ? bodyRecord(record.settings)
+              : undefined
             const runCreate = async () => {
               let list = []
               if (libraries !== undefined && typeof libraries.list === 'function') {
@@ -75,7 +78,7 @@ export function createBackupRoutes(context) {
                 dataDir: config.dataDir,
                 libraries: list,
                 include,
-                settings: include.settings && record.settings !== null && typeof record.settings === 'object' ? record.settings : undefined,
+                settings,
                 pluginVersion: PLUGIN_VERSION,
                 machine: { platform: process.platform, oldHome: process.env.USERPROFILE ?? process.env.HOME ?? '' },
               })
@@ -118,12 +121,18 @@ export function createBackupRoutes(context) {
               fail(response, 400, 'invalid-path', '请选择迁移包文件')
               return
             }
-            const roots = record.libraryRoots !== null && typeof record.libraryRoots === 'object' ? record.libraryRoots : {}
+            const roots = optionalRecord(record.libraryRoots) ?? {}
+            const libraryRoots = /** @type {Record<string, string>} */ (Object.fromEntries(
+              Object.entries(roots).filter(([, value]) => typeof value === 'string' && value !== ''),
+            ))
+            const strategy = /** @type {'merge' | 'overwrite' | 'skip'} */ (
+              typeof record.strategy === 'string' ? record.strategy : 'merge'
+            )
             const report = await importBackup({
               archivePath: source,
               dataDir: config.dataDir,
-              libraryRoots: Object.fromEntries(Object.entries(roots).filter(([, value]) => typeof value === 'string' && value !== '')),
-              strategy: typeof record.strategy === 'string' ? record.strategy : 'merge',
+              libraryRoots,
+              strategy,
             })
             // An uploaded package lives in tmp/ only until its import finishes.
             if (/^import-[0-9a-f-]+\.zip$/.test(basename(source)) && source.startsWith(join(config.dataDir, 'tmp'))) {

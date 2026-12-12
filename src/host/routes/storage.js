@@ -13,6 +13,7 @@ import { listJobs } from '../exports.js'
 import { cleanTemporary, measureStorage, pruneAttachmentCache, pruneStaleJobs, pruneTranslationIdle, pruneTrash } from '../storage.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -83,7 +84,7 @@ export function createStorageRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const target = record.target === 'trash' || record.target === 'translation' || record.target === 'jobs' || record.target === 'imageCache'
           ? record.target
           : ''

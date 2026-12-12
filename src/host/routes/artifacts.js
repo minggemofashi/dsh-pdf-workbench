@@ -18,6 +18,7 @@ import { renderMarkdownHtml } from '../html-render.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
 import { traceAndRecord } from '../trace-products.js'
+import { bodyRecord } from './shared.js'
 
 /** Format of the `<stem>.html.meta.json` sidecar written beside a rendered document. */
 const HTML_META_FORMAT = 1
@@ -257,8 +258,8 @@ export function createArtifactRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const match = findChapter(await catalog(), record.book, record.code)
+        const record = bodyRecord(body)
+        const match = findChapter(await catalog(), typeof record.book === 'string' ? record.book : '', typeof record.code === 'string' ? record.code : '')
         if (match === null) {
           fail(response, 404, 'unknown-chapter', '书库里没有这一章')
           return
@@ -457,18 +458,19 @@ export function createArtifactRoutes(context) {
         }
         const body = await mutationBody(request, response)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        if (!isFileName(record.name)) {
+        const record = bodyRecord(body)
+        const name = typeof record.name === 'string' ? record.name : ''
+        if (!isFileName(name)) {
           fail(response, 400, 'bad-name', '文件名不合法')
           return
         }
         const library = await activeLibrary()
-        const match = findChapter(await catalog(), record.book, record.code)
+        const match = findChapter(await catalog(), typeof record.book === 'string' ? record.book : '', typeof record.code === 'string' ? record.code : '')
         if (match === null) {
           fail(response, 404, 'unknown-chapter', '书库里没有这一章')
           return
         }
-        const target = join(chapterArtifactDir(library, match.book.id, match.chapter.code), record.name)
+        const target = join(chapterArtifactDir(library, match.book.id, match.chapter.code), name)
         const info = await stat(target).catch(() => null)
         if (info === null || !info.isFile()) {
           fail(response, 404, 'missing-file', '文件不存在（可能已被删除）')

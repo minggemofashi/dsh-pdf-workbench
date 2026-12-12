@@ -3102,8 +3102,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化，无可见变化）。
 
+## T-20261212-76 · T1 B3-S3c：其余 14 个路由 bodyRecord 化
+
+- 用户可感知：无（合法输入不变；61 组请求体差分 smoke 的状态码/错误码全同）。
+- 入口：`src/host/routes/backup.js`（`/backup` 的 `include`/`settings`/`libraryRoots`/`strategy` 嵌套）、`library.js`（`/reorder`、`/libraries/add|active|remove`；`/shelves` 无 record 未动）、`artifacts.js`（`/trace-products`、`/artifact/reveal`）、`export-packages.js`（`/exports/delete`、`/library-export`、`/pdf-export`）；`concepts.js`、`storage.js`、`covers.js`（`payload` 用 `optionalRecord`）、`reveal.js`、`book-identity.js`、`blanks.js`、`bookmarks.js`、`import-snapshots.js`、`journal.js`、`questions.js`。统一 `bodyRecord(body)`；`String(record.bookId/code/day/session/book)` 改 `typeof`。
+- 原因：B3-S3 第三片（策略 A）。这 14 个文件的 body 访问点来自 `context.mutationBody`（`@param {object}` → any），未被 tsc 检查；record 化后全部可检查。
+- 契约：无路由/成功路径/错误码/文案/响应体变化；T1 **1,084/113 不变**（14 文件 body 错误 0；残差 5 条全非 body：artifacts `preview.reason` 联合 4 条 320/328、backup `settings` TS2353 1 条 81），routes 45；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check` 14/14；13 条目标测试全绿（migration-backup、migration-backup-p25、routes-storage 29、artifact-html、artifact-source-session、routes-notes 29、concepts、journal-find/search/toggle、book-rename、routes-shared 12、shelf-tree）；差分 smoke **61/61**（真实 `createHandler`，before=HEAD 170d0b5 快照；403/400 哨兵单响应、null/标量/嵌套 `groups`、200 成功路径与 store 入参一致）；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（32 s）。
+- 风险：仅两处 policy §5.3 允许的 cast（`libraryRoots` 过滤后 cast `Record<string,string>`；`strategy` cast 联合以保持旧行为）；`/reorder` 用 `optionalRecord(record.groups)` 保持嵌套对象语义；`/shelves` 仍把 raw body 透传给 store；未收窄 `context`（B3-4）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型与请求体窄化，无可见变化）。
+
 ## 附：本批之后仍待做
 
+- **B3 尾巴（S3d，未做）**：`chapter.js` 的 `/print-page`、`trash.js` 的 `/trash-artifact`、`attachments.js` 的 `/attachments/remove`、`ocr.js` 的 `/chapter-ocr`、`addons.js` 的 `/addons/install` 仍是 `mutationBody` + inline guard（S1/S2 当时留下的 5 个 handler）。B3-4 收窄 `context` 前需先 record 化，否则这 5 处会一次冒出 body 错误。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
