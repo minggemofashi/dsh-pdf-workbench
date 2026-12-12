@@ -175,6 +175,10 @@ import { translateEntry } from './translate.js'
       return paths
     }
 
+    // `sketchPaths` is its own cache container; initialise it once at module
+    // load so the first rough shape never reads an undefined map.
+    /** @type {SketchPathsFunction} */ (sketchPaths).cache = new Map()
+
     /**
      * One stored shape. rough.js draws the wobbly hand when it is loaded and the
      * sketch strength is above zero; otherwise the same geometry is drawn clean.

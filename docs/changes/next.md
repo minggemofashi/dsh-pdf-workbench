@@ -3248,6 +3248,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-89 · fix(ink)：初始化 sketchPaths.cache（P1，B5 发现）
+
+- 用户可感知：手绘/形状笔在 rough.js 加载成功且 roughness>0 时不再因 `sketchPaths.cache` 未定义而 TypeError（此前首次读取必崩；rough 模块加载失败时一直走 clean 线，所以可能长期未暴露）。
+- 入口：`src/client/features/ink/marks.js` 在 `sketchPaths` 函数声明后加 `/** @type {SketchPathsFunction} */ (sketchPaths).cache = new Map()`；新增 `test/ink-rough-cache.test.mjs`（7 checks：cache 存在、roughness 0/null、生成、命中、复用、不同 roughness 重算）。
+- 原因：B5 R3 的 typedef 把 `sketchPaths` 描述成 callable + `cache: Map`，但全仓从未初始化这个属性；R3 的 cast 只是注释，运行时仍是 `undefined`。
+- 契约：无 schema/接口/路由变化；`client.js` 重建 **2,179,600 B**；T1 仍 **5/2**（工具链残差）。
+- 验证：`node --check`；新测试 7/7；`client-build` 16/16；全套 **121/121**（新增 1 个测试文件）。
+- 风险：初始化发生在模块顶层函数声明之后，首次渲染前必然完成；`setRoughLib(null)` 时仍返回 null、不触碰 cache。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：修复手绘/形状笔在 rough.js 可用时首次绘制崩溃的问题。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。
