@@ -16,7 +16,7 @@ import { isExportName, listExports, listJobs, revealDirectory, revealInFileManag
 import { fail, isSameOrigin, sendBytes, sendJson } from '../http.js'
 import { listImportSnapshots, restoreImportSnapshot } from '../import-snapshots.js'
 import { exportLibrary, exportPdfPack } from '../library-export.js'
-import { cleanTemporary, measureStorage, pruneAttachmentCache, pruneStaleJobs, pruneTranslationIdle, pruneTrash, scanDuplicates } from '../storage.js'
+import { cleanTemporary, measureStorage, pruneAttachmentCache, pruneStaleJobs, pruneTranslationIdle, pruneTrash } from '../storage.js'
 import { PREFIX } from '../contracts.js'
 import { backupSummary } from './shared.js'
 
@@ -432,25 +432,6 @@ export function createStorageRoutes(context) {
         } catch (error) {
           const code = error !== null && error !== undefined && error.code !== undefined ? String(error.code) : 'snapshot-restore-failed'
           fail(response, code === 'no-targets' ? 409 : 400, code, String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // Content-duplicate report. Read-only by design: the PDFs belong to the
-      // user, so the panel only tells them which files are the same.
-    {
-      path: `${PREFIX}/duplicates`,
-      async handler(request, response, url) {
-        if (request.method !== 'GET') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
-          return
-        }
-        const library = await requireLibrary(response)
-        if (library === null) return
-        try {
-          sendJson(response, 200, { ok: true, ...(await scanDuplicates({ library })) })
-        } catch (error) {
-          fail(response, 500, 'duplicates-failed', String(error && error.message ? error.message : error))
         }
         return
       },

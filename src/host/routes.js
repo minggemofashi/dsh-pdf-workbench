@@ -29,6 +29,7 @@ import { createChapterRoutes } from './routes/chapter.js'
 import { createConceptRoutes } from './routes/concepts.js'
 import { createRouteContext, dependencyHint, runTool, toolOutput } from './routes/context.js'
 import { createCoverRoutes } from './routes/covers.js'
+import { createDuplicateRoutes } from './routes/duplicates.js'
 import { createEnvironmentRoutes } from './routes/environment.js'
 import { createExportRoutes } from './routes/exports.js'
 import { createImportRoutes } from './routes/imports.js'
@@ -63,6 +64,7 @@ export function createHandler(config, options = {}) {
   router.add(createSessionRoutes(context))
   router.add(createAddonRoutes(context))
   router.add(createStorageRoutes(context))
+  router.add(createDuplicateRoutes(context))
   router.add(createEnvironmentRoutes(context))
   router.add(createBootstrapRoutes(context))
   router.add(createCoverRoutes(context))
