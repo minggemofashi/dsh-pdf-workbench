@@ -16,7 +16,9 @@ import { h } from '../../shared/react.js'
      * @returns {void}
      */
     function forwardWheel(event) {
-      const host = event.currentTarget === null || event.currentTarget === undefined ? null : event.currentTarget.parentElement
+      const host = event.currentTarget === null || event.currentTarget === undefined
+        ? null
+        : (/** @type {HTMLElement} */ (event.currentTarget)).parentElement
       const scroller = host === null ? null : host.querySelector('.md-reader-stage')
       if (scroller === null || typeof scroller.scrollBy !== 'function') return
       scroller.scrollBy({ top: event.deltaY, left: event.deltaX })

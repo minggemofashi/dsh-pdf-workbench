@@ -174,6 +174,9 @@ import { parseSessionTitle } from './state.js'
         const summary = list.byId[id]
         if (summary === undefined) continue
         const excluded = archived.has(id) || summary.origin === 'subagent' || outsideWorkspace(summary)
+        // `parseSessionTitle` also returns the product segment; naming it here
+        // keeps the chapter Record's `artifact` readable.
+        /** @type {{ bookKey: string, code: string, mode: string | null, artifact?: string } | null} */
         const parsed = parseSessionTitle(summary.title)
         if (parsed === null) {
           // A bracket + code with no usable mode is a near miss the user should
@@ -357,6 +360,8 @@ import { parseSessionTitle } from './state.js'
         const chapter = book.chapters.find(item => item.code === code)
         if (chapter === undefined) continue
         const provenanceTitle = typeof row.title === 'string' ? row.title : ''
+        // Same shape as the title branch: the product segment the title carries.
+        /** @type {{ bookKey: string, code: string, mode: string | null, artifact?: string } | null} */
         const parsed = parseSessionTitle(provenanceTitle)
         const provenanceArtifact = parsed !== null && typeof parsed.artifact === 'string' ? parsed.artifact : ''
         let existing = null

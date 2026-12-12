@@ -131,7 +131,7 @@ import { chapterKey } from '../../shared/chapter.js'
             questionsRef.current = saved.questions
             nextRef.current = saved.next
             setQuestions(saved.questions)
-            seenQuestionRev.current = bumpQuestionRev(bookId, code, origin)
+            seenQuestionRev.current = bumpQuestionRev(bookId, code, /** @type {'reader' | 'side'} */ (origin))
           }).catch(() => {
             if (fail !== null) fail()
           })

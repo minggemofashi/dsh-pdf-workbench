@@ -19,6 +19,7 @@
       const numbers = [...cuts].map(value => Math.round(Number(value)))
       const sorted = [...new Set(numbers.filter(value => Number.isInteger(value) && value >= 1 && value < total))]
         .sort((left, right) => left - right)
+      /** @type {Array<[number, number]>} */
       const ranges = []
       let start = 1
       for (const cut of sorted) {
@@ -38,6 +39,7 @@
     function rangesByStep(count, step) {
       const total = Math.max(0, Math.round(Number(count) || 0))
       const size = Math.max(1, Math.min(5000, Math.round(Number(step) || 1)))
+      /** @type {Array<[number, number]>} */
       const ranges = []
       for (let start = 1; start <= total; start += size) {
         ranges.push([start, Math.min(total, start + size - 1)])
@@ -70,6 +72,7 @@
         .replace(/,+/gu, ',')
         .replace(/^,|,$/gu, '')
       if (normalized === '') return { ok: false, error: 'empty' }
+      /** @type {Array<[number, number]>} */
       const ranges = []
       for (const piece of normalized.split(',')) {
         const match = /^(\d+)(?:\s*-\s*(\d+))?$/u.exec(piece)

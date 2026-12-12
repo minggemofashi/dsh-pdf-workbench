@@ -142,6 +142,7 @@ import { noteTaskError, startNoteTask } from './task.js'
       const book = textOf(bookId)
       const chapter = textOf(code)
       if (book === '' || chapter === '') {
+        /** @type {Error & { code?: string }} */
         const failure = new Error('missing chapter')
         failure.code = 'missing-chapter'
         return Promise.reject(failure)

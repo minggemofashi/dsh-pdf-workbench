@@ -3201,9 +3201,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-85 · T1 B5 R2：features 12 个零散错误文件
+
+- 用户可感知：无（只改 JSDoc/类型；`client.js` 重建，运行语义不变）。
+- 入口：`settings/clock.js`（6）、`env/env.js`（5）、`blanks/sheet-file.js`（4）、`reader/overlay.js`（4）、`sessions/record.js`（4）、`split/ranges.js`（3）、`insights/messages.js`（2）、`ink/state.js`（1）、`insights/window.js`（1）、`notes/task-store.js`（1）、`questions/history.js`（1）、`reader/geometry.js`（1）；`heatmap/card.js` 在 R1 后已 0 错，未动。
+- 原因：B5 R2；这 12 个文件都是 1–6 条零散错误（null 收窄、`{object}` 太宽、参数联合不匹配），无“一处清零”杠杆，逐条按上下文处理。
+- 契约：无 props 解构/默认值/条件/h() 调用/事件处理变化；只做加法，不收窄导出签名；T1 **326/45 → 293/33**（-33；features 169→136；**app 14 不变**）；routes 目录 35 不变。
+- 验证：`node --check` 12/12；tsc 293/33；`client.js` 重建 2,178,712 B（+641），`client-build` 16/16；14 个 R2 目标测试全绿；`client-modules`/`hook-bindings`/`imports`/`panes-render` 0；全套 **120/120**（约 34 s）。
+- 风险：`sessions/record.js` 两处局部 `@type` 补了 `artifact?: string`，根因是 `sessions/state.js` 的 `parseSessionTitle` `@returns` 漏了 `artifact`（R3 补上后可删）；`questions/history.js` 在唯一调用点把 `origin` 断言成 `'reader'|'side'`（R3 更干净的做法是把 props 字段写成联合）；`reader/overlay.js` 只用了一个 `const host = (window)` 类型别名，两处读 handle，行为不变。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B1 / B2 / B3 / B4b 完成**。**B5 R1 完成**：features 14 个叶子文件 237 errors → 0，T1 **326/45**（features 409→169，app 14 不变）；`client.js` 2,178,071 B。**下一步：B5 R2**（35 文件 / 36 errors，分散小片；7 个域尾巴 + 22 个 0 错陪跑）→ **R3**（33 文件 / 135 errors，17 个高扇入聚合器最后）→ **B6**（app + `use-workbench`）；每片 `npm run build:client` + `client-build` + 全套，app 侧 14 条不得变多。
+- **B1 / B2 / B3 / B4b 完成**。**B5 R1 完成**（-240，T1 326/45）、**R2 完成**（-33，T1 **293/33**；features 136，app 14 不变）；client.js 2,178,712 B。**下一步：B5 R3**（33 文件 / 135 errors，17 个高扇入聚合器最后）→ **B6**（app + use-workbench + packages）；每片 client build + client-build + 全套，app 侧 14 条不得变多。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

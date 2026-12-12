@@ -36,7 +36,11 @@ import { ClockMessagesRow } from './messages.js'
      * @returns {{ focusMin: number, restMin: number, longRestEvery: number, longRestMin: number, alert: boolean, sound: string }} normalized settings.
      */
     function normalizeSettings(value) {
-      const source = value !== null && typeof value === 'object' ? value : {}
+      // Stored JSON is untyped; the cast names only the fields read below and
+      // leaves each one `unknown` until the checks there prove what it is.
+      const source = value !== null && typeof value === 'object'
+        ? /** @type {{ focusMin?: unknown, restMin?: unknown, longRestEvery?: unknown, longRestMin?: unknown, alert?: unknown, sound?: unknown }} */ (value)
+        : {}
       const number = (input, min, max, fallback) => (input !== null && input !== undefined
         && Number.isFinite(Number(input))
         ? Math.min(max, Math.max(min, Math.round(Number(input))))

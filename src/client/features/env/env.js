@@ -18,7 +18,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
      * First-run environment guide (A): the same two steps the settings page
      * shows, with a jump to the one place that installs them. Shown once per
      * kind of missing capability; the settings page can bring it back.
-     * @param {{ envTools: object, onClose: Function, onOpenSettings: Function }} props - environment and actions.
+     * @param {{ envTools: object, onClose: Function, onOpenSettings: Function, onNever?: Function }} props - environment and actions.
      * @returns {import('react').ReactElement} the dialog.
      */
     function EnvGuide(props) {
@@ -69,7 +69,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     /**
      * Live typesetting-engine status, shared by the settings rows and the two
      * steps so one screen probes once instead of once per component (DEC-0013).
-     * @returns {{ info: object | null, engine: string, typst: boolean, version: string, busy: boolean, note: string, error: string, install: Function, reload: Function }} the state.
+     * @returns {{ info: object | null, engine: string, typst: boolean, version: string, busy: boolean, note: string, preferenceNote: string, error: string, install: Function, setPreference: Function, reload: Function }} the state.
      */
     function useEngineStatus() {
       const [info, setInfo] = useState(null)
@@ -267,7 +267,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
      * The Python packages the bundled tools need. Two clicks used to be three
      * steps — copy a command, open a terminal, run it — so the row installs them
      * itself now; the command stays in a folded block for offline machines.
-     * @param {{ state: object }} props - the shared state from `usePipPackages`.
+     * @param {{ state: object, onInstallToolkit?: Function }} props - the shared state from `usePipPackages`.
      * @returns {import('react').ReactElement} the row.
      */
     function PipPackagesRow(props) {

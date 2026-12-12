@@ -140,7 +140,7 @@ import { h, useRef, useState } from '../../shared/react.js'
      *   read when this document's own key was never written (the bilingual
      *   column's `:right` marks, a translated page's chapter-keyed marks). Reads
      *   only: the first edit lands on the document's own key.
-     * @returns {{ historyKeyOf: Function, readList: Function, load: Function, save: Function, restore: Function, undo: Function, redo: Function, depth: Function }} the store.
+     * @returns {{ storageKey: Function, historyKeyOf: Function, readList: Function, load: Function, save: Function, restore: Function, undo: Function, redo: Function, depth: Function }} the store.
      */
     function createAnnotationStore(bookId, code, origin, documentKey, legacyKeys) {
       const document = typeof documentKey === 'string' ? documentKey.trim() : ''

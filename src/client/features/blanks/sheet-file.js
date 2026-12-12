@@ -81,9 +81,12 @@ function sheetFileText(blank, elements) {
 function sheetElementsOf(parsed) {
   if (Array.isArray(parsed)) return parsed
   if (parsed === null || typeof parsed !== 'object') return []
-  if (Array.isArray(parsed.elements)) return parsed.elements
-  if (Array.isArray(parsed.blanks)) {
-    const sheetEntry = parsed.blanks.find(blank => blank !== null && typeof blank === 'object'
+  // Two file shapes are accepted, so both keys are named here and each one
+  // stays `unknown` until the `Array.isArray` checks below prove it.
+  const source = /** @type {{ elements?: unknown, blanks?: unknown }} */ (parsed)
+  if (Array.isArray(source.elements)) return source.elements
+  if (Array.isArray(source.blanks)) {
+    const sheetEntry = source.blanks.find(blank => blank !== null && typeof blank === 'object'
       && Array.isArray(blank.elements) && blank.elements.length > 0)
     return sheetEntry === undefined ? [] : sheetEntry.elements
   }

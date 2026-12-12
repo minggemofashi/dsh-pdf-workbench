@@ -31,7 +31,10 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
     /** Load the vendored KaTeX build once, only when a page needs a formula. */
     function loadKatex() {
       if (typeof window === 'undefined') return Promise.resolve(null)
-      if (window.katex !== undefined && window.katex !== null) return Promise.resolve(window.katex)
+      // The vendored build installs its own window handle and ships no types;
+      // the loaded value stays unknown until the math renderer checks it.
+      const host = /** @type {Window & { katex?: unknown }} */ (window)
+      if (host.katex !== undefined && host.katex !== null) return Promise.resolve(host.katex)
       if (katexLoading !== null) return katexLoading
       katexLoading = new Promise(resolve => {
         // The reader's policy allows inline styles but not linked sheets — the
@@ -51,7 +54,7 @@ import { h, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
         const script = document.createElement('script')
         script.src = `${KATEX_BASE}katex.min.js`
         script.async = true
-        script.onload = () => resolve(window.katex ?? null)
+        script.onload = () => resolve(host.katex ?? null)
         script.onerror = () => resolve(null)
         document.head.appendChild(script)
       })

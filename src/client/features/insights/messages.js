@@ -68,7 +68,10 @@ import { CLOCK_MESSAGES_KEY } from '../../shared/storage-keys.js'
      * @returns {{ long: object[], rest: object[] }} normalized messages.
      */
     function normalizeClockMessages(value) {
-      const source = value !== null && typeof value === 'object' ? value : {}
+      // Stored JSON is untyped; both lists stay `unknown` until a normalizer runs.
+      const source = value !== null && typeof value === 'object'
+        ? /** @type {{ long?: unknown, rest?: unknown }} */ (value)
+        : {}
       return {
         long: normalizeEntries(source.long),
         rest: normalizeEntries(source.rest),

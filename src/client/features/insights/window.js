@@ -27,7 +27,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
      * Wrap every occurrence of the term in a highlight element.
      * @param {string} text - the snippet.
      * @param {string} term - the search term.
-     * @returns {Array<string | object>} text and `<mark>` children.
+     * @returns {Array<string | object> | string} text and `<mark>` children; the plain snippet when there is no term.
      */
     function highlightSnippet(text, term) {
       const value = String(text ?? '')
