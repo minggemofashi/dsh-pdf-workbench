@@ -35,6 +35,11 @@
       return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
     }
 
+    /**
+     * Short time for a message list: today shows the clock, older days show M/D.
+     * @param {number} timestamp - epoch milliseconds.
+     * @returns {string} `HH:MM`, `M/D`, or '' when the time is unknown.
+     */
     function formatTime(timestamp) {
       if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) return ''
       const date = new Date(timestamp)

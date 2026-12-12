@@ -10,6 +10,7 @@
 
 import { trace } from './trace.js'
 
+    /** Repaint token and the listeners waiting on it. @type {{ token: number, listeners: Set<Function> }} */
     const viewerBus = { token: 0, listeners: new Set() }
 
     /**
@@ -27,13 +28,17 @@ import { trace } from './trace.js'
      * and file revisions never travel back. The page is not published here: it
      * has a cause (a user jump or a scroll report) and goes through
      * setChapterPage / reportChapterPage below, which is the only writer.
+     * @type {Record<string, string[]>}
      */
     const VIEW_PUBLISHED = {
       reader: ['scale', 'mode', 'variant', 'docRev', 'annotRev', 'questionRev'],
       side: ['mode', 'annotRev', 'questionRev'],
     }
 
-    /** One chapter's shared view state, keyed `book:code`. */
+    /**
+     * One chapter's shared view state, keyed `book:code`.
+     * @type {Map<string, { state: object, listeners: Set<Function> }>}
+     */
     const viewLinks = new Map()
 
     /**

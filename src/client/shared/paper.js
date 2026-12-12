@@ -13,23 +13,34 @@
 import React from 'react'
 import { h } from './react.js'
 
-    // Paper inversion is display-only state. Ink components read it from this
-    // context, so every mark (reader, bilingual column, right preview) resolves
-    // the same mono ink without threading a prop through every layer. The
-    // repository's static test harnesses run the factory with a tiny React
-    // stand-in that has no createContext, so the context is created only when
-    // the host really provides one; those harnesses then simply render the
-    // non-inverted tree.
+    /**
+     * Display-only paper inversion: every ink layer reads this context, so one
+     * mono ink wins without threading a prop through every component. It is null
+     * when the host has no `createContext` (the static test harnesses' tiny React
+     * stand-in), and those harnesses then render the non-inverted tree. Typed
+     * `any` because React has no declarations in this repository, so
+     * `React.createContext` and the context value both resolve to `any`.
+     * @type {any}
+     */
     const PaperInvertContext = typeof React.createContext === 'function'
       ? React.createContext(false)
       : null
 
+    /**
+     * Whether ink currently renders as inverted paper.
+     * @returns {boolean} the shared mode, false when the host has no context.
+     */
     function usePaperInvert() {
       return PaperInvertContext !== null && typeof React.useContext === 'function'
         ? React.useContext(PaperInvertContext)
         : false
     }
 
+    /**
+     * Publish the inversion mode to every ink layer below.
+     * @param {{ value?: boolean, children?: any }} props - the mode and subtree.
+     * @returns {any} the provider element, or a fragment without a host context.
+     */
     function PaperInvertProvider(props) {
       if (PaperInvertContext === null) return h(React.Fragment, null, props.children)
       return h(PaperInvertContext.Provider, { value: props.value }, props.children)

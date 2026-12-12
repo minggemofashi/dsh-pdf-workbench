@@ -11,6 +11,9 @@ import { useEffect, useState } from './react.js'
 
     /* ---------------------------------------------------------------- copy -- */
 
+    /** One dictionary: flat key → localized string. @typedef {Record<string, string>} LocaleTable */
+
+    /** Chinese dictionary: the copy every other table mirrors. @type {LocaleTable} */
     const zh = {
       title: 'PDF 阅读',
       subtitle: '书籍、章节与阅读进度',
@@ -1480,6 +1483,7 @@ import { useEffect, useState } from './react.js'
       pageCrashHint: '这是插件内部的错误，不是你的数据问题。把下面的信息发给我就能定位。',
     }
 
+    /** English dictionary: same keys as `zh`. @type {LocaleTable} */
     const en = {
       title: 'PDF reading',
       subtitle: 'Books, chapters and reading progress',
@@ -2949,7 +2953,7 @@ import { useEffect, useState } from './react.js'
       pageCrashHint: 'This is a bug inside the plugin, not a problem with your data. Send me the text below.',
     }
 
-    /** Runtime copy, replaced per apply. */
+    /** Runtime copy, replaced per apply. @type {(key: string) => string} */
     let translate = key => key
 
     /** Locale service captured by `apply` for components that need to subscribe. */

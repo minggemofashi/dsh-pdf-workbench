@@ -5,27 +5,31 @@
  * @module dsh-pdf-workbench/client/shared/side-panel
  */
 
-    /** The right column's tab type id: its body and its title register under this key. */
+    /** The right column's tab type id: its body and its title register under this key. @type {string} */
     const SIDE_TAB_ID = 'dsh-pdf-workbench/pdf'
 
-    /** The tab kind that type opens under; one chapter is one tab. */
+    /** The tab kind that type opens under; one chapter is one tab. @type {string} */
     const SIDE_TAB_KIND = 'pdfdesk-pdf'
 
-    /** Every side-preview address starts here: `dsh-resource://pdfdesk/chapter/<book>/<code>`. */
+    /** Every side-preview address starts here: `dsh-resource://pdfdesk/chapter/<book>/<code>`. @type {string} */
     const SIDE_ADDRESS = 'dsh-resource://pdfdesk/chapter/'
 
-    /** A blank sheet gets its own side tab kind: no PDF is loaded for it. */
+    /** A blank sheet's tab type id: no PDF is loaded for it. @type {string} */
     const SIDE_BLANK_TAB_ID = 'dsh-pdf-workbench/blank'
+
+    /** A blank sheet's tab kind: its body registers under this key. @type {string} */
     const SIDE_BLANK_TAB_KIND = 'pdfdesk-blank'
+
+    /** Every blank-preview address starts here: `dsh-resource://pdfdesk/blank/`. @type {string} */
     const SIDE_BLANK_ADDRESS = 'dsh-resource://pdfdesk/blank/'
 
-    /** Whether this build has the right column and our tab type is registered in it. */
+    /** Whether this build has the right column and our tab type is registered in it. @type {boolean} */
     let sideTabsReady = false
 
-    /** The menu target family the side preview contributes to. */
+    /** The menu target family the side preview contributes to. @type {string} */
     const SIDE_MENU_KIND = 'pdfdeskSide'
 
-    /** Whether the shared context menu already holds our contribution. */
+    /** Whether the shared context menu already holds our contribution. @type {boolean} */
     let sideMenuReady = false
 
     /**
@@ -35,6 +39,7 @@
      * never overwrite each other). The menu contribution is registered once for
      * the whole kind and forwards here, so opening the menu needs no per-tab
      * wiring.
+     * @type {Map<string, Function>}
      */
     const sideMenuProviders = new Map()
 

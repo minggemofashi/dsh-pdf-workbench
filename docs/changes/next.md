@@ -3157,9 +3157,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-81 · T1 B1 收尾：client/shared 剩余导出文档
+
+- 用户可感知：无（纯注释；`client.js` 只有 stamp 变化）。
+- 入口：`format.js`（`formatTime`）、`side-panel.js`（7 个 `SIDE_*` 常量、`sideTabsReady`/`sideMenuReady`、`sideMenuProviders`）、`viewer-bus.js`（`viewerBus`/`VIEW_PUBLISHED`/`viewLinks`）、`paper.js`（`PaperInvertContext`/`usePaperInvert`/`PaperInvertProvider`）、`locale.js`（`LocaleTable` typedef，`zh`/`en`/`translate`）。
+- 原因：B1 收尾。原 B1-3 的 8 个文件 recon 后发现 7 个导出文档已完整、只有 `formatTime` 缺注释，故与 B1-4（locale + 总线/context）合并为一片；B1 至此全部收口。
+- 契约：无值/key/顺序/freeze/行为变化；T1 **1,061/107 不变**（delta 0）；`client.js` 仅改 sha256 stamp 一行（2,176,535 B）；`client-build` 16/16。
+- 验证：`node --check` 5/5；tsc delta 0；workspace-split 244、workspace-chapters 52、settings-request 6、client-modules 9；`arch`（zh/en 1466）/`check-routes`/`shelf-tree` 0；全套 **120/120**（33 s）。
+- 风险：`locale.js` 的 `zh`/`en` 标 `Record<string, string>`（已核 1,466×2 个值全为 string，tsc 会继续守住）；`paper.js` 的 context 标 `any`（仓库没有 React 类型声明，`React.createContext` 解析为 any，注释写明了 null 条件）；`side-panel`/`viewer-bus` 的对象/Map 类型是文档性的，不改变行为。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3 完成**：S1/S2/S3a–S3d + B3-4 全部落地。**B1 进行中**：B1-1（shared 23→0，T1 1,061/107）、B1-2（14 文件 JSDoc，delta 0）完成；下一步 **B1-3**（color/color-field/heat/geometry/theme/format/notices/documents 补 `@param`/`@returns`）→ B1-4（locale + side-panel/viewer-bus/paper）→ B5/B6（client 串行，每片 `npm run build:client` + `client-build`）。
+- **B3 完成**：S1/S2/S3a–S3d + B3-4。**B1 完成**：B1-1（shared 23→0，T1 1,061/107）、B1-2（14 文件 JSDoc）、B1 收尾（剩余导出文档，delta 0）；`client.js` 2,176,535 B，stamp 与源码一致。**下一步：B5**（`src/client/features` 107 文件，分 3 轮；先只读 recon 出切片）→ **B6**（app + `use-workbench`）；每片 `npm run build:client` + `client-build` + 全套。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。
