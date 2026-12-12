@@ -31,6 +31,7 @@ import { createRouteContext, dependencyHint, runTool, toolOutput } from './route
 import { createCoverRoutes } from './routes/covers.js'
 import { createDuplicateRoutes } from './routes/duplicates.js'
 import { createEnvironmentRoutes } from './routes/environment.js'
+import { createExportPackageRoutes } from './routes/export-packages.js'
 import { createExportRoutes } from './routes/exports.js'
 import { createImportSnapshotRoutes } from './routes/import-snapshots.js'
 import { createImportRoutes } from './routes/imports.js'
@@ -85,6 +86,7 @@ export function createHandler(config, options = {}) {
   router.add(createNoticeLogRoutes(context))
   router.add(createAnnotationRoutes(context))
   router.add(createExportRoutes(context))
+  router.add(createExportPackageRoutes(context))
   router.add(createTrashRoutes(context))
   router.add(createImportRoutes(context))
   router.add(createLibraryRoutes(context))
