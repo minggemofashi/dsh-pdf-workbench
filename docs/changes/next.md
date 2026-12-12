@@ -3337,6 +3337,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：英文课本章节索引现在能识别没有 `##` 标记的 `1.1 标题` 节标题；旧缓存自动重解析。
 
+## T-20261212-97 · OCR 设置文案 + 地址菜单双页号
+
+- 用户可感知：①设置 OCR 区说明「笔记功能需要可检索文本、官方 OCR 按成功页计费价格稳定、建会话/生成笔记时统一识别一次、不需要逐章手动点」；②地址跳页菜单从 `第 N 页` 变为 `第 N 页 · pM`（章节页 + 书上印刷页），取不到页码范围时退回单页号。
+- 入口：`src/client/shared/locale.js`（`settingsOcrBody`/`settingsOcrNote` zh/en 4 个值）；`src/client/features/reader/address.js`（`bookPageOf`、`AddressChip` 可选 `pages`）；`reader.js`/`side.js`/`workspace/split.js`/`app/panes/reader.js`/`sessions/create.js` 把目录章的 `pages`（如 `11-17`）传到 chip；`test/address.test.mjs` +11。
+- 原因：boss 19:0x 反馈 OCR 设置说明不足、地址菜单要同时显示章节页与书页。
+- 契约：无路由/存储键/locale 键变化（zh/en 仍 1466）；`client.js` 重建 **2,184,114 B**（2132.9 KB）；右栏旧 tab 恢复时没有 `pages` 参数则只显示章节页。
+- 验证：`build-client` 886 ms；`client-build` 16/16；`address` 73、`settings-request` 6、`reader-presence` 17、`panes-render`、`hook-bindings` 33、`workspace-split` 244、`client-modules`；arch 零 diff（`120/2/1466/1466/50/99`）；`check-routes` 32/36；`shelf-tree` 68；全套 **121/121**（33.6 s）。
+- 风险：书页从 catalog 的 `pages` 首数字推算（章页 1 ↔ 书页 start）；无目录行（整本/外来章）或解析失败只显示章节页；` · pM` 是字面而非新 locale 键，arch 计数不变。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：设置里的 OCR 说明现在解释为什么需要 OCR、官方计费与统一建立时机；跳页菜单同时显示章节页与书上印刷页。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

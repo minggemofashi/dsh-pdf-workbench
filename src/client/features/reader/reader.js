@@ -65,6 +65,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * while it is handed in it stands in for the document's stages.
      * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode,
      *   railSide?: 'left' | 'right', roughness?: number, mathMode?: boolean, wholeBook?: boolean,
+     *   chapterPages?: string,
      *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
      *   onBilingual?: Function, onEnvRequired?: Function, onExported?: Function,
      *   onTranslateConfirm?: Function, onRefit?: Function, onError?: Function }} props - the open reader and its handlers.
@@ -3038,6 +3039,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               bookId: reader.bookId,
               code: reader.code,
               page: reader.page,
+              // The catalog's printed range for this chapter (`11-17`); the
+              // menu pairs its page with the book's own page when it is known.
+              pages: props.chapterPages,
               origin: 'reader',
               // A produced PDF has its own pagination; the chapter source's
               // page numbers would name the wrong section there. Until the PDF

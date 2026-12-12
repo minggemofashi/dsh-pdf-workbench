@@ -479,10 +479,22 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         const own = sideAddress(shown.bookId, shown.code)
         const useOwn = sideTabsReady && sideTabAvailable(own)
         const address = useOwn ? own : `dsh-resource://file/session/${sessionId}/${rel}`
+        // The chapter's printed range (`11-17`) travels with the tab so the
+        // column's address menu can show the book page beside the chapter page.
+        // No catalog row means no key; the chip then keeps the chapter page.
+        const chapterRow = book !== null && book !== undefined && Array.isArray(book.chapters)
+          ? book.chapters.find(item => item !== null && typeof item === 'object'
+            && String(item.code) === String(shown.code))
+          : undefined
+        const pageRange = chapterRow === undefined || typeof chapterRow.pages !== 'string' ? '' : chapterRow.pages
         const options = useOwn
           ? {
             destination: 'sidebar',
-            params: { page: shown.page, variant: shown.variant === 'translated' ? 'translated' : '' },
+            params: {
+              page: shown.page,
+              variant: shown.variant === 'translated' ? 'translated' : '',
+              ...(pageRange === '' ? {} : { pages: pageRange }),
+            },
           }
           : { destination: 'sidebar' }
         let attempts = 0
@@ -506,7 +518,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           showNotice(format('readerInSessionFailed'))
         }
         window.setTimeout(tryOpen, 80)
-      }, [showNotice])
+      }, [book, showNotice])
 
       const createSession = useCallback(async (chapter, mode, options) => {
         if (book === null || catalog === null || creatingRef.current) return

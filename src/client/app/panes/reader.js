@@ -93,6 +93,16 @@ import { h, useRef } from '../../shared/react.js'
 
       const bookId = reader === null ? '' : reader.bookId
       const code = reader === null ? '' : reader.code
+      // The chapter's printed page range (`11-17`) lives in the catalog, not in
+      // the reader's state: the address menu reads it from here to show the
+      // book's own page beside the chapter's. A book without a row (a produced
+      // PDF's own pagination, or a whole book) simply hands in no range.
+      const chapterPages = (() => {
+        const chapters = book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : []
+        const row = chapters.find(item => item !== null && typeof item === 'object'
+          && String(item.code) === String(code))
+        return row === undefined || typeof row.pages !== 'string' ? '' : row.pages
+      })()
       // One hook for both layouts: the chapter record decides what renders, and
       // it is read even while the reader is closed so the strip can follow it.
       const chapter = useChapterLayout(bookId, code)
@@ -311,6 +321,7 @@ import { h, useRef } from '../../shared/react.js'
           doc: readerDoc.current,
           busy: creatingKey !== '',
           wholeBook: book !== null && book.whole === true,
+          chapterPages,
           fitScale,
           fitMode: readerFitMode,
           onRefit: readerFit,

@@ -17,6 +17,7 @@ import {
   AddressChip,
   addressAtPage,
   addressLabel,
+  bookPageOf,
   clearChapterSourceCache,
   readChapterSource,
   sourceMenuRows,
@@ -225,6 +226,20 @@ ok('rows without an id or a page are dropped',
   invalid.length === 1 && invalid[0].id === 's-ok', invalid)
 ok('a null source has no rows', sourceMenuRows(null).length === 0)
 
+/* ------------------------------------------------ 4b. the book page -- */
+
+ok('the range start plus the chapter page is the book page',
+  bookPageOf('11-17', 3) === 13, bookPageOf('11-17', 3))
+ok('every range dash the catalog uses reads the same start',
+  ['11-17', '11–17', '11—17', '11~17'].every(range => bookPageOf(range, 1) === 11))
+ok('the first chapter page is the range start',
+  bookPageOf('p056-104', 1) === 56, bookPageOf('p056-104', 1))
+ok('a chapter page must be a positive page',
+  bookPageOf('11-17', 0) === 0 && bookPageOf('11-17', '') === 0)
+ok('a missing or malformed range has no book page',
+  bookPageOf('', 3) === 0 && bookPageOf(null, 3) === 0 && bookPageOf('第x页', 3) === 0)
+ok('a zero start is not a page', bookPageOf('0-9', 1) === 0)
+
 /* ------------------------------------------------ 5. the source seam -- */
 
 const reader = readFileSync(new URL('../src/client/features/reader/reader.js', import.meta.url), 'utf8')
@@ -258,6 +273,16 @@ ok('the address module writes no localStorage', !address.includes('localStorage'
 ok('the address module adds no storage key', !address.includes('pdfdesk:'))
 ok('no new theme rule was needed for the chip', !theme.includes('md-address'))
 ok('the chip is exported for both mounts', typeof AddressChip === 'function')
+ok('the reader hands the chapter range to the chip',
+  reader.includes('pages: props.chapterPages'))
+ok('the right column / split pane hands the chapter range to the chip',
+  side.includes('pages: chapterPages'))
+ok('the menu page label pairs the chapter page with the book page',
+  address.includes("format('bookmarkPage', { page: row.page })")
+  && address.includes('` · p${bookPage}`'), address.slice(address.indexOf('const pageLabel')))
+ok('the menu row title carries the same two page numbers',
+  address.includes('title: `${rowLabel} · ${pageLabel}`'))
+ok('no book page is guessed without a range', bookPageOf(undefined, 3) === 0)
 
 /* -------------------------------------------------------- 6. locale -- */
 

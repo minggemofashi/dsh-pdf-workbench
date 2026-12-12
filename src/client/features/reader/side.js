@@ -115,7 +115,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      * own `doc:<file name>` key, the same key the 100% reader uses; its
      * questions and translation wait for P3's session choice (boss 2026-12-10
      * 10:0x).
-     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function, onBilingual?: Function }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, its notebook-tab opener, and the split pane's 双语 opener.
+     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function, onBilingual?: Function, pages?: string }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, its notebook-tab opener, the split pane's 双语 opener, and the document's printed page range.
      * @returns {import('react').ReactElement} the preview.
      */
     function SidePdfView(props) {
@@ -161,6 +161,12 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         : params !== null && typeof params === 'object' && params.variant === 'translated' ? 'translated' : ''
       const bookId = target === null ? '' : target.bookId
       const code = target === null ? '' : target.code
+      // The chapter's printed page range (`11-17`): a split pane hands it in
+      // with the document it shows, the right column carries it in the host
+      // tab's navigation params. Without one the menu keeps the chapter page.
+      const chapterPages = paneMode
+        ? (typeof props.pages === 'string' ? props.pages : '')
+        : (params !== null && typeof params === 'object' && typeof params.pages === 'string' ? params.pages : '')
       // The shared menu holds one live action provider per key. The right
       // column is `book:code`; a split pane is named by the workspace (its pane
       // index is part of the key), so two panes on one chapter never overwrite
@@ -2438,6 +2444,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           bookId,
           code,
           page,
+          pages: chapterPages,
           origin: 'side',
           // A produced PDF draws its own pagination; the chapter source's
           // pages name nothing there. A pane is the exception to the

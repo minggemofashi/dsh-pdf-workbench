@@ -559,6 +559,18 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
       const owner = tabChapterOf(tab)
+      // The catalog's printed range (`11-17`) for the document this pane shows,
+      // so its address menu can pair the chapter page with the book's own page.
+      // A tab owned by another book is not in this list; the chip then keeps
+      // the chapter page alone.
+      const shownChapterPages = (() => {
+        const shownBook = owner === null ? props.bookId : owner.bookId
+        const shownCode = owner === null ? props.code : owner.code
+        if (shownBook !== props.bookId || !Array.isArray(props.bookChapters)) return ''
+        const row = props.bookChapters.find(item => item !== null && typeof item === 'object'
+          && String(item.code) === String(shownCode))
+        return row === undefined || typeof row.pages !== 'string' ? '' : row.pages
+      })()
       // N6b-3: the produced HTML page and the notebook page both carry the
       // Host's fixed bridge script. Each pane is the parent of its own frame,
       // so this pane registers only the frame it is showing and hears only
@@ -770,6 +782,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // The viewer asks for its tab hook either way; a pane has no host
                 // tab, so it hands in the constant empty record.
                 useTabInfo: usePaneInfo,
+                // The document's printed range: the pane's address menu shows
+                // the book page beside the chapter page.
+                pages: shownChapterPages,
                 // The pane's ⋯ / right-click menu is registered under this key:
                 // the pane index keeps two panes on one chapter apart, so a menu
                 // action always runs against the pane it was opened in.

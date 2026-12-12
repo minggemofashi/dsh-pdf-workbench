@@ -55,6 +55,25 @@ import { setChapterPage } from './state.js'
     }
 
     /**
+     * The book's own printed page for one chapter page.
+     *
+     * The catalog's chapter range (`11-17`) starts the chapter on book page 11,
+     * so the chapter's page 3 is p13. Only a positive integer start counts: a
+     * missing or malformed range leaves the menu with the chapter page alone.
+     * @param {unknown} pages - the chapter's range from the catalog.
+     * @param {unknown} page - the chapter's page.
+     * @returns {number} the book page, or 0 when either side is unusable.
+     */
+    function bookPageOf(pages, page) {
+      const match = /(\d+)/.exec(String(pages ?? ''))
+      if (match === null) return 0
+      const start = Number(match[1])
+      const current = pageOf(page)
+      if (!Number.isInteger(start) || start < 1 || current === 0) return 0
+      return start + current - 1
+    }
+
+    /**
      * Read one chapter's derived source (sections, theorems, proofs).
      *
      * A chapter without text is a normal answer, not an error: the route
@@ -250,7 +269,7 @@ import { setChapterPage } from './state.js'
      * The read-only address chip and its menu. It renders nothing without a
      * source: a scan chapter with no text has no addresses, and a chip that
      * cannot jump must not take space.
-     * @param {{ bookId: string, code: string, page: number, origin: 'reader'|'side', enabled?: boolean, onJump?: Function }} props - the chapter, the page and the jump writer.
+     * @param {{ bookId: string, code: string, page: number, pages?: string, origin: 'reader'|'side', enabled?: boolean, onJump?: Function }} props - the chapter, the page, the chapter's printed range and the jump writer.
      * @returns {import('react').ReactElement|null} the chip, or null.
      */
     function AddressChip(props) {
@@ -260,6 +279,9 @@ import { setChapterPage } from './state.js'
       const origin = props.origin === 'side' ? 'side' : 'reader'
       const source = useChapterSource(bookId, code, props.enabled !== false)
       const page = pageOf(props.page) || 1
+      // The chapter's printed range from the catalog (`11-17`). Without one,
+      // every row keeps the chapter page only, as before.
+      const pages = typeof props.pages === 'string' ? props.pages : ''
       const rows = useMemo(() => (source === null ? [] : sourceMenuRows(source)), [source])
       const current = useMemo(() => (source === null ? null : addressAtPage(source, page)), [source, page])
       const [open, setOpen] = useState(false)
@@ -354,13 +376,17 @@ import { setChapterPage } from './state.js'
         }, rows.map(row => {
           const selected = row.id === current.id
           const rowLabel = addressLabel(source, row)
+          // The chapter page first, then the book's own page when the
+          // catalog's range makes it exact: `第 3 页 · p13`.
+          const bookPage = bookPageOf(pages, row.page)
+          const pageLabel = `${format('bookmarkPage', { page: row.page })}${bookPage === 0 ? '' : ` · p${bookPage}`}`
           return h('button', {
             key: row.id,
             type: 'button',
             role: 'menuitemradio',
             className: 'md-chat-model-option',
             'aria-checked': selected ? 'true' : 'false',
-            title: `${rowLabel} · ${format('bookmarkPage', { page: row.page })}`,
+            title: `${rowLabel} · ${pageLabel}`,
             onClick: () => jump(row),
           },
             h('span', { className: 'md-chat-model-check', 'aria-hidden': true }, selected ? '✓' : ''),
@@ -376,7 +402,7 @@ import { setChapterPage } from './state.js'
                 fontSize: '11px',
                 color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
               },
-            }, format('bookmarkPage', { page: row.page })))
+            }, pageLabel))
         })), document.body)
         : null
       return h('span', {
@@ -402,5 +428,6 @@ export {
   sourceMenuRows,
   addressAtPage,
   addressLabel,
+  bookPageOf,
   AddressChip,
 }
