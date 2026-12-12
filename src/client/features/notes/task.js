@@ -229,6 +229,47 @@ import { requestRaw } from '../../shared/api.js'
     }
 
     /**
+     * Ask the Host to stop one live task (「停止生成笔记」).
+     *
+     * The cancel is a POST on the same endpoint with `{ action: 'cancel',
+     * taskId }`; the Host answers `{ ok, task }`, ends the running turn, archives
+     * its branch and frees the chapter for the next generation. The task it
+     * returns may still read `running` — that is the truth until the turn has
+     * ended — so the caller keeps polling and leaves the live stage when a poll
+     * reports `cancelled` (see {@link noteTaskStatus}).
+     *
+     * A Host that answers 409 `not-running` means the job already ended (or
+     * this process never knew it): the caller treats that as "nothing left to
+     * stop", not as a failure of the stop itself.
+     * @param {string} taskId - the id `startNoteTask` returned.
+     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @returns {Promise<object>} the Host's task record.
+     */
+    function cancelNoteTask(taskId, options) {
+      const id = textOf(taskId)
+      if (id === '') {
+        /** @type {Error & { code?: string }} */
+        const failure = new Error('missing task id')
+        failure.code = 'missing-task-id'
+        return Promise.reject(failure)
+      }
+      const transport = noteTaskTransport(options)
+      return Promise.resolve()
+        .then(() => transport('POST', 'note-task', { action: 'cancel', taskId: id }, NOTE_TASK_TIMEOUT_MS))
+        .then(result => {
+          const payload = parsePayload(result)
+          if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {
+            throw failureOf(result, payload)
+          }
+          const task = payload.task !== null && payload.task !== undefined && typeof payload.task === 'object'
+            ? payload.task
+            : null
+          if (task === null) throw failureOf(result, payload, 'missing-task')
+          return task
+        })
+    }
+
+    /**
      * Ask the Host to render the cards accumulated so far as one self-contained
      * HTML page. The response is HTML, not the `{ ok }` JSON envelope, so this
      * goes through the raw request helper.
@@ -271,14 +312,17 @@ import { requestRaw } from '../../shared/api.js'
     /**
      * The task's state, normalized for the panel. `idle` means "no task yet";
      * an unknown non-empty state is treated as running so polling continues
-     * instead of silently stopping on a Host addition.
+     * instead of silently stopping on a Host addition. `cancelled` is the
+     * user's own stop: a terminal state, never a failure.
      * @param {object | null} task - a task record.
-     * @returns {'idle' | 'waiting' | 'running' | 'done' | 'failed'} the state.
+     * @returns {'idle' | 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'} the state.
      */
     function noteTaskStatus(task) {
       if (task === null || task === undefined || typeof task !== 'object') return 'idle'
       const state = textOf(task.state)
-      if (state === 'waiting' || state === 'running' || state === 'done' || state === 'failed') return state
+      if (state === 'waiting' || state === 'running' || state === 'done' || state === 'failed' || state === 'cancelled') {
+        return state
+      }
       return state === '' ? 'waiting' : 'running'
     }
 
@@ -289,7 +333,7 @@ import { requestRaw } from '../../shared/api.js'
      */
     function noteTaskNextDelay(task) {
       const state = noteTaskStatus(task)
-      return state === 'done' || state === 'failed' ? 0 : NOTE_POLL_MS
+      return state === 'done' || state === 'failed' || state === 'cancelled' ? 0 : NOTE_POLL_MS
     }
 
     /**
@@ -451,6 +495,7 @@ export {
   NOTE_PREVIEW_TIMEOUT_MS,
   NOTE_TASK_TIMEOUT_MS,
   clearNoteTaskFlights,
+  cancelNoteTask,
   forgetNoteTask,
   listNoteTask,
   noteLogText,

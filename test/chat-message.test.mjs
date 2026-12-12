@@ -150,7 +150,7 @@ const streamingHtml = renderToStaticMarkup(createElement(ChatBubble, {
 ok('a streaming row stays plain text (no re-typeset per chunk)',
   streamingHtml.includes('$x^2$') && streamingHtml.includes('**粗体**')
   && !streamingHtml.includes('<strong>') && !streamingHtml.includes('class="katex"'), streamingHtml)
-ok('a streaming row keeps the 生成中… note', streamingHtml.includes('生成中…'), streamingHtml)
+ok('a streaming row keeps the elapsed-seconds note', streamingHtml.includes('chatGeneratingElapsed'), streamingHtml)
 
 /* ---------------------------------------------------------- 3. Markdown -- */
 const rich = htmlOf([

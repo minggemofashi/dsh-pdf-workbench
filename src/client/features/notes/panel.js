@@ -18,6 +18,7 @@ import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import {
+  cancelNoteTask,
   forgetNoteTask,
   listNoteTask,
   noteLogText,
@@ -219,6 +220,42 @@ import { startNoteTaskFor } from './task-store.js'
     }
 
     /**
+     * 「停止生成笔记」: the one secondary button that stops a live generation.
+     *
+     * Shared by the N2c panel and the notebook tab (`view.js` imports it), so
+     * the two surfaces cannot drift. The button owns only its in-flight look —
+     * 「正在停止…」 and `disabled` — because the container owns what stopping
+     * means: it hands in `onStop` (the cancel request) and gets `onError` back
+     * when that request fails, so it can show the existing error row and keep
+     * the task state. Success is not reported here: the Host finishes the turn,
+     * a later poll reports `cancelled` and the container leaves the live stage.
+     * @param {{ onStop?: Function, onError?: Function, disabled?: boolean }} props - the request, its failure sink and the container's own disable rule.
+     * @returns {import('react').ReactElement} the button.
+     */
+    function NoteTaskStopButton(props) {
+      const [stopping, setStopping] = useState(false)
+      const asked = useRef(false)
+      const stop = () => {
+        if (asked.current || typeof props.onStop !== 'function') return
+        asked.current = true
+        setStopping(true)
+        Promise.resolve()
+          .then(() => props.onStop())
+          .catch(reason => {
+            asked.current = false
+            setStopping(false)
+            if (typeof props.onError === 'function') props.onError(reason)
+          })
+      }
+      return h(KitButton, {
+        type: 'button',
+        className: 'md-btn md-btn-small md-note-task-stop',
+        disabled: stopping || props.disabled === true,
+        onClick: stop,
+      }, stopping ? format('notesTaskStopping') : format('notesTaskStop'))
+    }
+
+    /**
      * The running panel. Mounting it starts (or joins) the chapter's task;
      * unmounting stops its poll and preview timers. The task itself keeps going
      * on the Host — the panel never owns the notebook. `zone` is set by the side
@@ -285,6 +322,14 @@ import { startNoteTaskFor } from './task-store.js'
           try {
             const next = await listNoteTask(id)
             if (cancelled) return
+            // The user stopped this job: the Host has archived the branch and
+            // freed the chapter, so the panel's reason to exist is gone. The
+            // adapter forgets the job too, or the next open would rejoin it.
+            if (noteTaskStatus(next) === 'cancelled') {
+              forgetNoteTask(bookId, code)
+              close()
+              return
+            }
             setStarting(false)
             setTask(next)
             const delay = noteTaskNextDelay(next)
@@ -385,6 +430,19 @@ import { startNoteTaskFor } from './task-store.js'
       }, [logOpen, taskId, noteTaskStatus(task)])
 
       const state = noteTaskStatus(task)
+      // The stop request and its failure. The button owns 「正在停止…」; a
+      // `not-running` refusal only means the job ended between two polls, so
+      // the panel leaves it and forgets the adapter's job instead of shouting.
+      const canStop = !starting && taskId !== '' && (state === 'waiting' || state === 'running')
+      const stop = () => cancelNoteTask(taskId)
+      const stopFailed = reason => {
+        if (reason !== null && reason !== undefined && reason.code === 'not-running') {
+          forgetNoteTask(bookId, code)
+          close()
+          return
+        }
+        setError(noteTaskError(reason))
+      }
       const cards = task !== null && Array.isArray(task.cards) ? task.cards : []
       const seconds = noteTaskElapsed(task, Date.now())
       const failure = error !== null ? error : (state === 'failed' ? noteTaskError(task.error) : null)
@@ -478,6 +536,9 @@ import { startNoteTaskFor } from './task-store.js'
           }, ...logNodes())
           : null,
         h('div', { className: 'md-settings-actions md-note-task-footer', style: FOOTER_STYLE },
+          canStop
+            ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed })
+            : null,
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
             disabled: taskId === '',
@@ -624,5 +685,6 @@ export {
   NotePreviewFrame,
   NoteTaskButton,
   NoteTaskPanel,
+  NoteTaskStopButton,
   noteTaskFailureText,
 }

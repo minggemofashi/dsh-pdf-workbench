@@ -3619,6 +3619,26 @@
 - 风险：`chatNoExercises` 暂无调用点（T-125 接线）；`client.js` 需重启 DSH 才生效。
 - 回退：单 commit `git revert`（含 client.js 与 snapshot）。
 
+## T-20261212-123 · 聊天头部 band 与工具条对齐 + 流式「奋笔疾书」计时
+
+- 用户可感知：①聊天 pane 的头部两行（标题/章节/参照产物 + 选择会话）与另一栏工具条**下沿对齐**（band 固定 93px，消息区上边线正好落在工具条底边）；②等待与流式阶段统一显示「**正在奋笔疾书，耗时 N 秒**」，秒数整轮持续跳动，直到这一轮结束才消失（不再出现「生成中…」）。
+- 入口：`src/client/features/chat/pane.js`（`CHAT_BAND_STYLE` + `chatBand` 包住 head/会话行、`BOX_STYLE` 顶部 padding 归 0、`writingStartedRef`/`writingSeconds` + 复用 1s interval、`ChatBubble` 流式文案、`chatMessagesOf` 空文本改 `''`、删除 `STREAMING_TEXT`）；`test/chat-pane/chat-chapter/chat-chrome/chat-guard/chat-message` 的 pin 同步。
+- 原因：band 比另一栏工具条矮 ~15px；流式一开始就把带秒数的等待行换成「生成中…」，用户失去进度感。
+- 契约：无路由/存储键/端点变化；locale 未改（复用 `chatGeneratingElapsed`，值已在 T-122 改成「正在奋笔疾书…」）。
+- 验证：`chat-pane` 311、`chat-chapter` 86、`chat-chrome` 60、`chat-guard` 32、`chat-message` 68 全 0；`client-modules` 9/9；全套 **129/129**。
+- 风险：窄 pane 或长标签让头部换行时 band 会长高、上边线掉到 93 以下（不裁切）；band 的 `-8px` 底边距依赖 `BOX_STYLE` 的 row gap 仍为 8。
+- 回退：单 commit `git revert`（含 client.js）。
+
+## T-20261212-124 · 生成笔记可停止并归档（「停止生成笔记」）
+
+- 用户可感知：笔记生成进行中（waiting/running）时出现「**停止生成笔记**」按钮；点击后按钮变「正在停止…」并禁用，Host 终止该轮导读会话、把它**归档**、释放单飞，界面回到可重新生成的 idle 态；已结束/未知任务返回 409 不报错，重复点击幂等。
+- 入口：`src/host/note-task.js`（新终态 `cancelled`、`cancelNoteTask`、取消信号与 await 边界抛取消、finally 归档一次、清单飞）；`src/host/routes/notes.js`（`POST /pdfdesk/note-task` body `{ action: 'cancel', taskId }` → 200 `{ ok, task }`，缺参 400，非运行 409）；`src/client/features/notes/task.js`（`cancelNoteTask` + cancelled 终态）、`panel.js`/`view.js`（`NoteTaskStopButton`）；`src/client/shared/locale.js` 新增 `notesTaskStop` / `notesTaskStopping`（zh/en **1475 → 1477**）。
+- 原因：boss 实况——生成卡片 0 字时界面只有计时，没有任何停止入口，只能等超时，用户没有安全感。
+- 契约：**无新路由/路径**（同一端点新增 action）；locale +2×2；arch 已 `--write`：`122/2/1477/1477/50/101`。取消不写失败日志、不写半截笔记（写盘是整批原子写）。
+- 验证：`note-task` **126/126**（+10）、`routes-notes` **50/50**（+3）、`note-task-client` **152**（+11）、`note-live-tab` **120**（+4）；`client-build` 16/16；arch 零 diff；全套 **129/129**；`client.js` 重建 **2,221,000 B**。
+- 风险：取消与超时竞争时先置取消者为准；归档失败会被吞（任务仍 cancelled、槽位仍释放，分支可能残留到重启）；已发起的整批 writeNotebook 撤回不了（但旧笔记不回滚）；waiting 期取消要等分支创建收尾（≤3 分钟 setup）才真正结束，期间不发 prompt。
+- 回退：单 commit `git revert`（含 snapshot 与 client.js）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

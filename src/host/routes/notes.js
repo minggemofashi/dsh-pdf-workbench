@@ -22,7 +22,7 @@ import { classifyIntent } from '../intent.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteDocument } from '../note-projection.js'
-import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
+import { cancelNoteTask, describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -298,6 +298,10 @@ export function createNoteRoutes(context) {
       // generation; GET polls its state and, with `log=1`, the raw support log.
       // A missing prefix/source/OCR answers a 409 code the client can turn into
       // the matching action; missing session/model services answer 503.
+      // POST with `{ action: 'cancel' }` is the user's 「停止」: it stops the
+      // named waiting/running task, which then settles as `cancelled` (archived
+      // and slot-free) instead of `failed`. It answers `{ ok, task }` and needs
+      // no chapter: the task id already names the job.
     {
       path: `${PREFIX}/note-task`,
       async handler(request, response, url) {
@@ -320,6 +324,23 @@ export function createNoteRoutes(context) {
         const body = await mutationBody(request, response, 64 * 1024)
         if (body === undefined) return
         const record = bodyRecord(body)
+        // 「停止」 is a verb on an existing task, not a new generation: it is
+        // answered before the kind/chapter preconditions, because the id names
+        // the job and a finished task cannot be resolved from a chapter anyway.
+        if (String(record.action ?? '') === 'cancel') {
+          const cancelId = typeof record.taskId === 'string' ? record.taskId.trim() : ''
+          if (cancelId === '') {
+            fail(response, 400, 'invalid-task', '停止生成需要 taskId')
+            return
+          }
+          const cancelled = cancelNoteTask(cancelId)
+          if (cancelled.ok !== true) {
+            fail(response, 409, 'not-running', '这个任务已经结束或不存在，不需要停止')
+            return
+          }
+          sendJson(response, 200, { ok: true, task: cancelled.task })
+          return
+        }
         const kind = record.kind === 'absorb' ? 'absorb' : (record.kind === 'generate' ? 'generate' : '')
         if (kind === '') {
           fail(response, 400, 'invalid-kind', '这个接口只支持生成本章笔记（kind:generate）或收入笔记（kind:absorb）')

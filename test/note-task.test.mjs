@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
-import { noteTaskPrompt } from '../src/host/note-task.js'
+import { cancelNoteTask, noteTaskPrompt } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
@@ -311,6 +311,9 @@ function makeHarness(options = {}) {
     pendingPuts: [],
     pendingRemoves: [],
     cancelled: false,
+    cancelCount: 0,
+    cancelOptions: null,
+    onCancel: null,
     whenIdle: () => Promise.resolve(),
     sessionId: '',
     listenerAtFollowup: false,
@@ -356,8 +359,11 @@ function makeHarness(options = {}) {
     whenIdle() {
       return state.whenIdle()
     },
-    cancel() {
+    cancel(reason) {
       state.cancelled = true
+      state.cancelCount += 1
+      state.cancelOptions = reason ?? null
+      if (typeof state.onCancel === 'function') state.onCancel()
     },
   }
   const promptService = {
@@ -1067,6 +1073,89 @@ async function readChapterNotebook(harness, code) {
   release()
   const task = await waitTask(harness, first.json.taskId, 'done')
   ok('the shared task finishes once', task.state === 'done' && harness.state.created.length === 1, harness.state.created.length)
+}
+
+/* ------------------------------------------------- stopping a task -- */
+{
+  // 「停止生成笔记」: the boss's 123-second job had no way out. A cancel ends the
+  // turn, the task settles `cancelled` (never `failed`), its branch is archived
+  // once, the chapter's slot is freed and the partial answer is never written.
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  harness.state.whenIdle = () => gate
+  // The real agent's cancel ends the turn, which is what lets the runner reach
+  // its own cancellation checks.
+  harness.state.onCancel = () => { release() }
+  const started = await startTask(harness, 'book1', 'c16')
+  await waitForTask(harness, started.json.taskId,
+    task => task.state === 'running' && harness.state.messages.length > 0)
+
+  // The route verb, through the same handler a client hits: POST
+  // `{ action: 'cancel', taskId }` answers `{ ok, task }` and needs no chapter.
+  harness.state.body = { action: 'cancel', taskId: started.json.taskId }
+  const stopped = await call(harness, harness.noteRoute, 'POST', '/pdfdesk/note-task')
+  ok('POST action:cancel answers 200 { ok, task } for a live task',
+    stopped.statusCode === 200 && stopped.json.ok === true
+    && stopped.json.task.id === started.json.taskId, stopped.json)
+  ok('the cancel reaches the live turn with kind user',
+    harness.state.cancelled === true && harness.state.cancelCount === 1
+    && harness.state.cancelOptions !== null && harness.state.cancelOptions.kind === 'user',
+    { count: harness.state.cancelCount, options: harness.state.cancelOptions })
+
+  // Idempotent: a second press (before or after the turn ends) must not reach
+  // the agent again and must not throw.
+  const repeated = cancelNoteTask(started.json.taskId)
+  ok('a repeated cancel is idempotent and calls the agent once',
+    repeated.ok === true && harness.state.cancelCount === 1, repeated)
+
+  const cancelled = await waitTask(harness, started.json.taskId, 'cancelled')
+  ok('a cancelled task settles in the cancelled terminal state, not failed',
+    cancelled.state === 'cancelled' && cancelled.error === undefined
+    && Number.isFinite(cancelled.endedAt) && cancelled.id === started.json.taskId, cancelled)
+
+  // `cancelled` is set in the catch, before the finally archives/logs and frees
+  // the slot; wait for that ending so the next assertions are deterministic.
+  const settleDeadline = Date.now() + 5000
+  while (Date.now() < settleDeadline && harness.state.archived.length === 0) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  ok('a cancel archives the task branch once with stopActivity',
+    harness.state.archived.length === 1
+    && harness.state.archived[0].archiveOptions.stopActivity === true, harness.state.archived)
+  let log = null
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    log = (await getTask(harness, started.json.taskId, true)).json.log
+    if (log !== null && log.state !== 'running') break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  ok('a cancelled task writes a cancelled log, not a failure log',
+    log !== null && log.state === 'cancelled' && log.error === null
+    && log.cards.parsed === 0 && log.cards.blocksWritten === 0, log)
+  ok('a cancelled run writes no notebook at all',
+    await readFile(notebookFile(library, 'book1', 'c16'), 'utf8').catch(() => null) === null)
+
+  // The slot is free: the next generate is a new task, not the stopped one.
+  const again = await startTask(harness, 'book1', 'c16')
+  ok('a cancelled task frees the chapter for the next generation',
+    again.statusCode === 202 && again.json.taskId !== started.json.taskId, again.json)
+  const againId = again.json.taskId
+  await waitTask(harness, againId, 'done')
+  const late = cancelNoteTask(againId)
+  ok('cancelling a finished task is not-running, without throwing',
+    late.ok === false && late.reason === 'not-running', late)
+
+  // The boss's complaint was "only the timeout ends it": a turn that never
+  // reports idle must still settle as cancelled, and quickly. c02 already has a
+  // notebook from the alias case; a stop writes nothing to it.
+  const rigid = makeHarness({ output: CARD_OUTPUT })
+  rigid.state.whenIdle = () => new Promise(() => {})
+  const rigidStarted = await startTask(rigid, 'book1', 'c02')
+  await waitForTask(rigid, rigidStarted.json.taskId, task => task.state === 'running')
+  const rigidCancel = cancelNoteTask(rigidStarted.json.taskId)
+  const rigidTask = await waitTask(rigid, rigidStarted.json.taskId, 'cancelled', 2000)
+  ok('a cancel ends a turn that never reports idle, without the 15-minute timeout',
+    rigidCancel.ok === true && rigidTask.state === 'cancelled', { cancel: rigidCancel, task: rigidTask })
 }
 
 /* ------------------------------------------------ running preview -- */

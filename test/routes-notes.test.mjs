@@ -271,6 +271,25 @@ try {
     ok('GET /pdfdesk/note-task with an unknown task is a 404 unknown-task',
       unknownTask.status === 404 && unknownTask.json?.error?.code === 'unknown-task', unknownTask.json)
 
+    // 「停止生成笔记」: the same POST gained a cancel verb. It is answered before
+    // the generate preconditions, so it needs no chapter and no model — only a
+    // taskId, and a task that is not live is `not-running`.
+    const cancelNoId = await call('POST', '/pdfdesk/note-task', { action: 'cancel' })
+    ok('POST note-task action:cancel without a taskId is a 400 invalid-task',
+      cancelNoId.status === 400 && cancelNoId.json?.error?.code === 'invalid-task', cancelNoId.json)
+
+    const cancelUnknown = await call('POST', '/pdfdesk/note-task', { action: 'cancel', taskId: 'note-missing' })
+    ok('POST note-task action:cancel for an unknown task is a 409 not-running',
+      cancelUnknown.status === 409 && cancelUnknown.json?.ok === false
+      && cancelUnknown.json?.error?.code === 'not-running', cancelUnknown.json)
+
+    const cancelChapterless = await call('POST', '/pdfdesk/note-task', {
+      action: 'cancel', taskId: 'note-missing', book: 'no-book', code: 'nope',
+    })
+    ok('action:cancel is answered before the chapter/kind preconditions',
+      cancelChapterless.status === 409 && cancelChapterless.json?.error?.code === 'not-running',
+      cancelChapterless.json)
+
     // ------------------------------------------------ empty-library reads --
     const bookIds = await call('GET', '/pdfdesk/book-ids')
     ok('GET /pdfdesk/book-ids on an empty library is a 200',

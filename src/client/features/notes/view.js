@@ -22,9 +22,10 @@ import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, registerAddressFrame } from '../workspace/address-bridge.js'
-import { noteTaskFailureText } from './panel.js'
+import { NoteTaskStopButton, noteTaskFailureText } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
+  cancelNoteTask,
   forgetNoteTask,
   listNoteTask,
   noteLogText,
@@ -472,7 +473,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * the adapter's normalized Host state; `idle` with no task to follow.
      * @param {object|null} record - the task-store record.
      * @param {object|null} task - the last polled task.
-     * @returns {'idle' | 'starting' | 'waiting' | 'running' | 'done' | 'failed'} the state.
+     * @returns {'idle' | 'starting' | 'waiting' | 'running' | 'done' | 'failed' | 'cancelled'} the state.
      */
     function noteStageStatus(record, task) {
       if (noteStageMode(record) !== 'task') return 'idle'
@@ -880,6 +881,17 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           try {
             const next = await listNoteTask(taskId)
             if (cancelled || !mounted.current) return
+            // The user's stop landed: the Host ended the turn, archived the
+            // branch and freed the chapter. The tab goes back to idle (the
+            // saved page plus an enabled 「生成本章笔记」) and forgets the job so
+            // the footer starts a new POST instead of joining the dead one.
+            if (noteTaskStatus(next) === 'cancelled') {
+              forgetNoteTask(bookId, code)
+              clearNoteTask(bookId, code)
+              setTask(null)
+              setPollFailure(null)
+              return
+            }
             setTask(next)
             const delay = noteTaskNextDelay(next)
             if (delay > 0) timer = setTimeout(() => { void poll() }, delay)
@@ -1024,6 +1036,21 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       // Regeneration is a new POST: only after the current job settled (or when
       // no task exists), never beside a running one.
       const canRestart = mode === 'saved' || status === 'done' || status === 'failed'
+      // The stop entry exists exactly while a job can still be stopped. The
+      // shared button owns 「正在停止…」; the tab owns what a failure means, and
+      // reads `not-running` as "already over" instead of a stop failure.
+      const canStop = mode === 'task' && taskId !== '' && (status === 'waiting' || status === 'running')
+      const stop = () => cancelNoteTask(taskId)
+      const stopFailed = reason => {
+        if (reason !== null && reason !== undefined && reason.code === 'not-running') {
+          forgetNoteTask(bookId, code)
+          clearNoteTask(bookId, code)
+          setTask(null)
+          setPollFailure(null)
+          return
+        }
+        setPollFailure(noteTaskError(reason))
+      }
 
       let statusText = ''
       if (mode === 'task') {
@@ -1183,6 +1210,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           }, ...logNodes())
           : null,
         h('div', { className: 'md-settings-actions md-note-stage-footer', style: STAGE_FOOTER_STYLE },
+          canStop ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed }) : null,
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-note-stage-log-toggle',
             disabled: taskId === '',

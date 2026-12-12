@@ -486,6 +486,22 @@ ok('retry forgets both the stored and adapter task before starting again',
   })(), stageText.indexOf('startNoteTaskFor(bookId, code)'))
 ok('the retry action is offered by the footer too',
   stageText.includes('md-note-stage-generate') && stageText.includes("format('noteGenerate')"), true)
+ok('the saved stage has no stop button', !savedHtml.includes('md-note-task-stop'), savedHtml.slice(-500))
+ok('the stage offers the shared stop button only while the job is live',
+  stageText.includes('const canStop = mode === \'task\'') && stageText.includes('h(NoteTaskStopButton,')
+  && stageText.includes('onStop: stop') && stageText.includes('onError: stopFailed'), true)
+ok('a poll that reports cancelled returns the tab to idle and forgets the dead job',
+  stageText.includes("noteTaskStatus(next) === 'cancelled'")
+  && stageText.includes('forgetNoteTask(bookId, code)')
+  && stageText.includes('clearNoteTask(bookId, code)'), true)
+ok('a not-running stop is treated as already over, not as a failure', (() => {
+  const start = stageText.indexOf('const stopFailed')
+  if (start < 0) return false
+  const block = stageText.slice(start, stageText.indexOf('let statusText', start))
+  const handled = block.indexOf("reason.code === 'not-running'")
+  const failed = block.indexOf('setPollFailure(noteTaskError(reason))')
+  return handled >= 0 && failed > handled
+})(), stageText.slice(stageText.indexOf('const stopFailed'), stageText.indexOf('const stopFailed') + 500))
 ok('the live stage writes no storage',
   !/localStorage|sessionStorage/u.test(viewCode), true)
 const stageKeys = [...viewText.matchAll(/format\('([^']+)'/gu)].map(match => match[1])

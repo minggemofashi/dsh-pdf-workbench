@@ -8,7 +8,7 @@
  *
  *   - the preconditions (a ready shared prefix, a usable chapter source, OCR
  *     quality on scanned chapters);
- *   - an in-memory task registry (`waiting/running/done/failed`) with
+ *   - an in-memory task registry (`waiting/running/done/failed/cancelled`) with
  *     single-flight per chapter, a run timeout and a finished-task TTL;
  *   - the progressive preview cards a polling client reads while the turn runs,
  *     plus a `progress` character/line/card count that exists even before the
@@ -24,6 +24,13 @@
  * absorb writes nothing. The branch used is still the hidden section branch:
  * reusing the reader's 导读 conversation would inject a hidden task turn into
  * it, and the N2 branch is archived by the time a card is absorbed.
+ *
+ * 「停止」 is a user cancel, not a failure: `cancelNoteTask` asks the live turn
+ * to end (the same `agent.cancel({ kind: 'user' })` the run timeout uses), the
+ * runner stops before it parses or writes, and the ending is reported as the
+ * terminal `cancelled` state. The branch is still archived and the chapter's
+ * single-flight slot still released, so the next generation starts at once;
+ * nothing of a stopped run reaches the notebook.
  *
  * The registry is process memory only: a Host restart loses every task, and the
  * client's 404 means 「重新生成」, never a half-written notebook. The notebook is
@@ -1049,6 +1056,33 @@ async function writeTaskLog(task, facts) {
 }
 
 /**
+ * The marker a cancelled run throws to leave its `try` block at the last
+ * `await` boundary it crossed.
+ *
+ * It never reaches a client: the run's catch reads `task.cancelRequested` and
+ * records `cancelled` instead of a failure, so this error exists only to stop
+ * the run before it parses a partial answer or writes anything.
+ * @returns {Error} the error.
+ */
+function cancellationError() {
+  return taskFailure('cancelled', '任务已按用户要求停止')
+}
+
+/**
+ * Stop this run at its next safe point.
+ *
+ * Checked after every `await` that could be followed by a write (branch setup,
+ * the turn itself, the notebook read), so a cancel that lands mid-generation
+ * cannot write a half notebook. A run that has already committed its one
+ * `writeNotebook` is done: that batch is complete, not partial.
+ * @param {object} task - the running task.
+ * @returns {void}
+ */
+function throwIfCancelled(task) {
+  if (task.cancelRequested === true) throw cancellationError()
+}
+
+/**
  * Run one task to completion. Every exit funnels through `finally`, so the
  * branch is archived, the log is written and the chapter's single-flight slot
  * is released even when the model, the session reader or the notebook store
@@ -1058,6 +1092,12 @@ async function writeTaskLog(task, facts) {
  */
 async function runTask(task) {
   const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  // `cancelNoteTask` resolves this to stop waiting for the turn. The live turn
+  // is asked to abort first; this is the guarantee that a cancel never depends
+  // on the agent reporting idle before the task can end.
+  const cancelSignal = { promise: null, resolve: null }
+  cancelSignal.promise = new Promise(resolve => { cancelSignal.resolve = resolve })
+  task.cancelSignal = cancelSignal
   let sessionId = ''
   let createdSessionId = ''
   let agent = null
@@ -1071,9 +1111,14 @@ async function runTask(task) {
   let archived = false
   let events = []
   try {
+    // A cancel that arrived between registration and this turn's first await
+    // must not create a branch at all; one that lands during the read below
+    // still stops before the branch is asked for.
+    throwIfCancelled(task)
     // A chat click between the preflight and the run may have forked a branch;
     // re-reading keeps this run from writing back an older branch map.
     const currentManifest = await readChapterSessions(library.libraryDir, book, code)
+    throwIfCancelled(task)
     const branch = await withTimeout(ensureBranchSession({
       agents: services.agents,
       sessionQuery: services.query,
@@ -1113,6 +1158,10 @@ async function runTask(task) {
     if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
       throw taskFailure('session-unavailable', '任务会话缺少 followup/whenIdle')
     }
+    // `cancelNoteTask` reaches the live turn through this reference, and a
+    // cancel that landed while the branch was being created stops here.
+    task.agent = agent
+    throwIfCancelled(task)
     // The reader tools resolve a session's chapter from this temporary intent.
     // A scan's map names pages, but reading them still goes through pdf_text /
     // pdf_page; without the record those tools refuse. It is removed in the
@@ -1132,6 +1181,8 @@ async function runTask(task) {
         // reports in its turn.
       }
     }
+    // A cancel during the pending write must not start the model turn.
+    throwIfCancelled(task)
     // The branch exists and answers to the agent service: from here on the
     // task is running, not waiting for its session. Zero progress is published
     // before the first token so the tab already says 「已接收 0 字 / 0 行」.
@@ -1212,9 +1263,12 @@ async function runTask(task) {
     void refreshProgress()
     poller = setInterval(() => { void refreshProgress() }, NOTE_TASK_POLL_MS)
     if (typeof poller.unref === 'function') poller.unref()
-    await withTimeout(agent.whenIdle(), NOTE_TASK_TIMEOUT_MS, () => {
+    await withTimeout(Promise.race([agent.whenIdle(), cancelSignal.promise]), NOTE_TASK_TIMEOUT_MS, () => {
       if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
     })
+    // A user cancel ends the turn like a finished one: stop before the partial
+    // answer is read, parsed or written.
+    throwIfCancelled(task)
     if (poller !== null) clearInterval(poller)
     poller = null
     await refreshProgress()
@@ -1276,20 +1330,34 @@ async function runTask(task) {
     }
     // One write per run: an all-or-nothing batch merged into whatever the
     // reader already had. The notebook store replaces the file atomically.
-    if (written > 0) await writeNotebook(library, book, code, next)
+    // A cancel that landed while the notebook was being read must not commit.
+    if (written > 0) {
+      throwIfCancelled(task)
+      await writeNotebook(library, book, code, next)
+    }
     task.endedAt = Date.now()
     task.state = 'done'
   } catch (error) {
-    task.state = 'failed'
-    task.endedAt = Date.now()
-    task.error = {
-      code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
-      message: messageOf(error),
+    // A user cancel is the task's own ending, not a failure: no error object,
+    // no failure copy on the client and no failure log entry below.
+    if (task.cancelRequested === true) {
+      task.state = 'cancelled'
+      task.error = null
+    } else {
+      task.state = 'failed'
+      task.error = {
+        code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
+        message: messageOf(error),
+      }
     }
+    task.endedAt = Date.now()
     if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
   } finally {
     // Covers success, failure, cancellation and timeout alike: a finished task
-    // must leave no listener on the agent stream.
+    // must leave no listener on the agent stream, and no live turn a later
+    // cancel could reach.
+    task.agent = null
+    task.cancelSignal = null
     if (typeof unwatchStream === 'function') {
       try {
         unwatchStream()
@@ -1339,6 +1407,9 @@ async function runTask(task) {
  */
 async function runAbsorbTask(task) {
   const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  const cancelSignal = { promise: null, resolve: null }
+  cancelSignal.promise = new Promise(resolve => { cancelSignal.resolve = resolve })
+  task.cancelSignal = cancelSignal
   let sessionId = ''
   let createdSessionId = ''
   let agent = null
@@ -1351,7 +1422,9 @@ async function runAbsorbTask(task) {
   let events = []
   let writtenBlocks = []
   try {
+    throwIfCancelled(task)
     const currentManifest = await readChapterSessions(library.libraryDir, book, code)
+    throwIfCancelled(task)
     const branch = await withTimeout(ensureBranchSession({
       agents: services.agents,
       sessionQuery: services.query,
@@ -1389,6 +1462,9 @@ async function runAbsorbTask(task) {
     if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
       throw taskFailure('session-unavailable', '任务会话缺少 followup/whenIdle')
     }
+    // The same live-turn handle a user cancel reaches, exactly like a generate.
+    task.agent = agent
+    throwIfCancelled(task)
     if (task.pending !== null && typeof task.pending.put === 'function') {
       try {
         await task.pending.put(sessionId, {
@@ -1403,6 +1479,7 @@ async function runAbsorbTask(task) {
         // fail without the intent, and the model reports that in its turn.
       }
     }
+    throwIfCancelled(task)
     task.state = 'running'
     const built = absorbTaskPrompt({
       address: task.address,
@@ -1423,9 +1500,11 @@ async function runAbsorbTask(task) {
       content: [{ type: 'text', text: built.prompt }],
       source: { kind: 'user' },
     })
-    await withTimeout(agent.whenIdle(), NOTE_TASK_TIMEOUT_MS, () => {
+    await withTimeout(Promise.race([agent.whenIdle(), cancelSignal.promise]), NOTE_TASK_TIMEOUT_MS, () => {
       if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
     })
+    // Same rule as a generation: a stopped turn writes no card.
+    throwIfCancelled(task)
     try {
       events = await readSessionEvents(services.query, sessionId)
     } catch (error) {
@@ -1482,6 +1561,7 @@ async function runAbsorbTask(task) {
         ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
         blocks: collected,
       }, now)
+      throwIfCancelled(task)
       await writeNotebook(library, book, code, next)
       written = collected.length
       writtenBlocks = collected
@@ -1490,14 +1570,23 @@ async function runAbsorbTask(task) {
     task.endedAt = Date.now()
     task.state = 'done'
   } catch (error) {
-    task.state = 'failed'
-    task.endedAt = Date.now()
-    task.error = {
-      code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
-      message: messageOf(error),
+    // A user cancel is the task's own ending, not a failure: no error object,
+    // no failure copy on the client and no failure log entry below.
+    if (task.cancelRequested === true) {
+      task.state = 'cancelled'
+      task.error = null
+    } else {
+      task.state = 'failed'
+      task.error = {
+        code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
+        message: messageOf(error),
+      }
     }
+    task.endedAt = Date.now()
     if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
   } finally {
+    task.agent = null
+    task.cancelSignal = null
     if (boundPending && task.pending !== null && typeof task.pending.remove === 'function') {
       try {
         await task.pending.remove(sessionId)
@@ -1575,6 +1664,77 @@ export function readNoteTask(taskId) {
   if (typeof taskId !== 'string' || taskId === '') return null
   const task = tasks.get(taskId)
   return task === undefined ? null : publicTask(task)
+}
+
+/**
+ * Stop one waiting/running note task at the user's request.
+ *
+ * This marks the task (`cancelRequested`) and asks the live turn to end with
+ * the same `agent.cancel({ kind: 'user' })` the run timeout uses. It also
+ * resolves the run's cancel signal, so the stop never waits for an agent that
+ * is slow to report idle — the 15-minute timeout is not the fallback for a
+ * user's 「停止」. The runner is what finishes the job: its next `await`
+ * boundary throws, its catch records the terminal `cancelled` state instead of
+ * `failed`, and its `finally` does what every ending does — archive the branch
+ * (`stopActivity: true`), write the support log (`state: 'cancelled'`, no
+ * error) and release the chapter's single-flight slot. Nothing of a stopped
+ * run is written to the notebook.
+ *
+ * The response therefore still says `waiting`/`running` when the cancel only
+ * just landed: the client shows 「正在停止…」 until a poll reports `cancelled`.
+ * That keeps a second generation from starting while the first branch is still
+ * being archived (the slot is held until the runner's finally).
+ *
+ * Idempotent: repeating the call on the same task reports the same success and
+ * never reaches the agent twice. Unknown ids and tasks that already reached
+ * `done`/`failed` are `{ ok: false, reason: 'not-running' }`, never a throw.
+ * @param {string} taskId - the id `startNoteTask` returned.
+ * @returns {{ ok: true, task: object } | { ok: false, reason: string }} the task now stopping, or why it cannot.
+ */
+export function cancelNoteTask(taskId) {
+  if (typeof taskId !== 'string' || taskId === '') return { ok: false, reason: 'not-running' }
+  const task = tasks.get(taskId)
+  if (task === undefined) return { ok: false, reason: 'not-running' }
+  if (task.state !== 'waiting' && task.state !== 'running') {
+    // A cancelled task is the idempotent repeat: the same answer, no work.
+    return task.state === 'cancelled'
+      ? { ok: true, task: publicTask(task) }
+      : { ok: false, reason: 'not-running' }
+  }
+  // Already asked to stop and still unwinding: report the same success without
+  // reaching the agent a second time.
+  if (task.cancelRequested === true) return { ok: true, task: publicTask(task) }
+  task.cancelRequested = true
+  task.cancelAt = Date.now()
+  task.error = null
+  // Stop the run's wait for the turn now. The turn is asked to abort below, and
+  // the ending's archive (`stopActivity: true`) is what makes sure it does not
+  // outlive the task; a slow or silent `whenIdle` must not become the 15-minute
+  // timeout the user was trying to escape.
+  if (task.cancelSignal !== null && task.cancelSignal !== undefined
+    && typeof task.cancelSignal.resolve === 'function') {
+    task.cancelSignal.resolve()
+  }
+  // `waiting` may not hold an agent yet (the branch is still being created):
+  // ask the registry once anyway, so a cancel during setup stops the turn the
+  // moment that agent exists instead of waiting for the setup deadline.
+  let agent = task.agent ?? null
+  if (agent === null && typeof task.sessionId === 'string' && task.sessionId !== '') {
+    try {
+      agent = typeof task.services.agents.get === 'function' ? task.services.agents.get(task.sessionId) : null
+    } catch {
+      agent = null
+    }
+  }
+  if (agent !== null && typeof agent.cancel === 'function') {
+    try {
+      agent.cancel({ kind: 'user' })
+    } catch {
+      // Best-effort, exactly like the timeout path: the runner's own checks
+      // still keep the stopped answer out of the notebook.
+    }
+  }
+  return { ok: true, task: publicTask(task) }
 }
 
 /**

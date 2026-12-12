@@ -20,8 +20,9 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { NotePreviewFrame, NoteTaskButton, NoteTaskPanel } from '../src/client/features/notes/panel.js'
+import { NotePreviewFrame, NoteTaskButton, NoteTaskPanel, NoteTaskStopButton } from '../src/client/features/notes/panel.js'
 import {
+  cancelNoteTask,
   clearNoteTaskFlights,
   forgetNoteTask,
   listNoteTask,
@@ -91,6 +92,7 @@ ok('waiting is waiting', noteTaskStatus({ state: 'waiting' }) === 'waiting')
 ok('running is running', noteTaskStatus({ state: 'running' }) === 'running')
 ok('done is done', noteTaskStatus({ state: 'done' }) === 'done')
 ok('failed is failed', noteTaskStatus({ state: 'failed' }) === 'failed')
+ok('cancelled is its own terminal state', noteTaskStatus({ state: 'cancelled' }) === 'cancelled')
 ok('an unknown Host state keeps polling as running',
   noteTaskStatus({ state: 'queued' }) === 'running')
 ok('a task with no state is waiting', noteTaskStatus({}) === 'waiting')
@@ -98,6 +100,7 @@ ok('poll delay is one second while waiting', noteTaskNextDelay({ state: 'waiting
 ok('poll delay is one second while running', noteTaskNextDelay({ state: 'running' }) === NOTE_POLL_MS)
 ok('done stops the poll', noteTaskNextDelay({ state: 'done' }) === 0)
 ok('failed stops the poll', noteTaskNextDelay({ state: 'failed' }) === 0)
+ok('cancelled stops the poll', noteTaskNextDelay({ state: 'cancelled' }) === 0)
 ok('no task yet still polls', noteTaskNextDelay(null) === NOTE_POLL_MS)
 
 /* --------------------------------------------------------- 2. error copy -- */
@@ -272,6 +275,33 @@ ok('a failed task read maps its code', await listNoteTask('t2', {
 ok('a missing task record is a failure', await listNoteTask('t3', {
   request: recorder(() => response(200, { ok: true })).request,
 }).then(() => false, reason => reason.code === 'missing-task'))
+
+/* -------------------------------------------- 9b. HTTP adapter: cancel -- */
+
+const cancelOk = recorder(() => response(200, { ok: true, task: { id: 'task 9', state: 'running' } }))
+const stoppingTask = await cancelNoteTask('task 9', { request: cancelOk.request })
+ok('a cancel returns the Host task record', stoppingTask.id === 'task 9' && stoppingTask.state === 'running')
+ok('a cancel is a POST to note-task with the verb and the id',
+  cancelOk.calls.length === 1 && cancelOk.calls[0].method === 'POST'
+  && cancelOk.calls[0].path === 'note-task'
+  && JSON.stringify(cancelOk.calls[0].body) === JSON.stringify({ action: 'cancel', taskId: 'task 9' }),
+  cancelOk.calls)
+ok('a cancel without a task id is refused',
+  await cancelNoteTask('', { request: cancelOk.request }).then(() => false, reason => reason.code === 'missing-task-id'))
+let cancelFailure = null
+try {
+  await cancelNoteTask('gone', {
+    request: recorder(() => response(409, { code: 'not-running', message: '已结束' })).request,
+  })
+} catch (reason) {
+  cancelFailure = reason
+}
+ok('a not-running cancel keeps its code and message',
+  cancelFailure !== null && cancelFailure.code === 'not-running' && cancelFailure.message === '已结束', cancelFailure)
+ok('a cancel answer without a task record is a failure',
+  await cancelNoteTask('t4', {
+    request: recorder(() => response(200, { ok: true })).request,
+  }).then(() => false, reason => reason.code === 'missing-task'))
 
 /* ------------------------------------------------- 10. HTTP adapter: preview -- */
 
@@ -504,6 +534,33 @@ ok('an open task panel renders the log button outside its scrolling body',
   && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes('查看日志'),
   panelHtml.slice(-500))
 
+/* -------------------------------------------------- 13b. the stop button -- */
+
+// 「停止生成笔记」 (2026-12-12): one shared secondary button for the panel and
+// the notebook tab. It owns 「正在停止…」 and the disable rule; the container
+// owns the request and what success/failure mean.
+const stopHtml = renderToStaticMarkup(createElement(NoteTaskStopButton, { onStop: () => {} }))
+ok('the stop button is a secondary small button with the stop copy',
+  stopHtml.includes('md-btn md-btn-small') && stopHtml.includes(zh.notesTaskStop)
+  && !stopHtml.includes('disabled'), stopHtml)
+const stopButtonStart = panelText.indexOf('function NoteTaskStopButton')
+const stopButtonText = stopButtonStart < 0
+  ? ''
+  : panelText.slice(stopButtonStart, panelText.indexOf('function NoteTaskPanel', stopButtonStart))
+ok('the stop button enters its own 正在停止… disabled state while the request runs',
+  stopButtonText.includes("format('notesTaskStopping')")
+  && stopButtonText.includes('disabled: stopping')
+  && stopButtonText.includes('props.onStop()')
+  && stopButtonText.includes('props.onError(reason)'), stopButtonText.slice(0, 900))
+ok('the task panel offers the stop button only while a job is live',
+  panelText.includes('const canStop = !starting')
+  && panelText.includes('h(NoteTaskStopButton, { onStop: stop, onError: stopFailed })')
+  && panelText.indexOf('h(NoteTaskStopButton') > panelText.indexOf('md-note-task-footer'), 'no stop in footer')
+ok('the panel closes and forgets the adapter job once the Host reports cancelled',
+  panelText.includes("noteTaskStatus(next) === 'cancelled'")
+  && panelText.includes('forgetNoteTask(bookId, code)')
+  && panelText.includes('close()'), true)
+
 /* -------------------------------------------------------- 14. locale keys -- */
 
 const NOTE_KEYS = [
@@ -512,6 +569,7 @@ const NOTE_KEYS = [
   'notePreviewTitle', 'notePreviewLoading', 'notePreviewPaused', 'notePreviewPausedSize',
   'notePreviewPausedTime', 'notePreviewPausedFailed', 'notePreviewPausedTask',
   'noteLog', 'noteLogHide', 'noteLogEmpty', 'noteLogLoading', 'noteLogFailed', 'noteLogTruncated',
+  'notesTaskStop', 'notesTaskStopping',
   'noteErrorNeedPrefix', 'noteErrorNoSource', 'noteErrorNoOcr', 'noteErrorNoText', 'noteErrorTimeout',
   'noteErrorMissing', 'noteErrorGeneric', 'noteErrorUnknown',
 ]

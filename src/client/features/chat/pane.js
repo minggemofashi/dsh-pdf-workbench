@@ -163,9 +163,6 @@ import {
       return false
     }
 
-    /** What a live row says before (or instead of) its first text delta. */
-    const STREAMING_TEXT = '生成中…'
-
     /**
      * An empty reducer result, also the initial render state.
      * @returns {{ messages: Array<object>, streaming: boolean, hasMore: boolean }} the view.
@@ -181,8 +178,8 @@ import {
      * and `replace` all render the entries currently in it. `settle-assistant`
      * is special because its durable entry may not be in `entries` yet: the
      * entry is added when present, and a live row for the same turn/step is
-     * dropped so the final message wins. Every unrecognised shape falls back to
-     * `生成中…` for the live row and keeps the durable messages.
+     * dropped so the final message wins. Every unrecognised shape still keeps
+     * a live row (an empty body plus the elapsed note) and the durable messages.
      * @param {*} eventWindow - `SessionEventWindow` (or garbage).
      * @returns {{ messages: Array<object>, streaming: boolean, hasMore: boolean }} the view.
      */
@@ -284,15 +281,14 @@ import {
 
       // One live row per attempt/turn-step, and only while no final assistant
       // message for that turn/step exists. An unparseable chunk still yields a
-      // visible `生成中…` row, never a dropped one.
+      // visible live row (empty body + elapsed note), never a dropped one.
       for (const item of live.values()) {
         if (abandonedAttempt !== '' && item.attemptId === abandonedAttempt) continue
         if (settled.has(`${item.turn}|${item.step}`)) continue
-        const text = item.text
         messages.push({
           key: item.key,
           role: 'assistant',
-          text: text.trim() === '' ? STREAMING_TEXT : text,
+          text: item.text,
           streaming: true,
         })
       }
@@ -750,12 +746,30 @@ import {
       overflow: 'hidden',
       boxSizing: 'border-box',
       gap: '8px',
-      padding: '8px 12px',
+      // boss 2026-12-12: the pane's top padding moved into the header band;
+      // the band owns the 93px line (see CHAT_BAND_STYLE) so it must start at 0.
+      padding: '0 12px 8px',
       fontSize: '13px',
       color: 'var(--pdf-text)',
       background: 'var(--pdf-surface)',
     }
     const HEAD_STYLE = { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto' }
+    // boss 2026-12-12: the chat header ends on the same 93px line as the PDF
+    // toolbar (4 + 40 + 4 + 40 + 4 + 1) and the white-paper rail. The pane is a
+    // flex column with an 8px gap, so the negative bottom margin spends that
+    // very gap: the band's bottom edge *is* the message region's top hairline.
+    // minHeight (not height) keeps two wrapped rows visible in a narrow pane
+    // instead of clipping them; at the normal split widths both rows fit.
+    const CHAT_BAND_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '8px',
+      flex: '0 0 auto',
+      boxSizing: 'border-box',
+      minHeight: '93px',
+      padding: '8px 0 4px',
+      marginBottom: '-8px',
+    }
     const TITLE_STYLE = { fontSize: '15px', fontWeight: 600, lineHeight: 1.4 }
     const BAR_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', minWidth: 0 }
     const LIST_STYLE = {
@@ -1008,15 +1022,20 @@ import {
     /**
      * One message row: avatar plus bubble. The assistant row reads left to
      * right; the user row reverses so the avatar sits on the right. A streaming
-     * row keeps the existing trailing `生成中…` note. `children` is only for the
-     * fixed prefix placeholder, which needs the custom bubble body plus the OCR
-     * progress line.
-     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, children?: any }} props - the row.
+     * row keeps a trailing elapsed-seconds note (the same copy as the pending
+     * row), so the stopwatch survives the first chunk. `children` is only for
+     * the fixed prefix placeholder, which needs the custom bubble body plus the
+     * OCR progress line.
+     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, children?: any }} props - the row.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
       const user = props.role === 'user'
-      const streaming = props.streaming === true && props.text !== STREAMING_TEXT
+      const streaming = props.streaming === true
+      const seconds = typeof props.seconds === 'number' && Number.isFinite(props.seconds)
+        ? Math.max(0, Math.floor(props.seconds))
+        : 0
+      const elapsed = format('chatGeneratingElapsed', { seconds })
       return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
         h(ChatAvatar, { role: props.role, mode: props.mode }),
         h('div', { style: user ? BUBBLE_USER_STYLE : BUBBLE_STYLE },
@@ -1030,7 +1049,10 @@ import {
               openLabel: props.openLabel,
             })
             : props.children,
-          streaming ? h('span', { style: MUTED_STYLE }, ` ${STREAMING_TEXT}`) : null))
+          streaming
+            ? h('span', { style: MUTED_STYLE },
+              `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
+            : null))
     }
 
     /**
@@ -1688,6 +1710,9 @@ import {
       const [notebook, setNotebook] = useState(null)
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [face, setFace] = useState(null)
+      // One rule for the running turn, read before the stopwatch effects so
+      // they can end on it. Kept identical to the later status/button checks.
+      const running = face !== null && face !== undefined && face.running === true
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
       const [sending, setSending] = useState(false)
@@ -1704,6 +1729,13 @@ import {
       // seconds. It is UI state only: no session event, no history, no storage.
       const [pendingSince, setPendingSince] = useState(null)
       const [pendingElapsed, setPendingElapsed] = useState(0)
+      // boss 2026-12-12: the streaming row keeps its own stopwatch after the
+      // pending row yields to it: `Date.now()` at the send, `null` once the
+      // turn stops running. `writingSeconds` is repainted by the one interval
+      // effect below (the pending row shares it). UI state only.
+      const writingStartedRef = useRef(null)
+      const writingSeenRunningRef = useRef(false)
+      const [writingSeconds, setWritingSeconds] = useState(0)
       const faceRef = useRef(null)
       const listRef = useRef(null)
       // boss 2026-12-11 08:2x: the message list is one bordered region whose
@@ -1746,6 +1778,9 @@ import {
       const clearPending = () => {
         setPendingSince(null)
         setPendingElapsed(0)
+        writingStartedRef.current = null
+        writingSeenRunningRef.current = false
+        setWritingSeconds(0)
         pendingBaseRef.current = { count: 0, key: '', streaming: false }
         pendingKeyRef.current = ''
       }
@@ -2052,23 +2087,40 @@ import {
         pendingSendRef.current = null
       }, [chatKey])
 
-      // boss 2026-12-11 11:5x: the elapsed note repaints once a second while
-      // the send waits for its first answer; clearing the row clears the timer.
+      // boss 2026-12-11 11:5x, extended 2026-12-12: one interval repaints both
+      // stopwatches — the pending row until the first answer, the streaming
+      // row's note until the turn stops. `running` restarts the effect on the
+      // turn boundary so the timer is cleared with the turn, not on the first
+      // chunk; clearing `pendingSince` (every clear path) stops it too.
       useEffect(() => {
         if (pendingSince === null) return undefined
-        const tick = () => setPendingElapsed(chatPendingSeconds(pendingSince, Date.now()))
+        const tick = () => {
+          const now = Date.now()
+          setPendingElapsed(chatPendingSeconds(pendingSince, now))
+          if (writingStartedRef.current !== null) {
+            setWritingSeconds(chatPendingSeconds(writingStartedRef.current, now))
+          }
+        }
         tick()
         const timer = setInterval(tick, 1000)
         return () => clearInterval(timer)
-      }, [pendingSince])
+      }, [pendingSince, running])
 
-      // boss 2026-12-11 11:5x: the first stream chunk or assistant message of
-      // this send replaces the temporary row. Reaching the end of the turn is
-      // deliberately not a condition; the user's own message never counts.
+      // boss 2026-12-11 11:5x, reworked 2026-12-12: the first stream/message
+      // only hides the pending row (see `pendingStarted`); the stopwatch runs
+      // to the end of the whole turn. `writingSeenRunningRef` keeps the render
+      // before `running` flips true from clearing a send that just started; a
+      // settled answer also ends it, in case a fast turn was never observed
+      // running. The user's own message never counts.
       useEffect(() => {
         if (pendingSince === null) return
-        if (chatPendingReplaced(view, pendingBaseRef.current)) clearPending()
-      }, [pendingSince, view])
+        if (running) {
+          writingSeenRunningRef.current = true
+          return
+        }
+        const settled = view.streaming !== true && chatPendingReplaced(view, pendingBaseRef.current)
+        if (writingSeenRunningRef.current || settled) clearPending()
+      }, [pendingSince, running, view])
 
       // P3 W3: a draft belongs to the chapter it was made in, so a switch never
       // overwrites the other chapter's memory. It also outlives the mount now:
@@ -2366,11 +2418,16 @@ import {
         // boss 2026-12-11 11:5x: the list ends with a stopwatch from the moment
         // the prompt is accepted until this send's first stream/message arrives.
         // The baseline is captured first so an answer from an older turn can
-        // never stand in for the new one.
+        // never stand in for the new one. boss 2026-12-12: the same instant
+        // starts the streaming row's clock, which outlives the first chunk.
+        const writingStarted = Date.now()
         pendingBaseRef.current = chatPendingBaseline(view)
         pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`
+        writingStartedRef.current = writingStarted
+        writingSeenRunningRef.current = false
+        setWritingSeconds(0)
         setPendingElapsed(0)
-        setPendingSince(Date.now())
+        setPendingSince(writingStarted)
         try {
           const result = await session.prompt([{ type: 'text', text: promptText }], 'queue')
           if (!mounted.current) return
@@ -2432,7 +2489,6 @@ import {
         }
       }
 
-      const running = face !== null && face !== undefined && face.running === true
       // C3: the status line's numbers. The hook is unconditional (empty ids are
       // handled inside it) and polls only while this turn is running.
       const chatStatus = useChatContext(effectiveId, running)
@@ -2517,6 +2573,11 @@ import {
         rows.length === 0
           ? h('span', { style: MUTED_STYLE }, format('chatNoSessions', { mode: format(slotSpec.labelKey) }))
           : null)
+
+      // boss 2026-12-12: head + switcher are one band whose bottom edge lands on
+      // the other pane's 93px toolbar line (CHAT_BAND_STYLE). The rows keep
+      // their own DOM; only the wrapper is new.
+      const chatBand = h('div', { className: 'md-chat-band', style: CHAT_BAND_STYLE }, head, sessionSwitcher)
 
       // C3: one status line: this turn's steps and rate, the session's token
       // total and cache share, and the context ring. The old title/运行中 row is
@@ -2735,6 +2796,7 @@ import {
                 mode: activeSlot,
                 text: message.text,
                 streaming: message.streaming,
+                seconds: writingSeconds,
                 katex,
                 products,
                 onOpenFile: openChatProduct,
@@ -2948,8 +3010,7 @@ import {
       })
 
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
-        head,
-        sessionSwitcher,
+        chatBand,
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
         shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
         agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),

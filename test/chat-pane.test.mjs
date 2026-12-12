@@ -213,7 +213,7 @@ const unknownChunk = chatMessages(windowOf([
   liveEvent('', 2, 1, 'attempt-2', { type: 'tool-call-delta', index: 0, id: 'c1', argumentsDelta: '{}' }),
 ], { kind: 'mystery', entries: [] }))
 ok('an unknown change kind still keeps the final message', unknownChunk.messages.some(item => item.text === '第一答' && item.streaming === false), unknownChunk.messages)
-ok('an unrecognised chunk falls back to 生成中…', unknownChunk.messages.some(item => item.text === '生成中…' && item.streaming === true), unknownChunk.messages)
+ok('an unrecognised chunk still keeps a live row', unknownChunk.messages.some(item => item.text === '' && item.streaming === true), unknownChunk.messages)
 
 const blockEnd = chatMessages(windowOf([
   liveEvent('', 1, 1, 'attempt-1', { type: 'block-end', index: 0, block: { type: 'text', text: '完整文本' } }),
@@ -505,8 +505,8 @@ ok('the empty state reuses sideSessionsEmpty',
 /* ---------------------------- pending generating row (boss 11:5x) -- */
 // boss 2026-12-11 11:5x: after a send the list ends with a temporary
 // assistant row counting the elapsed seconds. Only a new assistant row or the
-// first live stream of this send replaces it; the user's own message never
-// does, and the end of the whole turn is not the trigger.
+// first live stream of this send replaces it (the streaming row carries the
+// same seconds copy); the user's own message never does.
 const pendingUserOnly = {
   messages: [{ key: 'msg:1', role: 'user', text: '问', streaming: false }],
   streaming: false,
@@ -523,7 +523,7 @@ const pendingAssistant = {
 const pendingLive = {
   messages: [
     ...pendingUserOnly.messages,
-    { key: 'live:1', role: 'assistant', text: '生成中…', streaming: true },
+    { key: 'live:1', role: 'assistant', text: '', streaming: true },
   ],
   streaming: true,
   hasMore: false,
@@ -843,13 +843,15 @@ const sendBlock = paneText.slice(
 )
 const stopBlock = paneText.slice(
   paneText.indexOf('/** Stop the retained session'),
-  paneText.indexOf('const running = face !== null'),
+  paneText.indexOf('// C3: the status line'),
 )
 ok('a send records its baseline, conversation key and stopwatch before prompting',
   sendBlock.indexOf('pendingBaseRef.current = chatPendingBaseline(view)') >= 0
   && sendBlock.includes('pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`')
-  && sendBlock.indexOf('setPendingSince(Date.now())') > sendBlock.indexOf('pendingBaseRef.current')
-  && sendBlock.indexOf('setPendingSince(Date.now())') < sendBlock.indexOf('await session.prompt'))
+  && /const writingStarted = Date\.now\(\)/u.test(sendBlock)
+  && sendBlock.indexOf('setPendingSince(writingStarted)') > sendBlock.indexOf('pendingBaseRef.current')
+  && sendBlock.indexOf('setPendingSince(writingStarted)') < sendBlock.indexOf('await session.prompt')
+  && sendBlock.indexOf('writingStartedRef.current = writingStarted') < sendBlock.indexOf('await session.prompt'))
 ok('a failed or thrown prompt clears the pending row',
   /if \(result === null[\s\S]{0,260}clearPending\(\)/u.test(sendBlock)
   && /catch \(reason\) \{\s*clearPending\(\)/u.test(sendBlock))
@@ -857,12 +859,22 @@ ok('stopping a run clears the pending row before it cancels',
   /setSendError\(''\)[\s\S]{0,80}clearPending\(\)[\s\S]{0,120}await session\.cancel\(\)/u.test(stopBlock))
 ok('a slot, chapter or session switch clears the pending row',
   /useEffect\(\(\) => \{\s*clearPending\(\)\s*\}, \[chatKey, activeSlot, effectiveId\]\)/u.test(paneText))
-ok('the pending row repaints once a second and stops its interval',
-  /const tick = \(\) => setPendingElapsed\(chatPendingSeconds\(pendingSince, Date\.now\(\)\)\)/u.test(paneText)
+ok('one interval repaints both stopwatches and stops with the turn',
+  /const tick = \(\) => \{/u.test(paneText)
+  && /setPendingElapsed\(chatPendingSeconds\(pendingSince, now\)\)/u.test(paneText)
+  && /setWritingSeconds\(chatPendingSeconds\(writingStartedRef\.current, now\)\)/u.test(paneText)
   && /const timer = setInterval\(tick, 1000\)/u.test(paneText)
-  && /return \(\) => clearInterval\(timer\)/u.test(paneText))
-ok('the first stream/message of the send clears the pending row, not the whole turn',
-  /if \(pendingSince === null\) return\s*if \(chatPendingReplaced\(view, pendingBaseRef\.current\)\) clearPending\(\)/u.test(paneText))
+  && /return \(\) => clearInterval\(timer\)/u.test(paneText)
+  && /\}, \[pendingSince, running\]\)/u.test(paneText))
+ok('the first stream/message no longer clears the stopwatch; the turn end does',
+  !/if \(chatPendingReplaced\(view, pendingBaseRef\.current\)\) clearPending\(\)/u.test(paneText)
+  && /if \(running\) \{\s*writingSeenRunningRef\.current = true\s*return\s*\}/u.test(paneText)
+  && /const settled = view\.streaming !== true && chatPendingReplaced\(view, pendingBaseRef\.current\)/u.test(paneText)
+  && /if \(writingSeenRunningRef\.current \|\| settled\) clearPending\(\)/u.test(paneText))
+ok('the streaming bubble gets the turn stopwatch and the locale copy',
+  /streaming: message\.streaming,\s*seconds: writingSeconds,/u.test(paneText)
+  && /format\('chatGeneratingElapsed', \{ seconds \}\)/u.test(paneText)
+  && !paneText.includes('STREAMING_TEXT'))
 ok('a pending row only shows in the conversation it was started in, until the answer starts',
   paneText.includes('const pendingVisible = pendingSince !== null && !pendingStarted')
   && paneText.includes('&& pendingKeyRef.current === pendingConversation')
@@ -888,8 +900,9 @@ ok('the pane imports the C3 status bar and its data hook',
 ok('the pane imports the C4 session tree and panel',
   /import \{ bookSessionGroups \} from \u0027\.\/session-groups\.js\u0027/u.test(paneText)
   && /import \{ ChatSessionPanel \} from \u0027\.\/session-panel\.js\u0027/u.test(paneText))
-ok('the status hook runs unconditionally right after the running flag',
-  /const running = face !== null[\s\S]{0,400}const chatStatus = useChatContext\(effectiveId, running\)/u.test(paneText))
+ok('the status hook runs unconditionally after the running flag is derived',
+  (paneText.match(/const running = face !== null/gu) ?? []).length === 1
+  && paneText.indexOf('const running = face') < paneText.indexOf('const chatStatus = useChatContext(effectiveId, running)'))
 ok('the status bar replaces the old title/running row',
   /h\(ChatStatusBar, \{\s*data: chatStatus,\s*running,\s*labels: \{/u.test(paneText)
   && !/statusRunning/u.test(paneText) && !/statusTitle/u.test(paneText))
@@ -1211,10 +1224,10 @@ if (renderToStaticMarkup !== null) {
       userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:50%')
       && userRow.includes('max-width:78%') && userRow.includes('你好')
       && /<span aria-hidden="true" title="chatRoleUser"[^>]*><\/span>/u.test(userRow), userRow)
-    ok('the assistant bubble is a bordered surface bubble with the streaming note',
+    ok('the assistant bubble is a bordered surface bubble with the streaming stopwatch',
       assistantRow.includes('background:var(--pdf-surface)')
       && assistantRow.includes('border:1px solid var(--pdf-border)')
-      && assistantRow.includes('答案') && assistantRow.includes('生成中…'), assistantRow)
+      && assistantRow.includes('答案') && assistantRow.includes(format('chatGeneratingElapsed', { seconds: 0 })), assistantRow)
   } finally {
     globalThis.window = originalWindow
   }
