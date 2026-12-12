@@ -1521,13 +1521,15 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-side .md-side-bar .md-side-section { display: flex; align-items: center; flex-wrap: wrap; box-sizing: border-box; flex: 0 0 auto; min-width: 0; max-width: 100%; gap: 4px; min-height: 40px; padding: 4px; border-radius: 8px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, transparent); }
 .md-side .md-side-bar .md-side-section::before { content: attr(data-label); flex: 0 0 auto; margin-right: 4px; font-size: 11px; line-height: 1.4; white-space: nowrap; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 /* With the toolbar hidden, the handle fades in on hover and sits in the stage's
-   top padding so it never covers the page itself. Its right offset is the quick
-   chip's fixed 28px plus the 8px gap: the chip keeps the corner. */
-.md-side-handle { position: absolute; top: 6px; right: 44px; z-index: 7; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; padding: 2px 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
+   top padding so it never covers the page itself. Both corner chips are the
+   same 32x32 box: 8px in from the edge, 32px wide, 8px apart, so the handle's
+   right offset is 8 + 32 + 8 = 48px. */
+.md-side-handle { position: absolute; top: 6px; right: 48px; z-index: 7; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; padding: 0; opacity: 0; transition: opacity .12s ease; font-size: 15px; line-height: 1; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 90%, transparent); }
 /* The one-press way back to a hidden toolbar (boss 2026-12-11): the same quiet
-   chip as the handle, at the same corner, without the menu round trip. Its
-   width is fixed so the pair's 8px gap never depends on the ⋯ glyph. */
-.md-side-quick { position: absolute; top: 6px; right: 8px; z-index: 7; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; min-width: 28px; padding: 2px 0; line-height: 1; opacity: 0; transition: opacity .12s ease; background: color-mix(in srgb, var(--pdf-surface, var(--dsw-alias-bg-layer-2)) 90%, transparent); }
+   32x32 chip as the handle, at the same corner, without the menu round trip.
+   The arrow reads as "expand" here: it is the collapse glyph turned 180deg. */
+.md-side-quick { position: absolute; top: 6px; right: 8px; z-index: 7; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; padding: 0; line-height: 1; opacity: 0; transition: opacity .12s ease; background: color-mix(in srgb, var(--pdf-surface, var(--dsw-alias-bg-layer-2)) 90%, transparent); }
+.md-side-quick svg { transform: rotate(180deg); }
 /* A split pane has no host tab strip around it, so its way back to a hidden
    toolbar is always visible instead of only on hover. */
 .md-side[data-pane='true'] .md-side-handle { opacity: 1; }
