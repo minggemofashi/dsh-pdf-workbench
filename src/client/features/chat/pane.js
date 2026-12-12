@@ -52,6 +52,7 @@ import {
   answerCardKey,
   answerCardPhaseAfter,
   answerCardRetryAction,
+  cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
   extractCard,
@@ -68,6 +69,7 @@ import {
   rememberAnswerCard,
   startAbsorbTask,
   stripCardFence,
+  turnAddressKey,
 } from './card.js'
 import { classifyChatIntent } from './intent.js'
 import {
@@ -1442,23 +1444,29 @@ import {
     }
 
     /**
-     * The compact card entry under one 答疑 answer (N7b).
+     * The compact card entry under one answer (N7b, B5).
      *
-     * The fence address is the only address source: an answer without a usable
-     * card fence shows nothing (no page-number guessing). 「生成卡片」 asks the
-     * Host to validate/rebuild the fence card; 「加载卡片」 inserts its qa block
-     * through the same `add-block` route the income row uses, and only when the
-     * chapter notebook already contains that address. It never creates a
-     * notebook and never starts the paid absorb task.
-     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the chapter and its notebook.
-     * @returns {import('react').ReactElement | null} the row, or null when there is no card address.
+     * The address comes from the answer's card fence when it has one, and
+     * otherwise from the 给简单题 turn that produced the answer: no page-number
+     * guessing, and an answer with neither source shows nothing. A fence answer
+     * stays the zero-token path (the Host validates it locally); the turn
+     * address makes 「生成卡片」 the Host's one short model call. 「加载卡片」
+     * inserts the generated card's qa block through the same `add-block` route
+     * the income row uses, and only when the chapter notebook already contains
+     * that address. It never creates a notebook and never starts the paid
+     * absorb task.
+     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook.
+     * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
     function ChatAnswerCard(props) {
       const sourceCard = props.card !== null && props.card !== undefined && typeof props.card === 'object'
         ? props.card
         : null
       const sourceQa = qaCardOf(sourceCard)
-      const address = sourceQa === null ? '' : sourceQa.address
+      const address = cardAddressOf({
+        qaAddress: sourceQa === null ? '' : sourceQa.address,
+        turnAddress: props.turnAddress,
+      })
       const text = typeof props.text === 'string' ? props.text : ''
       const bookId = typeof props.bookId === 'string' ? props.bookId : ''
       const code = typeof props.code === 'string' ? props.code : ''
@@ -1517,9 +1525,13 @@ import {
         }
       }
 
-      /** Ask the Host for the fence card; the answer text still carries the fence. */
+      /**
+       * Ask the Host for the card at this row's address. A fenced answer still
+       * carries its fence (validated locally, zero tokens); an unfenced one is
+       * the Host's one short model turn.
+       */
       const generate = async () => {
-        if (busy.current || sourceQa === null || bookId === '' || code === '') return
+        if (busy.current || address === '' || bookId === '' || code === '') return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'generate'))
@@ -1530,6 +1542,11 @@ import {
           setCard(result.card)
           setPhase(answerCardPhaseAfter('working', 'ok'))
         } catch (reason) {
+          // A short card call is never the chat's problem: log it, keep the row
+          // in its retryable error state and let the next question go through.
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:answer-card] no card for ${address}: ${errorTextOf(reason)}`)
+          }
           if (!alive.current) return
           setError(errorTextOf(reason))
           setPhase(answerCardPhaseAfter('working', 'fail'))
@@ -1917,6 +1934,12 @@ import {
       // Write signatures already sent in this mount: same chapter + address +
       // block is one notebook write, however often the answer is repainted.
       const writtenCards = useRef(new Set())
+      // B5: the address every answered 给简单题 turn asked for, keyed by
+      // chapter+slot+message (`turnAddressKey`). Such an answer may carry no
+      // `pdfdesk-card` fence at all, and the card row still has to offer
+      // 「生成卡片」 with the address that turn was started for. Client memory
+      // only: a reopened chat falls back to the fence, exactly as before.
+      const [turnAddresses, setTurnAddresses] = useState(() => new Map())
       // The event handler closes over the render it was registered in; the
       // listener effect is re-armed on a chapter switch, and this revision
       // wakes the queue effect when a click lands in an already-active slot
@@ -2100,6 +2123,19 @@ import {
         // One turn owes one write: consume the target even when the answer has
         // no usable card, so a later unrelated answer cannot inherit it.
         autoCard.current = null
+        // B5: this answer belongs to an addressed 给简单题 turn, so it knows an
+        // address even without a fence. Remember it for this message, or the
+        // row could never offer the Host's short fallback; the fence, when the
+        // answer has one, still wins inside the row.
+        if (target.address !== '') {
+          const turnKey = turnAddressKey(chatKey, chatSlotOf('exercise'), lastAnswerKey)
+          setTurnAddresses(previous => {
+            if (previous.has(turnKey)) return previous
+            const next = new Map(previous)
+            next.set(turnKey, target.address)
+            return next
+          })
+        }
         const parsed = extractCard(message.text)
         const qa = qaCardOf(parsed === null ? null : parsed.card)
         const address = qa === null ? '' : addressIdOf(qa.address)
@@ -2121,7 +2157,7 @@ import {
           writtenCards.current.delete(signature)
           warn(`the notebook write failed: ${errorTextOf(reason)}`)
         })
-      }, [view, running, sending, lastAnswerKey, refreshNotebook])
+      }, [view, running, sending, lastAnswerKey, refreshNotebook, chatKey])
 
       // C4: the session panel's context column. One bounded, one-shot read of
       // the conversation chapter's rows when the panel opens; results land in a
@@ -3088,16 +3124,21 @@ import {
           ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
           : view.messages.map(message => {
             const card = answerCards.get(String(message.key)) ?? null
-            // N7b: the QA slot's compact generate/load entry. It sits before the
-            // existing income row and is absent when this answer has no usable
-            // card fence (no address, no page-number guessing).
-            const cardRow = activeSlot === 'qa' && card !== null
+            // N7b/B5: the compact generate/load entry. It sits before the
+            // existing income row. Two ways in, no page-number guessing: a
+            // 答疑 answer with its own card fence (as before), or any slot's
+            // answer whose 给简单题 turn carried the address. A 习题 answer
+            // with only a fence keeps hiding: its card was written back by that
+            // turn already, so the row would be a second way to insert it.
+            const turnAddress = turnAddresses.get(turnAddressKey(chatKey, activeSlot, message.key)) ?? ''
+            const cardRow = (activeSlot === 'qa' && card !== null) || turnAddress !== ''
               ? h(ChatAnswerCard, {
                 key: `answer-card:${answerCardKey(effectiveId, message.key)}`,
                 conversationId: effectiveId,
                 messageKey: String(message.key),
                 text: message.text,
                 card,
+                turnAddress,
                 notebook,
                 bookId: chatChapter.bookId,
                 code: chatChapter.code,

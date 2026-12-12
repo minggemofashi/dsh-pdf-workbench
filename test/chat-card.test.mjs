@@ -18,7 +18,9 @@
  *   7. the pane wiring (fence stripped, row mounted, no storage);
  *   8. SSR: the fence never reaches the bubble and the row's visibility rules;
  *   9. N7b: the compact generate/load row, its client-memory key and the
- *      answer-card transport (no DOM).
+ *      answer-card transport (no DOM);
+ *  10. B5: the address of an answered 给简单题 turn stands in for a missing
+ *      fence (fence first, turn address second, no address hides the row).
  *
  * Exit: 0 = all checks pass, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/chat-card
@@ -37,6 +39,7 @@ import {
   answerCardPhaseAfter,
   answerCardRetryAction,
   answerCardState,
+  cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
   extractCard,
@@ -54,6 +57,7 @@ import {
   rememberAnswerCard,
   startAbsorbTask,
   stripCardFence,
+  turnAddressKey,
 } from '../src/client/features/chat/card.js'
 import { ChatAnswerCard, ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
 import { en, zh } from '../src/client/shared/locale.js'
@@ -257,6 +261,33 @@ ok('the error button offers 重试 and carries the Host message',
   errorButton.label === '重试' && errorButton.disabled === false
   && errorButton.title === '模型调用失败', errorButton)
 ok('a hidden answer has no button', answerCardButton({ address: '' }) === null)
+
+/* ------------------------------------------------------- turn address -- */
+ok('the fence address wins over the turn address',
+  cardAddressOf({ qaAddress: 's-1.1', turnAddress: 's-2.2' }) === 's-1.1',
+  cardAddressOf({ qaAddress: 's-1.1', turnAddress: 's-2.2' }))
+ok('without a fence the turn address is the address',
+  cardAddressOf({ qaAddress: '', turnAddress: 's-2.2' }) === 's-2.2',
+  cardAddressOf({ qaAddress: '', turnAddress: 's-2.2' }))
+ok('neither source means no address',
+  cardAddressOf({}) === '' && cardAddressOf({ qaAddress: '', turnAddress: '' }) === ''
+  && cardAddressOf(null) === '' && cardAddressOf('x') === '', cardAddressOf({}))
+ok('both sources are trimmed and non-strings are refused',
+  cardAddressOf({ turnAddress: ' s-2.2 ' }) === 's-2.2'
+  && cardAddressOf({ qaAddress: '  ', turnAddress: 7 }) === '', cardAddressOf({ qaAddress: '  ', turnAddress: 7 }))
+ok('a no-fence answer with a turn address still offers generate',
+  answerCardState({ address: cardAddressOf({ turnAddress: 's-2.2' }), card: null }) === 'generate')
+ok('a no-fence answer without a turn address stays hidden',
+  answerCardState({ address: cardAddressOf({ card: null }), card: null }) === 'hidden')
+const turnButton = answerCardButton({ address: cardAddressOf({ turnAddress: 's-2.2' }) })
+ok('the turn-address button is the same clickable 生成卡片',
+  turnButton.label === '生成卡片' && turnButton.disabled === false, turnButton)
+ok('the map key names the chapter, the slot and the message',
+  turnAddressKey('book-1|c01', 'exercise', 'msg:5') === 'book-1|c01|exercise|msg:5',
+  turnAddressKey('book-1|c01', 'exercise', 'msg:5'))
+ok('two slots never share a turn address',
+  turnAddressKey('book-1|c01', 'qa', 'msg:5') !== turnAddressKey('book-1|c01', 'exercise', 'msg:5'))
+ok('a garbage key keeps the agreed shape', turnAddressKey(null, null, undefined) === '||')
 
 const MEMORY_KEY = 'memory-test|msg:1'
 const remembered = rememberAnswerCard(MEMORY_KEY, CARD, 'fence')
@@ -496,8 +527,12 @@ ok('a done row is disabled and an error row offers retry',
 ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))
 ok('the pane does not open or create a native session',
   !/openHostSession\s*\(/u.test(paneText) && !/createSessionId|ensureSharedBranch|writeSessionRecord/u.test(paneText))
-ok('the card row is QA-only and needs a parsed fence card',
-  /activeSlot === 'qa' && card !== null/u.test(paneText))
+ok('the card row is a 答疑 fence or any slot\'s answered turn',
+  /\(activeSlot === 'qa' && card !== null\) \|\| turnAddress !== ''/u.test(paneText)
+  && /turnAddresses\.get\(turnAddressKey\(chatKey, activeSlot, message\.key\)\)/u.test(paneText))
+ok('a 习题 answer with only a fence keeps the row hidden',
+  !/const cardRow = card !== null \|\| turnAddress !== ''/u.test(paneText)
+  && /const cardRow = \(activeSlot === 'qa' && card !== null\) \|\| turnAddress !== ''/u.test(paneText))
 ok('the card row is mounted before the income row',
   /\n\s+cardRow,\s*\n\s+card === null \|\| notebook === null/u.test(paneText)
   && paneText.indexOf('cardRow,') < paneText.indexOf('h(ChatIncome'))
@@ -505,6 +540,17 @@ ok('the card row receives the stable message key and the chapter',
   /h\(ChatAnswerCard, \{[\s\S]{0,260}conversationId: effectiveId,[\s\S]{0,80}messageKey: String\(message\.key\),[\s\S]{0,80}text: message\.text,[\s\S]{0,80}card,[\s\S]{0,80}notebook,[\s\S]{0,80}bookId: chatChapter\.bookId,[\s\S]{0,80}code: chatChapter\.code,/u.test(paneText))
 ok('the card row never starts the paid absorb task',
   !/h\(ChatAnswerCard,[\s\S]{0,700}startAbsorbTask/u.test(paneText))
+ok('the row takes the turn address only when the fence has none',
+  /cardAddressOf\(\{[\s\S]{0,140}qaAddress: sourceQa === null \? '' : sourceQa\.address,[\s\S]{0,80}turnAddress: props\.turnAddress,/u.test(paneText))
+ok('the generate guard needs an address, not a fence card',
+  /const generate = async \(\) => \{[\s\S]{0,200}if \(busy\.current \|\| address === '' \|\| bookId === '' \|\| code === ''\) return/u.test(paneText)
+  && !/const generate = async \(\) => \{[\s\S]{0,200}sourceQa === null/u.test(paneText))
+ok('a failed generate only logs a warning and stays retryable',
+  /\[pdfdesk:answer-card\][\s\S]{0,160}setPhase\(answerCardPhaseAfter\('working', 'fail'\)\)/u.test(paneText))
+ok('the answered turn is remembered by chapter, slot and message',
+  /turnAddressKey\(chatKey, chatSlotOf\('exercise'\), lastAnswerKey\)/u.test(paneText))
+ok('the turn address is client memory only',
+  !/localStorage[\s\S]{0,80}turnAddress/iu.test(paneText) && /const \[turnAddresses, setTurnAddresses\] = useState/u.test(paneText))
 
 /* ------------------------------------------------------------------ SSR -- */
 let renderToStaticMarkup = null
@@ -588,6 +634,34 @@ if (renderToStaticMarkup !== null) {
     code: 'c01',
   }))
   ok('an answer without a fence renders no card row', noFenceRow === '', noFenceRow)
+
+  const turnRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:5',
+    text: '只有答案。',
+    card: null,
+    turnAddress: 's-2.2',
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a no-fence answer with a turn address offers 生成卡片',
+    turnRow.includes('data-card="generate"') && turnRow.includes('生成卡片')
+    && !/<button[^>]*disabled=""[^>]*生成卡片/u.test(turnRow), turnRow)
+
+  rememberAnswerCard('ssr|msg:6', CARD, 'fence')
+  const fenceWinsRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:6',
+    text: FENCE,
+    card: CARD,
+    turnAddress: 's-9.9',
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('the fence address wins over a turn address in the row',
+    fenceWinsRow.includes('data-card="load"') && !fenceWinsRow.includes('本章笔记还没有这个地址'), fenceWinsRow)
 
   rememberAnswerCard('ssr|msg:2', CARD, 'fence')
   const loadRow = renderToStaticMarkup(createElement(ChatAnswerCard, {

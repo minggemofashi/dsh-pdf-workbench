@@ -321,6 +321,39 @@ import { request, requestRaw } from '../../shared/api.js'
     }
 
     /**
+     * The address one answer row works on.
+     *
+     * The fence wins whenever it has an address: the Host validates a fence
+     * locally (`source: 'fence'`, zero tokens), so an answer that already
+     * carries a card must never be re-generated through the model. Only an
+     * answer without a fence falls back to the address of the 给简单题 turn it
+     * came from — the one way this plugin knows an address without a card — and
+     * an answer with neither source keeps its row hidden.
+     * @param {{ qaAddress?: unknown, turnAddress?: unknown }} input - the fence address and the turn address.
+     * @returns {string} the address, or '' when neither source has one.
+     */
+    function cardAddressOf(input) {
+      const record = isRecord(input) ? input : {}
+      const fence = textOf(record.qaAddress)
+      return fence !== '' ? fence : textOf(record.turnAddress)
+    }
+
+    /**
+     * The map key of one answered turn's address.
+     *
+     * `chatKey|slot|messageKey`: the chapter and the slot keep two
+     * conversations' `msg:5` apart, and the message key keeps a second answered
+     * turn in the same conversation from inheriting the first one's address.
+     * @param {unknown} chatKey - the pane's chapter key.
+     * @param {unknown} slot - the chat slot (`qa` / `exercise`).
+     * @param {unknown} messageKey - the stable message key.
+     * @returns {string} the map key.
+     */
+    function turnAddressKey(chatKey, slot, messageKey) {
+      return [textOf(chatKey), textOf(slot), textOf(messageKey)].join('|')
+    }
+
+    /**
      * The next phase of the generate/load button.
      * @param {string} phase - `idle`, `working`, `loading` or `error`.
      * @param {string} event - `generate`, `load`, `ok`, `fail` or `retry`.
@@ -341,7 +374,9 @@ import { request, requestRaw } from '../../shared/api.js'
      * Which button one answer shows. Pure so the visibility rules are pinned
      * without a component:
      *
-     *   - no fence address → hidden (there is nothing to ask the Host about);
+     *   - no address at all → hidden (there is nothing to ask the Host about);
+     *     the address may come from the card fence or from the answered turn
+     *     (see {@link cardAddressOf});
      *   - no generated card → generate / generating / retry;
      *   - generated, notebook still probing → disabled 加载卡片;
      *   - generated, address absent from the notebook → disabled 加载卡片 with
@@ -436,11 +471,12 @@ import { request, requestRaw } from '../../shared/api.js'
 
     /**
      * Ask the Host for one answer's card. A fence answer is validated locally
-     * by the Host (zero tokens); the returned card is client-memory state until
+     * by the Host (zero tokens); an answer without one is the Host's single
+     * short model turn. The returned card is client-memory state until
      * 「加载卡片」 writes its qa block through the notebook route.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {string} address - the fence's P4 address.
+     * @param {string} address - the answer's P4 address ({@link cardAddressOf}).
      * @param {string} text - the answer text (the Host reads the fence itself).
      * @returns {Promise<{ card: object, source: string }>} the card and its source.
      */
@@ -684,6 +720,7 @@ export {
   answerCardPhaseAfter,
   answerCardRetryAction,
   answerCardState,
+  cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
   extractCard,
@@ -701,4 +738,5 @@ export {
   readAbsorbTask,
   startAbsorbTask,
   stripCardFence,
+  turnAddressKey,
 }

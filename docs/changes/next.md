@@ -3805,6 +3805,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建与 snapshot）。
 - **CHANGELOG 草稿**：新增「默认输出」设置（只在对话里回答 / 交付 HTML 产物 / 两者都要，默认两者都要）：选「只在对话里回答」后新建的会话不再默默生成产物；老用户设置不变，答疑会话照旧只对话。
 
+## T-20261213-17 · 无围栏回答也显示「生成卡片」（回合地址）
+
+- 用户可感知：点笔记页/习题页的「给简单题」后，回答**没有** `pdfdesk-card` 围栏时也会出现「生成卡片」；点击走一次短调用（`/pdfdesk/answer-card`，Host 无围栏走模型兜底，不 fork、不带历史），失败只把按钮变「重试」并在控制台记一行 `[pdfdesk:answer-card]`，聊天与下一问不受影响；回答自带围栏时仍按围栏本地校验、**0 token**。
+- 入口：`src/client/features/chat/card.js`（新增 `cardAddressOf({ qaAddress, turnAddress })` 围栏优先 / 回合地址兜底、`turnAddressKey(chatKey, slot, messageKey)`；`answerCardState` 只改注释口径）；`src/client/features/chat/pane.js`（`ChatAnswerCard` 收 `turnAddress`；`generate()` guard 从「必须有围栏」改为「必须有地址」，失败只 `console.warn` 并进 error 态；「给简单题」注入回合落定时把 `chatKey|slot|msg` → 地址记进内存 `turnAddresses`；行 gate 收窄为 `(activeSlot === 'qa' && card !== null) || turnAddress !== ''`）；`test/chat-card.test.mjs`（199，+18）。
+- 原因：boss 2026-12-13 拍板——有地址、无围栏的答疑回答也要能生成卡片；Host 的无围栏兜底路径（`src/host/answer-card.js` 的 `no-fence` → 模型）此前客户端从未接。地址在本插件里唯一「带上地址的回合」来自 HTML「给简单题」的隐藏注入，故按回合记地址。
+- 契约：无新路由 / locale 键 / localStorage / 事件 / schema；仍只调既有 `POST /pdfdesk/answer-card`（`clientEndpoints` 不变）；arch 零 diff。测试 pin 改 1 条（「card row is QA-only and needs a fence」→「答疑槽围栏 / 任意槽回合地址」，并新增「习题槽仅围栏 → 不显示」断言）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 3 文件；`chat-card` **199**、`chat-pane` 311、`chat-chapter` 86、`chat-guard` 32、`chat-message` 68、`client-modules` 9、`chat-action` 27、`hook-bindings` 33、`panes-render`、`imports` 全 0；`client-build` 16；T1/T2 13/24（既有欠债，净增 0；pane.js 仍 2 条既有 typing 债）。`client.js` 重建 **2,266,045 B**。
+- 风险 / 未覆盖：未真机（重启后按报告「待手测」第 6 条点一遍：给简单题 → 无围栏 → 生成卡片 → 生成/重试）；习题槽「仅围栏」继续隐藏（卡片通常已被自动写回，避免第二个插入入口）；回合地址只在内存，重开聊天回落到围栏现状；「自动写回过的卡片再手动生成再加载」的极端组合仍可能重复 append 同一 block（`addBlock` 不去重，建议后续加 `cardHasBlock` 守卫，另开一片）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：没有卡片围栏的回答也能按需生成卡片；生成失败只提示重试，不打断聊天。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
