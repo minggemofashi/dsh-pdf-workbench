@@ -9,7 +9,7 @@
 import { deskOpenListeners, deskSessionListeners, openHostSession, pendingDeskOpen, pendingDeskSession, setPendingDeskOpen, setPendingDeskSession } from './host.js'
 import { isSharedBranch, renameSession, writeStoredWorkspace } from './index.js'
 import { beginPrefill, readSessionTier, sessionService } from './state.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, blankTabActions, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey } from '../workspace/layout.js'
+import { blankTabActions, chapterLayout, chapterOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument } from '../workspace/layout.js'
 import { errorText, request } from '../../shared/api.js'
 import { format } from '../../shared/locale.js'
 import { samePath } from '../../shared/paths.js'
@@ -139,11 +139,13 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
         // The chapter page's 打开 PDF / 继续阅读 always enters in the single
         // layout (2026-12-09, boss): a chapter left in split must not reopen
         // split from here. Inside the reader the split still persists until the
-        // next chapter-page open.
+        // next chapter-page open. Lighting the document's tab is part of the
+        // same switch (2026-12-12): the one column draws the tab its focused
+        // pane has lit, so a record left on the notebook or a note tab would
+        // otherwise keep drawing that tab instead of the file being opened.
         const key = layoutKey(work.bookId, chapter.code)
-        if (chapterLayout(getWorkspace(), key).layout === LAYOUT_SPLIT) {
-          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE })
-        }
+        const tab = layoutTabOfDocument({ name: '', variant: variant === 'translated' ? 'translated' : '' })
+        for (const action of chapterOpenActions(chapterLayout(getWorkspace(), key), key, tab)) dispatchWorkspace(action)
         openReader({
           bookId: work.bookId,
           code: chapter.code,

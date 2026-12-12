@@ -749,8 +749,8 @@ ok('a split half places the document in that pane',
 ok('the split bar moves the focused tab to the clicked half',
   /const source = chapter\.panes\[chapter\.focus === 1 \? 1 : 0\]/u.test(splitText), true)
 ok('the chapter page always enters in the single layout',
-  /chapterLayout\(getWorkspace\(\), key\)\.layout === LAYOUT_SPLIT/u.test(navigationText)
-  && /type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE/u.test(navigationText), true)
+  /chapterOpenActions\(chapterLayout\(getWorkspace\(\), key\), key, tab\)/u.test(navigationText)
+  && /function chapterOpenActions\(chapter, key, tab\) \{[\s\S]{0,600}setLayout', chapter: key, layout: LAYOUT_SINGLE/u.test(layoutText), true)
 ok('the reader reloads when only the document variant changes',
   /\$\{reader\.bookId\}\|\$\{reader\.code\}\|\$\{reader\.name\}\|\$\{reader\.variant\}\|\$\{reader\.attempt\}/u.test(panelText), true)
 

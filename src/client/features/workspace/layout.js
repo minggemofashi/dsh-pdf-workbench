@@ -281,6 +281,37 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The store actions behind an entry that opens the chapter's document from
+     * outside the reader (2026-12-12), such as the chapter page's `打开 PDF`.
+     *
+     * The 100% column draws the tab its focused pane has lit, and the notebook
+     * is the visible case (B1), so loading a file is not enough: a record left
+     * on a note, notebook or other tab would keep drawing that tab instead of
+     * the PDF the caller is about to open. This lights the tab that names the
+     * document — `openTab` finds it in either pane, focuses that pane and
+     * lights it; otherwise it appends to the focused pane — and then enters the
+     * single layout. The `setLayout` is unconditional because the chapter page
+     * always enters in the one column (2026-12-09), however the record was
+     * stored. An empty record already holds this chapter's lit reader tab, so
+     * applying the list changes nothing and the store writes nothing.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {{ kind: string, name?: string } | null | undefined} tab - the document to light.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function chapterOpenActions(chapter, key, tab) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      if (!Array.isArray(chapter.panes)) return []
+      const document = validTab(tab)
+      if (document === null) return []
+      const focus = chapter.focus === 1 ? 1 : 0
+      return [
+        { type: 'openTab', chapter: key, pane: focus, tab: document },
+        { type: 'setLayout', chapter: key, layout: LAYOUT_SINGLE },
+      ]
+    }
+
+    /**
      * The store actions behind the 100% column's `聊天` entry (P3, 2026-12-10).
      *
      * Boss's pick: from the single-column reader, the chapter's chat opens as a
@@ -754,6 +785,7 @@ export {
   blankTabActions,
   placeTabActions,
   documentOpenActions,
+  chapterOpenActions,
   chatOpenActions,
   notebookOpenActions,
   closeDocumentTabActions,

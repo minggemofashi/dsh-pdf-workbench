@@ -3359,6 +3359,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：HTML 产物可按请求附带深色/浅色主题，而不改写磁盘上的共享文件。
 
+## T-20261212-99 · 修复「打开 PDF」点亮文档 tab（焦点 bug）
+
+- 用户可感知：分栏里有笔记等其它标签页时，从章节页「打开 PDF / 继续阅读」进入 100% 会显示 PDF 本身，而不是焦点 pane 当前点亮的笔记 tab；译文入口点亮译文 tab。
+- 入口：`src/client/features/workspace/layout.js` 新增纯函数 `chapterOpenActions(chapter, key, tab)`（无条件 `openTab` 焦点 pane + `setLayout(single)`）；`src/client/features/sessions/navigation.js` 的 `openPdf` 改用它（`layoutTabOfDocument({name:'',variant})`）；新增 `test/chapter-open.test.mjs`（32），`test/workspace-split.test.mjs` 旧 seam 断言同步。
+- 原因：`openPdf` 只切单栏、不点亮文档 tab；100% 主栏画的是焦点 pane 的 lit tab（`app/panes/reader.js:212-230`），焦点在笔记时 PDF 被盖住——即用户说的“有概率 / 焦点影响”。
+- 契约：无路由/存储键/locale/schema 变化；`client.js` 重建 **2,184,680 B**（2133.5 KB）。
+- 验证：`chapter-open` 32、`workspace-split` 244、`notebook-tab` 89、`workspace-chapters` 52、`workspace-layout` 120、`workspace-pane-chapters` 66、`panes-render`；T1/T2 tsc **0**；arch 零 diff（`120/2/1466/1466/50/99`）；`check-routes` 32/36；`shelf-tree` 68；全套 **122/122**（33.7 s）。
+- 风险：打开 PDF 后焦点落到 reader 所在 pane，另一个 pane 的笔记 tab 在 100% 条暂不可见（符合单栏预期）；`openNotebook`/`tabs.js` 的“打开笔记”路径未动，已用 `notebook-tab` 回归。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：修复分栏里有笔记等标签时，从章节页打开 PDF 会显示成笔记标签的问题。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
