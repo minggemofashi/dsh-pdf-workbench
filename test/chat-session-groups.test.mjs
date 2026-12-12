@@ -128,19 +128,26 @@ ok('the mode group carries the modeText word',
   base.groups[0].modes.find(group => group.mode === 'qa').modeText)
 
 /* ------------------------------------------------- chat slot filter -- */
-// The chat panel passes `CHAT_SLOTS`; old extract/guide sessions disappear from
-// that tree but stay untouched in the page records (readable elsewhere).
+// The chat panel passes `CHAT_SLOTS` (N7b: 答疑 / 习题). A known mode that list
+// omits is folded into its slot — 会话 (general) and the legacy extract/guide
+// rows now sit under 答疑 — while an unknown mode has no heading and is skipped.
 ok('the caller can limit the tree to the chat slots',
-  CHAT_SLOTS.join('|') === 'general|qa|exercise')
+  CHAT_SLOTS.join('|') === 'qa|exercise')
 const chatOnly = bookSessionGroups(records, chapters, '', BOOK, CHAT_SLOTS)
-ok('the chat slots drop extract and guide rows',
-  chatOnly.total === 5
-  && !flattenSessionGroups(chatOnly).some(row => row.mode === 'extract' || row.mode === 'guide'),
-  chatOnly)
+ok('the chat slots fold the legacy general/extract/guide rows into 答疑',
+  chatOnly.total === 7
+  && !chatOnly.groups.some(group => group.modes.some(mode => mode.mode === 'general'
+    || mode.mode === 'extract' || mode.mode === 'guide')), chatOnly)
 ok('the chat tree keeps the caller\'s slot order',
   chatOnly.groups.map(group => group.code).join('|') === 'c01|c02|c03'
-  && chatOnly.groups[0].modes.map(group => group.mode).join('|') === 'general|qa'
-  && chatOnly.groups[1].modes.map(group => group.mode).join('|') === 'exercise', chatOnly.groups)
+  && chatOnly.groups[0].modes.map(group => group.mode).join('|') === 'qa'
+  && chatOnly.groups[1].modes.map(group => group.mode).join('|') === 'qa|exercise', chatOnly.groups)
+const foldedGeneral = flattenSessionGroups(chatOnly).find(row => row.sessionId === 's-general')
+ok('an old 会话 row is re-keyed to the qa slot and keeps its title',
+  foldedGeneral !== undefined && foldedGeneral.mode === 'qa'
+  && foldedGeneral.title === '[书 c01] 会话 A' && foldedGeneral.modeText === '答疑', foldedGeneral)
+ok('an unknown mode is still not placed under a chat heading',
+  !flattenSessionGroups(chatOnly).some(row => row.sessionId === 's-weird-mode'))
 ok('a chat tree with no slots is empty',
   bookSessionGroups(records, chapters, '', BOOK, []).total === 0)
 

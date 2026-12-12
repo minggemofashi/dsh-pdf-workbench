@@ -15,7 +15,7 @@ import { format } from '../../shared/locale.js'
 import { samePath } from '../../shared/paths.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback, useEffect } from '../../shared/react.js'
-import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
+import { SESSION_TIERS } from '../../shared/session-modes.js'
 
     /**
      * The navigation verbs, bound to the page's state and to the session verbs.
@@ -543,8 +543,11 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
       }, [book, catalog, createSession, ensureWorkspaceTarget, findCurrentSession, flushSave, nextContinuation, openPdfInSession, previewPdf, seedExistingSession, showNotice])
 
       /**
-       * The toolbar's universal session: a tracked chapter session of the
-       * general type, carrying only the book address.
+       * The reader's universal session entry. N7b merged 会话(general) into
+       * 答疑: the old general slot no longer exists, so this verb resumes or
+       * creates the chapter's Q&A conversation (its old general sessions are
+       * listed in the same slot). The name stays because the reader's prop
+       * contract still calls it this.
        * @returns {Promise<void>} completion.
        */
       const openGeneralSession = useCallback(async () => {
@@ -556,7 +559,7 @@ import { GENERAL_MODE, SESSION_TIERS } from '../../shared/session-modes.js'
           showNotice(format('targetMissing'))
           return
         }
-        await resumeOrCreate(chapter, GENERAL_MODE, { jumpOnCreate: true })
+        await resumeOrCreate(chapter, 'qa', { jumpOnCreate: true })
       }, [book, reader, resumeOrCreate, showNotice])
 
       // A 提取/答疑/习题 request from the right column: switch the page to that

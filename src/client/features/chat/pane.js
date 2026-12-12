@@ -353,7 +353,7 @@ import {
       return errorTextOf(face.openError)
     }
 
-    /** The three conversations a chat pane switches between (their locale keys already exist). */
+    /** The conversations a chat pane switches between (their locale keys already exist). */
     const CHAT_SLOTS = CHAT_SLOT_MODES.map(mode => ({ mode, labelKey: `mode.${mode}` }))
 
     /**
@@ -579,16 +579,17 @@ import {
     }
 
     /**
-     * The chapter sessions one slot may show: only its own mode. The general
-     * conversation only appears in the general slot; the four purpose modes
-     * keep their own sessions.
+     * The chapter sessions one slot may show. The slot is `chatSlotOf`'s
+     * mapping, not the raw record mode: the old 会话 (general) conversation
+     * now lives in 答疑, and a legacy extract/guide record falls back to that
+     * same default slot instead of vanishing from the chat.
      * @param {Array<object>} options - `chapterSessionOptions` rows.
-     * @param {string} mode - the slot mode (one of {@link ALL_MODES}).
-     * @returns {Array<object>} the rows of that mode.
+     * @param {string} mode - the slot mode (one of {@link CHAT_SLOTS}).
+     * @returns {Array<object>} the rows of that slot.
      */
     function sessionsForSlot(options, mode) {
       if (!Array.isArray(options) || typeof mode !== 'string' || mode === '') return []
-      return options.filter(row => row !== null && typeof row === 'object' && row.mode === mode)
+      return options.filter(row => row !== null && typeof row === 'object' && chatSlotOf(row.mode) === mode)
     }
 
     /**
@@ -775,12 +776,14 @@ import {
     // portrait, not another circle. The user marker keeps the 20px circle
     // untouched.
     // boss 2026-12-11 11:3x: the assistant marker now shows the chat character
-    // of the mode being read (答疑 / 习题 / 会话), so one pane has one face per
-    // mode instead of one generic picture everywhere. Only `src` changes: the
+    // of the mode being read (答疑 / 习题), so one pane has one face per mode
+    // instead of one generic picture everywhere. Only `src` changes: the
     // 39px/8px-cover styling below stays, and the user marker is untouched.
+    // N7b: 会话(general) merged into 答疑 — the merged slot keeps the old 会话
+    // picture, so a legacy general record and a qa session share one face.
     const CHAT_AVATAR_SOURCES = {
       general: '/pdfdesk/vendor/chat/general.png',
-      qa: '/pdfdesk/vendor/chat/qa.png',
+      qa: '/pdfdesk/vendor/chat/general.png',
       exercise: '/pdfdesk/vendor/chat/exercise.png',
     }
     // The picture every slot used before the per-mode faces; kept as the
@@ -802,7 +805,8 @@ import {
      * The marker follows the slot the pane is showing right now, not the mode a
      * message was created in: boss asked for the mode's chat character, so a
      * mode switch repaints the whole visible history with the new face. A
-     * missing/blank mode reads as the pane's default slot (答疑, `qa`); a mode
+     * missing/blank mode reads as the pane's default slot (答疑, `qa`); 答疑 and
+     * the legacy 会话 share one picture (N7b merged the two modes), and a mode
      * without its own picture (the legacy guide/extract slots, or an unknown
      * name) keeps the old assistant picture. Pure, so the rule is pinned by a
      * unit test instead of by a render.

@@ -8,7 +8,7 @@
  */
 
 import { chapterQuestionsBrief } from '../questions/brief.js'
-import { attachmentsSeed, sessionSeedText } from '../questions/inject.js'
+import { sessionSeedText } from '../questions/inject.js'
 import { ocrStart, ocrStatus, waitOcrSettled } from '../ocr/client.js'
 import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapter-data.js'
 import { readAiMode } from '../settings/prefs.js'
@@ -21,7 +21,7 @@ import { format } from '../../shared/locale.js'
 import { recordNotice } from '../../shared/notices.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback } from '../../shared/react.js'
-import { GENERAL_MODE, SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-modes.js'
+import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-modes.js'
 import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
 
     /**
@@ -403,22 +403,12 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         // injected into the conversation any more.
         const cachePart = ''
         const tier = mode === 'qa' ? readSessionTier(sessionId) : ''
-        const questionPart = mode === GENERAL_MODE ? '' : await chapterQuestionsBrief(book.id, chapter.code)
+        const questionPart = await chapterQuestionsBrief(book.id, chapter.code)
         // Every session type is chapter-scoped, so every type learns where the
-        // chapter's attachments are — a general conversation used to stay "bare"
-        // and the model could not open a file the reader had just attached.
+        // chapter's attachments are.
         const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
-        const concepts = mode === GENERAL_MODE ? [] : await loadChapterConcepts(book.id, chapter.code)
-        const draft = mode === GENERAL_MODE
-          ? [
-            `${format('generalSeedBook')}：${book.title === '' ? book.id : `${book.title}（${book.id}）`}`,
-            `${format('generalSeedLibrary')}：${paths.libraryDir}`,
-            paths.bookDir === '' ? '' : `${format('generalSeedBookDir')}：${paths.bookDir}`,
-            paths.pdfPath === '' ? '' : `${format('generalSeedPdf')}：${paths.pdfPath}`,
-            attachmentsSeed(attachments),
-            cachePart,
-          ].filter(Boolean).join('\n')
-          : [seedFor(book, chapter, paths, tier, attachments, concepts, mode), artifact === '' ? '' : artifactSeed(artifact, paths), questionPart, cachePart, format('sessionQuestionLead')].filter(Boolean).join('\n\n')
+        const concepts = await loadChapterConcepts(book.id, chapter.code)
+        const draft = [seedFor(book, chapter, paths, tier, attachments, concepts, mode), artifact === '' ? '' : artifactSeed(artifact, paths), questionPart, cachePart, format('sessionQuestionLead')].filter(Boolean).join('\n\n')
         const prefill = await beginPrefill(sessionId, draft, 'keep')
         if (prefill.reference !== null) {
           try { prefill.reference.release() } catch { /* already released */ }
@@ -626,49 +616,30 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
                 : '',
             }
           let hasOutline = false
-          const pdfPath = paths === null || typeof paths.pdfPath !== 'string' ? '' : paths.pdfPath
           const cachePart = ''
-          let brief
-          if (mode === GENERAL_MODE) {
-            // The universal session carries addresses (and the chapter's
-            // attachments): no outline and no purpose prompt.
-            const bookDir = paths !== null && typeof paths.bookDir === 'string' ? paths.bookDir : ''
-            const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
-            brief = [
-              `${format('generalSeedBook')}：${book.title === '' ? book.id : `${book.title}（${book.id}）`}`,
-              `${format('generalSeedLibrary')}：${paths === null ? '' : paths.libraryDir}`,
-              bookDir === '' ? '' : `${format('generalSeedBookDir')}：${bookDir}`,
-              pdfPath === '' ? '' : `${format('generalSeedPdf')}：${pdfPath}`,
-              attachmentsSeed(attachments),
-              cachePart,
-            ].filter(Boolean).join('\n')
-          } else {
-            const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
-            const concepts = await loadChapterConcepts(book.id, chapter.code)
-            const parts = [seedFor(book, chapter, paths, tier, attachments, concepts, mode)]
-            const questionPart = await chapterQuestionsBrief(book.id, chapter.code)
-            if (questionPart !== '') parts.push(questionPart)
-            if (cachePart !== '') parts.push(cachePart)
-            if (artifact !== '') parts.push(artifactSeed(artifact, paths))
-            if (continuation >= 2) {
-              const outline = await loadOutline(book.id, chapter.code)
-              if (outline !== '') {
-                parts.push(outline)
-                hasOutline = true
-              }
+          const attachments = await loadChapterAttachmentPaths(book.id, chapter.code)
+          const concepts = await loadChapterConcepts(book.id, chapter.code)
+          const parts = [seedFor(book, chapter, paths, tier, attachments, concepts, mode)]
+          const questionPart = await chapterQuestionsBrief(book.id, chapter.code)
+          if (questionPart !== '') parts.push(questionPart)
+          if (cachePart !== '') parts.push(cachePart)
+          if (artifact !== '') parts.push(artifactSeed(artifact, paths))
+          if (continuation >= 2) {
+            const outline = await loadOutline(book.id, chapter.code)
+            if (outline !== '') {
+              parts.push(outline)
+              hasOutline = true
             }
-            // The reader's page is deliberately not poured into the seed any more:
-            // the model reaches for it itself (`pdf_page` with no page argument
-            // answers with the page on screen), which keeps a fresh conversation
-            // cheap and never pins it to a page the user has already left.
-            brief = parts.join('\n\n')
           }
+          // The reader's page is deliberately not poured into the seed any more:
+          // the model reaches for it itself (`pdf_page` with no page argument
+          // answers with the page on screen), which keeps a fresh conversation
+          // cheap and never pins it to a page the user has already left.
+          const brief = parts.join('\n\n')
           // The fallback path still uses the composer: a plain session created
           // without the shared prefix has no setup hook to register a section,
           // so its instructions must travel as the first draft.
-          const draft = mode === GENERAL_MODE
-            ? brief
-            : `${brief}\n\n${format('sessionQuestionLead')}`
+          const draft = `${brief}\n\n${format('sessionQuestionLead')}`
           // Establishing the chapter's shared prefix reads the whole chapter in a
           // base session, so it can take much longer than a plain session create.
           // Say so on a modal after a short delay (a cache hit stays flash-free);
@@ -693,7 +664,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           let branchInfo = null
           let prefixConfirmed = true
           try {
-            branchInfo = await ensureSharedBranch(book.id, chapter.code, mode === GENERAL_MODE ? 'general' : mode, brief, continuation >= 2)
+            branchInfo = await ensureSharedBranch(book.id, chapter.code, mode, brief, continuation >= 2)
             sessionId = branchInfo.id
           } catch (error) {
             // A chat slot asked for the prefix itself (boss: 失败锁死、不自动

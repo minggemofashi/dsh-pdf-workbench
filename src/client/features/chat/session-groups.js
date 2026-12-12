@@ -13,7 +13,10 @@
  *
  * Group order follows the caller's chapter list and then the caller's mode
  * order (`ALL_MODES` by default); inside a mode the newest `updatedAt` comes
- * first. A chapter or mode with no row is not emitted at all. One session is
+ * first. A chapter or mode with no row is not emitted at all. A known mode the
+ * caller's order does not list is folded into its chat slot (`chatSlotOf`), so
+ * a chat-slot list keeps the old 会话 / 提取 / 导读 conversations under 答疑; an
+ * unknown mode is skipped because no heading can name it. One session is
  * one row per chapter even when a stale duplicate Record exists. The search is
  * a case-insensitive substring match over the session title, its display title,
  * the mode word, the chapter title and the mode id; an empty query keeps
@@ -21,7 +24,7 @@
  * @module dsh-pdf-workbench/client/features/chat/session-groups
  */
 
-import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
+import { ALL_MODES, TITLE_MODE, chatSlotOf } from '../../shared/session-modes.js'
 
     /**
      * The mode word carried by a session title (`会话 / 提取 / 答疑 / …`).
@@ -87,8 +90,9 @@ import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
      *
      * Read filter: `listed === true && artifact === ''` (the same rule as the
      * pane's chapter list), plus a chapter code the caller's list knows. A
-     * Record whose mode is not in the caller's mode list is skipped: the panel
-     * cannot place it under a mode heading.
+     * Record whose mode is not in the caller's mode list is folded into its
+     * chat slot when the mode is known (`general` / `extract` / `guide` under
+     * 答疑); an unknown mode is skipped because the panel cannot name it.
      * @param {Array<object>} records - every Record the page knows (`sessionIndex.records`).
      * @param {Array<object>} chapters - the current book's `{ code, title }` rows, in display order.
      * @param {string} [query] - search text; case-insensitive substring, whitespace-only reads as empty.
@@ -111,10 +115,13 @@ import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
         if (chapter === undefined) continue
         const expectedBook = currentBook !== '' ? currentBook : chapter.bookId
         if (expectedBook !== '' && record.bookId !== expectedBook) continue
-        if (!order.includes(record.mode)) continue
+        // A known mode the caller's list omits folds into its chat slot; an
+        // unknown one has no heading to sit under and is skipped.
+        if (!ALL_MODES.includes(record.mode)) continue
+        const mode = order.includes(record.mode) ? record.mode : chatSlotOf(record.mode)
+        if (!order.includes(mode)) continue
         const sessionId = typeof record.sessionId === 'string' ? record.sessionId : ''
         if (sessionId === '') continue
-        const mode = record.mode
         let modes = buckets.get(code)
         if (modes === undefined) {
           modes = new Map()

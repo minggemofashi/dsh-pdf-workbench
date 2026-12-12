@@ -3415,6 +3415,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：Typst 排版错误现在能定位到章节块与 Markdown 行。
 
+## T-20261212-104 · 会话/答疑合并（N7b-1）
+
+- 用户可感知：聊天模式下拉只剩「答疑 / 习题」；旧「会话」记录并入答疑列表、标题不改、可继续聊；答疑头像复用「会话」头像；聊天前缀提示不再提「会话」；阅读器侧栏/章节会话列表按两槽显示。
+- 入口：`src/client/shared/session-modes.js`（`CHAT_SLOTS=['qa','exercise']`，`chatSlotOf` 仍把 general/未知归 qa，`ALL_MODES`/`TITLE_MODE` 保留以解析旧标题、`sessionModesFor('')` 返回两槽）；`chat/pane.js`（`sessionsForSlot` 按 `chatSlotOf`、qa 头像 `general.png`）；`chat/session-groups.js`（同一映射）；`sessions/create.js` / `sessions/navigation.js`（删 general 创建分支，`openGeneralSession` 改开 qa，入口函数名保留）；`shared/locale.js` 的 `chatPrefixMissing` 只改值；测试同步 `chat-slots` 35、`chat-pane` 310、`session-modes` 10、`chat-session-groups` 61、`chat-chrome` 59、`seed-attachments` 7。
+- 原因：boss 拍板——「会话」与「答疑」重叠，合并为一个答疑窗口问所有问题、按需进笔记；旧记录可续。
+- 契约：无存储键/路由/schema 变化；旧 general（以及 extract/guide）记录保留可读可续；草稿/挑选键从 3→2（仅内存）；locale 键数不变（zh/en 仍 1466）。
+- 验证：`client.js` 重建 **2,184,075 B**；`client-build` 16/16；13 个目标测试全绿；arch 零 diff（`routes=121` 为上片已提交的 answer-card）；`check-routes` 32/36；`shelf-tree` 68。
+- 风险：`chatSlotOf` 兜底会让旧 extract/guide 也落进答疑（如需只并 general 要另加判据）；旧标题不改；不再有新建 general 的入口。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：聊天合并为「答疑 / 习题」两模式，旧的会话记录仍可在答疑里继续。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

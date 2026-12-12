@@ -74,13 +74,19 @@ const seed = sessionSeedText(
   [],
   '',
 )
-ok('a non-general seed carries the attachment block', seed.includes('附件（本章已有，直接打开'), seed.slice(-200))
+ok('a purpose seed carries the attachment block', seed.includes('附件（本章已有，直接打开'), seed.slice(-200))
 
-// Wiring: both draft builders must seed the block, and the old "general stays
-// bare" branch must be gone.
+// Wiring: both draft paths (resume seeding and create) build the seed through
+// `seedFor`, which hands the attachment list to `sessionSeedText`. N7b deleted
+// the old "general stays bare" branch together with the general seed text, so
+// the `attachmentsSeed` call it needed is gone too.
 const create = readFileSync(new URL('../src/client/features/sessions/create.js', import.meta.url), 'utf8')
-ok('both draft builders seed attachments', (create.match(/attachmentsSeed\(attachments\)/gu) ?? []).length >= 2, (create.match(/attachmentsSeed\(attachments\)/gu) ?? []).length)
-ok('the general session no longer filters attachments out', !create.includes('mode === GENERAL_MODE ? [] : await loadChapterAttachmentPaths'))
+ok('both draft paths seed attachments through seedFor',
+  (create.match(/seedFor\(book, chapter, paths, tier, attachments, concepts, mode\)/gu) ?? []).length === 2
+  && !create.includes('attachmentsSeed')
+  && !create.includes('GENERAL_MODE'), (create.match(/seedFor\(/gu) ?? []).length)
+ok('the general session branch and its bare seed are gone',
+  !create.includes('generalSeedBook') && !create.includes('mode === GENERAL_MODE'))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -118,16 +118,17 @@ ok('dragging the bottom hairline up shrinks the message region',
   chatLogDragHeight(300, 400, 340) === 240, chatLogDragHeight(300, 400, 340))
 
 /* ---------------------------------------------------- 3. assistant mark -- */
-// T-20261211-14: one chat character per mode. The table below is the contract
-// the pane's lookup must answer; the old assistant picture is the fallback for
-// the legacy guide/extract slots and a missing mode reads as 答疑.
+// T-20261211-14: one chat character per mode. N7b merged 会话(general) into
+// 答疑, so the merged slot keeps the 会话 picture: general and qa both answer
+// general.png, 习题 keeps its own, and the old assistant picture is the fallback
+// for the legacy guide/extract slots (a missing mode reads as 答疑).
 const AVATAR_PATHS = {
   general: '/pdfdesk/vendor/chat/general.png',
-  qa: '/pdfdesk/vendor/chat/qa.png',
+  qa: '/pdfdesk/vendor/chat/general.png',
   exercise: '/pdfdesk/vendor/chat/exercise.png',
 }
 const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
-ok('the mode table holds exactly the three faces and their vendor paths',
+ok('the mode table holds the three mode faces and their vendor paths (qa shares general.png)',
   JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
   && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
 ok('every face is a PNG under the /pdfdesk/vendor/chat route',
@@ -153,8 +154,9 @@ if (renderToStaticMarkup !== null) {
   const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
   // T-20261211-14: this old assistant.png assertion now pins the default qa
   // face, because a marker with no mode renders as the pane's default slot.
-  ok('the assistant avatar is an image at the default qa path',
-    avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/qa.png"'), avatar)
+  // N7b: 答疑 paints the old 会话 picture now.
+  ok('the assistant avatar is an image at the merged qa face',
+    avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/general.png"'), avatar)
   ok('the assistant avatar is a 39px slightly-rounded cover image (boss 09:2x)',
     avatar.includes('width:39px') && avatar.includes('height:39px')
     && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
@@ -192,7 +194,7 @@ if (renderToStaticMarkup !== null) {
     const pending = renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: 7, mode: 'qa' }))
     ok('the generating stopwatch is a pending assistant list row with the seconds copy',
       pending.startsWith('<li data-pending="true" data-role="assistant">')
-      && pending.includes('src="/pdfdesk/vendor/chat/qa.png"')
+      && pending.includes('src="/pdfdesk/vendor/chat/general.png"')
       && pending.includes('当前正在生成，已用时：7 秒')
       && !pending.includes('<p>'), pending)
     ok('a missing or negative seconds value falls back to zero',

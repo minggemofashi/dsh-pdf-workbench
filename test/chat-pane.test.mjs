@@ -1,5 +1,5 @@
 /**
- * P3: the chat tab v1 (three chat slots, target PDF, send / stop / stream).
+ * P3: the chat tab v1 (two chat slots, target PDF, send / stop / stream).
  *
  *   node test/chat-pane.test.mjs
  *
@@ -10,16 +10,17 @@
  *   3. the target product list (chapter / translation / produced PDFs and HTML,
  *      deduped);
  *   4. locale pairs for the existing and the new chat keys;
- *   5. the pane's static contract: target chip, the three chat slots
- *      (会话 / 答疑 / 习题 — old extract/guide records stay readable elsewhere),
- *      prompt/cancel, Enter/Shift+Enter, and no native-session open / session
- *      creation;
+ *   5. the pane's static contract: target chip, the two chat slots
+ *      (答疑 / 习题 — N7b merged 会话 into 答疑; old extract/guide records fold
+ *      into the default slot), prompt/cancel, Enter/Shift+Enter, and no
+ *      native-session open / session creation;
  *   6. a server render proving the tab renders with no flag set.
  *
  * T-20261211-14 adds the per-mode assistant faces: `chatAvatarSrc` maps the
- * slot being shown to its vendored picture (答疑 / 习题 / 会话, with the old
- * assistant picture as the guide/extract fallback and 答疑 as the default), and
- * the message list plus the prefix placeholder hand the active slot down.
+ * slot being shown to its vendored picture (答疑 shares the old 会话 picture,
+ * 习题 keeps its own, with the old assistant picture as the guide/extract
+ * fallback and 答疑 as the default), and the message list plus the prefix
+ * placeholder hand the active slot down.
  *
  * T-20261211-15 (boss 2026-12-11 11:5x) moves 另起 back onto the composer's
  * tool row after the chips, and adds the temporary "generating, N seconds"
@@ -52,6 +53,7 @@ import {
   emptyChatView,
   sessionsForSlot,
 } from '../src/client/features/chat/pane.js'
+import { chatSlotOf } from '../src/client/shared/session-modes.js'
 import { en, format, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -308,24 +310,27 @@ ok('the chapter list keeps the mode order on a tie, newest first, and drops prod
   && !tieRows.some(row => row.id === 's-tie-artifact'), tieRows)
 
 /* ------------------------------------------------------------ per slot -- */
+// N7b: `sessionsForSlot` filters through `chatSlotOf`, so 答疑 owns the slot
+// default: the old general row, its own qa row and the legacy extract/guide
+// rows all land there; 习题 stays its own.
 const qaRows = sessionsForSlot(rows, 'qa')
-ok('the qa slot lists only qa sessions', qaRows.length === 1 && qaRows[0].id === 's-qa', qaRows)
-const guideRows = sessionsForSlot(rows, 'guide')
-ok('the guide slot lists only guide sessions', guideRows.length === 1 && guideRows[0].id === 's-guide', guideRows)
-const extractRows = sessionsForSlot(rows, 'extract')
-ok('the extract slot lists only extract sessions',
-  extractRows.length === 2 && extractRows.every(row => row.mode === 'extract'), extractRows)
+ok('the qa slot collects the default-slot rows (qa plus the folded legacy modes)',
+  qaRows.length === 4 && qaRows.some(row => row.mode === 'qa')
+  && !qaRows.some(row => row.mode === 'exercise'), qaRows)
+ok('the dropped guide/extract slots list nothing (their rows fold into qa)',
+  sessionsForSlot(rows, 'guide').length === 0 && sessionsForSlot(rows, 'extract').length === 0)
 const exerciseRows = sessionsForSlot(rows, 'exercise')
 ok('the exercise slot lists only exercise sessions',
   exerciseRows.length === 1 && exerciseRows[0].id === 's-exercise', exerciseRows)
 const generalRow = chapterRecord('s-general', 'c01', 'general', 80, { title: '[book-1 c01] 会话' })
 const generalRows = chapterSessionOptions([generalRow], 'book-1', 'c01')
-ok('the general slot lists general sessions with the 会话 title word',
-  generalRows.length === 1 && generalRows[0].mode === 'general' && generalRows[0].modeText === '会话', generalRows)
-ok('general sessions stay out of the four purpose slots',
-  ['extract', 'qa', 'exercise', 'guide'].every(mode => sessionsForSlot(generalRows, mode).length === 0), generalRows)
-ok('every slot filters by its own mode',
-  CHAT_SLOTS.every(slot => sessionsForSlot(rows, slot.mode).every(row => row.mode === slot.mode)), CHAT_SLOTS)
+ok('the old general row keeps its 会话 title word but reads as the qa slot',
+  generalRows.length === 1 && generalRows[0].mode === 'general' && generalRows[0].modeText === '会话'
+  && sessionsForSlot(generalRows, 'qa').length === 1, generalRows)
+ok('a general session no longer has a slot of its own',
+  ['general', 'extract', 'guide'].every(mode => sessionsForSlot(generalRows, mode).length === 0), generalRows)
+ok('every slot keeps only the rows chatSlotOf maps to it',
+  CHAT_SLOTS.every(slot => sessionsForSlot(rows, slot.mode).every(row => chatSlotOf(row.mode) === slot.mode)), CHAT_SLOTS)
 ok('a missing list or a missing mode is empty',
   sessionsForSlot(null, 'qa').length === 0 && sessionsForSlot(rows, '').length === 0)
 
@@ -461,8 +466,8 @@ const CHAT_KEYS = {
   chatInputHint: ['输入问题；Enter 发送，Shift+Enter 换行', 'Ask a question; Enter sends, Shift+Enter adds a line'],
   chatRoleUser: ['我', 'You'],
   chatRoleAssistant: ['AI', 'AI'],
-  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，会话 / 答疑 / 习题共用。',
-    'This chapter has no shared prefix or OCR yet. Build it once; session, Q&A and exercise all reuse it.'],
+  chatPrefixMissing: ['本章还没有共享前缀与 OCR。建立一次后，答疑 / 习题共用。',
+    'This chapter has no shared prefix or OCR yet. Build it once; Q&A and exercise both reuse it.'],
   chatPrefixReadyNoSession: ['本章前缀已建立，这个模式还没有会话。',
     'The chapter prefix is ready; this mode has no conversation yet.'],
   chatPrefixCreate: ['新建前缀与 OCR', 'New prefix and OCR'],
@@ -600,13 +605,13 @@ ok('the tab label uses the localized key',
 ok('the pane reads the chapter layout for the chapter the conversation is on',
   /import \{ useChapterLayout \} from '\.\.\/workspace\/tabs\.js'/u.test(paneText)
   && /useChapterLayout\(chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
-ok('the pane offers the three chat slots with their existing locale keys',
-  CHAT_SLOTS.map(item => item.mode).join('|') === 'general|qa|exercise'
-  && CHAT_SLOTS.length === 3
+ok('the pane offers the two chat slots with their existing locale keys',
+  CHAT_SLOTS.map(item => item.mode).join('|') === 'qa|exercise'
+  && CHAT_SLOTS.length === 2
   && CHAT_SLOTS.every(item => item.labelKey === `mode.${item.mode}`), CHAT_SLOTS)
 ok('the pane defaults to the qa slot', CHAT_DEFAULT_SLOT === 'qa'
   && /useState\(CHAT_DEFAULT_SLOT\)/u.test(paneText), CHAT_DEFAULT_SLOT)
-ok('the pane initialises picks and drafts per chapter and each of the three slots',
+ok('the pane initialises picks and drafts per chapter and each of the two slots',
   /const EMPTY_SLOT_VALUES = emptySlotValues\(\)/u.test(paneText)
   && /const \[picked, setPicked\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
   && /const \[drafts, setDrafts\] = useState\(\(\) => \(\{\}\)\)/u.test(paneText)
@@ -621,7 +626,7 @@ ok('the mode picker is one KitSelect in the composer above the textarea, not a b
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
   && /const composer = h\('div', \{ style: COMPOSER_STYLE \},\s*slotSwitch,\s*h\('textarea'/u.test(paneText)
   && !/'aria-pressed': item\.mode === activeSlot/u.test(paneText), paneText.slice(0, 200))
-ok('the picker offers only the three chat slots through CHAT_SLOTS and the choose-mode key',
+ok('the picker offers only the two chat slots through CHAT_SLOTS and the choose-mode key',
   /options: CHAT_SLOTS\.map\(item => \(\{ value: item\.mode, label: format\(item\.labelKey\) \}\)\)/u.test(paneText)
   && paneText.includes("format('chatChooseMode')"))
 ok('the message row is a round, letterless avatar plus a bubble',
@@ -997,18 +1002,22 @@ ok('the prefix module adds no storage, history write or model turn',
 
 /* -------------------------------------------- assistant faces by mode -- */
 // T-20261211-14: the assistant marker is the chat character of the mode the
-// pane is showing. The table holds exactly the three modes that got their own
-// picture; the old generic picture is the guide/extract fallback, and a
-// missing mode reads as the pane's default slot (答疑).
+// pane is showing. N7b merged 会话(general) into 答疑, so the merged slot keeps
+// the old 会话 picture: both `general` and `qa` answer general.png, 习题 keeps
+// exercise.png, and the old generic picture is the legacy extract/guide
+// fallback (a missing mode reads as the pane's default slot, 答疑).
 const AVATAR_PATHS = {
   general: '/pdfdesk/vendor/chat/general.png',
-  qa: '/pdfdesk/vendor/chat/qa.png',
+  qa: '/pdfdesk/vendor/chat/general.png',
   exercise: '/pdfdesk/vendor/chat/exercise.png',
 }
 const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
-ok('the mode table maps exactly general / qa / exercise to their vendored pictures',
+ok('the mode table maps general/qa/exercise to their vendored pictures (qa shares general.png)',
   JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
   && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
+ok('the merged qa slot uses the 会话 picture',
+  CHAT_AVATAR_SOURCES.qa === CHAT_AVATAR_SOURCES.general
+  && CHAT_AVATAR_SOURCES.qa === '/pdfdesk/vendor/chat/general.png', CHAT_AVATAR_SOURCES)
 ok('every mapped picture is a chat PNG under the vendor route',
   Object.values(CHAT_AVATAR_SOURCES).every(src => /^\/pdfdesk\/vendor\/chat\/[a-z]+\.png$/u.test(src)), CHAT_AVATAR_SOURCES)
 for (const [mode, src] of Object.entries(AVATAR_PATHS)) {
@@ -1064,9 +1073,10 @@ if (renderToStaticMarkup !== null) {
     }))
     ok('the target chip lists an HTML product without its extension',
       htmlChip.includes('value="book-1|c01|html|d.html"') && htmlChip.includes('>d</option>'), htmlChip.slice(0, 600))
-    ok('the chat tab shows the three-slot picker on the qa default',
+    ok('the chat tab shows the two-slot picker on the qa default',
       html.includes('aria-label="chatChooseMode"') && html.includes('md-kit-select')
-      && html.includes('mode.qa') && !html.includes('mode.extract') && !html.includes('mode.guide')
+      && html.includes('mode.qa') && !html.includes('mode.general')
+      && !html.includes('mode.extract') && !html.includes('mode.guide')
       && html.includes('data-slot="qa"'), html.slice(0, 400))
     ok('the mode picker sits above the textarea, below the messages',
       html.indexOf('sideSessionsEmpty') < html.indexOf('aria-label="chatChooseMode"')
@@ -1164,18 +1174,19 @@ if (renderToStaticMarkup !== null) {
     // boss 2026-12-11 09:2x: the picture matches a one-line bubble's height
     // (39px) with an 8px corner, instead of the old 20px full circle.
     // T-20261211-14: the picture is the current mode's face; without a mode the
-    // pane's default slot (答疑) decides, so this default assertion changed
-    // from assistant.png to qa.png. The style assertions are untouched.
+    // pane's default slot (答疑) decides. N7b: 答疑 now paints the old 会话
+    // picture (general.png), so this assertion is general.png instead of qa.png.
     ok('the assistant avatar is a 39px slightly-rounded vendor image',
       avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
-      && avatar.includes('src="/pdfdesk/vendor/chat/qa.png"')
+      && avatar.includes('src="/pdfdesk/vendor/chat/general.png"')
       && avatar.includes('width:39px') && avatar.includes('height:39px')
       && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
       && avatar.includes('display:block') && /^<img[^>]*\/>$/u.test(avatar), avatar)
     ok('the marker shows the picture of the mode it is given',
       qaAvatar.includes(`src="${AVATAR_PATHS.qa}"`)
       && generalAvatar.includes(`src="${AVATAR_PATHS.general}"`)
-      && exerciseAvatar.includes(`src="${AVATAR_PATHS.exercise}"`),
+      && exerciseAvatar.includes(`src="${AVATAR_PATHS.exercise}"`)
+      && qaAvatar.includes('general.png') && !qaAvatar.includes('qa.png'),
       [qaAvatar, generalAvatar, exerciseAvatar])
     ok('the guide slot keeps the old assistant picture',
       legacyAvatar.includes(`src="${LEGACY_AVATAR_SRC}"`), legacyAvatar)

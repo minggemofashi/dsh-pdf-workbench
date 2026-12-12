@@ -1,8 +1,9 @@
 /**
  * What kind of session a chapter conversation is: extract / Q&A / exercise,
- * plus the always-available general one. The chat pane exposes only
- * `CHAT_SLOTS` (会话 / 答疑 / 习题), but the full list stays here because old
- * titles and records still parse through it.
+ * plus the legacy general one. The chat pane exposes only `CHAT_SLOTS`
+ * (答疑 / 习题); 会话 was merged into 答疑, so a general record reads as the
+ * Q&A slot. The full list stays here because old titles and records still
+ * parse through it.
  *
  * Data, not copy: `TITLE_MODE` is the word written into a session title and is
  * parsed back by `parseSessionTitle`; the labels live in the dictionaries.
@@ -28,13 +29,15 @@
     const ALL_MODES = [GENERAL_MODE, ...MODES]
 
     /**
-     * The conversations the chat pane offers, in picker order. `extract` and
-     * `guide` are deliberately absent: 提取 is no longer a chat slot, and 导读
-     * is the reader's chapter-note task. Their old sessions stay readable
-     * elsewhere and still parse through `ALL_MODES` / `TITLE_MODE`.
+     * The conversations the chat pane offers, in picker order. `general` is
+     * deliberately absent: 会话 was merged into 答疑, and no new general session
+     * is created. Its old sessions fold into the Q&A slot through
+     * `chatSlotOf`. `extract` and `guide` are absent too: 提取 is no longer a
+     * chat slot, and 导读 is the reader's chapter-note task. Their old sessions
+     * stay readable and still parse through `ALL_MODES` / `TITLE_MODE`.
      * @type {readonly string[]}
      */
-    const CHAT_SLOTS = Object.freeze([GENERAL_MODE, 'qa', 'exercise'])
+    const CHAT_SLOTS = Object.freeze(['qa', 'exercise'])
 
     /**
      * The slot a fresh chat opens on: Q&A is the common case.
@@ -44,8 +47,9 @@
 
     /**
      * The chat slot a mode belongs to. A mode outside `CHAT_SLOTS` (an old
-     * `extract` / `guide` record, a stale picker value) falls back to the
-     * default slot, so no caller can select a slot the pane no longer offers.
+     * `general` / `extract` / `guide` record, a stale picker value) falls back
+     * to the default slot, so no caller can select a slot the pane no longer
+     * offers and an old 会话 conversation keeps showing in 答疑.
      * @param {string} mode - a session mode.
      * @returns {string} a `CHAT_SLOTS` member.
      */
@@ -54,7 +58,8 @@
     }
 
     /**
-     * Types shown in the session panel; general is always present.
+     * Types shown in the session panel; the legacy general entry stays in the
+     * table so old titles keep a type, even though it is no longer offered.
      * @type {ReadonlyArray<{ id: string, workflow: string }>}
      */
     const SESSION_TYPES = Object.freeze([
@@ -67,11 +72,18 @@
 
     /**
      * Session types available for one workflow.
+     *
+     * N7b merged 会话(general) into 答疑, so the general workflow — the default
+     * one — offers the two chat slots instead of a 会话 group. The math
+     * workflow keeps listing the legacy types (`SESSION_TYPES` is not shrunk;
+     * old records still parse) and its callers intersect with `CHAT_SLOTS`.
      * @param {string} workflow - active workflow id, or '' for general.
      * @returns {string[]} type ids.
      */
     function sessionModesFor(workflow) {
-      return SESSION_TYPES.filter(item => item.workflow === '' || item.workflow === workflow).map(item => item.id)
+      const active = typeof workflow === 'string' ? workflow : ''
+      if (active === '') return [...CHAT_SLOTS]
+      return SESSION_TYPES.filter(item => item.workflow === '' || item.workflow === active).map(item => item.id)
     }
 
     /**
