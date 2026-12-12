@@ -1701,7 +1701,7 @@ import {
         if (bookId === '' || code === '') return undefined
         // Search text is deliberately not part of this read: the lookup covers
         // the chapter's rows, not the current filter.
-        const tree = bookSessionGroups(props.sessionRecords, props.bookChapters, '', bookId, CHAT_SLOT_MODES)
+        const tree = bookSessionGroups(props.sessionRecords, props.bookChapters, '', bookId, /** @type {string[]} */ (CHAT_SLOT_MODES))
         const group = tree.groups.find(item => item.code === code)
         const ids = []
         if (group !== undefined) {

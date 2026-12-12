@@ -123,7 +123,7 @@ import { SESSION_TIER_PREFIX } from '../../shared/storage-keys.js'
     /**
      * Parse one workbench session title.
      * @param {string} title - durable session title.
-     * @returns {{ bookKey: string, code: string, mode: string | null } | null} the binding; `mode` is null for a bracket-shaped title with an unknown mode, and null overall when the title is not workbench-shaped.
+     * @returns {{ bookKey: string, code: string, mode: string | null, artifact?: string } | null} the binding; `mode` is null for a bracket-shaped title with an unknown mode, `artifact` is the product stem the title names (when it names one), and null overall when the title is not workbench-shaped.
      */
     function parseSessionTitle(title) {
       if (typeof title !== 'string') return null

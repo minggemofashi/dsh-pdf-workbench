@@ -287,7 +287,7 @@ import { requestDeskOpen } from '../sessions/host.js'
      * page order, no shared plane — so it keeps one array of marks instead of a
      * page store. Marks are committed to the chapter's blank file on a short
      * debounce; closing the sheet flushes whatever is still pending.
-     * @param {{ blank: object, bookId: string, code: string, onClose: Function, inline?: boolean }} props - the sheet, its chapter and the close handler.
+     * @param {{ blank: object, bookId: string, code: string, onClose: Function, onSaved?: Function, inline?: boolean }} props - the sheet, its chapter, the close handler and the save callback.
      * @returns {import('react').ReactElement} the sheet in a modal, or inline in the right column.
      */
     function BlankView(props) {
@@ -1484,7 +1484,9 @@ import { requestDeskOpen } from '../sessions/host.js'
      * @param {{ tool: string, strokesRef: object, draftRef: object, erasing: object,
      *   saveAnnots: Function, setDraftStroke: Function, hitTest: Function,
      *   eraseHit?: Function, color: string, width: number, smooth?: boolean,
-     *   sample?: Function }} options - the gesture environment.
+     *   sample?: Function, shapeTools?: string[], shapeDraftRef?: object,
+     *   setShapeDraft?: Function, opacity?: number, flat?: boolean,
+     *   aspect?: Function, onShape?: Function }} options - the gesture environment.
      * @returns {{ down: Function, move: Function, up: Function }} the gestures.
      */
     function createInkGestures(options) {

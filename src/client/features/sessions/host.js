@@ -135,7 +135,7 @@ import { trace } from '../../shared/trace.js'
      * panel is switched first because its page must be mounted to answer.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {'extract'|'qa'|'exercise'} mode - which conversation.
+     * @param {string} mode - which conversation (`general` / `qa` / `exercise`, or an older mode id).
      * @returns {void}
      */
     function requestDeskSession(bookId, code, mode) {

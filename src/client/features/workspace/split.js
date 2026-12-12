@@ -254,7 +254,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * @returns {{ bookId: string, code: string, title: string }} the chat's chapter.
      */
     function chatChapterOf(chapter, index, base) {
-      const around = base !== null && typeof base === 'object' ? base : {}
+      // `base` promises bookId/code, but the empty fallback below must still
+      // satisfy the return shape; the assertion names the record once instead of
+      // repeating it at both returns.
+      const around = /** @type {{ bookId: string, code: string, title: string }} */ (base !== null && typeof base === 'object' ? base : {})
       const panes = chapter !== null && typeof chapter === 'object' && Array.isArray(chapter.panes) ? chapter.panes : []
       const pane = panes[index]
       if (pane === null || typeof pane !== 'object') return { ...around }
@@ -523,6 +526,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * @param {{
      *   chapter: object, index: number, bookId: string, code: string, title: string,
      *   products: Array<object>, chatProducts: Array<object>, chapters: Array<object>, addOpen: boolean, bookTitle: string,
+     *   translation?: { known?: boolean, exists: boolean | null, translating: boolean },
      *   pageOf: Function, onPageChange: Function,
      *   onFocus: Function, onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, onOpenReader: Function, onOpenBlank: Function, onOpenProduct: Function,

@@ -100,11 +100,25 @@ import { translateEntry } from './translate.js'
     }
 
     /**
+     * One path rough.js hands back for a shape. Hachure fills stroke the path
+     * with the fill colour, so the fill is optional and the hit test below reads
+     * it when it is there.
+     * @typedef {{ d: string, stroke: string, strokeWidth: number, fill?: string }} SketchPath
+     */
+
+    /**
+     * `sketchPaths` doubles as its own cache: the Map hangs off the function
+     * (`sketchPaths.cache`), so the callable and the cache are one value. This
+     * spells that shape out; the function itself stays exactly as it is.
+     * @typedef {((entry: object, roughness: number) => Array<SketchPath> | null) & { cache: Map<object, { roughness: number, paths: Array<SketchPath> }> }} SketchPathsFunction
+     */
+
+    /**
      * The rough.js paths for one shape, in a fixed virtual pixel space so the
      * wobble has a stable size at any zoom. `null` means "draw clean lines".
      * @param {object} entry - the shape entry.
      * @param {number} roughness - 0..2, the settings value.
-     * @returns {Array<{d: string, stroke: string, strokeWidth: number}> | null} the paths.
+     * @returns {Array<SketchPath> | null} the paths.
      */
     function sketchPaths(entry, roughness) {
       if (roughLib === null || roughness <= 0) return null
@@ -112,7 +126,7 @@ import { translateEntry } from './translate.js'
       // roughness. The editor creates fresh objects only for the mark it moves,
       // so every other shape reuses its paths instead of regenerating them on
       // each drag frame.
-      const cached = sketchPaths.cache.get(entry)
+      const cached = (/** @type {SketchPathsFunction} */ (sketchPaths)).cache.get(entry)
       if (cached !== undefined && cached.roughness === roughness) return cached.paths
       const generator = roughLib.generator()
       const width = Number.isFinite(entry.width) ? entry.width : 2
@@ -157,7 +171,7 @@ import { translateEntry } from './translate.js'
           paths.push(...generator.toPaths(generator.line(px(entry.x1), py(entry.y1), ex, ey, options)))
         }
       }
-      sketchPaths.cache.set(entry, { roughness, paths })
+      (/** @type {SketchPathsFunction} */ (sketchPaths)).cache.set(entry, { roughness, paths })
       return paths
     }
 
@@ -278,7 +292,11 @@ import { translateEntry } from './translate.js'
      * pane than in the other.
      * @param {{ entries: object[], roughness?: number, drag?: object, resize?: object,
      *   resizeEntry?: object, selection?: object, noteTitle?: string,
-     *   onNotePointerDown?: Function, onNoteDoubleClick?: Function, drafts?: object[],
+     *   onNotePointerDown?: Function, onNoteDoubleClick?: Function,
+     *   onNoteContextMenu?: Function, drafts?: object[],
+     *   dragGroup?: { indices?: number[], dx: number, dy: number },
+     *   unit?: { w: number, h: number, u0?: number, v0?: number },
+     *   hiddenNoteIndex?: number, viewBox?: string,
      *   paperInvert?: boolean }} props - the marks and the view's interaction state.
      *   `paperInvert` pins the paper mode: a blank sheet is always white, whatever
      *   the reader's invert-paper preference says.

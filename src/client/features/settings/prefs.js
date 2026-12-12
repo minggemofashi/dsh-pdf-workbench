@@ -273,6 +273,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
      * @returns {Record<string, object[]>} bindings by action id.
      */
     function readShortcutBindings() {
+      /** @type {Record<string, object[]>} */
       const bindings = {}
       for (const action of SHORTCUT_ACTIONS) bindings[action.id] = bindingList(action.fallback).map(item => ({ ...item }))
       try {
@@ -407,7 +408,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
     function readPaperMode() {
       try {
         const raw = window.localStorage.getItem(PAPER_MODE_KEY)
-        return PAPER_MODES.includes(raw) ? raw : 'auto'
+        return PAPER_MODES.includes(raw) ? /** @type {'auto'|'on'|'off'} */ (raw) : 'auto'
       } catch {
         return 'auto'
       }
@@ -516,7 +517,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
     function readImportSplitChoice() {
       try {
         const raw = window.localStorage.getItem(IMPORT_SPLIT_KEY)
-        return IMPORT_SPLIT_CHOICES.includes(raw) ? raw : 'ask'
+        return IMPORT_SPLIT_CHOICES.includes(raw) ? /** @type {'ask'|'split'|'later'} */ (raw) : 'ask'
       } catch {
         return 'ask'
       }
@@ -529,7 +530,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
      * @returns {'ask'|'split'|'later'} the stored choice.
      */
     function writeImportSplitChoice(value) {
-      const next = IMPORT_SPLIT_CHOICES.includes(value) ? value : 'ask'
+      const next = IMPORT_SPLIT_CHOICES.includes(value) ? /** @type {'ask'|'split'|'later'} */ (value) : 'ask'
       try {
         window.localStorage.setItem(IMPORT_SPLIT_KEY, next)
       } catch {

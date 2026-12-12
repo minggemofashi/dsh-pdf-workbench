@@ -93,7 +93,7 @@ import { ALL_MODES, TITLE_MODE } from '../../shared/session-modes.js'
      * @param {Array<object>} chapters - the current book's `{ code, title }` rows, in display order.
      * @param {string} [query] - search text; case-insensitive substring, whitespace-only reads as empty.
      * @param {string} [bookId] - current book id; when given it is authoritative (otherwise a chapter row's `bookId` is used, else code-only).
-     * @param {string[]} [modeOrder] - the mode ids to list, in group order; defaults to `ALL_MODES`.
+     * @param {readonly string[]} [modeOrder] - the mode ids to list, in group order; defaults to `ALL_MODES`.
      * @returns {{ total: number, groups: Array<{ code: string, title: string, modes: Array<{ mode: string, modeText: string, rows: Array<{ sessionId: string, mode: string, title: string, displayTitle: string, running: boolean, updatedAt: number, modeText: string }> }> }> }} the tree and the number of rows it holds.
      */
     function bookSessionGroups(records, chapters, query, bookId, modeOrder) {

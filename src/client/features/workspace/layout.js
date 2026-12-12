@@ -144,7 +144,7 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
      * keeps the 100% reader on one chapter, so the tab strip hides it and
      * leaving the split cannot open a foreign PDF under this chapter's name.
      * @param {{ kind: string, name?: string, bookId?: string, code?: string }} tab - a valid tab.
-     * @param {{ bookId: string, code: string, title?: string, bookTitle?: string }} base - the chapter around it.
+     * @param {{ bookId: string, code: string, title?: string, bookTitle?: string, fileName?: string }} base - the chapter around it.
      * @returns {object | null} an `openReader` target, or null when unsupported.
      */
     function layoutTabTarget(tab, base) {

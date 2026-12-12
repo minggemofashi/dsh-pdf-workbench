@@ -63,7 +63,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * are rendered by the page and placed here; the reader does not own them.
      * `notebook` (B1) is the saved-notes stage the page derives from the layout;
      * while it is handed in it stands in for the document's stages.
-     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: Function, paneRef: Function, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat?: Function, onOpenNotebook?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode }} props - the open reader and its handlers.
+     * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat?: Function, onOpenNotebook?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode,
+     *   railSide?: 'left' | 'right', roughness?: number, mathMode?: boolean, wholeBook?: boolean,
+     *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
+     *   onBilingual?: Function, onEnvRequired?: Function, onExported?: Function,
+     *   onTranslateConfirm?: Function, onRefit?: Function, onError?: Function }} props - the open reader and its handlers.
      * @returns {import('react').ReactElement} the reader.
      */
     function ReaderView(props) {
@@ -1087,7 +1091,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           })
         }))
         return () => {
-          if (typeof cancelIdleCallback === 'function') handles.forEach(handle => cancelIdleCallback(handle))
+          if (typeof cancelIdleCallback === 'function') handles.forEach(handle => cancelIdleCallback(/** @type {number} */ (handle)))
           else handles.forEach(handle => clearTimeout(handle))
         }
       }, [inkStore, reader.page, reader.count])

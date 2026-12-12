@@ -3212,9 +3212,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-86 · T1 B5 R3：features 高扇入聚合器 + 收尾
+
+- 用户可感知：无（只改 JSDoc/类型；`client.js` 重建，运行语义不变）。
+- 入口：3 组并行。A：`reader/reader.js`（47）、`reader/side.js`（4）；B：`ink/marks.js`（24）、`ink/controls.js`（19）、`workspace/split.js`（3）、`workspace/layout.js`（2）、`chat/pane.js`（2）；C：`blanks/blanks.js`（18）、`sessions/create.js`（6）、`settings/prefs.js`（4）、`questions/questions.js`（3）、`settings/dialog.js`（2）、`sessions/state.js`（1）。另补两处跨文件残留：`chat/session-groups.js` 的 `modeOrder` 改 `readonly string[]`、`sessions/host.js` 的 `mode` 改 `string`。
+- 原因：B5 收尾，按 `b5-recon.md` R3 先修高扇入聚合器的最大一处 props/`@returns`；ink 两文件是“把函数当对象用”，用 typedef 描述 `sketchPaths` 的 callable+cache 形状。
+- 契约：无 props 解构/默认值/条件/h() 调用/事件处理变化；只做加法，两处内部 helper 的 `@param` 是等价放宽（`insideOf` 的 `EventTarget→Element`、`requestDeskSession` 的 mode 联合→string）；T1 **293/33 → 157/19**（-136：R3 135 + 1 条连带）；features 136→**1**（仅 `ink/rough.js` 的 TS2307，运行时注入 URL，按 recon 排除）；app 14→13（`use-workbench` 那条随 `parseSessionTitle.artifact` 消失）；routes 目录 35、packages 97 不变。
+- 验证：`node --check` 15/15；tsc 157/19；`client.js` 重建 2,179,304 B（+592），`client-build` 16/16；R3 目标测试全绿（reader-presence、address 62、ink-document-scope、paint-*、workspace-split/layout/chapters、chat-pane、blank-open、session-record 50、settings-tabs、question-document-scope、hook-bindings 等）；`client-modules`/`imports`/`panes-render` 0；全套 **120/120**（约 34 s）。
+- 风险：`reader/reader.js` 把 `stageRef/paneRef` 从 `Function` 改为 `object`（只读 `.current`，与 `reader/view.js` 的 ref 写法一致，调用方 props 为 any，无新错）；`ink/marks.js` 的 `SketchPathsFunction` 断言描述了 intended shape；**发现一个 B5 范围外的潜在运行时 bug**：`sketchPaths.cache` 全仓没有初始化（rough.js 加载成功且 roughness>0 时 `.cache.get` 会 TypeError），本片没有掩盖它，留作独立修复。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B1 / B2 / B3 / B4b 完成**。**B5 R1 完成**（-240，T1 326/45）、**R2 完成**（-33，T1 **293/33**；features 136，app 14 不变）；client.js 2,178,712 B。**下一步：B5 R3**（33 文件 / 135 errors，17 个高扇入聚合器最后）→ **B6**（app + use-workbench + packages）；每片 client build + client-build + 全套，app 侧 14 条不得变多。
+- **B1 / B2 / B3 / B4b 完成**。**B5 完成**：R1 -240、R2 -33、R3 -136，T1 **157/19**（features 仅剩 1 条 `ink/rough.js` 的 TS2307 运行时注入 URL；app 13；routes 35；packages 97）；`client.js` 2,179,304 B。**下一步：B6**（app 13 + index/other 11 + packages 97）与 **B4c routes 尾差 35**；每片 client build + client-build + 全套；`math-figure/spec.js` 84 条单列。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

@@ -1207,6 +1207,7 @@ import {
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small',
             onClick: () => {
+              /** @type {Record<string, object[]>} */
               const defaults = {}
               for (const action of SHORTCUT_ACTIONS) defaults[action.id] = bindingList(action.fallback).map(item => ({ ...item }))
               setBindingsState(defaults)
@@ -1216,6 +1217,7 @@ import {
           h(KitButton, {
             type: 'button', className: 'md-btn md-btn-small',
             onClick: () => {
+              /** @type {Record<string, object[]>} */
               const empty = {}
               for (const action of SHORTCUT_ACTIONS) empty[action.id] = []
               setBindingsState(empty)

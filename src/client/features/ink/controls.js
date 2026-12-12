@@ -286,7 +286,7 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
      * line breaks stay. The draft's colour/size/family are written only when it
      * names them, so older notes keep their exact stored shape.
      * @param {Array<object>} list - the page's annotations.
-     * @param {{ index: number, x: number, y: number, w?: number, h?: number, color?: string, fontSize?: number, fontFamily?: string, textAlign?: string }} draft - the edited note.
+     * @param {{ index: number, x: number, y: number, w?: number, h?: number, color?: string, fontSize?: number, fontFamily?: string, textAlign?: string, fontWeight?: 'bold' | 'normal', fontStyle?: 'italic' | 'normal' }} draft - the edited note.
      * @param {string} raw - what the editor holds.
      * @returns {Array<object>} the new list (a copy; the input is untouched).
      */
@@ -519,9 +519,11 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
      * saves, Shift+Enter breaks the line, Esc throws the draft away, and a blur
      * saves what is there. The style controls live in the toolbar now, so the
      * editor is only the transparent textarea with a dashed position outline.
-     * @param {{ draft: { text: string, color?: string, fontSize?: number, fontFamily?: string },
+     * @param {{ draft: { text: string, color?: string, fontSize?: number, fontFamily?: string,
+     *   x?: number, y?: number, w?: number, h?: number,
+     *   fontWeight?: 'bold' | 'normal', fontStyle?: 'italic' | 'normal', textAlign?: string },
      *   onChange: (text: string) => void,
-     *   onSave: () => void, onCancel: () => void }} props - the open draft.
+     *   onSave: () => void, onCancel: () => void, unbounded?: boolean }} props - the open draft.
      * @returns {import('react').ReactElement} the editor.
      */
     function NoteEditor(props) {

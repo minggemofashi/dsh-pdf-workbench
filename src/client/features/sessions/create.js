@@ -61,6 +61,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
      * @param {*} deps.creatingRef - the "one creation at a time" guard.
      * @param {*} deps.flushSave - writes the debounced reading position right away.
      * @param {*} deps.freshPending - ref set of pending ids that were never handed a draft.
+     * @param {*} deps.links - the Host's session → placement links (session id → its placements).
      * @param {*} deps.pendingDrafts - ref map of drafts by pending session id.
      * @param {*} deps.pendingRef - ref mirroring the pending record.
      * @param {*} deps.previewPdf - open the chapter PDF next to a new session.

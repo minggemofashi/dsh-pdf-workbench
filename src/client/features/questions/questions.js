@@ -162,7 +162,7 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
      * the drag / resize / rename / right-click-delete gestures. The layer only
      * takes pointer events while a mark tool is picked, so drawing behind it
      * stays possible.
-     * @param {{ questions: object[], active: boolean, create: boolean, flash: string, onCreate: Function, onCommit: Function, onDelete: Function, onRename: Function }} props - marks and handlers.
+     * @param {{ questions: object[], active: boolean, create: boolean, reading?: boolean, flash: string, onCreate: Function, onCommit: Function, onDelete: Function, onRename: Function }} props - marks and handlers.
      * @returns {import('react').ReactElement} the layer.
      */
     function QuestionMarks(props) {
@@ -178,7 +178,7 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
       const reading = props.reading === true
       /**
        * Whether a pointer landed on a part of the mark that owns its gestures.
-       * @param {EventTarget | null} target - the event target.
+       * @param {Element | null} target - the event target.
        * @param {string} selector - the part's selector.
        * @returns {boolean} true when the part (or a descendant) was hit.
        */

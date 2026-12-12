@@ -115,7 +115,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
      * own `doc:<file name>` key, the same key the 100% reader uses; its
      * questions and translation wait for P3's session choice (boss 2026-12-10
      * 10:0x).
-     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, and its notebook-tab opener.
+     * @param {{ useTabInfo: Function, pane?: object, menuKey?: string, onOpenNotebook?: Function, onBilingual?: Function }} props - the slot's tab information hook, the pane's document, the split pane's unique menu key, its notebook-tab opener, and the split pane's 双语 opener.
      * @returns {import('react').ReactElement} the preview.
      */
     function SidePdfView(props) {
