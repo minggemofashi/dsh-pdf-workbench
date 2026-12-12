@@ -13,8 +13,8 @@
      * A light moving average for freehand strokes: dense pointer samples stay
      * readable instead of looking like a staircase, while the first and last
      * points (where the stroke starts and ends) do not move.
-     * @param {Array<[number, number]>} points - sampled points.
-     * @returns {Array<[number, number]>} the smoothed points.
+     * @param {Array<[number, number, number?]>} points - sampled points.
+     * @returns {Array<[number, number, number?]>} the smoothed points.
      */
     function smoothStroke(points) {
       if (!Array.isArray(points) || points.length < 3) return points

@@ -64,7 +64,7 @@ import { h, useEffect, useRef, useState } from './react.js'
       const angle = (hsv.h * Math.PI) / 180
       const x = radius + Math.cos(angle) * radius * hsv.s
       const y = radius + Math.sin(angle) * radius * hsv.s
-      for (const [width, colour] of [[3, 'rgba(255, 255, 255, .95)'], [1, 'rgba(0, 0, 0, .8)']]) {
+      for (const [width, colour] of /** @type {Array<[number, string]>} */ ([[3, 'rgba(255, 255, 255, .95)'], [1, 'rgba(0, 0, 0, .8)']])) {
         context.beginPath()
         context.arc(x, y, 6, 0, Math.PI * 2)
         context.strokeStyle = colour

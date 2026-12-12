@@ -3135,9 +3135,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-79 · T1 B1-1：client/shared 类型错误清零（23→0）
+
+- 用户可感知：无（类型注释 + 构建产物更新；`client.js` 重新构建，运行语义不变）。
+- 入口：`src/client/shared/api.js`（`request`/`requestRaw` 的 `RequestInit`、`Error & { code?: string }`、`errorText` 的 unknown 别名）、`kit.js`（`KitSelect` props typedef 补 `className`/`title`/`local`）、`geometry.js`（`smoothStroke` 的 JSDoc 修正为 `[number, number, number?]`）、`heat.js`（`style` 落 record 后读 `palette`/`customColor`）、`color-field.js`（色标数组 `Array<[number, string]>`）、`trace.js`（`Window & { __pdfdeskDebug?: boolean }`）。
+- 原因：B1 第一片。`src/client/shared` 的 23 errors / 6 文件全部是注释/类型与代码不一致；其中 `geometry.smoothStroke` 的 JSDoc 是**写错事实**（代码支持第三压力分量）。
+- 契约：无路由/文案/行为变化；T1 **1,084/113 → 1,061/107**（-23，`client/shared` 0 errors）；`client.js` 重建为 2,176,535 B（+765 B），`client-build` 16/16。
+- 验证：`node --check` 6/6；tsc 1,061/107；`heat-style` 73、`html-tab` 59；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（33 s）。
+- 风险：`client.js` 的 diff 不是只改 stamp——esbuild 剥掉声明级 JSDoc，但**保留表达式位置的 `@type` 注释**，7 处 cast 让 bundle +37/−11 行、+765 B；逐 hunk 核对均为等价别名/括号（`info===reason`、`record` 仅在 object 时有值、`win===window`），运行语义不变。`errorText` 用类型别名而非 `typeof` 守卫，保留对任意抛出值的原行为。`requestRaw` 的 `init`/`timeout` 两处同模式修改是清零所必需。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3 完成**：S1/S2/S3a–S3d + B3-4 全部落地（body 站点 record 化 + `context.mutationBody` 变 unknown）；T1 仍 1,084/113。下一步按 Wave 2/3 进 **B1/B5/B6**（client 串行，每片 `npm run build:client` + `client-build`；`client.js` 当前 2,175,770 B 未重建）。
+- **B3 完成**：S1/S2/S3a–S3d + B3-4 全部落地（body 站点 record 化 + `context.mutationBody` 变 unknown）；T1 1,084/113。**B1 进行中**：B1-1 完成（shared 23→0，T1 **1,061/107**）；下一步 B1-2（常量/别名/小工具补 JSDoc）→ B1-3 → B1-4，之后 B5/B6（client 串行，每片 `npm run build:client` + `client-build`）。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

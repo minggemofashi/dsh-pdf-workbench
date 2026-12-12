@@ -229,7 +229,7 @@ import { h, useState, useEffect, useRef, useMemo } from './react.js'
 
     /**
      * Select adapter: host Menu with a button anchor; fallback list stays local.
-     * @param {{ value: string, label: string, placeholder?: string, options: object[], disabled?: boolean, onChange: Function }} props - select state.
+     * @param {{ value: string, label: string, placeholder?: string, options: object[], disabled?: boolean, onChange: Function, className?: string, title?: string, local?: boolean }} props - select state.
      * @returns {import('react').ReactElement} the select.
      */
     function KitSelect(props) {

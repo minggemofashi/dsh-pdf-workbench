@@ -84,10 +84,13 @@ import { normalizeHex } from './color.js'
      * @returns {string} one of `HEAT_PALETTE_IDS` or `custom`.
      */
     function heatPaletteId(style) {
-      const stored = style !== null && typeof style === 'object' && typeof style.palette === 'string'
-        ? style.palette
+      const record = style !== null && typeof style === 'object'
+        ? /** @type {{ palette?: unknown, customColor?: unknown }} */ (style)
+        : {}
+      const stored = typeof record.palette === 'string'
+        ? record.palette
         : ''
-      if (stored === 'custom') return normalizeHex(style.customColor) === '' ? 'default' : 'custom'
+      if (stored === 'custom') return normalizeHex(record.customColor) === '' ? 'default' : 'custom'
       return HEAT_PALETTES[stored] === undefined ? 'default' : stored
     }
 
@@ -98,7 +101,10 @@ import { normalizeHex } from './color.js'
      */
     function heatBaseColor(style) {
       const id = heatPaletteId(style)
-      return id === 'custom' ? normalizeHex(style.customColor) : HEAT_PALETTES[id]
+      const record = style !== null && typeof style === 'object'
+        ? /** @type {{ palette?: unknown, customColor?: unknown }} */ (style)
+        : {}
+      return id === 'custom' ? normalizeHex(record.customColor) : HEAT_PALETTES[id]
     }
 
     /**

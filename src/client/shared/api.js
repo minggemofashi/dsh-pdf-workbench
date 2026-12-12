@@ -14,6 +14,9 @@ import { format } from './locale.js'
 
     /* ----------------------------------------------------------------- api -- */
 
+    /** Concurrent identical GETs share one request; nothing is cached afterwards. */
+    const inflightGets = new Map()
+
     /**
      * Call one plugin route and unwrap its `{ ok }` envelope. A call that does
      * not answer within the timeout rejects with `timeout`; long jobs (rendering
@@ -24,15 +27,13 @@ import { format } from './locale.js'
      * @param {number} [timeoutMs] - how long to wait, in milliseconds.
      * @returns {Promise<any>} the response payload.
      */
-    /** Concurrent identical GETs share one request; nothing is cached afterwards. */
-    const inflightGets = new Map()
-
     function request(method, path, body, timeoutMs) {
       const key = method === 'GET' && body === undefined ? path : ''
       if (key !== '' && inflightGets.has(key)) return inflightGets.get(key)
       const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : REQUEST_TIMEOUT_MS
       const controller = typeof AbortController === 'function' ? new AbortController() : null
       const timer = controller === null ? null : setTimeout(() => controller.abort(), budget)
+      /** @type {RequestInit} */
       const init = {
         method,
         credentials: 'same-origin',
@@ -50,7 +51,7 @@ import { format } from './locale.js'
               const message = payload !== null && payload.error !== undefined && payload.error.message !== undefined
                 ? payload.error.message
                 : `HTTP ${response.status}`
-              const error = new Error(message)
+              const error = /** @type {Error & { code?: string }} */ (new Error(message))
               error.code = payload !== null && payload.error !== undefined && typeof payload.error.code === 'string'
                 ? payload.error.code
                 : `http-${response.status}`
@@ -91,6 +92,7 @@ import { format } from './locale.js'
       const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : REQUEST_TIMEOUT_MS
       const controller = typeof AbortController === 'function' ? new AbortController() : null
       const timer = controller === null ? null : setTimeout(() => controller.abort(), budget)
+      /** @type {RequestInit} */
       const init = {
         method,
         credentials: 'same-origin',
@@ -104,7 +106,7 @@ import { format } from './locale.js'
         .then(response => response.text().then(text => ({ status: response.status, ok: response.ok, text })))
         .catch(error => {
           if (error !== null && error !== undefined && error.name === 'AbortError') {
-            const timeout = new Error('timeout')
+            const timeout = /** @type {Error & { code?: string }} */ (new Error('timeout'))
             timeout.code = 'timeout'
             throw timeout
           }
@@ -121,14 +123,15 @@ import { format } from './locale.js'
      * @returns {string} localized text.
      */
     function errorText(reason) {
-      const name = reason !== null && reason !== undefined && typeof reason.name === 'string' ? reason.name : ''
+      const info = /** @type {{ name?: unknown, message?: unknown }} */ (reason)
+      const name = reason !== null && reason !== undefined && typeof info.name === 'string' ? info.name : ''
       // pdf.js names its failures well; say what the reader can actually do about
       // them instead of dropping `PasswordException` on the page.
       if (name === 'PasswordException') return format('pdfPassword')
       if (name === 'InvalidPDFException') return format('pdfInvalid')
       if (name === 'MissingPDFException') return format('pdfMissing')
       if (name === 'UnexpectedResponseException') return format('pdfUnreachable')
-      const message = String(reason !== null && reason !== undefined && reason.message !== undefined ? reason.message : reason)
+      const message = String(reason !== null && reason !== undefined && info.message !== undefined ? info.message : reason)
       return message === 'timeout' ? format('timeout') : message
     }
 

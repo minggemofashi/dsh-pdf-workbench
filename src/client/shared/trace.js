@@ -21,9 +21,10 @@ import { DEBUG_KEY } from './storage-keys.js'
      */
     function traceEnabled() {
       if (typeof window === 'undefined') return false
-      if (window.__pdfdeskDebug === true) return true
+      const win = /** @type {Window & { __pdfdeskDebug?: boolean }} */ (window)
+      if (win.__pdfdeskDebug === true) return true
       try {
-        return window.localStorage.getItem(DEBUG_KEY) === '1'
+        return win.localStorage.getItem(DEBUG_KEY) === '1'
       } catch {
         return false
       }
