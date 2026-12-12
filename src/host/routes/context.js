@@ -172,10 +172,20 @@ export function toolOutput(script, args, env = {}) {
 /* ------------------------------------------------------------------ context -- */
 
 /**
+ * The route context `routes.js` hands each domain factory. Only the two body
+ * readers are narrowed here: a route body stays `unknown` until its handler
+ * proves otherwise, while the other members keep the shape this module builds.
+ * @typedef {Record<string, any> & {
+ *   readJson: typeof readJson,
+ *   mutationBody: typeof mutationBody
+ * }} RouteContext
+ */
+
+/**
  * Build the shared route context.
  * @param {{ libraryDir: string, fragmentDir: string, artifactDir: string, coverDir: string, indexPath: string, statePath: string, dataDir: string, samplesDir: string, toolsDir: string, resumeRatio?: number }} config - resolved plugin paths and behaviour.
  * @param {{ resolveTarget?: Function, listWorkspaces?: Function, pending?: object, links?: object, contextPressure?: Function, libraries?: object, translationMigration?: Function, revealFile?: Function, installToolkit?: Function, aiTranslate?: Function, renderThumbs?: Function, onState?: Function, requestRejection?: Function, purge?: Function, digest?: Function, aiCatalog?: Function, aiSession?: Function, aiProbe?: Function, readingToolkitState?: Function, readingToolkitInstall?: Function, shelves?: object, mediaTypes?: object }} [options] - host capabilities the routes expose.
- * @returns {object} everything the domain route factories need.
+ * @returns {RouteContext} everything the domain route factories need.
  */
 export function createRouteContext(config, options = {}) {
   const pending = options.pending

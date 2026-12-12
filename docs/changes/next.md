@@ -3124,9 +3124,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化，无可见变化）。
 
+## T-20261212-78 · T1 B3-4：RouteContext 收窄 context.mutationBody（B3 收口）
+
+- 用户可感知：无（纯 JSDoc/类型，无运行时逻辑）。
+- 入口：`src/host/routes/context.js` 新增 `RouteContext` typedef（`Record<string, any> & { readJson: typeof readJson, mutationBody: typeof mutationBody }`），`createRouteContext` 的 `@returns` 改 `RouteContext`；30 个 route 文件 / 31 个工厂的 `@param {object} context` 改 `import('./context.js').RouteContext`。
+- 原因：B3 收口（policy §7.3）。S1–S3d 已把所有 body 站点 record 化，本片才把 `context.mutationBody` 从 `any` 变成 `Promise<unknown>`；顺序反转会让 177 个点同时爆。
+- 契约：无路由/成功路径/错误码/文案/响应体变化；T1 **1,084/113 不变**（delta 0，无新增错误），routes 45；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check` 31/31；TS compiler API 探针确认 3 个工厂 `context=RouteContext`、`mutationBody` 为 `(req, res, limit?) => Promise<unknown>` 且 `isAny=false`；仓库外 probe 人为加 `body.nope` / `record.bookId.nope` 均报 TS2339 unknown；6 条目标测试全绿（routes-shared 12、session-usage 24、routes-notes 29、routes-storage 29、ocr-route 20、chapter-source-route 41）；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（33 s）。
+- 风险：`RouteContext` 目前只把两个 body reader 精确化，其余成员经 `Record<string, any>` 仍是 any——刻意保住本片零新增错误；后续可逐成员收紧。`context` 不再是 `any`，新增 context 成员由 index signature 兜底，不必同步 typedef。未改运行时。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3-4（下一步）**：给 `createRouteContext` 加 `@returns RouteContext`、路由工厂补 `@param {RouteContext}`，让 `context.mutationBody` 变成 `unknown`；S1–S3d 已把所有已知 body 访问点 record 化，B3-4 预期只暴露尚未窄化的点（目标 0）。
+- **B3 完成**：S1/S2/S3a–S3d + B3-4 全部落地（body 站点 record 化 + `context.mutationBody` 变 unknown）；T1 仍 1,084/113。下一步按 Wave 2/3 进 **B1/B5/B6**（client 串行，每片 `npm run build:client` + `client-build`；`client.js` 当前 2,175,770 B 未重建）。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

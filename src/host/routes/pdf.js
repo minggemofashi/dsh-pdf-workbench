@@ -20,7 +20,7 @@ import { PREFIX } from '../contracts.js'
 import { bodyRecord } from './shared.js'
 
 /**
- * @param {object} context - the route context built by `routes.js`.
+ * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createPdfRoutes(context) {
@@ -269,7 +269,7 @@ function vendorContentType(name) {
  * handler serves any depth under `vendor/`, so it is registered as a prefix
  * instead of an exact path; the whitelist still refuses an escape.
  *
- * @param {object} context - the route context built by `routes.js`.
+ * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }} the prefix route.
  */
 export function createVendorRoute(context) {

@@ -17,7 +17,7 @@ import { fail, isSameOrigin, readJson, sendJson } from '../http.js'
 import { appendNotice, readNotices } from '../notices.js'
 
 /**
- * @param {object} context - the route context built by `routes.js`.
+ * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createNoticeLogRoutes(context) {

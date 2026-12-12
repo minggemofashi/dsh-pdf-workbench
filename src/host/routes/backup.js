@@ -18,7 +18,7 @@ import { PREFIX } from '../contracts.js'
 import { backupSummary, bodyRecord, optionalRecord } from './shared.js'
 
 /**
- * @param {object} context - the route context built by `routes.js`.
+ * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createBackupRoutes(context) {

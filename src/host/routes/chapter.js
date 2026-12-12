@@ -112,7 +112,7 @@ async function pdfIdentityOf(path, match) {
 }
 
 /**
- * @param {object} context - the route context built by `routes.js`.
+ * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createChapterRoutes(context) {

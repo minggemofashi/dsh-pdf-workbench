@@ -89,7 +89,7 @@ export function imageBytesOf(value) {
 }
 
 /**
- * @param {object} context - the route context built by `routes.js`.
+ * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createCoverRoutes(context) {
