@@ -30,6 +30,7 @@ import { createCoverRoutes } from './routes/covers.js'
 import { createEnvironmentRoutes } from './routes/environment.js'
 import { createExportRoutes } from './routes/exports.js'
 import { createImportRoutes } from './routes/imports.js'
+import { createJournalRoutes } from './routes/journal.js'
 import { createLibraryRoutes } from './routes/library.js'
 import { createNoteRoutes } from './routes/notes.js'
 import { createNoticeLogRoutes } from './routes/notices.js'
@@ -69,6 +70,7 @@ export function createHandler(config, options = {}) {
   router.add(createBookmarkRoutes(context))
   router.add(createQuestionRoutes(context))
   router.add(createConceptRoutes(context))
+  router.add(createJournalRoutes(context))
   router.add(createNoteRoutes(context))
   router.add(createNoticeLogRoutes(context))
   router.add(createAnnotationRoutes(context))

@@ -2928,6 +2928,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-60 · 抽出 journal / year-stats 域（P2-1e，结构拆分）
+
+- 用户可感知：无（纯搬家；两个 handler 体逐字相同）。
+- 入口：新增 `src/host/routes/journal.js`（`createJournalRoutes`，journal + year-stats 两端点）；`src/host/routes/notes.js` 删除两块与注释、`stores/journal.js`/`year-stats.js` import，并从 context 解构删 `links`；`src/host/routes.js` 注册；`test/year-stats.test.mjs:84` 的 source-text 读取路径改到新模块。
+- 原因：P2-1 把 `notes.js` 的 7 域拆成独立模块；本片是 journal + 热力图年度统计。
+- 契约：无路由/locale/存储/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）；`check-routes` 25 files / 36 context names。
+- 验证：`node --check src/host/routes/journal.js` / `notes.js` / `routes.js` → 0；`journal-search` 11、`journal-find` 13、`year-stats` 23、`routes-notes` 29/29、`stores` 127；`arch`/`check-routes`/`shelf-tree` → 0；全套 **117/117、0 失败**；parity 15/15。
+- 风险：无行为变化；journal 的写路径仍由 store/client 测试与 S0 的 405/400 覆盖。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

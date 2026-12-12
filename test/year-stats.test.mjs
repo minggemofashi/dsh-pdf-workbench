@@ -81,7 +81,7 @@ try {
   ok('malformed day keys are ignored', noteStreak([{ day: 'x' }, { day: '2026-01-01' }]) === 1)
 
   // Wiring guards: the route, the client fetch, both locales and the style.
-  const route = readFileSync(join(root, 'src/host/routes/notes.js'), 'utf8')
+  const route = readFileSync(join(root, 'src/host/routes/journal.js'), 'utf8')
   ok('the year-stats route exists', route.includes('${PREFIX}/year-stats'))
   ok('an invalid year is a client error', route.includes("'invalid-year'"))
   const client = readFileSync(join(root, 'src/client/features/heatmap/dialog.js'), 'utf8')
