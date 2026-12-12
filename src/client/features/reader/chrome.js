@@ -1,15 +1,12 @@
 /**
  * The small chrome both reader panes share: the paper-mode icons, the tool
- * labels, the diagnostics hook and its panel, the host-menu fallback, and the
- * side preview's title bar.
+ * labels, the diagnostics hook and its panel, and the host-menu fallback.
  * @module dsh-pdf-workbench/client/features/reader/chrome
  */
 
 import { KitButton } from '../../shared/kit.js'
 import { DIAG_KEY } from '../../shared/storage-keys.js'
-import { format, useT } from '../../shared/locale.js'
 import { h, useEffect, useState } from '../../shared/react.js'
-import { sideTarget } from '../../shared/side-panel.js'
 
     /** Icons for the reader's paper-mode button (sun while inverted). */
     const PAPER_ICON_MOON = 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z'
@@ -145,19 +142,6 @@ import { sideTarget } from '../../shared/side-panel.js'
           })))
     }
 
-    /**
-     * The tab chip: the chapter this preview shows.
-     * @param {{ useTabInfo: Function }} props - the slot's tab information hook.
-     * @returns {import('react').ReactNode} the chip text.
-     */
-    function SideTitle(props) {
-      useT()
-      const info = props.useTabInfo()
-      const target = sideTarget(info.tab.contentId)
-      if (target === null) return format('sideForeign')
-      return format('sideTabTitle', { book: target.bookId, code: target.code })
-    }
-
 export {
   PAPER_ICON_MOON,
   PAPER_ICON_SUN,
@@ -165,5 +149,4 @@ export {
   useDiag,
   DiagPanel,
   FallbackMenu,
-  SideTitle,
 }

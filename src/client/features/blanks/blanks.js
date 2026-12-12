@@ -23,8 +23,6 @@ import { NOTE_FONT_KEY } from '../../shared/storage-keys.js'
 import { blankBounds, exportBlankPng, exportSheetJson } from './export.js'
 import { MAX_IMAGE_CHARS, imageBox, sanitizeImported, sheetElementsOf } from './sheet-file.js'
 import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
-import { blankSideTarget, sideAddress } from '../../shared/side-panel.js'
-import { clientContext } from '../../shared/plugin-context.js'
 import { requestDeskOpen } from '../sessions/host.js'
 
     /** Steps one blank sheet can undo. */
@@ -206,79 +204,6 @@ import { requestDeskOpen } from '../sessions/host.js'
             },
           })
       )
-    }
-
-    /**
-     * The right-column blank editor: a loading shell around the same sheets the
-     * modal uses, without the modal.
-     * @param {{ useTabInfo: Function }} props - the slot's tab information hook.
-     * @returns {import('react').ReactElement} the editor.
-     */
-    function BlankSideView(props) {
-      const info = props.useTabInfo()
-      const target = blankSideTarget(info.tab.contentId)
-      const [blank, setBlank] = useState(null)
-      const [error, setError] = useState('')
-      useEffect(() => {
-        if (target === null) return undefined
-        let cancelled = false
-        void request('GET', `blanks?book=${encodeURIComponent(target.bookId)}&code=${encodeURIComponent(target.code)}&id=${encodeURIComponent(target.id)}`)
-          .then(payload => {
-            if (cancelled) return
-            if (payload.blank !== null && typeof payload.blank === 'object') setBlank(payload.blank)
-            else setError(format('blankLoadFailed'))
-          })
-          .catch(reason => {
-            if (!cancelled) setError(`${format('blankLoadFailed')}：${errorText(reason)}`)
-          })
-        return () => { cancelled = true }
-      }, [target === null ? '' : `${target.bookId}|${target.code}|${target.id}`])
-      // The sheet belongs beside the PDF, not in the shell's right column: hand
-      // the request to the workbench (which switches the main panel back to the
-      // reader) and give the column back.
-      const paneKey = target === null ? '' : `${target.bookId}|${target.code}|${target.id}`
-      useEffect(() => {
-        if (target === null) return
-        requestDeskOpen(target.bookId, target.code, undefined, target.id)
-        const layout = clientContext === null ? null : clientContext.get('layout')
-        if (layout !== null && layout !== undefined && typeof layout.closeRightbar === 'function') {
-          try {
-            layout.closeRightbar()
-          } catch {
-            // the column is already closing
-          }
-        }
-      }, [paneKey])
-      if (target === null) return h('div', { className: 'md-reader-state', role: 'alert' }, format('sideForeign'))
-      if (blank === null) return h('div', { className: 'md-reader-state', role: error === '' ? 'status' : 'alert' }, error === '' ? format('loading') : error)
-      return h('div', { className: 'md-blank-side' }, h(BlankView, {
-        blank,
-        bookId: target.bookId,
-        code: target.code,
-        inline: true,
-        onSaved: next => setBlank(next),
-        // Closing the inline editor hands the right column back to the chapter
-        // it came from instead of leaving an empty tab behind.
-        onClose: () => {
-          const sidebar = clientContext === null ? null : clientContext.get('sidebarRight')
-          if (sidebar === null || sidebar === undefined || typeof sidebar.openResource !== 'function') return
-          try {
-            sidebar.openResource(sideAddress(target.bookId, target.code), { destination: 'sidebar' })
-          } catch {
-            // A refused address leaves the editor where it is.
-          }
-        },
-      }))
-    }
-
-    /**
-     * The right-column tab title for a blank sheet.
-     * @param {{ useTabInfo: Function }} props - the slot's tab information hook.
-     * @returns {string} the title.
-     */
-    function BlankSideTitle(props) {
-      const info = props.useTabInfo()
-      return blankSideTarget(info.tab.contentId) === null ? format('sideForeign') : format('blankTitle')
     }
 
     /**
@@ -1617,8 +1542,6 @@ export {
   BLANK_HISTORY_LIMIT,
   ChapterBlanks,
   BlankPane,
-  BlankSideTitle,
-  BlankSideView,
   BlankView,
   readNoteFont,
   writeNoteFont,

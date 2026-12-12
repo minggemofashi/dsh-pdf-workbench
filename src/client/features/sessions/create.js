@@ -22,7 +22,6 @@ import { recordNotice } from '../../shared/notices.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback } from '../../shared/react.js'
 import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-modes.js'
-import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
 
     /**
      * The rule block scoping a conversation to one product. It names the two
@@ -416,33 +415,6 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
       }, [beginPrefill, book, catalog, seedFor])
 
       /**
-       * Whether the right column would open our own chapter tab. An address no
-       * type claims would throw inside `openResource`, so ask the registry first.
-       * @param {string} address - the chapter address.
-       * @returns {boolean} true when our tab type is in force.
-       */
-      const sideTabAvailable = address => {
-        const tabs = clientContext === null ? null : clientContext.get('sidebarRightTabs')
-        if (tabs === null || tabs === undefined) return false
-        if (typeof tabs.candidates === 'function') {
-          try {
-            return tabs.candidates(address).length > 0
-          } catch {
-            return false
-          }
-        }
-        if (typeof tabs.claim === 'function') {
-          try {
-            tabs.claim(address)
-            return true
-          } catch {
-            return false
-          }
-        }
-        return false
-      }
-
-      /**
        * After leaving for a conversation, show the chapter PDF in that session's
        * right column. The column only accepts an open once the conversation's
        * seat has mounted, so this waits for it briefly instead of failing.
@@ -464,29 +436,10 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
         if (rel === '') return
         const sidebar = clientContext === null ? null : clientContext.get('sidebarRight')
         if (sidebar === null || sidebar === undefined || typeof sidebar.openResource !== 'function') return
-        // Our own tab type has the reader's page navigation and follows it; the
-        // plain file tab stays as the fallback for a build without that column.
-        const own = sideAddress(shown.bookId, shown.code)
-        const useOwn = sideTabsReady && sideTabAvailable(own)
-        const address = useOwn ? own : `dsh-resource://file/session/${sessionId}/${rel}`
-        // The chapter's printed range (`11-17`) travels with the tab so the
-        // column's address menu can show the book page beside the chapter page.
-        // No catalog row means no key; the chip then keeps the chapter page.
-        const chapterRow = book !== null && book !== undefined && Array.isArray(book.chapters)
-          ? book.chapters.find(item => item !== null && typeof item === 'object'
-            && String(item.code) === String(shown.code))
-          : undefined
-        const pageRange = chapterRow === undefined || typeof chapterRow.pages !== 'string' ? '' : chapterRow.pages
-        const options = useOwn
-          ? {
-            destination: 'sidebar',
-            params: {
-              page: shown.page,
-              variant: shown.variant === 'translated' ? 'translated' : '',
-              ...(pageRange === '' ? {} : { pages: pageRange }),
-            },
-          }
-          : { destination: 'sidebar' }
+        // The column shows the host's own file preview: this plugin's own
+        // right-column tab type is retired (2026-12-13), so there is no address
+        // or page parameters of ours to hand it.
+        const address = `dsh-resource://file/session/${sessionId}/${rel}`
         let attempts = 0
         const tryOpen = () => {
           attempts += 1
@@ -495,7 +448,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
             : undefined
           if (mounted === sessionId) {
             try {
-              sidebar.openResource(address, options)
+              sidebar.openResource(address, { destination: 'sidebar' })
               return
             } catch {
               // The seat is mounted but not adopted yet; try again.
@@ -508,7 +461,7 @@ import { sideAddress, sideTabsReady } from '../../shared/side-panel.js'
           showNotice(format('readerInSessionFailed'))
         }
         window.setTimeout(tryOpen, 80)
-      }, [book, showNotice])
+      }, [showNotice])
 
       const createSession = useCallback(async (chapter, mode, options) => {
         if (book === null || catalog === null || creatingRef.current) return

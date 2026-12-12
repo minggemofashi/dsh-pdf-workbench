@@ -3772,6 +3772,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：适配 DSH 0.3，本章会话分支（答疑/习题/导读）在升级后仍可正常新建。
 
+## T-20261213-13 · 右栏退役：只退本插件的 tab，保留共用菜单
+
+- 用户可感知：宿主右栏里不再出现「PDF阅读」自己的章 PDF 标签页与白纸标签页，右栏交给宿主自己的文件预览（Office / 会话文件 / 本章 PDF 一视同仁）；分栏 pane 的 ⋯ / 右键菜单不变，「文字增强」等动作照旧；从阅读器开会话后，右栏仍显示本章 PDF（走宿主文件预览）。
+- 入口：`src/client/app/plugin.js`（`registerSidePreview` 删两个 `tabs.register` 与四个 `slots.inject('sidebar.right.pane.tab'[.title])`，删 `sideTabsReady`/`setSideTabsReady` 与 `ctx.inject(['sidebarRightTabs','slots'])`，只留 `contextMenus.register({ target: SIDE_MENU_KIND })`）；`src/client/features/sessions/create.js`（`openPdfInSession` 删 `sideTabAvailable`/`useOwn`/`pageRange`，恒开 `dsh-resource://file/session/<sid>/<rel>` + `{ destination:'sidebar' }`）；`src/client/features/blanks/blanks.js`（删死组件 `BlankSideView`/`BlankSideTitle` 与相关 import）；`src/client/features/reader/chrome.js`（删死组件 `SideTitle`）；新增 `test/side-retire.test.mjs`（28 断言）。
+- 原因：boss 2026-12-13 拍板——只退本插件在宿主右栏的 tab，宿主 Office/会话预览保留；文字增强等动作走 pane 的 ⋯/右键菜单（该菜单此前已由 `menuKey` + `sideMenuProviders` 落地）。右栏注册（`patterns: [dsh-resource://pdfdesk/chapter/**]` + 两个 slot 注入）会抢掉宿主自己的文件预览，所以退注册、留菜单即可两不误。
+- 契约：无路由 / locale 键 / localStorage / 事件 / schema 变化（`sideTabTitle` 变成未使用但键保留，删键属契约变更）；`shared/side-panel.js` 的 `SIDE_*` 常量与 `sideMenuProviderOf` 保留；arch 零 diff（`122/2/1481/1481/50/101`）；`client.js` 重建 **2,261,396 B**。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 5 文件；`side-retire` 28、`workspace-split` 247、`client-modules` 9、`panes-render`、`hook-bindings` 33、`reader-presence` 17、`workspace-layout` 120、`blank-open` 3、`blank-sheet-file` 37、`client-build` 16 全 0；`arch-snapshot` 零 diff；`check-routes` 32/36；`shelf-tree` 68；全套 **135/135**（37.4 s）。T1/T2 为既有欠债 13/24（干净 HEAD 同值，本片净增 0，见夜跑报告）。
+- 风险 / 未覆盖：未真机——升级后首次启动若宿主右栏缓存了旧的 `dsh-resource://pdfdesk/**` tab，可能显示空面板，需重启后看一眼；右栏不再携带 `page/variant/pages`，不跟随阅读页（宿主文件预览不吃这些参数）；右栏不再有本插件 ⋯ 菜单，文字增强只在分栏 pane 可得；`theme.js` 的 `.md-blank-side` 四条规则与 `shared/side-panel.js` 的 `sideAddress`/`blankSide*` 成为未使用（`blank-sheet-file` 仍在断言 `.md-blank-side` 规则，本轮不动）；`docs/SIDE-PREVIEW.md` 仍描述旧流程，待文档片更新。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：右栏交给宿主预览：PDF阅读不再占用宿主右栏的标签页；分栏里的文字增强等操作保持不变。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

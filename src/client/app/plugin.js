@@ -1,6 +1,6 @@
 /**
  * The plugin body: dictionaries, the stylesheet, the sidebar entry, the page,
- * the journal bridge, the concept action and the right column's chapter tab.
+ * the journal bridge, the concept action and the right column's shared menu.
  * Everything the DSH client sees of this bundle is registered here.
  * @module dsh-pdf-workbench/client/app/plugin
  */
@@ -10,16 +10,13 @@ import { WorkbenchRoot } from './workbench.js'
 import { requestDeskSettings } from './settings-request.js'
 import { ConceptAction } from '../features/concepts/concepts.js'
 import { JournalBridge } from '../features/journal/journal.js'
-import { BlankSideTitle, BlankSideView } from '../features/blanks/blanks.js'
-import { SideTitle } from '../features/reader/chrome.js'
-import { SidePdfView } from '../features/reader/side.js'
 import { startReadingPresence } from '../features/reader/presence.js'
 import { PANEL_ID } from '../features/sessions/host.js'
 import { setSessionsService } from '../features/sessions/state.js'
 import { DeskIcon } from '../features/shell/chrome.js'
 import { bindLocale, en, format, zh } from '../shared/locale.js'
 import { setClientContext } from '../shared/plugin-context.js'
-import { SIDE_ADDRESS, SIDE_BLANK_ADDRESS, SIDE_BLANK_TAB_ID, SIDE_BLANK_TAB_KIND, SIDE_MENU_KIND, SIDE_TAB_ID, SIDE_TAB_KIND, blankSideTarget, setSideMenuReady, setSideTabsReady, sideMenuProviderOf, sideMenuReady, sideTabsReady, sideTarget } from '../shared/side-panel.js'
+import { SIDE_MENU_KIND, setSideMenuReady, sideMenuProviderOf, sideMenuReady } from '../shared/side-panel.js'
 import { trace, traceRing } from '../shared/trace.js'
 
     /**
@@ -34,98 +31,44 @@ import { trace, traceRing } from '../shared/trace.js'
     const NS = 'pdfDesk'
 
     /**
-     * Contribute the side preview: a tab type that claims math desk chapter
-     * addresses, its body, and its chip title. A build without the right column
-     * never calls back, and the reader keeps opening the plain file tab.
+     * Contribute the right column's shared actions. The column's own tab preview
+     * is retired (2026-12-13): this bundle registers no tab type and no
+     * `sidebar.right.pane.tab` body any more, so the column shows the host's own
+     * file preview. What remains is the one shared menu contribution the column
+     * and a split pane both resolve their rows through.
      * @param {import('@deepseek-ai/cordis').Context} ctx - client root context.
      * @returns {void}
      */
     function registerSidePreview(ctx) {
-      const start = scope => {
-        if (sideTabsReady) return
-        // The slot service must be read as a property so the registration's
-        // effect lands in this scope's fiber; the tab registry is a plain object
-        // whose own disposer we keep instead.
-        const tabs = typeof scope.get === 'function' ? scope.get('sidebarRightTabs') : undefined
-        if (tabs === null || tabs === undefined) return
-        const slots = scope.slots
-        if (slots === null || slots === undefined) return
-        scope.effect(() => tabs.register({
-          id: SIDE_TAB_ID,
-          kind: SIDE_TAB_KIND,
-          patterns: [`${SIDE_ADDRESS}**`],
-          keepMounted: true,
-          title: address => {
-            const target = sideTarget(address)
-            return target === null
-              ? format('sideForeign')
-              : format('sideTabTitle', { book: target.bookId, code: target.code })
+      // The preview's rows live in the shared context menu, contributed once for
+      // the whole target kind; a host without that menu keeps its own rows.
+      const menusUp = host => {
+        if (sideMenuReady) return true
+        const menus = typeof host.get === 'function' ? host.get('contextMenus') : undefined
+        if (menus === null || menus === undefined || typeof menus.register !== 'function') return false
+        host.effect(() => menus.register({
+          id: 'math-desk-side',
+          target: SIDE_MENU_KIND,
+          order: 20,
+          resolve: target => {
+            // A split pane adds its own `key`, so two panes on one chapter
+            // resolve to their own actions; a keyless target falls back to the
+            // chapter's provider.
+            const provider = sideMenuProviderOf(target)
+            return provider === null ? [] : provider()
           },
-        }), 'pdfdesk: side preview type')
-        scope.effect(() => slots.inject('sidebar.right.pane.tab', () => slots.register({
-          name: 'sidebar.right.pane.tab',
-          key: SIDE_TAB_ID,
-        }, SidePdfView)), 'pdfdesk: side preview body')
-        scope.effect(() => slots.inject('sidebar.right.pane.tab.title', () => slots.register({
-          name: 'sidebar.right.pane.tab.title',
-          key: SIDE_TAB_ID,
-        }, SideTitle)), 'pdfdesk: side preview title')
-        // Blank sheets use their own tab kind: no PDF is fetched for them, and
-        // the same editor that the modal shows renders inline here.
-        scope.effect(() => tabs.register({
-          id: SIDE_BLANK_TAB_ID,
-          kind: SIDE_BLANK_TAB_KIND,
-          patterns: [`${SIDE_BLANK_ADDRESS}**`],
-          keepMounted: true,
-          title: address => (blankSideTarget(address) === null ? format('sideForeign') : format('blankTitle')),
-        }), 'pdfdesk: blank side type')
-        scope.effect(() => slots.inject('sidebar.right.pane.tab', () => slots.register({
-          name: 'sidebar.right.pane.tab',
-          key: SIDE_BLANK_TAB_ID,
-        }, BlankSideView)), 'pdfdesk: blank side body')
-        scope.effect(() => slots.inject('sidebar.right.pane.tab.title', () => slots.register({
-          name: 'sidebar.right.pane.tab.title',
-          key: SIDE_BLANK_TAB_ID,
-        }, BlankSideTitle)), 'pdfdesk: blank side title')
-        setSideTabsReady(true)
-        trace('side', 'tab type registered')
-        // The preview's actions live in the shared context menu, contributed once
-        // for the whole target kind; a build without that menu still previews.
-        const menusUp = host => {
-          if (sideMenuReady) return true
-          const menus = typeof host.get === 'function' ? host.get('contextMenus') : undefined
-          if (menus === null || menus === undefined || typeof menus.register !== 'function') return false
-          host.effect(() => menus.register({
-            id: 'math-desk-side',
-            target: SIDE_MENU_KIND,
-            order: 20,
-            resolve: target => {
-              // The right column targets a chapter; a split pane adds its own
-              // `key`, so two panes on one chapter resolve to their own actions.
-              const provider = sideMenuProviderOf(target)
-              return provider === null ? [] : provider()
-            },
-          }), 'pdfdesk: side menu')
-          setSideMenuReady(true)
-          trace('side', 'menu contribution registered')
-          return true
-        }
-        const menusHere = menusUp(scope)
-        if (!menusHere && typeof ctx.inject === 'function') {
-          try {
-            ctx.inject(['contextMenus'], host => { menusUp(host) })
-          } catch (error) {
-            trace('side', 'menu inject failed', String(error))
-          }
-        }
+        }), 'pdfdesk: side menu')
+        setSideMenuReady(true)
+        trace('side', 'menu contribution registered')
+        return true
       }
-      // Take it now when the column is already up, and again when it arrives.
-      start(ctx)
-      if (typeof ctx.inject === 'function') {
+      // Take it now when the menu service is already up, and again when it arrives.
+      const menusHere = menusUp(ctx)
+      if (!menusHere && typeof ctx.inject === 'function') {
         try {
-          ctx.inject(['sidebarRightTabs', 'slots'], start)
+          ctx.inject(['contextMenus'], host => { menusUp(host) })
         } catch (error) {
-          trace('side', 'inject failed', String(error))
+          trace('side', 'menu inject failed', String(error))
         }
       }
     }
@@ -202,8 +145,8 @@ import { trace, traceRing } from '../shared/trace.js'
         label: () => format('conceptUnderstood'),
       }, ConceptAction)), 'pdfdesk: concept action')
 
-      // The right column's chapter tab. It is optional wiring: without that
-      // column the reader keeps opening the plain file tab instead.
+      // The right column's shared menu contribution. It is optional wiring: a
+      // build without that menu service keeps its own rows.
       try {
         registerSidePreview(ctx)
       } catch (error) {
