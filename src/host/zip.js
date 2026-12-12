@@ -201,7 +201,7 @@ export function readZip(buffer) {
  */
 export class ZipError extends Error {
   /**
-   * @param {'bad-zip'|'zip64'|'encrypted'|'truncated'|'unsupported-method'|'size-mismatch'|'crc-mismatch'|'too-large'} code - stable machine code.
+   * @param {'bad-zip'|'zip64'|'encrypted'|'truncated'|'unsupported-method'|'size-mismatch'|'crc-mismatch'|'too-large'|'bad-name'|'bad-entry'} code - stable machine code.
    * @param {string} message - user-facing reason, already localized.
    */
   constructor(code, message) {
@@ -340,13 +340,15 @@ export async function writeZipFile(outPath, options) {
       if (Buffer.isBuffer(entry?.data)) source = Readable.from([entry.data])
       else if (typeof entry?.path === 'string' && entry.path !== '') source = createReadStream(entry.path)
       else throw new ZipError('bad-entry', `ZIP 条目既没有 data 也没有 path：${name}`)
-      const stages = [source, meter]
-      if (compress) stages.push(createDeflateRaw())
+      /** @type {import('node:stream').Transform[]} */
+      const transforms = [meter]
+      if (compress) transforms.push(createDeflateRaw())
+      const stages = [source, ...transforms]
       for (let index = 0; index < stages.length - 1; index += 1) {
         const next = stages[index + 1]
         stages[index].on('error', error => next.destroy(error))
       }
-      const tail = stages.slice(1).reduce((upstream, next) => upstream.pipe(next), source)
+      const tail = transforms.reduce((upstream, next) => upstream.pipe(next), source)
       let storedSize = 0
       try {
         for await (const chunk of tail) {
@@ -561,11 +563,12 @@ export async function pipeZipEntry(archivePath, entry, writable) {
       callback(null, chunk)
     },
   })
-  const stages = [source]
-  if (method === 8) stages.push(createInflateRaw())
-  stages.push(meter, writable)
+  /** @type {import('node:stream').Transform[]} */
+  const transforms = []
+  if (method === 8) transforms.push(createInflateRaw())
+  transforms.push(meter)
   try {
-    await pipeline(...stages)
+    await pipeline(source, ...transforms, writable)
   } catch (error) {
     if (error instanceof ZipError) throw error
     // File-system errors (EACCES, ENOSPC…) are the Host's problem, not the

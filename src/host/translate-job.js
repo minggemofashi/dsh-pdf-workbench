@@ -28,7 +28,7 @@ function rasterize(script, source, outDir) {
         return
       }
       const python = pythons[index]
-      execFile(python, [script, source, outDir, '140'], { timeout: 180000, windowsHide: true, stdio: 'ignore' }, error => {
+      execFile(python, [script, source, outDir, '140'], /** @type {import('node:child_process').ExecFileOptions} */ ({ timeout: 180000, windowsHide: true, stdio: 'ignore' }), error => {
         if (error === null) resolve()
         else {
           last = `${python}: ${error.message}`
@@ -71,8 +71,26 @@ function fontClassOf(fontPt) {
 }
 
 /**
- * Start a chapter translation; resolves nothing, writes progress to `jobPath`.
- * @param {{ rasterScript: string, md2texScript: string, ai: object, source: string, outPath: string, jobPath: string, target: 'zh'|'en', book: string, code: string }} options - job inputs.
+ * Start a chapter translation; resolves nothing, writes progress to
+ * `<jobDir>/<jobId>.json` and returns at once.
+ * @param {{
+ *   rasterScript: string,
+ *   md2texScript: string,
+ *   ai: object,
+ *   source: string,
+ *   outPath: string,
+ *   jobDir: string,
+ *   target: 'zh' | 'en',
+ *   book: string,
+ *   code: string,
+ *   cacheDir?: string,
+ *   toolsDir?: string,
+ *   overlayPath?: string,
+ *   overlayScript?: string,
+ *   typstEnv?: Record<string, string>,
+ *   resume?: boolean
+ * }} options - job inputs; the optional ones pick the overlay engine, the
+ *   per-page cache folder and the resume-from-cache mode.
  * @returns {Promise<string>} the job id.
  */
 export async function startChapterJob(options) {

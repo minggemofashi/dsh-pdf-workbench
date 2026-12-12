@@ -224,7 +224,10 @@ export function startSplitJob(options) {
     }
     job.child = child
     child.on('error', error => {
-      if (error !== null && error !== undefined && error.code === 'ENOENT') {
+      // `ChildProcess` types the listener argument as `Error`, but the spawn
+      // failure carries the syscall's `code`; read it the way the try/catch
+      // above does (`error` there is any).
+      if (error !== null && error !== undefined && /** @type {Error & { code?: string }} */ (error).code === 'ENOENT') {
         trySpawn(index + 1)
         return
       }

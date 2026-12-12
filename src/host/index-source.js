@@ -86,7 +86,7 @@ function tidyChapterTitle(raw) {
 /**
  * Parse one split PDF file name.
  * @param {string} fileName - base name of the PDF.
- * @returns {{ short: string, code: string, title: string, pages: string, kind: string } | null} the chapter, or null when the name is not chapter-shaped.
+ * @returns {{ short: string, code: string, title: string, pages: string, kind: string, from?: number } | null} the chapter, or null when the name is not chapter-shaped.
  */
 export function parseChapterFile(fileName) {
   const match = CHAPTER_FILE.exec(fileName)
@@ -207,7 +207,7 @@ function normalizeChapters(chapters) {
 
 /**
  * Normalize one book row into the shape the browser renders.
- * @param {{ id: string, title: string, author?: string, dir?: string, cover?: string, chapters: object[], unparsed?: number }} book - assembled fields.
+ * @param {{ id: string, title: string, author?: string, dir?: string, cover?: string, chapters: object[], unparsed?: number, loose?: boolean }} book - assembled fields.
  * @returns {object} the row.
  */
 function bookRow(book) {
@@ -317,7 +317,7 @@ async function readIndexFile(indexPath) {
 /**
  * Derive the catalog from the split library on disk.
  * @param {string} fragmentDir - absolute path of the `分片` folder.
- * @returns {Promise<{ books: object[], skipped: object[], warnings: string[], readable: boolean }>} the derived catalog.
+ * @returns {Promise<{ books: object[], skipped: object[], warnings: string[], readable: boolean, missing?: boolean }>} the derived catalog.
  */
 async function scanFragments(fragmentDir) {
   const warnings = []

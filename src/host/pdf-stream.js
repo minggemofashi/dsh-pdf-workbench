@@ -27,6 +27,11 @@ const SINGLE_RANGE = /^bytes=(\d*)-(\d*)$/
 const PDF_CACHE_CONTROL = 'private, max-age=0, must-revalidate'
 
 /**
+ * What {@link parseByteRange} decided: a sendable range or a 416.
+ * @typedef {{ start: number, end: number, unsatisfiable?: false } | { unsatisfiable: true }} ByteRange
+ */
+
+/**
  * Parse one `Range` header against a known file size.
  *
  * A header a server must ignore (several ranges, another unit, garbage) returns
@@ -35,7 +40,7 @@ const PDF_CACHE_CONTROL = 'private, max-age=0, must-revalidate'
  * 416 with the real size, which is what tells a client to stop asking.
  * @param {unknown} header - the `Range` header value.
  * @param {number} size - the file's size in bytes.
- * @returns {{ start: number, end: number } | { unsatisfiable: true } | null} the byte range to send, or why not.
+ * @returns {ByteRange | null} the byte range to send, or why not.
  */
 export function parseByteRange(header, size) {
   if (typeof header !== 'string' || size <= 0) return null
@@ -150,19 +155,21 @@ export async function sendPdfFile(request, response, path) {
     response.end()
     return { ok: true, status: 416 }
   }
+  // The unsatisfiable case returned above, so what is left is a sendable range.
+  const sendable = /** @type {{ start: number, end: number } | null} */ (range)
   const headers = { ...base }
-  if (range === null) {
+  if (sendable === null) {
     headers['content-length'] = info.size
   } else {
-    headers['content-range'] = `bytes ${range.start}-${range.end}/${info.size}`
-    headers['content-length'] = range.end - range.start + 1
+    headers['content-range'] = `bytes ${sendable.start}-${sendable.end}/${info.size}`
+    headers['content-length'] = sendable.end - sendable.start + 1
   }
-  const status = range === null ? 200 : 206
+  const status = sendable === null ? 200 : 206
   response.writeHead(status, headers)
   if (request.method === 'HEAD') {
     response.end()
     return { ok: true, status }
   }
-  pipeFile(response, path, range ?? undefined)
+  pipeFile(response, path, sendable ?? undefined)
   return { ok: true, status }
 }

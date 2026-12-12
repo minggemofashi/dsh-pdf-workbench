@@ -20,6 +20,7 @@ import { join } from 'node:path'
 export function parseSplitRanges(spec) {
   const text = String(spec ?? '').replace(/[，、;；\s]+/gu, ',').trim()
   if (text === '') return { ok: false, error: 'empty-ranges' }
+  /** @type {Array<[number, number]>} */
   const ranges = []
   for (const piece of text.split(',')) {
     if (piece === '') continue
@@ -51,6 +52,7 @@ export function rangesFromCuts(count, cuts) {
   const numbers = [...cuts].map(value => Math.round(Number(value)))
   const sorted = [...new Set(numbers.filter(value => Number.isInteger(value) && value >= 1 && value < total))]
     .sort((left, right) => left - right)
+  /** @type {Array<[number, number]>} */
   const ranges = []
   let start = 1
   for (const cut of sorted) {

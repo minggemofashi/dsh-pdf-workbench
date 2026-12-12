@@ -48,7 +48,7 @@ const LEDGER_DIR = ['缓存', '重命名记录']
 
 /** One failure the route can map to a status and a code. */
 function renameError(code, message) {
-  const error = new Error(message)
+  const error = /** @type {Error & { code: string }} */ (new Error(message))
   error.code = code
   return error
 }

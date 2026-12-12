@@ -24,7 +24,9 @@ export const TYPESET_PREFERENCES = Object.freeze(['auto', 'latex', 'typst'])
  * @returns {'auto'|'latex'|'typst'} the preference.
  */
 export function normalizeTypesetPreference(value) {
-  return TYPESET_PREFERENCES.includes(value) ? value : 'auto'
+  return TYPESET_PREFERENCES.includes(/** @type {string} */ (value))
+    ? /** @type {'auto'|'latex'|'typst'} */ (value)
+    : 'auto'
 }
 
 /**

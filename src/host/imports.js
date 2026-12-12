@@ -320,9 +320,10 @@ const queues = new Map()
 
 /**
  * Run one import action after every earlier action on the same folder.
+ * @template T
  * @param {string} dir - destination folder.
- * @param {() => Promise<unknown>} action - the work.
- * @returns {Promise<unknown>} the action's result.
+ * @param {() => Promise<T>} action - the work.
+ * @returns {Promise<T>} the action's result.
  */
 function withDirLock(dir, action) {
   const previous = queues.get(dir) ?? Promise.resolve()
@@ -552,7 +553,7 @@ async function importArchiveLocked(options) {
   let stagedArchive = null
   if (options.bytes !== undefined) {
     checkMagic('archive', options.bytes)
-    stagedArchive = await stageArchiveBytes(options)
+    stagedArchive = await stageArchiveBytes(/** @type {Parameters<typeof stageArchiveBytes>[0]} */ (options))
     archivePath = stagedArchive
   }
   try {

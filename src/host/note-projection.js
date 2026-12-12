@@ -159,7 +159,8 @@ function viewOf(options) {
  * @returns {object[]} the cards.
  */
 function cardsOf(notebook) {
-  return isRecord(notebook) && Array.isArray(notebook.cards) ? notebook.cards : []
+  const record = /** @type {{ cards?: unknown }} */ (notebook)
+  return isRecord(notebook) && Array.isArray(record.cards) ? record.cards : []
 }
 
 /**
@@ -207,15 +208,16 @@ function pushText(lines, value) {
  */
 function blockLines(block) {
   if (!isRecord(block)) return null
-  const type = textOf(block.type)
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const type = textOf(record.type)
   if (!BLOCK_TYPES.has(type)) return null
-  const fields = isRecord(block.fields) ? block.fields : {}
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
   const lines = []
   const mapping = FIELD_LABELS.get(type)
   if (mapping !== undefined) {
     for (const [key, label] of mapping) pushField(lines, label, fields[key])
   }
-  pushText(lines, block.text)
+  pushText(lines, record.text)
   return lines.length === 0 ? null : lines
 }
 
@@ -445,7 +447,8 @@ function cardCallouts(card, context, output) {
  */
 function renderableCard(card) {
   if (!isRecord(card)) return false
-  for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+  const record = /** @type {{ blocks?: unknown }} */ (card)
+  for (const block of Array.isArray(record.blocks) ? record.blocks : []) {
     if (blockLines(block) !== null) return true
   }
   return false
@@ -772,7 +775,7 @@ function renderUnknown(card, view, output) {
  * Build the theorem/proof/figure nodes that actually have renderable cards.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
- * @returns {{ nodes: object[], attachedProofs: Set<object> }} the nodes and the proofs they own.
+ * @returns {{ nodes: object[] }} the nodes.
  */
 function buildNodes(index, layout) {
   const nodes = []
@@ -824,7 +827,9 @@ function buildNodes(index, layout) {
     })
   }
 
-  for (const [family, records] of [['figure', index.figures], ['table', index.tables]]) {
+  /** @type {Array<[string, object[]]>} */
+  const families = [['figure', index.figures], ['table', index.tables]]
+  for (const [family, records] of families) {
     records.forEach((record, order) => {
       if ((layout[family].get(record.id) ?? []).length === 0) return
       nodes.push({ type: family, page: pageOf(record.page), order, record })

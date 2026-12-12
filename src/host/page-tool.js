@@ -247,7 +247,7 @@ export function createPageTool(deps) {
    */
   async function execute(args, exec) {
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
-    const record = args !== null && typeof args === 'object' ? args : {}
+    const record = /** @type {Record<string, unknown>} */ (args !== null && typeof args === 'object' ? args : {})
     const wanted = typeof record.path === 'string' ? record.path.trim() : ''
     // A path asks for one PDF inside this library (a product awaiting a layout
     // check); no path keeps the old meaning: this session's chapter.
@@ -368,6 +368,7 @@ export function createPageTool(deps) {
         const quality = value.detail === 'scan' ? '（低清定位）' : ''
         const where = pages.length === 0 ? '没有可显示的页' : `第 ${pages.join('、')} 页`
         const missing = skipped.length === 0 ? '' : `；第 ${skipped.join('、')} 页不存在或渲染失败`
+        /** @type {Array<{ type: 'text', text: string } | { type: 'image', attachment: unknown }>} */
         const blocks = [{ type: 'text', text: `${value.code === '' ? value.book : `${value.book} · ${value.code}`} · ${where}${quality}${missing}` }]
         for (const image of Array.isArray(value.images) ? value.images : []) {
           blocks.push({ type: 'image', attachment: image })

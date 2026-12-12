@@ -331,6 +331,7 @@ export function sumSessionUsage(events) {
  *   agentOptions: { provider: string, model: string },
  *   scan?: boolean, pdfPath?: string, pageCount?: number,
  *   pending?: { put: Function, remove: Function },
+ *   atSeqOf: (boundary: object) => number,
  * }} options - the services, the chapter identity and the model the base runs on.
  *   `scan` reads the PDF pages through `pdf_page` instead of the extracted text;
  *   it writes a temporary pending record so that tool is visible to the hidden
@@ -535,7 +536,7 @@ function promptService(ctx) {
  * The restriction is scoped to the agent's context: the deployment preset keeps
  * registering every global tool, and every other session keeps seeing them.
  * @param {object} agentCtx - the agent setup context.
- * @param {string[]} allow - global tool names the agent may call.
+ * @param {readonly string[]} allow - global tool names the agent may call.
  * @returns {void}
  */
 function restrictAgentTools(agentCtx, allow) {
@@ -636,7 +637,7 @@ function applyBriefToAgent(agents, sessionId, brief) {
  * prompt service (SDK / headless) simply skip it.
  * @param {object | null} composition - the preset composition, or null.
  * @param {string} brief - the chapter instructions.
- * @param {{ applied?: boolean }} [outcome] - receives whether the section landed.
+ * @param {{ applied?: boolean, reason?: string }} [outcome] - receives whether the section landed.
  * @returns {((agentCtx: object) => Promise<void>) | undefined} the setup callback.
  */
 export function branchSetup(composition, brief, outcome) {
@@ -744,7 +745,7 @@ function isArchivedBranch(workspace, sessionId) {
  *   libraryDir: string, book: string, code: string,
  *   cwd: string, manifest: object, mode: string, brief?: string,
  *   chapterText?: string, scan?: boolean, scanMap?: string,
- *   section?: boolean, agentOptions?: object,
+ *   section?: boolean, agentOptions?: object, fresh?: boolean,
  *   newId: () => string }} options - the services and the chapter map.
  *   `scan` puts the base's quick-browse map into a fresh no-seed branch, so the
  *   scan prefix is fast and the READY turn never enters the conversation.
@@ -754,7 +755,7 @@ function isArchivedBranch(workspace, sessionId) {
  *   caller supplies the same route the base used.
  *   `fresh` skips the existing branch even when it is healthy, so 另起 gets a
  *   new conversation instead of a renamed old one.
- * @returns {Promise<{ manifest: object, sessionId: string, created: boolean, briefApplied: boolean }>} the selected branch.
+ * @returns {Promise<{ manifest: object, sessionId: string, created: boolean, briefApplied: boolean, briefReason?: string }>} the selected branch.
  */
 export async function ensureBranchSession(options) {
   const { agents, sessionQuery, libraryDir, book, code, mode } = options

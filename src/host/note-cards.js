@@ -111,7 +111,10 @@ export function isNoteAddress(value) {
 /** Block types as a set, for the hot checks. */
 const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
 
-/** Theorem `kind` → notebook card kind; independent of the address. */
+/**
+ * Theorem `kind` → notebook card kind; independent of the address.
+ * @type {Map<string, 'theorem' | 'definition' | 'example' | 'exercise' | 'guide'>}
+ */
 const THEOREM_CARD_KINDS = new Map([
   ['thm', 'theorem'],
   ['lem', 'theorem'],
@@ -216,7 +219,8 @@ function stampOf(value) {
  * @returns {number} the line.
  */
 function lineOf(value) {
-  const line = Math.trunc(Number(isRecord(value) ? value.line : 0))
+  const card = /** @type {{ line?: unknown }} */ (value)
+  const line = Math.trunc(Number(isRecord(value) ? card.line : 0))
   return Number.isFinite(line) && line > 0 ? line : 0
 }
 
@@ -473,7 +477,10 @@ const THEOREM_KIND_KEYS = [...THEOREM_CARD_KINDS.keys()]
  */
 function hasSourceId(sourceIds, address) {
   if (sourceIds === null || sourceIds === undefined) return false
-  if (typeof sourceIds.has === 'function') return sourceIds.has(address) === true
+  // Arrays have no `has`; the runtime check below decides which of the three
+  // collection shapes the caller handed in, so the cast is for tsc only.
+  const lookup = /** @type {Set<string> | Map<string, unknown>} */ (sourceIds)
+  if (typeof lookup.has === 'function') return lookup.has(address) === true
   if (Array.isArray(sourceIds)) return sourceIds.includes(address)
   return false
 }
@@ -555,17 +562,18 @@ function isIncomplete(line) {
 /**
  * The envelope of one JSONL line: exactly `{ address, blocks }`.
  * @param {unknown} value - parsed JSON.
- * @returns {{ address: string, blocks: object[] } | { code: string }} the envelope.
+ * @returns {{ address?: string, blocks?: object[], code?: string }} the envelope.
  */
 function readEnvelope(value) {
   if (!isRecord(value)) return { code: 'not-object' }
-  const address = trimOf(value.address)
+  const record = /** @type {Record<string, unknown>} */ (value)
+  const address = trimOf(record.address)
   if (address === '') return { code: 'bad-address' }
-  if (!Array.isArray(value.blocks)) return { code: 'bad-blocks' }
-  for (const block of value.blocks) {
+  if (!Array.isArray(record.blocks)) return { code: 'bad-blocks' }
+  for (const block of record.blocks) {
     if (!isRecord(block)) return { code: 'bad-block' }
   }
-  return { address, blocks: value.blocks.map(block => ({ ...block })) }
+  return { address, blocks: record.blocks.map(block => ({ ...block })) }
 }
 
 /**
@@ -639,29 +647,31 @@ export function parseNoteJsonl(text) {
  * @param {{ allowQa?: boolean }} [options] - N3's notebook route accepts qa
  *   blocks (`allowQa: true`); its qa fields are narrowed to
  *   {@link QA_FIELD_KEYS}.
- * @returns {{ block: object } | { code: string }} the block or the error code.
+ * @returns {{ block?: object, code?: string }} the block or the error code.
  */
 function readBlock(value, limits, options = {}) {
   if (!isRecord(value)) return { code: 'bad-block' }
+  const record = /** @type {Record<string, unknown>} */ (value)
   const allowQa = isRecord(options) && options.allowQa === true
-  const type = textOf(value.type)
+  const type = textOf(record.type)
   if (!BLOCK_TYPES.has(type)) return { code: 'bad-block-type' }
   if (type === 'qa' && allowQa !== true) return { code: 'qa-not-allowed' }
 
   const block = { type }
-  if (value.text !== undefined) {
-    if (typeof value.text !== 'string') return { code: 'bad-text' }
-    if (value.text.length > limits.maxText) return { code: 'text-too-long' }
-    if (value.text.trim() !== '') block.text = value.text
+  if (record.text !== undefined) {
+    if (typeof record.text !== 'string') return { code: 'bad-text' }
+    if (record.text.length > limits.maxText) return { code: 'text-too-long' }
+    if (record.text.trim() !== '') block.text = record.text
   }
 
-  if (value.fields !== undefined) {
-    if (!isRecord(value.fields)) return { code: 'bad-fields' }
+  if (record.fields !== undefined) {
+    if (!isRecord(record.fields)) return { code: 'bad-fields' }
+    const incoming = /** @type {Record<string, unknown>} */ (record.fields)
     const keys = type === 'qa' ? QA_FIELD_KEYS : NOTE_FIELD_KEYS
     const fields = {}
     for (const key of keys) {
-      if (!(key in value.fields)) continue
-      const field = value.fields[key]
+      if (!(key in incoming)) continue
+      const field = incoming[key]
       if (typeof field !== 'string') return { code: 'bad-field' }
       if (field.length > limits.maxField) return { code: 'field-too-long' }
       if (field.trim() !== '') fields[key] = field

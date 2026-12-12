@@ -87,8 +87,13 @@ export function toolkitDir(root = desktopRoot()) {
   return join(root, 'python')
 }
 
+/**
+ * An error carrying the stable machine code the routes branch on.
+ * @typedef {Error & { code?: string }} CodedError
+ */
+
 function fail(code, message) {
-  const error = new Error(message)
+  const error = /** @type {CodedError} */ (new Error(message))
   error.code = code
   return error
 }
@@ -374,7 +379,7 @@ async function downloadBytes(url, sha256, options, phase) {
  * @param {string[]} args - its arguments.
  * @param {string} logPath - file that receives stdout and stderr.
  * @param {number} timeout - milliseconds before the child is killed.
- * @returns {import('node:child_process').SpawnSyncReturns<Buffer>} the exit.
+ * @returns {Omit<import('node:child_process').SpawnSyncReturns<Buffer>, 'error'> & { error?: CodedError }} the exit.
  */
 function runLogged(exe, args, logPath, timeout) {
   const fd = openSync(logPath, 'w')

@@ -133,7 +133,7 @@ export async function traceProducts(input) {
 
 /**
  * Trace, then persist what was found.
- * @param {{ libraryDir: string, book: string, code: string, sessionIds: string[], files: Array<{ name: string }>, records: Record<string, object>, readSession: Function, titleOf: Function }} input - the chapter and its readers.
+ * @param {{ libraryDir: string, book: string, code: string, sessionIds: string[], files: Array<{ name: string }>, records: Record<string, object>, readSession: (id: string) => Promise<object>, titleOf: (id: string) => Promise<string> }} input - the chapter and its readers.
  * @returns {Promise<{ traced: number, checked: number }>} how many products gained a producer.
  */
 export async function traceAndRecord(input) {

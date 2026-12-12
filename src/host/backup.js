@@ -135,7 +135,7 @@ async function copyArtifactSources(library, root, id) {
  * under `分片/`/`整本/` never enter the tree.
  * @param {{ dataDir: string, dshHome?: string,
  *   libraries?: Array<{ id?: string, name?: string, libraryDir: string, artifactDir?: string, coverDir?: string, indexPath?: string }>,
- *   include?: object, root?: string }} options - source locations and selection.
+ *   include?: object, root?: string, settings?: object }} options - source locations and selection.
  * @returns {Promise<{ root: string, copied: string[], included: { sessions: boolean, workspace: boolean, pluginState: boolean, libraryData: string[], artifacts: string[], settings: boolean, fonts: boolean, projcache: boolean } }>} the staging tree.
  */
 export async function collectBackup(options) {
@@ -331,6 +331,7 @@ async function packWithPython(options) {
   const script = `${temporary}.py`
   await mkdir(dirname(options.outPath), { recursive: true })
   await writeFile(script, PYTHON_ZIP, 'utf8')
+  /** @type {Array<[string, string[]]>} */
   const candidates = process.platform === 'win32'
     ? [['py', ['-3', script, options.root, temporary, options.compress === false ? 'store' : 'deflate']], ['python', [script, options.root, temporary, options.compress === false ? 'store' : 'deflate']]]
     : [['python3', [script, options.root, temporary, options.compress === false ? 'store' : 'deflate']], ['python', [script, options.root, temporary, options.compress === false ? 'store' : 'deflate']]]
@@ -366,6 +367,7 @@ async function packWithPython(options) {
  */
 export async function packDirectory(options) {
   const manifest = await buildManifest({ root: options.root, meta: options.meta, format: options.format })
+  /** @type {Array<{ name: string, data?: Buffer, path?: string }>} */
   const entries = [{ name: 'manifest.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8') }]
   for (const file of manifest.files) entries.push({ name: file.path, path: join(options.root, file.path) })
   const python = await packWithPython({ root: options.root, outPath: options.outPath, compress: options.compress })

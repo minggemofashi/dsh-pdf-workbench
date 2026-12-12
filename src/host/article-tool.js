@@ -579,6 +579,19 @@ export function safeArticleTitle(value) {
 }
 
 /**
+ * The engine `resolveArticleTypeset` chose for article PDFs.
+ * @typedef {object} ArticleTypeset
+ * @property {'typst' | 'latex'} engine - the engine that will render.
+ * @property {boolean} available - whether that engine is installed and usable.
+ * @property {string} reason - why it is unavailable (`typst-missing` / `latex-missing` / `no-engine`), empty when usable.
+ * @property {string} requested - the configured preference (`auto` / `latex` / `typst`).
+ * @property {string} readingScript - the Markdown converter script.
+ * @property {Record<string, string>} env - extra environment for the converter.
+ * @property {string} typst - the Typst binary, empty unless Typst is in charge.
+ * @property {string} typstVersion - the Typst version, empty unless Typst is in charge.
+ */
+
+/**
  * Build the tool from the services the plugin already owns.
  * @param {{
  *   config: { dataDir: string, toolsDir: string },
@@ -586,7 +599,7 @@ export function safeArticleTitle(value) {
  *   pending: { get: (id: string) => Promise<object | null> },
  *   titleOf: (sessionId: string) => Promise<string>,
  *   renderMarkdown: (script: string, mdPath: string, outPath: string, env?: Record<string, string>) => Promise<string>,
- *   typeset: { engine: string, readingScript: string, env?: Record<string, string> },
+ *   typeset: ArticleTypeset,
  *   chapters?: ReturnType<typeof createChapterLocator>,
  * }} deps - injected services.
  * @returns {object} a ToolDefinition plus an `applies` predicate for registration.
@@ -621,6 +634,7 @@ export function createArticleTool(deps) {
    * @returns {Promise<object>} the result value rendered by `output.render`.
    */
   async function execute(args, exec) {
+    const input = /** @type {Record<string, unknown>} */ (args !== null && typeof args === 'object' ? args : {})
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
     const chapter = await chapters.chapterCached(sessionId)
     if (chapter === null) {
@@ -633,21 +647,21 @@ export function createArticleTool(deps) {
       ? await titleOf(sessionId).catch(() => '')
       : ''
     const owner = productOwnerOf(sessionTitle)
-    const markdown = args !== null && typeof args === 'object' && typeof args.markdown === 'string' ? args.markdown : ''
-    const reuseLast = args !== null && typeof args === 'object' && args.reuse_last === true
-    const dryRun = args !== null && typeof args === 'object' && args.dry_run === true
-    const include = args !== null && typeof args === 'object' && Array.isArray(args.include)
-      ? args.include.filter(name => typeof name === 'string' && name.trim() !== '').map(name => name.trim()).slice(0, 20)
+    const markdown = typeof input.markdown === 'string' ? input.markdown : ''
+    const reuseLast = input.reuse_last === true
+    const dryRun = input.dry_run === true
+    const include = Array.isArray(input.include)
+      ? input.include.filter(name => typeof name === 'string' && name.trim() !== '').map(name => name.trim()).slice(0, 20)
       : []
     let included = []
-    const proposed = args !== null && typeof args === 'object' && typeof args.title === 'string' ? args.title.trim() : ''
+    const proposed = typeof input.title === 'string' ? input.title.trim() : ''
     // `reuse_last` without a title reuses what this session staged last; only a
     // session that never staged anything falls back to the derived name.
     const remembered = reuseLast && proposed === '' ? lastTitle.get(sessionId) ?? '' : ''
     const title = proposed !== ''
       ? safeArticleTitle(proposed)
       : safeArticleTitle(remembered !== '' ? remembered : `${target.book.id} ${target.chapter.code} 长文`)
-    const wanted = args !== null && typeof args === 'object' && typeof args.layout === 'string' ? args.layout.trim() : ''
+    const wanted = typeof input.layout === 'string' ? input.layout.trim() : ''
     let layout = wanted === 'handout' ? 'handout' : 'article'
     if (wanted === '') {
       // 习题和导读都是交付型会话，默认就该出 04 版式；会话标题里已经写着
@@ -658,8 +672,8 @@ export function createArticleTool(deps) {
         layout = 'handout'
       }
     }
-    const heading = args !== null && typeof args === 'object' && typeof args.heading === 'string'
-      ? args.heading.trim()
+    const heading = typeof input.heading === 'string'
+      ? input.heading.trim()
       : ''
     if (typeset.available === false) {
       const reason = typeset.reason === 'typst-missing'
@@ -736,8 +750,8 @@ export function createArticleTool(deps) {
       throw new Error(`长文太长（${body.length} 字符，上限 ${MAX_ARTICLE_CHARS}），请精简后只传正文。`)
     }
     // N6b-2：地址只在真的传了才去读 source；普通导读/长文不多付一次 JSON 读取。
-    const rawAddresses = args !== null && typeof args === 'object' && Array.isArray(args.addresses)
-      ? args.addresses
+    const rawAddresses = Array.isArray(input.addresses)
+      ? input.addresses
       : []
     const knownAddresses = rawAddresses.length > 0
       ? await knownAddressesOf(target.library, target.book.id, target.chapter.code)
@@ -750,7 +764,7 @@ export function createArticleTool(deps) {
     // 只记真实稿的标题：试排标题不参与 `reuse_last` 的默认标题推断。
     if (!dryRun) rememberTitle(sessionId, title)
     const env = { ...(typeset.env ?? {}) }
-    const pageStart = Number(args !== null && typeof args === 'object' ? args.page_start : 0)
+    const pageStart = Number(args !== null && typeof args === 'object' ? input.page_start : 0)
     if (Number.isFinite(pageStart) && pageStart >= 2) env.MATH_DESK_PAGE_START = String(Math.floor(pageStart))
     if (layout === 'handout') {
       // 04 习题版式：题头两行由本章元数据拼出来，正文的 H1 由转换器丢掉。

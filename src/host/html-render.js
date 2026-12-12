@@ -727,7 +727,7 @@ function calloutCoreRule(state) {
 
 /**
  * Build the callout header HTML.
- * @param {{ style: object, titleChildren: object[] }} callout - callout meta.
+ * @param {{ style: object, kindPrefix?: string, titleChildren: object[] }} callout - callout meta.
  * @param {object} options - markdown-it options.
  * @param {object} env - render environment.
  * @param {object} renderer - markdown-it renderer.

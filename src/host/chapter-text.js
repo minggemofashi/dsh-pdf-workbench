@@ -94,7 +94,9 @@ export function textQualityOf(text, pageCount) {
  * Extract the chapter's text (or reuse a cached one) and write `text.md`.
  * @param {{ script: string, source: string, libraryDir: string, book: string, code: string,
  *   run: (script: string, args: string[]) => Promise<string>, refresh?: boolean,
- *   allowEmpty?: boolean }} options - the PDF, the tool runner and the cache location.
+ *   allowEmpty?: boolean, pdf?: { size: number, mtimeMs: number } }} options - the PDF, the tool runner and the cache location.
+ *   `pdf` is the source file's identity, used to invalidate the cache when the
+ *   PDF was replaced; omitted, the cached text is reused as-is.
  *   `allowEmpty` writes the scan markers instead of throwing `no-text`, so the
  *   base session can still read the pages with `pdf_page`.
  * @returns {Promise<{ path: string, chars: number, pageCount: number, cached: boolean, quality: 'ok' | 'low' }>} the file and its size.

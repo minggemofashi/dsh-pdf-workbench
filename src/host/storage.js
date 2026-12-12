@@ -170,6 +170,7 @@ export async function measureStorage(options) {
   // and the rebuildable request-image cache beside it.
   const attachments = await measureTree(join(home, 'attachments'))
   const imageCache = await measureTree(join(home, 'cache', 'attachments', 'request-images'))
+  /** @type {Array<{ key: string, bytes: number, files: number, safe: 'rebuild' | 'manual' }>} */
   const areas = [
     { key: 'sessions', ...sessions, safe: 'manual' },
     { key: 'fonts', ...fonts, safe: 'manual' },

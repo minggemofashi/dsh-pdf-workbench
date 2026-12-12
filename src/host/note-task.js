@@ -120,8 +120,9 @@ function isRecord(value) {
  * @returns {string} the message.
  */
 function messageOf(error) {
-  if (error !== null && error !== undefined && typeof error.message === 'string' && error.message !== '') {
-    return error.message.slice(0, 2000)
+  const thrown = /** @type {{ message?: unknown }} */ (error)
+  if (error !== null && error !== undefined && typeof thrown.message === 'string' && thrown.message !== '') {
+    return thrown.message.slice(0, 2000)
   }
   return String(error).slice(0, 2000)
 }
@@ -748,11 +749,12 @@ function mergeCardWithReplacement(notebook, input, blocks, now) {
 
 /**
  * Run one promise against a wall-clock timeout.
- * @param {Promise<unknown>} promise - the work.
+ * @template T
+ * @param {Promise<T>} promise - the work.
  * @param {number} milliseconds - the deadline.
  * @param {() => void} onTimeout - called once when the deadline passes.
  * @param {string} [message] - the failure message.
- * @returns {Promise<unknown>} the work's value.
+ * @returns {Promise<T>} the work's value.
  */
 function withTimeout(promise, milliseconds, onTimeout, message = '笔记生成超时（15 分钟），请重试') {
   let timer = null
@@ -1113,10 +1115,11 @@ async function runTask(task) {
  */
 function blockSignature(block) {
   if (!isRecord(block)) return ''
+  const record = /** @type {Record<string, unknown>} */ (block)
   return JSON.stringify({
-    type: typeof block.type === 'string' ? block.type : '',
-    text: typeof block.text === 'string' ? block.text : '',
-    fields: isRecord(block.fields) ? block.fields : {},
+    type: typeof record.type === 'string' ? record.type : '',
+    text: typeof record.text === 'string' ? record.text : '',
+    fields: isRecord(record.fields) ? record.fields : {},
   })
 }
 
@@ -1383,7 +1386,7 @@ export function resetNoteTasks() {
  * @param {string} book - book id.
  * @param {string} code - chapter code.
  * @param {'generate' | 'absorb'} kind - the incoming kind.
- * @returns {{ taskId: string } | { refusal: object } | null} the live task, a refusal, or null.
+ * @returns {{ taskId?: string, refusal?: { ok: false, status: number, code: string, message: string } } | null} the live task, a refusal, or null.
  */
 function liveStartOf(library, book, code, kind) {
   const key = noteTaskKey(library, book, code)

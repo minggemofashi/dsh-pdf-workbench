@@ -26,8 +26,14 @@ export function installDir() {
   return base === '' ? join(homedir(), 'AppData', 'Local', 'dsh-pdf-workbench', 'typst') : join(base, 'dsh-pdf-workbench', 'typst')
 }
 
+/**
+ * One install failure with the stable code `installTypst`'s caller reads.
+ * @param {string} code - machine code (`download-failed`, `checksum-failed`, …).
+ * @param {string} message - text shown to the user.
+ * @returns {Error & { code: string }} the error with a `code`.
+ */
 function fail(code, message) {
-  const error = new Error(message)
+  const error = /** @type {Error & { code: string }} */ (new Error(message))
   error.code = code
   return error
 }

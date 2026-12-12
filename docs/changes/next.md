@@ -3179,9 +3179,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-83 · T1 B4b：Host 顶层 36 文件 JSDoc 形状收紧
+
+- 用户可感知：无（只改 JSDoc/类型；无 client.js 变化）。
+- 入口：三组并行、文件不重叠。G1 注记流水线：`translate-job.js`、`note-cards.js`、`note-task.js`、`note-projection.js`、`base-session.js`（121 errors）；G2 路由装配：`routes/router.js`（`RouteInput` 输入边界 + 补 `addPrefix`/`matchPrefix`/`prefixPaths` 返回声明）、`pdf-source.js`、`engine.js`、`addons.js`、`update.js`、`typst-install.js`、`trace-products.js`、`book-rename.js`、`derived.js`、`render.js`、`storage.js`、`split-job.js`（46）；G3 工具/库：`libraries.js`、`article-tool.js`、`text-tool.js`、`ocr.js`、`chapter-text.js`、`index-source.js`、`pdf-stream.js`、`zip.js`、`page-tool.js`、`concept-tool.js`、`backup.js`、`artifacts.js`、`chapter-source.js`、`imports.js`、`python-install.js`、`html-render.js`、`typeset-preference.js`、`split-plan.js`、`artifact-addresses.js`（132）。
+- 原因：B4b 收口；Host 顶层错误码以 TS2339 220 / TS2345 43 为主，根因是 options/返回对象缺 JSDoc 属性与 Node 类型边界。
+- 契约：无 schema/字段名/错误文案/控制流/注册顺序/流式顺序变化；T1 **879/99 → 566/60**（36 文件自身 298→0，其余为连带：chapter 10→3、translation 1→0、index 12→10、routes/ocr 1→0 等）；routes 目录 **45→35**（pdf 8、context 8、sessions 6、artifacts 4、trash 3、chapter 3、exports/backup/imports 各 1）；`client.js` 2,176,596 B 不变（未改 client 源）。
+- 验证：`node --check` 36/36；三组目标测试全绿（note-task 100、note-cards、note-projection、base-usage、branch-brief、routes-notes 29、迁移/ocr/imports 等）；`arch` 零 diff、`check-routes` 32/36；全套 **120/120**（40 s）。
+- 风险：`routes/router.js` 用 `RouteInput` 放宽 **输入**（`handler: Function`，运行时本就 `typeof === 'function'` 校验），`match`/`matchPrefix` 仍返回 `RouteHandler`，派发点仍受三参检查；`zip.js` 把 `stages` 拆成 `transforms` 数组（顺序/对象/错误监听不变，`pipeline(source, ...transforms, writable)` 等价）；`pdf-stream`/`note-*` 的 union→可选属性袋在 `strictNullChecks:false` 下与旧判据等价；`translate-job` 的 `jobPath` 陈旧注释改为 `jobDir`（全文件 0 次读 `jobPath`，调用方传的正是 `jobDir`）；`render.js` 的 `execFile` 选项对象加 `ExecFileOptions` 断言保留 `stdio:'ignore'`（Node 类型不含但运行时需要）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3 完成**：S1/S2/S3a–S3d + B3-4。**B1 完成**：B1-1/B1-2/B1 收尾。**B2 收尾完成**：8 个 store/domain 文件形状收紧，T1 **879/99**；`client.js` 2,176,596 B，stamp 与源码一致。**下一步：B4b**（`src/host` 顶层约 63 文件 / 266 errors；注意 `src/host/domain/*` 与 client 共享，改到要重建 client.js）→ **B5**（features 107 文件，recon 进行中）→ **B6**（app + `use-workbench`）；Host 片与 client 片可并行，client 片串行 build。
+- **B2 完成**、**B3 完成**、**B1 完成**。**B4b 完成**：Host 顶层 36 文件 / 298 errors → 0，T1 **566/60**；`client.js` 2,176,596 B 不变。**下一步：B5 R1**（`src/client/features`：36 文件 / 237 errors / 22 个同域陪跑，预计清 ~218；按 `b5-recon.md` 的 R1→R2→R3，先补 props @param 的“单点杠杆”）→ R2 → R3 → **B6**（app + `use-workbench`）；每片 `npm run build:client` + `client-build` + 全套，app 侧 14 条错误不得变多。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

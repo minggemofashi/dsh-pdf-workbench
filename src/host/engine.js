@@ -63,7 +63,7 @@ export function locateTypst(toolsDir) {
 /**
  * Resolve the engine and the two scripts that belong to it.
  * @param {string} toolsDir - absolute path of the bundled `tools/`.
- * @returns {{ engine: 'typst'|'latex', typst: string, overlayScript: string, readingScript: string, overlayName: string, env: Record<string,string> }} the choice.
+ * @returns {{ engine: 'typst'|'latex', typst: string, typstVersion: string, typstSource: 'env'|'tools'|'local'|'path'|''|'forced'|'missing'|'incomplete', overlayScript: string, readingScript: string, overlayName: string, env: Record<string,string> }} the choice.
  */
 export function resolveTypeset(toolsDir) {
   const requested = String(process.env.MATH_DESK_ENGINE ?? 'auto').trim().toLowerCase()
@@ -115,6 +115,7 @@ export function resolveArticleTypeset(toolsDir, preference = 'auto', latexAvaila
     && existsSync(join(toolsDir, 'md2typst.py'))
   const tex = typeof latexAvailable === 'boolean' ? latexAvailable : detectEnvironment().tex
   const latexReady = tex && existsSync(join(toolsDir, 'md2tex.py'))
+  /** @type {'typst' | 'latex'} */
   let engine
   if (requested === 'latex') engine = 'latex'
   else if (requested === 'typst') engine = 'typst'

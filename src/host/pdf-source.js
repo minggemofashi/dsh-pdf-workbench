@@ -49,7 +49,7 @@ function isInside(root, target) {
 
 /**
  * The split PDF of one chapter.
- * @param {{ fragmentDir: string }} config - resolved paths.
+ * @param {{ libraryDir: string, fragmentDir: string }} config - resolved paths (the whole-book fallbacks live under the library root too).
  * @param {object} book - catalog book row.
  * @param {object} chapter - catalog chapter row.
  * @returns {{ ok: true, path: string } | { ok: false, reason: 'bad-name' | 'not-found' }} the file, or why it cannot be served.

@@ -839,7 +839,7 @@ function countScanPages(pages) {
  * @param {number} pages - page count.
  * @param {number} chars - visible characters.
  * @param {boolean} labelLoss - whether glyphs were lost.
- * @param {{ labelLoss: boolean, warnings: string[] }} extras - glyph facts.
+ * @param {string[]} warnings - glyph facts.
  * @returns {object} the degraded result.
  */
 function emptyResult(provider, pages, chars, labelLoss, warnings) {
@@ -921,9 +921,10 @@ export function parseChapterSource(input) {
  */
 function readPdf(value) {
   if (value === null || typeof value !== 'object') return null
-  const size = Number(value.size)
-  const mtimeMs = Number(value.mtimeMs)
-  const pages = Math.round(Number(value.pages))
+  const source = /** @type {Record<string, unknown>} */ (value)
+  const size = Number(source.size)
+  const mtimeMs = Number(source.mtimeMs)
+  const pages = Math.round(Number(source.pages))
   if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null
   return { size, mtimeMs, pages: Number.isFinite(pages) && pages > 0 ? pages : 0 }
 }

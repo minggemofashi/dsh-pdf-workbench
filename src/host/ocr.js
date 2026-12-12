@@ -135,7 +135,7 @@ export function parseOcrPage(raw) {
  * Turn the API body into the sidecar this plugin reads back.
  * @param {object} body - the parsed OCR response.
  * @param {{ size: number, mtimeMs: number, pages: number }} pdf - source identity.
- * @param {{ mode: string, expectedPages: number, elapsedMs: number }} meta - request facts.
+ * @param {{ mode: string, expectedPages: number, elapsedMs: number, requests?: number }} meta - request facts.
  * @returns {object} sidecar v1.
  */
 export function toOcrSidecar(body, pdf, meta) {
@@ -368,7 +368,9 @@ export function ocrSliceArgs(source, from, to, out) {
  * Jobs live in memory. The sidecar is the durable half: after a Host restart a
  * finished chapter still answers from it, and an interrupted one is simply
  * started again (nothing partial was written).
- * @param {{ authorize: () => Promise<Record<string, string> | null>, fetchImpl?: typeof fetch }} deps - credential source and transport.
+ * @param {{ authorize: () => Promise<Record<string, string> | null>, fetchImpl?: typeof fetch,
+ *   slice?: (source: string, from: number, to: number, out: string) => Promise<unknown> }} deps - credential source and transport.
+ *   `slice` is the Host's page-range tool, needed only when a chapter exceeds one batch.
  * @returns {{ start: Function, status: Function, cancel: Function }} the service.
  */
 export function createOcrService(deps) {
@@ -403,9 +405,10 @@ export function createOcrService(deps) {
    * @returns {void}
    */
   function fail(job, error, signal) {
+    const failure = /** @type {{ message?: unknown } | null} */ (error)
     const aborted = signal.aborted && job.cancelled === true
     job.state = aborted ? 'cancelled' : 'error'
-    job.error = aborted ? '已取消' : String(error && error.message ? error.message : error)
+    job.error = aborted ? '已取消' : String(failure && failure.message ? failure.message : error)
     job.elapsedMs = Date.now() - job.startedAt
     job.controller = null
     if (job.state === 'error') job.done = 0

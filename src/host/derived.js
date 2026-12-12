@@ -67,7 +67,6 @@ export function resolveDerived(dir, stem, kind) {
 
 /**
  * @param {string} sourcePdf - the chapter PDF path.
- * @param {unknown} kind - `translated` or `overlay`.
  * @returns {string} its product's file name without the folder.
  */
 export function sourceStem(sourcePdf) {

@@ -47,7 +47,8 @@ export function addressesNameOf(markdownName) {
  */
 function sourceMatches(stored, expected) {
   if (stored === null || typeof stored !== 'object') return false
-  return stored.size === expected.size && stored.mtimeMs === expected.mtimeMs
+  const source = /** @type {Record<string, unknown>} */ (stored)
+  return source.size === expected.size && source.mtimeMs === expected.mtimeMs
 }
 
 /**

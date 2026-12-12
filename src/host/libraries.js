@@ -32,9 +32,33 @@ const ID_SHAPE = /^lib-[a-z0-9-]{1,40}$/
 const MAX_NAME = 120
 
 /**
+ * The four folders and the index file of one library.
+ * @typedef {object} LibraryLayout
+ * @property {string} libraryDir - the library root.
+ * @property {string} fragmentDir - folder holding the chapter-split PDFs.
+ * @property {string} artifactDir - folder holding the per-chapter produced files.
+ * @property {string} coverDir - folder the user drops book covers into.
+ * @property {string} indexPath - the library index file.
+ */
+
+/**
+ * One library as stored in `libraries.json`.
+ * @typedef {object} LibraryEntry
+ * @property {string} id - generated id, stable in URLs.
+ * @property {string} name - display name.
+ * @property {string} mode - the layout this version understands (`math`).
+ * @property {string} libraryDir - the library root.
+ * @property {string} fragmentDir - folder holding the chapter-split PDFs.
+ * @property {string} artifactDir - folder holding the per-chapter produced files.
+ * @property {string} coverDir - folder the user drops book covers into.
+ * @property {string} indexPath - the library index file.
+ * @property {number} addedAt - epoch ms when the entry was added, 0 when unknown.
+ */
+
+/**
  * Derive the standard layout of one library root.
  * @param {string} libraryDir - the library root (holds 分片/, 产物/, 封面/, 索引.json).
- * @returns {{ libraryDir: string, fragmentDir: string, artifactDir: string, coverDir: string, indexPath: string }} the paths.
+ * @returns {LibraryLayout} the paths.
  */
 export function deriveLayout(libraryDir) {
   return {
@@ -49,27 +73,28 @@ export function deriveLayout(libraryDir) {
 /**
  * Keep one stored entry if it is usable.
  * @param {unknown} value - stored entry.
- * @returns {{ id: string, name: string, mode: string, libraryDir: string, fragmentDir: string, artifactDir: string, coverDir: string, indexPath: string, addedAt: number } | null} the entry.
+ * @returns {LibraryEntry | null} the entry.
  */
 function sanitizeEntry(value) {
   if (value === null || typeof value !== 'object') return null
-  const id = typeof value.id === 'string' && ID_SHAPE.test(value.id) ? value.id : ''
-  const libraryDir = typeof value.libraryDir === 'string' && value.libraryDir !== '' ? value.libraryDir : ''
+  const source = /** @type {Record<string, unknown>} */ (value)
+  const id = typeof source.id === 'string' && ID_SHAPE.test(source.id) ? source.id : ''
+  const libraryDir = typeof source.libraryDir === 'string' && source.libraryDir !== '' ? source.libraryDir : ''
   if (id === '' || libraryDir === '') return null
-  const name = typeof value.name === 'string' && value.name.trim() !== ''
-    ? value.name.trim().slice(0, MAX_NAME)
+  const name = typeof source.name === 'string' && source.name.trim() !== ''
+    ? source.name.trim().slice(0, MAX_NAME)
     : basename(libraryDir)
   const layout = deriveLayout(libraryDir)
   return {
     id,
     name,
-    mode: typeof value.mode === 'string' && value.mode !== '' ? value.mode : MODE_MATH,
+    mode: typeof source.mode === 'string' && source.mode !== '' ? source.mode : MODE_MATH,
     libraryDir,
-    fragmentDir: typeof value.fragmentDir === 'string' && value.fragmentDir !== '' ? value.fragmentDir : layout.fragmentDir,
-    artifactDir: typeof value.artifactDir === 'string' && value.artifactDir !== '' ? value.artifactDir : layout.artifactDir,
-    coverDir: typeof value.coverDir === 'string' && value.coverDir !== '' ? value.coverDir : layout.coverDir,
-    indexPath: typeof value.indexPath === 'string' && value.indexPath !== '' ? value.indexPath : layout.indexPath,
-    addedAt: typeof value.addedAt === 'number' && Number.isFinite(value.addedAt) ? value.addedAt : 0,
+    fragmentDir: typeof source.fragmentDir === 'string' && source.fragmentDir !== '' ? source.fragmentDir : layout.fragmentDir,
+    artifactDir: typeof source.artifactDir === 'string' && source.artifactDir !== '' ? source.artifactDir : layout.artifactDir,
+    coverDir: typeof source.coverDir === 'string' && source.coverDir !== '' ? source.coverDir : layout.coverDir,
+    indexPath: typeof source.indexPath === 'string' && source.indexPath !== '' ? source.indexPath : layout.indexPath,
+    addedAt: typeof source.addedAt === 'number' && Number.isFinite(source.addedAt) ? source.addedAt : 0,
   }
 }
 
@@ -110,7 +135,9 @@ export class LibrariesStore {
     this.activeId = items.some(item => item.id === storedActive) ? storedActive : (items[0]?.id ?? null)
   }
 
-  /** The profile's configured library. Kept for explicit migration/tests only. */
+  /** The profile's configured library. Kept for explicit migration/tests only.
+   * @returns {LibraryEntry} the fallback entry.
+   */
   fallbackEntry() {
     return {
       id: 'lib-default',
@@ -127,7 +154,7 @@ export class LibrariesStore {
 
   /**
    * Snapshot for bootstrap.
-   * @returns {Promise<{ items: object[], activeId: string | null }>} the list and the active id.
+   * @returns {Promise<{ items: LibraryEntry[], activeId: string | null }>} the list and the active id.
    */
   async list() {
     await this.ready
@@ -136,7 +163,7 @@ export class LibrariesStore {
 
   /**
    * The active library.
-   * @returns {Promise<object | null>} the active entry, or null.
+   * @returns {Promise<LibraryEntry | null>} the active entry, or null.
    */
   async active() {
     await this.ready
@@ -146,7 +173,7 @@ export class LibrariesStore {
   /**
    * Add one library root. Validates that the directory exists.
    * @param {{ libraryDir: string, name?: string }} input - the root and an optional display name.
-   * @returns {Promise<object>} the added entry.
+   * @returns {Promise<LibraryEntry>} the added entry.
    */
   async add(input) {
     const libraryDir = typeof input.libraryDir === 'string' ? input.libraryDir.trim() : ''

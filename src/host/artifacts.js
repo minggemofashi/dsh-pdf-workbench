@@ -101,7 +101,7 @@ export function kindOf(name) {
 /**
  * Whether a value can be used as one directory segment.
  * @param {unknown} value - candidate.
- * @returns {boolean} true when safe.
+ * @returns {value is string} true when safe.
  */
 function isSegment(value) {
   return typeof value === 'string' && SEGMENT.test(value) && value !== '.' && value !== '..'
@@ -164,7 +164,7 @@ export function productsInListing(products, files) {
 /**
  * Describe one file name for the browser.
  * @param {string} name - file name inside the chapter directory.
- * @returns {{ name: string, kind: 'pdf' | 'text' | 'image' | 'other' }} the descriptor.
+ * @returns {{ name: string, kind: 'pdf' | 'html' | 'text' | 'image' | 'office' | 'other' }} the descriptor.
  */
 function descriptorOf(name) {
   return { name, kind: kindOf(name) }
@@ -229,6 +229,7 @@ export async function listArtifacts(config, book, chapter) {
  * @returns {Promise<Record<string, { n: number, truncated: boolean }>>} counts by chapter code.
  */
 export async function countArtifacts(config, book) {
+  /** @type {Record<string, { n: number, truncated: boolean }>} */
   const counts = {}
   // An authored index may carry an id that is not a plain directory name; a
   // count is read-only, but it must not walk out of the artifact root either.
@@ -417,8 +418,8 @@ export async function readArtifactText(config, book, chapter, name, maxBytes = M
 
 /**
  * Drop an incomplete trailing UTF-8 sequence (at most three bytes).
- * @param {Buffer} bytes - the truncated read.
- * @returns {Buffer} bytes that decode as UTF-8 without a replacement character.
+ * @param {Buffer<ArrayBuffer>} bytes - the truncated read.
+ * @returns {Buffer<ArrayBuffer>} bytes that decode as UTF-8 without a replacement character.
  */
 function trimPartialTail(bytes) {
   for (let drop = 0; drop <= 3 && drop < bytes.length; drop += 1) {

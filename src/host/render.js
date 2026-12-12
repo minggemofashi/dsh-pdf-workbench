@@ -13,7 +13,12 @@ import { pythonCandidates } from './python-install.js'
 
 function run(python, args, env) {
   return new Promise((resolve, reject) => {
-    execFile(python, args, { timeout: 180000, windowsHide: true, stdio: 'ignore', env: { ...process.env, ...env } }, error => {
+    // `execFile` forwards its options to `spawn` and honours `stdio: 'ignore'`
+    // at runtime (the sandbox denies piped stdio), but its Node typings do not
+    // include `stdio`; the assertion documents that deliberate option.
+    execFile(python, args, /** @type {import('node:child_process').ExecFileOptions} */ ({
+      timeout: 180000, windowsHide: true, stdio: 'ignore', env: { ...process.env, ...env },
+    }), error => {
       if (error === null) resolve()
       else reject(new Error(`${python}: ${error.message}`))
     })

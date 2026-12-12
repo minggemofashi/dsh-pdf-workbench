@@ -25,10 +25,10 @@ export const ADDONS = Object.freeze([
  * One failure the route can map to a status and a code.
  * @param {string} code - stable machine code.
  * @param {string} message - text shown to the user.
- * @returns {Error} the error with a `code`.
+ * @returns {Error & { code: string }} the error with a `code`.
  */
 function addonError(code, message) {
-  const error = new Error(message)
+  const error = /** @type {Error & { code: string }} */ (new Error(message))
   error.code = code
   return error
 }

@@ -195,7 +195,7 @@ export function findInPages(pages, query, limit = DEFAULT_FIND_HITS) {
  *   run: (script: string, args: string[]) => Promise<string>,
  *   chapters?: ReturnType<typeof createChapterLocator>,
  * }} deps - injected services.
- * @returns {{ text: object, find: object, applies: (sessionId: string) => Promise<boolean> }} the tools.
+ * @returns {{ text: object, find: object, index: object, applies: (sessionId: string) => Promise<boolean> }} the tools.
  */
 export function createTextTools(deps) {
   const { config, run } = deps
@@ -206,7 +206,7 @@ export function createTextTools(deps) {
    * The chapter a session is in, plus its parsed text.
    * @param {string} sessionId - the session.
    * @param {string} toolName - which tool is asking, for the error.
-   * @returns {Promise<{ target: object, pages: Map<number, string> }>} the text.
+   * @returns {Promise<{ target: object, pages: Map<number, string>, source: 'ocr' | 'native' }>} the text.
    */
   async function chapterText(sessionId, toolName) {
     const chapter = await chapters.chapterCached(sessionId)
@@ -259,10 +259,11 @@ export function createTextTools(deps) {
    * @returns {Promise<object>} the result value rendered by `output.render`.
    */
   async function textExecute(args, exec) {
+    const input = /** @type {Record<string, unknown>} */ (args !== null && typeof args === 'object' ? args : {})
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
     const { target, pages, source } = await chapterText(sessionId, TEXT_TOOL_NAME)
-    const skeleton = args !== null && typeof args === 'object' && args.mode === 'skeleton'
-    let requested = normalizePages(args !== null && typeof args === 'object' ? args.pages : undefined)
+    const skeleton = input.mode === 'skeleton'
+    let requested = normalizePages(input.pages)
     if (requested.length === 0) {
       const remembered = getReaderPage(target.book.id, target.chapter.code)
       requested = [remembered > 0 ? remembered : 1]
@@ -305,10 +306,11 @@ export function createTextTools(deps) {
    * @returns {Promise<object>} the result value rendered by `output.render`.
    */
   async function findExecute(args, exec) {
-    const query = args !== null && typeof args === 'object' && typeof args.query === 'string' ? args.query.trim() : ''
+    const input = /** @type {Record<string, unknown>} */ (args !== null && typeof args === 'object' ? args : {})
+    const query = typeof input.query === 'string' ? input.query.trim() : ''
     if (query === '') throw new Error('pdf_find 需要一个要查的词或短语（query）。')
     if (query.length > MAX_QUERY_CHARS) throw new Error(`查找词太长（最多 ${MAX_QUERY_CHARS} 个字符），换一个更短的词。`)
-    const limit = normalizeLimit(args !== null && typeof args === 'object' ? args.limit : undefined)
+    const limit = normalizeLimit(input.limit)
     const sessionId = exec !== null && exec !== undefined && exec.agent !== undefined ? exec.agent.id : ''
     const { target, pages, source } = await chapterText(sessionId, FIND_TOOL_NAME)
     const hits = findInPages(pages, query, limit)

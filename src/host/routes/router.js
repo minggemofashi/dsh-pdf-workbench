@@ -15,11 +15,18 @@
 /**
  * @typedef {(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse, url: URL) => Promise<void> | void} RouteHandler
  * @typedef {{ path: string, handler: RouteHandler }} RouteEntry
+ * @typedef {{ path: string, handler: Function }} RouteInput
  */
 
 /**
  * Build an empty table.
- * @returns {{ add: (routes: RouteEntry[]) => void, match: (path: string) => RouteHandler | undefined, paths: () => string[], readonly size: number }} the table.
+ *
+ * `add` and `addPrefix` take {@link RouteInput}: the 31 `create<Domain>Routes`
+ * factories declare their rows as `{ path: string, handler: Function }`, and the
+ * runtime already rejects anything that is not a function. Only the inputs are
+ * widened — `match`/`matchPrefix` still return {@link RouteHandler}, so the two
+ * dispatch calls in `routes.js` stay type-checked.
+ * @returns {{ add: (routes: RouteInput[]) => void, addPrefix: (prefix: string, handler: Function) => void, match: (path: string) => RouteHandler | undefined, matchPrefix: (path: string) => RouteHandler | undefined, paths: () => string[], prefixPaths: () => string[], readonly size: number }} the table.
  */
 export function createRouteTable() {
   const table = new Map()
@@ -27,7 +34,7 @@ export function createRouteTable() {
   return {
     /**
      * Register one group of routes.
-     * @param {RouteEntry[]} routes - the group.
+     * @param {RouteInput[]} routes - the group.
      * @returns {void}
      */
     add(routes) {
@@ -42,7 +49,8 @@ export function createRouteTable() {
     /**
      * Register one prefix route (the vendor files are the only one so far).
      * @param {string} prefix - the path prefix this handler owns.
-     * @param {RouteHandler} handler - the handler.
+     * @param {Function} handler - the handler; validated as a function here and
+     *   called as a {@link RouteHandler} by `matchPrefix`.
      * @returns {void}
      */
     addPrefix(prefix, handler) {

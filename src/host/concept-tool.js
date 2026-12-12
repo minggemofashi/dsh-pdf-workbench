@@ -24,7 +24,9 @@ const STATE_LABEL = { known: '会', shaky: '虚', unknown: '没学过' }
  * @returns {object} a ToolDefinition plus an `applies` predicate for registration.
  */
 export function createConceptTool(deps) {
-  const chapters = deps.chapters ?? createChapterLocator(deps)
+  // This tool only needs `chapters`/`libraries`; `createChapterLocator` also
+  // wants the pending and title stores, which the Host always passes.
+  const chapters = deps.chapters ?? createChapterLocator(/** @type {Parameters<typeof createChapterLocator>[0]} */ (deps))
   const libraries = deps.libraries
 
   /**
@@ -39,7 +41,7 @@ export function createConceptTool(deps) {
     if (chapter === null) {
       return { ok: false, message: '这段会话不属于某一章，没有可记的概念。', marked: [], forgotten: [] }
     }
-    const record = args !== null && typeof args === 'object' ? args : {}
+    const record = /** @type {Record<string, unknown>} */ (args !== null && typeof args === 'object' ? args : {})
     const list = Array.isArray(record.concepts) ? record.concepts : []
     const forget = Array.isArray(record.forget) ? record.forget.filter(name => typeof name === 'string') : []
     if (list.length === 0 && forget.length === 0) {

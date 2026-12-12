@@ -109,7 +109,7 @@ function requestOnce(url, proxy) {
 /**
  * Fetch the newest release tag.
  * @param {string} [configuredProxy] - `config.updateProxy`, when set.
- * @returns {Promise<{ ok: true, latest: string, url: string, via: string } | { ok: false, error: string }>} the answer.
+ * @returns {Promise<{ ok: true, latest: string, version?: string, download?: string, url: string, via: string } | { ok: false, error: string }>} the answer.
  */
 export async function checkForUpdate(configuredProxy) {
   const url = `https://${API_HOST}${API_PATH}`
