@@ -4,6 +4,10 @@
  * @module dsh-pdf-workbench/client/shared/desk
  */
 
+    /**
+     * The lamp state shared by the reader toolbar and the workbench.
+     * @type {{ value: 'idle'|'busy'|'done'|'error', job: string, listeners: Set<Function> }}
+     */
     const deskStatus = { value: 'idle', job: '', listeners: new Set() }
 
     /**

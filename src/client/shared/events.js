@@ -14,27 +14,70 @@
  * @module dsh-pdf-workbench/client/shared/events
  */
 
-    /** The active workflow changed; the workbench re-reads it. */
+    /**
+     * The active workflow changed; the workbench re-reads it.
+     * @type {string}
+     */
     const WORKFLOW_EVENT = 'pdfdesk:workflow'
-    /** Highlighter width changed on one surface; the other re-reads it. */
+
+    /**
+     * Highlighter width changed on one surface; the other re-reads it.
+     * @type {string}
+     */
     const HIGHLIGHT_WIDTH_EVENT = 'pdfdesk:highlight-width'
-    /** Paper inversion changed on one surface; the other re-reads it. */
+
+    /**
+     * Paper inversion changed on one surface; the other re-reads it.
+     * @type {string}
+     */
     const PAPER_MODE_EVENT = 'pdfdesk:paper-mode'
-    /** A chapter's paper-enhancement level changed in the other surface. */
+
+    /**
+     * A chapter's paper-enhancement level changed in the other surface.
+     * @type {string}
+     */
     const ENHANCE_EVENT = 'pdfdesk:enhance'
-    /** A shelf's heatmap label changed (the heatmap dialog writes it). */
+
+    /**
+     * A shelf's heatmap label changed (the heatmap dialog writes it).
+     * @type {string}
+     */
     const HEATMAP_LABEL_EVENT = 'pdfdesk:heatmap-label'
-    /** The pomodoro capsule asks the shell overlay to open the journal. */
+
+    /**
+     * The pomodoro capsule asks the shell overlay to open the journal.
+     * @type {string}
+     */
     const OPEN_JOURNAL_EVENT = 'pdfdesk:open-journal'
-    /** The journal bridge answers the capsule's hello, which shows its entry. */
+
+    /**
+     * The journal bridge answers the capsule's hello, which shows its entry.
+     * @type {string}
+     */
     const JOURNAL_READY_EVENT = 'pdfdesk:journal-ready'
-    /** The pomodoro capsule announces itself; the journal bridge answers. */
+
+    /**
+     * The pomodoro capsule announces itself; the journal bridge answers.
+     * @type {string}
+     */
     const STUDY_CLOCK_HELLO = 'study-clock:hello'
-    /** The settings tab wrote the pomodoro preferences; the capsule re-reads them. */
+
+    /**
+     * The settings tab wrote the pomodoro preferences; the capsule re-reads them.
+     * @type {string}
+     */
     const STUDY_CLOCK_SETTINGS_EVENT = 'study-clock:settings-changed'
-    /** The message editor wrote the reminder quotes; the capsule re-reads them. */
+
+    /**
+     * The message editor wrote the reminder quotes; the capsule re-reads them.
+     * @type {string}
+     */
     const STUDY_CLOCK_MESSAGES_EVENT = 'study-clock:messages-changed'
-    /** A blank sheet's marks changed; the blank list re-reads it. */
+
+    /**
+     * A blank sheet's marks changed; the blank list re-reads it.
+     * @type {string}
+     */
     const BLANKS_CHANGED_EVENT = 'pdfdesk:blanks-changed'
 
 /**
@@ -44,6 +87,7 @@
  * route path, so it is registered here instead of being spelled at the call
  * site. `test/events.test.mjs` fails when a literal event name appears in the
  * client source without a row here, or when two rows share a name.
+ * @type {readonly string[]}
  */
 export const CROSS_BUNDLE_EVENTS = Object.freeze([
   WORKFLOW_EVENT,

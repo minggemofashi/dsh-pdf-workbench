@@ -3146,9 +3146,20 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-80 · T1 B1-2：client/shared 常量/别名/小工具补 JSDoc
+
+- 用户可感知：无（纯注释；`client.js` 只有 stamp 变化）。
+- 入口：`src/client/shared/storage-keys.js`（50 个 key 标 `@type {string}`）、`events.js`（11 个事件名 + `CROSS_BUNDLE_EVENTS` readonly）、`react.js`（7 个别名）、`links.js`、`note-style.js`、`desk.js`、`edit-kind.js`、`books.js`、`session-modes.js`、`plugin-context.js`（`ClientContext` typedef）、`host-ui.js`（`hostComponent`/`notifyHostUi`/`loadHostUi`）；`paths.js`/`chapter.js`/`pdfjs.js` 已完整未动。
+- 原因：B1 第二片。14 个目标文件的导出注释从 150/201 覆盖到 **189/201**，本片文件 100%。
+- 契约：无值/key 字符串/顺序/freeze/默认值/行为变化（token 级校验：14 文件 token 流与 HEAD 逐 token 相同）；T1 **1,061/107 不变**；`client.js` 只改 stamp 一行（2,176,535 B）；`client-build` 16/16。
+- 验证：`node --check` 14/14；tsc delta 0；events 19、settings-request 6、session-modes 4、client-modules 9；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**（33 s）。
+- 风险：`react.js` 的 `typeof React.*` 在当前 T1 配置下是 inert（仓库没装 `@types/react`，React 解析为 any）；将来接真 React 类型时这批别名才会开始约束下游。`ClientContext` 写成 `get: (name) => any` + `on: Function`：`theme.js` 会 `ctx.on('theme/change', …)`，而 cordis `Context.on` 是 `keyof Events` 泛型，结构化类型无法只写 `string`；这样保持 delta 0。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
-- **B3 完成**：S1/S2/S3a–S3d + B3-4 全部落地（body 站点 record 化 + `context.mutationBody` 变 unknown）；T1 1,084/113。**B1 进行中**：B1-1 完成（shared 23→0，T1 **1,061/107**）；下一步 B1-2（常量/别名/小工具补 JSDoc）→ B1-3 → B1-4，之后 B5/B6（client 串行，每片 `npm run build:client` + `client-build`）。
+- **B3 完成**：S1/S2/S3a–S3d + B3-4 全部落地。**B1 进行中**：B1-1（shared 23→0，T1 1,061/107）、B1-2（14 文件 JSDoc，delta 0）完成；下一步 **B1-3**（color/color-field/heat/geometry/theme/format/notices/documents 补 `@param`/`@returns`）→ B1-4（locale + side-panel/viewer-bus/paper）→ B5/B6（client 串行，每片 `npm run build:client` + `client-build`）。
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
 - **插图 0 张**：`4.1`/`4.3`/章首三份产物里 `includegraphics` 为 0，与验收项「至少一处 情景 + 图」不符；`05` 的插图规则（每节 ≤1、全章 ≤4）在真机上还没被触发过。
 - 拆卷在真实库的端到端复跑：`--split-volumes` 已能带书签裁剪，但还缺一次「整库 9 本整本 → 逐卷拆章」的完整验收。

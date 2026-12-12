@@ -19,6 +19,15 @@ import { useEffect, useState } from './react.js'
     let hostUiPromise = null
     const hostUiWaiters = new Set()
 
+    /**
+     * Look up one host primitive by name.
+     *
+     * The value is a component function, a memo/forwardRef component object
+     * (it carries `$$typeof`) or absent; absent means the caller keeps its
+     * plain-markup fallback.
+     * @param {string} name - the primitive's export name in the host-ui bundle.
+     * @returns {any} the component, or null while the bundle is missing.
+     */
     function hostComponent(name) {
       if (hostUi === null) return null
       const value = hostUi[name]
@@ -27,12 +36,20 @@ import { useEffect, useState } from './react.js'
       return null
     }
 
+    /**
+     * Wake every component waiting for the host primitives.
+     * @returns {void}
+     */
     function notifyHostUi() {
       for (const waiter of hostUiWaiters) {
         try { waiter() } catch { /* a stale component */ }
       }
     }
 
+    /**
+     * Load the host-primitives bundle and its stylesheet, once per page.
+     * @returns {Promise<any>} the loaded primitives, or null when unavailable.
+     */
     async function loadHostUi() {
       if (hostUi !== null) return hostUi
       if (hostUiPromise !== null) return await hostUiPromise

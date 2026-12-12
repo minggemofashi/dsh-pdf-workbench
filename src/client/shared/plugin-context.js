@@ -7,12 +7,21 @@
  * @module dsh-pdf-workbench/client/shared/plugin-context
  */
 
-    /** The client root context captured by `apply`, for late service lookups. */
+    /**
+     * The parts of the client root context this tree reads: a service lookup
+     * and the event subscription `theme.js` uses.
+     * @typedef {{ get: (name: string) => any, on: Function }} ClientContext
+     */
+
+    /**
+     * The client root context captured by `apply`, for late service lookups.
+     * @type {ClientContext | null}
+     */
     let clientContext = null
 
     /**
      * Park the client root context for the components that need a service.
-     * @param {object} ctx - the client root context.
+     * @param {ClientContext} ctx - the client root context.
      * @returns {void}
      */
     function setClientContext(ctx) {

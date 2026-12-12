@@ -5,7 +5,10 @@
  * @module dsh-pdf-workbench/client/shared/edit-kind
  */
 
-    /** The last kind of edit per chapter, so undo knows which stack to use. */
+    /**
+     * The last kind of edit per chapter, so undo knows which stack to use.
+     * @type {Map<string, 'ink'|'question'>}
+     */
     const chapterEditKind = new Map()
 
     /**

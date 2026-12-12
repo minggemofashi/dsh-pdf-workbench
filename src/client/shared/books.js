@@ -7,7 +7,7 @@
      * Pages covered by a book's chapter ranges, or 0 when a range is missing.
      * The plate shows a page count only when every chapter carries one, so the
      * number is the book's own metadata rather than a guess.
-     * @param {object} book - the book row.
+     * @param {{ chapters?: Array<{ pages?: unknown }> }} book - the book row.
      * @returns {number} total pages, or 0 when unknown.
      */
     function bookPageTotal(book) {

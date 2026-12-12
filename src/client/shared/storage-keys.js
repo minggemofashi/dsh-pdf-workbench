@@ -8,83 +8,265 @@
  * @module dsh-pdf-workbench/client/shared/storage-keys
  */
 
+    /**
+     * A session's answer tier (`quick` | `close` | `long`); the suffix is the
+     * session id.
+     * @type {string}
+     */
     const SESSION_TIER_PREFIX = 'pdfdesk:tier:'
+
+    /** The id of the workflow the workbench is on. */
     const WORKFLOW_STORAGE = 'pdfdesk:workflow'
+
+    /**
+     * A chapter's DSH workspace target, JSON; the suffix is the library id.
+     * @type {string}
+     */
     const WORKSPACE_STORAGE = 'pdfdesk:workspace:'
+
     /**
      * The workbench layout (P0 §3.1): `version`, `defaultRatio` and one
      * `panes`/`ratio`/`focus` record per `book|code`. Not the same key as
      * `WORKSPACE_STORAGE` above, which remembers a chapter's DSH workspace.
+     * @type {string}
      */
     const WORKSPACE_LAYOUT_KEY = 'pdfdesk:workspace'
+
+    /**
+     * The open split session, JSON; the suffix is the library id.
+     * @type {string}
+     */
     const SPLIT_SESSION_STORAGE = 'pdfdesk:split-session:'
-    /** Whether the shelf shows whole, unsplit books. */
+
+    /**
+     * Whether the shelf shows whole, unsplit books.
+     * @type {string}
+     */
     const SHOW_WHOLE_KEY = 'pdfdesk:show-whole'
-    /** Whether the shelf shows books split into chapters but named by hand. */
+
+    /**
+     * Whether the shelf shows books split into chapters but named by hand.
+     * @type {string}
+     */
     const SHOW_LOOSE_KEY = 'pdfdesk:show-loose'
-    /** Whether the shelf shows the study heat-map tile. Defaults to shown. */
+
+    /**
+     * Whether the shelf shows the study heat-map tile. Defaults to shown.
+     * @type {string}
+     */
     const SHELF_HEATMAP_KEY = 'pdfdesk:shelfHeatmap'
-    /** The retired machine-wide heat-map label; still read as the fallback for libraries with no style yet. */
+
+    /**
+     * The retired machine-wide heat-map label; still read as the fallback for
+     * libraries with no style yet.
+     * @type {string}
+     */
     const HEATMAP_LABEL_KEY = 'pdfdesk:heatmapLabel'
-    /** Per-library heat-map style (label + palette), JSON; the suffix is the library id. */
+
+    /**
+     * Per-library heat-map style (label + palette), JSON; the suffix is the
+     * library id.
+     * @type {string}
+     */
     const HEATMAP_STYLE_PREFIX = 'pdfdesk:heatmap-style:'
-    /** Whether the shelf offers the hidden-books entry. Defaults to shown. */
+
+    /**
+     * Whether the shelf offers the hidden-books entry. Defaults to shown.
+     * @type {string}
+     */
     const SHOW_HIDDEN_KEY = 'pdfdesk:showHidden'
+
+    /**
+     * The top-card order of one shelf, JSON; the suffix is `<libraryId>:<group>`.
+     * @type {string}
+     */
     const SHELF_TOP_PREFIX = 'pdfdesk:shelf-top:'
+
+    /**
+     * The book ids always shown whole, JSON; the suffix is the library id.
+     * @type {string}
+     */
     const WHOLE_ALWAYS_PREFIX = 'pdfdesk:whole-always:'
+
+    /**
+     * The book ids whose add-PDF tile is hidden, JSON; the suffix is the
+     * library id.
+     * @type {string}
+     */
     const SHELF_ADD_PDF_PREFIX = 'pdfdesk:shelf-add-pdf-off:'
+
+    /** `'1'` when AI sessions are kept in the host session rather than the library. */
     const HOST_SESSION_KEY = 'pdfdesk:ai-session-host'
+
+    /**
+     * One book's reader pane width, JSON; the suffix is the book id.
+     * @type {string}
+     */
     const WIDTH_PREFIX = 'pdfdesk:width:'
+
+    /** The reading mode shared by every book (`single` | `continuous`). */
     const MODE_KEY = 'pdfdesk:mode'
+
+    /** Whether question text is injected into the prompt (`'0'` turns it off). */
     const QUESTION_INJECT_KEY = 'pdfdesk:question-inject'
-    /** Whether the journal add-on (pomodoro entry + heat-map note wall) is offered. Defaults to on. */
+
+    /**
+     * Whether the journal add-on (pomodoro entry + heat-map note wall) is
+     * offered. Defaults to on.
+     * @type {string}
+     */
     const JOURNAL_ON_KEY = 'pdfdesk:journal-enabled'
-    /** Cross-bundle pomodoro settings owned by dsh-study-clock; the settings tab reads/writes the same key. */
+
+    /**
+     * Cross-bundle pomodoro settings owned by dsh-study-clock; the settings tab
+     * reads/writes the same key.
+     * @type {string}
+     */
     const STUDY_CLOCK_SETTINGS_KEY = 'study-clock:settings'
-    /** Reminder quotes shared with dsh-study-clock; JSON, both message lists in one key. */
+
+    /**
+     * Reminder quotes shared with dsh-study-clock; JSON, both message lists in
+     * one key.
+     * @type {string}
+     */
     const CLOCK_MESSAGES_KEY = 'pdfdesk:clock-messages'
+
+    /** The generated-cover recipe cache, JSON (`v3` schema). */
     const COVER_RECIPE_CACHE_KEY = 'pdfdesk:cover-cache:v3'
+
+    /**
+     * One chapter's overlay reflow, JSON; the suffix is `<bookId>:<code>`
+     * (both URI-encoded).
+     * @type {string}
+     */
     const OVERLAY_REFLOW_PREFIX = 'pdfdesk:reflow:'
+
+    /** The keyboard bindings, JSON (`version` + `bindings`). */
     const SHORTCUTS_KEY = 'pdfdesk:shortcuts'
-    /** Colours saved from the custom-colour picker, JSON array (newest first). */
+
+    /**
+     * Colours saved from the custom-colour picker, JSON array (newest first).
+     * @type {string}
+     */
     const CUSTOM_COLORS_KEY = 'pdfdesk:customColors'
-    /** Retired (P1.5b-2): the old blank pane's share. Kept so old data can be
-     * recognized by tools; nothing reads it any more (the split starts 50/50). */
+
+    /**
+     * Retired (P1.5b-2): the old blank pane's share. Kept so old data can be
+     * recognized by tools; nothing reads it any more (the split starts 50/50).
+     * @type {string}
+     */
     const BLANK_SPLIT_KEY = 'pdfdesk:blankSplit'
+
+    /** The remembered highlighter width, in CSS pixels. */
     const HIGHLIGHT_WIDTH_KEY = 'pdfdesk:highlight-width'
+
+    /** The key of {@link NOTE_FONTS} the note editor should start with. */
     const NOTE_FONT_KEY = 'pdfdesk:note-font'
+
+    /**
+     * The shared plane's `left`/`right`/`top`/`bottom` margins, JSON, in page
+     * units.
+     */
     const PLANE_MARGINS_KEY = 'pdfdesk:plane-margins'
+
+    /** Whether paper inversion is on (`'1'` | `'0'`). */
     const PAPER_MODE_KEY = 'pdfdesk:paper-mode'
+
+    /**
+     * One chapter's paper-enhancement level; the suffix is `<bookId>:<code>`
+     * (both URI-encoded).
+     * @type {string}
+     */
     const ENHANCE_KEY_PREFIX = 'pdfdesk:enhance:'
+
+    /** The remembered answer to "split it now?" after an import (`ask` | `split` | `later`). */
     const IMPORT_SPLIT_KEY = 'pdfdesk:import-split'
+
+    /** The last split result, JSON, so the wizard can show it again. */
     const SPLIT_RESULT_KEY = 'pdfdesk:split-result'
+
+    /** The answer mode: `quality` or `daily`. */
     const AI_MODE_KEY = 'pdfdesk:ai-mode'
+
+    /** How many rendered pages the reader caches, as a number string. */
     const PAGE_CACHE_LIMIT_KEY = 'pdfdesk:page-cache-limit'
+
+    /** The environment-guide steps the reader has seen, JSON array. */
     const ENV_GUIDE_SEEN = 'pdfdesk:env-guide-seen'
+
+    /** Whether the "ask before translating" step is skipped (`'1'` | `'0'`). */
     const TRANSLATE_SKIP_ASK = 'pdfdesk:translate-skip-ask'
+
+    /** Whether a finished translation opens its overlay automatically. Defaults to on. */
     const TRANSLATE_AUTO_OVERLAY = 'pdfdesk:translate-auto-overlay'
+
+    /** The translation target language: `en` or `zh`. */
     const TRANSLATE_TARGET = 'pdfdesk:translate-target'
-    /** Whether a finished answer offers the preview-PDF button. */
+
+    /**
+     * Whether a finished answer offers the preview-PDF button.
+     * @type {string}
+     */
     const PREVIEW_PDF_KEY = 'pdfdesk:preview-pdf'
-    /** Whether deleting a non-PDF file is allowed in the artwork view. */
+
+    /**
+     * Whether deleting a non-PDF file is allowed in the artwork view.
+     * @type {string}
+     */
     const DELETE_NON_PDF_KEY = 'pdfdesk:delete-non-pdf'
-    /** Which side of the stage the tool rail sits on (`left` | `right`). */
+
+    /**
+     * Which side of the stage the tool rail sits on (`left` | `right`).
+     * @type {string}
+     */
     const RAIL_SIDE_KEY = 'pdfdesk:rail-side'
-    /** The hand-drawn (rough.js) line roughness the ink tools use. */
+
+    /**
+     * The hand-drawn (rough.js) line roughness the ink tools use.
+     * @type {string}
+     */
     const ROUGHNESS_KEY = 'pdfdesk:roughness'
-    /** The last reader note the user closed; the suffix is the book and chapter. */
+
+    /**
+     * The last reader note the user closed; the suffix is the book and chapter.
+     * @type {string}
+     */
     const NOTE_CLOSED_PREFIX = 'pdfdesk:note-closed:'
-    /** Whether the environment onboarding card has been dismissed. */
+
+    /**
+     * Whether the environment onboarding card has been dismissed.
+     * @type {string}
+     */
     const ENV_ONBOARDED_KEY = 'pdfdesk:env-onboarded'
-    /** Whether the reader's diagnostics layer is switched on. */
+
+    /**
+     * Whether the reader's diagnostics layer is switched on.
+     * @type {string}
+     */
     const DIAG_KEY = 'pdfdesk:diag'
-    /** Whether the right column's toolbar is collapsed. */
+
+    /**
+     * Whether the right column's toolbar is collapsed.
+     * @type {string}
+     */
     const SIDE_TOOLBAR_KEY = 'pdfdesk:side-toolbar'
-    /** How many days the trash keeps a dropped book. */
+
+    /**
+     * How many days the trash keeps a dropped book.
+     * @type {string}
+     */
     const STORAGE_KEEP_DAYS_KEY = 'pdfdesk:storage-keep-days'
-    /** The generated-cover cache version marker. */
+
+    /**
+     * The generated-cover cache version marker.
+     * @type {string}
+     */
     const COVERS_KEY = 'pdfdesk:covers'
-    /** Whether the trace ring prints to the console: store `'1'` here, then reload. */
+
+    /**
+     * Whether the trace ring prints to the console: store `'1'` here, then reload.
+     * @type {string}
+     */
     const DEBUG_KEY = 'pdfdesk:debug'
 
 export {
