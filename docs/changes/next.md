@@ -3534,6 +3534,18 @@
 - 回退：单 commit `git revert`（含 snapshot）。
 - **CHANGELOG 草稿**：聊天会先判断一条消息是不是在要求解题，再决定提醒你切到习题会话。
 
+## T-20261212-115 · 聊天屏：答疑守门 / 习题预设 / 中心 CTA / 自动建会话
+
+- 用户可感知：①答疑里发一条「要解题」的消息，先被拦下（不扣这一轮），消息区末尾出现本地提示「不好意思呢，这是答疑会话，你确定要我解题吗？我不是专门做这个」+「是的，我要你解答习题 / 切到习题会话并解答」两键；②习题会话还空着时问一句「想要我帮你解答全部习题吗？」（是 → 发送「请解答本章全部习题」；否 → 本次挂载不再问）；③没有前缀时消息区正中是一张 CTA 卡「建立前缀与 OCR」（说明 + 一次性费用提示 + 主按钮，building 有进度行、失败有错误 + 重试），建好后消失进入正常会话；④打开聊天页/切槽/切章时，前缀已就绪且该槽没有会话就自动建好当前模式会话，不再先看见「新建会话」。
+- 入口：`src/client/features/chat/pane.js`（`sendDraft` 的 `chatGuardNeeded` 分支、`guardText`/`guardMessage`、`moveGuardToExercise` + `pendingSendRef`、`exercisePreset`（`exercisePresetRefusals` ref）、`prefixCta`（`chatPrefixCtaVisible`、复用 `prefixButtonProps`/`prefixButtonLabel`）、自动建会话 effect（`autoSessionTried` ref + `chatAutoSessionWanted`））；新增 `src/client/features/chat/intent.js`（`classifyChatIntent`/`isExerciseIntent`/`intentBody`/`postIntent`，`POST intent`、25s、任何失败 → `other`）与 `src/client/features/chat/guard.js`（6 个纯函数）；`src/client/shared/locale.js` 新增 8 键（`chatGuard*` 3、`chatExercise*` 4、`chatPrefixCtaTitle`，zh/en 各一份）；新增 `test/chat-guard.test.mjs`（32 断言）。
+- 原因：boss 2026-12-12 22:1x 拍板（答疑不是解题器；习题要主动问一次；前缀/OCR 要在画面中心最显眼处，然后才进会话；开聊天页就该已经在会话里）。
+- 契约：无新路由（用已提交的 `POST /pdfdesk/intent`）、无新存储键、无新事件；新增 8 个 locale 键并已 `arch-snapshot --write`（zh/en 1466→**1474**，`clientEndpoints` 100→**101** 增 `intent`，routes 122 / localStorage 50 / prefix 2 不变）。CTA 与两条本地气泡都是 UI-only：不写 history / notebook / localStorage；自动建会话只调现有 `prefix.create('session', activeSlot)`（不带 `fresh`）。
+- 验证：`node --check` pane/intent/guard/locale 全 0；`chat-guard` 32、`chat-pane`、`chat-chapter`、`chat-draft`、`chat-card`、`chat-chrome`、`chat-slots`、`session-modes` 全 0；`client-modules` 0；`imports` 0；`hook-bindings` 0；`arch-snapshot` 0（`122/2/1474/1474/50/101`）；`check-keys` 0（zh/en 无缺）；`check-deps` 0。`client.js` 未重建（lead 统一 build）。
+- 改了既有断言：`test/chat-pane.test.mjs`「sendDraft refuses to send while the prefix gate is on」签名 `async ()` → `async options`；`test/chat-chapter.test.mjs`「the slot changes only through explicit user actions」「switching chapters does not reset the slot to qa」`setSlot(` 计数 2 → 3，并断言新的 `const exerciseSlot = chatSlotOf('exercise')` / `setSlot(exerciseSlot)`（第三个入口是守门弹窗的「切到习题会话」）。
+- 风险：①分类是一次模型调用（≤25s，fail-open；「带题的概念句」可能误判，用户点「是的」即继续；分类期间发送键显示「发送中…」）；②自动建会话的成本 = 每次进到「前缀就绪 + 空槽」的分支 fork（每 `${chatKey}|${slot}` 每次挂载一次；失败清标记但 `retry` 状态挡住重试风暴）；③**未知工作区**时（`workspaceTarget === null`）不自动建，避免打开页面就弹工作区对话框——点「新建」仍会问；④「切到习题会话」依赖该槽会话被 retain 后才发送（`pendingSendRef`，非定时器）：槽切走/换章即作废，文本留在习题草稿里；自动建失败时不会发出去（报错沿用现有气泡）；⑤习题预设只在已 retain 且 0 消息时出现，切会话瞬间可能闪一下。
+- 回退：单 commit `git revert`（含 snapshot；无 `client.js` 变更）。
+- **CHANGELOG 草稿**：答疑里要求解题时先提醒你切到习题会话；习题会话会主动问要不要解答全章；建立前缀与 OCR 成为聊天页正中的主按钮；打开聊天页就直接进当前模式的会话。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

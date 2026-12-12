@@ -65,6 +65,15 @@ import {
   startAbsorbTask,
   stripCardFence,
 } from './card.js'
+import { classifyChatIntent } from './intent.js'
+import {
+  chatAutoSessionWanted,
+  chatGuardNeeded,
+  chatGuardVisible,
+  chatPrefixCtaVisible,
+  exercisePresetKey,
+  exercisePresetVisible,
+} from './guard.js'
 
     /**
      * The text blocks of one message content.
@@ -896,6 +905,35 @@ import {
     const BOTTOM_STATUS_STYLE = { flex: '1 1 220px', minWidth: 0 }
     const BOTTOM_ACTIONS_STYLE = { display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }
 
+    // boss 2026-12-12 22:1x: the prefix gate is one card in the middle of the
+    // message area, not another bubble. 1px border, one 12px radius and the
+    // existing 4/8/12/24 spacing only; the card is the only centered element in
+    // the pane, so the eye lands on the one action that opens the chapter.
+    const PREFIX_CTA_ROW_STYLE = {
+      display: 'flex',
+      justifyContent: 'center',
+      width: '100%',
+      boxSizing: 'border-box',
+      listStyle: 'none',
+    }
+    const PREFIX_CTA_CENTER_STYLE = { ...PREFIX_CTA_ROW_STYLE, margin: 'auto' }
+    const PREFIX_CTA_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'center',
+      gap: '8px',
+      maxWidth: '400px',
+      boxSizing: 'border-box',
+      padding: '24px',
+      border: '1px solid var(--pdf-border)',
+      borderRadius: '12px',
+      background: 'var(--pdf-surface)',
+      textAlign: 'center',
+    }
+    const PREFIX_CTA_TITLE_STYLE = { fontSize: '16px', fontWeight: 600, lineHeight: 1.4 }
+    const PREFIX_CTA_HINT_STYLE = { margin: 0, fontSize: '13px', lineHeight: 1.65, color: 'var(--pdf-text)' }
+    const PREFIX_CTA_COST_STYLE = { ...MUTED_STYLE, margin: 0, lineHeight: 1.5 }
+
     // 13px inline icons for the composer chips. `annotIcon` strokes with
     // currentColor, so the chip's token decides the colour.
     const MODEL_ICON = 'M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 7h10v10H7zM10 10h4v4h-4z'
@@ -1653,6 +1691,14 @@ import {
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
       const [sending, setSending] = useState(false)
+      // boss 2026-12-12 22:1x: the 答疑 exercise gate. `guardText` is the draft
+      // the classifier called an exercise; the bubble under the messages is
+      // local UI only (no history event, no notebook, no storage) and either of
+      // its buttons sends that text anyway, from 答疑 or from 习题.
+      const [guardText, setGuardText] = useState('')
+      // Bumped when the 习题 preset is refused, so the bubble unmounts without
+      // touching the conversation (the refusal itself lives in a ref).
+      const [presetRevision, setPresetRevision] = useState(0)
       // boss 2026-12-11 11:5x: while the first answer of a send is on its way,
       // the list ends with a temporary assistant row counting the elapsed
       // seconds. It is UI state only: no session event, no history, no storage.
@@ -1686,6 +1732,15 @@ import {
       // C4: sessionId → `{ percent, text }` for the panel's context column. A
       // ref, not state: the values are only read while the panel is open.
       const contextCache = useRef(new Map())
+      // The 习题 preset's refusals, keyed `${chatKey}|exercise`. Per mount on
+      // purpose: a fresh visit may ask again, and nothing is persisted.
+      const exercisePresetRefusals = useRef(new Set())
+      // One automatic session create per `${chatKey}|${slot}` and mount. Written
+      // before the async create, so a re-render during the build cannot repeat.
+      const autoSessionTried = useRef(new Set())
+      // A 答疑 draft moved to 习题: sent once that slot's own conversation is
+      // retained (never guessed with a timer), dropped by any other slot move.
+      const pendingSendRef = useRef(null)
 
       /** Drop the pending stopwatch and its baseline; every clear path calls this. */
       const clearPending = () => {
@@ -1915,6 +1970,46 @@ import {
         })
         : 'none'
       const prefixLocked = chatPrefixLocked(prefixAction)
+      // C2b: an explicitly unchosen workspace (`null`) holds the automatic
+      // create back, so merely opening the chat never pops the workspace
+      // dialog by itself; the composer's 新建<模式>会话 still asks when clicked.
+      const workspaceTarget = props.workspaceTarget
+      const workspaceChosen = workspaceTarget !== null && workspaceTarget !== undefined
+        && typeof workspaceTarget === 'object'
+        && typeof workspaceTarget.workspaceId === 'string' && workspaceTarget.workspaceId !== ''
+      const workspaceReady = workspaceTarget === undefined || workspaceChosen
+
+      // boss 2026-12-12 22:1x: opening the chat page (or switching slot/chapter)
+      // lands in a conversation instead of a create button. `session` is the
+      // prefix action that means "prefix ready, this slot has no session", and
+      // the attempted set is written before the async create so the build's own
+      // re-renders cannot start a second one. A failed create clears its entry
+      // (a later visit may try again) but the recorded failure keeps this
+      // effect off the `retry` action, so a broken create cannot storm.
+      useEffect(() => {
+        const key = `${chatKey}|${activeSlot}`
+        const wanted = chatAutoSessionWanted({
+          action: prefixAction,
+          building: prefix.building,
+          running: face !== null && face !== undefined && face.running === true,
+          sending,
+          attempted: autoSessionTried.current.has(key),
+          hasWorkspace: workspaceReady,
+        })
+        if (!wanted) return
+        autoSessionTried.current.add(key)
+        void prefix.create('session', activeSlot).then(id => {
+          if (id === '') autoSessionTried.current.delete(key)
+        })
+      }, [chatKey, activeSlot, prefixAction, prefix.building, face, sending, workspaceReady])
+
+      // A 答疑 draft waiting to be sent from 习题 is spent by any other slot
+      // move: the mode picker and a panel pick both land on a different slot,
+      // and leaving the chapter drops it above.
+      useEffect(() => {
+        const pending = pendingSendRef.current
+        if (pending !== null && pending.slot !== activeSlot) pendingSendRef.current = null
+      }, [activeSlot])
       // Which callback this one click would use decides whether the button may
       // be enabled at all: a status retry only re-reads the GET (it needs no
       // create verb), 新建前缀与 OCR needs the prefix-only verb (P3-2f) and
@@ -1945,6 +2040,17 @@ import {
       useEffect(() => {
         clearPending()
       }, [chatKey, activeSlot, effectiveId])
+
+      // The 答疑 gate belongs to the slot and chapter its question was asked
+      // in: a switch drops the bubble (the draft itself stays in the
+      // chapter-keyed draft store), and a pending 习题 hand-off never crosses
+      // into another chapter.
+      useEffect(() => {
+        setGuardText('')
+      }, [chatKey, activeSlot])
+      useEffect(() => {
+        pendingSendRef.current = null
+      }, [chatKey])
 
       // boss 2026-12-11 11:5x: the elapsed note repaints once a second while
       // the send waits for its first answer; clearing the row clears the timer.
@@ -2089,6 +2195,21 @@ import {
         setSessionPanelOpen(false)
       }
 
+      // boss 2026-12-12 22:1x: 切到习题会话并解答 moves the guarded draft into
+      // the 习题 slot's own draft and asks for that slot; the send happens when
+      // the slot's conversation is actually retained (the ref above), never on
+      // a guessed delay. The 习题 slot may still need its automatic create, and
+      // the pending text waits in its draft until then.
+      const moveGuardToExercise = () => {
+        const text = guardText
+        if (text === '') return
+        setGuardText('')
+        const exerciseSlot = chatSlotOf('exercise')
+        pendingSendRef.current = { key: chatKey, slot: exerciseSlot, text }
+        writeDraft(exerciseSlot, text)
+        setSlot(exerciseSlot)
+      }
+
       useEffect(() => {
         setView(emptyChatView())
         setFace(null)
@@ -2190,17 +2311,48 @@ import {
         return () => { alive = false }
       }, [wantsMath])
 
-      /** Send the draft into the retained face; the event stream paints it. */
-      const sendDraft = async () => {
+      /**
+       * Send the draft into the retained face; the event stream paints it.
+       *
+       * boss 2026-12-12 22:1x: a 答疑 draft is classified first. `exercise` is
+       * not sent — the text stays in `guardText` and the pane asks under the
+       * messages instead, so a Q&A conversation is not turned into a solver.
+       * `bypass` (the guard's own 是的 button, the 习题 preset) skips the call,
+       * and a classifier failure is `other`, so the send goes on.
+       * @param {{ text?: string, bypass?: boolean }} [options] - the confirmed text and whether the gate already asked.
+       * @returns {Promise<void>} completion.
+       */
+      const sendDraft = async options => {
         // The prefix gate is also enforced here: Enter and a stray click on the
         // old send button must never bypass the placeholder.
         if (prefixLocked) return
+        const opts = options !== null && typeof options === 'object' ? options : {}
         const session = faceRef.current
-        const text = (draftValues[activeSlot] ?? '').trim()
+        const text = (typeof opts.text === 'string' ? opts.text : (draftValues[activeSlot] ?? '')).trim()
         if (text === '' || sendingRef.current === true) return
         if (session === null || session === undefined || typeof session.prompt !== 'function') return
         const promptText = chatPromptText(text, target)
         if (promptText === '') return
+        // The latch is taken before the await: a second Enter must neither
+        // classify twice nor slip a second prompt past the guard. The composer
+        // shows its 发送中… state while the classification is in flight, and
+        // only a confirmed continuation reaches the send below.
+        if (chatGuardNeeded({ slot: activeSlot, text, bypass: opts.bypass })) {
+          sendingRef.current = true
+          setSending(true)
+          setSendError('')
+          try {
+            const kind = await classifyChatIntent(text)
+            if (!mounted.current) return
+            if (kind === 'exercise') {
+              setGuardText(text)
+              return
+            }
+          } finally {
+            sendingRef.current = false
+            if (mounted.current) setSending(false)
+          }
+        }
         // The answer arrives after `await`; the chapter (and slot) the text was
         // sent from must be the one whose draft is cleared, not the one the
         // user happens to be looking at when the prompt resolves.
@@ -2247,6 +2399,21 @@ import {
           if (mounted.current) setSending(false)
         }
       }
+
+      // boss 2026-12-12 22:1x: the 切到习题会话并解答 hand-off fires here, once
+      // the exercise slot owns a retained conversation (`face`) and no send is
+      // in flight. The value is consumed before the send, so a re-render cannot
+      // send it twice; a still-empty slot (its automatic create is running) or
+      // another slot leaves it waiting.
+      useEffect(() => {
+        const pending = pendingSendRef.current
+        if (pending === null) return
+        if (pending.key !== chatKey || pending.slot !== activeSlot) return
+        if (effectiveId === '' || faceRef.current === null || face === null) return
+        if (sendingRef.current === true) return
+        pendingSendRef.current = null
+        void sendDraft({ bypass: true, text: pending.text })
+      }, [chatKey, activeSlot, effectiveId, face, sending])
 
       /** Stop the retained session's running turn. */
       const stopRun = async () => {
@@ -2365,13 +2532,71 @@ import {
         },
       })
 
-      // The fixed placeholder answers "why can't I send": a missing/stale
-      // prefix (which also explains the one-time cost), a build in progress, a
-      // failure to retry, or a ready chapter whose current slot has no session.
-      // Assistant styling on purpose; it is UI only, never conversation
-      // history and never a model turn.
-      const placeholderText = prefixAction === 'prefix'
-        ? `${format('chatPrefixMissing')}\n${format('prefixWaitHint')}`
+      // While the prefix gate is on, the send/stop slot becomes one build action:
+      // 新建前缀与 OCR (shared base only) / 新建<模式>会话 (this slot's branch) /
+      // 重试 / 正在建立…. The textarea stays editable, so a draft typed during
+      // the build is kept. The centered CTA below renders this exact button —
+      // same label, disabled flag and click — so the gate never grows a second
+      // verb, and a status-retry still re-reads instead of spending tokens.
+      const prefixButtonProps = {
+        type: 'button',
+        disabled: prefix.building === true || !prefixCallbackReady,
+        onClick: () => {
+          // A failed *status read* retries the read; only a failed build goes
+          // back through the charged create path.
+          if (prefixKind === 'status') {
+            void prefix.reload()
+            return
+          }
+          void prefix.create(prefixKind, activeSlot)
+        },
+      }
+      const prefixButtonLabel = prefixAction === 'building'
+        ? format('chatPrefixBuilding')
+        : prefixAction === 'retry'
+          ? format('chatPrefixRetry')
+          : prefixAction === 'session'
+            ? format('chatPrefixSession', { mode: format(slotSpec.labelKey) })
+            : format('chatPrefixCreate')
+      const prefixButton = h('button', { ...prefixButtonProps, className: 'md-btn md-btn-small' }, prefixButtonLabel)
+
+      // boss 2026-12-12 22:1x: the gate before any conversation is one centered
+      // card instead of a bubble, so the message area shows the one action that
+      // opens this chapter for chatting and nothing else. It is UI only: never a
+      // message, never history, never a model turn.
+      const prefixCtaShown = chatPrefixCtaVisible(prefixAction, {
+        ready: prefix.status !== null && prefix.status !== undefined && prefix.status.prefix === 'ready',
+        failureKind: retryKind,
+      })
+      const prefixCta = prefixCtaShown
+        ? h('li', {
+          'data-prefix': prefixAction,
+          'data-role': 'assistant',
+          style: view.messages.length === 0 ? PREFIX_CTA_CENTER_STYLE : PREFIX_CTA_ROW_STYLE,
+        },
+          h('div', { style: PREFIX_CTA_STYLE },
+            h('strong', { style: PREFIX_CTA_TITLE_STYLE }, format('chatPrefixCtaTitle')),
+            h('p', { style: PREFIX_CTA_HINT_STYLE }, format('chatPrefixMissing')),
+            h('p', { style: PREFIX_CTA_COST_STYLE }, format('prefixWaitHint')),
+            prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
+              ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
+              : null,
+            prefixAction === 'retry'
+              ? h('div', { role: 'status', style: ERROR_STYLE }, format('chatPrefixFailed', {
+                message: prefix.failure !== null && prefix.failure !== undefined && prefix.failure.message !== undefined
+                  ? String(prefix.failure.message)
+                  : '',
+              }))
+              : null,
+            h('button', { ...prefixButtonProps, className: 'md-btn md-btn-small md-btn-primary' }, prefixButtonLabel)))
+        : null
+
+      // The prefix gate's other half: a ready chapter whose slot still has no
+      // conversation (an automatic create is on its way), a build in progress on
+      // a ready chapter, or a *session* failure to retry. Those keep the old
+      // assistant bubble; the CTA above owns the prefix itself.
+      const placeholderText = prefixCtaShown
+        ? ''
         : prefixAction === 'session'
           ? format('chatPrefixReadyNoSession')
           : prefixAction === 'building'
@@ -2387,10 +2612,66 @@ import {
         ? null
         : h('li', { 'data-prefix': prefixAction, 'data-role': 'assistant' },
           h(ChatBubble, { role: 'assistant', mode: activeSlot },
-            h('span', null, placeholderText),
-            prefixAction === 'building' && prefix.status !== null && prefix.status !== undefined && prefix.status.scan === true
-              ? h(OcrProgressLine, { target: { book: chatChapter.bookId, code: chatChapter.code } })
-              : null))
+            h('span', null, placeholderText)))
+
+      // boss 2026-12-12 22:1x: the 答疑 gate's own answer, at the end of the
+      // messages. 是的 re-sends the same text without asking again; 切到习题会话
+      // moves it into the exercise slot (see `moveGuardToExercise`). Local UI
+      // only: no history event, no storage, no notebook write.
+      const guardMessage = chatGuardVisible({ slot: activeSlot, text: guardText })
+        ? h('li', { 'data-guard': 'true', 'data-role': 'assistant' },
+          h(ChatBubble, { role: 'assistant', mode: activeSlot },
+            h('span', null, format('chatGuardAsk')),
+            h('div', { style: INCOME_ACTIONS_STYLE },
+              h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small md-btn-primary',
+                onClick: () => {
+                  const text = guardText
+                  setGuardText('')
+                  void sendDraft({ bypass: true, text })
+                },
+              }, format('chatGuardConfirm')),
+              h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small md-btn-ghost',
+                onClick: moveGuardToExercise,
+              }, format('chatGuardSwitch')))))
+        : null
+
+      // boss 2026-12-12 22:1x: one 习题 preset for a chapter this mount has not
+      // answered or refused. 是 sends the fixed instruction through the normal
+      // send path (the gate is bypassed: 习题 is exactly where solving belongs);
+      // 否 only records the refusal in memory and drops the bubble.
+      const exercisePresetShown = useMemo(() => exercisePresetVisible({
+        slot: activeSlot,
+        ready: effectiveId !== '' && face !== null,
+        running: face !== null && face !== undefined && face.running === true,
+        busy: sending,
+        messageCount: view.messages.length,
+        refused: exercisePresetRefusals.current.has(exercisePresetKey(chatKey)),
+      }), [activeSlot, effectiveId, face, sending, view.messages.length, chatKey, presetRevision])
+      const exercisePreset = exercisePresetShown
+        ? h('li', { 'data-exercise': 'preset', 'data-role': 'assistant' },
+          h(ChatBubble, { role: 'assistant', mode: activeSlot },
+            h('span', null, format('chatExerciseAsk')),
+            h('div', { style: INCOME_ACTIONS_STYLE },
+              h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small md-btn-primary',
+                onClick: () => { void sendDraft({ bypass: true, text: format('chatExercisePrompt') }) },
+              }, format('chatExerciseYes')),
+              h('button', {
+                type: 'button',
+                className: 'md-btn md-btn-small md-btn-ghost',
+                onClick: () => {
+                  const key = exercisePresetKey(chatKey)
+                  if (key !== '') exercisePresetRefusals.current.add(key)
+                  setPresetRevision(value => value + 1)
+                },
+              }, format('chatExerciseNo')))))
+        : null
+      const localCues = prefixCta !== null || guardMessage !== null || exercisePreset !== null
 
       // boss 2026-12-11 11:5x: the pending row only exists in the conversation
       // it was started in, and it yields in the same paint the first stream or
@@ -2424,7 +2705,8 @@ import {
         onScroll: event => { scrolls.current[scrollKey] = event.currentTarget.scrollTop },
       },
         prefixMessage,
-        view.messages.length === 0 && pendingMessage === null
+        prefixCta,
+        view.messages.length === 0 && pendingMessage === null && localCues !== true
           ? h('li', { style: MUTED_STYLE }, format('sideSessionsEmpty'))
           : view.messages.map(message => {
             const card = answerCards.get(String(message.key)) ?? null
@@ -2470,6 +2752,8 @@ import {
                   onRefresh: refreshNotebook,
                 }))
           }),
+        guardMessage,
+        exercisePreset,
         pendingMessage)
 
       // boss 2026-12-11 08:2x: the messages are one bordered region above the
@@ -2496,31 +2780,6 @@ import {
           onPointerCancel: endLogDrag,
           onLostPointerCapture: endLogDrag,
         }))
-
-      // While the prefix gate is on, the send/stop slot becomes one build
-      // action: 新建前缀与 OCR (shared base only) / 新建<模式>会话 (this slot's
-      // branch) / 重试 / 正在建立…. The textarea stays editable, so a draft
-      // typed during the build is kept.
-      const prefixButton = h('button', {
-        type: 'button',
-        className: 'md-btn md-btn-small',
-        disabled: prefix.building === true || !prefixCallbackReady,
-        onClick: () => {
-          // A failed *status read* retries the read; only a failed build goes
-          // back through the charged create path.
-          if (prefixKind === 'status') {
-            void prefix.reload()
-            return
-          }
-          void prefix.create(prefixKind, activeSlot)
-        },
-      }, prefixAction === 'building'
-        ? format('chatPrefixBuilding')
-        : prefixAction === 'retry'
-          ? format('chatPrefixRetry')
-          : prefixAction === 'session'
-            ? format('chatPrefixSession', { mode: format(slotSpec.labelKey) })
-            : format('chatPrefixCreate'))
 
       // C2b: the composer's tool row also carries the session model chip and
       // the workspace chip. The model choice is the page's
@@ -2562,10 +2821,6 @@ import {
       // C2b: a workspace is needed per session, not per conversation. The chip
       // exists only while none is chosen (the first create asks as well and
       // blocks until one is picked), so the toolbar loses it once chosen.
-      const workspaceTarget = props.workspaceTarget
-      const workspaceChosen = workspaceTarget !== null && workspaceTarget !== undefined
-        && typeof workspaceTarget === 'object'
-        && typeof workspaceTarget.workspaceId === 'string' && workspaceTarget.workspaceId !== ''
       const workspaceChip = workspaceTarget === undefined || workspaceChosen
         ? null
         : h('button', {

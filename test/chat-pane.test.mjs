@@ -961,7 +961,7 @@ ok('the placeholder action is derived from phase, building, failure and the slot
 ok('the composer is locked through the same action',
   /const prefixLocked = chatPrefixLocked\(prefixAction\)/u.test(paneText))
 ok('sendDraft refuses to send while the prefix gate is on',
-  /const sendDraft = async \(\) => \{[\s\S]{0,180}if \(prefixLocked\) return/u.test(paneText))
+  /const sendDraft = async options => \{[\s\S]{0,180}if \(prefixLocked\) return/u.test(paneText))
 ok('the fixed placeholder keeps the assistant role and never looks like a user message',
   /'data-prefix': prefixAction, 'data-role': 'assistant'/u.test(paneText)
   && /format\('chatRoleAssistant'\)/u.test(paneText))
