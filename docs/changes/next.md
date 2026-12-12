@@ -3783,6 +3783,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：右栏交给宿主预览：PDF阅读不再占用宿主右栏的标签页；分栏里的文字增强等操作保持不变。
 
+## T-20261213-14 · 疑问框注入改走聊天草稿（只在「聊天已打开 + 答疑槽」）
+
+- 用户可感知：在右侧预览里画一个疑问，**只有**聊天面板已经开在本章、且当前槽是「答疑」时，草稿框末尾才多出那段「看到疑问：…／〔本章〕…／第 N 页…／框选坐标…／pdf_page 指引／框选图片」；不自动发送、不切槽、不建会话、不开聊天。其它情况（没开聊天、聊天在别的章、当前是习题槽）画疑问只留标记，什么都不写——不再往任意打开的宿主会话输入框里塞。
+- 入口：`src/client/shared/events.js`（新增 `QUESTION_INJECT_EVENT = 'pdfdesk:question-inject'`，登记 `CROSS_BUNDLE_EVENTS` 12→13）；`src/client/features/questions/inject.js`（`injectQuestionLine` 组同样文本 → `window.dispatchEvent(new CustomEvent(…))` → `return detail.handled === true`；删 `currentMainSessionId` / `beginPrefill` / `sessionService`；去重键改 `${bookId}|${code}|${question.id}`；文本逐字未变）；新增 `src/client/features/chat/questions-inbox.js`（React-free：`questionInboxTarget`、`appendQuestionText`）；`src/client/features/chat/pane.js`（`questionInboxRef` + 一次性监听 effect，命中时 `writeDraft(activeSlot, appendQuestionText(...))` 并置 `detail.handled = true`）。
+- 原因：boss 2026-12-13 拍板——只有聊天界面已打开且当前槽是答疑时才注入、且进草稿不发送。旧实现找「主视图 retain 的会话」直接 `beginPrefill`，会注入到任意打开的宿主会话输入框，且完全不看本插件聊天面板。
+- 契约：新增 1 个**包内**窗口事件（已登记）；无路由 / locale 键 / localStorage / endpoints 变化；arch 零 diff（`122/2/1481/1481/50/101`）。测试：新增 `chat-question-inject` 47 条；`events.test` 无硬编码清单（断言 20→21）；`chat-action.test:147` 的 import 钉板改为集合匹配（pane 现在一次导入两个事件名）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 6 文件；`chat-question-inject` 47、`events` 21、`chat-pane` 311、`chat-chapter` 86、`chat-draft` 30、`chat-guard` 32、`client-modules` 9、`chat-action` 27、`chat-message` 68、`chat-slots` 35、`seed-attachments` 7、`seed-guide-page` 12、`hook-bindings` 33、`panes-render`、`imports` 全 0；`arch-snapshot` 零 diff；全套 **135/135**（37.4 s）。T1/T2 既有欠债 13/24（本片新增 0）。
+- 风险 / 未覆盖：未真机（重启后按报告「待手测」四条点一遍）；`questionInjectHint` / `questionInjectToggle` 的文案仍描述旧行为（「追加到当前会话输入框 / 只有右侧预览才注入」），本片禁改 `locale.js`，留待文案片只改值；同一章两个聊天面板同时答疑时两边各写一次各自草稿（与 `pdfdesk:html-action` 同构，不做互斥以免第三份状态）；没开聊天时创建的疑问不补发（按口径）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：在右侧预览里画的疑问，现在只写进已打开的本章「答疑」草稿框，不再跑到其它会话里，也不会替你发送；没开聊天或不在答疑时不写入，只留标记。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

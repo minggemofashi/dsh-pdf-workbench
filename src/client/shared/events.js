@@ -87,6 +87,14 @@
      */
     const BLANKS_CHANGED_EVENT = 'pdfdesk:blanks-changed'
 
+    /**
+     * A 疑问 mark announced itself; a chat pane already open on that chapter's
+     * 答疑 slot appends the text to its draft (nobody listening = nothing
+     * happens, and the announcer writes no composer).
+     * @type {string}
+     */
+    const QUESTION_INJECT_EVENT = 'pdfdesk:question-inject'
+
 /**
  * Every name this bundle and the pomodoro capsule exchange, in one list.
  *
@@ -109,6 +117,7 @@ export const CROSS_BUNDLE_EVENTS = Object.freeze([
   STUDY_CLOCK_MESSAGES_EVENT,
   HTML_ACTION_EVENT,
   BLANKS_CHANGED_EVENT,
+  QUESTION_INJECT_EVENT,
 ])
 
 export {
@@ -124,4 +133,5 @@ export {
   STUDY_CLOCK_MESSAGES_EVENT,
   BLANKS_CHANGED_EVENT,
   HTML_ACTION_EVENT,
+  QUESTION_INJECT_EVENT,
 }

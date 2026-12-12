@@ -1,12 +1,14 @@
 /**
- * Question injection: when the reader asks, the chapter's questions are pasted
- * into the current desk session so the assistant answers them in order.
+ * Question injection: a 疑问 mark the reader draws is announced, as one block of
+ * text, to the chat pane — which writes it into its unsent draft only when it is
+ * already open on that chapter's 答疑 conversation. With no pane listening the
+ * mark is simply not announced: no session is created, opened, switched or sent.
  * @module dsh-pdf-workbench/client/features/questions/inject
  */
 
-import { beginPrefill, sessionService } from '../sessions/state.js'
 import { readStylePrompt } from '../settings/prefs.js'
 import { request } from '../../shared/api.js'
+import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
 import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
 
@@ -50,42 +52,28 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       }
     }
 
-    /**
-     * The session the main area currently shows, if any. The workspace keeps the
-     * main session retained while a global panel (this workbench) is in front,
-     * so this is the conversation a question line would be appended to.
-     * @returns {string} the session id, or '' when no conversation is open.
-     */
-    function currentMainSessionId() {
-      const sessions = sessionService()
-      if (sessions === null || sessions.list === undefined || typeof sessions.list.getSnapshot !== 'function') return ''
-      const list = sessions.list.getSnapshot()
-      if (list === null || list === undefined || list.phase !== 'ready' || list.byId === undefined) return ''
-      for (const [id, row] of Object.entries(list.byId)) {
-        const retained = row !== null && typeof row === 'object' ? row.retainedBy : null
-        if (retained !== null && typeof retained === 'object' && Number(retained.mainView) > 0) return String(id)
-      }
-      return ''
-    }
-
     /** Questions already announced, so one mark is never injected twice. */
     const injectedQuestions = new Set()
 
     /**
-     * Append `看到疑问：<name>（第 N 页）` to the conversation that is open, if
-     * any. The page is what lets the model find the mark: a mark is a position
-     * on the PDF, not a line of text in the chapter. This writes the composer
-     * only: no session is created, opened or sent.
+     * Announce `看到疑问：<name>（第 N 页）` to the chat pane.
+     *
+     * The page is what lets the model find the mark: a mark is a position on the
+     * PDF, not a line of text in the chapter, so the block also names the
+     * chapter label, the normalised box and the `pdf_page` instruction. The
+     * announcement is one window event (`QUESTION_INJECT_EVENT`): a chat pane
+     * takes it only when it is already on this chapter and on the 答疑 slot, and
+     * says so by setting `handled` in the event detail. No pane listening means
+     * the mark is not announced at all — it is never written into a composer the
+     * reader did not open, and no session is created, opened or sent.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
      * @param {{ id: string, name: string, page?: number, rect?: { x: number, y: number, w: number, h: number }, image?: string }} question - the created mark.
-     * @returns {Promise<boolean>} whether the line was written.
+     * @returns {Promise<boolean>} whether a chat pane took the text.
      */
     async function injectQuestionLine(bookId, code, question) {
       if (!questionInjectEnabled()) return false
-      const sessionId = currentMainSessionId()
-      if (sessionId === '') return false
-      const key = `${sessionId}|${bookId}|${code}|${question.id}`
+      const key = `${bookId}|${code}|${question.id}`
       if (injectedQuestions.has(key)) return false
       injectedQuestions.add(key)
       const page = Math.round(Number(question.page))
@@ -110,11 +98,10 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       if (typeof question.image === 'string' && question.image !== '') {
         lines.push(`框选区域图片：${question.image}\n用 read_image 打开这张图片，看清框里的内容。`)
       }
-      const prefill = await beginPrefill(sessionId, lines.join('\n'), 'append')
-      if (prefill.reference !== null) {
-        try { prefill.reference.release() } catch { /* already released */ }
-      }
-      return prefill.applied
+      if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return false
+      const detail = { bookId, code, text: lines.join('\n'), handled: false }
+      window.dispatchEvent(new CustomEvent(QUESTION_INJECT_EVENT, { detail }))
+      return detail.handled === true
     }
 
     /**
@@ -234,7 +221,6 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
 export {
   attachmentsSeed,
   questionInjectEnabled,
-  currentMainSessionId,
   injectedQuestions,
   injectQuestionLine,
   sessionSeedText,

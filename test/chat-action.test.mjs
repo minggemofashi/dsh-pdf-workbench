@@ -144,7 +144,7 @@ ok('a changed block, address or chapter is a new signature',
 
 /* -------------------------------------------------------------- wiring -- */
 ok('the pane listens for the page event the page layer dispatches',
-  /import \{ HTML_ACTION_EVENT \} from '\.\.\/\.\.\/shared\/events\.js'/u.test(paneText)
+  /import \{[^}]*\bHTML_ACTION_EVENT\b[^}]*\} from '\.\.\/\.\.\/shared\/events\.js'/u.test(paneText)
   && /window\.addEventListener\(HTML_ACTION_EVENT, onHtmlAction\)/u.test(paneText)
   && /window\.removeEventListener\(HTML_ACTION_EVENT, onHtmlAction\)/u.test(paneText)
   && HTML_ACTION_EVENT === 'pdfdesk:html-action')

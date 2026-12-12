@@ -32,13 +32,14 @@ import {
   chatSlotOf,
 } from '../../shared/session-modes.js'
 import { request } from '../../shared/api.js'
-import { HTML_ACTION_EVENT } from '../../shared/events.js'
+import { HTML_ACTION_EVENT, QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { createPortal } from 'react-dom'
 import { chatContextQuery, useChatContext } from './context.js'
 import { isEmptyDrafts, readDrafts, writeDrafts } from './draft-store.js'
+import { appendQuestionText, questionInboxTarget } from './questions-inbox.js'
 import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
@@ -2341,6 +2342,44 @@ import {
           ? { ...previous, [key]: { ...EMPTY_SLOT_VALUES, ...stored } }
           : previous))
       }, [chatKey, chatChapter.bookId, chatChapter.code])
+
+      // boss 2026-12-13: a 疑问 mark created in the PDF preview announces itself
+      // as one window event. The inbox listener is registered once, so the
+      // chapter, the slot and the draft it decides from are read through a ref:
+      // `writeDraft` closes over the render it was made in, and a stale copy
+      // would append the text to another chapter's or another slot's draft.
+      const questionInboxRef = useRef({ chapter: chatChapter, slot: activeSlot, draft: '', writeDraft })
+      questionInboxRef.current = {
+        chapter: chatChapter,
+        slot: activeSlot,
+        draft: draftValues[activeSlot] ?? '',
+        writeDraft,
+      }
+
+      // The question inbox: only the chapter's 答疑 slot takes a mark, and only
+      // into its unsent draft — no session is created, opened or switched, no
+      // chat is opened and nothing is sent. A mark with no chat listening is
+      // dropped: `handled` stays false and the announcer writes nothing.
+      useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
+        const onQuestionInject = event => {
+          const detail = event === null || typeof event !== 'object' ? null : event.detail
+          if (detail === null || typeof detail !== 'object') return
+          const text = typeof detail.text === 'string' ? detail.text.trim() : ''
+          if (text === '') return
+          const live = questionInboxRef.current
+          if (questionInboxTarget({
+            bookId: detail.bookId,
+            code: detail.code,
+            chapter: live.chapter,
+            activeSlot: live.slot,
+          }) !== 'append') return
+          live.writeDraft(live.slot, appendQuestionText(live.draft, text))
+          detail.handled = true
+        }
+        window.addEventListener(QUESTION_INJECT_EVENT, onQuestionInject)
+        return () => window.removeEventListener(QUESTION_INJECT_EVENT, onQuestionInject)
+      }, [])
 
       // boss 2026-12-11 08:2x: dragging the message region's lower hairline
       // resizes it. Pointer capture keeps the moves even when the cursor leaves
