@@ -24,6 +24,10 @@
  * section appended (`thm-ex-1-s2.3`). Allocation is a single deterministic pass
  * in document order; nothing is globally renumbered.
  *
+ * The rules that find those ids change between releases, so a record states the
+ * generation that wrote it (`parserVersion`); a caller holding a record from an
+ * older generation re-parses instead of trusting the older rules' answer.
+ *
  * @module dsh-pdf-workbench/chapter-source
  */
 
@@ -32,6 +36,13 @@ export const SOURCE_FORMAT = 1
 
 /** Record shape version, bumped when a field changes meaning. */
 export const SOURCE_VERSION = 1
+
+/**
+ * Parser generation. A record written by an older generation is re-parsed when
+ * it is served, because the sections and statements in it were found by rules
+ * that no longer describe the text.
+ */
+export const PARSER_VERSION = 2
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -60,14 +71,30 @@ const HEADING = /^(#{1,6})\s*(.*)$/u
 /** `§2.1 环的零因子和单位` (the `§` may or may not be inside a heading). */
 const SECTION_SIGN = /^§\s*(\d+(?:\.\d+)*)\s*[.．]?\s*(.*)$/u
 
-/** `## 2.1 环的零因子和单位`: a numbered section written as a heading. */
-const NUMBERED_SECTION = /^(\d+(?:\.\d+)+)\s*[.．、]?\s+(\S.*)$/u
+/**
+ * `## 2.1 环的零因子和单位`: a numbered section, as a heading — or, since
+ * parser v2, as the bare `2.1 Definitions` / `2.1. Definitions` /
+ * `2.1: Definitions` line OCR prints when it drops the heading marker.
+ */
+const NUMBERED_SECTION = /^(\d+(?:\.\d+)+)\s*[.．、:：]?\s+(\S.*)$/u
 
 /** Chinese theorem-like labels. `例如` never matches because `如` is not a delimiter. */
 const CN_LABEL = /^(定理|命题|引理|推论|定义|例|习题|公理)(?=[\s\d（(:：]|$)/u
 
 /** English theorem-like labels; OCR sometimes lowercases them. */
 const EN_LABEL = /^(theorem|proposition|lemma|corollary|definition|example|exercise|problem|axiom|claim)(?=[\s\d(（:：.]|$)/iu
+
+/** Most characters a bare (heading-less) section title may carry. */
+const BARE_TITLE_MAX = 80
+
+/** Most words a bare section title may carry. */
+const BARE_TITLE_WORDS = 12
+
+/** A bare title that ends like a sentence is prose; `?` and `!` stay usable. */
+const BARE_TITLE_END = /[.。,，;；]$/u
+
+/** Labels the two sets above leave out — they still open a statement. */
+const EXTRA_LABEL = /^(?:remark|note|fact|observation|注|备注)(?=[\s\d.．:：、,，)）（]|$)/iu
 
 /** Label → stored kind. `命题`/`Proposition` are theorem-like (P4 v1 contract). */
 const LABEL_KINDS = {
@@ -560,6 +587,34 @@ function startSection(state, number, title, page) {
 }
 
 /**
+ * Whether a bare `1.1 Title` line opens a section or is prose. OCR prints a
+ * section title without the `##` marker, so the only thing separating
+ * `1.1 Definitions` from a numbered statement or a numbered sentence is shape:
+ * a short, title-like, sentence-free phrase whose number no section has taken.
+ * @param {object} state - the parse state.
+ * @param {string} number - the printed number.
+ * @param {string} title - the text printed after the number.
+ * @returns {boolean} true when the line may open a section.
+ */
+function isBareSection(state, number, title) {
+  const text = String(title).trim()
+  if (text === '' || text.length > BARE_TITLE_MAX) return false
+  if (text.split(/\s+/u).filter(part => part !== '').length > BARE_TITLE_WORDS) return false
+  // A title opens with a word; a formula, a number or a bullet does not.
+  if (!/^[A-Za-z\u3400-\u9FFF]/u.test(text)) return false
+  if (BARE_TITLE_END.test(text)) return false
+  // `1.1 Theorem`, `1.1 Proof`, `1.1 Remark`: the number belongs to a statement.
+  if (CN_LABEL.test(text) || EN_LABEL.test(text) || PROOF_LABEL.test(text) || EXTRA_LABEL.test(text)) return false
+  // Under a broken font the surviving dotted numbers are statement numbers,
+  // which `matchGarbledLabel` already owns; no title can be read there anyway.
+  if (state.labelLoss) return false
+  // A running header repeats a section the body already opened: the same number
+  // must not open it a second time.
+  const normalized = idNumber(number)
+  return !state.sections.some(section => idNumber(section.number) === normalized)
+}
+
+/**
  * The identity one numbered item shares with a later back-reference to it:
  * `推论 2.2.2 …` after the corollary itself is a mention, not a second item.
  * @param {object} state - the parse state.
@@ -700,17 +755,18 @@ function parseLine(state, raw, page) {
   if (text === '') return
 
   // 1. A section: `§x.y` with or without a heading marker, or `## x.y title`.
+  //    Since parser v2 a bare `x.y title` line counts too: OCR prints the
+  //    section title without the marker, so the line is judged by its shape.
   const section = SECTION_SIGN.exec(text)
   if (section !== null) {
     startSection(state, section[1], cleanTitle(section[2]), page)
     return
   }
-  if (heading !== null) {
-    const numbered = NUMBERED_SECTION.exec(text)
-    if (numbered !== null && matchLabel(text) === null) {
-      startSection(state, numbered[1], cleanTitle(numbered[2]), page)
-      return
-    }
+  const numbered = NUMBERED_SECTION.exec(heading === null ? stripDecoration(text) : text)
+  if (numbered !== null && matchLabel(text) === null
+    && (heading !== null || isBareSection(state, numbered[1], numbered[2]))) {
+    startSection(state, numbered[1], cleanTitle(numbered[2]), page)
+    return
   }
 
   // 2. A proof. Inside an exercise list `证明 …` is item text, not a proof.
@@ -942,6 +998,7 @@ export function buildSourceRecord(input) {
   return {
     format: SOURCE_FORMAT,
     version: SOURCE_VERSION,
+    parserVersion: PARSER_VERSION,
     book: typeof source.book === 'string' ? source.book : '',
     code: typeof source.code === 'string' ? source.code : '',
     provider: parsed.provider,

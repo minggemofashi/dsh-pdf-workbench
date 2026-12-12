@@ -15,7 +15,7 @@ import { chapterArtifactDir, readArtifactText, resolveChapter } from '../artifac
 import { boundarySeq, ensureBaseSession, ensureBranchSession, exerciseAddressIndex } from '../base-session.js'
 import { readPageBlocks } from '../blocks.js'
 import { beginPrefixBuild, chapterSessionsStale, endPrefixBuild, isPrefixBuilding, readChapterSessions } from '../chapter-sessions.js'
-import { buildSourceRecord } from '../chapter-source.js'
+import { buildSourceRecord, PARSER_VERSION } from '../chapter-source.js'
 import { chapterTextPath, prepareChapterText, textQualityOf } from '../chapter-text.js'
 import { fail, readJson, sendJson } from '../http.js'
 import { loadOcr, ocrPaths } from '../ocr.js'
@@ -325,12 +325,15 @@ export function createChapterRoutes(context) {
             return
           }
           // The record is derived data, so a newer `text.md` / `ocr.md` outranks
-          // it. The provider is re-checked too: a finished OCR takes over from a
-          // text record even if both writes land in the same millisecond.
+          // it, and so does a parser upgrade: a record the current rules did not
+          // write cannot answer for the current rules. The provider is re-checked
+          // too: a finished OCR takes over from a text record even if both writes
+          // land in the same millisecond.
           if (url.searchParams.get('refresh') !== '1') {
             const stored = await readSource(library, book, code)
             if (stored !== null
               && stored.provider === chosen.provider
+              && stored.parserVersion === PARSER_VERSION
               && stored.updatedAt >= Math.floor(chosen.info.mtimeMs)) {
               sendJson(response, 200, { ok: true, source: stored, cached: true })
               return

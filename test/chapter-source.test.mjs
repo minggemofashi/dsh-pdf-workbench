@@ -6,8 +6,9 @@
  * Pure Node: no library path, no Python, no network, no PDF. The chapter
  * fixtures are embedded strings, shrunk from a real `代数学基础` chapter's OCR
  * text (labels, numbering, page headers, a cross-page proof, per-section
- * renumbering) and an English algebra text, plus a broken-font sample. The
- * store half runs in `os.tmpdir()`.
+ * renumbering) and an English algebra text, an OCR text whose `##` markers are
+ * gone (bare numbered section titles), plus a broken-font sample. The store half
+ * runs in `os.tmpdir()`.
  *
  * What is frozen here: the record shape and id rules, the degradation paths
  * (empty text, low-quality OCR, glyph loss — never a throw), deterministic ids
@@ -23,6 +24,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  PARSER_VERSION,
   SOURCE_FORMAT,
   SOURCE_VERSION,
   buildSourceRecord,
@@ -215,6 +217,46 @@ const PUA = [
   '证明 \uE00D\uE00E\uE00F\uE010\uE011\uE012\uE013\uE014\uE015\uE016\uE017\uE018\uE019\uE01A',
 ].join('\n')
 
+// P4-EN: an OCR chapter whose `##` markers are gone. Section titles arrive as
+// bare `1.1 Definitions` lines — this is the shape of `Serre表示论`'s `ocr.md` —
+// beside a numbered sentence and a numbered statement that must not become
+// sections, and a running header that repeats a number already opened.
+const EN_OCR = [
+  '## 第 1 页',
+  '',
+  '1.1 Definitions',
+  '',
+  '**Theorem 1.** Let G be a group.',
+  '',
+  '**Example.** The trivial group is a group.',
+  '',
+  '## 第 2 页',
+  '',
+  '**Theorem 2.** Every subgroup of a group is a group.',
+  '',
+  '1.2. Basic examples',
+  '',
+  '**Theorem 1.** The integers form a group under addition.',
+  '',
+  '## 第 3 页',
+  '',
+  '1.3: Subrepresentations',
+  '',
+  '**Theorem 3.** The sum of two subrepresentations is a subrepresentation.',
+  '',
+  '1.4 Let V be a finite-dimensional vector space over an algebraically closed field of characteristic zero',
+  '',
+  '1.5 Theorem',
+  '',
+  '1.3: Subrepresentations',
+  '',
+  '2.1 The sum of two subrepresentations is again a subrepresentation.',
+  '',
+  '## 第 4 页',
+  '',
+  '1.6 Tensor product of two representations',
+].join('\n')
+
 /* ------------------------------------------------- Chinese chapter shape -- */
 
 const chinese = buildSourceRecord({ book: '代数学基础', code: 'c02', text: CHINESE, provider: 'text', quality: 'ok' })
@@ -329,6 +371,30 @@ ok('the repeated English header does not reach a statement',
   english.theorems.every(theorem => !theorem.statement.includes('Visual Group Theory')))
 same('the last definition starts a new statement page', [english.theorems[4].page, english.theorems[4].pageEnd], [3, 3])
 
+/* -------------------------- P4-EN: bare numbered section titles (OCR) -- */
+
+const enOcr = buildSourceRecord({ book: 'Representation theory', code: 'c01', text: EN_OCR, provider: 'ocr' })
+
+same('a bare `1.1 Definitions` line is a section, with its page and order',
+  enOcr.sections.map(section => [section.id, section.title, section.page, section.order]),
+  [['s-1.1', 'Definitions', 1, 0], ['s-1.2', 'Basic examples', 2, 1],
+    ['s-1.3', 'Subrepresentations', 3, 2], ['s-1.6', 'Tensor product of two representations', 4, 3]])
+same('`1.1.` and `1.1:` keep the printed number and drop the separator',
+  enOcr.sections.map(section => section.number), ['1.1', '1.2', '1.3', '1.6'])
+same('a long numbered sentence is not a section',
+  enOcr.sections.some(section => section.number === '1.4'), false)
+same('a numbered theorem-like line is not a section',
+  enOcr.sections.some(section => section.number === '1.5'), false)
+same('a numbered line ending like a sentence is not a section',
+  enOcr.sections.some(section => section.number === '2.1'), false)
+same('a repeated section number does not open a second section',
+  enOcr.sections.filter(section => section.number === '1.3').length, 1)
+same('a statement belongs to the bare-text section it sits in',
+  enOcr.theorems.map(theorem => theorem.id),
+  ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
+same('the record states the parser generation it was built with',
+  [enOcr.parserVersion, PARSER_VERSION], [2, 2])
+
 /* ---------------------------------------------------------- degradation -- */
 
 const empty = parseChapterSource({ text: '' })
@@ -419,6 +485,7 @@ const back = await readSource(library, '代数学基础', 'c02')
 same('reading back gives the same ids', sourceIds(back), sourceIds(toWrite))
 same('reading back keeps the PDF identity', back.pdf, { size: 10, mtimeMs: 20, pages: 6 })
 same('reading back keeps the quality block', back.quality.warnings, [])
+same('reading back keeps the parser generation', back.parserVersion, PARSER_VERSION)
 ok('reading back keeps a timestamp', typeof back.updatedAt === 'number' && back.updatedAt > 0, back.updatedAt)
 
 await writeFile(expectedFile, '{ this is not json', 'utf8')

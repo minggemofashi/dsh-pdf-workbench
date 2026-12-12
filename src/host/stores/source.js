@@ -8,8 +8,8 @@
  * a whole tree:
  *
  *   <库根>/.pdfdesk/source/<书>/<章>.json
- *     { format: 1, version: 1, book, code, provider, pdf, quality,
- *       sections, theorems, proofs, figures, tables, updatedAt }
+ *     { format: 1, version: 1, parserVersion, book, code, provider, pdf,
+ *       quality, sections, theorems, proofs, figures, tables, updatedAt }
  *
  * The record is produced by `src/host/chapter-source.js`; this module only
  * stores it. Writes are atomic (temp file + rename), a damaged or missing file
@@ -175,6 +175,8 @@ const CODE = /^c\d{2,3}$/u
  * wrong type, and every one of them is re-checked below.
  * @typedef {object} StoredSourceRecord
  * @property {unknown} [format] - on-disk schema version.
+ * @property {unknown} [version] - record shape version.
+ * @property {unknown} [parserVersion] - the parser generation that wrote it.
  * @property {unknown} [provider] - `text` or `ocr`.
  * @property {StoredPdf} [pdf] - the PDF identity.
  * @property {StoredQuality} [quality] - the quality block.
@@ -191,6 +193,7 @@ const CODE = /^c\d{2,3}$/u
  * @typedef {object} SourceRecord
  * @property {number} format - on-disk schema version.
  * @property {number} version - record shape version.
+ * @property {number} [parserVersion] - the parser generation that wrote it; 0 when the record predates the field.
  * @property {string} book - book id.
  * @property {string} code - chapter code.
  * @property {'text' | 'ocr'} provider - where the text came from.
@@ -270,6 +273,17 @@ function textOf(value) {
 function stampOf(value) {
   const stamp = Number(value)
   return Number.isFinite(stamp) && stamp > 0 ? stamp : 0
+}
+
+/**
+ * A parser generation, or 0 when the record was written before the field
+ * existed: a caller that needs the current rules must re-parse such a record.
+ * @param {unknown} value - candidate.
+ * @returns {number} the generation.
+ */
+function parserVersionOf(value) {
+  const version = Number(value)
+  return Number.isFinite(version) && version >= 0 ? Math.round(version) : 0
 }
 
 /**
@@ -418,6 +432,7 @@ function sanitizeRecord(record, book, code) {
   return {
     format: SOURCE_FORMAT,
     version: SOURCE_VERSION,
+    parserVersion: parserVersionOf(record.parserVersion),
     book,
     code,
     provider: record.provider === 'ocr' ? 'ocr' : 'text',

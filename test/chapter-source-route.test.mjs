@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { resolveChapter } from '../src/host/artifacts.js'
+import { PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
@@ -391,6 +392,37 @@ ok('the record stores pdf:null instead of failing',
 /* ------------------------------------------------ 8. no OCR / no tool run -- */
 ok('no source lookup started an OCR job', ocrStarted === false)
 ok('no source lookup spawned a Python tool', toolCalls === 0)
+
+/* -------------------- 9. a record from an older parser is re-parsed -- */
+// c04 carries a current record from step 7. Replace it with the shape an earlier
+// parser wrote — every field the store keeps except `parserVersion` — and the
+// route must not trust it: section detection changed, so the old rows are not
+// the rows this text yields now.
+await writeSource(library, 'book1', 'c04', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c04',
+  provider: 'text',
+  pdf: null,
+  quality: { chars: 10, pageCount: 1, provider: 'text', labelLoss: false, warnings: [] },
+  sections: [], theorems: [], proofs: [], figures: [], tables: [],
+  updatedAt: Date.now(),
+})
+const oldRecord = await readSource(library, 'book1', 'c04')
+ok('a stored record without parserVersion reads back as generation 0',
+  oldRecord !== null && oldRecord.parserVersion === 0, oldRecord?.parserVersion)
+const olderParser = await call({ book: 'book1', code: 'c04' })
+ok('an older parser\'s record is not served from cache',
+  olderParser.statusCode === 200 && olderParser.json.cached === false
+  && olderParser.json.source.parserVersion === PARSER_VERSION, olderParser.json)
+const rewrittenJson = JSON.parse(await readFile(sourceFile(library, 'book1', 'c04'), 'utf8'))
+ok('the rewrite stamps the current parser generation',
+  rewrittenJson.parserVersion === PARSER_VERSION, rewrittenJson.parserVersion)
+const currentRecord = await call({ book: 'book1', code: 'c04' })
+ok('a record at the current generation is cached again',
+  currentRecord.json.cached === true
+  && currentRecord.json.source.updatedAt === olderParser.json.source.updatedAt, currentRecord.json)
 
 await rm(libraryDir, { recursive: true, force: true })
 console.log(`\n${checks - failures}/${checks} checks passed`)

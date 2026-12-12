@@ -3326,6 +3326,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-96 · P4-EN：英文课本裸行节标题索引（parser v2）
+
+- 用户可感知：英文/OCR 课本章节索引不再漏节。真实 `Serre表示论`：c01 sections **0→6**（1.1–1.6）、c02 **0→7**、c07 **1→4**；跳页菜单里现在有各节可点。旧缓存会因 `parserVersion` 不匹配自动重解析。
+- 入口：`src/host/chapter-source.js`（`NUMBERED_SECTION` 接受 `1.1`/`1.1.`/`1.1:`；新增 `isBareSection` 守卫；`PARSER_VERSION = 2`；`buildSourceRecord` 写 `parserVersion`）、`src/host/stores/source.js`（typedef/`sanitizeRecord` 保留 `parserVersion`，旧记录读 0）、`src/host/routes/chapter.js`（`/chapter-source` 缓存命中要求 `stored.parserVersion === PARSER_VERSION`，否则重解析+重写）。
+- 原因：OCR 把节标题降级成裸行 `1.1 Definitions`，旧解析器只在 `§x.y` 或 `## x.y` 时认节；旧缓存没有解析器版本，升级后不会失效。
+- 契约：无路由/端点/查询参数变化；SourceRecord **additive** `parserVersion`（旧记录读 0）；`format` 仍 1、`.pdfdesk/source` 路径不变；结果只是 sections 变多。
+- 验证：真实 c01/c02/c07 OCR 重放 sections **6/7/4**；`chapter-source` 126、`chapter-source-route` 45、`stores` 127、`note-cards` 190、`note-projection` 136、`note-task` 100、`article-addresses` 31、`shelf-tree` 68；T1/T2 tsc **0**；arch 零 diff；`check-routes` 32/36；全套 **121/121**（33.6 s）。
+- 风险：裸行天生有歧义（短句无句末标点、`?`/`!` 结尾、参考文献行 `1.2.3 Smith…`），守卫用编号点数/标题长度≤80/词数≤12/首字字母或 CJK/句末标点/标签词/同号去重；`labelLoss` 模式不认裸行（交给 `matchGarbledLabel`）。页眉若在 `buildLines` 的 repeated 噪声过滤里先被删掉，仍可能漏节——需重启后在真库复核，必要时放宽该判据。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：英文课本章节索引现在能识别没有 `##` 标记的 `1.1 标题` 节标题；旧缓存自动重解析。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
