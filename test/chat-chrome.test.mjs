@@ -258,8 +258,8 @@ if (renderToStaticMarkup !== null) {
 }
 
 /* ------------------------------------------- 5. source / asset guards -- */
-ok('the composer tool row keeps the mode picker, both chips and 另起',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}modelChip,\s*workspaceChip,\s*newSessionButton\)/u.test(paneText))
+ok('the composer tool row keeps the mode picker, 另起 and both chips',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}newSessionButton,\s*modelChip,\s*workspaceChip\)/u.test(paneText))
 ok('the composer bottom line carries the status bar and the send/stop slot, without 另起',
   /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
   && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText)

@@ -307,6 +307,12 @@ function makeHarness(options = {}) {
     turnFailure: options.turnFailure ?? '',
     archived: [],
     created: [],
+    // The additive 「使用总结」 turn is its own short session; it is kept apart
+    // from the generation branch so the branch assertions stay exact.
+    summaryCreated: [],
+    summaryArchived: [],
+    summaryPrompt: '',
+    summaryOutput: options.summaryOutput ?? '本次用了题框和公式，两张卡片地址没对上；下次先核对地址。',
     messages: [],
     pendingPuts: [],
     pendingRemoves: [],
@@ -378,6 +384,21 @@ function makeHarness(options = {}) {
   }
   const agents = {
     async create(createOptions) {
+      const id = String(createOptions.sessionId ?? '')
+      // The post-generation usage summary is one fresh, preset-free turn of its
+      // own (`session-pdfdesk-usage-…`); it must not look like the branch.
+      if (id.startsWith('session-pdfdesk-usage-')) {
+        if (options.summaryFails === true) throw new Error('summary model down')
+        state.summaryCreated.push(createOptions)
+        return {
+          agent: {
+            followup(message) { state.summaryPrompt = String(message) },
+            whenIdle: async () => {},
+            cancel() {},
+          },
+          async dispose() {},
+        }
+      }
       state.created.push(createOptions)
       state.sessionId = createOptions.sessionId
       agent.id = createOptions.sessionId
@@ -390,11 +411,26 @@ function makeHarness(options = {}) {
   }
   const query = {
     async readSession(sessionId) {
+      if (String(sessionId).startsWith('session-pdfdesk-usage-')) {
+        return {
+          sessionId,
+          events: [{
+            type: 'assistant/message',
+            seq: 1,
+            time: 1,
+            data: { message: { content: [{ type: 'text', text: state.summaryOutput }] } },
+          }],
+        }
+      }
       return { sessionId, events: state.events() }
     },
   }
   const workspace = {
     async archiveSession(sessionId, archiveOptions) {
+      if (String(sessionId).startsWith('session-pdfdesk-usage-')) {
+        state.summaryArchived.push({ sessionId, archiveOptions })
+        return
+      }
       state.archived.push({ sessionId, archiveOptions })
     },
   }
@@ -667,6 +703,19 @@ async function readChapterNotebook(harness, code) {
     })
   ok('the log file lives under config.dataDir/note-tasks',
     (await stat(join(dataDir, 'note-tasks', `${started.json.taskId}.json`))).isFile())
+  ok('the log carries the model\'s usage summary (additive field)',
+    typeof log.summary === 'string' && log.summary === harness.state.summaryOutput, log.summary)
+  ok('the summary prompt feeds metadata and structure counts, not the chapter or the generation prompt',
+    typeof harness.state.summaryPrompt === 'string'
+    && harness.state.summaryPrompt.includes('"product"')
+    && harness.state.summaryPrompt.includes('"unmatchedAddresses"')
+    && harness.state.summaryPrompt.includes('"tocReferenceCards"')
+    && !harness.state.summaryPrompt.includes('逐字复制')
+    && !harness.state.summaryPrompt.includes('A 是集合'), String(harness.state.summaryPrompt).slice(0, 200))
+  ok('the summary is its own short archived session, not the generation branch',
+    harness.state.summaryCreated.length === 1
+    && harness.state.summaryArchived.length === 1
+    && harness.state.summaryCreated[0].meta.isSeeded === false, harness.state.summaryCreated)
 
   const again = await startTask(harness, 'book1', 'c01')
   ok('a chapter whose task finished starts a new task',
@@ -676,6 +725,22 @@ async function readChapterNotebook(harness, code) {
   ok('a rerun fills missing classes without duplicating the first block',
     rerun.cards.length === 2
     && rerun.cards.find(card => card.address === 's-1.1').blocks.length === 2, rerun.cards)
+}
+
+/* ------------------------------------------- usage summary failure -- */
+{
+  // The short summary turn is additive: a model failure there must leave the
+  // generation done and the notebook written, and only add the warning.
+  const harness = makeHarness({ output: CARD_OUTPUT, summaryFails: true })
+  const started = await startTask(harness, 'book1', 'c01')
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = (await getTask(harness, started.json.taskId, true)).json.log
+  ok('a failed usage summary leaves the generation done and writes no summary',
+    task.state === 'done' && log !== null && typeof log === 'object'
+    && !Object.hasOwn(log, 'summary'), { state: task.state, log })
+  ok('a failed usage summary is recorded as a warning beside the log',
+    log !== null && log.summaryError !== undefined && log.summaryError.code === 'summary-failed',
+    log?.summaryError)
 }
 
 /* ------------------------------------------------- per-section scope -- */

@@ -6,20 +6,12 @@
 
 import { ReaderView } from '../../features/reader/reader.js'
 import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
-import { LAYOUT_SINGLE, LAYOUT_SPLIT, chatOpenActions, dispatchWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
+import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { NoteViewStage } from '../../features/notes/view.js'
+import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
 import { format } from '../../shared/locale.js'
-import { h, useRef } from '../../shared/react.js'
-
-    /**
-     * N6b-3: the 100% column has no second pane, so a note card's click has no
-     * counterpart to bring forward. The split answers those clicks itself
-     * (`features/workspace/split.js`); the single column keeps the stage's
-     * optional prop as a no-op instead of conjuring a split (v1).
-     * @returns {void}
-     */
-    const ignoreNoteAddress = () => {}
+import { h, useCallback, useRef } from '../../shared/react.js'
 
     /**
      * The reader half of the page, or nothing while the shelf is showing.
@@ -88,6 +80,7 @@ import { h, useRef } from '../../shared/react.js'
         roughness,
         setEnvPrompt,
         setTranslateAsk,
+        showNotice,
         translateModel,
       } = paneProps
 
@@ -111,6 +104,149 @@ import { h, useRef } from '../../shared/react.js'
       // (plan §1.2) without rewriting the stored record.
       const areaRef = useRef(null)
       const tooNarrow = useTooNarrow(areaRef)
+      const key = layoutKey(bookId, code)
+      // A cold source read must not overtake a later click or a chapter switch.
+      const addressRequest = useRef(0)
+      const readerNow = useRef(reader)
+      readerNow.current = reader
+      const chapterNow = useRef(chapter)
+      chapterNow.current = chapter
+      const addressStillHere = (clickedBook, clickedCode) => readerNow.current !== null
+        && readerNow.current !== undefined
+        && readerNow.current.bookId === clickedBook
+        && readerNow.current.code === clickedCode
+
+      /**
+       * Show this chapter's original PDF at one page from the 100% column.
+       *
+       * `openTab` lights the `reader` tab the one column draws, without touching
+       * the stored layout: a chapter that is split but currently too narrow to
+       * show two panes must keep its record for when it widens. That matters
+       * while the notebook tab is lit: the address chip stays in the toolbar,
+       * but the PDF behind the notebook is what has to come back before the page
+       * move is visible. The page itself goes through the reader's existing
+       * `openReader`, never a second page store.
+       * @param {number} page - the chapter page.
+       * @returns {void}
+       */
+      const openAtPage = useCallback(page => {
+        const current = readerNow.current
+        if (current === null || current === undefined) return
+        const wanted = Math.round(Number(page))
+        if (!Number.isFinite(wanted) || wanted < 1) return
+        const live = chapterNow.current
+        const targetPane = live.focus === 1 ? 1 : 0
+        dispatchWorkspace({ type: 'openTab', chapter: key, pane: targetPane, tab: { kind: 'reader' } })
+        openReader({
+          bookId: current.bookId,
+          code: current.code,
+          title: current.title,
+          bookTitle: current.bookTitle,
+          fileName: current.name === '' ? current.fileName : '',
+          page: wanted,
+        })
+      }, [key, openReader])
+
+      /**
+       * N6b-3 in the 100% column: a note page reports a clicked address, and
+       * the source gives the page. A page from another chapter of this book
+       * opens that chapter through the same `openReader` path; only a miss is
+       * announced, because a click must never look dead.
+       * @param {string} address - the P4 address.
+       * @param {string} kind - `note` (the stage's only kind today).
+       * @param {string} bookId - the chapter the page belongs to.
+       * @param {string} code - the chapter code.
+       * @returns {void}
+       */
+      const openNoteAddress = useCallback((address, kind, bookId, code) => {
+        const current = readerNow.current
+        if (current === null || current === undefined) return
+        if (kind !== 'note' && kind !== 'html') return
+        if (typeof address !== 'string' || address === '') return
+        addressRequest.current += 1
+        const requestId = addressRequest.current
+        const clickedBook = current.bookId
+        const clickedCode = current.code
+        const targetBook = typeof bookId === 'string' && bookId !== '' ? bookId : clickedBook
+        const targetCode = typeof code === 'string' && code !== '' ? code : clickedCode
+        const notify = text => {
+          if (typeof showNotice === 'function') showNotice(text)
+        }
+        const fail = detail => {
+          if (requestId !== addressRequest.current) return
+          if (!addressStillHere(clickedBook, clickedCode)) return
+          notify(addressMissingText(address))
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:address] ${address}: ${detail}`)
+          }
+        }
+        if (targetBook !== clickedBook) {
+          fail('another book is not reachable from this column')
+          return
+        }
+        if (targetCode !== clickedCode) {
+          const rows = book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : []
+          const row = rows.find(item => item !== null && typeof item === 'object'
+            && String(item.code) === String(targetCode))
+          if (row === undefined) {
+            fail('unknown chapter')
+            return
+          }
+          const hasFile = (typeof row.file === 'string' && row.file !== '')
+            || (typeof row.pdfPath === 'string' && row.pdfPath !== '')
+          if (!hasFile) {
+            fail('chapter has no PDF')
+            return
+          }
+          const title = typeof row.title === 'string' && row.title !== '' ? row.title : targetCode
+          const fileName = typeof row.file === 'string' ? row.file : ''
+          const apply = source => {
+            if (requestId !== addressRequest.current) return
+            if (!addressStillHere(clickedBook, clickedCode)) return
+            const page = addressPageOf(source, address)
+            if (page === 0) {
+              fail('address is not in that chapter source')
+              return
+            }
+            const targetKey = layoutKey(targetBook, targetCode)
+            const targetChapter = chapterLayout(getWorkspace(), targetKey)
+            for (const action of chapterOpenActions(targetChapter, targetKey, { kind: 'reader' })) dispatchWorkspace(action)
+            openReader({
+              bookId: targetBook,
+              code: targetCode,
+              title,
+              bookTitle: current.bookTitle,
+              fileName,
+              page,
+            })
+          }
+          const cached = readCachedChapterSource(targetBook, targetCode)
+          if (cached !== null) {
+            apply(cached)
+            return
+          }
+          notify(ADDRESS_LOCATING)
+          void readChapterSource(targetBook, targetCode).then(apply).catch(() => fail('source read failed'))
+          return
+        }
+        const apply = source => {
+          if (requestId !== addressRequest.current) return
+          if (!addressStillHere(clickedBook, clickedCode)) return
+          const page = addressPageOf(source, address)
+          if (page === 0) {
+            fail('address is not in this chapter source')
+            return
+          }
+          openAtPage(page)
+        }
+        const cached = readCachedChapterSource(clickedBook, clickedCode)
+        if (cached !== null) {
+          apply(cached)
+          return
+        }
+        notify(ADDRESS_LOCATING)
+        void readChapterSource(clickedBook, clickedCode).then(apply).catch(() => fail('source read failed'))
+      }, [book, openAtPage, showNotice])
 
       /**
        * The `视图` pick. The split picture's halves are placement targets: the
@@ -233,9 +369,10 @@ import { h, useRef } from '../../shared/react.js'
           code,
           fill: false,
           active: true,
-          // N6b-3: the single column has no second pane; the split wires this
-          // to its panes instead (see `ignoreNoteAddress`).
-          onOpenAddress: ignoreNoteAddress,
+          // N6b-3: the single column has no second pane, so the click goes to
+          // the original PDF page through `openNoteAddress`; the split wires
+          // the same resolver to its own panes.
+          onOpenAddress: openNoteAddress,
         })
         : null
 
@@ -289,6 +426,8 @@ import { h, useRef } from '../../shared/react.js'
           // chat's session panel; the split reads the same list the `＋` menu
           // offers so a cross-chapter pick can open its PDF.
           bookChapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],
+          // Address misses and cold reads are visible lines, not silent no-ops.
+          onNotice: showNotice,
           onExit: exitSplit,
           onShelf: () => {
             closeReader()
@@ -322,6 +461,9 @@ import { h, useRef } from '../../shared/react.js'
           busy: creatingKey !== '',
           wholeBook: book !== null && book.whole === true,
           chapterPages,
+          // While the notebook tab is lit the chip is still in the toolbar;
+          // a menu row must light the reader tab before it moves.
+          onAddress: row => openAtPage(row.page),
           fitScale,
           fitMode: readerFitMode,
           onRefit: readerFit,

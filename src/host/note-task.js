@@ -81,6 +81,19 @@ const NOTE_LOG_PROMPT_CHARS = 2 * 1024 * 1024
 /** Longest raw model answer kept in the support log. */
 const NOTE_LOG_OUTPUT_CHARS = 8 * 1024 * 1024
 
+/**
+ * Wall-clock deadline of the one short 「使用总结」 turn after a generation.
+ * It is short on purpose: the summary reads only the task's metadata and the
+ * product's structure statistics, never the chapter text or a card body.
+ */
+export const NOTE_USAGE_TIMEOUT_MS = 20 * 1000
+
+/** Longest usage summary kept in the log: 3–6 sentences, one paragraph. */
+const NOTE_USAGE_CHARS = 1200
+
+/** At most this many unmatched addresses ride into the summary prompt. */
+const NOTE_USAGE_WARNINGS = 20
+
 /** The OCR quality gate the spec fixed for scanned chapters. */
 const OCR_MIN_COVERAGE = 0.8
 
@@ -1008,48 +1021,295 @@ function capLogText(value, limit) {
   return text.length > limit ? { text: text.slice(0, limit), truncated: true } : { text, truncated: false }
 }
 
+/* ------------------------------------------------------- 使用总结 (usage) -- */
+
+/** The source kinds the note TOC lists as reference cards. */
+const USAGE_TOC_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex', 'exr'])
+
+/**
+ * The plain text of one block (its `text` and named fields), for structure
+ * counting only. Never sent whole: the prompt carries counts, not card bodies.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the block's text.
+ */
+function blockTextOf(block) {
+  if (!isRecord(block)) return ''
+  const parts = []
+  if (typeof block.text === 'string') parts.push(block.text)
+  if (isRecord(block.fields)) {
+    for (const value of Object.values(block.fields)) {
+      if (typeof value === 'string') parts.push(value)
+    }
+  }
+  return parts.join('\n')
+}
+
+/**
+ * The task metadata and product-structure statistics one usage summary is
+ * written from: what structures the run actually used (callout blocks, card
+ * anchors, formulas, the TOC), which addresses did not match, and what went
+ * wrong. Deliberately no chapter text, no prompt and no card body — the call
+ * has to stay short and cheap.
+ * @param {object} task - the finished task.
+ * @param {{ output?: string, parsed?: object | null, accepted?: number, written?: number, archived?: boolean }} facts - the outcome.
+ * @returns {object} a JSON-serializable summary of the run.
+ */
+export function noteUsageFacts(task, facts) {
+  const record = isRecord(task) ? task : {}
+  const outcome = isRecord(facts) ? facts : {}
+  const cards = Array.isArray(record.cards) ? record.cards : []
+  const index = buildNoteIndex(isRecord(record.source) ? record.source : null)
+  const blocksByType = {}
+  let cardsWithFormula = 0
+  let displayFormulas = 0
+  let tocCards = 0
+  for (const card of cards) {
+    if (!isRecord(card)) continue
+    const blocks = Array.isArray(card.blocks) ? card.blocks : []
+    let cardHasFormula = false
+    for (const block of blocks) {
+      if (!isRecord(block)) continue
+      const type = typeof block.type === 'string' && block.type !== '' ? block.type.slice(0, 40) : 'unknown'
+      blocksByType[type] = (blocksByType[type] ?? 0) + 1
+      const text = blockTextOf(block)
+      if (text.includes('$')) cardHasFormula = true
+      displayFormulas += (text.match(/\$\$[\s\S]*?\$\$/gu) ?? []).length
+    }
+    if (cardHasFormula) cardsWithFormula += 1
+    const entry = typeof card.address === 'string' ? index.byAddress.get(card.address) : undefined
+    const kind = entry !== undefined && entry !== null && isRecord(entry.record) && typeof entry.record.kind === 'string'
+      ? entry.record.kind
+      : ''
+    if (entry !== undefined && entry !== null && entry.family === 'theorem' && USAGE_TOC_KINDS.has(kind)
+      && blocks.some(block => isRecord(block) && block.type === 'guide-card')) {
+      tocCards += 1
+    }
+  }
+  const unmatched = []
+  for (const warning of Array.isArray(record.warnings) ? record.warnings : []) {
+    if (!isRecord(warning) || typeof warning.address !== 'string' || warning.address === '') continue
+    unmatched.push({
+      address: warning.address.slice(0, 120),
+      code: typeof warning.code === 'string' ? warning.code.slice(0, 40) : '',
+    })
+    if (unmatched.length >= NOTE_USAGE_WARNINGS) break
+  }
+  const usage = isRecord(record.usage)
+    ? {
+      input: Math.max(0, Math.round(Number(record.usage.input) || 0)),
+      output: Math.max(0, Math.round(Number(record.usage.output) || 0)),
+      total: Math.max(0, Math.round(Number(record.usage.total) || 0)),
+    }
+    : null
+  const model = isRecord(record.model) ? record.model : {}
+  const prefix = isRecord(record.prefix) ? record.prefix : {}
+  const startedAt = Number(record.startedAt)
+  const endedAt = Number(record.endedAt)
+  const accepted = Number(outcome.accepted)
+  const written = Number(outcome.written)
+  return {
+    book: typeof record.book === 'string' ? record.book.slice(0, 120) : '',
+    code: typeof record.code === 'string' ? record.code.slice(0, 40) : '',
+    bookTitle: typeof record.bookTitle === 'string' ? record.bookTitle.slice(0, 200) : '',
+    chapterTitle: typeof record.chapterTitle === 'string' ? record.chapterTitle.slice(0, 200) : '',
+    scope: record.scope === 'section' ? 'section' : 'full',
+    section: isRecord(record.target)
+      ? `${typeof record.target.id === 'string' ? record.target.id : ''} ${typeof record.target.title === 'string' ? record.target.title : ''}`
+        .trim()
+        .slice(0, 160)
+      : '',
+    state: typeof record.state === 'string' ? record.state : '',
+    error: isRecord(record.error)
+      ? {
+        code: typeof record.error.code === 'string' ? record.error.code.slice(0, 60) : '',
+        message: typeof record.error.message === 'string' ? record.error.message.slice(0, 400) : '',
+      }
+      : null,
+    model: {
+      provider: typeof model.provider === 'string' ? model.provider.slice(0, 80) : '',
+      model: typeof model.model === 'string' ? model.model.slice(0, 120) : '',
+    },
+    elapsedSeconds: Number.isFinite(startedAt) && Number.isFinite(endedAt) && endedAt >= startedAt
+      ? Math.round((endedAt - startedAt) / 1000)
+      : 0,
+    usage,
+    prefix: {
+      provider: typeof prefix.provider === 'string' ? prefix.provider.slice(0, 40) : '',
+      scan: prefix.scan === true,
+      quality: typeof prefix.quality === 'string' ? prefix.quality.slice(0, 40) : '',
+    },
+    product: {
+      parsedCards: isRecord(outcome.parsed) && Array.isArray(outcome.parsed.cards) ? outcome.parsed.cards.length : 0,
+      acceptedCards: Number.isFinite(accepted) ? Math.max(0, Math.round(accepted)) : 0,
+      blocksWritten: Number.isFinite(written) ? Math.max(0, Math.round(written)) : 0,
+      blocksByType,
+      cardsWithFormula,
+      displayFormulas,
+      sourceAddresses: index.byAddress.size,
+      tocReferenceCards: tocCards,
+      sections: index.sections.length,
+      theorems: index.theorems.length,
+    },
+    unmatchedAddresses: unmatched,
+    outputTruncated: record.truncated === true,
+    archived: outcome.archived === true,
+  }
+}
+
+/**
+ * The one-turn prompt of a usage summary. It carries the metadata JSON and the
+ * four things the summary must cover; it never carries the chapter.
+ * @param {object} task - the finished task.
+ * @param {object} facts - its outcome.
+ * @returns {string} the prompt.
+ */
+export function noteUsagePrompt(task, facts) {
+  return [
+    '下面是一次「生成本章笔记」任务结束后的元数据与产物统计（不含章节原文，也不含卡片正文）。',
+    '请用 3–6 句中文写一段使用总结，按顺序覆盖：',
+    '1. 本次实际用到了哪些结构（题框/锚点/公式/TOC）；',
+    '2. 哪些卡片地址没对上（没有就直说全部对上）；',
+    '3. 哪里不顺（截断、失败、警告、耗时）；',
+    '4. 下次生成的一条具体建议。',
+    '只输出这段总结，不要标题、列表或代码块，也不要编造统计之外的内容。',
+    '',
+    JSON.stringify(noteUsageFacts(task, facts), null, 2),
+  ].join('\n')
+}
+
+/**
+ * Ask the model for the 3–6 sentence usage summary of one finished generation.
+ *
+ * One fresh, preset-free, history-free short turn (the shape `intent.js` and
+ * `answer-card.js` already use): the deployment model travels as `agentOptions`,
+ * a 20 s wall-clock deadline bounds it, and the session is archived and
+ * disposed in `finally` so it never shows up as a chat conversation. This never
+ * throws and never changes the task: any failure comes back as a warning the
+ * log records beside the absent summary.
+ * @param {object} task - the finished task.
+ * @param {{ output?: string, parsed?: object | null, accepted?: number, written?: number, archived?: boolean }} facts - the outcome.
+ * @returns {Promise<{ summary: string, warning: { code: string, message: string } | null }>} the summary, or the reason it is missing.
+ */
+export async function noteUsageSummary(task, facts) {
+  if (!isRecord(task) || task.kind !== 'generate' || task.state === 'cancelled') {
+    return { summary: '', warning: null }
+  }
+  // A run that failed before the model was asked (no branch, no prompt) has
+  // nothing to summarize; asking would be a paid call about a non-event.
+  if (typeof task.prompt !== 'string' || task.prompt === '') {
+    return { summary: '', warning: null }
+  }
+  const services = isRecord(task.services) ? task.services : null
+  const agents = services !== null && isRecord(services.agents) ? services.agents : null
+  const query = services !== null && isRecord(services.query) ? services.query : null
+  if (agents === null || typeof agents.create !== 'function' || query === null || typeof query.readSession !== 'function') {
+    return { summary: '', warning: { code: 'summary-service', message: '会话服务尚未就绪，跳过使用总结' } }
+  }
+  const config = isRecord(task.config) ? task.config : {}
+  const sessionId = `session-pdfdesk-usage-${randomUUID()}`
+  let handle = null
+  let created = false
+  try {
+    handle = await agents.create({
+      sessionId,
+      meta: {
+        ...(typeof config.dataDir === 'string' && config.dataDir !== '' ? { cwd: config.dataDir } : {}),
+        isSeeded: false,
+      },
+      ...(isRecord(task.model) ? { agentOptions: task.model } : {}),
+    })
+    created = true
+    const agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
+    if (!isRecord(agent) || typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
+      return { summary: '', warning: { code: 'summary-session', message: '使用总结会话缺少 followup/whenIdle' } }
+    }
+    agent.followup(noteUsagePrompt(task, facts))
+    await withTimeout(agent.whenIdle(), NOTE_USAGE_TIMEOUT_MS, () => {
+      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
+    }, '使用总结超时（20 秒）')
+    const events = await readSessionEvents(query, sessionId)
+    const text = finalAssistantText(events).replace(/\s*(?:\r?\n)+\s*/gu, ' ').trim().slice(0, NOTE_USAGE_CHARS)
+    if (text === '') return { summary: '', warning: { code: 'summary-empty', message: '模型没有输出使用总结' } }
+    return { summary: text, warning: null }
+  } catch (error) {
+    return { summary: '', warning: { code: 'summary-failed', message: messageOf(error) } }
+  } finally {
+    if (created) {
+      await archiveTaskSession(services?.workspace, sessionId)
+      if (handle !== null && handle !== undefined && typeof handle.dispose === 'function') {
+        try {
+          await handle.dispose()
+        } catch {
+          // Disposal is best-effort; the archive already hides the session.
+        }
+      }
+    }
+  }
+}
+
+/**
+ * The support-log record of one finished task, without the I/O.
+ *
+ * `usage` is the additive 「使用总结」 half: when the short call succeeded the
+ * record carries `summary`; when it failed it carries `summaryError` and no
+ * `summary`, so an old reader (and an old log) simply sees nothing.
+ * @param {object} task - the finished task.
+ * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null }} facts - the outcome.
+ * @param {{ summary: string, warning: { code: string, message: string } | null } | null} [usage] - the usage summary, when one was asked for.
+ * @returns {object} the JSON-serializable record.
+ */
+export function noteLogRecord(task, facts, usage = null) {
+  const prompt = capLogText(task.prompt, NOTE_LOG_PROMPT_CHARS)
+  const output = capLogText(facts.output, NOTE_LOG_OUTPUT_CHARS)
+  const kind = task.kind === 'absorb' ? 'absorb' : 'generate'
+  const summary = isRecord(usage) && typeof usage.summary === 'string' ? usage.summary.trim() : ''
+  const warning = isRecord(usage) && isRecord(usage.warning) ? usage.warning : null
+  return {
+    format: 1,
+    taskId: task.id,
+    kind,
+    book: task.book,
+    code: task.code,
+    state: task.state,
+    startedAt: task.startedAt,
+    endedAt: task.endedAt ?? Date.now(),
+    sessionId: task.sessionId ?? '',
+    model: task.model ?? null,
+    prefix: task.prefix,
+    section: task.section,
+    ...(task.scope === 'section' ? { scope: 'section', target: task.target } : {}),
+    usage: task.usage ?? null,
+    prompt: prompt.text,
+    output: output.text,
+    promptTruncated: prompt.truncated,
+    outputTruncated: output.truncated,
+    truncated: task.truncated === true,
+    archived: facts.archived === true,
+    error: task.error ?? null,
+    warnings: Array.isArray(task.warnings) ? task.warnings : [],
+    ...(kind === 'absorb' ? { address: task.address ?? '', card: facts.card ?? null } : {}),
+    cards: {
+      parsed: facts.parsed !== null && Array.isArray(facts.parsed.cards) ? facts.parsed.cards.length : 0,
+      accepted: facts.accepted,
+      blocksWritten: facts.written,
+    },
+    ...(summary === '' ? {} : { summary }),
+    ...(warning === null ? {} : { summaryError: warning }),
+  }
+}
+
 /**
  * Write the task's support log. A log failure must never change the task's
- * outcome: the notebook was already written (or refused) by then.
+ * outcome: the notebook was already written (or refused) by then. The usage
+ * summary is asked for here, so it also never changes the outcome.
  * @param {object} task - the task.
  * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null }} facts - the outcome.
  * @returns {Promise<void>}
  */
 async function writeTaskLog(task, facts) {
-  const prompt = capLogText(task.prompt, NOTE_LOG_PROMPT_CHARS)
-  const output = capLogText(facts.output, NOTE_LOG_OUTPUT_CHARS)
-  const kind = task.kind === 'absorb' ? 'absorb' : 'generate'
+  const usage = await noteUsageSummary(task, facts)
   try {
-    await writeNoteLog(task.config.dataDir, task.id, {
-      format: 1,
-      taskId: task.id,
-      kind,
-      book: task.book,
-      code: task.code,
-      state: task.state,
-      startedAt: task.startedAt,
-      endedAt: task.endedAt ?? Date.now(),
-      sessionId: task.sessionId ?? '',
-      model: task.model ?? null,
-      prefix: task.prefix,
-      section: task.section,
-      ...(task.scope === 'section' ? { scope: 'section', target: task.target } : {}),
-      usage: task.usage ?? null,
-      prompt: prompt.text,
-      output: output.text,
-      promptTruncated: prompt.truncated,
-      outputTruncated: output.truncated,
-      truncated: task.truncated === true,
-      archived: facts.archived === true,
-      error: task.error ?? null,
-      warnings: Array.isArray(task.warnings) ? task.warnings : [],
-      ...(kind === 'absorb' ? { address: task.address ?? '', card: facts.card ?? null } : {}),
-      cards: {
-        parsed: facts.parsed !== null && Array.isArray(facts.parsed.cards) ? facts.parsed.cards.length : 0,
-        accepted: facts.accepted,
-        blocksWritten: facts.written,
-      },
-    })
+    await writeNoteLog(task.config.dataDir, task.id, noteLogRecord(task, facts, usage))
   } catch {
     // The support trail is a bonus; the task's own state stays authoritative.
   }

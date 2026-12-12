@@ -1293,6 +1293,20 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         // The chapter owns the page: this end only asks for the move.
         setChapterPage(bookId, code, 'side', number, 'navigate')
       }, [bookId, code, paneMode, pane, count])
+      // An address jump from the workspace. A pane owns its page, so the only
+      // way into it is this viewer's `goPage`; the nonce makes a second jump to
+      // the same page distinguishable from the first. `0` is "nothing pending".
+      const paneJumpSeen = useRef(0)
+      useEffect(() => {
+        if (!paneMode) return
+        const token = Number(pane.pageJump) || 0
+        if (token === 0 || paneJumpSeen.current === token) return
+        paneJumpSeen.current = token
+        const wanted = Number(pane.pageJumpPage)
+        if (!Number.isFinite(wanted) || wanted < 1) return
+        goPage(wanted)
+        if (typeof pane.onPageJumpConsumed === 'function') pane.onPageJumpConsumed()
+      }, [paneMode, pane?.pageJump, pane?.pageJumpPage, pane?.onPageJumpConsumed, goPage])
       // One way for this preview to report the page it is on: the scroll listener
       // below and the column's own far-scroll follower both use it.
       const reportSide = useCallback(page => {

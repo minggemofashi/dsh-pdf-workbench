@@ -2272,6 +2272,34 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-chat-model-check { flex: 0 0 auto; width: 12px; font-size: 12px; line-height: 1; text-align: center; }
 .md-chat-log-resize:hover { background: color-mix(in srgb, var(--pdf-border-strong, var(--dsw-alias-border-l3)) 32%, transparent); }
 
+/* Chat composer (boss 2026-12-13): every control in the tool row is one 32px
+   line — the mode select and every chip share that height and the 8px gap —
+   while the input and the send button carry a 4% text-colour wash (the light
+   theme's layer aliases are pure white, so a layer token would disappear).
+   Focus keeps a 1px accent edge and drops the host's black ring. */
+.md-chat-pane .md-chat-chip,
+.md-chat-pane button.md-chat-mode-select { box-sizing: border-box; height: 32px; white-space: nowrap; }
+.md-chat-pane button.md-chat-mode-select { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.md-chat-pane .md-kit-select { max-width: 100%; min-width: 0; }
+.md-chat-pane textarea {
+  background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 4%, transparent);
+  border: 1px solid var(--pdf-hairline, var(--pdf-border, var(--dsw-alias-border-l2)));
+}
+.md-chat-pane textarea:focus,
+.md-chat-pane textarea:focus-visible {
+  outline: none;
+  border-color: var(--pdf-accent, var(--dsw-static-blue-600));
+  box-shadow: none;
+}
+.md-chat-pane .md-chat-send {
+  background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 4%, transparent);
+  border: 1px solid var(--pdf-hairline, var(--pdf-border, var(--dsw-alias-border-l2)));
+}
+.md-chat-pane .md-chat-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 6%, transparent);
+  border-color: var(--pdf-border-strong, var(--dsw-alias-border-l3));
+}
+
 `
 
 export {

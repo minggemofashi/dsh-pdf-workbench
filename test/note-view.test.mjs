@@ -280,16 +280,18 @@ ok('a stored task switches the stage to the live generation',
   noteStageMode({ taskId: 't1' }) === 'task' && noteStageStatus({ taskId: '' }, null) === 'starting')
 ok('a failed start falls back to the saved page',
   noteStageMode({ taskId: '', error: { key: 'noteErrorNoOcr' } }) === 'saved')
-ok('the stage footer offers the log and a fresh generation',
-  stageHtml.includes('md-note-stage-footer') && stageHtml.includes('查看日志')
-  && stageHtml.includes('生成本章笔记'), stageHtml.slice(-500))
+ok('the stage footer offers the three notebook actions',
+  stageHtml.includes('md-note-stage-footer') && stageHtml.includes(zh.noteOrganize)
+  && stageHtml.includes(zh.noteRebuild) && stageHtml.includes(zh.insightsDelete), stageHtml.slice(-500))
+ok('the old log toggle and generate button left the stage footer',
+  !stageHtml.includes('查看日志') && !stageHtml.includes('生成本章笔记'), stageHtml.slice(-500))
 ok('the stage footer sits outside the scrolling body',
   stageHtml.includes('md-note-stage-body')
   && stageHtml.indexOf('md-note-stage-body') < stageHtml.indexOf('md-note-stage-footer')
   && !stageHtml.slice(stageHtml.indexOf('md-note-stage-body'), stageHtml.indexOf('md-note-stage-footer'))
     .includes('查看日志'), stageHtml.slice(-700))
-ok('the log toggle waits for a task id',
-  /<button[^>]*disabled=""[^>]*>查看日志<\/button>/u.test(stageHtml), stageHtml.slice(-500))
+ok('the saved stage offers 重建, the same generation path',
+  !/<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(stageHtml), stageHtml.slice(-500))
 const fillFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>', fill: true }))
 ok('a filling frame takes the height its stage leaves',
   fillFrameHtml.includes('height:auto') && fillFrameHtml.includes('flex:1 1 auto')
@@ -368,9 +370,9 @@ ok('a clicked card is handed up as (address, note, chapter)',
   /props\.onOpenAddress\(address, 'note', bookId, code\)/u.test(noteStageText), true)
 ok('the note frame accepts the load hook',
   /onLoad: typeof props\.onLoad === 'function' \? props\.onLoad : undefined/u.test(viewText), true)
-ok('the 100% reader passes the stage its no-op verb',
-  paneReaderText.includes('onOpenAddress: ignoreNoteAddress')
-  && paneReaderText.includes('const ignoreNoteAddress = () => {}'), true)
+ok('the 100% reader passes the stage the PDF-page resolver',
+  paneReaderText.includes('onOpenAddress: openNoteAddress')
+  && paneReaderText.includes('const openNoteAddress = useCallback((address, kind, bookId, code) =>'), true)
 
 /* -------------------------------------------------------- 7. locale keys -- */
 

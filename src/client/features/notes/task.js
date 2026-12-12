@@ -7,19 +7,26 @@
  * module is the one place the browser half knows those three shapes, so a Host
  * tweak is a one-file change here.
  *
- * It also owns the two client-side policies the panel would otherwise repeat:
+ * It also owns the client-side policies the panel would otherwise repeat:
  * same-chapter single-flight (a second click joins the running job instead of
- * starting another) and the preview throttle limits, kept as pure functions so
- * plain Node can test them without a DOM or a network.
+ * starting another), the preview throttle limits, and the entry's prefix/OCR
+ * readiness gate, kept as pure functions so plain Node can test them without a
+ * DOM or a network (the gate's one read lives in the hook beside them).
  *
  * No localStorage: an in-memory map is deliberately enough for "one running
  * task per chapter"; the Host notebook is the durable record.
  * @module dsh-pdf-workbench/client/features/notes/task
  */
+import { readChapterPrefix } from '../chat/prefix.js'
 import { requestRaw } from '../../shared/api.js'
+import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 
     /** Poll cadence while a task is waiting or running. */
     const NOTE_POLL_MS = 1000
+    /** Re-read cadence for a chapter whose prefix/OCR is not there yet. */
+    const NOTE_SOURCE_POLL_MS = 8000
+    /** Faster re-read while the Host is visibly building the missing piece. */
+    const NOTE_SOURCE_BUSY_MS = 1500
     /** The most often the live preview may be refreshed. */
     const NOTE_PREVIEW_MIN_MS = 1000
     /** How long the live preview keeps refreshing after its first request. */
@@ -307,6 +314,148 @@ import { requestRaw } from '../../shared/api.js'
         })
     }
 
+    /* ------------------------------------------------- the source gate -- */
+
+    /**
+     * Whether this chapter can start 「生成本章笔记」 at all, derived from the
+     * same read-only `GET chapter-prefix` the chat pane already makes (no new
+     * route, no OCR, no session, no model turn).
+     *
+     * The Host refuses a start with 409 `need-prefix` unless the shared prefix
+     * is `ready`, and with 409 `no-ocr` on a scanned chapter whose OCR sidecar
+     * is not usable. This mirrors that check so the entry can say why *before*
+     * the press, but it is deliberately weaker than the Host:
+     *
+     *   loading    the read has not answered yet — the entry stays pressable.
+     *              Disabling here would flash disabled→enabled on every open,
+     *              and a click during the read still ends in the Host's 409.
+     *   ready      prefix ready and, on a scan, an OCR sidecar is present.
+     *   no-prefix  `missing` or `stale` — the Host asks for a read-through.
+     *   no-ocr     a scan with no finished OCR sidecar.
+     *
+     * A *failed* read is not evidence of a missing prerequisite, so it fails
+     * open to `ready`; starting then falls back to the Host's 409 exactly as
+     * before. `ocr.state === 'done'` is the sidecar's presence, not the Host's
+     * quality gate (coverage / pages to review): an OCR that fails that gate
+     * still answers 409 `no-ocr`, which the entry already shows beside itself.
+     * @param {{ status?: object | null, failed?: boolean }} [input] - the last status read.
+     * @returns {'loading' | 'ready' | 'no-prefix' | 'no-ocr'} the gate.
+     */
+    function noteSourceGate(input) {
+      const record = input !== null && input !== undefined && typeof input === 'object' ? input : {}
+      if (record.failed === true) return 'ready'
+      const status = record.status
+      if (status === null || status === undefined || typeof status !== 'object') return 'loading'
+      // 'missing' and 'stale' both mean "no map this chapter can be read from":
+      // the Host answers need-prefix for either, and a stale one must be rebuilt.
+      if (status.prefix !== 'ready') return 'no-prefix'
+      const ocr = status.ocr !== null && status.ocr !== undefined && typeof status.ocr === 'object' ? status.ocr : null
+      if (status.scan === true && (ocr === null || ocr.state !== 'done')) return 'no-ocr'
+      return 'ready'
+    }
+
+    /**
+     * Whether the entry may be pressed: only a known missing prerequisite
+     * closes it. `loading` stays open on purpose — see {@link noteSourceGate}.
+     * @param {string} gate - a {@link noteSourceGate} result.
+     * @returns {boolean} true when the entry is pressable.
+     */
+    function noteSourceGateOpen(gate) {
+      return gate !== 'no-prefix' && gate !== 'no-ocr'
+    }
+
+    /**
+     * The existing 409 copy that explains a closed gate — the same sentence a
+     * failed start already shows, so the entry reuses the wording instead of
+     * adding a locale key.
+     * @param {string} gate - a {@link noteSourceGate} result.
+     * @returns {string} a locale key, '' when the gate is open.
+     */
+    function noteSourceGateKey(gate) {
+      if (gate === 'no-prefix') return 'noteErrorNeedPrefix'
+      if (gate === 'no-ocr') return 'noteErrorNoOcr'
+      return ''
+    }
+
+    /**
+     * Milliseconds until the next quiet re-read of the gate; 0 stops it.
+     *
+     * A blocked entry must come back by itself once the prefix build or the OCR
+     * run finishes elsewhere (in the chat pane, in the OCR dialog), so the read
+     * is replayed: fast while the Host is visibly busy, slowly otherwise. An
+     * open gate makes no further request.
+     * @param {string} gate - a {@link noteSourceGate} result.
+     * @param {object | null} [status] - the payload the gate was derived from.
+     * @returns {number} the delay in milliseconds, 0 when the entry is open.
+     */
+    function noteSourceGateDelay(gate, status) {
+      if (noteSourceGateOpen(gate)) return 0
+      const record = status !== null && status !== undefined && typeof status === 'object' ? status : {}
+      if (record.building === true) return NOTE_SOURCE_BUSY_MS
+      const ocr = record.ocr !== null && record.ocr !== undefined && typeof record.ocr === 'object' ? record.ocr : null
+      if (ocr !== null && ocr.state === 'running') return NOTE_SOURCE_BUSY_MS
+      return NOTE_SOURCE_POLL_MS
+    }
+
+    /**
+     * Read the chapter's prefix/OCR status for the entry's gate.
+     *
+     * One read on mount or chapter change, then quiet re-reads only while the
+     * gate is closed (see {@link noteSourceGateDelay}); a ready chapter makes no
+     * request at all after the first. Concurrent identical GETs are shared by
+     * `shared/api.js`, so the reader bar, a split pane's notes row and the chat
+     * pane opening together cost one request, not three.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {'loading' | 'ready' | 'no-prefix' | 'no-ocr'} the gate.
+     */
+    function useNoteSourceGate(bookId, code) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      const [read, setRead] = useState({ status: null, failed: false })
+      const alive = useRef(true)
+      const generation = useRef(0)
+      const reload = useCallback(() => {
+        const run = generation.current + 1
+        generation.current = run
+        if (book === '' || chapter === '') {
+          // Nothing to ask about (a whole book, a produced PDF): nothing to
+          // gate either, so the Host's 409 stays the only check.
+          setRead({ status: null, failed: true })
+          return Promise.resolve()
+        }
+        return readChapterPrefix(book, chapter).then(payload => {
+          if (generation.current !== run || !alive.current) return
+          setRead({ status: payload, failed: false })
+        }, () => {
+          if (generation.current !== run || !alive.current) return
+          // Fail open: a broken read must not disable a chapter that may be fine.
+          setRead({ status: null, failed: true })
+        })
+      }, [book, chapter])
+      useEffect(() => {
+        alive.current = true
+        void reload()
+        return () => {
+          alive.current = false
+        }
+      }, [reload])
+      const gate = noteSourceGate(read)
+      const delay = noteSourceGateDelay(gate, read.status)
+      useEffect(() => {
+        if (delay <= 0) return undefined
+        // Plain Node has no timer board; the entry then keeps its first read.
+        if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return undefined
+        const timer = window.setInterval(() => {
+          void reload()
+        }, delay)
+        return () => {
+          window.clearInterval(timer)
+        }
+      }, [delay, reload, read.status])
+      return gate
+    }
+
     /* ---------------------------------------------------- pure status/text -- */
 
     /**
@@ -493,6 +642,8 @@ export {
   NOTE_PREVIEW_MAX_MS,
   NOTE_PREVIEW_MIN_MS,
   NOTE_PREVIEW_TIMEOUT_MS,
+  NOTE_SOURCE_BUSY_MS,
+  NOTE_SOURCE_POLL_MS,
   NOTE_TASK_TIMEOUT_MS,
   clearNoteTaskFlights,
   cancelNoteTask,
@@ -502,10 +653,15 @@ export {
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
+  noteSourceGate,
+  noteSourceGateDelay,
+  noteSourceGateKey,
+  noteSourceGateOpen,
   noteTaskElapsed,
   noteTaskError,
   noteTaskNextDelay,
   noteTaskStatus,
   postNotePreview,
   startNoteTask,
+  useNoteSourceGate,
 }

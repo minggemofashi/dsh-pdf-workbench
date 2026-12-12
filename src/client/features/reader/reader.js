@@ -78,7 +78,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
      * while it is handed in it stands in for the document's stages.
      * @param {{ reader: object, doc: object, busy: boolean, fitScale: Function, onScale: Function, stageRef: object, paneRef: object, onBack: Function, onShelf: Function, onPrev: Function, onNext: Function, onPage: Function, onZoomIn: Function, onZoomOut: Function, onZoomBy: Function, onFit: Function, onRetry: Function, onMode: Function, onStartChat: Function, onOpenNotebook?: Function, onVisible: Function, onHistoryBack: Function, onHistoryForward: Function, historyBack: boolean, historyForward: boolean, onBookmarks: Function, tabStrip?: import('react').ReactNode, viewMenu?: import('react').ReactNode, notebook?: import('react').ReactNode,
      *   railSide?: 'left' | 'right', roughness?: number, mathMode?: boolean, wholeBook?: boolean,
-     *   chapterPages?: string,
+     *   chapterPages?: string, onAddress?: Function,
      *   canExport?: boolean, canTranslate?: boolean, fitMode?: boolean, translateModel?: object,
      *   onBilingual?: Function, onEnvRequired?: Function, onExported?: Function,
      *   onTranslateConfirm?: Function, onRefit?: Function, onError?: Function }} props - the open reader and its handlers.
@@ -3081,8 +3081,18 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               // would clamp a jump to page 1.
               enabled: reader.name === '' && reader.phase === 'ready',
               // The page box's writer: it records reading history and lands the
-              // page, then calls setChapterPage(…, 'reader') in panel.js.
-              onJump: row => props.onPage(row.page),
+              // page, then calls setChapterPage(…, 'reader') in panel.js. The
+              // page may also hand in an address-aware writer: while the
+              // notebook tab is lit, the chip is still on screen but the PDF
+              // behind it is not, so a menu row must light the reader tab
+              // before it moves. Without one, the old writer stays.
+              onJump: row => {
+                if (typeof props.onAddress === 'function') {
+                  props.onAddress(row)
+                  return
+                }
+                props.onPage(row.page)
+              },
             }),
             // N2c: the chapter's notes job. A produced PDF or a whole book has
             // no chapter source to read, so the entry only exists on a chapter

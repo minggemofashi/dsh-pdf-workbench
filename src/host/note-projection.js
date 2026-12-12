@@ -17,6 +17,13 @@
  * what lets the print view and the preview agree. An empty (or fully pruned)
  * notebook returns a fixed empty-state text; it is Host copy, not a locale key.
  *
+ * The printed words follow the document, not the UI locale (2026-12-13): the
+ * chapter's own titles decide `zh`/`en` (the same CJK-share rule the reader's
+ * address chip uses), and an English chapter's theorem-family cards print
+ * `Theorem 2.1 …` in the callout headline and in the TOC instead of `定理 2.1 …`.
+ * A Chinese chapter, or one whose text cannot be judged, is byte-identical to
+ * before.
+ *
  * `projectNoteDocument` returns the same Markdown plus one descriptor per
  * rendered callout, in render order, so `html-render.js` can put a source-known
  * card's address on the element it actually opens (`id="addr-<address>"` on the
@@ -139,6 +146,154 @@ function compareText(left, right) {
   if (left < right) return -1
   if (left > right) return 1
   return 0
+}
+
+/* --------------------------------------------------- the document language -- */
+
+/**
+ * The chapter's language, judged from the titles and the first statement — the
+ * Host's minimal mirror of `client/shared/text-lang.js` (the Host cannot import
+ * a browser module). The words of the note page belong to the document, not to
+ * the UI locale: an English textbook must print `Theorem 9` under a Chinese UI.
+ */
+const HAN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/gu
+
+/** Latin letters; digits, punctuation and symbols carry no language. */
+const LATIN = /[A-Za-z]/gu
+
+/** Math, blanked before measuring: a formula is notation, not prose. */
+const MATH = /\$\$[\s\S]*?\$\$|\$[^$\r\n]*?\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\\[A-Za-z]+/gu
+
+/** Above this Han share a chapter reads as Chinese; at or below, English. */
+const HAN_SHARE = 0.15
+
+/**
+ * The source kinds whose printed label is a theorem-family word, and the word
+ * each kind starts with in the two languages. The Chinese column mirrors
+ * `note-cards.js` (`THEOREM_LABELS`); the English one is what the note page
+ * prints instead when the chapter itself is written in English.
+ */
+const THEOREM_LABEL_ZH = new Map([
+  ['thm', '定理'],
+  ['lem', '引理'],
+  ['cor', '推论'],
+  ['prop', '命题'],
+  ['ax', '公理'],
+  ['def', '定义'],
+  ['ex', '例'],
+  ['exr', '习题'],
+])
+
+/** The English label of each theorem-family kind. */
+const THEOREM_LABEL_EN = new Map([
+  ['thm', 'Theorem'],
+  ['lem', 'Lemma'],
+  ['cor', 'Corollary'],
+  ['prop', 'Proposition'],
+  ['ax', 'Axiom'],
+  ['def', 'Definition'],
+  ['ex', 'Example'],
+  ['exr', 'Exercises'],
+])
+
+/**
+ * The text with its math spans blanked out.
+ * @param {unknown} value - any value.
+ * @returns {string} the prose, '' for a non-string.
+ */
+function proseOf(value) {
+  return typeof value === 'string' && value !== '' ? value.replace(MATH, ' ') : ''
+}
+
+/**
+ * How many matches a text holds.
+ * @param {string} text - the prose.
+ * @param {RegExp} pattern - a global pattern.
+ * @returns {number} the count.
+ */
+function countOf(text, pattern) {
+  const found = text.match(pattern)
+  return found === null ? 0 : found.length
+}
+
+/**
+ * The language of one sample, from the share of Han characters among its
+ * letters. Pooling the parts keeps a long English title from outvoting a short
+ * Chinese one by accident.
+ * @param {unknown[]} samples - the texts to judge together.
+ * @returns {'zh' | 'en' | ''} the language; '' when the sample holds no letters.
+ */
+function textLangOf(samples) {
+  let han = 0
+  let latin = 0
+  for (const sample of samples) {
+    const prose = proseOf(sample)
+    han += countOf(prose, HAN)
+    latin += countOf(prose, LATIN)
+  }
+  const total = han + latin
+  if (total === 0) return ''
+  return han / total > HAN_SHARE ? 'zh' : 'en'
+}
+
+/**
+ * The chapter's own language, from its derived source record.
+ *
+ * The sample is every section and theorem title plus the first statement that
+ * has text — the same evidence `client/shared/text-lang.js` uses, so the Host's
+ * note page and the browser's address chip agree. A chapter without a source,
+ * or whose titles are numbers only, answers '' and keeps the Chinese labels.
+ * @param {object | null} source - a `ChapterSource` record (or anything).
+ * @returns {'zh' | 'en' | ''} the language; '' when the sample holds no letters.
+ */
+export function noteDocumentLang(source) {
+  const record = isRecord(source) ? source : {}
+  const samples = []
+  for (const section of Array.isArray(record.sections) ? record.sections : []) {
+    if (isRecord(section)) samples.push(trimOf(section.title))
+  }
+  const theorems = (Array.isArray(record.theorems) ? record.theorems : []).filter(isRecord)
+  for (const theorem of theorems) samples.push(trimOf(theorem.title))
+  const first = theorems.find(theorem => trimOf(theorem.statement) !== '')
+  if (first !== undefined) samples.push(trimOf(first.statement))
+  return textLangOf(samples)
+}
+
+/**
+ * One source entry's printed title in the chapter's own language.
+ *
+ * Only a theorem-family title starts with a kind word (`定理 2.1 …`); the
+ * stored title is left exactly as it is for Chinese, for an unknown language,
+ * and for every non-theorem entry (a section's `§…`, a proof, a figure).
+ * @param {{ title?: unknown, record?: unknown }} entry - a `buildNoteIndex` entry.
+ * @param {string} lang - the document language.
+ * @returns {string} the printed title.
+ */
+function localizedTitleOf(entry, lang) {
+  const title = textOf(isRecord(entry) ? entry.title : '')
+  if (lang !== 'en' || title === '') return title
+  const record = isRecord(entry) && isRecord(entry.record) ? entry.record : {}
+  const kind = trimOf(record.kind)
+  const zh = THEOREM_LABEL_ZH.get(kind)
+  const en = THEOREM_LABEL_EN.get(kind)
+  if (zh === undefined || en === undefined || !title.startsWith(zh)) return title
+  return `${en}${title.slice(zh.length)}`
+}
+
+/**
+ * Rewrite a fresh index's theorem-family titles into the document's language.
+ * The index is built per projection call and never shared, so this cannot leak
+ * into a stored notebook or a validation set.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {string} lang - the document language.
+ * @returns {void}
+ */
+function localizeIndexTitles(index, lang) {
+  if (lang !== 'en') return
+  for (const entry of index.byAddress.values()) {
+    if (!isRecord(entry)) continue
+    entry.title = localizedTitleOf(entry, lang)
+  }
 }
 
 /**
@@ -885,6 +1040,9 @@ function buildNodes(index, layout) {
 export function projectNoteDocument(notebook, source, options = {}) {
   const view = viewOf(options)
   const index = buildNoteIndex(source)
+  // The page's printed words follow the book, not the UI: an English chapter
+  // lists `Theorem 2.1` in its cards and its TOC, a Chinese one keeps 定理.
+  localizeIndexTitles(index, noteDocumentLang(source))
   const cards = cardsOf(notebook).filter(card => {
     if (!renderableCard(card)) return false
     if (view !== 'polished') return true

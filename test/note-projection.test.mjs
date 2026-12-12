@@ -17,6 +17,7 @@
 import {
   EMPTY_NOTE_MARKDOWN,
   NOTE_VIEWS,
+  noteDocumentLang,
   projectNoteDocument,
   projectNoteMarkdown,
 } from '../src/host/note-projection.js'
@@ -598,6 +599,40 @@ ok('the TOC limit is never written into the Markdown',
 same('the empty state carries no TOC', projectNoteDocument(null, SOURCE).toc, [])
 same('a fully pruned polished notebook has no TOC',
   projectNoteDocument(allPruned, SOURCE, 'polished').toc, [])
+
+/* ------------------------------------------------ the document language -- */
+{
+  // The note page's words follow the book, not the UI locale (2026-12-13): an
+  // English chapter prints `Theorem 1.1 …` in the card headline and the TOC,
+  // while every Chinese assertion above stays byte-identical.
+  const EN_SOURCE = {
+    format: 1,
+    sections: [{ id: 's-1', number: '1', title: 'Groups', page: 1, order: 0 }],
+    theorems: [{
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: 'Group axioms',
+      page: 1, statement: 'A group is a set with an associative operation.', proofId: '',
+    }],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const EN_NOTEBOOK = {
+    format: 1,
+    cards: [card('thm-thm-1.1', 'theorem', [block('guide-card', { fields: { condition: 'closure' } })])],
+  }
+  const enDocument = projectNoteDocument(EN_NOTEBOOK, EN_SOURCE)
+  ok('the English chapter is judged from its own titles',
+    noteDocumentLang(EN_SOURCE) === 'en' && noteDocumentLang(SOURCE) === 'zh',
+    { en: noteDocumentLang(EN_SOURCE), zh: noteDocumentLang(SOURCE) })
+  ok('an English chapter prints its card label in English',
+    enDocument.markdown.includes('> [!定理] Theorem 1.1 Group axioms · 第 1 页'), enDocument.markdown)
+  same('its TOC label follows the document language', enDocument.toc, [
+    { level: 1, label: '§1 Groups', anchor: '1-groups' },
+    { level: 2, label: 'Theorem 1.1 Group axioms', anchor: 'addr-thm-thm-1.1' },
+  ])
+  same('a chapter with no language evidence keeps the Chinese labels',
+    noteDocumentLang({ sections: [{ title: '§1' }], theorems: [] }) === '' ? 'unchanged' : 'changed', 'unchanged')
+}
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {

@@ -22,13 +22,12 @@ import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, registerAddressFrame } from '../workspace/address-bridge.js'
-import { NoteTaskStopButton, noteTaskFailureText } from './panel.js'
+import { NoteNotebookActions, NoteTaskStopButton, noteTaskFailureText } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
   forgetNoteTask,
   listNoteTask,
-  noteLogText,
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
@@ -46,8 +45,23 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
     /** Rendering KaTeX can walk the whole chapter, so the page gets a wide budget. */
     const NOTE_VIEW_TIMEOUT_MS = 30000
 
+    /** How often a finished task is re-read while the Host writes its usage summary. */
+    const NOTE_USAGE_RETRY_MS = 1500
+
+    /** Each retry covers the Host's 20 s summary call; the rest is slack. */
+    const NOTE_USAGE_RETRIES = 20
+
     /** Successful pages, one per `book|code|view`; `forgetNoteHtml` empties a chapter. */
     const noteHtmlCache = new Map()
+
+    /**
+     * The reads still in flight, one per cache key: `{ promise }`. Two callers
+     * that want the same page — the exercise page's warm-up and the click that
+     * lights the notebook — share one Host render instead of asking twice.
+     * `forgetNoteHtml` drops the entry, so a page a later read has already
+     * replaced is never written back by an older response.
+     */
+    const noteHtmlPending = new Map()
 
     /**
      * The floating layer's chrome: the N2c panel's tokens, no new rules. This is
@@ -240,24 +254,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       color: 'var(--pdf-danger, var(--dsw-alias-state-error-primary))',
     }
 
-    /** The read-only Host log, truncated by `noteLogText` (the N2c look). */
-    const STAGE_LOG_STYLE = {
-      margin: 0,
-      overflow: 'visible',
-      padding: '8px 12px',
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: '12px',
-      lineHeight: '1.5',
-      whiteSpace: 'pre-wrap',
-      wordBreak: 'break-word',
-      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
-      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
-      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
-      borderRadius: '6px',
-    }
-
-    /** The log window sits above the footer and scrolls on its own (N2c). */
-    const STAGE_LOG_REGION_STYLE = {
+    /** The read-only 「使用总结」 block: the model's paragraph and its title. */
+    const STAGE_SUMMARY_STYLE = {
       display: 'flex',
       flexDirection: 'column',
       gap: '4px',
@@ -265,13 +263,37 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       minHeight: 0,
       maxHeight: '240px',
       overflowY: 'auto',
+      padding: '8px 12px',
+      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
+      borderRadius: '6px',
+      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
     }
 
-    /** The stage's footer is the one always-visible action row. */
+    /** The block's one label; the paragraph below it is the model's text. */
+    const STAGE_SUMMARY_TITLE_STYLE = {
+      margin: 0,
+      fontSize: '12px',
+      fontWeight: 600,
+      lineHeight: '1.5',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+    }
+
+    /** The 3–6 sentences, kept as one paragraph (the Host joins the lines). */
+    const STAGE_SUMMARY_TEXT_STYLE = {
+      margin: 0,
+      fontSize: '12px',
+      lineHeight: '1.6',
+      whiteSpace: 'pre-wrap',
+      wordBreak: 'break-word',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
+    }
+
+    /** The stage's footer is the one always-visible action row; it wraps for a failure line. */
     const STAGE_FOOTER_STYLE = {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'flex-end',
+      flexWrap: 'wrap',
       gap: '8px',
       flex: '0 0 auto',
       paddingTop: '8px',
@@ -320,6 +342,11 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       for (const key of [...noteHtmlCache.keys()]) {
         if (key.startsWith(prefix)) noteHtmlCache.delete(key)
       }
+      // A read still on the wire must not put the page back after it was
+      // forgotten: dropping its entry makes the response arrive unowned.
+      for (const key of [...noteHtmlPending.keys()]) {
+        if (key.startsWith(prefix)) noteHtmlPending.delete(key)
+      }
     }
 
     /**
@@ -328,6 +355,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      */
     function clearNoteHtmlCache() {
       noteHtmlCache.clear()
+      noteHtmlPending.clear()
     }
 
     /**
@@ -369,7 +397,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      *
      * A successful page is remembered under `book|code|view` until
      * `forgetNoteHtml`/`clearNoteHtmlCache` runs; a failure or an empty body is
-     * never cached, so a retry really asks the Host again.
+     * never cached, so a retry really asks the Host again. A second caller that
+     * arrives while the first read is still on the wire joins it: the Host
+     * projects + renders the whole chapter (0.5–2.8 MB, 0.1–0.3 s), and a
+     * warm-up racing the click that needed it must not pay for it twice.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
      * @param {'full' | 'polished'} view - which projection.
@@ -389,10 +420,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const key = noteHtmlKey(book, chapter, wanted)
       const cached = noteHtmlCache.get(key)
       if (cached !== undefined) return Promise.resolve(cached)
+      const joined = noteHtmlPending.get(key)
+      if (joined !== undefined) return joined.promise
       const transport = options !== null && options !== undefined && typeof options.request === 'function'
         ? options.request
         : requestRaw
-      return Promise.resolve()
+      /** The entry this read owns; a page forgotten mid-flight is no longer ours. */
+      const entry = { promise: null }
+      const call = Promise.resolve()
         .then(() => transport('GET', noteHtmlPath(book, chapter, wanted), undefined, NOTE_VIEW_TIMEOUT_MS))
         .then(result => {
           if (result === null || result === undefined || result.ok !== true) throw failureOf(result)
@@ -403,9 +438,24 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             failure.code = 'empty-note'
             throw failure
           }
-          noteHtmlCache.set(key, html)
+          // Only the read that still owns the key may fill the cache: a page
+          // forgotten while this response was on the wire stays forgotten.
+          if (noteHtmlPending.get(key) === entry) {
+            noteHtmlCache.set(key, html)
+            noteHtmlPending.delete(key)
+          }
           return html
         })
+        // One exit for every failure — a refused response, an empty page, a
+        // timeout: the read stops owning the key, so a retry asks the Host again
+        // instead of joining the promise that just failed.
+        .catch(error => {
+          if (noteHtmlPending.get(key) === entry) noteHtmlPending.delete(key)
+          throw error
+        })
+      entry.promise = call
+      noteHtmlPending.set(key, entry)
+      return call
     }
 
     /* --------------------------------------------------------- the surface -- */
@@ -744,8 +794,11 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * `progress` (elapsed seconds · characters / lines received) with an
      * indeterminate bar, so a 120-second turn is never an empty page.
      * With no task record it behaves exactly like B1 and shows the saved page.
-     * The footer (查看日志 / 生成本章笔记) is always on screen; the middle
-     * scrolls, so a long preview or log never pushes the actions away.
+     * The footer (整理本章笔记 / 重建 / 删除笔记) is always on screen; the middle
+     * scrolls, so a long preview never pushes the actions away. The old
+     * 「查看日志」 toggle and 「生成本章笔记」 button are gone (2026-12-13):
+     * generation's only entry is the reader top bar, and the support log is
+     * shown as the model's 「使用总结」 above the footer.
      *
      * @param {{ bookId: string, code: string, fill?: boolean, active?: boolean, onOpenAddress?: Function }} props - the chapter, the surface, whether it is the lit tab and the bridge's open-address verb.
      * @returns {import('react').ReactElement} the stage.
@@ -762,8 +815,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const [clock, setClock] = useState(0)
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
-      const [logOpen, setLogOpen] = useState(false)
-      const [log, setLog] = useState({ text: '', truncated: false, busy: false, failed: false })
+      const [summary, setSummary] = useState({ text: '', state: 'idle' })
+      const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
       const frame = useRef(null)
       const frameOff = useRef(null)
@@ -865,8 +918,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         setPollFailure(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        setLogOpen(false)
-        setLog({ text: '', truncated: false, busy: false, failed: false })
+        setSummary({ text: '', state: 'idle' })
       }, [taskId])
 
       // Poll the task the store handed over. Done and failed stop the loop; the
@@ -924,7 +976,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           setPage({ state: 'failed', html: '', error: errorText(reason) })
         })
         return () => { cancelled = true }
-      }, [bookId, code, view, active, mode])
+      }, [bookId, code, view, active, mode, notebookRevision])
 
       const done = mode === 'task' && status === 'done'
       const skipped = done && task !== null ? noteSkippedOf(task) : []
@@ -945,7 +997,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           setPage({ state: 'failed', html: '', error: errorText(reason) })
         })
         return () => { cancelled = true }
-      }, [bookId, code, view, active, done])
+      }, [bookId, code, view, active, done, notebookRevision])
 
       // The live preview: only new cards, at most once a second, until the 8 s
       // window or the 200 KB cap says stop. The decision itself is pure and
@@ -997,22 +1049,42 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         })
       }, [task, bookId, code, clock, mode])
 
-      // The log is read on open and refreshed when the task's state changes, so
-      // a log opened while waiting does not stay stale once the task finishes.
+      // 「使用总结」: the log's additive `summary` field, read once the task has
+      // ended. The Host writes the log after it asks the model for the summary
+      // (up to 20 s), so a missing log is retried for a bounded window; an old
+      // or summary-less log settles as 「本次没有总结」 at once.
       useEffect(() => {
-        if (!logOpen || taskId === '') return undefined
+        if (taskId === '' || (status !== 'done' && status !== 'failed')) return undefined
         let cancelled = false
-        setLog(previous => ({ ...previous, busy: true, failed: false }))
-        listNoteTask(taskId, { log: true }).then(full => {
-          if (cancelled || !mounted.current) return
-          const cut = noteLogText(full !== null && full !== undefined && typeof full === 'object' ? full.log : '')
-          setLog({ text: cut.text, truncated: cut.truncated, busy: false, failed: false })
-        }, () => {
-          if (cancelled || !mounted.current) return
-          setLog(previous => ({ ...previous, busy: false, failed: true }))
-        })
-        return () => { cancelled = true }
-      }, [logOpen, taskId, status])
+        let timer = null
+        let tries = 0
+        const read = () => {
+          listNoteTask(taskId, { log: true }).then(full => {
+            if (cancelled || !mounted.current) return
+            const log = full !== null && full !== undefined && typeof full === 'object' ? full.log : null
+            if (log === null || log === undefined) {
+              if (tries < NOTE_USAGE_RETRIES) {
+                tries += 1
+                timer = setTimeout(read, NOTE_USAGE_RETRY_MS)
+              } else {
+                setSummary({ text: '', state: 'empty' })
+              }
+              return
+            }
+            const text = typeof log === 'object' && typeof log.summary === 'string' ? log.summary.trim() : ''
+            setSummary({ text, state: text === '' ? 'empty' : 'ready' })
+          }, () => {
+            if (cancelled || !mounted.current) return
+            setSummary({ text: '', state: 'failed' })
+          })
+        }
+        setSummary({ text: '', state: 'loading' })
+        read()
+        return () => {
+          cancelled = true
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [taskId, status])
 
       const cards = task !== null && Array.isArray(task.cards) ? task.cards : []
       const seconds = noteTaskElapsed(task, Date.now())
@@ -1138,15 +1210,11 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         void startNoteTaskFor(bookId, code).catch(() => {})
       }
 
-      const logNodes = () => {
-        if (log.busy) return [h('p', { key: 'log-busy', style: STAGE_META_STYLE }, format('noteLogLoading'))]
-        if (log.failed) return [h('p', { key: 'log-failed', style: STAGE_DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
-        if (log.text === '') return [h('p', { key: 'log-empty', style: STAGE_META_STYLE }, format('noteLogEmpty'))]
-        const nodes = [h('pre', { key: 'log-text', style: STAGE_LOG_STYLE }, log.text)]
-        if (log.truncated) {
-          nodes.push(h('p', { key: 'log-cut', style: STAGE_META_STYLE }, format('noteLogTruncated', { n: log.text.length })))
-        }
-        return nodes
+      const summaryNodes = () => {
+        if (summary.state === 'loading') return [h('p', { key: 'summary-busy', style: STAGE_META_STYLE }, format('noteLogLoading'))]
+        if (summary.state === 'failed') return [h('p', { key: 'summary-failed', style: STAGE_DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
+        if (summary.text === '') return [h('p', { key: 'summary-empty', style: STAGE_SUMMARY_TEXT_STYLE }, format('noteUsageEmpty'))]
+        return [h('p', { key: 'summary-text', style: STAGE_SUMMARY_TEXT_STYLE }, summary.text)]
       }
 
       return h('div', {
@@ -1202,26 +1270,31 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             : null,
           content,
           blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked)),
-        logOpen
-          ? h('div', {
-            className: 'md-note-task-log md-note-stage-log',
-            style: STAGE_LOG_REGION_STYLE,
-            'data-note-log': 'open',
-          }, ...logNodes())
-          : null,
+        summary.state === 'idle'
+          ? null
+          : h('div', {
+            className: 'md-note-task-summary md-note-stage-summary',
+            style: STAGE_SUMMARY_STYLE,
+            'data-note-summary': summary.state,
+          },
+            h('p', { style: STAGE_SUMMARY_TITLE_STYLE }, format('noteUsageSummary')),
+            ...summaryNodes()
+          ),
         h('div', { className: 'md-settings-actions md-note-stage-footer', style: STAGE_FOOTER_STYLE },
           canStop ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed }) : null,
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-btn-ghost md-note-stage-log-toggle',
-            disabled: taskId === '',
-            'aria-expanded': logOpen ? 'true' : 'false',
-            onClick: () => setLogOpen(value => !value),
-          }, logOpen ? format('noteLogHide') : format('noteLog')),
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-note-stage-generate',
-            disabled: !canRestart,
-            onClick: retry,
-          }, format('noteGenerate')))
+          h(NoteNotebookActions, {
+            bookId,
+            code,
+            live: canStop || (mode === 'task' && status === 'starting'),
+            canRebuild: canRestart,
+            onRebuild: retry,
+            onChanged: () => {
+              // 整理/删除 rewrote the notebook: drop the cached projection and
+              // read the official page again in the view that is showing.
+              forgetNoteHtml(bookId, code)
+              setNotebookRevision(value => value + 1)
+            },
+          }))
       )
     }
 

@@ -252,13 +252,13 @@ ok('with no task the stage shows the saved page', savedHtml.includes('正在读�
 ok('the saved stage has no live status line', !savedHtml.includes('data-note-task'), savedHtml.slice(0, 300))
 ok('the saved stage keeps both views',
   savedHtml.includes('>全程</button>') && savedHtml.includes('>精品</button>'), savedHtml.slice(0, 500))
-ok('the stage footer is always on screen',
-  savedHtml.includes('md-note-stage-footer') && savedHtml.includes('查看日志')
-  && savedHtml.includes('生成本章笔记'), savedHtml.slice(-500))
-ok('the log button waits for a task id',
-  /<button[^>]*disabled=""[^>]*>查看日志<\/button>/u.test(savedHtml), savedHtml.slice(-500))
-ok('the saved page can start a fresh generation',
-  !/<button[^>]*disabled=""[^>]*>生成本章笔记<\/button>/u.test(savedHtml), savedHtml.slice(-500))
+ok('the stage footer is always on screen and holds the three notebook actions',
+  savedHtml.includes('md-note-stage-footer') && savedHtml.includes(zh.noteOrganize)
+  && savedHtml.includes(zh.noteRebuild) && savedHtml.includes(zh.insightsDelete), savedHtml.slice(-500))
+ok('the old log toggle and generate button left the footer',
+  !savedHtml.includes('查看日志') && !savedHtml.includes('生成本章笔记'), savedHtml.slice(-500))
+ok('the saved page can start a fresh generation through 重建',
+  !/<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(savedHtml), savedHtml.slice(-500))
 ok('print waits for the official page',
   /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(savedHtml), savedHtml.slice(0, 900))
 ok('the footer stays outside the scrolling body',
@@ -290,9 +290,9 @@ ok('the pending stage shows the progress zone instead of a blank middle',
 ok('the progress zone states the phase in one big line',
   pendingHtml.includes('font-size:20px') && pendingHtml.includes(zh.noteStarting), pendingHtml.slice(0, 1000))
 ok('the pending stage footer is still fixed',
-  pendingHtml.includes('md-note-stage-footer') && pendingHtml.includes('查看日志'))
-ok('regeneration waits for the current job to settle',
-  /<button[^>]*disabled=""[^>]*>生成本章笔记<\/button>/u.test(pendingHtml), pendingHtml.slice(-500))
+  pendingHtml.includes('md-note-stage-footer') && pendingHtml.includes(zh.noteOrganize))
+ok('重建 waits for the current job to settle',
+  /<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(pendingHtml), pendingHtml.slice(-500))
 releaseStart()
 await gated
 clearNoteTaskFlights()
@@ -307,7 +307,7 @@ ok('a failed start keeps the saved page readable',
 ok('a failed start offers a retry on the tab',
   failedHtml.includes('md-note-stage-retry') && failedHtml.includes('>重试</button>'), failedHtml.slice(0, 900))
 ok('a failed start allows a fresh generation from the footer',
-  !/<button[^>]*disabled=""[^>]*>生成本章笔记<\/button>/u.test(failedHtml), failedHtml.slice(-500))
+  !/<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(failedHtml), failedHtml.slice(-500))
 ok('a failed start never renders the live status line',
   !failedHtml.includes('data-note-task="failed"') && !failedHtml.includes('data-note-task="starting"'),
   failedHtml.slice(0, 300))
@@ -475,8 +475,8 @@ ok('the done task drops the page cached before the task',
 ok('the stage footer is the fixed band over a scrolling body',
   stageText.includes('md-note-stage-body') && stageText.includes('md-note-stage-footer')
   && viewText.includes("flex: '0 0 auto'") && viewText.includes("overflowY: 'auto'"), true)
-ok('the log reads through listNoteTask log=1 and the 12k cut',
-  stageText.includes('listNoteTask(taskId, { log: true })') && stageText.includes('noteLogText('), true)
+ok('the summary reads through listNoteTask log=1 and the additive summary field',
+  stageText.includes('listNoteTask(taskId, { log: true })') && stageText.includes('log.summary'), true)
 ok('retry forgets both the stored and adapter task before starting again',
   (() => {
     const cleared = stageText.indexOf('clearNoteTask(bookId, code)')
@@ -484,8 +484,8 @@ ok('retry forgets both the stored and adapter task before starting again',
     const restarted = stageText.indexOf('startNoteTaskFor(bookId, code)', forgotten)
     return cleared >= 0 && forgotten > cleared && restarted > forgotten
   })(), stageText.indexOf('startNoteTaskFor(bookId, code)'))
-ok('the retry action is offered by the footer too',
-  stageText.includes('md-note-stage-generate') && stageText.includes("format('noteGenerate')"), true)
+ok('the rebuild action is offered by the footer too',
+  stageText.includes('h(NoteNotebookActions,') && stageText.includes('onRebuild: retry'), true)
 ok('the saved stage has no stop button', !savedHtml.includes('md-note-task-stop'), savedHtml.slice(-500))
 ok('the stage offers the shared stop button only while the job is live',
   stageText.includes('const canStop = mode === \'task\'') && stageText.includes('h(NoteTaskStopButton,')

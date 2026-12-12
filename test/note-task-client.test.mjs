@@ -30,6 +30,10 @@ import {
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
+  noteSourceGate,
+  noteSourceGateDelay,
+  noteSourceGateKey,
+  noteSourceGateOpen,
   noteTaskElapsed,
   noteTaskError,
   noteTaskNextDelay,
@@ -41,6 +45,8 @@ import {
   NOTE_PREVIEW_MAX_BYTES,
   NOTE_PREVIEW_MAX_MS,
   NOTE_PREVIEW_MIN_MS,
+  NOTE_SOURCE_BUSY_MS,
+  NOTE_SOURCE_POLL_MS,
 } from '../src/client/features/notes/task.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
@@ -406,9 +412,8 @@ ok('the task panel keeps the reader-bar geometry and adds a zone anchor',
   && panelText.includes("maxHeight: 'min(72vh, calc(100vh - 240px))'")
   && panelText.includes("top: 'calc(100% + 4px)'") && panelText.includes("left: '8px'"), true)
 ok('the live preview keeps a tall frame', panelText.includes("height: 'min(52vh, 520px)'"), true)
-// Boss 2026-12-11 16:1x: 「查看日志」 scrolled away with the content. The panel
-// is a fixed head / scrolling middle / fixed footer, and the log has its own
-// capped window above the footer, so the toggle is always on screen.
+// The panel is a fixed head / scrolling middle / fixed footer; the three
+// notebook actions sit in that footer, and 「使用总结」 sits above it.
 ok('the task panel fixes its head and footer around a scrolling body',
   panelText.includes("className: 'md-note-task-body'")
   && panelText.includes("overflow: 'hidden'")
@@ -416,13 +421,20 @@ ok('the task panel fixes its head and footer around a scrolling body',
   && panelText.includes('md-note-task-footer')
   && panelText.includes("flex: '0 0 auto'")
   && panelText.includes("borderTop: '1px solid var(--pdf-hairline"), true)
-ok('the log toggle sits in the fixed footer over a capped log window', (() => {
+ok('the footer holds the three notebook actions', (() => {
   const footer = panelText.indexOf('md-note-task-footer')
-  const toggle = panelText.indexOf('onClick: () => setLogOpen(value => !value)')
-  const log = panelText.indexOf("className: 'md-note-task-log'")
-  return footer >= 0 && toggle > footer && log >= 0 && log < footer
-    && panelText.includes("maxHeight: '240px'")
-    && panelText.includes("'data-note-log': 'open'")
+  const actions = panelText.indexOf('h(NoteNotebookActions,')
+  return footer >= 0 && actions > footer
+    && panelText.includes("format('noteOrganize')")
+    && panelText.includes("format('noteRebuild')")
+    && panelText.includes("format('insightsDelete')")
+})(), true)
+ok('the log toggle and its capped window are gone', (() => {
+  const footer = panelText.indexOf('md-note-task-footer')
+  return !panelText.includes('setLogOpen')
+    && !panelText.includes("'data-note-log'")
+    && !panelText.includes('noteLogText')
+    && panelText.indexOf("'data-note-summary'") < footer
 })(), true)
 
 const sideText = readFileSync(new URL('../src/client/features/reader/side.js', import.meta.url), 'utf8')
@@ -454,7 +466,7 @@ ok('only one notes panel can be open at a time',
   && /const activeNotesPanel = notesPanel\.owner === notesOwner \? notesPanel\.name : null/u.test(sideText), true)
 ok('the panel reuses the pure preview decision', panelText.includes('notePreviewDecision') && panelText.includes('notePreviewKey'))
 ok('the panel measures the cards for the cap', panelText.includes('notePreviewBytes'))
-ok('the panel truncates the Host log', panelText.includes('noteLogText'))
+ok('the panel reads the additive usage summary', panelText.includes('log.summary') && panelText.includes("format('noteUsageEmpty')"))
 ok('the panel stops polling on the shared delay rule', panelText.includes('noteTaskNextDelay'))
 ok('the panel sandboxes the preview with scripts and modals', panelText.includes("sandbox: 'allow-scripts allow-modals'"))
 ok('the preview frame never gets same-origin', !panelText.includes('allow-same-origin'))
@@ -521,18 +533,21 @@ const themedFrameHtml = renderToStaticMarkup(createElement(NotePreviewFrame, {
 ok('a dark shell stamps the preview page',
   /data-theme=&quot;dark&quot;/u.test(themedFrameHtml), themedFrameHtml.slice(0, 400))
 
-// The footer is a rendering fact, not only a source shape: the log button is
-// outside the scrolling body and after it.
+// The footer is a rendering fact, not only a source shape: the three notebook
+// actions are outside the scrolling body and after it.
 const panelHtml = renderToStaticMarkup(createElement(NoteTaskPanel, {
   bookId: 'b', code: 'c', zone: true, onClose: () => {},
 }))
-ok('an open task panel renders the log button outside its scrolling body',
+ok('an open task panel renders its actions outside the scrolling body',
   panelHtml.includes('md-note-task-footer')
   && panelHtml.includes('md-note-task-body')
-  && panelHtml.includes('查看日志')
+  && panelHtml.includes(zh.noteOrganize)
+  && panelHtml.includes(zh.noteRebuild)
+  && panelHtml.includes(zh.insightsDelete)
+  && !panelHtml.includes('查看日志')
   && panelHtml.indexOf('md-note-task-body') < panelHtml.indexOf('md-note-task-footer')
-  && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes('查看日志'),
-  panelHtml.slice(-500))
+  && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes(zh.noteOrganize),
+  panelHtml.slice(-600))
 
 /* -------------------------------------------------- 13b. the stop button -- */
 
@@ -561,6 +576,82 @@ ok('the panel closes and forgets the adapter job once the Host reports cancelled
   && panelText.includes('forgetNoteTask(bookId, code)')
   && panelText.includes('close()'), true)
 
+/* --------------------------------------------- 13c. the prefix/OCR gate -- */
+
+// 「生成本章笔记」 may not start before the Host would accept it: the entry is
+// disabled while the chapter has no shared prefix (missing or stale) and, on a
+// scan, no finished OCR sidecar. The gate mirrors the Host's 409s from the chat
+// pane's existing read-only `GET chapter-prefix`, reuses those sentences as the
+// button's title, and adds no locale key. A read that fails fails open.
+useDictionary(zh)
+const gateFor = status => noteSourceGate({ status })
+
+ok('no status read yet is loading',
+  noteSourceGate() === 'loading' && noteSourceGate({ status: null }) === 'loading')
+ok('a failed read fails open to pressable',
+  noteSourceGate({ failed: true }) === 'ready' && noteSourceGateOpen('ready') === true)
+ok('a missing prefix is no-prefix', gateFor({ prefix: 'missing' }) === 'no-prefix')
+ok('a stale prefix is no-prefix too', gateFor({ prefix: 'stale' }) === 'no-prefix')
+ok('a ready prefix over a text layer is ready', gateFor({ prefix: 'ready', scan: false }) === 'ready')
+ok('a scan with finished OCR is ready',
+  gateFor({ prefix: 'ready', scan: true, ocr: { state: 'done' } }) === 'ready')
+ok('a scan without OCR is no-ocr',
+  gateFor({ prefix: 'ready', scan: true, ocr: { state: 'missing' } }) === 'no-ocr')
+ok('a scan while OCR runs is still no-ocr',
+  gateFor({ prefix: 'ready', scan: true, ocr: { state: 'running' } }) === 'no-ocr')
+ok('a scan with no OCR field is no-ocr', gateFor({ prefix: 'ready', scan: true }) === 'no-ocr')
+ok('only a known missing prerequisite closes the entry',
+  noteSourceGateOpen('no-prefix') === false && noteSourceGateOpen('no-ocr') === false
+  && noteSourceGateOpen('loading') === true)
+ok('the gate reuses the 409 copy instead of new wording',
+  noteSourceGateKey('no-prefix') === 'noteErrorNeedPrefix'
+  && noteSourceGateKey('no-ocr') === 'noteErrorNoOcr'
+  && noteSourceGateKey('ready') === '' && noteSourceGateKey('loading') === '')
+ok('an open gate stops re-reading', noteSourceGateDelay('ready', { prefix: 'missing' }) === 0)
+ok('a blocked gate re-reads slowly',
+  noteSourceGateDelay('no-prefix', { prefix: 'missing' }) === NOTE_SOURCE_POLL_MS)
+ok('a prefix being built re-reads fast',
+  noteSourceGateDelay('no-prefix', { prefix: 'missing', building: true }) === NOTE_SOURCE_BUSY_MS)
+ok('a running OCR re-reads fast',
+  noteSourceGateDelay('no-ocr', { prefix: 'ready', scan: true, ocr: { state: 'running' } })
+  === NOTE_SOURCE_BUSY_MS)
+
+const entryButton = html => (html.match(/<button[^>]*md-note-task-open[^>]*>/u) ?? [''])[0]
+const loadingEntry = renderToStaticMarkup(createElement(NoteTaskButton, { bookId: 'b', code: 'c', onOpen: () => {} }))
+ok('the entry stays pressable while the status is still loading',
+  loadingEntry.includes('data-note-source="loading"') && loadingEntry.includes('aria-busy="true"')
+  && !entryButton(loadingEntry).includes('disabled'), entryButton(loadingEntry))
+const noPrefixEntry = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', onOpen: () => {}, sourceGate: 'no-prefix',
+}))
+ok('a chapter without a prefix disables the entry',
+  entryButton(noPrefixEntry).includes('disabled=""'), entryButton(noPrefixEntry))
+ok('the disabled entry explains itself with the existing need-prefix copy',
+  noPrefixEntry.includes(zh.noteErrorNeedPrefix) && !noPrefixEntry.includes(zh.noteGenerateHint),
+  noPrefixEntry.slice(0, 400))
+ok('the disabled entry keeps its button text',
+  noPrefixEntry.includes(`>${zh.noteGenerate}</button>`), noPrefixEntry.slice(0, 300))
+const noOcrEntry = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', onOpen: () => {}, sourceGate: 'no-ocr',
+}))
+ok('a scanned chapter without OCR disables the entry with the no-ocr copy',
+  entryButton(noOcrEntry).includes('disabled=""') && noOcrEntry.includes(zh.noteErrorNoOcr),
+  noOcrEntry.slice(0, 400))
+const readyEntry = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', onOpen: () => {}, sourceGate: 'ready',
+}))
+ok('a ready chapter keeps the entry pressable with the old hint',
+  !entryButton(readyEntry).includes('disabled') && readyEntry.includes(zh.noteGenerateHint)
+  && !readyEntry.includes('aria-busy'), entryButton(readyEntry))
+// The right column's entry is also its panel's on/off switch: a blocked chapter
+// must not trap an already-open panel with no way back out.
+const openBlocked = renderToStaticMarkup(createElement(NoteTaskButton, {
+  bookId: 'b', code: 'c', open: true, onToggle: () => {}, sourceGate: 'no-prefix',
+}))
+ok('an already-open panel keeps its toggle pressable',
+  !entryButton(openBlocked).includes('disabled') && openBlocked.includes('aria-expanded="true"'),
+  entryButton(openBlocked))
+
 /* -------------------------------------------------------- 14. locale keys -- */
 
 const NOTE_KEYS = [
@@ -569,6 +660,7 @@ const NOTE_KEYS = [
   'notePreviewTitle', 'notePreviewLoading', 'notePreviewPaused', 'notePreviewPausedSize',
   'notePreviewPausedTime', 'notePreviewPausedFailed', 'notePreviewPausedTask',
   'noteLog', 'noteLogHide', 'noteLogEmpty', 'noteLogLoading', 'noteLogFailed', 'noteLogTruncated',
+  'noteUsageSummary', 'noteUsageEmpty', 'noteOrganize', 'noteRebuild',
   'notesTaskStop', 'notesTaskStopping',
   'noteErrorNeedPrefix', 'noteErrorNoSource', 'noteErrorNoOcr', 'noteErrorNoText', 'noteErrorTimeout',
   'noteErrorMissing', 'noteErrorGeneric', 'noteErrorUnknown',

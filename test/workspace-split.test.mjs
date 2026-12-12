@@ -572,7 +572,7 @@ ok('the 100% tab strip has no separate chat button (top bar only)',
 const viewText = source('features/notes/view.js')
 const bridgeText = source('features/workspace/address-bridge.js')
 const openAddressAt = splitText.indexOf('const openAddress = useCallback(')
-const openAddressEnd = splitText.indexOf('}, [chapter, key, props.bookId, props.code])', openAddressAt)
+const openAddressEnd = splitText.indexOf('}, [key, props.bookId, props.code, props.title, props.chapters, openPdfAt, notice])', openAddressAt)
 const openAddressBody = openAddressAt < 0 || openAddressEnd < 0 ? '' : splitText.slice(openAddressAt, openAddressEnd)
 const attachHtmlStart = splitText.indexOf('const attachHtmlFrame = useCallback(')
 const attachHtmlEnd = splitText.indexOf('}, [])', attachHtmlStart)
@@ -599,23 +599,34 @@ ok('the pane notebook stage receives the address verb',
 ok('both panes receive the one resolver',
   (splitText.match(/onOpenAddress: openAddress,/gu) ?? []).length === 2,
   (splitText.match(/onOpenAddress: openAddress,/gu) ?? []).length)
-ok('a note click lights the other pane\'s html tab and focuses it',
-  /const target = counterpartHtmlTab\(chapter, pane\)/u.test(openAddressBody)
+ok('the old note counterpart is still the fallback, not the first answer',
+  /const target = counterpartHtmlTab\(liveChapter\(\), fromPane\)/u.test(openAddressBody)
   && /dispatchWorkspace\(\{ type: 'openTab', chapter: key, pane: target\.pane, tab: \{ kind: 'html', name: target\.name \} \}\)/u.test(openAddressBody)
-  && /requestFrameFocus\('html', props\.bookId, props\.code, address\)/u.test(openAddressBody), openAddressBody)
-ok('a note click with no html counterpart is a no-op',
-  /if \(target === null\) return/u.test(openAddressBody), openAddressBody)
-ok('an exercise click lights the notebook in the other pane and focuses it',
-  /notebookOpenActions\(chapter, key, other\)/u.test(openAddressBody)
+  && /requestFrameFocus\('html', props\.bookId, props\.code, address\)/u.test(openAddressBody)
+  && /if \(target === null\) return false/u.test(openAddressBody), openAddressBody)
+ok('an exercise click still knows how to light the notebook in the other pane',
+  /notebookOpenActions\(liveChapter\(\), key, other\)/u.test(openAddressBody)
   && /requestFrameFocus\('note', props\.bookId, props\.code, address\)/u.test(openAddressBody), openAddressBody)
-ok('the bridge answers only this chapter and opens the record\'s own tab',
-  /bookId !== props\.bookId \|\| code !== props\.code/u.test(openAddressBody)
-  && /name: target\.name/u.test(openAddressBody)
-  && !/name: '\.html'/u.test(openAddressBody)
-  && !/setLayout/u.test(openAddressBody), openAddressBody.slice(0, 400))
-ok('the 100% column keeps a no-op bridge verb instead of splitting',
-  /const ignoreNoteAddress = \(\) => \{\}/u.test(paneText)
-  && /onOpenAddress: ignoreNoteAddress/u.test(paneText), true)
+ok('the bridge resolves this chapter through the one source read',
+  /readChapterSource\(props\.bookId, props\.code\)/u.test(openAddressBody)
+  && /addressPageOf\(source, address\)/u.test(openAddressBody)
+  && /openPdfAt\(props\.bookId, props\.code, props\.title, page, fromPane, requestId\)/u.test(openAddressBody),
+  openAddressBody.slice(0, 800))
+ok('a page from another chapter opens that chapter instead of pretending',
+  /messageBook !== props\.bookId \|\| messageCode !== props\.code/u.test(openAddressBody)
+  && /openPdfAt\(messageBook, messageCode, title, page, fromPane, requestId\)/u.test(openAddressBody)
+  && /readChapterSource\(messageBook, messageCode\)/u.test(openAddressBody), openAddressBody.slice(0, 800))
+ok('a cold read announces itself before it awaits',
+  /notice\(ADDRESS_LOCATING\)[\s\S]{0,180}readChapterSource/u.test(openAddressBody)
+  && /readCachedChapterSource\(props\.bookId, props\.code\)/u.test(openAddressBody), openAddressBody)
+ok('an address that cannot be placed is visible and warned',
+  /notice\(addressMissingText\(address\)\)/u.test(openAddressBody)
+  && /console\.warn\(`\[pdfdesk:address\]/u.test(openAddressBody), openAddressBody)
+ok('the address jump never switches the layout',
+  !openAddressBody.includes('setLayout'), openAddressBody.slice(0, 400))
+ok('the 100% column hands the notebook stage the PDF-page resolver',
+  /const openNoteAddress = useCallback\(\(address, kind, bookId, code\) =>/u.test(paneText)
+  && /onOpenAddress: openNoteAddress/u.test(paneText), true)
 ok('the note stage registers itself as the note page of its chapter',
   /registerAddressFrame\(win, \{ kind: 'note', bookId, code \}\)/u.test(viewText), true)
 // The note -> exercise move end to end at the layout level: the helper names

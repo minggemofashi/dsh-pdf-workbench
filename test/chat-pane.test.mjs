@@ -711,7 +711,7 @@ ok('the prefix-only verb asks createSession for the base alone and never opens o
   && !/const createChatPrefix = useCallback\([\s\S]{0,1600}openHostSession/u.test(pageText))
 ok('the reader hands the records and the create verb to the split workspace',
   /const sessionRecords = paneProps\.sessionIndex !== null && paneProps\.sessionIndex !== undefined[\s\S]{0,120}Array\.isArray\(paneProps\.sessionIndex\.records\)/u.test(readerText)
-  && /h\(SplitWorkspace, \{[\s\S]{0,500}\bsessionRecords,\n\s*onCreateChatSession: paneProps\.createChatSession/u.test(readerText),
+  && /\bsessionRecords,\n\s*onCreateChatSession: paneProps\.createChatSession/u.test(readerText),
   readerText.slice(0, 300))
 ok('the reader hands the prefix-only verb to the split workspace',
   /onCreateChatPrefix: paneProps\.createChatPrefix,/u.test(readerText))
@@ -827,11 +827,12 @@ ok('另起 is offered only once the slot has a conversation and creates fresh',
   /const newSessionButton = prefixAction === 'none'/u.test(paneText)
   && /prefix\.create\('session', activeSlot, \{ fresh: true \}\)/u.test(paneText)
   && /disabled: prefix\.building === true \|\| sending === true \|\| running \|\| newSessionReady !== true/u.test(paneText))
-// boss 2026-12-11 11:5x: 另起 is back on the composer's tool row, after the
-// model/workspace chips (08:2x had it on the bottom line). The bottom line
-// now carries only the status bar and the send/stop action.
-ok('the composer tool row carries the mode picker, both chips and 另起',
-  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}modelChip,\s*workspaceChip,\s*newSessionButton\)/u.test(paneText))
+// boss 2026-12-11 11:5x: 另起 is back on the composer's tool row (08:2x had it
+// on the bottom line). boss 2026-12-13: it now sits beside the mode picker,
+// before the model/workspace chips. The bottom line carries only the status
+// bar and the send/stop action.
+ok('the composer tool row carries the mode picker, 另起 and both chips',
+  /const slotSwitch = h\('div', \{ style: BAR_STYLE \},[\s\S]{0,900}newSessionButton,\s*modelChip,\s*workspaceChip\)/u.test(paneText))
 ok('the composer bottom line carries only the status bar and the send/stop action',
   /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
   && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText))

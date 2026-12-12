@@ -1,18 +1,21 @@
 /**
  * The chapter-notes panel (N2c): the reader-bar entry, the running task's
- * status, the throttled live HTML preview and the Host log.
+ * status, the throttled live HTML preview and the run's 「使用总结」.
  *
  * It is a small absolute layer inside the reader pane rather than a third modal
  * system: the button opens it under the top bar, it keeps the `--pdf-*` tokens
  * (inline styles, because the stylesheet is not this feature's to change), and
  * it closes on Escape or its own ×. The head and the footer are fixed bands;
- * only the middle scrolls, so the log toggle never leaves the screen (boss
- * 2026-12-11 16:1x).
+ * only the middle scrolls. The footer holds the notebook actions (整理本章笔记 /
+ * 重建 / 删除笔记) and, while a job runs, 停止生成笔记; the old 查看日志 toggle
+ * and 生成本章笔记 button are gone (2026-12-13): generation's only entry is the
+ * reader top bar, and the support log is shown as the model's usage summary.
  *
  * All Host shapes live in `./task.js`; this file only renders state and decides
  * when to refresh the preview.
  * @module dsh-pdf-workbench/client/features/notes/panel
  */
+import { errorText, request } from '../../shared/api.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
@@ -21,16 +24,18 @@ import {
   cancelNoteTask,
   forgetNoteTask,
   listNoteTask,
-  noteLogText,
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
+  noteSourceGateKey,
+  noteSourceGateOpen,
   noteTaskElapsed,
   noteTaskError,
   noteTaskNextDelay,
   noteTaskStatus,
   postNotePreview,
   startNoteTask,
+  useNoteSourceGate,
 } from './task.js'
 import { startNoteTaskFor } from './task-store.js'
 
@@ -95,22 +100,38 @@ import { startNoteTaskFor } from './task-store.js'
       color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
     }
 
-    /** The read-only Host log, truncated by `noteLogText`. */
-    const LOG_STYLE = {
-      margin: 0,
-      // The log window below owns the scrolling and the height cap, so the
-      // text itself is one uninterrupted block.
-      overflow: 'visible',
+    /** The read-only 「使用总结」 block: the model's paragraph and its title. */
+    const SUMMARY_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '4px',
+      flex: '0 1 auto',
+      minHeight: 0,
+      maxHeight: '240px',
+      overflowY: 'auto',
       padding: '8px 12px',
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: '12px',
-      lineHeight: '1.5',
-      whiteSpace: 'pre-wrap',
-      wordBreak: 'break-word',
-      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
-      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
       border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
       borderRadius: '6px',
+      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
+    }
+
+    /** The block's one label; the paragraph below it is the model's text. */
+    const SUMMARY_TITLE_STYLE = {
+      margin: 0,
+      fontSize: '12px',
+      fontWeight: 600,
+      lineHeight: '1.5',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+    }
+
+    /** The 3–6 sentences, kept as one paragraph (the Host joins the lines). */
+    const SUMMARY_TEXT_STYLE = {
+      margin: 0,
+      fontSize: '12px',
+      lineHeight: '1.6',
+      whiteSpace: 'pre-wrap',
+      wordBreak: 'break-word',
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
     }
 
     /**
@@ -128,25 +149,15 @@ import { startNoteTaskFor } from './task-store.js'
     }
 
     /**
-     * The log window opens between the body and the footer (boss 2026-12-11
-     * 16:1x): the toggle stays in the footer, and the log scrolls in its own
-     * box, so neither a long log nor a long preview can push it out of reach.
+     * The footer is the panel's one always-visible action row. It wraps because
+     * a failed 整理/删除 prints its reason as a full-width line under the three
+     * buttons instead of squeezing them.
      */
-    const LOG_REGION_STYLE = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '4px',
-      flex: '0 1 auto',
-      minHeight: 0,
-      maxHeight: '240px',
-      overflowY: 'auto',
-    }
-
-    /** The footer is the panel's one always-visible action row. */
     const FOOTER_STYLE = {
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'flex-end',
+      flexWrap: 'wrap',
       gap: '8px',
       flex: '0 0 auto',
       paddingTop: '8px',
@@ -255,6 +266,90 @@ import { startNoteTaskFor } from './task-store.js'
       }, stopping ? format('notesTaskStopping') : format('notesTaskStop'))
     }
 
+    /** One notebook action is a small read-merge-write; 20 s is plenty. */
+    const NOTEBOOK_ACTION_TIMEOUT_MS = 20000
+
+    /** How often a finished task is re-read while its usage summary is written. */
+    const NOTE_USAGE_RETRY_MS = 1500
+
+    /** Each retry covers the Host's 20 s summary call; the rest is slack. */
+    const NOTE_USAGE_RETRIES = 20
+
+    /**
+     * 整理本章笔记 / 重建 / 删除笔记 — the notebook footer's three actions.
+     *
+     * 整理 and 删除 are the Host's existing chapter-level notebook verbs
+     * (`organize` groups and de-duplicates each card's blocks; `reset-guide`
+     * clears every 导读 block and retires the 导读 branch). 重建 is the
+     * existing generation entry again — the same `kind: 'generate'` task path,
+     * never a new route — and the container owns what starting it means.
+     * @param {{ bookId: string, code: string, live?: boolean, canRebuild?: boolean, onRebuild?: Function, onChanged?: Function }} props - the chapter, whether a job owns it, whether 重建 may run, and the two callbacks.
+     * @returns {import('react').ReactElement[]} the buttons, plus one reason line on failure.
+     */
+    function NoteNotebookActions(props) {
+      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+      const code = typeof props.code === 'string' ? props.code : ''
+      const live = props.live === true
+      const canRebuild = props.canRebuild === true && !live
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+
+      const run = action => {
+        if (busy !== '' || live) return
+        setBusy(action)
+        setError('')
+        Promise.resolve()
+          .then(() => request('POST', 'notebook', { action, book: bookId, code }, NOTEBOOK_ACTION_TIMEOUT_MS))
+          .then(payload => {
+            setBusy('')
+            if (typeof props.onChanged === 'function') props.onChanged(payload)
+          }, reason => {
+            setBusy('')
+            setError(errorText(reason))
+          })
+      }
+      const rebuild = () => {
+        if (busy !== '' || !canRebuild) return
+        setError('')
+        if (typeof props.onRebuild === 'function') props.onRebuild()
+      }
+
+      const nodes = [
+        h(KitButton, {
+          key: 'organize',
+          type: 'button',
+          className: 'md-btn md-btn-small md-note-organize',
+          disabled: busy !== '' || live,
+          onClick: () => run('organize'),
+        }, format('noteOrganize')),
+        h(KitButton, {
+          key: 'rebuild',
+          type: 'button',
+          className: 'md-btn md-btn-small md-note-rebuild',
+          disabled: busy !== '' || !canRebuild,
+          onClick: rebuild,
+        }, format('noteRebuild')),
+        h(KitButton, {
+          key: 'delete',
+          type: 'button',
+          className: 'md-btn md-btn-small md-btn-ghost md-note-delete',
+          // The footer's "删除" is the chapter's notes, not the chapter: say so
+          // on hover, from the two existing keys (no new copy).
+          title: `${format('noteViewTitle')} · ${format('insightsDelete')}`,
+          disabled: busy !== '' || live,
+          onClick: () => run('reset-guide'),
+        }, format('insightsDelete')),
+      ]
+      if (error !== '') {
+        nodes.push(h('p', {
+          key: 'error',
+          role: 'alert',
+          style: { ...DANGER_STYLE, flexBasis: '100%', textAlign: 'right' },
+        }, error))
+      }
+      return nodes
+    }
+
     /**
      * The running panel. Mounting it starts (or joins) the chapter's task;
      * unmounting stops its poll and preview timers. The task itself keeps going
@@ -274,8 +369,7 @@ import { startNoteTaskFor } from './task-store.js'
       const [error, setError] = useState(null)
       const [clock, setClock] = useState(0)
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
-      const [logOpen, setLogOpen] = useState(false)
-      const [log, setLog] = useState({ text: '', truncated: false, busy: false, failed: false })
+      const [summary, setSummary] = useState({ text: '', state: 'idle' })
       // The preview's own clock: first request, last request, last cards key,
       // measured bytes and the one-way pause flag.
       const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
@@ -314,8 +408,7 @@ import { startNoteTaskFor } from './task-store.js'
         setError(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        setLogOpen(false)
-        setLog({ text: '', truncated: false, busy: false, failed: false })
+        setSummary({ text: '', state: 'idle' })
 
         const poll = async () => {
           if (cancelled || id === '') return
@@ -412,24 +505,45 @@ import { startNoteTaskFor } from './task-store.js'
         })
       }, [task, bookId, code, attempt, clock])
 
-      // The log is read on open and refreshed when the task's state changes, so
-      // a log opened while waiting does not stay stale once the task finishes.
-      useEffect(() => {
-        if (!logOpen || taskId === '') return undefined
-        let cancelled = false
-        setLog(previous => ({ ...previous, busy: true, failed: false }))
-        listNoteTask(taskId, { log: true }).then(full => {
-          if (cancelled || !mounted.current) return
-          const cut = noteLogText(full !== null && full !== undefined && typeof full === 'object' ? full.log : '')
-          setLog({ text: cut.text, truncated: cut.truncated, busy: false, failed: false })
-        }, () => {
-          if (cancelled || !mounted.current) return
-          setLog(previous => ({ ...previous, busy: false, failed: true }))
-        })
-        return () => { cancelled = true }
-      }, [logOpen, taskId, noteTaskStatus(task)])
-
       const state = noteTaskStatus(task)
+
+      // 「使用总结」: the log's additive `summary` field, read once the task has
+      // ended. The Host writes the log after it asks the model for the summary
+      // (up to 20 s), so a missing log is retried for a bounded window; an old
+      // or summary-less log settles as 「本次没有总结」 at once.
+      useEffect(() => {
+        if (taskId === '' || (state !== 'done' && state !== 'failed')) return undefined
+        let cancelled = false
+        let timer = null
+        let tries = 0
+        const read = () => {
+          listNoteTask(taskId, { log: true }).then(full => {
+            if (cancelled || !mounted.current) return
+            const log = full !== null && full !== undefined && typeof full === 'object' ? full.log : null
+            if (log === null || log === undefined) {
+              if (tries < NOTE_USAGE_RETRIES) {
+                tries += 1
+                timer = setTimeout(read, NOTE_USAGE_RETRY_MS)
+              } else {
+                setSummary({ text: '', state: 'empty' })
+              }
+              return
+            }
+            const text = typeof log === 'object' && typeof log.summary === 'string' ? log.summary.trim() : ''
+            setSummary({ text, state: text === '' ? 'empty' : 'ready' })
+          }, () => {
+            if (cancelled || !mounted.current) return
+            setSummary({ text: '', state: 'failed' })
+          })
+        }
+        setSummary({ text: '', state: 'loading' })
+        read()
+        return () => {
+          cancelled = true
+          if (timer !== null) clearTimeout(timer)
+        }
+      }, [taskId, state])
+
       // The stop request and its failure. The button owns 「正在停止…」; a
       // `not-running` refusal only means the job ended between two polls, so
       // the panel leaves it and forgets the adapter's job instead of shouting.
@@ -462,18 +576,15 @@ import { startNoteTaskFor } from './task-store.js'
         setError(null)
         setStarting(true)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
+        setSummary({ text: '', state: 'idle' })
         setAttempt(value => value + 1)
       }
 
-      const logNodes = () => {
-        if (log.busy) return [h('p', { key: 'log-busy', style: META_STYLE }, format('noteLogLoading'))]
-        if (log.failed) return [h('p', { key: 'log-failed', style: DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
-        if (log.text === '') return [h('p', { key: 'log-empty', style: META_STYLE }, format('noteLogEmpty'))]
-        const nodes = [h('pre', { key: 'log-text', style: LOG_STYLE }, log.text)]
-        if (log.truncated) {
-          nodes.push(h('p', { key: 'log-cut', style: META_STYLE }, format('noteLogTruncated', { n: log.text.length })))
-        }
-        return nodes
+      const summaryNodes = () => {
+        if (summary.state === 'loading') return [h('p', { key: 'summary-busy', style: META_STYLE }, format('noteLogLoading'))]
+        if (summary.state === 'failed') return [h('p', { key: 'summary-failed', style: DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
+        if (summary.text === '') return [h('p', { key: 'summary-empty', style: SUMMARY_TEXT_STYLE }, format('noteUsageEmpty'))]
+        return [h('p', { key: 'summary-text', style: SUMMARY_TEXT_STYLE }, summary.text)]
       }
 
       return h('section', {
@@ -528,27 +639,27 @@ import { startNoteTaskFor } from './task-store.js'
             ? h('p', { style: META_STYLE, role: 'status', 'data-note-preview': 'paused' }, pauseText(preview.reason))
             : null
         ),
-        logOpen
-          ? h('div', {
-            className: 'md-note-task-log',
-            style: LOG_REGION_STYLE,
-            'data-note-log': 'open',
-          }, ...logNodes())
-          : null,
+        summary.state === 'idle'
+          ? null
+          : h('div', {
+            className: 'md-note-task-summary',
+            style: SUMMARY_STYLE,
+            'data-note-summary': summary.state,
+          },
+            h('p', { style: SUMMARY_TITLE_STYLE }, format('noteUsageSummary')),
+            ...summaryNodes()
+          ),
         h('div', { className: 'md-settings-actions md-note-task-footer', style: FOOTER_STYLE },
           canStop
             ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed })
             : null,
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small md-btn-ghost',
-            disabled: taskId === '',
-            'aria-expanded': logOpen ? 'true' : 'false',
-            onClick: () => setLogOpen(value => !value),
-          }, logOpen ? format('noteLogHide') : format('noteLog')),
-          h(KitButton, {
-            type: 'button', className: 'md-btn md-btn-small',
-            onClick: close,
-          }, format('close'))
+          h(NoteNotebookActions, {
+            bookId,
+            code,
+            live: starting || canStop,
+            canRebuild: !starting && !canStop,
+            onRebuild: retry,
+          })
         )
       )
     }
@@ -567,9 +678,14 @@ import { startNoteTaskFor } from './task-store.js'
      * tab strip still opens the N2c panel, whose controlled state (`open` +
      * `onToggle`, or its own) is unchanged.
      *
-     * The button is not disabled when the chapter has no source: the Host's 409
-     * says which prerequisite is missing, and a dead button would hide why.
-     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, onClose?: Function, zone?: boolean, onOpen?: Function }} props - the open chapter and the optional controlled/tab state.
+     * The entry is pressable only while the Host would accept the job: the
+     * chapter needs a ready shared prefix and, on a scan, a finished OCR
+     * sidecar. `useNoteSourceGate` reads that from the chat pane's existing
+     * `GET chapter-prefix` (read-only, no tokens), the button's `title` reuses
+     * the 409 copy that already explains which piece is missing, and a read
+     * that fails fails open — the Host's 409 is still the backstop, so a broken
+     * status route can never leave the entry dead.
+     * @param {{ bookId: string, code: string, open?: boolean, onToggle?: Function, onClose?: Function, zone?: boolean, onOpen?: Function, sourceGate?: string }} props - the open chapter, the optional controlled/tab state and an already-known gate (tests).
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteTaskButton(props) {
@@ -580,6 +696,21 @@ import { startNoteTaskFor } from './task-store.js'
       const [startError, setStartError] = useState(null)
       const [status, setStatus] = useState('idle')
       const open = controlled ? props.open === true : selfOpen
+      const liveGate = useNoteSourceGate(props.bookId, props.code)
+      // A caller that already read the status may hand the gate down; the app
+      // does not (the hook above is the only reader).
+      const gate = typeof props.sourceGate === 'string' && props.sourceGate !== '' ? props.sourceGate : liveGate
+      const gateKey = noteSourceGateKey(gate)
+      const gateReason = gateKey === '' ? '' : format(gateKey)
+      const gateOpen = noteSourceGateOpen(gate)
+      const gateTitle = gateReason === '' ? format('noteGenerateHint') : gateReason
+      // A blocked button still has to explain itself on hover, and browsers do
+      // not always show a disabled control's own tooltip, so the wrapper that
+      // holds the button carries the same sentence.
+      const gateWrapperTitle = gateReason === '' ? undefined : gateReason
+      // `loading` is not a reason to disable: it would flash disabled→enabled
+      // on every open, and the Host answers a too-early press with its 409.
+      const gateBusy = gate === 'loading' ? 'true' : undefined
 
       // The store is the tab's hand-over, not a second UI state: writing the
       // pending record before the POST resolves is what makes the tab show the
@@ -621,15 +752,19 @@ import { startNoteTaskFor } from './task-store.js'
       if (openTab !== null) {
         return h('span', {
           className: 'md-note-task-entry md-note-task-entry-tab',
+          title: gateWrapperTitle,
           style: { display: 'inline-flex', alignItems: 'center', gap: '6px', position: 'relative' },
         },
           h(KitButton, {
             type: 'button',
             className: 'md-btn md-btn-small md-note-task-open',
-            title: format('noteGenerateHint'),
+            title: gateTitle,
             'aria-label': format('noteGenerate'),
+            'aria-busy': gateBusy,
             'data-note-task-tab': 'true',
             'data-note-task-start': status,
+            'data-note-source': gate,
+            disabled: !gateOpen,
             onClick: toggle,
           }, format('noteGenerate')),
           startError === null
@@ -659,14 +794,19 @@ import { startNoteTaskFor } from './task-store.js'
         )
       }
 
-      return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center' }, title: gateWrapperTitle },
         h(KitButton, {
           type: 'button',
           className: 'md-btn md-btn-small md-note-task-open',
-          title: format('noteGenerateHint'),
+          title: gateTitle,
           'aria-label': format('noteGenerate'),
+          'aria-busy': gateBusy,
+          'data-note-source': gate,
           'aria-haspopup': 'dialog',
           'aria-expanded': open ? 'true' : 'false',
+          // An open panel keeps its toggle pressable: this button is also the
+          // way back out, and closing must not need a prerequisite.
+          disabled: !gateOpen && !open,
           onClick: toggle,
         }, format('noteGenerate')),
         open
@@ -682,6 +822,7 @@ import { startNoteTaskFor } from './task-store.js'
     }
 
 export {
+  NoteNotebookActions,
   NotePreviewFrame,
   NoteTaskButton,
   NoteTaskPanel,

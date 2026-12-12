@@ -284,7 +284,9 @@ ok('the reader chip jumps with the reader origin', reader.includes("origin: 'rea
 ok('the reader chip waits for the PDF page count',
   reader.includes("enabled: reader.name === '' && reader.phase === 'ready'"))
 ok('the reader chip uses the page box writer',
-  reader.includes('onJump: row => props.onPage(row.page)'))
+  reader.includes('onJump: row => {')
+  && reader.includes('props.onAddress(row)')
+  && reader.includes('props.onPage(row.page)'))
 ok('the right column / split pane mounts one address chip', side.includes('h(AddressChip, {'))
 ok('the side chip jumps with the side origin', side.includes("origin: 'side'"))
 ok('the right column writes the chapter page through setChapterPage',

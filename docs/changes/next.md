@@ -3693,6 +3693,53 @@
 - 风险：角色可改 `html-render.js` 与契约文案，需与 UI writer 分工（文档已写明不可改 UI 组件/theme）。
 - 回退：删除文档即可。
 
+## T-20261213-05 · 地址 → 原文 PDF 页：点条目直接跳原文
+
+- 用户可感知：在笔记/习题 HTML 里点定理、节或 `#addr-…` 链接，在地址菜单里选条目，现在会打开/点亮本章原文 PDF 并跳到该地址的页；分栏优先已开 PDF 的那一栏，没有就在发送页所在栏开一个；100% 单栏从笔记页切回 PDF。冷缓存先显示「正在定位原文页码…」再跳，热缓存立即跳；地址在别的已开章节会打开那一章，解析不到会给可见提示并 `console.warn`，不再静默无动作。
+- 入口：`src/client/features/reader/address.js`（`readCachedChapterSource`、`addressIdOf`、`addressPageOf`、`findAddressPages`、`addressMissingText`、`ADDRESS_LOCATING`；proof/step 归到所属定理、figure/table 直读页）；`src/client/features/workspace/split.js`（`chapterPdfTabOf`/`addressTargetPane` 纯函数；`openAddress` 先解析后走 `openTab` + `pageJump`；旧 note/习题对照只作解析失败的回退）；`src/client/features/reader/side.js`（`pane.pageJump` 经现有 `goPage` 消耗）；`src/client/features/reader/reader.js` + `src/client/app/panes/reader.js`（地址菜单与笔记卡都走 `openAtPage` / `openNoteAddress`，单栏先 `chapterOpenActions` 点亮 reader tab）。
+- 原因：上一片已查明 `split.js:1103 openAddress` 只有 note↔html/notebook 对照，链路里 0 次 `goPage`，对面是 PDF 时静默 no-op；要让「点定理条目跳到原文 PDF 对应页」成立。
+- 契约：不改地址语义/锚点 id/存储 schema/路由/locale 键；不新增第三份页状态（`pageJump` 只是一次性请求信号，页仍记在 split 的 `pages` ref / 单栏 reader 状态）；分栏页仍由 `goPage` 写，单栏仍由 `openReader` 写。
+- 验证（仓库根目录）：`address` 78、`address-jump` **40/40**、`workspace-split` 247、`workspace-layout` 120、`panes-render`、`client-modules` 9、`workspace-pane-chapters` 66、`html-tab` 59、`side-jump` 14、`reader-note` 16、`hook-bindings` 33 全 0；`node --check` 5 个改动源文件 + 新测试 0；`arch-snapshot` 零 diff（`122/2/1481/1481/50/101`，四个 notes key 由并发 writer 写入 snapshot）。
+- 风险 / 未覆盖：**未真机**（沙箱无浏览器）；跨章只搜「消息自带的章」和已经开在分栏里的章，地址若属于未打开的另一章仍只会提示、不会全库扫描；分析不到的地址会先退回 N6b-3 对照页再提示（提示可见，但不是纯 no-op）；分栏跳页依赖 `pane.pageJump` 非零，首次把已挂载 pane 跳到当前页也要求一次新点击；`client.js` 未重建（并发 writer 多，留给 lead 统一 build）。
+- 回退：单 commit `git revert`（含 `client.js` 重建后生效）。
+- **CHANGELOG 草稿**：点笔记/习题里的定理、节或地址链接，会直接打开原文 PDF 的那一页；分栏优先用已打开的 PDF 栏，冷启动先显示定位提示，找不到地址会明确提示而不是没反应。
+
+## T-20261213-06 · 笔记面板：删冗余按钮、整理/重建/删除、使用总结、英文标签
+
+- 用户可感知：笔记面板底部不再有「查看日志」「生成本章笔记」，改成 **整理本章笔记 / 重建 / 删除笔记**（生成入口只在阅读器顶栏）；原日志窗口改成「**使用总结**」（模型写的 3–6 句：用了哪些结构、哪些地址没对上、下次建议，没有则「本次没有总结」）；英文书的笔记 TOC/卡片标题用英文（Theorem/Lemma/Corollary/…）。
+- 入口：`src/client/features/notes/panel.js`、`view.js`（底部三按钮、summary 区域）；`src/host/note-task.js`（`noteUsageSummary`：20s、preset-free、只喂元数据统计的独立短会话；成功写 note-log `summary`，失败写 `summaryError` 不影响生成）；`src/host/note-projection.js`（`noteDocumentLang` + `localizeIndexTitles`，0.15 阈值同客户端）；`src/client/shared/locale.js` +4 键（`noteUsageSummary` / `noteUsageEmpty` / `noteOrganize` / `noteRebuild`，zh/en **1477 → 1481**）。
+- 原因：boss「底部两个按钮完全是冗余」「日志内容就是生成会话，没意义，应当让模型发一段使用总结，备给调音师」「英文书的定义索引放英文」。
+- 契约：无新路由；note-log **additive** `summary`/`summaryError`；arch 已 `--write`：`122/2/1481/1481/50/101`。
+- 验证：`note-task` 131、`note-task-client` 175、`note-live-tab` 120、`note-projection` 140、`note-view` 93、`notebook-tab` 89、`routes-notes` 50 全 0；离线复现（`.dsh-scratch/notes-usage-repro.mjs`）成功/失败两条路径均符合预期；全套 **130/130**。
+- 风险：每次生成多一次 ≤20s 短调用；旧日志显示「本次没有总结」；Host/客户端各一份 0.15 语言阈值（规则相同，未来可能漂移）；删除无二次确认。
+- 回退：单 commit `git revert`（含 snapshot）。
+
+## T-20261213-07 · 聊天 composer：另起位置、32px、灰底与焦点
+
+- 用户可感知：composer 工具行顺序改为 `[选择模式][＋另起][model][工作区]`；select 与 chip 统一 32px 高、间距 8px；输入框与发送按钮有 4% 文字色灰底（浅色主题下不再纯白），聚焦只把 1px 边换成 accent（不再「变黑」）；输入框不再显示长提示句（完整说明只在 tooltip/aria-label）。
+- 入口：`src/client/features/chat/pane.js`（顺序、`md-chat-mode-select`、placeholder 置空）；`src/client/app/theme.js`（`.md-chat-pane .md-chat-chip`/`button.md-chat-mode-select` 32px、textarea/send 灰底与 focus 规则）。
+- 原因：boss 截图——另起不在答疑旁、chip 与 select 不等高、选中后黑边很丑、提示字太长。
+- 契约：无路由/存储/locale 变化。
+- 验证：`chat-pane` 311、`chat-chrome` 60、`chat-guard` 32、`chat-message` 68、`theme-scope` 10 全 0；全套 **130/130**。
+- 风险：窄 pane 整行仍按既有 `flexWrap` 换行（未强制单行）；focus 只有 1px 变色，键盘可见性弱于 2px outline。
+- 回退：单 commit `git revert`。
+
+## T-20261213-08 · 无前缀/OCR 时禁用「生成本章笔记」
+
+- 用户可感知：本章没有共享前缀或缺 OCR 时，「生成本章笔记」置灰，悬停说明原因；补齐后自动恢复可点（无需刷新）。读失败/空章节等异常一律 **fail-open**（保持可点，由 Host 报错兜底）。
+- 入口：`src/client/features/notes/task.js`（`noteSourceGate` 状态机：loading/ready/no-prefix/no-ocr + 1.5s/8s 静默重读）；`panel.js`（`NoteTaskButton` 的 disabled 与 title）；复用 `features/chat/prefix.js` 的 `readChapterPrefix`（无新路由）。
+- 原因：boss「没有 OCR 和建立前缀时不应该允许建立本章笔记，因为建立笔记是在导读会话的基础上，也走前缀」。
+- 契约：无路由/存储键变化；只复用既有 `GET /pdfdesk/chat-prefix`。
+- 验证：`note-task-client` 174（+22）、`note-live-tab` 120、`reader-presence` 17、`client-modules` 9 全 0；全套 **130/130**。
+- 风险：门关着时的轮询（1.5s/8s）在同一章多入口同开时会被并发合并；右栏面板已打开时不置灰（该按钮同时是关闭出口）。
+- 回退：单 commit `git revert`。
+
+## T-20261213-09 · 拆卷 e2e 复跑验收（旧债）
+
+- 结论：`.dsh-scratch/e2e-split-2026-12-12/e2e_split.py` **PASS 64 / XFAIL 0 / FAIL 0**（11.9s，exit 0）；脚本列出的 4 个历史缺陷正是 `c6e4e69` 已修的 4 项（整本同名崩溃、`--pending` 误判分卷、二次拆章虚报、`--json` 非纯 JSON）。
+- 范围：临时库/脚本均在仓库外，未改仓库代码。
+- 结论口径：拆卷 e2e 从「未验收」改为「已验收（64/64）」；真库仍无合订本，未做整库 9 本复跑。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

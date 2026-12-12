@@ -456,7 +456,9 @@ ok('the split opens the notebook in the pane opposite its notes row',
   && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)'), true)
 ok('a pane tab draws the notebook stage and not the viewer',
   /: tab\.kind === 'notebook'\s*\n\s*\? h\(NoteViewStage, \{[\s\S]{0,260}fill: true,/u.test(splitText)
-  && /import \{ NoteViewStage \} from '\.\.\/notes\/view\.js'/u.test(splitText), true)
+  // 2026-12-13: the pane also warms the notebook page before a card click asks
+  // for it (`fetchNoteHtml`), so the same import carries the stage and the read.
+  && /import \{ NoteViewStage, fetchNoteHtml \} from '\.\.\/notes\/view\.js'/u.test(splitText), true)
 ok('the pane menu row opens the notebook in this same pane',
   /onNotebook: \(\) => props\.onOpenNotebook\(props\.index\)/u.test(splitText)
   && /format\('noteGroup'\)/u.test(splitText), true)
@@ -474,7 +476,8 @@ ok('the tab entry only renders the panel without an opener',
   /openTab === null && open\s*\n\s*\? h\(NoteViewPanel/u.test(viewText), true)
 ok('the stage asks for one projection at a time',
   /fetchNoteHtml\(bookId, code, view\)/u.test(viewText)
-  && /\[bookId, code, view, active, mode\]/u.test(viewText), true)
+  // 2026-12-13: 整理/删除 bump `notebookRevision`, so that projection is re-read.
+  && /\[bookId, code, view, active, mode, notebookRevision\]/u.test(viewText), true)
 ok('the notebook keeps the existing note-html route',
   /fetchNoteHtml\(bookId, code, view\)/u.test(viewText) && noteHtmlPath('book', 'c04', 'polished') === 'note-html?book=book&code=c04&view=polished',
   noteHtmlPath('book', 'c04', 'polished'))
@@ -503,8 +506,9 @@ ok('the pane notebook stage carries the bridge verb',
   splitText.slice(splitText.indexOf("tab.kind === 'notebook'"), splitText.indexOf("tab.kind === 'notebook'") + 400))
 ok('the note stage hands the click up with the pane index',
   /const noteAddress = useCallback\(\(address, kind, bookId, code\) => \{[\s\S]{0,200}props\.onOpenAddress\(props\.index, address, kind, bookId, code\)/u.test(splitText), true)
-ok('the 100% notebook stage keeps the no-op bridge verb',
-  /onOpenAddress: ignoreNoteAddress/u.test(paneText) && /const ignoreNoteAddress = \(\) => \{\}/u.test(paneText), true)
+ok('the 100% notebook stage gets the PDF-page resolver',
+  /onOpenAddress: openNoteAddress/u.test(paneText)
+  && /const openNoteAddress = useCallback\(\(address, kind, bookId, code\) =>/u.test(paneText), true)
 ok('the bridge does not take over the notebook entry',
   splitText.includes('onNotebook: () => props.onOpenNotebook(props.index)')
   && splitText.includes('onOpenNotebook: () => props.onOpenNotebook(props.index === 0 ? 1 : 0)')

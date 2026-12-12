@@ -25,8 +25,9 @@
 import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
-import { NoteViewStage } from '../notes/view.js'
+import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
 import { counterpartHtmlTab, isBridgeAddress, readOpenAddress, registerAddressFrame, requestFrameFocus } from './address-bridge.js'
+import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
 import { artifactHtmlUrl } from '../../shared/api.js'
@@ -34,8 +35,10 @@ import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import {
   LAYOUT_SINGLE,
+  chapterLayout,
   clampRatio,
   dispatchWorkspace,
+  getWorkspace,
   layoutKey,
   layoutTabId,
   layoutTabOfDocument,
@@ -54,6 +57,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 
     /** Panel width under which the split falls back to the single layout (plan §1.2). */
     const SPLIT_MIN_WIDTH = 900
+
+    /**
+     * How long an exercise page waits before the notebook page behind its clicks
+     * is read in the background. The page on screen owns the Host's render loop
+     * first; this only has to finish before the user clicks a card, and the
+     * memory cache makes the read one-per-chapter anyway.
+     */
+    const NOTE_WARMUP_DELAY_MS = 1200
 
     /**
      * Whether the reader area is too narrow for two panes. Below the contract's
@@ -95,6 +106,90 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       if (!(span > 0)) return clampRatio(startRatio)
       const moved = (Number(currentX) - Number(startX)) / span
       return clampRatio(Number(startRatio) + moved)
+    }
+
+    /**
+     * Whether either pane of one chapter holds the notebook tab (B1). The note
+     * page is only ever drawn in the pane that has it lit, but the tab itself
+     * stays in the record, so this answers "this chapter has notes on screen
+     * somewhere" without asking the Host.
+     * @param {object|null|undefined} chapter - the chapter layout record.
+     * @returns {boolean} true when a pane's strip has a notebook tab.
+     */
+    function chapterHasNotebook(chapter) {
+      if (chapter === null || chapter === undefined || typeof chapter !== 'object') return false
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      for (const pane of panes) {
+        if (pane === null || typeof pane !== 'object' || !Array.isArray(pane.tabs)) continue
+        for (const tab of pane.tabs) {
+          if (tab !== null && typeof tab === 'object' && tab.kind === 'notebook') return true
+        }
+      }
+      return false
+    }
+
+    /**
+     * The first tab of one chapter's original PDF among a chapter's panes.
+     *
+     * A `reader` tab without an owner belongs to the workspace chapter (the
+     * `base`); one with an owner belongs to that other chapter (P3 W2). Only
+     * the original counts: a translated file, a produced PDF or the notebook
+     * is not the page an address names.
+     * @param {object|null|undefined} chapter - the chapter layout record.
+     * @param {{ bookId: string, code: string }} target - the chapter to find.
+     * @param {{ bookId: string, code: string }} base - the workspace's chapter.
+     * @returns {{ pane: number, index: number, tab: object } | null} the tab, or null.
+     */
+    function chapterPdfTabOf(chapter, target, base) {
+      if (chapter === null || chapter === undefined || typeof chapter !== 'object') return null
+      if (target === null || typeof target !== 'object' || base === null || typeof base !== 'object') return null
+      const targetBook = typeof target.bookId === 'string' ? target.bookId : ''
+      const targetCode = typeof target.code === 'string' ? target.code : ''
+      if (targetBook === '' || targetCode === '') return null
+      const baseBook = typeof base.bookId === 'string' ? base.bookId : ''
+      const baseCode = typeof base.code === 'string' ? base.code : ''
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      for (let pane = 0; pane < panes.length; pane += 1) {
+        const record = panes[pane]
+        if (record === null || typeof record !== 'object' || !Array.isArray(record.tabs)) continue
+        for (let index = 0; index < record.tabs.length; index += 1) {
+          const tab = record.tabs[index]
+          if (tab === null || typeof tab !== 'object' || tab.kind !== 'reader') continue
+          const owner = tabChapterOf(tab)
+          const bookId = owner === null ? baseBook : owner.bookId
+          const code = owner === null ? baseCode : owner.code
+          if (bookId !== targetBook || code !== targetCode) continue
+          return { pane, index, tab }
+        }
+      }
+      return null
+    }
+
+    /**
+     * The pane an address's original PDF belongs in.
+     *
+     * Prefer the sender itself when it already holds that PDF (the pane the
+     * click came from), then the other pane, then the sender for a new tab.
+     * That is the split rule: never conjure a third pane, and never replace a
+     * PDF that is already open somewhere with a second copy.
+     * @param {object|null|undefined} chapter - the chapter layout record.
+     * @param {number} fromPane - the pane whose note/exercise page sent the click.
+     * @param {{ bookId: string, code: string }} target - the chapter the address belongs to.
+     * @param {{ bookId: string, code: string }} base - the workspace's chapter.
+     * @returns {number} pane 0 or 1.
+     */
+    function addressTargetPane(chapter, fromPane, target, base) {
+      const sender = fromPane === 1 ? 1 : 0
+      const panes = chapter !== null && chapter !== undefined && typeof chapter === 'object'
+        && Array.isArray(chapter.panes) ? chapter.panes : []
+      const senderRecord = panes[sender]
+      if (senderRecord !== undefined && senderRecord !== null && typeof senderRecord === 'object') {
+        const senderHit = chapterPdfTabOf({ ...chapter, panes: [senderRecord] }, target, base)
+        if (senderHit !== null) return sender
+      }
+      const found = chapterPdfTabOf(chapter, target, base)
+      if (found === null) return sender
+      return found.pane === 1 ? 1 : 0
     }
 
     /**
@@ -538,6 +633,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      *   bookChapters?: Array<object>, onOpenAddress?: Function,
+     *   pageJump?: { index: number, page: number, nonce: number, tabId: string } | null,
+     *   onPageJumpConsumed?: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -550,11 +647,22 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const pane = props.chapter.panes[props.index]
       const focused = props.chapter.focus === props.index
       const tab = pane.tabs[pane.active]
+      // One transient request, not a second page truth: the workspace sets it
+      // after it has already remembered the page for this tab, and the viewer
+      // consumes it through its own `goPage`. `0` means "nothing pending".
+      const pageJump = props.pageJump !== null && props.pageJump !== undefined
+        && props.pageJump.index === props.index
+        && tab !== undefined
+        && props.pageJump.tabId === layoutTabId(tab) ? props.pageJump : null
       // A pane already showing the chat keeps the `＋` menu free of the chat row:
       // starting it here would only re-light the tab that is already open.
       const chatActive = tab !== undefined && tab.kind === 'chat'
       // The same holds for the notebook (B1): it is a tab of this pane too.
       const notebookActive = tab !== undefined && tab.kind === 'notebook'
+      // Whether this chapter keeps the notebook open at all (either pane): the
+      // exercise page's clicks can only light a tab that exists, so this is the
+      // gate for reading that page before a click asks for it.
+      const notebookOpen = chapterHasNotebook(props.chapter)
       // P3 W2: a `reader` tab may belong to another chapter of the book. Its
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
@@ -629,6 +737,29 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
       }, [props.index, props.bookId, props.code, props.onOpenAddress])
+
+      // N6b-3 follow-up (2026-12-13, boss: 超链跳转像卡住): an exercise page's
+      // own click lights this chapter's notebook in the other half, and that
+      // stage can only appear after the Host has projected and rendered the
+      // whole notebook (0.5–2.8 MB, 0.1–0.3 s) and the frame has parsed it.
+      // While the exercise page is the one on screen, read that page in the
+      // background, so the click finds it in the memory cache and the frame has
+      // only its own parse left. Only when the chapter already keeps a notebook
+      // tab: a chapter whose notes were never opened asks the Host for nothing.
+      // The delay is deliberate: the page being read must win the Host's one
+      // render loop first. The cache de-duplicates (one read per `book|code|view`).
+      useEffect(() => {
+        if (typeof window === 'undefined') return undefined
+        if (tab === undefined || tab === null || tab.kind !== 'html') return undefined
+        if (!notebookOpen) return undefined
+        const bookId = props.bookId
+        const code = props.code
+        const timer = window.setTimeout(() => {
+          void fetchNoteHtml(bookId, code, 'full').catch(() => {})
+        }, NOTE_WARMUP_DELAY_MS)
+        return () => window.clearTimeout(timer)
+      }, [tab, notebookOpen, props.bookId, props.code])
+
       const menu = h(PaneAddMenu, {
         products: props.products,
         chapters: props.chapters,
@@ -797,6 +928,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   name: tab.kind === 'note' ? tab.name : '',
                   variant: tab.kind === 'translated' ? 'translated' : '',
                   page: props.pageOf(props.index, tab),
+                  // A pending jump from the address link/menu. The viewer's
+                  // `goPage` is the only writer; the nonce makes two jumps to
+                  // the same page distinguishable.
+                  pageJump: pageJump === null ? 0 : pageJump.nonce,
+                  pageJumpPage: pageJump === null ? 0 : pageJump.page,
+                  onPageJumpConsumed: pageJump === null || typeof props.onPageJumpConsumed !== 'function'
+                    ? null
+                    : () => props.onPageJumpConsumed(pageJump.nonce),
                   focus: focused,
                   onPage: page => props.onPageChange(props.index, tab, page),
                 },
@@ -827,7 +966,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   onCreateChatPrefix: Function, aiCatalog: object|null, sessionModel: object|null,
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
-     *   bookChapters?: Array<object>,
+     *   bookChapters?: Array<object>, onNotice?: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -895,6 +1034,18 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const pages = useRef(new Map())
       const drag = useRef(null)
       const [addPane, setAddPane] = useState(-1)
+      // The last address jump asked for one pane. It is a one-shot signal that
+      // wakes the viewer's existing `goPage`; the page itself stays in `pages`.
+      const [pageJump, setPageJump] = useState({ index: -1, page: 0, nonce: 0, tabId: '' })
+      const pageJumpNonce = useRef(0)
+      // A cold source read must not overtake the click that replaced it, nor
+      // land in a workspace that has since switched chapters.
+      const addressRequest = useRef(0)
+      const chapterNow = useRef({ bookId: props.bookId, code: props.code })
+      chapterNow.current = { bookId: props.bookId, code: props.code }
+      const notice = useCallback(text => {
+        if (typeof props.onNotice === 'function') props.onNotice(text)
+      }, [props.onNotice])
       // P3 W2: `开始聊天` names the chapter the conversation starts on; the chat
       // pane consumes the request (W3). `nonce` makes two identical requests
       // distinguishable, and the ref keeps it monotonic.
@@ -950,6 +1101,70 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         if (!Number.isFinite(value) || value < 1) return
         pages.current.set(`${index}|${layoutTabId(tab)}`, value)
       }, [])
+
+      /**
+       * Move one pane's PDF to a page: remember it for the tab (the pane's own
+       * page memory, unchanged) and wake that viewer with a fresh nonce. The
+       * viewer does the actual scroll through its existing `goPage`.
+       * @param {number} index - the pane.
+       * @param {object} tab - the tab the page belongs to.
+       * @param {number} page - the chapter page.
+       * @returns {void}
+       */
+      const jumpPane = useCallback((index, tab, page) => {
+        const wanted = Math.round(Number(page))
+        if (!Number.isFinite(wanted) || wanted < 1) return
+        rememberPage(index, tab, wanted)
+        pageJumpNonce.current += 1
+        setPageJump({ index, page: wanted, nonce: pageJumpNonce.current, tabId: layoutTabId(tab) })
+      }, [rememberPage])
+
+      /**
+       * The viewer says it has consumed one page-jump token. Clearing the token
+       * is what keeps a later mount of the same pane (a tab switch, a reopened
+       * PDF) from replaying an old page move.
+       * @param {number} nonce - the token the viewer consumed.
+       * @returns {void}
+       */
+      const clearPageJump = useCallback(nonce => {
+        setPageJump(current => (current.nonce === nonce
+          ? { index: -1, page: 0, nonce: 0, tabId: '' }
+          : current))
+      }, [])
+
+      /**
+       * Make one chapter's original PDF the lit tab and go to a page.
+       *
+       * The target pane comes from the live layout record, not from a render
+       * captured before a cold source read: the user may have changed tabs
+       * while the request was in flight. `openTab` is the store's one verb for
+       * "light an existing tab or append it"; it also focuses the pane. The
+       * page then travels through `jumpPane`, so no second page state exists.
+       * @param {string} bookId - the chapter's book.
+       * @param {string} code - the chapter code.
+       * @param {string} title - the chapter title for a foreign tab.
+       * @param {number} page - the chapter page.
+       * @param {number} fromPane - the pane the click came from.
+       * @param {number} [requestId] - the address request that owns this move.
+       * @returns {boolean} true when the move was dispatched.
+       */
+      const openPdfAt = useCallback((bookId, code, title, page, fromPane, requestId) => {
+        if (typeof bookId !== 'string' || bookId === '') return false
+        if (typeof code !== 'string' || code === '') return false
+        const wanted = Math.round(Number(page))
+        if (!Number.isFinite(wanted) || wanted < 1) return false
+        if (requestId !== undefined && requestId !== addressRequest.current) return false
+        const live = chapterLayout(getWorkspace(), key)
+        const target = { bookId, code }
+        const base = { bookId: props.bookId, code: props.code }
+        const targetPane = addressTargetPane(live, fromPane, target, base)
+        const tab = bookId === props.bookId && code === props.code
+          ? { kind: 'reader' }
+          : { kind: 'reader', bookId, code, title: typeof title === 'string' && title !== '' ? title : code }
+        dispatchWorkspace({ type: 'openTab', chapter: key, pane: targetPane, tab })
+        jumpPane(targetPane, tab, wanted)
+        return true
+      }, [key, props.bookId, props.code, jumpPane])
 
       const focus = useCallback(index => {
         dispatchWorkspace({ type: 'focusPane', chapter: key, pane: index })
@@ -1027,17 +1242,23 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       }, [chapter, key])
 
       /**
-       * N6b-3: a bridged page asked for its counterpart.
+       * A bridged address, or an address-menu row, asked for its original PDF
+       * page.
        *
-       * v1 answers only within this chapter (the workspace shows one), and it
-       * never opens a second request: a note card must find an exercise tab
-       * already in the other half, and an exercise section lights this
-       * chapter's notebook in the other half. A missing counterpart is a no-op
-       * — no split is conjured from the 100% column, no tab is created.
+       * The source is the only truth for "which page is this address": a menu
+       * row already carries its page, while a clicked link sends only the P4
+       * address. The warm cache answers synchronously; a cold read shows one
+       * line before it awaits, so a click never looks dead. A hit lights the
+       * chapter's original `reader` tab (the sender if it already has one,
+       * otherwise the other pane, else the sender) and hands the page to the
+       * viewer's existing `goPage` through `pageJump`.
        *
-       * The layout action and the focus message are two halves of one move: the
-       * action may remount the frame, so the focus request is remembered until
-       * that frame's `onLoad` registers and delivers it.
+       * This chapter is tried first. A page from another chapter (the bridge
+       * reports its own chapter) opens that chapter's PDF through the same
+       * `openTab` path; a miss looks at the other chapters already open in the
+       * panes. Only then does the old counterpart move run, and that fallback
+       * is still announced: an address must never fail silently.
+       *
        * @param {number} pane - the pane whose page sent the click.
        * @param {string} address - the P4 address.
        * @param {string} kind - the page kind that sent it (`note` or `html`).
@@ -1047,28 +1268,134 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
        */
       const openAddress = useCallback((pane, address, kind, bookId, code) => {
         if (!isBridgeAddress(address)) return
-        // v1: only this chapter's documents are counterparts. An `html` tab
-        // carries no owner (S2b), so another chapter's note page would have
-        // been answered by this chapter's exercise anyway.
-        if (bookId !== props.bookId || code !== props.code) return
-        const other = pane === 1 ? 0 : 1
-        if (kind === 'note') {
-          const target = counterpartHtmlTab(chapter, pane)
-          if (target === null) return
-          // The store's `openTab` is the one action that both lights an
-          // existing tab and moves the focus to its pane; it is a no-op when
-          // that tab is already lit and focused, and it never adds a new
-          // request: the tab and its file name come from the layout record.
-          dispatchWorkspace({ type: 'openTab', chapter: key, pane: target.pane, tab: { kind: 'html', name: target.name } })
-          requestFrameFocus('html', props.bookId, props.code, address)
+        addressRequest.current += 1
+        const requestId = addressRequest.current
+        const requestBook = props.bookId
+        const requestCode = props.code
+        const stillHere = () => chapterNow.current.bookId === requestBook && chapterNow.current.code === requestCode
+        const fromPane = pane === 1 ? 1 : 0
+        const base = { bookId: props.bookId, code: props.code, title: props.title }
+        const liveChapter = () => chapterLayout(getWorkspace(), key)
+        // The old note ↔ exercise / notebook counterpart. It is no longer the
+        // first answer (the original page is), but an address with no source
+        // page still has this useful move and gets the failure line with it.
+        const fallback = () => {
+          if (kind === 'note') {
+            const target = counterpartHtmlTab(liveChapter(), fromPane)
+            if (target === null) return false
+            dispatchWorkspace({ type: 'openTab', chapter: key, pane: target.pane, tab: { kind: 'html', name: target.name } })
+            requestFrameFocus('html', props.bookId, props.code, address)
+            return true
+          }
+          if (kind !== 'html') return false
+          const other = fromPane === 1 ? 0 : 1
+          for (const action of notebookOpenActions(liveChapter(), key, other)) dispatchWorkspace(action)
+          requestFrameFocus('note', props.bookId, props.code, address)
+          return true
+        }
+        const fail = detail => {
+          if (requestId !== addressRequest.current) return
+          if (!stillHere()) return
+          const counterpart = fallback()
+          notice(addressMissingText(address))
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:address] ${address}: ${detail}${counterpart ? ' (counterpart opened)' : ''}`)
+          }
+        }
+        const chapterRowOf = targetCode => {
+          const rows = Array.isArray(props.chapters) ? props.chapters : []
+          return rows.find(item => item !== null && typeof item === 'object' && String(item.code) === String(targetCode))
+        }
+        const messageBook = typeof bookId === 'string' && bookId !== '' ? bookId : props.bookId
+        const messageCode = typeof code === 'string' && code !== '' ? code : props.code
+        // The page belongs to another chapter: resolve that chapter's source
+        // and open its PDF. A tab of the same chapter may already be open.
+        if (messageBook !== props.bookId || messageCode !== props.code) {
+          if (messageBook !== props.bookId) {
+            fail('another book is not reachable from this workspace')
+            return
+          }
+          const row = chapterRowOf(messageCode)
+          if (row === undefined) {
+            fail('unknown chapter')
+            return
+          }
+          const hasFile = (typeof row.file === 'string' && row.file !== '')
+            || (typeof row.pdfPath === 'string' && row.pdfPath !== '')
+          if (!hasFile) {
+            fail('chapter has no PDF')
+            return
+          }
+          const apply = source => {
+            if (requestId !== addressRequest.current) return
+            if (!stillHere()) return
+            const page = addressPageOf(source, address)
+            if (page === 0) {
+              fail('address is not in that chapter source')
+              return
+            }
+            const title = typeof row.title === 'string' && row.title !== '' ? row.title : messageCode
+            openPdfAt(messageBook, messageCode, title, page, fromPane, requestId)
+          }
+          const cached = readCachedChapterSource(messageBook, messageCode)
+          if (cached !== null) {
+            apply(cached)
+            return
+          }
+          notice(ADDRESS_LOCATING)
+          void readChapterSource(messageBook, messageCode).then(apply).catch(() => fail('source read failed'))
           return
         }
-        if (kind !== 'html') return
-        // The notebook is one per chapter; this moves a copy out of the pane
-        // that asked and lights it (with the focus) in the other half.
-        for (const action of notebookOpenActions(chapter, key, other)) dispatchWorkspace(action)
-        requestFrameFocus('note', props.bookId, props.code, address)
-      }, [chapter, key, props.bookId, props.code])
+        const afterSource = source => {
+          if (requestId !== addressRequest.current) return
+          if (!stillHere()) return
+          const page = addressPageOf(source, address)
+          if (page > 0) {
+            openPdfAt(props.bookId, props.code, props.title, page, fromPane, requestId)
+            return
+          }
+          // A note may cite a chapter that is already open in the other pane.
+          // Only those are searched: they are cheap (their source is often
+          // warm) and they can be opened with the existing `openTab` path.
+          const candidates = openChapterOptions(liveChapter(), base)
+            .filter(item => item.bookId === props.bookId && item.code !== props.code)
+          if (candidates.length === 0) {
+            fail('address is not in this chapter source')
+            return
+          }
+          const scan = async () => {
+            const entries = []
+            let locating = false
+            for (const item of candidates) {
+              let itemSource = readCachedChapterSource(item.bookId, item.code)
+              if (itemSource === null) {
+                if (!locating) {
+                  notice(ADDRESS_LOCATING)
+                  locating = true
+                }
+                itemSource = await readChapterSource(item.bookId, item.code)
+                if (requestId !== addressRequest.current || !stillHere()) return
+              }
+              entries.push({ bookId: item.bookId, code: item.code, title: item.title, source: itemSource })
+            }
+            const hits = findAddressPages(entries, address)
+            if (requestId !== addressRequest.current || !stillHere()) return
+            if (hits.length === 1) {
+              openPdfAt(hits[0].bookId, hits[0].code, hits[0].title, hits[0].page, fromPane, requestId)
+              return
+            }
+            fail(hits.length > 1 ? 'address is ambiguous across open chapters' : 'address is not in any open chapter')
+          }
+          void scan()
+        }
+        const cached = readCachedChapterSource(props.bookId, props.code)
+        if (cached !== null) {
+          afterSource(cached)
+          return
+        }
+        notice(ADDRESS_LOCATING)
+        void readChapterSource(props.bookId, props.code).then(afterSource).catch(() => fail('source read failed'))
+      }, [key, props.bookId, props.code, props.title, props.chapters, openPdfAt, notice])
 
       // Ask the Host once whether this chapter has a translation, so the `＋`
       // menu can offer the translated variant (or say it does not exist yet).
@@ -1205,6 +1532,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onChooseWorkspace,
             bookChapters: props.bookChapters,
             addOpen: addPane === 0,
+            pageJump,
+            onPageJumpConsumed: clearPageJump,
             pageOf,
             onPageChange: rememberPage,
             onFocus: focus,
@@ -1258,6 +1587,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             onChooseWorkspace,
             bookChapters: props.bookChapters,
             addOpen: addPane === 1,
+            pageJump,
+            onPageJumpConsumed: clearPageJump,
             pageOf,
             onPageChange: rememberPage,
             onFocus: focus,
@@ -1280,10 +1611,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 export {
   SPLIT_DIVIDER_PX,
   SPLIT_MIN_WIDTH,
+  NOTE_WARMUP_DELAY_MS,
   useTooNarrow,
   ratioFromDrag,
   productPdfs,
   chatProducts,
+  chapterHasNotebook,
+  chapterPdfTabOf,
+  addressTargetPane,
   paneStartPage,
   exitTargetOf,
   chatChapterOf,

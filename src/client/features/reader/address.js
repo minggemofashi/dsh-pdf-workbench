@@ -21,6 +21,13 @@ import { setChapterPage } from './state.js'
     /** Successful source reads kept per browser session; failures are not cached. */
     const SOURCE_CACHE_LIMIT = 32
 
+    /**
+     * What the reader says while a cold chapter-source read is in flight. It is
+     * a plain string, not a locale key: the source route is shared with the
+     * menu, and this line only has to keep a click from looking dead.
+     */
+    const ADDRESS_LOCATING = '正在定位原文页码…'
+
     /** `book|code` → source record. Never persisted: the Host owns the record. */
     const sourceCache = new Map()
 
@@ -138,6 +145,23 @@ import { setChapterPage } from './state.js'
     }
 
     /**
+     * One chapter's source when it is already in the memory cache.
+     *
+     * A caller that can answer immediately must not flash a "locating" line;
+     * this peek is what tells the two paths apart. It never starts a request.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {object | null} the cached source record, or null.
+     */
+    function readCachedChapterSource(bookId, code) {
+      const book = typeof bookId === 'string' ? bookId : ''
+      const chapter = typeof code === 'string' ? code : ''
+      if (book === '' || chapter === '') return null
+      const cached = sourceCache.get(`${book}|${chapter}`)
+      return cached === undefined ? null : cached
+    }
+
+    /**
      * Drop the in-memory source cache (tests, or a caller that knows the text
      * just changed).
      * @returns {void}
@@ -187,6 +211,144 @@ import { setChapterPage } from './state.js'
         || (left.type === right.type ? 0 : left.type === 'section' ? -1 : 1)
         || left.order - right.order)
       return rows
+    }
+
+    /**
+     * The P4 address inside a link target or a plain id: `#addr-thm-thm-1.2`
+     * and `thm-thm-1.2` name the same entry. A bare `addr-…` is left alone:
+     * only a hash proves the prefix is the anchor marker.
+     * @param {unknown} value - an address or an in-page link target.
+     * @returns {string} the address, '' for anything unusable.
+     */
+    function addressIdOf(value) {
+      const text = textOf(value)
+      if (text === '') return ''
+      if (!text.startsWith('#')) return text
+      const target = text.slice(1)
+      return target.startsWith('addr-') ? target.slice(5) : target
+    }
+
+    /**
+     * The chapter page one address names, or 0 when this chapter does not
+     * contain it.
+     *
+     * Sections and theorems are the menu's rows, so those are read from
+     * `sourceMenuRows` first (that is also what keeps the menu and a clicked
+     * link on the same page). A proof or proof step is not a menu row; it
+     * points at the theorem it belongs to, falling back to its own page when
+     * the theorem has none. Figures and tables are resolved too because a note
+     * may cite one even though the jump menu does not list it.
+     * @param {object | null} source - a chapter's source record.
+     * @param {unknown} address - a P4 address (a `#addr-…` target also works).
+     * @returns {number} the 1-based chapter page, or 0.
+     */
+    function addressPageOf(source, address) {
+      const wanted = addressIdOf(address)
+      if (wanted === '') return 0
+      const record = source !== null && typeof source === 'object' ? source : {}
+      const row = sourceMenuRows(record).find(item => item.id === wanted)
+      if (row !== undefined) return row.page
+      const theorems = Array.isArray(record.theorems) ? record.theorems : []
+      const theoremPage = id => {
+        if (typeof id !== 'string' || id === '') return 0
+        const theorem = theorems.find(item => item !== null && typeof item === 'object' && item.id === id)
+        return theorem === undefined ? 0 : pageOf(theorem.page)
+      }
+      const proofs = Array.isArray(record.proofs) ? record.proofs : []
+      const firstStepPage = proof => {
+        const steps = Array.isArray(proof.steps) ? proof.steps : []
+        for (const step of steps) {
+          const page = pageOf(step !== null && typeof step === 'object' ? step.page : 0)
+          if (page > 0) return page
+        }
+        return 0
+      }
+      const proofPage = id => {
+        const proof = proofs.find(item => item !== null && typeof item === 'object' && item.id === id)
+        if (proof === undefined) return 0
+        return theoremPage(proof.theoremId) || pageOf(proof.page) || firstStepPage(proof)
+      }
+      const stepPage = id => {
+        for (const item of proofs) {
+          if (item === null || typeof item !== 'object') continue
+          const steps = Array.isArray(item.steps) ? item.steps : []
+          for (const step of steps) {
+            if (step === null || typeof step !== 'object') continue
+            const n = Math.trunc(Number(step.n))
+            if (!Number.isFinite(n) || n <= 0) continue
+            const base = typeof item.theoremId === 'string' && item.theoremId !== '' ? item.theoremId : item.id
+            if (typeof base !== 'string' || base === '') continue
+            if (`step-${base}-${n}` !== id) continue
+            return pageOf(step.page) || theoremPage(item.theoremId) || pageOf(item.page)
+          }
+        }
+        return 0
+      }
+      const exact = proofPage(wanted) || stepPage(wanted)
+      if (exact > 0) return exact
+      // The Host's validator repairs a proof/step address that lost the inner
+      // `thm-` segment (`proof-1.2` → `proof-thm-1.2`, whose real theorem id is
+      // `thm-thm-1.2`); the jump does the same, once, and only when the
+      // repaired id is actually in this source.
+      const proofAlias = /^proof-(.+)$/u.exec(wanted)
+      if (proofAlias !== null) {
+        const page = proofPage(`proof-thm-${proofAlias[1]}`)
+        if (page > 0) return page
+      }
+      const stepAlias = /^step-(.+)$/u.exec(wanted)
+      if (stepAlias !== null) {
+        const page = stepPage(`step-thm-${stepAlias[1]}`)
+        if (page > 0) return page
+      }
+      for (const family of ['figures', 'tables']) {
+        const items = Array.isArray(record[family]) ? record[family] : []
+        const found = items.find(item => item !== null && typeof item === 'object' && item.id === wanted)
+        if (found !== undefined) return pageOf(found.page)
+      }
+      return 0
+    }
+
+    /**
+     * Every chapter among the loaded sources that contains one address.
+     *
+     * The caller resolves a click against the chapter it came from first; a
+     * miss may still be a citation of another open chapter. Returning all hits
+     * (never the first one) keeps an ambiguous address from silently opening
+     * the wrong chapter.
+     * @param {Array<{ bookId: string, code: string, title?: string, source: object | null }>} entries - loaded sources.
+     * @param {unknown} address - a P4 address.
+     * @returns {Array<{ bookId: string, code: string, page: number, title: string }>} matches, one per chapter.
+     */
+    function findAddressPages(entries, address) {
+      const found = []
+      const seen = new Set()
+      const list = Array.isArray(entries) ? entries : []
+      for (const entry of list) {
+        if (entry === null || typeof entry !== 'object') continue
+        const bookId = textOf(entry.bookId)
+        const code = textOf(entry.code)
+        if (bookId === '' || code === '') continue
+        const key = `${bookId}|${code}`
+        if (seen.has(key)) continue
+        const page = addressPageOf(entry.source, address)
+        if (page === 0) continue
+        seen.add(key)
+        found.push({ bookId, code, page, title: textOf(entry.title) })
+      }
+      return found
+    }
+
+    /**
+     * The one visible line a failed lookup leaves. It is deliberately an
+     * inline string instead of a new locale key: the address menu's copy is
+     * frozen, and the sentence has to name what failed here.
+     * @param {unknown} address - the address that had no page.
+     * @returns {string} the notice text.
+     */
+    function addressMissingText(address) {
+      const value = addressIdOf(address)
+      if (value === '') return '没有找到这个地址对应的原文页码'
+      return `没有找到这个地址对应的原文页码：${value.slice(0, 80)}`
     }
 
     /**
@@ -459,9 +621,15 @@ import { setChapterPage } from './state.js'
     }
 
 export {
+  ADDRESS_LOCATING,
   readChapterSource,
+  readCachedChapterSource,
   clearChapterSourceCache,
   sourceMenuRows,
+  addressIdOf,
+  addressPageOf,
+  findAddressPages,
+  addressMissingText,
   addressAtPage,
   addressLabel,
   bookPageOf,

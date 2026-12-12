@@ -2914,25 +2914,26 @@ import {
         }, annotIcon(PLUS_ICON, 13), h('span', { className: 'md-chat-chip-value' }, format('chatNewSession')))
         : null
 
-      // boss 2026-12-11 11:5x: 另起 is back on the composer's tool row, after
-      // the model/workspace chips, so the create verbs sit with the picks that
-      // shape the new conversation. It still asks for `fresh` and still needs
-      // an existing conversation of the active slot (`prefixAction === 'none'`).
-      // The mode picker lives in that tool row (rendered below, above the
-      // textarea), not between the header and the messages. One KitSelect
-      // replaces the old four-button switch; `data-slot` on the root still
-      // names the active conversation.
+      // boss 2026-12-13: 另起 sits beside the mode picker again — the create
+      // verb is the next choice after which mode the conversation belongs to,
+      // while the model/workspace chips follow as the two optional picks. It
+      // still asks for `fresh` and still needs an existing conversation of the
+      // active slot (`prefixAction === 'none'`). The mode picker lives in that
+      // tool row (rendered below, above the textarea), not between the header
+      // and the messages. One KitSelect replaces the old four-button switch;
+      // `data-slot` on the root still names the active conversation.
       const slotSwitch = h('div', { style: BAR_STYLE },
         h('span', { style: MUTED_STYLE }, format('chatChooseMode')),
         h(KitSelect, {
           value: activeSlot,
           label: format('chatChooseMode'),
           options: CHAT_SLOTS.map(item => ({ value: item.mode, label: format(item.labelKey) })),
+          className: 'md-chat-mode-select',
           onChange: value => setSlot(chatSlotOf(value)),
         }),
+        newSessionButton,
         modelChip,
-        workspaceChip,
-        newSessionButton)
+        workspaceChip)
 
       // boss 2026-12-11 08:2x: the status line moved off the header and onto the
       // composer's bottom line. The send/stop slot is unchanged; it now shares
@@ -2953,7 +2954,7 @@ import {
             }, format('chatStop'))
             : h('button', {
               type: 'button',
-              className: 'md-btn md-btn-small',
+              className: 'md-btn md-btn-small md-chat-send',
               disabled: face === null || draft.trim() === '',
               onClick: () => { void sendDraft() },
             }, format('chatSend'))
@@ -2964,7 +2965,11 @@ import {
           className: 'md-settings-input',
           value: draft,
           rows: 2,
-          placeholder: format('chatInputHint'),
+          // boss 2026-12-13: the hint sentence was noise in a narrow pane; the
+          // box shows the caret alone. The full instruction stays in the
+          // tooltip and the accessible name (no locale change).
+          placeholder: '',
+          title: format('chatInputHint'),
           'aria-label': format('chatInputHint'),
           style: INPUT_STYLE,
           onChange: event => {
