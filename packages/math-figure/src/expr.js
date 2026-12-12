@@ -81,6 +81,7 @@ function tokenize(source, variables) {
     }
     if (/[A-Za-z]/u.test(character)) {
       const match = /^[A-Za-z]+/u.exec(source.slice(index))
+      if (match === null) throw new ExpressionError(`“${source.slice(index)}” 不是合法名称`)
       tokens.push({ kind: 'name', value: match[0].toLowerCase() })
       index += match[0].length
       continue

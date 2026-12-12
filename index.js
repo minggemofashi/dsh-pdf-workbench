@@ -97,6 +97,15 @@ export function apply(ctx, rawConfig) {
   // reporting entirely (a closed side preview, a dead window) — it is not the
   // "ten quiet minutes mean you left" rule it used to be.
   const READING_TTL_MS = 120_000
+  /**
+   * One reading report mirrored for companion plugins.
+   * @typedef {object} ReadingMirror
+   * @property {{ id: string, title: string } | null} book - the open book, or null.
+   * @property {{ code: string, title: string } | null} chapter - the open chapter, or null.
+   * @property {number} page - 1-based page.
+   * @property {number} at - when the report was mirrored, epoch ms.
+   */
+  /** @type {{ value: ReadingMirror | null, at: number }} */
   const readingState = { value: null, at: 0 }
   /**
    * Mirror one stored state into the companion view.
@@ -135,12 +144,14 @@ export function apply(ctx, rawConfig) {
     const value = Math.round(Number(page))
     if (!Number.isFinite(value) || value < 1) return
     const previous = readingState.value
-    const sameBook = previous !== null && previous.book !== null && previous.book.id === book
-    const sameChapter = previous !== null && previous.chapter !== null && previous.chapter.code === code
+    const previousBook = previous === null ? null : previous.book
+    const previousChapter = previous === null ? null : previous.chapter
+    const sameBook = previousBook !== null && previousBook.id === book
+    const sameChapter = previousChapter !== null && previousChapter.code === code
     const at = Date.now()
     readingState.value = {
-      book: { id: book, title: sameBook ? previous.book.title : book },
-      chapter: { code, title: sameChapter ? previous.chapter.title : code },
+      book: { id: book, title: sameBook ? previousBook.title : book },
+      chapter: { code, title: sameChapter ? previousChapter.title : code },
       page: value,
       at,
     }
@@ -148,7 +159,7 @@ export function apply(ctx, rawConfig) {
   }
   void readState(config.statePath).then(mirrorReading).catch(() => {})
   ctx.provide('pdfdesk', {
-    /** @returns {{ book: object, chapter: object, page: number, at: number } | null} the last reading report. */
+    /** @returns {ReadingMirror | null} the last reading report. */
     reading() {
       if (readingState.value === null) return null
       if (Date.now() - readingState.at > READING_TTL_MS) return null

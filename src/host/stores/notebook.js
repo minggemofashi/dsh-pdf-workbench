@@ -787,7 +787,7 @@ export function upsertCard(notebook, input, now) {
   if (!isAddress(address)) return notebook
   const index = locateCard(notebook, address)
   const existing = index < 0 ? null : cardsOf(notebook)[index]
-  const kind = KINDS.has(input.kind) ? input.kind : (existing === null ? '' : existing.kind)
+  const kind = typeof input.kind === 'string' && KINDS.has(input.kind) ? input.kind : (existing === null ? '' : existing.kind)
   if (kind === '') return notebook
   const at = nowOf(now)
   const cards = cardsOf(notebook)
@@ -1024,7 +1024,7 @@ export function duePruned(notebook, now) {
       const dueAt = isRecord(card.review) ? stampOf(card.review.dueAt) : 0
       return dueAt > 0 && dueAt <= at
     })
-    .sort((left, right) => left.review.dueAt - right.review.dueAt || (left.id < right.id ? -1 : 1))
+    .sort((left, right) => (left.review.dueAt ?? 0) - (right.review.dueAt ?? 0) || (left.id < right.id ? -1 : 1))
 }
 
 /**
@@ -1042,5 +1042,5 @@ export function dueCards(notebook, now) {
       const dueAt = isRecord(card.review) ? stampOf(card.review.dueAt) : 0
       return dueAt > 0 && dueAt <= at
     })
-    .sort((left, right) => left.review.dueAt - right.review.dueAt || (left.id < right.id ? -1 : 1))
+    .sort((left, right) => (left.review.dueAt ?? 0) - (right.review.dueAt ?? 0) || (left.id < right.id ? -1 : 1))
 }

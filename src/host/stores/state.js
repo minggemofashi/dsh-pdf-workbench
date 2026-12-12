@@ -78,7 +78,7 @@ const MODES = new Set(['single', 'continuous'])
 
 /**
  * Keep the reader's last position if it is usable.
- * @param {StoredReader} value - stored reader state.
+ * @param {StoredReader | undefined} value - stored reader state.
  * @returns {Reader | null} the reading position.
  */
 function sanitizeReader(value) {

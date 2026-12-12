@@ -595,8 +595,9 @@ export function adaptDirectoryFiles(book, code, files) {
     const stem = productStem(name)
     let record = products[stem]
     if (record === undefined) {
-      record = toProductRecord({ book, code, stem })
-      if (record === null) continue
+      const made = toProductRecord({ book, code, stem })
+      if (made === null) continue
+      record = made
       products[stem] = record
     }
     if (record.files.length < MAX_FILES && !record.files.some(file => file.name === name)) {

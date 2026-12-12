@@ -104,7 +104,7 @@ export function questionsFile(libraryDir, book, code) {
 /**
  * Clamp one rect into the page. A hand-edited file or a stale layout must not
  * put a mark outside the page.
- * @param {StoredRect} value - candidate rect.
+ * @param {StoredRect | undefined} value - candidate rect.
  * @returns {Rect | null} the rect, or null.
  */
 function sanitizeRect(value) {

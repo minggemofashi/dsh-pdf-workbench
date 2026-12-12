@@ -189,7 +189,7 @@ const FAMILY = /^[a-z-]{1,20}$/
  * @property {unknown} [size] - kept with the file; always this build's A4.
  * @property {StoredView} [view] - the canvas viewport.
  * @property {unknown} [elements] - the marks.
- * @property {StoredPlacement} [placement] - the PDF page pin, or null.
+ * @property {StoredPlacement | null} [placement] - the PDF page pin, or null.
  */
 
 /**

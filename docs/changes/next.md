@@ -3293,6 +3293,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-93 · T2-3：stores/domain/index/packages 32 条 strictNullChecks 清零
+
+- 用户可感知：无（JSDoc + 不可达守卫；`analyzeGroups`/`moveShelf` 不在 client bundle 里，`client.js` 仅 stamp 变化）。
+- 入口：`index.js`（`ReadingMirror` typedef、`previousBook`/`previousChapter` 局部，8 条）、`stores/notebook.js`（`kind` 先 `typeof`、`dueAt ?? 0`，8）、`stores/source.js`（sanitizer 形参 `| undefined`、`filter(x => x !== null)`，7）、`domain/shelf-tree.js`（219 行 `next === undefined` 守卫、`moveShelf` 返回 `Shelf | null`，3）、`stores/products.js`（`made` 局部，1）、`stores/questions.js` / `state.js`（形参 `| undefined`，各 1）、`stores/blanks.js`（`StoredBlank.placement` 放宽 `StoredPlacement | null`，1）、`packages/math-figure/src/expr.js`（字母分支 `match` 判空，2）。
+- 原因：T2 第 3 片；`index.js` 的 9 条里 557 已由 T2-0 修，本片剩 8。
+- 契约：无路由/文案/存储 schema/写入字节变化；`blanks` 只放宽 typedef 以匹配现有 JSON 写出的 `null`（未改写入）；`shelf-tree` 的 `next === undefined` 在现有数据上不可达（dangling 分支先 break）；`math-figure` 的 `match` 判空是同一正则的不可达分支。
+- 验证：`node --check` 9/9；T1 tsc **0**；T2 本片 9 文件 **0**（全仓 103→**71**）；`client.js` 重建 **2,179,659 B**（仅 stamp；`analyzeGroups`/`moveShelf` 被 tree-shake）；`client-build` 16/16；`stores`/`notebook`/`notebook-prune`/`products`/`chapter-source`/`shelf-tree`/`shelf-membership`/`shelf-actions`/`figure-plot`/`figure-types` 全绿；arch 零 diff、`check-routes` 32/36、`shelf-tree` 68；全套 **121/121**（34.5 s）。
+- 风险：`Shelf` 返回类型放宽后无生产调用方（仅 test 读 `.shelf`）；`ReadingMirror` 收窄为具体结构（`book`/`chapter` 可 null）；`blanks` 的 `null` 仅为注释，读侧 `placementOf(unknown)` 不变。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。

@@ -216,7 +216,7 @@ export function analyzeGroups(value) {
       }
       level += 1
       if (cursor === 'hidden') break
-      if (next.parent === undefined) break
+      if (next === undefined || next.parent === undefined) break
       cursor = next.parent
     }
     if (closed) {
@@ -526,7 +526,7 @@ export function canMoveShelf(groups, shelfId, parent) {
  * @param {object} groups - a shelf document.
  * @param {string} shelfId - the shelf being moved.
  * @param {string | null} parent - the new parent (null for the root, `'hidden'` for the hidden collection).
- * @returns {{ groups: ShelfDocument, shelf: Shelf } | null} the next document, or null when the move is refused.
+ * @returns {{ groups: ShelfDocument, shelf: Shelf | null } | null} the next document, or null when the move is refused.
  */
 export function moveShelf(groups, shelfId, parent) {
   const verdict = canMoveShelf(groups, shelfId, parent)

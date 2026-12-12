@@ -363,7 +363,7 @@ function sanitizePlaceholder(value) {
 
 /**
  * The stored PDF identity, or null.
- * @param {StoredPdf} value - stored value.
+ * @param {StoredPdf | undefined} value - stored value.
  * @returns {PdfIdentity | null} the identity.
  */
 function sanitizePdf(value) {
@@ -377,7 +377,7 @@ function sanitizePdf(value) {
 
 /**
  * The stored quality block, keeping only the five agreed fields.
- * @param {StoredQuality} value - stored value.
+ * @param {StoredQuality | undefined} value - stored value.
  * @returns {Quality} the block.
  */
 function sanitizeQuality(value) {
@@ -423,11 +423,11 @@ function sanitizeRecord(record, book, code) {
     provider: record.provider === 'ocr' ? 'ocr' : 'text',
     pdf: sanitizePdf(record.pdf),
     quality: sanitizeQuality(record.quality),
-    sections: list('sections').map(sanitizeSection).filter(Boolean),
-    theorems: list('theorems').map(sanitizeTheorem).filter(Boolean),
-    proofs: list('proofs').map(sanitizeProof).filter(Boolean),
-    figures: list('figures').map(sanitizePlaceholder).filter(Boolean),
-    tables: list('tables').map(sanitizePlaceholder).filter(Boolean),
+    sections: list('sections').map(sanitizeSection).filter(section => section !== null),
+    theorems: list('theorems').map(sanitizeTheorem).filter(theorem => theorem !== null),
+    proofs: list('proofs').map(sanitizeProof).filter(proof => proof !== null),
+    figures: list('figures').map(sanitizePlaceholder).filter(placeholder => placeholder !== null),
+    tables: list('tables').map(sanitizePlaceholder).filter(placeholder => placeholder !== null),
     updatedAt: stampOf(record.updatedAt),
   }
 }
