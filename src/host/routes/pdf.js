@@ -17,6 +17,7 @@ import { fail, isSameOrigin, readJson, sendBytes, sendJson, sendNotModified } fr
 import { MAX_PDF_BYTES, artifactPdfPath, chapterPdfPath } from '../pdf-source.js'
 import { fileEtag, matchesEtag, sendPdfFile } from '../pdf-stream.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -49,14 +50,15 @@ export function createPdfRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request)
+          body = bodyRecord(await readJson(request))
         } catch (error) {
           fail(response, 400, 'bad-json', String(error && error.message ? error.message : error))
           return
         }
-        const payload = body !== null && typeof body === 'object' ? body : {}
+        const payload = body
         const match = resolveChapter(
           await catalog(),
           String(payload.book ?? ''),

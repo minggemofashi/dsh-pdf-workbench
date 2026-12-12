@@ -16,6 +16,7 @@ import { addAttachment, attachmentsDir, listAttachments, MAX_ATTACHMENT_BYTES, r
 import { fail, isSameOrigin, readJson, sendBytes, sendJson } from '../http.js'
 import { convertPptToPdf, isPptPath, pdfNameForPpt } from '../ppt.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -81,15 +82,16 @@ export function createAttachmentRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 80 * 1024 * 1024)
+          body = bodyRecord(await readJson(request, 80 * 1024 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = body
         const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)

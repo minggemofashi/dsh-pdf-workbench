@@ -3069,6 +3069,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型与请求体窄化，无用户可见变化）。
 
+## T-20261212-73 · T1 B3-S2：environment / trash / attachments / pdf bodyRecord 化
+
+- 用户可感知：无（合法输入行为不变；3 条 null body 从旧代码的 `500 internal` 变为 `400 invalid-body`/`bad-name`，属于「非对象 body 不崩 500」的既有口径，见风险）。
+- 入口：`src/host/routes/environment.js`（4 个 readJson handler）、`trash.js`（3 个 readJson；`/trash-artifact` 的 mutationBody 未动）、`attachments.js`（上传 readJson；`/attachments/remove` 未动）、`pdf.js`（`/pdf-layout` 的 `payload` 别名）；统一 `bodyRecord()` + `typeof`/`Number`/`Array.isArray` 窄化。`ocr.js`/`addons.js` 走 `mutationBody`（any）且 body 错误 0，留到 B3-4。
+- 原因：B3 策略 A 的 S2，清掉剩余 `readJson` 直连的 body 类 TS2339/TS2345。
+- 契约：无路由/响应体/成功路径变化；S2 四文件 errors **59 → 11**（其中 body **48 → 0**），全仓 **1,132 → 1,084**（-48），files **115 → 113**，routes **93 → 45**；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check` 4/4；`trash-restore` 25、`trash-artifact-hardening` 33、`ocr-route` 20、`seed-attachments` 7；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**；42 组请求体 smoke 中 39 组 status+code 与旧版一致，仅 3 条 null body 变化。
+- 风险：`POST /split`（null body）500→400 invalid-body；`POST /split/cancel`（null body）500→400 invalid-body；`POST /trash-translated`（null body）500→400 bad-name。这是 record 化后不再对 null 解引用，符合策略「非对象 body 不崩 500」。残差 11 条全非 body（trash/pdf 的 resolveChapter 联合与 `reason`），归后续。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化；合法请求无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

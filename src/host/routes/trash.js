@@ -17,6 +17,7 @@ import { emptyTrash } from '../storage.js'
 import { forgetProduct } from '../stores/products.js'
 import { listTrash, restoreTrashEntry, toTrash } from '../trash-store.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -34,14 +35,16 @@ export function createTrashRoutes(context) {
           return
         }
         try {
-          const body = await readJson(request)
+          const body = bodyRecord(await readJson(request))
           const name = basename(String(body.name ?? ''))
           if (!/\.pdf$/i.test(name)) {
             fail(response, 400, 'bad-name', '只支持 PDF 章节')
             return
           }
           const library = await activeLibrary()
-          const source = await chapterPdf(library, body.book, body.code)
+          const book = typeof body.book === 'string' ? body.book : ''
+          const code = typeof body.code === 'string' ? body.code : ''
+          const source = await chapterPdf(library, book, code)
           if (source === null) {
             fail(response, 404, 'missing-file', '找不到这一章的 PDF 文件')
             return
@@ -70,8 +73,8 @@ export function createTrashRoutes(context) {
           fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
           return
         }
-        const body = await readJson(request)
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const body = bodyRecord(await readJson(request))
+        const record = body
         const book = typeof record.book === 'string' ? record.book : ''
         const file = typeof record.file === 'string' ? record.file.trim() : ''
         const wholeOnly = record.whole === true
@@ -286,14 +289,15 @@ export function createTrashRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 64 * 1024)
+          body = bodyRecord(await readJson(request, 64 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = body
         const entries = Array.isArray(record.entries)
           ? record.entries.filter(value => typeof value === 'string' && value !== '')
           : typeof record.entry === 'string' && record.entry !== '' ? [record.entry] : []

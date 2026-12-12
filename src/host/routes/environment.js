@@ -22,6 +22,7 @@ import { installed, installTypst, TYPST_VERSION } from '../typst-install.js'
 import { readTypesetPreferenceSync, TYPESET_PREFERENCES, writeTypesetPreference } from '../typeset-preference.js'
 import { checkForUpdate } from '../update.js'
 import { PREFIX } from '../contracts.js'
+import { bodyRecord } from './shared.js'
 
 /**
  * @param {object} context - the route context built by `routes.js`.
@@ -100,14 +101,15 @@ export function createEnvironmentRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 16 * 1024)
+          body = bodyRecord(await readJson(request, 16 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const preference = body !== null && typeof body === 'object' ? body.preference : ''
+        const preference = typeof body.preference === 'string' ? body.preference : ''
         if (!TYPESET_PREFERENCES.includes(preference)) {
           fail(response, 400, 'invalid-preference', '排版引擎只能是 auto / latex / typst')
           return
@@ -205,9 +207,10 @@ export function createEnvironmentRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 1024 * 1024)
+          body = bodyRecord(await readJson(request, 1024 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
@@ -377,9 +380,10 @@ export function createEnvironmentRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 64 * 1024)
+          body = bodyRecord(await readJson(request, 64 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
@@ -413,14 +417,15 @@ export function createEnvironmentRoutes(context) {
           fail(response, 403, 'cross-origin', '拒绝跨站写入')
           return
         }
+        /** @type {import('./shared.js').RouteBody} */
         let body
         try {
-          body = await readJson(request, 90 * 1024 * 1024)
+          body = bodyRecord(await readJson(request, 90 * 1024 * 1024))
         } catch (error) {
           fail(response, 400, 'invalid-body', String(error && error.message ? error.message : error))
           return
         }
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = body
         const action = typeof record.action === 'string' ? record.action : ''
         try {
           if (action === 'remove') {
