@@ -3348,6 +3348,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：设置里的 OCR 说明现在解释为什么需要 OCR、官方计费与统一建立时机；跳页菜单同时显示章节页与书上印刷页。
 
+## T-20261212-98 · HTML 产物响应层主题盖戳（HTML 阅读体验 1/4）
+
+- 用户可感知：下一步客户端可在 HTML 产物请求上带 `?theme=dark|light`，页面在**响应层**盖上主题戳，磁盘缓存与用户自带 `.html` 的字节不变。本片先把 API 就绪（界面接入见后续片）。
+- 入口：`src/host/routes/artifacts.js`（`HTML_THEMES` 白名单、`themeOf`、`stampHtmlTheme`、`sendHtmlDocument(response, body, theme)`、`/artifact-html` 读 `theme` query）；`test/artifact-html.test.mjs` +4。
+- 原因：HTML tab 是裸 iframe，深色 CSS 已存在于 `html-render.js` 的 `html[data-theme]`，但磁盘页面无法带客户端主题；在响应副本上盖戳可不动共享缓存。
+- 契约：additive 查询参数 `theme=dark|light`；磁盘 `<stem>.html` 字节不变；CSP/no-store/16MB/meta 过期逻辑不变；无路由数量/端点/存储键/locale 变化。
+- 验证：`artifact-html` **74/74**；T1/T2 tsc **0**；arch 零 diff（`120/2/1466/1466/50/99`）；`check-routes` 32/36；`node --check` 通过。
+- 风险：每请求多一次 UTF-8 解码/编码（16MB 上限内）；首个 `<html` 落在注释等异常结构时找不到标签就原样返回；非法主题值不反射（不注入）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：HTML 产物可按请求附带深色/浅色主题，而不改写磁盘上的共享文件。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

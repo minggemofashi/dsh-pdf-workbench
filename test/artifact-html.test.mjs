@@ -152,6 +152,37 @@ try {
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
 
+  /* -------------------------------------------------------- reading theme -- */
+  // The theme is a response-only stamp: `笔记.html` is a shared cache that must
+  // stay byte-identical on disk, so a dark or light read decorates the answer
+  // and nothing else. Only the two Host-side literals are understood.
+  const storedDocument = await readFile(join(chapterDir, '笔记.html'))
+  const plainTheme = await requestHtml({ name: '笔记.html' })
+  ok('a document request with no theme answers the stored bytes unchanged',
+    plainTheme.status === 200 && plainTheme.body.equals(storedDocument))
+
+  const darkTheme = await requestHtml({ name: '笔记.html', theme: 'dark' })
+  const darkText = darkTheme.body.toString('utf8')
+  ok('theme=dark stamps data-theme on the response and keeps the other attributes',
+    darkTheme.status === 200
+    && darkText.includes('<html lang="zh" data-theme="dark">')
+    && darkText.replace(' data-theme="dark"', '') === storedDocument.toString('utf8')
+    && darkTheme.headers['content-length'] === darkTheme.body.length
+    && (await readFile(join(chapterDir, '笔记.html'))).equals(storedDocument))
+
+  const lightTheme = await requestHtml({ name: '笔记.html', theme: 'light' })
+  const lightText = lightTheme.body.toString('utf8')
+  ok('theme=light stamps data-theme on the response only',
+    lightTheme.status === 200
+    && lightText.includes('<html lang="zh" data-theme="light">')
+    && lightText.replace(' data-theme="light"', '') === storedDocument.toString('utf8')
+    && (await readFile(join(chapterDir, '笔记.html'))).equals(storedDocument))
+
+  const oddTheme = await requestHtml({ name: '笔记.html', theme: 'dark" onload="alert(1)' })
+  ok('an unknown theme is ignored instead of being reflected into the page',
+    oddTheme.status === 200 && oddTheme.body.equals(storedDocument)
+    && !oddTheme.body.toString('utf8').includes('onload'))
+
   /* -------------------------------------------------------------- reuse -- */
   const metaBefore = await readFile(metaPath, 'utf8')
   await delay(15)

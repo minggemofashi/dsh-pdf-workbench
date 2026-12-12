@@ -34,6 +34,12 @@ const HTML_RENDERER_VERSION = 5
 const HTML_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'"
 
 /**
+ * The reading themes the document route accepts and stamps onto the response
+ * copy. The page itself never names one, and no other value is understood.
+ */
+const HTML_THEMES = ['dark', 'light']
+
+/**
  * A name this route can serve as a document: `<stem>.md`, `<stem>.markdown` or
  * `<stem>.html`. A dotfile or a name without one of those extensions is refused.
  * @param {unknown} value - the `name` query parameter.
@@ -46,6 +52,19 @@ function htmlNameOf(value) {
   const stem = value.slice(0, -match[0].length)
   if (stem === '' || stem === '.' || stem === '..') return null
   return { stem, html: `${stem}.html`, sources: [`${stem}.md`, `${stem}.markdown`] }
+}
+
+/**
+ * The reading theme named by a `theme` query value.
+ *
+ * The value is never echoed into the page: only the two whitelisted literals
+ * are understood, and a missing, empty or other value means "no stamp".
+ *
+ * @param {unknown} value - the `theme` query parameter.
+ * @returns {string} `dark`, `light`, or '' when no accepted theme was named.
+ */
+function themeOf(value) {
+  return typeof value === 'string' && HTML_THEMES.includes(value) ? value : ''
 }
 
 /**
@@ -122,20 +141,68 @@ async function fileInfo(path) {
 }
 
 /**
- * Answer with a complete HTML document.
+ * Stamp one whitelisted reading theme on a document's `<html>` start tag.
+ *
+ * The dark palette in `html-render.js` is selected by `html[data-theme="dark"]`,
+ * and a page served from disk cannot carry the client's stamp. This adds it to
+ * the response copy: every other attribute is kept as written, an existing
+ * `data-theme` takes the requested value instead of becoming a duplicate, and a
+ * document without an `<html>` start tag comes back unchanged.
+ *
+ * @param {string} html - the document text.
+ * @param {string} theme - `dark` or `light`, already whitelisted by `themeOf`.
+ * @returns {string} the document with the theme stamp.
+ */
+function stampHtmlTheme(html, theme) {
+  if (!HTML_THEMES.includes(theme)) return html
+  const tagStart = /<html\b/iu.exec(html)
+  if (tagStart === null) return html
+  const open = tagStart.index
+  // Find the end of the start tag, ignoring a `>` inside a quoted attribute.
+  let end = -1
+  let quote = ''
+  for (let index = open + tagStart[0].length; index < html.length; index += 1) {
+    const char = html[index]
+    if (quote !== '') {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '>') {
+      end = index
+      break
+    }
+  }
+  if (end === -1) return html
+  const tag = html.slice(open, end)
+  const attribute = /\sdata-theme\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/iu
+  const stamped = attribute.test(tag)
+    ? tag.replace(attribute, ` data-theme="${theme}"`)
+    : `${tag} data-theme="${theme}"`
+  return `${html.slice(0, open)}${stamped}${html.slice(end)}`
+}
+
+/**
+ * Answer with a complete HTML document, optionally stamped for a reading theme.
+ *
+ * The stamp lands on this response only. The file on disk is a shared cache
+ * (and may be the user's own page), so it keeps its bytes and the next caller
+ * still gets the document as written.
+ *
  * @param {import('node:http').ServerResponse} response - outbound response.
  * @param {Buffer} body - UTF-8 document bytes.
+ * @param {string} [theme] - `dark`, `light`, or '' for no stamp.
  * @returns {void}
  */
-function sendHtmlDocument(response, body) {
+function sendHtmlDocument(response, body, theme = '') {
   if (response.writableEnded || response.destroyed) return
+  const payload = theme === '' ? body : Buffer.from(stampHtmlTheme(body.toString('utf8'), theme), 'utf8')
   response.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
-    'content-length': body.length,
+    'content-length': payload.length,
     'content-security-policy': HTML_CSP,
   })
-  response.end(body)
+  response.end(payload)
 }
 
 /**
@@ -340,12 +407,16 @@ export function createArtifactRoutes(context) {
       // own documents carry `<stem>.html.meta.json` with the Markdown identity
       // (size + mtime) and are rendered again when that identity moved or an
       // older renderer wrote them.
+      //
+      // `?theme=dark|light` is additive: it stamps the reading theme on the
+      // response copy only, so the shared document on disk keeps its bytes.
       path: `${PREFIX}/artifact-html`,
       async handler(request, response, url) {
         if (request.method !== 'GET') {
           fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
           return
         }
+        const theme = themeOf(url.searchParams.get('theme'))
         const match = await chapterFromQuery(url)
         if (!match.ok) {
           fail(response, match.status, match.code, match.message)
@@ -402,7 +473,7 @@ export function createArtifactRoutes(context) {
               fail(response, 413, 'too-large', '这个 HTML 产物超过 16MB')
               return
             }
-            sendHtmlDocument(response, bytes)
+            sendHtmlDocument(response, bytes, theme)
             return
           }
           if (markdownInfo === null) {
@@ -439,7 +510,7 @@ export function createArtifactRoutes(context) {
             if (htmlInfo === null) await rm(htmlPath, { force: true }).catch(() => {})
             throw error
           }
-          sendHtmlDocument(response, body)
+          sendHtmlDocument(response, body, theme)
         } catch (error) {
           fail(response, 500, 'artifact-html-failed', String(error && error.message ? error.message : error))
         }
