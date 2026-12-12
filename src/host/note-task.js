@@ -44,7 +44,7 @@ import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards, val
 import { writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
 import { ocrPaths } from './ocr.js'
-import { cardOf, readNotebook, upsertCard, writeNotebook } from './stores/notebook.js'
+import { blockSignature, cardOf, readNotebook, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
 
 /** One generation may run this long before it is failed and cancelled. */
@@ -1110,23 +1110,6 @@ async function runTask(task) {
     }, NOTE_TASK_TTL_MS)
     if (typeof prune.unref === 'function') prune.unref()
   }
-}
-
-/**
- * A value-level signature of one block, ignoring the Host-owned `id`,
- * `createdAt` and `source`. Absorb uses it to skip a block the card already
- * carries (a retry must not append the same qa exchange twice).
- * @param {unknown} block - a stored or incoming block.
- * @returns {string} a stable signature ('' for garbage).
- */
-function blockSignature(block) {
-  if (!isRecord(block)) return ''
-  const record = /** @type {Record<string, unknown>} */ (block)
-  return JSON.stringify({
-    type: typeof record.type === 'string' ? record.type : '',
-    text: typeof record.text === 'string' ? record.text : '',
-    fields: isRecord(record.fields) ? record.fields : {},
-  })
 }
 
 /**

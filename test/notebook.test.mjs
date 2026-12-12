@@ -20,7 +20,9 @@ import {
   NOTEBOOK_VERSION,
   addBlock,
   advanceReview,
+  blockSignature,
   cardOf,
+  clearGuide,
   clearNotebook,
   deleteCard,
   dueCards,
@@ -29,6 +31,7 @@ import {
   nextReviewDays,
   normalizeNotebook,
   notebookFile,
+  organizeNotebook,
   projectNotebook,
   readNotebook,
   restoreCard,
@@ -359,6 +362,155 @@ hideCard(base, 'thm-thm-2.1', NOW)
 deleteCard(base, 'thm-thm-2.1', NOW)
 addBlock(base, 'thm-thm-2.1', { type: 'qa', text: '不改原对象' }, NOW)
 same('the prune/add helpers do not mutate their input', JSON.stringify(base), beforePrune)
+
+/* ------------------------------------------------------------- clearGuide -- */
+let guided = emptyNotebook(BOOK, CODE)
+guided = upsertCard(guided, {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  title: '定理 2.1',
+  page: 12,
+  blocks: [
+    { type: 'guide-card', text: '一句话：条件成立' },
+    { type: 'guide-derivation', text: '推导三步' },
+    { type: 'guide-gap', text: '为什么可以先交换' },
+    { type: 'qa', text: '答疑：交换的理由' },
+  ],
+}, NOW)
+guided = upsertCard(guided, {
+  address: 'thm-def-1.1',
+  kind: 'definition',
+  blocks: [{ type: 'guide-card', text: '只有导读的卡' }],
+}, NOW + 1_000)
+guided = upsertCard(guided, {
+  address: 'thm-ex-1.1',
+  kind: 'example',
+  blocks: [{ type: 'qa', text: '问' }, { type: 'exercise', text: '解' }],
+}, NOW + 2_000)
+const guidedBefore = JSON.stringify(guided)
+const guideCleared = clearGuide(guided, NOW + 3_000)
+same('clearGuide removes all three 导读 block types',
+  guideCleared.cards[0].blocks.map(block => block.type), ['qa'])
+same('clearGuide keeps a card that still has blocks',
+  guideCleared.cards.map(card => card.address), ['thm-thm-2.1', 'thm-ex-1.1'])
+same('clearGuide leaves the non-guide blocks of another card alone',
+  guideCleared.cards[1].blocks.map(block => block.type), ['qa', 'exercise'])
+same('clearGuide keeps the card fields it does not own',
+  [guideCleared.cards[0].title, guideCleared.cards[0].page, guideCleared.cards[0].kind], ['定理 2.1', 12, 'theorem'])
+same('clearGuide moves the update time', guideCleared.updatedAt, NOW + 3_000)
+ok('clearGuide never leaves a tombstone on a kept card',
+  guideCleared.cards.every(card => card.deletedAt === null && card.hidden === false))
+ok('clearGuide does not mutate its input', JSON.stringify(guided) === guidedBefore)
+ok('clearGuide is a no-op once the guide is gone', clearGuide(guideCleared, NOW + 4_000) === guideCleared)
+same('clearGuide on an empty notebook returns it unchanged',
+  clearGuide(empty, NOW + 4_000) === empty, true)
+
+const guideOnlyTombstone = deleteCard(upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-g-1',
+  kind: 'theorem',
+  blocks: [{ type: 'guide-card', text: '读过的导读' }],
+}, NOW), 'thm-g-1', NOW + 1_000)
+same('clearGuide physically removes a tombstoned guide-only card',
+  clearGuide(guideOnlyTombstone, NOW + 2_000).cards, [])
+same('a physically removed guide card regenerates as a visible card',
+  upsertCard(clearGuide(guideOnlyTombstone, NOW + 2_000), {
+    address: 'thm-g-1',
+    kind: 'theorem',
+    blocks: [{ type: 'guide-card', text: '再生成的导读' }],
+  }, NOW + 3_000).cards[0].deletedAt, null)
+same('clearGuide drops a card that has no blocks at all (it renders nothing)',
+  clearGuide(upsertCard(emptyNotebook(BOOK, CODE), { address: 'thm-empty-1', kind: 'theorem' }, NOW), NOW + 1_000).cards, [])
+
+/* ------------------------------------------------------- organizeNotebook -- */
+same('blockSignature ignores id, createdAt and source',
+  blockSignature({ id: 'blk-1', type: 'qa', text: 'x', createdAt: 5, source: { sessionId: 's' } }),
+  blockSignature({ id: 'blk-9', type: 'qa', text: 'x', createdAt: 6 }))
+ok('blockSignature separates type, text and fields', new Set([
+  blockSignature({ type: 'qa', text: 'x' }),
+  blockSignature({ type: 'guide-card', text: 'x' }),
+  blockSignature({ type: 'qa', text: 'y' }),
+  blockSignature({ type: 'qa', text: 'x', fields: { answer: '1' } }),
+]).size === 4)
+same('blockSignature of garbage is empty', blockSignature(null), '')
+
+let messy = emptyNotebook(BOOK, CODE)
+messy = upsertCard(messy, {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  title: '定理 2.1',
+  blocks: [
+    { type: 'qa', text: '先写的答疑' },
+    { type: 'guide-gap', text: '卡点' },
+    { type: 'guide-card', text: '一句话' },
+    { type: 'exercise', text: '解' },
+    { type: 'guide-derivation', text: '推导' },
+    { type: 'qa', text: '后写的答疑' },
+  ],
+}, NOW)
+messy = upsertCard(messy, {
+  address: 'thm-def-1.1',
+  kind: 'definition',
+  blocks: [{ type: 'guide-card', text: '定义卡' }],
+}, NOW + 1_000)
+const messyBefore = JSON.stringify(messy)
+const tidy = organizeNotebook(messy, NOW + 2_000)
+same('organizeNotebook groups blocks 导读三件套 → 答疑 → 习题',
+  tidy.cards[0].blocks.map(block => block.type),
+  ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'qa', 'exercise'])
+same('organizeNotebook keeps the original order inside one type',
+  tidy.cards[0].blocks.filter(block => block.type === 'qa').map(block => block.text),
+  ['先写的答疑', '后写的答疑'])
+same('organizeNotebook keeps every block id with its block',
+  tidy.cards[0].blocks.map(block => block.id),
+  ['blk-3', 'blk-5', 'blk-2', 'blk-1', 'blk-6', 'blk-4'])
+same('organizeNotebook changes no text',
+  tidy.cards[0].blocks.map(block => block.text).sort(),
+  ['一句话', '先写的答疑', '卡点', '后写的答疑', '推导', '解'].sort())
+same('organizeNotebook keeps the card order and the untouched cards',
+  [tidy.cards.map(card => card.address), tidy.cards[1]], [
+    ['thm-thm-2.1', 'thm-def-1.1'], messy.cards[1],
+  ])
+same('organizeNotebook moves the update time', tidy.updatedAt, NOW + 2_000)
+ok('organizeNotebook does not mutate its input', JSON.stringify(messy) === messyBefore)
+ok('organizeNotebook is idempotent', organizeNotebook(tidy, NOW + 3_000) === tidy)
+const alreadyTidy = upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-c-1',
+  kind: 'theorem',
+  blocks: [{ type: 'guide-card', text: '一' }, { type: 'qa', text: '二' }],
+}, NOW)
+same('an already tidy notebook is returned as the same object',
+  organizeNotebook(alreadyTidy, NOW + 1_000) === alreadyTidy, true)
+
+const duplicateCard = upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-x-1',
+  kind: 'theorem',
+  blocks: [
+    { type: 'guide-card', text: '同一段', fields: { condition: '条件' } },
+    { type: 'qa', text: '不同' },
+    { type: 'guide-card', text: '同一段', fields: { condition: '条件' } },
+  ],
+}, NOW)
+const deduped = organizeNotebook(duplicateCard, NOW + 1_000)
+same('organizeNotebook drops a block whose value repeats',
+  deduped.cards[0].blocks.map(block => block.type), ['guide-card', 'qa'])
+same('organizeNotebook keeps the first copy of a duplicate', deduped.cards[0].blocks[0].id, 'blk-1')
+const crossType = upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-y-1',
+  kind: 'theorem',
+  blocks: [{ type: 'guide-card', text: '同文' }, { type: 'qa', text: '同文' }],
+}, NOW)
+same('organizeNotebook only dedupes the same type',
+  organizeNotebook(crossType, NOW + 1_000).cards[0].blocks.map(block => block.type), ['guide-card', 'qa'])
+const otherFields = upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-z-1',
+  kind: 'theorem',
+  blocks: [
+    { type: 'qa', text: '同文', fields: { answer: '一' } },
+    { type: 'qa', text: '同文', fields: { answer: '二' } },
+  ],
+}, NOW)
+same('organizeNotebook keeps blocks that differ in a named field',
+  organizeNotebook(otherFields, NOW + 1_000).cards[0].blocks.length, 2)
 
 /* ---------------------------------------------------------------- review -- */
 same('review intervals are 1/3/7/30', [0, 1, 2, 3, 4, 99].map(nextReviewDays), [1, 3, 7, 30, 30, 30])

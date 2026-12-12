@@ -3459,6 +3459,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：关闭「已生成」提示后，同一条提示不会再反复弹出。
 
+## T-20261212-108 · 笔记整理/删除 Host 动作（N7c-Host）
+
+- 用户可感知：本片只提供 Host 动作（客户端笔记工具栏下一片接）；「删除笔记」= 删 `guide-card`/`guide-derivation`/`guide-gap` 三类 block + 因此变空的卡**物理删除** + 归档旧导读分支；「整理笔记」= 卡内 block 按类型稳定排序、同卡 `blockSignature` 去重，**不改文字/id/卡序/投影**。
+- 入口：`src/host/stores/notebook.js`（`clearGuide`、`organizeNotebook`；`blockSignature` 从 `note-task.js` 移入并导出，note-task 改 import）；`src/host/chapter-sessions.js`（`withoutBranchSession(manifest,'guide')` 删 branches/sections 对应项）；`src/host/routes/notes.js`（`/pdfdesk/notebook` action 白名单加 `reset-guide`、`organize`；reset 先归档旧 guide 分支再写 sessions，失败不阻断；响应仍 `{ok,notebook}`）；测试 `notebook` 166、`routes-notes` 41、`chapter-prefix` 60 等。
+- 原因：N7c——生成→整理、删除导读回生成态；tombstone 的 `deleteCard` 会让以后再生成永不显示，故空卡必须物理删。
+- 契约：无新路由/端点/存储键/locale；notebook 动作只增两个 action；旧 notebook/旧 sessions.json 兼容。
+- 验证：13 个目标测试全绿；T1/T2 tsc **0**；arch 零 diff（`routes=121`、`zh/en=1466`、`localStorage=50`、`endpoints=99`）；`check-routes` 32/36；`shelf-tree` 68。
+- 风险：历史 guide 若用过其它 block type 不会被 reset 命中（历史无此类型）；极老 sessions.json 缺 sections 已兼容；Host 无 workspaceRegistry 时只删映射不归档会话（真机有）；物理删会连同隐藏/复习计划一起消失（无 block 卡本就不渲染）。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：笔记可以整理（排序/去重不改文字）或删除导读内容（保留答疑/习题）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

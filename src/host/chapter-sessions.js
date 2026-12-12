@@ -208,6 +208,42 @@ export function branchSessionId(manifest, mode) {
 }
 
 /**
+ * Forget one mode's branch, so the next request for that mode forks a fresh
+ * conversation instead of reopening the old one. Both halves of the mapping go:
+ * the branch id, and the section-only marker `ensureBranchSession` writes
+ * beside it. Other modes are left exactly as they are, and the rest of the map
+ * (`base`, `pdf`, `format`) is untouched.
+ *
+ * A caller that also wants to hide the old conversation reads its id first with
+ * {@link branchSessionId} and archives it in the workspace registry; this map
+ * only remembers branch ids, not which sessions the sidebar hides.
+ * @param {object | null} manifest - the current map.
+ * @param {string} [mode] - one of `SESSION_MODES`; 导读 by default (N7c).
+ * @returns {object | null} the next map (the same one when that mode has no branch).
+ */
+export function withoutBranchSession(manifest, mode = 'guide') {
+  if (!SESSION_MODES.includes(mode)) throw new Error(`未知模式：${mode}`)
+  if (manifest === null || typeof manifest !== 'object') return manifest
+  const branches = manifest.branches !== null && typeof manifest.branches === 'object' ? manifest.branches : null
+  const sections = manifest.sections !== null && typeof manifest.sections === 'object' ? manifest.sections : null
+  const hasBranch = branches !== null && mode in branches
+  const hasSection = sections !== null && mode in sections
+  if (!hasBranch && !hasSection) return manifest
+  const next = { ...manifest }
+  if (branches !== null) {
+    const kept = { ...branches }
+    delete kept[mode]
+    next.branches = kept
+  }
+  if (sections !== null) {
+    const kept = { ...sections }
+    delete kept[mode]
+    next.sections = kept
+  }
+  return next
+}
+
+/**
  * Forget every chapter's shared prefix: extracted text, base/branch maps and
  * any stale leftovers under `.pdfdesk/cache`. User sessions, PDFs and
  * annotations live elsewhere and are untouched.

@@ -15,7 +15,15 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { beginPrefixBuild, CHAPTER_SESSIONS_FORMAT, endPrefixBuild, isPrefixBuilding, writeChapterSessions } from '../src/host/chapter-sessions.js'
+import {
+  beginPrefixBuild,
+  branchSessionId,
+  CHAPTER_SESSIONS_FORMAT,
+  endPrefixBuild,
+  isPrefixBuilding,
+  withoutBranchSession,
+  writeChapterSessions,
+} from '../src/host/chapter-sessions.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createChapterRoutes } from '../src/host/routes/chapter.js'
 import { chapterPrefixQuery, readChapterPrefix } from '../src/client/features/chat/prefix.js'
@@ -32,6 +40,11 @@ function ok(name, condition, detail) {
   }
   failures += 1
   console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** Two JSON values are equal. */
+function same(name, actual, expected) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected })
 }
 
 /** A response object `sendJson`/`fail` can write to. */
@@ -155,6 +168,46 @@ ok('a ready prefix returns the mode branches as stored',
   ready.json.branches.qa === 's1' && ready.json.branches.extract === 's2'
   && Object.keys(ready.json.branches).length === 2, ready.json.branches)
 ok('a valid manifest does not fake OCR', ready.json.ocr.state === 'missing', ready.json.ocr)
+
+/* ------------------- 2b. withoutBranchSession: forget one mode's branch -- */
+// N7c 删除导读: the chapter map must keep every other mode's branch, drop the
+// guide id and its section marker, and leave the caller's record untouched.
+const guideRecord = {
+  format: CHAPTER_SESSIONS_FORMAT,
+  base: { id: 'session-base', atSeq: 3 },
+  pdf: identity,
+  branches: { guide: 'session-guide', qa: 'session-qa', exercise: 'session-exercise' },
+  sections: { guide: true, qa: false },
+}
+const guideBefore = JSON.stringify(guideRecord)
+const withoutGuide = withoutBranchSession(guideRecord)
+same('withoutBranchSession drops the guide branch', branchSessionId(withoutGuide, 'guide'), '')
+same('withoutBranchSession clears the guide section marker', withoutGuide.sections.guide, undefined)
+same('withoutBranchSession keeps every other mode branch',
+  withoutGuide.branches, { qa: 'session-qa', exercise: 'session-exercise' })
+same('withoutBranchSession keeps the other section markers', withoutGuide.sections.qa, false)
+same('withoutBranchSession keeps the rest of the map',
+  [withoutGuide.format, withoutGuide.base, withoutGuide.pdf],
+  [guideRecord.format, guideRecord.base, guideRecord.pdf])
+ok('withoutBranchSession does not mutate its input', JSON.stringify(guideRecord) === guideBefore)
+ok('withoutBranchSession defaults to the guide mode',
+  branchSessionId(withoutBranchSession(guideRecord), 'guide') === '')
+const noGuide = { format: CHAPTER_SESSIONS_FORMAT, branches: { qa: 'session-qa' } }
+ok('withoutBranchSession is a no-op when the guide never forked',
+  withoutBranchSession(noGuide) === noGuide)
+const legacyRecord = { format: CHAPTER_SESSIONS_FORMAT, branches: { guide: 'session-guide' } }
+same('an old map without sections still loses the guide branch',
+  withoutBranchSession(legacyRecord).branches, {})
+ok('a section-only guide marker is still cleared',
+  withoutBranchSession({ format: CHAPTER_SESSIONS_FORMAT, sections: { guide: true } }).sections, {})
+ok('withoutBranchSession tolerates an absent map', withoutBranchSession(null) === null)
+let badModeThrew = false
+try {
+  withoutBranchSession(guideRecord, 'bogus')
+} catch {
+  badModeThrew = true
+}
+ok('withoutBranchSession refuses an unknown mode', badModeThrew)
 
 /* -------------------------------- 3. the PDF changed: stale, still named -- */
 await writeFile(chapterFile, Buffer.from('%PDF-1.4 chapter-prefix text, reimported with a longer body', 'utf8'))

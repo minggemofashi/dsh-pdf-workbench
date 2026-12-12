@@ -48,8 +48,18 @@ const REVIEW_DAYS = [1, 3, 7, 30]
 /** Every card kind a stored notebook may carry. */
 const KINDS = new Set(['theorem', 'definition', 'example', 'exercise', 'qa', 'guide'])
 
+/**
+ * Every block type a card may carry, in the order `organizeNotebook` groups
+ * them: the 导读 three (一句话 / 推导 / 卡点) first, then a Q&A exchange, then
+ * an exercise result.
+ */
+const BLOCK_TYPE_ORDER = ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise']
+
 /** Every block type a card may carry. */
-const BLOCK_TYPES = new Set(['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise'])
+const BLOCK_TYPES = new Set(BLOCK_TYPE_ORDER)
+
+/** The block types the 导读 generation writes; `clearGuide` removes exactly these. */
+const GUIDE_BLOCK_TYPES = new Set(['guide-card', 'guide-derivation', 'guide-gap'])
 
 /** The agreed block fields, in storage order; anything else is dropped. */
 const FIELD_KEYS = ['condition', 'conclusion', 'trigger', 'example', 'position', 'stuck', 'answer', 'check']
@@ -500,6 +510,37 @@ function blockWithId(body, id) {
 }
 
 /**
+ * A value-level signature of one block, ignoring the Host-owned `id`,
+ * `createdAt` and `source`: two blocks with the same type, text and named
+ * fields are the same note even when different turns wrote them. `organizeNotebook`
+ * uses it to drop a duplicate inside one card, and the absorb task uses it to
+ * skip a block the card already carries.
+ * @param {unknown} block - a stored or incoming block.
+ * @returns {string} a stable signature ('' for garbage).
+ */
+export function blockSignature(block) {
+  if (!isRecord(block)) return ''
+  const record = /** @type {Record<string, unknown>} */ (block)
+  return JSON.stringify({
+    type: typeof record.type === 'string' ? record.type : '',
+    text: typeof record.text === 'string' ? record.text : '',
+    fields: isRecord(record.fields) ? record.fields : {},
+  })
+}
+
+/**
+ * The group of one block type: the 导读 three first, then 答疑, then 习题.
+ * @param {unknown} block - a stored block.
+ * @returns {number} the rank; an unknown type sorts after every known one.
+ */
+function blockRank(block) {
+  if (!isRecord(block)) return BLOCK_TYPE_ORDER.length
+  const type = /** @type {{ type?: unknown }} */ (block).type
+  const rank = typeof type === 'string' ? BLOCK_TYPE_ORDER.indexOf(type) : -1
+  return rank < 0 ? BLOCK_TYPE_ORDER.length : rank
+}
+
+/**
  * One card from a stored document, or null when it is unusable/duplicated.
  * `id` is recomputed from `address`; a block needs a valid, chapter-unique
  * `blk-<n>` id, and anything else about it is dropped.
@@ -942,6 +983,82 @@ export function deleteCard(notebook, handle, now) {
   if (card.deletedAt != null) return notebook
   const at = nowOf(now)
   return withCard(notebook, index, { ...card, deletedAt: at }, { cardId: card.id, at, action: 'delete' }, at)
+}
+
+/**
+ * Remove every 导读 block from a notebook (N7c): the three 导读 types
+ * (`guide-card` / `guide-derivation` / `guide-gap`) go, everything else stays.
+ *
+ * A card that ends up with no blocks is physically removed from `cards`, not
+ * tombstoned: `deleteCard` keeps the card and `upsertCard` preserves its
+ * `deletedAt`, so a regenerated guide on a tombstoned card would never show
+ * again. Removing the card is what lets the next generation start over.
+ * @param {Notebook} notebook - the notebook.
+ * @param {number} [now] - update time.
+ * @returns {Notebook} the new notebook (the same one when no card changes).
+ */
+export function clearGuide(notebook, now) {
+  if (!isRecord(notebook)) return notebook
+  const kept = []
+  let changed = false
+  for (const card of cardsOf(notebook)) {
+    const blocks = Array.isArray(card.blocks) ? card.blocks : []
+    const remaining = blocks.filter(block => !(isRecord(block) && GUIDE_BLOCK_TYPES.has(block.type)))
+    // A card with no blocks renders nothing in either view; leaving it behind
+    // would only make the next generation's card invisible.
+    if (remaining.length === 0) {
+      changed = true
+      continue
+    }
+    if (remaining.length === blocks.length) {
+      kept.push(card)
+      continue
+    }
+    changed = true
+    kept.push({ ...card, blocks: remaining })
+  }
+  if (!changed) return notebook
+  return { ...notebook, updatedAt: nowOf(now), cards: kept }
+}
+
+/**
+ * Tidy every card's blocks in place (N7c): blocks are grouped by type (the 导读
+ * three first, then 答疑, then 习题), keeping the original order inside one
+ * type, and a block whose value repeats an earlier one in the same card is
+ * dropped. No title, text, field, id or timestamp is rewritten, cards are not
+ * reordered or merged, and the projection groups cards by address
+ * (`layoutCards`), so this changes what one card renders, not where it appears.
+ * @param {Notebook} notebook - the notebook.
+ * @param {number} [now] - update time.
+ * @returns {Notebook} the new notebook (the same one when every card is already tidy).
+ */
+export function organizeNotebook(notebook, now) {
+  if (!isRecord(notebook)) return notebook
+  let changed = false
+  const cards = cardsOf(notebook).map(card => {
+    const blocks = Array.isArray(card.blocks) ? card.blocks : []
+    /** @type {Set<string>} */
+    const seen = new Set()
+    const kept = []
+    for (const block of blocks) {
+      const signature = isRecord(block) ? blockSignature(block) : ''
+      if (signature !== '') {
+        if (seen.has(signature)) {
+          changed = true
+          continue
+        }
+        seen.add(signature)
+      }
+      kept.push(block)
+    }
+    // `Array.prototype.sort` is stable: blocks of one type keep their order.
+    kept.sort((left, right) => blockRank(left) - blockRank(right))
+    if (kept.length === blocks.length && kept.every((block, index) => block === blocks[index])) return card
+    changed = true
+    return { ...card, blocks: kept }
+  })
+  if (!changed) return notebook
+  return { ...notebook, updatedAt: nowOf(now), cards }
 }
 
 /**

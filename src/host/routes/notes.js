@@ -12,8 +12,9 @@
  */
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard } from '../answer-card.js'
 import { resolveChapter } from '../artifacts.js'
+import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardOf, duePruned, hideCard, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardOf, clearGuide, duePruned, hideCard, organizeNotebook, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -28,6 +29,13 @@ const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 
 /** Body ceiling for the answer-card request: a 20KB answer plus JSON escaping. */
 const ANSWER_CARD_BODY_MAX_BYTES = 64 * 1024
+
+/**
+ * The notebook POST verbs. Most address one card; `reset-guide` and `organize`
+ * are chapter-level (N7c): the first clears every 导读 block and archives the
+ * chapter's 导读 branch, the second groups and de-duplicates each card's blocks.
+ */
+const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize'])
 
 /**
  * The note documents (live preview and the saved `note-html` view) are
@@ -92,8 +100,10 @@ export function createNoteRoutes(context) {
       // two client verbs — append a block to an existing card, or create/merge
       // one card — with the N0 schema as the validator. N5 adds the pruning
       // verbs (hide / restore / review) and `due=1`, which also returns the
-      // pruned cards whose silent review is due. There is deliberately no
-      // delete/purge verb: a tombstone stays a tombstone.
+      // pruned cards whose silent review is due. N7c adds two chapter-level
+      // verbs: `reset-guide` (clear the 导读 blocks + retire the 导读 branch)
+      // and `organize` (group and de-duplicate each card's blocks). There is
+      // deliberately no delete/purge verb: a tombstone stays a tombstone.
     {
       path: `${PREFIX}/notebook`,
       async handler(request, response, url) {
@@ -127,8 +137,8 @@ export function createNoteRoutes(context) {
         if (body === undefined) return
         const record = bodyRecord(body)
         const action = String(record.action ?? '')
-        if (action !== 'add-block' && action !== 'upsert' && action !== 'hide' && action !== 'restore' && action !== 'review') {
-          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore 或 review')
+        if (!NOTEBOOK_ACTIONS.has(action)) {
+          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide 或 organize')
           return
         }
         const book = typeof record.book === 'string' ? record.book : ''
@@ -144,6 +154,52 @@ export function createNoteRoutes(context) {
             readNotebook(library, match.book.id, match.chapter.code),
             readSource(library, match.book.id, match.chapter.code),
           ])
+          const at = Date.now()
+          // N7c: the 导读 reset is chapter-level, not card-level. The notebook
+          // loses the three 导读 block types (a card left with no blocks is
+          // removed outright, because a tombstone would keep the next generated
+          // guide invisible), and the chapter's 导读 branch is archived and
+          // forgotten so the next generation starts a fresh conversation
+          // instead of reopening the one whose notes were just deleted.
+          if (action === 'reset-guide') {
+            const cleared = clearGuide(notebook, at)
+            const sessions = await readChapterSessions(library.libraryDir, match.book.id, match.chapter.code)
+            if (sessions !== null) {
+              const branchId = branchSessionId(sessions, 'guide')
+              if (branchId !== '') {
+                const services = sessionServices()
+                const workspace = services === null ? null : services.workspace
+                if (workspace !== null && workspace !== undefined && typeof workspace.archiveSession === 'function') {
+                  try {
+                    await workspace.archiveSession(branchId, { stopActivity: true })
+                  } catch {
+                    // Archiving is cleanup; the mapping still goes, so the old
+                    // branch is never reopened even when archiving fails.
+                  }
+                }
+              }
+              const nextSessions = withoutBranchSession(sessions)
+              if (nextSessions !== sessions) {
+                await writeChapterSessions(library.libraryDir, match.book.id, match.chapter.code, nextSessions)
+              }
+            }
+            sendJson(response, 200, {
+              ok: true,
+              notebook: await writeNotebook(library, match.book.id, match.chapter.code, cleared),
+            })
+            return
+          }
+          // N7c 「整理笔记」: the browser has no safe way to reorder blocks (a
+          // write has to merge with whatever changed on disk meanwhile), so the
+          // Host applies the pure tidy behind the same action whitelist.
+          if (action === 'organize') {
+            const organized = organizeNotebook(notebook, at)
+            sendJson(response, 200, {
+              ok: true,
+              notebook: await writeNotebook(library, match.book.id, match.chapter.code, organized),
+            })
+            return
+          }
           // N5 pruning verbs only touch a card the notebook already has: an
           // address that exists merely in the source is not a card yet, so
           // there is nothing to hide, restore or review.
@@ -161,7 +217,6 @@ export function createNoteRoutes(context) {
               fail(response, 400, 'invalid-result', 'review 需要 result: pass 或 fail')
               return
             }
-            const at = Date.now()
             const next = action === 'hide'
               ? hideCard(notebook, target.address, at)
               : action === 'restore'

@@ -22,10 +22,11 @@
  *
  * @module dsh-pdf-workbench/test/routes-notes
  */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
+import { writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { resolveConfig } from '../src/host/config.js'
 import { createHandler } from '../src/host/routes.js'
 
@@ -43,17 +44,24 @@ function ok(name, condition, detail) {
   console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
 }
 
+/** Two JSON values are equal. */
+function same(name, actual, expected) {
+  ok(name, JSON.stringify(actual) === JSON.stringify(expected), { actual, expected })
+}
+
 /* --------------------------------------------------------------- harness -- */
 
 /**
  * A request `isLoopback`/`isSameOrigin`/`readJson` accept.
  * @param {string} method - HTTP method.
  * @param {string} url - request target.
+ * @param {object} [body] - JSON body for a mutation.
  * @returns {object} the fake inbound message.
  */
-function fakeRequest(method, url) {
+function fakeRequest(method, url, body) {
+  const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8')
   const listeners = {}
-  return {
+  const request = {
     method,
     url,
     headers: {
@@ -62,9 +70,21 @@ function fakeRequest(method, url) {
       'content-type': 'application/json',
     },
     socket: { remoteAddress: '127.0.0.1' },
-    on(event, listener) { (listeners[event] ??= []).push(listener) },
+    on(event, listener) {
+      (listeners[event] ??= []).push(listener)
+      // `readJson` registers `data` first and resolves on `end`; replay the
+      // buffered body once the final listener is attached.
+      if (event === 'end' && payload !== null) {
+        queueMicrotask(() => {
+          for (const dataListener of listeners.data ?? []) dataListener(payload)
+          for (const endListener of listeners.end ?? []) endListener()
+        })
+      }
+      return request
+    },
     destroy() {},
   }
+  return request
 }
 
 /**
@@ -95,6 +115,10 @@ function fakeResponse() {
 const work = await mkdtemp(join(tmpdir(), 'pdfdesk-routes-'))
 try {
   const config = resolveConfig({ libraryDir: work, dataDir: join(work, 'data') })
+  // One split book so the notebook actions can resolve a real chapter; the
+  // catalog only reads file names, so a placeholder PDF is enough.
+  await mkdir(join(config.fragmentDir, 'book1'), { recursive: true })
+  await writeFile(join(config.fragmentDir, 'book1', 'book1_c01_p1-2.pdf'), Buffer.from('%PDF-1.4 routes-notes', 'utf8'))
   const library = {
     id: 'test',
     name: '',
@@ -106,6 +130,8 @@ try {
     indexPath: config.indexPath,
   }
 
+  /** Guide branches the reset action archived. */
+  const archivedBranches = []
   /** The handler under test, or null when construction failed. */
   let handler = null
   /** Why construction failed, for the assertion above it. */
@@ -116,6 +142,11 @@ try {
         active: async () => library,
         list: async () => ({ items: [] }),
       },
+      sessionServices: () => ({
+        workspace: {
+          archiveSession: async sessionId => { archivedBranches.push(sessionId) },
+        },
+      }),
     })
   } catch (error) {
     buildError = error
@@ -125,11 +156,12 @@ try {
    * One end-to-end request against the built handler.
    * @param {string} method - HTTP method.
    * @param {string} path - request target.
+   * @param {object} [body] - JSON body for a mutation.
    * @returns {Promise<{ status: number, body: string, json: object | null }>} the answer.
    */
-  async function call(method, path) {
+  async function call(method, path, body) {
     const response = fakeResponse()
-    await handler(fakeRequest(method, path), response)
+    await handler(fakeRequest(method, path, body), response)
     let json = null
     try {
       json = JSON.parse(response.body)
@@ -218,6 +250,100 @@ try {
     const session = await call('GET', '/pdfdesk/concepts/session')
     ok('GET /pdfdesk/concepts/session on an empty library is a 200',
       session.status === 200 && session.json?.ok === true, session.json)
+
+    // ---------------------------------------- the notebook chapter actions --
+    // N7c: `reset-guide` and `organize` are chapter-level verbs behind the same
+    // /pdfdesk/notebook POST, with the unchanged `{ ok, notebook }` response.
+    const notebookFile = join(work, '.pdfdesk', 'notebook', 'book1', 'c01.json')
+    const blankReview = { dueAt: null, lastAt: null, intervalDays: 0, streak: 0 }
+    /**
+     * Write one notebook file for the route to read.
+     * @param {object[]} cards - the cards to store.
+     * @returns {Promise<void>}
+     */
+    async function seedNotebook(cards) {
+      await mkdir(dirname(notebookFile), { recursive: true })
+      await writeFile(notebookFile, `${JSON.stringify({
+        format: 1,
+        version: 1,
+        book: 'book1',
+        code: 'c01',
+        updatedAt: 1,
+        cards,
+        prune: [],
+      })}\n`, 'utf8')
+    }
+    await seedNotebook([
+      {
+        id: 'card-thm-thm-1.1',
+        address: 'thm-thm-1.1',
+        kind: 'theorem',
+        blocks: [
+          { id: 'blk-1', type: 'guide-card', text: '一句话' },
+          { id: 'blk-2', type: 'qa', text: '答疑' },
+        ],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+      {
+        id: 'card-thm-def-1.1',
+        address: 'thm-def-1.1',
+        kind: 'definition',
+        blocks: [{ id: 'blk-3', type: 'guide-gap', text: '卡点' }],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+    ])
+    await writeChapterSessions(work, 'book1', 'c01', {
+      format: 3,
+      base: { id: 'session-base', atSeq: 1 },
+      pdf: { size: 1, mtimeMs: 1 },
+      branches: { guide: 'session-guide', qa: 'session-qa' },
+      sections: { guide: true },
+    })
+    const resetGuide = await call('POST', '/pdfdesk/notebook', { action: 'reset-guide', book: 'book1', code: 'c01' })
+    ok('POST reset-guide answers 200 with the unchanged { ok, notebook } shape',
+      resetGuide.status === 200 && resetGuide.json?.ok === true
+      && JSON.stringify(Object.keys(resetGuide.json ?? {})) === '["ok","notebook"]', resetGuide.json)
+    same('POST reset-guide drops the three guide types and keeps the qa block',
+      resetGuide.json?.notebook?.cards?.map(card => [card.address, card.blocks.map(block => block.type)]),
+      [['thm-thm-1.1', ['qa']]])
+    same('POST reset-guide writes the cleared notebook to disk',
+      JSON.parse(await readFile(notebookFile, 'utf8')).cards.length, 1)
+    const sessionsAfterReset = JSON.parse(await readFile(join(work, '.pdfdesk', 'cache', 'book1', 'c01', 'sessions.json'), 'utf8'))
+    same('POST reset-guide forgets the guide branch and keeps the other modes',
+      [sessionsAfterReset.branches.guide, sessionsAfterReset.branches.qa], [undefined, 'session-qa'])
+    same('POST reset-guide clears the guide section marker', sessionsAfterReset.sections.guide, undefined)
+    same('POST reset-guide archives the old guide conversation', archivedBranches, ['session-guide'])
+
+    await seedNotebook([{
+      id: 'card-thm-thm-1.1',
+      address: 'thm-thm-1.1',
+      kind: 'theorem',
+      blocks: [
+        { id: 'blk-1', type: 'qa', text: '同一段' },
+        { id: 'blk-2', type: 'guide-card', text: '一句话' },
+        { id: 'blk-3', type: 'qa', text: '同一段' },
+      ],
+      hidden: false,
+      deletedAt: null,
+      review: blankReview,
+    }])
+    const organized = await call('POST', '/pdfdesk/notebook', { action: 'organize', book: 'book1', code: 'c01' })
+    ok('POST organize answers 200 with the unchanged { ok, notebook } shape',
+      organized.status === 200 && organized.json?.ok === true, organized.json)
+    same('POST organize groups by type and drops the repeated block',
+      organized.json?.notebook?.cards?.[0]?.blocks?.map(block => block.type), ['guide-card', 'qa'])
+    same('POST organize keeps the first block id of a duplicate',
+      organized.json?.notebook?.cards?.[0]?.blocks?.[1]?.id, 'blk-1')
+    same('POST organize stores the tidied notebook',
+      JSON.parse(await readFile(notebookFile, 'utf8')).cards[0].blocks.map(block => block.type),
+      ['guide-card', 'qa'])
+    const invalidAction = await call('POST', '/pdfdesk/notebook', { action: 'reset-all', book: 'book1', code: 'c01' })
+    ok('an action outside the whitelist is still a 400 invalid-action',
+      invalidAction.status === 400 && invalidAction.json?.error?.code === 'invalid-action', invalidAction.json)
 
     // ------------------------------------------------ the 404 fallback --
     ok('a path no route owns is a 404 not-found',
