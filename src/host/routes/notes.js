@@ -1,16 +1,15 @@
 /**
- * The chapter's own records: page-mark questions, book id repair, the journal,
- * bookmarks, blank pages and the concept ledger, plus the note endpoints
- * (`note-task`, `note-preview`, `note-html`).
+ * The chapter's notes: the notebook the answer card is saved into, the
+ * `note-task` generation job, the live `note-preview` and the saved
+ * `note-html` view. Book identity (the book-id report and repair, the
+ * whole-book rename) moved to `routes/book-identity.js` in P2-1; this module
+ * is the note domain only.
  *
  * Moved out of `routes.js` in Phase 1.2 without a behaviour change; the note
  * endpoints were added in N2b (task/preview) and N4 (the saved notebook view).
  *
  * @module dsh-pdf-workbench/routes/notes
  */
-import { rename } from 'node:fs/promises'
-
-import { collectBookIds, repairBookIds, scanBookIds } from '../book-ids.js'
 import { resolveChapter } from '../artifacts.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardOf, duePruned, hideCard, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
@@ -21,7 +20,6 @@ import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteDocument } from '../note-projection.js'
 import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
-import { renameBook } from '../book-rename.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
 const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
@@ -56,7 +54,7 @@ function sendNoteHtml(response, body) {
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
 export function createNoteRoutes(context) {
-  const { config, options, libraries, catalog, chapterFromQuery, activeLibrary, mutationBody, invalidateCatalog, chapterPdf, pending } = context
+  const { config, options, catalog, chapterFromQuery, activeLibrary, mutationBody, chapterPdf, pending } = context
 
   /**
    * The session services the note task runs on. Read at call time: the Host
@@ -81,106 +79,6 @@ export function createNoteRoutes(context) {
   const maxNoteHtml = Number.isFinite(noteViewMaxHtml) && noteViewMaxHtml > 0 ? noteViewMaxHtml : NOTE_PREVIEW_MAX_BYTES
 
   return [
-      // Book-id repair: a book renamed outside the app (its folder name is its
-      // id) leaves shelf lists and remembered positions pointing at an id the
-      // catalog no longer has. The splitter's rename ledger maps old → new
-      // without guessing; this endpoint reports, and the POST applies.
-    {
-      path: `${PREFIX}/book-ids`,
-      async handler(request, response, url) {
-        if (request.method !== 'GET') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
-          return
-        }
-        try {
-          const library = await activeLibrary()
-          const listed = libraries === undefined ? { items: [] } : await libraries.list().catch(() => ({ items: [] }))
-          const dirs = (Array.isArray(listed.items) ? listed.items : [])
-            .map(item => (item !== null && typeof item === 'object' ? item.libraryDir : ''))
-            .filter(dir => typeof dir === 'string' && dir !== '')
-          if (dirs.length === 0) dirs.push(library.libraryDir)
-          const currentIds = await collectBookIds(dirs)
-          sendJson(response, 200, {
-            ok: true,
-            ...(await scanBookIds({ libraryDir: library.libraryDir, dataDir: config.dataDir, currentIds })),
-          })
-        } catch (error) {
-          fail(response, 500, 'book-ids-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-    {
-      path: `${PREFIX}/book-ids/repair`,
-      async handler(request, response, url) {
-        if (request.method !== 'POST') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
-          return
-        }
-        if (!isSameOrigin(request)) {
-          fail(response, 403, 'cross-origin', '拒绝跨站写入')
-          return
-        }
-        try {
-          const library = await activeLibrary()
-          const listed = libraries === undefined ? { items: [] } : await libraries.list().catch(() => ({ items: [] }))
-          const dirs = (Array.isArray(listed.items) ? listed.items : [])
-            .map(item => (item !== null && typeof item === 'object' ? item.libraryDir : ''))
-            .filter(dir => typeof dir === 'string' && dir !== '')
-          if (dirs.length === 0) dirs.push(library.libraryDir)
-          const currentIds = await collectBookIds(dirs)
-          sendJson(response, 200, {
-            ok: true,
-            ...(await repairBookIds({ libraryDir: library.libraryDir, dataDir: config.dataDir, currentIds })),
-          })
-        } catch (error) {
-          fail(response, 500, 'book-ids-repair-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // Rename a book: its title (folder / whole PDF), its id (chapter-file
-      // prefix) and every per-book store. `dryRun` returns the plan only.
-    {
-      path: `${PREFIX}/book-rename`,
-      async handler(request, response) {
-        if (request.method !== 'POST') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
-          return
-        }
-        if (!isSameOrigin(request)) {
-          fail(response, 403, 'cross-origin', '拒绝跨站写入')
-          return
-        }
-        const body = await mutationBody(request, response, 64 * 1024)
-        if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        try {
-          const library = await activeLibrary()
-          const result = await renameBook({
-            paths: {
-              libraryDir: library.libraryDir,
-              fragmentDir: library.fragmentDir,
-              artifactDir: library.artifactDir,
-              coverDir: library.coverDir,
-              indexPath: library.indexPath,
-            },
-            dataDir: config.dataDir,
-            catalog: await catalog(),
-            bookId: String(record.bookId ?? ''),
-            title: record.title,
-            dryRun: record.dryRun === true,
-          })
-          if (result.dryRun !== true) invalidateCatalog()
-          sendJson(response, 200, { ok: true, ...result })
-        } catch (error) {
-          const code = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : 'rename-failed'
-          const status = code === 'unknown-book' ? 404 : code === 'conflict' ? 409 : code === 'rename-failed' ? 500 : 400
-          fail(response, status, code, String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
       // N3: the chapter notebook the answer card is saved into. GET reads it
       // (missing file is an empty notebook, never a 404); POST only applies the
       // two client verbs — append a block to an existing card, or create/merge

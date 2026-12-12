@@ -2950,6 +2950,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-62 · 抽出 book identity 域（P2-1g，结构拆分）
+
+- 用户可感知：无（纯搬家；三个 handler 体逐字相同，仅换行符随新模块统一成 LF）。
+- 入口：新增 `src/host/routes/book-identity.js`（`createBookIdentityRoutes`，126 行；book-ids / book-ids/repair / book-rename 三端点）；`src/host/routes/notes.js` 删除三块与注释、`book-ids.js`/`book-rename.js` import、死 import `rename`（`node:fs/promises`），并从 context 解构删 `libraries`/`invalidateCatalog`（532 → 430 行；模块头改成纯笔记域，工厂名 `createNoteRoutes` 不变）；`src/host/routes.js` 注册。拆完后 `notes.js` 只剩 4 条端口：notebook / note-task / note-preview / note-html。
+- 原因：P2-1 最后一片；书 id 域（账本报告旧 id、repair 应用 old→new、整书重命名改标题/id/每个 per-book store）与笔记域无关，前者独占 `libraries` 与 `invalidateCatalog`。
+- 契约：无路由/locale/存储/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）；`check-routes` 27 files / 36 context names。
+- 验证：`node --check` 三个源文件 → 0；`node test/book-rename.test.mjs` → 0（33）；`node test/routes-notes.test.mjs` → 0（29/29，真实 `createHandler` 仍覆盖 book-ids / book-rename 的 405/400/200）；`node test/stores.test.mjs` → 0（127）；`node test/shelf-tree.test.mjs` → 0（68）；`arch`/`check-routes` → 0；笔记域回归 `note-task` 100 / `note-absorb` 56 / `note-preview` 39 / `note-html` 57 / `notebook-prune` 57 → 全 0。搬家 parity：`git show HEAD:src/host/routes/notes.js` 第 84–183 行与 `book-identity.js` 第 25–124 行归一 LF 后 sha256 前 16 位同为 `762778efe83b0b78`（100 行逐字相同，行首缩进也未改）。
+- 风险：无行为变化；`notes.js` 已无 `book-ids` / `book-rename` / `collectBookIds` / `renameBook` / `libraries` / `invalidateCatalog` / `node:fs/promises` 字样，只有 4 条 `${PREFIX}/…`；book-ids/repair 的 500 错误码与 book-rename 的 404/409/400/500 分支原样落在新模块。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
