@@ -337,7 +337,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * @returns {Error} the failure with `code` and optional `status`.
      */
     function failureOf(result) {
-      const status = result !== null && result !== undefined && Number.isFinite(result.status) ? result.status : 0
+      const status = result !== null && result !== undefined && typeof result.status === 'number' && Number.isFinite(result.status) ? result.status : 0
       let payload = null
       if (result !== null && result !== undefined && typeof result.text === 'string' && result.text !== '') {
         try {
@@ -1224,7 +1224,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const bookId = textOf(props.bookId)
       const code = textOf(props.code)
       const openTab = typeof props.onOpen === 'function' ? props.onOpen : null
-      const controlled = typeof props.onToggle === 'function'
+      const onToggle = typeof props.onToggle === 'function' ? props.onToggle : null
+      const controlled = onToggle !== null
       const withReview = props.review !== false
       const [selfOpen, setSelfOpen] = useState(false)
       const [selfReviewOpen, setSelfReviewOpen] = useState(false)
@@ -1237,7 +1238,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           return
         }
         if (typeof props.onClose === 'function') props.onClose()
-        else props.onToggle()
+        else if (onToggle !== null) onToggle()
       }
       const toggle = () => {
         if (openTab !== null) {
@@ -1248,8 +1249,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           return
         }
         if (!open) forgetNoteHtml(bookId, code)
-        if (controlled) {
-          props.onToggle()
+        if (onToggle !== null) {
+          onToggle()
           return
         }
         setSelfReviewOpen(false)

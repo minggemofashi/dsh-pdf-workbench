@@ -2369,7 +2369,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             }
             if (id === 'dual') {
               setCover(false)
-              props.onBilingual()
+              // The option only exists when the handler does; the guard keeps
+              // the call typed without changing what a click does.
+              if (typeof props.onBilingual === 'function') props.onBilingual()
               return
             }
             setCover(value => !value)

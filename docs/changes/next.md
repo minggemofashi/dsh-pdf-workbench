@@ -3304,6 +3304,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
 
+## T-20261212-94 · T2-4：client A（聊天/书架/笔记/阅读器）37 条 strictNullChecks 清零
+
+- 用户可感知：无（JSDoc/局部 const 收窄；仅“回调缺失”的不可达路径由抛错变 no-op）。
+- 入口：`app/boundary.js`（`state.error` 标 `Error | null`、`render` 取局部 error 并保留非 Error 的 `String(error)` 兜底）、`features/chat/pane.js`（`chosen.bookId/code ?? ''`、`ChatPaneBody` 四个 props 必填、`queue.shift()` 判 undefined）、`features/shelf/shelf.js`（`onSelect` 必填、`onContextMenu`/`onRenameBook` 局部 const、`target.line` 先按 kind 取局部、`rank.get() ?? fallback`）、`notes/view.js`（`status` 先 `typeof number`、`onToggle` 局部）、`notes/review.js`（`reviewStepText` 收 `unknown`、`total ?? done`、`onToggle` 局部）、`notes/panel.js`（`onToggle` 局部）、`reader/page.js`（`currentPage` 先归一到 `current`）、`reader/view.js`（`margins` 补 `| null`、`onRefit` 局部）、`reader/reader.js`（`onStartChat` 必填）、`reader/side.js`（dual 分支内联 `typeof` 守卫）、`ocr/progress.js`（守卫改判 `target == null`，与 `key === ''` 等价）。
+- 原因：T2 第 4 片；37 条（D 类窄化丢失 + B 类回调闭包丢窄化为主）。
+- 契约：无路由/文案/存储/schema 变化；`client.js` 重建 **2,180,591 B**（2129.5 KB）；4 个 props 由 optional 改必填属纯类型（唯一调用方恒传）。
+- 验证：`node --check` 11/11；T1 tsc **0**；T2 本片 11 文件 **0**（全仓 71→**34**）；`client-build` 16/16；目标 18 + 相邻 16 个测试全绿（含 `chat-pane`/`chat-chapter` 源码钉住）；arch 零 diff、`check-routes` 32/36、`shelf-tree` 68；全套 **121/121**（34.4 s）。
+- 风险：`notes/panel|view` 的 `else if (onToggle !== null)` 与 `reader/side` 的 dual `typeof` 守卫，在“回调缺失”的不可达路径上由抛错变 no-op；`chat` 的 `?? ''` 只在 target 缺 `bookId/code` 的畸形数据上生效；`boundary` 对非 Error 的 `message` 读取有局部 cast。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **T1 全量收口**：B1/B2/B3/B4a/B4b/B4c/B5/B6 全部完成；全仓 **1,354/128 → 5/2**（只剩工具链残差：host-ui-entry 4×TS6142 --jsx、ink/rough 1×TS2307 运行时 URL）。client.js 2,179,547 B。**待办**：① ink/marks 的 sketchPaths.cache 未初始化（潜在 P1，单独修）；② 可选：在仓库外 tsconfig 加 4 条 primitives paths 清 TS6142；③ T2（strictNullChecks）未开。

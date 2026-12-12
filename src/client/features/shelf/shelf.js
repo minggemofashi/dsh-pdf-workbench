@@ -19,11 +19,12 @@ import { BookRenameDialog } from './rename.js'
 
     /**
      * One book card on the shelf.
-     * @param {{ book: object, onOpen: (id: string) => void, registerRef: Function, selected?: boolean, dragging?: boolean, onSelect?: (id: string) => void, onContextMenu?: Function, hasCover?: boolean, generated?: boolean }} props - book row, opener, focus ref, selection/drag state, the toggle and context-menu verbs, and the cover facts.
+     * @param {{ book: object, onOpen: (id: string) => void, registerRef: Function, selected?: boolean, dragging?: boolean, onSelect: (id: string) => void, onContextMenu?: Function, hasCover?: boolean, generated?: boolean }} props - book row, opener, focus ref, selection/drag state, the toggle and context-menu verbs, and the cover facts.
      * @returns {import('react').ReactElement} the card.
      */
     function BookCard(props) {
       const book = props.book
+      const onContextMenu = props.onContextMenu
       const clickTimer = useRef(null)
       const chapters = Array.isArray(book.chapters) ? book.chapters.length : 0
       const sub = book.whole === true
@@ -50,9 +51,9 @@ import { BookRenameDialog } from './rename.js'
             props.onSelect(book.id)
           }, 220)
         },
-        onContextMenu: props.onContextMenu === undefined ? undefined : event => {
+        onContextMenu: onContextMenu === undefined ? undefined : event => {
           event.preventDefault()
-          props.onContextMenu()
+          onContextMenu()
         },
         title: sub === '' ? book.title : `${book.title} · ${sub}`,
         ref: node => props.registerRef(book.id, node),
@@ -117,6 +118,7 @@ import { BookRenameDialog } from './rename.js'
       const onlyBook = onlyId === '' || !Array.isArray(view.members)
         ? null
         : view.members.find(item => item !== null && typeof item === 'object' && item.id === onlyId) ?? null
+      const onRenameBook = typeof props.onRenameBook === 'function' ? props.onRenameBook : null
       const surfaceRef = useRef(null)
       const startRef = useRef(null)
       const boxRef = useRef(null)
@@ -343,11 +345,14 @@ import { BookRenameDialog } from './rename.js'
             ? ''
             : target.kind === 'shelf' ? `shelf:${target.shelfId}` : `book:${target.beforeId ?? 'end'}`
           const previous = moving.target
-          const lineMoved = target !== null && previous !== null
-            && target.kind === 'book' && previous.kind === 'book'
-            && (Math.abs(target.line.left - previous.line.left) > 1
-              || Math.abs(target.line.top - previous.line.top) > 1
-              || target.line.height !== previous.line.height)
+          // `line` belongs to the book target; naming it after the kind check
+          // keeps the narrow without touching the drag decision itself.
+          const targetLine = target !== null && target.kind === 'book' ? target.line ?? null : null
+          const previousLine = previous !== null && previous.kind === 'book' ? previous.line ?? null : null
+          const lineMoved = targetLine !== null && previousLine !== null
+            && (Math.abs(targetLine.left - previousLine.left) > 1
+              || Math.abs(targetLine.top - previousLine.top) > 1
+              || targetLine.height !== previousLine.height)
           if (targetKey !== moving.targetKey || lineMoved) {
             moving.targetKey = targetKey
             moving.target = target
@@ -506,9 +511,7 @@ import { BookRenameDialog } from './rename.js'
       if (topOrder.length > 0) {
         const rank = new Map(topOrder.map((id, index) => [id, index]))
         const defaultRank = new Map(topItems.map((item, index) => [item.id, index]))
-        const rankOf = item => rank.has(item.id)
-          ? rank.get(item.id)
-          : topOrder.length + (defaultRank.get(item.id) ?? 0)
+        const rankOf = item => rank.get(item.id) ?? (topOrder.length + (defaultRank.get(item.id) ?? 0))
         topItems.sort((left, right) => rankOf(left) - rankOf(right))
       }
       return h('div', {
@@ -674,11 +677,11 @@ import { BookRenameDialog } from './rename.js'
               type: 'button', className: 'md-btn md-btn-small',
               onClick: props.onCreateShelf,
             }, format('shelfNew')),
-            props.selected.size === 1 && onlyBook !== null && typeof props.onRenameBook === 'function'
+            props.selected.size === 1 && onlyBook !== null && onRenameBook !== null
               ? h(KitButton, {
                 type: 'button', className: 'md-btn md-btn-small',
                 title: format('bookRenameHint'),
-                onClick: () => props.onRenameBook(onlyBook),
+                onClick: () => onRenameBook(onlyBook),
               }, format('bookRenameAction'))
               : null,
             // Second way to file a selection: onto a child shelf (or, at the

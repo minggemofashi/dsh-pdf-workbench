@@ -175,7 +175,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
 
     /**
      * The 1/3/7/30 ladder as one display line.
-     * @param {{ intervalDays?: number } | null | undefined} review - one card's review state.
+     * @param {unknown} review - one card's review state; anything unreadable reads as unscheduled.
      * @returns {string} e.g. 「第 2 档 · 3 天」, or 「未排期」.
      */
     function reviewStepText(review) {
@@ -402,7 +402,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         return h('div', { className: 'md-note-review-empty', 'data-note-review-empty': 'true' },
           h('p', { style: { margin: 0 } }, done > 0 ? format('noteReviewDone') : format('noteReviewEmpty')),
           done > 0
-            ? h('p', { style: META_STYLE }, format('noteReviewProgress', { done, total }))
+            ? h('p', { style: META_STYLE }, format('noteReviewProgress', { done, total: total ?? done }))
             : null
         )
       }
@@ -548,7 +548,8 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
     function NotesReviewButton(props) {
       const bookId = textOf(props.bookId)
       const code = textOf(props.code)
-      const controlled = typeof props.onToggle === 'function'
+      const onToggle = typeof props.onToggle === 'function' ? props.onToggle : null
+      const controlled = onToggle !== null
       const [selfOpen, setSelfOpen] = useState(false)
       const [due, setDue] = useState(null)
       const mounted = useRef(true)
@@ -573,8 +574,8 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       const known = due !== null
       const empty = due === 0
       const toggle = () => {
-        if (controlled) {
-          props.onToggle()
+        if (onToggle !== null) {
+          onToggle()
           if (open) probe()
           return
         }

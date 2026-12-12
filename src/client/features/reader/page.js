@@ -139,7 +139,8 @@ import { createPaintQueue } from './paint-queue.js'
       // page the moment it leaves the prefetch band meant scrolling back showed
       // a blank page until it repainted — the white flash. Four pages each way
       // is bounded (nine canvases) and covers a fast drag plus the bounce back.
-      const near = Number.isFinite(props.currentPage) && Math.abs(props.pageNumber - props.currentPage) <= 4
+      const current = typeof props.currentPage === 'number' ? props.currentPage : NaN
+      const near = Number.isFinite(current) && Math.abs(props.pageNumber - current) <= 4
       const painted = visible || near
 
       useEffect(() => {
@@ -151,7 +152,7 @@ import { createPaintQueue } from './paint-queue.js'
       useEffect(() => {
         if (!painted) return undefined
         let cancelled = false
-        const distance = Number.isFinite(props.currentPage) ? Math.abs(props.pageNumber - props.currentPage) : 0
+        const distance = Number.isFinite(current) ? Math.abs(props.pageNumber - current) : 0
         const job = pagePaintQueue.push({
           priority: distance,
           run: async () => {

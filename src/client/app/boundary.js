@@ -29,7 +29,9 @@ import { h } from '../shared/react.js'
     class PageBoundary extends React.Component {
       constructor(props) {
         super(props)
-        this.state = { error: null }
+        /** @type {{ error: Error | null }} */
+        const initial = { error: null }
+        this.state = initial
         this.retry = this.retry.bind(this)
       }
 
@@ -64,10 +66,12 @@ import { h } from '../shared/react.js'
        * @returns {import('react').ReactElement} the page, or the fallback.
        */
       render() {
-        if (this.state.error === null) return this.props.children
-        const message = this.state.error !== null && this.state.error !== undefined && this.state.error.message !== undefined
-          ? String(this.state.error.message)
-          : String(this.state.error)
+        const error = this.state.error
+        if (error === null || error === undefined) return this.props.children
+        // A thrown non-Error may carry no `message`; the fallback keeps the old
+        // String(error) rendering for it.
+        const detail = /** @type {{ message?: unknown }} */ (error)
+        const message = detail.message !== undefined ? String(detail.message) : String(error)
         return h('div', { className: 'md-root' },
           h('style', null, CSS),
           h('div', { className: 'md-inner' },

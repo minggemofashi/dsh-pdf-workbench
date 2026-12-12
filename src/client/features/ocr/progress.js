@@ -27,7 +27,7 @@ export function OcrProgressLine(props) {
   const key = target === null || target === undefined ? '' : `${target.book}|${target.code}`
 
   React.useEffect(() => {
-    if (key === '') return undefined
+    if (target === null || target === undefined) return undefined
     let alive = true
     const tick = () => {
       ocrStatus(target.book, target.code)

@@ -167,7 +167,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
      * The shared plane as one object: margins plus every geometry question both
      * panes and the viewer ask from them. Kept in one place so the reader and
      * the right preview cannot drift apart again.
-     * @param {{ left: number, right: number, top: number, bottom: number }} [margins] - the plane; defaults to the stored one.
+     * @param {{ left: number, right: number, top: number, bottom: number } | null} [margins] - the plane; defaults to the stored one.
      * @returns {object} `clampPoint`, `panLimit`, `clampPan`, `pageAtPointer`.
      */
     function createPlane(margins) {
@@ -465,8 +465,9 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
       // reader to re-fit.
       useEffect(() => {
         const stage = props.stageRef === null || props.stageRef === undefined ? null : props.stageRef.current
+        const onRefit = props.onRefit
         if (stage === null || stage === undefined || typeof ResizeObserver !== 'function') return undefined
-        if (typeof props.onRefit !== 'function') return undefined
+        if (typeof onRefit !== 'function') return undefined
         let last = stage.clientWidth
         let timer = null
         const observer = new ResizeObserver(() => {
@@ -479,7 +480,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
           if (timer !== null) clearTimeout(timer)
           timer = setTimeout(() => {
             timer = null
-            props.onRefit()
+            onRefit()
           }, 120)
         })
         observer.observe(stage)

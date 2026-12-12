@@ -512,8 +512,9 @@ import { startNoteTaskFor } from './task-store.js'
      * @returns {import('react').ReactElement} the entry.
      */
     function NoteTaskButton(props) {
-      const controlled = typeof props.onToggle === 'function'
       const openTab = typeof props.onOpen === 'function' ? props.onOpen : null
+      const onToggle = typeof props.onToggle === 'function' ? props.onToggle : null
+      const controlled = onToggle !== null
       const [selfOpen, setSelfOpen] = useState(false)
       const [startError, setStartError] = useState(null)
       const [status, setStatus] = useState('idle')
@@ -539,7 +540,7 @@ import { startNoteTaskFor } from './task-store.js'
           return
         }
         if (typeof props.onClose === 'function') props.onClose()
-        else props.onToggle()
+        else if (onToggle !== null) onToggle()
       }
       const toggle = () => {
         if (openTab !== null) {
@@ -549,8 +550,8 @@ import { startNoteTaskFor } from './task-store.js'
           startForTab()
           return
         }
-        if (controlled) {
-          props.onToggle()
+        if (onToggle !== null) {
+          onToggle()
           return
         }
         setSelfOpen(value => !value)

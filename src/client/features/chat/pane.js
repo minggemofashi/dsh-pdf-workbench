@@ -456,12 +456,14 @@ import {
       }
       const chosen = preferred ?? first
       if (chosen === null) return null
+      const chosenBookId = chosen.bookId ?? ''
+      const chosenCode = chosen.code ?? ''
       const ownTitle = typeof chosen.title === 'string' && chosen.title !== '' ? chosen.title : ''
-      const sameAsBase = chosen.bookId === baseBookId && chosen.code === baseCode
+      const sameAsBase = chosenBookId === baseBookId && chosenCode === baseCode
       return {
-        bookId: chosen.bookId,
-        code: chosen.code,
-        title: ownTitle !== '' ? ownTitle : (sameAsBase && baseTitle !== '' ? baseTitle : chosen.code),
+        bookId: chosenBookId,
+        code: chosenCode,
+        title: ownTitle !== '' ? ownTitle : (sameAsBase && baseTitle !== '' ? baseTitle : chosenCode),
       }
     }
 
@@ -470,8 +472,8 @@ import {
 
     /**
      * This chapter's own PDF as a chat target.
-     * @param {string} bookId - the chapter's book id.
-     * @param {string} code - the chapter code.
+     * @param {string} [bookId] - the chapter's book id.
+     * @param {string} [code] - the chapter code.
      * @returns {{ bookId: string, code: string, kind: string, name: string }} the target.
      */
     function chapterTarget(bookId, code) {
@@ -1394,7 +1396,7 @@ import {
      * artifacts and the three slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, openChapters?: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function }} props - the chapter and the workspace's chapter surfaces.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function }} props - the chapter and the workspace's chapter surfaces.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -1721,6 +1723,7 @@ import {
         const readOne = async () => {
           while (cancelled !== true && queue.length > 0) {
             const id = queue.shift()
+            if (id === undefined) return
             try {
               const payload = await request('GET', chatContextQuery(id))
               if (cancelled) return
