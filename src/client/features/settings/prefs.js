@@ -436,6 +436,19 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
     }
 
     /**
+     * The next stop on the quick switch's three-state cycle. The switch used to
+     * read the resolved colour and pin `on`/`off`, which quietly turned the
+     * remembered `auto` into a fixed choice; cycling keeps all three reachable.
+     * @param {string} mode - `auto`, `on` or `off`, or anything stored before.
+     * @returns {'auto'|'on'|'off'} the next mode (an unknown value reads `auto`).
+     */
+    function nextPaperMode(mode) {
+      if (mode === 'on') return 'off'
+      if (mode === 'off') return 'auto'
+      return mode === 'auto' ? 'on' : 'auto'
+    }
+
+    /**
      * Whether DSH is showing its dark palette. The shell publishes this as the
      * presence of `data-ds-dark-theme` on body (the value is empty); older
      * shells publish only `data-ds-theme-source`, so the OS preference is the
@@ -642,6 +655,7 @@ export {
   usePaperMode,
   readPaperMode,
   writePaperMode,
+  nextPaperMode,
   readThemeDark,
   PAPER_MODES,
   WORKFLOWS,

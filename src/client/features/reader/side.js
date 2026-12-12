@@ -33,7 +33,7 @@ import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } 
 import { SESSION_TITLE, parseSessionTitle, useSessionList } from '../sessions/state.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
-import { usePaperMode, useWorkflowMode } from '../settings/prefs.js'
+import { nextPaperMode, usePaperMode, useWorkflowMode } from '../settings/prefs.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 import { errorText, request } from '../../shared/api.js'
 import { ROUGHNESS_KEY, SIDE_TOOLBAR_KEY } from '../../shared/storage-keys.js'
@@ -51,6 +51,18 @@ import { CHAT_SLOTS } from '../../shared/session-modes.js'
 import { SIDE_MENU_KIND, sideMenuProviders, sideTarget } from '../../shared/side-panel.js'
 import { trace } from '../../shared/trace.js'
 import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
+
+    /**
+     * The current paper mode's name for the quick switch's tooltip, so the
+     * button says whether it follows the theme or is pinned on/off.
+     * @param {string} mode - the stored paper mode.
+     * @returns {string} the translated mode name.
+     */
+    function paperModeLabel(mode) {
+      if (mode === 'on') return format('paperInvertOn')
+      if (mode === 'off') return format('paperInvertOff')
+      return format('paperInvertAuto')
+    }
 
     /**
      * What a split pane tells `SidePdfView` through its tab hook: nothing. The
@@ -122,6 +134,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       useT()
       const paper = usePaperMode()
       const inverted = paper.inverted
+      const paperTitle = `${format('paperInvert')} · ${paperModeLabel(paper.mode)}`
       const mathMode = useWorkflowMode() === 'math'
       // A split pane names its document; the right column's preview reads it
       // from the host tab. One viewer, two ways to be told what to open.
@@ -1897,7 +1910,7 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         page, count, mode, autoFit, follow, phase, bookId, code, target, tool, toolsHidden,
         strokes: strokes.length, masks: masks.length,
         undo: undoCount, redo: redoCount,
-        paper: inverted,
+        paperMode: paper.mode,
         enhance: sideEnhance,
         tabActions: info.tab.actions,
       }
@@ -2004,8 +2017,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           },
           {
             id: 'paper',
-            label: `${check(state.paper)}${format('paperInvert')}`,
-            run: () => paper.setMode(state.paper ? 'off' : 'on'),
+            label: `${format('paperInvert')} · ${paperModeLabel(state.paperMode)}`,
+            run: () => paper.setMode(nextPaperMode(state.paperMode)),
           },
           {
             id: 'enhance',
@@ -2411,9 +2424,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           type: 'button',
           className: 'md-btn md-btn-small md-icon-btn md-side-paper',
           'aria-pressed': inverted ? 'true' : 'false',
-          title: format('paperInvertHint'),
-          'aria-label': format('paperInvert'),
-          onClick: () => paper.setMode(inverted ? 'off' : 'on'),
+          title: paperTitle,
+          'aria-label': paperTitle,
+          onClick: () => paper.setMode(nextPaperMode(paper.mode)),
         }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)),
       ]
       const questionGroup = [

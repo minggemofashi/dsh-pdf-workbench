@@ -35,7 +35,7 @@ import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin,
 import { modeOf } from '../sessions/state.js'
 import { TabAddMenu } from '../workspace/tabs.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
-import { readAiChoice, readPrefBool, usePaperMode } from '../settings/prefs.js'
+import { nextPaperMode, readAiChoice, readPrefBool, usePaperMode } from '../settings/prefs.js'
 import { TOOL_SHORTCUTS, shortcutActionOf } from '../settings/shortcuts.js'
 import { forgetStoredJob, ownsStoredJob, readStoredJob, readTranslateTarget, refreshTranslationFacts, translationJobKey, useTranslationFacts, writeTranslateTarget, writeTranslationFacts } from '../translation/facts.js'
 import { request } from '../../shared/api.js'
@@ -54,6 +54,18 @@ import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { NOTE_CLOSED_PREFIX, TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK } from '../../shared/storage-keys.js'
 import { bumpViewer, readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
+
+    /**
+     * The current paper mode's name for the quick switch's tooltip, so the
+     * button says whether it follows the theme or is pinned on/off.
+     * @param {string} mode - the stored paper mode.
+     * @returns {string} the translated mode name.
+     */
+    function paperModeLabel(mode) {
+      if (mode === 'on') return format('paperInvertOn')
+      if (mode === 'off') return format('paperInvertOff')
+      return format('paperInvertAuto')
+    }
 
     /**
      * The full-page PDF reader: one page or a continuous column, page
@@ -75,6 +87,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       const reader = props.reader
       const paper = usePaperMode()
       const inverted = paper.inverted
+      const paperTitle = `${format('paperInvert')} · ${paperModeLabel(paper.mode)}`
       const [enhance, setEnhance] = useChapterEnhance(reader.bookId, reader.code)
       // The chapter's shared state, for the diagnostic overlay: the page box and
       // the annotation key are read from the same record the preview uses.
@@ -3113,8 +3126,8 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-icon-btn md-paper-toggle',
               'aria-pressed': inverted ? 'true' : 'false',
-              title: format('paperInvertHint'), 'aria-label': format('paperInvert'),
-              onClick: () => paper.setMode(inverted ? 'off' : 'on'),
+              title: paperTitle, 'aria-label': paperTitle,
+              onClick: () => paper.setMode(nextPaperMode(paper.mode)),
             }, annotIcon(inverted ? PAPER_ICON_SUN : PAPER_ICON_MOON)))
         ),
         // The workspace tab strip (1.2): one row under the top bar, above the

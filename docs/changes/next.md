@@ -3381,6 +3381,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：`article_pdf` 现在接受 `markdown_path`，可直接排版已有 Markdown 文件。
 
+## T-20261212-101 · 反色快捷按钮三态（auto → on → off → auto）
+
+- 用户可感知：阅读器顶栏与右栏的反色快捷按钮从两态改为**三态循环**（跟随深色主题 → 始终开 → 始终关 → 跟随深色主题）；按钮 title/aria-label 显示当前模式，不再在 auto 下点一次就把「跟随主题」静默改成「始终关/开」。
+- 入口：`src/client/features/settings/prefs.js`（新增纯函数 `nextPaperMode`，`read/write/usePaperMode` 与事件、键名不动）；`src/client/features/reader/reader.js`（顶栏按钮）；`src/client/features/reader/side.js`（右栏按钮 + ⋯ 菜单行）；新增 `test/paper-mode.test.mjs`（20）。
+- 原因：`pdfdesk:paper-mode` 只有设置下拉与快捷按钮两条写路径；快捷按钮两态会覆盖 `auto`，造成“改过跟随主题又变回始终关”。
+- 契约：无存储键/事件名/locale 键变化（复用 `paperInvertAuto/On/Off` 值）；`client.js` 重建 **2,185,431 B**（2134.2 KB）。
+- 验证：`paper-mode` 20、`settings-request` 6、`reader-presence` 17、`hook-bindings` 33、`panes-render`、`client-modules`、`workspace-split` 244 全绿；T1/T2 tsc **0**；arch 零 diff（`120/2/1466/1466/50/99`）；`check-routes` 32/36；全套 **123/123**（33.7 s）。
+- 风险：深色下 `auto` 与 `on` 外观相同，首次点击可能只觉得 title 变了（第三下才回 auto）；右栏 ⋯ 菜单的 label 改为“反色阅读 · 当前模式”，去掉了原来的勾。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：反色快捷按钮改为三态循环，跟随深色主题不会再被快捷点击静默覆盖。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
