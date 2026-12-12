@@ -3047,6 +3047,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型注释，无用户可见变化）。
 
+## T-20261212-71 · 修复 question-crop / question-crops 的 path 未定义（P0）
+
+- 用户可感知：框选疑问的「单张裁剪」与「整章批量裁剪」恢复；修复前两个接口都会 500，框选提问拿不到图。
+- 入口：`src/host/routes/annotations.js` 两个 handler 各加 `const path = url.pathname`；新增 `test/question-crop-route.test.mjs`（5 checks，真实 `readJson`/同源/响应，stub 渲染器）。
+- 原因：两个 handler 从 `routes.js` 搬出时保留了 `if (path === `${PREFIX}/question-crop`)`，但作用域里没有 `path`；请求到该行抛 `ReferenceError`，被 `routes.js` 外层 catch 变成 `500 internal`。
+- 契约：无路由/响应体变化；两接口恢复 200；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check src/host/routes/annotations.js` → 0；`node test/question-crop-route.test.mjs` → 0（5/5：两端点注册、单张 200 + path、批量 200 + items/total/truncated、item id/path）；`arch-snapshot`/`check-routes` → 0；全套 **119/119、0 失败**。
+- 风险：带尾斜杠的 `POST /pdfdesk/question-crop/` 仍会落入批量分支（dispatcher 匹配前去尾斜杠，但 handler 拿到原始 `url`）；真实客户端 `request('POST','question-crop')` 不带尾斜杠。未改 dispatcher，留作后续收口。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：框选提问的单张图片与整章批量图片恢复，不再报「裁剪失败」。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

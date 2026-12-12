@@ -157,6 +157,7 @@ export function createAnnotationRoutes(context) {
           return
         }
         const library = await activeLibrary()
+        const path = url.pathname
         if (path === `${PREFIX}/question-crop`) {
           try {
             sendJson(response, 200, { ok: true, path: await renderQuestionCrop(library, match, record) })
@@ -220,6 +221,7 @@ export function createAnnotationRoutes(context) {
           return
         }
         const library = await activeLibrary()
+        const path = url.pathname
         if (path === `${PREFIX}/question-crop`) {
           try {
             sendJson(response, 200, { ok: true, path: await renderQuestionCrop(library, match, record) })
