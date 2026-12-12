@@ -298,6 +298,25 @@ same('invalid JSON is an error with its line', invalidMiddle.errors[0].line, 3)
 same('invalid JSON is not called truncated', invalidMiddle.errors[0].code, 'invalid-json')
 same('an invalid middle line does not truncate the result', invalidMiddle.truncated, false)
 
+// A model that closes a block twice still wrote the card it meant (N2 log
+// 2026-12-11, 165/165 unusable lines): one surplus closer is dropped, and a
+// line that is really cut keeps the truncated verdict above.
+const surplusCloser = '{"address":"s-1","blocks":[{"type":"guide-gap","text":"缺口"}}]}'
+const surplusParse = parseNoteJsonl(surplusCloser)
+same('one surplus closing brace is repaired', surplusParse.cards.length, 1)
+same('a repaired line is not an error', surplusParse.errors, [])
+same('a repaired line is not truncated', surplusParse.truncated, false)
+same('a repaired line keeps its address', surplusParse.cards[0].address, 's-1')
+same('a repaired line keeps its block text', surplusParse.cards[0].blocks[0].text, '缺口')
+same('a repaired line says so', surplusParse.lines[0].repaired, true)
+same('a well-formed line is not marked repaired', parsed.lines[0].repaired, undefined)
+const extraBracket = parseNoteJsonl('{"address":"s-1","blocks":[]}]')
+same('a surplus closing bracket is repaired too', extraBracket.errors, [])
+same('the repaired bracket line keeps one card', extraBracket.cards.length, 1)
+const cutWithSurplus = parseNoteJsonl(`${twoLines}\n{"address":"s-2","blocks":[{"type":"guide-gap","text":"半`)
+same('a cut tail is still truncated, not repaired', cutWithSurplus.truncated, true)
+same('a cut tail keeps an error', cutWithSurplus.errors.length, 1)
+
 const notObject = parseNoteJsonl('{"address":"s-1","blocks":[]}\n[1,2,3]')
 same('a JSON array is not a card envelope', notObject.errors[0].code, 'not-object')
 same('a JSON array on the last line is not truncated', notObject.truncated, false)
@@ -426,6 +445,35 @@ same('a non-string field value is rejected',
   'bad-field')
 same('an empty block is rejected',
   validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-gap' }] }], SOURCE).errors[0].code,
+  'empty-block')
+
+// A block whose named fields sit at its top level is the same card (N2 log
+// 2026-12-11, 57 blocks read as empty and rejected the batch): read them as
+// `fields`, letting an explicit `fields` entry win over a duplicate.
+const topLevelFields = validateNoteCards([{
+  address: 's-1',
+  blocks: [{ type: 'guide-card', condition: 'R 无零因子', conclusion: '消去律成立', trigger: '想约分时' }],
+}], SOURCE)
+same('top-level named fields pass validation', topLevelFields.ok, true)
+same('top-level named fields land under fields',
+  Object.keys(topLevelFields.cards[0].blocks[0]).sort(), ['fields', 'type'])
+same('top-level named fields keep their order',
+  Object.keys(topLevelFields.cards[0].blocks[0].fields), ['condition', 'conclusion', 'trigger'])
+const bothShapes = validateNoteCards([{
+  address: 's-1',
+  blocks: [{ type: 'guide-card', condition: '顶层', fields: { condition: 'nested' } }],
+}], SOURCE)
+same('an explicit fields entry wins over a top-level duplicate',
+  bothShapes.cards[0].blocks[0].fields.condition, 'nested')
+same('a non-string top-level field is still rejected',
+  validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-card', condition: 42 }] }], SOURCE).errors[0].code,
+  'bad-field')
+same('an over-long top-level field is still capped',
+  validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-card', condition: '1234' }] }], SOURCE,
+    { maxField: 3 }).errors[0].code,
+  'field-too-long')
+same('a block with neither text nor fields is still empty',
+  validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-card', title: 'evil' }] }], SOURCE).errors[0].code,
   'empty-block')
 same('a card without blocks is rejected',
   validateNoteCards([{ address: 's-1', blocks: [] }], SOURCE).errors[0].code,

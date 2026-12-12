@@ -30,7 +30,7 @@
  *     A bare `**证明**` paragraph folds the blocks after it until a heading, a
  *     horizontal rule, the next lead paragraph or the end of its container.
  *     The heading numbers above them are kept as written.
- *   - TOC: a collapsed-by-choice `<details open>` list built from h1–h4, with
+ *   - TOC: a collapsed-by-default `<details>` list built from h1–h4, with
  *     stable slugs (a repeated title gets `-2`, `-3`, …) and heading anchors.
  *     `[文字](#id)` jumps inside the note; a missing id degrades to plain text.
  *
@@ -1795,11 +1795,11 @@ function tocHtml(items, titleOf) {
   const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
     .map(node => `<li><a href="#${escapeAttr(node.item.anchor)}">${titleOf(node.item)}</a>${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
     .join('')}</ol>`
-  return `<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
+  return `<details class="pdfdesk-toc">\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
 }
 
 /**
- * Build the `<details open>` table of contents from h1–h4.
+ * Build the collapsed-by-default table of contents from h1–h4.
  * @param {Array<{ level: number, slug: string, titleChildren: object[] }>} headings - collected headings.
  * @param {object} md - markdown-it instance.
  * @param {object} env - render environment.
@@ -2191,34 +2191,47 @@ const DOCUMENT_CSS = `:root {
   --note-co-edge: #d1d5db;
   --note-co-title: #283040;
 }
-@page { size: A4; margin: 18mm 16mm; }
+@page { size: A4; margin: 18mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--note-bg); }
-body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
-.pdfdesk-doc { max-width: 860px; margin: 0 auto; padding: 32px 40px 72px; color: var(--note-text); font: inherit; }
+body { color: var(--note-text);
+  font: 16px/1.78 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+/* Fluid reading column: fill the pane up to 760px, never wrap the text in
+   desktop-sized padding. At 760px the 32px sides leave a ~696px text column
+   (roughly 60–75 characters); narrow panes give the text back its gutters. */
+.pdfdesk-doc { width: 100%; max-width: 760px; margin: 0 auto; padding: 40px 32px 80px;
+  color: var(--note-text); font: inherit; }
+@media (max-width: 720px) {
+  .pdfdesk-doc { padding: 24px 20px 56px; }
+}
+@media (max-width: 420px) {
+  .pdfdesk-doc { padding: 20px 16px 48px; }
+}
 .pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4, .pdfdesk-doc h5, .pdfdesk-doc h6 {
-  line-height: 1.32; margin: 1.25em 0 .5em; color: var(--note-heading); break-after: avoid; page-break-after: avoid; }
-.pdfdesk-doc h1 { font-size: 1.72em; letter-spacing: -.01em; }
-.pdfdesk-doc h2 { font-size: 1.4em; padding-bottom: .22em; border-bottom: 1px solid var(--note-border); }
-.pdfdesk-doc h3 { font-size: 1.18em; }
+  line-height: 1.3; margin: 1.6em 0 .6em; color: var(--note-heading); break-after: avoid; page-break-after: avoid; }
+.pdfdesk-doc h1 { font-size: 1.7em; letter-spacing: -.01em; }
+.pdfdesk-doc h2 { font-size: 1.35em; padding-bottom: .22em; border-bottom: 1px solid var(--note-border); }
+.pdfdesk-doc h3 { font-size: 1.15em; }
 .pdfdesk-doc h4 { font-size: 1.05em; }
 .pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; color: var(--note-text-sub); }
-.pdfdesk-doc p { margin: .6em 0; }
+.pdfdesk-doc > :first-child, .pdfdesk-doc > .pdfdesk-toc + * { margin-top: 0; }
+.pdfdesk-doc p { margin: 0 0 .9em; }
 .pdfdesk-doc a { color: var(--note-link); text-decoration: underline; text-underline-offset: 2px; }
 .pdfdesk-doc strong { font-weight: 650; }
-.pdfdesk-doc hr { border: none; border-top: 1px solid var(--note-border); margin: 1.6em 0; }
-.pdfdesk-doc ul, .pdfdesk-doc ol { margin: .6em 0; padding-left: 1.7em; }
-.pdfdesk-doc li { margin: .22em 0; }
-.pdfdesk-doc li > p { margin: .25em 0; }
-.pdfdesk-doc code { padding: 1px 5px; border-radius: 4px; background: var(--note-code-bg); font-size: .92em;
+.pdfdesk-doc hr { border: none; border-top: 1px solid var(--note-border); margin: 2em 0; }
+.pdfdesk-doc ul, .pdfdesk-doc ol { margin: .9em 0; padding-left: 1.6em; }
+.pdfdesk-doc li { margin: 4px 0; }
+.pdfdesk-doc li > p { margin: 4px 0; }
+.pdfdesk-doc code { padding: 1px 5px; border-radius: 4px; background: var(--note-code-bg); font-size: .875em;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Code", monospace; }
-.pdfdesk-doc pre { margin: .9em 0; padding: 12px 14px; overflow-x: auto; background: var(--note-pre-bg);
-  border: 1px solid var(--note-border); border-radius: 8px; line-height: 1.55; break-inside: avoid; page-break-inside: avoid; }
-.pdfdesk-doc pre code { padding: 0; background: none; font-size: .88em; white-space: pre; }
-.pdfdesk-doc blockquote { margin: .9em 0; padding: .1em 0 .1em 14px; border-left: 3px solid var(--note-border-strong); color: var(--note-quote-text); }
+.pdfdesk-doc pre { margin: 1em 0; padding: 12px 16px; overflow-x: auto; background: var(--note-pre-bg);
+  border: 1px solid var(--note-border); border-radius: 8px; font-size: 13px; line-height: 1.6;
+  break-inside: avoid; page-break-inside: avoid; }
+.pdfdesk-doc pre code { padding: 0; background: none; font-size: 1em; white-space: pre; }
+.pdfdesk-doc blockquote { margin: 1em 0; padding: .1em 0 .1em 16px; border-left: 3px solid var(--note-border-strong); color: var(--note-quote-text); }
 .pdfdesk-doc blockquote > :first-child { margin-top: 0; }
 .pdfdesk-doc blockquote > :last-child { margin-bottom: 0; }
-.pdfdesk-doc table { border-collapse: collapse; width: 100%; margin: .9em 0; font-size: .95em;
+.pdfdesk-doc table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: .875em;
   break-inside: avoid; page-break-inside: avoid; }
 .pdfdesk-doc th, .pdfdesk-doc td { border: 1px solid var(--note-border); padding: 6px 9px; text-align: left; vertical-align: top; }
 .pdfdesk-doc thead th { background: var(--note-table-head-bg); font-weight: 600; }
@@ -2232,28 +2245,30 @@ body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe
 .pdfdesk-doc .pdfdesk-math-source { color: var(--note-formula-source-text); background: var(--note-formula-source-bg); }
 .pdfdesk-doc .katex { font-size: 1.06em; }
 
-/* TOC */
-.pdfdesk-doc .pdfdesk-toc { margin: 0 0 1.7em; padding: .55em .95em .75em; background: var(--note-toc-bg);
-  border: 1px solid var(--note-border); border-radius: 8px; }
+/* TOC: collapsed by default, one compact "目录" line; the print helper opens it
+   for paper, so the list still carries every anchor. */
+.pdfdesk-doc .pdfdesk-toc { margin: 0 0 1.5em; padding: 8px 12px; background: var(--note-toc-bg);
+  border: 1px solid var(--note-border); border-radius: 8px; font-size: 14px; line-height: 1.65; }
+.pdfdesk-doc .pdfdesk-toc[open] { padding-bottom: 12px; }
 .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: pointer; font-weight: 650; color: var(--note-accent-ink);
-  list-style: none; margin: 0; }
+  list-style: none; margin: 0; font-size: 14px; line-height: 1.5; }
 .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::-webkit-details-marker { display: none; }
 .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: "▸"; display: inline-block;
   margin-right: .4em; transition: transform .15s ease; }
 .pdfdesk-doc .pdfdesk-toc[open] > .pdfdesk-toc-title::before { transform: rotate(90deg); }
-.pdfdesk-doc .pdfdesk-toc-list { margin: .55em 0 0; padding-left: 1.25em; }
+.pdfdesk-doc .pdfdesk-toc-list { margin: 8px 0 0; padding-left: 1.5em; }
 .pdfdesk-doc .pdfdesk-toc-list .pdfdesk-toc-list { margin: .15em 0; }
-.pdfdesk-doc .pdfdesk-toc-list li { margin: .12em 0; }
+.pdfdesk-doc .pdfdesk-toc-list li { margin: 2px 0; }
 .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
 .pdfdesk-doc .pdfdesk-toc-list a:hover { color: var(--note-link); text-decoration: underline; }
 
 /* Callouts: colours and rhythm follow 04 §10.3 (screen, not PDF pixels). */
-.pdfdesk-doc .pdfdesk-co { margin: .95em 0; padding: .55em .9em .6em; border-radius: 6px;
+.pdfdesk-doc .pdfdesk-co { margin: 1em 0; padding: 12px 16px; border-radius: 6px;
   border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg); break-inside: avoid; }
-.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 .3em; font-weight: 650; font-size: .97em; color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 8px; font-weight: 650; font-size: .9375em; color: var(--note-co-title); }
 .pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
-.pdfdesk-doc .pdfdesk-co > p { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-co > p { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-co-qed { margin: .25em 0 0; text-align: right; color: var(--note-co-title); }
 .pdfdesk-doc .pdfdesk-co--chapter { background: #e9eff9; border-left: 0; border-top: 1px solid var(--note-accent-ink);
   border-bottom: 1px solid var(--note-accent-ink); border-radius: 4px; padding: .7em 1em; }
@@ -2297,14 +2312,14 @@ body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe
 /* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
    Same rhythm as a callout, one label line above the body; colours come from
    the palette above, so the dark theme below only swaps which variable. */
-.pdfdesk-doc .pdfdesk-box { margin: .95em 0; padding: .5em .9em .6em; border-radius: 5px;
+.pdfdesk-doc .pdfdesk-box { margin: 1em 0; padding: 12px 16px 16px; border-radius: 6px;
   border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg);
   break-inside: avoid; page-break-inside: avoid; }
-.pdfdesk-doc .pdfdesk-box-label { display: block; margin: 0 0 .3em; font-weight: 650;
-  font-size: .84em; letter-spacing: .04em; color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-box-label { display: block; margin: 0 0 8px; font-weight: 650;
+  font-size: 12px; letter-spacing: .04em; color: var(--note-co-title); }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
-.pdfdesk-doc .pdfdesk-box-body > p { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-box-stmt { border-left-color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-box-stmt > .pdfdesk-box-label,
 .pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label { color: var(--note-accent-ink); }
@@ -2318,27 +2333,36 @@ body { color: var(--note-text); font: 15px/1.75 system-ui, -apple-system, "Segoe
 .pdfdesk-doc .pdfdesk-co--details[open] > .pdfdesk-co-title::before { transform: rotate(90deg); }
 
 /* Exercise cards: real handouts lead with a bold 题./解./证明, not a callout. */
-.pdfdesk-doc .pdfdesk-ex { margin: .95em 0; padding: .55em .9em .6em; border-radius: 6px;
+.pdfdesk-doc .pdfdesk-ex { margin: 1em 0; padding: 12px 16px; border-radius: 6px;
   border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg); }
 .pdfdesk-doc .pdfdesk-ex--stem { background: #f5f8fd; border-left-color: var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-ex--stem > p { margin: .38em 0; }
-.pdfdesk-doc .pdfdesk-ex--sol { padding-top: .5em; }
+.pdfdesk-doc .pdfdesk-ex--stem > p { margin: 8px 0; }
+.pdfdesk-doc .pdfdesk-ex--sol { padding-top: 12px; }
 .pdfdesk-doc .pdfdesk-ex--sol > .pdfdesk-ex-title { color: var(--note-accent-ink); font-weight: 650; }
-.pdfdesk-doc .pdfdesk-ex-body { margin: .38em 0; }
+.pdfdesk-doc .pdfdesk-ex-body { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-ex-body:last-child { margin-bottom: 0; }
 
 @media print {
   html, body { background: #fff; }
-  body { font-size: 10.5pt; line-height: 1.62; }
-  .pdfdesk-doc { max-width: none; padding: 0; }
+  body { font-size: 11.5pt; line-height: 1.5; }
+  .pdfdesk-doc { width: auto; max-width: none; padding: 0; }
+  .pdfdesk-doc h1 { font-size: 1.55em; }
+  .pdfdesk-doc h2 { font-size: 1.25em; }
+  .pdfdesk-doc h3 { font-size: 1.1em; }
+  .pdfdesk-doc h4, .pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; }
+  .pdfdesk-doc p { margin: 0 0 .8em; }
   .pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4 { break-after: avoid; page-break-after: avoid; }
-  .pdfdesk-doc .pdfdesk-toc { break-inside: avoid; page-break-inside: avoid; border-color: #d1d5db; background: #fff; }
+  .pdfdesk-doc .pdfdesk-toc { break-inside: avoid; page-break-inside: avoid; border: 0; border-bottom: 1px solid var(--note-border-strong);
+    border-radius: 0; padding: 0 0 8pt; background: #fff; font-size: 10pt; }
+  .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { font-size: 10pt; }
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; }
+  .pdfdesk-doc .pdfdesk-box { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-ex--sol { break-inside: auto; page-break-inside: auto; }
-  .pdfdesk-doc pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+  .pdfdesk-doc pre { font-size: 9.5pt; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+  .pdfdesk-doc table { font-size: 9.5pt; }
   .pdfdesk-doc a, .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
   .pdfdesk-doc a[href]::after, .pdfdesk-doc .pdfdesk-toc-list a[href]::after { content: ""; }
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: default; }

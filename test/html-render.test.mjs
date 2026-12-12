@@ -541,7 +541,7 @@ try {
   ok('the KaTeX script is not shipped', !html.includes('katex.min.js'))
 
   // ---- TOC and anchors ----------------------------------------------------
-  ok('TOC is a <details open> at the top of the article', body.includes('<details class="pdfdesk-toc" open>')
+  ok('TOC is a collapsed <details> at the top of the article', body.includes('<details class="pdfdesk-toc">')
     && body.indexOf('pdfdesk-toc') < body.indexOf('<h1'))
   ok('TOC lists only h1–h4', !body.slice(0, body.indexOf('</details>')).includes('深层标题'))
   ok('repeated heading gets a -2 slug', body.includes('<h2 id="1-1-小节">') && body.includes('<h2 id="1-1-小节-2">'))
@@ -620,7 +620,7 @@ try {
     noteToc.includes('<li><a href="#1-集合">§1 集合</a><ol class="pdfdesk-toc-list"><li><a href="#addr-thm-thm-1.1">定理 1.1</a></li></ol></li>'),
     noteToc)
   ok('an explicit TOC keeps the fixed details/summary shell at the top',
-    noteFragment.body.startsWith('<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
+    noteFragment.body.startsWith('<details class="pdfdesk-toc">\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
   ok('an explicit TOC link to a rendered card survives the self-link pass',
     noteFragment.body.includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>'), noteFragment.body.slice(0, 500))
 
@@ -715,7 +715,7 @@ try {
   ok('raw HTML is escaped, no injected script', body.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
     && !body.includes('<script'))
   ok('print CSS declares the page, margins and break rules', html.includes('@page')
-    && html.includes('margin: 18mm 16mm') && html.includes('break-inside: avoid'))
+    && html.includes('margin: 18mm') && html.includes('break-inside: avoid'))
   ok('print helper expands details before print and restores after', html.includes("addEventListener('beforeprint'")
     && html.includes("addEventListener('afterprint'") && html.includes('details'))
   ok('print CSS hides the URL suffix', html.includes('a[href]::after') && html.includes('content: ""'))

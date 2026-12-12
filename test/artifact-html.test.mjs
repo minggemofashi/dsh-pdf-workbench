@@ -347,7 +347,7 @@ try {
   ok('the exercise heading keeps its original slug id next to the address',
     anchoredExerciseText.includes('<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">'))
   ok('an artifact page still builds its TOC from the headings',
-    anchoredExerciseText.includes('<details class="pdfdesk-toc" open>')
+    anchoredExerciseText.includes('<details class="pdfdesk-toc">')
     && anchoredExerciseText.includes('href="#1-第一题"')
     && anchoredExerciseText.includes('href="#2-第二题"')
     && !anchoredExerciseText.includes('href="#addr-thm-exr-1"'),

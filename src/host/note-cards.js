@@ -25,6 +25,13 @@
  * default stays strict for N0's preview and N3's notebook routes, and every
  * other contract error still rejects the whole run.
  *
+ * Two model habits that cost a whole batch are read the way they were meant,
+ * because both are unambiguous and neither touches the strictness of a wrong
+ * card: the named fields may sit at the block's top level instead of under
+ * `fields` (`{"type":"guide-card","condition":"…"}`), and one surplus closing
+ * brace at the end of a block (`…"text":"…"}}`) is dropped before parsing. A
+ * cut-short line is still `truncated` and still fails the run.
+ *
  * Limits mirror `stores/notebook.js` (N0): 2 000 cards per run, 200 blocks per
  * card, 20 000 characters of block text, 8 000 per named field, 200 of title.
  * They are duplicated here instead of imported so this module stays usable
@@ -560,6 +567,58 @@ function isIncomplete(line) {
 }
 
 /**
+ * A line with every closing brace/bracket that has no opener removed.
+ *
+ * A model that closes a block twice (`{"type":"…","text":"…"}}`, as if the
+ * block had a nested `fields` object) writes otherwise complete cards that
+ * JSON rejects; one such line used to reject the whole answer. Only closers
+ * with no matching opener are dropped, so a line that is cut short (an
+ * unterminated string, a missing closer) is returned unchanged and still
+ * takes the truncated/invalid-json path.
+ * @param {string} line - one trimmed, non-JSON line.
+ * @returns {string} the repaired line, or '' when nothing was unmatched.
+ */
+function dropUnmatchedClosers(line) {
+  const stack = []
+  let out = ''
+  let changed = false
+  let inString = false
+  let escaped = false
+  for (let index = 0; index < line.length; index += 1) {
+    const ch = line[index]
+    if (inString) {
+      out += ch
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      out += ch
+      continue
+    }
+    if (ch === '{' || ch === '[') {
+      stack.push(ch)
+      out += ch
+      continue
+    }
+    if (ch === '}' || ch === ']') {
+      const top = stack[stack.length - 1]
+      if ((ch === '}' && top === '{') || (ch === ']' && top === '[')) {
+        stack.pop()
+        out += ch
+      } else {
+        changed = true
+      }
+      continue
+    }
+    out += ch
+  }
+  return changed ? out : ''
+}
+
+/**
  * The envelope of one JSONL line: exactly `{ address, blocks }`.
  * @param {unknown} value - parsed JSON.
  * @returns {{ address?: string, blocks?: object[], code?: string }} the envelope.
@@ -585,6 +644,8 @@ function readEnvelope(value) {
  * object/array is reported twice on purpose: the line record carries
  * `truncated: true` and the result's `truncated` flag is true, so a caller that
  * only looks at `errors` cannot silently drop the tail of a cut-off answer.
+ * A line rejected only for unmatched closing braces is repaired and its record
+ * carries `repaired: true` (see {@link dropUnmatchedClosers}).
  * @param {unknown} text - the model's raw output.
  * @returns {{ lines: object[], cards: object[], errors: object[], truncated: boolean }} the parse.
  */
@@ -608,18 +669,32 @@ export function parseNoteJsonl(text) {
     if (trimmed === '' || isFence(trimmed)) continue
     const line = index + 1
     let parsed
+    let repaired = false
     try {
       parsed = JSON.parse(trimmed)
     } catch {
-      if (index === lastData && isIncomplete(trimmed)) {
-        truncated = true
-        lines.push({ n: line, raw, ok: false, truncated: true })
-        errors.push({ line, code: 'truncated', message: PARSE_MESSAGES.truncated })
-      } else {
-        lines.push({ n: line, raw, ok: false })
-        errors.push({ line, code: 'invalid-json', message: PARSE_MESSAGES['invalid-json'] })
+      // One surplus closer (a block closed twice) is repaired; the line is
+      // otherwise complete, so it is read as the card the model meant to write.
+      const candidate = dropUnmatchedClosers(trimmed)
+      let recovered
+      try {
+        recovered = candidate === '' ? undefined : JSON.parse(candidate)
+      } catch {
+        recovered = undefined
       }
-      continue
+      if (recovered === undefined) {
+        if (index === lastData && isIncomplete(trimmed)) {
+          truncated = true
+          lines.push({ n: line, raw, ok: false, truncated: true })
+          errors.push({ line, code: 'truncated', message: PARSE_MESSAGES.truncated })
+        } else {
+          lines.push({ n: line, raw, ok: false })
+          errors.push({ line, code: 'invalid-json', message: PARSE_MESSAGES['invalid-json'] })
+        }
+        continue
+      }
+      parsed = recovered
+      repaired = true
     }
     const envelope = readEnvelope(parsed)
     if (envelope.code !== undefined) {
@@ -627,7 +702,14 @@ export function parseNoteJsonl(text) {
       errors.push({ line, code: envelope.code, message: PARSE_MESSAGES[envelope.code] })
       continue
     }
-    lines.push({ n: line, raw, ok: true, address: envelope.address, blocks: envelope.blocks })
+    lines.push({
+      n: line,
+      raw,
+      ok: true,
+      address: envelope.address,
+      blocks: envelope.blocks,
+      ...(repaired ? { repaired: true } : {}),
+    })
     cards.push({ address: envelope.address, blocks: envelope.blocks, line })
   }
 
@@ -640,8 +722,9 @@ export function parseNoteJsonl(text) {
  * Only `type`, `text` and `fields` survive; `id`, `title`, `source` and
  * `createdAt` are the Host's to fill and are discarded even when the model
  * sends them. Unknown field keys are dropped (not errors) and empty values are
- * dropped. Anything else that is malformed, over the limits, a `qa` block, or
- * carries no content at all is an error.
+ * dropped, and the named fields are read from the block's top level too when
+ * they are not under `fields`. Anything else that is malformed, over the
+ * limits, a `qa` block, or carries no content at all is an error.
  * @param {unknown} value - one incoming block.
  * @param {{ maxText: number, maxField: number }} limits - effective limits.
  * @param {{ allowQa?: boolean }} [options] - N3's notebook route accepts qa
@@ -664,20 +747,38 @@ function readBlock(value, limits, options = {}) {
     if (record.text.trim() !== '') block.text = record.text
   }
 
-  if (record.fields !== undefined) {
-    if (!isRecord(record.fields)) return { code: 'bad-fields' }
-    const incoming = /** @type {Record<string, unknown>} */ (record.fields)
-    const keys = type === 'qa' ? QA_FIELD_KEYS : NOTE_FIELD_KEYS
-    const fields = {}
+  const keys = type === 'qa' ? QA_FIELD_KEYS : NOTE_FIELD_KEYS
+  const fields = {}
+  /**
+   * Read the named fields of one object into `fields`, returning an error code.
+   * @param {Record<string, unknown>} incoming - the object to read.
+   * @param {boolean} keepExisting - true to leave an already-read key alone.
+   * @returns {string} '' or the error code.
+   */
+  const readFields = (incoming, keepExisting) => {
     for (const key of keys) {
+      if (keepExisting && key in fields) continue
       if (!(key in incoming)) continue
       const field = incoming[key]
-      if (typeof field !== 'string') return { code: 'bad-field' }
-      if (field.length > limits.maxField) return { code: 'field-too-long' }
+      if (typeof field !== 'string') return 'bad-field'
+      if (field.length > limits.maxField) return 'field-too-long'
       if (field.trim() !== '') fields[key] = field
     }
-    if (Object.keys(fields).length > 0) block.fields = fields
+    return ''
   }
+  if (record.fields !== undefined) {
+    if (!isRecord(record.fields)) return { code: 'bad-fields' }
+    const code = readFields(/** @type {Record<string, unknown>} */ (record.fields), false)
+    if (code !== '') return { code }
+  }
+  // A model sometimes writes the named fields at the block's top level instead
+  // of nesting them under `fields` (`{"type":"guide-card","condition":"…"}`).
+  // Those keys mean nothing else on a block, so they are read as fields; an
+  // explicit `fields` entry wins over a top-level duplicate. Without this the
+  // block had no content at all and the whole batch died on `empty-block`.
+  const topLevel = readFields(record, true)
+  if (topLevel !== '') return { code: topLevel }
+  if (Object.keys(fields).length > 0) block.fields = fields
 
   const hasText = typeof block.text === 'string' && block.text.trim() !== ''
   const hasFields = block.fields !== undefined

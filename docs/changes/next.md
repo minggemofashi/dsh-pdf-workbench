@@ -3639,6 +3639,60 @@
 - 风险：取消与超时竞争时先置取消者为准；归档失败会被吞（任务仍 cancelled、槽位仍释放，分支可能残留到重启）；已发起的整批 writeNotebook 撤回不了（但旧笔记不回滚）；waiting 期取消要等分支创建收尾（≤3 分钟 setup）才真正结束，期间不发 prompt。
 - 回退：单 commit `git revert`（含 snapshot 与 client.js）。
 
+## T-20261213-01 · 笔记卡片解析：字段写平 + 每行多一个 `}` 不再毁掉整批
+
+- 用户可感知：笔记生成不再因为模型把 `condition/conclusion/…` 写在块顶层、或每行多写一个闭括号而整批作废（此前报「第 N 行：块没有任何内容」/「模型输出被截断」并写 0 张卡）；同一批真实日志重放，7 条生成任务从 **2 成功 / 5 失败** 变成 **7 全成功**，写回卡片 377 → **762**。
+- 入口：`src/host/note-cards.js`。①`readBlock()`（:735）：命名字段允许写在块顶层，读进 `fields`（显式 `fields` 同名键优先；类型/上限/空块规则一条不放）。②新增 `dropUnmatchedClosers()`（:581，`parseNoteJsonl` :652 的 JSON.parse 失败分支调用）：只丢「没有对应开括号」的闭括号，行记录带 `repaired: true`；真截断（未闭合字符串）原样落到 `truncated`。模块头与 `parseNoteJsonl` / `readBlock` 的 JSDoc 同步。
+- 原因（`node scripts/note-tuner.mjs` 输出 + 同一批日志离线重放，`.dsh-scratch/tune-ab.mjs`，源用 HEAD 快照对照）：
+  - `bad-cards/empty-block` 1 条（`note-a531ca61` / 代数学基础 c02 / 2026-12-11 16:09–16:20）：131 张卡里 57 个块是 `{"type":"guide-card","condition":…,"conclusion":…}`（键集 `type+condition+conclusion+example+trigger`），`fields` 缺失 → 判空块 → 整批 0 写、33.6 k 输出白跑。
+  - `truncated` 2 条（`note-46ae65da` 18:13、`note-82f5d84e` 16:09）**不是真截断**：178/85 行里 114/51 行写成 `{"type":"…","text":"…"}}`（多一个 `}`），最后一行同样如此（末 14 字符 `"}}]}`，句子已写完）；旧逻辑把「最后一行解析不了」一律判 `truncated`。实测 165/165 条坏行只差这一个 `}`（单字符删除实验：164 条 `delete } at 3 from end`、1 条无解）。
+  - 已修不再动：`bad-cards/unknown-address` 2 条（`note-4500cfb8`、`note-8c2f9149`）由 `b7aa674`（12-11 18:06 地址容错）修掉，HEAD 重放已 ok（accepted 175 / 176）。
+- 契约：无路由 / 存储键 / schema / locale 变化；`validateNoteCards` 的严格默认不变（N0 预览、N3 写卡照旧），改的只是 `parseNoteJsonl` 与 `readBlock` 对两种「格式笔误」的读法；`truncated` 语义、整批原子写、`tolerateUnknown` 行为均未改。
+- 验证（仓库根目录；除注明外 exit 0）：
+  - 同批日志重放（7 条生成任务，prompt 里的地址索引重建 source，跑 parse→validate 全链）：
+    - 改前：`46ae65da` bad-jsonl 114 行→truncated、`82f5d84e` 51 行→truncated、`a531ca61` bad-cards(empty-block 57)→0 卡；合计 accepted 377。
+    - 改后：上述三条 ok（accepted 172 / 85 / 128），其余四条不变；合计 accepted **762**，parseErrors 全 0。
+  - `node test\note-cards.test.mjs` → 0（**208** 条，新增 18：多闭括号回收 6 条、顶层字段 8 条、真截断仍 truncated 2 条等）；`node test\note-task.test.mjs` → 0（126）；`node test\note-task-client.test.mjs` → 0（174）；`node test\html-render.test.mjs` → 0（202）。
+  - `node scripts\arch-snapshot.mjs` → 0（`routes=122 source=modules prefix=2 zh=1477 en=1477 localStorage=50 endpoints=101`，零 diff）；`node --check src\host\note-cards.js` → 0。
+- 风险 / 未覆盖：
+  - 未在真机重跑一遍生成（要真模型 + 书库）：证据是同一批真实 answer 的离线重放，不是新生成。
+  - 「多一个闭括号」的回收对**同时被截断**的行不做挽救（仍 truncated）；`truncated` 仍整批失败，本轮没动这条策略（是否要「收下完整行 + warning」需产品决定）。
+  - 顶层字段回收会让「把 `text` 丢在顶层却只写了 `condition`」这类半吊子块从空块变成合法块——只影响原本整批失败的样本，不改变任何已通过样本的结果。
+  - 未覆盖 `qa` 块走顶层字段的 N3 路径（同一段代码生效，但没有真实日志样本）。
+- 回退：单 commit `git revert`（只动 `src/host/note-cards.js` 与 `test/note-cards.test.mjs`，无数据迁移）。
+- **CHANGELOG 草稿**：笔记生成更耐脏：模型把卡片字段写平、或每行多一个括号时不再整批作废，能按原意收下已写好的卡片；真正被截断的输出仍然整批拒绝。
+
+## T-20261213-02 · 地址超链：点之前先把「对面那页」读进内存
+
+- 用户可感知：习题 HTML 里点题节/卡片、跳到另一栏的笔记时，不再先空等 Host 把整章笔记投影 + 排版（实测一页 **0.5–2.8 MB / 107–220 ms**）；阅读习题页停留 1.2 秒后这一页已在内存里，点击直接出页。同一章的笔记页只让 Host 渲一次：预热与点击撞在一起也只发一个请求。
+- 入口：`src/client/features/workspace/split.js`（新增 `chapterHasNotebook`、`NOTE_WARMUP_DELAY_MS=1200`、`SplitPane` 内预热 effect：当前 pane 点亮的是 `html` 且本章有 `notebook` tab 才预热 `fetchNoteHtml(book, code, 'full')`）；`src/client/features/notes/view.js`（新增 `noteHtmlPending` 在途去重；`forgetNoteHtml` / `clearNoteHtmlCache` 一并丢弃在途读；`fetchNoteHtml` 任何失败都交出 key，重试不再 join 已失败的 promise）。
+- 原因：boss「超链的跳转非常非常卡顿，跳转极慢，甚至没有耐心等到是否真的可以跳转」。定位结论：点击处理本身没有耗时步骤（1 次 `openTab`、0 次网络、0 次 `goPage`）；贵的是**点亮对面 tab 会现挂 iframe**，笔记页要 Host 现投影 + 现渲（0.5–2.8 MB、107–220 ms），习题页 `artifact-html` 是 `cache-control:no-store`（`src/host/routes/artifacts.js:201`）无法复用。反向（笔记 → 习题）没法在客户端省：`src/client/features/workspace/split.js` 的 iframe `src` 是契约（`test/html-tab.test.mjs` 钉住），`no-store` 下浏览器不缓存，只能整份重下重解析。
+- 契约：无新路由 / 存储键 / schema / locale 键 / localStorage 键；地址语义、锚点 id、`openTab` 记录形状均未改；arch 零 diff（`122/2/1477/1477/50/101`）。测试改动 1 行：`test/notebook-tab.test.mjs` 的 import 钉板从 `{ NoteViewStage }` 改为 `{ NoteViewStage, fetchNoteHtml }`（同一模块、同一用途）。
+- 验证（仓库根目录，全 exit 0）：`note-view` 92、`workspace-split` 244、`panes-render`、`client-modules` 9、`html-tab`、`notebook-tab` 89、`note-live-tab` 120、`note-html` 57、`routes-notes` 50、`reader-note` 16、`workspace-layout`、`workspace-tab-drag`、`side-jump`、`note-theme` 49、`theme-scope` 10、`hook-bindings`；`arch-snapshot` 零 diff。仓库外 `.dsh-scratch/link-latency-probe.mjs` / `link-latency-scale.mjs` / `link-latency-fix.mjs`：点击侧「冷 125 ms → 预热后 0 ms、Host 渲染 1 次且在阅读时完成」、两路并发只渲 1 次、forget 中途不会被旧响应写回（10/10）。
+- 风险 / 未覆盖：**未真机**（沙箱无浏览器）：`srcDoc`/iframe 解析耗时、`no-store` 的重新下载都是按代码事实 + Host 侧实测推断，没有 Chromium 侧数字。预热多花一次 Host 渲染与最多 2.8 MB 内存（仅当本章已开 notebook tab、且当前看的是习题页）；点后 1.2 秒内就点击则预热未完成，与点击共用同一个请求（也已去重）。**根因未修**：笔记/习题点地址**不会**跳原文 PDF 页（链路里没有任何 address→page 调用，`src/client/app/panes/reader.js:238` 在 100% 栏是 no-op），对面板是另一栏时点击是静默 no-op；要做「跳原文 PDF」需单开一片（`readChapterSource` 预热 + `goPage`）。
+- 回退：单 commit `git revert`（`src/client/` 重建 client.js 后生效）。
+- **CHANGELOG 草稿**：在习题页点题节跳到笔记时，笔记那一栏基本立刻出现，不再先空等整章笔记排版；同一章的笔记页只排版一次。
+
+## T-20261213-03 · HTML 版式：字号/密度/容器/TOC 收起
+
+- 用户可感知：HTML 产物（笔记与习题共用同一套文档 CSS）正文 16px/行高 1.78、文本列 696px（640–720 目标区间）、段距 0.9em、标题阶梯 1.7/1.35/1.15、**目录默认收起**（单行「目录」约 39px，不再占首屏）；窄屏两档 padding（≤720 / ≤420）；打印 11.5pt / `@page 18mm`。
+- 入口：`src/host/html-render.js`（`DOCUMENT_CSS` 与 `tocHtml` 去掉 `open`）；`test/html-render.test.mjs`、`test/artifact-html.test.mjs` 的版式断言同步。
+- 原因：boss「字体太大、密密麻麻、容器过小、挤占阅读空间」；旧值是 15px/1.75、860px 固定容器 + 40px padding、TOC 展开 ~390px。
+- 契约：无路由/存储键/locale/schema 变化；`:::` 解析、`data-pdfdesk-address`/`addr-` 锚点未动；arch 零 diff。真实样张：`.dsh-scratch/ui-u-2026-12-12/sample-typeset.html`（24 个题框、`:::` 残留 0、KaTeX 661、TOC open=false）。
+- 验证：`html-render` 202、`artifact-html` 74、`note-html` 57、`html-tab` 59 全 0；arch 0。
+- 风险：TOC 折叠依赖 `beforeprint` 展开（不支持该事件的导出器只印一行「目录」）；11.5pt 长文分页略增；<680px 视口文本列不可避免低于 640px；深色未新增硬编码色但未截图。
+- 回退：单 commit `git revert`。
+
+## T-20261213-04 · 新增 tuner（调音师）角色：带实证改生成链路
+
+- 用户可感知：无（流程与角色文档）；调音师从「只给反馈」升级为「**按证据直接改**契约/解析/模板，并交前后对比」。
+- 入口：新增 `docs/roles/tuner.md`（负责范围、可改/不可改、交付格式、实证要求：命令+退出码+关键输出、同批数据前后对比、复现步骤）。
+- 原因：boss 2026-12-13「调音师不止负责给反馈，还应该负责根据反馈改相关的东西，其实相当于专精的 programmer；给反馈的方式一定要给出实证」。
+- 契约：无代码/路由/存储变化。
+- 验证：文档-only，检查了与 `docs/roles/programmer.md` / `ci.md` 的边界不冲突；本轮 tuner 已按该格式交付（T-20261213-01：同批 7 条真实 answer 重放，accepted **377 → 762**）。
+- 风险：角色可改 `html-render.js` 与契约文案，需与 UI writer 分工（文档已写明不可改 UI 组件/theme）。
+- 回退：删除文档即可。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
