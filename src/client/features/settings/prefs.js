@@ -14,7 +14,7 @@ import { PAPER_MODE_EVENT, WORKFLOW_EVENT } from '../../shared/events.js'
 import { format, translate } from '../../shared/locale.js'
 import { useCallback, useEffect, useState } from '../../shared/react.js'
 import { DEFAULT_STYLE } from '../../shared/note-style.js'
-import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
+import { AI_MODE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /** The optional handwriting face is installed on demand, not shipped. */
     const XIAOLAI_STYLE_ID = 'pdfdesk-xiaolai-face'
@@ -520,6 +520,41 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SH
       return { mode, inverted, setMode }
     }
 
+    /** What a new session delivers: answer in the conversation, ship an HTML product, or both. */
+    const OUTPUT_MODES = ['chat', 'html', 'both']
+
+    /**
+     * The remembered default output. Profiles written before this setting
+     * existed have no value, and every one of their sessions got both, so that
+     * is the fallback; an unreadable value is treated the same way.
+     * @returns {'chat'|'html'|'both'} the stored mode.
+     */
+    function readOutputMode() {
+      try {
+        const raw = window.localStorage.getItem(OUTPUT_MODE_KEY) ?? ''
+        return OUTPUT_MODES.includes(raw) ? /** @type {'chat'|'html'|'both'} */ (raw) : 'both'
+      } catch {
+        return 'both'
+      }
+    }
+
+    /**
+     * Remember the default output for the next session seed. An unknown value
+     * stores `both`; a storage failure only loses the preference, never a
+     * conversation.
+     * @param {string} value - `chat`, `html` or `both`; anything else means `both`.
+     * @returns {'chat'|'html'|'both'} the stored mode.
+     */
+    function writeOutputMode(value) {
+      const next = OUTPUT_MODES.includes(value) ? /** @type {'chat'|'html'|'both'} */ (value) : 'both'
+      try {
+        window.localStorage.setItem(OUTPUT_MODE_KEY, next)
+      } catch {
+        // storage unavailable: the choice lasts for this visit
+      }
+      return next
+    }
+
     /** The three answers: ask every time, split by itself, never ask. */
     const IMPORT_SPLIT_CHOICES = ['ask', 'split', 'later']
 
@@ -663,4 +698,7 @@ export {
   writeWorkflowMode,
   useWorkflowMode,
   IMPORT_SPLIT_CHOICES,
+  OUTPUT_MODES,
+  readOutputMode,
+  writeOutputMode,
 }

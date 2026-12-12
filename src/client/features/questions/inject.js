@@ -6,7 +6,7 @@
  * @module dsh-pdf-workbench/client/features/questions/inject
  */
 
-import { readStylePrompt } from '../settings/prefs.js'
+import { readOutputMode, readStylePrompt } from '../settings/prefs.js'
 import { request } from '../../shared/api.js'
 import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
@@ -144,6 +144,21 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       return lines.join('\n')
     }
 
+    /**
+     * The one line the reader's default-output setting adds to a seed, by mode.
+     *
+     * This text is written for the model, not for the reader, so it stays
+     * Chinese like the rest of the seed. A Q&A session never gets one: its own
+     * contract already says "answer in chat only", and a second line would
+     * contradict the tier shape rather than reinforce it.
+     * @type {Readonly<Record<'chat'|'html'|'both', string>>}
+     */
+    const OUTPUT_SEED_LINES = Object.freeze({
+      chat: '默认输出（读者设置）：只在对话里回答，不写文件、不生成 HTML/PDF 产物；用户明确要产物时，再说明可以切到「习题」会话或用阅读器「生成本章笔记」。上面若写了产物或交付流程，以本档为准：先只在对话里回答，只有用户明确要产出时才产出。',
+      html: '默认输出（读者设置）：能交付时优先交付 HTML 产物（只写 Markdown，由阅读器渲染），对话里只留产物名与一句结构。',
+      both: '默认输出（读者设置）：既在对话里讲清，也交付 HTML 产物；对话里不重复产物全文。',
+    })
+
     function sessionSeedText(bookRow, chapter, position, paths, daily, tier, attachments, concepts, mode) {
       const pdf = position === null
         ? (chapter.file === '' ? '' : `${chapter.file}.pdf`)
@@ -177,6 +192,12 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
           lines.push(`读者此刻在第 ${page} 页（PDF 物理页；这是本次会话创建时的位置）：按它定位读者所在的一节，不要反问读者在哪一页。`)
         }
       }
+      // The reader's default output is a session-type fact, so it is stated once
+      // here and read nowhere else. It comes **after** the contracts on purpose:
+      // `exerciseContract` and `guideContract` hard-code an `article_pdf`
+      // delivery, and a later line is what actually overrides them for a reader
+      // who chose chat.
+      if (mode !== 'qa') lines.push(OUTPUT_SEED_LINES[readOutputMode()])
       const hasPaths = paths !== null && paths !== undefined
       if (hasPaths) {
         lines.push('路径（已给出，不要搜索或列举目录）：')

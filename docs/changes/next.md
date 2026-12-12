@@ -3794,6 +3794,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：在右侧预览里画的疑问，现在只写进已打开的本章「答疑」草稿框，不再跑到其它会话里，也不会替你发送；没开聊天或不在答疑时不写入，只留标记。
 
+## T-20261213-15 · 默认输出设置：chat / html / both（seed 一处生效）
+
+- 用户可感知：设置 →「特殊功能」最上面多一行「默认输出」，三档：只在对话里回答 / 交付 HTML 产物 / 两者都要（默认两者都要，老用户升级后行为不变）。选「只在对话里回答」后，新建的习题、导读与普通会话不再写文件、不出 HTML/PDF 产物，只在对话里讲，并说明可以切到「习题」或阅读器顶栏「生成本章笔记」要产物；答疑会话不受影响（本来就恒为对话回答）。只影响新建会话，旧会话 seed 已固化。
+- 入口：`src/client/shared/storage-keys.js`（`OUTPUT_MODE_KEY='pdfdesk:output'`）；`src/client/features/settings/prefs.js`（`OUTPUT_MODES`/`readOutputMode`/`writeOutputMode`，无值坏值 → `both`）；`src/client/features/settings/dialog.js`（「功能」组首行 select + hint，面板本地读一次写回）；`src/client/shared/locale.js`（zh/en 各 +5：`settingsOutput`/`outputChat`/`outputHtml`/`outputBoth`/`settingsOutputHint`）；`src/client/features/questions/inject.js`（`OUTPUT_SEED_LINES` + `sessionSeedText` 在模式契约**之后**推一行，`qa` 不加）；新增 `test/output-mode.test.mjs`（61 断言）。
+- 原因：欠债清单里「全局『默认输出 chat / pdf / both』设置尚未做」；且 `exerciseContract` / `guideContract` 写死了 `article_pdf` 交付，只在设置页加开关不会生效，必须让 seed 带上这一行。放在契约之后是**有意**的：`chat` 档要覆盖的正是那两条写死的产物流程（放前面会被更长更具体的契约压住）。
+- 契约：新增 1 个 localStorage 键 `pdfdesk:output`（落在 `pdfdesk:` 前缀、随设置备份迁移）；locale zh/en 各 +5 键；无路由/endpoints/事件名变化。`arch-snapshot --write`：`122/2/1481/1481/50/101` → **`122/2/1486/1486/51/101`**。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 6 文件；`output-mode` 61、`settings-request` 6、`settings-tabs` 27、`chat-guard` 32、`client-modules` 9、`seed-guide-page` 12、`seed-attachments` 7、`paper-mode` 20、`events` 21、`env-steps` 37、`heat-style` 73、`heat-style-render` 26、`journal-toggle` 9、`typeset-preference` 23 全 0；T1 13 / T2 24（既有欠债，本片净增 0，改过的 5 个文件 0 条）；`arch-snapshot` 只多 locale 5 键×2 与 localStorage 1 键。
+- 风险 / 未覆盖：未真机（没打开设置页看渲染，重启后看一眼「特殊功能」首行）；seed 那行是内联中文（与 seed 既有风格一致，英文书也读中文口径）；`chat` 档的覆盖句比需求稿多「以本档为准」半句（否则盖不住 `exerciseContract`）；旧会话不受影响。
+- 回退：单 commit `git revert`（含 `client.js` 重建与 snapshot）。
+- **CHANGELOG 草稿**：新增「默认输出」设置（只在对话里回答 / 交付 HTML 产物 / 两者都要，默认两者都要）：选「只在对话里回答」后新建的会话不再默默生成产物；老用户设置不变，答疑会话照旧只对话。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

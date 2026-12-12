@@ -29,9 +29,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } from '../../shared/storage-keys.js'
 import {
   SHORTCUT_ACTIONS, WORKFLOWS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
-  readAiChoice, readAiMode, readImportSplitChoice, readPageCacheLimit, readPrefBool, readShortcutBindings,
+  readAiChoice, readAiMode, readImportSplitChoice, readOutputMode, readPageCacheLimit, readPrefBool, readShortcutBindings,
   readStylePrompt, refreshXiaolaiFont, usePaperMode, writeAiChoice, writeAiMode,
-  writeImportSplitChoice, writePageCacheLimit, writePrefBool, writeShortcutBindings, writeStylePrompt,
+  writeImportSplitChoice, writeOutputMode, writePageCacheLimit, writePrefBool, writeShortcutBindings, writeStylePrompt,
 } from './prefs.js'
 
     /**
@@ -185,6 +185,9 @@ import {
         return wanted === 'clock' && !clockTab ? DEFAULT_SETTINGS_TAB : wanted
       })
       const [pageCacheLimit, setPageCacheLimit] = useState(() => readPageCacheLimit())
+      // The reader's default deliverable for a new session; the session seed is
+      // its only consumer, so this row holds the value for the dialog alone.
+      const [outputMode, setOutputMode] = useState(() => readOutputMode())
       // Same value the import dialog's "remember" checkbox writes; the row here
       // is how the user gets the question back.
       const [importSplitChoice, setImportSplitChoice] = useState(() => readImportSplitChoice())
@@ -886,6 +889,19 @@ import {
       const reading = h(React.Fragment, null,
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('settingsFeatures')),
+          h('div', { className: 'md-settings-row' },
+            h('span', { title: format('settingsOutputHint') }, format('settingsOutput')),
+            h('select', {
+              className: 'md-settings-input',
+              value: outputMode,
+              'aria-label': format('settingsOutput'),
+              onChange: event => setOutputMode(writeOutputMode(event.target.value)),
+            },
+              h('option', { value: 'chat' }, format('outputChat')),
+              h('option', { value: 'html' }, format('outputHtml')),
+              h('option', { value: 'both' }, format('outputBoth')))
+          ),
+          h('p', { className: 'md-shelf-sub' }, format('settingsOutputHint')),
           h('div', { className: 'md-settings-row' },
             h('span', null, format('previewPdf')),
             h(KitButton, {

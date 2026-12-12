@@ -272,6 +272,15 @@
     const COVERS_KEY = 'pdfdesk:covers'
 
     /**
+     * What a new session should default to delivering: `chat` (answer in the
+     * conversation only), `html` (ship the HTML product) or `both`, which is
+     * also what a profile with no value reads. `settings/prefs.js` owns the
+     * three names; the session seed is the only reader of the result.
+     * @type {string}
+     */
+    const OUTPUT_MODE_KEY = 'pdfdesk:output'
+
+    /**
      * Whether the trace ring prints to the console: store `'1'` here, then reload.
      * @type {string}
      */
@@ -328,5 +337,6 @@ export {
   SIDE_TOOLBAR_KEY,
   STORAGE_KEEP_DAYS_KEY,
   COVERS_KEY,
+  OUTPUT_MODE_KEY,
   DEBUG_KEY,
 }
