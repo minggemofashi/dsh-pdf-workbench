@@ -20,6 +20,7 @@ import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteDocument } from '../note-projection.js'
 import { describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
+import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
 const NOTE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
@@ -117,13 +118,15 @@ export function createNoteRoutes(context) {
         }
         const body = await mutationBody(request, response, 256 * 1024)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const action = String(record.action ?? '')
         if (action !== 'add-block' && action !== 'upsert' && action !== 'hide' && action !== 'restore' && action !== 'review') {
           fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore 或 review')
           return
         }
-        const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
+        const book = typeof record.book === 'string' ? record.book : ''
+        const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
+        const match = resolveChapter(await catalog(), book, code)
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
@@ -138,13 +141,16 @@ export function createNoteRoutes(context) {
           // address that exists merely in the source is not a card yet, so
           // there is nothing to hide, restore or review.
           if (action === 'hide' || action === 'restore' || action === 'review') {
-            const address = String(record.address ?? '')
+            const address = typeof record.address === 'string' ? record.address : ''
             const target = cardOf(notebook, address)
             if (target === null) {
               fail(response, 400, 'no-card', '这张卡还没有收入笔记')
               return
             }
-            if (action === 'review' && record.result !== 'pass' && record.result !== 'fail') {
+            // Only `pass`/`fail` reach advanceReview: anything else answered 400
+            // just below, and hide/restore never read it.
+            const result = record.result === 'pass' || record.result === 'fail' ? record.result : null
+            if (action === 'review' && result === null) {
               fail(response, 400, 'invalid-result', 'review 需要 result: pass 或 fail')
               return
             }
@@ -153,7 +159,7 @@ export function createNoteRoutes(context) {
               ? hideCard(notebook, target.address, at)
               : action === 'restore'
                 ? restoreCard(notebook, target.address, at)
-                : advanceReview(notebook, target.address, { result: record.result }, at)
+                : advanceReview(notebook, target.address, { result }, at)
             sendJson(response, 200, {
               ok: true,
               notebook: await writeNotebook(library, match.book.id, match.chapter.code, next),
@@ -169,7 +175,7 @@ export function createNoteRoutes(context) {
             const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
             source = prepared.ok === true ? prepared.source : null
           }
-          const card = record.card !== null && typeof record.card === 'object' ? record.card : null
+          const card = optionalRecord(record.card)
           const knownAddresses = (Array.isArray(notebook.cards) ? notebook.cards : [])
             .map(item => (item !== null && typeof item === 'object' ? item.address : ''))
             .filter(item => typeof item === 'string' && item !== '')
@@ -244,7 +250,7 @@ export function createNoteRoutes(context) {
         if (!allows(request, response, 'POST')) return
         const body = await mutationBody(request, response, 64 * 1024)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
+        const record = bodyRecord(body)
         const kind = record.kind === 'absorb' ? 'absorb' : (record.kind === 'generate' ? 'generate' : '')
         if (kind === '') {
           fail(response, 400, 'invalid-kind', '这个接口只支持生成本章笔记（kind:generate）或收入笔记（kind:absorb）')
@@ -254,7 +260,10 @@ export function createNoteRoutes(context) {
           fail(response, 400, 'bad-card', '缺少要收入的卡片（card）')
           return
         }
-        const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
+        const card = kind === 'absorb' ? optionalRecord(record.card) : null
+        const book = typeof record.book === 'string' ? record.book : ''
+        const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
+        const match = resolveChapter(await catalog(), book, code)
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return
@@ -280,8 +289,8 @@ export function createNoteRoutes(context) {
             chapter: match.chapter,
             bookTitle: String(match.book.title ?? ''),
             chapterTitle: String(match.chapter.title ?? ''),
-            choice: record.choice !== null && typeof record.choice === 'object' ? record.choice : null,
-            card: kind === 'absorb' ? record.card : null,
+            choice: optionalRecord(record.choice),
+            card,
             replace: record.replace === true,
             chapterPdf,
             pending,
@@ -312,8 +321,10 @@ export function createNoteRoutes(context) {
         if (!allows(request, response, 'POST')) return
         const body = await mutationBody(request, response, NOTE_PREVIEW_MAX_BYTES)
         if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const match = resolveChapter(await catalog(), String(record.book ?? ''), String(record.code ?? '').toLowerCase())
+        const record = bodyRecord(body)
+        const book = typeof record.book === 'string' ? record.book : ''
+        const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
+        const match = resolveChapter(await catalog(), book, code)
         if (match.ok !== true) {
           fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
           return

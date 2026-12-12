@@ -3080,6 +3080,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化；合法请求无可见变化）。
 
+## T-20261212-74 · T1 B3-S3a：notes.js bodyRecord 化（any → RouteBody）
+
+- 用户可感知：无（合法输入不变；畸形 `book: 42` 从 404 unknown-chapter 变为 400 invalid-book，仍是 4xx）。
+- 入口：`src/host/routes/notes.js` 三个 POST handler（`/notebook`、`/note-task`、`/note-preview`）；`bodyRecord()` + `optionalRecord()`；`/notebook` 的 review `result` 改为 `pass`/`fail` 白名单局部变量，保证 `advanceReview` 只收联合类型；`/note-task` 的 `choice`/`card` 用 `optionalRecord`。
+- 原因：B3-S3 起点。notes 的 30 个 `record.*` 今天来自 `context.mutationBody`（`@param {object}` → any），完全没被检查；record 化后由 tsc 真正检查，为 B3-4 收窄 context 做准备。
+- 契约：无路由/成功路径/错误码/文案/响应体变化；T1 **1,084/113 不变**（notes.js 原 0 错误，本片是“把静默变成可检查”，不是降错误），routes 45；`arch` 零 diff（120/2/1466/1466/50/99）；`check-routes` 32/36。
+- 验证：`node --check src/host/routes/notes.js` → 0；`routes-notes` 29、`note-task` 100、`note-absorb` 56、`notebook-prune` 57、`note-preview` 39、`note-html` 57；`arch`/`check-routes`/`shelf-tree` 0；全套 **120/120**。
+- 风险：三个 POST 保留 `const body = await mutationBody(...); if (body === undefined) return; const record = bodyRecord(body)` 的写法，没有把 `bodyRecord` 套在 `mutationBody` 外——`mutationBody` 在 403/400 时先答完再返回 `undefined`，套外会吞掉哨兵。`book: 42` 的 404→400 是唯一已知状态差异；未收窄 `context` 的 `@param {object}`。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型与畸形请求体窄化，无可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
