@@ -2906,6 +2906,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-58 · 抽出 bookmarks 域（P2-1c，结构拆分）
+
+- 用户可感知：无（纯搬家；handler 体逐字节相同，行首缩进未变）。
+- 入口：新增 `src/host/routes/bookmarks.js`（`createBookmarkRoutes`；HEAD 的 `notes.js:193-225` 原样落到 `bookmarks.js:24-56`，sha `b1d2f34788bd7c9e`）；`src/host/routes/notes.js` 删除 bookmarks 块、其上方两行注释与 `readBookmarks`/`writeBookmarks` import（805 → 769 行）；`src/host/routes.js` 新增 `import { createBookmarkRoutes }` 与 `router.add(createBookmarkRoutes(context))`（挨着 `createQuestionRoutes`）。
+- 原因：P2-1 把 `notes.js` 的 7 个域拆成独立模块；本片是 bookmarks 域（`/pdfdesk/bookmarks` 的 GET/PUT）。
+- 契约：无路由/locale/存储/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）；`check-routes` 23 files / 36 context names。
+- 验证：`node --check src/host/routes/bookmarks.js` / `notes.js` / `routes.js` → 0（`src/host/**` 全量 `--check` 也是 0）；`node test/routes-notes.test.mjs` → 0（29/29）；`node test/stores.test.mjs` → 0（127）；`node scripts/arch-snapshot.mjs` → 0；`node scripts/check-routes.mjs` → 0；`node test/shelf-tree.test.mjs` → 0（68）；全套 **117/117、0 失败**。逐字节核对：`git show HEAD:src/host/routes/notes.js` 第 193-225 行与 `bookmarks.js` 第 24-56 行 LF 归一后完全相同。
+- 风险：无行为变化；bookmarks 的读写路径仍由 `stores.test.mjs`（bookmarks 组）与 `routes-notes.test.mjs` 的 405/400 覆盖。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

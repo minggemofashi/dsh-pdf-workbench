@@ -10,7 +10,6 @@
  */
 import { rename } from 'node:fs/promises'
 
-import { readBookmarks, writeBookmarks } from '../stores/bookmarks.js'
 import { createBlank, deleteBlank, listBlanks, readBlank, saveBlank } from '../stores/blanks.js'
 import { collectBookIds, repairBookIds, scanBookIds } from '../book-ids.js'
 import { chapterConcepts, markConcepts, sessionConcepts } from '../stores/concepts.js'
@@ -184,41 +183,6 @@ export function createNoteRoutes(context) {
           sendJson(response, 200, { ok: true, ...(await writeJournal(library.libraryDir, String(record.day ?? ''), record.markdown)) })
         } catch (error) {
           fail(response, 400, 'journal-failed', String(error && error.message ? error.message : error))
-        }
-        return
-      },
-    },
-      // Chapter bookmarks: a flat, named page list that stands in for an
-      // outline on scanned chapters. Same shape as the questions endpoint.
-    {
-      path: `${PREFIX}/bookmarks`,
-      async handler(request, response, url) {
-        const library = await activeLibrary()
-        if (request.method === 'GET') {
-          const match = await chapterFromQuery(url)
-          if (match.ok !== true) {
-            fail(response, match.status, match.code, match.message)
-            return
-          }
-          sendJson(response, 200, { ok: true, ...(await readBookmarks(library.libraryDir, match.book.id, match.chapter.code)) })
-          return
-        }
-        if (request.method !== 'PUT') {
-          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET 或 PUT')
-          return
-        }
-        const body = await mutationBody(request, response)
-        if (body === undefined) return
-        const record = body !== null && typeof body === 'object' ? body : {}
-        const match = resolveChapter(await catalog(), record.book, String(record.code ?? '').toLowerCase())
-        if (match.ok !== true) {
-          fail(response, match.code === 'unknown-chapter' ? 404 : 400, match.code, match.message)
-          return
-        }
-        try {
-          sendJson(response, 200, { ok: true, ...(await writeBookmarks(library.libraryDir, match.book.id, match.chapter.code, record)) })
-        } catch (error) {
-          fail(response, 400, 'bookmarks-failed', String(error && error.message ? error.message : error))
         }
         return
       },
