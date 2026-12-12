@@ -67,6 +67,7 @@ export function sendJson(response, status, payload) {
  * @param {Buffer} body - the bytes.
  * @param {string} contentType - the media type.
  * @param {string} [disposition] - optional `content-disposition` value.
+ * @param {{ etag?: string, maxAge?: number }} [cache] - optional revalidation: an entity tag and how long it stays fresh.
  * @returns {void}
  */
 export function sendBytes(response, status, body, contentType, disposition, cache) {

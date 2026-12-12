@@ -70,12 +70,36 @@ function textField(source, key) {
 }
 
 /**
+ * Every path and setting {@link resolveConfig} returns.
+ * @typedef {object} ResolvedConfig
+ * @property {string} libraryDir - the split-library root.
+ * @property {string} fragmentDir - folder holding the chapter-split PDFs.
+ * @property {string} artifactDir - folder holding the per-chapter produced files.
+ * @property {string} coverDir - folder the user drops book covers into.
+ * @property {string} indexPath - the library index file.
+ * @property {string} dataDir - this plugin's data folder under `$DSH_HOME`.
+ * @property {string} vendorDir - the shipped pdf.js build.
+ * @property {string} toolsDir - the shipped toolkit folder.
+ * @property {string} samplesDir - the shipped samples folder.
+ * @property {number} resumeRatio - context share at which "New" continues.
+ * @property {string} [updateProxy] - proxy for the update check, when configured.
+ * @property {string} statePath - `state.json`.
+ * @property {string} pendingPath - `pending.json`.
+ * @property {string} linksPath - `links.json`.
+ * @property {string} pressurePath - `pressure.json`.
+ * @property {string} shelvesPath - `shelves.json`.
+ * @property {string} librariesPath - `libraries.json`.
+ */
+
+/**
  * Resolve every path the plugin uses.
  * @param {unknown} rawConfig - the Loader row's `config` value.
- * @returns {{ libraryDir: string, fragmentDir: string, artifactDir: string, coverDir: string, indexPath: string, dataDir: string, vendorDir: string, toolsDir: string, resumeRatio: number, statePath: string, pendingPath: string, linksPath: string, pressurePath: string, librariesPath: string }} resolved paths.
+ * @returns {ResolvedConfig} resolved paths.
  */
 export function resolveConfig(rawConfig) {
-  const source = rawConfig !== null && typeof rawConfig === 'object' ? rawConfig : {}
+  const source = /** @type {Record<string, unknown>} */ (
+    rawConfig !== null && typeof rawConfig === 'object' ? rawConfig : {}
+  )
   const libraryDir = resolve(expandHome(textField(source, 'libraryDir') ?? DEFAULT_LIBRARY_DIR))
   const fragmentDir = resolve(expandHome(textField(source, 'fragmentDir') ?? join(libraryDir, FRAGMENT_FOLDER)))
   const artifactDir = resolve(expandHome(textField(source, 'artifactDir') ?? join(libraryDir, ARTIFACT_FOLDER)))

@@ -30,6 +30,29 @@ const MAX_JOBS = 20
 const jobs = new Map()
 
 /**
+ * One package that exists in the backup folder.
+ * @typedef {object} ExportRecord
+ * @property {string} name - file name.
+ * @property {'backup' | 'library-export' | 'pdf-pack'} kind - what produced it.
+ * @property {string} library - the library label, empty for a whole-profile backup.
+ * @property {number} bytes - file size in bytes.
+ * @property {number} createdAt - epoch ms of the last write.
+ * @property {string} path - absolute path.
+ */
+
+/**
+ * One in-memory packing job, mutated as it runs.
+ * @typedef {object} ExportJob
+ * @property {string} id - job id.
+ * @property {'backup' | 'library-export' | 'pdf-pack'} kind - what is being packed.
+ * @property {'running' | 'done' | 'error'} status - job state.
+ * @property {number} startedAt - epoch ms.
+ * @property {number} finishedAt - epoch ms, 0 while running.
+ * @property {object | null} result - the packing work's result.
+ * @property {string | null} error - the failure message.
+ */
+
+/**
  * Whether a name is one of this plugin's packages.
  * @param {string} name - file name.
  * @returns {boolean} true for a migration backup, library export or PDF pack.
@@ -59,7 +82,7 @@ export function describeExportName(name) {
 /**
  * The packages that currently exist in `<dataDir>/backup`, newest first.
  * @param {string} dataDir - the plugin data folder.
- * @returns {Promise<Array<{ name: string, kind: 'backup' | 'library-export', bytes: number, createdAt: number, path: string }>>} the records.
+ * @returns {Promise<ExportRecord[]>} the records.
  */
 export async function listExports(dataDir) {
   const dir = join(dataDir, 'backup')
@@ -85,16 +108,16 @@ export async function listExports(dataDir) {
 /**
  * Start one packing job. Only one runs at a time: two 100 MB archives at once
  * would fight over the same disk for no gain.
- * @param {'backup' | 'library-export'} kind - what is being packed.
+ * @param {'backup' | 'library-export' | 'pdf-pack'} kind - what is being packed.
  * @param {() => Promise<object>} run - the packing work; its result is kept on the job.
- * @returns {{ id: string, kind: string, status: 'running' | 'done' | 'error', startedAt: number, finishedAt: number, result: object | null, error: string | null }} the job (mutated as it runs).
+ * @returns {ExportJob} the job (mutated as it runs).
  */
 export function startExportJob(kind, run) {
   if (listJobs().some(job => job.status === 'running')) {
     throw Object.assign(new Error('已有打包任务在进行，请等它完成'), { code: 'busy' })
   }
   const id = `ex-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-  const job = { id, kind, status: 'running', startedAt: Date.now(), finishedAt: 0, result: null, error: null }
+  const job = /** @type {ExportJob} */ ({ id, kind, status: 'running', startedAt: Date.now(), finishedAt: 0, result: null, error: null })
   jobs.set(id, job)
   void (async () => {
     try {
@@ -113,7 +136,7 @@ export function startExportJob(kind, run) {
 }
 
 /**
- * @returns {Array<object>} jobs, newest first.
+ * @returns {ExportJob[]} jobs, newest first.
  */
 export function listJobs() {
   return [...jobs.values()].sort((left, right) => right.startedAt - left.startedAt)
@@ -123,10 +146,10 @@ export function listJobs() {
  * Show one file in the OS file manager. The caller validates that the path is
  * inside the plugin's own backup folder.
  * @param {string} path - file to reveal.
- * @param {import('node:child_process').SpawnOptions} [options] - override (tests inject a recorder).
  * @returns {void}
  */
 export function revealInFileManager(path) {
+  /** @type {import('node:child_process').SpawnOptions} */
   const spawnOptions = { detached: true, stdio: 'ignore', windowsHide: false }
   if (process.platform === 'win32') {
     spawn('explorer.exe', ['/select,', path], spawnOptions).unref()
@@ -146,6 +169,7 @@ export function revealInFileManager(path) {
  * @returns {void}
  */
 export function revealDirectory(path) {
+  /** @type {import('node:child_process').SpawnOptions} */
   const spawnOptions = { detached: true, stdio: 'ignore', windowsHide: false }
   if (process.platform === 'win32') {
     spawn('explorer.exe', [path], spawnOptions).unref()

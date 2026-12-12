@@ -23,16 +23,33 @@ const MAX_ENTRIES = 4000
 const SESSION_ID = /^[\w-]{1,80}$/
 
 /**
+ * A usable pressure snapshot.
+ * @typedef {object} PressureEntry
+ * @property {number} tokens - tokens used at the end of the turn.
+ * @property {number} window - the context window size.
+ * @property {number} at - epoch ms of the measurement.
+ */
+
+/**
+ * A stored row before validation: any field may be missing or of the wrong type.
+ * @typedef {object} StoredPressure
+ * @property {unknown} [tokens] - stored token count.
+ * @property {unknown} [window] - stored window size.
+ * @property {unknown} [at] - stored epoch ms.
+ */
+
+/**
  * Keep one measurement if it is usable.
  * @param {unknown} value - stored measurement.
- * @returns {{ tokens: number, window: number, at: number } | null} the entry.
+ * @returns {PressureEntry | null} the entry.
  */
 function sanitize(value) {
   if (value === null || typeof value !== 'object') return null
-  const tokens = typeof value.tokens === 'number' && Number.isFinite(value.tokens) && value.tokens >= 0 ? value.tokens : -1
-  const window = typeof value.window === 'number' && Number.isFinite(value.window) && value.window > 0 ? value.window : 0
+  const stored = /** @type {StoredPressure} */ (value)
+  const tokens = typeof stored.tokens === 'number' && Number.isFinite(stored.tokens) && stored.tokens >= 0 ? stored.tokens : -1
+  const window = typeof stored.window === 'number' && Number.isFinite(stored.window) && stored.window > 0 ? stored.window : 0
   if (tokens < 0 || window === 0) return null
-  const at = typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : Date.now()
+  const at = typeof stored.at === 'number' && Number.isFinite(stored.at) ? stored.at : Date.now()
   return { tokens, window, at }
 }
 
@@ -79,7 +96,7 @@ export class PressureStore {
   /**
    * One session's last snapshot.
    * @param {string} sessionId - the session.
-   * @returns {Promise<{ tokens: number, window: number, at: number } | null>} the entry.
+   * @returns {Promise<PressureEntry | null>} the entry.
    */
   async get(sessionId) {
     await this.ready

@@ -3027,6 +3027,16 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-69 · T1 B4a：host 基础设施 JSDoc 形状收紧（类型试点）
+
+- 用户可感知：无（只改 JSDoc/类型标注，不改运行时行为）。
+- 入口：`src/host/config.js`（`ResolvedConfig` typedef、`source` 边界 cast）、`src/host/exports.js`（`ExportRecord`/`ExportJob` typedef、`startExportJob` 的 kind 联合补 `pdf-pack`、`revealInFileManager` 删除不存在的 `[options]` @param）、`src/host/http.js`（`sendBytes` 补第 6 个 `[cache]` @param，修 TS1016）、`src/host/notices.js`（`StoredNotice`/`Notice` typedef、sanitize 局部 cast）、`src/host/pressure.js`（`StoredPressure`/`PressureEntry` typedef、sanitize 局部 cast）。
+- 原因：T1-0 的 1,343 errors 里大量 TS2339 来自 `unknown`/宽泛 object 后直接取字段；本批选 5 个基础设施文件做形状收紧试点，不改逻辑。
+- 验证：5 文件 tsc 13/11/10/9/1 → **全 0**；全仓 **1,343 → 1,297**（本批 -46，含 `index.js` 与 `routes/export-packages.js` 的连带下降）；`node --check` 5/5；`node test/notices.test.mjs` 16、`node test/migration-backup.test.mjs` 55；`arch-snapshot`/`check-routes` 0；全套 **118/118**。
+- 风险：`pressure.js`/`notices.js` 的 sanitize 里加了一个局部 cast 别名（`const stored = /** @type … */ (value)`），后续读 `stored.x`；运行时行为与原来完全相同。`exports.js` 的 `pdf-pack` kind 是补全既有分支，不是放宽类型。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：无（内部类型注释，无用户可见变化）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。

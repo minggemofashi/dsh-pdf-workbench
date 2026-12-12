@@ -40,22 +40,43 @@ export function noticesFile(dataDir) {
 }
 
 /**
+ * A notice row before validation: a browser post body or a stored entry.
+ * @typedef {object} StoredNotice
+ * @property {unknown} [at] - timestamp, ISO string or epoch ms.
+ * @property {unknown} [book] - book title.
+ * @property {unknown} [code] - chapter code.
+ * @property {unknown} [page] - 1-based page number.
+ * @property {unknown} [text] - the failure message.
+ */
+
+/**
+ * One validated notice row.
+ * @typedef {object} Notice
+ * @property {string} at - ISO timestamp.
+ * @property {string} book - book title, possibly empty.
+ * @property {string} code - chapter code, possibly empty.
+ * @property {number} page - page number, 0 when unknown.
+ * @property {string} text - the failure message.
+ */
+
+/**
  * Keep one entry if it is usable.
  * @param {unknown} value - a post body or a stored row.
  * @param {number} [now] - timestamp for an entry that carries no valid `at`.
- * @returns {{ at: string, book: string, code: string, page: number, text: string } | null} the entry, or null.
+ * @returns {Notice | null} the entry, or null.
  */
 function sanitizeNotice(value, now = Date.now()) {
   if (value === null || typeof value !== 'object') return null
-  const text = typeof value.text === 'string' ? value.text.trim().slice(0, MAX_TEXT) : ''
+  const stored = /** @type {StoredNotice} */ (value)
+  const text = typeof stored.text === 'string' ? stored.text.trim().slice(0, MAX_TEXT) : ''
   if (text === '') return null
-  const stamp = typeof value.at === 'string' ? Date.parse(value.at) : Number(value.at)
+  const stamp = typeof stored.at === 'string' ? Date.parse(stored.at) : Number(stored.at)
   const at = Number.isFinite(stamp) && stamp > 0 ? new Date(stamp).toISOString() : new Date(now).toISOString()
-  const page = Math.round(Number(value.page))
+  const page = Math.round(Number(stored.page))
   return {
     at,
-    book: typeof value.book === 'string' ? value.book.trim().slice(0, MAX_LABEL) : '',
-    code: typeof value.code === 'string' ? value.code.trim().slice(0, MAX_CODE) : '',
+    book: typeof stored.book === 'string' ? stored.book.trim().slice(0, MAX_LABEL) : '',
+    code: typeof stored.code === 'string' ? stored.code.trim().slice(0, MAX_CODE) : '',
     page: Number.isFinite(page) && page > 0 ? page : 0,
     text,
   }
@@ -79,7 +100,7 @@ function serial(task) {
 /**
  * Read the stored notices, newest first.
  * @param {string} dataDir - the plugin data directory.
- * @returns {Promise<{ format: number, notices: object[] }>} the log (empty when absent or damaged).
+ * @returns {Promise<{ format: number, notices: Notice[] }>} the log (empty when absent or damaged).
  */
 export async function readNotices(dataDir) {
   let parsed = null
@@ -102,7 +123,7 @@ export async function readNotices(dataDir) {
 /**
  * Replace the log atomically.
  * @param {string} dataDir - the plugin data directory.
- * @param {object[]} notices - already sanitized, newest first.
+ * @param {Notice[]} notices - already sanitized, newest first.
  * @returns {Promise<void>} when the rename landed.
  */
 async function writeNotices(dataDir, notices) {
@@ -117,7 +138,7 @@ async function writeNotices(dataDir, notices) {
  * Prepend one failure and keep the list capped.
  * @param {string} dataDir - the plugin data directory.
  * @param {unknown} body - `{ book, code, page, text }` from the browser.
- * @returns {Promise<{ format: number, notices: object[] }>} the stored log.
+ * @returns {Promise<{ format: number, notices: Notice[] }>} the stored log.
  */
 export function appendNotice(dataDir, body) {
   return serial(async () => {
