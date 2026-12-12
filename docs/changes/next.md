@@ -2961,6 +2961,17 @@
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：无（模块拆分，无用户可见变化）。
 
+## T-20261212-63 · storage 15 端点路由冻结（P2-1h，测试）
+
+- 用户可感知：无（只新增测试；不改 `src/`、路由、存储、客户端）。
+- 入口：新增 `test/routes-storage.test.mjs`（真实 `createHandler` + 临时库/临时 data；13 条错误方法 405、13 条状态/形状、未知路径 404、构造不抛）。
+- 原因：`routes/storage.js` 即将拆成 duplicates / reveal / import-snapshots / exports / backup 五个域（storage.js 保留 3 个 storage 端点）；`arch-snapshot` 对 path 集合去重，重复注册抓不到。本片把 15 个端点现状冻结，后续每片复跑。
+- 契约：无路由/locale/存储/事件/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）。
+- 验证：`node --check test/routes-storage.test.mjs` → 0；`node test/routes-storage.test.mjs` → 0（29/29）；`arch-snapshot` → 0；`check-routes` → 0（27 files / 36 context names）；`shelf-tree` → 0；全套 **118/118、0 失败**。
+- 风险：只覆盖方法、缺参与空库/空 data 的读，不含 store 内容与写路径；`revealFile`/`revealDirectory` 注入空函数，测试不会打开资源管理器。
+- 回退：单 commit `git revert`；纯测试，无运行时影响。
+- **CHANGELOG 草稿**：无（开发测试）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
