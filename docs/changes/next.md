@@ -2884,6 +2884,17 @@
 - 回退：单 commit 整体 revert（含 `client.js` 重建），即恢复 43 个规则块与 45 行。
 - **CHANGELOG 草稿**：清理 37 个不再被界面使用的 CSS 选择器（43 个规则块），界面与交互不变；旧白纸壳 `.md-blank-page` 与 KaTeX 供应商类 `.katex-display` 暂留待单独确认。
 
+## T-20261212-56 · notes 15 端点路由冻结（P2-1a，测试）
+
+- 用户可感知：无（只新增测试；不改 `src/`、路由、存储、客户端）。
+- 入口：新增 `test/routes-notes.test.mjs`（真实 `createHandler` + 临时库；15 条错误方法 → 405、缺参 400/404、3 条空库 200、未知路径 404、构造不抛）。
+- 原因：`routes/notes.js` 即将拆成 7 个域模块；`arch-snapshot` 对 path 集合去重，重复注册抓不到，仓库内也没有测试构造 `createHandler`。本片把 15 个端点的现状冻结，后续每片复跑。
+- 契约：无路由/locale/存储/事件/schema 变化；`arch` 零 diff（`routes=120 source=modules prefix=2 zh=1466 en=1466 localStorage=50 endpoints=99`）。
+- 验证：`node --check test/routes-notes.test.mjs` → 0；`node test/routes-notes.test.mjs` → 0（29/29）；`node scripts/arch-snapshot.mjs` → 0；`node scripts/check-routes.mjs` → 0（21 files / 36 context names）；`node test/shelf-tree.test.mjs` → 0；全套 **117/117、0 失败**。
+- 风险：只覆盖方法、缺参与空库读，不含 store 内容与写路径（写路径由既有 `note-*` 测试覆盖）；临时库在 `finally` 清理。
+- 回退：单 commit `git revert`；纯测试，无运行时影响。
+- **CHANGELOG 草稿**：无（开发测试）。
+
 ## 附：本批之后仍待做
 
 - **疑问框注入（boss 23:0x 拍板，本片不改）**：当前「疑问框」把疑问信息注入到**当前聊天框**；等固定聊天框做好后一起改，**以后只往那个固定的聊天框里注入**。
