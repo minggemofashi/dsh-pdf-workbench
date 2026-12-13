@@ -4358,6 +4358,17 @@
 - 回退：单 commit `git revert`（含 `client.js`）。
 - **CHANGELOG 草稿**：书库首页改成两页：第一页是你的书库和添加书库，第二页是拆章、导入、示例书、环境检查与手册；底部导航翻页，不再一页拉到底。
 
+## T-20261213-70 · 答疑 / 习题换成新头像
+
+- 用户可感知：聊天气泡左侧的 AI 头像不再是「答 / 习 / 问」的字母瓦片，而是两张新图——**答疑**是那个顶问号的蓝发角色，**习题**是戴眼镜在书上写字的那个；两者都 39px、8px 圆角、`object-fit: cover`。图片加载失败时自动退回字母瓦片，不会留空。
+- 入口：`vendor/chat/qa.png` / `vendor/chat/exercise.png`（用户 2026-12-13 18:2x 给的两张 1257/1129px 原图，统一缩到 **256×256** PNG，约 100/116 KB）；`src/client/features/chat/pane.js`（`CHAT_AVATAR_SOURCES.qa` 指回 `qa.png`；`ChatAvatar` 的 assistant 分支改成「先图后瓦片」，`AVATAR_ASSISTANT_IMAGE_STYLE` 复用 39px/8px 与同一档描边）。
+- 原因：上一版为了去掉劣质动漫图把 AI 头像改成了字母瓦片，用户现在给了正式角色图，要按角色区分。
+- 契约：无路由 / locale / 存储变化；`vendor/` 只换图不新增文件；`client.js` 重建 **2,386.1 KB**。
+- 验证（exit 0）：`chat-chrome` 62、`chat-pane` 369、`client-build` 16、全套 **149/149**、T1 0。
+- 风险 / 未覆盖：两张原图是**不透明白底**（旧图同样），深色主题下会呈现为白色小方块（与历史一致）；256px 在 2x 屏上足够，若要更清晰可再出 512；未真机截图。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：答疑与习题的头像换成两张专属插画（答疑在发问、习题在写题），加载失败会自动退回字母占位。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

@@ -1330,20 +1330,19 @@ ok('the prefix module adds no storage, history write or model turn',
 /* ------------------------------------------ avatars: neutral + account -- */
 // T-20261213-avatar: the default assistant marker is a neutral 39px tile with
 // the read slot's initial (答 / 习 / 问), not the vendored anime picture. The
-// per-mode picture table stays intact as an opt-in skin (`chatAvatarSrc`), but
-// the rendered marker never uses it: the PNGs remain under vendor/chat/.
+// boss 2026-12-13: the assistant marker renders the per-mode picture again
+// (答疑 asks, 习题 writes); the neutral initial stays as the fallback.
 const AVATAR_PATHS = {
   general: '/pdfdesk/vendor/chat/general.png',
-  qa: '/pdfdesk/vendor/chat/general.png',
+  qa: '/pdfdesk/vendor/chat/qa.png',
   exercise: '/pdfdesk/vendor/chat/exercise.png',
 }
 const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
-ok('the opt-in skin table keeps general/qa/exercise and qa shares general.png',
+ok('the picture table keeps general/qa/exercise and their vendor paths',
   JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
   && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
-ok('the merged qa slot uses the 会话 picture',
-  CHAT_AVATAR_SOURCES.qa === CHAT_AVATAR_SOURCES.general
-  && CHAT_AVATAR_SOURCES.qa === '/pdfdesk/vendor/chat/general.png', CHAT_AVATAR_SOURCES)
+ok('the qa slot has its own face (答疑 asks)',
+  CHAT_AVATAR_SOURCES.qa === '/pdfdesk/vendor/chat/qa.png', CHAT_AVATAR_SOURCES)
 ok('every skin picture is a chat PNG under the vendor route',
   Object.values(CHAT_AVATAR_SOURCES).every(src => /^\/pdfdesk\/vendor\/chat\/[a-z]+\.png$/u.test(src)), CHAT_AVATAR_SOURCES)
 ok('the skin lookup still answers every mapped slot and falls back to the legacy picture',
@@ -1516,46 +1515,34 @@ if (renderToStaticMarkup !== null) {
       // boss 2026-12-13: both roles are 39px/8px. The assistant is a neutral
       // tile with the slot initial; the user is 「我」 unless the account
       // picture arrives, in which case the marker is that <img>.
-      ok('the assistant avatar is a 39px neutral tile, not a vendor image',
-        avatar.startsWith('<span') && !avatar.includes('<img')
+      ok('the assistant avatar is the qa face at 39px/8px',
+        avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/qa.png"')
         && avatar.includes('aria-hidden="true"') && avatar.includes('title="AI"')
         && avatar.includes('width:39px') && avatar.includes('height:39px')
-        && avatar.includes('border-radius:8px')
-        // The wash and edge come from the secondary ink with host fallbacks,
-        // so the tile cannot resolve to "no background, no border" (which read
-        // as a missing avatar on portalled surfaces).
-        && avatar.includes('background:color-mix(in srgb, var(--pdf-text-sub')
-        && avatar.includes('border:1px solid color-mix(in srgb, var(--pdf-text-sub')
-        && avatar.includes('>答</span>') && !avatar.includes('vendor/chat/'), avatar)
-      ok('the tile shows the initial of the mode it is given',
-        qaAvatar.includes('>答</span>') && exerciseAvatar.includes('>习</span>')
-        && generalAvatar.includes('>问</span>')
-        && !qaAvatar.includes('vendor/chat/') && !exerciseAvatar.includes('vendor/chat/'),
+        && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
+        // A picture that fails to load still gets a visible edge on the tile.
+        && avatar.includes('border:1px solid color-mix(in srgb, var(--pdf-text-sub'), avatar)
+      ok('each slot shows its own face',
+        qaAvatar.includes('/pdfdesk/vendor/chat/qa.png')
+        && exerciseAvatar.includes('/pdfdesk/vendor/chat/exercise.png')
+        && generalAvatar.includes('/pdfdesk/vendor/chat/general.png'),
         [qaAvatar, generalAvatar, exerciseAvatar])
-      ok('the legacy guide slot gets the neutral 问 tile, not the old picture',
-        legacyAvatar.includes('>问</span>') && !legacyAvatar.includes('vendor/chat/'), legacyAvatar)
-      const userPictureElement = ChatAvatar({
+      ok('the legacy guide slot keeps the old assistant picture',
+        legacyAvatar.includes('/pdfdesk/vendor/chat/assistant.png'), legacyAvatar)
+      const userPictureElement = renderToStaticMarkup(createElement(ChatAvatar, {
         role: 'user',
         avatarUrl: 'https://example.com/me.png',
         onAvatarError: () => {},
-      })
-      let failedPicture = ''
-      const failedElement = ChatAvatar({
-        role: 'user',
-        avatarUrl: 'https://example.com/broken.png',
-        onAvatarError: url => { failedPicture = url },
-      })
+      }))
       ok('an account picture is a 39px/8px no-referrer image',
-        userPictureElement.type === 'img'
-        && userPictureElement.props.src === 'https://example.com/me.png'
-        && userPictureElement.props.referrerPolicy === 'no-referrer'
-        && String(userPictureElement.props.style.width) === '39px'
-        && String(userPictureElement.props.style.borderRadius) === '8px',
-        userPictureElement.props)
+        userPictureElement.startsWith('<img')
+        && userPictureElement.includes('src="https://example.com/me.png"')
+        && /referrerpolicy="no-referrer"/iu.test(userPictureElement)
+        && userPictureElement.includes('width:39px')
+        && userPictureElement.includes('border-radius:8px'),
+        userPictureElement)
       ok('a broken account picture reports its URL so the pane drops it',
-        typeof failedElement.props.onError === 'function'
-        && (failedElement.props.onError(), failedPicture === 'https://example.com/broken.png'),
-        failedPicture)
+        paneText.includes('props.onAvatarError(picture)'), '')
       ok('without an account picture the user marker is the 39px 「我」 tile',
         userWithMode.startsWith('<span') && !userWithMode.includes('<img')
         && userWithMode.includes('width:39px') && userWithMode.includes('height:39px')
@@ -1569,8 +1556,9 @@ if (renderToStaticMarkup !== null) {
       const bubbleGeneral = renderToStaticMarkup(createElement(ChatBubble, {
         role: 'assistant', mode: 'general', text: '同一段答案', streaming: false,
       }))
-      ok('switching the mode repaints an already rendered message with the new initial',
-        bubbleQa.includes('>答</span>') && bubbleGeneral.includes('>问</span>')
+      ok('switching the mode repaints an already rendered message with the new face',
+        bubbleQa.includes('/pdfdesk/vendor/chat/qa.png')
+        && bubbleGeneral.includes('/pdfdesk/vendor/chat/general.png')
         && bubbleQa.includes('同一段答案') && bubbleGeneral.includes('同一段答案'),
         [bubbleQa.slice(0, 400), bubbleGeneral.slice(0, 400)])
       ok('the user bubble row is mirrored with a 39px tile and a 78% bubble',

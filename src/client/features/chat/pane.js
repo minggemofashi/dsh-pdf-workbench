@@ -1364,6 +1364,17 @@ import {
       objectFit: 'cover',
       background: AVATAR_INK,
     }
+    // The assistant face is a picture again (boss 2026-12-13 supplied a per-role
+    // set: 答疑 asks, 习题 writes). A picture that fails to load falls back to
+    // the neutral initial tile below, so a missing vendor file never leaves a
+    // hole where the avatar should be.
+    const AVATAR_ASSISTANT_IMAGE_STYLE = {
+      ...AVATAR_STYLE,
+      display: 'block',
+      objectFit: 'cover',
+      background: 'var(--pdf-surface, var(--dsw-alias-bg-layer-2))',
+      border: `1px solid color-mix(in srgb, ${AVATAR_INK} 30%, transparent)`,
+    }
     // The neutral assistant tile names the slot being read. Plain characters,
     // so no new locale key: 答 (答疑), 习 (习题), 问 (the legacy 会话 / guide
     // slots and anything unknown). A missing mode reads as 答疑.
@@ -1376,7 +1387,7 @@ import {
     // picture, so a legacy general record and a qa session share one face.
     const CHAT_AVATAR_SOURCES = {
       general: '/pdfdesk/vendor/chat/general.png',
-      qa: '/pdfdesk/vendor/chat/general.png',
+      qa: '/pdfdesk/vendor/chat/qa.png',
       exercise: '/pdfdesk/vendor/chat/exercise.png',
     }
     // The picture every slot used before the per-mode faces; kept as the
@@ -1542,6 +1553,9 @@ import {
       const user = props.role === 'user'
       const title = user ? format('chatRoleUser') : format('chatRoleAssistant')
       const picture = user && typeof props.avatarUrl === 'string' ? props.avatarUrl.trim() : ''
+      // One broken source per marker; switching slots (or retrying the account
+      // picture) starts from a clean slate because the string no longer matches.
+      const [brokenSource, setBrokenSource] = useState('')
       if (picture !== '') {
         return h('img', {
           'aria-hidden': 'true',
@@ -1556,6 +1570,18 @@ import {
             if (typeof props.onAvatarError === 'function') props.onAvatarError(picture)
           },
           style: AVATAR_USER_IMAGE_STYLE,
+        })
+      }
+      const face = user ? '' : chatAvatarSrc(props.mode)
+      if (face !== '' && brokenSource !== face) {
+        return h('img', {
+          'aria-hidden': 'true',
+          title,
+          src: face,
+          alt: '',
+          draggable: 'false',
+          onError: () => { setBrokenSource(face) },
+          style: AVATAR_ASSISTANT_IMAGE_STYLE,
         })
       }
       const label = user

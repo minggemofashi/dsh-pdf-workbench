@@ -125,11 +125,11 @@ ok('dragging the bottom hairline up shrinks the message region',
 // for the legacy guide/extract slots (a missing mode reads as 答疑).
 const AVATAR_PATHS = {
   general: '/pdfdesk/vendor/chat/general.png',
-  qa: '/pdfdesk/vendor/chat/general.png',
+  qa: '/pdfdesk/vendor/chat/qa.png',
   exercise: '/pdfdesk/vendor/chat/exercise.png',
 }
 const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
-ok('the mode table holds the three mode faces and their vendor paths (qa shares general.png)',
+ok('the mode table holds the three mode faces and their vendor paths',
   JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
   && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
 ok('every face is a PNG under the /pdfdesk/vendor/chat route',
@@ -156,32 +156,30 @@ if (renderToStaticMarkup !== null) {
   try {
     const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
     const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
-    // boss 2026-12-13: the default is a neutral tile with the slot initial;
-    // the vendor faces stay as an opt-in skin and are never the default.
-    ok('the assistant avatar is a neutral 39px tile at the merged qa slot',
-      avatar.startsWith('<span') && !avatar.includes('<img')
-      && avatar.includes('>答</span>') && !avatar.includes('vendor/chat/'), avatar)
-    ok('the assistant tile is 39px with the shared 8px corner',
+    // boss 2026-12-13: the assistant face is the slot's picture again (答疑 asks,
+    // 习题 writes); a picture that fails to load falls back to the neutral tile.
+    ok('the assistant marker at the merged qa slot is the qa face',
+      avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/qa.png"')
+      && avatar.includes('title="AI"'), avatar)
+    ok('the assistant picture is 39px with the shared 8px corner',
       avatar.includes('width:39px') && avatar.includes('height:39px')
-      && avatar.includes('border-radius:8px')
-      // The tile derives its wash and edge from the secondary ink so it stays
-      // visible in either theme and where `--pdf-*` falls back to the host's
-      // tokens (a portalled surface used to render it invisible).
-      && avatar.includes('background:color-mix(in srgb, var(--pdf-text-sub')
+      && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
+      // The fallback tile (a broken picture) still derives its edge from the
+      // secondary ink so it cannot render as an invisible box.
       && avatar.includes('border:1px solid color-mix(in srgb, var(--pdf-text-sub'), avatar)
-    ok('the assistant tile stays decorative but titled',
+    ok('the assistant picture stays decorative but titled',
       avatar.includes('aria-hidden="true"') && avatar.includes('title="AI"')
-      && /^<span[^>]*>[^<]+<\/span>$/u.test(avatar), avatar)
+      && avatar.includes('alt=""'), avatar)
     for (const [mode, initial] of Object.entries({ qa: '答', exercise: '习', general: '问' })) {
       const face = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode }))
-      ok(`the ${mode} mode renders its own initial with the shared 39px/8px mark`,
-        face.startsWith('<span') && face.includes(`>${initial}</span>`)
+      ok(`the ${mode} mode renders its own face with the shared 39px/8px mark`,
+        face.startsWith('<img') && face.includes(`/pdfdesk/vendor/chat/${mode === 'general' ? 'general' : mode}.png`)
         && face.includes('width:39px') && face.includes('height:39px')
-        && face.includes('border-radius:8px') && !face.includes('vendor/chat/'), face)
+        && face.includes('border-radius:8px'), face)
     }
     const legacyFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'extract' }))
-    ok('the extract slot gets the neutral 问 tile instead of the legacy picture',
-      legacyFace.includes('>问</span>') && !legacyFace.includes('vendor/chat/'), legacyFace)
+    ok('the extract slot falls back to the legacy picture',
+      legacyFace.includes('/pdfdesk/vendor/chat/assistant.png'), legacyFace)
     ok('the user avatar is the 39px 「我」 tile with the shared 8px corner',
       userAvatar.startsWith('<span') && !userAvatar.includes('<img')
       && userAvatar.includes('width:39px') && userAvatar.includes('height:39px')
@@ -194,25 +192,22 @@ if (renderToStaticMarkup !== null) {
       userFace.startsWith('<span') && !userFace.includes('<img')
       && !userFace.includes('/pdfdesk/vendor/chat/')
       && userFace.includes('width:39px') && userFace.includes('border-radius:8px'), userFace)
-    const picture = ChatAvatar({
+    // ChatAvatar owns one piece of state (a picture that failed to load), so it
+    // has to go through the renderer rather than be called as a plain function.
+    const picture = renderToStaticMarkup(createElement(ChatAvatar, {
       role: 'user',
       avatarUrl: 'https://example.com/me.png',
       onAvatarError: () => {},
-    })
-    let failedPicture = ''
-    const broken = ChatAvatar({
-      role: 'user',
-      avatarUrl: 'https://example.com/broken.png',
-      onAvatarError: url => { failedPicture = url },
-    })
+    }))
     ok('an account picture replaces the tile with a 39px/8px no-referrer image',
-      picture.type === 'img' && picture.props.src === 'https://example.com/me.png'
-      && picture.props.referrerPolicy === 'no-referrer'
-      && String(picture.props.style.width) === '39px'
-      && String(picture.props.style.borderRadius) === '8px', picture.props)
-    ok('a broken picture reports its URL so the pane can fall back to the tile',
-      typeof broken.props.onError === 'function'
-      && (broken.props.onError(), failedPicture === 'https://example.com/broken.png'), failedPicture)
+      picture.startsWith('<img') && picture.includes('src="https://example.com/me.png"')
+      && /referrerpolicy="no-referrer"/iu.test(picture)
+      && picture.includes('width:39px') && picture.includes('border-radius:8px'), picture)
+    // Both fallbacks live in the component: the account picture reports its URL
+    // (the pane drops it) and the slot face flips to the neutral initial.
+    ok('a broken picture falls back instead of leaving a hole',
+      paneText.includes("props.onAvatarError(picture)")
+      && paneText.includes('setBrokenSource(face)'), paneText.slice(0, 0))
   } finally {
     bindLocale(null, 'chat-chrome-avatar')
   }
@@ -225,7 +220,7 @@ if (renderToStaticMarkup !== null) {
     const pending = renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: 7, mode: 'qa' }))
     ok('the generating stopwatch is a pending assistant list row with the seconds copy',
       pending.startsWith('<li data-pending="true" data-role="assistant">')
-      && pending.includes('>答</span>')
+      && pending.includes('src="/pdfdesk/vendor/chat/qa.png"')
       && pending.includes('正在奋笔疾书，耗时 7 秒')
       && !pending.includes('<p>'), pending)
     ok('a missing or negative seconds value falls back to zero',
