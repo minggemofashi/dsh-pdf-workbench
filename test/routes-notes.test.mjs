@@ -619,11 +619,13 @@ try {
     // `/pdfdesk/note-task` only forwards `scope`/`section`; `startNoteTask` owns
     // their validation. An unknown scope coming back as 400 invalid-scope is
     // therefore proof the field crossed the route (the route never reads it),
-    // and a section start on a chapter with no stored index proves the scope
-    // reached the section gate instead of widening to a whole-chapter run.
+    // and a section start on text with no sections proves the scope reached the
+    // section gate instead of widening to a whole-chapter run. (2026-12-13: that
+    // gate now runs against the index the run resolves, so a chapter whose text
+    // does have sections is accepted and builds the index itself.)
     const c01Pdf = await stat(join(config.fragmentDir, 'book1', 'book1_c01_p1-2.pdf'))
     await writeFile(chapterTextPath(work, 'book1', 'c01'),
-      '## 第 1 页\n\n## 1.1 集合\n\n定理 1.1 任意集合包含自身。\n', 'utf8')
+      '## 第 1 页\n\n定理 1.1 任意集合包含自身。\n', 'utf8')
     await writeChapterSessions(work, 'book1', 'c01', {
       format: 3,
       base: { id: 'session-base', atSeq: 1 },
@@ -638,7 +640,7 @@ try {
     const noIndexSection = await call('POST', '/pdfdesk/note-task', {
       kind: 'generate', book: 'book1', code: 'c01', scope: 'section', section: '1.1',
     })
-    ok('note-task forwards scope/section: a section start with no index is a 409 no-sections',
+    ok('note-task forwards scope/section: a section start on text without sections is a 409 no-sections',
       noIndexSection.status === 409 && noIndexSection.json?.error?.code === 'no-sections', noIndexSection.json)
 
     // ------------------------------------ the answer card's empty address --

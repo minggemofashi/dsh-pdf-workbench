@@ -2513,17 +2513,7 @@ async function beginNoteTask(input) {
     || typeof model.model !== 'string' || model.model === '') {
     return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再生成笔记')
   }
-  // 4. A section run is incremental: the chapter's index must already exist,
-  //    because the client builds the 「各节」 menu from it. This gate never
-  //    builds the index itself (that is the chapter-level action); it only
-  //    reads the record the reader wrote when it opened the chapter.
-  if (scope === 'section') {
-    const stored = await readSource(library, book, code)
-    if (stored === null || !Array.isArray(stored.sections) || stored.sections.length === 0) {
-      return refuse(409, 'no-sections', '这一章还没有节索引：先打开一次本章（生成章节索引）后再按节生成笔记')
-    }
-  }
-  // 5. The address space. Building it may write the derived source record,
+  // 4. The address space. Building it may write the derived source record,
   //    exactly like the read-only chapter-source route would on its next read.
   const prepared = await ensureTaskSource({
     library,
@@ -2536,6 +2526,18 @@ async function beginNoteTask(input) {
   if (prepared.ok !== true) return prepared
   if (buildNoteIndex(prepared.source).byAddress.size === 0) {
     return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能生成笔记卡片')
+  }
+  // 5. A section run needs the chapter's index, and the record above is the one
+  //    this run resolved: a section start builds the derived index when the
+  //    reader never did (2026-12-13 — the note page renders its skeleton from an
+  //    in-memory record, so 「生成本节」 must not depend on a file that page never
+  //    wrote). The refusal still exists for a chapter whose text has no sections
+  //    at all; it never widens to a whole-chapter run.
+  if (scope === 'section') {
+    const sections = Array.isArray(prepared.source.sections) ? prepared.source.sections : []
+    if (sections.length === 0) {
+      return refuse(409, 'no-sections', '这一章还没有节索引：先打开一次本章（生成章节索引）后再按节生成笔记')
+    }
   }
   // 6. The section this run owns, its page window and the addresses inside it.
   //    Only these pages ride into the branch and only these addresses may be

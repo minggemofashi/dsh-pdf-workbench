@@ -432,6 +432,66 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           requestFrameFocus('note', bookId, code, address)
           return true
         }
+        // 「重新识别」 (2026-12-13): the one button of a note page that explains a
+        // chapter whose OCR is not usable. It names the pages the earlier run
+        // left truncated, so the Host re-recognises exactly those and the
+        // sidecar is patched in place — the rest of the chapter is not paid for
+        // twice. The page is re-read once the job settles, which is what turns
+        // the explanation into the chapter's skeleton.
+        if (action === 're-ocr') {
+          const pages = typeof payload.pages === 'string'
+            ? payload.pages.split(',').map(Number).filter(page => Number.isInteger(page) && page > 0)
+            : []
+          if (pages.length === 0) {
+            warn('no pages')
+            return true
+          }
+          const refresh = () => {
+            forgetNoteHtml(bookId, code)
+            setNotePageRevision(value => value + 1)
+          }
+          /**
+           * Poll until the patch settles. A page or two is seconds, but the API's
+           * own timeout is much longer; the cap only bounds a poll nobody stops.
+           * @param {number} tries - polls left.
+           * @returns {void}
+           */
+          const poll = tries => {
+            if (tries <= 0 || typeof window === 'undefined') return
+            window.setTimeout(() => {
+              void request('POST', 'chapter-ocr', { action: 'status', book: bookId, code }).then(status => {
+                if (status.state === 'done') {
+                  refresh()
+                  return
+                }
+                if (status.state === 'error' || status.state === 'cancelled') {
+                  const text = status.error === '' ? format('ocrFailedLine', { message: format('ocrUnknownError') }) : status.error
+                  if (typeof showNotice === 'function') showNotice(text)
+                  warn(text)
+                  return
+                }
+                poll(tries - 1)
+              }, () => { poll(tries - 1) })
+            }, 1200)
+          }
+          void request('POST', 'chapter-ocr', {
+            action: 'start',
+            book: bookId,
+            code,
+            onlyPages: pages,
+            force: true,
+          }, 60000).then(() => {
+            if (typeof showNotice === 'function') {
+              showNotice(format('ocrProgress', { done: 0, total: pages.length, seconds: 0 }))
+            }
+            poll(60)
+          }).catch(reason => {
+            const text = errorText(reason)
+            if (typeof showNotice === 'function') showNotice(text)
+            warn(text)
+          })
+          return true
+        }
         // `open-exercise`: the act names the product by its bare stem, and the
         // chapter's folded product list is what says which file its page is.
         const entry = artifacts === null || artifacts === undefined ? undefined : artifacts[key]

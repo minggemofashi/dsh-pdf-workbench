@@ -119,7 +119,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * {@link BRIDGE_ACT_ACTIONS} on purpose.
      */
     const BRIDGE_ACT_PANE_ACTIONS = Object.freeze([
-      'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+      'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section', 're-ocr',
     ])
 
     /** The pane-action whitelist as a set. */
@@ -137,6 +137,14 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * extension and none of the characters Windows forbids in a name.
      */
     const BRIDGE_ACT_LINK_PATTERN = /^[^\\/:*?"<>|]{1,160}$/
+
+    /**
+     * The page list an act may name: comma-separated 1-based page numbers, the
+     * same shape the renderer emits for a page action. `re-ocr` is the one pane
+     * act that names pages instead of an address — the page it was pressed on
+     * explains a chapter whose OCR is not usable, so it has no address at all.
+     */
+    const BRIDGE_ACT_PAGES_PATTERN = /^[0-9]{1,4}(,[0-9]{1,4}){0,19}$/
 
     /** The most 题干 text one act may carry; a longer one is cut, never refused. */
     const BRIDGE_ACT_TEXT_MAX = 4000
@@ -296,6 +304,15 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * One act's page list, or '' when the field is absent or malformed.
+     * @param {*} value - the message's `pages`.
+     * @returns {string} the list to carry, or ''.
+     */
+    function bridgeActPages(value) {
+      return typeof value === 'string' && BRIDGE_ACT_PAGES_PATTERN.test(value) ? value : ''
+    }
+
+    /**
      * Whether one action belongs to the pane rather than to the chat.
      * @param {*} action - the act's action.
      * @returns {boolean} true for the pane actions.
@@ -323,7 +340,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, link: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, link: string, pages: string } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -340,15 +357,19 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       const action = typeof data.action === 'string' ? data.action : ''
       const paneAct = isBridgePaneAct(action)
       if (!BRIDGE_ACT_ACTION_SET.has(action) && !paneAct) return null
-      if (!isBridgeAddress(data.address)) return null
+      // A page action names pages instead of an address: the page it sits on
+      // exists because the chapter has no address space yet (2026-12-13).
+      const pages = bridgeActPages(data.pages)
+      if (!isBridgeAddress(data.address) && pages === '') return null
       const text = bridgeActText(data.text)
       if (text === '' && !paneAct) return null
       return {
         action,
-        address: data.address,
+        address: isBridgeAddress(data.address) ? data.address : '',
         text,
         block: bridgeActBlock(data.block),
         link: bridgeActLink(data.link),
+        pages,
       }
     }
 

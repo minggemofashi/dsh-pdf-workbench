@@ -107,6 +107,11 @@ const body = JSON.stringify({
 const service = createOcrService({
   authorize: async () => ({ authorization: 'Bearer test' }),
   fetchImpl: async () => ({ ok: true, status: 200, text: async () => body }),
+  // A patch (and a long chapter) uploads a page slice, so the harness supplies
+  // the page-range tool the Host would.
+  slice: async (source, from, to, out) => {
+    await writeFile(out, Buffer.from(`%PDF slice ${from}-${to}`, 'utf8'))
+  },
 })
 
 let nextBody = null
@@ -166,6 +171,24 @@ ok('status reports the finished job with its cost',
 
 const again = await call('POST', { action: 'start', book: '15puzzle', code: 'c01' })
 ok('a second start is free and says so', again.json.state === 'done' && again.json.cached === true, again.json)
+
+// 2026-12-13: `onlyPages` re-recognises just the pages an earlier run reported
+// as truncated. The route passes it through, prices only those pages, and
+// refuses a page the chapter does not have.
+const patched = await call('POST', { action: 'start', book: '15puzzle', code: 'c01', onlyPages: [2] })
+ok('a patch start answers with its own one-page job and its own estimate',
+  patched.statusCode === 200 && patched.json.state === 'running'
+  && patched.json.total === 1 && patched.json.estimateCny === 0.0015, patched.json)
+await new Promise(resolve => setTimeout(resolve, 80))
+const patchedStatus = await call('POST', { action: 'status', book: '15puzzle', code: 'c01' })
+ok('the patched sidecar is the same chapter, one page billed',
+  patchedStatus.json.state === 'done' && patchedStatus.json.cny === 0.0015, patchedStatus.json)
+const badPatch = await call('POST', { action: 'start', book: '15puzzle', code: 'c01', onlyPages: [9] })
+ok('a page outside the chapter is a 400 bad-pages',
+  badPatch.statusCode === 400 && badPatch.json.error.code === 'bad-pages', badPatch.json)
+const noSidecarPatch = await call('POST', { action: 'start', book: 'bigbook', code: 'c00', onlyPages: [1] })
+ok('patching a chapter with no sidecar is a 409, not a silent whole-chapter run',
+  noSidecarPatch.statusCode === 409 && noSidecarPatch.json.error.code === 'no-sidecar', noSidecarPatch.json)
 
 const unknown = await call('POST', { action: 'start', book: 'nope', code: 'c01' })
 ok('an unknown book is a 404 in the error envelope',

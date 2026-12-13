@@ -132,6 +132,41 @@ export function parseOcrPage(raw) {
 }
 
 /**
+ * One page of an OCR answer as the sidecar stores it.
+ *
+ * `n` is the chapter page number, which the caller knows and the answer does
+ * not: a request that covered pages 11–20 answers with indices 0–9, so a
+ * partial run must renumber by the slice it asked for (2026-12-13).
+ * @param {unknown} entry - one `body.pages[i]`.
+ * @param {number} n - the chapter page it belongs to.
+ * @returns {{ n: number, text: string, blocks: object[], finish: string, chars: number }} the page.
+ */
+export function ocrPageEntry(entry, n) {
+  const record = /** @type {{ text?: unknown, finish_reason?: unknown }} */ (
+    entry !== null && typeof entry === 'object' ? entry : {}
+  )
+  const parsed = parseOcrPage(typeof record.text === 'string' ? record.text : '')
+  const finish = typeof record.finish_reason === 'string' ? record.finish_reason : 'stop'
+  return { n, text: parsed.text, blocks: parsed.blocks, finish, chars: parsed.text.length }
+}
+
+/**
+ * The page entries one answer carries, renumbered into the chapter.
+ * @param {object} body - one OCR response.
+ * @param {number} from - the chapter page its first page is.
+ * @returns {ReturnType<typeof ocrPageEntry>[]} the pages.
+ */
+function pagesOfBody(body, from) {
+  const raw = Array.isArray(body !== null && typeof body === 'object' ? body.pages : null) ? body.pages : []
+  return raw.map((entry, index) => {
+    const given = entry !== null && typeof entry === 'object' && Number.isInteger(entry.index)
+      ? from + Number(entry.index)
+      : from + index
+    return ocrPageEntry(entry, given)
+  })
+}
+
+/**
  * Turn the API body into the sidecar this plugin reads back.
  * @param {object} body - the parsed OCR response.
  * @param {{ size: number, mtimeMs: number, pages: number }} pdf - source identity.
@@ -139,19 +174,7 @@ export function parseOcrPage(raw) {
  * @returns {object} sidecar v1.
  */
 export function toOcrSidecar(body, pdf, meta) {
-  const rawPages = Array.isArray(body.pages) ? body.pages : []
-  const pages = rawPages
-    .map((entry, index) => {
-      const parsed = parseOcrPage(entry.text)
-      return {
-        n: Number.isInteger(entry.index) ? Number(entry.index) + 1 : index + 1,
-        text: parsed.text,
-        blocks: parsed.blocks,
-        finish: typeof entry.finish_reason === 'string' ? entry.finish_reason : 'stop',
-        chars: parsed.text.length,
-      }
-    })
-    .sort((left, right) => left.n - right.n)
+  const pages = pagesOfBody(body, 1).sort((left, right) => left.n - right.n)
   const count = Number.isInteger(body.page_count) && body.page_count > 0 ? body.page_count : pages.length
   const filled = pages.filter(page => page.chars > 0).length
   const requests = meta.requests ?? 0
@@ -188,6 +211,59 @@ export function formatOcrMarkdown(sidecar) {
   return pages
     .map(page => `## 第 ${page.n} 页\n\n${page.text === '' ? '（本页无文本）' : page.text}`)
     .join('\n\n')
+}
+
+/**
+ * Fold a partial recognition into the chapter's existing sidecar (2026-12-13).
+ *
+ * The point of a partial run is that the rest of the recognition is *already
+ * paid for*: only the pages that came back truncated are re-recognised and
+ * swapped in, in place. Everything the reader already cited stays byte-identical
+ * — the page objects and their order come from the old sidecar, except for the
+ * replaced numbers. Coverage is measured against the chapter's page count (the
+ * partial answer only saw a few pages), `needsReview` is recomputed from the
+ * merged finish reasons, and `cost` names only the pages actually recognised by
+ * this run.
+ * @param {object} existing - the sidecar being patched.
+ * @param {object[]} fresh - the pages this run recognised.
+ * @param {{ size: number, mtimeMs: number, pages: number }} pdf - source identity.
+ * @param {{ elapsedMs: number, requests: number, pages: number }} meta - this run's facts.
+ * @returns {object} sidecar v1.
+ */
+export function mergeOcrPages(existing, fresh, pdf, meta) {
+  const byNumber = new Map()
+  for (const page of Array.isArray(existing.pages) ? existing.pages : []) {
+    if (page === null || typeof page !== 'object') continue
+    const n = Number(page.n)
+    if (Number.isFinite(n) && n > 0) byNumber.set(n, page)
+  }
+  for (const page of Array.isArray(fresh) ? fresh : []) {
+    if (page !== null && typeof page === 'object') byNumber.set(page.n, page)
+  }
+  const pages = [...byNumber.keys()].sort((left, right) => left - right).map(n => byNumber.get(n))
+  const expected = Number(pdf !== null && typeof pdf === 'object' ? pdf.pages : 0) > 0
+    ? Number(pdf.pages)
+    : pages.length
+  const filled = pages.filter(page => Number(page.chars) > 0).length
+  const previousJob = existing.job !== null && typeof existing.job === 'object' ? existing.job : {}
+  return {
+    ...existing,
+    job: {
+      ...previousJob,
+      elapsedMs: meta.elapsedMs,
+      requests: Number.isInteger(meta.requests) && meta.requests > 0 ? meta.requests : 1,
+      pagesPerRequest: meta.requests,
+      expectedPages: expected,
+    },
+    quality: {
+      text: 'ocr',
+      coverage: expected === 0 ? 0 : filled / expected,
+      needsReview: pages.filter(page => page.finish !== 'stop').map(page => page.n),
+    },
+    pages,
+    cost: { pages: meta.pages, cny: Number((meta.pages * OCR_CNY_PER_PAGE).toFixed(6)) },
+    generatedAt: Date.now(),
+  }
 }
 
 /**
@@ -364,6 +440,69 @@ export function ocrSliceArgs(source, from, to, out) {
 }
 
 /**
+ * The batch plan of a whole-chapter run: consecutive runs of at most
+ * {@link OCR_BATCH_PAGES} pages.
+ * @param {number} pages - the chapter's page count.
+ * @returns {Array<[number, number]>} `[from, to]` pairs, inclusive.
+ */
+function fullRuns(pages) {
+  /** @type {Array<[number, number]>} */
+  const runs = []
+  const total = Number.isFinite(pages) && pages > 0 ? Math.round(pages) : 0
+  for (let from = 1; from <= total; from += OCR_BATCH_PAGES) {
+    runs.push([from, Math.min(total, from + OCR_BATCH_PAGES - 1)])
+  }
+  return runs
+}
+
+/**
+ * The batch plan of a patch: one run per group of consecutive page numbers, cut
+ * at {@link OCR_BATCH_PAGES}. Pages 39 and 40 become one request; pages 39 and
+ * 45 stay two.
+ * @param {number[]} pages - ascending page numbers.
+ * @returns {Array<[number, number]>} `[from, to]` pairs, inclusive.
+ */
+function pageRuns(pages) {
+  /** @type {Array<[number, number]>} */
+  const runs = []
+  for (const page of pages) {
+    const last = runs[runs.length - 1]
+    if (last !== undefined && page === last[1] + 1 && last[1] - last[0] + 1 < OCR_BATCH_PAGES) {
+      last[1] = page
+      continue
+    }
+    runs.push([page, page])
+  }
+  return runs
+}
+
+/**
+ * The pages one request asks to re-recognise, or null for a whole-chapter run.
+ *
+ * Validated here rather than in the route because the service is the thing that
+ * spends money: an out-of-range page would be sliced out of the PDF and billed.
+ * An empty list is a mistake, not "everything".
+ * @param {unknown} value - the request's `onlyPages`.
+ * @param {number} pages - the chapter's page count (0 when unknown).
+ * @returns {number[] | null} ascending unique page numbers, or null.
+ */
+function normalizeOnlyPages(value, pages) {
+  if (value === undefined || value === null) return null
+  if (!Array.isArray(value)) throw new OcrError('bad-pages', 'onlyPages 必须是页码数组')
+  const limit = Number.isFinite(pages) && pages > 0 ? Math.round(pages) : 0
+  const wanted = new Set()
+  for (const item of value) {
+    const n = Number(item)
+    if (!Number.isInteger(n) || n < 1 || (limit > 0 && n > limit)) {
+      throw new OcrError('bad-pages', `页码不合法：${String(item)}（这一章共 ${limit} 页）`)
+    }
+    wanted.add(n)
+  }
+  if (wanted.size === 0) throw new OcrError('bad-pages', '没有指定要重新识别的页')
+  return [...wanted].sort((left, right) => left - right)
+}
+
+/**
  * Build the chapter OCR service: one job per chapter, a status read, a cancel.
  *
  * Jobs live in memory. The sidecar is the durable half: after a Host restart a
@@ -419,7 +558,9 @@ export function createOcrService(deps) {
    * Start (or report) one chapter's recognition.
    * @param {{ libraryDir: string, book: string, code: string, source: string,
    *   pdf: { size: number, mtimeMs: number, pages: number }, pages: number,
-   *   whole?: boolean, mode?: string, force?: boolean }} input - the chapter and its PDF.
+   *   whole?: boolean, mode?: string, force?: boolean, onlyPages?: number[] }} input -
+   *   the chapter and its PDF; `onlyPages` re-recognises just those pages of an
+   *   existing sidecar instead of the whole chapter (2026-12-13).
    * @returns {Promise<object>} the snapshot.
    */
   async function start(input) {
@@ -427,7 +568,19 @@ export function createOcrService(deps) {
     const running = jobs.get(key)
     if (running !== undefined && running.state === 'running') return snapshot(running)
     const paths = ocrPaths(input.libraryDir, input.book, input.code)
-    if (input.force !== true) {
+    // A patch always reads the sidecar it is patching, and it is never answered
+    // from a cache: the pages it names are exactly the ones that came back
+    // truncated. No sidecar means there is nothing to patch — a full run is a
+    // different (and much more expensive) request, so this refuses instead of
+    // guessing.
+    const only = normalizeOnlyPages(input.onlyPages, input.pages)
+    const base = only === null
+      ? null
+      : await loadOcr(input.libraryDir, input.book, input.code, input.pdf)
+    if (only !== null && base === null) {
+      throw new OcrError('no-sidecar', '这一章还没有可修补的 OCR 结果：先整章识别一次')
+    }
+    if (only === null && input.force !== true) {
       const existing = await loadOcr(input.libraryDir, input.book, input.code, input.pdf)
       if (existing !== null) {
         const job = {
@@ -446,10 +599,11 @@ export function createOcrService(deps) {
       }
     }
     const cap = input.whole === true ? OCR_MAX_WHOLE_PAGES : OCR_MAX_PAGES
-    if (input.pages > cap) {
+    const planned = only === null ? input.pages : only.length
+    if (planned > cap) {
       throw new OcrError('too-many-pages', input.whole === true
         ? `这是整本、共 ${input.pages} 页，超过整本 OCR 的 ${cap} 页上限；先按章拆分，再对需要的章做 OCR`
-        : `这一章有 ${input.pages} 页，超过单次 OCR 的 ${cap} 页上限；先拆分再用`)
+        : `这一章有 ${planned} 页，超过单次 OCR 的 ${cap} 页上限；先拆分再用`)
     }
     const controller = new AbortController()
     /** @type {{ state: string, done: number, total: number, elapsedMs: number,
@@ -458,7 +612,7 @@ export function createOcrService(deps) {
     const job = {
       state: 'running',
       done: 0,
-      total: input.pages,
+      total: planned,
       elapsedMs: 0,
       cny: 0,
       error: '',
@@ -471,10 +625,10 @@ export function createOcrService(deps) {
     // Ten pages a request: the API answers with all pages at once, so batching
     // is what turns "0/N until the end" into visible progress, and it keeps each
     // request far under the 180 s cap. A one-batch chapter uploads the file as-is.
-    const batches = []
-    for (let from = 1; from <= input.pages; from += OCR_BATCH_PAGES) {
-      batches.push([from, Math.min(input.pages, from + OCR_BATCH_PAGES - 1)])
-    }
+    // A patch plans runs over the pages it names: consecutive numbers share one
+    // slice (up to the batch size) and a gap starts a new one, so re-recognising
+    // pages 39 and 40 is one request, not two.
+    const batches = only === null ? fullRuns(input.pages) : pageRuns(only)
     void (async () => {
       let tempDir = null
       let timedOut = false
@@ -488,7 +642,9 @@ export function createOcrService(deps) {
         for (const [from, to] of batches) {
           if (controller.signal.aborted) throw new OcrError('cancelled', '已取消')
           let source = input.source
-          if (batches.length > 1) {
+          // The file goes up as-is only when this request is the whole chapter;
+          // a batch of a long chapter, and every patch, is a page slice.
+          if (!(from === 1 && to === input.pages)) {
             if (typeof deps.slice !== 'function') {
               throw new OcrError('slice-unavailable', '这一章需要分批识别，但宿主没有提供分页工具')
             }
@@ -523,24 +679,34 @@ export function createOcrService(deps) {
           } finally {
             clock.dispose()
           }
-          job.done = to
-          job.cny = Number((to * OCR_CNY_PER_PAGE).toFixed(6))
+          job.done = Math.min(job.total, job.done + (to - from + 1))
+          job.cny = Number((job.done * OCR_CNY_PER_PAGE).toFixed(6))
           job.elapsedMs = Date.now() - startedAt
         }
-        const body = batches.length === 1 ? bodies[0].body : mergeOcrBodies(bodies)
-        const sidecar = toOcrSidecar(body, input.pdf, {
-          mode,
-          expectedPages: input.pages,
-          elapsedMs: Date.now() - startedAt,
-          requests: bodies.length,
-        })
+        // A patch keeps every page it did not re-recognise exactly as it was and
+        // swaps in the ones it did; a full run rebuilds the sidecar from the
+        // whole answer, exactly as before.
+        const sidecar = only !== null && base !== null
+          ? mergeOcrPages(
+            base.sidecar,
+            bodies.flatMap(entry => pagesOfBody(entry.body, entry.from)),
+            input.pdf,
+            { elapsedMs: Date.now() - startedAt, requests: bodies.length, pages: planned },
+          )
+          : toOcrSidecar(
+            bodies.length === 1 ? bodies[0].body : mergeOcrBodies(bodies),
+            input.pdf,
+            { mode, expectedPages: input.pages, elapsedMs: Date.now() - startedAt, requests: bodies.length },
+          )
         // A recognition that comes back with no page at all is a failure, not an
         // empty chapter: keep the old text layer and say so.
         if (sidecar.pages.length === 0) throw new OcrError('empty-result', 'OCR 没有返回任何页面')
         await writeOcr(paths, sidecar, formatOcrMarkdown(sidecar))
         job.state = 'done'
-        job.done = sidecar.pages.length
-        job.total = sidecar.pages.length
+        // A patch reports the pages it was asked to redo, not the chapter: the
+        // progress a reader watches is this run's, and its bill is this run's.
+        job.done = only === null ? sidecar.pages.length : planned
+        job.total = only === null ? sidecar.pages.length : planned
         job.elapsedMs = sidecar.job.elapsedMs
         job.cny = sidecar.cost.cny
         job.controller = null

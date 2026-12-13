@@ -261,6 +261,11 @@ export function createOcrRoutes(context) {
             })
             return
           }
+          // 2026-12-13: `onlyPages` re-recognises just the pages an earlier run
+          // reported as truncated (the note page offers it when its explanation
+          // names them). Absent means the whole chapter, exactly as before; the
+          // service validates the numbers, because it is what spends money.
+          const onlyPages = record.onlyPages
           const job = await service.start({
             libraryDir: library.libraryDir,
             book: target.match.book.id,
@@ -270,10 +275,13 @@ export function createOcrRoutes(context) {
             pages: identity.pages,
             whole: target.whole,
             force: record.force === true,
+            onlyPages,
           })
-          sendJson(response, 200, { ok: true, ...job, ...limits, estimateCny: estimate(identity.pages) })
+          const planned = Array.isArray(onlyPages) ? onlyPages.length : identity.pages
+          sendJson(response, 200, { ok: true, ...job, ...limits, estimateCny: estimate(planned) })
         } catch (error) {
-          const status = error !== null && typeof error === 'object' && error.code === 'too-many-pages' ? 422 : 502
+          const code = error !== null && typeof error === 'object' ? error.code : ''
+          const status = code === 'too-many-pages' ? 422 : code === 'bad-pages' ? 400 : code === 'no-sidecar' ? 409 : 502
           fail(response, status, error && error.code ? error.code : 'ocr-failed', String(error && error.message ? error.message : error))
         }
       },

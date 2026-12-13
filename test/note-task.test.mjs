@@ -1155,14 +1155,26 @@ async function readChapterNotebook(harness, code) {
     strayTask.error !== undefined && strayTask.error.code === 'bad-cards'
     && cardOf(await readChapterNotebook(harness, 'c15'), 's-1.2').blocks.length === 1, strayTask.error)
 
-  // A chapter whose index was never built (opened in the old reader, no full
-  // generation) refuses instead of silently widening to a whole-chapter run.
-  const noIndex = makeHarness({ output: SECTION_OUTPUT })
-  const refused = await startTask(noIndex, 'book1', 'c16', { scope: 'section', section: '1.1' })
-  ok('a chapter with no stored section index is a 409 no-sections',
-    refused.statusCode === 409 && refused.json.error.code === 'no-sections', refused.json)
-  ok('the no-index refusal creates no session and writes no source',
-    noIndex.state.created.length === 0 && await readSource(library, 'book1', 'c16') === null, noIndex.state.created)
+  // 2026-12-13: the note page renders its skeleton from an in-memory record, so
+  // 「生成本节」 must not depend on a source file the reader never wrote. A section
+  // start builds the derived index itself — the same `ensureTaskSource` a
+  // whole-chapter run already used — and stays scoped to that section; the
+  // refusal survives only for a chapter whose text has no sections at all.
+  // The answer is junk on purpose: this fixture must prove the run was accepted
+  // and scoped, without writing a notebook the cancelled-run test below needs to
+  // be absent.
+  const noIndex = makeHarness({ output: '这不是 JSONL' })
+  const built = await startTask(noIndex, 'book1', 'c16', { scope: 'section', section: '1.1' })
+  ok('a section start builds the index it needs instead of refusing',
+    built.statusCode === 202 && typeof built.json.taskId === 'string', built.json)
+  const builtSource = await readSource(library, 'book1', 'c16')
+  ok('the derived index is written for the section run',
+    builtSource !== null && Array.isArray(builtSource.sections) && builtSource.sections.length > 0,
+    builtSource?.sections)
+  const builtTask = await waitTask(noIndex, built.json.taskId, 'failed')
+  ok('a built-index run stays scoped to its section and writes nothing when the answer is junk',
+    builtTask.state === 'failed' && builtTask.scope === 'section'
+    && await readFile(notebookFile(library, 'book1', 'c16'), 'utf8').catch(() => null) === null, builtTask)
 }
 
 /* ------------------------------ address index kind + exercise hint -- */

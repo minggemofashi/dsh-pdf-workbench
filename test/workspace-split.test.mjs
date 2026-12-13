@@ -830,6 +830,18 @@ ok('generate-section starts the section job and lights the notes tab that shows 
   && /const openAt = paneHolding\('notebook'\)/u.test(paneActBody)
   && /requestFrameFocus\('note', bookId, code, address\)/u.test(paneActBody)
   && /import \{ startNoteTaskFor \} from '\.\.\/\.\.\/features\/notes\/task-store\.js'/u.test(paneText))
+// 2026-12-13: the note page that explains an unusable OCR offers one button
+// naming the pages that came back truncated. The pane re-recognises exactly
+// those (billed per page), polls the Host's own job, and re-reads the page once
+// it settles — that is what turns the explanation into the real skeleton.
+ok('re-ocr re-recognises only the named pages and re-reads the note page after',
+  /action === 're-ocr'/u.test(paneActBody)
+  && /payload\.pages\.split\(','\)\.map\(Number\)/u.test(paneActBody)
+  && /onlyPages: pages/u.test(paneActBody) && /force: true/u.test(paneActBody)
+  && /action: 'status', book: bookId, code/u.test(paneActBody)
+  && /forgetNoteHtml\(bookId, code\)/u.test(paneActBody)
+  && /setNotePageRevision\(value => value \+ 1\)/u.test(paneActBody)
+  && /poll\(60\)/u.test(paneActBody))
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
   /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
   && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)

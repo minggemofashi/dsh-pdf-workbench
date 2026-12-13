@@ -770,12 +770,27 @@ export function createNoteRoutes(context) {
           // card, so this page is the whole outcome of the press. Say why.
           const unavailable = projected.markdown === EMPTY_NOTE_MARKDOWN
             && prepared !== null && prepared !== undefined && prepared.ok !== true
+          const ocr = unavailable
+            ? await ocrGateReport(library.libraryDir, match.book.id, match.chapter.code)
+            : null
           const markdown = unavailable
-            ? unavailableNoteMarkdown(prepared, await ocrGateReport(library.libraryDir, match.book.id, match.chapter.code))
+            ? unavailableNoteMarkdown(prepared, ocr)
             : projected.markdown
           const callouts = unavailable ? [] : projected.callouts
           const toc = unavailable ? [] : projected.toc
           const sections = unavailable ? [] : projected.sections
+          // The pages the earlier run left truncated are the whole reason this
+          // page has nothing to show, and re-recognising exactly those pages is
+          // the way out. The button carries the page list; the pane spends the
+          // one request (2026-12-13).
+          const review = Array.isArray(ocr?.review) ? ocr.review : []
+          const pageAction = review.length === 0
+            ? undefined
+            : {
+              action: 're-ocr',
+              label: review.length === 1 ? `重新识别第 ${review[0]} 页` : `重新识别这 ${review.length} 页`,
+              pages: review,
+            }
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
@@ -784,6 +799,7 @@ export function createNoteRoutes(context) {
             callouts,
             tocEntries: toc,
             sectionActions: sections,
+            pageAction,
             note: true,
             // Same as the preview above: the note page's main-line index is a
             // collapsed one-liner by default (2026-12-13).

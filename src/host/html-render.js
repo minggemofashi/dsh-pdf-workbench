@@ -210,9 +210,17 @@ const BRIDGE_BLOCK_PATTERN = '^blk-[A-Za-z0-9-]{1,40}$'
  */
 const BRIDGE_LINK_PATTERN = '^[^\\\\/:*?"<>|]{1,160}$'
 
+/**
+ * The only page lists a page action may carry: comma-separated 1-based page
+ * numbers, at most twenty of them (`39` or `39,40,41`). A page action that names
+ * pages is about re-recognising exactly those pages (2026-12-13).
+ */
+const BRIDGE_PAGES_PATTERN = '^[0-9]{1,4}(,[0-9]{1,4}){0,19}$'
+
 /** The compiled rules the renderer itself validates a descriptor's `block`/`link` with. */
 const BLOCK_ID = new RegExp(BRIDGE_BLOCK_PATTERN, 'u')
 const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
+const PAGE_LIST = new RegExp(BRIDGE_PAGES_PATTERN, 'u')
 
 /**
  * The fixed iframe bridge, shipped only in the note/artifact documents.
@@ -281,6 +289,7 @@ const BRIDGE_SCRIPT = `(function () {
   var ACTION = /^[a-z][a-z0-9-]{0,63}$/;
   var BLOCK = /${BRIDGE_BLOCK_PATTERN}/;
   var LINK = /${BRIDGE_LINK_PATTERN}/;
+  var PAGES = /${BRIDGE_PAGES_PATTERN}/;
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
@@ -313,7 +322,11 @@ const BRIDGE_SCRIPT = `(function () {
     var action = String(button.getAttribute('data-pdfdesk-action') || '');
     if (!ACTION.test(action)) return;
     var address = String(button.getAttribute('data-pdfdesk-address') || '');
-    if (!isAddress(address)) return;
+    var pages = String(button.getAttribute('data-pdfdesk-pages') || '');
+    if (!PAGES.test(pages)) pages = '';
+    // A page action names pages, not an address: it sits on the page that
+    // explains why this chapter has no address space yet (2026-12-13).
+    if (!isAddress(address) && pages === '') return;
     var text = own;
     if (text === '') {
       text = typeof box.innerText === 'string' ? box.innerText : '';
@@ -330,6 +343,7 @@ const BRIDGE_SCRIPT = `(function () {
     if (BLOCK.test(block)) message.block = block;
     var link = String(button.getAttribute('data-pdfdesk-link') || '');
     if (LINK.test(link)) message.link = link;
+    if (pages !== '') message.pages = pages;
     window.parent.postMessage(message, '*');
   });
   window.addEventListener('message', function (event) {
@@ -1821,6 +1835,35 @@ function injectSectionActions(body, actions) {
     html = `${html.slice(0, close)}${sectionActionButton({ address, label })}${html.slice(close)}`
   }
   return html
+}
+
+/**
+ * The one page-level action a page with no address space can offer.
+ *
+ * 2026-12-13: a note page for a chapter whose OCR is not usable has no headings,
+ * no cards and therefore no 「生成本节」 button — yet re-recognising the pages
+ * the earlier run truncated is exactly the way out. The button names the action
+ * (`re-ocr`), the pages it is about and the label the reader sees; the fixed
+ * bridge carries the page list in the message, so the pane can spend money on
+ * precisely those pages. Nothing is guessed: a malformed action name, an empty
+ * label or a page list outside `1,2,3` style is dropped, and a page without the
+ * bridge never gets a button (a dead control is worse than none).
+ * @param {{ action?: string, label?: string, pages?: number[] } | null | undefined} action - the caller's descriptor.
+ * @returns {string} the button block, or ''.
+ */
+function pageActionHtml(action) {
+  if (action === null || action === undefined || typeof action !== 'object') return ''
+  const name = typeof action.action === 'string' ? action.action.trim() : ''
+  const label = typeof action.label === 'string' ? action.label.replace(/\s*\r?\n\s*/gu, ' ').trim() : ''
+  const pages = Array.isArray(action.pages) ? action.pages : []
+  const list = [...new Set(pages
+    .map(page => Number(page))
+    .filter(page => Number.isInteger(page) && page > 0))].sort((left, right) => left - right).join(',')
+  if (!/^[a-z][a-z0-9-]{0,63}$/u.test(name) || label === '' || !PAGE_LIST.test(list)) return ''
+  return '<div class="pdfdesk-page-act">'
+    + `<button type="button" class="pdfdesk-page-act-btn" data-pdfdesk-action="${escapeAttr(name)}"`
+    + ` data-pdfdesk-pages="${escapeAttr(list)}" data-pdfdesk-text="${escapeAttr(label)}">`
+    + `${escapeHtml(label)}</button></div>`
 }
 
 /**
@@ -3591,6 +3634,16 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co.pdfdesk-hidden > :not(.pdfdesk-act):not(.pdfdesk-act-group) { opacity: .55; }
 /* A linked exercise card is one click through to that product. */
 .pdfdesk-doc .pdfdesk-co[data-pdfdesk-link] { cursor: pointer; }
+/* 重新识别: the one page action of a page with no address space at all (the note
+   page that explains why nothing can be generated yet). One text button on its
+   own line, quiet until hovered; hidden when printing, like the section one. */
+.pdfdesk-doc .pdfdesk-page-act { display: flex; margin: 16px 0 4px; }
+.pdfdesk-doc .pdfdesk-page-act-btn { display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 14px; border: 1px solid var(--note-border, color-mix(in srgb, var(--note-text) 16%, transparent));
+  border-radius: 8px; background: color-mix(in srgb, var(--note-text) 4%, transparent);
+  color: var(--note-text); font: inherit; font-size: 13px; line-height: 1.4; cursor: pointer; }
+.pdfdesk-doc .pdfdesk-page-act-btn:hover { background: color-mix(in srgb, var(--note-text) 10%, transparent); }
+.pdfdesk-doc .pdfdesk-page-act-btn:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
@@ -3661,6 +3714,7 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-act { display: none; }
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
   .pdfdesk-doc .pdfdesk-sec-act { display: none; }
+  .pdfdesk-doc .pdfdesk-page-act { display: none; }
   /* The note page's cards keep their edge on paper but lose the screen wash;
      a 待写 row prints as a solid hairline, because a dashed edge breaks up. */
   .pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution) {
@@ -4060,6 +4114,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>, tocOpen?: boolean,
  *   sectionActions?: Array<{ anchor: string, address: string, label: string }>,
+ *   pageAction?: { action: string, label: string, pages: number[] },
  *   bridge?: boolean, note?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, the per-section 生成本节 buttons, whether to ship the fixed iframe bridge, whether the article is a note page and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */
@@ -4076,6 +4131,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     pageStem: options.pageStem,
   })
   const body = injectSectionActions(fragment.body, options.sectionActions)
+    + (options.bridge === true ? pageActionHtml(options.pageAction) : '')
   const hasMath = body.includes('class="katex')
   const mathCss = hasMath
     ? await katexStylesheet(body, options.inlineFonts !== false)

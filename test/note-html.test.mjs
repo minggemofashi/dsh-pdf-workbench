@@ -753,6 +753,14 @@ async function noteHtml(harness, input = {}) {
   ok('the explanation offers no section buttons or index',
     !scan.text.includes('data-pdfdesk-action="generate-section"')
     && !scan.text.includes('<details class="pdfdesk-toc"'), scan.text?.slice(0, 400))
+  // 2026-12-13: re-recognising exactly the truncated pages is the way out, and
+  // the page it is explained on is where the reader is.
+  ok('the explanation carries one re-ocr button naming the pages',
+    scan.text.includes('data-pdfdesk-action="re-ocr"')
+    && scan.text.includes('data-pdfdesk-pages="3"')
+    && scan.text.includes('重新识别第 3 页'), scan.text?.slice(0, 700))
+  ok('a chapter that can be explained without OCR pages gets no button',
+    !noText.text.includes('data-pdfdesk-action="re-ocr"'), noText.text?.slice(0, 400))
   ok('explaining a scan writes nothing',
     await readFile(sourceFile(library, 'book1', 'c08'), 'utf8').catch(() => null) === null)
 }

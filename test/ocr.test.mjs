@@ -367,6 +367,112 @@ ok('pdf_find returns one hit per paragraph, not one per repeat',
 const limited = findInPages(pages, '伽罗瓦', 1)
 ok('the limit still caps the result', limited.length === 1, limited)
 
+/* -------------------------------------------- per-page repair (2026-12-13) -- */
+// The reported case: a scan whose OCR came back complete except one page the
+// model truncated. A patch re-recognises exactly that page: every other page
+// stays byte-identical (it was already paid for), `needsReview` is recomputed
+// from the merged pages, and the bill covers the one page actually sent.
+{
+  const repairIdentity = { size: 777, mtimeMs: 888, pages: 3 }
+  const repairPaths = ocrPaths(libraryDir, 'repair', 'c01')
+  const original = toOcrSidecar({
+    id: 'ocr-orig',
+    page_count: 3,
+    pages: [
+      { index: 0, text: '第一页原文' },
+      { index: 1, text: '第二页原文' },
+      { index: 2, text: '第三页被截断', finish_reason: 'length' },
+    ],
+  }, repairIdentity, { mode: 'text_recognition', expectedPages: 3, elapsedMs: 500, requests: 1 })
+  await writeOcr(repairPaths, original, formatOcrMarkdown(original))
+  const sliced = []
+  const repairService = createOcrService({
+    authorize: async () => ({ authorization: 'Bearer test' }),
+    slice: async (source, from, to, out) => {
+      sliced.push([from, to])
+      await writeFile(out, Buffer.from(`%PDF-1.4 slice ${from}-${to}`, 'utf8'))
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        id: 'ocr-patch',
+        page_count: 1,
+        pages: [{ index: 0, text: '第三页这次完整了', finish_reason: 'stop' }],
+        usage: { input_tokens: 3, output_tokens: 4 },
+      }),
+    }),
+  })
+  const started = await repairService.start({
+    libraryDir, book: 'repair', code: 'c01', source: pdfFile, pdf: repairIdentity, pages: 3,
+    onlyPages: [3],
+  })
+  ok('a patch starts as its own job scoped to the pages it names',
+    started.state === 'running' && started.total === 1, started)
+  await new Promise(resolve => setTimeout(resolve, 80))
+  const patched = await loadOcr(libraryDir, 'repair', 'c01', repairIdentity)
+  ok('only the named page was sent, as a page slice',
+    sliced.length === 1 && sliced[0].join('-') === '3-3', sliced)
+  ok('the patch keeps every other page exactly as it was',
+    patched !== null && patched.sidecar.pages.length === 3
+    && patched.sidecar.pages[0].text === '第一页原文'
+    && patched.sidecar.pages[1].text === '第二页原文', patched?.sidecar.pages)
+  ok('the patched page carries the new recognition',
+    patched?.sidecar.pages[2].text === '第三页这次完整了'
+    && patched.sidecar.pages[2].finish === 'stop', patched?.sidecar.pages[2])
+  ok('needsReview is recomputed from the merged pages',
+    JSON.stringify(patched?.sidecar.quality.needsReview) === '[]', patched?.sidecar.quality)
+  ok('coverage is measured against the chapter, not the patch',
+    patched?.sidecar.quality.coverage === 1, patched?.sidecar.quality)
+  ok('the bill covers the one page actually recognised',
+    patched?.sidecar.cost.pages === 1 && patched.sidecar.cost.cny === 0.0015, patched?.sidecar.cost)
+  ok('the finished patch reports the pages it redid',
+    repairService.status('repair', 'c01').state === 'done'
+    && repairService.status('repair', 'c01').done === 1, repairService.status('repair', 'c01'))
+  ok('a patch is never answered from the cache',
+    (await repairService.start({
+      libraryDir, book: 'repair', code: 'c01', source: pdfFile, pdf: repairIdentity, pages: 3,
+      onlyPages: [1],
+    })).cached !== true)
+  // That patch is now in flight; the validation below must not be answered by
+  // its running job instead of being evaluated.
+  await new Promise(resolve => setTimeout(resolve, 80))
+
+  let badPage = null
+  try {
+    await repairService.start({
+      libraryDir, book: 'repair', code: 'c01', source: pdfFile, pdf: repairIdentity, pages: 3,
+      onlyPages: [9],
+    })
+  } catch (error) {
+    badPage = error
+  }
+  ok('a page outside the chapter is refused, not sliced',
+    badPage !== null && badPage.code === 'bad-pages', badPage?.code)
+  let emptyPages = null
+  try {
+    await repairService.start({
+      libraryDir, book: 'repair', code: 'c01', source: pdfFile, pdf: repairIdentity, pages: 3,
+      onlyPages: [],
+    })
+  } catch (error) {
+    emptyPages = error
+  }
+  ok('an empty page list is a mistake, not "everything"',
+    emptyPages !== null && emptyPages.code === 'bad-pages', emptyPages?.code)
+  let noBase = null
+  try {
+    await repairService.start({
+      libraryDir, book: 'no-sidecar', code: 'c01', source: pdfFile, pdf: repairIdentity, pages: 3,
+      onlyPages: [1],
+    })
+  } catch (error) {
+    noBase = error
+  }
+  ok('patching a chapter with no sidecar refuses instead of running the chapter',
+    noBase !== null && noBase.code === 'no-sidecar', noBase?.code)
+}
+
 await rm(libraryDir, { recursive: true, force: true })
 
 console.log(`\n${checks - failures}/${checks} checks passed`)

@@ -69,7 +69,7 @@ ok('the action whitelist holds the three 拆解 modes, the check, the walk and b
   BRIDGE_ACT_ACTIONS)
 ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
-    'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+    'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section', 're-ocr',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
@@ -90,9 +90,10 @@ const valid = actEvent(frame, {
   text: '设 f 在 [a,b] 上连续…',
 })
 const act = readActMessage(valid, frame)
-ok('a valid act from the frame yields exactly action/address/text/block/link',
+ok('a valid act from the frame yields exactly action/address/text/block/link/pages',
   act !== null && act.action === 'simple-exercise' && act.address === 'thm-1.2'
-  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","link"]'
+  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","link","pages"]'
+  && act.pages === ''
   && act.block === '' && act.link === '',
   act)
 ok('a walk act from the frame is accepted as it was sent',
@@ -189,6 +190,18 @@ ok('generate-section never becomes a chat turn, and a bad address is refused',
   && paneAct({ action: 'generate-section', address: 'bad address' }) === null)
 ok('a chat action without text is still refused',
   paneAct({ action: 'check', text: '  ' }) === null && paneAct({ action: 'check', text: '' }) === null)
+// 2026-12-13: the note page that explains an unusable OCR has no address space
+// at all, so its one button names pages instead of an address.
+ok('re-ocr is taken from a page with no address, carrying its page list',
+  paneAct({ action: 're-ocr', address: undefined, pages: '39' })?.pages === '39'
+  && paneAct({ action: 're-ocr', address: undefined, pages: '39,40' })?.address === '')
+ok('re-ocr without a usable page list is refused',
+  paneAct({ action: 're-ocr', address: undefined }) === null
+  && paneAct({ action: 're-ocr', address: undefined, pages: '' }) === null
+  && paneAct({ action: 're-ocr', address: undefined, pages: 'x' }) === null
+  && paneAct({ action: 're-ocr', address: undefined, pages: '39,,40' }) === null
+  && paneAct({ action: 're-ocr', address: 's-1.1', pages: '' })?.address === 's-1.1')
+ok('re-ocr is never a chat turn', BRIDGE_ACT_ACTIONS.includes('re-ocr') === false)
 ok('hide/restore carry the block id they name',
   paneAct({ action: 'hide-block', block: 'blk-1a2b3c' })?.block === 'blk-1a2b3c'
   && paneAct({ action: 'restore-block', block: 'blk-9' })?.block === 'blk-9')

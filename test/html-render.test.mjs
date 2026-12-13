@@ -2706,6 +2706,40 @@ async function findExerciseSamples() {
   ok('an undefined sectionActions keeps the old HTML',
     (await renderMarkdownHtml(NOTE_MD)).includes('<h2 id="1-集合">§1 集合</h2>'))
 
+  // 2026-12-13: a page with no address space at all (a chapter whose OCR is not
+  // usable) can carry one page action: the pages it names are what the pane
+  // re-recognises. It is a bridged page only — a button without the bridge would
+  // be dead — and paper drops it like the section ones.
+  const PAGE_ACTION = { action: 're-ocr', label: '重新识别第 39 页', pages: [39] }
+  const pageActionHtml = await renderMarkdownHtml('# 笔记\n\n这一章还不能生成笔记。\n', {
+    title: '笔记', note: true, bridge: true, pageAction: PAGE_ACTION,
+  })
+  const pageActionBody = pageActionHtml.slice(pageActionHtml.indexOf('<article'), pageActionHtml.indexOf('</article>'))
+  ok('a page action renders one button naming its pages',
+    pageActionBody.includes('class="pdfdesk-page-act-btn"')
+    && pageActionBody.includes('data-pdfdesk-action="re-ocr"')
+    && pageActionBody.includes('data-pdfdesk-pages="39"')
+    && pageActionBody.includes('data-pdfdesk-text="重新识别第 39 页"')
+    && pageActionBody.includes('>重新识别第 39 页</button>'), pageActionBody.slice(-600))
+  ok('the page action is dropped without the bridge',
+    !(await renderMarkdownHtml('# 笔记\n\nx\n', { title: '笔记', pageAction: PAGE_ACTION })).includes('data-pdfdesk-action="re-ocr"'))
+  ok('a malformed page action is dropped',
+    !(await renderMarkdownHtml('# 笔记\n\nx\n', {
+      title: '笔记', bridge: true,
+      pageAction: { action: 'Re OCR!', label: '重新识别', pages: [39] },
+    })).includes('data-pdfdesk-action="re-ocr"')
+    && !(await renderMarkdownHtml('# 笔记\n\nx\n', {
+      title: '笔记', bridge: true,
+      pageAction: { action: 're-ocr', label: '  ', pages: [39] },
+    })).includes('data-pdfdesk-action="re-ocr"')
+    && !(await renderMarkdownHtml('# 笔记\n\nx\n', {
+      title: '笔记', bridge: true,
+      pageAction: { action: 're-ocr', label: '重新识别', pages: [] },
+    })).includes('data-pdfdesk-action="re-ocr"'))
+  ok('paper hides the page action',
+    /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-page-act \{ display: none; \}/u.test(pageActionHtml),
+    pageActionHtml.slice(pageActionHtml.indexOf('@media print'), pageActionHtml.indexOf('@media print') + 200))
+
   // A 待写 descriptor makes the renderer draw the quiet row and no action at
   // all — no entry pair, no block control — even on a bridged note page.
   const skeletonCallouts = [
