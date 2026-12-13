@@ -1,9 +1,9 @@
 /**
- * Question injection: the old text announcement (kept for its seed text) and
- * the explicit 「加入聊天」 attachment. A mark only reaches the composer when the
- * reader asks for it; drawing alone writes nothing. With no pane listening the
- * attachment is written straight into the chapter's draft store: no session is
- * created, opened, switched or sent.
+ * Question injection: the explicit 「加入聊天」 attachment. A mark only reaches
+ * the composer when the reader asks for it — drawing alone writes nothing and
+ * announces nothing (the one-line text announcement was retired with T-50).
+ * With no pane listening the attachment is written straight into the chapter's
+ * draft store: no session is created, opened, switched or sent.
  * @module dsh-pdf-workbench/client/features/questions/inject
  */
 
@@ -17,35 +17,11 @@ import { format } from '../../shared/locale.js'
 import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
 
     /**
-     * The chapter's display label (`book title · code title`), read from the
-     * same bootstrap the workbench already loads. Without it the model only sees
-     * a page number and goes looking through the library; the fetch is best
-     * effort and never blocks the announcement.
-     * @param {string} bookId - book id.
-     * @param {string} code - chapter code.
-     * @returns {Promise<string>} the label, or ''.
-     */
-    async function chapterLabel(bookId, code) {
-      try {
-        const boot = await request('GET', 'bootstrap')
-        const books = Array.isArray(boot === null || boot === undefined ? undefined : boot.books) ? boot.books : []
-        const book = books.find(item => item !== null && typeof item === 'object' && String(item.id) === String(bookId))
-        const chapters = book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : []
-        const chapter = chapters.find(item => item !== null && typeof item === 'object'
-          && String(item.code).toLowerCase() === String(code).toLowerCase())
-        const title = book === null || book === undefined ? '' : String(book.title ?? '').trim()
-        const chapterTitle = chapter === null || chapter === undefined ? '' : String(chapter.title ?? '').trim()
-        const head = title === '' ? String(bookId) : title
-        const tail = chapterTitle === '' ? String(code) : `${String(code)} ${chapterTitle}`
-        return `${head} · ${tail}`
-      } catch {
-        return ''
-      }
-    }
-
-    /**
-     * Whether a created question should be announced to the open conversation.
-     * Missing preference means on: the setting is the opt-out.
+     * The stored 「疑问注入」 preference. Nothing gates on it any more: the switch
+     * that wrote it became a description once T-50 retired the automatic
+     * announcement. It stays exported only for the page's settings state; the
+     * key and the row can be deleted together when that state is cleaned up.
+     * Missing preference means on.
      * @returns {boolean} the preference.
      */
     function questionInjectEnabled() {
@@ -54,58 +30,6 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       } catch {
         return true
       }
-    }
-
-    /** Questions already announced, so one mark is never injected twice. */
-    const injectedQuestions = new Set()
-
-    /**
-     * Announce `看到疑问：<name>（第 N 页）` to the chat pane.
-     *
-     * The page is what lets the model find the mark: a mark is a position on the
-     * PDF, not a line of text in the chapter, so the block also names the
-     * chapter label, the normalised box and the `pdf_page` instruction. The
-     * announcement is one window event (`QUESTION_INJECT_EVENT`): a chat pane
-     * takes it only when it is already on this chapter and on the 答疑 slot, and
-     * says so by setting `handled` in the event detail. No pane listening means
-     * the mark is not announced at all — it is never written into a composer the
-     * reader did not open, and no session is created, opened or sent.
-     * @param {string} bookId - book id.
-     * @param {string} code - chapter code.
-     * @param {{ id: string, name: string, page?: number, rect?: { x: number, y: number, w: number, h: number }, image?: string }} question - the created mark.
-     * @returns {Promise<boolean>} whether a chat pane took the text.
-     */
-    async function injectQuestionLine(bookId, code, question) {
-      if (!questionInjectEnabled()) return false
-      const key = `${bookId}|${code}|${question.id}`
-      if (injectedQuestions.has(key)) return false
-      injectedQuestions.add(key)
-      const page = Math.round(Number(question.page))
-      const where = Number.isFinite(page) && page > 0 ? `（第 ${page} 页）` : ''
-      const rect = question === null || question === undefined ? null : question.rect
-      const box = rect !== null && rect !== undefined
-        && [rect.x, rect.y, rect.w, rect.h].every(value => Number.isFinite(Number(value)))
-        ? [rect.x, rect.y, rect.w, rect.h].map(value => Math.round(Number(value) * 1000) / 1000).join(', ')
-        : ''
-      const lines = [`看到疑问：${question.name}${where}`]
-      const label = await chapterLabel(bookId, code)
-      if (label !== '') lines.push(`〔本章〕${label}`)
-      if (where !== '') {
-        // The model was grepping the whole workspace because the announcement
-        // never said the mark is a position on the chapter's own PDF.
-        lines.push(`这是本章 PDF 的物理第 ${page} 页上的框选区域，不要在工作区里搜索这本书、这一页或这段文字。`)
-      }
-      if (box !== '') lines.push(`框选区域（页宽/页高的归一化坐标 x, y, w, h）：${box}`)
-      if (where !== '') {
-        lines.push(`先调 pdf_page 看第 ${page} 页（不传页码就是读者此刻那一页）；要找原话再用 pdf_text / pdf_find。`)
-      }
-      if (typeof question.image === 'string' && question.image !== '') {
-        lines.push(`框选区域图片：${question.image}\n用 read_image 打开这张图片，看清框里的内容。`)
-      }
-      if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return false
-      const detail = { bookId, code, text: lines.join('\n'), handled: false }
-      window.dispatchEvent(new CustomEvent(QUESTION_INJECT_EVENT, { detail }))
-      return detail.handled === true
     }
 
     /**
@@ -317,7 +241,5 @@ export {
   addQuestionToChat,
   attachmentsSeed,
   questionInjectEnabled,
-  injectedQuestions,
-  injectQuestionLine,
   sessionSeedText,
 }

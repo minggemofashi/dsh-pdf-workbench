@@ -291,7 +291,9 @@ import {
         // for the expandable quote line. A row that is nothing but context is
         // not a chat line at all.
         const raw = messageTextOf(event)
-        const text = type === 'user/message' ? stripAttachmentContext(raw) : raw
+        // The format reminder rides the same prompt for the same reason as the
+        // attachment block: the model needs it, the reader must never see it.
+        const text = type === 'user/message' ? stripFenceReminder(stripAttachmentContext(raw)) : raw
         if (text === '') return
         const role = type === 'user/message' ? 'user' : 'assistant'
         const seq = typeof event.seq === 'number' || typeof event.seq === 'string' ? event.seq : messages.length
@@ -1085,6 +1087,84 @@ import {
       if (target === null || typeof target !== 'object') return body
       if (target.kind !== 'note' && target.kind !== 'translated' && target.kind !== 'html') return body
       return `${format('chatTargetPrompt', { target: chatTargetLabel(target) })}\n\n${body}`
+    }
+
+    /* ---------------------------------- answer-format reminder (module) -- */
+    // The 「收入笔记」 row is gated on a card (`cardRow`), and that card only
+    // exists when the model writes a `pdfdesk-card` fence. The instruction
+    // lives in the session's **system prompt**, which is frozen the moment the
+    // conversation is created: `create.js` builds the seed and
+    // `questions/inject.js` pushes `qaContract` into it once. The fence
+    // paragraph joined `qaContract` later, so every conversation created before
+    // that change keeps the old contract forever — no fence, no card, both rows
+    // hidden on every reopen, and no self-heal. The seed cannot be rewritten,
+    // no history is touched, and the Host takes no part, so this turn's prompt
+    // is the one channel the pane still owns. A new session already carries the
+    // requirement; the extra line there is redundant but harmless, which is why
+    // nothing below tries to learn a session's age.
+    //
+    // FENCE_REMINDER is the single switch: false sends the prompt exactly as
+    // before.
+
+    /** Whether a Q&A prompt carries the hidden card-fence reminder. */
+    const FENCE_REMINDER = true
+
+    /**
+     * The reminder's delimiters: a sibling of the attachment block's markers,
+     * so a sent user message is stripped by one rule per block and neither
+     * block can swallow the other's JSON.
+     */
+    const FENCE_REMINDER_START = '〔回答格式〕'
+
+    const FENCE_REMINDER_END = '〔/回答格式〕'
+
+    /**
+     * What the reminder says: the one requirement an old contract lacks.
+     * Prompt text, not UI copy, so it is a constant rather than a locale key —
+     * the fence's JSON shape is protocol and reads the same in both
+     * dictionaries.
+     */
+    const FENCE_REMINDER_TEXT = '末尾必须输出一个 `pdfdesk-card` 围栏（单行 JSON：`{"address":"<条目地址，拿不准就写空串>","blocks":[{"type":"qa","fields":{"position":"…","stuck":"…","answer":"…","check":"…"}}]}`）；读者看不到它，程序靠它把这次答疑收入笔记。'
+
+    /**
+     * Put the hidden reminder ahead of one turn's prompt.
+     *
+     * Only the qa slot needs it (the answer card is a qa block), and it goes in
+     * front of what the reader typed — the attachment block keeps its own place
+     * behind it, and the reader's words stay last. At most once per turn: a
+     * body that already carries the block comes back unchanged.
+     * @param {unknown} text - the prompt body ({@link promptWithAttachments}'s result).
+     * @param {unknown} slot - the active chat slot.
+     * @returns {string} the prompt to send.
+     */
+    function promptWithFenceReminder(text, slot) {
+      const body = typeof text === 'string' ? text : ''
+      if (FENCE_REMINDER !== true || slot !== QA_SLOT || body.trim() === '') return body
+      if (body.includes(FENCE_REMINDER_START)) return body
+      return `${FENCE_REMINDER_START}\n${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}\n\n${body}`
+    }
+
+    /**
+     * Remove the reminder from a sent user message, leaving only the reader's
+     * own words. A truncated block is cut to its opener, like the attachment
+     * block. Without this the reminder would paint as a bubble, and the
+     * 拆解/检验 request would no longer match the text it is hidden by.
+     * @param {unknown} value - the message text.
+     * @returns {string} the visible text.
+     */
+    function stripFenceReminder(value) {
+      let text = typeof value === 'string' ? value : ''
+      for (;;) {
+        const start = text.indexOf(FENCE_REMINDER_START)
+        if (start < 0) break
+        const end = text.indexOf(FENCE_REMINDER_END, start)
+        if (end < 0) {
+          text = text.slice(0, start)
+          break
+        }
+        text = `${text.slice(0, start)}${text.slice(end + FENCE_REMINDER_END.length)}`
+      }
+      return text.trim()
     }
 
     /**
@@ -3488,7 +3568,12 @@ import {
         // row and keeps the parsed list for its quote line, so the bubble body
         // still holds only the words the reader typed.
         const attached = attachments
-        const promptText = promptWithAttachments(chatPromptText(text, target), attached)
+        // The qa slot also re-states the card fence: an old conversation's
+        // frozen system prompt predates it (see FENCE_REMINDER above).
+        const promptText = promptWithFenceReminder(
+          promptWithAttachments(chatPromptText(text, target), attached),
+          activeSlot,
+        )
         if (promptText === '') return
         // The latch is taken before the await: a second Enter must neither
         // classify twice nor slip a second prompt past the guard. The composer
@@ -4337,6 +4422,12 @@ export {
   composerContextMenu,
   chatTargetLabel,
   chatPromptText,
+  FENCE_REMINDER,
+  FENCE_REMINDER_END,
+  FENCE_REMINDER_START,
+  FENCE_REMINDER_TEXT,
+  promptWithFenceReminder,
+  stripFenceReminder,
   chatModelOptions,
   chatModelMenuRows,
   chatLogBounds,

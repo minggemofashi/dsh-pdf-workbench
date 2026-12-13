@@ -263,20 +263,22 @@ ctx.contextMenus.register({
 - **Host 侧按 Range 发送（2026-11-24）**：`/pdfdesk/pdf` 改由 `src/host/pdf-stream.js` 处理——`ETag`（大小+mtime）+ `If-None-Match → 304`、`Range → 206`、越界 `416`、`HEAD` 只回头，并用 `createReadStream` 流式发送而不是整份读进内存；`/pdfdesk/vendor/*` 加 `max-age=300` + `ETag`，pdf.js 的 1.26 MB worker 不再每开一个文档重下。响应头不再是 `cache-control: no-store` / `accept-ranges: none`。
 - **同章批注同步只跑一次**：打开会话时阅读器和右栏都会调 `syncChapterAnnotations`（扫全章 localStorage + 拉镜像），10 s 内同章复用第一次结果。
 
-## 10. 关键代码位置（`client.js`）
+## 10. 关键代码位置（浏览器端模块）
 
-| 用途 | 位置 |
+> 右栏 tab 注册已退役（`c0c27f5`）：本节只列**仍然存在**的代码，位置按 `src/client/` 下的模块给。
+
+| 用途 | 位置（模块 · 名字） |
 | --- | --- |
-| 地址与同步总线 | `sideAddress` / `sideTarget` / `syncView` / `subscribeView` / `readView` / `bumpAnnotRev` |
-| 「在工作台打开」请求 | `requestDeskOpen` / `deskOpenListeners` / `pendingDeskOpen` |
-| 「跳到会话」请求 | `requestDeskSession` / `deskSessionListeners` / `pendingDeskSession`（工作台侧 `resumeOrCreate`） |
-| 右侧编辑 | 组件内 `commitStrokes` / `commitMasks` / `editDown/Move/Up` / `hitTest` / `findSession` |
-| 右键菜单 | `SIDE_MENU_KIND` / `sideMenuProviders` / `registerSidePreview` 里的 `menus.register` / 组件内 `menuActions` / `openSideMenu` |
-| 自动适应 | `autoScale` / `renderScale` / `stageWidth` / `baseWidth` / `zoomTo` / `fitToColumn` |
-| 右侧组件 | `SidePdfView` / `SideTitle` |
-| 注册 | `registerSidePreview(ctx)`（`apply` 里调用；现在**只**注册 `contextMenus` 共用菜单，tab / slot 注册已在 `c0c27f5` 删除） |
-| 打开右侧 | `openPdfInSession`（`sideTabAvailable` 判定后走自建地址） |
-| 阅读器同步 | `WorkbenchPage` 的 `readerViewKey` / `readerLinkKey`；`ReaderView` 的 `docRev`、`remoteAnnotRev` 与写回判据 |
+| 地址与同步总线 | `shared/side-panel.js` 的 `sideAddress` / `sideTarget`；`shared/viewer-bus.js` 的 `syncView` / `subscribeView` / `readView`；`features/reader/sync.js` 的 `bumpAnnotRev` |
+| 「在工作台打开」请求 | `features/sessions/host.js` 的 `requestDeskOpen` / `deskOpenListeners` / `pendingDeskOpen`（`features/sessions/navigation.js` 消费） |
+| 「跳到会话」请求 | `features/sessions/host.js` 的 `requestDeskSession` / `deskSessionListeners` / `pendingDeskSession`（工作台侧 `resumeOrCreate`） |
+| 右侧编辑 | `features/reader/side.js` 组件内 `commitStrokes` / `commitMasks` / `editDown/Move/Up` / `hitTest` / `findSession` |
+| 右键菜单 | `shared/side-panel.js` 的 `SIDE_MENU_KIND` / `sideMenuProviders` / `sideMenuProviderOf`；`app/plugin.js` 的 `registerSidePreview` 里的 `menus.register`；`features/reader/side.js` 的 `menuActions` / `openSideMenu` |
+| 自动适应 | `features/reader/side.js` 的 `autoScale` / `renderScale` / `stageWidth` / `baseWidth` / `zoomTo` / `fitToColumn` |
+| 右侧组件 | `SidePdfView`（`features/reader/side.js`，章节预览与分栏 pane 共用）；`SideTitle` 已删（随右栏 tab，`c0c27f5`） |
+| 注册 | `registerSidePreview(ctx)`（`app/plugin.js`，`apply` 里调用）：**只**注册 `contextMenus` 共用菜单（target `pdfdeskSide`，行由 `sideMenuProviders` 解析，章节预览与分栏 pane 共用）；tab / slot 注册已在 `c0c27f5` 删除，右栏显示宿主的文件预览 |
+| 打开右侧 | `openPdfInSession`（`features/sessions/create.js`）：先取 `pdf-ref` 的相对路径，再 `sidebarRight.openResource('dsh-resource://file/session/<session>/<rel>', { destination: 'sidebar' })`；不再有 `sideTabAvailable` 判定 |
+| 阅读器同步 | `features/reader/panel.js` 的 `readerViewKey` / `readerLinkKey`；`features/reader/reader.js` 的 `docRev`、`remoteAnnotRev` 与写回判据 |
 | 取数路由 | `src/host/routes.js` 的 `/pdf`（`variant`、`rev`），文件由 `src/host/pdf-stream.js` 发送 |
-| 共享文档 | `createDocumentCache` / `sharedDocuments` / `chapterPdfUrl`（阅读器、右栏、双语、遮罩共用） |
-| 样式 | `CSS` 里的 `.md-side*`、`.md-annot-readonly`、`.md-annot-edit` |
+| 共享文档 | `shared/documents.js` 的 `createDocumentCache` / `sharedDocuments`；`shared/chapter.js` 的 `chapterPdfUrl`（阅读器、右栏、双语、遮罩共用） |
+| 样式 | `app/theme.js` 的 `CSS` 里的 `.md-side*`、`.md-annot-readonly`、`.md-annot-edit` |

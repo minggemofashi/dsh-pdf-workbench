@@ -4314,6 +4314,28 @@
 - 回退：单 commit `git revert`（含 `client.js`）。
 - **CHANGELOG 草稿**：白纸多了两条滚动条，拖动就能移动画布；平时半透明，鼠标靠近才明显。
 
+## T-20261213-62 · 旧答疑会话也能出「收入笔记」
+
+- 用户可感知：**已有**的答疑会话（建会话时 system 提示里还没有围栏要求）现在每轮都会收到一条隐藏的格式提醒，模型重新在末尾输出 `pdfdesk-card` 围栏 → 「收入笔记 / 生成卡片」行回来了；不用重开会话。提醒本身不出现在气泡里。
+- 入口：`chat/pane.js`（模块级 `FENCE_REMINDER` 开关 + `promptWithFenceReminder(text, slot)` 只在 qa 槽加、只加一次、放在附件块之前；`stripFenceReminder` 在 `user/message` 入口把提醒剥掉）。
+- 原因：`qaContract` 只在**建会话那一刻**进 seed（`create.js:376` → `inject.js:173-178`），「末尾输出围栏」是后加的 → 旧会话的提示里没有它，模型从不输出围栏，四道 AND 全挂在 card 上。
+- 契约：无路由/存储变化；提醒用 prompt 常量（不是 locale 键）；不改 `pdfdesk-card` 形状；`digest.js` 的 transcript 会带上这段（与附件块同）。
+- 验证（exit 0）：`chat-pane` **361**（+13）、`chat-card` 261、`chat-question-inject` 38、`client-modules` 9；全套 **149/149**（第一次跑 `ocr-route` 偶发失败，单跑 20/20、复跑全套 0 失败，判为临时目录竞争）。
+- 风险 / 未覆盖：每轮多约 150 字（≈100 tokens）；只覆盖 qa 槽（旧 exercise 会话仍不自愈）；用户手打 `〔回答格式〕` 会被当隐藏块剥掉（与附件块同类边角）。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：修：旧答疑会话里「收入笔记」按钮永不出现——每轮答疑现在会补一条隐藏的格式提醒，让模型重新输出卡片围栏；对已有会话即时生效，不用重开。
+
+## T-20261213-63 · 文档与死代码清理
+
+- 用户可感知：设置 → 环境里那批「HTML 笔记」旧说法统一成「笔记」；设置 → 疑问 不再是一个点了没反应的开关，改成一行「疑问框右键『加入聊天』」的指引；`docs/SIDE-PREVIEW.md` 的代码位置表不再指向构建产物 `client.js`。
+- 入口：`docs/SIDE-PREVIEW.md`（§10 重定位到 `src/client/**` 真实模块，`SideTitle` 标已删）、`src/client/shared/locale.js`（**只改值**：10 个 env 键去掉「HTML」，中英各 10 处；`questionInjectToggle` / `questionInjectHint` 改成右键指引）、`src/client/features/questions/inject.js`（删 `injectQuestionLine` / `injectedQuestions` / `chapterLabel` 三处死代码）、`src/client/features/settings/dialog.js`（该行去控件、留说明）。
+- 原因：右栏退役后文档仍映射到 `client.js`；T-50 之后画框不再自动注入，`injectQuestionLine` 已无生产者，开关成了无操作控件。
+- 契约：locale 键**零增删**（1488/1488）、零占位符变化；无路由/存储变化；arch 零 diff。
+- 验证（exit 0）：`chat-question-inject` 38、`settings-tabs` 27、`client-modules` 9、`env-steps` 37、`output-mode` 61、`check-keys` 无缺失、`check-docs docs/SIDE-PREVIEW.md` OK；全套 149/149。
+- 风险 / 未覆盖：`pane.js` 里文本分支成孤儿（`detail.text` → `appendQuestionText` 已无生产者）；`use-workbench.js` 的 `questionInject` state、`dialogs.js` 的 `onQuestionInject`、`pdfdesk:question-inject` 存储键仍在（要连根拔需另一片）；`docs/todo.md` 无对应行未改。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：设置里的「HTML 笔记」统一叫「笔记」；疑问注入不再是个开关，改成一句「画好疑问框后右键它，选『加入聊天』」的说明。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

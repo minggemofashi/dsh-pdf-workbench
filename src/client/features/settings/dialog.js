@@ -1185,15 +1185,10 @@ import {
         ),
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('questionsTitle')),
-          h('div', { className: 'md-settings-row' },
-            h('span', { title: format('questionInjectHint') }, format('questionInjectToggle')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              title: format('questionInjectHint'),
-              'aria-pressed': props.questionInject ? 'true' : 'false',
-              onClick: props.onQuestionInject,
-            }, props.questionInject ? format('previewOn') : format('previewOff'))
-          ),
+          // The old 「疑问注入」 switch gated the automatic text announcement,
+          // which T-50 retired together with `injectQuestionLine`: toggling it
+          // no longer changes any path, so the row is a description now.
+          h('p', { className: 'md-settings-note' }, format('questionInjectToggle')),
           h('p', { className: 'md-shelf-sub' }, format('questionInjectHint'))
         )
       )

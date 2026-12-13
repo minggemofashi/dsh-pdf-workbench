@@ -60,12 +60,19 @@ import {
   chatPendingReplaced,
   chatPendingSeconds,
   chatPromptText,
+  FENCE_REMINDER,
+  FENCE_REMINDER_END,
+  FENCE_REMINDER_START,
+  FENCE_REMINDER_TEXT,
+  promptWithFenceReminder,
+  stripFenceReminder,
   chatTargetKey,
   chatTargetLabel,
   chatTargetsOf,
   emptyChatView,
   sessionsForSlot,
 } from '../src/client/features/chat/pane.js'
+import { promptWithAttachments } from '../src/client/features/chat/attachment-model.js'
 import { chatSlotOf } from '../src/client/shared/session-modes.js'
 import { bindLocale, en, format, zh } from '../src/client/shared/locale.js'
 
@@ -538,6 +545,71 @@ ok('a missing target sends the text unchanged', chatPromptText('问题', null) =
 ok('empty or blank text is never sent',
   chatPromptText('', noteTarget) === '' && chatPromptText('   ', noteTarget) === '')
 
+/* ------------------------------------- answer-format reminder (fence) -- */
+// 2026-12-13: a conversation's system prompt is frozen the moment it is
+// created (`create.js` builds the seed, `questions/inject.js` pushes
+// `qaContract` in once). The card-fence paragraph joined `qaContract` later,
+// so an older 答疑 conversation never learns it: the model writes no
+// `pdfdesk-card` fence, `extractCard` finds no card, and the 收入笔记 row stays
+// hidden for good. The send path re-states the requirement in the prompt.
+const questionAttachment = {
+  kind: 'question',
+  id: 'q1',
+  label: '疑问 1',
+  payload: { page: 12, address: 's-1.1' },
+}
+const remindedPrompt = promptWithFenceReminder('问题', 'qa')
+ok('the reminder is on and names the fence the notes pipeline reads',
+  FENCE_REMINDER === true
+  && FENCE_REMINDER_TEXT.includes('pdfdesk-card')
+  && FENCE_REMINDER_TEXT.includes('"address"')
+  && ['position', 'stuck', 'answer', 'check'].every(field => FENCE_REMINDER_TEXT.includes(`"${field}"`)),
+  FENCE_REMINDER_TEXT)
+ok('a qa turn carries the hidden reminder block',
+  remindedPrompt.startsWith(`${FENCE_REMINDER_START}\n`)
+  && remindedPrompt.includes(`${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}`), remindedPrompt)
+ok('the reminder sits ahead of the reader text, which stays last',
+  remindedPrompt.endsWith('\n\n问题')
+  && remindedPrompt.indexOf(FENCE_REMINDER_END) < remindedPrompt.lastIndexOf('问题'),
+  remindedPrompt)
+ok('the reminder is added exactly once per turn',
+  remindedPrompt.split(FENCE_REMINDER_START).length - 1 === 1, remindedPrompt)
+ok('a body that already carries the block is not doubled',
+  promptWithFenceReminder(remindedPrompt, 'qa') === remindedPrompt)
+// A new session's seed already holds the fence paragraph in `qaContract`; the
+// extra block is redundant there, and that redundancy is still just one block.
+ok('a session whose seed already has the contract still gets one reminder',
+  promptWithFenceReminder(`${zh.qaContract}\n\n问题`, 'qa').split(FENCE_REMINDER_START).length - 1 === 1)
+ok('a non-qa slot carries no reminder',
+  promptWithFenceReminder('问题', 'exercise') === '问题'
+  && promptWithFenceReminder('问题', 'guide') === '问题'
+  && promptWithFenceReminder('问题', null) === '问题'
+  && promptWithFenceReminder('问题', undefined) === '问题')
+ok('an empty body never becomes a reminder-only prompt',
+  promptWithFenceReminder('', 'qa') === ''
+  && promptWithFenceReminder('   ', 'qa') === '   '
+  && promptWithFenceReminder(undefined, 'qa') === '')
+ok('the reminder strips back to the reader text alone',
+  stripFenceReminder(remindedPrompt) === '问题'
+  && stripFenceReminder(`${FENCE_REMINDER_START}\n半截`) === ''
+  && stripFenceReminder('问题') === '问题'
+  && stripFenceReminder(null) === '')
+// The qa prompt is the attachment block plus the reminder; stripping must
+// return the typed words and leave the parsed attachment list intact.
+const remindedWithAttachment = promptWithFenceReminder(
+  promptWithAttachments('问题', [questionAttachment]),
+  'qa',
+)
+const remindedView = chatMessages(windowOf([userEvent(1, remindedWithAttachment)]))
+ok('the reminder never reaches the rendered user row',
+  remindedView.messages.length === 1
+  && remindedView.messages[0].text === '问题'
+  && !remindedView.messages[0].text.includes(FENCE_REMINDER_START), remindedView.messages)
+ok('the reminder beside an attachment keeps the quote row',
+  Array.isArray(remindedView.messages[0].attachments)
+  && remindedView.messages[0].attachments.length === 1
+  && remindedView.messages[0].attachments[0].id === 'q1', remindedView.messages[0].attachments)
+
 /* ----------------------------------------------------------- locale -- */
 // The keys must be paired, and the values are the product copy, not
 // formatting placeholders: one visible string in zh and in en.
@@ -769,6 +841,11 @@ ok('the target list merges the chapter products',
   /chatTargetsOf\(chapter, products, chatChapter\.bookId, chatChapter\.code\)/u.test(paneText))
 ok('the pane sends the target-aware prompt text',
   /chatPromptText\(text, target\)/u.test(paneText) && /text: promptText/u.test(paneText))
+ok('a qa send appends the fence reminder to the prompt it actually sends',
+  /promptWithFenceReminder\(\s*promptWithAttachments\(chatPromptText\(text, target\), attached\),\s*activeSlot,?\s*\)/u.test(paneText)
+  && /FENCE_REMINDER !== true \|\| slot !== QA_SLOT/u.test(paneText))
+ok('the sent prompt is stripped of the reminder before it becomes a bubble',
+  /stripFenceReminder\(stripAttachmentContext\(raw\)\)/u.test(paneText))
 ok('the pane sends through the session face in queue mode',
   /prompt\(\[\{ type: 'text'/u.test(paneText) && /'queue'\)/u.test(paneText))
 ok('the pane can stop the running turn', /\.cancel\(\)/u.test(paneText))
