@@ -4094,6 +4094,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：双语对照时，原文上画的疑问框不会再跑到译文页上；译文页只显示译文本身。
 
+## T-20261213-42 · 译文排版：行距有下限、标题分三级
+
+- 用户可感知：双语对照的译文页不再挤成一坨——正文行距从「塞进格子里」变成至少 1.32 倍字号（压到极限也保 1.18），标题**加粗并按级别放大**（一级 1.24×、二级 1.16×、三级 1.08×，且不会小于它自己的打印字号），标题与后文之间留 3pt 呼吸；页数仍然严格一一对应。
+- 入口：`tools/md2overlay_typst.py`（新常量 `LEADING_RATIO_FLOOR/HARD`、`HEADING_SCALE`、`HEADING_LEADING_RATIO`；`heading_of` / `numbered_level` / `running_head` 三级判定；`paragraph_call` / `heading_content`；拟合顺序改成**先保行距、再缩字号、最后才压行距**）；`tools/overlay_layout.py`（`leading_of(..., floor_ratio)` 可选参数、`plan_adjustments` 支持每块自带 `floor`/`sizeRef`；无新字段时与旧公式逐位一致）。
+- 原因：用户 2026-12-13「译文的字太密了，需要调整（但仍然保持页数一致按页翻译），要凸显标题之类结构的特殊性」。
+- 契约：没有改 `translate-job.js` 的调用签名、没改 sidecar、没改 `src/**`；LaTeX 引擎（`md2overlay.py`）默认值不变。
+- 验证：Typst 0.15.1 实跑 13 组页面（5 个合成 fixture + 8 个真实缓存页）**改前/改后都是 1 页对 1 页**，overflow 全 0，行距比下限从 1.06–1.25 提到 1.18–1.33，标题加粗并按级放大（例：Serre c02 p14 的 b-0014-02 12.4pt → 加粗 16.18pt leading）；`node test/md2tex-workdir.test.mjs` 6/6。
+- 风险 / 未覆盖：阅读器 DOM 覆盖模式（`md-overlay-text-block`）按 `fontPt` 跟字号但**不加粗**，只有 PDF 本体是加粗的；「打印字号与正文相同且无编号」的标题（如 `Proposition 8`）仍当正文，为避免误判页眉；LaTeX 端未实跑（环境只装 Typst）；fixture 在 `math-desk/.dsh-scratch/tr-layout/`（不入仓）。
+- 回退：单 commit `git revert`（纯 `tools/` Python，无 `client.js`）。
+- **CHANGELOG 草稿**：双语对照的译文页排版松了一档：行距不再被压到贴着字，标题会加粗并按章节层级放大，读起来能一眼看出结构；页数仍与原文一一对应。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

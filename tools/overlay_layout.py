@@ -309,10 +309,13 @@ def plan_adjustments(placed, measured, font_pt, min_pt):
         height = row["bounds"].height if row["bounds"] is not None else 0.0
         # A placed entry may pin its own size floor: a heading never shrinks
         # below the body size it is set above, while a body block bottoms out at
-        # the chapter's readable size.
+        # the chapter's readable size. `sizeRef` is what the returned `scale`
+        # multiplies, so a heading (whose size comes from the chapter size, not
+        # from `font_pt * block ratio`) shrinks against the right baseline.
         limit = float(entry.get("floor") or 0.0) or floor_pt(font_pt, min_pt)
+        reference = float(entry.get("sizeRef") or 0.0) or font_pt
         if height > entry["room"] + 0.5 and entry["body"] > limit + 0.01:
-            scale = max(limit / font_pt, entry["room"] / height)
+            scale = max(limit / reference, entry["room"] / height)
             if scale < 0.999:
                 adjustment["scale"] = scale
         if adjustment:

@@ -59,11 +59,10 @@ LEADING_RATIO_FLOOR = 1.32
 LEADING_RATIO_HARD = 1.18
 
 # Heading hierarchy by `#` depth (`#` / `##` / `###`): bold, and this many times
-# the block's own body size — never smaller than that body, never above
-# HEADING_MAX_SCALE × the chapter's own size. The pitch is fixed (headings are
-# one line) and a heading block is exempt from the leading squeeze.
+# the chapter's body size — never smaller than the heading's own printed size, so
+# a section title that already prints large only gains the weight. The pitch is
+# fixed (a heading is one line) and a heading is exempt from the leading squeeze.
 HEADING_SCALE = (1.24, 1.16, 1.08)
-HEADING_MAX_SCALE = 1.6
 HEADING_LEADING_RATIO = 1.30
 # Air between a heading and the paragraph it introduces (when both live in one
 # block), and the extra gap the vertical reflow leaves under a heading block.
@@ -77,6 +76,19 @@ HEADING_FLOW_GAP = 2.5
 HEADING_MAX_CHARS = 72
 HEADING_MIN_SIZE = 1.12
 HEADING_TEXT_END = "。．.，,；;、：:"
+# The size-based guess is the least certain one, so it also wants a title's
+# length and no sentence punctuation anywhere in the line: a short body line
+# with a comma in it is prose, not a heading.
+HEADING_SHAPE_CHARS = 40
+HEADING_PROSE_MARKS = "。．.，,；;、"
+# A line that prints *smaller* than the page body in this top band is the
+# running head repeated on every page, not a section title.
+RUNNING_HEAD_BAND = 0.12
+# A short, punctuation-free single line that opens with a chapter/section
+# number is a heading even when it prints at body size — that is how this
+# book's `1.2 基本例子` and `第 1 章` are set. The number also gives the depth.
+CHAPTER_LINE = re.compile(r"^\s*第\s*[0-9一二三四五六七八九十百]+\s*[章节讲课篇]")
+SECTION_LINE = re.compile(r"^\s*(\d+(?:\.\d+)+)(?:\s|$)")
 
 # Typst's line pitch with `top-edge: "ascender", bottom-edge: "descender"` is
 # (ascender + descender) + par leading. The ratios are the measured metrics of
@@ -248,10 +260,10 @@ def heading_of(block, md):
 
     An explicit `#` mark in the translation is authoritative: the translator is
     told to keep the document structure, so a marked first line is a heading
-    wherever it sits. Without a mark, only a block whose *printed* type is
-    visibly larger than the page body counts (see HEADING_MIN_SIZE) — bolding a
-    running head or a short body line would be a worse read than leaving it
-    alone.
+    wherever it sits. Without a mark, a short line that opens with a chapter or
+    section number counts, and so does a block whose *printed* type is visibly
+    larger than the page body (see HEADING_MIN_SIZE) — bolding a running head or
+    a short body line would be a worse read than leaving it alone.
     """
     text = sanitize_display_math(md).strip()
     if text == "":
@@ -272,14 +284,37 @@ def heading_of(block, md):
         return None
     if first[-1:] in HEADING_TEXT_END or first.startswith("$"):
         return None
+    numbered = numbered_level(first)
+    if numbered:
+        return None if running_head(block) else (numbered, first, "")
     size = float(block.get("size") or 1.0)
-    if size < HEADING_MIN_SIZE:
+    if size < HEADING_MIN_SIZE or len(first) > HEADING_SHAPE_CHARS:
+        return None
+    if any(mark in first for mark in HEADING_PROSE_MARKS):
         return None
     if size >= 1.35:
         return 1, first, ""
     if size >= 1.18:
         return 2, first, ""
     return 3, first, ""
+
+
+def numbered_level(text):
+    """Heading depth from a chapter/section number at the start of a line, else 0."""
+    if CHAPTER_LINE.match(text):
+        return 1
+    match = SECTION_LINE.match(text)
+    if match is None:
+        return 0
+    return 2 if match.group(1).count(".") <= 1 else 3
+
+
+def running_head(block):
+    """True for a small top-of-page line: the running head, not a title."""
+    box = block.get("bbox") or [0, 0, 1, 1]
+    if len(box) < 2:
+        return False
+    return float(box[1]) < RUNNING_HEAD_BAND and float(block.get("size") or 1.0) < 1.0
 
 
 def paragraph_call(content, size_pt, lead_pt, justify, bold=False):
@@ -306,13 +341,16 @@ def aligned(expression, align):
     return expression
 
 
-def heading_content(level, title_md, rest_md, body_pt, lead_pt, body_lead_pt, base_pt, align):
+def heading_content(title_md, rest_md, body_pt, lead_pt, body_lead_pt, base_pt, align):
     """A heading block: bold title on its own pitch, then the rest as body text."""
     title = md_to_typst(title_md, True)
     head = paragraph_call(title, body_pt, lead_pt, align == "justify", bold=True)
     if rest_md == "":
         return aligned(head, align)
-    body = paragraph_call(md_to_typst(rest_md, "$$" in rest_md), base_pt, body_lead_pt,
+    # A second `#` line inside one block has no sub-heading to hang on; drop the
+    # mark so it reads as text instead of printing a literal `#`.
+    rest = "\n".join(HEADING_LINE.sub(r"\2", line) for line in rest_md.split("\n"))
+    body = paragraph_call(md_to_typst(rest, "$$" in rest), base_pt, body_lead_pt,
                           align == "justify")
     # Both paragraphs are code calls, so they need `#` inside the content block.
     return aligned("[#%s\n#v(%.2fpt)\n#%s]" % (head, HEADING_BODY_GAP, body), align)
@@ -343,13 +381,14 @@ def build_page(adjustments):
         heading = heading_of(block, md)
         scale = float(adjustment.get("scale", 1.0))
         base_lead = 0.0
+        size_ref = font_pt
         if heading is not None:
             # A heading is emphasis, not body: bold and larger, with its own
             # pitch. It may still give up size to fit its room, but never below
             # the body size it has to stand out from.
             level = heading[0]
-            body_pt = max(base_pt,
-                          min(base_pt * HEADING_SCALE[level - 1], font_pt * HEADING_MAX_SCALE) * scale)
+            size_ref = max(base_pt, HEADING_SCALE[level - 1] * font_pt)
+            body_pt = max(base_pt, size_ref * scale)
             lead_pt = body_pt * HEADING_LEADING_RATIO
             block_floor = base_pt
         else:
@@ -372,9 +411,8 @@ def build_page(adjustments):
         mixed_display = "$$" in text and not display_only and not inline_formulas
         content = "" if (mixed_display or heading is not None) else \
             md_to_typst(md, inline_formulas or (not display_only and "$$" in text))
-        if not mixed_display and content.strip() == "":
-            if heading is None:
-                continue
+        if heading is None and not mixed_display and content.strip() == "":
+            continue
         marker_number = len(placed) + 1
         marker = "MD%03d" % marker_number
         # The marker is its own absolutely placed element, written just before the
@@ -385,7 +423,7 @@ def build_page(adjustments):
                      (x_pt, y_pt, marker))
         align = align_name(block)
         if heading is not None:
-            inner = heading_content(heading[0], heading[1], heading[2], body_pt, lead_pt,
+            inner = heading_content(heading[1], heading[2], body_pt, lead_pt,
                                     base_pt * LEADING_RATIO_FLOOR, base_pt, align)
         elif display_only:
             # A block equation is a block element: it must not sit inside `par`,
@@ -421,6 +459,7 @@ def build_page(adjustments):
             "leading": lead_pt,
             "baseLeading": base_lead if base_lead > 0 else lead_pt,
             "floor": block_floor,
+            "sizeRef": size_ref,
             "heading": heading[0] if heading is not None else 0,
             "align": align,
             "y": y_pt,
@@ -468,19 +507,27 @@ try:
             if "scale" in adjustment:
                 current["scale"] = adjustment["scale"]
         # A block already at the size floor cannot shrink any more; tightening its
-        # leading is the remaining way to keep the paragraph inside its room.
+        # leading is the remaining way to keep the paragraph inside its room. The
+        # pitch stops at LEADING_RATIO_HARD, and a heading is never squeezed: the
+        # vertical reflow below (plus the overflow flag) takes the rest instead.
         for entry, row in zip(placed, measured):
             if row is None or row["bounds"] is None:
+                continue
+            if entry.get("heading"):
                 continue
             height = row["bounds"].height
             if height <= entry["room"] + 0.5 or entry["body"] > limit + 0.01:
                 continue
+            floor_lead = entry["body"] * LEADING_RATIO_HARD
+            if entry["leading"] <= floor_lead + 0.05:
+                continue
             factor = max(0.85, entry["room"] / height)
-            current = applied.setdefault(entry["id"], {})
-            previous = float(current.get("leading", 1.0))
-            following = max(0.85, previous * factor)
-            if following < previous - 0.002:
-                current["leading"] = following
+            target_lead = max(floor_lead, entry["leading"] * factor)
+            if target_lead < entry["leading"] - 0.005:
+                current = applied.setdefault(entry["id"], {})
+                # `leading` is a factor on the block's own printed pitch, which
+                # `baseLeading` records unadjusted; convert the absolute target.
+                current["leading"] = target_lead / max(entry["baseLeading"], 0.01)
                 changed = True
         if not changed:
             break
@@ -493,6 +540,7 @@ try:
     # 2026-12-04). Let each block keep the height its text needs and move the
     # blocks below it down; the page's bottom margin caps the total move.
     GAP = 2.0
+    previous_heading = False
     cumulative = 0.0
     previous_bottom = None
     base_bottom = 0.0
@@ -503,11 +551,15 @@ try:
         height = row["bounds"].height
         top = entry["y"]
         base_bottom = top + height
-        if previous_bottom is not None and top + cumulative < previous_bottom + GAP:
-            cumulative = previous_bottom + GAP - top
+        # A heading keeps a little more air under it, so the paragraph it
+        # introduces reads as its own section instead of the next line.
+        gap = GAP + (HEADING_FLOW_GAP if previous_heading else 0.0)
+        if previous_bottom is not None and top + cumulative < previous_bottom + gap:
+            cumulative = previous_bottom + gap - top
         if cumulative > 0:
             shifts[entry["id"]] = cumulative
         previous_bottom = top + cumulative + height
+        previous_heading = bool(entry.get("heading"))
     if shifts and previous_bottom > page_height - 4 and previous_bottom > base_bottom:
         allowed = max(0.0, page_height - 4 - base_bottom)
         factor = max(0.0, min(1.0, allowed / (previous_bottom - base_bottom)))
