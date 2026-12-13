@@ -326,6 +326,41 @@ same('a cut tail keeps an error', cutWithSurplus.errors.length, 1)
 
 const notObject = parseNoteJsonl('{"address":"s-1","blocks":[]}\n[1,2,3]')
 same('a JSON array is not a card envelope', notObject.errors[0].code, 'not-object')
+
+// 2026-12-13 (袁荣 c05 run): the model used ASCII double quotes as Chinese
+// quotation marks inside string values — `解只是"消失"而非趋于无穷` — so three of
+// 123 lines were invalid JSON and the whole batch (120 good cards) was rejected.
+const proseQuotes = '{"address":"thm-thm-2.1.1","blocks":[{"type":"guide-card","name":"消去律",'
+  + '"fields":{"condition":"环 R 无零因子","conclusion":"在 $x=\\\\pm a$ 处解只是"消失"而非趋于无穷."}}]}'
+const proseParse = parseNoteJsonl(proseQuotes)
+same('prose quotation marks inside a string are repaired, not rejected',
+  proseParse.cards.length, 1)
+same('a quote-repaired line is not an error', proseParse.errors, [])
+same('a quote-repaired line says so', proseParse.lines[0].repaired, true)
+ok('a quote-repaired line keeps the quoted words',
+  proseParse.cards[0].blocks[0].fields.conclusion.includes('解只是"消失"而非趋于无穷'),
+  proseParse.cards[0].blocks[0].fields)
+const twoProseLines = parseNoteJsonl(`${twoLines}\n${proseQuotes}`)
+same('one repaired line does not cost the batch', twoProseLines.cards.length, 3)
+same('a line with nothing to repair still fails as before',
+  parseNoteJsonl('{"address":"s-1","blocks":[{"type":"guide-gap","text":"半截').errors.length, 1)
+
+// The same run's second failure: fields named the way the prompt speaks Chinese
+// (`设置`/`解法`/`结论`) instead of the contract's keys. Unknown keys are dropped,
+// and dropping the last one used to leave an empty block — which rejects the
+// whole batch. The readable values become the block's body instead.
+const chineseParse = parseNoteJsonl('{"address":"thm-thm-2.1.1","blocks":[{"type":"guide-card","name":"估计",'
+  + '"fields":{"设置":"初值问题 y=x+y^2","解法":"M=2","结论":"h=1/2"}}]}')
+const chineseVerdict = validateNoteCards(chineseParse.cards, realSource)
+const chineseBlock = chineseVerdict.cards[0]?.blocks[0]
+same('unknown field names do not empty the block', chineseVerdict.ok, true)
+ok('the dropped values become the block body',
+  (chineseBlock.text ?? '').includes('**设置**：初值问题 y=x+y^2')
+  && chineseBlock.text.includes('**解法**：M=2')
+  && chineseBlock.text.includes('**结论**：h=1/2'), chineseBlock.text)
+same('a block with no content at all is still empty',
+  validateNoteCards(parseNoteJsonl('{"address":"thm-thm-2.1.1","blocks":[{"type":"guide-gap"}]}').cards, realSource)
+    .errors[0].code, 'empty-block')
 same('a JSON array on the last line is not truncated', notObject.truncated, false)
 same('a line without an address is rejected', parseNoteJsonl('{"blocks":[]}').errors[0].code, 'bad-address')
 same('an empty address is rejected', parseNoteJsonl('{"address":"","blocks":[]}').errors[0].code, 'bad-address')

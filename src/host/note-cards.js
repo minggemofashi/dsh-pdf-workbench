@@ -671,6 +671,55 @@ function dropUnmatchedClosers(line) {
 }
 
 /**
+ * The index of the last unescaped quote at or before a parser error position.
+ * @param {string} text - the line being repaired.
+ * @param {number} position - the error offset `JSON.parse` reported.
+ * @returns {number} the index, or -1 when none is left.
+ */
+function strayQuoteAt(text, position) {
+  const limit = Math.min(Number.isFinite(position) && position >= 0 ? position : text.length, text.length)
+  for (let index = limit; index >= 0; index -= 1) {
+    if (text[index] !== '"') continue
+    let slashes = 0
+    for (let back = index - 1; back >= 0 && text[back] === '\\'; back -= 1) slashes += 1
+    if (slashes % 2 === 0) return index
+  }
+  return -1
+}
+
+/**
+ * Escape the double quotes a model used as prose quotation marks.
+ *
+ * 2026-12-13 (袁荣 c05 §5.4/§5.5 run): three of 123 lines wrote `解只是"消失"而非…`
+ * inside a JSON string, so the parser closed the string at the first `"` and the
+ * whole batch — 120 good cards — was rejected. The repair is iterative and
+ * self-checking: take the offset `JSON.parse` complains about, escape the last
+ * unescaped quote at or before it, parse again, and keep the result only when it
+ * parses. A line that is genuinely broken (a missing closer, a cut tail) has no
+ * quote to escape and is returned as '' — it keeps the error it had.
+ * @param {string} line - one trimmed, non-JSON line.
+ * @returns {string} the repaired line, or '' when no repair parses.
+ */
+function escapeStrayQuotes(line) {
+  let attempt = line
+  for (let guard = 0; guard < 40; guard += 1) {
+    let message = ''
+    try {
+      JSON.parse(attempt)
+      return attempt
+    } catch (error) {
+      message = String(error !== null && typeof error === 'object' && error.message !== undefined ? error.message : error)
+    }
+    const found = /position (\d+)/u.exec(message)
+    if (found === null) return ''
+    const index = strayQuoteAt(attempt, Number(found[1]))
+    if (index < 0) return ''
+    attempt = `${attempt.slice(0, index)}\\"${attempt.slice(index + 1)}`
+  }
+  return ''
+}
+
+/**
  * The envelope of one JSONL line: exactly `{ address, blocks }`.
  * @param {unknown} value - parsed JSON.
  * @returns {{ address?: string, blocks?: object[], code?: string }} the envelope.
@@ -733,6 +782,16 @@ export function parseNoteJsonl(text) {
         recovered = candidate === '' ? undefined : JSON.parse(candidate)
       } catch {
         recovered = undefined
+      }
+      // Prose quotation marks typed as bare `"` inside a string value: the same
+      // kind of "the model wrote a card, the envelope is just damaged" case.
+      if (recovered === undefined) {
+        const quoted = escapeStrayQuotes(trimmed)
+        try {
+          recovered = quoted === '' ? undefined : JSON.parse(quoted)
+        } catch {
+          recovered = undefined
+        }
       }
       if (recovered === undefined) {
         if (index === lastData && isIncomplete(trimmed)) {
@@ -853,7 +912,7 @@ function readBlock(value, limits, options = {}) {
   if (topLevel !== '') return { code: topLevel }
   if (Object.keys(fields).length > 0) block.fields = fields
 
-  const hasText = typeof block.text === 'string' && block.text.trim() !== ''
+  let hasText = typeof block.text === 'string' && block.text.trim() !== ''
   // A guide card's `name` is its short label for the 条目, not body: a card that
   // wrote only a name has nothing the note page can print, so it is as empty as
   // one with no content at all (2026-12-13). Any other field, or a text, is
@@ -863,6 +922,22 @@ function readBlock(value, limits, options = {}) {
     // A block that exists only to open a product is content: the note page
     // draws it as the link card that opens that page (2026-12-13).
     || block.link !== undefined
+  // 2026-12-13 (袁荣 c05 §5.4/§5.5 run): 14 of 123 cards wrote their fields with
+  // the names the *prompt* uses in Chinese (`设置`/`解法`/`结论`) instead of the
+  // contract's keys, so every unknown key was dropped and the block came out
+  // empty — and one empty block rejects the whole batch. When that happens the
+  // dropped values are folded into `text` (the block's body), which the note page
+  // prints as-is. A block that had content of its own is untouched.
+  // Only the guide family is salvaged: a `qa` block's five fields are a closed
+  // vocabulary the absorb turn owns, and a qa block that carried none of them is
+  // still a bad card (its route pins that 400).
+  if (!hasText && !hasBody && type !== 'qa') {
+    const salvaged = salvageFields(record.fields, limits.maxText, keys)
+    if (salvaged !== '') {
+      block.text = salvaged
+      hasText = true
+    }
+  }
   if (!hasText && !hasBody) return { code: 'empty-block' }
   return { block }
 }
@@ -877,6 +952,41 @@ function blockMessage(code, limits) {
   if (code === 'text-too-long') return `text 超过 ${limits.maxText} 字`
   if (code === 'field-too-long') return `字段超过 ${limits.maxField} 字`
   return CARD_MESSAGES[code] ?? code
+}
+
+/**
+ * Fold field names the contract does not have into one block body.
+ *
+ * A model that reads `flex 用 fields 写设置与结论` in the prompt sometimes writes
+ * `{"fields":{"设置":…,"解法":…,"结论":…}}`. Those keys are dropped (they are the
+ * Host's, not the model's), and dropping the last one used to leave an empty
+ * block that rejected the whole batch. Keeping the readable values as a labelled
+ * body loses nothing and invents nothing: the note page prints them as text.
+ * Values are capped by the block's own `text` limit, and a field that is not a
+ * non-empty string is skipped exactly as it was before.
+ * @param {unknown} fields - the block's incoming `fields` object.
+ * @param {number} maxText - the effective block text limit.
+ * @param {readonly string[]} known - the field names this block type may carry.
+ *   A known name is never folded: `name` is a label, not body, and a card that
+ *   wrote only a label is still empty (T-71).
+ * @returns {string} the folded body, '' when there is nothing to keep.
+ */
+function salvageFields(fields, maxText, known) {
+  if (!isRecord(fields)) return ''
+  const carried = new Set(known)
+  const parts = []
+  let length = 0
+  for (const [key, value] of Object.entries(/** @type {Record<string, unknown>} */ (fields))) {
+    if (carried.has(key)) continue
+    if (typeof value !== 'string' || value.trim() === '') continue
+    const label = key.trim()
+    if (label === '') continue
+    const line = `**${label}**：${value.trim()}`
+    if (length + line.length > maxText) break
+    parts.push(line)
+    length += line.length + 2
+  }
+  return parts.join('\n\n')
 }
 
 /**

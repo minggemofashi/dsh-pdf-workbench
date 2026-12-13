@@ -1233,9 +1233,18 @@ async function readChapterNotebook(harness, code) {
     built.prompt.includes('name 字段是 4–8 字短名')
     && built.prompt.includes('text 字段逐字抄书上原文')
     && built.prompt.includes('这两类不再写 condition/conclusion/trigger/example')
-    && built.prompt.includes('example（例）照旧用 fields 写设置与结论')
+    // 2026-12-13: the example's field keys are named in English now. The old
+    // 「用 fields 写设置与结论」 made the model write Chinese *keys* (设置/解法/结论),
+    // which the validator drops — 14 of 123 cards came back empty and the batch
+    // failed.
+    && built.prompt.includes('example（例）的 guide-card 用 fields，且键名必须是英文')
+    && built.prompt.includes('condition（题面/设置）')
+    && built.prompt.includes('不要用「设置」「解法」「结论」这类中文键')
     && built.prompt.includes('习题地址不写 guide-card')
     && !built.prompt.includes('写命题骨架'), built.prompt.slice(0, 1600))
+  ok('the math-writing rule asks for Chinese quotation marks, not ASCII quotes',
+    built.prompt.includes('正文里要引号时用「」或『』')
+    && built.prompt.includes('不要写 ASCII 双引号'), built.prompt.slice(0, 2000))
   ok('the math-writing rule covers name/text and example fields, and a paragraph break is a \\n escape',
     built.prompt.includes('段间写 \\n')
     && built.prompt.includes('JSONL 一行一卡不能真换行')
