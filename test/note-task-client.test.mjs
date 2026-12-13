@@ -319,6 +319,31 @@ const wholePosts = wholeThenSection.calls.filter(call => call.method === 'POST')
 ok('a section click after a finished whole-chapter run posts its own section',
   afterWhole === 'task-whole-next' && wholePosts.length === 2
   && wholePosts[1].body.section === 's-1.1', wholeThenSection.calls)
+
+// 2026-12-13 (the reported 「点生成笔记没反应」): the whole-chapter press used to
+// hand back the remembered task id without asking the Host, so pressing
+// 「生成本章笔记」 again after a run finished started nothing while the page went
+// on showing 生成完成. It now makes the same one-shot read the section press
+// does: a finished job is replaced by a new POST, a live one is joined.
+const wholeAgain = recorder((index, method) => (method === 'GET'
+  ? response(200, { ok: true, task: { id: 'task-w1', state: 'done' } })
+  : response(202, { ok: true, taskId: `task-w${index}` })))
+const wholeFirst = await startNoteTask('book-w1', 'c-w1', { request: wholeAgain.request })
+const wholeSecond = await startNoteTask('book-w1', 'c-w1', { request: wholeAgain.request })
+const wholeAgainPosts = wholeAgain.calls.filter(call => call.method === 'POST')
+ok('a whole-chapter press after a finished run posts again instead of echoing the old id',
+  wholeFirst === 'task-w1' && wholeSecond === 'task-w3'
+  && wholeAgainPosts.length === 2
+  && wholeAgainPosts[1].body.section === undefined, wholeAgain.calls)
+const wholeLive = recorder((index, method) => (method === 'GET'
+  ? response(200, { ok: true, task: { id: 'task-wl', state: 'running' } })
+  : response(202, { ok: true, taskId: 'task-wl-new' })))
+const wholeLiveA = await startNoteTask('book-w2', 'c-w2', { request: wholeLive.request })
+const wholeLiveB = await startNoteTask('book-w2', 'c-w2', { request: wholeLive.request })
+ok('a whole-chapter press while the job runs joins it instead of posting twice',
+  wholeLiveA === 'task-wl-new' && wholeLiveB === 'task-wl-new'
+  && wholeLive.calls.filter(call => call.method === 'POST').length === 1
+  && wholeLive.calls.some(call => call.method === 'GET'), wholeLive.calls)
 let sectionGateOpen = null
 const sectionGate = new Promise(resolve => { sectionGateOpen = resolve })
 let sectionGateCalls = 0
@@ -453,8 +478,13 @@ gateOpen()
 const [left, right] = await Promise.all([first, second])
 ok('two clicks on one chapter share one POST', gateCalls === 1, gateCalls)
 ok('both callers get the same task id', left === 'task-shared' && right === 'task-shared')
-ok('a settled task joins without another POST', await startNoteTask('book-s', 'c05', { request: gatedRequest }) === 'task-shared'
-  && gateCalls === 1)
+// 2026-12-13: a settled entry is joined only while the Host still describes it
+// as waiting/running. This handler answers a task read with no `task` field at
+// all — a dead read — so the press posts again instead of echoing the finished
+// id (that echo was the 「点生成笔记没反应」 bug).
+ok('a settled task the Host cannot describe is replaced by a fresh POST',
+  await startNoteTask('book-s', 'c05', { request: gatedRequest }) === 'task-shared'
+  && gateCalls === 3, gateCalls)
 
 clearNoteTaskFlights()
 let attempts = 0

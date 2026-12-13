@@ -156,12 +156,22 @@ ok('a caller cannot edit the stored record',
     return getNoteTask('book 1', 'c/01').taskId === 'task-live'
   })())
 
-// Same chapter: the adapter joins the running/settled job, so no second POST.
-const settledCalls = startTransport.calls.length
-await startNoteTaskFor('book 1', 'c/01', { request: startTransport.request })
-ok('starting the same chapter again joins the task',
-  startTransport.calls.length === settledCalls && getNoteTask('book 1', 'c/01').taskId === 'task-live',
-  startTransport.calls.length)
+// Same chapter while the job is still live: the adapter reads it once and
+// joins it, so no second POST (2026-12-13: the read is what distinguishes a
+// live job from a finished one — a finished one is replaced, which is the
+// 「点生成笔记没反应」 fix).
+const liveTransport = recorder((index, method) => (method === 'GET'
+  ? response(200, { ok: true, task: { id: 'task-live', state: 'running' } })
+  : response(202, { ok: true, taskId: 'task-live' })))
+await startNoteTaskFor('book 1b', 'c/01', { request: liveTransport.request })
+const liveCalls = liveTransport.calls.length
+await startNoteTaskFor('book 1b', 'c/01', { request: liveTransport.request })
+ok('starting the same chapter again joins the live task',
+  liveTransport.calls.length === liveCalls + 1
+  && liveTransport.calls[liveCalls].method === 'GET'
+  && liveTransport.calls.filter(call => call.method === 'POST').length === 1
+  && getNoteTask('book 1b', 'c/01').taskId === 'task-live',
+  liveTransport.calls)
 
 // The store keys by chapter, so another chapter is its own record.
 const otherTransport = recorder(() => response(202, { ok: true, taskId: 'task-other' }))

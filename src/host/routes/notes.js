@@ -22,9 +22,10 @@ import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
 import { classifyIntent } from '../intent.js'
+import { ocrPaths } from '../ocr.js'
+import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
-import { projectNoteDocument } from '../note-projection.js'
 import { cancelNoteTask, describeNoteCardErrors, noteTaskFromLog, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
@@ -171,6 +172,72 @@ async function exerciseProductsOf(library, match) {
     exercises.push({ stem, label: `习题${found[1]}`, addresses })
   }
   return exercises
+}
+
+/**
+ * What a chapter's OCR sidecar says about its own quality, when one exists.
+ *
+ * Read only to *explain* a refusal, never to decide one: `chooseNoteText` in
+ * `note-task.js` owns the gate (coverage ≥ 80%, no page flagged for review).
+ * The note page is the only surface a reader reaches after a press that starts
+ * no task, so a bare 「本章还没有笔记卡片」 there hides both the reason and the
+ * one page that stands in the way.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Promise<{ pages: number, coverage: number, review: number[] } | null>} the report, or null.
+ */
+async function ocrGateReport(libraryDir, book, code) {
+  const paths = ocrPaths(libraryDir, book, code)
+  const raw = await readFile(paths.json, 'utf8').catch(() => null)
+  if (raw === null) return null
+  let sidecar = null
+  try {
+    sidecar = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (sidecar === null || typeof sidecar !== 'object' || Array.isArray(sidecar)) return null
+  const quality = sidecar.quality !== null && typeof sidecar.quality === 'object' ? sidecar.quality : {}
+  const pages = Array.isArray(sidecar.pages) ? sidecar.pages.length : 0
+  const coverage = Number(quality.coverage)
+  const review = Array.isArray(quality.needsReview)
+    ? quality.needsReview.map(page => Number(page)).filter(page => Number.isFinite(page) && page > 0)
+    : []
+  return { pages, coverage: Number.isFinite(coverage) ? coverage : 0, review }
+}
+
+/**
+ * The page one chapter's notes show when nothing can be generated from it.
+ *
+ * The refusal's own sentence is reused verbatim (the reader gets the same
+ * wording a failed start shows beside the button), and the OCR report adds what
+ * actually stands in the way: how much was recognised and which pages did not
+ * come back whole. Nothing here promises a review step — the product has no
+ * per-page repair UI, so the only honest statement is which page has to be
+ * re-recognised. Deliberately a plain body, no callouts and no index: there is
+ * no address space to navigate.
+ * @param {{ code?: string, message?: string } | null} prepared - the `readNotePreviewSource` refusal.
+ * @param {{ pages: number, coverage: number, review: number[] } | null} ocr - the sidecar report.
+ * @returns {string} the Markdown page body.
+ */
+function unavailableNoteMarkdown(prepared, ocr) {
+  const message = typeof prepared?.message === 'string' && prepared.message !== ''
+    ? prepared.message
+    : '这一章还没有可用的正文，暂时不能生成笔记。'
+  const lines = ['# 笔记', '', `这一章还不能生成笔记。${message}`, '']
+  if (ocr !== null) {
+    const coverage = ocr.coverage > 0 ? `，覆盖率 ${Math.round(ocr.coverage * 100)}%` : ''
+    lines.push(`OCR 现状：已识别 ${ocr.pages} 页${coverage}。`)
+    if (ocr.review.length > 0) {
+      const shown = ocr.review.slice(0, 6).join('、')
+      const tail = ocr.review.length > 6 ? ' 等' : ''
+      lines.push(`其中第 ${shown}${tail} 页（共 ${ocr.review.length} 页）没能完整识别；这几页重新识别成功之前，这一章不能用来记笔记。`)
+    }
+    lines.push('')
+    lines.push('识别可用之后，这一页会先出整章骨架，再按节标题右侧的「生成本节」逐节生成。')
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -651,8 +718,19 @@ export function createNoteRoutes(context) {
       // views are projections of the same cards: `full` keeps hidden/tombstoned
       // cards and marks them 已剪枝, `polished` drops them. Reading only — it
       // writes no notebook and no HTML file. A chapter with no notebook renders
-      // the projection's fixed empty state (200, never a 404); a notebook whose
-      // source record is missing still renders, with its cards under 未归类.
+      // the projection's skeleton (200, never a 404); a notebook whose source
+      // record is missing still renders, with its cards under 未归类.
+      //
+      // 2026-12-13: the page's address space no longer comes from the stored
+      // source record alone. That record is derived data P4b writes on request,
+      // so a chapter the reader never opened had none — and the page then lost
+      // its skeleton *and* its per-section 「生成本节」 buttons, i.e. the only
+      // generation surface left after the entry stopped running the model on an
+      // unwritten chapter. Each press became a silent no-op. The in-memory
+      // record `readNotePreviewSource` builds (no extractor, no OCR, no write —
+      // the same read `note-preview` already makes) restores it; a chapter that
+      // cannot produce one falls back to the stored record and ends in the
+      // fixed empty state exactly as before.
     {
       path: `${PREFIX}/note-html`,
       async handler(request, response, url) {
@@ -670,14 +748,28 @@ export function createNoteRoutes(context) {
         }
         try {
           const library = await activeLibrary()
-          const [notebook, source] = await Promise.all([
+          const [notebook, prepared] = await Promise.all([
             readNotebook(library, match.book.id, match.chapter.code),
-            readSource(library, match.book.id, match.chapter.code),
+            readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+              .then(value => value, () => null),
           ])
+          const source = prepared !== null && prepared !== undefined && prepared.ok === true
+            ? prepared.source
+            : await readSource(library, match.book.id, match.chapter.code)
           const exercises = await exerciseProductsOf(library, match)
-          const { markdown, callouts, toc, sections } = projectNoteDocument(
-            notebook, source, { view, exercises, skeleton: true },
-          )
+          const projected = projectNoteDocument(notebook, source, { view, exercises, skeleton: true })
+          // A chapter with nothing to address and no way to get one keeps the
+          // fixed empty state today, and every press before it was a silent
+          // no-op (2026-12-13): the entry starts no task on a chapter with no
+          // card, so this page is the whole outcome of the press. Say why.
+          const unavailable = projected.markdown === EMPTY_NOTE_MARKDOWN
+            && prepared !== null && prepared !== undefined && prepared.ok !== true
+          const markdown = unavailable
+            ? unavailableNoteMarkdown(prepared, await ocrGateReport(library.libraryDir, match.book.id, match.chapter.code))
+            : projected.markdown
+          const callouts = unavailable ? [] : projected.callouts
+          const toc = unavailable ? [] : projected.toc
+          const sections = unavailable ? [] : projected.sections
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')

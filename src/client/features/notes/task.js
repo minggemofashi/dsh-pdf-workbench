@@ -223,13 +223,21 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
     /**
      * Start the chapter's notes job, or join the one already running.
      *
-     * Same-chapter clicks share one POST: the first call stores its promise,
-     * every later call gets that same promise (or the settled id). A failed
+     * Same-chapter clicks share one POST while that POST is in flight: the first
+     * call stores its promise and every later call gets the same one. A failed
      * start is forgotten so the user can retry, and a successful one is kept so
      * closing and reopening the panel attaches to the job instead of starting a
-     * second one. The one exception is a section start: a settled entry is only
-     * joined while the Host still reports it waiting/running — otherwise
-     * 「生成本节」 replaces it with a new POST (see the probe below).
+     * second one.
+     *
+     * A *settled* entry is not proof the Host's job is still alive: the start
+     * POST answers as soon as the job is accepted. So every later press — a
+     * 「生成本节」 on another section and a whole-chapter 「生成本章笔记」 alike —
+     * reads the remembered job once (see the probe below) and only joins it
+     * while the Host reports waiting/running. A done/failed/cancelled/unknown
+     * one is replaced by a new POST. Without that read a press after a finished
+     * run handed back the finished task id and started nothing, while the page
+     * went on showing 「生成完成」 and the old cards (2026-12-13, the reported
+     * 「点生成笔记没反应」).
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
@@ -293,17 +301,18 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
       const active = noteTasks.get(key)
       if (active === undefined) return start()
       // A start still in flight is shared — one per chapter, keyed by
-      // `book|code` — and a whole-chapter click keeps its old join semantics
-      // whether the remembered job settled or not.
-      if (section === '' || active.pending !== null) {
-        return active.pending === null ? Promise.resolve(active.taskId) : active.pending
-      }
+      // `book|code`: a second click in the same tick cannot know what the first
+      // is about to answer, so it joins its POST instead of racing it.
+      if (active.pending !== null) return active.pending
       // A settled entry is not proof the Host's job ended: the start POST
-      // answers as soon as the job is accepted. So 「生成本节」 reads the
+      // answers as soon as the job is accepted. So every press reads the
       // remembered job once — every non-terminal state (an unknown one too, see
       // {@link noteTaskStatus}) is joined, and only a finished, failed,
-      // cancelled or unknown task is replaced by a new POST. The probe itself is
-      // the placeholder, so two clicks in one tick still share one decision.
+      // cancelled or unknown task is replaced by a new POST. A whole-chapter
+      // press goes through the same read: 「生成本章笔记」 after a finished run
+      // means 重新生成整章, not "attach to the run that already ended". The probe
+      // itself is the placeholder, so two clicks in one tick still share one
+      // decision.
       const current = active.taskId
       const joinOrStart = Promise.resolve()
         .then(() => listNoteTask(current, options))

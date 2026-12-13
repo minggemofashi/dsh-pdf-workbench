@@ -22,7 +22,9 @@ import { join } from 'node:path'
 
 import { resolveChapter } from '../src/host/artifacts.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
+import { chapterCacheDir, chapterTextPath } from '../src/host/chapter-text.js'
 import { buildNoteIndex } from '../src/host/note-cards.js'
+import { ocrPaths } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
 import { sourceFile, writeSource } from '../src/host/stores/source.js'
@@ -115,7 +117,12 @@ const GOOD_TEXT = [
   '习题 3.1 求值。',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05']
+// c06 is the 2026-12-13 regression: a chapter whose `text.md` exists but whose
+// stored source record was never derived (P4b only writes it on request);
+// c07 has neither a text nor a source, and c08 is a scan whose OCR sidecar
+// flags a page for review — both must explain themselves instead of showing
+// the bare 「本章还没有笔记卡片」 that hid why nothing could be generated.
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08']
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
   const code = codes[index]
@@ -679,6 +686,75 @@ async function noteHtml(harness, input = {}) {
     !noSource.text.includes('<details class="pdfdesk-toc"'), noSource.text?.slice(0, 400))
   ok('the source-less render writes no source record',
     await readFile(sourceFile(library, 'book1', 'c03'), 'utf8').catch(() => null) === null)
+}
+
+/* ------------------------------ in-memory skeleton (2026-12-13 fix) -- */
+// The reported dead end: the reader bar's entry no longer runs the model on a
+// chapter whose notebook has no card (T-76), so the page's per-section
+// 「生成本节」 buttons are the only way a fresh chapter is ever written. The
+// stored source record is derived data P4b writes on request, so a chapter the
+// reader never opened had none, the projection fell back to the fixed empty
+// state, and every press became a silent no-op. A chapter with a usable
+// `text.md` must render its skeleton from the in-memory record instead.
+{
+  const IN_MEMORY_TEXT = [
+    '## 第 1 页',
+    '',
+    '## 6.1 内存骨架',
+    '',
+    '定理 6.1 没有落盘解析记录的章节也要能出骨架。',
+    '',
+    '## 6.2 按钮仍在',
+    '',
+    '定义 6.2 第二条，够一页。',
+  ].join('\n')
+  await mkdir(chapterCacheDir(libraryDir, 'book1', 'c06'), { recursive: true })
+  await writeFile(chapterTextPath(libraryDir, 'book1', 'c06'), IN_MEMORY_TEXT, 'utf8')
+  const harness = makeHarness()
+  const page = await noteHtml(harness, { query: '?book=book1&code=c06' })
+  ok('a chapter with no derived source record still answers 200',
+    page.statusCode === 200, { status: page.statusCode, body: page.json?.slice(0, 300) })
+  ok('a chapter with no derived source record renders its skeleton',
+    page.text.includes('待写') && !page.text.includes('本章还没有笔记卡片'), page.text?.slice(0, 400))
+  const buttons = (page.text.match(/data-pdfdesk-action="generate-section"/gu) ?? []).length
+  ok('the in-memory skeleton carries the per-section 生成本节 buttons', buttons === 2, buttons)
+  ok('the in-memory skeleton lists the sections in its index',
+    page.text.includes('§6.1 内存骨架') && page.text.includes('§6.2 按钮仍在'), page.text?.slice(0, 500))
+  ok('rendering the in-memory skeleton writes no source record',
+    await readFile(sourceFile(library, 'book1', 'c06'), 'utf8').catch(() => null) === null)
+  // A chapter whose text cannot be made into an address space does not show a
+  // bare empty notebook any more: the page is the whole outcome of a press that
+  // starts no task, so it names the reason and the next step instead.
+  const noText = await noteHtml(makeHarness(), { query: '?book=book1&code=c07' })
+  ok('a chapter with no text explains why instead of the bare empty state',
+    noText.text.includes('这一章还不能生成笔记')
+    && noText.text.includes('先提取章节文本或完成 OCR')
+    && !noText.text.includes('本章还没有笔记卡片'), noText.text?.slice(0, 400))
+
+  // c08: a scan (`text.md` carries only the 本页无文本 markers) whose OCR
+  // sidecar flags page 3. Generation is refused for exactly that page, so the
+  // page must say so — the reported dead end was a press on such a chapter.
+  const scanText = ['## 第 1 页', '', '（本页无文本，可能是扫描页）', '', '## 第 2 页', '', '（本页无文本，可能是扫描页）'].join('\n')
+  const scanPaths = ocrPaths(libraryDir, 'book1', 'c08')
+  await mkdir(scanPaths.dir, { recursive: true })
+  await writeFile(chapterTextPath(libraryDir, 'book1', 'c08'), scanText, 'utf8')
+  await writeFile(scanPaths.markdown, '## 第 1 页\n\n识别出来的正文。\n\n## 第 2 页\n\n更多正文。\n', 'utf8')
+  await writeFile(scanPaths.json, `${JSON.stringify({
+    format: 1,
+    quality: { text: 'ocr', coverage: 1, needsReview: [3] },
+    pages: [{ page: 1 }, { page: 2 }],
+  }, null, 2)}\n`, 'utf8')
+  const scan = await noteHtml(makeHarness(), { query: '?book=book1&code=c08' })
+  ok('a scan whose OCR needs review explains the refusal on the page',
+    scan.statusCode === 200 && scan.text.includes('这一章还不能生成笔记')
+    && scan.text.includes('需要先完成 OCR'), { status: scan.statusCode, body: scan.text?.slice(0, 400) })
+  ok('the explanation names the page that stands in the way',
+    scan.text.includes('已识别 2 页') && scan.text.includes('第 3 页'), scan.text?.slice(0, 600))
+  ok('the explanation offers no section buttons or index',
+    !scan.text.includes('data-pdfdesk-action="generate-section"')
+    && !scan.text.includes('<details class="pdfdesk-toc"'), scan.text?.slice(0, 400))
+  ok('explaining a scan writes nothing',
+    await readFile(sourceFile(library, 'book1', 'c08'), 'utf8').catch(() => null) === null)
 }
 
 /* ----------------------------------------------------------- bad input -- */
