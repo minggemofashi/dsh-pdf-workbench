@@ -1306,23 +1306,37 @@ const BOX_FENCE_TAIL = /:::[ \t]*$/u
 const BOX_CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/u
 
 /**
- * The difficulty stars a `::: stmt` body may open with: one to three `★`, and
- * `☆` filling the same three slots (`★☆☆`, `★★☆`, `★★★`).
+ * The difficulty stars a `::: stmt` body may open with: five slots, one per
+ * level (`★☆☆☆☆` … `★★★★★`). The shorter runs the first products wrote
+ * (`★`, `★★`, `★☆☆`, `★★☆`, `★★★`, and an unfilled `☆` tail) are still read;
+ * {@link boxStarsFive} converts them by the level their filled stars meant
+ * before rendering.
  *
  * The run is a rating, not body text, but only when a space or the line end
  * follows it: a `★` inside a sentence (`若 ★ 表示…`) is content and stays. The
  * ideographic space counts as a space, because the products are Chinese.
  */
-const BOX_STARS = /^([★☆]{1,3})(?=[ \t\n\u3000]|$)/u
+const BOX_STARS = /^([★☆]{1,5})(?=[ \t\n\u3000]|$)/u
 
-/** A well-formed run fills from the left and never spans a fourth slot. */
-const BOX_STARS_SHAPE = /^★{1,3}☆{0,2}$/u
+/** A well-formed run fills from the left: one to five `★`, then only `☆`. */
+const BOX_STARS_SHAPE = /^★{1,5}☆{0,4}$/u
+
+/** The number of slots a rating fills. */
+const BOX_STAR_SLOTS = 5
 
 /**
- * The word one rating stands for, by its number of filled stars. The reader
- * asked (2026-12-13) for 题干 + 难度星标 only: no 考点, no 预计时长.
+ * A run shorter than five slots → the five-slot level its filled stars mean.
+ * The older products wrote three slots at most (`★★☆`), and a run without its
+ * `☆` tail (`★`, `★★`) is the same level as the padded one.
  */
-const BOX_STAR_TITLES = Object.freeze(['', '易', '中', '难'])
+const BOX_STAR_SHORT_LEVELS = Object.freeze({ 1: 1, 2: 3, 3: 5 })
+
+/**
+ * The word one level stands for, by its number of filled stars (1–5). The reader
+ * asked (2026-12-13) for 题干 + 难度星标 only: no 考点, no 预计时长; the five
+ * levels were asked for on 2026-12-14.
+ */
+const BOX_STAR_TITLES = Object.freeze(['', '易', '较易', '中', '较难', '难'])
 
 /**
  * Resolve one fence type to the card style the handout aliases already use.
@@ -1489,6 +1503,8 @@ function boxRule(state, startLine, endLine, silent) {
 
 /**
  * A synthetic close token for a box that ran to the end of the document.
+ * Its caller pairs it with the opener (`meta.boxOpen`), exactly like the
+ * closer the block rule emits.
  * @returns {object} a markdown-it token-shaped object.
  */
 function boxCloseToken() {
@@ -1511,7 +1527,9 @@ function boxCloseToken() {
 
 /**
  * Keep the box tokens balanced: an unclosed box ends at the end of the
- * document, and a close token without an opener renders nothing.
+ * document, and a close token without an opener renders nothing. Each closer
+ * also records its opener (`meta.boxOpen`): a closer token carries no box of
+ * its own, and the fold decision belongs to the opener.
  *
  * The block rule already refuses both cases; this is the structural guarantee
  * for the HTML (a stray `</div>` would move every later block out of the page
@@ -1527,12 +1545,23 @@ function boxCoreRule(state) {
     if (tokens[index].type === 'pdfdesk_box_open') stack.push(index)
     else if (tokens[index].type === 'pdfdesk_box_close') {
       if (stack.length === 0) drops.add(index)
-      else stack.pop()
+      else {
+        // The closer names no box of its own; pair it with its opener so the
+        // renderer can decide the fold from the opener's box, which is only
+        // known at render time (`actions`, and a step proof already folded).
+        const openIndex = stack.pop()
+        if (openIndex === undefined) drops.add(index)
+        else tokens[index].meta = { ...(tokens[index].meta ?? {}), boxOpen: tokens[openIndex] }
+      }
     }
   }
   if (drops.size === 0 && stack.length === 0) return
   const kept = drops.size === 0 ? tokens : tokens.filter((token, index) => !drops.has(index))
-  for (let index = 0; index < stack.length; index += 1) kept.push(boxCloseToken())
+  for (const openIndex of stack) {
+    const close = boxCloseToken()
+    close.meta = { boxOpen: tokens[openIndex] }
+    kept.push(close)
+  }
   state.tokens = kept
 }
 
@@ -1548,9 +1577,26 @@ function boxCoreRule(state) {
  */
 function boxStarsOf(text) {
   const lead = BOX_STARS.exec(text)
-  if (lead === null || !BOX_STARS_SHAPE.test(lead[1])) return null
+  if (lead === null || !boxStarsIsRating(lead[1])) return null
   const rest = text.slice(lead[1].length).replace(/^[ \t\u3000]+/u, '')
   return { stars: lead[1], rest }
+}
+
+/**
+ * Whether a `★`/`☆` run is one rating.
+ *
+ * The current shape is five slots. The older products did not always pad with
+ * `☆`, so a shorter run of one, two or three slots is a rating too (`★★` is the
+ * same level as `★★☆`). Four slots were never written and stay body text; six
+ * stars never even reach this test — the leading run is capped at five, and the
+ * following `★` fails the space/end lookahead.
+ * @param {string} run - the `★`/`☆` run.
+ * @returns {boolean} true when the run has 1, 2, 3 or 5 slots and fills from the left.
+ */
+function boxStarsIsRating(run) {
+  const slots = run.length
+  const slotsOk = slots === 1 || slots === 2 || slots === 3 || slots === BOX_STAR_SLOTS
+  return slotsOk && BOX_STARS_SHAPE.test(run)
 }
 
 /**
@@ -1594,14 +1640,30 @@ function boxStarsCoreRule(state) {
 }
 
 /**
- * The badge one rating renders as: the run exactly as written, and the word its
- * filled stars stand for in the tooltip.
+ * One rating as five slots: a five-slot run is kept, a shorter old run is
+ * converted by the level its filled stars meant (1→1, 2→3, 3→5), then `☆` fills
+ * the rest of the row.
+ * @param {string} stars - a 1–3- or 5-slot run (`★★☆`, `★★`).
+ * @returns {string} the five-slot run (`★★★☆☆`).
+ */
+function boxStarsFive(stars) {
+  const filled = (stars.match(/★/gu) ?? []).length
+  const level = stars.length < BOX_STAR_SLOTS ? (BOX_STAR_SHORT_LEVELS[filled] ?? filled) : filled
+  return '★'.repeat(level) + '☆'.repeat(BOX_STAR_SLOTS - level)
+}
+
+/**
+ * The badge one rating renders as: the five-slot run and the word its filled
+ * stars stand for in the tooltip. An old three-slot run renders as the level it
+ * meant (`★★☆` → `★★★☆☆`, 中), so a page written before the five slots keeps
+ * showing the difficulty it was written with.
  * @param {string} stars - the rating (`★★☆`).
  * @returns {string} the badge HTML.
  */
 function boxStarsBadge(stars) {
-  const filled = (stars.match(/★/gu) ?? []).length
-  return `<span class="pdfdesk-stars" title="难度：${BOX_STAR_TITLES[filled] ?? ''}">${escapeHtml(stars)}</span>`
+  const five = boxStarsFive(stars)
+  const filled = (five.match(/★/gu) ?? []).length
+  return `<span class="pdfdesk-stars" title="难度：${BOX_STAR_TITLES[filled] ?? ''}">${escapeHtml(five)}</span>`
 }
 
 /**
@@ -1941,6 +2003,25 @@ function pageActionHtml(action) {
 }
 
 /**
+ * Whether one box renders as a fold on this page.
+ *
+ * Only the HTML product page folds: it is the one page that ships `actions`,
+ * while the print page has no script, no button and must keep the plain `<div>`
+ * bytes it had. Only the 题干 (`stmt`) and the 证明 (`proof`, from `::: prf`)
+ * fold; a step proof already sits inside the break-down's own 证明 fold (whose
+ * summary hides the box label), so folding it again would hide the proof.
+ * @param {object} token - the box open token.
+ * @param {object} env - render environment.
+ * @returns {boolean} true when this box renders as a `<details>` fold.
+ */
+function boxFolds(token, env) {
+  if (env?.pdfdesk?.actions !== true) return false
+  if (token?.meta?.scaffoldProof === true) return false
+  const slug = token?.meta?.box?.slug
+  return slug === 'stmt' || slug === 'proof'
+}
+
+/**
  * Open one `::: ` box.
  *
  * A top-level `stmt` box that {@link assignBoxAddresses} gave the address of
@@ -1949,6 +2030,11 @@ function pageActionHtml(action) {
  * exactly as it was. A `stmt` box whose body opened with a rating also carries
  * the difficulty badge as the label row's last item — the stars are content and
  * render even where no button does.
+ *
+ * On the HTML product page the 题干 and the 证明 are `<details>` folds: the label
+ * row is the `<summary>`, the 题干 starts open and the 证明 folded. The action
+ * buttons stay outside the `<summary>` (a press must not toggle the fold) and
+ * the body keeps its `.pdfdesk-box-body` wrapper.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -1963,8 +2049,15 @@ function renderBoxOpen(tokens, index, options, env) {
   const stars = typeof token.meta?.stars === 'string' ? token.meta.stars : ''
   const stem = typeof env?.pdfdesk?.pageStem === 'string' ? env.pdfdesk.pageStem : ''
   const button = box.slug === 'stmt' && address !== '' ? boxActionButton(address, stem) : ''
+  const label = `${escapeHtml(box.label)}${stars === '' ? '' : boxStarsBadge(stars)}`
+  if (boxFolds(token, env)) {
+    return `<details class="pdfdesk-box pdfdesk-box-${escapeAttr(box.slug)} pdfdesk-box-fold"${box.slug === 'stmt' ? ' open' : ''}>`
+      + `<summary class="pdfdesk-box-label">${label}</summary>`
+      + button
+      + '<div class="pdfdesk-box-body">\n'
+  }
   return `<div class="pdfdesk-box pdfdesk-box-${escapeAttr(box.slug)}">`
-    + `<span class="pdfdesk-box-label">${escapeHtml(box.label)}${stars === '' ? '' : boxStarsBadge(stars)}</span>`
+    + `<span class="pdfdesk-box-label">${label}</span>`
     + button
     + '<div class="pdfdesk-box-body">\n'
 }
@@ -2004,10 +2097,16 @@ function assignBoxAddresses(tokens, headingAnchors, actions) {
 }
 
 /**
- * Close one `::: ` box, matching what `renderBoxOpen` opened.
+ * Close one `::: ` box, matching what `renderBoxOpen` opened: a fold closes with
+ * `</details>` instead of the inner `</div>`.
+ * @param {object[]} tokens - token list.
+ * @param {number} index - close token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
  * @returns {string} HTML.
  */
-function renderBoxClose() {
+function renderBoxClose(tokens, index, options, env) {
+  if (boxFolds(tokens[index]?.meta?.boxOpen, env)) return '</div>\n</details>\n'
   return '</div>\n</div>\n'
 }
 
@@ -2727,12 +2826,20 @@ function htmlBlockToken(content) {
  * @param {string} markdown - the fragment source.
  * @param {object} md - markdown-it instance.
  * @param {object} env - render environment.
+ * @param {boolean} [scaffoldProof] - true for the `::: prf` this region already
+ *   wraps in its own `pdfdesk-scaffold-proof` fold.
  * @returns {void}
  */
-function pushScaffoldFragment(tokens, markdown, md, env) {
+function pushScaffoldFragment(tokens, markdown, md, env, scaffoldProof = false) {
   for (const token of md.parse(prepareDocumentSource(markdown), env)) {
     if (token.type === 'blockquote_open' && token.meta?.callout !== undefined) {
       token.meta = { ...token.meta, scaffold: true }
+    }
+    // The step proof is already inside the break-down's 证明 fold and its box
+    // label is hidden there: a second fold whose summary is invisible would
+    // hide the proof instead of opening it, so this one box stays a plain div.
+    if (scaffoldProof && token.type === 'pdfdesk_box_open') {
+      token.meta = { ...token.meta, scaffoldProof: true }
     }
     tokens.push(token)
   }
@@ -2768,7 +2875,7 @@ function scaffoldRegionTokens(scaffold, address, statement, md, env) {
     pushScaffoldFragment(tokens, `::: stmt\n${step.statement}\n:::\n`, md, env)
     if (step.proof !== '') {
       push('<details class="pdfdesk-scaffold-proof"><summary>证明</summary>\n')
-      pushScaffoldFragment(tokens, `::: prf\n${step.proof}\n:::\n`, md, env)
+      pushScaffoldFragment(tokens, `::: prf\n${step.proof}\n:::\n`, md, env, true)
       push('</details>\n')
     }
     push('</div>\n')
@@ -3658,6 +3765,15 @@ body { color: var(--note-text);
    needs the whole row. Four 44px words and their 4px gaps leave the label 184px
    of text plus an 8px gap before the first button. */
 .pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 184px; }
+/* A 题干 or 证明 box on an HTML product page folds from its label row: the label
+   is the summary and the body the fold. The 题干 starts open, the 证明 folded;
+   the print page and every other box keep the plain div, so these rules never
+   match there. The action group stays outside the summary, so a button press
+   never toggles the fold. */
+.pdfdesk-doc details.pdfdesk-box-fold > .pdfdesk-box-label { cursor: pointer; list-style: none; }
+.pdfdesk-doc details.pdfdesk-box-fold > .pdfdesk-box-label::-webkit-details-marker { display: none; }
+.pdfdesk-doc details.pdfdesk-box-fold > .pdfdesk-box-label::before { content: "▸"; display: inline-block; margin-right: .4em; transition: transform .15s ease; }
+.pdfdesk-doc details.pdfdesk-box-fold[open] > .pdfdesk-box-label::before { transform: rotate(90deg); }
 /* The in-page action of an addressed box or card: a 15px stroke icon in a 30px
    circle. The circle is a 6% wash of the text colour and no border — the cards
    are frameless, so a button that drew a frame would read as a second card;
@@ -3795,6 +3911,7 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { font-size: 10pt; }
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: none; }
+  .pdfdesk-doc details.pdfdesk-box-fold > summary::before { content: none; }
   /* Paper needs an edge again: the screen cards are frameless, so a printed
      page gets the 1px line back (solid — a dashed edge prints as a broken
      hairline; the faint mix is the same one the screen frame used). A card that

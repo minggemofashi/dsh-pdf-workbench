@@ -35,6 +35,7 @@ import {
   chatSlotOf,
 } from '../../shared/session-modes.js'
 import { request } from '../../shared/api.js'
+import { readChatLastSession, rememberChatLastSession } from '../../shared/chat-last.js'
 import { HTML_ACTION_EVENT, QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
@@ -2469,11 +2470,67 @@ import {
       )
       const [slot, setSlot] = useState(CHAT_DEFAULT_SLOT)
       // P3 W3: picks and drafts are remembered per chapter and then per slot:
-      // `{ [chatKey]: { [mode]: value } }`. `slot` stays global because the
-      // three slots mean the same thing in every chapter, and switching
-      // chapters does not reset it to 答疑.
+      // `{ [chatKey]: { [mode]: value } }`. `slot` is still one component
+      // state, but entering a chapter restores the slot that chapter was last
+      // on (`pdfdesk:chat-last`); a chapter with no memory keeps whatever slot
+      // is current, so nothing is ever forced back to 答疑.
       const [picked, setPicked] = useState(() => ({}))
       const [drafts, setDrafts] = useState(() => ({}))
+      // 片 C (2026-12-14): a chapter remembers the conversation it was last on —
+      // the slot it sat in and the session it showed — so a reload, a DSH
+      // restart or a return to the chapter comes back to it instead of the
+      // default slot's newest session. Only the pick is seeded here; whether
+      // that session still exists is `effectiveId`'s own check below, which
+      // falls back to the slot's newest row. A pick this mount already made for
+      // the chapter is an explicit choice and is never overwritten.
+      //
+      // `restoredFor` / `restoreTarget` exist because `slot` is still the
+      // default on the first paint: writing the remembered slot is a state
+      // update that only lands in the next commit, and the auto-create effect
+      // further down runs in *this* one (effects run in declaration order).
+      // Without the pair it would build a session for `qa` before the pane
+      // moves to the remembered slot. `restoredFor` is the chapter whose
+      // restore is applied; `restoreTarget` is the slot it has to settle on.
+      const restoredFor = useRef('')
+      const restoreTarget = useRef('')
+      useEffect(() => {
+        const key = chatKey
+        const currentSlot = chatSlotOf(slot)
+        const remembered = readChatLastSession(chatChapter.bookId, chatChapter.code)
+        if (remembered === null) {
+          // No memory: this chapter has nothing to restore, so it is already
+          // settled on whatever slot is current.
+          restoreTarget.current = currentSlot
+          restoredFor.current = key
+          return
+        }
+        const target = chatSlotOf(remembered.slot)
+        restoreTarget.current = target
+        if (target === currentSlot) {
+          // Nothing to move: this chapter's restore is already applied.
+          restoredFor.current = key
+        } else {
+          setSlot(target)
+        }
+        if (remembered.sessionId === '') return
+        setPicked(previous => {
+          const existing = previous[key]
+          const pickedId = existing !== undefined && typeof existing[remembered.slot] === 'string'
+            ? existing[remembered.slot]
+            : ''
+          if (pickedId !== '') return previous
+          return { ...previous, [key]: { ...(existing ?? EMPTY_SLOT_VALUES), [remembered.slot]: remembered.sessionId } }
+        })
+      }, [chatKey])
+      // The slot the restore asked for is now the applied one, so this
+      // chapter's restore is done and the auto-create effect below may run.
+      // The flag cannot be written in the effect above: that one commits one
+      // render too early for the effect it has to hold back.
+      useEffect(() => {
+        if (restoredFor.current === chatKey) return
+        if (chatSlotOf(slot) !== restoreTarget.current) return
+        restoredFor.current = chatKey
+      }, [chatKey, slot])
       const [targetKey, setTargetKey] = useState(() => chatTargetKey(chapterTarget(chatChapter.bookId, chatChapter.code)))
       const [view, setView] = useState(emptyChatView)
       // B: the vendored KaTeX instance once a settled message contains `$`.
@@ -2966,6 +3023,10 @@ import {
       // (a later visit may try again) but the recorded failure keeps this
       // effect off the `retry` action, so a broken create cannot storm.
       useEffect(() => {
+        // 片 C: wait until this chapter's restore has applied the remembered
+        // slot. On the first paint `activeSlot` is still the default, so
+        // creating now would build a session for the slot the user was not on.
+        if (restoredFor.current !== chatKey) return
         const key = `${chatKey}|${activeSlot}`
         const wanted = chatAutoSessionWanted({
           action: prefixAction,
@@ -3072,6 +3133,17 @@ import {
       // switch keeps this body mounted) drops it and stops its timer.
       useEffect(() => {
         hidePending()
+      }, [chatKey, activeSlot, effectiveId])
+
+      // 片 C (2026-12-14): and the conversation the chapter is showing is
+      // written back on every change of it — slot, session or chapter — so the
+      // restore above has something to read. Nothing is written until the slot
+      // really shows a conversation: an empty slot must not overwrite the
+      // memory of the one the user last read.
+      useEffect(() => {
+        const sessionId = effectiveId
+        if (activeSlot === '' || sessionId === '') return
+        rememberChatLastSession(chatChapter.bookId, chatChapter.code, { slot: activeSlot, sessionId })
       }, [chatKey, activeSlot, effectiveId])
 
       // A tab switch unmounts the pane, so a turn that was still running comes

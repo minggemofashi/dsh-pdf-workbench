@@ -119,6 +119,15 @@
     const CHAT_DRAFT_STORAGE = 'pdfdesk:chat:draft:'
 
     /**
+     * The conversation each chapter was last on (its chat slot and its
+     * session), JSON `{ v: 1, chapters: { '<book>|<code>': { slot,
+     * sessionId } } }`, the last used chapter at the end of the map.
+     * `shared/chat-last.js` is the only reader and writer.
+     * @type {string}
+     */
+    const CHAT_LAST_KEY = 'pdfdesk:chat-last'
+
+    /**
      * Whether the journal add-on (pomodoro entry + heat-map note wall) is
      * offered. Defaults to on.
      * @type {string}
@@ -364,6 +373,7 @@ export {
   MODE_KEY,
   QUESTION_INJECT_KEY,
   CHAT_DRAFT_STORAGE,
+  CHAT_LAST_KEY,
   JOURNAL_ON_KEY,
   STUDY_CLOCK_SETTINGS_KEY,
   CLOCK_MESSAGES_KEY,

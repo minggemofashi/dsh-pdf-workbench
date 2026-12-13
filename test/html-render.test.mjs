@@ -1170,6 +1170,14 @@ try {
   ok('the box rules add no hardcoded colour',
     boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
     boxRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
+  // 2026-12-14 (片 C): the fold is drawn from the label row; paper drops the ▸
+  // marker (the print helper opens every details, so the body still prints).
+  ok('the box fold is drawn from its label row and loses the marker on paper',
+    /\.pdfdesk-doc details\.pdfdesk-box-fold > \.pdfdesk-box-label \{ cursor: pointer; list-style: none; \}/u.test(styleText)
+    && /\.pdfdesk-doc details\.pdfdesk-box-fold > \.pdfdesk-box-label::before \{ content: "▸"/u.test(styleText)
+    && /\.pdfdesk-doc details\.pdfdesk-box-fold\[open\] > \.pdfdesk-box-label::before \{ transform: rotate\(90deg\); \}/u.test(styleText)
+    && printBlock !== null
+    && /details\.pdfdesk-box-fold > summary::before \{ content: none; \}/u.test(printBlock.body))
 
   // 2026-12-13 · 卡片再降噪: a screen card draws no ring and no body wash — the type
   // is the label/title row's 3px bar plus one light wash of it, and cards are
@@ -1207,25 +1215,82 @@ try {
     ':::',
     '',
     '::: stmt',
-    '★ 只有一颗实心星也要认。',
+    '★ 一颗星没有补空心。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★ 两颗实心星没有补空心。',
+    ':::',
+    '',
+    '::: stmt',
+    '★☆ 一实一空也算两颗的总数。',
     ':::',
   ].join('\n')
   const starBody = article(await renderMarkdownHtml(starSource, { title: '星标' }))
-  ok('a ★/☆ run opening a stmt body becomes a badge on the label row',
-    starBody.includes('<span class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★☆</span></span><div class="pdfdesk-box-body">'),
+  // 2026-12-14: the rating became five slots. The three-slot run the first
+  // products wrote is still read, converted by the level its filled stars
+  // meant: ★☆☆ = 1 (易), ★★☆ = 3 (中), ★★★ = 5 (难).
+  ok('an old three-slot run becomes a five-slot badge on the label row',
+    starBody.includes('<span class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★★☆☆</span></span><div class="pdfdesk-box-body">'),
     starBody.slice(0, 300))
-  ok('the filled stars decide 易 / 中 / 难, and a bare ★ is a rating too',
-    starBody.includes('<span class="pdfdesk-stars" title="难度：易">★☆☆</span>')
-    && starBody.includes('<span class="pdfdesk-stars" title="难度：难">★★★</span>')
-    && starBody.includes('<span class="pdfdesk-stars" title="难度：易">★</span>')
-    && (starBody.match(/class="pdfdesk-stars"/gu) ?? []).length === 4,
+  ok('the old short runs convert by meaning: 1→1, 2→3, 3→5 filled',
+    starBody.includes('<span class="pdfdesk-stars" title="难度：易">★☆☆☆☆</span>')
+    && starBody.includes('<span class="pdfdesk-stars" title="难度：中">★★★☆☆</span>')
+    && starBody.includes('<span class="pdfdesk-stars" title="难度：难">★★★★★</span>')
+    && (starBody.match(/class="pdfdesk-stars"/gu) ?? []).length === 6,
+    (starBody.match(/class="pdfdesk-stars"[^>]*>[^<]*/gu) ?? []).join('\n'))
+  ok('an unpadded run is the same level as the padded one',
+    (starBody.match(/class="pdfdesk-stars"[^>]*>[^<]*/gu) ?? []).join('\n') === [
+      'class="pdfdesk-stars" title="难度：中">★★★☆☆',
+      'class="pdfdesk-stars" title="难度：易">★☆☆☆☆',
+      'class="pdfdesk-stars" title="难度：难">★★★★★',
+      'class="pdfdesk-stars" title="难度：易">★☆☆☆☆',
+      'class="pdfdesk-stars" title="难度：中">★★★☆☆',
+      'class="pdfdesk-stars" title="难度：易">★☆☆☆☆',
+    ].join('\n'),
     (starBody.match(/class="pdfdesk-stars"[^>]*>[^<]*/gu) ?? []))
   ok('the rating is stripped from the body it opened',
     starBody.includes('<p>求最小的正整数。</p>') && starBody.includes('<p>证明该群不是单群。</p>')
-    && starBody.includes('<p>只有一颗实心星也要认。</p>')
+    && starBody.includes('<p>一颗星没有补空心。</p>')
+    && starBody.includes('<p>两颗实心星没有补空心。</p>')
+    && starBody.includes('<p>一实一空也算两颗的总数。</p>')
     && starBody.includes('<div class="pdfdesk-box-body">\n<p>设 <span class="katex">')
     && !starBody.includes('<p>★'),
     starBody)
+  // The new shape: five slots, two of them empty. The tooltip is read from the
+  // filled count, so 1 is 易, 3 is 中 and 5 is 难.
+  const fiveStarSource = [
+    '::: stmt',
+    '★★★★★ 五颗实心星。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★★☆☆ 三颗实心星。',
+    ':::',
+    '',
+    '::: stmt',
+    '★☆☆☆☆ 一颗实心星。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★★★☆ 四颗实心星。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★☆☆☆ 两颗实心星。',
+    ':::',
+  ].join('\n')
+  const fiveStarBody = article(await renderMarkdownHtml(fiveStarSource, { title: '五格', inlineFonts: false }))
+  ok('a five-slot run renders as written with the 1–5 tooltip',
+    fiveStarBody.includes('<span class="pdfdesk-stars" title="难度：难">★★★★★</span>')
+    && fiveStarBody.includes('<span class="pdfdesk-stars" title="难度：中">★★★☆☆</span>')
+    && fiveStarBody.includes('<span class="pdfdesk-stars" title="难度：易">★☆☆☆☆</span>')
+    && fiveStarBody.includes('<span class="pdfdesk-stars" title="难度：较难">★★★★☆</span>')
+    && fiveStarBody.includes('<span class="pdfdesk-stars" title="难度：较易">★★☆☆☆</span>')
+    && (fiveStarBody.match(/class="pdfdesk-stars"/gu) ?? []).length === 5
+    && (fiveStarBody.match(/<p>五颗实心星。<\/p>/u) !== null)
+    && !fiveStarBody.includes('★★★★★ 五颗实心星'),
+    (fiveStarBody.match(/class="pdfdesk-stars"[^>]*>[^<]*/gu) ?? []))
   // A rating alone on its line leaves the rating paragraph empty; the label
   // already shows the badge, so the body must not start with an empty <p>.
   const loneStarBody = article(await renderMarkdownHtml([
@@ -1236,7 +1301,7 @@ try {
     ':::',
   ].join('\n'), { title: '单独一行', inlineFonts: false }))
   ok('a rating alone on its line leaves no empty paragraph behind',
-    loneStarBody === '\n<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★☆</span></span><div class="pdfdesk-box-body">\n<p>求两个正整数的最大公约数。</p>\n</div>\n</div>\n\n',
+    loneStarBody === '\n<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★★☆☆</span></span><div class="pdfdesk-box-body">\n<p>求两个正整数的最大公约数。</p>\n</div>\n</div>\n\n',
     loneStarBody)
   // Only a `stmt` body carries a rating: the same run in a proof, a 说明 or a
   // 补注 is that box's own text.
@@ -1271,13 +1336,18 @@ try {
     ':::',
     '',
     '::: stmt',
-    '★★★★ 四颗星不是难度。',
+    '★★★★★★ 六颗星不是难度。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★★★ 四颗星，我们从没写过四格，也不是难度。',
     ':::',
   ].join('\n'), { title: '中间星号' }))
-  ok('a ★ inside the sentence, glued to text or past three slots is not a rating',
+  ok('a ★ inside the sentence, glued to text, four slots or six stars is not a rating',
     middleStarBody.includes('<p>若 ★ 表示某种运算，求它的单位元。</p>')
     && middleStarBody.includes('<p>★★☆若中间没有空格，也不是难度。</p>')
-    && middleStarBody.includes('<p>★★★★ 四颗星不是难度。</p>')
+    && middleStarBody.includes('<p>★★★★ 四颗星，我们从没写过四格，也不是难度。</p>')
+    && middleStarBody.includes('<p>★★★★★★ 六颗星不是难度。</p>')
     && !middleStarBody.includes('pdfdesk-stars'),
     middleStarBody)
   // The products are Chinese: an ideographic space after the run is a space.
@@ -1286,7 +1356,7 @@ try {
     inlineFonts: false,
   }))
   ok('an ideographic space after the run separates the rating too',
-    wideStarBody.includes('title="难度：易">★☆☆</span></span><div class="pdfdesk-box-body">\n<p>全角空格后面也算难度。</p>'),
+    wideStarBody.includes('title="难度：易">★☆☆☆☆</span></span><div class="pdfdesk-box-body">\n<p>全角空格后面也算难度。</p>'),
     wideStarBody)
   // The rating is not an address: the addressed section keeps its four buttons
   // (badge before them, on the same label line), and the TOC lists the headings
@@ -1321,7 +1391,7 @@ try {
   ok('a rating takes no part in the address: the same four buttons ride on the box',
     starButtons.length === 4
     && starButtons.every(attrs => attrs.includes('data-pdfdesk-address="thm-exr-1"'))
-    && starActBody.includes('题干<span class="pdfdesk-stars" title="难度：中">★★☆</span></span><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
+    && starActBody.includes('<summary class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★★☆☆</span></summary><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
     starButtons.length)
   ok('the unaddressed section keeps its rating and gets no button',
     starActBody.slice(starActBody.indexOf('<h2 id="2-第二题"')).includes('title="难度：易"')
@@ -1408,8 +1478,44 @@ try {
   const actButtons = actBody.match(/class="pdfdesk-act"/gu) ?? []
   ok('only the stmt box under the addressed exercise section gets the action buttons',
     actButtons.length === 4
-    && actBody.includes('<span class="pdfdesk-box-label">题干</span><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
+    && actBody.includes('<details class="pdfdesk-box pdfdesk-box-stmt pdfdesk-box-fold" open><summary class="pdfdesk-box-label">题干</summary><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
     actButtons.length)
+  // 2026-12-14 (片 C): the 题干 and the 证明 are folds on the HTML product page.
+  // The 题干 starts open, the 证明 folded, and the buttons sit outside the
+  // summary so pressing one never toggles the fold.
+  ok('the 题干 box is an open fold whose summary holds the label',
+    actBody.includes('<details class="pdfdesk-box pdfdesk-box-stmt pdfdesk-box-fold" open><summary class="pdfdesk-box-label">题干</summary>')
+    && /<summary class="pdfdesk-box-label">题干<\/summary><span class="pdfdesk-act-group">/u.test(actBody)
+    && actBody.includes('</div>\n</details>'))
+  ok('the 证明 box is a closed fold with the same label row',
+    actBody.includes('<details class="pdfdesk-box pdfdesk-box-proof pdfdesk-box-fold"><summary class="pdfdesk-box-label">证明</summary><div class="pdfdesk-box-body">')
+    && !actBody.includes('<details class="pdfdesk-box pdfdesk-box-proof pdfdesk-box-fold" open>'))
+  const noteAsideAct = await renderMarkdownHtml([
+    '## 1. 题',
+    '',
+    '::: stmt',
+    '题干。',
+    ':::',
+    '',
+    '::: note',
+    '说明。',
+    ':::',
+    '',
+    '::: aside',
+    '补注。',
+    ':::',
+  ].join('\n'), {
+    title: '旁注',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+    inlineFonts: false,
+  })
+  const noteAsideBody = article(noteAsideAct)
+  ok('note / aside boxes stay plain divs on an actions page',
+    noteAsideBody.includes('<div class="pdfdesk-box pdfdesk-box-remark"><span class="pdfdesk-box-label">说明</span><div class="pdfdesk-box-body">')
+    && noteAsideBody.includes('<div class="pdfdesk-box pdfdesk-box-aside"><span class="pdfdesk-box-label">补注</span><div class="pdfdesk-box-body">')
+    && noteAsideBody.includes('<details class="pdfdesk-box pdfdesk-box-stmt pdfdesk-box-fold" open>')
+    && (noteAsideBody.match(/pdfdesk-box-fold/gu) ?? []).length === 1)
   const actButtonTags = [...actBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
   ok('the three exercise buttons carry the three 拆解 actions, a short name and the long title',
     actButtonTags.length === 4
@@ -1439,7 +1545,7 @@ try {
     secondSection)
   ok('proof and the other box types never get the button',
     actBody.includes('pdfdesk-box-proof')
-    && actBody.includes('<div class="pdfdesk-box pdfdesk-box-proof"><span class="pdfdesk-box-label">证明</span><div class="pdfdesk-box-body">'))
+    && actBody.includes('<details class="pdfdesk-box pdfdesk-box-proof pdfdesk-box-fold"><summary class="pdfdesk-box-label">证明</summary><div class="pdfdesk-box-body">'))
   const addresslessFragment = await renderMarkdownFragment(actSource, {
     headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
   })
@@ -1450,10 +1556,14 @@ try {
     headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
   })
   ok('a document without the bridge (the print page) renders no button',
-    !article(noBridgeHtml).includes('pdfdesk-act') && !noBridgeHtml.includes('pdfdesk:act'))
+    !article(noBridgeHtml).includes('pdfdesk-act') && !noBridgeHtml.includes('pdfdesk:act')
+    && !article(noBridgeHtml).includes('pdfdesk-box-fold')
+    && article(noBridgeHtml).includes('<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干</span><div class="pdfdesk-box-body">'))
   const printedAct = await printPageHtml('打印', actSource, {})
-  ok('printPageHtml renders no action button',
-    !article(printedAct).includes('pdfdesk-act') && !printedAct.includes('pdfdesk:act'))
+  ok('printPageHtml renders no action button and no fold',
+    !article(printedAct).includes('pdfdesk-act') && !printedAct.includes('pdfdesk:act')
+    && !article(printedAct).includes('pdfdesk-box-fold')
+    && article(printedAct).includes('<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干</span><div class="pdfdesk-box-body">'))
   // N3: an exercise page is a product, so every action it offers names itself.
   // The chat's 加载习题 row can only open the artifact the round came from when
   // the act carried that stem; a note page is not a product and carries none.
@@ -2068,12 +2178,15 @@ try {
     && scaffoldBody.indexOf('class="pdfdesk-scaffold"') < scaffoldBody.indexOf('<h2 id="3-2-下一题">'))
   ok('every step renders its title and its statement box',
     scaffoldBody.includes('<p class="pdfdesk-scaffold-title">3.1.1 先证更弱的命题</p>')
-    && (scaffoldBody.match(/class="pdfdesk-box pdfdesk-box-stmt"/gu) ?? []).length === 3
+    && (scaffoldBody.match(/class="pdfdesk-box pdfdesk-box-stmt/gu) ?? []).length === 3
     && scaffoldBody.includes('弱命题的题干。'))
   ok('a step proof is a folded prf box, and an empty proof adds no fold',
     scaffoldBody.includes('<details class="pdfdesk-scaffold-proof"><summary>证明</summary>')
     && (scaffoldBody.match(/class="pdfdesk-scaffold-proof"/gu) ?? []).length === 1
     && scaffoldBody.includes('pdfdesk-box-proof') && scaffoldBody.includes('弱命题的证明。'))
+  ok('a step proof inside the break-down fold keeps the plain box',
+    scaffoldBody.includes('<div class="pdfdesk-box pdfdesk-box-proof"><span class="pdfdesk-box-label">证明</span>')
+    && scaffoldBody.includes('<div class="pdfdesk-box pdfdesk-box-proof"><span class="pdfdesk-box-label">证明</span><div class="pdfdesk-box-body">\n<p>弱命题的证明。'))
   ok('a step body reuses the one pipeline: math and bold render as on the page',
     scaffoldBody.includes('第二步 <span class="katex">')
     && scaffoldBody.includes('<strong>正规方程</strong>'))
@@ -2090,7 +2203,7 @@ try {
     && regionHtml.split('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"').length - 1 === 3,
     regionHtml.slice(regionHtml.indexOf('pdfdesk-act-group')))
   ok('the break-down boxes themselves carry no second row of buttons',
-    (regionHtml.match(/pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干<\/span><div/gu) ?? []).length === 2)
+    (regionHtml.match(/pdfdesk-box-stmt pdfdesk-box-fold" open><summary class="pdfdesk-box-label">题干<\/summary><div/gu) ?? []).length === 2)
   ok('the summary keeps its step count in the fold, not in a heading',
     !regionHtml.includes('<h1') && !regionHtml.includes('<h2') && !regionHtml.includes('<h3'))
   ok('an unknown mode or an out-of-range index renders nothing',
