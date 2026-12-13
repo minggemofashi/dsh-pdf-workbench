@@ -42,7 +42,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 4
+export const PARSER_VERSION = 5
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -70,6 +70,15 @@ const HEADING = /^(#{1,6})\s*(.*)$/u
 
 /** `§2.1 环的零因子和单位` (the `§` may or may not be inside a heading). */
 const SECTION_SIGN = /^§\s*(\d+(?:\.\d+)*)\s*[.．]?\s*(.*)$/u
+
+/**
+ * A starred section heading: `*§5.2 Peano存在性定理的证明`.
+ *
+ * Some books mark a selectable reading with an asterisk in front of the section
+ * sign. Parser v5 strips that one mark — and only when a `§` follows it, because
+ * a starred *list item* (`*3. 证明推论 5.2.`) is content, not a heading.
+ */
+const STARRED_SECTION = /^\s*[*＊⋆]\s*(?=§)/u
 
 /**
  * `## 2.1 环的零因子和单位`: a numbered section, as a heading — or, since
@@ -475,6 +484,13 @@ function createState(labelLoss) {
     unnumberedSections: new Map(),
     /** The printed depth of a section (`5.1` → 2); 0 until the first one. */
     sectionDepth: 0,
+    /**
+     * Section numbers this chapter also prints behind a `#` heading marker.
+     * A bare line naming one of them is a page's running header, never the
+     * section itself (see {@link collectMarkedSections}).
+     * @type {Set<string>}
+     */
+    markedSections: new Set(),
     warnings: [],
     truncated: false,
     stepsCapped: false,
@@ -826,8 +842,17 @@ function parseLine(state, raw, page) {
   // 1. A section: `§x.y` with or without a heading marker, or `## x.y title`.
   //    Since parser v2 a bare `x.y title` line counts too: OCR prints the
   //    section title without the marker, so the line is judged by its shape.
-  const section = SECTION_SIGN.exec(text)
+  //    Parser v5 also accepts a selectable-reading mark before the sign
+  //    (`*§5.2 …`), which otherwise hid the whole section from the notes.
+  const marked = text.replace(STARRED_SECTION, '')
+  const section = SECTION_SIGN.exec(marked)
   if (section !== null) {
+    // A bare `§` line that names a section the chapter also prints as a real
+    // heading is that page's running header. The marked line is the section;
+    // this one sits in front of the previous section's tail and would cut it in
+    // half (parser v5: 袁荣 c05 §5.2's header came before 习题 5.1's last two
+    // items, and starting the section there silently dropped them).
+    if (heading === null && state.markedSections.has(cleanSectionNumber(section[1]))) return
     if (isRepeatedSection(state, section[1])) return
     if (isDeeperThanSections(state, section[1])) return
     startSection(state, section[1], cleanTitle(section[2]), page)
@@ -836,6 +861,8 @@ function parseLine(state, raw, page) {
   const numbered = NUMBERED_SECTION.exec(heading === null ? stripDecoration(text) : text)
   if (numbered !== null && matchLabel(text) === null
     && (heading !== null || isBareSection(state, numbered[1], numbered[2]))) {
+    // Same running-header rule for a bare `5.2 Title` line.
+    if (heading === null && state.markedSections.has(cleanSectionNumber(numbered[1]))) return
     // Parser v4: a running header repeats the chapter's current section at the
     // top of every page, and the OCR layer keeps it as a line — `5.1 Picard存在
     // 和唯一性定理` 或 `5.1 … 167`. Taking each one as a new section turned a
@@ -946,6 +973,7 @@ function parseLine(state, raw, page) {
  */
 function parseLines(lines, options) {
   const state = createState(options.labelLoss)
+  state.markedSections = collectMarkedSections(lines)
   for (const entry of lines) {
     if (entry.noise) continue
     const text = entry.text.trim()
@@ -955,6 +983,45 @@ function parseLines(lines, options) {
   closeProof(state)
   closeTheorem(state)
   return state
+}
+
+/**
+ * The section numbers this chapter prints as real `#`-marked headings.
+ *
+ * A printed book repeats its current section at the top of every page, and OCR
+ * keeps that line as plain text. The marked occurrence is the one place the
+ * section really starts; the bare ones are headers, and a header can sit *before*
+ * the previous section's last items (袁荣 c05: `*§5.2 …` opens page 13, then 习题
+ * 5.1 items 9–10 continue). Knowing which numbers have a marked home is what
+ * lets the parser drop exactly those bare lines — and only those.
+ * @param {{ text: string, noise: boolean }[]} lines - the chapter lines.
+ * @returns {Set<string>} the printed numbers with a marked heading.
+ */
+function collectMarkedSections(lines) {
+  const numbers = new Set()
+  for (const entry of lines) {
+    if (entry.noise) continue
+    const heading = HEADING.exec(String(entry.text).trim())
+    if (heading === null) continue
+    const body = heading[2].trim().replace(STARRED_SECTION, '')
+    const sign = SECTION_SIGN.exec(body)
+    if (sign !== null) {
+      numbers.add(cleanSectionNumber(sign[1]))
+      continue
+    }
+    const numbered = NUMBERED_SECTION.exec(body)
+    if (numbered !== null) numbers.add(cleanSectionNumber(numbered[1]))
+  }
+  return numbers
+}
+
+/**
+ * A printed section number without its trailing dots (`5.2.` → `5.2`).
+ * @param {unknown} number - the printed number.
+ * @returns {string} the comparison form.
+ */
+function cleanSectionNumber(number) {
+  return String(number ?? '').replace(/[.．]+$/u, '')
 }
 
 /**

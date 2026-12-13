@@ -414,7 +414,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [4, 4])
+  [enOcr.parserVersion, PARSER_VERSION], [5, 5])
 
 /* --------------------------- parser v4: one printed section, one entry -- */
 // The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
@@ -451,6 +451,36 @@ ok('parser v4: the repeated page still indexes its own statements',
   running.theorems.some(theorem => String(theorem.statement ?? '').includes('Lipschitz')
     && theorem.page === 2),
   running.theorems.map(theorem => [theorem.number, theorem.page, theorem.statement]))
+
+/* ------------------- parser v5: the 选读 mark and running headers -- */
+// 袁荣常微分方程 c05 prints §5.2 as `*§5.2 Peano存在性定理的证明` (the asterisk
+// marks a selectable reading). The section was invisible in the notes, and its
+// running header opens page 13 *before* the last two items of 习题 5.1 — so
+// opening the section on the header silently dropped those two items.
+const STARRED_RUNNING = [
+  '## 第 1 页', '', '## 5.1 第一节', '',
+  '定理 5.1 甲命题.', '',
+  '## 习题 5.1', '', '1. 第一题.', '',
+  '## 第 2 页', '', '*§5.2 Peano 存在性定理的证明', '', '177', '',
+  '2. 第二题.', '',
+  '### *§5.2 Peano 存在性定理的证明', '',
+  '定理 5.2 乙命题.', '',
+].join('\n')
+const starredRunning = parseChapterSource({ text: STARRED_RUNNING, provider: 'ocr' })
+same('parser v5: a starred section sign opens the section the book printed',
+  starredRunning.sections.map(section => section.number), ['5.1', '5.2'])
+same('parser v5: the mark is not part of the title',
+  starredRunning.sections.map(section => section.title), ['第一节', 'Peano 存在性定理的证明'])
+ok('parser v5: a header before the previous section\'s tail does not cut it off',
+  starredRunning.theorems.filter(theorem => theorem.page === 2).length >= 2,
+  starredRunning.theorems.map(theorem => [theorem.number, theorem.page]))
+ok('parser v5: a starred list item is still content, not a section',
+  parseChapterSource({ text: '## 第 1 页\n\n## 5.1 节\n\n*3. 证明推论 5.2.\n', provider: 'ocr' })
+    .sections.map(section => section.number).join(',') === '5.1')
+ok('parser v5: a starred sign with no marked heading still opens a section',
+  parseChapterSource({ text: '## 第 1 页\n\n*§1.2 选读节\n\n定理 1.2 甲.\n', provider: 'ocr' })
+    .sections.map(section => [section.number, section.title].join('|'))
+    .join(',') === '1.2|选读节')
 
 /* ---------------------------------------------------------- degradation -- */
 
