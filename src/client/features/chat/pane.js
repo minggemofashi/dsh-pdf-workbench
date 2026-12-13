@@ -462,11 +462,17 @@ import {
      * 2026-12-14 (片 B): `walk` (按例子的证明) and `check` (检验理解) are no
      * longer chat acts — the pane handles those two buttons directly — so this
      * function never returns a kind for either action value.
+     *
+     * 2026-12-14 (片 D): `exercise-ask` is the 习题产物请求 of a note page's
+     * exercise card (「去习题会话生成」). The address only names which chapter's
+     * exercise row was pressed — the request itself asks for the whole chapter's
+     * exercise page — so the kind is `exercise-product` and it names no mode.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check` (both '' when the act asks for neither), `mode` is `same`/`steps`/`auto`.
+     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`exercise-product` ('' when the act asks for none of them), `mode` is `same`/`steps`/`auto`.
      */
     function htmlActKindOf(action, address) {
+      if (action === 'exercise-ask') return { kind: 'exercise-product', mode: '' }
       const mode = typeof action === 'string'
         && Object.prototype.hasOwnProperty.call(HTML_ACT_SCAFFOLD_MODES, action)
         ? HTML_ACT_SCAFFOLD_MODES[action]
@@ -485,6 +491,8 @@ import {
      * values — is an exercise task and lands in 习题. Since 2026-12-14 (片 B)
      * the note page's two answer buttons (`walk` / `check`) never reach here:
      * the pane handles them itself, so this is 习题 for every remaining act.
+     * 2026-12-14 (片 D) adds `exercise-ask` (the 习题产物请求): it asks the model
+     * for the chapter's exercise page, which is the 习题 slot's own job.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
      * @returns {string} `exercise`.
@@ -514,6 +522,12 @@ import {
      * path — the pane handles those two buttons itself — so the only way to the
      * 检验 request below is the legacy `simple-exercise` value a cached page
      * still sends on a theorem/definition address.
+     *
+     * 2026-12-14 (片 D): `exercise-ask` builds the 习题产物 request instead: one
+     * `article_pdf` call (`format:"html"`, `layout:"handout"`) that writes the
+     * chapter's exercises as a handout product. It quotes no 题干, so it is the
+     * one family that does not need `detail.text` — the button's group name is
+     * not the prompt, and an empty one still sends the same request.
      * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
@@ -523,6 +537,12 @@ import {
       if (address === '' || !isBridgeAddress(address)) return ''
       const act = htmlActKindOf(detail.action, address)
       if (act.kind === '') return ''
+      if (act.kind === 'exercise-product') {
+        return `${HTML_ACT_MARK}【来自笔记 · 习题】\n地址：${address}\n`
+          + '需求：请按习题写法把本章习题做成 HTML 产物：调用 article_pdf 一次（format:"html"，layout:"handout"），'
+          + '每题 `##` 短题名、题干框最前面写五格难度星标、解答写完整证明；地址按系统段「习题地址索引」逐条传。'
+          + '只要产物，不要在对话里贴全文。'
+      }
       const raw = typeof detail.text === 'string' ? detail.text.trim() : ''
       if (raw === '') return ''
       const chars = Array.from(raw)
@@ -4667,6 +4687,7 @@ export {
   chatMessages,
   htmlActRequest,
   htmlActSlotOf,
+  htmlActKindOf,
   htmlActionInChapter,
   hideInjectedUserMessage,
   cardWriteSignature,

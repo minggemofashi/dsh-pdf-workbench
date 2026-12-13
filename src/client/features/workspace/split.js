@@ -195,24 +195,34 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
     }
 
     /**
-     * The chapter's produced PDFs, as `＋` menu rows. The Host lists every
-     * produced file; only a PDF can be a pane document here.
+     * The chapter's produced files, as `＋` menu rows. The Host lists every
+     * produced file; a pane can show a produced PDF (`note` tab) and, since S2b,
+     * the screen product's HTML — the same `html` tab kind the artifacts panel
+     * opens. One row per stem, and the HTML screen product wins over the same
+     * stem's PDF, exactly like the chat targets and the panel.
      * @param {{ items?: object[] } | undefined} entry - one chapter's artifact listing.
-     * @returns {Array<{ name: string }>} the PDF files, one entry per name.
+     * @returns {Array<{ name: string, kind: string }>} the files, one entry per product, sorted by display name.
      */
-    function productPdfs(entry) {
+    function productFiles(entry) {
       const items = entry !== null && entry !== undefined && Array.isArray(entry.items) ? entry.items : []
-      const seen = new Set()
-      const found = []
+      const byStem = new Map()
       for (const item of items) {
         if (item === null || typeof item !== 'object' || typeof item.name !== 'string') continue
-        if (!/\.pdf$/iu.test(item.name)) continue
-        if (seen.has(item.name)) continue
-        seen.add(item.name)
-        found.push({ name: item.name })
+        const name = item.name
+        const kind = /\.html$/iu.test(name) ? 'html' : (/\.pdf$/iu.test(name) ? 'note' : '')
+        if (kind === '') continue
+        const stem = name.replace(/\.(?:html|pdf)$/iu, '')
+        if (stem === '') continue
+        const current = byStem.get(stem)
+        // HTML first: a real screen product replaces the same stem's PDF.
+        if (current === undefined || (kind === 'html' && current.kind === 'note')) {
+          byStem.set(stem, { name, kind })
+        }
       }
-      found.sort((left, right) => left.name.localeCompare(right.name))
-      return found
+      const found = []
+      for (const [stem, product] of byStem) found.push({ stem, name: product.name, kind: product.kind })
+      found.sort((left, right) => left.stem.localeCompare(right.stem))
+      return found.map(product => ({ name: product.name, kind: product.kind }))
     }
 
     /**
@@ -225,8 +235,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      * Host renders and writes it on the first `artifact-html` request, exactly
      * like the artifacts panel's `generatedHtmlOf`); only a PDF-only product
      * stays a PDF. The `html` kind is the layout's html tab kind, so opening a
-     * target uses the same tab the artifacts panel draws. The `＋` menu keeps
-     * its PDF-only `productPdfs` list; this one only feeds the chat.
+     * target uses the same tab the artifacts panel draws. The `＋` menu has its
+     * own `productFiles` list; this one only feeds the chat.
      * @param {{ items?: object[] } | undefined} entry - one chapter's artifact listing.
      * @returns {Array<{ name: string, kind: string }>} the chat products, sorted by name.
      */
@@ -553,7 +563,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
               role: 'menuitem',
               title: item.name,
               onClick: () => props.onProduct(item.name),
-            }, item.name.replace(/\.pdf$/iu, '')))
+            }, item.name.replace(/\.(?:pdf|html)$/iu, '')))
           : null)
     }
 
@@ -1104,13 +1114,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         bookTitle: props.bookTitle,
         fileName: readerFileName,
       }), [props.bookId, props.code, props.title, props.bookTitle, readerFileName])
-      // S4: the `＋` menu still lists only produced PDFs (a PDF is the only
-      // document it can open), while the chat names every product by stem with
-      // its HTML screen product first. Both read this chapter's one listing.
+      // S4: the `＋` menu lists the produced PDFs and the HTML screen products
+      // (both open as pane documents), one row per stem with the HTML first,
+      // while the chat names every product by stem. Both read this chapter's
+      // one listing.
       const artifactEntry = props.artifacts === undefined || props.artifacts === null
         ? undefined
         : props.artifacts[`${props.bookId}|${props.code}`]
-      const products = productPdfs(artifactEntry)
+      const products = productFiles(artifactEntry)
       const chatProductList = chatProducts(artifactEntry)
       // P3 W2: the book's other chapters, the ones the `＋` menu may open here.
       // This chapter itself, the whole-book form and a chapter with no PDF are
@@ -1343,7 +1354,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
 
       const openReader = useCallback(index => openInPane(index, { kind: 'reader' }), [openInPane])
       const openBlank = useCallback(index => openInPane(index, { kind: 'blank' }), [openInPane])
-      const openProduct = useCallback((index, name) => openInPane(index, { kind: 'note', name }), [openInPane])
+      // S2b: the screen product's HTML opens the same tab the artifacts panel
+      // opens; everything else (a produced PDF) stays a `note` tab.
+      const openProduct = useCallback((index, name) => openInPane(
+        index,
+        typeof name === 'string' && /\.html$/iu.test(name) ? { kind: 'html', name } : { kind: 'note', name },
+      ), [openInPane])
       const openTranslated = useCallback(index => openInPane(index, { kind: 'translated' }), [openInPane])
       // B1 (2026-12-11): the chapter's saved notebook opens as a tab of the
       // pane the caller names. The `＋` menu names *this* pane, so the notebook
@@ -1780,7 +1796,7 @@ export {
   NOTE_WARMUP_DELAY_MS,
   useTooNarrow,
   ratioFromDrag,
-  productPdfs,
+  productFiles,
   chatProducts,
   chapterHasNotebook,
   chapterPdfTabOf,

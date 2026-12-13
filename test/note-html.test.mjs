@@ -676,6 +676,21 @@ async function noteHtml(harness, input = {}) {
       + ` data-pdfdesk-action="open-exercise" data-pdfdesk-link="${C05_STEM}">`)
     && !groupedBody.includes('title="按例子的证明"'),
     groupedBody.slice(0, 1200))
+  // 2026-12-14 (片 D): the card opens the produced product as a whole, and the
+  // circle after its title starts the round that writes a new exercise page for
+  // that same card. One card, one circle; the card action stays where it was.
+  const groupCardAt = groupedBody.indexOf('<div class="pdfdesk-co pdfdesk-co--exercise"')
+  const groupCardEnd = groupedBody.indexOf('</div>', groupCardAt)
+  const groupCard = groupCardAt < 0 || groupCardEnd < 0 ? '' : groupedBody.slice(groupCardAt, groupCardEnd)
+  ok('the group card carries the card action and one 去习题会话生成 circle after its title',
+    groupCard.includes('data-pdfdesk-action="open-exercise"')
+    && groupCard.includes('data-pdfdesk-link="' + C05_STEM + '"')
+    && new RegExp('<p class="pdfdesk-co-title">[^<]*</p>\\n<span class="pdfdesk-act-group">'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="exercise-ask"'
+      + ' data-pdfdesk-address="thm-exr-1-s4.5" data-pdfdesk-text="习题"'
+      + ' title="去习题会话生成" aria-label="去习题会话生成">', 'u').test(groupCard)
+    && (groupCard.match(/class="pdfdesk-act"/gu) ?? []).length === 1,
+    groupCard)
   ok('no covered problem renders its own entry or exercise body',
     !groupedBody.includes('被产品覆盖的习题正文')
     && (groupedBody.match(/pdfdesk-co--exercise/gu) ?? []).length === 1, groupedBody)

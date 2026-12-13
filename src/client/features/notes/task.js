@@ -257,8 +257,11 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
       }
       const key = `${book}|${chapter}`
       // N7e: the note page's per-section button runs this same job scoped to one
-      // section. Only a section adds the key, so the whole-chapter body stays
-      // byte-for-byte what it was.
+      // section. `scope` is the Host's switch for that: only `scope: 'section'`
+      // windows the run and limits where it writes — without it the Host runs
+      // (and rewrites) the whole chapter, however `section` is spelled. So a
+      // section sends both keys, and the whole-chapter body keeps none of them
+      // and stays byte-for-byte what it was.
       const wantedSection = options !== null && options !== undefined && typeof options === 'object'
         ? options.section
         : undefined
@@ -276,9 +279,12 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
           // filling the missing ones. A first generation has no notebook to
           // replace, so the flag is inert there; an older Host ignores it.
           .then(() => {
-            /** @type {{ kind: string, book: string, code: string, replace: boolean, section?: string }} */
+            /** @type {{ kind: string, book: string, code: string, replace: boolean, scope?: string, section?: string }} */
             const body = { kind: 'generate', book, code: chapter, replace: true }
-            if (section !== '') body.section = section
+            if (section !== '') {
+              body.scope = 'section'
+              body.section = section
+            }
             return transport('POST', 'note-task', body, NOTE_TASK_TIMEOUT_MS)
           })
           .then(result => {

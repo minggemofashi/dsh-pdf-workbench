@@ -180,6 +180,13 @@ const BRIDGE_ACTION_RESTORE_BLOCK = 'restore-block'
 /** The page action a linked exercise card offers: open that exercise product. */
 const BRIDGE_ACTION_OPEN_EXERCISE = 'open-exercise'
 
+/**
+ * The page action the one circle on a linked exercise card offers (2026-12-14):
+ * have the chat produce an exercise page for that very card. The card opens the
+ * product the notebook already has; the circle is the other way out.
+ */
+const BRIDGE_ACTION_ASK_EXERCISE = 'exercise-ask'
+
 /** The page action an addressed exercise section offers: read this address in the notes. */
 const BRIDGE_ACTION_OPEN_NOTE = 'open-note'
 
@@ -1170,7 +1177,10 @@ function calloutAnchorAttributes(token, env) {
  * Two N2b additions ride on the same element, both only when the page ships the
  * bridge (`actions` on, so the print page has neither): a block's 隐藏/恢复
  * control next to the title, and — for an exercise card the notebook linked —
- * the whole card as the control that opens that product.
+ * the whole card as the control that opens that product, plus the one 去习题
+ * 会话生成 circle after the title (2026-12-14) that starts a round for that card
+ * (the button sits before any other control, and a card without a link keeps
+ * exactly the old markup).
  *
  * A generated answer (2026-12-14) is folded by default, so its two controls — the
  * new 重新生成 and that 隐藏/恢复 — are drawn **inside** its `<summary>`, after the
@@ -1195,15 +1205,17 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const button = actions ? noteActionButton(callout, anchor) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
   const againButton = actions ? answerAgainButton(anchor) : ''
+  const askButton = actions ? exerciseAskButton(anchor) : ''
+  const askGroup = askButton === '' ? '' : `<span class="pdfdesk-act-group">${askButton}</span>`
   const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}`
   if (callout.details) {
     if (againButton !== '') {
       return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
-        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${button}`
+        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${askGroup}${button}`
     }
-    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${button}${blockButton}`
+    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${askGroup}${button}${blockButton}`
   }
-  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${button}${blockButton}`
+  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${askGroup}${button}${blockButton}`
 }
 
 /**
@@ -1693,11 +1705,15 @@ const ACT_ICON_PATHS = Object.freeze({
     + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
   // 重新生成: a ring arrow, the answer block's way back through the same action.
   again: '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>',
+  // 去习题会话生成: a chat bubble with the round's arrow, next to a card that
+  // already opens one produced exercise page.
+  chat: '<path d="M4 5h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'
+    + '<path d="M8 10h6M12.5 7.5 15 10l-2.5 2.5"/>',
 })
 
 /**
  * The icon of one action button.
- * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`, `spark`, `again`).
+ * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`, `spark`, `again`, `chat`).
  * @returns {string} the SVG markup, or '' for an unknown name.
  */
 function actIconHtml(name) {
@@ -1918,6 +1934,36 @@ function answerAgainButton(anchor) {
 function linkCardAttributes(anchor) {
   if (anchor.skeleton === true || anchor.link === '') return ''
   return ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_EXERCISE}" data-pdfdesk-link="${escapeAttr(anchor.link)}"`
+}
+
+/** The card's own label, the text an ask circle names when its descriptor carries no title. */
+const EXERCISE_ASK_TEXT = '习题'
+
+/**
+ * The 去习题会话生成 circle of one linked exercise card (2026-12-14).
+ *
+ * A linked card is already a control that opens the exercise product the
+ * notebook produced; the circle next to its title is the second way out, into a
+ * chat round that generates an exercise page for the same card. Only a card
+ * that really opens a product gets one (`link`), so an ordinary 习题 callout and
+ * every other card keep their old markup.
+ *
+ * The press names the card by its address (the card's own action is
+ * `open-exercise`, but the bridge reads the nearest action element, and the
+ * circle is that element) and repeats the card's text: the descriptor list
+ * carries no headline, so the card's own label rides along and the chat round
+ * has something to name.
+ * @param {{ address: string, link: string, skeleton?: boolean }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML, or '' for a card that opens no product.
+ */
+function exerciseAskButton(anchor) {
+  // A 待写 skeleton row is not an entry yet, like every other action: the same
+  // rule `linkCardAttributes` applies to the card's own control.
+  if (anchor.link === '' || anchor.skeleton === true) return ''
+  return `<button type="button" class="pdfdesk-act"`
+    + ` data-pdfdesk-action="${BRIDGE_ACTION_ASK_EXERCISE}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` data-pdfdesk-text="${escapeAttr(EXERCISE_ASK_TEXT)}"`
+    + ` title="去习题会话生成" aria-label="去习题会话生成">${actIconHtml('chat')}</button>`
 }
 
 /**

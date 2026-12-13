@@ -105,9 +105,15 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * (`check`) buttons left this list. The pane answers those two itself — one
      * Host job writing one answer block — so they no longer produce a chat turn;
      * they are pane actions now ({@link BRIDGE_ACT_PANE_ACTIONS}).
+     *
+     * 2026-12-14 (片 D): the note page's exercise card (`pdfdesk-co--exercise`,
+     * with a `link`) gains one more button, `exercise-ask` (「去习题会话生成」).
+     * The press asks the model for the chapter's exercise HTML product, so it
+     * produces a chat turn and belongs in this list, never in the pane list.
      */
     const BRIDGE_ACT_ACTIONS = Object.freeze([
       'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
+      'exercise-ask',
     ])
 
     /** The chat whitelist as a set, so one lookup cannot forget `hasOwn`. */

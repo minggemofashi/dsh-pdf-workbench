@@ -66,9 +66,9 @@ function actEvent(source, data) {
 
 /* ------------------------------------------------------------- protocol -- */
 ok('the act type is the fixed Host string', BRIDGE_ACT_TYPE === 'pdfdesk:act', BRIDGE_ACT_TYPE)
-ok('the chat whitelist holds the three 拆解 modes and both legacy values, never the two answer buttons',
+ok('the chat whitelist holds the three 拆解 modes, both legacy values and the 习题产物 button, never the two answer buttons',
   JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
-    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise', 'exercise-ask',
   ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS)
   && !BRIDGE_ACT_ACTIONS.includes('walk') && !BRIDGE_ACT_ACTIONS.includes('check'),
@@ -106,6 +106,18 @@ ok('a valid act from the frame yields exactly action/address/text/block/link/pag
 ok('a walk act from the frame is accepted, and it is a pane act now (no chat turn)',
   readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2', text: '定理' }), frame)?.action === 'walk'
   && isBridgePaneAct('walk') === true && BRIDGE_ACT_ACTIONS.includes('walk') === false)
+// 2026-12-14 (片 D): the note page's exercise card asks for the chapter's
+// exercise product. It is a chat act, and it carries the exercise group's name.
+const ask = readActMessage(actEvent(frame, {
+  type: BRIDGE_ACT_TYPE, action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一',
+}), frame)
+ok('an exercise-ask act with an address and a group name is a chat turn',
+  ask !== null && ask.action === 'exercise-ask' && ask.address === 'thm-exr-1.1'
+  && ask.text === '习题一' && ask.block === '' && ask.link === '' && ask.answer === '',
+  ask)
+ok('exercise-ask stays off the pane list, so the chat takes it',
+  isBridgePaneAct('exercise-ask') === false && BRIDGE_ACT_ACTIONS.includes('exercise-ask') === true
+  && BRIDGE_ACT_PANE_ACTIONS.includes('exercise-ask') === false)
 ok('a walk or check act needs no 题干: the pane answers it, not the model',
   readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2' }), frame)?.action === 'walk'
   && readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'check', address: 'thm-1.2' }), frame)?.action === 'check'

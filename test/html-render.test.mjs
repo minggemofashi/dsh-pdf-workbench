@@ -1839,6 +1839,60 @@ try {
     && !article(printedPrune).includes('data-pdfdesk-link') && !article(printedPrune).includes('data-pdfdesk-block')
     && !printedPrune.includes('pdfdesk:act'))
 
+  // ---- 去习题会话生成: the second way out of a linked exercise card (2026-12-14)
+  // A linked card is the control that opens the produced product; the round that
+  // writes a new exercise page for the same card needs one more press, so the
+  // card's title row carries one circle of its own. Only a linked card gets it,
+  // and only on a page that ships the bridge: the circle is a page action.
+  const ASK_ICON = actIcon('<path d="M4 5h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'
+    + '<path d="M8 10h6M12.5 7.5 15 10l-2.5 2.5"/>')
+  const askSource = [
+    '# 笔记',
+    '',
+    '> [!习题] 习题一 · 第 8 页',
+    '> 待写',
+  ].join('\n')
+  const linkedDescriptor = { address: 'thm-exr-3.1', link: '第三章习题3', anchorId: true, block: '' }
+  const askFragment = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [linkedDescriptor],
+  })
+  const askBody = askFragment.body
+  const askButton = '<button type="button" class="pdfdesk-act"'
+    + ' data-pdfdesk-action="exercise-ask" data-pdfdesk-address="thm-exr-3.1"'
+    + ' data-pdfdesk-text="习题" title="去习题会话生成" aria-label="去习题会话生成">' + ASK_ICON + '</button>'
+  ok('a linked exercise card carries one 去习题会话生成 circle in its title row',
+    askBody.includes('<p class="pdfdesk-co-title">习题一 · 第 8 页</p>\n<span class="pdfdesk-act-group">'
+      + askButton + '</span>'), askBody)
+  ok('the circle comes after the title and before the card body, under the card action',
+    askBody.indexOf('data-pdfdesk-action="exercise-ask"') > askBody.indexOf('</p>')
+    && askBody.indexOf('data-pdfdesk-action="exercise-ask"') < askBody.indexOf('待写')
+    && askBody.includes('<div class="pdfdesk-co pdfdesk-co--exercise" id="addr-thm-exr-3.1"'
+      + ' data-pdfdesk-address="thm-exr-3.1" data-pdfdesk-action="open-exercise"'
+      + ' data-pdfdesk-link="第三章习题3">\n<p class="pdfdesk-co-title">习题一 · 第 8 页</p>'), askBody)
+  ok('the only markup a linked card gains is the circle span: the entry pair still follows it',
+    askBody.includes('</span><span class="pdfdesk-act-group">')
+    && (askBody.match(/class="pdfdesk-act"/gu) ?? []).length === 3, askBody)
+  const unlinkedAsk = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{ ...linkedDescriptor, link: '' }],
+  })
+  ok('a 习题 card that opens no product gets no ask circle',
+    !unlinkedAsk.body.includes('exercise-ask') && !unlinkedAsk.body.includes('去习题会话生成'), unlinkedAsk.body)
+  const theoremAsk = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文\n\n> [!定义] 定义 1.2\n> 正文', {
+    actions: true,
+    callouts: [{ address: 'thm-thm-1.1', anchorId: true }, { address: 'thm-def-1.2', anchorId: true }],
+  })
+  ok('a theorem card and a definition card never get the ask circle',
+    !theoremAsk.body.includes('exercise-ask'), theoremAsk.body)
+  const noBridgeAsk = await renderMarkdownHtml(askSource, {
+    title: '无桥',
+    callouts: [linkedDescriptor],
+  })
+  ok('a page without the bridge draws no ask circle even for a linked descriptor',
+    !article(noBridgeAsk).includes('exercise-ask') && !article(noBridgeAsk).includes('pdfdesk-act'),
+    article(noBridgeAsk))
+
   // ---- the two generated answers (2026-12-14) ------------------------------
   // A note page's two buttons write their answer as a block, and the projection
   // prints it as a folded callout of its own type. The type reuses an existing

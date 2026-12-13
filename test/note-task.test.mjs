@@ -1130,6 +1130,90 @@ ok('a rerun fills missing classes without duplicating the first block',
     calls.created === 1 && calls.cancelled === 1 && calls.disposed === 1 && calls.reads >= 1, calls)
 }
 
+/* ----------------- usage summary: a briefly unreadable session log -- */
+{
+  // The real failure behind a 「生成失败」 line after a good run
+  // (note-8e0a0fa2): the generation was done and had written its cards, but the
+  // final read of the summary session's log threw once right after DSH created
+  // that session — a session that new can still lack a readable projection. One
+  // retry has to absorb that transient miss. A second failure is a real log
+  // problem and gets its own `summary-unreadable` code, which the reader shows
+  // as 「使用总结失败」 instead of 「生成失败」.
+  const turnStart = sessionId => ({
+    sessionId,
+    events: [{ type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } }],
+  })
+  const completeLog = sessionId => ({
+    sessionId,
+    events: [
+      { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } },
+      {
+        type: 'assistant/message',
+        seq: 2,
+        time: 2,
+        data: { message: { content: [{ type: 'text', text: '本次用了题框和公式。' }] } },
+      },
+      { type: 'turn/end', seq: 3, time: 3, data: { reason: { kind: 'completed' } } },
+    ],
+  })
+  /**
+   * One finished generate task whose only session is the summary turn.
+   * @param {Function} readSession - the fake session reader.
+   * @param {{ archived: number, disposed: number }} seen - cleanup counters.
+   * @returns {object} the task.
+   */
+  const usageTask = (readSession, seen) => ({
+    kind: 'generate',
+    state: 'done',
+    prompt: '一段生成提示词',
+    config: { dataDir },
+    model: { provider: 'fake', model: 'fake-model' },
+    services: {
+      agents: {
+        async create() {
+          return {
+            agent: { followup() {}, whenIdle: async () => {}, cancel() {} },
+            async dispose() { seen.disposed += 1 },
+          }
+        },
+      },
+      query: { readSession },
+      workspace: { async archiveSession() { seen.archived += 1 } },
+    },
+  })
+  const facts = { output: '', parsed: null, accepted: 0, written: 0, archived: true }
+
+  const transient = { reads: 0 }
+  const transientSeen = { archived: 0, disposed: 0 }
+  const retried = await noteUsageSummary(usageTask(async sessionId => {
+    transient.reads += 1
+    if (transient.reads === 1) return turnStart(sessionId)
+    if (transient.reads === 2) throw new Error("Cannot read properties of undefined (reading 'kind')")
+    return completeLog(sessionId)
+  }, transientSeen), facts)
+  ok('a summary log that throws once is re-read and still yields the summary',
+    retried.summary === '本次用了题框和公式。' && retried.warning === null,
+    { retried, reads: transient.reads })
+  ok('the transient read is retried exactly once',
+    transient.reads === 3 && transientSeen.archived === 1 && transientSeen.disposed === 1, transient)
+
+  const broken = { reads: 0 }
+  const brokenSeen = { archived: 0, disposed: 0 }
+  const stuck = usageTask(async sessionId => {
+    broken.reads += 1
+    if (broken.reads === 1) return turnStart(sessionId)
+    throw new Error('no readable projection yet')
+  }, brokenSeen)
+  const unreadable = await noteUsageSummary(stuck, facts)
+  ok('a log that stays unreadable is summary-unreadable, not summary-failed',
+    unreadable.summary === '' && unreadable.warning !== null
+    && unreadable.warning.code === 'summary-unreadable'
+    && unreadable.warning.message.startsWith('读不到使用总结会话日志：'), unreadable)
+  ok('an unreadable summary log leaves the task state alone and still releases the session',
+    stuck.state === 'done' && brokenSeen.archived === 1 && brokenSeen.disposed === 1,
+    { state: stuck.state, seen: brokenSeen })
+}
+
 /* ------------------------------------------------- per-section scope -- */
 {
   // N7e: 「生成本章笔记」 expands into 全章 + 各节. A section start reuses the
@@ -1302,17 +1386,25 @@ ok('a rerun fills missing classes without duplicating the first block',
     built.prompt.includes('name 字段是 4–8 字短名')
     && built.prompt.includes('text 字段逐字抄书上原文')
     && built.prompt.includes('这两类不再写 condition/conclusion/trigger/example')
-    // 2026-12-14: 例子卡降级成「一句话讲清这个例子如何体现定理/定义的应用」。
+    // 2026-12-14（第二轮）: 例子卡的 name 要「概括这个例子」，example 只写一句
+    // 「定理的哪一条/哪个条件被用上、用在哪一步、于是得到什么」。真日志里模型
+    // 把 example 写成了例子本身（「√2、∛2、√2+√3 分别是这些多项式的根……」），
+    // name 写成名词短语，读者看不出这条定理是怎么被用上的。
     // 投影与页面已改成只认 name + example（老形状的四字段卡一律不显示字段、
     // 只留标题加折起的原文），所以生成契约不再让模型写 condition/conclusion/
-    // trigger/example 四字段，也不许复述题干、抄原文或再写 text。
+    // trigger/example 四字段，也不许复述题面、抄原文或再写 text。
     // 这替换掉了 2026-12-13 的英文四字段口径（当时是为了修「模型写出中文键，
     // 被校验器丢掉，14/123 张卡变空导致整批失败」）。
     // 旧的「不要用「设置」「解法」「结论」这类中文键」只兜底定理/定义的 fields；
     // 新文案里已经没有任何 fields 指令，故从断言里去掉，不再钉它。
     && built.prompt.includes('example（例）的 guide-card 只写两样')
-    && built.prompt.includes('name（4–8 字短名，和定理/定义一样）与 example（一句话')
-    && built.prompt.includes('说清这个例子如何体现这条定理/定义的应用')
+    && built.prompt.includes('name（4–8 字，概括这个例子')
+    && built.prompt.includes('不要用定理的名字，也不要写「关于……的例子」')
+    && built.prompt.includes('说清这条定理的哪一条/哪个条件在这里被用上、用在哪一步、于是得到什么')
+    && built.prompt.includes('不要复述题面或计算过程')
+    && built.prompt.includes('于是这个例子说明了')
+    && built.prompt.includes('正例：')
+    && built.prompt.includes('反例（不接受）')
     && built.prompt.includes('不超过 80 字')
     && built.prompt.includes('不写 condition/conclusion/trigger')
     && built.prompt.includes('也不要抄原文')

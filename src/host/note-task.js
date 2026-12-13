@@ -126,6 +126,14 @@ const NOTE_USAGE_WARNINGS = 20
 const NOTE_USAGE_START_POLL_MS = 100
 
 /**
+ * How long the one retry of the final summary-log read waits before asking
+ * again. DSH may have created the summary session a moment before this read,
+ * and a session that new can still lack a readable projection; the retry only
+ * covers that transient miss, never a log that is genuinely unreadable.
+ */
+const NOTE_USAGE_READ_RETRY_MS = 300
+
+/**
  * How long a started summary turn gets to report idle after its 20 s budget ran
  * out, before the session is archived and disposed anyway. A turn that started
  * is never disposed while it still runs; this only bounds a turn that ignores
@@ -781,7 +789,7 @@ export function noteTaskPrompt(input) {
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
     'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
-'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字短名，和定理/定义一样）与 example（一句话，说清这个例子如何体现这条定理/定义的应用，不超过 80 字；不要复述题干、不写 condition/conclusion/trigger，也不要抄原文——原文在页面上本来就有）。例子的 guide-card 不写 text。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。',
+'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（只写一句，说清这条定理的哪一条/哪个条件在这里被用上、用在哪一步、于是得到什么，不超过 80 字；不要复述题面或计算过程，不要写「于是这个例子说明了…」这类空话；不写 condition/conclusion/trigger，也不要抄原文——原文在页面上本来就有）。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。例子的 guide-card 不写 text。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
     '',
     '数学写法（所有块都要遵守）：',
@@ -1611,7 +1619,30 @@ export async function noteUsageSummary(task, facts) {
     if (remaining <= 0) throw taskFailure('timeout', '使用总结超时（20 秒）')
     await withTimeout(agent.whenIdle(), remaining, stopTurn, '使用总结超时（20 秒）')
     turnEnded = true
-    const events = await readSessionEvents(query, sessionId)
+    // One short retry, on this read only: DSH may have created the summary
+    // session a moment ago, and a session that new can still lack a readable
+    // projection, so the first miss is transient. Asking once more after 300 ms
+    // tells that apart from a log that is genuinely unreadable — and the latter
+    // is recorded as `summary-unreadable`, never as `summary-failed` (which the
+    // reader shows as「生成失败」). The per-event polling in
+    // `waitUsageTurnStart` above is untouched.
+    /** @type {object[]} */
+    let events
+    try {
+      events = await readSessionEvents(query, sessionId)
+    } catch {
+      await new Promise(resolve => {
+        setTimeout(resolve, NOTE_USAGE_READ_RETRY_MS)
+      })
+      try {
+        events = await readSessionEvents(query, sessionId)
+      } catch (error) {
+        return {
+          summary: '',
+          warning: { code: 'summary-unreadable', message: `读不到使用总结会话日志：${messageOf(error)}` },
+        }
+      }
+    }
     const text = finalAssistantText(events).replace(/\s*(?:\r?\n)+\s*/gu, ' ').trim().slice(0, NOTE_USAGE_CHARS)
     if (text === '') {
       // An empty log after a turn that really ended is "the model said

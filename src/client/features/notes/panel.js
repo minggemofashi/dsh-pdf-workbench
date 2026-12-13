@@ -359,7 +359,7 @@ import { startNoteTaskIfWritten } from './task-store.js'
      *
      * The Host writes the model's paragraph as the additive `summary`, and a
      * failed short turn as `summaryError`. Keeping the two apart is what lets
-     * the panel say 「生成失败」 instead of 「本次没有总结」 when the summary
+     * the panel say 「使用总结失败」 instead of 「本次没有总结」 when the summary
      * turn failed; an older log carries neither field and stays 「没有总结」.
      * Shared with the notebook tab, which reads the same log.
      * @param {unknown} log - the task's support log (`listNoteTask(..., { log: true })`).
@@ -384,14 +384,16 @@ import { startNoteTaskIfWritten } from './task-store.js'
     }
 
     /**
-     * The copy of a failed 「使用总结」 turn. The block's own title already says
-     * 「使用总结」, so the line only names the failure and its code.
+     * The copy of a failed 「使用总结」 turn. A failed summary never failed the
+     * generation — the cards are written and the task is done — so the line
+     * must not read as 「生成失败」 (`noteFailed`); it names its own failure and
+     * the Host code.
      * @param {string} code - the Host's `summaryError.code`.
      * @returns {string} the sentence.
      */
     function noteUsageErrorText(code) {
       const value = typeof code === 'string' ? code : ''
-      return value === '' ? format('noteFailed') : `${format('noteFailed')}（${value}）`
+      return value === '' ? format('noteSummaryFailed') : `${format('noteSummaryFailed')}（${value}）`
     }
 
     /**

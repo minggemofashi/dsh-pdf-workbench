@@ -54,7 +54,7 @@ import {
   registerAddressFrame,
   resetAddressFrames,
 } from '../src/client/features/workspace/address-bridge.js'
-import { htmlActRequest } from '../src/client/features/chat/pane.js'
+import { htmlActKindOf, htmlActRequest } from '../src/client/features/chat/pane.js'
 
 let checks = 0
 let failures = 0
@@ -247,9 +247,9 @@ const actEvent = (action, address) => ({
   source: frame,
   data: { type: BRIDGE_ACT_TYPE, action, address, text: '题干' },
 })
-ok('the chat whitelist carries the three modes and both legacy values, no answer button',
+ok('the chat whitelist carries the three modes, both legacy values and the 习题产物 button, no answer button',
   JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
-    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise', 'exercise-ask',
   ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
@@ -265,7 +265,7 @@ ok('a walk act is accepted as a pane act, never a chat turn',
   && isBridgePaneAct('walk') === true && BRIDGE_ACT_ACTIONS.includes('walk') === false)
 ok('a cached page\'s legacy act is still accepted',
   readActMessage(actEvent('simple-exercise', 'thm-exr-3'), frame)?.action === 'simple-exercise')
-ok('an action outside the five is still refused',
+ok('an action outside the whitelist is still refused',
   readActMessage(actEvent('make-harder', 'thm-exr-3'), frame) === null)
 off()
 resetAddressFrames()
@@ -329,6 +329,36 @@ ok('an unknown action or an unusable act still yields nothing',
   && htmlActRequest({ action: 'scaffold-same', address: 'bad address', text: stem }) === ''
   && htmlActRequest({ action: 'scaffold-same', address: 'thm-exr-3', text: '   ' }) === ''
   && htmlActRequest(null) === '')
+
+/* ------------------------- 2026-12-14 片 D: the 习题产物 request ---------- */
+// The note page's exercise card carries one more button, `exercise-ask`
+// (「去习题会话生成」). It is a chat turn, and it asks for the chapter's whole
+// exercise page as an `article_pdf` handout product rather than for a 拆解 or
+// a 检验 answer at one address.
+const askRequest = htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.1', text: '习题一' })
+ok('exercise-ask is its own kind and names no mode',
+  JSON.stringify(htmlActKindOf('exercise-ask', 'thm-exr-1.1')) === JSON.stringify({ kind: 'exercise-product', mode: '' }),
+  htmlActKindOf('exercise-ask', 'thm-exr-1.1'))
+ok('the 习题产物 request asks for one handout HTML product, not a 拆解 or a 检验',
+  askRequest.startsWith('\u2063【来自笔记 · 习题】\n地址：thm-exr-1.1\n需求：')
+  && askRequest.includes('article_pdf')
+  && askRequest.includes('format:"html"')
+  && askRequest.includes('layout:"handout"')
+  && askRequest.includes('五格难度星标')
+  && askRequest.includes('习题地址索引')
+  && !askRequest.includes('判断或选择题')
+  && !askRequest.includes('拆法'),
+  askRequest)
+ok('the 习题产物 request needs no 题干: an empty text builds the same request',
+  htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.1', text: '' }) === askRequest
+  && htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.1' }) === askRequest,
+  htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.1', text: '' }))
+ok('the 习题产物 request still names the pressed address, and a bad one yields nothing',
+  askRequest.includes('\n地址：thm-exr-1.1\n')
+  && htmlActRequest({ action: 'exercise-ask', address: 'thm-exr-1.2', text: '习题一' })
+    !== askRequest
+  && htmlActRequest({ action: 'exercise-ask', address: 'bad address', text: '习题一' }) === ''
+  && htmlActKindOf('make-harder', 'thm-exr-1.1').kind === '')
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

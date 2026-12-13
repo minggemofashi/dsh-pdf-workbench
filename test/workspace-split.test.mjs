@@ -27,7 +27,7 @@ import {
   chatProducts,
   exitTargetOf,
   paneStartPage,
-  productPdfs,
+  productFiles,
   ratioFromDrag,
 } from '../src/client/features/workspace/split.js'
 import { closeDocumentTabActions, documentOpenActions, emptyPaneActions } from '../src/client/features/workspace/layout.js'
@@ -90,6 +90,9 @@ ok('a zero-width body keeps the ratio', ratioFromDrag(0.5, 100, 300, 0) === 0.5,
 ok('the drag rounds to three decimals', String(ratioFromDrag(0.5, 0, 123, 400)).length <= 5, ratioFromDrag(0.5, 0, 123, 400))
 
 /* ---------------------------------------------------------- add menu rows -- */
+// 片 D: the `＋` menu offers every produced file a pane can show — a produced
+// PDF (`note` tab) and the HTML screen product (the `html` tab the artifacts
+// panel draws). One row per stem, HTML first, sorted by display name.
 const items = [
   { name: 'b 笔记.pdf', kind: 'pdf' },
   { name: 'a 笔记.pdf', kind: 'pdf' },
@@ -98,18 +101,28 @@ const items = [
   { name: 'a 笔记.html', kind: 'html' },
   { name: 'c.png', kind: 'image' },
 ]
-const products = productPdfs({ items })
-ok('only PDFs become pane documents', products.length === 2, products)
-ok('the add menu sorts by name', products[0].name === 'a 笔记.pdf' && products[1].name === 'b 笔记.pdf', products)
-ok('duplicate rows collapse', products.filter(item => item.name === 'a 笔记.pdf').length === 1, products)
-ok('a missing listing is an empty menu', productPdfs(undefined).length === 0, productPdfs(undefined))
-ok('a malformed listing is an empty menu', productPdfs({ items: [null, 1, {}] }).length === 0, productPdfs({ items: [null, 1, {}] }))
+const products = productFiles({ items })
+ok('the HTML and the PDF products are both pane documents', products.length === 2, products)
+ok('a same-stem HTML wins over its PDF',
+  products[0].name === 'a 笔记.html' && products[0].kind === 'html', products)
+ok('a PDF-only product stays a note row',
+  products[1].name === 'b 笔记.pdf' && products[1].kind === 'note', products)
+ok('the add menu sorts by display name',
+  products.map(item => item.name).join('|') === 'a 笔记.html|b 笔记.pdf', products)
+ok('duplicate rows collapse', products.filter(item => item.name === 'a 笔记.html').length === 1, products)
+ok('a chapter with only PDFs is still one note row',
+  (() => {
+    const only = productFiles({ items: [{ name: 'only.pdf', kind: 'pdf' }] })
+    return only.length === 1 && only[0].name === 'only.pdf' && only[0].kind === 'note'
+  })(), productFiles({ items: [{ name: 'only.pdf', kind: 'pdf' }] }))
+ok('a missing listing is an empty menu', productFiles(undefined).length === 0, productFiles(undefined))
+ok('a malformed listing is an empty menu', productFiles({ items: [null, 1, {}] }).length === 0, productFiles({ items: [null, 1, {}] }))
 
 /* ------------------------------------------------ chat product targets (S4) -- */
 // The chat names the screen product, so one stem is one target: a real HTML
 // wins, Markdown without one synthesizes `<stem>.html` (the Host renders it on
 // the first request), and only a PDF-only product stays a PDF. The `＋` menu
-// keeps its PDF-only list; `productPdfs` above still proves that isolation.
+// has its own list (`productFiles` above); the two stay separate lists.
 const chatListing = {
   items: [
     { name: 'a 笔记.md', kind: 'text' },
@@ -142,9 +155,34 @@ ok('a missing chat listing is empty', chatProducts(undefined).length === 0, chat
 ok('a malformed chat listing is empty',
   chatProducts({ items: [null, 1, {}, 'x', { name: '' }, { name: '.md' }, { name: 'c.png' }] }).length === 0,
   chatProducts({ items: [null, 1, {}, 'x', { name: '' }, { name: '.md' }, { name: 'c.png' }] }))
-ok('the pane menu still lists only PDFs',
-  productPdfs(chatListing).map(item => item.name).join('|') === 'a 笔记.pdf|b 笔记.pdf|c 笔记.pdf',
-  productPdfs(chatListing))
+// 片 D: the `＋` menu's list is folded by the same stem rule as the chat's, but
+// it offers the real files (no synthesized HTML) and always names the tab kind.
+ok('the pane menu folds the same stems as the chat, HTML first',
+  productFiles(chatListing).map(item => item.name).join('|') === 'a 笔记.html|b 笔记.pdf|c 笔记.pdf',
+  productFiles(chatListing))
+ok('the pane menu names the tab kind of every row',
+  productFiles(chatListing).map(item => item.kind).join('|') === 'html|note|note',
+  productFiles(chatListing))
+
+/* -------------------------------- a picked product opens its own tab kind -- */
+// 片 D: the row names the file and the suffix picks the tab the pane opens —
+// the HTML screen product is the same `html` tab the artifacts panel draws,
+// everything else is a produced PDF's `note` tab. Both are static pins: the
+// verb lives inside SplitWorkspace and needs a DOM to run.
+const openProductAt = splitText.indexOf('const openProduct = useCallback(')
+const openProductEnd = openProductAt < 0 ? -1 : splitText.indexOf('), [openInPane])', openProductAt)
+const openProductText = openProductAt < 0 || openProductEnd < 0 ? '' : splitText.slice(openProductAt, openProductEnd)
+ok('opening an HTML product asks for an html tab',
+  openProductText !== ''
+  && openProductText.includes('/\\.html$/iu.test(name)')
+  && openProductText.includes("{ kind: 'html', name }"), openProductText)
+ok('opening a produced PDF still asks for a note tab',
+  openProductText !== '' && openProductText.includes("{ kind: 'note', name }"), openProductText)
+// The row shows the stem, so the menu reads the same whether the product is a
+// PDF or the HTML screen product (the group is folded on render, so this is a
+// source pin rather than a markup check).
+ok('the menu shows the product stem with either extension stripped',
+  splitText.includes("item.name.replace(/\\.(?:pdf|html)$/iu, '')"), true)
 
 /* --------------------------------------------------------- pane start page -- */
 storage.setItem('pdfdesk:page:book:c04', '12')

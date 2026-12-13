@@ -57,6 +57,7 @@ import {
   NOTE_SOURCE_BUSY_MS,
   NOTE_SOURCE_POLL_MS,
 } from '../src/client/features/notes/task.js'
+import { getNoteTask, startNoteTaskFor } from '../src/client/features/notes/task-store.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
 
@@ -241,31 +242,67 @@ ok('the start body carries the chapter and kind', JSON.stringify(startOk.calls[0
 ok('every start asks the Host to replace the old guide blocks', startOk.calls[0].body.replace === true)
 
 // N7e: the note page's 「生成本节」 starts the same job scoped to one section.
-// Only a section adds the key, so today's whole-chapter body stays as it was.
+// `scope: 'section'` is the Host's switch for that window (and for limiting
+// where the run may write); a body carrying only `section` was run as the whole
+// chapter, which is the bug this pins (2026-12-14). Only a section adds either
+// key, so the whole-chapter body stays byte-for-byte what it was.
 const sectionOk = recorder(() => response(202, { ok: true, taskId: 'task-sec' }))
 const sectionId = await startNoteTask('book-s1', 'c-s1', { request: sectionOk.request, section: ' s-4.1 ' })
 ok('a section start returns the Host task id', sectionId === 'task-sec')
-ok('a section start carries the trimmed section beside the whole-chapter body',
+ok('a section start carries scope:section and the trimmed section',
   JSON.stringify(sectionOk.calls[0].body) === JSON.stringify({
     kind: 'generate',
     book: 'book-s1',
     code: 'c-s1',
     replace: true,
+    scope: 'section',
     section: 's-4.1',
   }), sectionOk.calls[0].body)
 const blankSection = recorder(() => response(202, { ok: true, taskId: 'task-blank' }))
 await startNoteTask('book-s2', 'c-s2', { request: blankSection.request, section: '   ' })
-ok('a blank section leaves the body exactly as the whole-chapter run',
+ok('a blank section posts no scope and no section, exactly the whole-chapter body',
   JSON.stringify(blankSection.calls[0].body) === JSON.stringify({
     kind: 'generate',
     book: 'book-s2',
     code: 'c-s2',
     replace: true,
-  }), blankSection.calls[0].body)
+  })
+  && blankSection.calls[0].body.scope === undefined
+  && blankSection.calls[0].body.section === undefined, blankSection.calls[0].body)
 const missingSection = recorder(() => response(202, { ok: true, taskId: 'task-nosec' }))
 await startNoteTask('book-s3', 'c-s3', { request: missingSection.request })
-ok('no section option posts no section key',
-  missingSection.calls[0].body.section === undefined, missingSection.calls[0].body)
+ok('no section option posts neither scope nor section',
+  missingSection.calls[0].body.scope === undefined
+  && missingSection.calls[0].body.section === undefined, missingSection.calls[0].body)
+// The whole-chapter path is stated byte-for-byte: an options object with no
+// section must not grow a `scope` key either.
+const wholeBody = recorder(() => response(202, { ok: true, taskId: 'task-whole-body' }))
+await startNoteTask('book-s5', 'c-s5', { request: wholeBody.request })
+const wholeOnly = recorder(() => response(202, { ok: true, taskId: 'task-whole-only' }))
+await startNoteTask('book-s7', 'c-s7', { request: wholeOnly.request, section: '' })
+ok('a whole-chapter body is exactly kind/book/code/replace, byte for byte',
+  JSON.stringify(wholeBody.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-s5',
+    code: 'c-s5',
+    replace: true,
+  })
+  && JSON.stringify(wholeOnly.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-s7',
+    code: 'c-s7',
+    replace: true,
+  }), [wholeBody.calls[0].body, wholeOnly.calls[0].body])
+// The store keeps the section for 重试这一节 (it re-issues the same request), and
+// the POST it drives now also says scope:section — the record and the wire agree.
+const storeSection = recorder(() => response(202, { ok: true, taskId: 'task-store-sec' }))
+await startNoteTaskFor('book-s8', 'c-s8', { request: storeSection.request, section: ' s-6.2 ' })
+const storeRecord = getNoteTask('book-s8', 'c-s8')
+ok('the store record and the POST both keep the section scope',
+  storeRecord !== null && storeRecord.section === 's-6.2'
+  && storeRecord.taskId === 'task-store-sec'
+  && storeSection.calls[0].body.scope === 'section'
+  && storeSection.calls[0].body.section === 's-6.2', [storeRecord, storeSection.calls[0].body])
 const sharedKey = recorder(() => response(202, { ok: true, taskId: 'task-shared-2' }))
 const sharedFirst = startNoteTask('book-s4', 'c-s4', { request: sharedKey.request })
 const sharedSecond = startNoteTask('book-s4', 'c-s4', { request: sharedKey.request, section: 's-2.1' })
@@ -625,8 +662,10 @@ ok('the panel and the tab share one summary fold',
 /* ---------------------------------------- usage summary state -- */
 
 // The Host writes `summary` or `summaryError`; the reader must not collapse
-// "the model failed / the turn never ran" into 「本次没有总结」. No new locale
-// key: the block's own title says 「使用总结」, so the line is noteFailed + code.
+// "the model failed / the turn never ran" into 「本次没有总结」. A failed summary
+// also never failed the generation (the cards are written, the task is done),
+// so the line has its own copy — `noteSummaryFailed` / 「使用总结失败」 — plus
+// the Host code, instead of the generation-level 「生成失败」.
 const usageReady = noteUsageOf({ summary: '  本次用了题框和公式。 ', summaryError: null })
 ok('a successful summary is the model paragraph, trimmed',
   usageReady.text === '本次用了题框和公式。' && usageReady.error === null, usageReady)
@@ -643,8 +682,13 @@ ok('an older log with neither field stays empty (no false failure)',
 ok('a missing log or a stray summaryError value reads as empty',
   noteUsageOf(null).error === null && noteUsageOf({ summaryError: 'boom' }).error === null)
 ok('the failed-summary copy names the failure and the Host code',
-  noteUsageErrorText('summary-timeout') === `${zh.noteFailed}（summary-timeout）`
-  && noteUsageErrorText('') === zh.noteFailed, noteUsageErrorText('summary-timeout'))
+  noteUsageErrorText('summary-timeout') === `${zh.noteSummaryFailed}（summary-timeout）`
+  && noteUsageErrorText('') === zh.noteSummaryFailed, noteUsageErrorText('summary-timeout'))
+ok('a failed summary renders 「使用总结失败（code）」, never 「生成失败」',
+  noteUsageErrorText('summary-failed') === '使用总结失败（summary-failed）'
+  && !noteUsageErrorText('summary-failed').includes(zh.noteFailed)
+  && noteUsageErrorText('summary-failed') !== `${zh.noteFailed}（summary-failed）`,
+  noteUsageErrorText('summary-failed'))
 ok('the panel stops polling on the shared delay rule', panelText.includes('noteTaskNextDelay'))
 ok('the panel sandboxes the preview with scripts and modals', panelText.includes("sandbox: 'allow-scripts allow-modals'"))
 ok('the preview frame never gets same-origin', !panelText.includes('allow-same-origin'))
@@ -783,7 +827,8 @@ const usageErrorHtml = renderToStaticMarkup(createElement(NoteUsageSummary, {
 }))
 ok('a failed summary keeps one danger line and one retry',
   usageErrorHtml.includes('data-note-summary="error"')
-  && usageErrorHtml.includes(`>${zh.noteFailed}（summary-timeout）</p>`)
+  && usageErrorHtml.includes(`>${zh.noteSummaryFailed}（summary-timeout）</p>`)
+  && !usageErrorHtml.includes(zh.noteFailed)
   && usageErrorHtml.includes('role="alert"')
   && usageErrorHtml.includes('var(--pdf-danger')
   && usageErrorHtml.includes('md-note-summary-retry')
@@ -904,7 +949,7 @@ ok('an already-open panel keeps its toggle pressable',
 
 const NOTE_KEYS = [
   'noteGenerate', 'noteGenerateHint', 'notePanelTitle', 'noteStarting', 'noteWaiting', 'noteRunning',
-  'noteDone', 'noteDoneHint', 'noteFailed', 'noteRetry', 'noteElapsed', 'noteCards',
+  'noteDone', 'noteDoneHint', 'noteFailed', 'noteSummaryFailed', 'noteRetry', 'noteElapsed', 'noteCards',
   'notePreviewTitle', 'notePreviewLoading', 'notePreviewPaused', 'notePreviewPausedSize',
   'notePreviewPausedTime', 'notePreviewPausedFailed', 'notePreviewPausedTask',
   'noteLog', 'noteLogHide', 'noteLogEmpty', 'noteLogLoading', 'noteLogFailed', 'noteLogTruncated',

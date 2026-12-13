@@ -127,6 +127,7 @@ ok('every act that is still a chat turn lands in 习题 (no act asks in 答疑 a
   && htmlActSlotOf('scaffold', 'thm-exr-2') === 'exercise'
   && htmlActSlotOf('simple-exercise', 'thm-exr-2') === 'exercise'
   && htmlActSlotOf('simple-exercise', 'thm-thm-1.2') === 'exercise'
+  && htmlActSlotOf('exercise-ask', 'thm-exr-1.1') === 'exercise'
   && htmlActSlotOf('check', 'thm-thm-1.2') === 'exercise'
   && htmlActSlotOf('walk', 'thm-thm-1.2') === 'exercise'
   && htmlActSlotOf('other', 'thm-thm-1.2') === 'exercise')
