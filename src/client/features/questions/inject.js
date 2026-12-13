@@ -1,12 +1,16 @@
 /**
- * Question injection: a 疑问 mark the reader draws is announced, as one block of
- * text, to the chat pane — which writes it into its unsent draft only when it is
- * already open on that chapter's 答疑 conversation. With no pane listening the
- * mark is simply not announced: no session is created, opened, switched or sent.
+ * Question injection: the old text announcement (kept for its seed text) and
+ * the explicit 「加入聊天」 attachment. A mark only reaches the composer when the
+ * reader asks for it; drawing alone writes nothing. With no pane listening the
+ * attachment is written straight into the chapter's draft store: no session is
+ * created, opened, switched or sent.
  * @module dsh-pdf-workbench/client/features/questions/inject
  */
 
 import { readOutputMode, readStylePrompt } from '../settings/prefs.js'
+import { attachmentDraftKey, readDrafts, writeDrafts } from '../chat/draft-store.js'
+import { addAttachment, attachmentsOf } from '../chat/attachment-model.js'
+import { QA_SLOT, questionAttachmentOf } from '../chat/questions-inbox.js'
 import { request } from '../../shared/api.js'
 import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
@@ -102,6 +106,76 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       const detail = { bookId, code, text: lines.join('\n'), handled: false }
       window.dispatchEvent(new CustomEvent(QUESTION_INJECT_EVENT, { detail }))
       return detail.handled === true
+    }
+
+    /**
+     * Render the mark's crop when the Host can, for the chip's human-only
+     * detail. A failed crop is not a failed add: page and address still go along.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ id?: string, page?: number, rect?: object }} question - the mark.
+     * @returns {Promise<string>} the crop's absolute path, or ''.
+     */
+    async function questionCropPath(bookId, code, question) {
+      try {
+        const payload = await request('POST', 'question-crop', {
+          book: bookId,
+          code,
+          id: question.id,
+          page: question.page,
+          rect: question.rect,
+        })
+        return payload !== null && payload !== undefined && typeof payload.path === 'string' ? payload.path.trim() : ''
+      } catch {
+        // A missing picture still leaves the page and address for the model.
+        return ''
+      }
+    }
+
+    /**
+     * The explicit 「加入聊天」 action: attach one mark to the chapter's
+     * unsent 答疑 draft as a removable chip.
+     *
+     * The chip is metadata, not composer text: the pane renders its label and
+     * sends only the page + P4 address. The crop path is `preview`, kept for the
+     * human-opening detail and never serialized into the prompt. The event is
+     * the existing `QUESTION_INJECT_EVENT`, with `mode: 'attachment'`; a pane
+     * already open on this chapter takes it, otherwise the chapter's draft store
+     * is written directly so a closed chat gets the chip next time it opens.
+     * Nothing is sent, no session is created and no chat is opened. Re-adding
+     * the same mark is a no-op.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ id?: string, name?: string, page?: number, rect?: object }} question - the mark.
+     * @param {string} [address] - the page's P4 address, or ''.
+     * @returns {Promise<boolean>} whether the chip is now on the draft.
+     */
+    async function addQuestionToChat(bookId, code, question, address) {
+      const book = typeof bookId === 'string' ? bookId : ''
+      const chapter = typeof code === 'string' ? code : ''
+      if (book === '' || chapter === '' || question === null || typeof question !== 'object') return false
+      const id = typeof question.id === 'string' ? question.id : ''
+      const image = id === '' ? '' : await questionCropPath(book, chapter, question)
+      const attachment = questionAttachmentOf(question, address, image)
+      if (attachment === null) return false
+      const detail = { bookId: book, code: chapter, mode: 'attachment', attachment, handled: false }
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        try {
+          window.dispatchEvent(new CustomEvent(QUESTION_INJECT_EVENT, { detail }))
+        } catch {
+          // A listener's failure must not lose the draft write below.
+        }
+      }
+      if (detail.handled !== true) {
+        const drafts = readDrafts(book, chapter)
+        const key = attachmentDraftKey(QA_SLOT)
+        const current = attachmentsOf(drafts[key])
+        const next = addAttachment(current, attachment)
+        // The list the pane reports as handled is authoritative there. Here a
+        // duplicate is still a successful add: the chip is already present.
+        if (next.length !== current.length) writeDrafts(book, chapter, { ...drafts, [key]: next })
+      }
+      return true
     }
 
     /**
@@ -240,6 +314,7 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
     }
 
 export {
+  addQuestionToChat,
   attachmentsSeed,
   questionInjectEnabled,
   injectedQuestions,

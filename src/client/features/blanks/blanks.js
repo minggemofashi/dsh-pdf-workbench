@@ -35,8 +35,41 @@ import { requestDeskOpen } from '../sessions/host.js'
      */
     const BLANK_UNIT = { width: 794, height: 1123 }
 
-    /** The canvas the viewport can pan over: 17 x 17 sheets around the origin. */
-    const BLANK_WORLD = { u0: -8, v0: -8, uw: 17, vh: 17 }
+    /**
+     * The coordinate base `view` is measured from, in sheets. It stays at the
+     * origin the sheet always used, so a viewport stored by an earlier build
+     * opens on exactly the same part of the canvas. The drawn area is not fixed
+     * any more: every frame derives it from `view` (see {@link blankWindow}).
+     */
+    const BLANK_BASE = { u0: -8, v0: -8 }
+
+    /**
+     * Sheets of empty canvas a pan may reach past the content: the "do not
+     * drift into the void" limit. {@link centerOnContent} is the way back. It
+     * follows the ink, so old marks far outside the A4 stay reachable.
+     */
+    const BLANK_PAN_LIMIT = 40
+
+    /**
+     * The part of the endless canvas one pane shows, derived from the view: the
+     * A4 fraction at the window's top-left (`u0`/`v0`) and its size in sheets
+     * (`uw`/`vh`). The ink `viewBox` and the text/image offsets all use this
+     * window, so a mark anywhere inside it lands exactly where the pointer drew
+     * it — and a mark outside it was outside the pane, not clipped by a fixed
+     * 17 x 17 world.
+     * @param {{ x: number, y: number, zoom: number }} current - the pane's view.
+     * @param {{ width: number, height: number }} size - the pane size in CSS pixels.
+     * @returns {{ u0: number, v0: number, uw: number, vh: number }} the visible window.
+     */
+    function blankWindow(current, size) {
+      const zoom = current.zoom
+      return {
+        u0: BLANK_BASE.u0 + current.x / (zoom * BLANK_UNIT.width),
+        v0: BLANK_BASE.v0 + current.y / (zoom * BLANK_UNIT.height),
+        uw: Math.max(0.001, size.width / (zoom * BLANK_UNIT.width)),
+        vh: Math.max(0.001, size.height / (zoom * BLANK_UNIT.height)),
+      }
+    }
 
     /** Zoom limits for the blank canvas. */
     const BLANK_ZOOM_MIN = 0.2
@@ -256,6 +289,10 @@ import { requestDeskOpen } from '../sessions/host.js'
       const saveTimer = useRef(null)
       const dirty = useRef(false)
       const boxWidth = useRef(794)
+      // The measured pane: the drawn window is the visible part of the canvas,
+      // so its size comes from the viewport, not from `view` (which only says
+      // where the canvas is panned). A resize has to re-measure it.
+      const [panePx, setPanePx] = useState({ width: 0, height: 0 })
       // The canvas viewport: `view === null` means "not measured yet", so the
       // mount effect can fit the paper (or the ink) into the pane first.
       const [view, setView] = useState(() => {
@@ -294,11 +331,11 @@ import { requestDeskOpen } from '../sessions/host.js'
         const boxH = Math.max(0.05, box.h * BLANK_UNIT.height)
         const zoom = Math.min(BLANK_ZOOM_MAX, Math.max(BLANK_ZOOM_MIN,
           Math.min((width - pad * 2) / boxW, (height - pad * 2) / boxH, 1.5)))
-        // The world starts at u0/v0, so a mark at fraction `x` sits (x - u0)
-        // sheets into it; `x` is the translate that puts the box in the middle.
+        // `view` is measured from BLANK_BASE, so a mark at fraction `x` sits
+        // (x - u0) sheets into the canvas; `x` is the offset that centres it.
         return {
-          x: (box.x - BLANK_WORLD.u0) * BLANK_UNIT.width * zoom - (width - boxW * zoom) / 2,
-          y: (box.y - BLANK_WORLD.v0) * BLANK_UNIT.height * zoom - (height - boxH * zoom) / 2,
+          x: (box.x - BLANK_BASE.u0) * BLANK_UNIT.width * zoom - (width - boxW * zoom) / 2,
+          y: (box.y - BLANK_BASE.v0) * BLANK_UNIT.height * zoom - (height - boxH * zoom) / 2,
           zoom,
         }
       }
@@ -332,13 +369,99 @@ import { requestDeskOpen } from '../sessions/host.js'
           flushView()
         }, 600)
       }
+      /**
+       * Centre the sheet's content in the pane without changing the zoom: the
+       * way back after a pan, and the escape hatch when the view was left in
+       * empty canvas. An empty sheet centres the origin A4.
+       * @returns {void}
+       */
+      const centerOnContent = () => {
+        const current = viewRef.current
+        if (current === null) return
+        const size = paneSize()
+        const box = blankBounds(elementsRef.current)
+        const centreX = box === null ? 0.5 : box.x + box.w / 2
+        const centreY = box === null ? 0.5 : box.y + box.h / 2
+        applyView({
+          x: (centreX - BLANK_BASE.u0) * BLANK_UNIT.width * current.zoom - size.width / 2,
+          y: (centreY - BLANK_BASE.v0) * BLANK_UNIT.height * current.zoom - size.height / 2,
+          zoom: current.zoom,
+        })
+        flushView()
+      }
+      /**
+       * The allowed view centre, in sheets: the content box (the origin A4 when
+       * the sheet is empty) grown by {@link BLANK_PAN_LIMIT}. Following the ink
+       * keeps old marks far outside the A4 reachable by panning.
+       * @returns {{ x0: number, y0: number, x1: number, y1: number }} the box.
+       */
+      const panBounds = () => {
+        const box = blankBounds(elementsRef.current)
+        if (box === null) {
+          return {
+            x0: -BLANK_PAN_LIMIT,
+            y0: -BLANK_PAN_LIMIT,
+            x1: 1 + BLANK_PAN_LIMIT,
+            y1: 1 + BLANK_PAN_LIMIT,
+          }
+        }
+        return {
+          x0: box.x - BLANK_PAN_LIMIT,
+          y0: box.y - BLANK_PAN_LIMIT,
+          x1: box.x + box.w + BLANK_PAN_LIMIT,
+          y1: box.y + box.h + BLANK_PAN_LIMIT,
+        }
+      }
+      /**
+       * Clamp a pan target so the view cannot drift into pure empty canvas.
+       * Past the limit the offset is clamped (no rubber band).
+       * @param {{ x: number, y: number, zoom: number }} next - the wanted view.
+       * @returns {{ x: number, y: number, zoom: number }} the view to apply.
+       */
+      const clampView = next => {
+        const size = paneSize()
+        const bounds = panBounds()
+        const centreX = BLANK_BASE.u0 + (size.width / 2 + next.x) / (next.zoom * BLANK_UNIT.width)
+        const centreY = BLANK_BASE.v0 + (size.height / 2 + next.y) / (next.zoom * BLANK_UNIT.height)
+        const x = Math.min(bounds.x1, Math.max(bounds.x0, centreX))
+        const y = Math.min(bounds.y1, Math.max(bounds.y0, centreY))
+        if (x === centreX && y === centreY) return next
+        return {
+          x: (x - BLANK_BASE.u0) * next.zoom * BLANK_UNIT.width - size.width / 2,
+          y: (y - BLANK_BASE.v0) * next.zoom * BLANK_UNIT.height - size.height / 2,
+          zoom: next.zoom,
+        }
+      }
       useEffect(() => {
-        if (fitted.current || view !== null) return
+        if (fitted.current) return
         fitted.current = true
+        // A view restored from storage may sit past the pan limit (older builds
+        // had no limit): pull it back so the first drag does not jump.
+        if (view !== null) {
+          const clamped = clampView(view)
+          if (clamped !== view) applyView(clamped)
+          return
+        }
         const size = paneSize()
         const box = blankBounds(elementsRef.current)
         applyView(fitView(box === null ? { x: 0, y: 0, w: 1, h: 1 } : box, size.width, size.height))
       }, [view])
+      // The drawn window is the pane's visible slice of the canvas: keep the
+      // pane measurement current so a resize re-derives it instead of leaving
+      // the old window (and its viewBox) stretched.
+      useEffect(() => {
+        const node = viewportRef.current
+        if (node === null) return undefined
+        const read = () => setPanePx({ width: node.clientWidth, height: node.clientHeight })
+        read()
+        if (typeof ResizeObserver !== 'function') {
+          window.addEventListener('resize', read)
+          return () => window.removeEventListener('resize', read)
+        }
+        const observer = new ResizeObserver(read)
+        observer.observe(node)
+        return () => observer.disconnect()
+      }, [])
       useEffect(() => () => {
         if (viewTimer.current !== null) {
           window.clearTimeout(viewTimer.current)
@@ -487,8 +610,8 @@ import { requestDeskOpen } from '../sessions/host.js'
         const current = viewRef.current
         if (node === null || current === null) return { x: 0.5, y: 0.5 }
         return {
-          x: BLANK_WORLD.u0 + ((node.clientWidth / 2 + current.x) / current.zoom) / BLANK_UNIT.width,
-          y: BLANK_WORLD.v0 + ((node.clientHeight / 2 + current.y) / current.zoom) / BLANK_UNIT.height,
+          x: BLANK_BASE.u0 + ((node.clientWidth / 2 + current.x) / current.zoom) / BLANK_UNIT.width,
+          y: BLANK_BASE.v0 + ((node.clientHeight / 2 + current.y) / current.zoom) / BLANK_UNIT.height,
         }
       }
       /**
@@ -782,14 +905,14 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (rect.width === 0 || rect.height === 0) return null
         boxWidth.current = BLANK_UNIT.width * current.zoom
         return [
-          BLANK_WORLD.u0 + ((event.clientX - rect.left + current.x) / current.zoom) / BLANK_UNIT.width,
-          BLANK_WORLD.v0 + ((event.clientY - rect.top + current.y) / current.zoom) / BLANK_UNIT.height,
+          BLANK_BASE.u0 + ((event.clientX - rect.left + current.x) / current.zoom) / BLANK_UNIT.width,
+          BLANK_BASE.v0 + ((event.clientY - rect.top + current.y) / current.zoom) / BLANK_UNIT.height,
         ]
       }
       const beginPan = event => {
         const current = viewRef.current
         if (current === null) return
-        panRef.current = { x0: event.clientX, y0: event.clientY, view: current }
+        panRef.current = { x0: event.clientX, y0: event.clientY, view: current, pointerId: event.pointerId }
         const node = viewportRef.current
         if (node !== null && typeof node.setPointerCapture === 'function') {
           try { node.setPointerCapture(event.pointerId) } catch { /* capture is a nicety */ }
@@ -800,15 +923,25 @@ import { requestDeskOpen } from '../sessions/host.js'
         const pan = panRef.current
         if (pan === null) return
         event.preventDefault()
-        applyView({
+        applyView(clampView({
           x: pan.view.x - (event.clientX - pan.x0) / pan.view.zoom,
           y: pan.view.y - (event.clientY - pan.y0) / pan.view.zoom,
           zoom: pan.view.zoom,
-        })
+        }))
       }
       const endPan = () => {
-        if (panRef.current === null) return
+        const pan = panRef.current
+        if (pan === null) return
         panRef.current = null
+        // A capture that is never released keeps `panRef` armed when the
+        // matching pointerup is lost (a modal opening, an alt-tab), and the
+        // sheet then pans on a plain hover. Release here, and let the
+        // `lostpointercapture` handler below end the same gesture when the
+        // browser drops the capture on its own.
+        const node = viewportRef.current
+        if (node !== null && typeof node.releasePointerCapture === 'function') {
+          try { node.releasePointerCapture(pan.pointerId) } catch { /* already released */ }
+        }
         flushView()
       }
       const wheel = event => {
@@ -829,7 +962,7 @@ import { requestDeskOpen } from '../sessions/host.js'
         } else {
           const dx = event.shiftKey ? (event.deltaY !== 0 ? event.deltaY : event.deltaX) : event.deltaX
           const dy = event.shiftKey ? 0 : event.deltaY
-          applyView({ x: current.x + dx / current.zoom, y: current.y + dy / current.zoom, zoom: current.zoom })
+          applyView(clampView({ x: current.x + dx / current.zoom, y: current.y + dy / current.zoom, zoom: current.zoom }))
         }
         scheduleView()
       }
@@ -935,6 +1068,11 @@ import { requestDeskOpen } from '../sessions/host.js'
       const statusText = status === 'saving'
         ? format('blankSaving')
         : status === 'saved' ? format('blankSaved') : status === 'error' ? format('blankSaveFailed') : ''
+      // The slice of the endless canvas this pane shows. `view` is the only
+      // position truth; the window is its inverse, so ink drawn anywhere the
+      // user can reach is on screen instead of being clipped to a fixed world.
+      const pane = panePx.width > 0 && panePx.height > 0 ? panePx : paneSize()
+      const frame = blankWindow(view === null ? { x: 0, y: 0, zoom: 1 } : view, pane)
       const content = h('div', { className: 'md-blank-body' },
           railHidden
             ? h(KitButton, {
@@ -989,6 +1127,11 @@ import { requestDeskOpen } from '../sessions/host.js'
               title: format('readerZoomOut'), 'aria-label': format('readerZoomOut'),
               onClick: () => zoomBy(1 / 1.2),
             }, '−'),
+            h(KitButton, {
+              type: 'button', className: 'md-rail-btn',
+              title: format('canvasCenterHint'), 'aria-label': format('canvasCenterHint'),
+              onClick: centerOnContent,
+            }, annotIcon('M12 4v16M4 12h16M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8')),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn md-blank-zoom',
               title: format('readerFitScreen'), 'aria-label': format('readerFitScreen'),
@@ -1109,6 +1252,7 @@ import { requestDeskOpen } from '../sessions/host.js'
               onPointerMove: move,
               onPointerUp: up,
               onPointerCancel: up,
+              onLostPointerCapture: endPan,
               onWheel: wheel,
               onContextMenu: event => event.preventDefault(),
             },
@@ -1117,9 +1261,11 @@ import { requestDeskOpen } from '../sessions/host.js'
                 : h('div', {
                   className: 'md-blank-world',
                   style: {
-                    width: `${BLANK_WORLD.uw * BLANK_UNIT.width}px`,
-                    height: `${BLANK_WORLD.vh * BLANK_UNIT.height}px`,
-                    transform: `translate(${-view.x}px, ${-view.y}px) scale(${view.zoom})`,
+                    inset: 0,
+                    width: `${frame.uw * BLANK_UNIT.width}px`,
+                    height: `${frame.vh * BLANK_UNIT.height}px`,
+                    transform: `scale(${view.zoom})`,
+                    transformOrigin: '0 0',
                   },
                 },
                   // Pasted images sit under the ink, like a printed picture the
@@ -1134,8 +1280,8 @@ import { requestDeskOpen } from '../sessions/host.js'
                         className: 'md-blank-image',
                         'data-selected': selected ? 'true' : undefined,
                         style: {
-                          left: `${(box.x - BLANK_WORLD.u0) * BLANK_UNIT.width}px`,
-                          top: `${(box.y - BLANK_WORLD.v0) * BLANK_UNIT.height}px`,
+                          left: `${(box.x - frame.u0) * BLANK_UNIT.width}px`,
+                          top: `${(box.y - frame.v0) * BLANK_UNIT.height}px`,
                           width: `${box.w * BLANK_UNIT.width}px`,
                           height: `${box.h * BLANK_UNIT.height}px`,
                         },
@@ -1173,8 +1319,8 @@ import { requestDeskOpen } from '../sessions/host.js'
                   h(InkMarks, {
                     entries: elements,
                     paperInvert: false,
-                    viewBox: `${BLANK_WORLD.u0} ${BLANK_WORLD.v0} ${BLANK_WORLD.uw} ${BLANK_WORLD.vh}`,
-                    unit: { w: BLANK_UNIT.width, h: BLANK_UNIT.height, u0: BLANK_WORLD.u0, v0: BLANK_WORLD.v0 },
+                    viewBox: `${frame.u0} ${frame.v0} ${frame.uw} ${frame.vh}`,
+                    unit: { w: BLANK_UNIT.width, h: BLANK_UNIT.height, u0: frame.u0, v0: frame.v0 },
                     noteTitle: tool === '' ? format('annotTextEditHint') : undefined,
                     onNotePointerDown: tool === '' ? (index, event) => event.stopPropagation() : undefined,
                     onNoteDoubleClick: tool === '' ? editText : undefined,
@@ -1227,8 +1373,8 @@ import { requestDeskOpen } from '../sessions/host.js'
                     : h('div', {
                       className: 'md-note-editor-host',
                       style: {
-                        left: `${(0 - BLANK_WORLD.u0 + (Number(noteEdit.x) || 0)) * BLANK_UNIT.width}px`,
-                        top: `${(0 - BLANK_WORLD.v0 + (Number(noteEdit.y) || 0)) * BLANK_UNIT.height}px`,
+                        left: `${((Number(noteEdit.x) || 0) - frame.u0) * BLANK_UNIT.width}px`,
+                        top: `${((Number(noteEdit.y) || 0) - frame.v0) * BLANK_UNIT.height}px`,
                         width: `${(Number.isFinite(noteEdit.w) ? Math.max(0.04, noteEdit.w) : 0.38) * BLANK_UNIT.width}px`,
                         height: `${(Number.isFinite(noteEdit.h) ? Math.max(0.035, noteEdit.h) : 0.09) * BLANK_UNIT.height}px`,
                       },

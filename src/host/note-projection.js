@@ -861,6 +861,43 @@ function cutOutsideMath(chars, limit) {
 const SENTENCE_END = /[。；！？!?;]|\.(?=\s|$)/u
 
 /**
+ * Emphasis the source kept at the head of a statement (`** When…`, `.** When…`):
+ * a label's closing bold mark, never an emphasis mark inside the text.
+ */
+const LEADING_EMPHASIS = /^[.。,;:]*\*+/u
+
+/**
+ * Leading punctuation a statement may carry before its first word.
+ *
+ * OCR leaves the label's closing period at the head (`.** When…`), and a reader
+ * still reads that as an English sentence. Only punctuation is skipped — never
+ * a formula (`$…$`), so a statement that opens with math is still not guessed at.
+ */
+const LEADING_PUNCTUATION = /^[\s.。,，、;；:：!?！？"'“”‘’*_]+/u
+
+/**
+ * The first sentence of a flat statement.
+ *
+ * A terminator at offset 0 — or one whose prefix holds no letter or digit — is
+ * the label's leftover period (`. If …`, from `**Theorem 13.**`), not a
+ * one-character sentence: skip it and take the sentence after it. Nothing left
+ * after the skip keeps the flat text.
+ * @param {string} flat - the statement with line breaks collapsed.
+ * @returns {string} the first sentence; '' only for empty input.
+ */
+function firstSentenceOf(flat) {
+  let rest = flat
+  while (rest !== '') {
+    const end = SENTENCE_END.exec(rest)
+    if (end === null) return rest
+    const head = rest.slice(0, end.index)
+    if (end.index > 0 && /[\p{L}\p{N}]/u.test(head)) return rest.slice(0, end.index + end[0].length)
+    rest = rest.slice(end.index + end[0].length).replace(/^[\s.。,;:]+/u, '')
+  }
+  return flat
+}
+
+/**
  * The lead-in label a statement row drops (`证明：`, `解：`, `注：`).
  *
  * Only a word that announces what follows is removed — it introduces the
@@ -883,10 +920,14 @@ const LEAD_IN_LABEL = /^(?:证明|解|答|答复|说明|注)\s*[:：]\s*/u
  * @returns {string} the excerpt; '' when there is nothing to print.
  */
 function skeletonLineOf(statement) {
-  const flat = textOf(statement).replace(/\s+/gu, ' ').trim().replace(LEAD_IN_LABEL, '')
+  const flat = textOf(statement)
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(LEADING_EMPHASIS, '')
+    .replace(/^\s+/u, '')
+    .replace(LEAD_IN_LABEL, '')
   if (flat === '') return ''
-  const end = SENTENCE_END.exec(flat)
-  const sentence = end === null ? flat : flat.slice(0, end.index + end[0].length)
+  const sentence = firstSentenceOf(flat)
   const chars = [...sentence]
   if (chars.length <= SKELETON_LIMIT) return sentence.trim()
   const body = chars.slice(0, cutOutsideMath(chars, SKELETON_LIMIT - 1)).join('').trim()
@@ -899,16 +940,18 @@ function skeletonLineOf(statement) {
  * The row's one line is the book's own words, except for an English statement:
  * the boss's rule is 英文的给中文，反正点击能跳转回原文, so such a statement is
  * replaced by the guide card's Chinese conclusion. The test is the cheapest
- * evidence available — the first character is a Latin letter and the whole
- * statement holds no Han character — which is enough to tell an English sentence
- * from a Chinese one and never guesses on a formula that opens the statement.
+ * evidence available — after any leftover label punctuation ({@link
+ * LEADING_PUNCTUATION}, e.g. the `.` of `.** When…`) the first character is a
+ * Latin letter and the whole statement holds no Han character — which is enough
+ * to tell an English sentence from a Chinese one and never guesses on a formula
+ * that opens the statement.
  * @param {unknown} statement - the source record's `statement`.
  * @returns {boolean} true when the statement reads as English.
  */
 function looksEnglish(statement) {
-  const flat = trimOf(statement)
+  const flat = trimOf(statement).replace(LEADING_PUNCTUATION, '')
   if (flat === '') return false
-  if (!/[A-Za-z]/u.test([...flat][0])) return false
+  if (!/^[A-Za-z]/u.test(flat)) return false
   return countOf(flat, HAN) === 0
 }
 
@@ -934,20 +977,21 @@ function conclusionRowOf(block) {
  * Append the labelled detail lines a guide card adds below the skeleton row.
  *
  * The card's `conclusion` is the row itself for an English entry (see
- * {@link conclusionRowOf}) and is not printed at all otherwise — the boss asked
- * for the book's own statement, not a second 白话 line — so only the other three
- * fields keep the labels §2.3 gives them. Each is its own paragraph. A guide
- * card hidden in the 精品 view never reaches this helper: its caller skips it.
+ * {@link conclusionRowOf}); when the row prints the statement instead, the
+ * conclusion follows here as its own labelled field, so a card's Chinese answer
+ * is never dropped. Each field is its own paragraph. A guide card hidden in the
+ * 精品 view never reaches this helper: its caller skips it.
  * @param {unknown} block - a stored block.
  * @param {string[]} lines - the body lines to append to.
+ * @param {boolean} printConclusion - true when the row did not use the conclusion.
  * @returns {void}
  */
-function pushGuideRows(block, lines) {
+function pushGuideRows(block, lines, printConclusion) {
   if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return
   const record = /** @type {Record<string, unknown>} */ (block)
   const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
   for (const [key, label] of FIELD_LABELS.get('guide-card') ?? []) {
-    if (key === 'conclusion') continue
+    if (key === 'conclusion' && printConclusion !== true) continue
     pushField(lines, label, fields[key])
   }
 }
@@ -1059,8 +1103,9 @@ function cardCallouts(card, context, view, output, hidden) {
  * and keeps the statement when the card wrote none. The boss's element list has
  * no separate slot for a `guide-card`, so its remaining fields
  * (条件/触发/最小对象, {@link pushGuideRows}) follow below the row inside the same
- * card, each its own paragraph; `结论` is never printed twice — it is the row or
- * it is absent. The row also owns `id="addr-<address>"`, which is what the
+ * card, each its own paragraph; `结论` is printed as a field when it did not
+ * become the row, so it is never printed twice. The row also owns
+ * `id="addr-<address>"`, which is what the
  * chapter's main-line index links to, and — with `actions` on — the
  * 按例子的证明 / 生成习题 buttons.
  *
@@ -1108,8 +1153,8 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
   const english = looksEnglish(entry.record?.statement)
   /** The row of an English entry: the first guide card's conclusion, or ''. */
   let conclusion = ''
-  /** The guide cards' remaining fields, below the row. */
-  const details = []
+  /** The guide cards whose fields follow the row. */
+  const guides = []
   const rest = []
   /** @type {Array<{ block: object, hidden: boolean }>} */
   const row = []
@@ -1132,15 +1177,20 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
       if (isHidden && view === 'polished') continue
       row.push({ block, hidden: isHidden })
       if (conclusion === '') conclusion = conclusionRowOf(block)
-      pushGuideRows(block, details)
+      guides.push(block)
       shows = true
     }
   }
   // The one row of a skeleton: the statement as the book wrote it, or — for an
   // English statement — the card's own Chinese sentence. The card's other fields
-  // follow as their own paragraphs, so the row never runs into them.
+  // follow as their own paragraphs, so the row never runs into them. When the
+  // row prints the statement, the card's `conclusion` joins those fields instead
+  // of being dropped: the reader still gets the guide's own answer.
+  const usedConclusion = english && conclusion !== ''
+  const details = []
+  for (const block of guides) pushGuideRows(block, details, !usedConclusion)
   const body = []
-  if (english && conclusion !== '') body.push(conclusion)
+  if (usedConclusion) body.push(conclusion)
   else if (statement !== '') body.push(statement)
   if (details.length > 0 && body.length > 0) body.push(PARAGRAPH_BREAK)
   body.push(...details)

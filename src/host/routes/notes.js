@@ -22,7 +22,7 @@ import { classifyIntent } from '../intent.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
 import { projectNoteDocument } from '../note-projection.js'
-import { cancelNoteTask, describeNoteCardErrors, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
+import { cancelNoteTask, describeNoteCardErrors, noteTaskFromLog, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -352,7 +352,14 @@ export function createNoteRoutes(context) {
         if (request.method === 'GET') {
           if (!allows(request, response, 'GET')) return
           const taskId = url.searchParams.get('task') ?? ''
-          const task = readNoteTask(taskId)
+          // A Host restart empties the in-memory registry and the finished-task
+          // TTL prunes it after 30 minutes; the support log is written once when
+          // a task ends and outlives both. Fall back to it (read-only, no write,
+          // no TTL change) so a tab that still follows the old id reads the
+          // real terminal state instead of `unknown-task`. A live task is still
+          // answered from memory, unchanged.
+          let task = readNoteTask(taskId)
+          if (task === null) task = noteTaskFromLog(taskId, await readNoteLog(config.dataDir, taskId))
           if (task === null) {
             fail(response, 404, 'unknown-task', '这个任务不存在或已过期（Host 可能重启过），请重试')
             return
@@ -513,6 +520,10 @@ export function createNoteRoutes(context) {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
             callouts,
             tocEntries: toc,
+            // 2026-12-13: the main-line index starts collapsed — one 「目录」 line
+            // the reader opens when wanted. Only a note page lists an explicit
+            // TOC, so an exercise page (artifacts.js) keeps its own heading TOC.
+            tocOpen: false,
             bridge: true,
           })
           const bytes = Buffer.from(html, 'utf8')
@@ -562,6 +573,9 @@ export function createNoteRoutes(context) {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
             callouts,
             tocEntries: toc,
+            // Same as the preview above: the note page's main-line index is a
+            // collapsed one-liner by default (2026-12-13).
+            tocOpen: false,
             bridge: true,
           })
           const bytes = Buffer.from(html, 'utf8')

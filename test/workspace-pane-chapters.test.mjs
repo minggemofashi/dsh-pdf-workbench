@@ -229,7 +229,9 @@ ok('the chat request names the pane\'s chapter and carries a nonce',
 // Boss 2026-12-11 10:2x: the `＋` menu's chat row opens the chat in the pane
 // whose menu was used, not in the other half.
 const startChatStart = splitText.indexOf('const startChat = useCallback(')
-const startChatEnd = splitText.indexOf('}, [chapter, key, props.bookId, props.code, props.title])', startChatStart)
+// The dep list is not the slice marker: it changes when the verb learns a new
+// callback, and a pinned copy turns the wiring checks below into empty strings.
+const startChatEnd = splitText.indexOf('\n      }, [', startChatStart)
 const startChatText = startChatStart < 0 || startChatEnd < 0
   ? ''
   : splitText.slice(startChatStart, startChatEnd)

@@ -16,7 +16,7 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { draftKey, isEmptyDrafts, readDrafts, writeDrafts } from '../src/client/features/chat/draft-store.js'
+import { attachmentDraftKey, draftKey, isEmptyDrafts, readDrafts, writeDrafts } from '../src/client/features/chat/draft-store.js'
 import { CHAT_DRAFT_STORAGE } from '../src/client/shared/storage-keys.js'
 
 let checks = 0
@@ -82,6 +82,37 @@ const reread = readDrafts('book-1', 'c01', store)
 ok('reading it back returns the same drafts', reread.qa === '第一问' && reread.exercise === '第一题'
   && Object.keys(reread).length === 2, reread)
 ok('an untouched chapter reads empty', isEmptyDrafts(readDrafts('book-1', 'c02', store)) === true)
+
+/* ------------------------------------------------------- attachments -- */
+
+ok('the attachment key is the slot plus .attachments',
+  attachmentDraftKey('qa') === 'qa.attachments' && attachmentDraftKey('') === '',
+  attachmentDraftKey('qa'))
+const attached = createStorage()
+const questionAttachment = { kind: 'question', id: 'q-1', label: '疑问 3', payload: { page: 12, address: 's-1.2' }, preview: '/crops/q-1.webp' }
+ok('attachments round-trip beside the slot text',
+  writeDrafts('book-1', 'c01', { qa: '为什么？', [attachmentDraftKey('qa')]: [questionAttachment] }, attached) === true)
+const attachedBack = readDrafts('book-1', 'c01', attached)
+ok('the attachment list survives with its generic shape',
+  Array.isArray(attachedBack[attachmentDraftKey('qa')])
+  && attachedBack[attachmentDraftKey('qa')][0].kind === 'question'
+  && attachedBack[attachmentDraftKey('qa')][0].payload.address === 's-1.2'
+  && attachedBack.qa === '为什么？', attachedBack)
+ok('an attachment list alone is not an empty draft',
+  isEmptyDrafts({ [attachmentDraftKey('qa')]: [questionAttachment] }) === false)
+const emptiedAttachments = createStorage()
+writeDrafts('book-1', 'c01', { [attachmentDraftKey('qa')]: [questionAttachment] }, emptiedAttachments)
+writeDrafts('book-1', 'c01', { [attachmentDraftKey('qa')]: [] }, emptiedAttachments)
+ok('clearing the last attachment writes an empty draft map',
+  emptiedAttachments.data.get('pdfdesk:chat:draft:book-1|c01') === '{}',
+  emptiedAttachments.data.get('pdfdesk:chat:draft:book-1|c01'))
+const brokenAttachments = createStorage({
+  'pdfdesk:chat:draft:book-1|c01': JSON.stringify({ [attachmentDraftKey('qa')]: 'not-a-list', qa: 'ok' }),
+})
+ok('a non-list attachment value is dropped, the text survives',
+  Object.keys(readDrafts('book-1', 'c01', brokenAttachments)).length === 1
+  && readDrafts('book-1', 'c01', brokenAttachments).qa === 'ok',
+  readDrafts('book-1', 'c01', brokenAttachments))
 
 /* ------------------------------------------------------- empty values -- */
 

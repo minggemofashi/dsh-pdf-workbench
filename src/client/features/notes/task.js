@@ -48,6 +48,12 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
       'no-text': 'noteErrorNoText',
       'missing-chapter': 'noteErrorMissing',
       timeout: 'noteErrorTimeout',
+      // The Host rebuilds an ended task from its support log, so this only
+      // survives for a run interrupted before it wrote one. The tab shows the
+      // saved notes and this line over them (see `view.js`); the generic copy
+      // carries the Host's sentence, which is the closest existing wording —
+      // a dedicated 「生成已中断」 key is still to be added to the locale.
+      'unknown-task': 'noteErrorInterrupted',
     }
 
     /** One in-flight or finished task per chapter, for the component's lifetime. */

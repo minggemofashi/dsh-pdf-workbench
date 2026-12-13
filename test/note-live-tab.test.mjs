@@ -443,7 +443,7 @@ ok('the stage renders every Host status',
     .every(key => stageText.includes(`format('${key}')`)), true)
 ok('the stage shows elapsed time and the card count',
   stageText.includes("format('noteElapsed', { s: seconds })")
-  && stageText.includes("format('noteCards', { n: cards.length })"), true)
+  && stageText.includes("format('noteCards', { n: cardCount })"), true)
 ok('the stage shows the no-card progress zone for starting/waiting/running',
   stageText.includes('const showProgress') && stageText.includes('cards.length === 0')
   && ["'starting'", "'waiting'", "'running'"].every(state => stageText.includes(`status === ${state}`)),
@@ -494,6 +494,31 @@ ok('a poll that reports cancelled returns the tab to idle and forgets the dead j
   stageText.includes("noteTaskStatus(next) === 'cancelled'")
   && stageText.includes('forgetNoteTask(bookId, code)')
   && stageText.includes('clearNoteTask(bookId, code)'), true)
+ok('an unknown task keeps the record and shows the saved page under the interruption line', (() => {
+  const start = stageText.indexOf('} catch (reason) {')
+  const failed = stageText.indexOf('setPollFailure(noteTaskError(reason))', start)
+  if (start < 0 || failed < 0) return false
+  const block = stageText.slice(start, failed)
+  const code = block.indexOf("reason.code === 'unknown-task'")
+  const interrupted = block.indexOf('setInterrupted(noteTaskError(reason))')
+  const forget = block.indexOf('forgetNoteTask(bookId, code)')
+  const reset = block.indexOf('setTask(null)')
+  return code >= 0 && interrupted > code && forget > interrupted && reset > forget
+    && !block.includes('clearNoteTask(bookId, code)')
+})(), stageText.slice(stageText.indexOf('} catch (reason) {'), stageText.indexOf('setPollFailure(noteTaskError(reason))')))
+ok('a 404 switches the surface to the saved page without dropping the record or the result',
+  stageText.includes("const mode = interrupted === null ? noteStageMode(record) : 'saved'")
+  && stageText.includes('const [interrupted, setInterrupted] = useState(null)')
+  && stageText.includes('setInterrupted(null)'), true)
+ok('the interruption is rendered by the saved page\'s failure line',
+  (() => {
+    const start = stageText.indexOf('const failure =')
+    const end = stageText.indexOf('const showMeta', start)
+    return start >= 0 && end > start && stageText.slice(start, end).includes('interrupted')
+  })(), stageText.slice(stageText.indexOf('const failure ='), stageText.indexOf('const showMeta')))
+ok('a restored task shows its logged card count when it carries no preview cards',
+  stageText.includes('const cardCount = cards.length > 0 ? cards.length : summary.cards')
+  && stageText.includes('log.cards') && stageText.includes('stats.accepted'), true)
 ok('a not-running stop is treated as already over, not as a failure', (() => {
   const start = stageText.indexOf('const stopFailed')
   if (start < 0) return false

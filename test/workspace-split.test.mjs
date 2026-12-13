@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'node:fs'
 
-import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, placeTabActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
+import { DEFAULT_RATIO, RATIO_MAX, RATIO_MIN, blankTabActions, chatOpenActions, placeTabActions, readerBesideActions, reduceWorkspace } from '../src/client/features/workspace/layout.js'
 import { TabAddMenu, showableIndex } from '../src/client/features/workspace/tabs.js'
 import {
   PaneAddMenu,
@@ -30,7 +30,7 @@ import {
   productPdfs,
   ratioFromDrag,
 } from '../src/client/features/workspace/split.js'
-import { closeDocumentTabActions, documentOpenActions } from '../src/client/features/workspace/layout.js'
+import { closeDocumentTabActions, documentOpenActions, emptyPaneActions } from '../src/client/features/workspace/layout.js'
 import { counterpartHtmlTab } from '../src/client/features/workspace/address-bridge.js'
 import { sideMenuProviderOf, sideMenuProviders } from '../src/client/shared/side-panel.js'
 
@@ -430,6 +430,86 @@ ok('a deleted html product loses its tab in either pane',
 ok('deleting an html product leaves the other product tab alone',
   afterHtmlDelete.panes[1].tabs.some(tab => tab.kind === 'note' && tab.name === 'a 笔记.pdf'), afterHtmlDelete.panes)
 
+/* ---------------------------- the reading page beside a product (A) -- */
+// 2026-12-13: opening a product from the book drawer placed it in one half but
+// left the other half on whatever tab the record held, so the page being read
+// could be missing from the screen. The chapter PDF is lit there first.
+const notebookTab = { kind: 'notebook' }
+const focusRightNotebook = {
+  layout: 'split',
+  ratio: 0.5,
+  focus: 1,
+  panes: [{ tabs: [readerTab, notebookTab], active: 1 }, { tabs: [], active: 0 }],
+}
+const besideRight = readerBesideActions(focusRightNotebook, KEY)
+ok('a split chapter asks for the reading page in the other pane',
+  besideRight.length === 1 && besideRight[0].type === 'openTab'
+  && besideRight[0].pane === 0 && besideRight[0].tab.kind === 'reader', besideRight)
+ok('a half already showing the chapter PDF is not asked for again',
+  readerBesideActions(splitRecord([readerTab], [], 1), KEY).length === 0,
+  readerBesideActions(splitRecord([readerTab], [], 1), KEY))
+ok('the single column and a missing record keep their old open path',
+  readerBesideActions(singleChapter, KEY).length === 0
+  && readerBesideActions(null, KEY).length === 0
+  && readerBesideActions(splitLeft, '').length === 0, true)
+const besideAndProduct = applyActions(focusRightNotebook, [
+  ...readerBesideActions(focusRightNotebook, KEY),
+  ...documentOpenActions(focusRightNotebook, KEY, noteTab),
+])
+ok('the product and the lit chapter PDF end up side by side',
+  besideAndProduct.focus === 1
+  && besideAndProduct.panes[0].tabs[besideAndProduct.panes[0].active].kind === 'reader'
+  && besideAndProduct.panes[1].tabs.some(tab => tab.kind === 'note'), besideAndProduct)
+ok('the reading page is never duplicated across the panes',
+  besideAndProduct.panes.reduce((count, pane) => count + pane.tabs.filter(tab => tab.kind === 'reader').length, 0) === 1,
+  besideAndProduct.panes)
+const artifactsPanelText = source('features/artifacts/panel.js')
+const openVerbAt = artifactsPanelText.indexOf('const openArtifact = useCallback(')
+const openVerbText = openVerbAt < 0 ? '' : artifactsPanelText.slice(openVerbAt)
+const firstBeside = openVerbText.indexOf('readerBesideActions(')
+const firstPlacement = openVerbText.indexOf('documentOpenActions(')
+ok('the open verb lights the other half before the product is placed',
+  firstBeside >= 0 && firstPlacement > firstBeside
+  && (openVerbText.match(/readerBesideActions\(/gu) ?? []).length === 2, openVerbText.slice(0, 300))
+
+/* ------------------------------- an emptied pane falls back (B) -- */
+// 2026-12-13: closing a pane's last tab left `tabs: []`, and the split drew
+// nothing but the bare `＋` hint there. The chapter PDF is the fallback: the
+// store keeps one copy, so the action lights it where it already is (taking the
+// focus back to that half) or appends it when the pane held the only one.
+const closedRight = splitRecord([readerTab], [noteTab], 1)
+const closeRightActions = [{ type: 'closeTab', chapter: KEY, pane: 1, index: 0 }]
+const emptiedRight = applyActions(closedRight, closeRightActions)
+const rightFallback = emptyPaneActions(emptiedRight, KEY, 1)
+ok('a pane that lost its last tab asks for the chapter PDF back',
+  rightFallback.length === 1 && rightFallback[0].type === 'openTab'
+  && rightFallback[0].pane === 1 && rightFallback[0].tab.kind === 'reader', rightFallback)
+const restoredRight = applyActions(emptiedRight, rightFallback)
+ok('the reading page takes the focus instead of the empty half',
+  restoredRight.focus === 0 && restoredRight.panes[0].tabs[restoredRight.panes[0].active].kind === 'reader',
+  restoredRight)
+ok('a focused half never stays an empty `＋` hint',
+  restoredRight.panes[restoredRight.focus].tabs.length > 0, restoredRight.panes)
+const noReaderChapter = splitRecord([], [noteTab], 1)
+const emptiedNoReader = applyActions(noReaderChapter, closeRightActions)
+const appendedReader = applyActions(emptiedNoReader, emptyPaneActions(emptiedNoReader, KEY, 1))
+ok('with no chapter PDF anywhere the emptied pane gets a fresh one',
+  appendedReader.panes[1].tabs.some(tab => tab.kind === 'reader') && appendedReader.focus === 1,
+  appendedReader.panes)
+ok('a pane that still has tabs is left alone',
+  emptyPaneActions(closedRight, KEY, 0).length === 0
+  && emptyPaneActions(splitRecord([], [], 0), KEY, 0).length === 1, true)
+ok('a missing record or a bad pane asks for nothing',
+  emptyPaneActions(null, KEY, 0).length === 0
+  && emptyPaneActions(closedRight, '', 0).length === 0
+  && emptyPaneActions({ panes: [] }, KEY, 1).length === 0, true)
+ok('the split falls back after a close instead of leaving the pane empty',
+  /const fillEmptyPane = useCallback\(index => \{/u.test(splitText)
+  && /emptyPaneActions\(after, key, index\)/u.test(splitText)
+  && /fillEmptyPane\(index\)/u.test(splitText), true)
+ok('deleting a product also falls back when it emptied its pane',
+  /emptyPaneActions\(chapterLayout\(getWorkspace\(\), key\), key, pane\)/u.test(artifactsPanelText), true)
+
 /* ----------------------------------------------------- the blank tab set -- */
 const singleRecord = (left, right, focus = 0) => ({
   layout: 'single',
@@ -539,7 +619,9 @@ ok('a pane strip offers the add button and no separate start-chat button',
   /md-pane-add-wrap/u.test(stripText) && !/chatStart/u.test(stripText)
   && !/h\(KitButton/u.test(stripText), stripText.slice(0, 300))
 const startChatAt = splitText.indexOf('const startChat = useCallback(')
-const startChatEnd = splitText.indexOf('}, [chapter, key, props.bookId, props.code, props.title])', startChatAt)
+// The dep list is not the slice marker: it changes when the verb learns a new
+// callback, and a pinned copy used to turn six wiring checks into empty strings.
+const startChatEnd = splitText.indexOf('\n      }, [', startChatAt)
 const startChatSource = startChatAt < 0 || startChatEnd < 0
   ? ''
   : splitText.slice(startChatAt, startChatEnd)
@@ -572,7 +654,7 @@ ok('the 100% tab strip has no separate chat button (top bar only)',
 const viewText = source('features/notes/view.js')
 const bridgeText = source('features/workspace/address-bridge.js')
 const openAddressAt = splitText.indexOf('const openAddress = useCallback(')
-const openAddressEnd = splitText.indexOf('}, [key, props.bookId, props.code, props.title, props.chapters, openPdfAt, notice])', openAddressAt)
+const openAddressEnd = splitText.indexOf('\n      }, [', openAddressAt)
 const openAddressBody = openAddressAt < 0 || openAddressEnd < 0 ? '' : splitText.slice(openAddressAt, openAddressEnd)
 const attachHtmlStart = splitText.indexOf('const attachHtmlFrame = useCallback(')
 const attachHtmlEnd = splitText.indexOf('}, [])', attachHtmlStart)

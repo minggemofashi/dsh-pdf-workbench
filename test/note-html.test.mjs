@@ -247,10 +247,10 @@ async function noteHtml(harness, input = {}) {
       bytes: full.bytes.length,
     })
   // 2026-12-13: a Chinese entry prints its statement as the skeleton row and the
-  // guide card's 条件/触发/最小对象 below it. The card's `conclusion` used to be
-  // the 白话 row and is no longer printed beside a Chinese statement.
+  // guide card's 条件/结论/触发/最小对象 below it. The card's `conclusion` is a
+  // labelled field when it is not the row, so the guide's own answer is visible.
   ok('full renders the visible card',
-    full.text.includes('可见条件甲') && !full.text.includes('可见结论乙'),
+    full.text.includes('可见条件甲') && full.text.includes('可见结论乙'),
     { condition: full.text.includes('可见条件甲'), conclusion: full.text.includes('可见结论乙') })
   ok('a typed card title keeps its printed type once',
     full.text.includes('<p class="pdfdesk-co-title">定理 1.1') && !full.text.includes('定理：定理 1.1'),
@@ -279,8 +279,12 @@ async function noteHtml(harness, input = {}) {
       const head = [...statement].slice(0, 12).join('')
       return head !== '' && full.text.includes(head)
     })(), storedSource.theorems[0]?.statement?.slice(0, 60))
-  ok('the page opens with the main-line index, shown',
-    full.text.indexOf('<details class="pdfdesk-toc" open>') > 0, full.text.indexOf('<details class="pdfdesk-toc"'))
+  // 2026-12-13: the main line was too much page, so the index opens collapsed —
+  // the page still starts with it, the list shows once the reader unfolds it.
+  ok('the page opens with the main-line index, collapsed',
+    full.text.indexOf('<details class="pdfdesk-toc">') > 0
+    && !full.text.includes('<details class="pdfdesk-toc" open>'),
+    full.text.indexOf('<details class="pdfdesk-toc"'))
   ok('no page id repeats',
     (() => {
       const ids = [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1])

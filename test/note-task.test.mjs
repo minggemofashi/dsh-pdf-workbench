@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
+import { writeNoteLog } from '../src/host/note-log.js'
 import { cancelNoteTask, noteTaskPrompt } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
@@ -741,6 +742,24 @@ async function readChapterNotebook(harness, code) {
     && harness.state.summaryArchived.length === 1
     && harness.state.summaryCreated[0].meta.isSeeded === false, harness.state.summaryCreated)
 
+  // The registry stays authoritative while it still holds the task: a log
+  // rewritten on disk must not replace a status the process already knows.
+  await writeNoteLog(dataDir, started.json.taskId, {
+    format: 1,
+    taskId: started.json.taskId,
+    kind: 'generate',
+    book: 'book1',
+    code: 'c01',
+    state: 'failed',
+    startedAt: 1,
+    endedAt: 2,
+    error: { code: 'bad-cards', message: 'disk' },
+  })
+  const stillMemory = await getTask(harness, started.json.taskId)
+  ok('a task still in memory keeps its in-memory status over a disk log',
+    stillMemory.statusCode === 200 && stillMemory.json.task.state === 'done'
+    && Array.isArray(stillMemory.json.task.cards), stillMemory.json.task)
+
   const again = await startTask(harness, 'book1', 'c01')
   ok('a chapter whose task finished starts a new task',
     again.statusCode === 202 && again.json.taskId !== started.json.taskId, again.json)
@@ -749,6 +768,138 @@ async function readChapterNotebook(harness, code) {
   ok('a rerun fills missing classes without duplicating the first block',
     rerun.cards.length === 2
     && rerun.cards.find(card => card.address === 's-1.1').blocks.length === 2, rerun.cards)
+}
+
+/* ----------------------------- status read-back after a Host restart -- */
+{
+  // A restart empties the in-memory registry, but `note-log.js` keeps every
+  // ended task's support log. GET must rebuild the public terminal shape from
+  // that log (200) instead of answering `unknown-task`; only a task with no log
+  // anywhere is the 404. No fixture id above is ever registered in memory.
+  const harness = makeHarness()
+  const logDir = join(dataDir, 'note-tasks')
+  await mkdir(logDir, { recursive: true })
+  const BASE_LOG = {
+    format: 1,
+    kind: 'generate',
+    book: 'book1',
+    code: 'c01',
+    sessionId: 'session-recovered',
+    model: { provider: 'fake', model: 'fake-model' },
+    prefix: { provider: 'text', scan: false, quality: 'ok' },
+    section: { kind: 'chapter-text', chars: 123 },
+    usage: { input: 10, output: 20, total: 30 },
+    prompt: 'prompt',
+    output: 'output',
+    promptTruncated: false,
+    outputTruncated: false,
+    truncated: false,
+    archived: true,
+    error: null,
+    warnings: [],
+    cards: { parsed: 2, accepted: 2, blocksWritten: 3 },
+    summary: '一段总结',
+    startedAt: 1000,
+    endedAt: 2000,
+  }
+
+  const doneId = 'note-recover-done'
+  await writeNoteLog(dataDir, doneId, { ...BASE_LOG, taskId: doneId, state: 'done' })
+  const done = await getTask(harness, doneId)
+  ok('a task missing from memory but present on disk answers 200 from its log',
+    done.statusCode === 200 && done.json.ok === true, done.json)
+  ok('the rebuilt done task has the public terminal shape',
+    done.json.task.id === doneId && done.json.task.kind === 'generate'
+    && done.json.task.book === 'book1' && done.json.task.code === 'c01'
+    && done.json.task.state === 'done'
+    && done.json.task.startedAt === 1000 && done.json.task.endedAt === 2000
+    && done.json.task.error === undefined
+    && done.json.task.usage.total === 30, done.json.task)
+  ok('the log\'s card-count summary is never exposed as the public cards array',
+    done.json.task.cards === undefined && done.json.task.progress === undefined
+    && done.json.task.warnings === undefined && done.json.task.truncated === undefined, done.json.task)
+  const doneLog = await getTask(harness, doneId, true)
+  ok('the rebuilt task still attaches its support log and usage summary',
+    doneLog.statusCode === 200 && doneLog.json.log !== null
+    && doneLog.json.log.taskId === doneId && doneLog.json.log.summary === '一段总结', doneLog.json.log)
+
+  const failedId = 'note-recover-failed'
+  await writeNoteLog(dataDir, failedId, {
+    ...BASE_LOG,
+    taskId: failedId,
+    state: 'failed',
+    error: { code: 'bad-cards', message: '模型写了别的地址' },
+    warnings: [{ line: 3, address: 'thm-x', code: 'unknown-address' }],
+    truncated: true,
+  })
+  const failed = await getTask(harness, failedId)
+  ok('a rebuilt failed task keeps its error, warnings and truncation flag',
+    failed.statusCode === 200 && failed.json.task.state === 'failed'
+    && failed.json.task.error.code === 'bad-cards'
+    && failed.json.task.error.message === '模型写了别的地址'
+    && failed.json.task.warnings.length === 1
+    && failed.json.task.warnings[0].address === 'thm-x'
+    && failed.json.task.truncated === true, failed.json.task)
+
+  const sectionId = 'note-recover-section'
+  await writeNoteLog(dataDir, sectionId, {
+    ...BASE_LOG,
+    taskId: sectionId,
+    state: 'done',
+    scope: 'section',
+    target: { id: 's-1.2', number: '1.2', title: '映射', page: 2, pageEnd: 3 },
+  })
+  const section = await getTask(harness, sectionId)
+  ok('a rebuilt section task rebuilds the public target, not the log text stats',
+    section.statusCode === 200 && section.json.task.scope === 'section'
+    && section.json.task.section.id === 's-1.2'
+    && section.json.task.section.number === '1.2'
+    && section.json.task.section.title === '映射'
+    && section.json.task.section.page === 2
+    && section.json.task.section.pageEnd === 3
+    && section.json.task.section.kind === undefined, section.json.task)
+
+  const absorbId = 'note-recover-absorb'
+  await writeNoteLog(dataDir, absorbId, {
+    ...BASE_LOG,
+    taskId: absorbId,
+    kind: 'absorb',
+    state: 'done',
+    address: 'qa-1',
+    card: { address: 'qa-1', blocks: 2 },
+  })
+  const absorb = await getTask(harness, absorbId)
+  ok('a rebuilt absorb task keeps its kind and still carries no preview cards',
+    absorb.statusCode === 200 && absorb.json.task.kind === 'absorb'
+    && absorb.json.task.cards === undefined, absorb.json.task)
+
+  const cancelledId = 'note-recover-cancelled'
+  await writeNoteLog(dataDir, cancelledId, {
+    ...BASE_LOG,
+    taskId: cancelledId,
+    state: 'cancelled',
+    usage: null,
+  })
+  const cancelled = await getTask(harness, cancelledId)
+  ok('a rebuilt cancelled task carries no error',
+    cancelled.statusCode === 200 && cancelled.json.task.state === 'cancelled'
+    && cancelled.json.task.error === undefined && cancelled.json.task.usage === undefined,
+    cancelled.json.task)
+
+  const runningId = 'note-recover-running'
+  await writeNoteLog(dataDir, runningId, { ...BASE_LOG, taskId: runningId, state: 'running' })
+  const running = await getTask(harness, runningId)
+  ok('a log with a non-terminal state is not answered as a task',
+    running.statusCode === 404 && running.json.error.code === 'unknown-task', running.json)
+
+  await writeFile(join(logDir, 'note-recover-corrupt.json'), '{ not json', 'utf8')
+  const corrupt = await getTask(harness, 'note-recover-corrupt')
+  ok('a damaged log is still a 404 unknown-task',
+    corrupt.statusCode === 404 && corrupt.json.error.code === 'unknown-task', corrupt.json)
+
+  const unsafe = await call(harness, harness.noteRoute, 'GET', '/pdfdesk/note-task?task=..%2F..%2Fetc%2Fpasswd')
+  ok('an id that is not a task id never reaches the disk',
+    unsafe.statusCode === 404 && unsafe.json.error.code === 'unknown-task', unsafe.json)
 }
 
 /* ------------------------------------------- usage summary failure -- */

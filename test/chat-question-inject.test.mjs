@@ -134,11 +134,11 @@ ok('a page-less mark still drops the page rows', injectText.includes('const wher
 /* ------------------------------------------ pane: listen, gate, write it -- */
 ok('the pane imports the event and the pure rules',
   /import \{ HTML_ACTION_EVENT, QUESTION_INJECT_EVENT \} from '\.\.\/\.\.\/shared\/events\.js'/u.test(paneText)
-  && /import \{ appendQuestionText, questionInboxTarget \} from '\.\/questions-inbox\.js'/u.test(paneText))
+  && /import \{[\s\S]{0,120}appendQuestionText,[\s\S]{0,120}questionInboxTarget,[\s\S]{0,40}\} from '\.\/questions-inbox\.js'/u.test(paneText))
 ok('the pane registers one listener and removes it on unmount',
   /window\.addEventListener\(QUESTION_INJECT_EVENT, onQuestionInject\)\s*\n\s*return \(\) => window\.removeEventListener\(QUESTION_INJECT_EVENT, onQuestionInject\)/u.test(paneText))
 ok('the listener is registered once and reads the live values through a ref',
-  /const questionInboxRef = useRef\(\{ chapter: chatChapter, slot: activeSlot, draft: '', writeDraft \}\)/u.test(paneText)
+  /const questionInboxRef = useRef\(\{ chapter: chatChapter, slot: activeSlot, draft: '', drafts: EMPTY_SLOT_VALUES, writeDraft \}\)/u.test(paneText)
   && /questionInboxRef\.current = \{/u.test(paneText)
   && /window\.addEventListener\(QUESTION_INJECT_EVENT, onQuestionInject\)[\s\S]{0,160}\}, \[\]\)/u.test(paneText))
 const inboxAt = paneText.indexOf('const onQuestionInject = event => {')
@@ -149,8 +149,11 @@ ok('the handler asks the pure rule before it writes',
   && inboxBlock.indexOf('questionInboxTarget({') < inboxBlock.indexOf('appendQuestionText('), inboxBlock.slice(0, 400))
 ok('the handler appends through the existing draft writer',
   inboxBlock.includes('live.writeDraft(live.slot, appendQuestionText(live.draft, text))'))
+const appendAt = inboxBlock.indexOf("const text = typeof detail.text")
 ok('the handler flags the announcement as handled after the write',
-  inboxBlock.indexOf('appendQuestionText(') < inboxBlock.indexOf('detail.handled = true'))
+  appendAt >= 0
+  && inboxBlock.indexOf('appendQuestionText(', appendAt) > appendAt
+  && inboxBlock.indexOf('detail.handled = true', appendAt) > inboxBlock.indexOf('appendQuestionText(', appendAt))
 ok('the handler changes no slot, sends nothing and opens nothing',
   !/\bsetSlot\(|beginPrefill|sendDraft|createChatSession|setChatChapter\(|setSessionPanelOpen/u.test(inboxBlock), inboxBlock.slice(0, 400))
 ok('a blank announcement is dropped before the gate', inboxBlock.includes("const text = typeof detail.text === 'string' ? detail.text.trim() : ''")

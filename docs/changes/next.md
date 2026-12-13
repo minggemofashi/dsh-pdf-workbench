@@ -4105,6 +4105,83 @@
 - 回退：单 commit `git revert`（纯 `tools/` Python，无 `client.js`）。
 - **CHANGELOG 草稿**：双语对照的译文页排版松了一档：行距不再被压到贴着字，标题会加粗并按章节层级放大，读起来能一眼看出结构；页数仍与原文一一对应。
 
+## T-20261213-43 · 疑问框右键「加入聊天」：输入框附件气泡
+
+- 用户可感知：在 PDF 上右键一个疑问框，出现两项「加入聊天 / 删除」；点「加入聊天」后输入框上方多一枚可删除的小气泡「疑问 3」，**输入框正文一个字都不变**；发送后气泡清空，我的消息上方出现一条可展开的「引用：疑问 3」，点地址能跳回那一页。画框**不再自动往草稿里塞话**。
+- 入口：`src/client/features/questions/questions.js`（右键菜单两项，复用 `FallbackMenu`；`label: format('questionAddToChat')`）、`questions/inject.js`（`addQuestionToChat` 组 `{kind,id,label,payload,preview}`）、新增 `chat/attachment-model.js`（形状/去重/`promptWithAttachments`/`stripAttachmentContext`/`parseAttachmentContext`）、新增 `chat/attachments.js`（`ComposerAttachments` 一行气泡 + `‹ ›` + 点开只读详情；`MessageAttachmentQuote` 引用行）、`chat/draft-store.js`（气泡跟草稿同存 `<slot>.attachments`）、`chat/pane.js`（读/发/引用行/打开地址）、`reader/side.js` + `reader/reader.js`（删自动注入、接 `onAsk`）。
+- 原因：用户 2026-12-13「疑问框右键出菜单：填入聊天框 / 删除」，随后定「**本质是发地址**」——气泡只带 `page + address`，内容让模型自己取；再定「具体内容藏起来，只露气泡」。
+- 契约：locale **+2 键**（`questionAddToChat`、`noteErrorInterrupted`，zh/en 各 1488，已 `--write`）；无新路由/端点/存储；`pdfdesk:question-inject` 事件沿用，新增 `mode:'attachment'` 分支；`clientEndpoints` 不变。
+- 验证（exit 0）：`node --check` 9 文件；T1/T2 0/0；`attachments` **42**（新）、`chat-question-inject` 47、`chat-pane` 311、`chat-draft` 36、`client-modules` 9、全套 **144/144**；`client.js` 重建 2,293.5 KB。
+- 风险 / 未覆盖：只有气泡、没有文字时发不出去（沿用 `sendDraft` 的 `text === ''` 早退）；引用行跳转只覆盖 question，`quote` / `artifact` 的打开分支未做；`inject.js` 的旧 `injectQuestionLine` 已无调用但测试还 pin 着（待清）；未真机。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：疑问框右键可以直接「加入聊天」——输入框上方会出现一枚小气泡，具体页码与地址藏在里面，你打自己的字就行；发出去后消息上方有一条可展开的引用，点一下能跳回那一页。画框不再自动往输入框塞东西。
+
+## T-20261213-44 · 答疑契约第二轮：反「过度扩展」
+
+- 用户可感知：答疑回答不再顺手把相邻结论、整章工具一起讲；结论必须落到具体式子/某一步/某个条件，不许停在「本质上是…」；整段仍 ≤500 字、≤3 段。
+- 入口：`src/client/shared/locale.js` **只改值**——`qaContract` zh（1415）/ en（2905）：撤掉上一版的「三句话硬框」，改为「按问题自适应 + 硬上限 500 字/3 段」；新增「最要防过度扩展」三条硬规则；八型各压一句并补「过扩：…」；正反例换成「过度扩展 vs 只讲这一点」；围栏段逐字未动。正文 799 字（zh）。
+- 原因：实测最近 20 条答疑**字数中位 716、18/20 超 500 字、13/20 超 3 段**，而模板腔≈0、70% 首句是结论——**契约的「短」没有约束力，真问题是过度扩展**（用户原话：「没答到痛处」「太泛」「过度扩展了很多东西」）。
+- 契约：locale 键零增删（1486/1486 时改的，后由 T-43 加到 1488）；围栏形状/address/fields 逐字不变；arch 零 diff。
+- 验证（exit 0）：`chat-card` 261、`chat-pane` 311、`chat-guard` 32、`client-modules` 9、全套 144/144。
+- 风险 / 未覆盖：契约是 prompt，能否压住 716 字的老习惯只能实跑验证；最可能的失败是模型把「过扩：…」当装饰。
+- 回退：单 commit `git revert`（纯 locale 值 + `client.js` 重建）。
+- **CHANGELOG 草稿**：答疑回答更克制了：只讲你问的那一点，结论落到具体式子或某一步，不再顺手把整章的工具都摆一遍。
+
+## T-20261213-45 · 已生成的笔记不再被报「任务已过期」
+
+- 用户可感知：笔记生成完、关掉标签页再回来，**看到的是「已生成」的结果**（用时/卡片数/使用总结），不再弹「这个任务不存在或已过期」并逼你重跑；只有真的中断（内存与磁盘都没有记录）才提示「生成已中断，需要重跑」。
+- 入口：`src/host/routes/notes.js:355-366`（GET 内存未命中时 `readNoteLog` 合成终态 200）、`src/host/note-task.js:1934-1993`（`TERMINAL_NOTE_STATES` + `noteTaskFromLog`）、`notes/task.js:56`（`unknown-task` → `noteErrorInterrupted`）、`notes/view.js`（404 记 interrupted、保留记录、saved 模式显示中断行；done 视图卡片数用日志补）。
+- 原因：任务表纯内存 + 30 分钟 TTL，而客户端每次挂载拿旧 taskId 重拉、404 被当失败；磁盘上 `note-tasks/<id>.json` 其实有终态。
+- 契约：无新路由/端点；`locale` +1 键（`noteErrorInterrupted`，已 `--write`）；合成 task 不含 `cards`/`progress`/`summary`（按需另读 `log=1`）。
+- 验证（exit 0）：`note-task` **143**、`routes-notes` 73、`note-live-tab` **124**、`note-view` 93、`note-task-client` **177**；真机只读 probe 用 11 个真实日志逐个 GET → **11/11 200**；全套 144/144。
+- 风险 / 未覆盖：恢复的 done 页没有 preview 卡片（卡片数在 `log=1` 后一拍出现）；store 里保留死 taskId 会多一次 404 GET；`absorb` 的 `cancelled` 仍按 running 轮询（既有边角）。
+- 回退：单 commit `git revert`（Host 改动重启生效；无 schema 迁移）。
+- **CHANGELOG 草稿**：笔记生成完再关页回来，看到的还是「已生成」，不会再说任务过期让你重跑；真断了才会提示重跑。
+
+## T-20261213-46 · 笔记里的裸 `**` 与空「例子」卡
+
+- 用户可感知：笔记正文不再出现字面的 `**`；英文书里以 `.` 开头的条目不再只剩一个句点，`Example` 这类卡会显示「这条在说什么」（中文结论），而不是只有标题。
+- 入口：`src/host/chapter-source.js`（`PARSER_VERSION` 2→3；新增 `stripLabelTail`，`matchLabel` 两条 body 出口都清洗）、`src/host/note-projection.js`（`LEADING_EMPHASIS`/`LEADING_PUNCTUATION`/`firstSentenceOf`；`looksEnglish` 先剥行首标点；`pushGuideRows` 增 `printConclusion`，`entryCallouts` 在结论没当行时补印）。
+- 原因：解析层只剥了开头的 `**`、闭合的留在 statement；`looksEnglish` 要求首字符是字母，`. ** When…` 被判非英文 → 丢弃中文结论；只剩 `.` 时首句截断取到空串。
+- 契约：`PARSER_VERSION` 3（旧 source 下次取用时重解析）；无路由/locale/schema 变化；arch 零 diff。
+- 验证（exit 0）：`chapter-source` **127**、`note-projection` **203**、`note-html` 67、`note-preview` 39；真实数据复跑 c07：裸星 8→**0**，`[!例子] Example · 第 2 页` 正文变成中文结论，`Theorem 13` 不再是 `.`；全套 144/144。
+- 风险 / 未覆盖：中文 statement 的 guide-card 现在会多一段 `**结论**`；以 `.`/`,` 开头的正文会被当标签残留剥掉（低风险）；未真机。
+- 回退：单 commit `git revert`（`PARSER_VERSION` 回 2 后旧 source 继续复用）。
+- **CHANGELOG 草稿**：笔记里的星号乱码没了；英文书的例子条目会显示一句中文结论，不再只剩标题或一个句点。
+
+## T-20261213-47 · 白纸真无限画布 + 居中视图
+
+- 用户可感知：画到原来「8 张 A4 之外」的地方，笔迹、文字、形状、贴图、橡皮都**当场可见**；缩放后仍对齐；新增「居中」按钮（不动缩放，只把内容移回视口中央）；拖到上限会停住，不会漂进纯虚空；指针在窗口外松开后不会「手一动画布就动」。
+- 入口：`src/client/features/blanks/blanks.js`（`BLANK_WORLD` 拆成 `BLANK_BASE` + `BLANK_PAN_LIMIT=40` + `blankWindow(view,size)`；世界层 `inset:0`、宽高与 `viewBox` 每帧由 `view` 反推；`centerOnContent()`；`panBounds`/`clampView`；`beginPan` 记 pointerId、`endPan` release + `lostpointercapture` 兜底）。
+- 原因：渲染写死 17×17 格、`viewBox` 就是它，根视口裁剪；数据侧其实到 ±1000 格。所谓「工具条失效」是产物落在裁剪区外，按钮其实响应了。
+- 契约：笔迹坐标/schema/`pointOf`/存储/导出全未动；无 locale 键（复用 `canvasCenterHint`）；arch 零 diff。
+- 验证（exit 0）：`blanks-window` **13**（新）、`client-modules` 9、`blank-export` 16、`blank-modal-fit` 7、`blank-sheet-file` 37、`workspace-split` 274；全套 144/144。
+- 风险 / 未覆盖：**未像素验证**；旧 `view` 在挂载时被 clamp（不立即回写）；上限跟随内容，内容在远处时回不到原点（居中按钮仍在）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：白纸现在是真的无限画布——画多远都看得见，缩放仍对齐；多了一个「居中」按钮，平移拖到头会停住，不会再漂进空白。
+
+## T-20261213-48 · 分栏里不再「找不到阅读页」
+
+- 用户可感知：分栏中打开产物时，另一栏会自动亮起本章的阅读页；关掉某栏最后一个标签页时，不会留下一片空白，而是回到阅读页。
+- 入口：`src/client/features/workspace/layout.js`（新增纯函数 `readerBesideActions` / `emptyPaneActions`）、`artifacts/panel.js`（PDF 与 HTML 两个分支在 `documentOpenActions` 前派发；关产物后补空栏）、`workspace/split.js`（`close` / `openNotebook` / `startChat` / `openBilingualInPane` / `openAddress` 等动作后保证焦点栏不空）。
+- 原因：打开产物只点亮自己那栏，从不点亮另一栏的 reader tab；空栏也没有回落规则（单栏有 `showableIndex` 兜底，分栏没有）。
+- 契约：只加动作序列，不动 reducer / locale / 路由 / 状态；单栏动作序列与旧版逐条一致；arch 零 diff。
+- 验证（exit 0）：`workspace-split` **274**（+14）、`workspace-chapters` 52、`html-tab` 59、`client-modules` 9、`hook-bindings` 33；全套 144/144。
+- 风险 / 未覆盖：焦点在左时产物仍落左栏（既有规则）；关掉某栏最后一个 reader tab 会被立刻补回（等于关不掉）；从 `app/**` 的其它入口清空栏位仍可能短暂留空。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：分栏里打开笔记或习题时，另一栏会自动回到阅读页；关掉最后一个标签也不会留下一片空白。
+
+## T-20261213-49 · HTML 版式第二轮：公式 1em、标题阶梯、卡片去框、索引折叠
+
+- 用户可感知：行内公式与正文同号（不再大一圈）、独立公式上下不再多一截空白；标题层级拉开（h2 22.5px/650、h3 18px/600、h4 15.75px/600，上间距大于下间距）；卡片去掉整圈虚线，只留标题行左侧 3px 色条与极浅底，靠间距分卡；**笔记页顶部主线索引默认折叠**，点一下才展开；打印仍带 1px 边框。
+- 入口：`src/host/html-render.js`（新增 `KATEX_OVERRIDE_CSS` 并**追加在 KaTeX 表末尾**——vendor 的 `.katex{1.21em}` 排在 `DOCUMENT_CSS` 之后且同特异性，所以原来那条 `1.06em` 是**死规则**，这才是「公式大小」没生效的真因；标题阶梯；三类卡片 `border:0/radius:0/透明底`；`tocOpen` 默认 false）、`src/host/routes/notes.js`（两个入口显式 `tocOpen:false`）。
+- 原因：用户 2026-12-13「公式大小与行距、卡片的框与底色、标题层级」三项最刺眼；公式要 1em；索引太占地方要折叠。
+- 契约：无路由/locale/存储变化；`tocOpen` 是渲染选项（additive）；`HTML_RENDERER_VERSION` 仍 10（旧习题页需重排才换新样式）。
+- 验证（exit 0）：`html-render` **290**、`note-html` 67、`artifact-html` 102、`artifact-scaffold` 28、`theme-scope` 10；探针确认覆盖规则在 vendor 之后；全套 144/144。
+- 风险 / 未覆盖：**未像素验证**；`\frac` 这类行内公式仍会撑高行盒（只是从 1.21em 降到 1.00em）；习题页目录本来就是折叠的（`buildToc` 无 `open`），「习题页保持展开」按字面未实现；h2 22.5px 高于设计系统 18–20px 档（因正文已是 15px）。
+- 回退：单 commit `git revert`（无 `client.js`）。
+- **CHANGELOG 草稿**：笔记与习题的公式改成跟正文一样大，独立公式上下不再多一截空白；标题层级拉开、上面留白更多；卡片去掉整圈虚线，只留标题行一条色条；笔记页顶部索引默认收起，点一下展开。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

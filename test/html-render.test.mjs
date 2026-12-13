@@ -657,10 +657,23 @@ try {
   ok('an explicit TOC nests a reference card under its section',
     noteToc.includes('<li><a href="#1-集合">§1 集合</a><ol class="pdfdesk-toc-list"><li><a href="#addr-thm-thm-1.1">定理 1.1</a></li></ol></li>'),
     noteToc)
-  // The explicit list is the note page's main line, so it is shown (`open`);
-  // the heading-built TOC of every other document stays collapsed.
-  ok('an explicit TOC keeps the fixed details/summary shell at the top, shown',
-    noteFragment.body.startsWith('<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
+  // 2026-12-13: the main-line index was a whole page, so it starts collapsed —
+  // the same one-line shell a plain document gets. `tocOpen: true` is the only
+  // way to show it, and the heading-built TOC of every other document is
+  // untouched by that flag.
+  ok('an explicit TOC keeps the fixed details/summary shell at the top, collapsed',
+    noteFragment.body.startsWith('<details class="pdfdesk-toc">\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
+  const openExplicitToc = await renderMarkdownFragment(noteSource, {
+    callouts: noteCallouts,
+    tocEntries: noteEntries,
+    tocOpen: true,
+  })
+  ok('tocOpen shows the explicit list without changing its shell',
+    openExplicitToc.body.startsWith('<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n')
+    && openExplicitToc.body.includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>'), openExplicitToc.body.slice(0, 300))
+  const openDefaultToc = await renderMarkdownFragment(noteSource, { callouts: noteCallouts, tocOpen: true })
+  ok('tocOpen never opens the heading-built TOC of a plain page',
+    openDefaultToc.body.startsWith('<details class="pdfdesk-toc">'), openDefaultToc.body.slice(0, 200))
   ok('an explicit TOC link to a rendered card survives the self-link pass',
     noteFragment.body.includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>'), noteFragment.body.slice(0, 500))
 
@@ -785,7 +798,7 @@ try {
     /(?:^|\n)html, body\s*\{[^}]*background:\s*var\(--note-bg\)/u.test(styleText)
     && /(?:^|\n)body\s*\{[^}]*color:\s*var\(--note-text\)/u.test(styleText)
     && /\.pdfdesk-doc a\s*\{[^}]*color:\s*var\(--note-link\)/u.test(styleText)
-    && /\.pdfdesk-doc h2\s*\{[^}]*border-bottom:\s*1px solid var\(--note-border\)/u.test(styleText)
+    && /\.pdfdesk-doc h2\s*\{[^}]*border-bottom:\s*1px solid color-mix\(in srgb, var\(--note-border\) 70%, transparent\)/u.test(styleText)
     && /\.pdfdesk-doc code\s*\{[^}]*background:\s*var\(--note-code-bg\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-toc\s*\{[^}]*background:\s*var\(--note-toc-bg\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-mark\s*\{[^}]*background:\s*var\(--note-highlight\)/u.test(styleText),
@@ -980,10 +993,10 @@ try {
     boxAnchored.body)
 
   // Box CSS is scoped to `.pdfdesk-doc` and reads the palette, so both themes
-  // work. The card body itself paints nothing: the type lives on the label row
-  // (a currentColor bar plus a wash), and the frame is one faint dashed line.
+  // work. A card paints nothing at all: no frame and no body wash — the type
+  // lives on the label row (a currentColor bar plus a light wash).
   ok('box CSS is scoped to the document and reads the palette variables',
-    /\.pdfdesk-doc \.pdfdesk-box \{[^}]*border: 1px dashed color-mix\(in srgb, var\(--note-text\) 13%, transparent\)/u.test(styleText)
+    /\.pdfdesk-doc \.pdfdesk-box \{[^}]*border: 0;/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-box \{[^}]*background: transparent/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*color: var\(--note-co-title\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*border-left: 3px solid var\(--note-co-edge\)/u.test(styleText)
@@ -997,6 +1010,22 @@ try {
   ok('the box rules add no hardcoded colour',
     boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
     boxRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
+
+  // 2026-12-13 · 卡片再降噪: a screen card draws no ring and no body wash — the type
+  // is the label/title row's 3px bar plus one light wash of it, and cards are
+  // separated by space alone. Paper is the one place that wants an edge back.
+  ok('a screen card draws no frame, only the title row bar and its light wash',
+    /\.pdfdesk-doc \.pdfdesk-co \{[^}]*border: 0;/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-ex \{[^}]*border: 0;/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co-title \{[^}]*border-left: 3px solid var\(--note-co-edge\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co-title \{[^}]*background: color-mix\(in srgb, currentColor 8%, var\(--note-co-bg\)\)/u.test(styleText)
+    && !/\.pdfdesk-doc \.pdfdesk-co \{[^}]*1px dashed/u.test(styleText),
+    /\.pdfdesk-doc \.pdfdesk-co \{[^}]*\}/u.exec(styleText)?.[0] ?? '')
+  ok('paper puts the 1px solid edge back on the frameless cards',
+    printBlock !== null
+    && (printBlock.body.match(/border: 1px solid color-mix\(in srgb, var\(--note-text\) 13%, transparent\)/gu) ?? []).length === 3
+    && /\.pdfdesk-doc \.pdfdesk-co--solution \{ border: 0; \}/u.test(printBlock.body),
+    printBlock === null ? 'no @media print block' : printBlock.body.slice(0, 600))
 
   // ---- 难度星标: the rating on the 题干 box's label row ---------------------
   // 用户 2026-12-13: 习题每题只要题干 + 难度星标（不要考点、不要预计时长），星标
@@ -1463,8 +1492,8 @@ try {
     /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{ width: 26px; padding: 0; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group \{ right: 44px; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: 212px; \}/u.test(styleText))
-  ok('a hidden block reads as hidden: dashed edge and a quiet body, live control',
-    /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden \{ border-left-style: dashed; \}/u.test(styleText)
+  ok('a hidden block reads as hidden: dashed title bar and a quiet body, live control',
+    /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > \.pdfdesk-co-title \{ border-left-style: dashed; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > :not\(\.pdfdesk-act\):not\(\.pdfdesk-act-group\) \{ opacity: \.55; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co\[data-pdfdesk-link\] \{ cursor: pointer; \}/u.test(styleText))
   const badPrune = await renderMarkdownFragment('> [!推导]- 甲\n> 一', {

@@ -815,10 +815,14 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const [record, setRecord] = useState(() => getNoteTask(bookId, code))
       const [task, setTask] = useState(null)
       const [pollFailure, setPollFailure] = useState(null)
+      // A 404 `unknown-task`: the Host has neither the task nor a support log,
+      // so the run was interrupted. Kept apart from `pollFailure` because the
+      // task-id reset clears that one when the dead job is dropped.
+      const [interrupted, setInterrupted] = useState(null)
       const [clock, setClock] = useState(0)
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
-      const [summary, setSummary] = useState({ text: '', state: 'idle' })
+      const [summary, setSummary] = useState({ text: '', state: 'idle', cards: 0 })
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
       const frame = useRef(null)
@@ -908,7 +912,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         })
       }, [bookId, code])
 
-      const mode = noteStageMode(record)
+      // The 404 path below keeps the record (the saved notes are the result),
+      // so only the surface switches: a run the Host no longer knows is shown
+      // as the saved page with an interruption line, never as a lost result.
+      const mode = interrupted === null ? noteStageMode(record) : 'saved'
       const taskId = record !== null && record !== undefined && typeof record.taskId === 'string' ? record.taskId : ''
       const status = noteStageStatus(record, task)
 
@@ -919,9 +926,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         generation.current += 1
         setTask(null)
         setPollFailure(null)
+        setInterrupted(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        setSummary({ text: '', state: 'idle' })
+        setSummary({ text: '', state: 'idle', cards: 0 })
       }, [taskId])
 
       // Poll the task the store handed over. Done and failed stop the loop; the
@@ -952,6 +960,17 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             if (delay > 0) timer = setTimeout(() => { void poll() }, delay)
           } catch (reason) {
             if (cancelled || !mounted.current) return
+            // A 404 means the Host tried its support log and found nothing:
+            // this run really was interrupted (a Host restart before it ended).
+            // Keep the store record — the saved notes are the durable result —
+            // drop only the adapter's dead job so the next start POSTs again,
+            // and put the saved page under the interruption line.
+            if (reason !== null && reason !== undefined && reason.code === 'unknown-task') {
+              setInterrupted(noteTaskError(reason))
+              forgetNoteTask(bookId, code)
+              setTask(null)
+              return
+            }
             setPollFailure(noteTaskError(reason))
           }
         }
@@ -1070,18 +1089,28 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
                 tries += 1
                 timer = setTimeout(read, NOTE_USAGE_RETRY_MS)
               } else {
-                setSummary({ text: '', state: 'empty' })
+                setSummary({ text: '', state: 'empty', cards: 0 })
               }
               return
             }
             const text = typeof log === 'object' && typeof log.summary === 'string' ? log.summary.trim() : ''
-            setSummary({ text, state: text === '' ? 'empty' : 'ready' })
+            // A restored task carries no preview cards (the log stores no card
+            // body), so its logged count stands in for the array length.
+            const stats = typeof log === 'object' && log.cards !== null && typeof log.cards === 'object'
+              ? log.cards
+              : null
+            const accepted = stats === null ? 0 : Number(stats.accepted)
+            const parsed = stats === null ? 0 : Number(stats.parsed)
+            const cards = Number.isFinite(accepted) && accepted > 0
+              ? Math.round(accepted)
+              : (Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0)
+            setSummary({ text, state: text === '' ? 'empty' : 'ready', cards })
           }, () => {
             if (cancelled || !mounted.current) return
-            setSummary({ text: '', state: 'failed' })
+            setSummary({ text: '', state: 'failed', cards: 0 })
           })
         }
-        setSummary({ text: '', state: 'loading' })
+        setSummary({ text: '', state: 'loading', cards: 0 })
         read()
         return () => {
           cancelled = true
@@ -1090,6 +1119,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       }, [taskId, status])
 
       const cards = task !== null && Array.isArray(task.cards) ? task.cards : []
+      // A live task knows its cards; a task restored from its log keeps only
+      // the logged count, which the summary read above puts here.
+      const cardCount = cards.length > 0 ? cards.length : summary.cards
       const seconds = noteTaskElapsed(task, Date.now())
       const taskFailure = pollFailure !== null
         ? pollFailure
@@ -1098,8 +1130,8 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         ? taskFailure
         : (record !== null && record !== undefined && record.error !== null && record.error !== undefined
           ? record.error
-          : null)
-      const showMeta = mode === 'task' && taskFailure === null && (seconds > 0 || cards.length > 0)
+          : interrupted)
+      const showMeta = mode === 'task' && taskFailure === null && (seconds > 0 || cardCount > 0)
       const progress = noteProgressOf(task)
       // No complete card exists yet: the tab would have an empty middle, which
       // is exactly what a 120-second generation must not look like. The zone
@@ -1208,6 +1240,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         forgetNoteTask(bookId, code)
         setTask(null)
         setPollFailure(null)
+        setInterrupted(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
         void startNoteTaskFor(bookId, code).catch(() => {})
@@ -1257,7 +1290,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
               showMeta
                 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '12px' } },
                   seconds > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteElapsed', { s: seconds })) : null,
-                  cards.length > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteCards', { n: cards.length })) : null
+                  cardCount > 0 ? h('span', { style: STAGE_META_STYLE }, format('noteCards', { n: cardCount })) : null
                 )
                 : null)
             : null,

@@ -38,6 +38,7 @@ import {
   chapterLayout,
   clampRatio,
   dispatchWorkspace,
+  emptyPaneActions,
   getWorkspace,
   layoutKey,
   layoutTabId,
@@ -1214,12 +1215,51 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         dispatchWorkspace({ type: 'moveTab', chapter: key, pane: index, from, to })
       }, [key])
 
+      /**
+       * The chapter PDF is the reading page an emptied pane falls back to
+       * (2026-12-13): the split used to leave only the `＋` hint there
+       * (`md-pane-empty`), while the PDF sat in the other half or one tab away.
+       * The store keeps one copy of the tab, so the action lights the existing
+       * one (focusing its pane) or appends it to the empty pane.
+       * @param {number} index - the pane that may have just lost its last tab.
+       * @returns {void}
+       */
+      const fillEmptyPane = useCallback(index => {
+        const after = chapterLayout(getWorkspace(), key)
+        for (const action of emptyPaneActions(after, key, index)) dispatchWorkspace(action)
+      }, [key])
+
+      /**
+       * After a grouped action list (a notebook switch, a chat, a bilingual
+       * move) the pane holding the focus must not be left on the bare `＋`
+       * hint: the content was moved to the other half, so the focus follows it
+       * instead of re-lighting a tab over the caller's choice. With both
+       * halves empty, the chapter PDF is opened in the focused one.
+       * @returns {void}
+       */
+      const settleFocus = useCallback(() => {
+        const after = chapterLayout(getWorkspace(), key)
+        const index = after.focus === 1 ? 1 : 0
+        const pane = after.panes[index]
+        if (pane === null || pane === undefined || typeof pane !== 'object') return
+        if (Array.isArray(pane.tabs) && pane.tabs.length > 0) return
+        const other = index === 1 ? 0 : 1
+        const otherPane = after.panes[other]
+        if (otherPane !== null && otherPane !== undefined && typeof otherPane === 'object'
+          && Array.isArray(otherPane.tabs) && otherPane.tabs.length > 0) {
+          dispatchWorkspace({ type: 'focusPane', chapter: key, pane: other })
+          return
+        }
+        for (const action of emptyPaneActions(after, key, index)) dispatchWorkspace(action)
+      }, [key])
+
       const close = useCallback((index, tabIndex) => {
         const pane = chapter.panes[index]
         const tab = pane === undefined ? undefined : pane.tabs[tabIndex]
         if (tab !== undefined) pages.current.delete(`${index}|${layoutTabId(tab)}`)
         dispatchWorkspace({ type: 'closeTab', chapter: key, pane: index, index: tabIndex })
-      }, [chapter, key])
+        fillEmptyPane(index)
+      }, [chapter, key, fillEmptyPane])
 
       const openInPane = useCallback((index, tab) => {
         setAddPane(-1)
@@ -1240,7 +1280,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       const openNotebook = useCallback(index => {
         setAddPane(-1)
         for (const action of notebookOpenActions(chapter, key, index)) dispatchWorkspace(action)
-      }, [chapter, key])
+        settleFocus()
+      }, [chapter, key, settleFocus])
       // P3 W2: another chapter's PDF opens as a `reader` tab that names its
       // owner chapter, in the pane whose `＋` menu was used.
       const openChapter = useCallback((index, item) => {
@@ -1268,12 +1309,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         for (const action of placeTabActions(chapter, key, { kind: 'chat', name: 'chat' }, index)) {
           dispatchWorkspace(action)
         }
-      }, [chapter, key, props.bookId, props.code, props.title])
+        settleFocus()
+      }, [chapter, key, props.bookId, props.code, props.title, settleFocus])
       // 双语对照 from a pane's translation menu: fill the other half and leave
       // the focus where the menu was.
       const openBilingualInPane = useCallback(index => {
         for (const action of bilingualPaneActions(chapter, key, index)) dispatchWorkspace(action)
-      }, [chapter, key])
+        settleFocus()
+      }, [chapter, key, settleFocus])
 
       /**
        * A bridged address, or an address-menu row, asked for its original PDF
@@ -1324,6 +1367,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           if (kind !== 'html') return false
           const other = fromPane === 1 ? 0 : 1
           for (const action of notebookOpenActions(liveChapter(), key, other)) dispatchWorkspace(action)
+          settleFocus()
           requestFrameFocus('note', props.bookId, props.code, address)
           return true
         }
@@ -1429,7 +1473,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         }
         notice(ADDRESS_LOCATING)
         void readChapterSource(props.bookId, props.code).then(afterSource).catch(() => fail('source read failed'))
-      }, [key, props.bookId, props.code, props.title, props.chapters, openPdfAt, notice])
+      }, [key, props.bookId, props.code, props.title, props.chapters, openPdfAt, notice, settleFocus])
 
       // Ask the Host once whether this chapter has a translation, so the `＋`
       // menu can offer the translated variant (or say it does not exist yet).
@@ -1531,6 +1575,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
               const source = chapter.panes[chapter.focus === 1 ? 1 : 0]
               const tab = source === undefined ? undefined : source.tabs[source.active]
               for (const action of placeTabActions(chapter, key, tab, pane)) dispatchWorkspace(action)
+              settleFocus()
             },
           })),
         h('div', {

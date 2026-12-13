@@ -20,7 +20,8 @@ import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { NoteTaskButton } from '../notes/panel.js'
 import { NoteViewButton } from '../notes/view.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
-import { AddressChip } from './address.js'
+import { addQuestionToChat } from '../questions/inject.js'
+import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
 import { DiagPanel, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
@@ -2852,6 +2853,19 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         seenQuestionRev,
       })
       const commitQuestions = (list, next, record = true) => { questionCommitting.commit(list, next, record) }
+      /**
+       * The P4 address of one chapter page, for a joined question's payload.
+       * The chapter source is already cached for the address chip; a cold
+       * chapter reads it once and a failure just leaves the address empty.
+       * @param {number} page - the chapter page.
+       * @returns {Promise<string>} the address, or ''.
+       */
+      const questionPageAddress = async page => {
+        const cached = readCachedChapterSource(reader.bookId, reader.code)
+        const source = cached !== null ? cached : await readChapterSource(reader.bookId, reader.code)
+        const row = source === null ? null : addressAtPage(source, page)
+        return row === null ? '' : row.id
+      }
       const createQuestion = rect => {
         // A produced PDF has its own pages; a mark made here would claim a
         // chapter page that the user never looked at.
@@ -2924,6 +2938,9 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           onCommit: (id, rect) => commitQuestionRect(id, rect),
           onDelete: id => deleteQuestion(id),
           onRename: (id, name) => renameQuestion(id, name),
+          onAsk: question => {
+            void questionPageAddress(question.page).then(address => addQuestionToChat(reader.bookId, reader.code, question, address))
+          },
         })
         : null
       // Both views let a mark start outside the page: a stage-sized layer takes

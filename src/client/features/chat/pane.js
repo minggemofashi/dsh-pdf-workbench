@@ -20,6 +20,7 @@ import { useChapterLayout } from '../workspace/tabs.js'
 import { chapterLayout, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey } from '../workspace/layout.js'
 import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX, isBridgeAddress } from '../workspace/address-bridge.js'
 import { addressIdOf } from '../reader/address.js'
+import { setChapterPage } from '../reader/state.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { ConceptAction } from '../concepts/concepts.js'
 import { OcrProgressLine } from '../ocr/progress.js'
@@ -40,8 +41,22 @@ import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shar
 import { createPortal } from 'react-dom'
 import { dropChatAct, peekChatAct, takeChatAct } from './act-queue.js'
 import { chatContextQuery, useChatContext } from './context.js'
-import { isEmptyDrafts, readDrafts, writeDrafts } from './draft-store.js'
-import { appendQuestionText, questionInboxTarget } from './questions-inbox.js'
+import { isEmptyDrafts, attachmentDraftKey, readDrafts, writeDrafts } from './draft-store.js'
+import {
+  addAttachment,
+  attachmentKey,
+  attachmentsOf,
+  parseAttachmentContext,
+  promptWithAttachments,
+  removeAttachment,
+  stripAttachmentContext,
+} from './attachment-model.js'
+import { ComposerAttachments, MessageAttachmentQuote } from './attachments.js'
+import {
+  QA_SLOT,
+  appendQuestionText,
+  questionInboxTarget,
+} from './questions-inbox.js'
 import { bookSessionGroups } from './session-groups.js'
 import { ChatSessionPanel } from './session-panel.js'
 import { ChatStatusBar, chatStatusData } from './status-bar.js'
@@ -238,11 +253,22 @@ import {
         // A tool-only assistant message has no text but still settles its live
         // row; record the turn/step before the empty-text early return.
         if (type === 'assistant/message') settled.add(`${data.turn ?? ''}|${data.step ?? ''}`)
-        const text = messageTextOf(event)
+        // The prompt carries the attachments' hidden address block; the reader
+        // sees only the words they typed. The parsed list is kept on the row
+        // for the expandable quote line. A row that is nothing but context is
+        // not a chat line at all.
+        const raw = messageTextOf(event)
+        const text = type === 'user/message' ? stripAttachmentContext(raw) : raw
         if (text === '') return
         const role = type === 'user/message' ? 'user' : 'assistant'
         const seq = typeof event.seq === 'number' || typeof event.seq === 'string' ? event.seq : messages.length
-        messages.push({ key: `msg:${seq}`, role, text, streaming: false })
+        messages.push({
+          key: `msg:${seq}`,
+          role,
+          text,
+          streaming: false,
+          attachments: role === 'user' ? parseAttachmentContext(raw) : [],
+        })
       }
 
       /** A `transient assistant/live-chunk` row accumulates into one streaming line. */
@@ -1161,6 +1187,17 @@ import {
       background: 'color-mix(in srgb, var(--pdf-text) 6%, transparent)',
       borderColor: 'transparent',
     }
+    // A sent message with quoted attachments is a narrow column: the quote
+    // line above, the reader's own bubble below. The column owns the old 78%
+    // cap so the quote cannot run wider than the bubble it belongs to.
+    const MESSAGE_ATTACHMENT_COLUMN_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-end',
+      gap: '4px',
+      maxWidth: '78%',
+      minWidth: 0,
+    }
     const MUTED_STYLE = { color: 'var(--pdf-text-sub)', fontSize: '12px' }
     // The chosen conversation's title in the switcher row: one line, cut with an
     // ellipsis before it can push the button out of a narrow pane.
@@ -1314,7 +1351,7 @@ import {
      * row), so the stopwatch survives the first chunk. `children` is only for
      * the fixed prefix placeholder, which needs the custom bubble body plus the
      * OCR progress line.
-     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, children?: any }} props - the row.
+     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, children?: any }} props - the row.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
@@ -1324,23 +1361,34 @@ import {
         ? Math.max(0, Math.floor(props.seconds))
         : 0
       const elapsed = format('chatGeneratingElapsed', { seconds })
+      const attachments = attachmentsOf(props.attachments)
+      const quote = user && attachments.length > 0
+        ? h(MessageAttachmentQuote, { attachments, onOpen: props.onOpenAttachment })
+        : null
+      const bubble = h('div', {
+        style: quote === null
+          ? (user ? BUBBLE_USER_STYLE : BUBBLE_STYLE)
+          : { ...(user ? BUBBLE_USER_STYLE : BUBBLE_STYLE), maxWidth: '100%' },
+      },
+        props.children === undefined
+          ? h(ChatMessageBody, {
+            text: props.text,
+            streaming: props.streaming,
+            katex: props.katex,
+            products: props.products,
+            onOpenFile: props.onOpenFile,
+            openLabel: props.openLabel,
+          })
+          : props.children,
+        streaming
+          ? h('span', { style: MUTED_STYLE },
+            `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
+          : null)
       return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
         h(ChatAvatar, { role: props.role, mode: props.mode }),
-        h('div', { style: user ? BUBBLE_USER_STYLE : BUBBLE_STYLE },
-          props.children === undefined
-            ? h(ChatMessageBody, {
-              text: props.text,
-              streaming: props.streaming,
-              katex: props.katex,
-              products: props.products,
-              onOpenFile: props.onOpenFile,
-              openLabel: props.openLabel,
-            })
-            : props.children,
-          streaming
-            ? h('span', { style: MUTED_STYLE },
-              `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
-            : null))
+        quote === null
+          ? bubble
+          : h('div', { style: MESSAGE_ATTACHMENT_COLUMN_STYLE }, quote, bubble))
     }
 
     /**
@@ -2609,6 +2657,11 @@ import {
       const sessionRow = rows.find(row => row.id === effectiveId) ?? null
       const target = targets.find(item => chatTargetKey(item) === targetKey) ?? targets[0]
       const draft = draftValues[activeSlot] ?? ''
+      // Attachments ride in the same chapter draft map under
+      // `<slot>.attachments`; they belong to the slot's unsent draft exactly
+      // like its text.
+      const attachmentSlotKey = attachmentDraftKey(activeSlot)
+      const attachments = attachmentsOf(draftValues[attachmentSlotKey])
       const scrollKey = `${chatKey}|${activeSlot}|${effectiveId}`
 
       // boss 2026-12-11 11:5x: the stopwatch belongs to the conversation it was
@@ -2691,31 +2744,52 @@ import {
           : previous))
       }, [chatKey, chatChapter.bookId, chatChapter.code])
 
-      // boss 2026-12-13: a 疑问 mark created in the PDF preview announces itself
-      // as one window event. The inbox listener is registered once, so the
-      // chapter, the slot and the draft it decides from are read through a ref:
-      // `writeDraft` closes over the render it was made in, and a stale copy
-      // would append the text to another chapter's or another slot's draft.
-      const questionInboxRef = useRef({ chapter: chatChapter, slot: activeSlot, draft: '', writeDraft })
+      // boss 2026-12-13: a 疑问 mark announces itself as one window event. The
+      // inbox listener is registered once, so the chapter, the slot and the
+      // draft it decides from are read through a ref: `writeDraft` closes over
+      // the render it was made in, and a stale copy would write into another
+      // chapter's or another slot's draft.
+      const questionInboxRef = useRef({ chapter: chatChapter, slot: activeSlot, draft: '', drafts: EMPTY_SLOT_VALUES, writeDraft })
       questionInboxRef.current = {
         chapter: chatChapter,
         slot: activeSlot,
         draft: draftValues[activeSlot] ?? '',
+        drafts: draftValues,
         writeDraft,
       }
 
-      // The question inbox: only the chapter's 答疑 slot takes a mark, and only
-      // into its unsent draft — no session is created, opened or switched, no
-      // chat is opened and nothing is sent. A mark with no chat listening is
-      // dropped: `handled` stays false and the announcer writes nothing.
+      // The question inbox: only the chapter's 答疑 draft takes a mark — no
+      // session is created, opened or switched, no chat is opened and nothing
+      // is sent. `attachment` puts the generic chip under `<slot>.attachments`
+      // (the composer paints it); `append` remains the older text form. A mark
+      // with no chat listening is dropped: `handled` stays false and the
+      // announcer writes the store itself.
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         const onQuestionInject = event => {
           const detail = event === null || typeof event !== 'object' ? null : event.detail
           if (detail === null || typeof detail !== 'object') return
+          const live = questionInboxRef.current
+          if (detail.mode === 'attachment') {
+            const incoming = attachmentsOf([detail.attachment])
+            if (incoming.length === 0) return
+            if (questionInboxTarget({
+              bookId: detail.bookId,
+              code: detail.code,
+              chapter: live.chapter,
+              // An explicit add always belongs to 答疑, even while the reader
+              // is looking at 习题; the badge shows when that slot is picked.
+              activeSlot: QA_SLOT,
+            }) !== 'append') return
+            const key = attachmentDraftKey(QA_SLOT)
+            const current = attachmentsOf(live.drafts[key])
+            const next = addAttachment(current, incoming[0])
+            if (next.length !== current.length) live.writeDraft(key, next)
+            detail.handled = true
+            return
+          }
           const text = typeof detail.text === 'string' ? detail.text.trim() : ''
           if (text === '') return
-          const live = questionInboxRef.current
           if (questionInboxTarget({
             bookId: detail.bookId,
             code: detail.code,
@@ -3071,6 +3145,22 @@ import {
       }, [wantsMath])
 
       /**
+       * Open one attachment's address: a question jumps the chapter PDF to its
+       * physical page. A future quote/artifact adds its own branch here; the
+       * composer and the quote row stay generic.
+       * @param {object} attachment - one `{ kind, id, label, payload }`.
+       * @returns {void}
+       */
+      const openAttachment = attachment => {
+        if (attachment === null || typeof attachment !== 'object') return
+        const payload = attachment.payload !== null && typeof attachment.payload === 'object' ? attachment.payload : {}
+        const page = Math.round(Number(payload.page))
+        if (attachment.kind === 'question' && Number.isFinite(page) && page > 0) {
+          setChapterPage(chatChapter.bookId, chatChapter.code, 'reader', page)
+        }
+      }
+
+      /**
        * Send the draft into the retained face; the event stream paints it.
        *
        * boss 2026-12-12 22:1x: a 答疑 draft is classified first. `exercise` is
@@ -3091,7 +3181,12 @@ import {
         const text = (typeof opts.text === 'string' ? opts.text : (draftValues[activeSlot] ?? '')).trim()
         if (text === '' || sendingRef.current === true) return
         if (session === null || session === undefined || typeof session.prompt !== 'function') return
-        const promptText = chatPromptText(text, target)
+        // The chips are visible only in the composer. Their addresses ride
+        // ahead of the prompt; `chatMessages` strips the block from the user
+        // row and keeps the parsed list for its quote line, so the bubble body
+        // still holds only the words the reader typed.
+        const attached = attachments
+        const promptText = promptWithAttachments(chatPromptText(text, target), attached)
         if (promptText === '') return
         // The latch is taken before the await: a second Enter must neither
         // classify twice nor slip a second prompt past the guard. The composer
@@ -3150,7 +3245,9 @@ import {
           setDrafts(previous => {
             const values = previous[writeKey] ?? EMPTY_SLOT_VALUES
             if ((values[writeSlot] ?? '').trim() !== text) return previous
-            const cleared = { ...values, [writeSlot]: '' }
+            // The sent badges are consumed with the text: a later turn starts
+            // with an empty composer, not with yesterday's questions.
+            const cleared = { ...values, [writeSlot]: '', [attachmentDraftKey(writeSlot)]: [] }
             // The send consumed the draft, so storage drops it with the state;
             // the same guard keeps text typed while it was in flight.
             writeDrafts(writeBookId, writeCode, cleared)
@@ -3596,6 +3693,8 @@ import {
                 products,
                 onOpenFile: openChatProduct,
                 openLabel: format('artifactOpen'),
+                attachments: message.attachments,
+                onOpenAttachment: openAttachment,
               }),
               exerciseRow,
               cardRow,
@@ -3756,8 +3855,17 @@ import {
               onClick: () => { void sendDraft() },
             }, format('chatSend'))
 
+      // The reusable attachment strip: one line of chips, expandable read-only
+      // detail, arrow affordances only on overflow. Removing one is a normal
+      // draft edit, written beside the text in the same chapter draft map.
+      const attachmentRow = h(ComposerAttachments, {
+        attachments,
+        onRemove: attachment => writeDraft(attachmentSlotKey, removeAttachment(attachments, attachmentKey(attachment))),
+      })
+
       const composer = h('div', { style: COMPOSER_STYLE },
         slotSwitch,
+        attachmentRow,
         h('textarea', {
           className: 'md-settings-input',
           value: draft,

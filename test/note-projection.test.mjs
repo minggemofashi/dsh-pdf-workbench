@@ -231,13 +231,13 @@ ok('a table card uses the guide callout', full.includes('> [!说明] 表 1 数�
 
 const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]-'))
 // 2026-12-13: 定理直接给原文就行了 — the skeleton is **one** line, the statement as
-// the book wrote it. A Chinese statement prints no 白话 row, and the guide
-// card's `conclusion` is then not printed at all (it was that row).
+// the book wrote it. A Chinese statement prints no 白话 row; the guide card's
+// `conclusion` then follows as a labelled field below the row.
 ok('the skeleton row is one line: the statement as the book wrote it',
   theoremCard.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 若 A 则 B。\n'), theoremCard)
 ok('a Chinese statement prints no 白话 row', !theoremCard.includes('白话'), theoremCard)
-ok('the guide card\'s conclusion is not printed beside a Chinese statement',
-  !theoremCard.includes('结论一') && !theoremCard.includes('**结论**'), theoremCard)
+ok('the guide card\'s conclusion follows a Chinese statement as a labelled field',
+  theoremCard.includes('> 若 A 则 B。\n>\n> **条件**：条件一\n>\n> **结论**：结论一'), theoremCard)
 ok('a guide card renders the condition first', theoremCard.indexOf('**条件**') < theoremCard.indexOf('**触发**'))
 ok('a guide card renders the trigger before the minimal object', theoremCard.indexOf('**触发**') < theoremCard.indexOf('**最小对象**'))
 ok('a guide card keeps its three labelled field values',
@@ -245,7 +245,7 @@ ok('a guide card keeps its three labelled field values',
 ok('the skeleton row and its fields are one blank quoted line apart',
   theoremCard.includes('若 A 则 B。\n>\n> **条件**：条件一'), theoremCard)
 ok('each labelled field is its own paragraph',
-  theoremCard.includes('**条件**：条件一\n>\n> **触发**：触发一'), theoremCard)
+  theoremCard.includes('**条件**：条件一\n>\n> **结论**：结论一\n>\n> **触发**：触发一'), theoremCard)
 ok('a derivation keeps its own line break', full.includes('> 推导过程\n> 第二行'))
 
 const qaCard = full.slice(at('> [!说明] 定义 2.2'), at('> [!说明] 表 1 数据'))
@@ -467,7 +467,8 @@ ok('a guide-card rides inside the skeleton row instead of its own card',
 const skeletonBlock = structure.slice(inStructure('> [!定理]'), inStructure('> [!推导]-'))
 ok('the skeleton carries the statement first, then the card fields, with no 白话 row',
   skeletonBlock.indexOf('若 $a>0$') < skeletonBlock.indexOf('**条件**')
-  && !skeletonBlock.includes('白话') && !skeletonBlock.includes('**结论**'), skeletonBlock)
+  && skeletonBlock.indexOf('**条件**') < skeletonBlock.indexOf('**结论**')
+  && !skeletonBlock.includes('白话'), skeletonBlock)
 ok('the skeleton row and its fields are one blank quoted line apart',
   skeletonBlock.includes('若 $a>0$ 则 $a+1>0$。\n>\n> **条件**：条件一'), skeletonBlock)
 
@@ -868,8 +869,8 @@ same('a fully pruned polished notebook has no TOC',
 {
   // 2026-12-13: 定理直接给原文就行了. The skeleton is one line — the statement as
   // the book wrote it — and a Chinese book prints no 白话 row, so the guide
-  // card's `conclusion` is not printed beside it (it *was* that row). It is used
-  // only when the statement is English, where it replaces the original text.
+  // card's `conclusion` is not the row (it *was* that row). It becomes the row
+  // only when the statement is English; otherwise it is a labelled field.
   const PLAIN_SOURCE = {
     sections: [{ id: 's-1', number: '1', title: '白话', page: 1, order: 0 }],
     theorems: [
@@ -892,11 +893,67 @@ same('a fully pruned polished notebook has no TOC',
     plainDocument.markdown.includes('> [!定理] 定理 1.1 有结论 · 第 1 页\n> 若 A 则 B。'), plainDocument.markdown)
   ok('the projection never writes a 白话 label',
     !plainDocument.markdown.includes('白话：'), plainDocument.markdown)
-  ok('a Chinese entry does not print the guide card\'s conclusion',
-    !plainDocument.markdown.includes('大白话结论') && !plainDocument.markdown.includes('丙丙'),
+  ok('a Chinese entry prints the guide card\'s conclusion as a field after the row',
+    plainDocument.markdown.includes('> 若 A 则 B。\n>\n> **结论**：大白话结论'),
     plainDocument.markdown)
-  ok('a conclusion is not printed as a labelled field either',
-    !plainDocument.markdown.includes('**结论**'), plainDocument.markdown)
+  ok('the conclusion is printed once, and not as the row',
+    plainDocument.markdown.split('大白话结论').length - 1 === 1
+    && !plainDocument.markdown.includes('> 大白话结论'), plainDocument.markdown)
+  ok('a long conclusion is not truncated into the field',
+    plainDocument.markdown.includes(`**结论**：${'丙'.repeat(150)}`), plainDocument.markdown)
+  const noConclusion = plainDocument.markdown.slice(
+    plainDocument.markdown.indexOf('> [!定理] 定理 1.2'),
+    plainDocument.markdown.indexOf('> [!定理] 定理 1.3'))
+  ok('a card without a conclusion gains no 结论 line',
+    noConclusion.includes('**条件**：只写条件') && !noConclusion.includes('**结论**'), noConclusion)
+
+  // A bare `**` or a lone `.` left over from a bold label (`**Example.** When…`)
+  // must not reach the row; an emphasis mark inside a formula stays.
+  const markedSource = {
+    ...PLAIN_SOURCE,
+    theorems: [
+      {
+        id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '裸星',
+        page: 1, statement: '** When $G$ is finite the module is induced.', proofId: '',
+      },
+      {
+        id: 'thm-thm-1.2', kind: 'thm', number: '1.2', title: '裸点',
+        page: 2, statement: '. If $a>0$, then $a+1>0$.', proofId: '',
+      },
+      {
+        id: 'thm-thm-1.3', kind: 'thm', number: '1.3', title: '式内星',
+        page: 3, statement: '若 $A^{**}$ 则 $B$。', proofId: '',
+      },
+    ],
+  }
+  const marked = projectNoteMarkdown({
+    cards: [
+      card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '裸星缺口' })]),
+      card('thm-thm-1.2', 'theorem', [block('guide-gap', { text: '裸点缺口' })]),
+      card('thm-thm-1.3', 'theorem', [block('guide-gap', { text: '式内星缺口' })]),
+    ],
+  }, markedSource, 'full')
+  ok('a bare emphasis mark at the statement head is not printed',
+    marked.includes('> When $G$ is finite the module is induced.') && !marked.includes('> ** When'), marked)
+  ok('a lone leading period is skipped instead of becoming the row',
+    marked.includes('> If $a>0$, then $a+1>0$.') && !marked.includes('\n> .\n'), marked)
+  ok('an emphasis mark inside the statement is kept',
+    marked.includes('$A^{**}$') && !marked.includes('若 $A$ 则'), marked)
+
+  const markedEnglish = projectNoteMarkdown({
+    cards: [card('thm-thm-1.1', 'theorem', [
+      block('guide-card', { fields: { conclusion: '有限群时它是单项的。' } }),
+    ])],
+  }, {
+    ...PLAIN_SOURCE,
+    theorems: [{
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '带点英文',
+      page: 1, statement: '.** When $G$ is finite, $V$ is monomial.', proofId: '',
+    }],
+  }, 'full')
+  ok('a leading label mark does not stop an English statement from using its conclusion',
+    markedEnglish.includes('有限群时它是单项的。') && !markedEnglish.includes('When $G$ is finite'),
+    markedEnglish)
 
   // The statement row is the book's own words: only a lead-in label goes, never a
   // symbol or a condition.

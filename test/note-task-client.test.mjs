@@ -117,6 +117,9 @@ ok('no-ocr maps to its own copy', noteTaskError({ code: 'no-ocr' }).key === 'not
 ok('no-text maps to its own copy', noteTaskError({ code: 'no-text' }).key === 'noteErrorNoText')
 ok('missing-chapter maps to its own copy', noteTaskError({ code: 'missing-chapter' }).key === 'noteErrorMissing')
 ok('timeout maps to its own copy', noteTaskError({ code: 'timeout' }).key === 'noteErrorTimeout')
+// A task the Host no longer holds is "interrupted", not "failed": the notes are
+// on disk and the reader must not be pushed into re-running it.
+ok('unknown-task says the run was interrupted', noteTaskError({ code: 'unknown-task' }).key === 'noteErrorInterrupted')
 ok('an unknown code keeps the Host message', (() => {
   const mapped = noteTaskError({ code: 'boom', message: 'kaput' })
   return mapped.key === 'noteErrorGeneric' && mapped.detail === 'kaput'
@@ -278,6 +281,11 @@ ok('a top-level log lands on the task', logged.log === 'line one')
 ok('a failed task read maps its code', await listNoteTask('t2', {
   request: recorder(() => response(409, { code: 'no-source', message: 'none' })).request,
 }).then(() => false, reason => reason.code === 'no-source'))
+ok('a 404 unknown-task reaches the stage as that code', await listNoteTask('gone', {
+  request: recorder(() => response(404, {
+    ok: false, error: { code: 'unknown-task', message: '这个任务不存在或已过期' },
+  })).request,
+}).then(() => false, reason => reason.code === 'unknown-task' && reason.status === 404))
 ok('a missing task record is a failure', await listNoteTask('t3', {
   request: recorder(() => response(200, { ok: true })).request,
 }).then(() => false, reason => reason.code === 'missing-task'))

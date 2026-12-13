@@ -32,6 +32,45 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
       return typeof value === 'string' && value !== '' ? value : ''
     }
 
+    /** The suffix that keeps a slot's composer attachments beside its text. */
+    const ATTACHMENT_SUFFIX = '.attachments'
+
+    /**
+     * The key one slot's attachments live under, `qa.attachments`, in the same
+     * chapter map as the text. One store, one write, one clear.
+     * @param {string} slot - the chat slot.
+     * @returns {string} the key, or '' when the slot is missing.
+     */
+    function attachmentDraftKey(slot) {
+      const mode = idOf(slot)
+      return mode === '' ? '' : `${mode}${ATTACHMENT_SUFFIX}`
+    }
+
+    /**
+     * Whether one key holds an attachment list rather than composer text.
+     * @param {string} key - a key in the chapter's draft map.
+     * @returns {boolean} true for the attachment keys.
+     */
+    function isAttachmentDraftKey(key) {
+      return typeof key === 'string' && key.endsWith(ATTACHMENT_SUFFIX)
+    }
+
+    /**
+     * One value as the store keeps it: non-empty text, or a non-empty list of
+     * plain objects under an attachment key. Everything else is dropped.
+     * @param {string} key - the key the value belongs to.
+     * @param {unknown} value - the stored value.
+     * @returns {string | object[] | undefined} the kept value.
+     */
+    function keptValue(key, value) {
+      if (typeof value === 'string') {
+        return value === '' || isAttachmentDraftKey(key) ? undefined : value
+      }
+      if (!isAttachmentDraftKey(key) || !Array.isArray(value)) return undefined
+      const items = value.filter(item => item !== null && typeof item === 'object' && !Array.isArray(item))
+      return items.length === 0 ? undefined : items
+    }
+
     /**
      * The key of one chapter's drafts, `pdfdesk:chat:draft:` + `book|code`.
      * @param {string} bookId - book id.
@@ -52,8 +91,9 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
      */
     function isEmptyDrafts(drafts) {
       if (drafts === null || drafts === undefined || typeof drafts !== 'object') return true
-      for (const value of Object.values(drafts)) {
+      for (const [key, value] of Object.entries(drafts)) {
         if (typeof value === 'string' && value !== '') return false
+        if (isAttachmentDraftKey(key) && Array.isArray(value) && value.length > 0) return false
       }
       return true
     }
@@ -61,13 +101,14 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
     /**
      * Read one chapter's drafts.
      *
-     * Only a JSON object of non-empty strings survives: a broken value, an
-     * array, a number or a null is dropped instead of throwing into the pane.
-     * A missing chapter or an unreadable store is the empty map.
+     * Only a JSON object of non-empty strings (and attachment lists under
+     * `<slot>.attachments`) survives: a broken value, a stray array, a number or
+     * a null is dropped instead of throwing into the pane. A missing chapter or
+     * an unreadable store is the empty map.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
      * @param {Storage|null} [storage] - the store; defaults to localStorage.
-     * @returns {{[mode: string]: string}} the drafts it could trust.
+     * @returns {{[mode: string]: string | object[]}} the drafts it could trust.
      */
     function readDrafts(bookId, code, storage = defaultStorage()) {
       const key = draftKey(bookId, code)
@@ -86,11 +127,11 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
         return {}
       }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-      /** @type {{[mode: string]: string}} */
+      /** @type {{[mode: string]: string | object[]}} */
       const drafts = {}
       for (const mode of Object.keys(parsed)) {
-        const value = parsed[mode]
-        if (typeof value === 'string' && value !== '') drafts[mode] = value
+        const value = keptValue(mode, parsed[mode])
+        if (value !== undefined) drafts[mode] = value
       }
       return drafts
     }
@@ -103,7 +144,7 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
      * reading it back is the empty map either way.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {object|null|undefined} drafts - `{ [mode]: text }`.
+     * @param {object|null|undefined} drafts - `{ [mode]: text | attachments }`.
      * @param {Storage|null} [storage] - the store; defaults to localStorage.
      * @returns {boolean} true when the write landed.
      */
@@ -113,8 +154,8 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
       const kept = {}
       if (drafts !== null && drafts !== undefined && typeof drafts === 'object' && !Array.isArray(drafts)) {
         for (const mode of Object.keys(drafts)) {
-          const value = drafts[mode]
-          if (typeof value === 'string' && value !== '') kept[mode] = value
+          const value = keptValue(mode, drafts[mode])
+          if (value !== undefined) kept[mode] = value
         }
       }
       try {
@@ -126,6 +167,7 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
     }
 
 export {
+  attachmentDraftKey,
   draftKey,
   isEmptyDrafts,
   readDrafts,

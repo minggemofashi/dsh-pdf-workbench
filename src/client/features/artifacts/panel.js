@@ -16,7 +16,7 @@ import { format } from '../../shared/locale.js'
 import { clientContext } from '../../shared/plugin-context.js'
 import { useCallback, useEffect } from '../../shared/react.js'
 import { trace } from '../../shared/trace.js'
-import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey } from '../workspace/layout.js'
+import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpenActions, emptyPaneActions, getWorkspace, layoutKey, readerBesideActions } from '../workspace/layout.js'
 
     /**
      * Which view a bootstrap response opens.
@@ -149,6 +149,12 @@ import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpen
           for (const action of closeDocumentTabActions(chapterLayout(getWorkspace(), key), key, item.name)) {
             dispatchWorkspace(action)
           }
+          // 2026-12-13: the pane the deleted product lived in must not stay on
+          // the bare `＋` hint; it falls back to the chapter PDF.
+          const after = chapterLayout(getWorkspace(), key)
+          for (let pane = 0; pane < after.panes.length; pane += 1) {
+            for (const action of emptyPaneActions(chapterLayout(getWorkspace(), key), key, pane)) dispatchWorkspace(action)
+          }
           showNotice(format('trashDone'))
           await reloadArtifacts(code)
         } catch (error) {
@@ -258,7 +264,11 @@ import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpen
           // layout opens its right pane, and the chapter file stays put.
           const key = layoutKey(book.id, chapter.code)
           const tab = { kind: 'note', name: item.name }
-          for (const action of documentOpenActions(chapterLayout(getWorkspace(), key), key, tab)) dispatchWorkspace(action)
+          const live = chapterLayout(getWorkspace(), key)
+          // 2026-12-13: the other half keeps (or gets) the page being read, so
+          // the product opens beside it instead of leaving a blank pane.
+          for (const action of readerBesideActions(live, key)) dispatchWorkspace(action)
+          for (const action of documentOpenActions(live, key, tab)) dispatchWorkspace(action)
           openReader({
             bookId: book.id,
             code: chapter.code,
@@ -277,7 +287,11 @@ import { chapterLayout, closeDocumentTabActions, dispatchWorkspace, documentOpen
         if (item.kind === 'html') {
           const key = layoutKey(book.id, chapter.code)
           const tab = { kind: 'html', name: item.name }
-          for (const action of documentOpenActions(chapterLayout(getWorkspace(), key), key, tab)) dispatchWorkspace(action)
+          const live = chapterLayout(getWorkspace(), key)
+          // 2026-12-13: same as a produced PDF — the reading page stays lit in
+          // the half the product does not take.
+          for (const action of readerBesideActions(live, key)) dispatchWorkspace(action)
+          for (const action of documentOpenActions(live, key, tab)) dispatchWorkspace(action)
           openReader({
             bookId: book.id,
             code: chapter.code,

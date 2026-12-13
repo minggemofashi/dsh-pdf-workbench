@@ -281,6 +281,38 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
     }
 
     /**
+     * The store actions that light the chapter PDF in the pane a produced
+     * document does not take (2026-12-13).
+     *
+     * Opening a product from the book drawer placed it in one half but left
+     * the other half on whatever tab the record held, so the page being read
+     * could be missing from the screen. `openTab` lights the `reader` tab
+     * where it already sits — the store keeps one copy of a content per
+     * chapter — and appends it otherwise; a half that already shows the
+     * chapter PDF is left alone. The single column keeps its old placement:
+     * the split it opens already has the chapter PDF on the left, and the
+     * caller asked for no change there.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function readerBesideActions(chapter, key) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      if (!Array.isArray(chapter.panes) || chapter.panes.length < PANE_COUNT) return []
+      if (chapter.layout !== LAYOUT_SPLIT) return []
+      const documentPane = chapter.focus === 1 ? 1 : 0
+      const other = documentPane === 1 ? 0 : 1
+      const pane = chapter.panes[other]
+      if (pane === null || pane === undefined || typeof pane !== 'object') return []
+      const tabs = Array.isArray(pane.tabs) ? pane.tabs : []
+      const lit = tabs[pane.active]
+      const alreadyLit = lit !== null && lit !== undefined && typeof lit === 'object'
+        && lit.kind === 'reader' && tabChapterOf(lit) === null
+      if (alreadyLit) return []
+      return [{ type: 'openTab', chapter: key, pane: other, tab: { kind: 'reader' } }]
+    }
+
+    /**
      * The store actions behind an entry that opens the chapter's document from
      * outside the reader (2026-12-12), such as the chapter page's `打开 PDF`.
      *
@@ -411,6 +443,33 @@ import { WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
         }
       }
       return actions
+    }
+
+    /**
+     * The store actions that keep one emptied pane from becoming a dead end
+     * (2026-12-13): closing a pane's last tab, deleting the product it showed
+     * or moving the notebook out of it leaves `tabs: []`, and the split then
+     * draws nothing but the `＋` hint.
+     *
+     * The chapter PDF is the page the workspace always has, so an empty half
+     * asks for its `reader` tab. The store keeps one copy of a content per
+     * chapter, so the reducer never duplicates it: when the PDF already sits
+     * in the other pane the action focuses that pane and lights it there, and
+     * the user is handed the reading page instead of an empty half.
+     * @param {object} chapter - the chapter layout.
+     * @param {string} key - the `book|code` key.
+     * @param {number} pane - the pane that must not stay empty (0 or 1).
+     * @returns {object[]} actions, in the order they must be dispatched.
+     */
+    function emptyPaneActions(chapter, key, pane) {
+      if (key === '' || chapter === null || typeof chapter !== 'object') return []
+      const index = pane === 1 ? 1 : 0
+      const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+      const target = panes[index]
+      if (target === null || target === undefined || typeof target !== 'object') return []
+      const tabs = Array.isArray(target.tabs) ? target.tabs : []
+      if (tabs.length > 0) return []
+      return [{ type: 'openTab', chapter: key, pane: index, tab: { kind: 'reader' } }]
     }
 
     /**
@@ -785,10 +844,12 @@ export {
   blankTabActions,
   placeTabActions,
   documentOpenActions,
+  readerBesideActions,
   chapterOpenActions,
   chatOpenActions,
   notebookOpenActions,
   closeDocumentTabActions,
+  emptyPaneActions,
   emptyChapter,
   emptyLayout,
   readLayout,

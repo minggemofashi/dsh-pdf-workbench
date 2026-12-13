@@ -371,6 +371,27 @@ ok('the repeated English header does not reach a statement',
   english.theorems.every(theorem => !theorem.statement.includes('Visual Group Theory')))
 same('the last definition starts a new statement page', [english.theorems[4].page, english.theorems[4].pageEnd], [3, 3])
 
+// A bold label (`**Example.** When…`) leaves its closing `**` and separator at
+// the head of the body; the parser strips that decoration, not an emphasis mark
+// the statement itself carries.
+const boldLabels = parseChapterSource({
+  text: [
+    '## 第 1 页',
+    '',
+    '**Example.** When the $W_i$ are of dimension 1, the representation V is said to be monomial.',
+    '',
+    '**Theorem 4.** If $A$ then $B$.',
+    '',
+    'Theorem 5. ** If $C$ then $D$.',
+    '',
+    '定理 6. 若 $A^{**}$ 则 $B$。',
+  ].join('\n'),
+})
+same('a bold label leaves no closing mark or period at the head of a statement',
+  boldLabels.theorems.map(theorem => theorem.statement),
+  ['When the $W_i$ are of dimension 1, the representation V is said to be monomial.',
+    'If $A$ then $B$.', 'If $C$ then $D$.', '若 $A^{**}$ 则 $B$。'])
+
 /* -------------------------- P4-EN: bare numbered section titles (OCR) -- */
 
 const enOcr = buildSourceRecord({ book: 'Representation theory', code: 'c01', text: EN_OCR, provider: 'ocr' })
@@ -393,7 +414,7 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [2, 2])
+  [enOcr.parserVersion, PARSER_VERSION], [3, 3])
 
 /* ---------------------------------------------------------- degradation -- */
 

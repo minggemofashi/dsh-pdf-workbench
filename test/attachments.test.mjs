@@ -1,0 +1,268 @@
+/**
+ * Composer attachments: the generic `{ kind, id, label, payload }` model, the
+ * question producer and the two UI surfaces.
+ *
+ *   node test/attachments.test.mjs
+ *
+ * The promise this file pins: a chip sends an address, not the content. The
+ * question payload is only `{ page, address }`; the crop path is human-only
+ * (`preview`) and never appears in the prompt. The same model accepts a future
+ * `quote` / `artifact` unchanged — the composer and the quote row are generic.
+ *
+ * Exit: 0 = every check passes, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/attachments
+ */
+import { readFileSync } from 'node:fs'
+
+import {
+  addAttachment,
+  attachmentContextText,
+  attachmentDetailText,
+  attachmentKey,
+  attachmentSummary,
+  attachmentsOf,
+  parseAttachmentContext,
+  promptWithAttachments,
+  removeAttachment,
+  stripAttachmentContext,
+} from '../src/client/features/chat/attachment-model.js'
+import { QA_SLOT, questionAttachmentOf } from '../src/client/features/chat/questions-inbox.js'
+import { attachmentDraftKey, readDrafts } from '../src/client/features/chat/draft-store.js'
+import { addQuestionToChat } from '../src/client/features/questions/inject.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+/** One client source, by path under `src/client/`. */
+function source(path) {
+  return readFileSync(new URL(`../src/client/${path}`, import.meta.url), 'utf8')
+}
+
+/* --------------------------------------------------------- the payload -- */
+
+const QUESTION = { id: 'q-1', name: '疑问 3', page: 12, rect: { x: 0.1, y: 0.2, w: 0.3, h: 0.4 } }
+const QUESTION_ATTACHMENT = questionAttachmentOf(QUESTION, 's-1.2', '/crops/q-1.webp')
+ok('a question becomes the generic attachment shape',
+  QUESTION_ATTACHMENT !== null
+  && QUESTION_ATTACHMENT.kind === 'question'
+  && QUESTION_ATTACHMENT.id === 'q-1'
+  && QUESTION_ATTACHMENT.label === '疑问 3', QUESTION_ATTACHMENT)
+ok('its payload is only page + P4 address',
+  JSON.stringify(QUESTION_ATTACHMENT.payload) === JSON.stringify({ page: 12, address: 's-1.2' }),
+  QUESTION_ATTACHMENT.payload)
+ok('the crop path is human-only, outside the payload',
+  QUESTION_ATTACHMENT.preview === '/crops/q-1.webp'
+  && !('image' in QUESTION_ATTACHMENT.payload)
+  && !('preview' in QUESTION_ATTACHMENT.payload), QUESTION_ATTACHMENT)
+ok('a missing name still labels the chip', questionAttachmentOf({ id: 'q-2', page: 3 }, '', '')?.label === '疑问')
+ok('a mark without an id is not an attachment', questionAttachmentOf({ name: '疑问 4' }, '', '') === null)
+
+const QUOTE_ATTACHMENT = { kind: 'quote', id: 'p-1', label: '引用', payload: { address: 's-1.1' } }
+ok('a future kind uses the same shape without a new field',
+  attachmentsOf([QUOTE_ATTACHMENT])[0].kind === 'quote'
+  && attachmentsOf([QUOTE_ATTACHMENT])[0].payload.address === 's-1.1')
+ok('a quote travels as its address, not its body',
+  attachmentContextText([QUOTE_ATTACHMENT]).includes('"address":"s-1.1"')
+  && attachmentDetailText(QUOTE_ATTACHMENT) === '引用\n地址：s-1.1')
+
+/* ---------------------------------------------------------- the model -- */
+
+ok('malformed attachments are dropped, duplicates collapse',
+  attachmentsOf([QUESTION_ATTACHMENT, QUESTION_ATTACHMENT, null, { kind: '', id: 'x' }, { kind: 'quote' }]).length === 1)
+ok('the same id in two kinds is two attachments',
+  attachmentsOf([{ kind: 'question', id: 'same' }, { kind: 'artifact', id: 'same' }]).length === 2)
+ok('adding the same attachment twice is a no-op',
+  addAttachment([QUESTION_ATTACHMENT], QUESTION_ATTACHMENT).length === 1)
+ok('adding a second question keeps both',
+  addAttachment([QUESTION_ATTACHMENT], { ...QUESTION_ATTACHMENT, id: 'q-2', label: '疑问 4' }).length === 2)
+ok('removing one leaves the others',
+  removeAttachment([QUESTION_ATTACHMENT, { ...QUESTION_ATTACHMENT, id: 'q-2' }], attachmentKey(QUESTION_ATTACHMENT)).length === 1)
+ok('the key is kind + id', attachmentKey(QUESTION_ATTACHMENT) === 'question:q-1')
+ok('the summary names the labels', attachmentSummary([QUESTION_ATTACHMENT]) === '引用：疑问 3')
+
+/* ------------------------------------------------ the sent text boundary -- */
+
+const CONTEXT = attachmentContextText([QUESTION_ATTACHMENT])
+ok('the hidden block carries the address and the page',
+  CONTEXT.includes('"address":"s-1.2"') && CONTEXT.includes('"page":12'), CONTEXT)
+ok('the hidden block never carries the crop path',
+  !CONTEXT.includes('/crops/q-1.webp') && !CONTEXT.includes('"preview"'), CONTEXT)
+ok('the model is told to open the page itself',
+  CONTEXT.includes('pdf_page') && !CONTEXT.includes('read_image'), CONTEXT)
+ok('the prompt puts the address block ahead of the typed text',
+  promptWithAttachments('为什么？', [QUESTION_ATTACHMENT]) === `${CONTEXT}\n\n为什么？`)
+ok('the rendered user text keeps only the typed words',
+  stripAttachmentContext(`${CONTEXT}\n\n为什么？`) === '为什么？')
+ok('two hidden blocks are both stripped',
+  stripAttachmentContext(`${CONTEXT}\n\ntext\n\n${CONTEXT}`) === 'text')
+ok('a truncated block is cut to its opener',
+  stripAttachmentContext(`before\n〔输入框附件〕\n"question"`) === 'before')
+ok('the sent message can be parsed back for its quote row',
+  parseAttachmentContext(`${CONTEXT}\n\n为什么？`).length === 1
+  && parseAttachmentContext(`${CONTEXT}\n\n为什么？`)[0].id === 'q-1')
+ok('an ordinary message has no attachments',
+  parseAttachmentContext('为什么？').length === 0 && stripAttachmentContext('为什么？') === '为什么？')
+ok('the human detail shows page, address and the crop path',
+  attachmentDetailText(QUESTION_ATTACHMENT).includes('第 12 页')
+  && attachmentDetailText(QUESTION_ATTACHMENT).includes('s-1.2')
+  && attachmentDetailText(QUESTION_ATTACHMENT).includes('/crops/q-1.webp'))
+
+/* ------------------------------------------------ the producer + pane -- */
+
+const store = new Map()
+const listeners = new Map()
+let fetchMode = 'ok'
+const originalWindow = globalThis.window
+const originalFetch = globalThis.fetch
+function createWindow() {
+  return {
+    localStorage: {
+      getItem: key => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => { store.set(key, String(value)) },
+      removeItem: key => { store.delete(key) },
+    },
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) listeners.set(type, [])
+      listeners.get(type).push(handler)
+    },
+    removeEventListener(type, handler) {
+      listeners.set(type, (listeners.get(type) ?? []).filter(item => item !== handler))
+    },
+    dispatchEvent(event) {
+      for (const handler of listeners.get(event.type) ?? []) handler(event)
+      return true
+    },
+  }
+}
+try {
+  globalThis.window = createWindow()
+  globalThis.fetch = async () => {
+    if (fetchMode === 'fail') throw new Error('no crop')
+    return { ok: true, status: 200, json: async () => ({ ok: true, path: '/crops/q-1.webp' }) }
+  }
+
+  const added = await addQuestionToChat('book-1', 'c04', QUESTION, 's-1.2')
+  const stored = readDrafts('book-1', 'c04')
+  ok('a closed chat gets the chip in the draft store',
+    added === true
+    && Array.isArray(stored[attachmentDraftKey(QA_SLOT)])
+    && stored[attachmentDraftKey(QA_SLOT)].length === 1, stored)
+  ok('the composer text is not filled by the chip', stored[QA_SLOT] === undefined, stored)
+  ok('the stored chip has the page + address and a preview',
+    stored[attachmentDraftKey(QA_SLOT)][0].payload.page === 12
+    && stored[attachmentDraftKey(QA_SLOT)][0].payload.address === 's-1.2'
+    && stored[attachmentDraftKey(QA_SLOT)][0].preview === '/crops/q-1.webp', stored)
+  ok('the store never contains the hidden prompt block',
+    !JSON.stringify(stored).includes('〔输入框附件〕'))
+
+  await addQuestionToChat('book-1', 'c04', QUESTION, 's-1.2')
+  ok('clicking the same mark again does not add a second chip',
+    readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)].length === 1)
+
+  // A mounted pane takes the event and writes its own state; the announcer must
+  // not also write the store.
+  store.clear()
+  let paneList = []
+  const onInject = event => {
+    const detail = event.detail
+    if (detail.mode !== 'attachment' || detail.bookId !== 'book-1' || detail.code !== 'c04') return
+    paneList = addAttachment(paneList, detail.attachment)
+    detail.handled = true
+  }
+  listeners.set('pdfdesk:question-inject', [onInject])
+  await addQuestionToChat('book-1', 'c04', QUESTION, 's-1.2')
+  ok('an open pane receives one chip and the store stays untouched',
+    paneList.length === 1 && readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)] === undefined,
+    { paneList, stored: readDrafts('book-1', 'c04') })
+  await addQuestionToChat('book-1', 'c04', QUESTION, 's-1.2')
+  ok('the pane dedupes the same mark too', paneList.length === 1)
+  listeners.set('pdfdesk:question-inject', [])
+
+  // No crop: the chip still exists and the send path only needs page/address.
+  fetchMode = 'fail'
+  await addQuestionToChat('book-1', 'c04', { ...QUESTION, id: 'q-3', name: '疑问 5' }, '')
+  const noCrop = readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)]
+  ok('a failed crop still adds the chip with an empty preview',
+    noCrop.some(item => item.id === 'q-3' && item.preview === '' && item.payload.address === ''), noCrop)
+} finally {
+  globalThis.window = originalWindow
+  globalThis.fetch = originalFetch
+  store.clear()
+  listeners.clear()
+}
+
+/* ------------------------------------------------------------- the UI -- */
+
+const questions = source('features/questions/questions.js')
+const side = source('features/reader/side.js')
+const reader = source('features/reader/reader.js')
+const pane = source('features/chat/pane.js')
+const composer = source('features/chat/attachments.js')
+const model = source('features/chat/attachment-model.js')
+
+ok('the mark owns the context menu and the empty page does not',
+  (questions.match(/onContextMenu/gu) ?? []).length === 1
+  && questions.includes('setMenu({ x: event.clientX, y: event.clientY')
+  // The label goes through the locale now (the key was added once the locale
+  // owner freed the file); the menu still carries exactly these two rows.
+  && questions.includes("label: format('questionAddToChat')")
+  && questions.includes("label: format('trashAction')"))
+ok('the menu is the shared floating primitive in a body portal',
+  questions.includes("from 'react-dom'")
+  && questions.includes("from '../reader/chrome.js'")
+  && questions.includes('createPortal(h(FallbackMenu')
+  && questions.includes('document.body'))
+ok('the delete row keeps the existing delete handler',
+  questions.includes('run: () => props.onDelete(menu.question.id)'))
+ok('both PDF surfaces pass the add handler',
+  side.includes('onAsk: question =>')
+  && reader.includes('onAsk: question =>')
+  && side.includes('addQuestionToChat(bookId, code, question, address)')
+  && reader.includes('addQuestionToChat(reader.bookId, reader.code, question, address)'))
+ok('drawing no longer announces a question',
+  !side.includes('announceQuestionImage') && !side.includes('injectQuestionLine'))
+ok('the composer uses the reusable strip and the sent quote row',
+  pane.includes('ComposerAttachments')
+  && pane.includes('MessageAttachmentQuote')
+  && pane.includes('promptWithAttachments')
+  && pane.includes('stripAttachmentContext')
+  && pane.includes('parseAttachmentContext')
+  && pane.includes('attachmentDraftKey'))
+const inboxAt = pane.indexOf('const onQuestionInject = event => {')
+const inboxEnd = pane.indexOf('window.addEventListener(QUESTION_INJECT_EVENT, onQuestionInject)')
+const inboxBlock = inboxAt >= 0 && inboxEnd > inboxAt ? pane.slice(inboxAt, inboxEnd) : ''
+ok('the inbox handler writes a chip, never sends or opens anything',
+  inboxBlock.includes('detail.mode === \'attachment\'')
+  && inboxBlock.includes('addAttachment(')
+  && inboxBlock.includes('detail.handled = true')
+  && !/sendDraft|setSlot\(|setChatChapter|setSessionPanelOpen|createChatSession/u.test(inboxBlock),
+  inboxBlock.slice(0, 500))
+ok('the composer component itself is kind-agnostic',
+  !composer.includes("kind === 'question'")
+  && !composer.includes("kind === 'quote'")
+  && !composer.includes("kind === 'artifact'"))
+ok('the model keeps the kinds behind one detail switch',
+  model.includes("item.kind === 'question'")
+  && model.includes("item.kind === 'quote'")
+  && model.includes("item.kind === 'artifact'"))
+ok('the sent prompt is JSON of kind/id/label/payload only',
+  model.includes('JSON.stringify(attachments.map(item => ({')
+  && model.includes('payload: item.payload'))
+
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.error(`ATTACHMENTS FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('attachments ok')

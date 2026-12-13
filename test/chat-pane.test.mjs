@@ -624,7 +624,7 @@ ok('the mode picker is one KitSelect in the composer above the textarea, not a b
   /import \{ KitSelect \} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
   && /h\(KitSelect, \{[\s\S]{0,220}value: activeSlot,/u.test(paneText)
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
-  && /const composer = h\('div', \{ style: COMPOSER_STYLE \},\s*slotSwitch,\s*h\('textarea'/u.test(paneText)
+  && /const composer = h\('div', \{ style: COMPOSER_STYLE \},\s*slotSwitch,\s*attachmentRow,\s*h\('textarea'/u.test(paneText)
   && !/'aria-pressed': item\.mode === activeSlot/u.test(paneText), paneText.slice(0, 200))
 ok('the picker offers only the two chat slots through CHAT_SLOTS and the choose-mode key',
   /options: CHAT_SLOTS\.map\(item => \(\{ value: item\.mode, label: format\(item\.labelKey\) \}\)\)/u.test(paneText)

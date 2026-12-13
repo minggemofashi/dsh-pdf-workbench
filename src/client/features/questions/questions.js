@@ -13,6 +13,8 @@ import { formatTime } from '../../shared/format.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
 import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer-bus.js'
+import { createPortal } from 'react-dom'
+import { FallbackMenu } from '../reader/chrome.js'
 
     /** Size below which a question drag is a click, not a mark (in page pixels). */
     const QUESTION_MIN_W = 24
@@ -158,11 +160,24 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
     }
 
     /**
-     * Question marks on one page: a thin border per mark, its name on hover, and
-     * the drag / resize / rename / right-click-delete gestures. The layer only
-     * takes pointer events while a mark tool is picked, so drawing behind it
-     * stays possible.
-     * @param {{ questions: object[], active: boolean, create: boolean, reading?: boolean, flash: string, onCreate: Function, onCommit: Function, onDelete: Function, onRename: Function }} props - marks and handlers.
+     * The name a mark shows and puts into its chat bubble. A mark normally
+     * carries `疑问 N`; a missing name still has to give the bubble a label, so
+     * the page-local ordinal is the fallback.
+     * @param {object} question - the mark.
+     * @param {number} index - its position in the page's list.
+     * @returns {string} the label.
+     */
+    function questionLabelOf(question, index) {
+      const name = String(question === null || question === undefined ? '' : question.name ?? '').trim()
+      return name === '' ? `疑问 ${index + 1}` : name
+    }
+
+    /**
+     * Question marks on one page: a thin border per mark, its name on hover, the
+     * drag / resize / rename gestures, and the right-click menu (加入聊天 /
+     * 删除). The layer only takes pointer events while a mark tool is picked, so
+     * drawing behind it stays possible.
+     * @param {{ questions: object[], active: boolean, create: boolean, reading?: boolean, flash: string, onCreate: Function, onCommit: Function, onDelete: Function, onRename: Function, onAsk?: Function }} props - marks and handlers.
      * @returns {import('react').ReactElement} the layer.
      */
     function QuestionMarks(props) {
@@ -170,6 +185,7 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
       const [draft, setDraft] = useState(null)
       const [drag, setDrag] = useState(null)
       const [editing, setEditing] = useState(null)
+      const [menu, setMenu] = useState(null)
       const active = props.active === true
       const create = props.create === true
       // No tool picked: the page is a reading surface, so a mark may take the
@@ -276,6 +292,37 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
         width: `${Math.min(1, Math.max(0, rect.w)) * 100}%`,
         height: `${Math.min(1, Math.max(0, rect.h)) * 100}%`,
       })
+      // The one menu both PDF surfaces share. `FallbackMenu` is the existing
+      // floating-menu primitive; a portal lifts it out of the page's stacking
+      // context so a scaled or panned page cannot clip it.
+      useEffect(() => {
+        if (menu === null || typeof document === 'undefined') return undefined
+        const timer = window.setTimeout(() => {
+          const nodes = document.querySelectorAll('.md-fallback-menu .md-fallback-row')
+          const first = nodes.length === 0 ? null : nodes[nodes.length - 1]
+          if (first !== null && first instanceof HTMLElement) first.focus()
+        }, 0)
+        return () => window.clearTimeout(timer)
+      }, [menu])
+      const menuRows = menu === null
+        ? []
+        : [
+          {
+            id: 'ask',
+            label: format('questionAddToChat'),
+            disabled: typeof props.onAsk !== 'function',
+            run: () => { if (typeof props.onAsk === 'function') props.onAsk(menu.question) },
+          },
+          { id: 'delete', label: format('trashAction'), run: () => props.onDelete(menu.question.id) },
+        ]
+      const questionMenu = menu === null || typeof document === 'undefined'
+        ? null
+        : createPortal(h(FallbackMenu, {
+          x: menu.x,
+          y: menu.y,
+          rows: menuRows,
+          onClose: () => setMenu(null),
+        }), document.body)
       return h('div', {
         className: 'md-questions',
         'data-active': active ? 'true' : undefined,
@@ -286,7 +333,8 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
         onPointerUp: endCreate,
         onPointerCancel: () => setDraft(null),
       },
-        props.questions.map(question => {
+        props.questions.map((question, index) => {
+          const label = questionLabelOf(question, index)
           const live = drag !== null && drag.id === question.id
             ? resizeQuestionRect(drag.origin, drag.mode, drag.delta[0], drag.delta[1])
             : question.rect
@@ -315,12 +363,13 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
                 event.stopPropagation()
                 return
               }
-              // Reading mode keeps the page's own menu; a mark only deletes with
-              // the question tool picked.
-              if (!active) return
+              // A right press on the mark opens the mark's own menu in both
+              // reading and drawing modes; a press on the empty page is left to
+              // the page (no menu, as before).
               event.preventDefault()
               event.stopPropagation()
-              props.onDelete(question.id)
+              setEditing(null)
+              setMenu({ x: event.clientX, y: event.clientY, question: { ...question, name: label } })
             },
           },
             editing !== null && editing.id === question.id
@@ -350,7 +399,7 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
                 // reports its clicks there, not on the label.
                 className: 'md-question-name',
                 title: format('questionNameHint'),
-              }, question.name),
+              }, label),
             ['nw', 'ne', 'sw', 'se'].map(corner => h('span', {
               key: corner,
               className: `md-question-handle md-question-${corner}`,
@@ -363,7 +412,8 @@ import { readView, subscribeView, syncView, viewLink } from '../../shared/viewer
         }),
         draft === null
           ? null
-          : h('div', { className: 'md-question md-question-draft', style: styleOf(questionRect(draft.from, draft.to)) })
+          : h('div', { className: 'md-question md-question-draft', style: styleOf(questionRect(draft.from, draft.to)) }),
+        questionMenu
       )
     }
 

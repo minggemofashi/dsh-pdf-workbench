@@ -17,9 +17,9 @@ import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
 import { NoteViewButton } from '../notes/view.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
-import { injectQuestionLine } from '../questions/inject.js'
+import { addQuestionToChat } from '../questions/inject.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
-import { AddressChip } from './address.js'
+import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
 import { DiagPanel, FallbackMenu, PAPER_ICON_MOON, PAPER_ICON_SUN, TOOL_LABELS, useDiag } from './chrome.js'
 import { EnhanceDefs, enhActive, useChapterEnhance } from './enhance.js'
 import { boxesIntersect, entryBounds, forwardWheel, maskPageImage, offPageExtent } from './geometry.js'
@@ -1766,27 +1766,17 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       })
       const commitQuestions = (list, next, record = true) => { questionCommitting.commit(list, next, record) }
       /**
-       * Announce a new mark with the picture of its framed region, so the model
-       * reads the exact content even when the page is a scan with no text layer.
-       * The Host renders the crop; the PNG sits beside the question store.
-       * @param {{ id: string, name: string, page: number, rect: object }} question - the created mark.
-       * @returns {Promise<void>} completion (best effort).
+       * The P4 address of one chapter page, for a joined question's payload.
+       * The chapter source is already cached for the address chip; a cold
+       * chapter reads it once and a failure just leaves the address empty.
+       * @param {number} page - the chapter page.
+       * @returns {Promise<string>} the address, or ''.
        */
-      const announceQuestionImage = async question => {
-        let image = ''
-        try {
-          const crop = await request('POST', 'question-crop', {
-            book: bookId,
-            code,
-            id: question.id,
-            page: question.page,
-            rect: question.rect,
-          })
-          if (crop !== null && crop !== undefined && typeof crop.path === 'string') image = crop.path
-        } catch {
-          // A failed crop still leaves the page-number announcement.
-        }
-        await injectQuestionLine(bookId, code, image === '' ? question : { ...question, image })
+      const questionPageAddress = async page => {
+        const cached = readCachedChapterSource(bookId, code)
+        const source = cached !== null ? cached : await readChapterSource(bookId, code)
+        const row = source === null ? null : addressAtPage(source, page)
+        return row === null ? '' : row.id
       }
       const createQuestion = rect => {
         // Same gap-filling number as the reader: one numbering rule for both.
@@ -1801,10 +1791,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
           createdAt: Date.now(),
         }
         commitQuestions([...questionsRef.current, question], Math.max(questionsNext.current, number + 1))
-        // This column is the PDF beside the conversation: render the framed
-        // region to an image and announce that, so the model sees exactly what
-        // the user boxed (scanned pages have no text to quote).
-        void announceQuestionImage(question)
+        // Drawing only records the mark. Filling the composer is an explicit
+        // 「加入聊天」 from the mark's menu, never a side effect of drawing.
       }
       const flashQuestion = id => {
         setQuestionFlash(id)
@@ -1875,6 +1863,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         onCommit: (id, rect) => commitQuestions(questionsRef.current.map(item => (item.id === id ? { ...item, rect } : item)), questionsNext.current),
         onDelete: id => commitQuestions(questionsRef.current.filter(item => item.id !== id), questionsNext.current),
         onRename: (id, name) => commitQuestions(questionsRef.current.map(item => (item.id === id ? { ...item, name } : item)), questionsNext.current),
+        onAsk: question => {
+          void questionPageAddress(question.page).then(address => addQuestionToChat(bookId, code, question, address))
+        },
       })
       // The same plane edge as the reader, with the same "+" squares: the plane
       // is shared, so widening it in one pane is immediately true in the other.
@@ -2459,10 +2450,8 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
             if (found === undefined) return
             goPage(found.page)
             flashQuestion(found.id)
-            // Picking a mark to discuss also sends its picture: an existing
-            // mark predates the crop feature, and the model still needs to see
-            // the framed region.
-            void announceQuestionImage(found)
+            // A jump only moves the page. Asking about the mark is the explicit
+            // 「加入聊天」 on its own context menu.
           },
         }),
       ]

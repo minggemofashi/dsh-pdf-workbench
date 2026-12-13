@@ -1,6 +1,7 @@
 /**
- * The chat side of a 疑问 announcement: which pane takes it, and how its text
- * joins the unsent draft.
+ * The chat side of a 疑问 announcement: which pane takes it, how the older text
+ * form joins the unsent draft, and how one mark becomes the generic
+ * `{ kind, id, label, payload }` composer attachment.
  *
  * A question mark lives on the PDF, not in a conversation. The reader's preview
  * composes one block of text for a created mark (`features/questions/inject.js`)
@@ -75,8 +76,36 @@
       return before === '' ? incoming : `${before}\n\n${incoming}`
     }
 
+    /**
+     * One mark as a generic composer attachment. The composer only knows
+     * `{ kind, id, label, payload }`; this builder is the question producer,
+     * and a future quote/artifact producer writes the same shape elsewhere.
+     * @param {unknown} question - the mark.
+     * @param {unknown} [address] - the page's P4 address, or ''.
+     * @param {unknown} [preview] - the crop's absolute path (human-only).
+     * @returns {{ kind: 'question', id: string, label: string, payload: { page: number, address: string }, preview: string } | null} the attachment, or null without an id.
+     */
+    function questionAttachmentOf(question, address, preview) {
+      const record = recordOf(question)
+      const id = textOf(record.id)
+      if (id === '') return null
+      const page = Math.round(Number(record.page))
+      const name = textOf(record.name) || '疑问'
+      return {
+        kind: 'question',
+        id,
+        label: name,
+        payload: {
+          page: Number.isFinite(page) && page > 0 ? page : 0,
+          address: textOf(address),
+        },
+        preview: textOf(preview),
+      }
+    }
+
 export {
   QA_SLOT,
   appendQuestionText,
+  questionAttachmentOf,
   questionInboxTarget,
 }

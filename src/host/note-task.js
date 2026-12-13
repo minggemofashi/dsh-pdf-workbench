@@ -32,11 +32,14 @@
  * single-flight slot still released, so the next generation starts at once;
  * nothing of a stopped run reaches the notebook.
  *
- * The registry is process memory only: a Host restart loses every task, and the
- * client's 404 means 「重新生成」, never a half-written notebook. The notebook is
- * the only durable output; this task writes no links or titles and leaves no
- * pending record behind (a temporary pending intent binds the reader tools for
- * the one turn), and its branch is archived when the turn ends.
+ * The registry is process memory only: a Host restart loses every live task,
+ * and a finished one is pruned from memory after its TTL. The support log
+ * outlives both, and the status route falls back to {@link noteTaskFromLog}, so
+ * a tab that still follows an ended task reads its terminal state instead of a
+ * 404. The notebook is the only durable output; this task writes no links or
+ * titles and leaves no pending record behind (a temporary pending intent binds
+ * the reader tools for the one turn), and its branch is archived when the turn
+ * ends.
  *
  * @module dsh-pdf-workbench/note-task
  */
@@ -1926,6 +1929,64 @@ export function readNoteTask(taskId) {
   if (typeof taskId !== 'string' || taskId === '') return null
   const task = tasks.get(taskId)
   return task === undefined ? null : publicTask(task)
+}
+
+/** The states a support log can hold: the runner writes one only when a run ends. */
+const TERMINAL_NOTE_STATES = new Set(['done', 'failed', 'cancelled'])
+
+/**
+ * Rebuild one finished task's public shape from its support log.
+ *
+ * The in-memory registry is empty after a Host restart and ages out after the
+ * finished-task TTL, but the log under `config.dataDir/note-tasks` survives
+ * both. The status route asks this for the exact shape {@link publicTask}
+ * returned in memory, so a tab that still follows the id reads the real
+ * terminal state instead of `unknown-task`.
+ *
+ * A log is written once, when the run ends; a record whose `state` is not
+ * terminal is not answerable here. The log's `cards` field is a count summary
+ * (`parsed`/`accepted`/`blocksWritten`), not the public preview array — no card
+ * body is logged — so a rebuilt task carries no `cards`; a done tab renders the
+ * notebook's saved page. The log's `section` describes the input text, while
+ * the public `section` names a section target, so it is rebuilt from the
+ * logged `target`.
+ * @param {string} taskId - the task id the client asked for (also the file name).
+ * @param {object | null} log - the record `readNoteLog` returned.
+ * @returns {object | null} the public terminal task, or null when the record is not one.
+ */
+export function noteTaskFromLog(taskId, log) {
+  if (typeof taskId !== 'string' || taskId === '') return null
+  if (!isRecord(log)) return null
+  const state = typeof log.state === 'string' ? log.state : ''
+  if (!TERMINAL_NOTE_STATES.has(state)) return null
+  const startedAt = typeof log.startedAt === 'number' && Number.isFinite(log.startedAt) ? log.startedAt : 0
+  const endedAt = typeof log.endedAt === 'number' && Number.isFinite(log.endedAt) ? log.endedAt : 0
+  const value = {
+    id: taskId,
+    kind: log.kind === 'absorb' ? 'absorb' : 'generate',
+    book: typeof log.book === 'string' ? log.book : '',
+    code: typeof log.code === 'string' ? log.code : '',
+    state,
+    startedAt,
+  }
+  // Same optional fields and order as `publicTask`: a field the log does not
+  // carry is simply absent, never invented as an empty object.
+  if (Array.isArray(log.warnings) && log.warnings.length > 0) value.warnings = log.warnings
+  if (isRecord(log.error)) value.error = log.error
+  if (log.truncated === true) value.truncated = true
+  if (log.usage !== undefined && log.usage !== null) value.usage = log.usage
+  if (endedAt > 0) value.endedAt = endedAt
+  if (log.scope === 'section' && isRecord(log.target)) {
+    value.scope = 'section'
+    value.section = {
+      id: log.target.id,
+      number: log.target.number,
+      title: log.target.title,
+      page: log.target.page,
+      pageEnd: log.target.pageEnd,
+    }
+  }
+  return value
 }
 
 /**

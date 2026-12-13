@@ -42,7 +42,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 2
+export const PARSER_VERSION = 3
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -312,6 +312,17 @@ function cleanTitle(value) {
 }
 
 /**
+ * Drop what OCR leaves of a bold label at the head of a statement: the closing
+ * `**` and the separator after it (`**Example.** When…` → `When…`). The rule is
+ * anchored, so an emphasis mark inside the statement (`$A^{**}$`) is untouched.
+ * @param {string} body - the text after the label and number.
+ * @returns {string} the statement without the label's tail.
+ */
+function stripLabelTail(body) {
+  return body.replace(/^[\s.。,，、;；:：*_]+/u, '')
+}
+
+/**
  * Match a theorem-like label line.
  * @param {string} line - the (heading-stripped) line.
  * @returns {{ label: string, kind: string, number: string, body: string } | null} the label.
@@ -335,12 +346,12 @@ function matchLabel(line) {
   if (kind === undefined) return null
   const rest = text.slice(consumed).replace(/^[\s:：]+/u, '')
   const number = NUMBER_PREFIX.exec(rest)
-  if (number === null) return { label, kind, number: '', body: rest }
+  if (number === null) return { label, kind, number: '', body: stripLabelTail(rest) }
   return {
     label,
     kind,
     number: `${number[1]}${number[2]}`,
-    body: number[3].trim(),
+    body: stripLabelTail(number[3].trim()),
   }
 }
 

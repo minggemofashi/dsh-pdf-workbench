@@ -31,10 +31,11 @@
  *     horizontal rule, the next lead paragraph or the end of its container.
  *     The heading numbers above them are kept as written.
  *   - TOC: a `<details>` list built from h1–h4, with stable slugs (a repeated
- *     title gets `-2`, `-3`, …) and heading anchors. It starts collapsed, except
- *     on the note page, whose caller passes the projection's own two-level main
- *     line and gets it shown. `[文字](#id)` jumps inside the note; a missing id
- *     degrades to plain text.
+ *     title gets `-2`, `-3`, …) and heading anchors. It starts collapsed
+ *     everywhere, the note page's projected two-level main line included (it is
+ *     one 「目录」 line until the reader opens it); a caller that really wants
+ *     the list shown asks for it with `tocOpen: true`. `[文字](#id)` jumps
+ *     inside the note; a missing id degrades to plain text.
  *
  * Everything that leaves this module is escaped or generated here. A complete
  * document carries at most two fixed scripts: the print helper below, and — only
@@ -2632,20 +2633,21 @@ function buildToc(headings, md, env) {
  *
  * `note-projection.js` owns what a note's TOC should list (sections and
  * entries); this function only turns that list into the same `<details>`
- * markup `buildToc` produces, always shown (`open`): the explicit list is the
- * note page's main line, which the reader must see without a click, while a
- * plain artifact keeps its collapsed heading TOC. An entry is kept only when
- * its anchor was actually rendered — a heading slug or an `addr-…` id the note
- * callouts emitted — so a TOC never contains a link `finalizeLinks` would have
- * to degrade to text. Labels are plain text and are escaped, never rendered as
- * Markdown/HTML. The list is capped at {@link TOC_LIMIT}; an empty result
- * renders no TOC.
+ * markup `buildToc` produces. It is collapsed by default — the same one-line
+ * 「目录」 shell every other document gets — and only `open: true` shows the
+ * list, which is what the caller asks for when the list is the page's main
+ * line. An entry is kept only when its anchor was actually rendered — a heading
+ * slug or an `addr-…` id the note callouts emitted — so a TOC never contains a
+ * link `finalizeLinks` would have to degrade to text. Labels are plain text and
+ * are escaped, never rendered as Markdown/HTML. The list is capped at
+ * {@link TOC_LIMIT}; an empty result renders no TOC.
  * @param {unknown} entries - the caller's `{ level, label, anchor }` list.
  * @param {Array<{ slug: string }>} headings - headings the render actually produced.
  * @param {Set<string>} addressAnchors - note-card ids the render actually produced.
+ * @param {{ open?: boolean }} [options] - `open: true` renders the list shown.
  * @returns {string} TOC HTML, or '' when no entry survives.
  */
-function buildTocFromEntries(entries, headings, addressAnchors) {
+function buildTocFromEntries(entries, headings, addressAnchors, options = {}) {
   if (!Array.isArray(entries)) return ''
   const anchors = new Set(headings.map(heading => heading.slug))
   if (addressAnchors instanceof Set) {
@@ -2663,7 +2665,7 @@ function buildTocFromEntries(entries, headings, addressAnchors) {
     if (!anchors.has(anchor)) continue
     items.push({ level, anchor, label })
   }
-  return tocHtml(items, item => escapeHtml(item.label), { open: true })
+  return tocHtml(items, item => escapeHtml(item.label), { open: options.open === true })
 }
 
 /**
@@ -2946,6 +2948,24 @@ function parseFontFace(body) {
 }
 
 /**
+ * The document's own KaTeX overrides, emitted at the *end* of the scoped KaTeX
+ * stylesheet on purpose.
+ *
+ * The vendor sheet is inlined after `DOCUMENT_CSS`, and its scoped `.katex`
+ * rule has the same specificity as one written up there — so a `font-size` in
+ * `DOCUMENT_CSS` loses to KaTeX's own `font` shorthand (1.21em) and the formulas
+ * stay a step larger than the text. These two rules follow the vendor sheet, so
+ * they win by order.
+ *
+ * Inline math is body-sized (1em) with KaTeX's own 1.2 line-height, so a plain
+ * symbol never changes the line box around it. Display math carries no margin of
+ * its own: `.pdfdesk-math-block` already owns the paragraph rhythm, so a `$$…$$`
+ * block no longer adds a second em above and below.
+ */
+const KATEX_OVERRIDE_CSS = `.pdfdesk-doc .katex { font-size: 1em; line-height: 1.2; }
+.pdfdesk-doc .katex-display { margin: 0; }`
+
+/**
  * Build the scoped KaTeX stylesheet with the used fonts inlined.
  * @param {string} body - rendered body HTML, used to detect the font families.
  * @param {boolean} inlineFonts - when false, ship the rules without `@font-face`.
@@ -2959,7 +2979,7 @@ async function katexStylesheet(body, inlineFonts) {
     if (face !== null) faces.push(face)
   }
   const scoped = scopeCss(css.replace(FONT_FACE, ''), '.pdfdesk-doc')
-  if (!inlineFonts) return scoped
+  if (!inlineFonts) return `${scoped}\n${KATEX_OVERRIDE_CSS}`
   const selection = fontUsage(body)
   const rules = []
   for (const face of faces) {
@@ -2967,7 +2987,7 @@ async function katexStylesheet(body, inlineFonts) {
     const url = await fontDataUrl(face.file)
     rules.push(`@font-face{font-family:"${face.family}";font-style:${face.style};font-weight:${face.weight};font-display:block;src:url(${url}) format("woff2")}`)
   }
-  return `${rules.join('\n')}\n${scoped}`
+  return `${rules.join('\n')}\n${scoped}\n${KATEX_OVERRIDE_CSS}`
 }
 
 /* ------------------------------------------------------------------------- *
@@ -3018,11 +3038,16 @@ body { color: var(--note-text);
 }
 .pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4, .pdfdesk-doc h5, .pdfdesk-doc h6 {
   line-height: 1.3; margin: 28px 0 10px; color: var(--note-heading); break-after: avoid; page-break-after: avoid; }
-.pdfdesk-doc h1 { font-size: 1.7em; letter-spacing: -.01em; }
-.pdfdesk-doc h2 { font-size: 1.35em; padding-bottom: .22em; border-bottom: 1px solid var(--note-border); }
-.pdfdesk-doc h3 { font-size: 1.15em; }
-.pdfdesk-doc h4 { font-size: 1.05em; }
-.pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; color: var(--note-text-sub); }
+/* Heading ladder: one clear step per level, and the space above a heading is
+   always the larger one, so a section opens visibly instead of floating in the
+   prose. Size carries the level (1.7 / 1.5 / 1.2 / 1.05em); weight only
+   reinforces it (700 / 650 / 600 / 600). */
+.pdfdesk-doc h1 { font-size: 1.7em; font-weight: 700; letter-spacing: -.01em; }
+.pdfdesk-doc h2 { font-size: 1.5em; font-weight: 650; margin: 32px 0 10px; padding-bottom: .18em;
+  border-bottom: 1px solid color-mix(in srgb, var(--note-border) 70%, transparent); }
+.pdfdesk-doc h3 { font-size: 1.2em; font-weight: 600; margin: 20px 0 6px; }
+.pdfdesk-doc h4 { font-size: 1.05em; font-weight: 600; margin: 16px 0 4px; }
+.pdfdesk-doc h5, .pdfdesk-doc h6 { font-size: 1em; font-weight: 600; margin: 16px 0 4px; color: var(--note-text-sub); }
 .pdfdesk-doc > :first-child, .pdfdesk-doc > .pdfdesk-toc + * { margin-top: 0; }
 .pdfdesk-doc p { margin: 0 0 .9em; }
 .pdfdesk-doc a { color: var(--note-link); text-decoration: underline; text-underline-offset: 2px; }
@@ -3052,10 +3077,14 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-mark { background: var(--note-highlight); color: inherit; padding: 0 .1em; border-radius: 2px; }
 .pdfdesk-doc .pdfdesk-math-block { margin: .9em 0; text-align: center; overflow-x: auto; overflow-y: hidden; }
 .pdfdesk-doc .pdfdesk-math-source { color: var(--note-formula-source-text); background: var(--note-formula-source-bg); }
-.pdfdesk-doc .katex { font-size: 1.06em; }
+/* Formula size is not set here on purpose: the KaTeX stylesheet is appended
+   after this block and its scoped .katex selector has the same specificity, so
+   a rule written here loses to the vendored font shorthand (1.21em). The
+   override lives at the end of the KaTeX sheet — see KATEX_OVERRIDE_CSS. */
 
-/* TOC: collapsed by default, one compact "目录" line; the print helper opens it
-   for paper, so the list still carries every anchor. */
+/* TOC: collapsed everywhere — one compact 「目录」 line, the note page's
+   main-line index included — and the print helper opens it for paper, so a
+   printed page still carries every anchor. */
 .pdfdesk-doc .pdfdesk-toc { margin: 0 0 28px; padding: 8px 12px; background: var(--note-toc-bg);
   border: 1px solid var(--note-border); border-radius: 8px; font-size: 14px; line-height: 1.65; }
 .pdfdesk-doc .pdfdesk-toc[open] { padding-bottom: 12px; }
@@ -3071,11 +3100,11 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
 .pdfdesk-doc .pdfdesk-toc-list a:hover { color: var(--note-link); text-decoration: underline; }
 
-/* Callouts: one faint dashed frame, one wash on the title row, one colour bar.
-   The body paints nothing: the type lives on the title row alone, so a card
-   inside a card no longer stacks a second coloured rectangle. */
-.pdfdesk-doc .pdfdesk-co { margin: 28px 0; padding: 12px 16px; border-radius: 6px;
-  border: 1px dashed color-mix(in srgb, var(--note-text) 13%, transparent);
+/* Callouts: no frame at all. The type lives on the title row — a 3px colour bar
+   and one faint wash of it — and the card body paints nothing. Cards are
+   separated by space (28px between groups, 14px inside one), never by an edge;
+   the 8px inset is what keeps the bar and the body off the section text. */
+.pdfdesk-doc .pdfdesk-co { margin: 28px 0; padding: 12px 8px; border: 0; border-radius: 0;
   background: transparent; break-inside: avoid; position: relative; }
 /* One card directly after another belongs to the same group, so the gap drops
    to 14px — expressed as a margin, never with an empty paragraph. Two entries
@@ -3113,8 +3142,9 @@ body { color: var(--note-text);
   padding: 0; border: 0; border-radius: 0; background: none; }
 .pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title { font-weight: 600; border-left-width: 2px; }
-/* Level 3: a Q&A or exercise card. The frame stays (it is a place to find),
-   the title is the lightest of the three and its bar is a thin dashed line. */
+/* Level 3: a Q&A or exercise card. It is a place to find, so it keeps the
+   card's inset and title wash; the title is the lightest of the three and its
+   bar is a thin dashed line. */
 .pdfdesk-doc .pdfdesk-co--question > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--answer > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--hint > .pdfdesk-co-title,
@@ -3179,11 +3209,10 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--anchor > * { display: none; }
 
 /* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
-   The same frame, title row and rhythm as a callout, one label line above the
-   body; colours come from the palette above, so the dark theme below only
-   swaps which variable. */
-.pdfdesk-doc .pdfdesk-box { margin: 28px 0; padding: 12px 16px 16px; border-radius: 6px;
-  border: 1px dashed color-mix(in srgb, var(--note-text) 13%, transparent);
+   The same frame-less card as a callout — one label line above the body, the
+   type on the label row alone — with the same rhythm; colours come from the
+   palette above, so the dark theme below only swaps which variable. */
+.pdfdesk-doc .pdfdesk-box { margin: 28px 0; padding: 12px 8px 16px; border: 0; border-radius: 0;
   background: transparent; break-inside: avoid; page-break-inside: avoid; position: relative; }
 .pdfdesk-doc .pdfdesk-box-label { display: block; margin: 0 0 8px; padding: 1px 8px;
   border-radius: 3px; border-left: 3px solid var(--note-co-edge);
@@ -3222,9 +3251,10 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
   padding-right: 212px; }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
-   so it keeps its content and only its frame and body go quiet. Its control is
-   left at full strength: that is the way back. */
-.pdfdesk-doc .pdfdesk-co.pdfdesk-hidden { border-left-style: dashed; }
+   so it keeps its content and only its type and body go quiet. The card has no
+   frame to dim, so the title row's bar turns dashed; its control is left at
+   full strength: that is the way back. */
+.pdfdesk-doc .pdfdesk-co.pdfdesk-hidden > .pdfdesk-co-title { border-left-style: dashed; }
 .pdfdesk-doc .pdfdesk-co.pdfdesk-hidden > :not(.pdfdesk-act):not(.pdfdesk-act-group) { opacity: .55; }
 /* A linked exercise card is one click through to that product. */
 .pdfdesk-doc .pdfdesk-co[data-pdfdesk-link] { cursor: pointer; }
@@ -3247,9 +3277,13 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--details[open] > .pdfdesk-co-title::before { transform: rotate(90deg); }
 
 /* Exercise cards: real handouts lead with a bold 题./解./证明, not a callout. */
-.pdfdesk-doc .pdfdesk-ex { margin: 28px 0; padding: 12px 16px; border-radius: 6px;
-  border: 1px dashed color-mix(in srgb, var(--note-text) 13%, transparent);
+.pdfdesk-doc .pdfdesk-ex { margin: 28px 0; padding: 12px 8px; border: 0; border-radius: 0;
   background: transparent; }
+/* A stem has no title row of its own (its bold 题. lead is the paragraph), so
+   the card's own left bar is what still says "this is one problem". The bar
+   eats 3px of the inset, so the padding gives 5px back: the stem text keeps the
+   same 8px left edge as every other card's body. */
+.pdfdesk-doc .pdfdesk-ex--stem { border-left: 3px solid var(--note-co-edge); padding-left: 5px; }
 .pdfdesk-doc .pdfdesk-ex--stem > p { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-ex--sol { padding-top: 12px; }
 /* Level 3: the 解 fold is a Q&A card — a 550 title and a thin dashed bar. */
@@ -3274,12 +3308,21 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { font-size: 10pt; }
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: none; }
-  /* Paper keeps the frame but loses the weave: a dashed edge prints as a
-     broken hairline, so every card and every title bar turns solid here (the
-     faint colour stays). */
-  .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; border-style: solid; }
-  .pdfdesk-doc .pdfdesk-box { break-inside: avoid; page-break-inside: avoid; border-style: solid; }
-  .pdfdesk-doc .pdfdesk-ex { border-style: solid; }
+  /* Paper needs an edge again: the screen cards are frameless, so a printed
+     page gets the 1px line back (solid — a dashed edge prints as a broken
+     hairline; the faint mix is the same one the screen frame used). A card that
+     drew no frame of its own on screen — the level-2 proof inside a card — keeps
+     drawing none, so paper does not nest a second rectangle. */
+  .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid;
+    border: 1px solid color-mix(in srgb, var(--note-text) 13%, transparent); }
+  .pdfdesk-doc .pdfdesk-box { break-inside: avoid; page-break-inside: avoid;
+    border: 1px solid color-mix(in srgb, var(--note-text) 13%, transparent); }
+  .pdfdesk-doc .pdfdesk-ex { border: 1px solid color-mix(in srgb, var(--note-text) 13%, transparent); }
+  .pdfdesk-doc .pdfdesk-co--example, .pdfdesk-doc .pdfdesk-co--proof,
+  .pdfdesk-doc .pdfdesk-co--stmt, .pdfdesk-doc .pdfdesk-co--solution { border: 0; }
+  /* The stem's own left bar is replaced by the frame above, so its 5px
+     compensation goes back to the plain 8px inset every card has on paper. */
+  .pdfdesk-doc .pdfdesk-ex--stem { padding-left: 8px; }
   .pdfdesk-doc .pdfdesk-co > .pdfdesk-co-title,
   .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { border-left-style: solid; }
   .pdfdesk-doc .pdfdesk-act { display: none; }
@@ -3548,10 +3591,16 @@ function prepareDocumentSource(markdown) {
  * `tocEntries` replaces the heading-built TOC with a caller's explicit list
  * (`{ level, label, anchor }`, from `note-projection.js`). The same
  * `<details class="pdfdesk-toc">` structure is kept, nesting by `level`, and it
- * is rendered shown (`open`): an explicit list is a note page's main line.
- * Only entries whose anchor the render actually produced are listed (a heading
- * slug or a rendered `addr-…` card id), and labels are escaped text. Without
- * the option the TOC is built from the headings, collapsed, exactly as before.
+ * is collapsed unless `tocOpen` says otherwise: a whole main line of links is a
+ * lot of page, so it starts as the same one-line 「目录」 shell every other
+ * document gets. Only entries whose anchor the render actually produced are
+ * listed (a heading slug or a rendered `addr-…` card id), and labels are
+ * escaped text. Without the option the TOC is built from the headings,
+ * collapsed, exactly as before.
+ *
+ * `tocOpen` shows that explicit list instead of collapsing it. It only reaches
+ * `tocEntries`; the heading-built TOC of a plain artifact is unaffected, and a
+ * page that passes neither keeps today's behavior.
  *
  * `actions` is the in-page action half: a top-level `::: stmt` box that sits in
  * an addressed exercise section gets the three 拆解 buttons plus 在笔记中查看, a
@@ -3578,8 +3627,8 @@ function prepareDocumentSource(markdown) {
  * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
- *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
- *   actions?: boolean, pageStem?: string }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether to render the box action buttons and the product stem this page is.
+ *   tocEntries?: Array<{ level: number, label: string, anchor: string }>, tocOpen?: boolean,
+ *   actions?: boolean, pageStem?: string }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether that TOC starts shown, whether to render the box action buttons and the product stem this page is.
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }>, scaffolded: number }>} rendered fragment, its anchors, and how many break-down regions it carries.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
@@ -3625,7 +3674,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
   // artifact) still lists its own headings. Either way the TOC is built after
   // rendering, so the anchors it may point at already exist.
   const toc = Array.isArray(options.tocEntries)
-    ? buildTocFromEntries(options.tocEntries, env.pdfdesk.headings, env.pdfdesk.addressAnchors)
+    ? buildTocFromEntries(options.tocEntries, env.pdfdesk.headings, env.pdfdesk.addressAnchors, { open: options.tocOpen === true })
     : buildToc(env.pdfdesk.headings, md, env)
   // Self links are judged against the final heading list, and the TOC goes in
   // front before that pass: the TOC's own anchors point at those very ids, and
@@ -3655,8 +3704,8 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *   callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
- *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
- *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether to ship the fixed iframe bridge and the product stem this page is.
+ *   tocEntries?: Array<{ level: number, label: string, anchor: string }>, tocOpen?: boolean,
+ *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, whether to ship the fixed iframe bridge and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -3667,6 +3716,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     headingAnchors: options.headingAnchors,
     scaffolds: options.scaffolds,
     tocEntries: options.tocEntries,
+    tocOpen: options.tocOpen,
     actions: options.bridge === true,
     pageStem: options.pageStem,
   })
