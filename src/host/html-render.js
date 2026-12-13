@@ -353,6 +353,11 @@ const BRIDGE_SCRIPT = `(function () {
     var message = { type: ACT_TYPE, action: action, address: address, text: text };
     var block = String(button.getAttribute('data-pdfdesk-block') || '');
     if (BLOCK.test(block)) message.block = block;
+    // 2026-12-14: the answer block's 重新生成 repeats one of the two generating
+    // actions, so the press names which answer it is asking for. Only those two
+    // values are a state the page can be in.
+    var answer = String(button.getAttribute('data-pdfdesk-answer') || '');
+    if (answer === 'walk' || answer === 'check') message.answer = answer;
     var link = String(button.getAttribute('data-pdfdesk-link') || '');
     if (LINK.test(link)) message.link = link;
     if (pages !== '') message.pages = pages;
@@ -883,9 +888,13 @@ const CALLOUT_STYLES = new Map([
   ['情景', { slug: 'scene', label: '情景', prefix: '情景：', mode: 'prefix' }],
   ['证明', { slug: 'proof', label: '证明', prefix: '', mode: 'fixed', qed: true }],
   ['推导', { slug: 'proof', label: '推导', prefix: '', mode: 'fixed', qed: true }],
+  // 2026-12-14 slice B: the two answer blocks a note page's buttons produce reuse
+  // the existing proof and answer slugs, so they need no colours of their own.
+  ['按例子的证明', { slug: 'proof', label: '按例子的证明', prefix: '', mode: 'title' }],
   ['注意', { slug: 'note', label: '注意', prefix: '注意：', mode: 'prefix' }],
   ['问题', { slug: 'question', label: '问题', prefix: '问题：', mode: 'prefix' }],
   ['答案', { slug: 'answer', label: '答案', prefix: '答案：', mode: 'prefix', details: true }],
+  ['检验', { slug: 'answer', label: '检验', prefix: '', mode: 'title' }],
   ['提示', { slug: 'hint', label: '提示', prefix: '提示：', mode: 'prefix', details: true }],
   ['重要', { slug: 'important', label: '重要', prefix: '重要：', mode: 'prefix' }],
   ['说明', { slug: 'remark', label: '说明', prefix: '', mode: 'title' }],
@@ -1109,17 +1118,19 @@ function countTopLevelCallouts(tokens) {
  *
  * The address is also returned on its own: the card's action buttons need it and
  * must not repeat the attribute-only work. So are `block` (one block id, or ''),
- * `hidden` (that block's state) and `link` (the product an exercise card opens):
+ * `hidden` (that block's state), `link` (the product an exercise card opens) and
+ * `answer` (whether this callout renders one of the two generated answers, 2026-12-14):
  * each is re-validated here, because a page may carry only the ids and stems the
  * notebook route itself would accept.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, skeleton: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, and whether it is a 待写 skeleton row.
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', skeleton: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, and whether it is a 待写 skeleton row.
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '', skeleton: false }
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', skeleton: boolean }} */
+  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '', answer: '', skeleton: false }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
   if (!Array.isArray(list) || token.level !== 0 || token.meta?.scaffold === true || state.calloutCursor >= list.length) {
@@ -1133,12 +1144,16 @@ function calloutAnchorAttributes(token, env) {
   const block = typeof entry.block === 'string' && BLOCK_ID.test(entry.block) ? entry.block : ''
   const hidden = entry.hidden === true && block !== ''
   const link = typeof entry.link === 'string' && LINK_STEM.test(entry.link) ? entry.link : ''
+  // Only the two answer blocks may carry it; any other value is not a state the
+  // page can be in, so it is ignored instead of reaching the markup.
+  /** @type {'' | 'walk' | 'check'} */
+  const answer = entry.answer === 'walk' ? 'walk' : entry.answer === 'check' ? 'check' : ''
   const skeleton = entry.skeleton === true
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
-  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link, skeleton }
+  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link, answer, skeleton }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
-  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link, skeleton }
+  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link, answer, skeleton }
 }
 
 /**
@@ -1156,6 +1171,12 @@ function calloutAnchorAttributes(token, env) {
  * bridge (`actions` on, so the print page has neither): a block's 隐藏/恢复
  * control next to the title, and — for an exercise card the notebook linked —
  * the whole card as the control that opens that product.
+ *
+ * A generated answer (2026-12-14) is folded by default, so its two controls — the
+ * new 重新生成 and that 隐藏/恢复 — are drawn **inside** its `<summary>`, after the
+ * title: a control outside the summary is not visible until the reader opens the
+ * answer. The bridge's click handler already answers the press without toggling
+ * the fold. Every other callout keeps the old markup exactly.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -1173,8 +1194,13 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const actions = env.pdfdesk.actions === true
   const button = actions ? noteActionButton(callout, anchor) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
+  const againButton = actions ? answerAgainButton(anchor) : ''
   const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}`
   if (callout.details) {
+    if (againButton !== '') {
+      return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
+        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${button}`
+    }
     return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${button}${blockButton}`
   }
   return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${button}${blockButton}`
@@ -1603,11 +1629,13 @@ const ACT_ICON_PATHS = Object.freeze({
   // 生成本节: a wand with a spark, the one action a section heading offers.
   spark: '<path d="M4 20l9-9"/><path d="M15 4l.9 2.1L18 7l-2.1.9L15 10l-.9-2.1L12 7l2.1-.9z"/>'
     + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
+  // 重新生成: a ring arrow, the answer block's way back through the same action.
+  again: '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>',
 })
 
 /**
  * The icon of one action button.
- * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`, `spark`).
+ * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`, `spark`, `again`).
  * @returns {string} the SVG markup, or '' for an unknown name.
  */
 function actIconHtml(name) {
@@ -1792,6 +1820,26 @@ function noteBlockButton(anchor) {
     + ` data-pdfdesk-block="${escapeAttr(anchor.block)}"`
     + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">`
     + `${actIconHtml(restore ? 'show' : 'hide')}</button>`
+}
+
+/**
+ * The 重新生成 control of one generated answer block (2026-12-14).
+ *
+ * A 按例子的证明 or a 检验理解 is produced by the same two page actions that fill
+ * it, so asking again is one more round on the very same block: the button
+ * repeats the action as `answer-again`, plus the block id the bridge sends back,
+ * so the regenerated body replaces this block instead of appending a second
+ * one. It is the same circle every other card action is; only its icon (a ring
+ * arrow) and its sentence are its own.
+ * @param {{ address: string, block: string, answer: '' | 'walk' | 'check' }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML, or '' for a callout that is not an answer block.
+ */
+function answerAgainButton(anchor) {
+  if (anchor.answer === '' || anchor.block === '') return ''
+  return `<button type="button" class="pdfdesk-act"`
+    + ` data-pdfdesk-action="answer-again" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` data-pdfdesk-answer="${anchor.answer}" data-pdfdesk-block="${escapeAttr(anchor.block)}"`
+    + ` title="重新生成" aria-label="重新生成">${actIconHtml('again')}</button>`
 }
 
 /**
@@ -3702,11 +3750,18 @@ body { color: var(--note-text);
 
 /* Folded answers/hints */
 .pdfdesk-doc .pdfdesk-co--details { padding-top: .5em; --co-pad-y: .5em; }
-.pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title { cursor: pointer; list-style: none; }
+.pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title { position: relative; cursor: pointer; list-style: none; }
 .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::-webkit-details-marker { display: none; }
 .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: "▸"; display: inline-block;
   margin-right: .4em; transition: transform .15s ease; }
 .pdfdesk-doc .pdfdesk-co--details[open] > .pdfdesk-co-title::before { transform: rotate(90deg); }
+/* 2026-12-14: a generated answer is folded, so its 重新生成 and 隐藏/恢复 circles
+   live inside the summary's title row and must stay visible while it is closed.
+   They ride the line (float to its right end) instead of the card's corner. */
+.pdfdesk-doc .pdfdesk-co-title > .pdfdesk-act-group-inline {
+  position: static; float: right; margin-left: 8px; }
+.pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title > .pdfdesk-act-group-inline > .pdfdesk-act {
+  width: 22px; height: 22px; padding: 0; }
 
 /* Exercise cards: real handouts lead with a bold 题./解./证明, not a callout. */
 .pdfdesk-doc .pdfdesk-ex { margin: 28px 0; padding: 12px 8px; border: 0; border-radius: 0;

@@ -35,6 +35,7 @@ import {
   organizeNotebook,
   projectNotebook,
   readNotebook,
+  replaceBlock,
   restoreCard,
   upsertCard,
   writeNotebook,
@@ -411,6 +412,33 @@ const explicit = addBlock(explicitBase, 'thm-x-1', { id: 'blk-9', type: 'qa', te
 same('addBlock accepts a free explicit id', explicit.cards[0].blocks[0].id, 'blk-9')
 same('the next automatic id follows an explicit one',
   addBlock(explicit, 'thm-x-1', { type: 'qa', text: '下一个' }, NOW + 2).cards[0].blocks.at(-1).id, 'blk-10')
+
+/* ----------------------------------------------------------- replaceBlock -- */
+// 2026-12-14 (片 B): 「重新生成」 swaps one answer's content where it sits, so a
+// second run cannot leave two answers under one 条目.
+const answers = addBlock(upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  blocks: [{ id: 'blk-1', type: 'guide-card', text: '原文' }],
+}, NOW), 'thm-thm-2.1', { id: 'blk-2', type: 'walk', text: '第一版' }, NOW + 1)
+same('a walk block is stored with its id and its place', answers.cards[0].blocks.map(block => [block.id, block.type]),
+  [['blk-1', 'guide-card'], ['blk-2', 'walk']])
+const rerun = replaceBlock(answers, 'thm-thm-2.1', 'blk-2', { type: 'walk', text: '第二版' }, NOW + 2)
+same('replaceBlock swaps the content in place, keeping id and index',
+  rerun.cards[0].blocks.map(block => [block.id, block.type, block.text]),
+  [['blk-1', 'guide-card', '原文'], ['blk-2', 'walk', '第二版']])
+same('replaceBlock stamps the new block and moves the update time',
+  [rerun.cards[0].blocks[1].createdAt, rerun.updatedAt], [NOW + 2, NOW + 2])
+same('replaceBlock refuses a block id the card does not carry',
+  replaceBlock(answers, 'thm-thm-2.1', 'blk-9', { type: 'walk', text: 'x' }, NOW + 3) === answers, true)
+same('replaceBlock refuses an unknown card',
+  replaceBlock(answers, 'card-nope', 'blk-2', { type: 'walk', text: 'x' }, NOW + 3) === answers, true)
+same('replaceBlock refuses a block type the store does not know',
+  replaceBlock(answers, 'thm-thm-2.1', 'blk-2', { type: 'bogus', text: 'x' }, NOW + 3) === answers, true)
+same('a check block is stored beside a walk block',
+  addBlock(answers, 'thm-thm-2.1', { type: 'check', text: '判断：对' }, NOW + 4)
+    .cards[0].blocks.map(block => block.type),
+  ['guide-card', 'walk', 'check'])
 
 /* ----------------------------------------------------- prune and the views -- */
 const base = duplicated

@@ -16,10 +16,11 @@
  * choose between beforehand — same solution logic / step by step / auto — and
  * makes every answer declare the mode it used on its first line.
  *
- * N1b adds a third note act, `walk` (按例子的证明): the chat accepts it and
- * injects one request that walks the proof through a concrete example. The
- * Host-markup half above pins the action pair itself; the client half below
- * only takes the act and builds that request.
+ * N1b added a third note act, `walk` (按例子的证明). 2026-12-14 (片 B) moves
+ * both note-page answer buttons — `walk` and `check` — out of the chat: the
+ * bridge still accepts them, but they are pane actions now and build no
+ * request. Only 拆解 (and the legacy `simple-exercise` value a cached page
+ * sends) still becomes a chat turn.
  *
  * Pinned here, without a browser:
  *
@@ -29,12 +30,14 @@
  *      and the title), a stmt box of an unaddressed section and a proof render
  *      no button, a page without the bridge and the print page render neither;
  *   2. the client whitelist: the three modes, both older values (`scaffold` from
- *      the previous single button, `simple-exercise` from the first one of all)
- *      `check` and `walk`, so a cached page keeps working;
+ *      the previous single button, `simple-exercise` from the first one of all),
+ *      and the two answer buttons (`check` / `walk`) as pane acts — accepted,
+ *      never a chat turn;
  *   3. `htmlActRequest`: three different 拆解 requests, each naming its mode and
  *      asking for the declaration first line, all keeping the shared ladder
- *      rules; the legacy values fall back to `auto`; the check is unchanged;
- *      the walk asks for one concrete example and the guide-derivation fence.
+ *      rules; the legacy values fall back to `auto`, or to the 检验 family when
+ *      their address is a theorem/definition card; `check` and `walk` build
+ *      nothing.
  *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/html-act-kinds
@@ -46,6 +49,7 @@ import { renderMarkdownHtml } from '../src/host/html-render.js'
 import {
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_TYPE,
+  isBridgePaneAct,
   readActMessage,
   registerAddressFrame,
   resetAddressFrames,
@@ -243,9 +247,9 @@ const actEvent = (action, address) => ({
   source: frame,
   data: { type: BRIDGE_ACT_TYPE, action, address, text: '题干' },
 })
-ok('the whitelist carries the three modes, the check, the walk and both legacy values',
+ok('the chat whitelist carries the three modes and both legacy values, no answer button',
   JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
-    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
   ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
@@ -253,13 +257,15 @@ ok('each of the three 拆解 acts is accepted as it was sent',
   exerciseModes.every(([action]) => readActMessage(actEvent(action, 'thm-exr-3'), frame)?.action === action))
 ok('the previous single 拆解 value is still accepted',
   readActMessage(actEvent('scaffold', 'thm-exr-3'), frame)?.action === 'scaffold')
-ok('a check act is accepted',
-  readActMessage(actEvent('check', 'thm-def-1.2'), frame)?.action === 'check')
-ok('a walk act is accepted',
-  readActMessage(actEvent('walk', 'thm-thm-1.1'), frame)?.action === 'walk')
+ok('a check act is accepted as a pane act, never a chat turn',
+  readActMessage(actEvent('check', 'thm-def-1.2'), frame)?.action === 'check'
+  && isBridgePaneAct('check') === true && BRIDGE_ACT_ACTIONS.includes('check') === false)
+ok('a walk act is accepted as a pane act, never a chat turn',
+  readActMessage(actEvent('walk', 'thm-thm-1.1'), frame)?.action === 'walk'
+  && isBridgePaneAct('walk') === true && BRIDGE_ACT_ACTIONS.includes('walk') === false)
 ok('a cached page\'s legacy act is still accepted',
   readActMessage(actEvent('simple-exercise', 'thm-exr-3'), frame)?.action === 'simple-exercise')
-ok('an action outside the seven is still refused',
+ok('an action outside the five is still refused',
   readActMessage(actEvent('make-harder', 'thm-exr-3'), frame) === null)
 off()
 resetAddressFrames()
@@ -269,8 +275,11 @@ const stem = '设 f 在 [a,b] 上连续。证明 f 有界。'
 const same = htmlActRequest({ action: 'scaffold-same', address: 'thm-exr-3', text: stem })
 const steps = htmlActRequest({ action: 'scaffold-steps', address: 'thm-exr-3', text: stem })
 const auto = htmlActRequest({ action: 'scaffold-auto', address: 'thm-exr-3', text: stem })
-const check = htmlActRequest({ action: 'check', address: 'thm-def-1.2', text: '若 f 在 [a,b] 上连续，则 f 有界。' })
-const walk = htmlActRequest({ action: 'walk', address: 'thm-thm-1.1', text: '定理 1.1：若 A 自反，则 A 包含于自身。' })
+// 2026-12-14 (片 B): the 检验 family is only reachable through the legacy
+// `simple-exercise` value a cached page still sends on a card address. The
+// `check` / `walk` actions themselves are pane acts and build no request.
+const checkStem = '若 f 在 [a,b] 上连续，则 f 有界。'
+const check = htmlActRequest({ action: 'simple-exercise', address: 'thm-def-1.2', text: checkStem })
 const scaffolds = { 'scaffold-same': same, 'scaffold-steps': steps, 'scaffold-auto': auto }
 ok('the three 拆解 modes inject three different requests, none empty',
   new Set([same, steps, auto]).size === 3 && [same, steps, auto].every(text => text !== ''),
@@ -304,31 +313,19 @@ ok('the check request asks for a true-false or choice understanding check',
   && check.includes('判断或选择题')
   && check.includes('给出答案与一句理由'),
   check)
-ok('the walk request asks for one concrete example, the walk-through and the derivation fence',
-  walk.startsWith('\u2063【来自笔记 · 按例子证明】\n地址：thm-thm-1.1\n定理/定义：')
-  && walk.includes('具体例子') && walk.includes('数值、低维、有限群')
-  && walk.includes('把证明的关键步骤走一遍') && walk.includes('「回到一般情形」')
-  && walk.includes('pdfdesk-card 围栏') && walk.includes('guide-derivation')
-  && walk.includes('address 用上面的地址'),
-  walk)
 ok('neither family borrows another\'s instruction',
   !same.includes('判断或选择题') && !steps.includes('判断或选择题') && !auto.includes('判断或选择题')
   && !check.includes('同一解题逻辑') && !check.includes('拆法：')
-  && !walk.includes('同一解题逻辑') && !walk.includes('判断或选择题') && !walk.includes('拆法：')
   && !check.includes('具体例子') && !same.includes('具体例子') && !steps.includes('具体例子')
   && !auto.includes('具体例子'))
 ok('the previous single 拆解 value falls back to the auto mode',
   htmlActRequest({ action: 'scaffold', address: 'thm-exr-3', text: stem }) === auto)
 ok('the legacy value names an auto 拆解 act on an exercise-section address',
   htmlActRequest({ action: 'simple-exercise', address: 'thm-exr-3', text: stem }) === auto)
-ok('the legacy value names a 检验 act on a theorem/definition address',
-  htmlActRequest({
-    action: 'simple-exercise',
-    address: 'thm-def-1.2',
-    text: '若 f 在 [a,b] 上连续，则 f 有界。',
-  }) === check)
 ok('an unknown action or an unusable act still yields nothing',
   htmlActRequest({ action: 'make-harder', address: 'thm-exr-3', text: stem }) === ''
+  && htmlActRequest({ action: 'check', address: 'thm-def-1.2', text: checkStem }) === ''
+  && htmlActRequest({ action: 'walk', address: 'thm-thm-1.1', text: checkStem }) === ''
   && htmlActRequest({ action: 'scaffold-same', address: 'bad address', text: stem }) === ''
   && htmlActRequest({ action: 'scaffold-same', address: 'thm-exr-3', text: '   ' }) === ''
   && htmlActRequest(null) === '')

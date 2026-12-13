@@ -452,15 +452,18 @@ import {
      * The request kind one act asks for, and the 拆解 mode it names.
      *
      * The renderer writes the mode into the action itself, so the three 拆解
-     * buttons, the check button and the 按例子证明 button each say what they
-     * want. Two cached-page values name no mode: `scaffold` (the previous single
-     * button) and `simple-exercise` (the first button of all) both read as
-     * `auto`, and the latter still reads its kind off the address through the
-     * same prefix rule the renderer uses — an old exercise section is still
-     * broken down, an old note card is still checked.
+     * buttons each say what they want. Two cached-page values name no mode:
+     * `scaffold` (the previous single button) and `simple-exercise` (the first
+     * button of all) both read as `auto`, and the latter still reads its kind
+     * off the address through the same prefix rule the renderer uses — an old
+     * exercise section is still broken down, an old note card is still checked.
+     *
+     * 2026-12-14 (片 B): `walk` (按例子的证明) and `check` (检验理解) are no
+     * longer chat acts — the pane handles those two buttons directly — so this
+     * function never returns a kind for either action value.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`walk`, `mode` is `same`/`steps`/`auto` (both '' when the act asks for neither).
+     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check` (both '' when the act asks for neither), `mode` is `same`/`steps`/`auto`.
      */
     function htmlActKindOf(action, address) {
       const mode = typeof action === 'string'
@@ -468,8 +471,6 @@ import {
         ? HTML_ACT_SCAFFOLD_MODES[action]
         : ''
       if (mode !== '') return { kind: 'scaffold', mode }
-      if (action === 'check') return { kind: 'check', mode: '' }
-      if (action === 'walk') return { kind: 'walk', mode: '' }
       if (action !== HTML_ACT_LEGACY_ACTION) return { kind: '', mode: '' }
       return address.startsWith(EXERCISE_ADDRESS_PREFIX)
         ? { kind: 'scaffold', mode: 'auto' }
@@ -479,22 +480,21 @@ import {
     /**
      * The chat slot one page act answers in.
      *
-     * A 按例子证明 (`walk`) act is an explanation request and lands in 答疑;
-     * every other act — the three 拆解 modes, the legacy values and the 检验
-     * check — is an exercise task and lands in 习题. The slot follows the act's
-     * kind, never the button's position, and this is the one place the two
-     * slots are named for a page act.
+     * Every act this path still takes — the three 拆解 modes and the two legacy
+     * values — is an exercise task and lands in 习题. Since 2026-12-14 (片 B)
+     * the note page's two answer buttons (`walk` / `check`) never reach here:
+     * the pane handles them itself, so this is 习题 for every remaining act.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {string} `qa` or `exercise`.
+     * @returns {string} `exercise`.
      */
     function htmlActSlotOf(action, address) {
-      return chatSlotOf(htmlActKindOf(action, address).kind === 'walk' ? 'qa' : 'exercise')
+      return chatSlotOf('exercise')
     }
 
     /**
-     * The request one page act injects into its own slot's conversation (`walk`
-     * into 答疑, every other act into 习题; see {@link htmlActSlotOf}).
+     * The request one page act injects into its own slot's conversation (习题;
+     * see {@link htmlActSlotOf}).
      *
      * The address is normalised through the reader's own parser (`#addr-…` and
      * a bare id name the same entry) and re-checked against the bridge's P4
@@ -503,12 +503,16 @@ import {
      *
      * The kind decides the hidden marker and the requirement line, so the
      * families never share one instruction: an exercise section is broken into
-     * simpler propositions that follow the same solution logic, a
-     * theorem/definition card is checked with true-false or choice questions,
-     * and 按例子证明 walks the proof through one concrete example.
+     * simpler propositions that follow the same solution logic, and a
+     * theorem/definition card is checked with true-false or choice questions.
      * The three 拆解 modes share the ladder rules and differ in two places: the
      * one sentence that says how to take the problem apart, and the first line
      * the answer must write so the reader sees which break-down was used.
+     *
+     * 2026-12-14 (片 B): 按例子的证明 (`walk`) and 检验理解 (`check`) left this
+     * path — the pane handles those two buttons itself — so the only way to the
+     * 检验 request below is the legacy `simple-exercise` value a cached page
+     * still sends on a theorem/definition address.
      * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
@@ -525,11 +529,6 @@ import {
       if (act.kind === 'scaffold') {
         return `${HTML_ACT_MARK}【来自笔记 · 拆解】\n地址：${address}\n拆法：${HTML_ACT_MODE_NAME[act.mode]}\n原题：${text}\n`
           + `需求：${HTML_ACT_MODE_ASK[act.mode]}${HTML_ACT_SCAFFOLD_LADDER}${HTML_ACT_MODE_DECLARE[act.mode]}`
-      }
-      if (act.kind === 'walk') {
-        return `${HTML_ACT_MARK}【来自笔记 · 按例子证明】\n地址：${address}\n定理/定义：${text}\n`
-          + '需求：先挑一个最小、能算或能验证的具体例子（数值、低维、有限群等），在该例子上把证明的关键步骤走一遍；2–4 段，结尾用一句「回到一般情形」收口。'
-          + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON），blocks 里放一个 guide-derivation 块（text 是这段讲解），address 用上面的地址。'
       }
       return `${HTML_ACT_MARK}【来自笔记 · 检验】\n地址：${address}\n定理/定义：${text}\n`
         + '需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。'
@@ -2563,10 +2562,11 @@ import {
       // A 答疑 draft moved to 习题: sent once that slot's own conversation is
       // retained (never guessed with a timer), dropped by any other slot move.
       const pendingSendRef = useRef(null)
-      // A 拆解/检验/按例子证明 act from a note/exercise page. It waits here until
-      // the act's own slot owns a retained conversation (the same rule as the
-      // hand-off above), then one controlled send uses it and clears it. A fresh
-      // click replaces an older waiting request: one act is one turn.
+      // A 拆解 act from a note/exercise page (2026-12-14 片 B: the note page's
+      // 按例子的证明 / 检验理解 buttons are pane actions and never queue here). It
+      // waits until the act's own slot owns a retained conversation (the same
+      // rule as the hand-off above), then one controlled send uses it and clears
+      // it. A fresh click replaces an older waiting request: one act is one turn.
       const pendingExerciseRequest = useRef(null)
       // B7: the act this mount has already handed to that entry, with the
       // chapter it belongs to. The queue outlives the mount, so the pane must
@@ -2989,9 +2989,9 @@ import {
         const pending = pendingSendRef.current
         if (pending !== null && pending.slot !== activeSlot) pendingSendRef.current = null
       }, [activeSlot])
-      // A 拆解/检验/按例子证明 request belongs to the act's own slot of one
-      // chapter too: another slot spends it (the click can land while the user
-      // is reading the other slot).
+      // A 拆解 request belongs to the act's own slot of one chapter too: another
+      // slot spends it (the click can land while the user is reading the other
+      // slot).
       useEffect(() => {
         const pending = pendingExerciseRequest.current
         if (pending === null) return
@@ -3352,8 +3352,9 @@ import {
       // The one entry into an act turn for both explicit doors: the 答疑 guard's
       // 切到习题会话并解答 (its draft moves with it, always into 习题) and a
       // note/exercise page's act (it queues a controlled send into the act's own
-      // slot: 按例子证明 asks in 答疑, every other act stays in 习题). Writing the
-      // slot here once keeps the invariant the chapter tests pin: no effect or
+      // slot, always 习题: the two answer buttons that used to ask in 答疑 are
+      // pane actions since 2026-12-14). Writing the slot here once keeps the
+      // invariant the chapter tests pin: no effect or
       // chapter switch may move the user's slot behind their back.
       const beginExerciseTurn = (text, options) => {
         if (text === '') return
@@ -3397,10 +3398,11 @@ import {
       // the pending text waits in its draft until then.
       const moveGuardToExercise = () => beginExerciseTurn(guardText, { guard: true })
 
-      // N6b-3 follow-up: 拆解/检验/按例子证明 from a note/exercise page. Only an
-      // act from the chapter this conversation is on is taken, because an
-      // address is chapter-local and a cross-chapter one would write into the
-      // wrong notebook (warn, no UI).
+      // N6b-3 follow-up: 拆解 from a note/exercise page. Only an act from the
+      // chapter this conversation is on is taken, because an address is
+      // chapter-local and a cross-chapter one would write into the wrong
+      // notebook (warn, no UI). 2026-12-14 (片 B): 按例子的证明 / 检验理解 are
+      // pane actions now and never reach this listener.
       //
       // B7 (boss 2026-12-13): the page layer parks the act in this chapter's
       // queue *before* it announces it, so the announcement is only a wake-up
@@ -3771,9 +3773,9 @@ import {
         void sendDraft({ bypass: true, text: pending.text })
       }, [chatKey, activeSlot, effectiveId, face, sending])
 
-      // N6b-3 follow-up: the queued 拆解/检验/按例子证明 request fires here, once
-      // the act's own slot owns a retained conversation and the prefix gate is
-      // open. The request is consumed before the send, and the exact prompt text
+      // N6b-3 follow-up: the queued 拆解 request fires here, once the act's own
+      // slot owns a retained conversation and the prefix gate is open. The
+      // request is consumed before the send, and the exact prompt text
       // is recorded first so the runtime's own `user/message` can be hidden by
       // text. A refused prompt clears both records: nothing may hide a later
       // real message, and no failed turn may write a card.

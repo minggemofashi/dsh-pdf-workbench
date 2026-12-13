@@ -122,7 +122,7 @@ const GOOD_TEXT = [
 // c07 has neither a text nor a source, and c08 is a scan whose OCR sidecar
 // flags a page for review — both must explain themselves instead of showing
 // the bare 「本章还没有笔记卡片」 that hid why nothing could be generated.
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10']
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
   const code = codes[index]
@@ -347,6 +347,37 @@ await writeNotebook(library, 'book1', 'c09', {
       example: '用 $\\phi_0=0$ 迭代，奇偶项在 $0$ 与 $x^2$ 之间跳，说明解唯一但迭代不收敛。',
     },
   }])],
+  prune: [],
+})
+
+// c10 is the 2026-12-14 answer pair: one 条目 carries the two answers its buttons
+// produce — a 按例子的证明 (`walk`) and a 检验理解 (`check`) — both folded, each
+// with a 重新生成 circle inside its summary.
+const ANSWER_STATEMENT = '定理 10.1 对任意集合 $A$，都有 $A\\subseteq A$。'
+await writeSource(library, 'book1', 'c10', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c10',
+  sections: [{ id: 's-10', number: '10', title: '两个答案', page: 1, order: 0 }],
+  theorems: [{
+    id: 'thm-thm-10.1', kind: 'thm', number: '10.1', title: '', page: 1, pageEnd: 1,
+    statement: ANSWER_STATEMENT, proofId: '',
+  }],
+  proofs: [],
+  figures: [],
+  tables: [],
+})
+await writeNotebook(library, 'book1', 'c10', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c10',
+  updatedAt: 1,
+  cards: [card('thm-thm-10.1', 'theorem', [
+    { id: 'blk-1', type: 'walk', text: '按这个例子的写法：先把 $A$ 的每个元素取出来。' },
+    { id: 'blk-2', type: 'check', text: '检验理解：为什么 $\\varnothing\\subseteq A$ 也成立？' },
+  ])],
   prune: [],
 })
 
@@ -695,6 +726,44 @@ async function noteHtml(harness, input = {}) {
     && foldBody.includes('解存在且唯一。'), foldBody)
   ok('an example prints no field row',
     !body.includes('最小对象') && !body.includes('条件：') && !body.includes('结论：'), body)
+}
+
+/* ---------------------------------------- the two answers (2026-12-14, 片 B) -- */
+{
+  // The page's two buttons (按例子的证明 / 生成习题's check) write their answer as a
+  // block of the 条目, and the projection prints each one as a folded callout of
+  // its own type. The card is closed by default, so the whole case is really
+  // about the `<summary>`: the 重新生成 circle has to sit inside it, after the
+  // title, or the reader could not press it without opening the answer first.
+  const harness = makeHarness()
+  const page = await noteHtml(harness, { query: '?book=book1&code=c10' })
+  const body = articleHtml(page.text)
+  const cardAt = slug => body.indexOf(`<details class="pdfdesk-co pdfdesk-co--${slug} pdfdesk-co--details"`)
+  const walkCard = cardAt('proof')
+  const checkCard = cardAt('answer')
+  const summaryAt = start => {
+    const end = start < 0 ? -1 : body.indexOf('</summary>', start)
+    return start < 0 || end < 0 ? '' : body.slice(start, end)
+  }
+  ok('a chapter with the two answers answers 200 HTML',
+    page.statusCode === 200 && page.text.startsWith('<!doctype html'), page.json)
+  ok('the walk answer is one folded proof card and the check answer one folded answer card',
+    walkCard >= 0 && checkCard > walkCard, { walkCard, checkCard, body: body.slice(0, 900) })
+  ok('the walk card\'s summary names it and carries the answer-again circle',
+    summaryAt(walkCard).includes('<summary class="pdfdesk-co-title">按例子的证明')
+    && summaryAt(walkCard).includes('data-pdfdesk-action="answer-again"')
+    && summaryAt(walkCard).includes('data-pdfdesk-answer="walk"')
+    && summaryAt(walkCard).includes('data-pdfdesk-block="blk-1"')
+    && summaryAt(walkCard).includes('aria-label="重新生成"'),
+    summaryAt(walkCard))
+  ok('the check card\'s summary names it and carries the answer-again circle too',
+    summaryAt(checkCard).includes('<summary class="pdfdesk-co-title">检验理解')
+    && summaryAt(checkCard).includes('data-pdfdesk-answer="check"')
+    && summaryAt(checkCard).includes('data-pdfdesk-block="blk-2"'),
+    summaryAt(checkCard))
+  ok('the folded bodies are the blocks the two actions wrote',
+    body.includes('按这个例子的写法') && body.includes('检验理解：为什么')
+    && body.includes('对任意集合'), body.slice(0, 1200))
 }
 
 /* ---------------------------------------------------- empty notebook -- */

@@ -9,12 +9,14 @@
  * the parts that can be decided without a browser:
  *
  *   1. the exact injected request text and its P4 address gate (the three 拆解
- *      modes, the 检验 check and the 按例子证明 walk);
+ *      modes and the legacy values a cached page still sends — since
+ *      2026-12-14 片 B the note page's 按例子的证明 / 检验理解 buttons are pane
+ *      actions and never reach this path);
  *   2. the chapter gate (an act from another chapter is ignored with a warn);
  *   3. the hidden-message reducer: exact text, one message, and never twice —
  *      a later real message with the same text keeps its own key and stays;
  *   4. the notebook write signature that de-duplicates one card, and the slot
- *      each act answers in (walk → 答疑, everything else → 习题);
+ *      each act answers in (every act that is still a chat turn lands in 习题);
  *   5. the pane's wiring: the event listener, the queue, the failure clears and
  *      the automatic `addNotebookBlock` call.
  *
@@ -52,7 +54,10 @@ const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', imp
 
 /* ------------------------------------------------------- injected text -- */
 const problem = { action: 'scaffold-auto', address: 'thm-exr-2', text: '设 f 在 [a,b] 上连续，证明 f 有界。' }
-const detail = { action: 'check', address: 'thm-thm-1.2', text: '设 f 在 [a,b] 上连续，则 f 有界。' }
+// 2026-12-14 (片 B): a `check` / `walk` action is a pane act now. The 检验
+// request below is only reachable through the legacy `simple-exercise` value a
+// cached page still sends on a theorem/definition address.
+const detail = { action: 'simple-exercise', address: 'thm-thm-1.2', text: '设 f 在 [a,b] 上连续，则 f 有界。' }
 const modeName = { same: '同逻辑', steps: '按逻辑', auto: '自动' }
 const modeAsk = {
   same: '本次用「同逻辑」拆法：先证更简单或更弱的命题，让原题成为它的推论、随之成立。',
@@ -72,10 +77,6 @@ const modeRequest = mode => `【来自笔记 · 拆解】\n地址：thm-exr-2\n�
   + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}`
 const scaffoldExpected = modeRequest('auto')
 const checkExpected = `【来自笔记 · 检验】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。`
-const walkAct = { action: 'walk', address: 'thm-thm-1.2', text: '设 f 在 [a,b] 上连续，则 f 有界。' }
-const walkExpected = `【来自笔记 · 按例子证明】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n`
-  + '需求：先挑一个最小、能算或能验证的具体例子（数值、低维、有限群等），在该例子上把证明的关键步骤走一遍；2–4 段，结尾用一句「回到一般情形」收口。'
-  + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON），blocks 里放一个 guide-derivation 块（text 是这段讲解），address 用上面的地址。'
 ok('the auto 拆解 request is the frozen template behind the marker',
   htmlActRequest(problem) === `\u2063${scaffoldExpected}`
   && htmlActRequest(problem).startsWith('\u2063'), htmlActRequest(problem))
@@ -83,39 +84,32 @@ ok('each 拆解 mode is the same template with its own sentence and declaration 
   ['same', 'steps', 'auto'].every(mode => htmlActRequest({ ...problem, action: `scaffold-${mode}` })
     === `\u2063${modeRequest(mode)}`),
   ['same', 'steps', 'auto'].map(mode => htmlActRequest({ ...problem, action: `scaffold-${mode}` })))
-ok('the note-card request is the other four-line template behind the marker',
+ok('the legacy card value still builds the four-line 检验 request behind the marker',
   htmlActRequest(detail) === `\u2063${checkExpected}`, htmlActRequest(detail))
-ok('the walk request asks for one concrete example, the way back and the fence',
-  htmlActRequest(walkAct) === `\u2063${walkExpected}`, htmlActRequest(walkAct))
-ok('the walk request names the concrete example, the general-case close and the fence',
-  htmlActRequest(walkAct).includes('具体例子')
-  && htmlActRequest(walkAct).includes('数值、低维、有限群')
-  && htmlActRequest(walkAct).includes('「回到一般情形」')
-  && htmlActRequest(walkAct).includes('pdfdesk-card 围栏')
-  && htmlActRequest(walkAct).includes('guide-derivation')
-  && htmlActRequest(walkAct).includes('address 用上面的地址'), htmlActRequest(walkAct))
-ok('the three modes, the check and the walk never share one request',
+ok('the three modes and the two families never share one request',
   htmlActRequest(problem) !== htmlActRequest(detail)
-  && htmlActRequest(problem) !== htmlActRequest(walkAct)
-  && htmlActRequest(detail) !== htmlActRequest(walkAct)
   && htmlActRequest({ ...problem, action: 'scaffold-same' })
     !== htmlActRequest({ ...problem, action: 'scaffold-steps' })
   && !htmlActRequest(problem).includes('判断或选择题')
   && !htmlActRequest(problem).includes('具体例子')
   && !htmlActRequest(detail).includes('同一解题逻辑')
-  && !htmlActRequest(detail).includes('具体例子')
-  && !htmlActRequest(walkAct).includes('判断或选择题')
-  && !htmlActRequest(walkAct).includes('同一解题逻辑')
-  && !htmlActRequest(walkAct).includes('拆法：'))
-ok('the three modes, the check and the walk are on the bridge whitelist',
-  ['scaffold-same', 'scaffold-steps', 'scaffold-auto', 'check', 'walk']
-    .every(action => BRIDGE_ACT_ACTIONS.includes(action)), BRIDGE_ACT_ACTIONS)
+  && !htmlActRequest(detail).includes('具体例子'))
+ok('the three modes and both legacy values are on the whitelist, the answer buttons are not',
+  ['scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise']
+    .every(action => BRIDGE_ACT_ACTIONS.includes(action))
+  && ['check', 'walk', 'answer-again'].every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
+  BRIDGE_ACT_ACTIONS)
 ok('the address is normalised through the reader parser',
   htmlActRequest({ ...detail, address: '#addr-thm-thm-1.2' }).includes('\n地址：thm-thm-1.2\n'))
 ok('both legacy values fall back to the auto mode, or read their kind off the address',
   htmlActRequest({ ...problem, action: 'scaffold' }) === htmlActRequest(problem)
   && htmlActRequest({ ...problem, action: 'simple-exercise' }) === htmlActRequest(problem)
-  && htmlActRequest({ ...detail, action: 'simple-exercise' }) === htmlActRequest(detail))
+  && htmlActRequest({ action: 'simple-exercise', address: 'thm-thm-1.2', text: detail.text })
+    === htmlActRequest(detail))
+ok('the two answer buttons build no chat request at all',
+  htmlActRequest({ ...detail, action: 'check' }) === ''
+  && htmlActRequest({ ...detail, action: 'walk' }) === ''
+  && htmlActRequest({ ...detail, action: 'answer-again' }) === '')
 ok('another action, a bad address or no text yields nothing',
   htmlActRequest({ ...detail, action: 'other' }) === ''
   && htmlActRequest({ ...detail, address: 'bad address' }) === ''
@@ -128,13 +122,13 @@ ok('an over-long stem is cut to the bridge ceiling',
   })())
 
 /* --------------------------------------------------------------- slot -- */
-ok('a 按例子证明 act lands in 答疑, every other act stays in 习题',
-  htmlActSlotOf('walk', 'thm-thm-1.2') === 'qa'
-  && htmlActSlotOf('check', 'thm-thm-1.2') === 'exercise'
-  && htmlActSlotOf('scaffold-auto', 'thm-exr-2') === 'exercise'
+ok('every act that is still a chat turn lands in 习题 (no act asks in 答疑 any more)',
+  htmlActSlotOf('scaffold-auto', 'thm-exr-2') === 'exercise'
   && htmlActSlotOf('scaffold', 'thm-exr-2') === 'exercise'
   && htmlActSlotOf('simple-exercise', 'thm-exr-2') === 'exercise'
   && htmlActSlotOf('simple-exercise', 'thm-thm-1.2') === 'exercise'
+  && htmlActSlotOf('check', 'thm-thm-1.2') === 'exercise'
+  && htmlActSlotOf('walk', 'thm-thm-1.2') === 'exercise'
   && htmlActSlotOf('other', 'thm-thm-1.2') === 'exercise')
 
 /* ---------------------------------------------------------- chapter gate -- */
@@ -283,7 +277,7 @@ ok('the click queues the act\'s own slot through the shared act entry',
   && /const actSlot = opts\.guard === true/u.test(paneText)
   && /slot: actSlot,/u.test(paneText)
   && /setSlot\(actSlot\)/u.test(paneText))
-ok('the walk slot is decided by the act kind at the one queue entry, not by the guard hand-off',
+ok('the act slot is decided by the act kind at the one queue entry, not by the guard hand-off',
   /beginExerciseTurn\(text, \{\s*\n\s*address,\s*\n\s*act: armedAct\.current,\s*\n\s*slot: htmlActSlotOf\(act\.action, address\),/u.test(paneText)
   && (() => {
     const queueBlock = paneText.slice(

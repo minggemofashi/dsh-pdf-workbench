@@ -25,6 +25,14 @@
  * reusing the reader's 导读 conversation would inject a hidden task turn into
  * it, and the N2 branch is archived by the time a card is absorbed.
  *
+ * 2026-12-14 (片 B) adds `kind: 'answer'`: a note page's two buttons (`walk` =
+ * 按例子的证明, `check` = 检验理解) run one hidden note turn at one address and
+ * write the model's prose as one `walk` / `check` block under that 条目's card.
+ * It shares the branch/prompt/timeout/log scaffolding of the two kinds above; a
+ * first answer appends the block, 「重新生成」 swaps it in place under the same id
+ * and position, and a click on an 条目 that already carries this answer is a 409
+ * that never asks the model.
+ *
  * 「停止」 is a user cancel, not a failure: `cancelNoteTask` asks the live turn
  * to end (the same `agent.cancel({ kind: 'user' })` the run timeout uses), the
  * runner stops before it parses or writes, and the ending is reported as the
@@ -50,11 +58,13 @@ import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } fro
 import { buildSourceRecord, PARSER_VERSION } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
 import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
-import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards, validateNotePatch } from './note-cards.js'
+import {
+  buildNoteIndex, NOTE_TEXT_LIMIT, parseNoteJsonl, toNotebookCards, validateNoteCards, validateNotePatch,
+} from './note-cards.js'
 import { writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
 import { ocrPaths } from './ocr.js'
-import { blockSignature, cardOf, readNotebook, upsertCard, writeNotebook } from './stores/notebook.js'
+import { blockSignature, cardOf, readNotebook, replaceBlock, upsertCard, writeNotebook } from './stores/notebook.js'
 import { readSource, writeSource } from './stores/source.js'
 
 /** One generation may run this long before it is failed and cancelled. */
@@ -838,6 +848,100 @@ export function absorbTaskPrompt(input) {
 }
 
 /**
+ * The one answer kind a note page's button asks for (2026-12-14, 片 B):
+ * `walk` = 按例子的证明, `check` = 检验理解. The names are the page's own action
+ * names, so no layer needs a translation table.
+ * @param {unknown} value - the requested action.
+ * @returns {'walk' | 'check' | ''} the action, or '' when it is not an answer.
+ */
+function answerActionOf(value) {
+  return value === 'walk' || value === 'check' ? value : ''
+}
+
+/**
+ * The user turn that asks for one answer at one 条目 (2026-12-14, 片 B).
+ *
+ * Two buttons ask two different questions, so the prompt differs per action:
+ * `walk` proves the statement by walking one concrete example all the way to
+ * the general case, `check` writes 1–2 questions with their answer. Neither
+ * writes a card or machine-readable data: the answer is prose the note page
+ * prints under the 条目. The chapter text is already in the branch's hidden
+ * section, so only the 条目 itself rides here — its printed label, its 原文 and
+ * (for a walk) the example the card records.
+ * @param {{ action: string, entry: { label?: string, kind?: string, statement?: string },
+ *   example?: string, bookTitle?: string, chapterTitle?: string }} input - the 条目 and the action.
+ * @returns {{ prompt: string }} the prompt.
+ */
+export function answerTaskPrompt(input) {
+  const value = isRecord(input) ? input : {}
+  const action = answerActionOf(value.action) === 'check' ? 'check' : 'walk'
+  const entry = isRecord(value.entry) ? value.entry : {}
+  const label = typeof entry.label === 'string' ? entry.label.trim() : ''
+  const statement = typeof entry.statement === 'string' ? entry.statement.trim() : ''
+  const example = typeof value.example === 'string' ? value.example.trim() : ''
+  const title = [value.bookTitle, value.chapterTitle]
+    .filter(part => typeof part === 'string' && part !== '')
+    .join(' · ')
+  const walk = [
+    '按下面五条写：',
+    '一条链——从这个例子里的对象出发，一步接一步推下去，每一步只用前面已经得到的东西；不跳步，不另起一条支线。',
+    '每句自足——单独读那一句就知道它在说什么、为什么成立；不写「由上式」「同理」这类要回看的空话。',
+    '算到底——把例子里的对象和数值真的代进去、真的验算，写出具体的集合、数或矩阵，不要停在「可以看出」。',
+    '回到一般情形——最后一句说明：这个例子里走的每一步，对任意满足条件的情形同样成立。',
+    '只写一段连续的文字，不要分点，不要小标题。',
+  ]
+  const check = [
+    '按下面四条写：',
+    '只出 1–2 道题，题型只能是判断题或选择题；选择题给 3–4 个选项，用 A/B/C/D 标号。',
+    '题目与答案分成两段：先写题目，再写答案，两段之间空一行。',
+    '答案那段以「答案：」开头，给出正确答案，并用一句话说明理由。',
+    '不要出计算题，不要考这个条目之外的内容，不要在题目里透出答案。',
+  ]
+  const head = [
+    action === 'walk'
+      ? '你在按一个具体例子，把一条定理的证明走一遍。只回答下面这一个条目，不要管别的条目。'
+      : '你在为一个条目出检验理解的题。只考下面这一个条目，不要扩展到别的条目。',
+    '不要重复题目，不要分点列清单，不要写「以下是」这类开场，不要写卡片、不要写 JSON、不要写文件。',
+    '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`；禁止 `\\(...\\)` / `\\[...\\]`。',
+    ...(title === '' ? [] : [`本章：${title}`]),
+    '',
+    `条目：${label === '' ? '（未命名）' : label}`,
+    '原文：',
+    statement === '' ? '（这一条没有可引的原文，按条目作答）' : statement,
+    ...(action === 'walk'
+      ? [
+        '卡片里的例子：',
+        example === '' ? '（卡片没有记录例子，自己取一个最小的具体例子）' : example,
+      ]
+      : []),
+    '',
+    ...(action === 'walk' ? walk : check),
+  ]
+  return { prompt: head.join('\n') }
+}
+
+/**
+ * The answer text a note page prints.
+ *
+ * Only the outer Markdown fence is peeled off (a model that wraps its prose in
+ * ``` anyway) and the result is trimmed; nothing else is rewritten, and no
+ * sentence is appended. The cap is the notebook store's own block-text cap, so
+ * what this returns is exactly what the store would keep.
+ * @param {string} output - the model's final answer.
+ * @returns {string} the text to store ('' when the answer is empty).
+ */
+function answerTextOf(output) {
+  const raw = typeof output === 'string' ? output.trim() : ''
+  if (raw === '') return ''
+  const lines = raw.split(/\r?\n/u)
+  const fenced = lines.length >= 2
+    && /^```/u.test(lines[0].trim())
+    && lines[lines.length - 1].trim() === '```'
+  const text = fenced ? lines.slice(1, -1).join('\n').trim() : raw
+  return text.slice(0, NOTE_TEXT_LIMIT)
+}
+
+/**
  * The text of one assistant message, reading both the SessionEvent shape and
  * the flattened one older fixtures use.
  * @param {object} event - one session log event.
@@ -1559,14 +1663,14 @@ export async function noteUsageSummary(task, facts) {
  * record carries `summary`; when it failed it carries `summaryError` and no
  * `summary`, so an old reader (and an old log) simply sees nothing.
  * @param {object} task - the finished task.
- * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null }} facts - the outcome.
+ * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null, skipped?: boolean }} facts - the outcome.
  * @param {{ summary: string, warning: { code: string, message: string } | null } | null} [usage] - the usage summary, when one was asked for.
  * @returns {object} the JSON-serializable record.
  */
 export function noteLogRecord(task, facts, usage = null) {
   const prompt = capLogText(task.prompt, NOTE_LOG_PROMPT_CHARS)
   const output = capLogText(facts.output, NOTE_LOG_OUTPUT_CHARS)
-  const kind = task.kind === 'absorb' ? 'absorb' : 'generate'
+  const kind = task.kind === 'absorb' ? 'absorb' : (task.kind === 'answer' ? 'answer' : 'generate')
   const summary = isRecord(usage) && typeof usage.summary === 'string' ? usage.summary.trim() : ''
   const warning = isRecord(usage) && isRecord(usage.warning) ? usage.warning : null
   return {
@@ -1593,6 +1697,17 @@ export function noteLogRecord(task, facts, usage = null) {
     error: task.error ?? null,
     warnings: Array.isArray(task.warnings) ? task.warnings : [],
     ...(kind === 'absorb' ? { address: task.address ?? '', card: facts.card ?? null } : {}),
+    // An answer log names the button and the 条目 it answered (片 B). `skipped`
+    // is the 「already answered」 ending: the run finished `done` without a write
+    // because the block it was asked for was already there.
+    ...(kind === 'answer'
+      ? {
+        action: task.action ?? '',
+        address: task.address ?? '',
+        card: facts.card ?? null,
+        ...(facts.skipped === true ? { skipped: true } : {}),
+      }
+      : {}),
     cards: {
       parsed: facts.parsed !== null && Array.isArray(facts.parsed.cards) ? facts.parsed.cards.length : 0,
       accepted: facts.accepted,
@@ -1608,7 +1723,7 @@ export function noteLogRecord(task, facts, usage = null) {
  * outcome: the notebook was already written (or refused) by then. The usage
  * summary is asked for here, so it also never changes the outcome.
  * @param {object} task - the task.
- * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null }} facts - the outcome.
+ * @param {{ output: string, parsed: object | null, accepted: number, written: number, archived: boolean, card?: object | null, skipped?: boolean }} facts - the outcome.
  * @returns {Promise<void>}
  */
 async function writeTaskLog(task, facts) {
@@ -2205,6 +2320,227 @@ async function runAbsorbTask(task) {
 }
 
 /**
+ * Run one answer task to completion (2026-12-14, 片 B).
+ *
+ * Same scaffolding as {@link runAbsorbTask}: one hidden fresh section branch,
+ * one followup, a wall-clock timeout, a support log and an archived branch. The
+ * difference is the output: a `walk` / `check` answer is prose, so no card
+ * contract is parsed and at most one block is written — appended under the
+ * 条目's card on a first answer, or swapped in place (same id, same position)
+ * on 「重新生成」. A run whose answer is already there writes nothing and still
+ * ends `done`; every failure path leaves the notebook untouched.
+ * @param {object} task - the registered answer task.
+ * @returns {Promise<void>}
+ */
+async function runAnswerTask(task) {
+  const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  /** @type {{ promise: Promise<void> | null, resolve: ((value?: unknown) => void) | null }} */
+  const cancelSignal = { promise: null, resolve: null }
+  cancelSignal.promise = new Promise(resolve => { cancelSignal.resolve = resolve })
+  task.cancelSignal = cancelSignal
+  let sessionId = ''
+  let createdSessionId = ''
+  let agent = null
+  let boundPending = false
+  let output = ''
+  let written = 0
+  let skipped = false
+  let archived = false
+  let events = []
+  /** @type {object[]} */
+  let writtenBlocks = []
+  try {
+    throwIfCancelled(task)
+    const currentManifest = await readChapterSessions(library.libraryDir, book, code)
+    throwIfCancelled(task)
+    const branch = await withTimeout(ensureBranchSession({
+      agents: services.agents,
+      sessionQuery: services.query,
+      presets: services.presets,
+      workspace: services.workspace,
+      libraryDir: library.libraryDir,
+      book,
+      code,
+      cwd: config.dataDir,
+      manifest: currentManifest ?? task.manifest,
+      mode: 'guide',
+      brief: '',
+      fresh: true,
+      section: true,
+      chapterText: chosen.scan ? '' : chapterText,
+      scan: chosen.scan,
+      scanMap: chosen.scan ? scanMap : '',
+      agentOptions: task.model,
+      newId: () => {
+        createdSessionId = `session-${randomUUID()}`
+        task.sessionId = createdSessionId
+        return createdSessionId
+      },
+    }), NOTE_TASK_SETUP_TIMEOUT_MS, () => {}, '任务会话启动超时，请重试')
+    sessionId = branch.sessionId
+    createdSessionId = sessionId
+    task.sessionId = sessionId
+    if (branch.briefApplied !== true) {
+      // The chapter rides in the hidden system section; without it the answer
+      // would have no 原文 to work from.
+      throw taskFailure('section-failed', '章节全文没有注入任务会话，请重试')
+    }
+    agent = typeof services.agents.get === 'function' ? services.agents.get(sessionId) : null
+    if (agent === null || agent === undefined) {
+      throw taskFailure('session-unavailable', '任务会话没有启动')
+    }
+    if (typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
+      throw taskFailure('session-unavailable', '任务会话缺少 followup/whenIdle')
+    }
+    // The same live-turn handle a user cancel reaches, exactly like a generate.
+    task.agent = agent
+    throwIfCancelled(task)
+    if (task.pending !== null && typeof task.pending.put === 'function') {
+      try {
+        await task.pending.put(sessionId, {
+          title: `[${book} ${code}] 答案`.slice(0, 200),
+          bookId: book,
+          code,
+          mode: 'guide',
+        })
+        boundPending = true
+      } catch {
+        // The prompt carries the 条目 itself; a scan chapter's page reads would
+        // fail without the intent, and the model reports that in its turn.
+      }
+    }
+    throwIfCancelled(task)
+    task.state = 'running'
+    const built = answerTaskPrompt({
+      action: task.action,
+      entry: task.entry,
+      example: task.example,
+      bookTitle,
+      chapterTitle,
+    })
+    task.prompt = built.prompt
+    task.section = {
+      kind: chosen.scan ? 'scan-map' : 'chapter-text',
+      chars: chosen.scan ? scanMap.length : chapterText.length,
+    }
+    agent.followup({
+      role: 'user',
+      id: `pdfdesk-${randomUUID()}`,
+      content: [{ type: 'text', text: built.prompt }],
+      source: { kind: 'user' },
+    })
+    await withTimeout(Promise.race([agent.whenIdle(), cancelSignal.promise]), NOTE_TASK_TIMEOUT_MS, () => {
+      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
+    })
+    // Same rule as a generation: a stopped turn writes no answer.
+    throwIfCancelled(task)
+    try {
+      events = await readSessionEvents(services.query, sessionId)
+    } catch (error) {
+      throw taskFailure('session-log-failed', `读不到任务会话日志：${messageOf(error)}`)
+    }
+    output = finalAssistantText(events)
+    task.output = output
+    task.usage = sumSessionUsage(events)
+    const turnFailure = turnFailureOf(events)
+    if (turnFailure !== '') throw taskFailure('turn-failed', turnFailure)
+    const text = answerTextOf(output)
+    if (text === '') throw taskFailure('empty-output', '模型没有输出答案，请重试')
+
+    // One write at the end: the answer belongs under the 条目's card.
+    const now = Date.now()
+    const notebook = await readNotebook(library, book, code)
+    const meta = buildNoteIndex(task.source).byAddress.get(task.address)
+    const card = cardOf(notebook, task.address)
+    const blocks = card !== null && Array.isArray(card.blocks) ? card.blocks : []
+    const block = { type: task.action, text }
+    if (task.replace === true) {
+      // 「重新生成」 swaps the one block the page still shows: same id, same
+      // position, nothing appended. A block the reader deleted meanwhile is not
+      // recreated under a new id — that would read as a second answer.
+      const blockId = task.blockId
+      const known = blockId !== '' && blocks.some(item => isRecord(item) && item.id === blockId)
+      if (!known) throw taskFailure('bad-block', '要重新生成的答案已经不存在了，刷新后再试')
+      const next = replaceBlock(notebook, task.address, blockId, block, now)
+      if (next !== notebook) {
+        throwIfCancelled(task)
+        await writeNotebook(library, book, code, next)
+        written = 1
+        const after = cardOf(next, task.address)
+        writtenBlocks = (after !== null && Array.isArray(after.blocks) ? after.blocks : [])
+          .filter(item => isRecord(item) && item.id === blockId)
+      }
+    } else if (!blocks.some(item => isRecord(item) && item.type === task.action)) {
+      const kind = meta === undefined || meta === null ? (card === null ? '' : card.kind) : meta.kind
+      if (kind === '') throw taskFailure('bad-cards', '这个地址在 source 里没有卡片类型')
+      const next = upsertCard(notebook, {
+        address: task.address,
+        kind,
+        ...(meta === undefined || meta === null ? {} : { title: meta.title, page: meta.page }),
+        blocks: [block],
+      }, now)
+      throwIfCancelled(task)
+      await writeNotebook(library, book, code, next)
+      written = 1
+      const after = cardOf(next, task.address)
+      writtenBlocks = (after !== null && Array.isArray(after.blocks) ? after.blocks : [])
+        .filter(item => isRecord(item) && item.type === task.action)
+        .slice(-1)
+    } else {
+      // The answer landed between the preflight guard and this read: the run is
+      // done and nothing is written twice.
+      skipped = true
+    }
+    if (written > 0) task.cards = [{ address: task.address, blocks: writtenBlocks }]
+    task.endedAt = Date.now()
+    task.state = 'done'
+  } catch (error) {
+    // A user cancel is the task's own ending, not a failure: no error object,
+    // no failure copy on the client and no failure log entry below.
+    if (task.cancelRequested === true) {
+      task.state = 'cancelled'
+      task.error = null
+    } else {
+      task.state = 'failed'
+      task.error = {
+        code: error !== null && error !== undefined && typeof error.code === 'string' ? error.code : 'task-failed',
+        message: messageOf(error),
+      }
+    }
+    task.endedAt = Date.now()
+    if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
+  } finally {
+    task.agent = null
+    task.cancelSignal = null
+    if (boundPending && task.pending !== null && typeof task.pending.remove === 'function') {
+      try {
+        await task.pending.remove(sessionId)
+      } catch {
+        // A stale pending record is harmless; the archived session is ignored by
+        // the chapter rows and a retry overwrites the entry.
+      }
+    }
+    archived = await archiveTaskSession(services.workspace, sessionId !== '' ? sessionId : createdSessionId)
+    await writeTaskLog(task, {
+      output: typeof task.output === 'string' && task.output !== '' ? task.output : output,
+      parsed: null,
+      accepted: written,
+      written,
+      archived,
+      skipped,
+      card: { address: task.address, blocks: written },
+    })
+    const key = noteTaskKey(library, book, code)
+    if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    const prune = setTimeout(() => {
+      tasks.delete(task.id)
+      if (activeTasks.get(key) === task.id) activeTasks.delete(key)
+    }, NOTE_TASK_TTL_MS)
+    if (typeof prune.unref === 'function') prune.unref()
+  }
+}
+
+/**
  * The public shape of one task.
  * @param {object} task - the registered task.
  * @returns {object} `{ id, kind, book, code, state, cards?, progress?, warnings?, error?, truncated?, usage?, startedAt, endedAt? }`.
@@ -2212,11 +2548,17 @@ async function runAbsorbTask(task) {
 function publicTask(task) {
   const value = {
     id: task.id,
-    kind: task.kind === 'absorb' ? 'absorb' : 'generate',
+    kind: task.kind === 'absorb' ? 'absorb' : (task.kind === 'answer' ? 'answer' : 'generate'),
     book: task.book,
     code: task.code,
     state: task.state,
     startedAt: task.startedAt,
+  }
+  // An answer task names the button and the 条目 it answers: both note-page
+  // buttons run this same kind, so the tab has to know which one it follows.
+  if (value.kind === 'answer') {
+    value.action = task.action
+    value.address = task.address
   }
   if (Array.isArray(task.cards) && task.cards.length > 0) value.cards = task.cards
   // Progress exists from `running` onward: it starts at zero before the first
@@ -2288,11 +2630,17 @@ export function noteTaskFromLog(taskId, log) {
   const endedAt = typeof log.endedAt === 'number' && Number.isFinite(log.endedAt) ? log.endedAt : 0
   const value = {
     id: taskId,
-    kind: log.kind === 'absorb' ? 'absorb' : 'generate',
+    kind: log.kind === 'absorb' ? 'absorb' : (log.kind === 'answer' ? 'answer' : 'generate'),
     book: typeof log.book === 'string' ? log.book : '',
     code: typeof log.code === 'string' ? log.code : '',
     state,
     startedAt,
+  }
+  // Same two fields a live answer task names (片 B): the log is what a Host
+  // restart falls back to, and the tab must still know the button and the 条目.
+  if (value.kind === 'answer') {
+    value.action = typeof log.action === 'string' ? log.action : ''
+    value.address = typeof log.address === 'string' ? log.address : ''
   }
   // Same optional fields and order as `publicTask`: a field the log does not
   // carry is simply absent, never invented as an empty object.
@@ -2400,17 +2748,21 @@ export function resetNoteTasks() {
  * The live task of one chapter, when it should answer this start.
  *
  * generate + generate keeps N2's single-flight (the second POST gets the same
- * `taskId`). Every other combination (absorb while anything runs, generate while
- * an absorb runs, absorb + absorb) is refused with 409 `busy`: an absorb turn
- * rewrites one card while a generation rewrites the whole notebook, so the two
- * must not interleave.
+ * `taskId`). An answer click is the same question only when it names the same
+ * button at the same address: that repeat joins the live task, so a double click
+ * costs one turn, not two (2026-12-14, 片 B). Every other combination (absorb
+ * while anything runs, generate while an absorb or an answer runs, absorb +
+ * absorb, answer while anything else runs) is refused with 409 `busy`: an
+ * absorb turn rewrites one card while a generation rewrites the whole notebook,
+ * and an answer writes at one address, so the three must not interleave.
  * @param {object | null | undefined} library - the active library.
  * @param {string} book - book id.
  * @param {string} code - chapter code.
- * @param {'generate' | 'absorb'} kind - the incoming kind.
+ * @param {'generate' | 'absorb' | 'answer'} kind - the incoming kind.
+ * @param {{ action?: unknown, address?: unknown } | null} [request] - the answer request, when the kind is `answer`.
  * @returns {{ taskId: string } | { refusal: { ok: false, status: number, code: string, message: string } } | null} the live task, a refusal, or null.
  */
-function liveStartOf(library, book, code, kind) {
+function liveStartOf(library, book, code, kind, request = null) {
   const key = noteTaskKey(library, book, code)
   const live = activeTasks.get(key)
   if (live === undefined) return null
@@ -2419,7 +2771,15 @@ function liveStartOf(library, book, code, kind) {
     activeTasks.delete(key)
     return null
   }
-  if (kind === 'generate' && task.kind !== 'absorb') return { taskId: live }
+  if (kind === 'answer') {
+    const wanted = isRecord(request) ? request : {}
+    const same = task.kind === 'answer'
+      && typeof task.action === 'string' && task.action === wanted.action
+      && typeof task.address === 'string' && task.address === wanted.address
+    if (same) return { taskId: live }
+    return { refusal: refuse(409, 'busy', '这一章正在生成笔记、收入笔记或回答别的条目，等它完成后再试') }
+  }
+  if (kind === 'generate' && task.kind !== 'absorb' && task.kind !== 'answer') return { taskId: live }
   return { refusal: refuse(409, 'busy', '这一章正在生成或收入笔记，等它完成后再试') }
 }
 
@@ -2429,8 +2789,9 @@ function liveStartOf(library, book, code, kind) {
  * The preflight is synchronous with respect to a chapter: a second POST while
  * the first is still checking preconditions shares its promise, and a POST for
  * a chapter that already waits/runs gets the same `taskId` back (single-flight)
- * for a generation. An absorb start is refused with 409 `busy` while anything
- * of the chapter runs (see {@link liveStartOf}).
+ * for a generation and for the same answer click. An absorb start, and an
+ * answer for another button or address, is refused with 409 `busy` while
+ * anything of the chapter runs (see {@link liveStartOf}).
  *
  * A `generate` start may carry `replace: true`: the run swaps the stored
  * `guide-card` / `guide-derivation` classes this answer writes instead of only
@@ -2438,9 +2799,10 @@ function liveStartOf(library, book, code, kind) {
  * pruning state stay put. The default (`false`) keeps the additive N2 merge,
  * so an older client sees no change.
  * @param {{
- *   kind?: 'generate' | 'absorb', library: object, book: string, code: string, chapter: object,
+ *   kind?: 'generate' | 'absorb' | 'answer', library: object, book: string, code: string, chapter: object,
  *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
  *   card?: object | null, replace?: boolean,
+ *   action?: 'walk' | 'check', address?: string, blockId?: string,
  *   scope?: string, section?: string,
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
@@ -2455,7 +2817,7 @@ function liveStartOf(library, book, code, kind) {
 export async function startNoteTask(input) {
   const book = typeof input.book === 'string' ? input.book : ''
   const code = typeof input.code === 'string' ? input.code : ''
-  const kind = input.kind === 'absorb' ? 'absorb' : 'generate'
+  const kind = input.kind === 'absorb' ? 'absorb' : (input.kind === 'answer' ? 'answer' : 'generate')
   // `scope` is additive: absent means the whole chapter, exactly as before. An
   // explicit unknown value is refused instead of silently starting a (much more
   // expensive) whole-chapter run.
@@ -2465,7 +2827,7 @@ export async function startNoteTask(input) {
   }
   const scope = scopeInput === 'section' ? 'section' : 'full'
   const pending = input.pending !== null && input.pending !== undefined && typeof input.pending === 'object' ? input.pending : null
-  const live = liveStartOf(input.library, book, code, kind)
+  const live = liveStartOf(input.library, book, code, kind, input)
   if (live !== null) {
     if ('taskId' in live) return { ok: true, taskId: live.taskId }
     return live.refusal
@@ -2476,9 +2838,9 @@ export async function startNoteTask(input) {
   if (starting !== undefined) return starting
   const promise = (async () => {
     try {
-      return kind === 'absorb'
-        ? await beginAbsorbTask({ ...input, kind, pending })
-        : await beginNoteTask({ ...input, kind, pending, scope })
+      if (kind === 'absorb') return await beginAbsorbTask({ ...input, kind, pending })
+      if (kind === 'answer') return await beginAnswerTask({ ...input, kind, pending })
+      return await beginNoteTask({ ...input, kind, pending, scope })
     } finally {
       startingTasks.delete(startingKey)
     }
@@ -2771,5 +3133,131 @@ async function beginAbsorbTask(input) {
   tasks.set(task.id, task)
   activeTasks.set(noteTaskKey(library, book, code), task.id)
   void runAbsorbTask(task).catch(() => {})
+  return { ok: true, taskId: task.id }
+}
+
+/**
+ * The preflight and registration half of an answer start (2026-12-14, 片 B).
+ *
+ * A note page's two buttons (`walk` = 按例子的证明, `check` = 检验理解) run this:
+ * one hidden note turn at one address, whose prose becomes one `walk` / `check`
+ * block under that 条目's card. Unlike a generation nothing is rewritten, and
+ * unlike an absorb the address must be one the chapter source explains and not
+ * an exercise (习题 are answered on their 「习题一」 product page). The chapter
+ * source is read read-only — an answer never writes the derived record — and the
+ * notebook is inspected before the model is asked, so 「这个条目已经有答案了」
+ * costs no call.
+ * @param {object} input - the start request (`action`, `address`, `replace`, `blockId`).
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
+ */
+async function beginAnswerTask(input) {
+  const { library, book, code, services, config } = input
+  const action = answerActionOf(input.action)
+  if (action === '') {
+    return refuse(400, 'bad-action', '这个按钮没有对应的答案类型（walk 或 check）')
+  }
+  // 1. The address space, read-only: the preview never writes the source record.
+  const prepared = await readNotePreviewSource({ library, book, code })
+  if (prepared.ok !== true) return prepared
+  const address = typeof input.address === 'string' ? input.address.trim() : ''
+  const meta = buildNoteIndex(prepared.source).byAddress.get(address)
+  // An address the source cannot explain is a bad one, and so is an exercise:
+  // its answer is the 习题 product page, not a block under this card.
+  if (meta === undefined || meta === null) {
+    return refuse(409, 'bad-address', '这个地址不能生成这项答案（习题请到习题产物页）')
+  }
+  const record = isRecord(meta.record) ? meta.record : {}
+  if (record.kind === 'exr' || meta.kind === 'exercise') {
+    return refuse(409, 'bad-address', '这个地址不能生成这项答案（习题请到习题产物页）')
+  }
+  // 2. The hidden branch still needs the chapter's base map; a scan chapter
+  //    needs the same usable map a generation needs.
+  const manifest = await readChapterSessions(library.libraryDir, book, code)
+  if (manifest === null || !isRecord(manifest.base) || typeof manifest.base.id !== 'string' || manifest.base.id === '') {
+    return refuse(409, 'need-prefix', '这一章还没有共享前缀：先打开一次本章（完成通读）后再按这个按钮')
+  }
+  const chosen = prepared.chosen
+  const scanMap = manifest.scan === true && typeof manifest.scanText === 'string' ? manifest.scanText : ''
+  if (chosen.scan && scanMap.trim() === '') {
+    return refuse(409, 'no-text', '扫描章还没有快速浏览地图：请先重建本章共享前缀，再按这个按钮')
+  }
+  const chapterText = chosen.text
+  // 3. The model route.
+  let model = null
+  try {
+    model = typeof services.agentOptions === 'function' ? services.agentOptions(input.choice ?? null) : null
+  } catch (error) {
+    return refuse(503, 'no-model', `没有可用的默认模型：${messageOf(error)}`)
+  }
+  if (model === null || typeof model !== 'object'
+    || typeof model.provider !== 'string' || model.provider === ''
+    || typeof model.model !== 'string' || model.model === '') {
+    return refuse(503, 'no-model', '没有可用的默认模型，先选一个模型再生成答案')
+  }
+  // 4. The answer guard: a card that already carries this button's answer is a
+  //    409 and the model is never asked. A redo is explicitly `replace`.
+  const replace = input.replace === true
+  const notebook = await readNotebook(library, book, code)
+  const card = cardOf(notebook, address)
+  const blocks = card !== null && Array.isArray(card.blocks) ? card.blocks : []
+  if (!replace && blocks.some(item => isRecord(item) && item.type === action)) {
+    return refuse(409, 'already-answered', '这个条目已经有答案了，要重做请按「重新生成」')
+  }
+  // 5. The 条目 the turn answers: its printed label, its kind, the 原文 the model
+  //    works from, and the one example the card recorded (a walk needs it).
+  const statement = typeof record.statement === 'string' && record.statement.trim() !== ''
+    ? record.statement
+    : (typeof record.text === 'string' ? record.text : '')
+  const exampleBlock = blocks.find(item => isRecord(item) && item.type === 'guide-card')
+  const exampleFields = exampleBlock !== undefined && isRecord(exampleBlock.fields) ? exampleBlock.fields : null
+  const exampleText = exampleFields !== null && typeof exampleFields.example === 'string'
+    && exampleFields.example.trim() !== ''
+    ? /** @type {string} */ (exampleFields.example)
+    : ''
+  const task = {
+    id: `note-${randomUUID()}`,
+    kind: 'answer',
+    book,
+    code,
+    action,
+    address,
+    replace,
+    blockId: typeof input.blockId === 'string' ? input.blockId : '',
+    entry: { label: meta.title, kind: meta.kind, statement },
+    example: exampleText,
+    state: 'waiting',
+    startedAt: Date.now(),
+    endedAt: undefined,
+    cards: [],
+    cardsKey: '',
+    truncated: false,
+    usage: undefined,
+    error: null,
+    model,
+    prefix: { provider: chosen.provider, scan: chosen.scan === true, quality: chosen.quality },
+    section: null,
+    prompt: '',
+    output: '',
+    sessionId: '',
+    source: prepared.source,
+    manifest,
+    chosen,
+    scanMap,
+    chapterText,
+    bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
+    chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',
+    library,
+    services,
+    config,
+    pending: input.pending ?? null,
+  }
+  const liveNow = liveStartOf(library, book, code, 'answer', { action, address })
+  if (liveNow !== null) {
+    if ('taskId' in liveNow) return { ok: true, taskId: liveNow.taskId }
+    return liveNow.refusal
+  }
+  tasks.set(task.id, task)
+  activeTasks.set(noteTaskKey(library, book, code), task.id)
+  void runAnswerTask(task).catch(() => {})
   return { ok: true, taskId: task.id }
 }

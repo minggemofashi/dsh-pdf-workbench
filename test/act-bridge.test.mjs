@@ -16,8 +16,13 @@
  * `open-exercise` / `generate-section`) carry an optional `block` (`blk-…`) and
  * `link` (a bare product stem), and a malformed one is dropped instead of
  * refusing the act.
- * The act yields `{ action, address, text, block, link }` only — the chapter
- * comes from the frame the caller registered, never from the address.
+ * The act yields `{ action, address, text, block, link, pages, answer }` only —
+ * the chapter comes from the frame the caller registered, never from the
+ * address.
+ *
+ * 2026-12-14 (片 B): the note page's 按例子的证明 / 检验理解 buttons are pane
+ * actions (`walk` / `check`), and `answer-again` joins them with an optional
+ * `answer` (`walk` / `check`) naming the family it rewrites.
  *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/act-bridge
@@ -61,15 +66,17 @@ function actEvent(source, data) {
 
 /* ------------------------------------------------------------- protocol -- */
 ok('the act type is the fixed Host string', BRIDGE_ACT_TYPE === 'pdfdesk:act', BRIDGE_ACT_TYPE)
-ok('the action whitelist holds the three 拆解 modes, the check, the walk and both legacy values',
+ok('the chat whitelist holds the three 拆解 modes and both legacy values, never the two answer buttons',
   JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
-    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
   ])
-  && Object.isFrozen(BRIDGE_ACT_ACTIONS),
+  && Object.isFrozen(BRIDGE_ACT_ACTIONS)
+  && !BRIDGE_ACT_ACTIONS.includes('walk') && !BRIDGE_ACT_ACTIONS.includes('check'),
   BRIDGE_ACT_ACTIONS)
 ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
-    'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section', 're-ocr',
+    'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+    'walk', 'check', 'answer-again', 're-ocr',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
@@ -90,14 +97,36 @@ const valid = actEvent(frame, {
   text: '设 f 在 [a,b] 上连续…',
 })
 const act = readActMessage(valid, frame)
-ok('a valid act from the frame yields exactly action/address/text/block/link/pages',
+ok('a valid act from the frame yields exactly action/address/text/block/link/pages/answer',
   act !== null && act.action === 'simple-exercise' && act.address === 'thm-1.2'
-  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","link","pages"]'
+  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","link","pages","answer"]'
   && act.pages === ''
-  && act.block === '' && act.link === '',
+  && act.block === '' && act.link === '' && act.answer === '',
   act)
-ok('a walk act from the frame is accepted as it was sent',
-  readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2', text: '定理' }), frame)?.action === 'walk')
+ok('a walk act from the frame is accepted, and it is a pane act now (no chat turn)',
+  readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2', text: '定理' }), frame)?.action === 'walk'
+  && isBridgePaneAct('walk') === true && BRIDGE_ACT_ACTIONS.includes('walk') === false)
+ok('a walk or check act needs no 题干: the pane answers it, not the model',
+  readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2' }), frame)?.action === 'walk'
+  && readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'check', address: 'thm-1.2' }), frame)?.action === 'check'
+  && isBridgePaneAct('check') === true)
+const again = readActMessage(actEvent(frame, {
+  type: BRIDGE_ACT_TYPE, action: 'answer-again', address: 'thm-1.2', block: 'blk-2', answer: 'walk',
+}), frame)
+ok('answer-again keeps the answer family and the block it rewrites',
+  again !== null && again.action === 'answer-again' && again.answer === 'walk'
+  && again.block === 'blk-2' && again.text === '', again)
+ok('an answer value other than walk/check is dropped, the act itself is kept',
+  ['bogus', 'Walk', '', 7, null].every(answer => {
+    const out = readActMessage(actEvent(frame, {
+      type: BRIDGE_ACT_TYPE, action: 'answer-again', address: 'thm-1.2', block: 'blk-2', answer,
+    }), frame)
+    return out !== null && out.action === 'answer-again' && out.answer === ''
+  }))
+ok('answer-again without an answer is still accepted (the pane warns, not this gate)',
+  readActMessage(actEvent(frame, {
+    type: BRIDGE_ACT_TYPE, action: 'answer-again', address: 'thm-1.2', block: 'blk-2',
+  }), frame)?.action === 'answer-again')
 ok('the chapter never travels in the payload', act !== null && act.bookId === undefined && act.code === undefined, act)
 
 ok('another message type is refused',
@@ -180,6 +209,9 @@ const paneAct = data => readActMessage(
 ok('the pane actions are taken without 题干 text (they ask nothing of the model)',
   BRIDGE_ACT_PANE_ACTIONS.every(action => paneAct({ action })?.action === action),
   BRIDGE_ACT_PANE_ACTIONS.map(action => paneAct({ action })))
+ok('that includes the three answer buttons, which the pane handles itself',
+  ['walk', 'check', 'answer-again'].every(action => paneAct({ action })?.action === action
+    && isBridgePaneAct(action) === true))
 ok('generate-section carries the section address it names',
   paneAct({ action: 'generate-section', address: 's-4.1' })?.address === 's-4.1'
   && paneAct({ action: 'generate-section', address: 's-p3-1' })?.address === 's-p3-1')
@@ -189,7 +221,9 @@ ok('generate-section never becomes a chat turn, and a bad address is refused',
   && paneAct({ action: 'generate-section', address: '§4.1' }) === null
   && paneAct({ action: 'generate-section', address: 'bad address' }) === null)
 ok('a chat action without text is still refused',
-  paneAct({ action: 'check', text: '  ' }) === null && paneAct({ action: 'check', text: '' }) === null)
+  paneAct({ action: 'simple-exercise', text: '  ' }) === null
+  && paneAct({ action: 'simple-exercise', text: '' }) === null
+  && paneAct({ action: 'scaffold-auto', text: '' }) === null)
 // 2026-12-13: the note page that explains an unusable OCR has no address space
 // at all, so its one button names pages instead of an address.
 ok('re-ocr is taken from a page with no address, carrying its page list',
@@ -202,6 +236,9 @@ ok('re-ocr without a usable page list is refused',
   && paneAct({ action: 're-ocr', address: undefined, pages: '39,,40' }) === null
   && paneAct({ action: 're-ocr', address: 's-1.1', pages: '' })?.address === 's-1.1')
 ok('re-ocr is never a chat turn', BRIDGE_ACT_ACTIONS.includes('re-ocr') === false)
+ok('the two note-page answer buttons are never chat turns either',
+  BRIDGE_ACT_ACTIONS.includes('walk') === false && BRIDGE_ACT_ACTIONS.includes('check') === false
+  && BRIDGE_ACT_ACTIONS.includes('answer-again') === false)
 ok('hide/restore carry the block id they name',
   paneAct({ action: 'hide-block', block: 'blk-1a2b3c' })?.block === 'blk-1a2b3c'
   && paneAct({ action: 'restore-block', block: 'blk-9' })?.block === 'blk-9')

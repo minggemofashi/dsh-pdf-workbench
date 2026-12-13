@@ -842,6 +842,49 @@ ok('re-ocr re-recognises only the named pages and re-reads the note page after',
   && /forgetNoteHtml\(bookId, code\)/u.test(paneActBody)
   && /setNotePageRevision\(value => value \+ 1\)/u.test(paneActBody)
   && /poll\(60\)/u.test(paneActBody))
+// 2026-12-14 (片 B): the note page's two answer buttons (按例子证明 / 检验) start
+// one short Host answer task and the page is re-read when it settles;
+// `answer-again` is the same press on a block that already holds an answer,
+// naming that block and which answer it replaces. The answer is written by the
+// Host, so the branch never becomes a chat turn, and a 409 `already-answered`
+// only re-reads the page the client is showing from before the write.
+const answerAt = paneActBody.indexOf("if (action === 'walk' || action === 'check' || action === 'answer-again')")
+const answerEnd = paneActBody.indexOf('// `open-exercise`', answerAt)
+const answerBody = answerAt < 0 || answerEnd < answerAt ? '' : paneActBody.slice(answerAt, answerEnd)
+ok('the answer branch sits after re-ocr and before the open-exercise fallback',
+  paneActBody.indexOf("action === 're-ocr'") < answerAt
+  && answerAt >= 0 && answerEnd > answerAt, { answerAt, answerEnd })
+ok('walk/check/answer-again start the Host answer task at the address',
+  answerBody.includes("const answer = action === 'answer-again' ? payload.answer : action")
+  && /if \(answer !== 'walk' && answer !== 'check'\)/u.test(answerBody)
+  && answerBody.includes("warn('bad answer action')")
+  && answerBody.includes("warn('no address')")
+  && answerBody.includes("warn('no block id')")
+  && /request\('POST', 'note-task', \{[\s\S]{0,220}kind: 'answer',/u.test(answerBody)
+  && /action: answer,\s*address,\s*book: bookId,\s*code,/u.test(answerBody)
+  && /replace: action === 'answer-again',/u.test(answerBody)
+  && /blockId: action === 'answer-again' \? block : undefined,/u.test(answerBody)
+  && /\}, 60000\)/u.test(answerBody), answerBody.slice(0, 700))
+ok('the answer task is polled every 1.2 s, at most 750 times (the Host\'s 15 minutes)',
+  /request\('GET', `note-task\?task=\$\{encodeURIComponent\(taskId\)\}`\)/u.test(answerBody)
+  && /\}, 1200\)/u.test(answerBody)
+  && /poll\(taskId, 750\)/u.test(answerBody), answerBody.slice(0, 700))
+ok('a settled answer and a refused start both re-read the note page',
+  /const refresh = \(\) => \{\s*forgetNoteHtml\(bookId, code\)\s*setNotePageRevision\(value => value \+ 1\)\s*\}/u.test(answerBody)
+  && /state === 'done'[\s\S]{0,200}refresh\(\)[\s\S]{0,120}requestFrameFocus\('note', bookId, code, address\)/u.test(answerBody)
+  && /state === 'failed' \|\| state === 'cancelled'[\s\S]{0,800}refresh\(\)/u.test(answerBody)
+  && /state === 'failed' \|\| state === 'cancelled'[\s\S]{0,800}showNotice\(text\)/u.test(answerBody)
+  && /failureCode === 'unknown-task'[\s\S]{0,200}refresh\(\)/u.test(answerBody), answerBody.slice(0, 900))
+ok('already-answered only re-reads the page, with no line and no log',
+  /typeof failure\.code === 'string' && failure\.code === 'already-answered'/u.test(answerBody)
+  && (() => {
+    const at = answerBody.indexOf('if (answeredAlready(reason)) {')
+    const end = at < 0 ? -1 : answerBody.indexOf('return', at)
+    const block = at < 0 || end < at ? '' : answerBody.slice(at, end)
+    return at >= 0 && block.includes('refresh()') && !block.includes('showNotice') && !block.includes('warn(')
+  })(), answerBody.slice(0, 1200))
+ok('the answer branch never queues a chat act',
+  !/queueChatAct|revealChatNow|HTML_ACTION_EVENT/u.test(answerBody), answerBody.slice(0, 500))
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
   /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
   && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)

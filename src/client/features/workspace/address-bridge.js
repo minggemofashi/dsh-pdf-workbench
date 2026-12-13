@@ -27,7 +27,11 @@
  *   - The act gate also carries two optional fields (N2b/N3, 2026-12-13): a
  *     `block` (`blk-…`, one note block) and a `link` (a bare product stem, the
  *     page the card belongs to). A malformed value drops that field only, never
- *     the whole act.
+ *     the whole act. A third optional field (2026-12-14) is `answer`
+ *     (`walk` / `check`): `answer-again` names with it which answer block the
+ *     press rewrites; it is dropped when it names anything else, and an
+ *     `answer-again` without one is still accepted (the pane warns, not this
+ *     gate).
  *   - The page also reports where the reader is: `{ type: 'pdfdesk:scroll',
  *     top }`. The position is remembered per page (see
  *     {@link scrollMemoryKey}) because the number lives only inside the
@@ -90,17 +94,20 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      *
      * `scaffold-same` / `scaffold-steps` / `scaffold-auto` are the three ways an
      * asked-for break-down of an addressed exercise section can run (same
-     * solution logic / step by step / let the model pick), `check` is a
-     * theorem/definition card (a true/false or choice question) and `walk` is
-     * the note skeleton's 按例子证明 button (walk the proof through one concrete
-     * example); the renderer decides which family by the address alone. Two
-     * older values stay accepted because a cached page may still send them:
-     * `scaffold` is the one value the previous single 拆解 button shipped, and
-     * `simple-exercise` is the first value of all. Neither names a mode, so the
-     * chat reads that act's kind off its address and takes the mode as `auto`.
+     * solution logic / step by step / let the model pick); the renderer decides
+     * which family by the address alone. Two older values stay accepted because
+     * a cached page may still send them: `scaffold` is the one value the
+     * previous single 拆解 button shipped, and `simple-exercise` is the first
+     * value of all. Neither names a mode, so the chat reads that act's kind off
+     * its address and takes the mode as `auto`.
+     *
+     * 2026-12-14 (片 B): the note page's 按例子的证明 (`walk`) and 检验理解
+     * (`check`) buttons left this list. The pane answers those two itself — one
+     * Host job writing one answer block — so they no longer produce a chat turn;
+     * they are pane actions now ({@link BRIDGE_ACT_PANE_ACTIONS}).
      */
     const BRIDGE_ACT_ACTIONS = Object.freeze([
-      'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
+      'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
     ])
 
     /** The chat whitelist as a set, so one lookup cannot forget `hasOwn`. */
@@ -114,16 +121,33 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * (the chapter's notes page, or the produced page of one product) and let
      * the bridge scroll it to the address; `generate-section` starts the
      * chapter's notes job scoped to one section (`s-4.1`) and lights the notes
-     * page so the stage shows the run. None of them is a question, so none of
-     * them ever enters the chat queue: the list is separate from
-     * {@link BRIDGE_ACT_ACTIONS} on purpose.
+     * page so the stage shows the run.
+     *
+     * 2026-12-14 (片 B): `walk` (按例子的证明) and `check` (检验理解) are the
+     * two answer buttons on a note card; `answer-again` is the same press on an
+     * answer block that already holds one (it names the family in `answer` and
+     * the block in `block`). All three start or repeat one short Host job that
+     * writes one answer block at the address and then re-read the note page.
+     * None of them is a question, so none of them ever enters the chat queue:
+     * the list is separate from {@link BRIDGE_ACT_ACTIONS} on purpose.
      */
     const BRIDGE_ACT_PANE_ACTIONS = Object.freeze([
-      'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section', 're-ocr',
+      'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+      'walk', 'check', 'answer-again', 're-ocr',
     ])
 
     /** The pane-action whitelist as a set. */
     const BRIDGE_ACT_PANE_ACTION_SET = new Set(BRIDGE_ACT_PANE_ACTIONS)
+
+    /**
+     * The answer family an `answer-again` act may name: which existing answer
+     * block the press wants rewritten. `walk` is 按例子的证明 and `check` is
+     * 检验理解 — the same two values that name the buttons on a note card.
+     */
+    const BRIDGE_ACT_ANSWER_VALUES = Object.freeze(['walk', 'check'])
+
+    /** The answer-family whitelist as a set. */
+    const BRIDGE_ACT_ANSWER_SET = new Set(BRIDGE_ACT_ANSWER_VALUES)
 
     /**
      * The block id an act may name: `blk-` plus at most 40 safe characters. It
@@ -313,6 +337,15 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * One act's answer family, or '' when the field is absent or malformed.
+     * @param {*} value - the message's `answer`.
+     * @returns {string} `walk` or `check`, or ''.
+     */
+    function bridgeActAnswer(value) {
+      return typeof value === 'string' && BRIDGE_ACT_ANSWER_SET.has(value) ? value : ''
+    }
+
+    /**
      * Whether one action belongs to the pane rather than to the chat.
      * @param {*} action - the act's action.
      * @returns {boolean} true for the pane actions.
@@ -331,8 +364,8 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * {@link BRIDGE_ACT_TEXT_MAX} characters (a longer text is cut, because the
      * page already sent it). A chat act needs that text — it is the 题干 the
      * model answers; a pane act may carry none, because it only names a block or
-     * a page. `block` and `link` are optional: a malformed one is dropped and
-     * the rest of the act is kept.
+     * a page. `block`, `link` and `answer` are optional: a malformed one is
+     * dropped and the rest of the act is kept.
      *
      * The source is checked against `win` when the caller holds the frame. When
      * `win` is omitted the registered-frame registry answers instead, which is
@@ -340,7 +373,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, link: string, pages: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, link: string, pages: string, answer: string } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -370,6 +403,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
         block: bridgeActBlock(data.block),
         link: bridgeActLink(data.link),
         pages,
+        answer: bridgeActAnswer(data.answer),
       }
     }
 
@@ -740,6 +774,7 @@ export {
   BRIDGE_SELECTION_TEXT_MAX,
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
+  BRIDGE_ACT_ANSWER_VALUES,
   BRIDGE_ACT_BLOCK_PATTERN,
   BRIDGE_ACT_LINK_PATTERN,
   BRIDGE_ACT_TEXT_MAX,
@@ -756,6 +791,7 @@ export {
   bridgeActText,
   bridgeActBlock,
   bridgeActLink,
+  bridgeActAnswer,
   bridgeSelectionText,
   readOpenAddress,
   readActMessage,

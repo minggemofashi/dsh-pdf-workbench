@@ -54,13 +54,20 @@
  */
 import { stepId } from './chapter-source.js'
 
-/** The five block types N0 accepts. */
+/** The block types N0 accepts (two answers joined in 2026-12-14). */
 export const NOTE_BLOCK_TYPES = Object.freeze([
   'guide-card',
   'guide-derivation',
   'guide-gap',
   'qa',
   'exercise',
+  // 2026-12-14 (片 B): the two answers a note page's buttons produce. They are
+  // a generated answer to one 条目, not note-writing: one block per action at
+  // that address, folded under its card. The names match the page actions
+  // (`walk` = 按例子的证明, `check` = 检验理解) so the two layers never need a
+  // translation table.
+  'walk',
+  'check',
 ])
 
 /**

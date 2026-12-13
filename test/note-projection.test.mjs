@@ -1751,6 +1751,153 @@ same('a fully pruned polished notebook has no TOC',
       + '\n>\n> **触发**：触发一\n>\n> **最小对象**：最小对象一')
 }
 
+/* ---------------------------------------- the two answer blocks (2026-12-14) -- */
+{
+  // 片 B: the note page's two buttons write one folded answer block each —
+  // `walk` (按例子的证明) and `check` (检验理解). An answer belongs to the 条目 it
+  // was generated for, so it prints a fixed name of its own instead of the
+  // passage's label, sits after the (retired) derivation and before the stuck
+  // point, and names its kind in the descriptor's `answer` field — the field
+  // `html-render.js` uses to draw its 「重新生成」 circle. Every other callout
+  // keeps its exact old five-field descriptor.
+  const ANSWER_SOURCE = {
+    sections: [{ id: 's-1', number: '1', title: '答案', page: 1, order: 0 }],
+    theorems: [
+      {
+        id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '答案条',
+        page: 1, statement: '若 A 则 B。', proofId: '',
+      },
+      {
+        id: 'thm-thm-1.2', kind: 'thm', number: '1.2', title: '别的条',
+        page: 2, statement: '若 C 则 D。', proofId: '',
+      },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const answerGuide = block('guide-card', { fields: { condition: '答案条件' } })
+  // The paragraphs are separated by an empty quoted line, exactly like every
+  // other block body (a soft break would print as a space).
+  const answerWalk = block('walk', { text: '第一段\n第二行\n\n第二段' })
+  const answerCheck = block('check', { text: '判断题：…（A）…（B）\n\n答案：…' })
+  const answerGap = block('guide-gap', { text: '还卡着的地方' })
+  // Stored out of order on purpose: the projection owns the reading order, not
+  // the notebook.
+  const answerDocument = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-1.1', 'theorem', [answerGap, answerCheck, answerWalk, answerGuide])],
+  }, ANSWER_SOURCE, 'full')
+  const answerMarkdown = answerDocument.markdown
+  /** The first index of a needle in the answer projection. */
+  function inAnswer(needle) {
+    return answerMarkdown.indexOf(needle)
+  }
+
+  ok('a walk block prints 按例子的证明 as its own folded callout',
+    answerMarkdown.includes('> [!按例子的证明]- 按例子的证明 · 第 1 页\n'
+      + '> 第一段\n> 第二行\n>\n> 第二段'), answerMarkdown)
+  ok('a check block prints 检验 as its own folded callout',
+    answerMarkdown.includes('> [!检验]- 检验理解 · 第 1 页\n'
+      + '> 判断题：…（A）…（B）\n>\n> 答案：…'), answerMarkdown)
+  ok('the two answers follow the entry row and precede the stuck point',
+    inAnswer('> [!') === inAnswer('> [!定理] 定理 1.1 答案条')
+    && inAnswer('> [!定理] 定理 1.1 答案条') < inAnswer('> [!按例子的证明]-')
+    && inAnswer('> [!按例子的证明]-') < inAnswer('> [!检验]-')
+    && inAnswer('> [!检验]-') < inAnswer('> [!问题] 定理 1.1 答案条'), answerMarkdown)
+  ok('both answers are folded and the entry row itself is not',
+    /^> \[!按例子的证明\]- /mu.test(answerMarkdown)
+    && /^> \[!检验\]- /mu.test(answerMarkdown)
+    && answerMarkdown.includes('\n> [!定理] 定理 1.1 答案条 · 第 1 页\n'), answerMarkdown)
+  same('the only folded callouts of the page are the two answers',
+    answerMarkdown.split('\n').filter(line => /^> \[![^\]]+\]-/u.test(line)).length, 2)
+  ok('a pruned answer keeps its page and its pruning mark',
+    projectNoteDocument({
+      format: 1,
+      cards: [card('thm-thm-1.1', 'theorem', [answerCheck], { hidden: true })],
+    }, ANSWER_SOURCE, 'full').markdown.includes('> [!检验]- 检验理解 · 第 1 页 · 已剪枝\n'))
+
+  // The descriptor names the answer kind; every other callout — the row, the
+  // stuck point, the invisible anchors — is the same object it always was.
+  same('only the two answer callouts carry an answer field', answerDocument.callouts, [
+    { address: 'thm-thm-1.1', anchorId: true, block: answerGuide.id, hidden: false, link: '' },
+    {
+      address: 'thm-thm-1.1', anchorId: false, block: answerWalk.id, hidden: false, link: '', answer: 'walk',
+    },
+    {
+      address: 'thm-thm-1.1', anchorId: false, block: answerCheck.id, hidden: false, link: '', answer: 'check',
+    },
+    { address: 'thm-thm-1.1', anchorId: false, block: answerGap.id, hidden: false, link: '' },
+    { address: 's-1', anchorId: true, block: '', hidden: false, link: '' },
+    { address: 'thm-thm-1.2', anchorId: true, block: '', hidden: false, link: '' },
+  ])
+  same('the fixture projection gains no answer field anywhere',
+    documentFull.callouts.filter(item => 'answer' in item).length, 0)
+  ok('an answer block with no text renders nothing',
+    !projectNoteMarkdown({
+      format: 1,
+      cards: [card('thm-thm-1.1', 'theorem', [answerGuide, block('walk', { text: '' })])],
+    }, ANSWER_SOURCE).includes('> [!按例子的证明]'))
+
+  // The 精品 view: a hidden answer renders nowhere, and the address keeps the
+  // anchor it always keeps — the row while a 导读 block is still visible, the
+  // invisible anchor once the answer was the last visible block.
+  const hiddenWalkCards = [
+    card('thm-thm-1.1', 'theorem', [answerWalk]),
+    card('thm-thm-1.2', 'theorem', [block('guide-gap', { text: '别的条的缺口' })]),
+  ]
+  const hiddenWalkPrune = [
+    { cardId: 'card-thm-thm-1.1', blockId: answerWalk.id, at: 1_768_000_000_700, action: 'hide' },
+  ]
+  const hiddenWalkOnly = projectNoteDocument({
+    format: 1, cards: hiddenWalkCards, prune: hiddenWalkPrune,
+  }, ANSWER_SOURCE, 'polished')
+  ok('the polished view renders no hidden walk block',
+    !hiddenWalkOnly.markdown.includes('> [!按例子的证明]')
+    && !hiddenWalkOnly.markdown.includes('第一段'), hiddenWalkOnly.markdown)
+  ok('an address whose only block was a hidden walk keeps its invisible anchor',
+    hiddenWalkOnly.markdown.includes('> [!锚] 定理 1.1 答案条 · 第 1 页')
+    && hiddenWalkOnly.callouts.filter(item => item.address === 'thm-thm-1.1')
+      .every(item => item.block === '' && item.anchorId === true)
+    && !hiddenWalkOnly.toc.some(entry => entry.anchor === 'addr-thm-thm-1.1'),
+    { markdown: hiddenWalkOnly.markdown, toc: hiddenWalkOnly.toc })
+  const hiddenWalkWithGuide = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-1.1', 'theorem', [answerGuide, answerWalk])],
+    prune: hiddenWalkPrune,
+  }, ANSWER_SOURCE, 'polished')
+  ok('a hidden walk leaves the skeleton row when a 导读 block is still visible',
+    hiddenWalkWithGuide.markdown.includes('> [!定理] 定理 1.1 答案条 · 第 1 页\n> 若 A 则 B。'
+      + '\n>\n> **条件**：答案条件')
+    && !hiddenWalkWithGuide.markdown.includes('> [!按例子的证明]'), hiddenWalkWithGuide.markdown)
+
+  // An answer-only card is content: the 条目 still opens with its skeleton row
+  // (label + the book's statement), never with 待写, on both pages.
+  const walkOnly = { format: 1, cards: [card('thm-thm-1.1', 'theorem', [answerWalk])] }
+  const walkOnlyDocument = projectNoteDocument(walkOnly, ANSWER_SOURCE, 'full')
+  ok('a walk-only card keeps its entry row and adds the folded answer',
+    walkOnlyDocument.markdown.includes('> [!定理] 定理 1.1 答案条 · 第 1 页\n> 若 A 则 B。')
+    && !walkOnlyDocument.markdown.includes('待写')
+    && walkOnlyDocument.markdown.includes('> [!按例子的证明]- 按例子的证明 · 第 1 页\n> 第一段'),
+    walkOnlyDocument.markdown)
+  same('a walk-only entry is its row plus the answer, with no descriptor on the row',
+    walkOnlyDocument.callouts, [
+      { address: 'thm-thm-1.1', anchorId: true, block: '', hidden: false, link: '' },
+      {
+        address: 'thm-thm-1.1', anchorId: false, block: answerWalk.id, hidden: false, link: '', answer: 'walk',
+      },
+      { address: 's-1', anchorId: true, block: '', hidden: false, link: '' },
+      { address: 'thm-thm-1.2', anchorId: true, block: '', hidden: false, link: '' },
+    ])
+  same('a walk-only entry is still an index entry', walkOnlyDocument.toc, [
+    { level: 1, label: '§1 答案', anchor: '1-答案' },
+    { level: 2, label: '定理 1.1 答案条', anchor: 'addr-thm-thm-1.1' },
+  ])
+  ok('even the always-complete page keeps a walk-only 条目 as its row, not 待写',
+    projectNoteMarkdown(walkOnly, ANSWER_SOURCE, { view: 'full', skeleton: true })
+      .includes('> [!定理] 定理 1.1 答案条 · 第 1 页\n> 若 A 则 B。\n\n> [!按例子的证明]- '))
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {
   console.log(`NOTE-PROJECTION FAILED (${failures})`)

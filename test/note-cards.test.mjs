@@ -117,7 +117,10 @@ const VALID = [
 
 /* --------------------------------------------------------------- constants -- */
 
-same('five block types are fixed', NOTE_BLOCK_TYPES, ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise'])
+// 2026-12-14 (片 B): `walk` / `check` are the two answers the note page's
+// buttons generate; they join the list at the end and change no old type.
+same('the block types are fixed', NOTE_BLOCK_TYPES,
+  ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise', 'walk', 'check'])
 same('the field keys add name, then the intent-card keys before the legacy ones', NOTE_FIELD_KEYS,
   ['name', 'condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
 same('a qa block reads the intent-card keys and keeps the legacy ones', QA_FIELD_KEYS,

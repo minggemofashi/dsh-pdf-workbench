@@ -498,6 +498,142 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           })
           return true
         }
+        // 「按例子证明」 / 「检验」 (2026-12-14): the note page's two answer buttons
+        // start one short Host job that writes one answer block at the address;
+        // the page is re-read once it settles, which is what shows the written
+        // answer. `answer-again` is the same press on a block that already holds
+        // an answer: it names that block and which answer it replaces (`walk` or
+        // `check`). Neither is a question, so neither enters the chat queue.
+        if (action === 'walk' || action === 'check' || action === 'answer-again') {
+          const answer = action === 'answer-again' ? payload.answer : action
+          if (answer !== 'walk' && answer !== 'check') {
+            warn('bad answer action')
+            return true
+          }
+          if (address === '') {
+            warn('no address')
+            return true
+          }
+          const block = typeof payload.block === 'string' ? payload.block : ''
+          if (action === 'answer-again' && block === '') {
+            warn('no block id')
+            return true
+          }
+          const refresh = () => {
+            forgetNoteHtml(bookId, code)
+            setNotePageRevision(value => value + 1)
+          }
+          /**
+           * Whether a refused start is the Host saying this address already has
+           * its answer (409 `already-answered`). `shared/api.js` copies the
+           * Host's `error.code` onto the thrown Error, so the code is the test;
+           * the message is only a fallback for a body that named it there.
+           * @param {unknown} reason - the refusal.
+           * @returns {boolean} true when the address is already answered.
+           */
+          const answeredAlready = reason => {
+            if (reason === null || reason === undefined) return false
+            const failure = /** @type {{ code?: unknown, message?: unknown }} */ (reason)
+            if (typeof failure.code === 'string' && failure.code === 'already-answered') return true
+            return typeof failure.message === 'string' && failure.message.includes('already-answered')
+          }
+          /**
+           * Poll until the answer task settles. One block is seconds, but the
+           * Host's own budget is 15 minutes; the cap only bounds a poll nobody
+           * stops. `unknown-task` is the Host saying it never knew the id (a
+           * restart or the finished-task TTL), so the loop ends there instead of
+           * asking 750 times.
+           * @param {string} taskId - the id the start returned.
+           * @param {number} tries - polls left.
+           * @returns {void}
+           */
+          const poll = (taskId, tries) => {
+            if (tries <= 0 || typeof window === 'undefined') return
+            window.setTimeout(() => {
+              void request('GET', `note-task?task=${encodeURIComponent(taskId)}`).then(payload => {
+                const task = payload !== null && payload !== undefined
+                  && payload.task !== null && payload.task !== undefined && typeof payload.task === 'object'
+                  ? payload.task
+                  : {}
+                const state = typeof task.state === 'string' ? task.state : ''
+                if (state === 'done') {
+                  refresh()
+                  requestFrameFocus('note', bookId, code, address)
+                  return
+                }
+                if (state === 'failed' || state === 'cancelled') {
+                  const error = task.error !== null && task.error !== undefined && typeof task.error === 'object'
+                    ? task.error
+                    : {}
+                  const message = typeof error.message === 'string' && error.message !== ''
+                    ? error.message
+                    : format('noteErrorUnknown')
+                  const text = format('noteErrorGeneric', { message })
+                  if (typeof showNotice === 'function') showNotice(text)
+                  warn(text)
+                  // The page still carries the greyed-out button the press left
+                  // behind; re-reading it puts a fresh one back.
+                  refresh()
+                  return
+                }
+                poll(taskId, tries - 1)
+              }, reason => {
+                const failure = reason !== null && reason !== undefined
+                  ? /** @type {{ code?: unknown }} */ (reason)
+                  : {}
+                const failureCode = typeof failure.code === 'string' ? failure.code : ''
+                // 404 / `unknown-task`: there is nothing left to follow, so the
+                // page is re-read once and the loop ends. Anything else is a
+                // read the loop retries, exactly like the OCR poll.
+                if (failureCode === 'unknown-task') {
+                  refresh()
+                  return
+                }
+                poll(taskId, tries - 1)
+              })
+            }, 1200)
+          }
+          void request('POST', 'note-task', {
+            kind: 'answer',
+            action: answer,
+            address,
+            book: bookId,
+            code,
+            replace: action === 'answer-again',
+            blockId: action === 'answer-again' ? block : undefined,
+          }, 60000).then(payload => {
+            if (typeof showNotice === 'function') {
+              showNotice(format(answer === 'walk' ? 'answerWalkRunning' : 'answerCheckRunning'))
+            }
+            const taskId = payload !== null && payload !== undefined && typeof payload.taskId === 'string'
+              ? payload.taskId
+              : ''
+            // The Host always answers the id; a body without one is a contract
+            // break this loop cannot follow, so the press is undone instead of
+            // leaving a greyed-out button behind.
+            if (taskId === '') {
+              warn('no task id')
+              refresh()
+              return
+            }
+            poll(taskId, 750)
+          }).catch(reason => {
+            // `already-answered` is not a failure: the page already carries the
+            // answer, and this client is only showing it from before the write.
+            // No line, no log — the re-read is what shows it.
+            if (answeredAlready(reason)) {
+              refresh()
+              return
+            }
+            const text = errorText(reason)
+            if (typeof showNotice === 'function') showNotice(text)
+            warn(text)
+            // The press already greyed the button in the page; a refused start
+            // must put a usable one back.
+            refresh()
+          })
+          return true
+        }
         // `open-exercise`: the act names the product by its bare stem, and the
         // chapter's folded product list is what says which file its page is.
         const entry = artifacts === null || artifacts === undefined ? undefined : artifacts[key]

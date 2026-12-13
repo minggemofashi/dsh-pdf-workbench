@@ -560,9 +560,9 @@ export function createNoteRoutes(context) {
           sendJson(response, 200, { ok: true, task: cancelled.task })
           return
         }
-        const kind = record.kind === 'absorb' ? 'absorb' : (record.kind === 'generate' ? 'generate' : '')
+        const kind = record.kind === 'absorb' ? 'absorb' : record.kind === 'answer' ? 'answer' : record.kind === 'generate' ? 'generate' : ''
         if (kind === '') {
-          fail(response, 400, 'invalid-kind', '这个接口只支持生成本章笔记（kind:generate）或收入笔记（kind:absorb）')
+          fail(response, 400, 'invalid-kind', '这个接口只支持生成笔记（kind:generate）、收入笔记（kind:absorb）或按例子/检验答案（kind:answer）')
           return
         }
         if (kind === 'absorb' && (record.card === null || typeof record.card !== 'object' || Array.isArray(record.card))) {
@@ -570,6 +570,21 @@ export function createNoteRoutes(context) {
           return
         }
         const card = kind === 'absorb' ? optionalRecord(record.card) : null
+        // N8: 「按例子的证明」 (walk) and 「检验理解」 (check) reuse this endpoint.
+        // The route only settles the shape it owns — a known verb and a
+        // non-empty address; the address space and the block contract belong to
+        // `startNoteTask`. `card` is absorb's, so an answer task needs none.
+        /** @type {'' | 'walk' | 'check'} */
+        const answerAction = record.action === 'walk' ? 'walk' : record.action === 'check' ? 'check' : ''
+        if (kind === 'answer' && answerAction === '') {
+          fail(response, 400, 'invalid-action', '这个接口只支持 walk（按例子的证明）或 check（检验理解）')
+          return
+        }
+        const answerAddress = kind === 'answer' && typeof record.address === 'string' ? record.address : ''
+        if (kind === 'answer' && answerAddress.trim() === '') {
+          fail(response, 400, 'bad-address', '缺少地址（address）')
+          return
+        }
         const book = typeof record.book === 'string' ? record.book : ''
         const code = typeof record.code === 'string' ? record.code.toLowerCase() : ''
         const match = resolveChapter(await catalog(), book, code)
@@ -601,6 +616,11 @@ export function createNoteRoutes(context) {
             choice: optionalRecord(record.choice),
             card,
             replace: record.replace === true,
+            // N8: only an answer task carries these three; a generate/absorb
+            // start passes `undefined`, so its request is unchanged.
+            action: kind === 'answer' && answerAction !== '' ? answerAction : undefined,
+            address: kind === 'answer' ? answerAddress : undefined,
+            blockId: kind === 'answer' && typeof record.blockId === 'string' ? record.blockId : undefined,
             // Additive N7e: a section run reuses this same endpoint. An absent
             // scope keeps the whole-chapter generation unchanged; an explicit
             // unknown value is refused by startNoteTask, not silently widened.

@@ -1729,6 +1729,94 @@ try {
     && !article(printedPrune).includes('data-pdfdesk-link') && !article(printedPrune).includes('data-pdfdesk-block')
     && !printedPrune.includes('pdfdesk:act'))
 
+  // ---- the two generated answers (2026-12-14) ------------------------------
+  // A note page's two buttons write their answer as a block, and the projection
+  // prints it as a folded callout of its own type. The type reuses an existing
+  // slug (按例子的证明 -> proof, 检验 -> answer) instead of inventing a colour. A
+  // folded answer is closed by default, so its two controls have to ride inside
+  // the <summary>: a control after it would be invisible until the reader opens
+  // the answer.
+  const answerSource = [
+    '# 笔记',
+    '',
+    '> [!按例子的证明]- 按例子的证明',
+    '> 按例子写出的证明。',
+    '',
+    '> [!检验]- 检验理解',
+    '> 检验理解的问题。',
+  ].join('\n')
+  const answerDescriptors = [
+    { address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '', answer: 'walk' },
+    { address: 'thm-thm-1.1', anchorId: false, block: 'blk-2', hidden: false, link: '', answer: 'check' },
+  ]
+  const answerFragment = await renderMarkdownFragment(answerSource, {
+    actions: true,
+    callouts: answerDescriptors,
+  })
+  const answerCard = slug => {
+    const start = answerFragment.body.indexOf(`<details class="pdfdesk-co pdfdesk-co--${slug} pdfdesk-co--details"`)
+    const end = start < 0 ? -1 : answerFragment.body.indexOf('</details>', start)
+    return start < 0 || end < 0 ? '' : answerFragment.body.slice(start, end)
+  }
+  const AGAIN_ICON = actIcon('<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>')
+  const walkCard = answerCard('proof')
+  const walkSummary = /<summary class="pdfdesk-co-title">([\s\S]*?)<\/summary>/u.exec(walkCard)?.[1] ?? ''
+  ok('the 按例子的证明 callout folds with the proof slug, the 检验 one with the answer slug',
+    walkCard.startsWith('<details class="pdfdesk-co pdfdesk-co--proof pdfdesk-co--details"')
+    && answerCard('answer').startsWith('<details class="pdfdesk-co pdfdesk-co--answer pdfdesk-co--details"'),
+    answerFragment.body.slice(0, 600))
+  ok('a 重新生成 + 隐藏/恢复 pair rides inside the <summary>, after the title',
+    walkSummary.startsWith('按例子的证明<span class="pdfdesk-act-group pdfdesk-act-group-inline">')
+    && walkSummary.includes('<button type="button" class="pdfdesk-act"'
+      + ' data-pdfdesk-action="answer-again" data-pdfdesk-address="thm-thm-1.1"'
+      + ' data-pdfdesk-answer="walk" data-pdfdesk-block="blk-1"'
+      + ' title="重新生成" aria-label="重新生成">' + AGAIN_ICON + '</button>')
+    && walkSummary.includes('<button type="button" class="pdfdesk-act pdfdesk-act-block"'
+      + ' data-pdfdesk-action="hide-block" data-pdfdesk-address="thm-thm-1.1" data-pdfdesk-block="blk-1"'),
+    walkSummary)
+  ok('the two controls are drawn once: nothing repeats after </summary>',
+    walkCard.includes('</summary>\n<p>按例子写出的证明。</p>')
+    && !walkCard.slice(walkCard.indexOf('</summary>')).includes('pdfdesk-act')
+    && (walkCard.match(/answer-again/gu) ?? []).length === 1
+    && (walkCard.match(/pdfdesk-act-block/gu) ?? []).length === 1,
+    walkCard.slice(walkCard.indexOf('</summary>')))
+  ok('the 检验 answer names its own kind on the button',
+    /<summary class="pdfdesk-co-title">检验理解<span class="pdfdesk-act-group pdfdesk-act-group-inline">/u.test(answerCard('answer'))
+    && answerCard('answer').includes('data-pdfdesk-answer="check"')
+    && answerCard('answer').includes('data-pdfdesk-block="blk-2"'))
+  const oldAnswerMarkup = await renderMarkdownFragment('> [!按例子的证明]- 按例子的证明\n> 正文', {
+    actions: true,
+    callouts: [{ address: 's-1', anchorId: true, block: 'blk-2' }],
+  })
+  const emptyAnswer = await renderMarkdownFragment('> [!按例子的证明]- 按例子的证明\n> 正文', {
+    actions: true,
+    callouts: [{ address: 's-1', anchorId: true, block: 'blk-2', answer: '' }],
+  })
+  const bogusAnswer = await renderMarkdownFragment('> [!按例子的证明]- 按例子的证明\n> 正文', {
+    actions: true,
+    callouts: [{ address: 's-1', anchorId: true, block: 'blk-2', answer: 'bogus' }],
+  })
+  ok('an answer value outside walk/check is ignored and keeps the old markup',
+    emptyAnswer.body === oldAnswerMarkup.body && bogusAnswer.body === oldAnswerMarkup.body
+    && !emptyAnswer.body.includes('answer-again') && !bogusAnswer.body.includes('answer-again')
+    && !bogusAnswer.body.includes('data-pdfdesk-answer'),
+    bogusAnswer.body)
+  const plainDetails = await renderMarkdownFragment('> [!答案]- 习题\n> 解答内容', {
+    actions: true,
+    callouts: [{ address: 'thm-exr-1.1', anchorId: true, block: 'blk-3' }],
+  })
+  ok('a folded callout without an answer keeps its controls after </summary>',
+    plainDetails.body.includes('</summary>\n<button type="button" class="pdfdesk-act pdfdesk-act-block"')
+    && !plainDetails.body.includes('answer-again')
+    && !plainDetails.body.includes('pdfdesk-act-group-inline'),
+    plainDetails.body)
+  ok('the answer row rides the summary line, and the print rules still hide every group',
+    /\.pdfdesk-doc \.pdfdesk-co--details > \.pdfdesk-co-title \{ position: relative; cursor: pointer; list-style: none; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co-title > \.pdfdesk-act-group-inline \{\n  position: static; float: right; margin-left: 8px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co--details > \.pdfdesk-co-title > \.pdfdesk-act-group-inline > \.pdfdesk-act \{\n  width: 22px; height: 22px; padding: 0; \}/u.test(styleText)
+    && printBlock !== null && /\.pdfdesk-doc \.pdfdesk-act-group \{ display: none; \}/u.test(printBlock.body),
+    styleText.split('\n').filter(line => line.includes('act-group-inline')).join('\n'))
+
   // ---- options and old print.js contract ----------------------------------
   const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })
   ok('inlineFonts:false drops @font-face and font bytes', !noFonts.includes('@font-face')
@@ -2285,6 +2373,43 @@ try {
     ok('a block id outside the accepted shape is dropped from the message',
       badBlockHarness.posted.length === 1 && !('block' in badBlockHarness.posted[0]),
       badBlockHarness.posted)
+
+    // 2026-12-14: the answer block's 重新生成 repeats one of the two generating
+    // actions; the press carries which one, and only those two values travel.
+    const againButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': 'answer-again',
+        'data-pdfdesk-address': 'thm-thm-1.1',
+        'data-pdfdesk-answer': 'walk',
+        'data-pdfdesk-block': 'blk-12',
+      },
+      parent: pruneCard,
+    })
+    const againHarness = bridgeHarness(bridgeScript)
+    againHarness.click(againButton)
+    ok('an answer-again press sends the answer kind and the block it replaces',
+      againHarness.posted.length === 1
+      && againHarness.posted[0].action === 'answer-again'
+      && againHarness.posted[0].answer === 'walk'
+      && againHarness.posted[0].block === 'blk-12', againHarness.posted)
+    const badAgainButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': 'answer-again',
+        'data-pdfdesk-address': 'thm-thm-1.1',
+        'data-pdfdesk-answer': 'bogus',
+        'data-pdfdesk-block': 'blk-12',
+      },
+      parent: pruneCard,
+    })
+    const badAgainHarness = bridgeHarness(bridgeScript)
+    badAgainHarness.click(badAgainButton)
+    ok('an answer kind outside walk/check is dropped from the message',
+      badAgainHarness.posted.length === 1 && !('answer' in badAgainHarness.posted[0]),
+      badAgainHarness.posted)
 
     // A linked exercise card is its own control: the click lands on the card
     // (or on its title, which is inside it) and must report one act — never an

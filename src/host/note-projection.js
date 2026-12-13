@@ -26,8 +26,9 @@
  * sections only). Every 条目 opens with a **skeleton row** — its printed label,
  * the card's short `name` when it wrote one (「定理 4.1.1 素域」), and the page —
  * followed by its blocks in one fixed order: the example derivation (folded),
- * stuck point, Q&A card, exercise cards. An address of a rendered section that
- * has no content renders no card at all: it keeps only an invisible anchor.
+ * the two answers 按例子的证明 / 检验理解 (both folded), stuck point, Q&A card,
+ * exercise cards. An address of a rendered section that has no content renders
+ * no card at all: it keeps only an invisible anchor.
  *
  * A card written since 2026-12-13 quotes the book: its `text` is the statement
  * itself, paragraph for paragraph and with the key places in `**…**`, and that
@@ -234,23 +235,47 @@ const RETIRED_TYPES = new Set(['guide-derivation', 'exercise'])
 /**
  * The fixed order of one entry's blocks, after its skeleton row.
  *
- * The reader meets the 按例子的证明 (`guide-derivation`, folded — the one proof
- * shape a notebook keeps), then the point the reader is stuck at (`guide-gap`),
- * then the Q&A card (`qa`), then the exercise cards (`exercise`; a card with a
- * `link` is N3's exercise card, which this slice still renders as an ordinary
- * exercise). A `guide-card` never reaches this order: it is the skeleton row's
- * own body (see {@link entryCallouts}). Ties keep the stored order.
+ * The reader meets the retired 推导 (`guide-derivation`; kept in the order so a
+ * stored block never changes place), then the two answers the note page's
+ * buttons produce — 按例子的证明 (`walk`) and 检验理解 (`check`), both folded —
+ * then the point the reader is stuck at (`guide-gap`), then the Q&A card (`qa`),
+ * then the exercise cards (`exercise`; a card with a `link` is N3's exercise
+ * card, which this slice still renders as an ordinary exercise). A `guide-card`
+ * never reaches this order: it is the skeleton row's own body (see
+ * {@link entryCallouts}). Ties keep the stored order.
  */
 const BLOCK_ORDER = new Map([
   ['guide-card', 0],
   ['guide-derivation', 1],
-  ['guide-gap', 2],
-  ['qa', 3],
-  ['exercise', 4],
+  ['walk', 2],
+  ['check', 3],
+  ['guide-gap', 4],
+  ['qa', 5],
+  ['exercise', 6],
 ])
 
-/** The block types that render folded (`<details>` without `open`). */
-const FOLDED_TYPES = new Set(['guide-derivation'])
+/**
+ * The block types that render folded (`<details>` without `open`).
+ *
+ * The two answers fold by default (2026-12-14): a 按例子的证明 and a 检验理解 are
+ * long generated bodies under a 条目 the reader already knows, so the answer
+ * opens on demand and never pushes the next 条目 off the page.
+ */
+const FOLDED_TYPES = new Set(['guide-derivation', 'walk', 'check'])
+
+/**
+ * The fixed headline of the two answer blocks (2026-12-14).
+ *
+ * An answer belongs to the 条目 it was generated for, not to the book passage,
+ * so it prints a name of its own instead of the entry's label: `walk` is the
+ * 按例子的证明 and `check` the 检验理解. The words are the page's, not locale
+ * keys, exactly like the theorem labels above; the entry's label still keeps its
+ * place in the row above, and the page mark and pruning mark are unchanged.
+ */
+const ANSWER_TITLES = new Map([
+  ['walk', '按例子的证明'],
+  ['check', '检验理解'],
+])
 
 /**
  * The 导读 block types: the three the guide generation writes. They are the
@@ -368,6 +393,9 @@ function chineseNumberOf(value) {
  * @property {string} block - the stored block it renders, or '' when it merges none/several.
  * @property {boolean} hidden - whether that block is hidden in the notebook.
  * @property {string} link - the artifact stem an exercise card opens, or ''.
+ * @property {'walk' | 'check'} [answer] - the answer block this callout renders
+ *   (`walk` = 按例子的证明, `check` = 检验理解); missing on every other callout,
+ *   whose shape stays exactly as it was.
  * @property {boolean} [skeleton] - a 待写 placeholder row of a chapter whose
  *   entry has no note content; `html-render.js` draws it quieter and without actions.
  */
@@ -761,7 +789,7 @@ function guideNameOf(cards) {
  * @param {string} type - block type.
  * @param {string} cardKind - notebook card kind.
  * @param {string} [sourceKind] - source record kind, when known.
- * @returns {string} the callout type (`定理`, `引理`, `推导`, `问题`, …).
+ * @returns {string} the callout type (`定理`, `引理`, `按例子的证明`, `检验`, …).
  */
 function calloutKindOf(type, cardKind, sourceKind) {
   if (type === 'guide-card') {
@@ -776,6 +804,10 @@ function calloutKindOf(type, cardKind, sourceKind) {
     return '说明'
   }
   if (type === 'guide-derivation') return '推导'
+  // 2026-12-14: the two answers print their own type name, never 推导 or 解 —
+  // each action has one printed word and `html-render.js` styles by it.
+  if (type === 'walk') return '按例子的证明'
+  if (type === 'check') return '检验'
   if (type === 'guide-gap') return '问题'
   if (type === 'qa') return '说明'
   if (type === 'exercise') return '解'
@@ -1007,6 +1039,36 @@ function blockLinkOf(block) {
   if (textOf(record.type) !== 'exercise') return ''
   const link = trimOf(record.link)
   return BLOCK_LINK.test(link) ? link : ''
+}
+
+/**
+ * The answer kind one rendered callout belongs to, or '' for every other callout.
+ *
+ * 2026-12-14: `walk` and `check` are the two answers a note page's buttons
+ * produce, and `html-render.js` draws its 「重新生成」 circle on the callout that
+ * names one. Nothing else may carry the field, so a callout of any other type
+ * keeps its exact old descriptor shape.
+ * @param {unknown} block - a stored block.
+ * @returns {'walk' | 'check' | ''} the answer kind.
+ */
+function answerOf(block) {
+  const type = blockTypeOf(block)
+  return type === 'walk' || type === 'check' ? type : ''
+}
+
+/**
+ * Push one rendered callout's descriptor, naming its answer kind when it has one.
+ *
+ * `answer` is added last and only for an answer block, so every other descriptor
+ * is the same object shape (and the same key order) it has always been.
+ * @param {CalloutDescriptor[]} callouts - the list to append to.
+ * @param {{ address: string, anchorId: boolean, block: string, hidden: boolean, link: string }} descriptor - the base descriptor.
+ * @param {unknown} block - the stored block the descriptor renders.
+ * @returns {void}
+ */
+function pushCallout(callouts, descriptor, block) {
+  const answer = answerOf(block)
+  callouts.push(answer === '' ? descriptor : { ...descriptor, answer })
 }
 
 /**
@@ -1476,7 +1538,16 @@ function renderCallout(block, context) {
   // 「加载习题」) still renders: the card itself is the control, so it needs no
   // body text (2026-12-13). An empty block without a link renders nothing.
   if (body === null && link === '') return ''
-  return calloutMarkdown(textOf(block.type), linkCardContext(block, context), body ?? [], intentLabelOf(block))
+  // 2026-12-14: an answer names itself instead of the passage it was generated
+  // for (按例子的证明 / 检验理解); the page and pruning marks still follow.
+  const facts = linkCardContext(block, context)
+  const title = ANSWER_TITLES.get(textOf(block.type))
+  return calloutMarkdown(
+    textOf(block.type),
+    title === undefined ? facts : { ...facts, label: title },
+    body ?? [],
+    intentLabelOf(block),
+  )
 }
 
 /**
@@ -1522,7 +1593,11 @@ function cardCallouts(card, context, view, output, hidden, keep = null) {
     chunks.push(chunk)
     if (output !== null) {
       const anchorId = address !== '' && !anchored
-      output.callouts.push({ address, anchorId, block: id, hidden: isHidden, link: blockLinkOf(block) })
+      pushCallout(
+        output.callouts,
+        { address, anchorId, block: id, hidden: isHidden, link: blockLinkOf(block) },
+        block,
+      )
       if (anchorId) anchored = true
       if (address !== '') output.rendered.add(address)
     }
@@ -1809,13 +1884,13 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
     if (chunk === '') continue
     chunks.push(chunk)
     if (output !== null) {
-      output.callouts.push({
+      pushCallout(output.callouts, {
         address: recorded,
         anchorId: false,
         block: blockIdOf(item.block),
         hidden: item.hidden,
         link: blockLinkOf(item.block),
-      })
+      }, item.block)
     }
   }
   return chunks
@@ -2624,14 +2699,14 @@ function buildNodes(index, layout, exercises = null, skeleton = false) {
  * return byte-identical output.
  *
  * Each 条目 starts with its skeleton row (see {@link entryCallouts}) and then
- * carries its blocks in one fixed order — the example derivation (按例子的证明,
- * folded), stuck point, Q&A card, exercise cards — because the reader's
- * questions are always the same ones in the same sequence. Blocks are separated
- * by a blank line, and a card's inner paragraphs (the row, each labelled field)
- * by an empty `>` line, so the page reads in paragraphs. An address of a
- * rendered section that has no content is rendered as an invisible anchor
- * callout, so a deep link to it still lands in the right place while nothing is
- * painted.
+ * carries its blocks in one fixed order — the retired derivation, the two folded
+ * answers 按例子的证明 / 检验理解, stuck point, Q&A card, exercise cards — because
+ * the reader's questions are always the same ones in the same sequence. Blocks
+ * are separated by a blank line, and a card's inner paragraphs (the row, each
+ * labelled field) by an empty `>` line, so the page reads in paragraphs. An
+ * address of a rendered section that has no content is rendered as an invisible
+ * anchor callout, so a deep link to it still lands in the right place while
+ * nothing is painted.
  *
  * `callouts` is in render order and describes exactly the callouts the
  * Markdown will open: `{ address, anchorId, block, hidden, link }`. `address` is
@@ -2644,8 +2719,10 @@ function buildNodes(index, layout, exercises = null, skeleton = false) {
  * A block with nothing to show renders no callout, hence no descriptor — the
  * unit is the rendered callout, not `card.blocks`. `block` is the stored block
  * that callout renders (see {@link CalloutDescriptor}), `hidden` its state, and
- * `link` the artifact stem of an exercise card. The list is empty exactly when
- * the Markdown is the fixed empty state.
+ * `link` the artifact stem of an exercise card. An answer callout (a `walk` or
+ * a `check` block) additionally names its kind in `answer`
+ * ({@link CalloutDescriptor}); every other descriptor keeps the old five fields.
+ * The list is empty exactly when the Markdown is the fixed empty state.
  *
  * `toc` is the note page's own main-line index, in document order:
  * `{ level: 1, label, anchor }` for every section that rendered note content —

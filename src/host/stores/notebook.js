@@ -69,7 +69,7 @@ const KINDS = new Set(['theorem', 'definition', 'example', 'exercise', 'qa', 'gu
  * them: the 导读 three (一句话 / 推导 / 卡点) first, then a Q&A exchange, then
  * an exercise result.
  */
-const BLOCK_TYPE_ORDER = ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise']
+const BLOCK_TYPE_ORDER = ['guide-card', 'guide-derivation', 'walk', 'check', 'guide-gap', 'qa', 'exercise']
 
 /** Every block type a card may carry. */
 const BLOCK_TYPES = new Set(BLOCK_TYPE_ORDER)
@@ -1065,6 +1065,42 @@ export function addBlock(notebook, handle, input, now) {
   used.add(id)
   const createdAt = stampOf(body.createdAt) || at
   return withCard(notebook, index, { ...card, blocks: [...blocks, blockWithId({ ...body, createdAt }, id)] }, null, at)
+}
+
+/**
+ * Replace one stored block in place (2026-12-14, 片 B).
+ *
+ * 「重新生成」 asks the same question again and the answer belongs where the
+ * previous one sat: the block keeps its id and its index inside the card, only
+ * its content is swapped. Nothing is appended, so a regeneration cannot leave
+ * two answers under one 条目, and a card that has no block with that id is left
+ * exactly as it was (only the caller's own stored id is replaced — never a
+ * block another turn wrote meanwhile).
+ * @param {Notebook} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {string} blockId - the stored block to replace.
+ * @param {unknown} input - the new block fields (`type` required).
+ * @param {number} [now] - update time.
+ * @returns {Notebook} the new notebook (the same one when refused).
+ */
+export function replaceBlock(notebook, handle, blockId, input, now) {
+  if (!isRecord(notebook) || !isRecord(input)) return notebook
+  const wanted = blockIdOf(blockId)
+  if (wanted === '') return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const body = sanitizeBlockBody(/** @type {StoredBlock} */ (input))
+  if (body === null) return notebook
+  const card = cardsOf(notebook)[index]
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  const at2 = blocks.findIndex(block => isRecord(block) && blockIdOf(block.id) === wanted)
+  if (at2 < 0) return notebook
+  const at = nowOf(now)
+  const next = blocks.slice()
+  // The replacement is a fresh answer, so it carries this write's timestamp
+  // rather than the old block's: the page's 复习 ladder reads `createdAt`.
+  next[at2] = blockWithId({ ...body, createdAt: at }, wanted)
+  return withCard(notebook, index, { ...card, blocks: next }, null, at)
 }
 
 /**

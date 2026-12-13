@@ -22,7 +22,8 @@ import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
-  cancelNoteTask, noteTaskPrompt, noteUsagePrompt, noteUsageSummary, scanSectionBlock, sectionPageText,
+  answerTaskPrompt, cancelNoteTask, noteTaskFromLog, noteTaskPrompt, noteUsagePrompt, noteUsageSummary, resetNoteTasks,
+  scanSectionBlock, sectionPageText,
 } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
@@ -120,12 +121,29 @@ const SCAN_TEXT = [
   '（本页无文本，可能是扫描页）',
 ].join('\n')
 
+/**
+ * 片 B (2026-12-14): the answer task writes one `walk` / `check` block under an
+ * existing card, so its chapter needs both a theorem (with a card that records
+ * an example) and an exercise address, which must be refused.
+ */
+const ANSWER_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 集合',
+  '',
+  '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
+  '',
+  '证明 任取 $x\\in A$，则 $x\\in A$，所以 $A\\subseteq A$。 □',
+  '',
+  '习题 1.2 证明空集包含于任意集合。',
+].join('\n')
+
 const CARD_OUTPUT = [
   '{"address":"s-1.1","blocks":[{"type":"guide-card","fields":{"condition":"A 是集合","conclusion":"A 包含于自身","trigger":"看到自反","example":"A={1}"}},{"type":"guide-gap","text":"取任意 x∈A，则 x∈A，所以 A⊆A。"}]}',
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -172,6 +190,8 @@ const chapterTexts = {
   c17: null,
   // c18: only the stale-parser-generation test writes here.
   c18: GOOD_TEXT,
+  // c19: the answer task (片 B) — a theorem card plus an exercise address.
+  c19: ANSWER_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -645,6 +665,50 @@ async function waitForTask(harness, taskId, predicate, timeoutMs = 8000) {
 async function readChapterNotebook(harness, code) {
   return readNotebook(library, 'book1', code)
 }
+
+/**
+ * POST one answer start and normalize the route envelope.
+ *
+ * `kind: 'answer'` reuses `/pdfdesk/note-task`, so these cases go through the
+ * real route (body parsing, chapter resolution, `startNoteTask`) and read the
+ * same `{ ok, taskId }` / `{ ok: false, status, code, message }` shape the
+ * module returns, so a refusal's code and copy stay assertable.
+ * @param {object} harness - the harness.
+ * @param {string} code - chapter code.
+ * @param {object} [extra] - `action` and the answer's other fields.
+ * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the start result.
+ */
+async function startAnswer(harness, code, extra = {}) {
+  const response = await startTask(harness, 'book1', code, { kind: 'answer', ...extra })
+  if (response.statusCode === 202) return { ok: true, taskId: response.json.taskId }
+  const body = response.json !== null && typeof response.json === 'object' ? response.json : {}
+  const error = body.error !== null && typeof body.error === 'object' ? body.error : {}
+  return { ok: false, status: response.statusCode, code: error.code, message: error.message }
+}
+
+/**
+ * Seed the answer chapter's notebook: one theorem card that carries the one
+ * guide-card example a `walk` answer works from.
+ * @param {object[]} [blocks] - the card's blocks (the seeded example by default).
+ * @returns {Promise<void>}
+ */
+async function seedAnswerNotebook(blocks) {
+  const seeded = blocks ?? [{ type: 'guide-card', fields: { name: '自反', example: '取 $A=\\{1\\}$，每个元素都等于自己' } }]
+  const notebook = upsertCard(emptyNotebook('book1', 'c19'), {
+    address: 'thm-thm-1.1',
+    kind: 'theorem',
+    title: '定理 1.1',
+    page: 1,
+    blocks: seeded,
+  }, 1)
+  await writeNotebook(library, 'book1', 'c19', notebook)
+}
+
+/** One `walk` answer: a concrete example pushed all the way to the general case. */
+const WALK_OUTPUT = '先取 $A=\\{1\\}$：$1\\in A$ 且 $1\\in A$，所以 $1\\in A\\Rightarrow 1\\in A$ 成立；把 $1$ 换成任意的 $x\\in A$，同一句话就是 $A\\subseteq A$。'
+
+/** The same answer again, with a different example: 「重新生成」 must replace it. */
+const WALK_REDO = '取 $A=\\{1,2\\}$：对 $1$ 与 $2$ 分别都有 $x\\in A\\Rightarrow x\\in A$，于是 $A\\subseteq A$；一般情形是同一句话。'
 
 /* ------------------------------------------------------ route surface -- */
 {
@@ -1861,12 +1925,219 @@ ok('a rerun fills missing classes without duplicating the first block',
   ok('a failed task also disposes its live listener', harness.watch.disposed === 1, harness.watch)
 }
 
+/* ---------------------------------------------- answer: first answer -- */
+{
+  await seedAnswerNotebook()
+  const harness = makeHarness({ output: WALK_OUTPUT })
+  const response = await startTask(harness, 'book1', 'c19', { kind: 'answer', action: 'walk', address: 'thm-thm-1.1' })
+  ok('POST kind:answer is accepted with 202 and one task id',
+    response.statusCode === 202 && response.json.ok === true
+    && typeof response.json.taskId === 'string', response.json)
+  const task = await waitTask(harness, response.json.taskId, 'done')
+  ok('the public answer task names its action and address',
+    task.kind === 'answer' && task.action === 'walk' && task.address === 'thm-thm-1.1', task)
+  ok('an answer task reports no card progress', task.progress === undefined, Object.keys(task))
+  const prompt = harness.state.messages.length === 1 ? harness.state.messages[0].content[0].text : ''
+  ok('the answer prompt is the derived 条目, not the chapter',
+    prompt.includes('条目：定理 1.1') && prompt.includes('对任意集合 A')
+    && prompt.includes('取 $A=\\{1\\}$') && prompt.includes('一条链'), prompt.slice(0, 400))
+  const card = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1')
+  const walks = card.blocks.filter(block => block.type === 'walk')
+  ok('the answer lands as one walk block under the card',
+    walks.length === 1 && walks[0].text === WALK_OUTPUT, walks)
+  ok('the answer keeps the guide-card the card already had',
+    card.blocks.filter(block => block.type === 'guide-card').length === 1, card.blocks)
+  ok('the answer block carries no named fields',
+    walks[0].fields === undefined && walks[0].title === undefined, walks[0])
+}
+
+/* ------------------------------- answer: one flight per button+address -- */
+{
+  await seedAnswerNotebook()
+  let release = null
+  const gate = new Promise(resolve => { release = resolve })
+  const harness = makeHarness({ output: '' })
+  harness.state.events = () => []
+  harness.state.whenIdle = () => gate
+  const first = await startAnswer(harness, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  await waitForTask(harness, first.taskId, task => task.state === 'running')
+  ok('the first click starts exactly one branch', harness.state.created.length === 1, harness.state.created.length)
+  const joined = await startAnswer(harness, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  ok('a second click on the same button and address joins the same task',
+    joined.ok === true && joined.taskId === first.taskId, joined)
+  ok('joining a live answer starts no second branch', harness.state.created.length === 1, harness.state.created.length)
+  const otherAction = await startAnswer(harness, 'c19', { action: 'check', address: 'thm-thm-1.1' })
+  ok('the other button on the same address is 409 busy',
+    otherAction.ok === false && otherAction.status === 409 && otherAction.code === 'busy', otherAction)
+  const otherAddress = await startAnswer(harness, 'c19', { action: 'walk', address: 's-1.1' })
+  ok('the same button on another address is 409 busy',
+    otherAddress.ok === false && otherAddress.status === 409 && otherAddress.code === 'busy', otherAddress)
+  const generate = await startTask(harness, 'book1', 'c19', { kind: 'generate' })
+  ok('a generation waits for a live answer (409 busy)',
+    generate.statusCode === 409 && generate.json.error.code === 'busy', generate.json)
+  harness.state.events = () => eventsFor(WALK_OUTPUT)
+  release()
+  await waitTask(harness, first.taskId, 'done')
+  ok('the joined task still runs exactly one answer turn', harness.state.messages.length === 1,
+    harness.state.messages.length)
+  const walks = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1').blocks
+    .filter(block => block.type === 'walk')
+  ok('the joined task writes one answer, not two', walks.length === 1, walks)
+}
+
+/* ------------------------------------------- answer: already answered -- */
+{
+  await seedAnswerNotebook([
+    { type: 'guide-card', fields: { name: '自反', example: '取 $A=\\{1\\}$' } },
+    { type: 'walk', text: '旧答案：取 $A=\\{1\\}$ 走一遍。' },
+  ])
+  const harness = makeHarness({ output: WALK_OUTPUT })
+  const refused = await startAnswer(harness, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  ok('a card that already carries this answer is 409 already-answered',
+    refused.ok === false && refused.status === 409 && refused.code === 'already-answered', refused)
+  ok('the refusal starts no branch and sends no turn',
+    harness.state.created.length === 0 && harness.state.messages.length === 0,
+    { created: harness.state.created.length, messages: harness.state.messages.length })
+  ok('the refusal copy points at 「重新生成」',
+    refused.message.includes('已经有答案') && refused.message.includes('重新生成'), refused.message)
+  const other = await startAnswer(harness, 'c19', { action: 'check', address: 'thm-thm-1.1' })
+  ok('the other button is still free on that card', other.ok === true, other)
+  await waitTask(harness, other.taskId, 'done')
+  const types = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1').blocks.map(block => block.type)
+  ok('the check answer lands beside the walk answer', types.filter(type => type === 'check').length === 1
+    && types.filter(type => type === 'walk').length === 1, types)
+}
+
+/* --------------------------------------------- answer: regeneration -- */
+{
+  await seedAnswerNotebook()
+  const first = makeHarness({ output: WALK_OUTPUT })
+  const started = await startAnswer(first, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  await waitTask(first, started.taskId, 'done')
+  const before = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1')
+  const beforeWalk = before.blocks.find(block => block.type === 'walk')
+  ok('the first answer is on the card before the regeneration', beforeWalk !== undefined, before.blocks)
+  const blockId = beforeWalk === undefined ? '' : beforeWalk.id
+  const second = makeHarness({ output: WALK_REDO })
+  const redone = await startAnswer(second, 'c19', {
+    action: 'walk', address: 'thm-thm-1.1', replace: true, blockId,
+  })
+  ok('a regeneration is accepted while the answer exists', redone.ok === true, redone)
+  await waitTask(second, redone.taskId, 'done')
+  const after = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1')
+  const walks = after.blocks.filter(block => block.type === 'walk')
+  ok('the regeneration overwrites the same block id',
+    walks.length === 1 && walks[0].id === blockId && walks[0].text === WALK_REDO, walks)
+  ok('the regeneration leaves the block count unchanged',
+    after.blocks.length === before.blocks.length, { before: before.blocks.length, after: after.blocks.length })
+  // A block id the page no longer has fails the run instead of appending a
+  // second answer under one 条目.
+  const third = makeHarness({ output: WALK_REDO })
+  const missing = await startAnswer(third, 'c19', {
+    action: 'walk', address: 'thm-thm-1.1', replace: true, blockId: 'blk-999',
+  })
+  const failed = await waitTask(third, missing.taskId, 'failed')
+  ok('a regeneration whose block is gone fails as bad-block',
+    failed.error !== undefined && failed.error.code === 'bad-block', failed.error)
+  ok('the failed regeneration leaves the stored answer alone',
+    (cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1').blocks
+      .filter(block => block.type === 'walk'))[0].text === WALK_REDO)
+}
+
+/* ------------------------------------------------ answer: bad address -- */
+{
+  await seedAnswerNotebook()
+  const harness = makeHarness({ output: WALK_OUTPUT })
+  const exercise = await startAnswer(harness, 'c19', { action: 'walk', address: 'thm-exr-1.2' })
+  ok('an exercise address is 409 bad-address',
+    exercise.ok === false && exercise.status === 409 && exercise.code === 'bad-address', exercise)
+  ok('the bad-address copy points at the 习题 page',
+    exercise.message.includes('习题'), exercise.message)
+  const unknown = await startAnswer(harness, 'c19', { action: 'check', address: 'thm-thm-9.9' })
+  ok('an address the source does not explain is 409 bad-address',
+    unknown.ok === false && unknown.status === 409 && unknown.code === 'bad-address', unknown)
+  ok('a bad address starts no branch', harness.state.created.length === 0, harness.state.created.length)
+}
+
+/* ------------------------------------------------ answer: failed runs -- */
+{
+  await seedAnswerNotebook()
+  const empty = makeHarness({ output: '' })
+  const started = await startAnswer(empty, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  const failed = await waitTask(empty, started.taskId, 'failed')
+  ok('an empty answer is failed empty-output with its own copy',
+    failed.error !== undefined && failed.error.code === 'empty-output'
+    && failed.error.message.includes('模型没有输出答案'), failed.error)
+  ok('a failed answer writes no block',
+    !cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1').blocks.some(block => block.type === 'walk'))
+  const broken = makeHarness({ output: WALK_OUTPUT, turnFailure: '模型调用失败' })
+  const second = await startAnswer(broken, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  const turnFailed = await waitTask(broken, second.taskId, 'failed')
+  ok('a failed turn is failed turn-failed',
+    turnFailed.error !== undefined && turnFailed.error.code === 'turn-failed'
+    && turnFailed.error.message.includes('模型调用失败'), turnFailed.error)
+  // A fenced answer is unpeeled and stored as prose: no fence survives.
+  await seedAnswerNotebook()
+  const fenced = makeHarness({ output: `\`\`\`\n${WALK_OUTPUT}\n\`\`\`` })
+  const third = await startAnswer(fenced, 'c19', { action: 'walk', address: 'thm-thm-1.1' })
+  await waitTask(fenced, third.taskId, 'done')
+  const stored = cardOf(await readChapterNotebook(null, 'c19'), 'thm-thm-1.1').blocks
+    .find(block => block.type === 'walk')
+  ok('an outer Markdown fence is peeled off the stored answer',
+    stored !== undefined && stored.text === WALK_OUTPUT, stored)
+}
+
+/* --------------------------------------------------- answer prompts -- */
+{
+  const entry = { label: '定理 1.1', kind: 'theorem', statement: '对任意集合 A，都有 A 包含于 A 自身。' }
+  const walk = answerTaskPrompt({ action: 'walk', entry, example: '取 $A=\\{1\\}$', bookTitle: '一本书', chapterTitle: '1' })
+  ok('the walk prompt asks for one chain, self-sufficient sentences and a worked example',
+    walk.prompt.includes('一条链') && walk.prompt.includes('每句自足') && walk.prompt.includes('算到底')
+    && walk.prompt.includes('回到一般情形'), walk.prompt.slice(0, 900))
+  ok('the walk prompt carries the 条目, the 原文 and the card example',
+    walk.prompt.includes('定理 1.1') && walk.prompt.includes(entry.statement)
+    && walk.prompt.includes('取 $A=\\{1\\}$'), walk.prompt.slice(0, 600))
+  ok('the walk prompt forbids cards and machine-readable output',
+    !walk.prompt.includes('JSONL') && walk.prompt.includes('不要写卡片'), walk.prompt.slice(0, 400))
+  const check = answerTaskPrompt({ action: 'check', entry, example: '', bookTitle: '一本书', chapterTitle: '1' })
+  ok('the check prompt asks for 判断题/选择题 with a separate 「答案：」',
+    check.prompt.includes('判断') && check.prompt.includes('选择题') && check.prompt.includes('答案：'),
+    check.prompt.slice(0, 900))
+  ok('the check prompt stays free of machine-readable output and example prose',
+    !check.prompt.includes('JSONL') && !check.prompt.includes('卡片里的例子'), check.prompt.slice(0, 900))
+  ok('both prompts name the chapter only as context',
+    walk.prompt.includes('本章：一本书 · 1') && check.prompt.includes('本章：一本书 · 1'), walk.prompt.slice(0, 200))
+}
+
+/* --------------------------------------- answer: support log + restart -- */
+{
+  await seedAnswerNotebook()
+  const harness = makeHarness({ output: WALK_OUTPUT })
+  const started = await startAnswer(harness, 'c19', { action: 'check', address: 'thm-thm-1.1' })
+  await waitTask(harness, started.taskId, 'done')
+  const log = await waitTaskLog(harness, started.taskId)
+  ok('the answer log records kind, action and address',
+    log.kind === 'answer' && log.action === 'check' && log.address === 'thm-thm-1.1', log)
+  ok('the answer log records one written block and no parsed card',
+    log.cards.parsed === 0 && log.cards.blocksWritten === 1
+    && log.card.address === 'thm-thm-1.1' && log.card.blocks === 1, log.cards)
+  const rebuilt = noteTaskFromLog(started.taskId, log)
+  ok('a Host restart rebuilds the answer task from its log',
+    rebuilt !== null && rebuilt.kind === 'answer' && rebuilt.action === 'check'
+    && rebuilt.address === 'thm-thm-1.1' && rebuilt.state === 'done', rebuilt)
+  resetNoteTasks()
+  const afterRestart = await getTask(harness, started.taskId)
+  ok('with the registry gone the status route still answers from the log',
+    afterRestart.statusCode === 200 && afterRestart.json.task.kind === 'answer'
+    && afterRestart.json.task.action === 'check'
+    && afterRestart.json.task.address === 'thm-thm-1.1', afterRestart.json)
+}
+
 /* --------------------------------------------------- done-report -- */
 const hashless = await readChapterNotebook(null, 'c07')
 ok('the merge fixture still has two addressed cards', hashless.cards.length === 2, hashless.cards)
 
 /* ------------------------------------------------------------ teardown -- */
-const { resetNoteTasks } = await import('../src/host/note-task.js')
 resetNoteTasks()
 await rm(libraryDir, { recursive: true, force: true })
 console.log(`\n${checks - failures}/${checks} checks passed`)

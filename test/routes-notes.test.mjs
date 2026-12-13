@@ -691,6 +691,96 @@ try {
       intent.status === 200 && intent.json?.ok === true && intent.json?.kind === 'exercise'
       && JSON.stringify(Object.keys(intent.json ?? {})) === '["ok","kind"]', intent.json)
 
+    // ------------------------------------ N8: kind:'answer' (walk / check) --
+    // The same endpoint gained a third kind: 「按例子的证明」 (walk) and
+    // 「检验理解」 (check) run one turn at one address. The route owns only its
+    // own shape — a known verb and a non-empty address — and forwards
+    // `action`/`address`/`blockId`; `startNoteTask` owns the address space.
+    // `card` belongs to absorb, so an answer start must not inherit its check.
+    //
+    // The card below only pins the chapter's notebook to a visible card at the
+    // address the walk names, so the 202 depends on the route letting the start
+    // through rather than on an earlier `hide` in this file.
+    await seedNotebook([{
+      id: 'card-thm-thm-1.1',
+      address: 'thm-thm-1.1',
+      kind: 'theorem',
+      blocks: [{ id: 'blk-1', type: 'guide-card', text: '一句话' }],
+      hidden: false,
+      deletedAt: null,
+      review: blankReview,
+    }])
+    /**
+     * One note-task start. A 202 starts a real (fake-model) run, so it is stopped
+     * at once: the chapter's single-flight slot must stay free for the checks
+     * below and no check here is meant to run a model turn.
+     * @param {object} body - the POST body.
+     * @returns {Promise<object>} the answer.
+     */
+    async function startAndStop(body) {
+      const answer = await call('POST', '/pdfdesk/note-task', body)
+      if (answer.status === 202 && typeof answer.json?.taskId === 'string') {
+        await call('POST', '/pdfdesk/note-task', { action: 'cancel', taskId: answer.json.taskId })
+      }
+      return answer
+    }
+    const walk = await startAndStop({
+      kind: 'answer', action: 'walk', address: 'thm-thm-1.1', book: 'book1', code: 'c01',
+    })
+    ok('POST note-task kind:answer action:walk with an address answers 202 { ok, taskId }',
+      walk.status === 202 && walk.json?.ok === true && typeof walk.json?.taskId === 'string',
+      walk.json)
+
+    // A missing or unknown verb is refused before any start: the 400 is the
+    // client's bug, and the body carries no taskId.
+    const noAction = await call('POST', '/pdfdesk/note-task', {
+      kind: 'answer', address: 'thm-thm-1.1', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:answer without an action is a 400 invalid-action',
+      noAction.status === 400 && noAction.json?.error?.code === 'invalid-action'
+      && noAction.json?.taskId === undefined, noAction.json)
+    const badAction = await call('POST', '/pdfdesk/note-task', {
+      kind: 'answer', action: 'explain', address: 'thm-thm-1.1', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:answer with an unknown action is a 400 invalid-action naming walk/check',
+      badAction.status === 400 && badAction.json?.error?.code === 'invalid-action'
+      && typeof badAction.json?.error?.message === 'string'
+      && badAction.json.error.message.includes('walk')
+      && badAction.json.error.message.includes('check'), badAction.json)
+
+    // The address is only checked for presence here; its shape stays the task's.
+    const blankAddress = await call('POST', '/pdfdesk/note-task', {
+      kind: 'answer', action: 'check', address: '   ', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:answer with a blank address is a 400 bad-address',
+      blankAddress.status === 400 && blankAddress.json?.error?.code === 'bad-address', blankAddress.json)
+    const missingAnswerAddress = await call('POST', '/pdfdesk/note-task', {
+      kind: 'answer', action: 'walk', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:answer without an address is a 400 bad-address',
+      missingAnswerAddress.status === 400
+      && missingAnswerAddress.json?.error?.code === 'bad-address', missingAnswerAddress.json)
+    const numericAddress = await call('POST', '/pdfdesk/note-task', {
+      kind: 'answer', action: 'walk', address: 12, book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:answer with a non-string address is a 400 bad-address',
+      numericAddress.status === 400 && numericAddress.json?.error?.code === 'bad-address', numericAddress.json)
+
+    // `card` is absorb's: an answer start must not answer 400 bad-card.
+    const noCard = await startAndStop({
+      kind: 'answer', action: 'check', address: 'thm-thm-1.1', book: 'book1', code: 'c01',
+    })
+    ok('note-task kind:answer needs no card (never a 400 bad-card)',
+      noCard.json?.error?.code !== 'bad-card', noCard.json)
+
+    // The kind gate still refuses everything else, and its copy now names the
+    // third kind as well.
+    const unknownKind = await call('POST', '/pdfdesk/note-task', { kind: 'absorb2', book: 'book1', code: 'c01' })
+    ok('an unknown kind is still a 400 invalid-kind that names all three kinds',
+      unknownKind.status === 400 && unknownKind.json?.error?.code === 'invalid-kind'
+      && typeof unknownKind.json?.error?.message === 'string'
+      && unknownKind.json.error.message.includes('kind:answer'), unknownKind.json)
+
     // ------------------------------------------------ the 404 fallback --
     ok('a path no route owns is a 404 not-found',
       probe.status === 404 && probe.json?.error?.code === 'not-found', probe.json)
