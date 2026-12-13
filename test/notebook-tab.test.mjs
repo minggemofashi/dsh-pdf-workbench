@@ -405,13 +405,16 @@ if (renderToStaticMarkup !== null) {
 ok('the page derives the lit notebook instead of keeping a flag',
   /const notebookActive = litTab !== undefined && litTab\.kind === 'notebook'/u.test(paneText), true)
 ok('the reader pane keeps no second notes-open state: the lit tab is the only truth',
-  // N2b/N3 (2026-12-13): the pane holds exactly one piece of state, the note
-  // page's revision counter — a hide/restore write remounts the stage so it
-  // reads the notebook again. A boolean open flag would be the second truth
-  // this check has always refused, so anything else fails here.
+  // N2b/N3 (2026-12-13): the pane holds one revision counter, the note page's
+  // — a hide/restore write remounts the stage so it reads the notebook again.
+  // S4 (2026-12-13) adds a second counter of exactly the same kind, the
+  // produced page's: a 拆解 write remounts that page's iframe. Both are
+  // numeric revisions, named here on purpose, and a boolean open flag would
+  // still be the second truth this check has always refused.
   !/useState\((?:true|false)\b/u.test(paneText)
-  && (paneText.match(/useState\(/gu) ?? []).length === 1
-  && /const \[notePageRevision, setNotePageRevision\] = useState\(0\)/u.test(paneText),
+  && (paneText.match(/useState\(/gu) ?? []).length === 2
+  && /const \[notePageRevision, setNotePageRevision\] = useState\(0\)/u.test(paneText)
+  && /const \[artifactRevision, setArtifactRevision\] = useState\(0\)/u.test(paneText),
   (paneText.match(/useState\([^)]*\)/gu) ?? []).slice(0, 3))
 ok('the 100% strip and reader bar still hand the notebook the other half',
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length === 2,

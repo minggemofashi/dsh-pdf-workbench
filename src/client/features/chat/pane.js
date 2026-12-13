@@ -54,6 +54,8 @@ import {
   answerCardKey,
   answerCardPhaseAfter,
   answerCardRetryAction,
+  artifactScaffoldBody,
+  artifactScaffoldName,
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
@@ -69,11 +71,14 @@ import {
   markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookHasExerciseLink,
+  postArtifactScaffold,
   qaCardOf,
   readAbsorbTask,
   readAnswerCardMemory,
   rememberAnswerCard,
+  scaffoldOf,
   startAbsorbTask,
+  stepsOf,
   stripCardFence,
   turnAddressKey,
 } from './card.js'
@@ -359,11 +364,14 @@ import {
     })
 
     /**
-     * The ladder rules every 拆解 mode shares: the S1 constraints kept as they
-     * were, plus the card fence the answer still has to end with.
+     * The ladder rules every 拆解 mode shares: the S1 ladder without its
+     * 「对应第几步」 annotation (boss 2026-12-13 B4: the page renders a
+     * subsection's title and statement verbatim, so such a note would end up
+     * on screen), plus the card fence the answer still has to end with.
      */
     const HTML_ACT_SCAFFOLD_LADDER = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
-      + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。'
+      + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
+      + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
       + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）。'
 
     /**
@@ -543,6 +551,39 @@ import {
         body = ''
       }
       return `${bookId}|${code}|${address}|${body}`
+    }
+
+    /**
+     * The 拆解 write one settled page-act turn owes the exercise page, or null.
+     *
+     * Only a 拆解 act (`kind === 'scaffold'`) carries simpler problems onto the
+     * exercise page, and only an answer whose fence has a usable `scaffold`
+     * does: a 检验 / 按例子证明 turn, an answer without that key and a malformed
+     * one all yield null, so nothing is posted and the chat stays as it was.
+     * The product is named by the act's stem (`link`), never guessed from the
+     * address: the page the act came from is the only thing that says which
+     * file shows this exercise.
+     * @param {{ kind?: unknown, bookId?: unknown, code?: unknown, address?: unknown, link?: unknown } | null} target - the turn's recorded act.
+     * @param {unknown} card - the parsed `pdfdesk-card` envelope.
+     * @returns {{ book: string, code: string, name: string, address: string, mode: string, steps: Array<{ title: string, statement: string, proof: string }> } | null} the request body, or null.
+     */
+    function scaffoldTurnOf(target, card) {
+      if (target === null || target === undefined || typeof target !== 'object') return null
+      const record = /** @type {{ kind?: unknown, bookId?: unknown, code?: unknown, address?: unknown, link?: unknown }} */ (target)
+      if (record.kind !== 'scaffold') return null
+      const scaffold = scaffoldOf(card)
+      if (scaffold === null) return null
+      const name = artifactScaffoldName(record.link)
+      const address = addressIdOf(record.address)
+      if (name === '' || address === '') return null
+      return artifactScaffoldBody({
+        book: record.bookId,
+        code: record.code,
+        name,
+        address,
+        mode: scaffold.mode,
+        steps: stepsOf(scaffold),
+      })
     }
 
     /**
@@ -1953,7 +1994,7 @@ import {
      * session and the per-chapter slot memories never leak into the next
      * workspace chapter. Switching the conversation's chapter inside one body
      * (P3 W3) keeps each chapter's own memory.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -1972,7 +2013,7 @@ import {
      * artifacts and the three slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function }} props - the chapter and the workspace's chapter surfaces.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function }} props - the chapter and the workspace's chapter surfaces.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -2376,13 +2417,34 @@ import {
           })
         }
         const parsed = extractCard(message.text)
-        const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)
-        const address = writeBlock === null ? '' : addressIdOf(writeBlock.address)
         const warn = text => {
           if (typeof console !== 'undefined' && typeof console.warn === 'function') {
             console.warn(`[pdfdesk:html-action] ${text}`)
           }
         }
+        // S4: a 拆解 answer also owes the exercise page its simpler problems.
+        // The section is rendered by the page, so this write is one POST of the
+        // fence's own steps; a failure is logged and the page keeps its old
+        // look, never a bubble in the chat. The target is consumed above, so
+        // one turn posts once, and a re-拆解 of the same exercise overwrites the
+        // Host's entry by address.
+        const scaffoldBody = scaffoldTurnOf(target, parsed === null ? null : parsed.card)
+        if (scaffoldBody !== null) {
+          void postArtifactScaffold(scaffoldBody).then(() => {
+            if (!mounted.current) return
+            // Only a write to the chapter these panes show can be on screen: a
+            // conversation switched to another chapter has no page here to
+            // re-read, so it must not remount this chapter's html tab.
+            if (scaffoldBody.book !== props.bookId || scaffoldBody.code !== props.code) return
+            // The page the act came from is open; this is the one signal that
+            // makes the reader remount this chapter's produced page.
+            if (typeof props.onArtifactWritten === 'function') props.onArtifactWritten()
+          }).catch(reason => {
+            warn(`the scaffold write failed: ${errorTextOf(reason)}`)
+          })
+        }
+        const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)
+        const address = writeBlock === null ? '' : addressIdOf(writeBlock.address)
         if (writeBlock === null || address !== target.address) {
           warn(`the answer carried no card for ${target.address}`)
           return
@@ -2396,7 +2458,7 @@ import {
           writtenCards.current.delete(signature)
           warn(`the notebook write failed: ${errorTextOf(reason)}`)
         })
-      }, [view, running, sending, lastAnswerKey, refreshNotebook, chatKey])
+      }, [view, running, sending, lastAnswerKey, refreshNotebook, chatKey, props.bookId, props.code, props.onArtifactWritten])
 
       // C4: the session panel's context column. One bounded, one-shot read of
       // the conversation chapter's rows when the panel opens; results land in a
@@ -2789,6 +2851,9 @@ import {
             key: chatKey,
             slot: actSlot,
             address: typeof opts.address === 'string' ? opts.address : '',
+            // S4: the act's own family rides the turn, so its settled answer
+            // knows whether it owes the exercise page a 拆解 scaffold.
+            kind: typeof opts.kind === 'string' ? opts.kind : '',
             // N2b/N3: the produced page the act came from, carried through the
             // turn so its answer's 「加载习题」 row knows which page to link.
             link: typeof opts.link === 'string' ? opts.link : '',
@@ -2874,6 +2939,9 @@ import {
           address,
           act: armedAct.current,
           slot: htmlActSlotOf(act.action, address),
+          // S4: only the 拆解 family owes the page a scaffold write; the kind
+          // travels with the turn instead of being re-derived from the answer.
+          kind: htmlActKindOf(act.action, address).kind,
           // N2b/N3: the page the act came from (validated by the bridge), kept for
           // the answer's 「加载习题」 row. An act without one keeps it empty.
           link: typeof act.link === 'string' ? act.link : '',
@@ -3134,6 +3202,7 @@ import {
         const baselineKey = lastAnswerKey
         autoCard.current = {
           address: pending.address,
+          kind: pending.kind,
           link: pending.link,
           slot: pending.slot,
           bookId: chatChapter.bookId,
@@ -3766,6 +3835,7 @@ export {
   htmlActionInChapter,
   hideInjectedUserMessage,
   cardWriteSignature,
+  scaffoldTurnOf,
   chapterSessionOptions,
   CHAT_SLOTS,
   CHAT_DEFAULT_SLOT,

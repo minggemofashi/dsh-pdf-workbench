@@ -354,12 +354,16 @@ async function noteHtml(harness, input = {}) {
   ok('polished drops the hidden card', !polished.text.includes('整枝隐藏卡'))
   ok('polished drops the tombstoned card', !polished.text.includes('整枝删除卡'))
   ok('polished marks nothing 已剪枝', !polished.text.includes('已剪枝'))
-  ok('polished drops a section whose only card was pruned', !polished.text.includes('映射论'))
+  // 2026-12-13: the index lists every section, so a section whose only card was
+  // pruned keeps its heading (and its 待写 entry) and loses only its content.
+  ok('polished keeps the heading of a section whose only card was pruned',
+    polished.text.includes('<h2 id="1-2-映射论">§1.2 映射论</h2>'), polished.text?.slice(0, 600))
   const polishedTocStart = polished.text.indexOf('<details class="pdfdesk-toc"')
   const polishedTocEnd = polishedTocStart < 0 ? -1 : polished.text.indexOf('</details>', polishedTocStart)
   const polishedToc = polishedTocStart < 0 || polishedTocEnd < 0 ? '' : polished.text.slice(polishedTocStart, polishedTocEnd)
-  ok('the polished TOC drops the section whose only card was pruned',
-    polishedToc.includes('§1.1 集合') && !polishedToc.includes('映射论'), polishedToc)
+  ok('the polished TOC lists that section as 待写 and links no card of it',
+    polishedToc.includes('§1.1 集合') && polishedToc.includes('§1.2 映射论 ·待写')
+    && !polishedToc.includes(`href="#addr-${sectionB}"`), polishedToc)
   ok('the polished TOC still links the theorem and exercise cards',
     polishedToc.includes(`href="#addr-${theoremA}"`)
     && polishedToc.includes(`href="#addr-${exerciseA}"`) && polishedToc.includes('习题 3.1'), polishedToc)

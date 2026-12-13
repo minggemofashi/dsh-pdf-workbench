@@ -205,6 +205,111 @@ import { request, requestRaw } from '../../shared/api.js'
     /** The block types one answer card may write into a notebook. */
     const CARD_WRITE_TYPES = Object.freeze(['qa', 'guide-derivation'])
 
+    /* --------------------------------------- the 拆解 scaffold (S4) -- */
+    // A 拆解 answer carries its simpler problems in the same `pdfdesk-card`
+    // fence, under a `scaffold` key; the exercise page (not the chat) renders
+    // them. The browser's only job is one write of that structure to the Host,
+    // so everything here is a pure shape check plus one transport call.
+
+    /** The three ways one 拆解 turn may take a problem apart; a fence names one. */
+    const SCAFFOLD_MODES = Object.freeze(['same', 'steps', 'auto'])
+
+    /** The most steps one fence may carry (the Host caps at six; the contract asks 2–4). */
+    const SCAFFOLD_STEPS_MAX = 6
+
+    /**
+     * The `scaffold` of one answer card, validated, or null.
+     *
+     * A 拆解 answer's fence adds this one key beside `address` and `blocks`; a
+     * 检验 answer and a plain Q&A have none. A malformed value (an unknown
+     * mode, no steps, too many, a step without a statement, a non-string
+     * title/proof) reads as absent, so the caller writes nothing and never
+     * reports an error: the answer itself stays readable either way.
+     * @param {unknown} card - the parsed `pdfdesk-card` envelope.
+     * @returns {{ mode: string, steps: Array<{ title: string, statement: string, proof: string }> } | null} the scaffold, or null.
+     */
+    function scaffoldOf(card) {
+      if (!isRecord(card)) return null
+      const record = /** @type {{ scaffold?: unknown }} */ (card)
+      if (!isRecord(record.scaffold)) return null
+      const scaffold = /** @type {{ mode?: unknown, steps?: unknown }} */ (record.scaffold)
+      const mode = textOf(scaffold.mode)
+      if (!SCAFFOLD_MODES.includes(mode)) return null
+      if (!Array.isArray(scaffold.steps)) return null
+      const raw = scaffold.steps
+      if (raw.length === 0 || raw.length > SCAFFOLD_STEPS_MAX) return null
+      const steps = /** @type {Array<{ title: string, statement: string, proof: string }>} */ ([])
+      for (const item of raw) {
+        if (!isRecord(item)) return null
+        const step = /** @type {{ title?: unknown, statement?: unknown, proof?: unknown }} */ (item)
+        const statement = textOf(step.statement)
+        if (statement === '') return null
+        if (step.title !== undefined && typeof step.title !== 'string') return null
+        if (step.proof !== undefined && typeof step.proof !== 'string') return null
+        steps.push({ title: textOf(step.title), statement, proof: textOf(step.proof) })
+      }
+      return { mode, steps }
+    }
+
+    /**
+     * One scaffold's steps cut to the three keys the Host stores.
+     *
+     * The fence is model output, so an extra field on one step must never reach
+     * the request: the page stores `title` / `statement` / `proof` and nothing
+     * else. A step that is not an object is skipped; the text fields read as ''
+     * when absent, which the Host accepts.
+     * @param {unknown} scaffold - a {@link scaffoldOf} result (or anything `{ steps }`-shaped).
+     * @returns {Array<{ title: string, statement: string, proof: string }>} the clean steps.
+     */
+    function stepsOf(scaffold) {
+      const record = isRecord(scaffold) ? scaffold : {}
+      const raw = /** @type {{ steps?: unknown }} */ (record).steps
+      if (!Array.isArray(raw)) return []
+      const steps = /** @type {Array<{ title: string, statement: string, proof: string }>} */ ([])
+      for (const item of raw) {
+        if (!isRecord(item)) continue
+        const step = /** @type {{ title?: unknown, statement?: unknown, proof?: unknown }} */ (item)
+        steps.push({ title: textOf(step.title), statement: textOf(step.statement), proof: textOf(step.proof) })
+      }
+      return steps
+    }
+
+    /**
+     * The `.md` name one 拆解 write names its product by.
+     *
+     * The act carries the product's bare stem, so the name is usually the stem
+     * plus `.md`. A link that already carries an extension is never doubled:
+     * `.md` / `.markdown` pass through, and an `.html` screen product is named
+     * by its Markdown source, which is the file the Host reads.
+     * @param {unknown} link - the act's product stem.
+     * @returns {string} the name, or '' when there is no stem.
+     */
+    function artifactScaffoldName(link) {
+      const stem = textOf(link)
+      if (stem === '') return ''
+      if (/^\.(?:md|markdown)$/iu.test(stem)) return ''
+      if (/\.(?:md|markdown)$/iu.test(stem)) return stem
+      const head = stem.replace(/\.html?$/iu, '')
+      return head === '' ? '' : `${head}.md`
+    }
+
+    /**
+     * The body of one `POST /pdfdesk/artifact-scaffold` call.
+     * @param {{ book?: unknown, code?: unknown, name?: unknown, address?: unknown, mode?: unknown, steps?: unknown }} input - the chapter, the product and the steps.
+     * @returns {{ book: string, code: string, name: string, address: string, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }} the request body.
+     */
+    function artifactScaffoldBody(input) {
+      const record = isRecord(input) ? input : {}
+      return {
+        book: textOf(record.book),
+        code: textOf(record.code),
+        name: textOf(record.name),
+        address: textOf(record.address),
+        mode: textOf(record.mode),
+        steps: stepsOf(record),
+      }
+    }
+
     /**
      * The first writable block of one answer card: a `qa` block (the income
      * row's shape) or a `guide-derivation` block (the 按例子证明 answer's shape).
@@ -739,6 +844,26 @@ import { request, requestRaw } from '../../shared/api.js'
     }
 
     /**
+     * Write one 拆解 answer's steps into its product's scaffold sidecar.
+     *
+     * The page (not the chat) renders the section, so a failure is the caller's
+     * to log and nobody's to show: the answer stays readable in the
+     * conversation. The Host keys the entry by address, so re-拆解 the same
+     * exercise overwrites it instead of appending a second copy.
+     * @param {object} input - {@link artifactScaffoldBody}'s input.
+     * @returns {Promise<object>} the Host's answer (`{ ok, headingIndex, address, mode }`).
+     */
+    async function postArtifactScaffold(input) {
+      const body = artifactScaffoldBody(input)
+      if (body.book === '' || body.code === '' || body.name === '' || body.address === '') {
+        throw new Error('missing book, code, name or address')
+      }
+      if (body.mode === '' || body.steps.length === 0) throw new Error('missing scaffold')
+      const payload = await request('POST', 'artifact-scaffold', body)
+      return isRecord(payload) ? payload : {}
+    }
+
+    /**
      * Start the one paid note turn that absorbs a card.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
@@ -814,6 +939,8 @@ export {
   INCOME_PHASES,
   INCOME_POLL_MS,
   ANSWER_CARD_TIMEOUT_MS,
+  SCAFFOLD_MODES,
+  SCAFFOLD_STEPS_MAX,
   absorbBody,
   absorbErrorText,
   absorbTaskState,
@@ -825,6 +952,8 @@ export {
   answerCardPhaseAfter,
   answerCardRetryAction,
   answerCardState,
+  artifactScaffoldBody,
+  artifactScaffoldName,
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
@@ -841,11 +970,14 @@ export {
   nextAbsorbDelay,
   notebookQuery,
   notebookHasExerciseLink,
+  postArtifactScaffold,
   readAnswerCardMemory,
   rememberAnswerCard,
   qaCardOf,
   readAbsorbTask,
+  scaffoldOf,
   startAbsorbTask,
+  stepsOf,
   stripCardFence,
   turnAddressKey,
 }

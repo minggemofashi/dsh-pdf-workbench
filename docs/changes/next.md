@@ -3984,7 +3984,42 @@
 - 回退：单 commit `git revert`（纯文档 + locale 值）。
 - **CHANGELOG 草稿**：README 和功能说明里的右栏预览、白纸 tab、「给简单题」等旧说法已按现状更正。
 
+## T-20261213-32 · S4 拆解子题挂载：侧车 + 渲染期注入 + 回合回写重渲
+
+- 用户可感知：习题页点「同逻辑 / 按逻辑 / 自动」拆完之后，**子题直接长在原题下面**——收起时只有一行「拆法：同逻辑 · 3 步」，展开看到 2–4 个编号子题（编号跟着书上的题号体系，如 `3.1.1`），每个子题的证明各自再折一层；同一行右侧三枚按钮就是「重新生成」，点哪个重拆就按哪个模式再来一遍，只重做这一题；打印时全部展开。子题不会写进 Markdown、不改原产物，聊天里的回答照旧。
+- 入口：新增 `src/host/artifact-scaffold.js`（`<stem>.scaffold.json` 读取：坏档/异书章/source 不匹配 → 空）；`src/host/routes/artifacts.js`（`POST /pdfdesk/artifact-scaffold`：地址→`headingIndex` 用 addresses sidecar 映射，同题覆盖、他题保留、原子写；`<stem>.html.meta.json` 增 `scaffold:{size,mtimeMs}|null` 并进 `current` 判定；`HTML_RENDERER_VERSION` **9→10**）；`src/host/html-render.js`（`scaffolds` 选项 + 拆解区 token-splice 注入 + `SCAFFOLD_CSS` 仅在有拆解区时发出；固定 bridge 支持 `data-pdfdesk-text` 让无 box 的按钮也能发 act）；`src/host/backup.js`（`.scaffold.json` 进备份白名单）；`src/client/features/chat/card.js`（`scaffoldOf`/`stepsOf`/`artifactScaffoldName`/`artifactScaffoldBody`/`postArtifactScaffold`）；`src/client/features/chat/pane.js`（拆分回合结束在同一处 POST；拆解梯子去掉「标出对应原题第几步」）；`src/client/app/panes/reader.js` + `src/client/features/workspace/split.js`（`artifactRevision` 进 html tab iframe key，写完自动重挂本章习题页）；`src/client/shared/locale.js` 的 `exerciseContract` **值**（围栏增 `scaffold` 键）。
+- 原因：子题此前只落在聊天与笔记，不满足「挂载在原习题下」；md 是源、子题是模型后产生的结构，所以用 sidecar 承载、渲染期注入（方案 A）；「重新生成」复用三个 `scaffold-*` 动作值，不新增动作。
+- 契约：新增存储面 `.scaffold.json`（format 1，进备份）；**新增 1 个路由 + 1 个端点**（arch `122/2/1486/1486/51/101` → **`123/2/1486/1486/51/102`**，已 `--write`）；`pdfdesk:act` 形状不变，按钮新增可选 `data-pdfdesk-link` / `data-pdfdesk-text`；locale 键零增删（1486/1486）；renderer 9→10 使旧缓存页自动重渲。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 9 文件；T1/T2 **0/0**；`artifact-scaffold` **28**（新）、`html-render` **271**、`artifact-html` **102**、`act-bridge` 37、`note-html` 67、`chat-card` 253、`chat-action` 54、`chat-act-queue` 36、`chat-pane` 311、`notebook-tab` 89、`workspace-chapters` 52；`arch-snapshot --write` → `123/2/1486/1486/51/102`；`check-routes` 32/36；全套 **142/142**；`client.js` 重建 **2,313,533 B**。
+- 风险 / 未覆盖：未真机（重启后需手点：拆解 → 收起态一行 → 展开子题 → 重新生成 → 打印）；`.markdown`-only 产物 POST 会 404（客户端只 warn、页面不变，article_pdf 只写 `.md`）；地址 sidecar 被删而 scaffold 还在时，内容照渲但按钮行不出；bridge 多一条 clause（打印页整份 HTML 与改前逐字节相同，桥页 +147 B）；`workspace-chapters` 的 props 窗口断言从 600 放宽到 900（S4 新增两个 prop 及其注释）。
+- 回退：单 commit `git revert`（含 `client.js` 重建；sidecar 是惰性数据，回退后残留文件不影响旧代码）。
+- **CHANGELOG 草稿**：习题页拆出来的小题目现在会直接挂在原题下面：收起时一行「拆法：…」，展开就是 2–4 个编号子题、每个都有自己的折叠证明；旁边「同逻辑 / 按逻辑 / 自动」可以随时重拆，只重做当前这道题。子题写进随产物同名的旁挂文件，不改你的 Markdown。
+
+## T-20261213-33 · 笔记主线索引全列 + 未生成节占位、骨架改两行
+
+- 用户可感知：笔记页顶部的主线索引现在**把整章每一节都列出来**——还没写笔记的节也在，后面标着「·待写」，点进去落在该节标题上（书的结构一眼看得全）；每个条目第一行是书上陈述的逐字摘录（保留符号与条件），第二行多了一句「白话：…」，是人话版的结论；没有白话的条目就只有一行。
+- 入口：`src/host/note-projection.js`（`PLACEHOLDER_MARK=' ·待写'` 只进索引 label 不进标题；`renderSection` 自己判占位、空节只出 `##` 标题且不铺地址锚；`projectNoteDocument` 不再跳过空节；`skeletonLineOf` 先剥「证明：」一类引导词再取首句；新增 `plainLineOf` 取 `guide-card.conclusion` 作第二行（≤120 字，空则不写）；`HARD_BREAK` 用 CommonMark 硬换行保住两行；`## 未归类` 先推再渲）。
+- 原因：用户 2026-12-13 拍板「全列，没有生成的节先占位」「骨架两行：逐字陈述 + 一句白话」；旧实现只列有内容的节，整章没写时索引是空的，看不出书的结构。
+- 契约：无路由 / 端点 / locale / localStorage / schema 变化；`projectNoteDocument` 返回形状不变；arch 零 diff。测试 pin 改 10 条（空节现在渲染、骨架两行、`**结论**` 不再重复、未归类卡不再挂到最后一节下）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 1 文件；T1/T2 0/0；`note-projection` **188**、`note-html` **67**、`note-preview` 39、`routes-notes` 68、`note-absorb` 56、`note-task` 131、`answer-card` 70、`note-view` 93、`notebook-tab` 89；全套 **142/142**。
+- 风险 / 未覆盖：索引**二级仍只列有内容的条目**（一章几十条定理全列会淹掉索引）；页码仍是可见文字（hover 页码需要 `tocHtml` 支持 `title`，另片）；骨架第二行靠一个 `\` 硬换行，渲染器改版时要同步删；空节不铺地址级隐形锚，深链接落不到空节里的具体定理。
+- 回退：单 commit `git revert`（无 `client.js` 重建、无 schema 迁移）。
+- **CHANGELOG 草稿**：笔记页的索引现在把整章每一节都列出来（还没写的标「·待写」，点了照样能跳过去）；每条笔记的第一行是书上原话，第二行补了一句白话解释。
+
+## T-20261213-34 · 答疑契约：单档短答 + 八型骨架 + 页码引用 + 不空转
+
+- 用户可感知：答疑回答从此**只有一种长度**（快答/精读/长文合并），整段 ≤500 字、2–3 段，先给结论；按你问的类型换骨架（问「这步为什么成立」就先把这步在证明里的位置说清再讲理由；问「什么意思」就逐项拆概念；问「怎么想到的」就交代动机与替换掉的自然想法；问「条件能不能去」分两档；问「举个例」就用一个简单初等的对象算一遍；问「我理解对吗」先判对错再说错在哪；问「中间缺了什么」补出缺失的那一步；问「这章讲什么」走叙事式）；书上来的结论会带 `p.37` 这种页码、最多三处，自己推的不引；信息不够时只反问一句、不乱猜；末尾不再挂「要不要展开」这类尾巴；回答也不再是那种「对的地方／不对的地方」的标签腔。
+- 入口：`src/client/shared/locale.js` **只改值**——`qaContract`（zh 1415 / en 2905 整段重写，围栏段逐字保留）、`tierSeed.close`（预算 700→500）、`tierSeed.long`（改短答口径，档位名保留）。
+- 原因：用户 2026-12-13 拍板「长答意义不大，短答可以一直问」「答疑窗口里要简洁明了、一针见血」，并逐条给了 8 种常见问法的排布；随后又要求「别 AI 腔」——禁标签式对举与每段总结。
+- 契约：locale 键零增删（zh/en 仍 1486，键集合相等），占位符 0 处变化；`pdfdesk-card` 围栏形状、address 说明、fields 四句逐字未动；arch 零 diff。
+- 验证（仓库根目录，除 exit 0 外）：`node --check` 1 文件；`chat-pane` 311、`chat-card` 253、`chat-guard` 32、`chat-chapter` 86、`article-exercise-default` 57、`client-modules` 9；全套 **142/142**。
+- 风险 / 未覆盖：**三档 UI 还在**（`tier.long` / `tierHint.close` 仍写「≤700 字 / 独立短文」，与契约矛盾，需另片改文案或撤档）；章级卡（H 型）只写了「挂在主线索引位置」，地址族与 JSON 形状未定；契约是 prompt，8 型命中率与「不 AI 腔」只能实跑对话检验。
+- 回退：单 commit `git revert`（纯 locale 值 + `client.js` 重建）。
+- **CHANGELOG 草稿**：答疑回答统一走短答：先给结论、2–3 段讲完，问什么类型就按什么结构答（讲这一步为什么成立、拆概念、交代怎么想到的、分清条件能不能去、举个简单例子、判对错、补缺失的一步、串全章）；书上来的结论带页码、点了能跳到原文；答不了的时候只反问一句，不再硬凑。
+
 ## 附：本批之后仍待做
+
+- **2026-12-13 下午批（HEAD 见 `git log`）之后仍待做**：①「加载卡片」对已自动写回过的同一 block 可能重复 append（`addBlock` 不去重）→ 加 `cardHasBlock` 守卫；②三档 UI 与契约矛盾（`tier.long` / `tierHint.*` 文案，或直接撤掉档位选择）；③章级卡（H 型）地址族与 JSON 形状；④`previewPdf` / `aboutIntro` 的右栏旧口径；⑤`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑥笔记索引的 hover 页码（需要 `tocHtml` 支持 `title`）；⑦**版式与输出优化**：按《输出结构总表》P1 样张（15/16/17 × 680/720/760 × 明暗）→ P2 定稿 → P3–P9 逐项落地；⑧无头 Edge 在本机沙箱拿不到缓存目录权限，截图要另想办法（CUA 抓窗口或用户手动）。
 
 - **2026-12-13 上午批（HEAD `4173dce`）之后仍待做**：①**S4 拆解子题挂载 + 重新生成**（唯一剩余逻辑片；方案 A/B/C 见 `.dsh-scratch/night-batch-2026-12-13/S4-scaffold-design.md`，**推荐 A**：新 sidecar `<stem>.scaffold.json` + 渲染期注入，需新增 1 个端点并 `arch --write`；待定「只重做这一题 / 整份」「拆解区默认展开 / 折叠」）；②「加载卡片」对已自动写回过的同一 block 仍可能重复 append（`addBlock` 不去重），建议加 `cardHasBlock` 守卫；③`previewPdf` 的值与 `aboutIntro` 里的「白纸在右栏编辑」仍是右栏旧口径（改名要连带键语义）；④`docs/SIDE-PREVIEW.md` §10 遗留 `client.js` 名字与已删的 `SideTitle` 行；⑤locale 里 7 处「HTML 笔记」旧称；⑥**版式与输出优化**（等《输出结构总表》签字后按类分片；此前先把「所有模型输出项的期望结构」定死，不要一次改全部）。
 - **已收口（同批）**：T1/T2 类型欠债 **0/0**；笔记页重构（主线索引/骨架/元素顺序/不可见锚/walk/check）；块级隐藏 + 精品骨架；笔记↔习题互跳 + 加载习题；右栏退役后的文档与 README/locale 文案对齐；`HTML_RENDERER_VERSION` 现为 **9**。

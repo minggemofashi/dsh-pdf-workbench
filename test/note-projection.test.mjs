@@ -184,7 +184,10 @@ ok('a table on the definition\'s page follows it', at('定义 2.2') < at('表 1 
 ok('an exercise on a later page follows the table', at('表 1 数据') < at('习题 3.1 习题一'))
 ok('an unattached proof follows by page', at('习题 3.1 习题一') < at('证明 · 第 9 页'))
 ok('unknown cards come last', at('证明 · 第 9 页') < at('## 未归类'))
-ok('an empty section is omitted', !full.includes('## §3'))
+ok('a section with no note content still renders its heading', full.includes('## §3 连续'))
+ok('an empty section renders nothing but its heading',
+  full.slice(at('## §3 连续'), at('## 未归类')).trim() === '## §3 连续',
+  full.slice(at('## §3 连续'), at('## 未归类')))
 ok('a card with an unknown block type is omitted', !full.includes('不该出现'))
 
 const sectionOne = full.slice(at('## §1 集合'), at('## §2 极限'))
@@ -223,8 +226,13 @@ ok('a figure card uses the guide callout', full.includes('> [!说明] 图 1 示�
 ok('a table card uses the guide callout', full.includes('> [!说明] 表 1 数据 · 第 6 页'))
 
 const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]-'))
-ok('a guide card renders the condition first', theoremCard.indexOf('**条件**') < theoremCard.indexOf('**结论**'))
-ok('a guide card renders the conclusion before the trigger', theoremCard.indexOf('**结论**') < theoremCard.indexOf('**触发**'))
+ok('the skeleton row prints the statement first and the 白话 row second',
+  theoremCard.indexOf('若 A 则 B。') < theoremCard.indexOf('> 白话：结论一'))
+ok('the two skeleton rows are one hard break apart',
+  theoremCard.includes('若 A 则 B。\\\n> 白话：结论一'))
+ok('the guide card\'s conclusion is printed once, as the 白话 row',
+  !theoremCard.includes('**结论**') && theoremCard.split('结论一').length - 1 === 1)
+ok('a guide card renders the condition first', theoremCard.indexOf('**条件**') < theoremCard.indexOf('**触发**'))
 ok('a guide card renders the trigger before the minimal object', theoremCard.indexOf('**触发**') < theoremCard.indexOf('**最小对象**'))
 ok('a guide card keeps all four field values',
   ['条件一', '结论一', '触发一', '最小对象一'].every(value => theoremCard.includes(value)))
@@ -445,9 +453,10 @@ ok('a guide-card rides inside the skeleton row instead of its own card',
   (structure.match(/> \[!定理\]/gu) ?? []).length === 1)
 
 const skeletonBlock = structure.slice(inStructure('> [!定理]'), inStructure('> [!推导]-'))
-ok('the skeleton carries the excerpt first and the card fields after it',
-  skeletonBlock.indexOf('若 $a>0$') < skeletonBlock.indexOf('**条件**')
-  && skeletonBlock.includes('**结论**：结论一'))
+ok('the skeleton carries the excerpt first, then the 白话 row, then the card fields',
+  skeletonBlock.indexOf('若 $a>0$') < skeletonBlock.indexOf('白话：结论一')
+  && skeletonBlock.indexOf('白话：结论一') < skeletonBlock.indexOf('**条件**')
+  && !skeletonBlock.includes('**结论**'), skeletonBlock)
 
 // The long statements' entries have no card above, so they are only anchors
 // there; one card at each is enough to see how the excerpt is cut.
@@ -606,13 +615,14 @@ ok('polished drops the pruned card and keeps only its invisible anchor',
 /* ------------------------------------------------------------------ toc -- */
 
 const tocFull = documentFull.toc
-same('the main-line index lists rendered sections and their 条目 in document order', tocFull, [
+same('the main-line index lists every section and the written 条目 in document order', tocFull, [
   { level: 1, label: '§1 集合', anchor: '1-集合' },
   { level: 2, label: '例 1.1 例子', anchor: 'addr-thm-ex-1.1' },
   { level: 1, label: '§2 极限', anchor: '2-极限' },
   { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
   { level: 2, label: '定义 2.2', anchor: 'addr-thm-def-2.2' },
   { level: 2, label: '习题 3.1 习题一', anchor: 'addr-thm-exr-3.1' },
+  { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
 ])
 // An entry is listed as soon as it renders its skeleton row, whatever block
 // types it carries: the row itself is the main-line item.
@@ -637,10 +647,12 @@ const prunedReference = {
 }
 same('the full TOC lists a pruned reference card whose block still renders',
   projectNoteDocument(prunedReference, SOURCE, 'full').toc, [
+    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
     { level: 1, label: '§2 极限', anchor: '2-极限' },
     { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
   ])
-same('the polished TOC drops a section whose only card was pruned',
+same('a notebook whose only card was pruned projects the empty state in polished',
   projectNoteDocument(prunedReference, SOURCE, 'polished').toc, [])
 
 const typedDocument = projectNoteDocument({
@@ -664,11 +676,19 @@ same('every reference kind is listed with its printed label, proofs and steps ar
   { level: 2, label: '公理 1.4', anchor: 'addr-thm-ax-1.4' },
   { level: 2, label: '定理 1.5', anchor: 'addr-thm-thm-1.5' },
 ])
-same('a card under 未归类 is not a TOC entry', unknownSource.toc, [])
+same('a card under 未归类 is not a TOC entry, its sections still are', unknownSource.toc, [
+  { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
+  { level: 1, label: '§2 极限 ·待写', anchor: '2-极限' },
+  { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
+])
 same('a source-less reference card is not a TOC entry',
   projectNoteDocument({
     cards: [card('thm-thm-9.9', 'theorem', [block('guide-card', { fields: { condition: '无源' } })], { page: 9 })],
-  }, SOURCE, 'full').toc, [])
+  }, SOURCE, 'full').toc, [
+    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
+    { level: 1, label: '§2 极限 ·待写', anchor: '2-极限' },
+    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
+  ])
 
 const orphanSource = {
   sections: [{ id: 's-1', number: '1', title: '集合', page: 1, order: 0 }],
@@ -680,7 +700,9 @@ const orphanSource = {
 const orphanDocument = projectNoteDocument({
   cards: [card('thm-thm-9.1', 'theorem', [block('guide-card', { fields: { condition: '孤儿条件' } })])],
 }, orphanSource, 'full')
-same('a known reference card rendered under 未归类 is not a TOC entry', orphanDocument.toc, [])
+same('a known reference card rendered under 未归类 is not a TOC entry', orphanDocument.toc, [
+  { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
+])
 ok('that card still renders under 未归类',
   orphanDocument.markdown.includes('## 未归类') && orphanDocument.markdown.includes('孤儿定理'))
 same('a sectionless projection has no TOC',
@@ -691,15 +713,19 @@ same('a derivation-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-derivation', { text: '只有推导' })])],
   }, SOURCE, 'full').toc, [
+    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
     { level: 1, label: '§2 极限', anchor: '2-极限' },
     { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
   ])
 same('a gap-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '只有缺口' })])],
   }, SOURCE, 'full').toc, [
+    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
     { level: 1, label: '§2 极限', anchor: '2-极限' },
     { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
   ])
 
 const slugSource = {
@@ -756,6 +782,130 @@ ok('the TOC limit is never written into the Markdown',
 same('the empty state carries no TOC', projectNoteDocument(null, SOURCE).toc, [])
 same('a fully pruned polished notebook has no TOC',
   projectNoteDocument(allPruned, SOURCE, 'polished').toc, [])
+
+/* ------------------------------------------- every section, 待写 or not -- */
+{
+  // 2026-12-13: the index lists **every** section of the source. A section with
+  // no note content still renders its `##` heading — so the entry has the heading
+  // it links to and the chapter keeps the book's structure — and only the index
+  // label says 待写. The 条目 level stays as it was: only written entries list.
+  const THREE = {
+    sections: [
+      { id: 's-1', number: '1', title: '已写', page: 1, order: 0 },
+      { id: 's-2', number: '2', title: '未写', page: 5, order: 1 },
+      { id: 's-3', number: '3', title: '也未写', page: 9, order: 2 },
+    ],
+    theorems: [{ id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '唯一', page: 1, proofId: '' }],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const written = projectNoteDocument({
+    cards: [card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '唯一的缺口' })])],
+  }, THREE, 'full')
+  same('the index lists every section of the source, 待写 on the unwritten ones', written.toc, [
+    { level: 1, label: '§1 已写', anchor: '1-已写' },
+    { level: 2, label: '定理 1.1 唯一', anchor: 'addr-thm-thm-1.1' },
+    { level: 1, label: '§2 未写 ·待写', anchor: '2-未写' },
+    { level: 1, label: '§3 也未写 ·待写', anchor: '3-也未写' },
+  ])
+  ok('the mark stays on the index entry and never reaches the heading',
+    written.markdown.includes('## §2 未写') && !written.markdown.includes('待写'), written.markdown)
+  ok('an unwritten section renders nothing but its heading',
+    written.markdown.slice(written.markdown.indexOf('## §2 未写')).trim()
+    === '## §2 未写\n\n## §3 也未写', written.markdown.slice(written.markdown.indexOf('## §2 未写')))
+  ok('an unwritten section adds no invisible anchor',
+    !written.markdown.includes('§2 未写 · 第 5 页') && written.markdown.includes('> [!锚] §1 已写 · 第 1 页'))
+
+  // The same section with its only card pruned away in the 精品 view is written
+  // nowhere: it keeps the heading and turns 待写, exactly like a source section
+  // that never had a note.
+  const prunedCards = [
+    card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '定理缺口' })]),
+    card('s-2', 'guide', [block('guide-gap', { text: '写在第二节的卡' })], { hidden: true }),
+  ]
+  const pruned = projectNoteDocument({
+    cards: prunedCards,
+  }, THREE, 'polished')
+  same('a section whose only card was pruned is listed 待写 in the polished index', pruned.toc, [
+    { level: 1, label: '§1 已写', anchor: '1-已写' },
+    { level: 2, label: '定理 1.1 唯一', anchor: 'addr-thm-thm-1.1' },
+    { level: 1, label: '§2 未写 ·待写', anchor: '2-未写' },
+    { level: 1, label: '§3 也未写 ·待写', anchor: '3-也未写' },
+  ])
+  ok('the full view keeps that section written',
+    projectNoteDocument({ cards: prunedCards }, THREE, 'full').toc[2].label === '§2 未写')
+  ok('that section keeps its heading and loses only its pruned content',
+    pruned.markdown.includes('## §2 未写') && !pruned.markdown.includes('写在第二节的卡'), pruned.markdown)
+
+  // `## 未归类` closes the section context: a card the source cannot place must
+  // not hang under the last section now that every section is listed.
+  const misplaced = projectNoteDocument({
+    cards: [card('thm-thm-9.9', 'theorem', [block('guide-gap', { text: '无源卡' })], { page: 9 })],
+  }, THREE, 'full')
+  ok('a card under 未归类 is no level-2 entry even when every section is listed',
+    misplaced.toc.every(entry => entry.level === 1), misplaced.toc)
+}
+
+/* ------------------------------------------------------ the 白话 row -- */
+{
+  // The skeleton's second row is the guide card's own `conclusion`. Without one
+  // it is not rendered at all — no other field is used to fake it — and a long
+  // one is cut at 120 characters.
+  const PLAIN_SOURCE = {
+    sections: [{ id: 's-1', number: '1', title: '白话', page: 1, order: 0 }],
+    theorems: [
+      { id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '有结论', page: 1, statement: '若 A 则 B。', proofId: '' },
+      { id: 'thm-thm-1.2', kind: 'thm', number: '1.2', title: '无结论', page: 2, statement: '若 C 则 D。', proofId: '' },
+      { id: 'thm-thm-1.3', kind: 'thm', number: '1.3', title: '长结论', page: 3, statement: '若 E 则 F。', proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const plainDocument = projectNoteDocument({
+    cards: [
+      card('thm-thm-1.1', 'theorem', [block('guide-card', { fields: { conclusion: '大白话结论' } })]),
+      card('thm-thm-1.2', 'theorem', [block('guide-card', { fields: { condition: '只写条件' } })]),
+      card('thm-thm-1.3', 'theorem', [block('guide-card', { fields: { conclusion: '丙'.repeat(150) } })]),
+    ],
+  }, PLAIN_SOURCE, 'full')
+  ok('a guide card with a conclusion renders the 白话 row',
+    plainDocument.markdown.includes('> 白话：大白话结论'), plainDocument.markdown)
+  ok('a guide card without a conclusion renders no 白话 row',
+    plainDocument.markdown.split('白话：').length - 1 === 2, plainDocument.markdown)
+  const plainRow = (plainDocument.markdown.split('\n').find(line => line.startsWith('> 白话：丙')) ?? '')
+  ok('the 白话 row is cut at 120 characters with an ellipsis',
+    [...plainRow.slice('> 白话：'.length)].length === 120 && plainRow.endsWith('…'),
+    { length: [...plainRow.slice('> 白话：'.length)].length })
+
+  // The statement row is the book's own words: only a lead-in label goes, never a
+  // symbol or a condition.
+  const leadIn = projectNoteMarkdown({
+    cards: [card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '缺口' })])],
+  }, {
+    ...PLAIN_SOURCE,
+    theorems: [{
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '带引导词',
+      page: 1, statement: '证明：由 $a>0$ 得 $a+1>0$。', proofId: '',
+    }],
+  }, 'full')
+  ok('a lead-in label is dropped from the statement row',
+    leadIn.includes('> 由 $a>0$ 得 $a+1>0$。'), leadIn)
+  const condition = projectNoteMarkdown({
+    cards: [card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '缺口' })])],
+  }, {
+    ...PLAIN_SOURCE,
+    theorems: [{
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '带条件',
+      page: 1, statement: '设 $x>0$，则 $x+1>0$。', proofId: '',
+    }],
+  }, 'full')
+  ok('a condition that opens the statement is kept as written',
+    condition.includes('> 设 $x>0$，则 $x+1>0$。'), condition)
+  ok('a single-row skeleton ends without a hard break',
+    !condition.includes('。\\\n'), condition)
+}
 
 /* ------------------------------------------------ the document language -- */
 {

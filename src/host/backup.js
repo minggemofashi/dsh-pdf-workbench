@@ -81,7 +81,10 @@ async function copyLibraryData(source, target) {
  * product now: it travels with its sidecar so the receiving machine can tell
  * our render from a hand-written file (S2, 2026-12-11). An exercise product's
  * `<stem>.addresses.json` (N6b-2) travels too: without it the restored HTML has
- * no per-exercise anchors, while the PDF and Markdown stay complete.
+ * no per-exercise anchors, while the PDF and Markdown stay complete. Its
+ * `<stem>.scaffold.json` (S4) travels for the same reason: without it the
+ * restored exercise page keeps every problem and proof but loses the 拆解
+ * sub-problems drawn under them.
  * @param {{ artifactDir?: string, libraryDir: string }} library - the library entry.
  * @param {string} root - the staging root.
  * @param {string} id - the library id already made safe for a zip entry.
@@ -112,7 +115,10 @@ async function copyArtifactSources(library, root, id) {
         // 习题地址 sidecar（N6b-2）：丢了只是 HTML 没有题节锚点，但产物仍是
         // 我们的；随 md/pdf 一起搬走，不把它当第三方 `.json` 漏掉。
         const addressSidecar = name.endsWith('.addresses.json')
-        if (!documentSource && !documentMeta && !addressSidecar) continue
+        // 拆解 sidecar（S4）：丢了只是习题页没有子题，产物仍是我们的；同样随
+        // md/pdf 一起搬走，不让恢复出来的书库少一层内容。
+        const scaffoldSidecar = name.endsWith('.scaffold.json')
+        if (!documentSource && !documentMeta && !addressSidecar && !scaffoldSidecar) continue
         const file = join(chapterDir, entry.name)
         // Follow a linked file; a link to a folder is not a note.
         const fileInfo = await stat(file).catch(() => null)

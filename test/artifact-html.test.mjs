@@ -84,6 +84,8 @@ try {
 
   const query = fields => new URLSearchParams(fields).toString()
 
+  /** The body the next mutated request carries; the artifact routes read no mutating body of their own. */
+  let postBody = {}
   const routes = createArtifactRoutes({
     config: library,
     options: {},
@@ -94,9 +96,10 @@ try {
       return { ...match, status: match.code === 'unknown-chapter' ? 404 : 400 }
     },
     activeLibrary: async () => library,
-    mutationBody: async () => ({}),
+    mutationBody: async () => postBody,
   })
   const htmlRoute = routes.find(route => route.path === '/pdfdesk/artifact-html')
+  const scaffoldRoute = routes.find(route => route.path === '/pdfdesk/artifact-scaffold')
 
   /** Drive the document route; book/code default to the fixture chapter. */
   async function requestHtml(fields, method = 'GET') {
@@ -106,6 +109,14 @@ try {
       response,
       new URL(`http://127.0.0.1/pdfdesk/artifact-html?${query({ book: '书', code: 'c01', ...fields })}`),
     )
+    return response
+  }
+
+  /** Drive the break-down write route with one body. */
+  async function requestScaffold(body, request = { method: 'POST', headers: {} }) {
+    postBody = body
+    const response = responseStub()
+    await scaffoldRoute.handler(request, response, new URL('http://127.0.0.1/pdfdesk/artifact-scaffold'))
     return response
   }
 
@@ -147,7 +158,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 9 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 10 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -251,7 +262,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-    upgradedMeta.renderer === 9 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 10 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
@@ -354,7 +365,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-    anchoredExerciseMeta.renderer === 9)
+    anchoredExerciseMeta.renderer === 10)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)
@@ -472,6 +483,184 @@ try {
     && !exercisePrinted.html.includes('pdfdesk:open-address'),
     { scripts: (exercisePrinted.html.match(/<script>/gu) ?? []).length })
 
+  /* -------------------------------------------- 拆解 sub-problems (S4) ----- */
+  // `POST /pdfdesk/artifact-scaffold` stores one 拆解 answer for one `##`
+  // exercise section beside that product's Markdown. The page reads it only
+  // while rendering, and its identity rides in the document sidecar, so a
+  // rewritten break-down re-renders the cached document on the next request.
+  const mountName = '挂载.md'
+  const mountPath = join(chapterDir, mountName)
+  const mountMd = [
+    '# 挂载',
+    '',
+    '## 3.1 最小二乘',
+    '',
+    '::: stmt',
+    '求 $x$ 使 $\\|Ax-b\\|$ 最小。',
+    ':::',
+    '',
+    '::: prf',
+    '由正规方程得。',
+    ':::',
+    '',
+    '## 3.2 投影',
+    '',
+    '::: stmt',
+    '求投影矩阵。',
+    ':::',
+    '',
+  ].join('\n')
+  await writeFile(mountPath, mountMd, 'utf8')
+  const mountInfo = await stat(mountPath)
+  await writeFile(join(chapterDir, '挂载.addresses.json'), `${JSON.stringify({
+    format: 1,
+    book: '书',
+    code: 'c01',
+    source: { size: mountInfo.size, mtimeMs: Math.round(mountInfo.mtimeMs) },
+    items: [
+      { headingIndex: 0, address: 'thm-exr-3.1' },
+      { headingIndex: 1, address: 'thm-exr-3.2' },
+    ],
+  }, null, 2)}\n`, 'utf8')
+  const scaffoldPath = join(chapterDir, '挂载.scaffold.json')
+  const twoSteps = [
+    { title: '3.1.1 先证更弱的命题', statement: '弱命题的题干。', proof: '弱命题的证明。' },
+    { title: '3.1.2 回到原题', statement: '原题随之成立。', proof: '' },
+  ]
+
+  const firstScaffold = await requestScaffold({
+    book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', mode: 'same', steps: twoSteps,
+  })
+  const firstScaffoldBody = JSON.parse(firstScaffold.body)
+  const storedScaffold = JSON.parse(await readFile(scaffoldPath, 'utf8'))
+  ok('the break-down write answers the mapped heading and the address it was given',
+    firstScaffold.status === 200 && firstScaffoldBody.ok === true
+    && firstScaffoldBody.headingIndex === 0 && firstScaffoldBody.address === 'thm-exr-3.1'
+    && firstScaffoldBody.mode === 'same', firstScaffold.body)
+  ok('the sidecar names the product, the current Markdown version and one entry',
+    storedScaffold.format === 1 && storedScaffold.book === '书' && storedScaffold.code === 'c01'
+    && storedScaffold.source.size === mountInfo.size
+    && storedScaffold.source.mtimeMs === Math.round(mountInfo.mtimeMs)
+    && storedScaffold.items.length === 1 && storedScaffold.items[0].headingIndex === 0
+    && storedScaffold.items[0].mode === 'same' && storedScaffold.items[0].steps.length === 2,
+    storedScaffold)
+
+  const mounted = await requestHtml({ name: mountName })
+  const mountedText = mounted.body.toString('utf8')
+  const mountMeta = JSON.parse(await readFile(join(chapterDir, '挂载.html.meta.json'), 'utf8'))
+  ok('the document renders the stored break-down under its section',
+    mounted.status === 200 && mountedText.includes('class="pdfdesk-scaffold"')
+    && mountedText.includes('<summary>拆法：同逻辑 · 2 步</summary>')
+    && mountedText.includes('3.1.1 先证更弱的命题')
+    && mountedText.includes('弱命题的证明。'), { status: mounted.status })
+  const regionStart = mountedText.indexOf('<div class="pdfdesk-scaffold">')
+  const regionEnd = mountedText.indexOf('<h2 id="3-2', regionStart)
+  const regionText = regionStart < 0 || regionEnd < 0 ? '' : mountedText.slice(regionStart, regionEnd)
+  ok('the break-down sits after the section proof and before the next section',
+    mountedText.indexOf('由正规方程得。') < mountedText.indexOf('class="pdfdesk-scaffold"')
+    && mountedText.indexOf('class="pdfdesk-scaffold"') < mountedText.indexOf('<h2 id="3-2'))
+  ok('the three buttons stay outside the summary and carry the address and the product stem',
+    (regionText.match(/<button type="button" class="pdfdesk-act" data-pdfdesk-action="scaffold-(?:same|steps|auto)"/gu) ?? []).length === 3
+    && regionText.includes('data-pdfdesk-link="挂载"')
+    && regionText.indexOf('</details>') < regionText.indexOf('pdfdesk-act-group"')
+    && !regionText.includes('</summary><span'))
+  ok('a break-down button names the section statement as its act text',
+    regionText.includes('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"'))
+  ok('the document sidecar records the break-down identity',
+    mountMeta.scaffold !== null
+    && mountMeta.scaffold.size === (await stat(scaffoldPath)).size
+    && mountMeta.scaffold.mtimeMs === Math.round((await stat(scaffoldPath)).mtimeMs),
+    mountMeta.scaffold)
+
+  // Re-拆解 the same exercise: one entry per section, and the cached document
+  // must be rendered again even though the Markdown did not move.
+  await delay(15)
+  const rewritten = await requestScaffold({
+    book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', mode: 'steps',
+    steps: [{ title: '3.1.1 换按逻辑拆', statement: '按逻辑的第一步。', proof: '' }],
+  })
+  const rewrittenSidecar = JSON.parse(await readFile(scaffoldPath, 'utf8'))
+  ok('re-拆解 the same exercise overwrites its entry instead of appending one',
+    rewritten.status === 200 && rewrittenSidecar.items.length === 1
+    && rewrittenSidecar.items[0].mode === 'steps' && rewrittenSidecar.items[0].steps.length === 1,
+    rewrittenSidecar.items)
+  const remounted = await requestHtml({ name: mountName })
+  const remountedText = remounted.body.toString('utf8')
+  ok('only the break-down changing is enough to re-render the cached document',
+    remounted.status === 200 && remountedText.includes('<summary>拆法：按逻辑 · 1 步</summary>')
+    && remountedText.includes('3.1.1 换按逻辑拆') && !remountedText.includes('先证更弱的命题'),
+    { status: remounted.status })
+
+  const secondScaffold = await requestScaffold({
+    book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.2', mode: 'auto',
+    steps: [{ title: '3.2.1 投影到列空间', statement: '先算 $A^\\top A$。', proof: '' }],
+  })
+  const mergedSidecar = JSON.parse(await readFile(scaffoldPath, 'utf8'))
+  ok('a second section is appended and the first entry is kept',
+    secondScaffold.status === 200 && mergedSidecar.items.map(entry => entry.headingIndex).join(',') === '0,1'
+    && mergedSidecar.items[1].mode === 'auto', mergedSidecar.items)
+  await delay(15)
+  const doubled = await requestHtml({ name: mountName })
+  const doubledText = doubled.body.toString('utf8')
+  ok('each section renders its own break-down',
+    (doubledText.match(/<div class="pdfdesk-scaffold">/gu) ?? []).length === 2
+    && doubledText.includes('拆法：按逻辑 · 1 步') && doubledText.includes('拆法：自动 · 1 步')
+    && doubledText.indexOf('拆法：按逻辑 · 1 步') < doubledText.indexOf('<h2 id="3-2')
+    && doubledText.indexOf('<h2 id="3-2') < doubledText.indexOf('拆法：自动 · 1 步'),
+    { status: doubled.status })
+
+  await rm(scaffoldPath, { force: true })
+  await delay(15)
+  const cleared = await requestHtml({ name: mountName })
+  const clearedMeta = JSON.parse(await readFile(join(chapterDir, '挂载.html.meta.json'), 'utf8'))
+  ok('deleting the sidecar drops the region on the next request',
+    cleared.status === 200 && !cleared.body.toString('utf8').includes('pdfdesk-scaffold'))
+  ok('a missing sidecar is recorded as null', clearedMeta.scaffold === null, clearedMeta.scaffold)
+
+  const badName = await requestScaffold({
+    book: '书', code: 'c01', name: '挂载.txt', address: 'thm-exr-3.1', mode: 'same', steps: twoSteps,
+  })
+  ok('a non-Markdown name answers 400 bad-name',
+    badName.status === 400 && JSON.parse(badName.body).error.code === 'bad-name', badName.body)
+  const unknownChapterName = await requestScaffold({
+    book: '书', code: 'c99', name: mountName, address: 'thm-exr-3.1', mode: 'same', steps: twoSteps,
+  })
+  ok('an unknown chapter answers 404 unknown-chapter',
+    unknownChapterName.status === 404 && JSON.parse(unknownChapterName.body).error.code === 'unknown-chapter')
+  const unknownAddress = await requestScaffold({
+    book: '书', code: 'c01', name: mountName, address: 'thm-exr-9', mode: 'same', steps: twoSteps,
+  })
+  ok('an address the sidecar does not name answers 400 unknown-address',
+    unknownAddress.status === 400 && JSON.parse(unknownAddress.body).error.code === 'unknown-address',
+    unknownAddress.body)
+  const invalidBodies = [
+    ['an unknown mode', { mode: 'mixed', steps: twoSteps }],
+    ['an empty step list', { mode: 'same', steps: [] }],
+    ['more than six steps', { mode: 'same', steps: Array.from({ length: 7 }, () => ({ title: '', statement: '题干。', proof: '' })) }],
+    ['a step without a statement', { mode: 'same', steps: [{ title: '3.1.1', statement: '   ', proof: '' }] }],
+    ['a title over 200 characters', { mode: 'same', steps: [{ title: '长'.repeat(201), statement: '题干。', proof: '' }] }],
+    ['a statement over 4000 characters', { mode: 'same', steps: [{ title: '', statement: '长'.repeat(4001), proof: '' }] }],
+  ]
+  for (const [label, fields] of invalidBodies) {
+    const response = await requestScaffold({ book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', ...fields })
+    ok(`${label} answers 400 invalid-steps`,
+      response.status === 400 && JSON.parse(response.body).error.code === 'invalid-steps',
+      { status: response.status, body: response.body })
+  }
+  ok('a refused write leaves the sidecar absent', !existsSync(scaffoldPath))
+
+  const crossOrigin = await requestScaffold(
+    { book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', mode: 'same', steps: twoSteps },
+    { method: 'POST', headers: { origin: 'http://evil.example', host: '127.0.0.1:1234' } },
+  )
+  ok('a cross-origin write answers 403 cross-origin',
+    crossOrigin.status === 403 && JSON.parse(crossOrigin.body).error.code === 'cross-origin')
+  const wrongMethod = await requestScaffold(
+    { book: '书', code: 'c01', name: mountName, address: 'thm-exr-3.1', mode: 'same', steps: twoSteps },
+    { method: 'GET' },
+  )
+  ok('only POST is accepted', wrongMethod.status === 405)
+
   /* ------------------------------------------------------------- user files -- */
   const handmade = await requestHtml({ name: '手工.html' })
   ok('a .html without a sidecar is served untouched',
@@ -575,6 +764,8 @@ try {
   await writeFile(join(backupChapterDir, '文档.md'), '# 文档\n')
   await writeFile(join(backupChapterDir, '文档.html'), '<!doctype html><p>文档</p>')
   await writeFile(join(backupChapterDir, '文档.html.meta.json'), '{"format":1}\n')
+  await writeFile(join(backupChapterDir, '文档.addresses.json'), '{"format":1}\n')
+  await writeFile(join(backupChapterDir, '文档.scaffold.json'), '{"format":1}\n')
   await writeFile(join(backupChapterDir, '图.png'), 'png')
   await writeFile(join(backupChapterDir, '源.tex'), 'tex')
   const staging = join(work, '备份')
@@ -589,6 +780,9 @@ try {
     existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.html')))
   ok('backup carries the .html.meta.json sidecar',
     existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.html.meta.json')))
+  ok('backup carries the exercise address and break-down sidecars',
+    existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.addresses.json'))
+    && existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '文档.scaffold.json')))
   ok('backup still skips images and TeX',
     !existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '图.png'))
     && !existsSync(join(staging, 'libraries', 'lib-html', '产物', '书', 'c01', '源.tex')))

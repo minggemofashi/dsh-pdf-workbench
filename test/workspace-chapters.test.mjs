@@ -207,7 +207,10 @@ ok('an html label keeps a stem that only contains dots', tabLabel({ kind: 'html'
 /* --------------------------------------------------------------- wiring -- */
 const paneText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
 ok('the reader pane hands the split the book chapters',
-  /h\(SplitWorkspace, \{[\s\S]{0,600}\bchapters: book !== null && book !== undefined && Array\.isArray\(book\.chapters\) \? book\.chapters : \[\]/u.test(paneText),
+  // S4 added two props (artifactRevision / onArtifactWritten) with their comments
+  // ahead of `chapters`, so the window is 900 rather than 600; the assertion still
+  // says the pane hands the *book's* own chapter list down, not a copy.
+  /h\(SplitWorkspace, \{[\s\S]{0,900}\bchapters: book !== null && book !== undefined && Array\.isArray\(book\.chapters\) \? book\.chapters : \[\]/u.test(paneText),
   paneText.slice(paneText.indexOf('h(SplitWorkspace'), paneText.indexOf('h(SplitWorkspace') + 400))
 
 console.log(`\n${checks} checks`)

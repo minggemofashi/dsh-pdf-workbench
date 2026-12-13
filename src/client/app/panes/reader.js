@@ -121,6 +121,14 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       // fetch entry. It is not a notes-open flag — the lit tab of the strip stays
       // the only truth about what the column shows.
       const [notePageRevision, setNotePageRevision] = useState(0)
+      // The produced-page revision (S4, 2026-12-13). A 拆解 answer writes the
+      // exercise page's scaffold sidecar from the chat pane, so the page this
+      // chapter already has open must be read again: the counter rides the html
+      // tab's iframe key, exactly like `notePageRevision` rides the notebook
+      // stage's. It is not a page truth and opens nothing — an unopened page
+      // stays unopened.
+      const [artifactRevision, setArtifactRevision] = useState(0)
+      const markArtifactWritten = useCallback(() => setArtifactRevision(value => value + 1), [])
       // N2b/N3: the note page's linked exercise cards name their product by a
       // bare stem, and only the chapter's artifact listing says which page that
       // stem is. A split pane reads that listing anyway; the 100% column would
@@ -641,6 +649,10 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // N2b/N3: the same note-page revision the single column's stage key
           // carries, so a hide/restore made in a pane's notes page re-reads there.
           noteRevision: notePageRevision,
+          // S4: a 拆解 answer in the chat pane rewrites this chapter's produced
+          // page, and both panes read this one counter for their html tab.
+          artifactRevision,
+          onArtifactWritten: markArtifactWritten,
           // P3 W1: the 100% reader is still one chapter; the split's `＋` menu
           // offers the book's other chapters, so its list travels as a prop.
           chapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],

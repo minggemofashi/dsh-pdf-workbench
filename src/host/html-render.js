@@ -201,8 +201,10 @@ const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
  *     linked exercise card's own body — reports
  *     `{ type: 'pdfdesk:act', action, address, text }`, where `text` is the
  *     nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the action buttons'
- *     own labels, whitespace-collapsed and cut at 4000 characters. Two optional
- *     fields ride along when the element that was clicked carries them:
+ *     own labels, whitespace-collapsed and cut at 4000 characters. A button
+ *     that carries `data-pdfdesk-text` names its text itself and needs no box:
+ *     it is the 拆解 row's copy of the problem it belongs to, not a card's.
+ *     Two optional fields ride along when the element that was clicked carries them:
  *     `block` (`data-pdfdesk-block`, the block a hide/restore is about) and
  *     `link` (`data-pdfdesk-link`, the exercise product a card opens). Its
  *     default action and further bubbling are cancelled here, so a button that
@@ -253,18 +255,22 @@ const BRIDGE_SCRIPT = `(function () {
     var button = target.closest(ACT_CLICKABLE);
     if (button === null) return;
     var box = button.closest(BOX);
-    if (box === null) return;
+    var own = String(button.getAttribute('data-pdfdesk-text') || '');
+    if (own === '' && box === null) return;
     if (typeof event.preventDefault === 'function') event.preventDefault();
     if (typeof event.stopPropagation === 'function') event.stopPropagation();
     var action = String(button.getAttribute('data-pdfdesk-action') || '');
     if (!ACTION.test(action)) return;
     var address = String(button.getAttribute('data-pdfdesk-address') || '');
     if (!isAddress(address)) return;
-    var text = typeof box.innerText === 'string' ? box.innerText : '';
-    var labels = typeof box.querySelectorAll === 'function' ? box.querySelectorAll(ACT_CLICKABLE) : [];
-    for (var index = 0; index < labels.length; index += 1) {
-      var own = typeof labels[index].innerText === 'string' ? labels[index].innerText : '';
-      if (own !== '') text = text.split(own).join(' ');
+    var text = own;
+    if (text === '') {
+      text = typeof box.innerText === 'string' ? box.innerText : '';
+      var labels = typeof box.querySelectorAll === 'function' ? box.querySelectorAll(ACT_CLICKABLE) : [];
+      for (var index = 0; index < labels.length; index += 1) {
+        var label = typeof labels[index].innerText === 'string' ? labels[index].innerText : '';
+        if (label !== '') text = text.split(label).join(' ');
+      }
     }
     text = text.replace(/\\s+/g, ' ').trim();
     text = Array.from(text).slice(0, TEXT_LIMIT).join('');
@@ -929,7 +935,9 @@ function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
   const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '' }
-  if (!Array.isArray(list) || token.level !== 0 || state.calloutCursor >= list.length) {
+  // A callout spliced in from an exercise break-down is not part of the
+  // projection's list: it must not consume the address of a later card.
+  if (!Array.isArray(list) || token.level !== 0 || token.meta?.scaffold === true || state.calloutCursor >= list.length) {
     return none
   }
   state.calloutCursor += 1
@@ -1349,31 +1357,65 @@ function boxActOf(address) {
 }
 
 /**
- * The in-page action buttons an addressed container carries.
+ * The markup of one in-page action button.
  *
  * The markup is the frozen page contract of the buttons: the fixed bridge script
  * finds one by `data-pdfdesk-action`, reads the address from it, and takes the
  * text of the nearest `.pdfdesk-box`/`.pdfdesk-co` without the buttons' own
- * labels. A note card's check button is icon-only (`title`/`aria-label` carry the
- * name) so it adds no text to the card; an exercise box's three 拆解 buttons are
- * a short-name row, wrapped in one group span and anchored like the single one.
- * The 在笔记中查看 button joins that row in both families, so the group always
- * carries at least two buttons and one right edge keeps them all together.
+ * labels — or, when the button carries `data-pdfdesk-text`, that text instead
+ * (the 拆解 row sits outside every box and names its problem itself).
  *
  * Every button also carries the page's own product stem when the caller knows
  * it (`pageStem`): the act a reader sends from an exercise page starts a round
  * about that product, and the answer's 加载习题 row can only name it because the
  * act carried it. A note page has no product of its own and passes none.
+ * @param {{ action: string, label: string, title: string, icon: boolean }} act - the button's action and labels.
+ * @param {string} address - the container's P4 address (already validated).
+ * @param {string} link - the product stem attribute, or '' when the page has none.
+ * @param {string} [text] - the text the button names itself, or '' to read it from the nearest box.
+ * @returns {string} the button HTML.
+ */
+function actButtonHtml(act, address, link, text = '') {
+  return `<button type="button" class="pdfdesk-act"`
+    + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(address)}"`
+    + link
+    + (text === '' ? '' : ` data-pdfdesk-text="${escapeAttr(text)}"`)
+    + ` title="${act.title}" aria-label="${act.title}">${act.icon ? ACT_ICON : escapeHtml(act.label)}</button>`
+}
+
+/**
+ * The in-page action buttons an addressed container carries.
+ *
+ * A note card's check button is icon-only (`title`/`aria-label` carry the name)
+ * so it adds no text to the card; an exercise box's three 拆解 buttons are a
+ * short-name row, wrapped in one group span and anchored like the single one.
+ * The 在笔记中查看 button joins that row in both families, so the group always
+ * carries at least two buttons and one right edge keeps them all together.
  * @param {string} address - the container's P4 address (already validated).
  * @param {string} stem - the page's product stem, or '' when it has none.
  * @returns {string} the button HTML.
  */
 function boxActionButton(address, stem) {
   const link = stem === '' ? '' : ` data-pdfdesk-link="${escapeAttr(stem)}"`
-  const buttons = [...boxActOf(address), NOTE_BUTTON].map(act => `<button type="button" class="pdfdesk-act"`
-    + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(address)}"`
-    + link
-    + ` title="${act.title}" aria-label="${act.title}">${act.icon ? ACT_ICON : escapeHtml(act.label)}</button>`)
+  const buttons = [...boxActOf(address), NOTE_BUTTON].map(act => actButtonHtml(act, address, link))
+  return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
+}
+
+/**
+ * The three 拆解 buttons one exercise section's break-down row offers (S4).
+ *
+ * Same markup as the exercise box's row, without 在笔记中查看: this row is about
+ * rebuilding the break-down, not about opening the notes. It repeats the
+ * section's own statement as `data-pdfdesk-text`, because the row sits outside
+ * every `.pdfdesk-box` and the bridge would otherwise have no text to send.
+ * @param {string} address - the section's P4 address (already validated).
+ * @param {string} stem - the page's product stem, or '' when it has none.
+ * @param {string} statement - the section's statement, as the act's text.
+ * @returns {string} the button row HTML.
+ */
+function scaffoldActionButtons(address, stem, statement) {
+  const link = stem === '' ? '' : ` data-pdfdesk-link="${escapeAttr(stem)}"`
+  const buttons = SCAFFOLD_BUTTONS.map(act => actButtonHtml(act, address, link, statement))
   return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
@@ -2095,6 +2137,311 @@ function headingAnchorTargets(source, tokens, anchors) {
     targets.set(token, address)
   }
   return targets
+}
+
+/* ------------------------------------------------------------------------- *
+ * Exercise break-downs (S4)
+ * ------------------------------------------------------------------------- */
+
+/** Most steps one break-down region renders; matches the sidecar's own cap. */
+const SCAFFOLD_STEPS_MAX = 6
+
+/** Longest statement a 拆解 row's buttons copy for their act, in characters. */
+const SCAFFOLD_ACT_TEXT_LIMIT = 4000
+
+/**
+ * The visible name of one 拆解 mode.
+ * @param {string} mode - `same`, `steps` or `auto`.
+ * @returns {string} 同逻辑 / 按逻辑 / 自动, or '' for an unknown mode.
+ */
+function scaffoldModeLabel(mode) {
+  if (mode === 'same') return '同逻辑'
+  if (mode === 'steps') return '按逻辑'
+  if (mode === 'auto') return '自动'
+  return ''
+}
+
+/**
+ * The steps one `scaffolds` entry may render: 1–6 well-formed steps.
+ *
+ * The sidecar parser already normalises these; this is the renderer's own
+ * guard, so a caller passing a hand-written list cannot make the page render a
+ * step without a statement. A step past the sixth is dropped.
+ * @param {unknown} steps - one entry's `steps`.
+ * @returns {Array<{ title: string, statement: string, proof: string }>} the usable steps.
+ */
+function scaffoldStepsOf(steps) {
+  if (!Array.isArray(steps)) return []
+  const kept = []
+  for (const entry of steps) {
+    if (kept.length >= SCAFFOLD_STEPS_MAX) break
+    if (entry === null || typeof entry !== 'object') continue
+    const step = /** @type {{ title?: unknown, statement?: unknown, proof?: unknown }} */ (entry)
+    const statement = typeof step.statement === 'string' ? step.statement.trim() : ''
+    if (statement === '') continue
+    kept.push({
+      title: typeof step.title === 'string' ? step.title.trim() : '',
+      statement,
+      proof: typeof step.proof === 'string' ? step.proof.trim() : '',
+    })
+  }
+  return kept
+}
+
+/**
+ * Cut the statement one 拆解 row copies, by characters rather than UTF-16 units.
+ * @param {string} text - the section's text.
+ * @returns {string} the text, at most {@link SCAFFOLD_ACT_TEXT_LIMIT} characters.
+ */
+function scaffoldActText(text) {
+  const trimmed = String(text).trim()
+  if (trimmed === '') return ''
+  const chars = Array.from(trimmed)
+  return chars.length > SCAFFOLD_ACT_TEXT_LIMIT ? chars.slice(0, SCAFFOLD_ACT_TEXT_LIMIT).join('') : trimmed
+}
+
+/**
+ * The text one `##` section's 拆解 row sends as its act.
+ *
+ * The row sits outside the statement box, so the bridge cannot read the text
+ * from a container: the section's own `::: stmt` body is copied here exactly as
+ * the author wrote it (math stays `$…$`, which is what the model reads best).
+ * A section without that box falls back to its first paragraph; a section with
+ * neither gets no row of buttons.
+ * @param {string[]} lines - the prepared source lines.
+ * @param {number} startLine - the heading's own line.
+ * @param {number} endLine - the line the next `#`/`##` starts on, or the line count.
+ * @returns {string} the statement, at most {@link SCAFFOLD_ACT_TEXT_LIMIT} characters.
+ */
+function sectionStatementOf(lines, startLine, endLine) {
+  const from = startLine + 1
+  if (from >= endLine) return ''
+  for (let index = from; index < endLine; index += 1) {
+    if (!/^ {0,3}:::[ \t]*stmt[ \t]*$/u.test(lines[index])) continue
+    const body = []
+    for (let cursor = index + 1; cursor < endLine; cursor += 1) {
+      if (/^ {0,3}:::[ \t]*$/u.test(lines[cursor])) return scaffoldActText(body.join('\n'))
+      body.push(lines[cursor])
+    }
+    return scaffoldActText(body.join('\n'))
+  }
+  const body = []
+  for (let index = from; index < endLine; index += 1) {
+    if (lines[index].trim().startsWith(':::')) break
+    if (lines[index].trim() === '') {
+      if (body.length > 0) break
+      continue
+    }
+    body.push(lines[index])
+  }
+  return scaffoldActText(body.join('\n'))
+}
+
+/**
+ * The line the next section starts on.
+ * @param {string[]} lines - the prepared source lines.
+ * @param {number} from - first candidate line.
+ * @returns {number} the next `#`/`##` line, or the line count.
+ */
+function nextSectionLine(lines, from) {
+  for (let index = from; index < lines.length; index += 1) {
+    if (/^#{1,2}\s/u.test(lines[index])) return index
+  }
+  return lines.length
+}
+
+/**
+ * One synthetic raw-HTML block token.
+ *
+ * The break-down's frames (the fold, the step wrappers, the folded proof) are
+ * generated here and emitted verbatim, while the bodies between them are real
+ * parsed tokens; a raw block token is how one token list can carry both.
+ * @param {string} content - the HTML to emit.
+ * @returns {object} a markdown-it token-shaped object.
+ */
+function htmlBlockToken(content) {
+  return {
+    type: 'html_block',
+    tag: '',
+    nesting: 0,
+    level: 0,
+    attrs: null,
+    map: null,
+    children: null,
+    content,
+    markup: '',
+    info: '',
+    block: true,
+    hidden: false,
+    meta: {},
+  }
+}
+
+/**
+ * Parse one break-down fragment and append its tokens.
+ *
+ * `state.pdfdesk` carries no address here: the fragment's `::: stmt` boxes are
+ * sub-problems, not the section's own statement, so they must not carry the
+ * section's action buttons. A callout inside a step is tagged so it can never
+ * consume a projected note card's address either.
+ * @param {object[]} tokens - destination list.
+ * @param {string} markdown - the fragment source.
+ * @param {object} md - markdown-it instance.
+ * @param {object} env - render environment.
+ * @returns {void}
+ */
+function pushScaffoldFragment(tokens, markdown, md, env) {
+  for (const token of md.parse(prepareDocumentSource(markdown), env)) {
+    if (token.type === 'blockquote_open' && token.meta?.callout !== undefined) {
+      token.meta = { ...token.meta, scaffold: true }
+    }
+    tokens.push(token)
+  }
+}
+
+/**
+ * The tokens one 拆解 region is spliced as.
+ *
+ * The frames are raw HTML (the one-line fold, the step and proof wrappers); the
+ * step title and both bodies go through this same markdown-it instance, so
+ * `$…$`, `**…**` and the `::: ` boxes are the one pipeline the document itself
+ * uses. Nothing here is a heading, so the TOC and the section anchors are
+ * untouched. The three buttons stay outside the `<summary>`: a button inside it
+ * would toggle the fold as it was pressed.
+ * @param {{ mode: string, steps: Array<{ title: string, statement: string, proof: string }> }} scaffold - the section's break-down.
+ * @param {string} address - the section's P4 address, or '' when it has none.
+ * @param {string} statement - the section's own text, for the buttons' act.
+ * @param {object} md - markdown-it instance.
+ * @param {object} env - render environment.
+ * @returns {object[]} the tokens, in document order.
+ */
+function scaffoldRegionTokens(scaffold, address, statement, md, env) {
+  const tokens = []
+  const push = content => tokens.push(htmlBlockToken(content))
+  const label = scaffoldModeLabel(scaffold.mode)
+  push('<div class="pdfdesk-scaffold">\n<div class="pdfdesk-scaffold-head">\n'
+    + `<details class="pdfdesk-scaffold-fold"><summary>拆法：${escapeHtml(label)} · ${scaffold.steps.length} 步</summary>\n`)
+  for (const step of scaffold.steps) {
+    push('<div class="pdfdesk-scaffold-step">\n')
+    if (step.title !== '') {
+      push(`<p class="pdfdesk-scaffold-title">${md.renderInline(normalizeMathDelimiters(step.title), env)}</p>\n`)
+    }
+    pushScaffoldFragment(tokens, `::: stmt\n${step.statement}\n:::\n`, md, env)
+    if (step.proof !== '') {
+      push('<details class="pdfdesk-scaffold-proof"><summary>证明</summary>\n')
+      pushScaffoldFragment(tokens, `::: prf\n${step.proof}\n:::\n`, md, env)
+      push('</details>\n')
+    }
+    push('</div>\n')
+  }
+  push('</details>\n')
+  if (env.pdfdesk.actions === true && isNoteAddress(address)) {
+    push(`${scaffoldActionButtons(address, env.pdfdesk.pageStem, statement)}\n`)
+  }
+  push('</div>\n</div>\n')
+  return tokens
+}
+
+/**
+ * Map the break-down sidecar's heading indexes onto the parsed `##` tokens.
+ *
+ * The same per-entry rules as {@link headingAnchorTargets}: an out-of-range
+ * index, an unknown mode, an empty step list or a line the parser did not make
+ * a top-level `<h2>` drops that one entry, never the whole page. The section's
+ * address rides along from the heading-anchor map, so the buttons and the act
+ * always name the section they sit under.
+ * @param {string} source - the source handed to the parser.
+ * @param {object[]} tokens - its token list.
+ * @param {unknown} scaffolds - the `scaffolds` option.
+ * @param {Map<object, string>} anchors - heading open token → P4 address.
+ * @returns {Map<object, { mode: string, steps: object[], address: string }>} heading-open token → break-down.
+ */
+function scaffoldTargets(source, tokens, scaffolds, anchors) {
+  const targets = new Map()
+  if (!Array.isArray(scaffolds) || scaffolds.length === 0) return targets
+  const lines = h2HeadingLines(source)
+  if (lines.length === 0) return targets
+  const headingAt = new Map()
+  for (const token of tokens) {
+    if (token.type !== 'heading_open' || token.tag !== 'h2' || token.level !== 0) continue
+    const line = Array.isArray(token.map) ? token.map[0] : undefined
+    if (Number.isInteger(line)) headingAt.set(line, token)
+  }
+  for (const entry of scaffolds) {
+    if (entry === null || typeof entry !== 'object') continue
+    const record = /** @type {{ headingIndex?: unknown, mode?: unknown, steps?: unknown }} */ (entry)
+    const index = record.headingIndex
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= lines.length) continue
+    const token = headingAt.get(lines[index])
+    if (token === undefined || targets.has(token)) continue
+    const mode = typeof record.mode === 'string' ? record.mode : ''
+    if (scaffoldModeLabel(mode) === '') continue
+    const steps = scaffoldStepsOf(record.steps)
+    if (steps.length === 0) continue
+    const address = anchors instanceof Map ? anchors.get(token) : undefined
+    targets.set(token, { mode, steps, address: typeof address === 'string' ? address : '' })
+  }
+  return targets
+}
+
+/**
+ * Splice each break-down region into the token stream at the end of its section.
+ *
+ * The section ends where the next top-level `#`/`##` heading token starts, or
+ * at the end of the document — after the section's own proof box, before the
+ * next problem. The list is rebuilt in place, so the caller keeps rendering the
+ * same array, and a document without a region is left byte for byte as it was.
+ * @param {object[]} tokens - the document's token list.
+ * @param {Map<object, { mode: string, steps: object[], address: string }>} regions - heading token → break-down.
+ * @param {string} source - the prepared source the tokens came from.
+ * @param {object} md - markdown-it instance.
+ * @param {object} env - render environment.
+ * @returns {number} how many regions were injected.
+ */
+function injectScaffolds(tokens, regions, source, md, env) {
+  if (regions.size === 0) return 0
+  const lines = source.split('\n')
+  const tokenAt = new Map()
+  const sectionStarts = []
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (token.type !== 'heading_open' || token.level !== 0) continue
+    if (token.tag !== 'h1' && token.tag !== 'h2') continue
+    tokenAt.set(token, index)
+    sectionStarts.push(index)
+  }
+  const inserts = new Map()
+  let injected = 0
+  for (const [heading, scaffold] of regions) {
+    const start = tokenAt.get(heading)
+    if (start === undefined) continue
+    let at = tokens.length
+    for (const index of sectionStarts) {
+      if (index <= start) continue
+      at = index
+      break
+    }
+    const startLine = Array.isArray(heading.map) ? heading.map[0] : -1
+    const endLine = startLine < 0 ? lines.length : nextSectionLine(lines, startLine + 1)
+    const statement = startLine < 0 ? '' : sectionStatementOf(lines, startLine, endLine)
+    const regionTokens = scaffoldRegionTokens(scaffold, scaffold.address, statement, md, env)
+    const atRegion = inserts.get(at)
+    if (atRegion === undefined) inserts.set(at, [regionTokens])
+    else atRegion.push(regionTokens)
+    injected += 1
+  }
+  if (injected === 0) return 0
+  const rebuilt = []
+  for (let index = 0; index <= tokens.length; index += 1) {
+    const here = inserts.get(index)
+    if (here !== undefined) {
+      for (const region of here) rebuilt.push(...region)
+    }
+    if (index < tokens.length) rebuilt.push(tokens[index])
+  }
+  tokens.length = 0
+  for (const token of rebuilt) tokens.push(token)
+  return injected
 }
 
 /**
@@ -2933,17 +3280,67 @@ body { color: var(--note-text);
 }`
 
 /**
+ * The break-down region's own rules (S4).
+ *
+ * Shipped only into a document that actually renders one (the same way the
+ * KaTeX stylesheet is), so a page without a break-down keeps exactly the
+ * stylesheet it had before. The fold reuses the callout's ▸ marker; the three
+ * buttons reuse the box row and are anchored to the fold's own line, because
+ * the row sits outside every card.
+ */
+const SCAFFOLD_CSS = `/* Exercise 拆解 (S4): one collapsed row under the problem it breaks down. */
+.pdfdesk-doc .pdfdesk-scaffold { margin: 1em 0; padding: 10px 14px; border: 1px solid var(--note-border);
+  border-radius: 6px; }
+.pdfdesk-doc .pdfdesk-scaffold-head { position: relative; display: flex; align-items: flex-start; }
+.pdfdesk-doc .pdfdesk-scaffold-fold { flex: 1 1 auto; min-width: 0; }
+.pdfdesk-doc .pdfdesk-scaffold-fold > summary { cursor: pointer; list-style: none; font-weight: 650;
+  font-size: 14px; line-height: 1.5; color: var(--note-accent-ink); padding-right: 156px; }
+.pdfdesk-doc .pdfdesk-scaffold-fold > summary::-webkit-details-marker { display: none; }
+.pdfdesk-doc .pdfdesk-scaffold-fold > summary::before { content: "▸"; display: inline-block;
+  margin-right: .4em; transition: transform .15s ease; }
+.pdfdesk-doc .pdfdesk-scaffold-fold[open] > summary::before { transform: rotate(90deg); }
+/* The row of three buttons stays on the summary's line and outside the fold, so
+   pressing one never toggles the details. */
+.pdfdesk-doc .pdfdesk-scaffold-head > .pdfdesk-act-group { top: 0; right: 0; }
+.pdfdesk-doc .pdfdesk-scaffold-step { margin: 10px 0 0; }
+.pdfdesk-doc .pdfdesk-scaffold-title { margin: 0 0 6px; font-weight: 650; font-size: .9375em;
+  color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-scaffold-step > .pdfdesk-box { margin: .6em 0; }
+.pdfdesk-doc .pdfdesk-scaffold-proof { margin: 6px 0 0; }
+.pdfdesk-doc .pdfdesk-scaffold-proof > summary { cursor: pointer; list-style: none; font-size: 12px;
+  color: var(--note-text-sub); }
+.pdfdesk-doc .pdfdesk-scaffold-proof > summary::-webkit-details-marker { display: none; }
+.pdfdesk-doc .pdfdesk-scaffold-proof > summary::before { content: "▸"; display: inline-block;
+  margin-right: .4em; transition: transform .15s ease; }
+.pdfdesk-doc .pdfdesk-scaffold-proof[open] > summary::before { transform: rotate(90deg); }
+/* The fold's summary already says 证明, so the box inside it keeps its frame
+   but not a second label. */
+.pdfdesk-doc .pdfdesk-scaffold-proof .pdfdesk-box > .pdfdesk-box-label { display: none; }
+
+/* Print: the fixed helper opens every details for the print pass, so the
+   break-down prints open; the markers and the button row are screen furniture. */
+@media print {
+  .pdfdesk-doc .pdfdesk-scaffold { break-inside: avoid; page-break-inside: avoid; }
+  .pdfdesk-doc .pdfdesk-scaffold-fold > summary { padding-right: 0; }
+  .pdfdesk-doc .pdfdesk-scaffold-fold > summary::before,
+  .pdfdesk-doc .pdfdesk-scaffold-proof > summary::before { content: none; }
+}`
+
+/**
  * Wrap the rendered body in a complete, self-contained document.
  * @param {string} title - document title.
  * @param {string} body - rendered body HTML (TOC included).
  * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
- * @param {{ bridge?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; every other caller (notably the print page) keeps the single print script.
+ * @param {{ bridge?: boolean, scaffolds?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; every other caller (notably the print page) keeps the single print script and the old stylesheet.
  * @returns {string} a complete HTML document.
  */
 function documentHtml(title, body, mathCss, options = {}) {
   const safeTitle = escapeHtml(title)
   const scripts = `<script>\n${PRINT_SCRIPT}</script>\n`
     + (options.bridge === true ? `<script>\n${BRIDGE_SCRIPT}</script>\n` : '')
+  // The extras join into one line so a page without either keeps the exact
+  // bytes it had: `DOCUMENT_CSS` + one newline + `''` + one newline.
+  const extraCss = [options.scaffolds === true ? SCAFFOLD_CSS : '', mathCss].filter(part => part !== '').join('\n')
   return `<!doctype html>
 <html lang="zh">
 <head>
@@ -2953,7 +3350,7 @@ function documentHtml(title, body, mathCss, options = {}) {
 <title>${safeTitle}</title>
 <style>
 ${DOCUMENT_CSS}
-${mathCss}
+${extraCss}
 </style>
 </head>
 <body>
@@ -2968,6 +3365,21 @@ ${scripts}</body>
 /* ------------------------------------------------------------------------- *
  * Public API
  * ------------------------------------------------------------------------- */
+
+/**
+ * Normalise one document (or one fragment of it) for the parser.
+ *
+ * The same chain the whole document goes through: line endings and a BOM first,
+ * then the four source passes (`$` delimiters, `::: ` fences, callout splits and
+ * table pipes), so a break-down step written in any of the syntaxes the
+ * products use parses exactly like the document that carries it.
+ * @param {unknown} markdown - the Markdown text.
+ * @returns {string} the prepared source.
+ */
+function prepareDocumentSource(markdown) {
+  const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
+  return prepareTableMath(prepareCalloutSource(prepareBoxSource(normalizeMathDelimiters(source))))
+}
 
 /**
  * Render Markdown to the body fragment (no `<html>`/`<body>`), for reuse by a
@@ -3008,14 +3420,22 @@ ${scripts}</body>
  * message can name the product the round is about; a note page, which is no
  * artifact, passes none and its buttons carry none.
  *
+ * `scaffolds` is the 拆解 sidecar's per-section list (S4):
+ * `[{ headingIndex, mode, steps }]`. Each entry whose `headingIndex` names an
+ * addressed `##` section renders one collapsed region at the end of that
+ * section — the steps as sub-problems with folded proofs, and the three
+ * break-down buttons. Missing, out-of-range and invalid entries are dropped one
+ * at a time; without the option the body is unchanged.
+ *
  * The fragment never carries a script: the fixed print helper and the optional
  * iframe bridge belong to the complete document (`renderMarkdownHtml`).
  * @param {string} markdown - the artifact's text.
  * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
+ *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
  *   actions?: boolean, pageStem?: string }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether to render the box action buttons and the product stem this page is.
- * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }> }>} rendered fragment and its anchors.
+ * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }>, scaffolded: number }>} rendered fragment, its anchors, and how many break-down regions it carries.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
   const md = getMarkdown()
@@ -3034,8 +3454,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
     },
   }
-  const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  const prepared = prepareTableMath(prepareCalloutSource(prepareBoxSource(normalizeMathDelimiters(source))))
+  const prepared = prepareDocumentSource(markdown)
   const tokens = md.parse(prepared, env)
   // A heading index is a position among the `##` lines the writer counted; map
   // it onto the parsed headings before rendering, so a token without a sidecar
@@ -3050,6 +3469,11 @@ export async function renderMarkdownFragment(markdown, options = {}) {
   // rather than attach the wrong address. Normal projections match exactly.
   const projected = Array.isArray(options.callouts) ? options.callouts : []
   env.pdfdesk.calloutAnchors = countTopLevelCallouts(tokens) === projected.length ? projected : []
+  // S4: the break-down regions go in last, after every pass above. Their own
+  // `::: stmt` boxes are sub-problems, so `assignBoxAddresses` must not give
+  // them the section's buttons, and a callout inside a step must not consume a
+  // projected card's address.
+  const scaffolded = injectScaffolds(tokens, scaffoldTargets(prepared, tokens, options.scaffolds, env.pdfdesk.headingAnchors), prepared, md, env)
   await preloadImages(tokens, env.pdfdesk)
   const rendered = md.renderer.render(tokens, md.options, env)
   // An explicit list is the note projection's answer; a plain page (every
@@ -3066,6 +3490,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
   return {
     body,
     headings: env.pdfdesk.headings.map(heading => ({ level: heading.level, slug: heading.slug })),
+    scaffolded,
   }
 }
 
@@ -3084,8 +3509,9 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
  *   callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
+ *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
- *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, an explicit TOC, whether to ship the fixed iframe bridge and the product stem this page is.
+ *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether to ship the fixed iframe bridge and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -3094,6 +3520,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     assetDir: typeof options.assetDir === 'string' ? options.assetDir : '',
     callouts: options.callouts,
     headingAnchors: options.headingAnchors,
+    scaffolds: options.scaffolds,
     tocEntries: options.tocEntries,
     actions: options.bridge === true,
     pageStem: options.pageStem,
@@ -3102,5 +3529,8 @@ export async function renderMarkdownHtml(markdown, options = {}) {
   const mathCss = hasMath
     ? await katexStylesheet(fragment.body, options.inlineFonts !== false)
     : ''
-  return documentHtml(title, fragment.body, mathCss, { bridge: options.bridge === true })
+  return documentHtml(title, fragment.body, mathCss, {
+    bridge: options.bridge === true,
+    scaffolds: fragment.scaffolded > 0,
+  })
 }

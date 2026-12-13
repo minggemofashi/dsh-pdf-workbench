@@ -12,13 +12,19 @@
  *
  * The page itself is a **main-line index** plus 条目, in the structure the
  * product fixed on 2026-12-13: the index is the returned `toc` (sections and
- * their entries, which `html-render.js` renders shown), and every 条目 opens
- * with a **skeleton row** — its printed label plus the source statement's first
- * sentence, cut to 80 characters with the formulas kept — followed by its
+ * their entries, which `html-render.js` renders shown). Every section of the
+ * source is listed, written or not: a section with no note content still renders
+ * its `##` heading — so the chapter keeps the book's structure and the index has
+ * a real anchor to jump to — and its index entry carries a `·待写` mark, which is
+ * how the reader sees the part of the chapter not written yet. A section's 条目
+ * are listed only when one rendered (a chapter's dozens of theorems would bury
+ * the sections, so the 2026-12-13 decision listed the sections only). Every 条目 opens
+ * with a **skeleton row** — its printed label and page, then the source
+ * statement's first sentence cut to 80 characters with the formulas kept, then
+ * one `白话：…` line taken from the guide card's `conclusion` — followed by its
  * blocks in one fixed order: proof walkthrough (folded), stuck point, Q&A card,
  * exercise cards. An address of a rendered section that has no content renders
- * no card at all: it keeps only an invisible anchor, and the index never lists
- * it.
+ * no card at all: it keeps only an invisible anchor.
  *
  * Both views are projections of the same `cards` array, never a second copy:
  * `full` keeps hidden and tombstoned cards and marks them 已剪枝, `polished`
@@ -102,6 +108,16 @@ const TOC_SOURCE_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex'
 const ADDRESS_ANCHOR_PREFIX = 'addr-'
 
 /**
+ * The mark an index entry carries when its section has no note content yet.
+ *
+ * It is written into the label the index shows, never into the heading: the
+ * heading's own slug is what the entry links to, so the two must stay one label.
+ * The chapter's structure is complete either way; this only says whether the
+ * reader will find notes behind the link.
+ */
+const PLACEHOLDER_MARK = ' ·待写'
+
+/**
  * The callout type of an invisible address anchor.
  *
  * `html-render.js` gives this type a zero-height box that paints nothing, so a
@@ -168,6 +184,25 @@ const NO_HIDDEN_BLOCKS = new Set()
  */
 const SKELETON_LIMIT = 80
 
+/** The printed label of the skeleton row's plain-language second row. */
+const PLAIN_LABEL = '白话'
+
+/**
+ * Longest plain-language row, in characters including its ellipsis. The row is
+ * the model's own one-sentence conclusion, so it is normally far shorter; this
+ * only stops a runaway field from taking over the page.
+ */
+const PLAIN_LIMIT = 120
+
+/**
+ * A hard line break the skeleton row keeps between its two rows.
+ *
+ * The renderer turns a paragraph's soft breaks into spaces, so two `>` lines
+ * would run together on the page; a trailing backslash is Markdown's hard break
+ * and stays two lines without a second paragraph.
+ */
+const HARD_BREAK = '\\'
+
 /** The document's fixed h1; it always takes this heading slug first. */
 const NOTE_TITLE = '笔记'
 
@@ -199,7 +234,8 @@ const NOTE_TITLE = '笔记'
  * every known source address that produced at least one callout, which is what
  * leaves the rest of a section's addresses to the invisible anchors.
  * @typedef {{ callouts: CalloutDescriptor[],
- *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }>,
+ *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
+ *     placeholder?: boolean }>,
  *   rendered: Set<string> }} ProjectionOutput
  */
 
@@ -602,13 +638,19 @@ function isTocReference(entry) {
  *
  * `sections` candidates get the heading slug the renderer will assign:
  * `# 笔记` always renders first and takes `笔记`, so it is reserved, and the
- * sections that actually render follow in document order. A `card` candidate
- * is listed only while the render is inside a section; an `unsorted` marker
- * (the `## 未归类` heading) ends that, so a known card the projection could not
- * place under a section is not listed either. Card candidates already carry
- * their `addr-…` anchor; a card with no usable anchor never reaches this
- * function. The whole list is capped at {@link TOC_LIMIT}.
- * @param {Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }>} candidates - collected in document order.
+ * sections that actually render follow in document order — every section of the
+ * source now renders, so every section is listed. The slug is always computed
+ * from the section's own label, because that is the heading the renderer sees;
+ * a section with no note content then gets {@link PLACEHOLDER_MARK} appended to
+ * the label only, so the entry reads 待写 while its link still lands on the
+ * heading. A `card` candidate is listed only while the render is inside a
+ * section; an `unsorted` marker (the `## 未归类` heading) ends that, so a known
+ * card the projection could not place under a section is not listed either.
+ * Card candidates already carry their `addr-…` anchor; a card with no usable
+ * anchor never reaches this function. The whole list is capped at
+ * {@link TOC_LIMIT}.
+ * @param {Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
+ *   placeholder?: boolean }>} candidates - collected in document order.
  * @returns {Array<{ level: number, label: string, anchor: string }>} the TOC.
  */
 function tocEntriesOf(candidates) {
@@ -621,7 +663,8 @@ function tocEntriesOf(candidates) {
       const label = oneLine(candidate.label)
       inSection = true
       if (label === '') continue
-      entries.push({ level: 1, label, anchor: uniqueSlug(slugify(label), used) })
+      const anchor = uniqueSlug(slugify(label), used)
+      entries.push({ level: 1, label: candidate.placeholder === true ? `${label}${PLACEHOLDER_MARK}` : label, anchor })
       continue
     }
     if (candidate.kind === 'unsorted') {
@@ -785,17 +828,29 @@ function cutOutsideMath(chars, limit) {
 const SENTENCE_END = /[。；！？!?;]|\.(?=\s|$)/u
 
 /**
+ * The lead-in label a statement row drops (`证明：`, `解：`, `注：`).
+ *
+ * Only a word that announces what follows is removed — it introduces the
+ * statement instead of stating anything. Nothing that carries a symbol or a
+ * condition (`设 …`, `若 …`, `对任意 …`) is touched, so the row still reads as
+ * the book wrote it.
+ */
+const LEAD_IN_LABEL = /^(?:证明|解|答|答复|说明|注)\s*[:：]\s*/u
+
+/**
  * The one-line excerpt a skeleton row prints for a source statement.
  *
  * The rule is the boss's: the statement's **first sentence**, line breaks
  * collapsed to spaces, formulas kept as written (`$…$`), and the result cut to
  * {@link SKELETON_LIMIT} characters with `…` when it is longer. The cut never
- * lands inside a formula, so the excerpt always renders as balanced math.
+ * lands inside a formula, so the excerpt always renders as balanced math. A
+ * leading lead-in label ({@link LEAD_IN_LABEL}) is dropped first: it announces
+ * the statement instead of stating anything.
  * @param {unknown} statement - the source record's `statement`.
  * @returns {string} the excerpt; '' when there is nothing to print.
  */
 function skeletonLineOf(statement) {
-  const flat = textOf(statement).replace(/\s+/gu, ' ').trim()
+  const flat = textOf(statement).replace(/\s+/gu, ' ').trim().replace(LEAD_IN_LABEL, '')
   if (flat === '') return ''
   const end = SENTENCE_END.exec(flat)
   const sentence = end === null ? flat : flat.slice(0, end.index + end[0].length)
@@ -803,6 +858,51 @@ function skeletonLineOf(statement) {
   if (chars.length <= SKELETON_LIMIT) return sentence.trim()
   const body = chars.slice(0, cutOutsideMath(chars, SKELETON_LIMIT - 1)).join('').trim()
   return body === '' ? '' : `${body}…`
+}
+
+/**
+ * The plain-language sentence a guide card gives the skeleton row.
+ *
+ * The row's second line is the card's own `conclusion` — the model's one
+ * sentence of 白话 — not a second excerpt of the book. It is collapsed to one
+ * line (a newline would break the callout) and cut to {@link PLAIN_LIMIT}
+ * characters with `…`; nothing is invented when the field is absent or empty,
+ * because a made-up summary would be worse than no second row.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the one-line conclusion; '' when there is none.
+ */
+function plainLineOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return ''
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
+  const flat = trimOf(fields.conclusion).replace(/\s+/gu, ' ')
+  if (flat === '') return ''
+  const chars = [...flat]
+  if (chars.length <= PLAIN_LIMIT) return flat
+  const body = chars.slice(0, PLAIN_LIMIT - 1).join('').trim()
+  return body === '' ? '' : `${body}…`
+}
+
+/**
+ * The labelled detail lines a guide card adds below the skeleton row's two rows.
+ *
+ * The card's `conclusion` is the row's own second row (see
+ * {@link plainLineOf}), so it is not printed a second time as a labelled field;
+ * the other three keep the labels §2.3 gives them. A guide card hidden in the
+ * 精品 view never reaches this helper — its caller skips it first.
+ * @param {unknown} block - a stored block.
+ * @returns {string[]} the detail lines; [] for anything but a guide card.
+ */
+function guideRowLines(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return []
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
+  const lines = []
+  for (const [key, label] of FIELD_LABELS.get('guide-card') ?? []) {
+    if (key === 'conclusion') continue
+    pushField(lines, label, fields[key])
+  }
+  return lines
 }
 
 /**
@@ -903,14 +1003,20 @@ function cardCallouts(card, context, view, output, hidden) {
 /**
  * Render one 条目: its skeleton row first, then its blocks in the fixed order.
  *
- * The skeleton is one callout whose headline is the printed label (`定理 9`,
- * `习题 3.1`, …) and whose first body line is the source statement's first
- * sentence ({@link skeletonLineOf}). The boss's element list has no separate
- * slot for a `guide-card`, and that block is the most valuable content the
- * generator writes, so it becomes part of the skeleton: its four fields follow
- * the excerpt inside the same card. The row also owns `id="addr-<address>"`,
- * which is what the chapter's main-line index links to, and — with `actions` on
- * — the 按例子的证明 / 生成习题 buttons.
+ * The skeleton is one callout whose headline is the printed label and page
+ * (`定理 9 · 第 3 页`, `习题 3.1 · 第 8 页`, …), followed by **two fixed rows**:
+ * the source statement's first sentence ({@link skeletonLineOf}), then one
+ * `白话：…` line carrying the guide card's own `conclusion`
+ * ({@link plainLineOf}). The second row exists only when the card wrote one — it
+ * is never faked from another field. A hard break keeps the rows on two lines;
+ * the renderer prints a soft break as a space, so without it the statement and
+ * its 白话 would run together. The boss's element list has no separate slot for
+ * a `guide-card`, and that block is the most valuable content the generator
+ * writes, so its remaining fields (条件/触发/最小对象, {@link guideRowLines})
+ * follow below the two rows inside the same card — its `conclusion` is not
+ * repeated there, because it is already the second row. The row also owns
+ * `id="addr-<address>"`, which is what the chapter's main-line index links to,
+ * and — with `actions` on — the 按例子的证明 / 生成习题 buttons.
  *
  * A theorem-like entry is listed in the index as soon as it renders its
  * skeleton: the skeleton exists exactly when the entry has any content, and an
@@ -951,9 +1057,11 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
     reference,
     tocLabel: reference ? oneLine(entry.title) : '',
   }
-  const body = []
   const statement = skeletonLineOf(entry.record?.statement)
-  if (statement !== '') body.push(statement)
+  /** The row's second line: the first guide card's conclusion, or ''. */
+  let plain = ''
+  /** The guide cards' remaining fields, below the two fixed rows. */
+  const details = []
   const rest = []
   /** @type {Array<{ block: object, hidden: boolean }>} */
   const row = []
@@ -975,10 +1083,18 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
       if (lines === null) continue
       if (isHidden && view === 'polished') continue
       row.push({ block, hidden: isHidden })
-      body.push(...lines)
+      if (plain === '') plain = plainLineOf(block)
+      details.push(...guideRowLines(block))
       shows = true
     }
   }
+  // The two fixed rows of a skeleton: the statement as the book wrote it, then
+  // the guide card's one sentence of 白话. A hard break keeps them on two lines
+  // (a soft break would be printed as a space), and only when a row follows.
+  const body = []
+  if (statement !== '') body.push(plain === '' && details.length === 0 ? statement : `${statement}${HARD_BREAK}`)
+  if (plain !== '') body.push(`${PLAIN_LABEL}：${plain}`)
+  body.push(...details)
   // The skeleton row is what an 条目 is: it exists for a source address that has
   // note content. In the 精品 view a fully hidden 答疑/习题 card is no content —
   // the row goes too and the address keeps only its invisible anchor. A hidden
@@ -1387,6 +1503,13 @@ function renderNode(node, index, layout, view, output, hidden) {
  * label the Markdown renders is known, and its slug is assigned only after the
  * whole document has been walked (see {@link tocEntriesOf}).
  *
+ * A section with no note content still renders its heading: the chapter keeps
+ * the book's structure, the index entry has a heading to link to, and the
+ * candidate says `placeholder: true` so the index can mark it 待写. Such a
+ * section renders nothing else — the per-address anchors below are for a section
+ * that has notes, so a chapter's unwritten sections do not each add a run of
+ * invisible callouts.
+ *
  * The anchors come last on purpose: an address with no content has no place of
  * its own in the reading order, so it sits where the reader would look for it —
  * at the end of the section that owns it — and, being invisible, costs nothing.
@@ -1405,17 +1528,20 @@ function renderNode(node, index, layout, view, output, hidden) {
 function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = []) {
   const entry = entryOf(index, section.id)
   const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
+  const placeholder = direct.length === 0 && nodes.length === 0
   const chunks = [`## ${label}`]
-  if (output !== null) output.toc.push({ kind: 'section', label })
+  if (output !== null) output.toc.push({ kind: 'section', label, placeholder })
   if (entry !== null) {
     for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view), view, output, hidden))
   }
   for (const node of nodes) chunks.push(...renderNode(node, index, layout, view, output, hidden))
-  for (const address of owned) {
-    if (output !== null && output.rendered.has(address)) continue
-    const anchorEntry = entryOf(index, address)
-    if (anchorEntry === null) continue
-    chunks.push(...anchorCallouts(address, anchorEntry, output))
+  if (!placeholder) {
+    for (const address of owned) {
+      if (output !== null && output.rendered.has(address)) continue
+      const anchorEntry = entryOf(index, address)
+      if (anchorEntry === null) continue
+      chunks.push(...anchorCallouts(address, anchorEntry, output))
+    }
   }
   return chunks.join('\n\n')
 }
@@ -1520,7 +1646,9 @@ function buildNodes(index, layout) {
  *
  * `full` includes hidden/deleted cards and appends 已剪枝 to their callout
  * headline; `polished` drops them before any ordering, so a section whose only
- * cards were pruned disappears. Sections are emitted in `order`; inside one,
+ * cards were pruned loses its content — but not its heading: every section of
+ * the source is emitted, in `order`, and one with nothing to show is written as
+ * a heading plus a 待写 mark in the index. Inside one section,
  * theorems, figures/tables and unattached proofs are sorted by page and then
  * source order; a theorem's proof and steps are emitted immediately after the
  * theorem's own 条目. Cards whose address is not in the source are sorted by
@@ -1549,15 +1677,18 @@ function buildNodes(index, layout) {
  * the Markdown is the fixed empty state.
  *
  * `toc` is the note page's own main-line index, in document order:
- * `{ level: 1, label, anchor }` for every section that actually renders (its
- * heading slug) and `{ level: 2, label, anchor }` for every 条目 that rendered
- * its skeleton row under a known theorem-like address (`addr-<address>`). It is
- * the same two-level shape and the same channel as before, so the note page
- * keeps one table of contents; the renderer shows this explicit list open,
- * because it is the page's main line. Proofs, steps, figures, tables, section
- * cards, invisible anchors and cards under `## 未归类` are not 条目 and stay out.
- * The whole list is capped at 200; it is empty exactly when the Markdown has no
- * section to list.
+ * `{ level: 1, label, anchor }` for **every** section of the source — the
+ * heading slug it rendered, with ` ·待写` appended to the label when that
+ * section has no note content yet — and `{ level: 2, label, anchor }` for every
+ * 条目 that rendered its skeleton row under a known theorem-like address
+ * (`addr-<address>`). It is the same two-level shape and the same channel as
+ * before, so the note page keeps one table of contents; the renderer shows this
+ * explicit list open, because it is the page's main line. Entries stay out:
+ * proofs, steps, figures, tables, section cards, invisible anchors and cards
+ * under `## 未归类` are not 条目 — a chapter's whole list of theorems would bury
+ * its sections, so the 2026-12-13 decision listed the sections only. The whole
+ * list is capped at 200; it is empty exactly when the Markdown is the empty
+ * state or the source has no section to list.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
@@ -1576,7 +1707,8 @@ export function projectNoteDocument(notebook, source, options = {}) {
     return !isPruned(card)
   })
   /** @type {{ callouts: CalloutDescriptor[],
-   *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }>,
+   *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
+   *     placeholder?: boolean }>,
    *   rendered: Set<string> }} */
   const output = { callouts: [], toc: [], rendered: new Set() }
   if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [] }
@@ -1616,7 +1748,8 @@ export function projectNoteDocument(notebook, source, options = {}) {
   for (const section of sections) {
     const direct = layout.section.get(section.id) ?? []
     const assigned = grouped.get(section.id) ?? []
-    if (direct.length === 0 && assigned.length === 0) continue
+    // Every section renders, written or not: a section with no note content
+    // keeps its heading and its index entry, marked 待写 (see renderSection).
     blocks.push(renderSection(
       section, direct, assigned.sort(compareNode), index, layout, view, output, hidden, owned.get(section.id) ?? [],
     ))
@@ -1630,6 +1763,12 @@ export function projectNoteDocument(notebook, source, options = {}) {
   }
 
   const unsorted = []
+  // `## 未归类` ends the section context, so the marker is pushed *before* the
+  // cards it holds are rendered: whatever the source cannot place must never be
+  // nested under the last section in the index. (A section with no content used
+  // to be skipped, which hid this ordering; every section renders now.)
+  const hasUnsorted = (sections.length > 0 && orphans.length > 0) || layout.unknown.length > 0
+  if (hasUnsorted && output !== null) output.toc.push({ kind: 'unsorted' })
   if (sections.length > 0 && orphans.length > 0) {
     unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden)))
   }
@@ -1637,7 +1776,6 @@ export function projectNoteDocument(notebook, source, options = {}) {
     unsorted.push(...renderUnknown(card, view, output, hidden))
   }
   if (unsorted.length > 0) {
-    if (output !== null) output.toc.push({ kind: 'unsorted' })
     blocks.push(`## ${UNSORTED_HEADING}`)
     blocks.push(...unsorted)
   }

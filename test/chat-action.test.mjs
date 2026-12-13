@@ -29,6 +29,7 @@ import {
   htmlActRequest,
   htmlActSlotOf,
   htmlActionInChapter,
+  scaffoldTurnOf,
 } from '../src/client/features/chat/pane.js'
 import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX } from '../src/client/features/workspace/address-bridge.js'
 import { HTML_ACTION_EVENT } from '../src/client/shared/events.js'
@@ -64,7 +65,8 @@ const modeDeclare = {
   auto: '回答第一行写明你挑的拆法：「拆法：自动（本次用同逻辑）」或「拆法：自动（本次用按逻辑）」，然后才是拆解内容。',
 }
 const ladder = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
-  + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。'
+  + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
+  + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
   + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）。'
 const modeRequest = mode => `【来自笔记 · 拆解】\n地址：thm-exr-2\n拆法：${modeName[mode]}\n`
   + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}`
@@ -215,6 +217,57 @@ ok('a guide-derivation block is signed the same chapter|address|JSON way',
   && cardWriteSignature('book', 'c04', 'thm-1.2', derivation)
     !== cardWriteSignature('book', 'c04', 'thm-1.2', block))
 
+/* ------------------------------------------------- 拆解 write body (S4) -- */
+const scaffoldCard = {
+  address: 'thm-exr-2',
+  scaffold: {
+    mode: 'same',
+    steps: [
+      { title: '3.1.1', statement: '先证一个更弱的命题。', proof: '取 M=1。' },
+      { title: '3.1.2', statement: '原题是它的推论。', proof: '由 3.1.1 立得。' },
+    ],
+  },
+  blocks: [{ type: 'qa', fields: { position: 'p1', stuck: 's', answer: 'a', check: 'c' } }],
+}
+const turnTarget = {
+  address: 'thm-exr-2', kind: 'scaffold', link: '习题3.1 解答',
+  slot: 'exercise', bookId: 'book', code: 'c04',
+}
+const scaffoldBody = scaffoldTurnOf(turnTarget, scaffoldCard)
+ok('a 拆解 turn posts the chapter, the product name and the act address',
+  scaffoldBody !== null && scaffoldBody.book === 'book' && scaffoldBody.code === 'c04'
+  && scaffoldBody.address === 'thm-exr-2' && scaffoldBody.name === '习题3.1 解答.md', scaffoldBody)
+ok('the POST body is exactly the six keys the Host accepts',
+  scaffoldBody !== null
+  && JSON.stringify(Object.keys(scaffoldBody).sort())
+    === JSON.stringify(['address', 'book', 'code', 'mode', 'name', 'steps']), scaffoldBody && Object.keys(scaffoldBody))
+ok('mode and steps travel as the fence wrote them',
+  scaffoldBody !== null && scaffoldBody.mode === 'same' && scaffoldBody.steps.length === 2
+  && scaffoldBody.steps[0].statement === '先证一个更弱的命题。', scaffoldBody && scaffoldBody.steps)
+ok('an auto 拆解 posts "auto", not the mode the model picked',
+  (() => {
+    const auto = scaffoldTurnOf(turnTarget, { ...scaffoldCard, scaffold: { ...scaffoldCard.scaffold, mode: 'auto' } })
+    return auto !== null && auto.mode === 'auto'
+  })())
+ok('the product stem with its own extension is never doubled',
+  scaffoldTurnOf({ ...turnTarget, link: 'x.md' }, scaffoldCard)?.name === 'x.md'
+  && scaffoldTurnOf({ ...turnTarget, link: 'x.html' }, scaffoldCard)?.name === 'x.md')
+ok('a 检验, 按例子证明 or plain turn posts nothing',
+  scaffoldTurnOf({ ...turnTarget, kind: 'check' }, scaffoldCard) === null
+  && scaffoldTurnOf({ ...turnTarget, kind: 'walk' }, scaffoldCard) === null
+  && scaffoldTurnOf({ ...turnTarget, kind: '' }, scaffoldCard) === null
+  && scaffoldTurnOf(null, scaffoldCard) === null)
+ok('a 拆解 turn whose answer has no scaffold key posts nothing',
+  scaffoldTurnOf(turnTarget, { address: 'thm-exr-2', blocks: [{ type: 'qa' }] }) === null
+  && scaffoldTurnOf(turnTarget, null) === null)
+ok('a malformed scaffold posts nothing',
+  scaffoldTurnOf(turnTarget, { ...scaffoldCard, scaffold: { mode: 'mystery', steps: scaffoldCard.scaffold.steps } }) === null
+  && scaffoldTurnOf(turnTarget, { ...scaffoldCard, scaffold: { mode: 'same', steps: [] } }) === null
+  && scaffoldTurnOf(turnTarget, { ...scaffoldCard, scaffold: { mode: 'same', steps: [{ proof: 'x' }] } }) === null)
+ok('a turn without the page or the address posts nothing',
+  scaffoldTurnOf({ ...turnTarget, link: '' }, scaffoldCard) === null
+  && scaffoldTurnOf({ ...turnTarget, address: '' }, scaffoldCard) === null)
+
 /* -------------------------------------------------------------- wiring -- */
 ok('the pane listens for the page event the page layer dispatches',
   /import \{[^}]*\bHTML_ACTION_EVENT\b[^}]*\} from '\.\.\/\.\.\/shared\/events\.js'/u.test(paneText)
@@ -264,6 +317,28 @@ ok('the page a turn came from is carried with the address, not guessed later',
   /link: typeof act\.link === 'string' \? act\.link : '',/u.test(paneText)
   && /link: pending\.link,/u.test(paneText)
   && /link: typeof opts\.link === 'string' \? opts\.link : '',/u.test(paneText))
+ok('the act family rides the turn instead of being re-derived from the answer',
+  /kind: htmlActKindOf\(act\.action, address\)\.kind,/u.test(paneText)
+  && /kind: typeof opts\.kind === 'string' \? opts\.kind : '',/u.test(paneText)
+  && /kind: pending\.kind,/u.test(paneText))
+ok('a guard hand-off names no page act, so it can never post a scaffold',
+  /pendingSendRef\.current = \{ key: chatKey, slot: exerciseSlot, text \}/u.test(paneText))
+ok('the settled turn posts the scaffold beside the notebook write',
+  /const scaffoldBody = scaffoldTurnOf\(target, parsed === null \? null : parsed\.card\)/u.test(paneText)
+  && /void postArtifactScaffold\(scaffoldBody\)/u.test(paneText)
+  && paneText.indexOf('void postArtifactScaffold(scaffoldBody)')
+    < paneText.indexOf('const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)'))
+ok('one turn posts at most once (the recorded act is consumed first)',
+  paneText.indexOf('autoCard.current = null')
+  < paneText.indexOf('const scaffoldBody = scaffoldTurnOf('))
+ok('a failed scaffold write is logged and never shown in the chat',
+  /warn\(`the scaffold write failed: \$\{errorTextOf\(reason\)\}`\)/u.test(paneText)
+  && !/the scaffold write failed[\s\S]{0,200}setSendError/u.test(paneText))
+ok('a written scaffold only asks the reader to re-read the produced page',
+  /if \(typeof props\.onArtifactWritten === 'function'\) props\.onArtifactWritten\(\)/u.test(paneText)
+  && !/onArtifactWritten[\s\S]{0,120}(openTab|dispatchWorkspace)/u.test(paneText))
+ok('only a write to the chapter these panes show asks for a re-read',
+  /if \(scaffoldBody\.book !== props\.bookId \|\| scaffoldBody\.code !== props\.code\) return/u.test(paneText))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

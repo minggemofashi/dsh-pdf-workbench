@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path'
 
 import { artifactFilePath, chapterArtifactDir, countArtifacts, findChapter, isFileName, listArtifacts, MAX_ARTIFACT_BYTES, productsInListing, readArtifact, readArtifactText } from '../artifacts.js'
 import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
+import { parseScaffold, readScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_MODES, SCAFFOLD_STEPS_MAX, SCAFFOLD_TITLE_MAX } from '../artifact-scaffold.js'
 import { revealInFileManager } from '../exports.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -24,7 +25,15 @@ import { bodyRecord } from './shared.js'
 const HTML_META_FORMAT = 1
 
 /** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 9
+const HTML_RENDERER_VERSION = 10
+
+/**
+ * Ceilings for one step body a `/artifact-scaffold` request may carry, in
+ * characters. A longer field is refused, never cut: half a `$…$` or `**…**`
+ * would render as broken markup on the exercise page.
+ */
+const SCAFFOLD_STATEMENT_MAX = 4000
+const SCAFFOLD_PROOF_MAX = 8000
 
 /**
  * The served document is self-contained: no network, inline styles, inline
@@ -75,7 +84,7 @@ function themeOf(value) {
  * renderer wrote it; the caller compares `renderer` so an upgrade re-renders
  * the old page instead of freezing it.
  * @param {string} path - the `<stem>.html.meta.json` path.
- * @returns {Promise<{ renderer: number, size: number, mtimeMs: number } | null>} the sidecar, or null.
+ * @returns {Promise<{ renderer: number, size: number, mtimeMs: number, scaffold: { size: number, mtimeMs: number } | null } | null>} the sidecar, or null.
  */
 async function readHtmlMeta(path) {
   let parsed
@@ -91,7 +100,79 @@ async function readHtmlMeta(path) {
   const size = Number(source.size)
   const mtimeMs = Number(source.mtimeMs)
   if (!Number.isFinite(size) || !Number.isFinite(mtimeMs)) return null
-  return { renderer: Number(parsed.renderer), size, mtimeMs }
+  return { renderer: Number(parsed.renderer), size, mtimeMs, scaffold: scaffoldMarkOf(parsed.scaffold) }
+}
+
+/**
+ * The break-down sidecar identity one document sidecar records, or null.
+ *
+ * `null` means "there was no `<stem>.scaffold.json` when this page was
+ * rendered", which is a fact worth recording: adding one later must make the
+ * cached page stale, exactly like rewriting or deleting one.
+ * @param {unknown} value - the meta's `scaffold` field.
+ * @returns {{ size: number, mtimeMs: number } | null} the identity, or null.
+ */
+function scaffoldMarkOf(value) {
+  if (value === null || typeof value !== 'object') return null
+  const record = /** @type {{ size?: unknown, mtimeMs?: unknown }} */ (value)
+  const size = record.size
+  const mtimeMs = record.mtimeMs
+  if (typeof size !== 'number' || !Number.isFinite(size)) return null
+  if (typeof mtimeMs !== 'number' || !Number.isFinite(mtimeMs)) return null
+  return { size, mtimeMs }
+}
+
+/**
+ * Whether the recorded scaffold identity still describes the sidecar on disk.
+ *
+ * Both fields are compared strictly, for the same reason the Markdown identity
+ * is: a sidecar that only looks close is another version of the break-down.
+ * A missing sidecar is current only when the render recorded its absence too.
+ * @param {{ size: number, mtimeMs: number } | null} recorded - the meta's `scaffold`.
+ * @param {import('node:fs').Stats | null} info - the sidecar on disk.
+ * @returns {boolean} true when nothing about the sidecar moved.
+ */
+function sameScaffold(recorded, info) {
+  if (info === null) return recorded === null
+  return recorded !== null && recorded.size === info.size && recorded.mtimeMs === Math.round(info.mtimeMs)
+}
+
+/**
+ * A trimmed optional string field of an `/artifact-scaffold` body.
+ * @param {unknown} value - the field.
+ * @returns {string | null} the text ('' when absent), or null for a non-string.
+ */
+function optionalText(value) {
+  if (value === undefined || value === null) return ''
+  return typeof value === 'string' ? value.trim() : null
+}
+
+/**
+ * The steps one `/artifact-scaffold` body may carry: 1–6 well-formed steps.
+ *
+ * The browser already validates the model's answer fence, so a refusal here is
+ * a client bug or a hand-written request. A step is refused, never cut, when a
+ * field is over its ceiling; an empty `statement` is not a sub-problem at all.
+ * @param {unknown} value - the body's `steps`.
+ * @returns {Array<{ title: string, statement: string, proof: string }> | null} the steps, or null when the list is unusable.
+ */
+function scaffoldRequestSteps(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > SCAFFOLD_STEPS_MAX) return null
+  const steps = []
+  for (const entry of value) {
+    if (entry === null || typeof entry !== 'object') return null
+    const step = /** @type {{ title?: unknown, statement?: unknown, proof?: unknown }} */ (entry)
+    const title = optionalText(step.title)
+    const statement = optionalText(step.statement)
+    const proof = optionalText(step.proof)
+    if (title === null || statement === null || proof === null) return null
+    if (statement === '') return null
+    if (Array.from(title).length > SCAFFOLD_TITLE_MAX) return null
+    if (Array.from(statement).length > SCAFFOLD_STATEMENT_MAX) return null
+    if (Array.from(proof).length > SCAFFOLD_PROOF_MAX) return null
+    steps.push({ title, statement, proof })
+  }
+  return steps
 }
 
 /**
@@ -115,12 +196,14 @@ async function writeAtomic(target, body) {
 /**
  * The sidecar body for one render.
  * @param {{ size: number, mtimeMs: number }} source - the Markdown identity that was rendered.
+ * @param {{ size: number, mtimeMs: number } | null} scaffold - the break-down sidecar in place while rendering, or null.
  * @returns {string} JSON text.
  */
-function htmlMetaBody(source) {
+function htmlMetaBody(source, scaffold) {
   return `${JSON.stringify({
     format: HTML_META_FORMAT,
     source: { size: source.size, mtimeMs: source.mtimeMs },
+    scaffold: scaffold === null ? null : { size: scaffold.size, mtimeMs: scaffold.mtimeMs },
     renderer: HTML_RENDERER_VERSION,
     generatedAt: Date.now(),
   }, null, 2)}\n`
@@ -218,11 +301,13 @@ export function createArtifactRoutes(context) {
    * so a product with either spelling opens the same way. The exercise address
    * sidecar is read only while rendering (never for the print page) and only
    * when it still names this exact Markdown; anything else yields no anchors.
+   * The 拆解 sidecar is read the same way, and its identity comes back so the
+   * document sidecar can record what the page was actually rendered with.
    * @param {object} library - the active library.
    * @param {object} book - catalog book row.
    * @param {object} chapter - catalog chapter row.
    * @param {string[]} sources - Markdown file names in priority order.
-   * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number } } | { ok: false, reason: string }>} the document and the source identity, or why it failed.
+   * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, the source identity and the break-down sidecar identity, or why it failed.
    */
   async function renderArtifactHtml(library, book, chapter, sources) {
     const dir = chapterArtifactDir(library, book.id, chapter.code)
@@ -240,11 +325,23 @@ export function createArtifactRoutes(context) {
         code: chapter.code,
         source: identity,
       })
+      // S4: the break-down sidecar names the same `##` positions, so it is read
+      // against the same Markdown identity. Its stat is recorded even when the
+      // parse yields nothing: a stale or damaged sidecar that stays put must
+      // not re-render the page on every request.
+      const scaffoldPath = join(dir, scaffoldNameOf(markdownName))
+      const scaffolds = await readScaffold(scaffoldPath, {
+        book: book.id,
+        code: chapter.code,
+        source: identity,
+      })
+      const scaffoldInfo = await fileInfo(scaffoldPath)
       const html = await renderMarkdownHtml(source.text, {
         title: `${book.id} / ${chapter.code} / ${markdownName}`,
         assetDir: dir,
         inlineFonts: true,
         headingAnchors,
+        scaffolds,
         // This document lives in the split pane's iframe: the fixed bridge lets
         // a card/section click reach the parent, which places the counterpart.
         bridge: true,
@@ -253,7 +350,12 @@ export function createArtifactRoutes(context) {
         // stem came in with the act (N2b/N3, `data-pdfdesk-link`).
         pageStem: markdownName.replace(/\.(?:md|markdown)$/iu, ''),
       })
-      return { ok: true, html, source: identity }
+      return {
+        ok: true,
+        html,
+        source: identity,
+        scaffold: scaffoldInfo === null ? null : { size: scaffoldInfo.size, mtimeMs: Math.round(scaffoldInfo.mtimeMs) },
+      }
     }
     return { ok: false, reason: 'not-found' }
   }
@@ -440,12 +542,14 @@ export function createArtifactRoutes(context) {
         // The product may be sourced from `.md` or `.markdown`; the first one
         // that exists is the source, and `.md` wins when both are present.
         let markdownInfo = null
+        let markdownName = ''
         for (const name of requested.sources) {
           const candidate = artifactFilePath(library, match.book, match.chapter, name)
           if (candidate === null) continue
           const info = await fileInfo(candidate)
           if (info === null) continue
           markdownInfo = info
+          markdownName = name
           break
         }
         const metaPath = `${htmlPath}.meta.json`
@@ -456,14 +560,23 @@ export function createArtifactRoutes(context) {
             return
           }
           const meta = await readHtmlMeta(metaPath)
+          // The break-down sidecar of the chosen source, if any. Its absence is
+          // a real state too: the document sidecar records `scaffold: null`, so
+          // a sidecar added later invalidates the cached page.
+          const scaffoldInfo = markdownName === ''
+            ? null
+            : await fileInfo(join(chapterArtifactDir(library, match.book.id, match.chapter.code), scaffoldNameOf(markdownName)))
           // A sidecar always marks the page as ours. It is current only when
           // this renderer wrote it and the Markdown has not moved since; an
           // older renderer's page falls through and is rendered again instead
-          // of being served as-is or mistaken for a hand-written file.
+          // of being served as-is or mistaken for a hand-written file. The
+          // break-down sidecar is part of that identity: re-拆解 one exercise
+          // changes only the sidecar, and the page must be rendered again.
           const current = htmlInfo !== null && markdownInfo !== null && meta !== null
             && meta.renderer === HTML_RENDERER_VERSION
             && meta.size === markdownInfo.size
             && meta.mtimeMs === Math.round(markdownInfo.mtimeMs)
+            && sameScaffold(meta.scaffold, scaffoldInfo)
           // No sidecar at all: a file the user put there themselves. It wins
           // even when a same-stem Markdown exists, so a custom export is never
           // replaced.
@@ -507,7 +620,7 @@ export function createArtifactRoutes(context) {
           }
           await writeAtomic(htmlPath, body)
           try {
-            await writeAtomic(metaPath, htmlMetaBody(rendered.source))
+            await writeAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold))
           } catch (error) {
             // A document without its sidecar would be mistaken for the user's
             // file on the next request; if this render created it, take it back.
@@ -518,6 +631,97 @@ export function createArtifactRoutes(context) {
         } catch (error) {
           fail(response, 500, 'artifact-html-failed', String(error && error.message ? error.message : error))
         }
+        return
+      },
+    },
+    {
+      // One 拆解 answer, stored for one exercise section (S4).
+      //
+      // The browser names the product, the section's P4 address and the steps
+      // the model wrote; the Host maps the address through the exercise address
+      // sidecar and stores the break-down beside that Markdown, keyed by the
+      // same 0-based `##` position. One section keeps one entry, so a re-拆解
+      // of the same exercise overwrites it instead of stacking a second copy.
+      // The page itself is not touched: the document sidecar records the
+      // break-down sidecar's identity, so the next `/artifact-html` render
+      // picks the new steps up.
+      path: `${PREFIX}/artifact-scaffold`,
+      async handler(request, response) {
+        if (request.method !== 'POST') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 POST')
+          return
+        }
+        if (!isSameOrigin(request)) {
+          fail(response, 403, 'cross-origin', '拒绝跨站写入')
+          return
+        }
+        const body = await mutationBody(request, response)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        const name = typeof record.name === 'string' ? record.name : ''
+        // Only the Markdown source of a product can carry a sidecar; `.html`
+        // passes `htmlNameOf` but is a rendered screen, not the source.
+        if (htmlNameOf(name) === null || !/\.(?:md|markdown)$/iu.test(name)) {
+          fail(response, 400, 'bad-name', '只有 .md / .markdown 产物可以挂子题')
+          return
+        }
+        const match = findChapter(await catalog(), typeof record.book === 'string' ? record.book : '', typeof record.code === 'string' ? record.code : '')
+        if (match === null) {
+          fail(response, 404, 'unknown-chapter', '书库里没有这一章')
+          return
+        }
+        const mode = typeof record.mode === 'string' ? record.mode : ''
+        const steps = scaffoldRequestSteps(record.steps)
+        if (!SCAFFOLD_MODES.includes(mode) || steps === null) {
+          fail(response, 400, 'invalid-steps', '拆解内容不合法：模式不在三种之内，或子题条数/单条文字超出上限')
+          return
+        }
+        const address = typeof record.address === 'string' ? record.address : ''
+        const library = await activeLibrary()
+        const dir = chapterArtifactDir(library, match.book.id, match.chapter.code)
+        const source = await readArtifactText(library, match.book, match.chapter, name)
+        if (source.ok !== true) {
+          const tooLarge = source.reason === 'too-large'
+          const missing = source.reason === 'not-found'
+          fail(
+            response,
+            tooLarge ? 413 : missing ? 404 : 415,
+            tooLarge ? 'too-large' : missing ? 'not-found' : 'not-text',
+            tooLarge ? '这份 Markdown 产物超过 16MB' : missing ? '读不到这份 Markdown 产物' : '这份产物不能挂子题',
+          )
+          return
+        }
+        const identity = { size: source.size, mtimeMs: Math.round(source.mtime) }
+        const anchors = await readHeadingAnchors(join(dir, addressesNameOf(name)), {
+          book: match.book.id,
+          code: match.chapter.code,
+          source: identity,
+        })
+        const anchor = anchors.find(entry => entry.address === address)
+        if (anchor === undefined) {
+          fail(response, 400, 'unknown-address', '这个地址不在这份习题产物的当前地址表里')
+          return
+        }
+        const scaffoldPath = join(dir, scaffoldNameOf(name))
+        // Only entries that still describe this exact Markdown survive the
+        // merge: a sidecar written before the source moved names positions
+        // this page no longer has.
+        const existing = await readFile(scaffoldPath, 'utf8').catch(() => null)
+        const kept = typeof existing === 'string'
+          ? parseScaffold(existing, { book: match.book.id, code: match.chapter.code, source: identity })
+          : []
+        const items = kept.filter(entry => entry.headingIndex !== anchor.headingIndex)
+        items.push({ headingIndex: anchor.headingIndex, mode, steps })
+        items.sort((left, right) => left.headingIndex - right.headingIndex)
+        const text = `${JSON.stringify({
+          format: SCAFFOLD_FORMAT,
+          book: match.book.id,
+          code: match.chapter.code,
+          source: { size: identity.size, mtimeMs: identity.mtimeMs },
+          items,
+        }, null, 2)}\n`
+        await writeAtomic(scaffoldPath, text)
+        sendJson(response, 200, { ok: true, headingIndex: anchor.headingIndex, address: anchor.address, mode })
         return
       },
     },

@@ -291,7 +291,7 @@ ok('all three keep the shared ladder rules',
     && text.includes('每个命题给出简短证明或答案')
     && text.includes('由易到难或环环相扣')
     && text.includes('最后一步回到原题')
-    && text.includes('对应原题的哪一步')
+    && text.includes('不要写「对应原题第几步」')
     && text.includes('pdfdesk-card 围栏')))
 ok('the check request asks for a true-false or choice understanding check',
   check.startsWith('\u2063【来自笔记 · 检验】\n地址：thm-def-1.2\n定理/定义：')

@@ -636,6 +636,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pageJump?: { index: number, page: number, nonce: number, tabId: string } | null,
      *   onPageJumpConsumed?: Function,
      *   noteRevision?: number,
+     *   artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -670,6 +671,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // N2b/N3: the page's note-page revision. It rides the notebook stage's key
       // so a hide/restore write (made by the page layer) makes this pane re-read.
       const noteRevision = typeof props.noteRevision === 'number' ? props.noteRevision : 0
+      // S4: the produced-page revision. It rides the html tab's key so a 拆解
+      // answer written by the chat pane makes the page this chapter already has
+      // open load again; a page that is not open is never opened by it.
+      const artifactRevision = typeof props.artifactRevision === 'number' ? props.artifactRevision : 0
       // P3 W2: a `reader` tab may belong to another chapter of the book. Its
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
@@ -885,6 +890,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // opens that chapter's PDF in the pane the chat is not in.
                   bookChapters: props.bookChapters,
                   onOpenChatChapter: item => props.onOpenChapter(props.index === 0 ? 1 : 0, item),
+                  // S4: a 拆解 write in this chat makes this chapter's produced
+                  // page read again; the workspace owns that counter.
+                  onArtifactWritten: props.onArtifactWritten,
                 })
                 // S2b: a produced HTML is the screen product. The Host serves
                 // the finished, self-contained page, so the pane embeds it in an
@@ -897,7 +905,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   ? h('iframe', {
                     // One frame per tab: switching tabs drops the old document
                     // (and its script state) instead of reusing the element.
-                    key: `${props.index}|${layoutTabId(tab)}`,
+                    // S4: the revision joins the key on purpose — a written 拆解
+                    // section is a new page, so the old frame is replaced instead
+                    // of being repainted with the stale document.
+                    key: `${props.index}|${layoutTabId(tab)}|${artifactRevision}`,
                     className: 'md-artifact-html',
                     src: artifactHtmlUrl(props.bookId, props.code, tab.name),
                     title: tab.name,
@@ -989,7 +1000,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      *   bookChapters?: Array<object>, onNotice?: Function, onHtmlAction?: Function,
-     *   noteRevision?: number,
+     *   noteRevision?: number, artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -1536,6 +1547,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             bookTitle: props.bookTitle,
             // N2b/N3: the page's note-page revision, part of the notebook stage key.
             noteRevision: props.noteRevision,
+            // S4: the produced-page revision, part of the html tab's iframe key.
+            artifactRevision: props.artifactRevision,
+            onArtifactWritten: props.onArtifactWritten,
             products,
             chatProducts: chatProductList,
             chapters: otherChapters,
@@ -1594,6 +1608,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             bookTitle: props.bookTitle,
             // N2b/N3: the page's note-page revision, part of the notebook stage key.
             noteRevision: props.noteRevision,
+            // S4: the produced-page revision, part of the html tab's iframe key.
+            artifactRevision: props.artifactRevision,
+            onArtifactWritten: props.onArtifactWritten,
             products,
             chatProducts: chatProductList,
             chapters: otherChapters,

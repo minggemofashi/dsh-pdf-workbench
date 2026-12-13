@@ -39,6 +39,8 @@ import {
   answerCardPhaseAfter,
   answerCardRetryAction,
   answerCardState,
+  artifactScaffoldBody,
+  artifactScaffoldName,
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
@@ -55,11 +57,14 @@ import {
   nextAbsorbDelay,
   notebookQuery,
   notebookHasExerciseLink,
+  postArtifactScaffold,
   qaCardOf,
   readAbsorbTask,
   readAnswerCardMemory,
   rememberAnswerCard,
+  scaffoldOf,
   startAbsorbTask,
+  stepsOf,
   stripCardFence,
   turnAddressKey,
 } from '../src/client/features/chat/card.js'
@@ -209,6 +214,92 @@ ok('a bad card yields null',
   && cardWriteBlockOf({ address: 's-1.1', blocks: [] }) === null)
 ok('qaCardOf keeps its qa-only rule (a guide-derivation card is not a qa card)',
   qaCardOf(DERIVATION_CARD) === null)
+
+/* ------------------------------------------------- 拆解 scaffold (S4) -- */
+const SCAFFOLD_CARD = {
+  address: 'thm-exr-2',
+  scaffold: {
+    mode: 'steps',
+    steps: [
+      { title: '3.1.1', statement: '先证一个更弱的命题。', proof: '取 M=1 即可。' },
+      { title: '3.1.2', statement: '原题是它的推论。', proof: '由 3.1.1 立得。' },
+    ],
+  },
+  blocks: [{ type: 'qa', fields: { position: 'p1', stuck: 's', answer: 'a', check: 'c' } }],
+}
+const scaffold = scaffoldOf(SCAFFOLD_CARD)
+ok('scaffoldOf reads the mode and the steps',
+  scaffold !== null && scaffold.mode === 'steps' && scaffold.steps.length === 2
+  && scaffold.steps[0].title === '3.1.1' && scaffold.steps[1].proof === '由 3.1.1 立得。', scaffold)
+ok('scaffoldOf accepts every mode the page names',
+  ['same', 'steps', 'auto'].every(mode => scaffoldOf({
+    scaffold: { mode, steps: [{ statement: 'x' }] },
+  })?.mode === mode))
+ok('scaffoldOf takes a step with no title and no proof as empty strings',
+  (() => {
+    const bare = scaffoldOf({ scaffold: { mode: 'auto', steps: [{ statement: '只有一个子题。' }] } })
+    return bare !== null && bare.steps[0].title === '' && bare.steps[0].proof === ''
+  })())
+ok('scaffoldOf of a card without the key is null',
+  scaffoldOf(CARD) === null
+  && scaffoldOf({ address: 'thm-exr-2', blocks: [{ type: 'qa' }] }) === null)
+ok('scaffoldOf of an unknown or missing mode is null',
+  scaffoldOf({ scaffold: { mode: 'mystery', steps: [{ statement: 'x' }] } }) === null
+  && scaffoldOf({ scaffold: { steps: [{ statement: 'x' }] } }) === null)
+ok('scaffoldOf of no steps, a non-array or more than six is null',
+  scaffoldOf({ scaffold: { mode: 'same', steps: [] } }) === null
+  && scaffoldOf({ scaffold: { mode: 'same', steps: 'x' } }) === null
+  && scaffoldOf({
+    scaffold: { mode: 'same', steps: Array.from({ length: 7 }, (_, at) => ({ statement: `s${at}` })) },
+  }) === null)
+ok('scaffoldOf takes one to six steps (the page caps at six, the contract asks 2–4)',
+  scaffoldOf({ scaffold: { mode: 'same', steps: [{ statement: 'only' }] } })?.steps.length === 1
+  && scaffoldOf({
+    scaffold: { mode: 'same', steps: Array.from({ length: 6 }, (_, at) => ({ statement: `s${at}` })) },
+  })?.steps.length === 6)
+ok('a step without a statement string is null',
+  scaffoldOf({ scaffold: { mode: 'same', steps: [{ statement: '' }] } }) === null
+  && scaffoldOf({ scaffold: { mode: 'same', steps: [{ statement: 42 }] } }) === null
+  && scaffoldOf({ scaffold: { mode: 'same', steps: [{ proof: 'x' }] } }) === null)
+ok('a non-string title or proof is null',
+  scaffoldOf({ scaffold: { mode: 'same', steps: [{ statement: 'x', title: 3 }] } }) === null
+  && scaffoldOf({ scaffold: { mode: 'same', steps: [{ statement: 'x', proof: null }] } }) === null)
+ok('scaffoldOf of garbage is null',
+  scaffoldOf(null) === null && scaffoldOf('x') === null && scaffoldOf({ scaffold: [] }) === null)
+ok('stepsOf keeps only the three keys the page stores',
+  (() => {
+    const clean = stepsOf({ steps: [{ title: ' 3.1.1 ', statement: ' 题干 ', proof: ' 证明 ', extra: 'drop me' }] })
+    return clean.length === 1
+      && JSON.stringify(clean[0]) === JSON.stringify({ title: '3.1.1', statement: '题干', proof: '证明' })
+  })(), stepsOf({ steps: [{ title: ' 3.1.1 ', statement: ' 题干 ', proof: ' 证明 ', extra: 'drop me' }] }))
+ok('stepsOf of garbage is an empty list',
+  stepsOf(null).length === 0 && stepsOf({}).length === 0 && stepsOf({ steps: [null, 'x'] }).length === 0)
+ok('stepsOf accepts a bare scaffoldOf result',
+  (() => {
+    const clean = stepsOf(scaffold)
+    return clean.length === 2 && clean[0].title === '3.1.1' && clean[1].statement === '原题是它的推论。'
+  })())
+ok('artifactScaffoldName names the Markdown source of a bare stem',
+  artifactScaffoldName('习题3.1 解答') === '习题3.1 解答.md', artifactScaffoldName('习题3.1 解答'))
+ok('artifactScaffoldName never doubles an extension',
+  artifactScaffoldName('x.md') === 'x.md' && artifactScaffoldName('x.markdown') === 'x.markdown'
+  && artifactScaffoldName('x.MARKDOWN') === 'x.MARKDOWN', artifactScaffoldName('x.MARKDOWN'))
+ok('an html screen product is named by its Markdown source',
+  artifactScaffoldName('x.html') === 'x.md' && artifactScaffoldName('x.htm') === 'x.md')
+ok('artifactScaffoldName of nothing is empty',
+  artifactScaffoldName('') === '' && artifactScaffoldName(null) === ''
+  && artifactScaffoldName('.md') === '' && artifactScaffoldName('.html') === '')
+ok('artifactScaffoldBody carries the six keys and drops anything else',
+  (() => {
+    const body = artifactScaffoldBody({
+      book: ' book ', code: 'c04', name: 'x.md', address: 'thm-exr-2',
+      mode: 'same', steps: SCAFFOLD_CARD.scaffold.steps, extra: 'drop me',
+    })
+    return JSON.stringify(Object.keys(body).sort())
+        === JSON.stringify(['address', 'book', 'code', 'mode', 'name', 'steps'])
+      && body.book === 'book' && body.steps.length === 2
+      && JSON.stringify(Object.keys(body.steps[1]).sort()) === JSON.stringify(['proof', 'statement', 'title'])
+  })())
 
 /* -------------------------------------------------------------- tokens -- */
 ok('the token estimate never goes below 10', cardTokenEstimate(null, null) === 10)
@@ -436,6 +527,9 @@ globalThis.fetch = async (url, init) => {
   if (String(url).startsWith('pdfdesk/notebook?')) return reply({ ok: true, notebook: NOTEBOOK })
   if (url === 'pdfdesk/note-task') return reply({ ok: true, taskId: 'note-abc' }, { status: 202 })
   if (String(url).startsWith('pdfdesk/note-task?')) return reply({ ok: true, task: { state: 'running', id: 'note-abc' } })
+  if (url === 'pdfdesk/artifact-scaffold') {
+    return reply({ ok: true, headingIndex: 2, address: 'thm-exr-2', mode: 'same' })
+  }
   return reply({ ok: false, error: { code: 'not-found', message: '没有这个接口' } }, { ok: false, status: 404 })
 }
 try {
@@ -466,6 +560,30 @@ try {
     readCall.method === 'GET' && readCall.url === 'pdfdesk/note-task?task=note%20abc', readCall)
   ok('readAbsorbTask returns the task record', task.state === 'running', task)
 
+  const scaffoldReply = await postArtifactScaffold({
+    book: 'book-1', code: 'c01', name: '习题3.1 解答.md', address: 'thm-exr-2',
+    mode: 'same', steps: SCAFFOLD_CARD.scaffold.steps,
+  })
+  const scaffoldCall = calls[calls.length - 1]
+  ok('postArtifactScaffold POSTs the artifact-scaffold route',
+    scaffoldCall.method === 'POST' && scaffoldCall.url === 'pdfdesk/artifact-scaffold', scaffoldCall)
+  ok('the scaffold request body is the six keys the Host reads',
+    scaffoldCall.body.book === 'book-1' && scaffoldCall.body.code === 'c01'
+    && scaffoldCall.body.name === '习题3.1 解答.md' && scaffoldCall.body.address === 'thm-exr-2'
+    && scaffoldCall.body.mode === 'same' && scaffoldCall.body.steps.length === 2
+    && JSON.stringify(Object.keys(scaffoldCall.body.steps[0]).sort())
+      === JSON.stringify(['proof', 'statement', 'title']), scaffoldCall.body)
+  ok('postArtifactScaffold returns the Host answer',
+    scaffoldReply.headingIndex === 2 && scaffoldReply.mode === 'same', scaffoldReply)
+  let blankScaffold = null
+  try {
+    await postArtifactScaffold({ book: '', code: 'c01', name: 'x.md', address: 'thm-exr-2', mode: 'same', steps: [] })
+  } catch (reason) {
+    blankScaffold = reason
+  }
+  ok('a blank scaffold is refused before the network',
+    blankScaffold !== null && calls[calls.length - 1] === scaffoldCall, blankScaffold)
+
   globalThis.fetch = async (url, init) => {
     calls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
     if (String(url).startsWith('pdfdesk/notebook?')) return reply({ ok: true, notebook: { format: 1, cards: [] } })
@@ -481,6 +599,17 @@ try {
   }
   ok('a 409 absorb start throws the Host code', busyFailure !== null && busyFailure.code === 'busy', busyFailure)
   ok('a 409 absorb start keeps the Host message', busyFailure !== null && busyFailure.message.includes('正在'), busyFailure)
+  let scaffoldFailure = null
+  try {
+    await postArtifactScaffold({
+      book: 'book-1', code: 'c01', name: 'x.md', address: 'thm-exr-2',
+      mode: 'same', steps: [{ statement: 'x' }],
+    })
+  } catch (reason) {
+    scaffoldFailure = reason
+  }
+  ok('a rejected scaffold write throws the Host code (the caller only logs it)',
+    scaffoldFailure !== null && scaffoldFailure.code === 'busy', scaffoldFailure)
 } finally {
   globalThis.fetch = originalFetch
 }
@@ -582,6 +711,18 @@ ok('the qa contract fence is the same tag the parser reads', zh.qaContract.inclu
 ok('the qa contract produces nothing and refuses products in both languages',
   zh.qaContract.includes('不调用 article_pdf') && zh.qaContract.includes('不行噢，这个会话不是干这个的')
   && en.qaContract.includes('no article_pdf call') && en.qaContract.includes('不行噢，这个会话不是干这个的'))
+ok('the exercise contract asks for the scaffold key in both languages',
+  zh.exerciseContract.includes('"scaffold"') && en.exerciseContract.includes('"scaffold"'))
+ok('the exercise contract names the three modes and the three step fields in both languages',
+  ['"same"', '"steps"', '"auto"', '"title"', '"statement"', '"proof"']
+    .every(token => zh.exerciseContract.includes(token) && en.exerciseContract.includes(token)))
+ok('the exercise contract keeps the fence, the address and the blocks unchanged',
+  ['```pdfdesk-card', '"address"', '"blocks"', '"qa"']
+    .every(token => zh.exerciseContract.includes(token) && en.exerciseContract.includes(token)))
+ok('the exercise contract says a 检验 or plain answer carries no scaffold',
+  zh.exerciseContract.includes('不要写 scaffold') && en.exerciseContract.includes('carry no scaffold'))
+ok('the exercise contract still says 2–4 steps in both languages',
+  zh.exerciseContract.includes('scaffold.steps 2–4') && en.exerciseContract.includes('scaffold.steps holds 2–4'))
 
 /* ---------------------------------------------------------- pane wiring -- */
 const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')

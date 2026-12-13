@@ -1496,6 +1496,104 @@ try {
   ok('heading anchors add no second script',
     (headingAnchorHtml.match(/<script>/gu) ?? []).length === 1)
 
+  // ---- exercise break-down regions (S4) -----------------------------------
+  // One 拆解 answer is rendered as a collapsed region at the end of its own
+  // `##` section: the summary says which mode and how many steps, the steps are
+  // sub-problems with folded proofs, and the three break-down buttons sit
+  // outside the summary so pressing one never toggles the fold.
+  const scaffoldMarkdown = [
+    '# 习题',
+    '',
+    '## 3.1 最小二乘',
+    '',
+    '::: stmt',
+    '求 $x$ 使 $\\|Ax-b\\|$ 最小。',
+    ':::',
+    '',
+    '::: prf',
+    '由 **正规方程** 得。',
+    ':::',
+    '',
+    '## 3.2 下一题',
+    '',
+    '题干二。',
+    '',
+  ].join('\n')
+  const scaffolds = [{
+    headingIndex: 0,
+    mode: 'same',
+    steps: [
+      { title: '3.1.1 先证更弱的命题', statement: '弱命题的题干。', proof: '弱命题的证明。' },
+      { title: '', statement: '第二步 $y$。', proof: '' },
+    ],
+  }]
+  const scaffoldOptions = {
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-3.1' }],
+    actions: true,
+    pageStem: '习题',
+  }
+  const anchoredScaffold = await renderMarkdownFragment(scaffoldMarkdown, scaffoldOptions)
+  const scaffolded = await renderMarkdownFragment(scaffoldMarkdown, { ...scaffoldOptions, scaffolds })
+  const scaffoldBody = scaffolded.body
+  ok('a break-down region is appended only when the option names one',
+    scaffolded.scaffolded === 1 && !anchoredScaffold.body.includes('pdfdesk-scaffold'))
+  ok('an empty scaffolds list changes nothing',
+    (await renderMarkdownFragment(scaffoldMarkdown, { ...scaffoldOptions, scaffolds: [] })).body === anchoredScaffold.body)
+  ok('the region is one collapsed row whose summary names the mode and the step count',
+    scaffoldBody.includes('<details class="pdfdesk-scaffold-fold"><summary>拆法：同逻辑 · 2 步</summary>')
+    && scaffoldBody.includes('<div class="pdfdesk-scaffold">'))
+  ok('the region lands after the section proof and before the next heading',
+    scaffoldBody.indexOf('由 <strong>正规方程</strong> 得。') < scaffoldBody.indexOf('class="pdfdesk-scaffold"')
+    && scaffoldBody.indexOf('class="pdfdesk-scaffold"') < scaffoldBody.indexOf('<h2 id="3-2-下一题">'))
+  ok('every step renders its title and its statement box',
+    scaffoldBody.includes('<p class="pdfdesk-scaffold-title">3.1.1 先证更弱的命题</p>')
+    && (scaffoldBody.match(/class="pdfdesk-box pdfdesk-box-stmt"/gu) ?? []).length === 3
+    && scaffoldBody.includes('弱命题的题干。'))
+  ok('a step proof is a folded prf box, and an empty proof adds no fold',
+    scaffoldBody.includes('<details class="pdfdesk-scaffold-proof"><summary>证明</summary>')
+    && (scaffoldBody.match(/class="pdfdesk-scaffold-proof"/gu) ?? []).length === 1
+    && scaffoldBody.includes('pdfdesk-box-proof') && scaffoldBody.includes('弱命题的证明。'))
+  ok('a step body reuses the one pipeline: math and bold render as on the page',
+    scaffoldBody.includes('第二步 <span class="katex">')
+    && scaffoldBody.includes('<strong>正规方程</strong>'))
+  const regionStart = scaffoldBody.indexOf('<div class="pdfdesk-scaffold">')
+  const regionEnd = scaffoldBody.indexOf('<h2 id="3-2-下一题">', regionStart)
+  const regionHtml = regionStart < 0 || regionEnd < 0 ? '' : scaffoldBody.slice(regionStart, regionEnd)
+  ok('the three break-down buttons stay outside the summary',
+    regionHtml.indexOf('</details>') < regionHtml.indexOf('<span class="pdfdesk-act-group">')
+    && !regionHtml.includes('</summary><span class="pdfdesk-act-group">')
+    && (regionHtml.match(/<button type="button" class="pdfdesk-act" data-pdfdesk-action="scaffold-(?:same|steps|auto)"/gu) ?? []).length === 3)
+  ok('a break-down button names the section address, the product stem and the section statement',
+    regionHtml.includes('data-pdfdesk-address="thm-exr-3.1"')
+    && regionHtml.includes('data-pdfdesk-link="习题"')
+    && regionHtml.split('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"').length - 1 === 3,
+    regionHtml.slice(regionHtml.indexOf('pdfdesk-act-group')))
+  ok('the break-down boxes themselves carry no second row of buttons',
+    (regionHtml.match(/pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干<\/span><div/gu) ?? []).length === 2)
+  ok('the summary keeps its step count in the fold, not in a heading',
+    !regionHtml.includes('<h1') && !regionHtml.includes('<h2') && !regionHtml.includes('<h3'))
+  ok('an unknown mode or an out-of-range index renders nothing',
+    (await renderMarkdownFragment(scaffoldMarkdown, {
+      ...scaffoldOptions,
+      scaffolds: [{ headingIndex: 0, mode: 'mixed', steps: scaffolds[0].steps }, { headingIndex: 9, mode: 'same', steps: scaffolds[0].steps }],
+    })).scaffolded === 0)
+  ok('a step without a statement drops that step, and a region without steps is not rendered',
+    (await renderMarkdownFragment(scaffoldMarkdown, {
+      ...scaffoldOptions,
+      scaffolds: [{ headingIndex: 0, mode: 'same', steps: [{ title: '空', statement: '  ', proof: '' }] }],
+    })).scaffolded === 0)
+
+  const scaffoldHtml = await renderMarkdownHtml(scaffoldMarkdown, { title: '拆解', ...scaffoldOptions, bridge: true, scaffolds })
+  const plainHtml = await renderMarkdownHtml(scaffoldMarkdown, { title: '拆解', ...scaffoldOptions, bridge: true })
+  ok('the document ships the break-down stylesheet only when it renders one',
+    scaffoldHtml.includes('.pdfdesk-scaffold-fold > summary') && scaffoldHtml.includes('.pdfdesk-scaffold-proof')
+    && !plainHtml.includes('pdfdesk-scaffold'))
+  ok('the print stylesheet expands the folds and drops the screen markers',
+    scaffoldHtml.includes('.pdfdesk-scaffold-fold > summary::before,\n  .pdfdesk-doc .pdfdesk-scaffold-proof > summary::before { content: none; }')
+    && scaffoldHtml.includes('document.querySelectorAll(\'details\')'))
+  ok('the break-down region ships no script of its own',
+    (scaffoldHtml.match(/<script>/gu) ?? []).length === 2)
+
   // ---- iframe bridge (N6b-3) ----------------------------------------------
   // The bridge is the page half of the cross-document link: a card/section click
   // reports an address to the parent pane, and a focus message from the parent
