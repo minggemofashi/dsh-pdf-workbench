@@ -95,6 +95,9 @@ export const NOTE_SECTION_TEXT_CHARS = 16_000
 /** Characters of the current notebook projection one absorb prompt carries. */
 export const NOTE_ABSORB_NOTEBOOK_CHARS = 60_000
 
+/** Most missing addresses one coverage record lists; the count stays the real one. */
+const NOTE_COVERAGE_MISSING = 40
+
 /** Longest raw prompt kept in the support log. */
 const NOTE_LOG_PROMPT_CHARS = 2 * 1024 * 1024
 
@@ -141,6 +144,19 @@ const NOTE_USAGE_READ_RETRY_MS = 300
  */
 const NOTE_USAGE_SETTLE_MS = 3000
 
+/**
+ * How many summary turns in a row may fail before the breaker closes. A closed
+ * breaker starts no session at all, so a broken model cannot be paid for once
+ * per generation (2026-12-14, 片 E).
+ */
+const NOTE_USAGE_FAILURE_LIMIT = 2
+
+/** How long a closed usage-summary breaker stays closed (30 minutes). */
+const NOTE_USAGE_COOLDOWN_MS = 30 * 60 * 1000
+
+/** The one warning a summary carries while the breaker is closed. */
+const NOTE_USAGE_COOLING_MESSAGE = '使用总结连续失败，暂停 30 分钟'
+
 /** The OCR quality gate the spec fixed for scanned chapters. */
 const OCR_MIN_COVERAGE = 0.8
 
@@ -161,6 +177,14 @@ const NOTE_TASK_BLOCK_TYPES = new Set(['guide-card', 'guide-gap'])
  * @type {Map<string, object>}
  */
 const tasks = new Map()
+
+/**
+ * Consecutive failed summary turns in this process, and the `Date.now()`
+ * deadline of the closed breaker (`0` = open). Module memory only: a restart
+ * opens the breaker again and neither value is ever written to disk.
+ */
+let usageFailureStreak = 0
+let usageCooldownUntil = 0
 
 /** `${library}|${book}|${code}` → the id of the chapter's waiting/running task. */
 const activeTasks = new Map()
@@ -745,12 +769,16 @@ function addressLine(address, entry) {
  * prompt can drop the `pdf_text` instruction that would otherwise burn turns.
  * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean,
  *   section?: { id: string, number: string, title: string, page: number, pageEnd: number } | null,
- *   sectionText?: boolean }} input - the chapter and optional section.
+ *   sectionText?: boolean, only?: string[] }} input - the chapter, optional section and optional `only` addresses.
  * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and index sizes.
  */
 export function noteTaskPrompt(input) {
   const index = buildNoteIndex(input.source)
   const section = isRecord(input.section) ? /** @type {Record<string, unknown>} */ (input.section) : null
+  // 「只补缺的地址」: when the caller named the addresses it wants, the index
+  // lists only those and the prompt says so at the top. An empty list means
+  // "no restriction", exactly like an absent one.
+  const only = Array.isArray(input.only) && input.only.length > 0 ? new Set(input.only) : null
   const allowed = section === null
     ? null
     : noteSectionAddresses(input.source, section, {
@@ -761,6 +789,7 @@ export function noteTaskPrompt(input) {
   const entries = []
   for (const [address, entry] of index.byAddress) {
     if (allowed !== null && !allowed.has(address)) continue
+    if (only !== null && !only.has(address)) continue
     // 2026-12-14: an exercise address gets no card at all. 习题 live on their
     // 「习题一」 product page, which the exercise session generates; the note task
     // used to list them and ask for a 解题思路 derivation, which the reader saw
@@ -782,6 +811,7 @@ export function noteTaskPrompt(input) {
   const toPage = section === null ? 0 : Math.max(fromPage, Math.round(Number(section.pageEnd)) || fromPage)
   const pages = section === null ? '' : `第 ${fromPage}–${toPage} 页`
   const head = [
+    ...(only === null ? [] : [`本次只补这些地址：${[...only].join('、')}；其它地址一个都不要写。`]),
     '你在为一章数学书生成笔记卡片。只输出 JSONL：一行一张卡片，不要解释，不要 Markdown 围栏，不要写文件。',
     '每行格式：{"address":"...","blocks":[...]}',
     'address 必须从下面的地址索引原样复制；索引里没有的地址一律不要用（未知地址会让整批作废）。',
@@ -789,7 +819,7 @@ export function noteTaskPrompt(input) {
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
     'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
-'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（只写一句，说清这条定理的哪一条/哪个条件在这里被用上、用在哪一步、于是得到什么，不超过 80 字；不要复述题面或计算过程，不要写「于是这个例子说明了…」这类空话；不写 condition/conclusion/trigger，也不要抄原文——原文在页面上本来就有）。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。例子的 guide-card 不写 text。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。',
+'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（只写一句，说清这条定理的哪一条/哪个条件在这里被用上、用在哪一步、于是得到什么，不超过 80 字；不要复述题面或计算过程，不要写「于是这个例子说明了…」这类空话；不写 condition/conclusion/trigger，也不要抄原文——原文在页面上本来就有）。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。例子的 guide-card 不写 text。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
     '',
     '数学写法（所有块都要遵守）：',
@@ -871,11 +901,12 @@ function answerActionOf(value) {
  *
  * Two buttons ask two different questions, so the prompt differs per action:
  * `walk` proves the statement by walking one concrete example all the way to
- * the general case, `check` writes 1–2 questions with their answer. Neither
- * writes a card or machine-readable data: the answer is prose the note page
- * prints under the 条目. The chapter text is already in the branch's hidden
- * section, so only the 条目 itself rides here — its printed label, its 原文 and
- * (for a walk) the example the card records.
+ * the general case and prints as a few short paragraphs; `check` asks for 2–3
+ * quiz questions as exactly one ```pdfdesk-quiz fenced JSON block, which the
+ * note page renders as an interactive quiz. Neither writes a card: a walk is
+ * prose, a check is that one machine-readable fence. The chapter text is
+ * already in the branch's hidden section, so only the 条目 itself rides here —
+ * its printed label, its 原文 and (for a walk) the example the card records.
  * @param {{ action: string, entry: { label?: string, kind?: string, statement?: string },
  *   example?: string, bookTitle?: string, chapterTitle?: string }} input - the 条目 and the action.
  * @returns {{ prompt: string }} the prompt.
@@ -891,25 +922,32 @@ export function answerTaskPrompt(input) {
     .filter(part => typeof part === 'string' && part !== '')
     .join(' · ')
   const walk = [
-    '按下面五条写：',
+    '按下面几条写：',
+    '分短段——整篇分成 3–6 个短段，每段 1–3 句；段与段之间空一行。',
+    '不加标题——不要小标题，不要用「第一步」这类编号标签（比如「第一步：」），也不要列表。',
     '一条链——从这个例子里的对象出发，一步接一步推下去，每一步只用前面已经得到的东西；不跳步，不另起一条支线。',
     '每句自足——单独读那一句就知道它在说什么、为什么成立；不写「由上式」「同理」这类要回看的空话。',
     '算到底——把例子里的对象和数值真的代进去、真的验算，写出具体的集合、数或矩阵，不要停在「可以看出」。',
-    '回到一般情形——最后一句说明：这个例子里走的每一步，对任意满足条件的情形同样成立。',
-    '只写一段连续的文字，不要分点，不要小标题。',
+    '公式独立成行——推导里的公式单独占一行，用 `$$…$$`。',
+    '回到一般情形——最后一段说明：这个例子里走的每一步，对任意满足条件的情形同样成立。',
   ]
   const check = [
-    '按下面四条写：',
-    '只出 1–2 道题，题型只能是判断题或选择题；选择题给 3–4 个选项，用 A/B/C/D 标号。',
-    '题目与答案分成两段：先写题目，再写答案，两段之间空一行。',
-    '答案那段以「答案：」开头，给出正确答案，并用一句话说明理由。',
-    '不要出计算题，不要考这个条目之外的内容，不要在题目里透出答案。',
+    '只输出一段围栏，围栏外不要写任何字；围栏的语言名逐字写 pdfdesk-quiz，围栏里是一个 JSON 对象：',
+    '```pdfdesk-quiz',
+    '{"questions":[{"type":"judge","stem":"…","answer":1,"why":"…"},{"type":"choice","stem":"…","options":["A 的说法","B 的说法","C 的说法","D 的说法"],"answer":2,"why":"…"}]}',
+    '```',
+    'questions 里放 2–3 道题，每道题的 type 只能是 judge（判断）或 choice（选择）。',
+    'judge 的 answer 取 0（对）或 1（错）；choice 的 options 给 2–4 项、answer 是 0 起的下标。',
+    '每题都要有 stem（题干）和 why（一句中文理由）；stem 里的公式照常用 `$…$`。',
+    '题目只考下面这一个条目，不要在题干或选项里透出答案；围栏外不要写「答案：」这类散文字样。',
   ]
   const head = [
     action === 'walk'
       ? '你在按一个具体例子，把一条定理的证明走一遍。只回答下面这一个条目，不要管别的条目。'
       : '你在为一个条目出检验理解的题。只考下面这一个条目，不要扩展到别的条目。',
-    '不要重复题目，不要分点列清单，不要写「以下是」这类开场，不要写卡片、不要写 JSON、不要写文件。',
+    action === 'walk'
+      ? '不要重复题目，不要分点列清单，不要写「以下是」这类开场，不要写卡片、不要写 JSON、不要写文件。'
+      : '不要写「以下是」这类开场，不要写卡片、不要写文件。',
     '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`；禁止 `\\(...\\)` / `\\[...\\]`。',
     ...(title === '' ? [] : [`本章：${title}`]),
     '',
@@ -1133,6 +1171,44 @@ function scopedCards(task, cards) {
     : null
   if (allowed === null) return list
   return list.filter(card => isRecord(card) && allowed.has(card.address))
+}
+
+/**
+ * What one generation run was supposed to write, and what it actually did.
+ *
+ * The expectation is the run's own address space — a section's page window, a
+ * whole chapter, and the `only` list when the caller asked for one — minus
+ * every `exercise` address: 习题 live on the 「习题一」 product pages, which the
+ * note task never writes. `written` counts the expected addresses that made it
+ * into the notebook (a card whose blocks all vanished does not count), so the
+ * page can say 「16 个里写了 12 个」 instead of silently leaving holes. A
+ * failed/cancelled run computes the same expectation with no written address:
+ * the expected set is still known, the notebook is untouched.
+ * @param {object} task - the running task.
+ * @param {string[]} writtenAddresses - addresses whose cards were written.
+ * @returns {{ expected: number, written: number, missing: string[] }} the coverage; `missing` lists at most {@link NOTE_COVERAGE_MISSING} addresses in index order.
+ */
+function coverageOf(task, writtenAddresses) {
+  const record = isRecord(task) ? task : {}
+  const index = buildNoteIndex(isRecord(record.source) ? record.source : null)
+  const scope = record.sectionAddresses instanceof Set ? record.sectionAddresses : null
+  const only = Array.isArray(record.only) && record.only.length > 0 ? new Set(record.only) : null
+  const written = new Set()
+  for (const address of Array.isArray(writtenAddresses) ? writtenAddresses : []) {
+    if (typeof address === 'string' && address !== '') written.add(address)
+  }
+  const expected = []
+  for (const [address, entry] of index.byAddress) {
+    if (entry.kind === 'exercise') continue
+    if (scope !== null && !scope.has(address)) continue
+    if (only !== null && !only.has(address)) continue
+    expected.push(address)
+  }
+  return {
+    expected: expected.length,
+    written: expected.filter(address => written.has(address)).length,
+    missing: expected.filter(address => !written.has(address)).slice(0, NOTE_COVERAGE_MISSING),
+  }
 }
 
 /**
@@ -1408,6 +1484,16 @@ export function noteUsageFacts(task, facts) {
   const endedAt = Number(record.endedAt)
   const accepted = Number(outcome.accepted)
   const written = Number(outcome.written)
+  // The coverage record is computed by the runner; the summary only reports it.
+  const coverage = isRecord(record.coverage)
+    ? {
+      expected: usageCountOf(record.coverage.expected),
+      written: usageCountOf(record.coverage.written),
+      missing: (Array.isArray(record.coverage.missing) ? record.coverage.missing : [])
+        .filter(address => typeof address === 'string')
+        .slice(0, NOTE_COVERAGE_MISSING),
+    }
+    : null
   return {
     book: typeof record.book === 'string' ? record.book.slice(0, 120) : '',
     code: typeof record.code === 'string' ? record.code.slice(0, 40) : '',
@@ -1452,8 +1538,95 @@ export function noteUsageFacts(task, facts) {
       theorems: index.theorems.length,
     },
     unmatchedAddresses: unmatched,
+    warnings: Array.isArray(record.warnings) ? record.warnings.length : 0,
+    coverage,
     outputTruncated: record.truncated === true,
     archived: outcome.archived === true,
+  }
+}
+
+/**
+ * One non-negative count out of an unknown value: anything unreadable is 0, so
+ * the deterministic summary can never be knocked over by a stray field.
+ * @param {unknown} value - a count from a facts record.
+ * @returns {number} a rounded, non-negative integer.
+ */
+function usageCountOf(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : 0
+}
+
+/**
+ * The deterministic part of a 「使用总结」 (2026-12-14, 片 E).
+ *
+ * The counts, the unmatched addresses, the elapsed time and the warning count
+ * come from the run itself, never from the model: a failed summary turn still
+ * has to say what the run did, and a successful model paragraph is appended
+ * after this line instead of replacing it. Never throws — a facts record with
+ * nothing readable reads as 「没有写入卡片」, not as an exception.
+ * @param {object} facts - the `noteUsageFacts` record of the run.
+ * @returns {string} one Chinese sentence.
+ */
+export function summaryTextOf(facts) {
+  try {
+    const record = isRecord(facts) ? facts : {}
+    const product = isRecord(record.product) ? record.product : {}
+    const written = usageCountOf(product.blocksWritten)
+    const parsed = usageCountOf(product.parsedCards)
+    const accepted = usageCountOf(product.acceptedCards)
+    const parts = [
+      // A run that wrote nothing reads as that fact, even when the model did
+      // hand in cards: the sentence is about what reached the notebook.
+      written === 0
+        ? '没有写入卡片'
+        : `本次写入 ${written} 张卡（解析 ${parsed} / 接受 ${accepted}）`,
+    ]
+    const unmatched = Array.isArray(record.unmatchedAddresses) ? record.unmatchedAddresses : []
+    if (unmatched.length > 0) {
+      // At most three addresses are named; the count stays the real one.
+      const named = unmatched
+        .map(item => isRecord(item) && typeof item.address === 'string' ? item.address.trim() : '')
+        .filter(address => address !== '')
+        .slice(0, 3)
+      parts.push(named.length === 0
+        ? `${unmatched.length} 条地址没对上`
+        : `${unmatched.length} 条地址没对上（${named.join('、')}）`)
+    }
+    parts.push(`用时 ${usageCountOf(record.elapsedSeconds)} 秒`)
+    const warnings = usageCountOf(record.warnings)
+    if (warnings > 0) parts.push(`${warnings} 个警告`)
+    return `${parts.join('；')}。`
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Clear the breaker after a summary turn that produced its paragraph.
+ * @returns {void}
+ */
+function noteUsageSucceeded() {
+  usageFailureStreak = 0
+}
+
+/**
+ * Count one summary attempt that produced no paragraph.
+ *
+ * A missing service or a session without `followup` never reached a model, so
+ * it costs nothing and must not close the breaker; every real turn failure
+ * (failed, timed out, unreadable log, empty answer) does. The second failure in
+ * a row closes the breaker for 30 minutes and clears the streak, so the wait
+ * ends with a fresh budget instead of the first retry closing it again.
+ * @param {{ code: string, message: string } | null} warning - the attempt's warning.
+ * @returns {void}
+ */
+function noteUsageFailed(warning) {
+  const code = isRecord(warning) && typeof warning.code === 'string' ? warning.code : ''
+  if (code === 'summary-service' || code === 'summary-session' || code === 'summary-cooling') return
+  usageFailureStreak += 1
+  if (usageFailureStreak >= NOTE_USAGE_FAILURE_LIMIT) {
+    usageCooldownUntil = Date.now() + NOTE_USAGE_COOLDOWN_MS
+    usageFailureStreak = 0
   }
 }
 
@@ -1548,17 +1721,17 @@ function usageWaitFailure(lastReadError) {
 }
 
 /**
- * Ask the model for the ≤3-sentence usage summary of one finished generation.
+ * The 「使用总结」 of one finished generation: a deterministic sentence plus,
+ * when the model answers, its paragraph after it.
  *
- * One fresh, preset-free, history-free short turn (the shape `intent.js` and
- * `answer-card.js` already use): the deployment model travels as `agentOptions`,
- * a 20 s wall-clock deadline bounds it, and the session is archived and
- * disposed in `finally` so it never shows up as a chat conversation. This never
- * throws and never changes the task: any failure comes back as a warning the
- * log records beside the absent summary.
+ * The log line therefore never depends on the short turn: a failed or cooling
+ * summary still says what the run did, and only the warning says the model's
+ * part is missing. Two failed turns in a row close the process-local breaker
+ * (`usageCooldownUntil`), after which no session is started at all for 30
+ * minutes. This never throws and never changes the task.
  * @param {object} task - the finished task.
  * @param {{ output?: string, parsed?: object | null, accepted?: number, written?: number, archived?: boolean }} facts - the outcome.
- * @returns {Promise<{ summary: string, warning: { code: string, message: string } | null }>} the summary, or the reason it is missing.
+ * @returns {Promise<{ summary: string, warning: { code: string, message: string } | null }>} the summary, or the reason the model's part is missing.
  */
 export async function noteUsageSummary(task, facts) {
   if (!isRecord(task) || task.kind !== 'generate' || task.state === 'cancelled') {
@@ -1569,11 +1742,40 @@ export async function noteUsageSummary(task, facts) {
   if (typeof task.prompt !== 'string' || task.prompt === '') {
     return { summary: '', warning: null }
   }
+  const summaryText = summaryTextOf(noteUsageFacts(task, facts))
+  if (Date.now() < usageCooldownUntil) {
+    return {
+      summary: summaryText,
+      warning: { code: 'summary-cooling', message: NOTE_USAGE_COOLING_MESSAGE },
+    }
+  }
+  const attempt = await askUsageSummary(task, facts)
+  if (attempt.modelText !== '') {
+    noteUsageSucceeded()
+    return { summary: `${summaryText}\n${attempt.modelText}`, warning: null }
+  }
+  noteUsageFailed(attempt.warning)
+  return { summary: summaryText, warning: attempt.warning }
+}
+
+/**
+ * Ask the model for the paragraph that follows the deterministic summary.
+ *
+ * One fresh, preset-free, history-free short turn (the shape `intent.js` and
+ * `answer-card.js` already use): the deployment model travels as `agentOptions`,
+ * a 20 s wall-clock deadline bounds it, and the session is archived and
+ * disposed in `finally` so it never shows up as a chat conversation. This never
+ * throws: every failure comes back as `{ modelText: '', warning }`.
+ * @param {object} task - the finished task.
+ * @param {{ output?: string, parsed?: object | null, accepted?: number, written?: number, archived?: boolean }} facts - the outcome.
+ * @returns {Promise<{ modelText: string, warning: { code: string, message: string } | null }>} the model's paragraph, or the reason it is missing.
+ */
+async function askUsageSummary(task, facts) {
   const services = isRecord(task.services) ? task.services : null
   const agents = services !== null && isRecord(services.agents) ? services.agents : null
   const query = services !== null && isRecord(services.query) ? services.query : null
   if (agents === null || typeof agents.create !== 'function' || query === null || typeof query.readSession !== 'function') {
-    return { summary: '', warning: { code: 'summary-service', message: '会话服务尚未就绪，跳过使用总结' } }
+    return { modelText: '', warning: { code: 'summary-service', message: '会话服务尚未就绪，跳过使用总结' } }
   }
   const config = isRecord(task.config) ? task.config : {}
   const sessionId = `session-pdfdesk-usage-${randomUUID()}`
@@ -1606,7 +1808,7 @@ export async function noteUsageSummary(task, facts) {
     created = true
     agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
     if (!isRecord(agent) || typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
-      return { summary: '', warning: { code: 'summary-session', message: '使用总结会话缺少 followup/whenIdle' } }
+      return { modelText: '', warning: { code: 'summary-session', message: '使用总结会话缺少 followup/whenIdle' } }
     }
     const deadlineAt = Date.now() + NOTE_USAGE_TIMEOUT_MS
     agent.followup(noteUsagePrompt(task, facts))
@@ -1638,7 +1840,7 @@ export async function noteUsageSummary(task, facts) {
         events = await readSessionEvents(query, sessionId)
       } catch (error) {
         return {
-          summary: '',
+          modelText: '',
           warning: { code: 'summary-unreadable', message: `读不到使用总结会话日志：${messageOf(error)}` },
         }
       }
@@ -1649,10 +1851,10 @@ export async function noteUsageSummary(task, facts) {
       // nothing"; a turn that ended in failure is a model failure, not a model
       // with nothing to say.
       const turnFailure = turnFailureOf(events)
-      if (turnFailure !== '') return { summary: '', warning: { code: 'summary-failed', message: turnFailure } }
-      return { summary: '', warning: { code: 'summary-empty', message: '模型没有输出使用总结' } }
+      if (turnFailure !== '') return { modelText: '', warning: { code: 'summary-failed', message: turnFailure } }
+      return { modelText: '', warning: { code: 'summary-empty', message: '模型没有输出使用总结' } }
     }
-    return { summary: text, warning: null }
+    return { modelText: text, warning: null }
   } catch (error) {
     // A turn that never appeared (or outlived the budget) is a timeout, not an
     // empty answer: the reader can tell "the model failed / did not run" from
@@ -1660,7 +1862,7 @@ export async function noteUsageSummary(task, facts) {
     const timedOut = isRecord(error) && error.code === 'timeout'
     if (timedOut) stopTurn()
     return {
-      summary: '',
+      modelText: '',
       warning: { code: timedOut ? 'summary-timeout' : 'summary-failed', message: messageOf(error) },
     }
   } finally {
@@ -1744,6 +1946,9 @@ export function noteLogRecord(task, facts, usage = null) {
       accepted: facts.accepted,
       blocksWritten: facts.written,
     },
+    // A generation log keeps the run's coverage so a Host restart still says
+    // how many of the run's addresses never got a card.
+    ...(kind === 'generate' ? { coverage: isRecord(task.coverage) ? task.coverage : null } : {}),
     ...(summary === '' ? {} : { summary }),
     ...(warning === null ? {} : { summaryError: warning }),
   }
@@ -1820,6 +2025,7 @@ async function runTask(task) {
   let parsed = null
   let accepted = 0
   let written = 0
+  const writtenAddresses = new Set()
   let archived = false
   let events = []
   try {
@@ -1938,6 +2144,7 @@ async function runTask(task) {
       scan: chosen.scan,
       section: task.target,
       sectionText: scanSection !== null,
+      only: task.only,
     })
     task.prompt = built.prompt
     task.section = {
@@ -2024,20 +2231,27 @@ async function runTask(task) {
     // out. A batch where every card is unknown still fails below.
     if (Array.isArray(verdict.warnings) && verdict.warnings.length > 0) task.warnings = verdict.warnings
     if (verdict.ok !== true) throw taskFailure('bad-cards', describeNoteCardErrors(verdict.errors))
-    // A section run writes only its own page window. A stray card for a
-    // neighbour is dropped with a warning instead of landing in that section's
-    // notebook; when the whole answer missed the target, the task fails so the
-    // tab never claims 「笔记已生成」 over an empty write.
+    // A scoped run (a section window and/or an `only` list) writes only its own
+    // addresses. A stray card for a neighbour is dropped with a warning instead
+    // of landing in that section's notebook; when the whole answer missed the
+    // scope, the task fails so the tab never claims 「笔记已生成」 over an empty
+    // write.
     const owned = scopedCards(task, verdict.cards)
-    if (task.target !== null && owned.length < verdict.cards.length) {
+    if (task.sectionAddresses instanceof Set && owned.length < verdict.cards.length) {
       const dropped = verdict.cards.filter(card => !owned.includes(card))
       task.warnings = [
         ...(Array.isArray(task.warnings) ? task.warnings : []),
-        ...dropped.map(card => ({ line: card.line, address: card.address, code: 'other-section' })),
+        ...dropped.map(card => ({
+          line: card.line,
+          address: card.address,
+          code: task.target !== null ? 'other-section' : 'out-of-scope',
+        })),
       ]
     }
-    if (task.target !== null && owned.length === 0) {
-      throw taskFailure('bad-cards', `模型只写了其它节的卡片（本次只做 ${sectionLabelOf(task.target)}），没有写入任何内容`)
+    if (task.sectionAddresses instanceof Set && owned.length === 0) {
+      throw taskFailure('bad-cards', task.target !== null
+        ? `模型只写了其它节的卡片（本次只做 ${sectionLabelOf(task.target)}），没有写入任何内容`
+        : '模型只写了本次范围外的地址，没有写入任何内容')
     }
     accepted = owned.length
     const now = Date.now()
@@ -2062,6 +2276,7 @@ async function runTask(task) {
         ? mergeCardWithReplacement(next, wanted, blocks, now)
         : upsertCard(next, { ...wanted, blocks }, now)
       written += blocks.length
+      writtenAddresses.add(wanted.address)
     }
     // One write per run: an all-or-nothing batch merged into whatever the
     // reader already had. The notebook store replaces the file atomically.
@@ -2071,6 +2286,7 @@ async function runTask(task) {
       await writeNotebook(library, book, code, next)
     }
     task.endedAt = Date.now()
+    task.coverage = coverageOf(task, [...writtenAddresses])
     task.state = 'done'
   } catch (error) {
     // A user cancel is the task's own ending, not a failure: no error object,
@@ -2086,6 +2302,9 @@ async function runTask(task) {
       }
     }
     task.endedAt = Date.now()
+    // Nothing reached the notebook on a failed/cancelled run: the expected set
+    // is still known, so the coverage names every address the run owed.
+    task.coverage = coverageOf(task, [])
     if (task.usage === undefined && events.length > 0) task.usage = sumSessionUsage(events)
   } finally {
     // Covers success, failure, cancellation and timeout alike: a finished task
@@ -2603,6 +2822,10 @@ function publicTask(task) {
   if (task.truncated === true) value.truncated = true
   if (task.usage !== undefined && task.usage !== null) value.usage = task.usage
   if (Number.isFinite(task.endedAt)) value.endedAt = task.endedAt
+  // A generation task reports its coverage once the runner has computed it
+  // (null while waiting/running): the page can then name the addresses that
+  // never got a card instead of leaving them silently 「待写」.
+  if (value.kind === 'generate') value.coverage = isRecord(task.coverage) ? task.coverage : null
   // Additive only for a section run: a default (full-chapter) task keeps the
   // exact shape an older client already reads.
   if (task.scope === 'section' && isRecord(task.target)) {
@@ -2627,6 +2850,39 @@ export function readNoteTask(taskId) {
   if (typeof taskId !== 'string' || taskId === '') return null
   const task = tasks.get(taskId)
   return task === undefined ? null : publicTask(task)
+}
+
+/**
+ * The answer runs one chapter is waiting on right now.
+ *
+ * 2026-12-14 (片 E): the note page shows a placeholder where an answer will
+ * land. The page is rendered by the Host, so the Host asks its own registry —
+ * no client-side injection, no extra request. Only a live (`waiting` or
+ * `running`) `answer` task counts, and only one entry per action/address pair,
+ * so a page cannot grow two placeholders for one pending answer.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @returns {Array<{ action: 'walk' | 'check', address: string }>} the pending answers.
+ */
+export function pendingAnswers(book, code) {
+  const wantedBook = typeof book === 'string' ? book : ''
+  const wantedCode = typeof code === 'string' ? code : ''
+  if (wantedBook === '' || wantedCode === '') return []
+  /** @type {Array<{ action: 'walk' | 'check', address: string }>} */
+  const found = []
+  const seen = new Set()
+  for (const task of tasks.values()) {
+    if (task.kind !== 'answer' || task.book !== wantedBook || task.code !== wantedCode) continue
+    if (task.state !== 'waiting' && task.state !== 'running') continue
+    const action = task.action === 'check' ? 'check' : 'walk'
+    const address = typeof task.address === 'string' ? task.address : ''
+    if (address === '') continue
+    const key = `${action}|${address}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    found.push({ action, address })
+  }
+  return found
 }
 
 /** The states a support log can hold: the runner writes one only when a run ends. */
@@ -2680,6 +2936,9 @@ export function noteTaskFromLog(taskId, log) {
   if (log.truncated === true) value.truncated = true
   if (log.usage !== undefined && log.usage !== null) value.usage = log.usage
   if (endedAt > 0) value.endedAt = endedAt
+  // Same coverage `publicTask` reports: a tab that outlived a Host restart must
+  // still read how many of the run's addresses never got a card.
+  if (value.kind === 'generate' && isRecord(log.coverage)) value.coverage = log.coverage
   if (log.scope === 'section' && isRecord(log.target)) {
     value.scope = 'section'
     value.section = {
@@ -2776,6 +3035,17 @@ export function resetNoteTasks() {
 }
 
 /**
+ * Open the usage-summary breaker and clear its streak. Only the tests call
+ * this; in production the breaker lives and dies with the process, so a
+ * restart is the recovery path.
+ * @returns {void}
+ */
+export function resetUsageSummaryBreaker() {
+  usageFailureStreak = 0
+  usageCooldownUntil = 0
+}
+
+/**
  * The live task of one chapter, when it should answer this start.
  *
  * generate + generate keeps N2's single-flight (the second POST gets the same
@@ -2834,7 +3104,7 @@ function liveStartOf(library, book, code, kind, request = null) {
  *   bookTitle?: string, chapterTitle?: string, choice?: object | null,
  *   card?: object | null, replace?: boolean,
  *   action?: 'walk' | 'check', address?: string, blockId?: string,
- *   scope?: string, section?: string,
+ *   scope?: string, section?: string, only?: string[],
  *   chapterPdf: (library: object, book: string, code: string) => Promise<string | null>,
  *   pending?: { put: Function, remove: Function } | null,
  *   services: { agents: object, query: object, workspace?: object, presets?: object, agentOptions?: Function },
@@ -2843,6 +3113,9 @@ function liveStartOf(library, book, code, kind, request = null) {
  *   `scope: 'section'` plus `section` (an id like `s-1.2` or a number like
  *   `1.2`) asks for one section only; it reuses the whole generation and only
  *   narrows the address index, the chapter text and the write filter.
+ *   `only` (at most 200 addresses already in the chapter's source) asks for
+ *   exactly those addresses — 「只补缺的」 — and intersects with the section
+ *   window; an empty array means no restriction.
  * @returns {Promise<{ ok: true, taskId: string } | { ok: false, status: number, code: string, message: string }>} the task id or the refusal.
  */
 export async function startNoteTask(input) {
@@ -2857,6 +3130,20 @@ export async function startNoteTask(input) {
     return refuse(400, 'invalid-scope', 'scope 只能是 full 或 section')
   }
   const scope = scopeInput === 'section' ? 'section' : 'full'
+  // `only` is additive: a caller that names addresses asks for exactly those
+  // (「只补缺的」). The shape is settled here; whether each address exists in
+  // this chapter's source is settled once that source is built.
+  const onlyInput = input.only
+  let only = null
+  if (onlyInput !== undefined && onlyInput !== null) {
+    if (!Array.isArray(onlyInput)) return refuse(400, 'bad-only', 'only 必须是地址数组')
+    if (onlyInput.length > 200) return refuse(400, 'bad-only', 'only 最多 200 个地址')
+    if (onlyInput.some(address => typeof address !== 'string' || address.trim() === '')) {
+      return refuse(400, 'bad-only', 'only 里每一项都必须是非空地址')
+    }
+    // An empty array means "no restriction": the whole-chapter run is unchanged.
+    only = onlyInput.length === 0 ? null : [...new Set(onlyInput.map(address => address.trim()))]
+  }
   const pending = input.pending !== null && input.pending !== undefined && typeof input.pending === 'object' ? input.pending : null
   const live = liveStartOf(input.library, book, code, kind, input)
   if (live !== null) {
@@ -2871,7 +3158,7 @@ export async function startNoteTask(input) {
     try {
       if (kind === 'absorb') return await beginAbsorbTask({ ...input, kind, pending })
       if (kind === 'answer') return await beginAnswerTask({ ...input, kind, pending })
-      return await beginNoteTask({ ...input, kind, pending, scope })
+      return await beginNoteTask({ ...input, kind, pending, scope, only })
     } finally {
       startingTasks.delete(startingKey)
     }
@@ -2945,8 +3232,19 @@ async function beginNoteTask(input) {
     pdf: { size: identity.size, mtimeMs: identity.mtimeMs },
   })
   if (prepared.ok !== true) return prepared
-  if (buildNoteIndex(prepared.source).byAddress.size === 0) {
+  const chapterIndex = buildNoteIndex(prepared.source)
+  if (chapterIndex.byAddress.size === 0) {
     return refuse(409, 'no-text', '这一章没有可记笔记的地址（没有节/定理），不能生成笔记卡片')
+  }
+  // 「只补缺的地址」: every named address must exist in this chapter, otherwise
+  // the run would be accepted and then silently write nothing.
+  let only = null
+  if (Array.isArray(input.only) && input.only.length > 0) {
+    const unknown = input.only.filter(address => !chapterIndex.byAddress.has(address))
+    if (unknown.length > 0) {
+      return refuse(400, 'bad-only', `only 里这些地址不在这章里：${unknown.slice(0, 5).join('、')}${unknown.length > 5 ? ' 等' : ''}`)
+    }
+    only = [...new Set(input.only)]
   }
   // 5. A section run needs the chapter's index, and the record above is the one
   //    this run resolved: a section start builds the derived index when the
@@ -3007,12 +3305,30 @@ async function beginNoteTask(input) {
       scanSection = await readSectionScanText(library.libraryDir, book, code, chosen, target)
     }
   }
+  // `only` and the section window intersect: a run that asked for both may
+  // write only the addresses in both. A section run whose intersection is empty
+  // would prompt for nothing and only fail after a full model call, so it is
+  // refused here instead.
+  if (only !== null) {
+    const narrowed = sectionAddresses instanceof Set
+      ? [...sectionAddresses].filter(address => only.includes(address))
+      : only
+    if (scope === 'section' && narrowed.length === 0) {
+      return refuse(400, 'bad-only', 'only 里的地址都不在本节的范围内，这次没有可补的地址')
+    }
+    // Keep the effective list, so the prompt, the write filter and the coverage
+    // all name the same addresses when a section window narrowed `only`.
+    only = narrowed
+    sectionAddresses = new Set(narrowed)
+  }
   const task = {
     id: `note-${randomUUID()}`,
     kind: 'generate',
     scope,
     target,
     sectionAddresses,
+    only,
+    coverage: null,
     slice,
     book,
     code,

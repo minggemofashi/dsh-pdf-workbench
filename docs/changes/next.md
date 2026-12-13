@@ -4640,3 +4640,35 @@
 - 风险 / 未覆盖：①**未真机**（沙箱起不了 Chromium）：要重启实例后看五件事——分栏＋里出现 HTML 且点开是 HTML 页签、失败任务只显示「使用总结失败」、点一节的「生成本节」只跑这一节、新例子的一句话与标题、习题卡圆钮进习题槽并发出请求；②`exercise-ask` 的按钮文本固定是「习题」（描述符里没有标题字段），请求正文自己写了地址，够用；③单圆钮沿用了「两枚圆钮」的 60px 右内边距，标题右端会多约 26px 空白（不影响点击）；④总结重试只在「读日志抛错」时发生一次，若 DSH 的瞬态超过 300ms 仍会记 `summary-unreadable`（但不再冒充生成失败）；⑤`build:host-ui` 仍未跑（沙箱 spawn EPERM，本片没动 host-ui 入口与 vendor 产物）；⑥本文档的「下一片 · 片 C」段保留作历史，片 C 已由 T-88 交付。
 - 回退：单 commit `git revert`（含 `client.js` 重建与快照还原）；`exercise-ask` 在旧版本里是不认识的动作（会被白名单丢掉），`scope` 是旧 Host 忽略的多余字段，都不破坏旧行为。
 - **CHANGELOG 草稿**：分栏的「本章产物」现在也列 HTML 并直接打开 HTML 页；生成成功的章节不再被误报「生成失败」——失败的只是那句使用总结，现在会写明「使用总结失败」并自动重试一次；点某一节的「生成本节」只生成那一节；例子卡的标题改为概括例子本身，正文那句话讲清定理的哪一条用在哪一步；习题卡上新增一枚圆钮，点它进习题会话，自动让它把这章习题做成 HTML 产物。
+
+## T-20261214-90 · 片 E：按例子的证明改短段、检验变成可交互 quiz、作答存进笔记本、生成中有占位卡、使用总结改成确定性总结+熔断
+
+- 用户可感知：①「按例子的证明」从一大段连着的文字改成**3–6 个短段**（段间空行、公式独立成行，不加小标题）；②「检验」变成**可交互的测验**：判断题/单选题，全部选完「提交答案」才可点，点了才显示答案与理由并标对错，打印时答案照常展开；③作答**记住**（刷新、重启、换章回来都还在，存在该笔记块上，不重答）；④生成这两类答案时，笔记页在那一条下面先出一张灰条占位卡（「正在生成…」），完成后原地换成答案；⑤「使用总结」不再是每次失败都留一行红字：现在**总是**有一句由统计拼出的总结（写入/解析/接受张数、没对上的地址、用时、警告），模型那段只在成功时附上；连续失败 2 次后 30 分钟内不再调用模型（熔断），失败码只进支持日志。
+- 入口：`src/host/note-task.js`（`answerTaskPrompt`：walk 短段、check 只输出 ```pdfdesk-quiz 围栏；`summaryTextOf` 确定性总结 + `askUsageSummary` 模型段 + 熔断 `usageFailureStreak`/`usageCooldownUntil`；`pendingAnswers(book, code)` 导出）；`src/host/note-cards.js`（`sanitizeQuiz`；只对 `check` 块保留 `quiz`）；`src/host/stores/notebook.js`（`setQuizAnswer`、`sanitizeBlockBody` 保留 `quiz`、`replaceBlock` 重生成时清旧答案）；`src/host/note-projection.js`（check 块把围栏原样放进正文、**没有围栏时把裸 JSON 重新包成围栏**；描述符带 `quiz:{answers,submitted}`；新增 `pendingAnswers` 选项渲染占位卡，不占锚点、不进 toc、不出按钮）；`src/host/html-render.js`（`pdfdesk-quiz` 围栏渲染器 + `QUIZ_SCRIPT` + CSS + 描述符 `quiz` → `data-pdfdesk-quiz-block/answers/submitted`；只有带 quiz 的页面注入脚本）；`src/host/routes/notes.js`（notebook 路由新动作 `answer-quiz`；`note-html` 把 `pendingAnswers(...)` 传给投影）；`src/client/features/workspace/address-bridge.js`（`readQuizMessage` + pane 动作 `quiz-answer`）；`src/client/app/panes/reader.js`（`pdfdesk:quiz` → POST notebook → forget+revision；答案任务 POST 成功后**立刻**刷新一次出占位）；`src/client/features/notes/panel.js`（有确定性总结时优先显示它，失败码只随行）。`client.js` 重建 **2,412.5 KB**。
+- 原因（用户 2026-12-14 01:4x：贴了一段「按例子的证明」与两道题，说「产出的格式需要调整地更加易读」「应该是可交互的类型，填完才给答案」「也需要占位」；并问「使用总结失败一直弹」）：walk 提示词原来要求「只写一段连续文字」，模型照做；check 原来是纯文本散文；作答没有落盘处（沙箱 iframe 没有 localStorage）；使用总结是一个每次生成都跑的独立模型回合，失败一次就在面板留一条红字。
+- 行为：quiz 的 `answers` 存进 `check` 块的 `quiz` 字段（additive，旧笔记本无此键照旧读）；提交走笔记本路由，重生成答案时旧作答作废；`pendingAnswers` 只列 live（waiting/running）的答案任务；总结失败不改 `state`、不影响已写卡片。
+- 契约：notebook 块新增可选 `quiz` 字段（`{answers:number[], submitted:boolean, at:number}`，只允许 `check` 块）；`POST /pdfdesk/notebook` 新增动作 `answer-quiz`；`pdfdesk:act` 新增 pane 动作 `quiz-answer`，并新增独立消息 `pdfdesk:quiz`（`{address, block, answers}`）；`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node --check` 全部改动文件 + `client.js`；`note-task` 228（walk/check 提示词、quiz 契约、确定性总结、熔断、`only`、覆盖、`pendingAnswers`）；`note-cards` 271；`notebook` 227（quiz 往返、`setQuizAnswer`、重生成清空）；`note-projection` 302（围栏、裸 JSON 回包、占位卡）；`html-render` 409（围栏渲染、转义、按钮条件、已提交态、打印、脚本消息）；`note-html` 111；`routes-notes` 109（`answer-quiz`、`only` 透传）；`act-bridge` 61；`workspace-split` 309（quiz 消息与两处刷新）；全套 **150/150**；T1/T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 0（16）；`check-keys`/`check-deps` 0。
+- 风险 / 未覆盖：①**未真机**（沙箱起不了 Chromium）：要重启后手测——短段证明、quiz 选项与提交、刷新后作答还在、生成中占位卡、失败任务的总结不再是红字；②`pendingAnswers` 的**路由级**接线没有单独单测（投影与 `pendingAnswers` 各有单测，缺一条「路由把两者接上」的断言）；③quiz 脚本按「已提交」预填时 radio 仍可点，但不再改标记/重发；④`renderMarkdownFragment` 不注入脚本，fragment 预览里的 quiz 不可交互（当前调用方都是完整文档）；⑤总结熔断只在进程内，重启即恢复。
+- 回退：单 commit `git revert`（含 `client.js` 重建）；旧版本把 `quiz` 字段当未知键丢弃、把 `pdfdesk-quiz` 围栏当普通代码块显示，不影响其它内容。
+- **CHANGELOG 草稿**：「按例子的证明」改成短段落，读起来不再是一堵字墙；「检验」变成可以点选的测验，全部选完提交后才给答案与理由，答案会记住；这两类答案生成时页面上先出现一张「正在生成」的占位卡；「使用总结」不再报错——总有一句统计总结，模型那句失败时自动安静重试并在连续失败后暂停。
+
+## T-20261214-91 · 片 F：待写习题组行也有「去习题会话」圆钮；产物页缺地址侧车时按 exr 数量兜底配对
+
+- 用户可感知：①笔记页的「习题一」即使还没有产物（待写行/无链接组行）也有一枚圆钮，点它进习题会话让它生成习题 HTML；定理/定义的待写行仍然没有这枚钮。②习题产物页在**没有地址侧车、且页面题节数与本章 exr 数相等**时，题目框会拿到地址，于是「同逻辑/按逻辑/自动」三键出现。
+- 入口：`src/host/html-render.js`（`exerciseAskButton(callout, anchor)` 只按 `style.slug === 'exercise'` 与合法地址决定，不再看 `link`/`skeleton`）；`src/host/routes/artifacts.js`（`renderArtifactHtml`：侧车 0 条时 `chapterExerciseAnchors(...)` 读本章 source、按 `##` 数与 `exr` 数相等才配）。
+- 原因（用户 2026-12-14 01:4x 截图：「习题一右上角还是没有表示解答习题的按钮」）：片 D 的圆钮只画在带 `link` 的链接卡上，待写组行 `link` 为空；产物页三键只认侧车，而用户那份产物（卓里奇数分二/c19）没有侧车。
+- 验证（exit 0）：`html-render` 413（待写习题行有钮、定理待写行没有、链接卡仍有、打印没有）；`artifact-html` 109（3##+3exr 配对出三键、数量不等不配、有侧车逐字节不变）；`note-html` 111；全套 150/150；T1/T2 0/0。
+- 风险 / 未覆盖：①**用户那份产物配不上**：它的 `##` 是主题分组（3 个），本章 `exr` 有 21 条（含 OCR 重复），数量不等 → 按「宁可没有也不配错」的规则不配对，三键仍不出现；要救它得按题号（`Pg. 484 T8` ↔ `exr.number` + 页码）配对，属另一片；②`artifact-html` 命中磁盘缓存时直接吐旧 HTML（`HTML_RENDERER_VERSION` 11），规则生效也不会重渲——需升版本（全库下次打开全重渲）或手动删缓存；③圆钮沿用「两枚圆钮」的右内边距，待写窄行右端会多留空白。
+- 回退：单 commit `git revert`；兜底只在侧车缺失且数量相等时生效，回退后老行为（无三键）恢复。
+- **CHANGELOG 草稿**：笔记页的「习题一」还没产物时也有圆钮，点它直接去习题会话让它生成；习题产物在缺地址信息、且题数与本章习题条数一致时会自动对上，「拆解」三键不再整片消失。
+
+## T-20261214-92 · 片 G：覆盖报告 + 「补齐缺的」 + 提示词要求每个地址都写
+
+- 用户可感知：①一次生成结束后，笔记页会显示「本次应写 X 个地址，写了 Y 个，缺 Z 个：…」；有缺口时旁边一枚「补齐缺的」。②点它只把缺的那几个地址再跑一次（不重写已有的）。③生成提示词明确要求索引里每个定理/定义/例子地址都写一张卡，不要整条跳过。
+- 入口：`src/host/note-task.js`（`coverageOf` 计算 expected/written/missing（排除 `exr`、按 `only` 收窄、missing 封顶 40），写进 `task.coverage`、`publicTask`、支持日志与 `noteTaskFromLog`；`startNoteTask` 接受 `only`（≤200、必须存在、与 section 取交集），提示词只列这些地址并加「本次只补这些地址」；`noteTaskPrompt` 加「每一个…不要整条跳过」）；`src/host/routes/notes.js`（generate 透传 `only`，非数组 → 400 `bad-only`）；`src/client/features/notes/task.js`（body 带 `only`）；`src/client/features/notes/panel.js`（`NoteCoverageLine` + `noteCoverageFill`）；`src/client/features/notes/view.js`（把覆盖行与「补齐缺的」接进真实的笔记页，不再只在浮层面板里）。
+- 原因（用户 2026-12-14 01:4x：「生成时没有把第一节做全」）：真日志 `note-944ceff5` 分节跑、索引 24 个全列、模型只写 20 张，漏 `thm-ex-11`/`thm-thm-4`/`thm-cor-1`/`thm-cor-2`（页面显示推论 1/2 待写）；提示词里的「宁可少写，不要编造」让模型整条跳过。
+- 验证（exit 0）：`note-task` 246（覆盖计数/失败路径/only 过滤与越界/提示词/日志与 GET）；`routes-notes` 109（only 透传、`bad-only`）；`note-task-client` 219（only 规范化）；`note-view` 109；`note-live-tab` 129；全套 150/150；T1/T2 0/0；arch 零 diff。
+- 风险 / 未覆盖：①补齐只在面板/笔记页手点处触发，没有「自动补到齐」；②`missing` 封顶 40，缺口大于 40 时「缺 N 个」小于真实；③取消路径的覆盖、section+only 交集为空、40 条截断没有单测；④面板与 view 各有一处覆盖行渲染（共用组件与函数）。
+- 回退：单 commit `git revert`；`only` 是旧 Host 忽略的多余字段，`coverage` 是新增响应字段，旧客户端不受影响。
+- **CHANGELOG 草稿**：每次生成后会告诉你这一节应写多少、写了多少、缺哪几个，并给一枚「补齐缺的」只补那几个地址；提示词也明确要求每个地址都写，不再整条跳过。

@@ -140,9 +140,10 @@ import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } 
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ request?: Function, section?: string }} [options] - for the
-     *   adapter: a test transport, and the section one run is scoped to. The
-     *   section is kept on the record so a retry re-issues the same request.
+     * @param {{ request?: Function, section?: string, only?: string[] }} [options] - for the
+     *   adapter: a test transport, the section one run is scoped to, and the
+     *   addresses a 「补齐缺的」 run may write. The section is kept on the record
+     *   so a retry re-issues the same request.
      * @returns {Promise<string>} the Host task id.
      */
     function startNoteTaskFor(bookId, code, options) {

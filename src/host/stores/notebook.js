@@ -32,6 +32,13 @@
  * takes the field — a guide card or a Q&A has no product of its own — and it is
  * a bare stem, never a path or an extension.
  *
+ * A `check` block may also carry `quiz`: the answers the reader submitted on
+ * the note page (2026-12-14, 片 E). It is additive and optional — a notebook
+ * written before that date has no such key and reads exactly as it did, and
+ * nothing is migrated — and it is the one type that takes it. The shape is
+ * validated here like every other stored field, so a malformed quiz is dropped
+ * and its block still reads.
+ *
  * Every mutator is pure: it returns a new notebook and never edits its input.
  * `hidden` / `deletedAt` are pruning tombstones — `deleteCard` never removes a
  * card from `cards`, so a delete can be reviewed (and restored) later.
@@ -142,6 +149,16 @@ const MAX_BLOCKS = 200
 /** Prune records kept per chapter. */
 const MAX_PRUNE = 5_000
 
+/**
+ * Most answers one `check` block's quiz may carry (2026-12-14, 片 E). Mirrors
+ * `note-cards.js` (`QUIZ_MAX_ANSWERS`) on purpose, like the address and text
+ * limits: the store keeps its own copy so it stays usable without the validator.
+ */
+const QUIZ_MAX_ANSWERS = 20
+
+/** Highest answer index a quiz may carry (the ten choices A–J). */
+const QUIZ_MAX_CHOICE = 9
+
 /** `card-<address>`, the only id a card may carry. */
 const CARD_PREFIX = 'card-'
 
@@ -188,9 +205,26 @@ const CARD_PREFIX = 'card-'
  * @property {unknown} [title] - the block's title.
  * @property {unknown} [text] - the block's text.
  * @property {unknown} [link] - an exercise's artifact stem.
+ * @property {StoredQuiz} [quiz] - the reader's answers on a check block.
  * @property {unknown} [fields] - the agreed named fields.
  * @property {StoredSource} [source] - where the block came from.
  * @property {unknown} [createdAt] - epoch ms.
+ */
+
+/**
+ * A stored quiz before validation (2026-12-14, 片 E).
+ * @typedef {object} StoredQuiz
+ * @property {unknown} [answers] - zero-based choice indices.
+ * @property {unknown} [submitted] - whether the reader handed the quiz in.
+ * @property {unknown} [at] - epoch ms of the submission.
+ */
+
+/**
+ * One validated quiz: the reader's answers on a `check` block.
+ * @typedef {object} Quiz
+ * @property {number[]} answers - zero-based choice indices, one per question.
+ * @property {boolean} submitted - whether the reader handed the quiz in.
+ * @property {number} at - epoch ms of the submission.
  */
 
 /**
@@ -204,6 +238,7 @@ const CARD_PREFIX = 'card-'
  * @property {Record<string, string>} [fields] - the agreed named fields.
  * @property {Source} [source] - where the block came from.
  * @property {number} createdAt - epoch ms.
+ * @property {Quiz} [quiz] - the reader's answers, on a `check` block only.
  */
 
 /**
@@ -520,6 +555,34 @@ function sanitizeSource(value) {
 }
 
 /**
+ * The reader's answers on one `check` block, or null when the shape is unusable.
+ *
+ * 2026-12-14 (片 E): `answers` holds zero-based choice indices (0–9), at most
+ * {@link QUIZ_MAX_ANSWERS} of them, plus the submission flag and its time. A
+ * stored quiz that fails any of those checks is dropped rather than repaired,
+ * and the block it sits on is untouched — the answer is the reader's, and a
+ * half-read one could prefill the page with the wrong choices.
+ * @param {unknown} value - stored or incoming quiz.
+ * @returns {Quiz | null} the quiz, or null.
+ */
+function sanitizeQuiz(value) {
+  if (!isRecord(value)) return null
+  const record = /** @type {StoredQuiz} */ (value)
+  if (!Array.isArray(record.answers)) return null
+  if (record.answers.length === 0 || record.answers.length > QUIZ_MAX_ANSWERS) return null
+  /** @type {number[]} */
+  const answers = []
+  for (const raw of record.answers) {
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > QUIZ_MAX_CHOICE) return null
+    answers.push(raw)
+  }
+  if (typeof record.submitted !== 'boolean') return null
+  const at = stampOf(record.at)
+  if (at === 0) return null
+  return { answers, submitted: record.submitted, at }
+}
+
+/**
  * One block's body (everything but its id), or null when its type is unusable.
  * @param {unknown} value - stored or incoming block.
  * @returns {BlockBody | null} `{ type, title?, text?, fields?, source?, createdAt }`.
@@ -550,6 +613,13 @@ function sanitizeBlockBody(value) {
   const source = sanitizeSource(record.source)
   if (source !== null) body.source = source
   body.createdAt = stampOf(record.createdAt)
+  // The reader's answers are additive (2026-12-14, 片 E): only a check block
+  // may own them, a malformed quiz is dropped, and a block written before the
+  // key existed reads exactly as it did.
+  if (type === 'check') {
+    const quiz = sanitizeQuiz(record.quiz)
+    if (quiz !== null) body.quiz = quiz
+  }
   return /** @type {BlockBody} */ (body)
 }
 
@@ -1099,8 +1169,50 @@ export function replaceBlock(notebook, handle, blockId, input, now) {
   const next = blocks.slice()
   // The replacement is a fresh answer, so it carries this write's timestamp
   // rather than the old block's: the page's 复习 ladder reads `createdAt`.
+  // The same rule drops an answer the reader gave on the old question
+  // (2026-12-14, 片 E): `sanitizeBlockBody(input)` starts from the new block
+  // only, so a regenerated `check` block carries no `quiz` — a new quiz must
+  // never show the choices submitted for the previous one.
   next[at2] = blockWithId({ ...body, createdAt: at }, wanted)
   return withCard(notebook, index, { ...card, blocks: next }, null, at)
+}
+
+/**
+ * Store the reader's answers on one `check` block (2026-12-14, 片 E).
+ *
+ * The quiz lives on the block, so a submitted answer survives a reload without
+ * a second store and without touching the notebook's shape: the block keeps its
+ * id, its place in the card and every other field, and only `quiz` is written.
+ * The field is additive — an older notebook has none and is never migrated.
+ *
+ * A caller that names a card the notebook does not have, a block the card does
+ * not carry, a block that is not a `check`, or answers that are not zero-based
+ * indices (0–9, at most {@link QUIZ_MAX_ANSWERS}) gets the **same** notebook
+ * back: a bad write changes nothing, exactly like every other mutator here.
+ * @param {Notebook} notebook - the notebook.
+ * @param {string} handle - card id or address.
+ * @param {string} blockId - the stored `check` block to answer.
+ * @param {number[]} answers - zero-based choice indices, one per question.
+ * @param {number} [now] - submission time (defaults to now).
+ * @returns {Notebook} the new notebook (the same one when refused).
+ */
+export function setQuizAnswer(notebook, handle, blockId, answers, now) {
+  if (!isRecord(notebook)) return notebook
+  const wanted = blockIdOf(blockId)
+  if (wanted === '') return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const card = cardsOf(notebook)[index]
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  const position = blocks.findIndex(block => isRecord(block) && blockIdOf(block.id) === wanted)
+  if (position < 0) return notebook
+  const block = blocks[position]
+  if (textOf(block.type) !== 'check') return notebook
+  const quiz = sanitizeQuiz({ answers, submitted: true, at: nowOf(now) })
+  if (quiz === null) return notebook
+  const next = blocks.slice()
+  next[position] = { ...block, quiz }
+  return withCard(notebook, index, { ...card, blocks: next }, null, quiz.at)
 }
 
 /**

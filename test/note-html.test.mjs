@@ -354,6 +354,17 @@ await writeNotebook(library, 'book1', 'c09', {
 // produce — a 按例子的证明 (`walk`) and a 检验理解 (`check`) — both folded, each
 // with a 重新生成 circle inside its summary.
 const ANSWER_STATEMENT = '定理 10.1 对任意集合 $A$，都有 $A\\subseteq A$。'
+// 2026-12-14 (片 E): a second 检验理解 block whose text is one ```pdfdesk-quiz
+// fence. It is a real block written before the reader answered anything, so the
+// page has to draw the quiz and no saved answer (the `<pre>` fallback is what a
+// broken fence would render instead).
+const QUIZ_SPEC = {
+  questions: [
+    { type: 'judge', stem: '对任意集合 $A$，都有 $A\\subseteq A$。', answer: 0, why: '自反性' },
+    { type: 'choice', stem: '空集与 $A$ 的关系是？', options: ['是 $A$ 的子集', '不是 $A$ 的子集'], answer: 0, why: '空集是任何集合的子集' },
+  ],
+}
+const QUIZ_FENCE = '```pdfdesk-quiz\n' + JSON.stringify(QUIZ_SPEC) + '\n```'
 await writeSource(library, 'book1', 'c10', {
   format: 1,
   version: 1,
@@ -377,6 +388,7 @@ await writeNotebook(library, 'book1', 'c10', {
   cards: [card('thm-thm-10.1', 'theorem', [
     { id: 'blk-1', type: 'walk', text: '按这个例子的写法：先把 $A$ 的每个元素取出来。' },
     { id: 'blk-2', type: 'check', text: '检验理解：为什么 $\\varnothing\\subseteq A$ 也成立？' },
+    { id: 'blk-3', type: 'check', text: QUIZ_FENCE },
   ])],
   prune: [],
 })
@@ -518,11 +530,15 @@ async function noteHtml(harness, input = {}) {
     [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)].map(match => match[1]))
   // Five rendered callouts (two at the theorem, one per pruned card and one at
   // the exercise) plus the one address of this chapter that still has no note,
-  // then the two entry rows' pairs of buttons.
+  // then the two entry rows' pairs of buttons and the exercise group row's
+  // 去习题会话生成 circle — an exercise row needs no product link for it
+  // (2026-12-14, 片 F).
   const dataAddresses = (full.text.match(/class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address=/gu) ?? []).length
   const actButtons = (full.text.match(/class="pdfdesk-act"[^>]*data-pdfdesk-address=/gu) ?? []).length
   ok('a pruned card still has its data address', dataAddresses === 6, { dataAddresses, actButtons })
-  ok('each of the two 条目 rows carries its two actions', actButtons === 4, actButtons)
+  ok('each of the two 条目 rows carries its two actions, plus the exercise row its ask circle',
+    actButtons === 5
+    && full.text.includes(`data-pdfdesk-action="exercise-ask" data-pdfdesk-address="${exerciseA}"`), actButtons)
   // N2b: every rendered block names itself in its own 隐藏 control, and a block
   // the reader hid keeps its content, is marked, and offers 恢复 instead.
   ok('a rendered block carries the 隐藏 control naming its own block',
@@ -779,6 +795,17 @@ async function noteHtml(harness, input = {}) {
   ok('the folded bodies are the blocks the two actions wrote',
     body.includes('按这个例子的写法') && body.includes('检验理解：为什么')
     && body.includes('对任意集合'), body.slice(0, 1200))
+  // 片 E: the second 检验理解 block is one fence, and the page renders it as the
+  // interactive panel — radios, a disabled 提交答案 button, a hidden answer key —
+  // plus the one script that answers a press. No stored answer means no
+  // `data-pdfdesk-quiz-answers`, so the quiz starts empty.
+  ok('a check block whose text is a quiz fence renders the interactive panel',
+    body.includes('<div class="pdfdesk-quiz" data-quiz>')
+    && body.includes('<input type="radio" name="pdfdesk-quiz-1-q0" value="0"> 对')
+    && body.includes('<button type="button" class="pdfdesk-quiz-submit" disabled>提交答案</button>')
+    && body.includes('<div class="pdfdesk-quiz-key" hidden>')
+    && !body.includes('data-pdfdesk-quiz-answers')
+    && page.text.includes("'pdfdesk:quiz'"), body.slice(0, 900))
 }
 
 /* ---------------------------------------------------- empty notebook -- */

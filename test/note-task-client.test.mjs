@@ -21,12 +21,16 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import {
+  NoteCoverageLine,
   NoteNotebookActions,
   NotePreviewFrame,
   NoteTaskButton,
   NoteTaskPanel,
   NoteTaskStopButton,
   NoteUsageSummary,
+  noteCoverageFill,
+  noteCoverageOf,
+  noteTaskSection,
   noteUsageErrorText,
   noteUsageOf,
 } from '../src/client/features/notes/panel.js'
@@ -293,6 +297,43 @@ ok('a whole-chapter body is exactly kind/book/code/replace, byte for byte',
     code: 'c-s7',
     replace: true,
   }), [wholeBody.calls[0].body, wholeOnly.calls[0].body])
+// 片 G: 「补齐缺的」 posts the same generate body plus the addresses it may
+// write. The list is trimmed and de-duplicated; an absent, empty or non-array
+// `only` adds no key at all, so every older body stays byte-for-byte the same.
+const onlyBody = recorder(() => response(202, { ok: true, taskId: 'task-only' }))
+await startNoteTask('book-o1', 'c-o1', { request: onlyBody.request, only: ['a', 'b', 'a', '  '] })
+ok('only is trimmed and de-duplicated onto the generate body',
+  JSON.stringify(onlyBody.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-o1',
+    code: 'c-o1',
+    replace: true,
+    only: ['a', 'b'],
+  }), onlyBody.calls[0].body)
+const emptyOnlyBody = recorder(() => response(202, { ok: true, taskId: 'task-empty-only' }))
+await startNoteTask('book-o2', 'c-o2', { request: emptyOnlyBody.request, only: [] })
+ok('an empty only adds no key, exactly the old whole-chapter body',
+  JSON.stringify(emptyOnlyBody.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-o2',
+    code: 'c-o2',
+    replace: true,
+  }), emptyOnlyBody.calls[0].body)
+const nonListOnly = recorder(() => response(202, { ok: true, taskId: 'task-non-list' }))
+await startNoteTask('book-o3', 'c-o3', { request: nonListOnly.request, only: 'a' })
+ok('a non-array only adds no key either',
+  JSON.stringify(nonListOnly.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-o3',
+    code: 'c-o3',
+    replace: true,
+  }), nonListOnly.calls[0].body)
+const onlySectionBody = recorder(() => response(202, { ok: true, taskId: 'task-only-section' }))
+await startNoteTask('book-o4', 'c-o4', { request: onlySectionBody.request, section: ' s-2.1 ', only: ['a'] })
+ok('a section fill keeps both the section scope and the address list',
+  onlySectionBody.calls[0].body.scope === 'section'
+  && onlySectionBody.calls[0].body.section === 's-2.1'
+  && JSON.stringify(onlySectionBody.calls[0].body.only) === '["a"]', onlySectionBody.calls[0].body)
 // The store keeps the section for 重试这一节 (it re-issues the same request), and
 // the POST it drives now also says scope:section — the record and the wire agree.
 const storeSection = recorder(() => response(202, { ok: true, taskId: 'task-store-sec' }))
@@ -868,6 +909,81 @@ ok('the panel closes and forgets the adapter job once the Host reports cancelled
   panelText.includes("noteTaskStatus(next) === 'cancelled'")
   && panelText.includes('forgetNoteTask(bookId, code)')
   && panelText.includes('close()'), true)
+
+/* ------------------------------------------ 13b-2. the coverage line -- */
+
+// 片 G: a finished run that left addresses unwritten says so in one secondary
+// line and offers one press that re-runs the same section for exactly those
+// addresses. A complete run adds no row at all.
+useDictionary(zh)
+const gapTask = {
+  id: 'task-gap',
+  state: 'done',
+  section: { id: 's-4.1', number: '4.1', title: '映射', page: 12, pageEnd: 14 },
+  coverage: { expected: 5, written: 2, missing: ['thm-cor-1', 'thm-cor-2', 'def-x', 'lem-y'] },
+}
+const coverageHtml = renderToStaticMarkup(createElement(NoteCoverageLine, { task: gapTask, onFill: () => {} }))
+ok('a run with a gap renders the coverage sentence and 补齐缺的',
+  coverageHtml.includes('本次应写 5 个地址，写了 2 个，缺 4 个：')
+  && coverageHtml.includes('thm-cor-1，thm-cor-2，def-x（还有 1 个）')
+  && coverageHtml.includes('data-note-coverage="4"')
+  && coverageHtml.includes('补齐缺的')
+  && coverageHtml.includes('type="button"')
+  && coverageHtml.includes('md-btn md-btn-small md-note-coverage-fill'), coverageHtml)
+ok('a complete run and a task with no coverage render nothing',
+  renderToStaticMarkup(createElement(NoteCoverageLine, {
+    task: { state: 'done', coverage: { expected: 2, written: 2, missing: [] } }, onFill: () => {},
+  })) === ''
+  && renderToStaticMarkup(createElement(NoteCoverageLine, {
+    task: { state: 'done' }, onFill: () => {},
+  })) === '')
+ok('the coverage reader drops blanks and duplicates, and the section is read from the task',
+  JSON.stringify(noteCoverageOf({ coverage: { expected: 2, written: 1, missing: [' a ', 'a', '', 3] } }))
+  === JSON.stringify({ expected: 2, written: 1, missing: ['a'] })
+  && noteTaskSection(gapTask) === 's-4.1'
+  && noteTaskSection({ section: ' s-9.9 ' }) === 's-9.9'
+  && noteTaskSection(null) === '',
+  [noteCoverageOf({ coverage: { expected: 2, written: 1, missing: [' a ', 'a', '', 3] } }),
+    noteTaskSection(gapTask), noteTaskSection({ section: ' s-9.9 ' })])
+
+// The press itself: the same section, only the missing addresses, through the
+// task store's start (so a notebook tab follows the new job).
+clearNoteTaskFlights()
+const fillTransport = recorder(() => response(202, { ok: true, taskId: 'task-fill' }))
+const fillId = await noteCoverageFill('book-cov', 'c-cov', gapTask, { request: fillTransport.request })
+ok('补齐缺的 re-runs the same section with exactly the missing addresses',
+  fillId === 'task-fill'
+  && fillTransport.calls.length === 1
+  && JSON.stringify(fillTransport.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-cov',
+    code: 'c-cov',
+    replace: true,
+    scope: 'section',
+    section: 's-4.1',
+    only: ['thm-cor-1', 'thm-cor-2', 'def-x', 'lem-y'],
+  })
+  && getNoteTask('book-cov', 'c-cov')?.section === 's-4.1', fillTransport.calls)
+const wholeGapTransport = recorder(() => response(202, { ok: true, taskId: 'task-fill-whole' }))
+const wholeGapId = await noteCoverageFill('book-cov2', 'c-cov2', {
+  state: 'done', coverage: { expected: 3, written: 2, missing: ['a'] },
+}, { request: wholeGapTransport.request })
+ok('a task with no section fills with only, keeping the whole-chapter body',
+  wholeGapId === 'task-fill-whole'
+  && JSON.stringify(wholeGapTransport.calls[0].body.only) === '["a"]'
+  && wholeGapTransport.calls[0].body.section === undefined
+  && wholeGapTransport.calls[0].body.scope === undefined, wholeGapTransport.calls)
+const noFillTransport = recorder(() => response(202, { ok: true, taskId: 'task-never' }))
+const noFillId = await noteCoverageFill('book-cov3', 'c-cov3', {
+  state: 'done', coverage: { expected: 1, written: 1, missing: [] },
+}, { request: noFillTransport.request })
+ok('a complete run sends no fill request', noFillId === '' && noFillTransport.calls.length === 0,
+  noFillTransport.calls)
+clearNoteTaskFlights()
+ok('the panel renders the line only on done and fills through the store',
+  panelText.includes("state === 'done' ? h(NoteCoverageLine, { task, onFill: fill, filling })")
+  && panelText.includes('noteCoverageFill(bookId, code, task)')
+  && panelText.includes("from './task-store.js'"), true)
 
 /* --------------------------------------------- 13c. the prefix/OCR gate -- */
 

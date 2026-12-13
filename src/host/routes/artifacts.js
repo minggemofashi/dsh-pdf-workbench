@@ -16,8 +16,10 @@ import { parseScaffold, readScaffold, scaffoldNameOf, SCAFFOLD_FORMAT, SCAFFOLD_
 import { revealInFileManager } from '../exports.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { renderMarkdownHtml } from '../html-render.js'
+import { isNoteAddress } from '../note-cards.js'
 import { PREFIX } from '../contracts.js'
 import { readProducts } from '../stores/products.js'
+import { readSource } from '../stores/source.js'
 import { traceAndRecord } from '../trace-products.js'
 import { bodyRecord } from './shared.js'
 
@@ -293,6 +295,83 @@ function sendHtmlDocument(response, body, theme = '') {
 }
 
 /**
+ * How many `^## ` headings one Markdown body has (片 F, 2026-12-14).
+ *
+ * This is the count the exercise address sidecar numbers its positions by, so a
+ * fallback pairing must use the very same rule: a line counts only when it
+ * starts with `##` plus whitespace at column 0, and a fenced block hides the
+ * lines inside it; `###` never counts. The renderer keeps its copy private
+ * (`html-render.js` `h2HeadingLines`), so this mirrors it — a different rule
+ * would hand one exercise's address to another exercise's section.
+ * @param {string} markdown - the product source.
+ * @returns {number} the heading count.
+ */
+function h2Count(markdown) {
+  let count = 0
+  let fence = ''
+  for (const line of String(markdown ?? '').split(/\r?\n/u)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)
+    if (marker !== null) {
+      if (fence === '') fence = marker[1][0]
+      else if (marker[1][0] === fence) fence = ''
+      continue
+    }
+    if (fence === '' && /^##\s/u.test(line)) count += 1
+  }
+  return count
+}
+
+/**
+ * The exercise addresses of one chapter source, in book order (片 F).
+ * Only `kind: 'exr'` rows the renderer could actually anchor are listed, so the
+ * count compared below is "addresses a page could use", not "rows in the file".
+ * @param {object | null} record - a `ChapterSource` record, or anything.
+ * @returns {string[]} the P4 addresses.
+ */
+function exerciseAddressesOf(record) {
+  if (record === null || typeof record !== 'object') return []
+  const theorems = Array.isArray(record.theorems) ? record.theorems : []
+  const addresses = []
+  for (const row of theorems) {
+    if (row === null || typeof row !== 'object') continue
+    if (row.kind !== 'exr') continue
+    if (!isNoteAddress(row.id)) continue
+    addresses.push(row.id)
+  }
+  return addresses
+}
+
+/**
+ * The addresses a product gets when it has no `<stem>.addresses.json` (片 F,
+ * 2026-12-14).
+ *
+ * A product published before the sidecar existed has no address map, so its
+ * `::: stmt` boxes carry no `data-pdfdesk-address` and the page draws none of the
+ * three 拆分题目 buttons. The chapter source still knows the exercises, so when
+ * the page has exactly as many `##` sections as the chapter has `exr` records,
+ * the i-th section is taken to be the i-th exercise and gets its address.
+ *
+ * The equality is a hard gate, deliberately: a page that groups three exercises
+ * into one section, or an OCR parse that repeats an exercise, would otherwise be
+ * paired off by position and every button would name the wrong question. No
+ * three buttons is the acceptable failure; a wrong address is not. A missing or
+ * unreadable source record also yields nothing, which is the pre-片-F page.
+ * @param {object} library - the active library.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {string} markdown - the product source the page is rendered from.
+ * @returns {Promise<Array<{ headingIndex: number, address: string }>>} the anchors, or [].
+ */
+async function chapterExerciseAnchors(library, book, code, markdown) {
+  // Read-only: the stored record, never a parse and never a write.
+  const record = await readSource(library, book, code).catch(() => null)
+  const addresses = exerciseAddressesOf(record)
+  if (addresses.length === 0) return []
+  if (h2Count(markdown) !== addresses.length) return []
+  return addresses.map((address, headingIndex) => ({ headingIndex, address }))
+}
+
+/**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
@@ -304,9 +383,11 @@ export function createArtifactRoutes(context) {
    * The source is the first of `sources` that exists (`.md` before `.markdown`),
    * so a product with either spelling opens the same way. The exercise address
    * sidecar is read only while rendering (never for the print page) and only
-   * when it still names this exact Markdown; anything else yields no anchors.
-   * The 拆解 sidecar is read the same way, and its identity comes back so the
-   * document sidecar can record what the page was actually rendered with.
+   * when it still names this exact Markdown; without one (or with one that
+   * parses to nothing) the chapter source's `exr` records stand in, but only
+   * when the page's `##` count matches theirs (片 F). The 拆解 sidecar is read
+   * the same way, and its identity comes back so the document sidecar can
+   * record what the page was actually rendered with.
    * @param {object} library - the active library.
    * @param {object} book - catalog book row.
    * @param {object} chapter - catalog chapter row.
@@ -324,11 +405,19 @@ export function createArtifactRoutes(context) {
         return { ok: false, reason: source.reason }
       }
       const identity = { size: source.size, mtimeMs: Math.round(source.mtime) }
-      const headingAnchors = await readHeadingAnchors(join(dir, addressesNameOf(markdownName)), {
+      const sidecarAnchors = await readHeadingAnchors(join(dir, addressesNameOf(markdownName)), {
         book: book.id,
         code: chapter.code,
         source: identity,
       })
+      // 片 F (2026-12-14): the sidecar is the only address map a product used to
+      // have. A product published without one still gets its 拆分题目 buttons
+      // from the chapter source's `exr` records — but only when the page's `##`
+      // sections and those records line up one-to-one; see
+      // `chapterExerciseAnchors`. A present sidecar always wins, byte for byte.
+      const headingAnchors = sidecarAnchors.length > 0
+        ? sidecarAnchors
+        : await chapterExerciseAnchors(library, book.id, chapter.code, source.text)
       // S4: the break-down sidecar names the same `##` positions, so it is read
       // against the same Markdown identity. Its stat is recorded even when the
       // parse yields nothing: a stale or damaged sidecar that stays put must

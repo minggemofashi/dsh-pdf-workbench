@@ -37,6 +37,7 @@ import {
   readNotebook,
   replaceBlock,
   restoreCard,
+  setQuizAnswer,
   upsertCard,
   writeNotebook,
 } from '../src/host/stores/notebook.js'
@@ -439,6 +440,106 @@ same('a check block is stored beside a walk block',
   addBlock(answers, 'thm-thm-2.1', { type: 'check', text: '判断：对' }, NOW + 4)
     .cards[0].blocks.map(block => block.type),
   ['guide-card', 'walk', 'check'])
+
+/* --------------------------------------- the reader's quiz (2026-12-14, 片 E) -- */
+// A `check` block's answers are additive: the reader's choices live on the
+// block as `quiz`, survive a reload, and are wiped when the answer is
+// regenerated (a new question must never show the old answers). A notebook
+// written before the field reads exactly as it did.
+const QUIZ_FENCE = '```pdfdesk-quiz\n{"questions":[{"type":"judge","stem":"…"}]}\n```'
+const quizBase = addBlock(upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-thm-2.1',
+  kind: 'theorem',
+  blocks: [{ id: 'blk-1', type: 'guide-card', text: '原文' }],
+}, NOW), 'thm-thm-2.1', { id: 'blk-2', type: 'check', text: QUIZ_FENCE }, NOW + 1)
+const answeredQuiz = setQuizAnswer(quizBase, 'thm-thm-2.1', 'blk-2', [0, 2], NOW + 2)
+same('setQuizAnswer writes the submitted answers on the check block',
+  answeredQuiz.cards[0].blocks[1].quiz, { answers: [0, 2], submitted: true, at: NOW + 2 })
+same('setQuizAnswer keeps the block id, place and text',
+  [
+    answeredQuiz.cards[0].blocks.length,
+    answeredQuiz.cards[0].blocks[1].id,
+    answeredQuiz.cards[0].blocks[1].type,
+    answeredQuiz.cards[0].blocks[1].text,
+  ],
+  [2, 'blk-2', 'check', QUIZ_FENCE])
+same('setQuizAnswer keeps the guide block untouched', answeredQuiz.cards[0].blocks[0], quizBase.cards[0].blocks[0])
+same('setQuizAnswer moves the update time to the submission',
+  answeredQuiz.updatedAt, NOW + 2)
+same('setQuizAnswer is pure, the input keeps no quiz', 'quiz' in quizBase.cards[0].blocks[1], false)
+same('setQuizAnswer takes a card id as its handle',
+  setQuizAnswer(quizBase, 'card-thm-thm-2.1', 'blk-2', [1], NOW + 3).cards[0].blocks[1].quiz.answers, [1])
+same('a re-answer replaces the stored entries',
+  setQuizAnswer(answeredQuiz, 'thm-thm-2.1', 'blk-2', [3], NOW + 4).cards[0].blocks[1].quiz,
+  { answers: [3], submitted: true, at: NOW + 4 })
+
+same('setQuizAnswer refuses an unknown card', setQuizAnswer(quizBase, 'card-nope', 'blk-2', [0], NOW) === quizBase, true)
+same('setQuizAnswer refuses an unknown address', setQuizAnswer(quizBase, 'thm-def-9.9', 'blk-2', [0], NOW) === quizBase, true)
+same('setQuizAnswer refuses an unknown block', setQuizAnswer(quizBase, 'thm-thm-2.1', 'blk-9', [0], NOW) === quizBase, true)
+same('setQuizAnswer refuses an unusable block id', setQuizAnswer(quizBase, 'thm-thm-2.1', 'evil', [0], NOW) === quizBase, true)
+same('setQuizAnswer refuses a non-check block',
+  setQuizAnswer(quizBase, 'thm-thm-2.1', 'blk-1', [0], NOW) === quizBase, true)
+for (const [name, answers] of [
+  ['a non-array', '2'],
+  ['an empty list', []],
+  ['too many choices', Array.from({ length: 21 }, () => 0)],
+  ['an out-of-range choice', [0, 10]],
+  ['a negative choice', [-1]],
+  ['a fractional choice', [1.5]],
+  ['a stringified choice', ['2']],
+]) {
+  same(`setQuizAnswer refuses ${name}`, setQuizAnswer(quizBase, 'thm-thm-2.1', 'blk-2', answers, NOW) === quizBase, true)
+}
+
+// The roundtrip is the only proof the answers survive a restart.
+const quizLibrary = join(root, '答题库')
+await writeNotebook(quizLibrary, BOOK, CODE, answeredQuiz)
+const quizBack = await readNotebook(quizLibrary, BOOK, CODE)
+same('a stored quiz survives a roundtrip', quizBack.cards[0].blocks[1].quiz,
+  { answers: [0, 2], submitted: true, at: NOW + 2 })
+same('a quiz roundtrip keeps format 1', quizBack.format, NOTEBOOK_FORMAT)
+
+const quizDoc = {
+  format: 1,
+  version: 1,
+  book: BOOK,
+  code: CODE,
+  updatedAt: 5,
+  cards: [{
+    address: 'thm-thm-2.1',
+    kind: 'theorem',
+    blocks: [
+      { id: 'blk-1', type: 'check', text: '题一', quiz: { answers: [1, 0], submitted: true, at: 5 } },
+      { id: 'blk-2', type: 'check', text: '题二', quiz: { answers: [10], submitted: true, at: 5 } },
+      { id: 'blk-3', type: 'walk', text: '证明', quiz: { answers: [1], submitted: true, at: 5 } },
+      { id: 'blk-4', type: 'check', text: '旧题' },
+    ],
+  }],
+}
+const quizClean = normalizeNotebook(quizDoc, BOOK, CODE)
+same('normalize keeps a valid quiz on a check block',
+  quizClean.cards[0].blocks[0].quiz, { answers: [1, 0], submitted: true, at: 5 })
+same('normalize drops an out-of-range quiz and keeps the block',
+  ['quiz' in quizClean.cards[0].blocks[1], quizClean.cards[0].blocks[1].text], [false, '题二'])
+same('normalize drops a quiz on a non-check block',
+  ['quiz' in quizClean.cards[0].blocks[2], quizClean.cards[0].blocks[2].text], [false, '证明'])
+same('an older check block stays without a quiz', 'quiz' in quizClean.cards[0].blocks[3], false)
+same('normalize is idempotent for a quiz block',
+  normalizeNotebook(JSON.parse(JSON.stringify(quizClean)), BOOK, CODE), quizClean)
+
+// A regenerated answer is a fresh question: the old answers must not prefill it.
+const regeneratedCheck = replaceBlock(answeredQuiz, 'thm-thm-2.1', 'blk-2', {
+  type: 'check', text: '```pdfdesk-quiz\n{"questions":[{"type":"choice"}]}\n```',
+}, NOW + 5)
+same('replaceBlock clears the old quiz when the answer is regenerated',
+  ['quiz' in regeneratedCheck.cards[0].blocks[1], regeneratedCheck.cards[0].blocks[1].text],
+  [false, '```pdfdesk-quiz\n{"questions":[{"type":"choice"}]}\n```'])
+same('a merge by id through upsertCard clears the old quiz too',
+  'quiz' in upsertCard(answeredQuiz, {
+    address: 'thm-thm-2.1',
+    blocks: [{ id: 'blk-2', type: 'check', text: '新题' }],
+  }, NOW + 6).cards[0].blocks[1],
+  false)
 
 /* ----------------------------------------------------- prune and the views -- */
 const base = duplicated

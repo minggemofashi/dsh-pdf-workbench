@@ -12,7 +12,7 @@ import { queueChatAct } from '../../features/chat/act-queue.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
-import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
+import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
 import { HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
@@ -357,6 +357,14 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           return true
         }
         const address = typeof payload.address === 'string' ? payload.address : ''
+        // 2026-12-14 (片 E): a quiz submission has its own message
+        // (`pdfdesk:quiz`) and is written by `submitQuizAnswer` above; an act
+        // that still names it has nothing to open here, so it stops instead of
+        // falling through to the exercise branch below.
+        if (action === 'quiz-answer') {
+          warn('quiz-answer is its own message, nothing to open')
+          return true
+        }
         // The live record, not the render's copy: a click may arrive between a
         // layout change and the repaint that would have shown it.
         const live = chapterLayout(getWorkspace(), key)
@@ -605,6 +613,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             if (typeof showNotice === 'function') {
               showNotice(format(answer === 'walk' ? 'answerWalkRunning' : 'answerCheckRunning'))
             }
+            // 2026-12-14 (片 E): the answer task exists from here on, and the
+            // Host draws its 「正在生成」 placeholder once it knows that. Re-read
+            // the page *now*, not only when the poll settles, so the placeholder
+            // appears the moment the task is accepted and the wait has a face;
+            // the settle path below re-reads again, which is what swaps the
+            // placeholder for the written answer.
+            refresh()
             const taskId = payload !== null && payload !== undefined && typeof payload.taskId === 'string'
               ? payload.taskId
               : ''
@@ -654,6 +669,61 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         return true
       }, [artifacts, loadArtifacts, showNotice])
 
+      /**
+       * 2026-12-14 (片 E): 读者作答 on a quiz block. The note page sends the
+       * answers in their own message (`pdfdesk:quiz`), not as an act, because a
+       * sheet of numbers does not fit the act's one-text shape; the block id and
+       * the address of the card it sits on are what the notebook route's
+       * `answer-quiz` verb writes onto that block (`quiz.answers`), never a chat
+       * turn. Both outcomes re-read the note page: a written answer is what the
+       * block should now show, and a refusal must put the pressed controls back.
+       * The frame supplies the chapter — the address is chapter-local, so the
+       * message never carries a book or a code.
+       * @param {{ kind: string, bookId: string, code: string }} frame - the frame that sent the sheet.
+       * @param {{ block: string, answers: number[], address: string }} quiz - the read sheet.
+       * @returns {void}
+       */
+      const submitQuizAnswer = useCallback((frame, quiz) => {
+        const warn = detail => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:quiz] ${detail}`)
+          }
+        }
+        if (frame === null || frame === undefined || typeof frame !== 'object') return
+        const quizBook = typeof frame.bookId === 'string' ? frame.bookId : ''
+        const quizCode = typeof frame.code === 'string' ? frame.code : ''
+        if (quizBook === '' || quizCode === '') return
+        const address = quiz !== null && quiz !== undefined && typeof quiz.address === 'string'
+          ? quiz.address
+          : ''
+        // The message names the block; the card address travels beside it
+        // because the route needs both. Guessing the card from the block would
+        // put the answer on whichever card happened to be read first.
+        if (address === '') {
+          warn('no address')
+          return
+        }
+        const reread = () => {
+          forgetNoteHtml(quizBook, quizCode)
+          setNotePageRevision(value => value + 1)
+        }
+        void request('POST', 'notebook', {
+          action: 'answer-quiz',
+          book: quizBook,
+          code: quizCode,
+          address,
+          blockId: quiz.block,
+          answers: quiz.answers,
+        }).then(() => {
+          reread()
+        }).catch(reason => {
+          const text = errorText(reason)
+          if (typeof showNotice === 'function') showNotice(text)
+          warn(text)
+          reread()
+        })
+      }, [showNotice])
+
       // The single column has no SplitPane to forward a page's act, so the
       // page hears its registered note frame itself. A chat act from a `note`
       // frame is taken here; an `html` frame belongs to a split pane, which tags
@@ -662,9 +732,18 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       // bridge registry, so a message from an unregistered frame is ignored.
       // N2b/N3 (2026-12-13): the pane's own actions are routed here for
       // both frame kinds — they are not chat turns, whatever page sent them.
+      // 片 E (2026-12-14): a quiz submission is read before the act, in its own
+      // message, and written to the notebook instead of the chat.
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         const onMessage = event => {
+          const quiz = readQuizMessage(event)
+          if (quiz !== null) {
+            const quizFrame = bridgeFrameOfSource(event.source)
+            if (quizFrame === null) return
+            submitQuizAnswer(quizFrame, quiz)
+            return
+          }
           const act = readActMessage(event)
           if (act === null) return
           const frame = bridgeFrameOfSource(event.source)
@@ -676,7 +755,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [dispatchHtmlAction, dispatchPaneAct])
+      }, [dispatchHtmlAction, dispatchPaneAct, submitQuizAnswer])
 
       /**
        * The `视图` pick. The split picture's halves are placement targets: the

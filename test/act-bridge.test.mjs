@@ -24,6 +24,12 @@
  * actions (`walk` / `check`), and `answer-again` joins them with an optional
  * `answer` (`walk` / `check`) naming the family it rewrites.
  *
+ * 2026-12-14 (片 E): a quiz block's 提交 is its own message
+ * (`BRIDGE_QUIZ_TYPE`), read by `readQuizMessage` under the same registered-
+ * frame gate: a `blk-…` block, 1–20 whole answers 0–9, and the optional P4
+ * address of the card the block sits on. `quiz-answer` names the action family
+ * in the pane list, never the chat list.
+ *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/act-bridge
  */
@@ -32,10 +38,12 @@ import {
   BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ACT_TEXT_MAX,
   BRIDGE_ACT_TYPE,
+  BRIDGE_QUIZ_TYPE,
   bridgeFrameOfSource,
   exerciseTabOf,
   isBridgePaneAct,
   readActMessage,
+  readQuizMessage,
   registerAddressFrame,
   resetAddressFrames,
 } from '../src/client/features/workspace/address-bridge.js'
@@ -76,7 +84,7 @@ ok('the chat whitelist holds the three 拆解 modes, both legacy values and the 
 ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
     'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
-    'walk', 'check', 'answer-again', 're-ocr',
+    'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
@@ -296,6 +304,64 @@ ok('an unknown stem, an empty link or no listing is null',
 ok('the folded product name is what the search compares, not the raw file',
   JSON.stringify(exerciseTabOf([{ name: 'a.html', kind: 'html' }], 'a')) === JSON.stringify({ kind: 'html', name: 'a.html' })
   && exerciseTabOf([{ name: 'a.html', kind: 'html' }], 'a.html') === null)
+
+/* ------------------------------------- 片 E: the quiz answer sheet (12-14) -- */
+// A quiz block's 提交 is not an act: the page sends one `pdfdesk:quiz` message
+// carrying the block, the chosen option per question and the address of the
+// card the block sits on. The pane writes it onto the block; nothing is asked
+// of the model, so it never becomes a chat turn.
+ok('the quiz type is the fixed Host string', BRIDGE_QUIZ_TYPE === 'pdfdesk:quiz', BRIDGE_QUIZ_TYPE)
+const quizFrame = fakeFrame()
+registerAddressFrame(quizFrame, { kind: 'note', bookId: 'book', code: 'c07' })
+const quizEvent = data => actEvent(quizFrame, { type: BRIDGE_QUIZ_TYPE, ...data })
+const sheet = readQuizMessage(quizEvent({ block: 'blk-quiz-1', answers: [2, 0], address: 'thm-1.1' }), quizFrame)
+ok('a valid quiz sheet yields exactly block/answers/address',
+  sheet !== null && sheet.block === 'blk-quiz-1'
+  && JSON.stringify(sheet.answers) === JSON.stringify([2, 0])
+  && sheet.address === 'thm-1.1'
+  && JSON.stringify(Object.keys(sheet)) === '["block","answers","address"]', sheet)
+ok('the sheet carries a copy of the answers, not the message array',
+  (() => {
+    const raw = [1, 3]
+    const out = readQuizMessage(quizEvent({ block: 'blk-quiz-1', answers: raw, address: 'thm-1.1' }), quizFrame)
+    return out !== null && out.answers !== raw && JSON.stringify(out.answers) === JSON.stringify(raw)
+  })())
+ok('the card address is optional: a block outside an addressed card still submits',
+  readQuizMessage(quizEvent({ block: 'blk-quiz-1', answers: [0] }), quizFrame)?.address === ''
+  && readQuizMessage(quizEvent({ block: 'blk-quiz-1', answers: [0], address: 'bad address' }), quizFrame)?.address === ''
+  && readQuizMessage(quizEvent({ block: 'blk-quiz-1', answers: [0], address: 7 }), quizFrame)?.address === '')
+ok('a malformed block id refuses the whole sheet',
+  ['blk-', 'block-1', 'blk_1', `blk-${'a'.repeat(41)}`, 'blk-1 2', ''].every(block => {
+    return readQuizMessage(quizEvent({ block, answers: [0], address: 'thm-1.1' }), quizFrame) === null
+  })
+  && readQuizMessage(quizEvent({ answers: [0], address: 'thm-1.1' }), quizFrame) === null
+  && readQuizMessage(quizEvent({ block: 7, answers: [0], address: 'thm-1.1' }), quizFrame) === null)
+ok('a bad answer sheet refuses the whole sheet',
+  [[], [10], [0, 10], [-1], [1.5], ['2'], [null], Array.from({ length: 21 }, () => 0), '20', null]
+    .every(answers => readQuizMessage(quizEvent({ block: 'blk-1', answers, address: 'thm-1.1' }), quizFrame) === null)
+  && readQuizMessage(quizEvent({ block: 'blk-1', address: 'thm-1.1' }), quizFrame) === null)
+ok('the sheet accepts the whole 0–9 range and the 20-answer ceiling',
+  readQuizMessage(quizEvent({ block: 'blk-1', answers: [0, 9], address: 'thm-1.1' }), quizFrame) !== null
+  && readQuizMessage(quizEvent({ block: 'blk-1', answers: Array.from({ length: 20 }, () => 3), address: 'thm-1.1' }), quizFrame) !== null)
+ok('another type, a null event or a null window is refused',
+  readQuizMessage(actEvent(quizFrame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.1', text: 'x' }), quizFrame) === null
+  && readQuizMessage(null, quizFrame) === null
+  && readQuizMessage(actEvent(quizFrame, null), quizFrame) === null
+  && readQuizMessage(quizEvent({ block: 'blk-1', answers: [0] }), null) === null)
+ok('a quiz sheet from a source that is not the frame is refused',
+  readQuizMessage(actEvent(fakeFrame(), {
+    type: BRIDGE_QUIZ_TYPE, block: 'blk-1', answers: [0], address: 'thm-1.1',
+  }), quizFrame) === null)
+ok('a registered frame is accepted when no window is handed in, an unregistered one is not',
+  readQuizMessage(quizEvent({ block: 'blk-1', answers: [0], address: 'thm-1.1' }))?.block === 'blk-1'
+  && readQuizMessage(actEvent(fakeFrame(), {
+    type: BRIDGE_QUIZ_TYPE, block: 'blk-1', answers: [0], address: 'thm-1.1',
+  })) === null)
+ok('quiz-answer is a pane action, never a chat turn',
+  BRIDGE_ACT_PANE_ACTIONS.includes('quiz-answer') === true
+  && BRIDGE_ACT_ACTIONS.includes('quiz-answer') === false
+  && isBridgePaneAct('quiz-answer') === true)
+resetAddressFrames()
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

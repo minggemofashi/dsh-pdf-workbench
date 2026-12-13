@@ -22,8 +22,8 @@ import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
-  answerTaskPrompt, cancelNoteTask, noteTaskFromLog, noteTaskPrompt, noteUsagePrompt, noteUsageSummary, resetNoteTasks,
-  scanSectionBlock, sectionPageText,
+  answerTaskPrompt, cancelNoteTask, noteTaskFromLog, noteTaskPrompt, noteUsageFacts, noteUsagePrompt, noteUsageSummary,
+  resetNoteTasks, resetUsageSummaryBreaker, scanSectionBlock, sectionPageText, startNoteTask, summaryTextOf,
 } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
@@ -138,12 +138,89 @@ const ANSWER_TEXT = [
   '习题 1.2 证明空集包含于任意集合。',
 ].join('\n')
 
+/**
+ * 片 G: the text behind the coverage fixture. The address set itself is written
+ * by hand below (`coverageSource`) because the parser's id allocation is not
+ * what this case is about; this text is what the branch and the prompt read.
+ */
+const COVERAGE_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 集合',
+  '',
+  '这一节从集合的基本运算讲起，下面的定理直接引用本节的原文。',
+  '',
+  '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。',
+  '',
+  '定义 1.2 幂集是全部子集组成的集合。',
+  '',
+  '推论 1.3 空集是唯一的。',
+  '',
+  '习题 1.1 证明空集包含于任意集合。',
+].join('\n')
+
+/**
+ * The 4 addresses the coverage fixture's answer leaves out. Kept in index order:
+ * the missing list must be in that order, not in the answer's order.
+ */
+const COVERAGE_MISSING = ['thm-thm-1.3', 'thm-thm-1.7', 'thm-thm-1.11', 'thm-thm-1.15']
+
+/**
+ * One section with 24 addressed entries: the section card plus 15 定理 and 8
+ * 习题 (`exr`). The note task never writes 习题, so 16 addresses are expected.
+ * @param {string} code - chapter code.
+ * @returns {object} a `format: 1` source record.
+ */
+function coverageSource(code) {
+  const theorems = []
+  for (let n = 1; n <= 15; n += 1) {
+    theorems.push({
+      id: `thm-thm-1.${n}`,
+      kind: 'thm',
+      number: `1.${n}`,
+      title: `定理 1.${n}`,
+      page: 1,
+      pageEnd: 1,
+      statement: `定理 1.${n} 的原文。`,
+      proofId: '',
+    })
+  }
+  for (let n = 1; n <= 8; n += 1) {
+    theorems.push({
+      id: `thm-exr-1.${n}`,
+      kind: 'exr',
+      number: `1.${n}`,
+      title: `习题 1.${n}`,
+      page: 1,
+      pageEnd: 1,
+      statement: `习题 1.${n} 的原文。`,
+      proofId: '',
+    })
+  }
+  return {
+    format: 1,
+    version: 1,
+    parserVersion: PARSER_VERSION,
+    book: 'book1',
+    code,
+    provider: 'text',
+    pdf: null,
+    quality: { chars: COVERAGE_TEXT.length, pageCount: 1, provider: 'text', labelLoss: false, warnings: [] },
+    sections: [{ id: 's-1.1', number: '1.1', title: '集合', page: 1, order: 0 }],
+    theorems,
+    proofs: [],
+    figures: [],
+    tables: [],
+    updatedAt: Date.now(),
+  }
+}
+
 const CARD_OUTPUT = [
   '{"address":"s-1.1","blocks":[{"type":"guide-card","fields":{"condition":"A 是集合","conclusion":"A 包含于自身","trigger":"看到自反","example":"A={1}"}},{"type":"guide-gap","text":"取任意 x∈A，则 x∈A，所以 A⊆A。"}]}',
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -192,6 +269,10 @@ const chapterTexts = {
   c18: GOOD_TEXT,
   // c19: the answer task (片 B) — a theorem card plus an exercise address.
   c19: ANSWER_TEXT,
+  // c20/c21: the coverage + `only` fixtures (片 G); their exact address set is
+  // written by `coverageSource`, the text only has to be a usable chapter.
+  c20: COVERAGE_TEXT,
+  c21: COVERAGE_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -579,6 +660,35 @@ async function startTask(harness, book, code, extra = {}) {
 }
 
 /**
+ * Call `startNoteTask` directly, the way the route would after it forwards the
+ * body. 片 G's `only` reaches the module this way (the route's own forwarding
+ * is the other writer's case), so the unit contract stays testable here.
+ * @param {object} harness - the harness whose services/config the start uses.
+ * @param {string} code - chapter code.
+ * @param {object} [extra] - `scope`/`section`/`only` and other start fields.
+ * @returns {Promise<object>} the start result.
+ */
+async function startGenerate(harness, code, extra = {}) {
+  const chapter = chapters.find(item => item.code === code)
+  return startNoteTask({
+    kind: 'generate',
+    library,
+    book: 'book1',
+    code,
+    chapter,
+    bookTitle: '一本书',
+    chapterTitle: chapter === undefined ? code : chapter.title,
+    choice: null,
+    replace: false,
+    chapterPdf: harness.context.chapterPdf,
+    pending: harness.context.pending,
+    services: harness.services,
+    config: harness.context.config,
+    ...extra,
+  })
+}
+
+/**
  * GET one task's status.
  * @param {object} harness - the harness.
  * @param {string} taskId - the id.
@@ -845,8 +955,13 @@ ok('the accepted batch is written to the chapter notebook',
     })
   ok('the log file lives under config.dataDir/note-tasks',
     (await stat(join(dataDir, 'note-tasks', `${started.json.taskId}.json`))).isFile())
-  ok('the log carries the model\'s usage summary (additive field)',
-    typeof log.summary === 'string' && log.summary === harness.state.summaryOutput, log.summary)
+  // 片 E: the log line is the deterministic sentence first, then the model's
+  // paragraph — the paragraph is additive, never the whole summary.
+  const summaryLines = typeof log.summary === 'string' ? log.summary.split('\n') : []
+  ok('the log carries the deterministic sentence followed by the model\'s paragraph',
+    summaryLines.length === 2
+    && /^(?:没有写入卡片|本次写入 \d+ 张卡（解析 \d+ \/ 接受 \d+）)；用时 \d+ 秒。$/u.test(summaryLines[0])
+    && summaryLines[1] === harness.state.summaryOutput, log.summary)
   ok('the summary prompt feeds metadata and structure counts, not the chapter or the generation prompt',
     typeof harness.state.summaryPrompt === 'string'
     && harness.state.summaryPrompt.includes('"product"')
@@ -1039,13 +1154,15 @@ ok('a rerun fills missing classes without duplicating the first block',
 {
   // The short summary turn is additive: a model failure there must leave the
   // generation done and the notebook written, and only add the warning.
+  resetUsageSummaryBreaker()
   const harness = makeHarness({ output: CARD_OUTPUT, summaryFails: true })
   const started = await startTask(harness, 'book1', 'c01')
   const task = await waitTask(harness, started.json.taskId, 'done')
   const log = await waitTaskLog(harness, started.json.taskId)
-  ok('a failed usage summary leaves the generation done and writes no summary',
+  ok('a failed usage summary leaves the generation done and keeps the deterministic sentence',
     task.state === 'done' && log !== null && typeof log === 'object'
-    && !Object.hasOwn(log, 'summary'), { state: task.state, log })
+    && typeof log.summary === 'string' && log.summary !== ''
+    && !log.summary.includes(harness.state.summaryOutput), { state: task.state, summary: log?.summary })
   ok('a failed usage summary is recorded as a warning beside the log',
     log !== null && log.summaryError !== undefined && log.summaryError.code === 'summary-failed',
     log?.summaryError)
@@ -1063,7 +1180,8 @@ ok('a rerun fills missing classes without duplicating the first block',
   await waitTask(harness, started.json.taskId, 'done')
   const log = await waitTaskLog(harness, started.json.taskId)
   ok('a summary turn that appears 50 ms after followup is still read',
-    log !== null && log.summary === harness.state.summaryOutput, log?.summary)
+    log !== null && typeof log.summary === 'string'
+    && log.summary.endsWith(`\n${harness.state.summaryOutput}`), log?.summary)
   ok('a late-starting summary is not recorded as empty or a timeout',
     !Object.hasOwn(log, 'summaryError'), log?.summaryError)
   ok('the summary session is disposed only after its turn reached the log',
@@ -1117,6 +1235,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     clock += 10_000
     return clock
   }
+  resetUsageSummaryBreaker()
   let usage = null
   try {
     usage = await noteUsageSummary(task, { output: '', parsed: null, accepted: 0, written: 0, archived: true })
@@ -1124,7 +1243,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     Date.now = realNow
   }
   ok('a summary turn that never appears times out as summary-timeout',
-    usage !== null && usage.summary === '' && usage.warning !== null
+    usage !== null && usage.summary.startsWith('没有写入卡片；') && usage.warning !== null
     && usage.warning.code === 'summary-timeout', usage)
   ok('a timed-out summary cancels its queued turn and still disposes the session',
     calls.created === 1 && calls.cancelled === 1 && calls.disposed === 1 && calls.reads >= 1, calls)
@@ -1139,6 +1258,7 @@ ok('a rerun fills missing classes without duplicating the first block',
   // retry has to absorb that transient miss. A second failure is a real log
   // problem and gets its own `summary-unreadable` code, which the reader shows
   // as 「使用总结失败」 instead of 「生成失败」.
+  resetUsageSummaryBreaker()
   const turnStart = sessionId => ({
     sessionId,
     events: [{ type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } }],
@@ -1192,11 +1312,14 @@ ok('a rerun fills missing classes without duplicating the first block',
     return completeLog(sessionId)
   }, transientSeen), facts)
   ok('a summary log that throws once is re-read and still yields the summary',
-    retried.summary === '本次用了题框和公式。' && retried.warning === null,
+    retried.summary.endsWith('\n本次用了题框和公式。') && retried.warning === null,
     { retried, reads: transient.reads })
   ok('the transient read is retried exactly once',
     transient.reads === 3 && transientSeen.archived === 1 && transientSeen.disposed === 1, transient)
 
+  // The broken log below is the second failure in a row; the breaker must not
+  // take the summary-unreadable case away from this assertion.
+  resetUsageSummaryBreaker()
   const broken = { reads: 0 }
   const brokenSeen = { archived: 0, disposed: 0 }
   const stuck = usageTask(async sessionId => {
@@ -1206,12 +1329,141 @@ ok('a rerun fills missing classes without duplicating the first block',
   }, brokenSeen)
   const unreadable = await noteUsageSummary(stuck, facts)
   ok('a log that stays unreadable is summary-unreadable, not summary-failed',
-    unreadable.summary === '' && unreadable.warning !== null
+    unreadable.summary.startsWith('没有写入卡片；') && unreadable.warning !== null
     && unreadable.warning.code === 'summary-unreadable'
     && unreadable.warning.message.startsWith('读不到使用总结会话日志：'), unreadable)
   ok('an unreadable summary log leaves the task state alone and still releases the session',
     stuck.state === 'done' && brokenSeen.archived === 1 && brokenSeen.disposed === 1,
     { state: stuck.state, seen: brokenSeen })
+  resetUsageSummaryBreaker()
+}
+
+/* --------------------- usage summary: deterministic text + breaker -- */
+{
+  // 片 E (方案 C): the log line never depends on the short turn. The counts are
+  // written by the Host, the model's paragraph is appended after them, and two
+  // failed turns in a row stop asking for 30 minutes (process memory only).
+  const facts = {
+    product: { parsedCards: 42, acceptedCards: 42, blocksWritten: 42 },
+    unmatchedAddresses: [{ address: 's-9.1' }, { address: 's-9.2' }, { address: 's-9.3' }],
+    elapsedSeconds: 54,
+    warnings: 2,
+  }
+  ok('the deterministic summary reads the run\'s own counts, addresses, seconds and warnings',
+    summaryTextOf(facts)
+      === '本次写入 42 张卡（解析 42 / 接受 42）；3 条地址没对上（s-9.1、s-9.2、s-9.3）；用时 54 秒；2 个警告。',
+    summaryTextOf(facts))
+  const noCards = { product: { parsedCards: 0, acceptedCards: 0, blocksWritten: 0 }, elapsedSeconds: 3 }
+  // Accepted cards that never reached the notebook are still "nothing written".
+  const nothingLanded = { product: { parsedCards: 2, acceptedCards: 2, blocksWritten: 0 }, elapsedSeconds: 3 }
+  ok('a run that wrote no card says 没有写入卡片 instead of 0 张卡',
+    summaryTextOf(noCards) === '没有写入卡片；用时 3 秒。'
+    && summaryTextOf(nothingLanded) === '没有写入卡片；用时 3 秒。',
+    { nothing: summaryTextOf(noCards), landed: summaryTextOf(nothingLanded) })
+  const five = {
+    product: { parsedCards: 5, acceptedCards: 5, blocksWritten: 5 },
+    unmatchedAddresses: ['s-1', 's-2', 's-3', 's-4', 's-5'].map(address => ({ address })),
+  }
+  ok('more than three unmatched addresses name only the first three',
+    summaryTextOf(five).includes('5 条地址没对上（s-1、s-2、s-3）')
+    && !summaryTextOf(five).includes('s-4'), summaryTextOf(five))
+  ok('the deterministic summary never throws on a facts record with nothing in it',
+    summaryTextOf(null) === '没有写入卡片；用时 0 秒。'
+    && summaryTextOf({ product: null }) === '没有写入卡片；用时 0 秒。',
+    { nil: summaryTextOf(null), emptyProduct: summaryTextOf({ product: null }) })
+
+  // `noteUsageFacts` is where the warning count comes from; without it the
+  // sentence silently loses its last clause.
+  const countedTask = {
+    kind: 'generate',
+    state: 'done',
+    cards: [],
+    warnings: [{ code: 'unmatched', address: 's-9.1' }, { code: 'truncated' }],
+    source: null,
+    usage: null,
+    model: {},
+    prefix: {},
+    startedAt: 1000,
+    endedAt: 3000,
+  }
+  const countedFacts = noteUsageFacts(countedTask, {
+    output: '', parsed: null, accepted: 0, written: 0, archived: false,
+  })
+  ok('noteUsageFacts carries the warning count the sentence uses',
+    countedFacts.warnings === 2 && summaryTextOf(countedFacts).endsWith('用时 2 秒；2 个警告。'),
+    { warnings: countedFacts.warnings, text: summaryTextOf(countedFacts) })
+
+  const MODEL_TEXT = '本次用了题框和公式。'
+  const seen = { created: 0 }
+  /**
+   * One finished generation whose summary turn either fails at `create` or
+   * answers `MODEL_TEXT`; every call is counted so a cooling breaker is visible.
+   * @param {boolean} fail - whether the summary session creation throws.
+   * @returns {object} the task.
+   */
+  const breakerTask = fail => ({
+    kind: 'generate',
+    state: 'done',
+    prompt: '一段生成提示词',
+    config: { dataDir },
+    model: { provider: 'fake', model: 'fake-model' },
+    services: {
+      agents: {
+        async create() {
+          seen.created += 1
+          if (fail) throw new Error('summary model down')
+          return {
+            agent: { followup() {}, whenIdle: async () => {}, cancel() {} },
+            async dispose() {},
+          }
+        },
+      },
+      query: {
+        async readSession(sessionId) {
+          return {
+            sessionId,
+            events: [
+              { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } },
+              {
+                type: 'assistant/message',
+                seq: 2,
+                time: 2,
+                data: { message: { content: [{ type: 'text', text: MODEL_TEXT }] } },
+              },
+              { type: 'turn/end', seq: 3, time: 3, data: { reason: { kind: 'completed' } } },
+            ],
+          }
+        },
+      },
+      workspace: { async archiveSession() {} },
+    },
+  })
+  const expectedText = summaryTextOf(noteUsageFacts(breakerTask(false), facts))
+
+  resetUsageSummaryBreaker()
+  const failedOnce = await noteUsageSummary(breakerTask(true), facts)
+  const failedTwice = await noteUsageSummary(breakerTask(true), facts)
+  ok('the first two summary failures in a row still ask the model',
+    failedOnce.warning?.code === 'summary-failed' && failedTwice.warning?.code === 'summary-failed'
+    && seen.created === 2, { failedOnce, failedTwice, seen })
+  const cooling = await noteUsageSummary(breakerTask(false), facts)
+  ok('the third attempt inside the cooldown starts no model session',
+    cooling.warning !== null && cooling.warning.code === 'summary-cooling'
+    && cooling.warning.message === '使用总结连续失败，暂停 30 分钟'
+    && seen.created === 2, { cooling, seen })
+  ok('a cooling summary still carries the deterministic sentence',
+    cooling.summary === expectedText, cooling.summary)
+
+  resetUsageSummaryBreaker()
+  const askedAgain = await noteUsageSummary(breakerTask(true), facts)
+  const recovered = await noteUsageSummary(breakerTask(false), facts)
+  ok('a successful summary is the deterministic sentence plus the model paragraph',
+    recovered.warning === null && recovered.summary === `${expectedText}\n${MODEL_TEXT}`
+    && askedAgain.warning?.code === 'summary-failed' && seen.created === 4, { recovered, seen })
+  const thirdFail = await noteUsageSummary(breakerTask(true), facts)
+  ok('a success clears the streak, so the next failure still asks the model',
+    thirdFail.warning?.code === 'summary-failed' && seen.created === 5, { thirdFail, seen })
+  resetUsageSummaryBreaker()
 }
 
 /* ------------------------------------------------- per-section scope -- */
@@ -1972,7 +2224,7 @@ ok('a rerun fills missing classes without duplicating the first block',
     && task.progress.lines === 2 && task.progress.cards === 2, task.progress)
   ok('progress adds no other field to the public task',
     Object.keys(task).sort().join(',')
-      === 'book,cards,code,endedAt,id,kind,progress,startedAt,state,usage'.split(',').sort().join(','),
+      === 'book,cards,code,coverage,endedAt,id,kind,progress,startedAt,state,usage'.split(',').sort().join(','),
     Object.keys(task).sort())
   ok('progress never leaks the raw prompt or output',
     task.prompt === undefined && task.output === undefined && task.source === undefined, Object.keys(task))
@@ -2183,20 +2435,37 @@ ok('a rerun fills missing classes without duplicating the first block',
 {
   const entry = { label: '定理 1.1', kind: 'theorem', statement: '对任意集合 A，都有 A 包含于 A 自身。' }
   const walk = answerTaskPrompt({ action: 'walk', entry, example: '取 $A=\\{1\\}$', bookTitle: '一本书', chapterTitle: '1' })
-  ok('the walk prompt asks for one chain, self-sufficient sentences and a worked example',
+  ok('the walk prompt asks for 3–6 short paragraphs, not one continuous block',
+    walk.prompt.includes('短段') && walk.prompt.includes('3–6')
+    && walk.prompt.includes('段与段之间空一行')
+    && !walk.prompt.includes('只写一段连续的文字'), walk.prompt.slice(0, 900))
+  ok('the walk prompt forbids subheadings, 「第一步：」 labels and lists',
+    walk.prompt.includes('不要小标题') && walk.prompt.includes('不要用「第一步」')
+    && walk.prompt.includes('不要列表'), walk.prompt.slice(0, 900))
+  ok('the walk prompt keeps one chain, self-sufficient sentences and the worked numbers',
     walk.prompt.includes('一条链') && walk.prompt.includes('每句自足') && walk.prompt.includes('算到底')
-    && walk.prompt.includes('回到一般情形'), walk.prompt.slice(0, 900))
+    && walk.prompt.includes('回到一般情形') && walk.prompt.includes('公式独立成行')
+    && walk.prompt.includes('$$…$$'), walk.prompt.slice(0, 900))
   ok('the walk prompt carries the 条目, the 原文 and the card example',
     walk.prompt.includes('定理 1.1') && walk.prompt.includes(entry.statement)
     && walk.prompt.includes('取 $A=\\{1\\}$'), walk.prompt.slice(0, 600))
   ok('the walk prompt forbids cards and machine-readable output',
     !walk.prompt.includes('JSONL') && walk.prompt.includes('不要写卡片'), walk.prompt.slice(0, 400))
   const check = answerTaskPrompt({ action: 'check', entry, example: '', bookTitle: '一本书', chapterTitle: '1' })
-  ok('the check prompt asks for 判断题/选择题 with a separate 「答案：」',
-    check.prompt.includes('判断') && check.prompt.includes('选择题') && check.prompt.includes('答案：'),
+  ok('the check prompt asks for exactly one pdfdesk-quiz fenced JSON block',
+    check.prompt.includes('pdfdesk-quiz') && check.prompt.includes('围栏外不要写任何字')
+    && check.prompt.includes('"questions"'), check.prompt.slice(0, 900))
+  ok('the check prompt names the judge/choice schema, the 0-based answers and the one-line why',
+    check.prompt.includes('judge') && check.prompt.includes('choice')
+    && check.prompt.includes('why') && check.prompt.includes('answer')
+    && check.prompt.includes('2–3 道题') && check.prompt.includes('0（对）或 1（错）')
+    && check.prompt.includes('0 起的下标'), check.prompt.slice(0, 1400))
+  ok('the check prompt drops the old prose answer form',
+    !check.prompt.includes('判断题或选择题') && !check.prompt.includes('答案那段')
+    && !check.prompt.includes('JSONL'), check.prompt.slice(0, 900))
+  ok('the check prompt carries neither the generation JSONL nor the card example',
+    !check.prompt.includes('卡片里的例子') && !check.prompt.includes('不要写 JSON'),
     check.prompt.slice(0, 900))
-  ok('the check prompt stays free of machine-readable output and example prose',
-    !check.prompt.includes('JSONL') && !check.prompt.includes('卡片里的例子'), check.prompt.slice(0, 900))
   ok('both prompts name the chapter only as context',
     walk.prompt.includes('本章：一本书 · 1') && check.prompt.includes('本章：一本书 · 1'), walk.prompt.slice(0, 200))
 }
@@ -2223,6 +2492,124 @@ ok('a rerun fills missing classes without duplicating the first block',
     afterRestart.statusCode === 200 && afterRestart.json.task.kind === 'answer'
     && afterRestart.json.task.action === 'check'
     && afterRestart.json.task.address === 'thm-thm-1.1', afterRestart.json)
+}
+
+/* ------------------- 片 G: coverage + only (只补缺的地址) -- */
+{
+  // 24 addresses in the section's window: the section card, 15 定理 and 8 习题.
+  // 习题 are never written by the note task, so 16 are expected and the answer
+  // below writes 12 of them, leaving exactly the 4 of `COVERAGE_MISSING`.
+  await writeSource(library, 'book1', 'c20', coverageSource('c20'))
+  const written = ['s-1.1']
+  for (let n = 1; n <= 15; n += 1) {
+    const address = `thm-thm-1.${n}`
+    if (!COVERAGE_MISSING.includes(address)) written.push(address)
+  }
+  const coveredOutput = written.map((address, index) => JSON.stringify({
+    address,
+    blocks: [{ type: 'guide-gap', text: `缺口 ${index}` }],
+  })).join('\n')
+  const harness = makeHarness({ output: coveredOutput })
+  const started = await startGenerate(harness, 'c20', { scope: 'section', section: '1.1' })
+  ok('a section run that covers most of its addresses is accepted',
+    started.ok === true && typeof started.taskId === 'string', started)
+  const task = await waitTask(harness, started.taskId, 'done')
+  ok('coverage expects 16 non-exercise addresses out of 24 and counts the 12 written',
+    task.coverage !== undefined && task.coverage !== null
+    && task.coverage.expected === 16 && task.coverage.written === 12
+    && task.coverage.missing.join(',') === COVERAGE_MISSING.join(','), task.coverage)
+  const coverageLog = await waitTaskLog(harness, started.taskId)
+  ok('the support log carries the same coverage record',
+    coverageLog.coverage !== undefined && coverageLog.coverage !== null
+    && coverageLog.coverage.expected === 16 && coverageLog.coverage.written === 12
+    && coverageLog.coverage.missing.join(',') === COVERAGE_MISSING.join(','), coverageLog.coverage)
+  ok('the section prompt lists the 16 non-exercise addresses and no exercise one',
+    coverageLog.prompt.includes('共 16 个，下面列出 16 个')
+    && !coverageLog.prompt.includes('thm-exr-'), coverageLog.prompt.slice(-1600))
+  const coveredNotebook = await readChapterNotebook(harness, 'c20')
+  ok('the covered run writes exactly the 12 answered cards',
+    coveredNotebook.cards.length === 12
+    && COVERAGE_MISSING.every(address => cardOf(coveredNotebook, address) === null), coveredNotebook.cards)
+  // A failed run still reports the expectation with nothing written: the run
+  // is about what THIS turn put in the notebook, not what a previous one did.
+  const failing = makeHarness({ output: '这不是 JSONL' })
+  const failedStart = await startGenerate(failing, 'c20', { scope: 'section', section: '1.1' })
+  const failedTask = await waitTask(failing, failedStart.taskId, 'failed')
+  ok('a failed run carries expected 16 / written 0 / every address missing',
+    failedTask.coverage !== undefined && failedTask.coverage !== null
+    && failedTask.coverage.expected === 16 && failedTask.coverage.written === 0
+    && failedTask.coverage.missing.length === 16
+    && failedTask.coverage.missing[0] === 's-1.1', failedTask.coverage)
+
+  // `only`: c21 starts with an empty notebook. The answer names the two missing
+  // addresses and one address outside the list; the stray one is dropped with a
+  // warning, exactly like a card for another section.
+  await writeSource(library, 'book1', 'c21', coverageSource('c21'))
+  const onlyAddresses = ['thm-thm-1.3', 'thm-thm-1.7']
+  const onlyHarness = makeHarness({
+    output: [
+      JSON.stringify({ address: onlyAddresses[0], blocks: [{ type: 'guide-gap', text: '补定理 1.3' }] }),
+      JSON.stringify({ address: onlyAddresses[1], blocks: [{ type: 'guide-gap', text: '补定理 1.7' }] }),
+      JSON.stringify({ address: 's-1.1', blocks: [{ type: 'guide-gap', text: '越界缺口' }] }),
+    ].join('\n'),
+  })
+  const onlyStarted = await startGenerate(onlyHarness, 'c21', { only: onlyAddresses })
+  ok('a start with only is accepted', onlyStarted.ok === true, onlyStarted)
+  const onlyTask = await waitTask(onlyHarness, onlyStarted.taskId, 'done')
+  ok('only asks for exactly its addresses and reports 2/2 coverage',
+    onlyTask.coverage !== undefined && onlyTask.coverage !== null
+    && onlyTask.coverage.expected === 2 && onlyTask.coverage.written === 2
+    && onlyTask.coverage.missing.length === 0, onlyTask.coverage)
+  const onlyLog = await waitTaskLog(onlyHarness, onlyStarted.taskId)
+  ok('the only prompt opens with the address list and forbids every other address',
+    onlyLog.prompt.startsWith('本次只补这些地址：thm-thm-1.3、thm-thm-1.7；其它地址一个都不要写。')
+    && onlyLog.prompt.includes('共 2 个，下面列出 2 个'), onlyLog.prompt.slice(0, 400))
+  const onlyNotebook = await readChapterNotebook(onlyHarness, 'c21')
+  ok('the only run writes its two cards and drops the address outside the list',
+    onlyNotebook.cards.length === 2
+    && cardOf(onlyNotebook, onlyAddresses[0]) !== null
+    && cardOf(onlyNotebook, onlyAddresses[1]) !== null
+    && cardOf(onlyNotebook, 's-1.1') === null, onlyNotebook.cards)
+  ok('the address outside only is reported with an out-of-scope warning',
+    Array.isArray(onlyTask.warnings)
+    && onlyTask.warnings.some(item => item.address === 's-1.1' && item.code === 'out-of-scope'),
+    onlyTask.warnings)
+
+  const before = onlyHarness.state.created.length
+  const unknownOnly = await startGenerate(onlyHarness, 'c21', { only: ['thm-cor-9.9'] })
+  ok('an only address the chapter does not have is a 400 bad-only',
+    unknownOnly.ok === false && unknownOnly.status === 400 && unknownOnly.code === 'bad-only', unknownOnly)
+  ok('a bad only address starts no branch',
+    onlyHarness.state.created.length === before, onlyHarness.state.created.length)
+  const notArray = await startGenerate(onlyHarness, 'c21', { only: 'thm-thm-1.3' })
+  ok('only that is not an array is a 400 bad-only',
+    notArray.ok === false && notArray.status === 400 && notArray.code === 'bad-only', notArray)
+  const tooMany = await startGenerate(onlyHarness, 'c21', {
+    only: Array.from({ length: 201 }, (_, index) => `thm-thm-1.${index}`),
+  })
+  ok('more than 200 only addresses is a 400 bad-only',
+    tooMany.ok === false && tooMany.status === 400 && tooMany.code === 'bad-only', tooMany)
+
+  // An empty array is "no restriction": the whole section is asked for again.
+  const emptyHarness = makeHarness({
+    output: JSON.stringify({ address: 's-1.1', blocks: [{ type: 'guide-gap', text: '整节缺口' }] }),
+  })
+  const emptyStarted = await startGenerate(emptyHarness, 'c21', { only: [] })
+  const emptyTask = await waitTask(emptyHarness, emptyStarted.taskId, 'done')
+  const emptyLog = await waitTaskLog(emptyHarness, emptyStarted.taskId)
+  ok('an empty only array means no restriction',
+    emptyTask.coverage !== undefined && emptyTask.coverage.expected === 16
+    && !emptyLog.prompt.includes('本次只补这些地址'), emptyTask.coverage)
+
+  // The wording itself, without a live run.
+  const built = noteTaskPrompt({ source: coverageSource('c20'), bookTitle: '一本书', chapterTitle: '第 1 章' })
+  ok('the prompt requires a card for every non-exercise address and forbids skipping one',
+    built.prompt.includes('**每一个**定理/定义/例子地址都要写一张卡')
+    && built.prompt.includes('原文读不全时写 name + 你能确认的一句话')
+    && built.prompt.includes('不要整条跳过')
+    && built.prompt.includes('留『待写』并计入覆盖报告'), built.prompt.slice(0, 1600))
+  ok('the prompt index count excludes the 8 exercise addresses',
+    built.addresses === 16 && built.listed === 16, { addresses: built.addresses, listed: built.listed })
 }
 
 /* --------------------------------------------------- done-report -- */

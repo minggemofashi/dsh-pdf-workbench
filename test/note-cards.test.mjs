@@ -827,6 +827,78 @@ same('toNotebookCards is deterministic', twice, again)
     }], SOURCE).cards[0].blocks[1].title, undefined)
 }
 
+/* --------------------------------------- the reader's quiz (2026-12-14, 片 E) -- */
+// A `check` block's text is one ```pdfdesk-quiz fence (the questions), and the
+// answers the reader picked ride on the block itself as `quiz`. The field is
+// additive: a block without one (every check block written before it) reads
+// exactly as it did; a well-formed quiz is kept; a malformed one costs the quiz
+// only, never the block; and no other block type may own it.
+{
+  const QUIZ_TEXT = '```pdfdesk-quiz\n{"questions":[{"type":"judge","stem":"…"}]}\n```'
+
+  /** The one validated block of a batch whose check block carried `quiz`. */
+  function checkWith(quiz) {
+    return validateNoteCards([{
+      address: 'thm-thm-2.1',
+      blocks: [{ type: 'check', text: '判断题：…', quiz }],
+    }], SOURCE).cards[0].blocks[0]
+  }
+
+  const answered = validateNoteCards([{
+    address: 'thm-thm-2.1',
+    blocks: [{
+      type: 'check',
+      text: QUIZ_TEXT,
+      quiz: { answers: [2, 0], submitted: true, at: NOW },
+    }],
+  }], SOURCE)
+  same('a check block keeps a well-formed quiz', answered.cards[0].blocks[0].quiz,
+    { answers: [2, 0], submitted: true, at: NOW })
+  same('the quiz does not replace the block text', answered.cards[0].blocks[0].text, QUIZ_TEXT)
+  same('a kept quiz adds the one key to the block',
+    Object.keys(answered.cards[0].blocks[0]).sort(), ['quiz', 'text', 'type'])
+  same('a quiz whose reader has not submitted is still a boolean',
+    checkWith({ answers: [1], submitted: false, at: NOW }).quiz,
+    { answers: [1], submitted: false, at: NOW })
+
+  const badShapes = [
+    ['a non-array answers list', { answers: '2', submitted: true, at: NOW }],
+    ['an empty answers list', { answers: [], submitted: true, at: NOW }],
+    ['more answers than the cap allows', { answers: Array.from({ length: 21 }, () => 0), submitted: true, at: NOW }],
+    ['an out-of-range answer', { answers: [0, 10], submitted: true, at: NOW }],
+    ['a negative answer', { answers: [-1], submitted: true, at: NOW }],
+    ['a fractional answer', { answers: [1.5], submitted: true, at: NOW }],
+    ['a stringified answer', { answers: ['2'], submitted: true, at: NOW }],
+    ['a non-boolean submitted flag', { answers: [0], submitted: 'yes', at: NOW }],
+    ['a missing submission time', { answers: [0], submitted: true }],
+    ['a null quiz', null],
+    ['a string quiz', 'quiz'],
+  ]
+  for (const [name, quiz] of badShapes) {
+    const block = checkWith(quiz)
+    same(`${name} drops only the quiz`, 'quiz' in block, false)
+    same(`${name} keeps the block itself`, block.text, '判断题：…')
+  }
+
+  same('a check block without a quiz keeps no quiz key', 'quiz' in checkWith(undefined), false)
+  const nonCheck = validateNoteCards([{
+    address: 's-1',
+    blocks: [{ type: 'guide-gap', text: '缺口', quiz: { answers: [0], submitted: true, at: NOW } }],
+  }], SOURCE)
+  same('a quiz on a non-check block is dropped', 'quiz' in nonCheck.cards[0].blocks[0], false)
+  const walkQuiz = validateNoteCards([{
+    address: 'thm-thm-2.1',
+    blocks: [{ type: 'walk', text: '证明', quiz: { answers: [0], submitted: true, at: NOW } }],
+  }], SOURCE)
+  same('a walk block cannot own a quiz either', 'quiz' in walkQuiz.cards[0].blocks[0], false)
+  same('a quiz is not content: a check block with no text is still empty',
+    validateNoteCards([{
+      address: 'thm-thm-2.1',
+      blocks: [{ type: 'check', quiz: { answers: [0], submitted: true, at: NOW } }],
+    }], SOURCE).errors[0].code,
+    'empty-block')
+}
+
 /* ------------------------------------------------------------------- stats -- */
 
 same('stats count cards, blocks and types', noteCardStats(inputs), {

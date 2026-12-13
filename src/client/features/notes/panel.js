@@ -37,7 +37,7 @@ import {
   startNoteTask,
   useNoteSourceGate,
 } from './task.js'
-import { startNoteTaskIfWritten } from './task-store.js'
+import { startNoteTaskFor, startNoteTaskIfWritten } from './task-store.js'
 
     /**
      * The floating layer's chrome: tokens only, no new stylesheet rules. This is
@@ -448,6 +448,125 @@ import { startNoteTaskIfWritten } from './task-store.js'
       )
     }
 
+    /** How many missing addresses the coverage line names before 「还有 N 个」. */
+    const NOTE_COVERAGE_SHOWN = 3
+
+    /**
+     * What a finished run's additive `coverage` says, or null when the Host sent
+     * none (an older Host, an absorb/answer run, a task that is not done).
+     *
+     * The three fields are read defensively: a malformed record reads as "no
+     * coverage" instead of an error, because this line is only an observation
+     * and must never hide the run's real result.
+     * @param {object | null} task - a task record.
+     * @returns {{ expected: number, written: number, missing: string[] } | null} the coverage.
+     */
+    function noteCoverageOf(task) {
+      if (task === null || task === undefined || typeof task !== 'object') return null
+      const record = /** @type {{ coverage?: unknown }} */ (task)
+      const coverage = record.coverage
+      if (coverage === null || coverage === undefined || typeof coverage !== 'object') return null
+      const fields = /** @type {{ expected?: unknown, written?: unknown, missing?: unknown }} */ (coverage)
+      const count = value => {
+        const number = Number(value)
+        return Number.isFinite(number) && number >= 0 ? Math.floor(number) : 0
+      }
+      const missing = Array.isArray(fields.missing)
+        ? [...new Set(fields.missing
+          .map(item => (typeof item === 'string' ? item.trim() : ''))
+          .filter(item => item !== ''))]
+        : []
+      return { expected: count(fields.expected), written: count(fields.written), missing }
+    }
+
+    /**
+     * The section one task was scoped to (`s-4.1`), '' when it ran the chapter.
+     * The Host's public task carries a section descriptor (`{ id, number, … }`);
+     * a plain string is accepted too so an older/other shape still works.
+     * @param {object | null} task - a task record.
+     * @returns {string} the section id, or ''.
+     */
+    function noteTaskSection(task) {
+      if (task === null || task === undefined || typeof task !== 'object') return ''
+      const record = /** @type {{ section?: unknown }} */ (task)
+      if (typeof record.section === 'string') return record.section.trim()
+      if (record.section !== null && record.section !== undefined && typeof record.section === 'object') {
+        const section = /** @type {{ id?: unknown }} */ (record.section)
+        if (typeof section.id === 'string') return section.id.trim()
+      }
+      return ''
+    }
+
+    /**
+     * One secondary sentence saying what the run should have written and did.
+     * At most three missing addresses are named; the rest is a count, because
+     * this line is an explanation, not an address dump.
+     * @param {{ expected: number, written: number, missing: string[] }} coverage - the coverage.
+     * @returns {string} the sentence.
+     */
+    function noteCoverageText(coverage) {
+      const shown = coverage.missing.slice(0, NOTE_COVERAGE_SHOWN).join('，')
+      const rest = coverage.missing.length - NOTE_COVERAGE_SHOWN
+      const tail = rest > 0 ? `（还有 ${rest} 个）` : ''
+      return `本次应写 ${coverage.expected} 个地址，写了 ${coverage.written} 个，缺 ${coverage.missing.length} 个：${shown}${tail}`
+    }
+
+    /**
+     * Send the 「补齐缺的」 request: the same section the finished run was scoped
+     * to (when it had one) and only the addresses that run left unwritten.
+     *
+     * No gap and no coverage mean nothing to send, so the promise resolves to
+     * '' without a request. The request goes through the task store
+     * (`startNoteTaskFor`) like every other start, so a notebook tab follows it.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {object | null} task - the finished task whose coverage is filled.
+     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @returns {Promise<string>} the new Host task id, '' when there is nothing to fill.
+     */
+    function noteCoverageFill(bookId, code, task, options) {
+      const coverage = noteCoverageOf(task)
+      if (coverage === null || coverage.missing.length === 0) return Promise.resolve('')
+      const section = noteTaskSection(task)
+      const extra = options !== null && options !== undefined && typeof options === 'object' ? options : {}
+      return startNoteTaskFor(bookId, code, {
+        ...extra,
+        ...(section === '' ? {} : { section }),
+        only: coverage.missing,
+      })
+    }
+
+    /**
+     * The coverage line under a finished run.
+     *
+     * It exists only when the Host reported coverage **and** the run left at
+     * least one address unwritten: a complete run adds no row at all, so the
+     * panel never grows a 「都写了」 line nobody asked for. One secondary button
+     * (the same `md-btn md-btn-small` outline the other panel actions use)
+     * re-runs the same section for exactly those addresses.
+     * @param {{ task: object | null, onFill?: Function, filling?: boolean }} props - the finished task, the fill handler and its in-flight flag.
+     * @returns {import('react').ReactElement | null} the row, or nothing without a gap.
+     */
+    function NoteCoverageLine(props) {
+      const coverage = noteCoverageOf(props.task)
+      if (coverage === null || coverage.missing.length === 0) return null
+      return h('div', {
+        className: 'md-note-coverage',
+        'data-note-coverage': String(coverage.missing.length),
+        style: USAGE_LINE_STYLE,
+      },
+        h('p', { style: USAGE_LINE_TEXT_STYLE }, noteCoverageText(coverage)),
+        typeof props.onFill === 'function'
+          ? h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-note-coverage-fill',
+            disabled: props.filling === true,
+            onClick: props.onFill,
+          }, '补齐缺的')
+          : null
+      )
+    }
+
     /**
      * 「停止生成笔记」: the one secondary button that stops a live generation.
      *
@@ -597,6 +716,7 @@ import { startNoteTaskIfWritten } from './task-store.js'
       const [task, setTask] = useState(null)
       const [taskId, setTaskId] = useState('')
       const [error, setError] = useState(null)
+      const [filling, setFilling] = useState(false)
       const [clock, setClock] = useState(0)
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
       const [summary, setSummary] = useState({ text: '', state: 'idle', code: '' })
@@ -636,6 +756,7 @@ import { startNoteTaskIfWritten } from './task-store.js'
         setTask(null)
         setTaskId('')
         setError(null)
+        setFilling(false)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
         setSummary({ text: '', state: 'idle', code: '' })
@@ -764,7 +885,10 @@ import { startNoteTaskIfWritten } from './task-store.js'
             const usage = noteUsageOf(log)
             setSummary({
               text: usage.text,
-              state: usage.error !== null ? 'error' : (usage.text === '' ? 'empty' : 'ready'),
+              // 2026-12-14: the Host always writes a computed summary now, so a
+              // failed model paragraph must not hide it: the sentence is shown
+              // and the failure code only rides along for the log.
+              state: usage.text !== '' ? 'ready' : (usage.error !== null ? 'error' : 'empty'),
               code: usage.error !== null ? usage.error.code : '',
             })
           }, () => {
@@ -810,10 +934,28 @@ import { startNoteTaskIfWritten } from './task-store.js'
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
         setTask(null)
         setError(null)
+        setFilling(false)
         setStarting(true)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         setSummary({ text: '', state: 'idle', code: '' })
         setAttempt(value => value + 1)
+      }
+
+      // 「补齐缺的」: one new start for exactly the addresses this run left
+      // unwritten, in the section it was scoped to. The press goes through the
+      // task store like every other start, so a notebook tab follows the new
+      // job; a failure uses the panel's existing error line, and success needs
+      // no copy of its own.
+      const fill = () => {
+        if (filling) return
+        setFilling(true)
+        noteCoverageFill(bookId, code, task).then(() => {
+          if (mounted.current) setFilling(false)
+        }, reason => {
+          if (!mounted.current) return
+          setFilling(false)
+          setError(noteTaskError(reason))
+        })
       }
 
       return h('section', {
@@ -848,6 +990,7 @@ import { startNoteTaskIfWritten } from './task-store.js'
             )
             : null,
           state === 'done' ? h('p', { style: META_STYLE }, format('noteDoneHint')) : null,
+          state === 'done' ? h(NoteCoverageLine, { task, onFill: fill, filling }) : null,
           failure !== null
             ? h('div', { style: FAILURE_STYLE },
               h('p', { style: { ...META_STYLE, ...DANGER_STYLE }, role: 'alert' }, noteTaskFailureText(failure)),
@@ -1059,6 +1202,7 @@ import { startNoteTaskIfWritten } from './task-store.js'
     }
 
 export {
+  NoteCoverageLine,
   NoteIcon,
   NoteIconButton,
   NoteNotebookActions,
@@ -1067,6 +1211,10 @@ export {
   NoteTaskPanel,
   NoteTaskStopButton,
   NoteUsageSummary,
+  noteCoverageFill,
+  noteCoverageOf,
+  noteCoverageText,
+  noteTaskSection,
   noteUsageErrorText,
   noteUsageOf,
   noteTaskFailureText,

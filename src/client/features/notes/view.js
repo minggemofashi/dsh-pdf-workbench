@@ -23,7 +23,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
 import { readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey, addQuoteToChat } from '../workspace/address-bridge.js'
 import { QuotePickButton } from '../chat/attachments.js'
-import { NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteTaskFailureText, noteUsageOf } from './panel.js'
+import { NoteCoverageLine, NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteCoverageFill, noteTaskFailureText, noteUsageOf } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
@@ -819,6 +819,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
       const [summary, setSummary] = useState({ text: '', state: 'idle', cards: 0, code: '' })
+      // 片 G (2026-12-14): 「补齐缺的」 in flight. The run itself is tracked by
+      // the shared note-task adapter, so this flag only disables the button.
+      const [filling, setFilling] = useState(false)
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
       // Whether this chapter's notebook already holds a card. 「重建」 is the
@@ -1360,6 +1363,22 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         })
       }
 
+      // 片 G (2026-12-14): 「补齐缺的」 re-runs the same section for exactly the
+      // addresses the Host's coverage report named. The new start is tracked by
+      // the shared note-task adapter like any other, so nothing here polls it.
+      const fillCoverage = () => {
+        if (filling) return
+        setFilling(true)
+        void noteCoverageFill(bookId, code, task, {})
+          .then(id => {
+            const next = id === '' ? null : getNoteTask(bookId, code)
+            if (next !== null && next !== undefined) setRecord(next)
+          }, reason => {
+            setBlocked(errorText(reason))
+          })
+          .then(() => { setFilling(false) }, () => { setFilling(false) })
+      }
+
       return h('div', {
         className: 'md-note-stage',
         'data-note-view': view,
@@ -1413,6 +1432,11 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
             : null,
           content,
           blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked)),
+        h(NoteCoverageLine, {
+          task: done ? task : null,
+          filling,
+          onFill: fillCoverage,
+        }),
         h(NoteUsageSummary, {
           state: summary.state,
           text: summary.text,

@@ -923,6 +923,43 @@ ok('already-answered only re-reads the page, with no line and no log',
   })(), answerBody.slice(0, 1200))
 ok('the answer branch never queues a chat act',
   !/queueChatAct|revealChatNow|HTML_ACTION_EVENT/u.test(answerBody), answerBody.slice(0, 500))
+// 2026-12-14 (片 E): the answer task is accepted before it is polled, and the
+// Host draws its 「正在生成」 placeholder as soon as it knows one is running. The
+// page is therefore re-read *at once* on the POST's success, not only when the
+// poll settles — the settle path re-reads again, which is what swaps the
+// placeholder for the written answer.
+const postThenAt = answerBody.indexOf('}, 60000).then(payload => {')
+const postTaskIdAt = postThenAt < 0 ? -1 : answerBody.indexOf('const taskId =', postThenAt)
+const postThenBody = postThenAt < 0 || postTaskIdAt < postThenAt ? '' : answerBody.slice(postThenAt, postTaskIdAt)
+ok('the answer task re-reads the note page as soon as the Host accepts it',
+  /showNotice\(format\(answer === 'walk' \? 'answerWalkRunning' : 'answerCheckRunning'\)\)/u.test(postThenBody)
+  && /refresh\(\)/u.test(postThenBody)
+  && postThenBody.indexOf('showNotice(') < postThenBody.indexOf('refresh()'), postThenBody)
+// 片 E: a quiz block's 提交 arrives as its own message, not as an act. The pane
+// writes the chosen options onto that block through the notebook route's
+// `answer-quiz` verb (the card address travels in the message beside the block
+// id) and re-reads the page; a refusal is a line plus a log, never a dead press.
+const quizAt = paneText.indexOf('const submitQuizAnswer = useCallback(')
+const quizEnd = quizAt < 0 ? -1 : paneText.indexOf('}, [showNotice])', quizAt)
+const quizBody = quizAt < 0 || quizEnd < quizAt ? '' : paneText.slice(quizAt, quizEnd)
+ok('the quiz sheet is read before the act, from a registered frame only',
+  quizAt >= 0 && /readQuizMessage\(event\)/u.test(paneListenerBody)
+  && paneListenerBody.indexOf('readQuizMessage(event)') < paneListenerBody.indexOf('readActMessage(event)')
+  && /const quizFrame = bridgeFrameOfSource\(event\.source\)/u.test(paneListenerBody)
+  && /submitQuizAnswer\(quizFrame, quiz\)/u.test(paneListenerBody), { quizAt, quizEnd })
+ok('a quiz sheet is written to its block through the notebook route',
+  /request\('POST', 'notebook', \{[\s\S]{0,200}action: 'answer-quiz',/u.test(quizBody)
+  && /book: quizBook,/u.test(quizBody) && /code: quizCode,/u.test(quizBody)
+  && /address,/u.test(quizBody) && /blockId: quiz\.block,/u.test(quizBody)
+  && /answers: quiz\.answers,/u.test(quizBody), quizBody.slice(0, 700))
+ok('a quiz write re-reads the note page, and a refusal is a line plus a log',
+  /const reread = \(\) => \{\s*forgetNoteHtml\(quizBook, quizCode\)\s*setNotePageRevision\(value => value \+ 1\)\s*\}/u.test(quizBody)
+  && /if \(typeof showNotice === 'function'\) showNotice\(text\)/u.test(quizBody)
+  && /console\.warn\(`\[pdfdesk:quiz\]/u.test(quizBody), quizBody.slice(0, 900))
+ok('a quiz sheet with no card address is never written to a guessed card',
+  quizBody.includes("warn('no address')") && quizBody.indexOf("warn('no address')") < quizBody.indexOf("'answer-quiz'"), quizBody.slice(0, 700))
+ok('the quiz gate and its message type come from the bridge module',
+  /import \{ BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, readQuizMessage, requestFrameFocus \} from '\.\.\/\.\.\/features\/workspace\/address-bridge\.js'/u.test(paneText), true)
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
   /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
   && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)

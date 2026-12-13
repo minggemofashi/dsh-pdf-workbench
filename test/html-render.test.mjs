@@ -1877,14 +1877,48 @@ try {
     actions: true,
     callouts: [{ ...linkedDescriptor, link: '' }],
   })
-  ok('a 习题 card that opens no product gets no ask circle',
-    !unlinkedAsk.body.includes('exercise-ask') && !unlinkedAsk.body.includes('去习题会话生成'), unlinkedAsk.body)
+  ok('a 习题 row that opens no product still gets the circle: link only decides the card press',
+    unlinkedAsk.body.includes(askButton) && !unlinkedAsk.body.includes('data-pdfdesk-link'), unlinkedAsk.body)
+  // A 待写 group row is the common case on a fresh note page: it is what the
+  // reader sees before the section is written, so it has to offer the round that
+  // writes the page it names. Only `skeleton` + a non-exercise type keeps the
+  // circle out (the theorem assertion right below).
+  const skeletonAsk = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{ address: 'thm-exr-1.1', link: '', anchorId: true, block: '', skeleton: true }],
+  })
+  const skeletonAskBody = skeletonAsk.body
+  const skeletonAskButton = askButton.replace('thm-exr-3.1', 'thm-exr-1.1')
+  ok('a 待写 exercise group row carries the ask circle after its title, with no card press',
+    skeletonAskBody.includes('<p class="pdfdesk-co-title">习题一 · 第 8 页</p>\n<span class="pdfdesk-act-group">'
+      + skeletonAskButton + '</span>')
+    && !skeletonAskBody.includes('data-pdfdesk-link'), skeletonAskBody)
+  ok('the circle is the only action a 待写 exercise row gets, and it sits before the body',
+    (skeletonAskBody.match(/class="pdfdesk-act"/gu) ?? []).length === 1
+    && skeletonAskBody.indexOf('data-pdfdesk-action="exercise-ask"') > skeletonAskBody.indexOf('</p>')
+    && skeletonAskBody.indexOf('data-pdfdesk-action="exercise-ask"') < skeletonAskBody.indexOf('待写'), skeletonAskBody)
+  // An ordinary 习题 card that owns no addr- id is still a group row: the address
+  // is valid, so the circle is drawn even though nothing links it.
+  const plainAsk = await renderMarkdownFragment(askSource, {
+    actions: true,
+    callouts: [{ address: 'thm-exr-4.2', link: '', anchorId: false }],
+  })
+  ok('an unlinked 习题 group row without the anchor id gets the circle too',
+    plainAsk.body.includes(askButton.replace('thm-exr-3.1', 'thm-exr-4.2'))
+    && !plainAsk.body.includes('id="addr-thm-exr-4.2"'), plainAsk.body)
   const theoremAsk = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文\n\n> [!定义] 定义 1.2\n> 正文', {
     actions: true,
     callouts: [{ address: 'thm-thm-1.1', anchorId: true }, { address: 'thm-def-1.2', anchorId: true }],
   })
   ok('a theorem card and a definition card never get the ask circle',
     !theoremAsk.body.includes('exercise-ask'), theoremAsk.body)
+  const skeletonTheoremAsk = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 待写', {
+    actions: true,
+    callouts: [{ address: 'thm-thm-1.1', link: '', anchorId: true, block: '', skeleton: true }],
+  })
+  ok('a 待写 theorem row is not an exercise group and gets no ask circle',
+    !skeletonTheoremAsk.body.includes('exercise-ask') && !skeletonTheoremAsk.body.includes('去习题会话生成')
+    && skeletonTheoremAsk.body.includes('pdfdesk-co--skeleton"'), skeletonTheoremAsk.body)
   const noBridgeAsk = await renderMarkdownHtml(askSource, {
     title: '无桥',
     callouts: [linkedDescriptor],
@@ -3171,6 +3205,304 @@ async function findExerciseSamples() {
     && /\.pdfdesk-doc \.pdfdesk-act \{ display: none; \}/u.test(printBlock.body)
     && /\.pdfdesk-doc \.pdfdesk-act-group \{ display: none; \}/u.test(printBlock.body)
     && /padding-right: 8px; \}/u.test(printBlock.body))
+}
+
+/* -------------------------- the note quiz (2026-12-14, 片 E) -- */
+{
+  // A 检验理解 block's text is one ```pdfdesk-quiz fence of JSON; the note page
+  // turns it into an interactive quiz. The whole face is generated here (radio
+  // groups, the submit button, the hidden key), and the page script is the only
+  // half that lives in the browser: it preselects a saved submission, sends one
+  // `pdfdesk:quiz` message per press, and opens every key for the print pass.
+  const SPEC = {
+    questions: [
+      { type: 'judge', stem: '对任意集合 $A$，都有 $A\\subseteq A$。', answer: 0, why: '自反性' },
+      { type: 'choice', stem: '哪个是空集的性质？', options: ['不含元素', '含一个元素', '不能判断'], answer: 0, why: '定义如此' },
+    ],
+  }
+  const MARK = '```'
+  const fenceOf = spec => `${MARK}pdfdesk-quiz\n${JSON.stringify(spec)}\n${MARK}`
+  const quoted = text => text.split('\n').map(line => `> ${line}`)
+  const QUIZ_MD = ['## 10 检验', '', '> [!检查] 检验理解', '> 先自己答，再看答案。', '>', ...quoted(fenceOf(SPEC)), ''].join('\n')
+  const DESCRIPTOR = {
+    address: 'thm-thm-10.1', anchorId: true, block: 'blk-2', hidden: false, link: '',
+    answer: 'check', quiz: { answers: [1, 0], submitted: true },
+  }
+
+  /**
+   * The quiz script of one document, found by the marker it is the only script
+   * to carry.
+   * @param {string} html - complete document.
+   * @returns {string} the script body, or ''.
+   */
+  function quizScriptOf(html) {
+    for (const match of html.matchAll(/<script>\n([\s\S]*?)<\/script>/gu)) {
+      if (match[1].includes("'pdfdesk:quiz'")) return match[1]
+    }
+    return ''
+  }
+
+  /**
+   * A fake element of the quiz page. It adds the three members `fakeElement`
+   * has no reason to carry: the radio's `checked`, the button's `disabled` and
+   * its label, and an `addEventListener` that records handlers for the harness.
+   * @param {{ tag: string, attrs?: object, parent?: object | null, text?: string, checked?: boolean, disabled?: boolean }} input - element shape.
+   * @returns {object} the fake element.
+   */
+  function quizNode(input) {
+    const node = fakeElement(input)
+    node.checked = input.checked === true
+    node.disabled = input.disabled === true
+    node.textContent = input.text ?? ''
+    node.listeners = {}
+    node.addEventListener = (type, handler) => {
+      if (!Array.isArray(node.listeners[type])) node.listeners[type] = []
+      node.listeners[type].push(handler)
+    }
+    return node
+  }
+
+  /**
+   * Run the shipped quiz script against a fake note page.
+   *
+   * The fake page is the markup `renderQuizFence` emits: one card (with the quiz
+   * attributes the descriptor asked for), one quiz, its question rows, the submit
+   * button and the hidden key. Every member a test needs is returned, so a press
+   * can be dispatched and its message read without a browser.
+   * @param {{ address?: string, block?: string, submitted?: boolean, answers?: number[],
+   *   questions?: Array<{ answer: number, options?: string[] }> }} [setup] - the card's attributes and the questions to draw.
+   * @returns {object} the harness.
+   */
+  function quizHarness(setup = {}) {
+    const root = quizNode({ tag: 'body' })
+    const posted = []
+    const listeners = { beforeprint: [], afterprint: [] }
+    const parent = { postMessage(message) { posted.push(message) } }
+    const windowObject = {
+      parent,
+      addEventListener(type, handler) {
+        if (Array.isArray(listeners[type])) listeners[type].push(handler)
+      },
+    }
+    const documentObject = { querySelectorAll: selector => root.querySelectorAll(selector) }
+    const cardAttrs = { class: 'pdfdesk-co pdfdesk-co--check' }
+    if (setup.address !== undefined) cardAttrs['data-pdfdesk-address'] = setup.address
+    if (setup.block !== undefined) cardAttrs['data-pdfdesk-quiz-block'] = setup.block
+    if (setup.submitted === true) {
+      cardAttrs['data-pdfdesk-quiz-answers'] = (setup.answers ?? []).join(',')
+      cardAttrs['data-pdfdesk-quiz-submitted'] = '1'
+    }
+    const card = quizNode({ tag: 'div', parent: root, attrs: cardAttrs })
+    const quiz = quizNode({ tag: 'div', parent: card, attrs: { class: 'pdfdesk-quiz' } })
+    const questions = []
+    const labels = []
+    const inputs = []
+    for (const question of setup.questions ?? []) {
+      const node = quizNode({ tag: 'div', parent: quiz, attrs: { class: 'pdfdesk-quiz-q', 'data-answer': String(question.answer) } })
+      for (const [value, option] of (question.options ?? ['对', '错']).entries()) {
+        const label = quizNode({ tag: 'label', parent: node, attrs: { class: 'pdfdesk-quiz-opt' }, text: option })
+        const input = quizNode({ tag: 'input', parent: label, attrs: { type: 'radio', name: 'q', value: String(value) } })
+        labels.push(label)
+        inputs.push(input)
+      }
+      questions.push(node)
+    }
+    const button = quizNode({ tag: 'button', parent: quiz, attrs: { class: 'pdfdesk-quiz-submit', disabled: '' }, text: '提交答案', disabled: true })
+    const key = quizNode({ tag: 'div', parent: quiz, attrs: { class: 'pdfdesk-quiz-key', hidden: '' } })
+    vm.runInNewContext(quizScript, { window: windowObject, document: documentObject })
+    return {
+      posted, listeners, card, quiz, questions, labels, inputs, button, key,
+      /** Dispatch one of the quiz's own events. @param {string} type - event name. */
+      fire(type) {
+        for (const handler of quiz.listeners[type] ?? []) handler({ target: quiz })
+      },
+      /** Dispatch the submit press. */
+      press() {
+        for (const handler of button.listeners.click ?? []) handler({ target: button, preventDefault() {}, stopPropagation() {} })
+      },
+      /** Dispatch one print event. @param {string} type - `beforeprint` or `afterprint`. */
+      print(type) {
+        for (const handler of listeners[type]) handler({ type })
+      },
+    }
+  }
+
+  const quizHtml = await renderMarkdownHtml(QUIZ_MD, { title: '检验', bridge: true, callouts: [DESCRIPTOR] })
+  const quizScript = quizScriptOf(quizHtml)
+  const quizBody = quizHtml.slice(quizHtml.indexOf('<article'), quizHtml.indexOf('</article>'))
+  ok('a quiz fence renders one interactive panel',
+    quizBody.includes('<div class="pdfdesk-quiz" data-quiz>')
+    && quizBody.includes('<div class="pdfdesk-quiz-q" data-answer="0">'), quizBody.slice(0, 600))
+  ok('the judge question draws two radios and the choice question its own options',
+    quizBody.includes('<label class="pdfdesk-quiz-opt"><input type="radio" name="pdfdesk-quiz-1-q0" value="0"> 对</label>')
+    && quizBody.includes('<label class="pdfdesk-quiz-opt"><input type="radio" name="pdfdesk-quiz-1-q0" value="1"> 错</label>')
+    && quizBody.includes('name="pdfdesk-quiz-1-q1" value="2"> 不能判断'), quizBody.slice(0, 900))
+  ok('the submit button starts disabled and the key starts hidden',
+    quizBody.includes('<button type="button" class="pdfdesk-quiz-submit" disabled>提交答案</button>')
+    && quizBody.includes('<div class="pdfdesk-quiz-key" hidden>'), quizBody.slice(0, 1200))
+  ok('the key prints each answer with its one-sentence reason',
+    quizBody.includes('答案：对（自反性）') && quizBody.includes('答案：A. 不含元素（定义如此）'), quizBody.slice(0, 1600))
+  ok('a stem formula goes through the inline math rule',
+    /class="pdfdesk-quiz-stem"><span class="pdfdesk-quiz-no">1\.<\/span>[^<]*<span class="katex"/u.test(quizBody),
+    quizBody.slice(0, 900))
+  const twoQuizzes = await renderMarkdownFragment(`${fenceOf(SPEC)}\n\n${fenceOf(SPEC)}`)
+  ok('two quizzes on one page never share a radio group',
+    twoQuizzes.body.includes('name="pdfdesk-quiz-1-q0"')
+    && twoQuizzes.body.includes('name="pdfdesk-quiz-2-q0"'), twoQuizzes.body.slice(0, 400))
+
+  // A fence that is not a complete quiz keeps its escaped source on the page: the
+  // renderer must not throw, drop the block, or print half a quiz.
+  const brokenJson = await renderMarkdownHtml(`${MARK}pdfdesk-quiz\n{"questions":[}. not json\n${MARK}\n`, { title: '坏' })
+  const wrongShape = await renderMarkdownHtml(`${MARK}pdfdesk-quiz\n${JSON.stringify({ questions: [{ type: 'choice', stem: '', options: [], answer: 9 }] })}\n${MARK}\n`, { title: '坏' })
+  ok('bad json renders as the escaped-source block, not an error',
+    brokenJson.includes('<pre class="pdfdesk-quiz-bad"><code>') && brokenJson.includes('{"questions":[}. not json')
+    && !brokenJson.includes('class="pdfdesk-quiz" data-quiz'), brokenJson.slice(0, 400))
+  ok('a wrong question shape renders the same block and keeps the raw json',
+    wrongShape.includes('<pre class="pdfdesk-quiz-bad"><code>')
+    && wrongShape.includes('"questions"'), wrongShape.slice(0, 400))
+  const plainFence = await renderMarkdownFragment(`${MARK}js\nconst a = 1\n${MARK}\n`)
+  ok('every other fence keeps the parser\'s own code block',
+    plainFence.body.includes('<pre><code class="language-js">const a = 1\n</code></pre>'), plainFence.body)
+
+  // The descriptor's quiz becomes the card's attributes: the block id always, the
+  // answers only once the reader has submitted. A callout without a quiz keeps
+  // exactly the old markup.
+  const plainCard = await renderMarkdownHtml(QUIZ_MD, { title: '检验', bridge: true })
+  const plainCardBody = plainCard.slice(plainCard.indexOf('<article'), plainCard.indexOf('</article>'))
+  ok('a card with no saved quiz carries no quiz attribute',
+    !plainCardBody.includes('data-pdfdesk-quiz-block') && !plainCardBody.includes('data-pdfdesk-quiz-answers'))
+  const unsubmitted = await renderMarkdownHtml(QUIZ_MD, {
+    title: '检验',
+    callouts: [{ ...DESCRIPTOR, quiz: { answers: [1, 0], submitted: false } }],
+  })
+  const unsubmittedBody = unsubmitted.slice(unsubmitted.indexOf('<article'), unsubmitted.indexOf('</article>'))
+  ok('an unsent quiz names its block but carries no answers',
+    unsubmittedBody.includes('data-pdfdesk-quiz-block="blk-2"')
+    && !unsubmittedBody.includes('data-pdfdesk-quiz-answers')
+    && !unsubmittedBody.includes('data-pdfdesk-quiz-submitted'))
+  ok('a submitted quiz adds the answers and the submitted flag',
+    quizHtml.includes('data-pdfdesk-quiz-block="blk-2"')
+    && quizHtml.includes('data-pdfdesk-quiz-answers="1,0"')
+    && quizHtml.includes('data-pdfdesk-quiz-submitted="1"'), quizHtml.slice(0, 500))
+
+  // Nothing a model writes may become markup: the stem, the options and the
+  // reason are escaped before the inline parser sees them.
+  const HOSTILE = {
+    questions: [
+      { type: 'judge', stem: '<script>alert(1)</script> 是标签吗？', answer: 0, why: '<img src=x onerror=1>' },
+      { type: 'choice', stem: '选一个', options: ['<b>粗</b>', '普通'], answer: 1, why: '看得出' },
+    ],
+  }
+  const hostile = await renderMarkdownFragment(fenceOf(HOSTILE))
+  ok('a hostile stem, option and reason are escaped text',
+    hostile.body.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
+    && hostile.body.includes('&lt;b&gt;粗&lt;/b&gt;')
+    && !hostile.body.includes('<script>') && !hostile.body.includes('<b>粗')
+    && !hostile.body.includes('<img'), hostile.body.slice(0, 900))
+
+  // The script ships only into a page that draws a quiz; every other page keeps
+  // its old bytes (one print helper, no quiz script).
+  const plainHtml = await renderMarkdownHtml('## 普通\n\n正文，没有检验块。', { title: '普通' })
+  const plainAgain = await renderMarkdownHtml('## 普通\n\n正文，没有检验块。', { title: '普通' })
+  ok('a page without a quiz ships no quiz script and stays byte-identical',
+    quizScriptOf(plainHtml) === '' && plainHtml === plainAgain
+    && plainHtml.split('<script>').length === 2, { scripts: plainHtml.split('<script>').length - 1 })
+  ok('a page with a quiz ships the script next to the fixed print helper',
+    quizScript !== '' && quizHtml.includes('pdfdesk-quiz-key') && quizHtml.indexOf(quizScript) > quizHtml.indexOf('<script>'))
+
+  // Text assertions on the shipped script: the message shape, the three states
+  // it must handle (restore, submit, print) and the one address it reports.
+  ok('the script reports type, address, block and answers through the parent',
+    quizScript.includes("var TYPE = 'pdfdesk:quiz'")
+    && quizScript.includes('{ type: TYPE, address: address, block: block, answers: chosen }')
+    && quizScript.includes("var ADDRESS_ATTR = 'data-pdfdesk-address'")
+    && quizScript.includes('window.parent.postMessage'), quizScript.slice(0, 400))
+  ok('the script restores a saved submission from the card attributes',
+    quizScript.includes("var SUBMITTED_ATTR = 'data-pdfdesk-quiz-submitted'")
+    && quizScript.includes("var ANSWERS_ATTR = 'data-pdfdesk-quiz-answers'")
+    && quizScript.includes("var DONE_TEXT = '已提交'"))
+  ok('the script opens every key for the print pass and puts it back after',
+    quizScript.includes("window.addEventListener('beforeprint'")
+    && quizScript.includes("window.addEventListener('afterprint'")
+    && quizScript.includes('expand: function ()') && quizScript.includes('restore: function ()'))
+  ok('the script uses no storage, no eval and no innerHTML',
+    !quizScript.includes('localStorage') && !quizScript.includes('eval(')
+    && !quizScript.includes('innerHTML'))
+
+  // The stylesheet half: the disabled submit, the two mark colours and the print
+  // rules that keep the button off paper while the answer key still prints.
+  const quizCss = quizHtml.slice(quizHtml.indexOf('<style>') + '<style>'.length, quizHtml.indexOf('</style>'))
+  const quizPrint = cssBlock(quizCss, '@media print {\n  .pdfdesk-doc .pdfdesk-quiz-submit')
+  ok('the quiz panel is one 1px card with an 8px corner and 12px inset',
+    /\.pdfdesk-doc \.pdfdesk-quiz \{[^}]*border: 1px solid var\(--note-border\)/u.test(quizCss)
+    && /\.pdfdesk-doc \.pdfdesk-quiz \{[^}]*border-radius: 8px; \}/u.test(quizCss)
+    && /\.pdfdesk-doc \.pdfdesk-quiz \{[^}]*padding: 12px;/u.test(quizCss))
+  ok('the submit button greys out while it is disabled',
+    /\.pdfdesk-doc \.pdfdesk-quiz-submit\[disabled\] \{[^}]*opacity: \.5; cursor: default; \}/u.test(quizCss))
+  ok('a right and a wrong choice carry their own colour',
+    /\.pdfdesk-doc \.pdfdesk-quiz-opt\[data-correct="1"\] \{ color: var\(--note-quiz-right\)/u.test(quizCss)
+    && /\.pdfdesk-doc \.pdfdesk-quiz-opt\[data-wrong="1"\] \{ color: var\(--note-quiz-wrong\)/u.test(quizCss))
+  ok('print hides the submit button and still prints the answers',
+    quizPrint !== null
+    && /\.pdfdesk-doc \.pdfdesk-quiz-submit \{ display: none; \}/u.test(quizPrint.body)
+    && /\.pdfdesk-doc \.pdfdesk-quiz-key\[hidden\] \{ display: block; \}/u.test(quizPrint.body))
+
+  // The script, run against the markup: a saved submission comes back preselected
+  // and marked; a fresh quiz enables only when complete, sends one message, and
+  // survives a print pass.
+  const QUESTIONS = [{ answer: 0 }, { answer: 0, options: ['不含元素', '含一个元素', '不能判断'] }]
+  const saved = quizHarness({ address: 'thm-thm-10.1', block: 'blk-2', submitted: true, answers: [0, 2], questions: QUESTIONS })
+  ok('a saved submission preselects its radios and opens the key',
+    saved.inputs[0].checked === true && saved.inputs[4].checked === true
+    && saved.key.getAttribute('hidden') === null, saved.inputs.map(input => input.checked))
+  ok('a saved submission marks each chosen option right or wrong and greys the button',
+    saved.labels[0].getAttribute('data-correct') === '1' && saved.labels[1].getAttribute('data-correct') === null
+    && saved.labels[4].getAttribute('data-wrong') === '1' && saved.labels[4].getAttribute('data-correct') === null
+    && saved.button.disabled === true && saved.button.textContent === '已提交', saved.labels.map(label => label.attrs))
+  ok('restoring a submission reports nothing', saved.posted.length === 0, saved.posted)
+
+  const fresh = quizHarness({ address: 'thm-thm-10.1', block: 'blk-2', questions: QUESTIONS })
+  ok('a fresh quiz starts with a disabled button and a hidden key',
+    fresh.button.disabled === true && fresh.button.textContent === '提交答案'
+    && fresh.key.getAttribute('hidden') === '')
+  fresh.inputs[1].checked = true
+  fresh.fire('change')
+  ok('one unanswered question keeps the button off', fresh.button.disabled === true)
+  fresh.inputs[1].checked = false
+  fresh.inputs[0].checked = true
+  fresh.inputs[3].checked = true
+  fresh.fire('change')
+  ok('a complete quiz enables the button', fresh.button.disabled === false)
+  fresh.press()
+  ok('the press reports type, address, block and the answers',
+    JSON.stringify(fresh.posted) === JSON.stringify([{ type: 'pdfdesk:quiz', address: 'thm-thm-10.1', block: 'blk-2', answers: [0, 1] }]),
+    fresh.posted)
+  ok('the press settles the quiz locally as well',
+    fresh.key.getAttribute('hidden') === null && fresh.button.disabled === true
+    && fresh.button.textContent === '已提交' && fresh.labels[0].getAttribute('data-correct') === '1'
+    && fresh.labels[3].getAttribute('data-wrong') === '1')
+  fresh.press()
+  ok('a settled quiz reports nothing twice', fresh.posted.length === 1, fresh.posted.length)
+
+  const printing = quizHarness({ address: 'thm-thm-10.1', block: 'blk-2', questions: QUESTIONS })
+  printing.inputs[0].checked = true
+  printing.fire('change')
+  printing.print('beforeprint')
+  ok('printing opens the key and disables the button',
+    printing.key.getAttribute('hidden') === null && printing.button.disabled === true)
+  printing.print('afterprint')
+  ok('after the print pass an unsubmitted quiz is hidden again and usable',
+    printing.key.getAttribute('hidden') === '' && printing.button.disabled === true)
+  printing.inputs[3].checked = true
+  printing.fire('change')
+  ok('an answered quiz gets its button back after printing', printing.button.disabled === false)
+
+  const noCard = quizHarness({ questions: [{ answer: 0 }] })
+  noCard.inputs[0].checked = true
+  noCard.fire('change')
+  noCard.press()
+  ok('a quiz outside a card settles locally and reports nothing',
+    noCard.posted.length === 0 && noCard.key.getAttribute('hidden') === null, noCard.posted)
 }
 
 console.log(`\n${checks} checks`)

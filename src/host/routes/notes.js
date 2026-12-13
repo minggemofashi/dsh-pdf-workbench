@@ -17,7 +17,7 @@ import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolve
 import { listArtifacts, resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -26,7 +26,7 @@ import { ocrPaths } from '../ocr.js'
 import { EMPTY_NOTE_MARKDOWN, projectNoteDocument } from '../note-projection.js'
 import { readNoteLog } from '../note-log.js'
 import { buildNoteIndex, isNoteAddress, toNotebookCards, validateNoteCards, validateNotePatch } from '../note-cards.js'
-import { cancelNoteTask, describeNoteCardErrors, noteTaskFromLog, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
+import { cancelNoteTask, describeNoteCardErrors, noteTaskFromLog, pendingAnswers, readNotePreviewSource, readNoteTask, startNoteTask } from '../note-task.js'
 import { bodyRecord, optionalRecord } from './shared.js'
 
 /** Body and rendered-document ceiling for the note preview and the note view (same as artifact HTML). */
@@ -43,13 +43,21 @@ const INTENT_BODY_MAX_BYTES = 64 * 1024
  * are chapter-level (N7c): the first clears every 导读 block and archives the
  * chapter's 导读 branch, the second groups and de-duplicates each card's blocks.
  */
-const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize'])
+const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz'])
 
 /**
  * A `blockId` a `hide` / `restore` body may name: `blk-` plus at most 40 safe
  * characters. Without it the verbs keep pruning the whole card.
  */
 const BLOCK_TARGET = /^blk-[A-Za-z0-9-]{1,40}$/u
+
+/**
+ * The answers one quiz block's submission may carry (2026-12-14, 片 E): one
+ * choice per question, each a 0-based option index 0–9. The page sends the
+ * chosen index per question; the route only checks the shape, the store keeps
+ * the sheet on the block.
+ */
+const QUIZ_ANSWERS_MAX = 20
 
 /**
  * The note documents (live preview and the saved `note-html` view) are
@@ -287,6 +295,9 @@ export function createNoteRoutes(context) {
       // deliberately no delete/purge verb: a tombstone stays a tombstone.
       // N2a lets `hide` / `restore` name one `blockId` and prune that block
       // instead of the card; without it both verbs answer exactly as before.
+      // 2026-12-14 (片 E): `answer-quiz` stores the reader's choices on the quiz
+      // block itself (`quiz.answers`); it is the only verb that writes a
+      // reader's answer rather than the model's.
     {
       path: `${PREFIX}/notebook`,
       async handler(request, response, url) {
@@ -321,7 +332,7 @@ export function createNoteRoutes(context) {
         const record = bodyRecord(body)
         const action = String(record.action ?? '')
         if (!NOTEBOOK_ACTIONS.has(action)) {
-          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide 或 organize')
+          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide、organize 或 answer-quiz')
           return
         }
         const book = typeof record.book === 'string' ? record.book : ''
@@ -380,6 +391,63 @@ export function createNoteRoutes(context) {
             sendJson(response, 200, {
               ok: true,
               notebook: await writeNotebook(library, match.book.id, match.chapter.code, organized),
+            })
+            return
+          }
+          // 2026-12-14 (片 E): the reader pressed 提交 on a quiz block. The
+          // answers are stored on that block (`quiz.answers`) instead of the
+          // block being rewritten, and the answer is the same `{ ok, notebook }`
+          // every other write answers. Only two things are this verb's own: the
+          // block id's shape and the answer sheet's shape. They are refused
+          // before the notebook is asked (a malformed id or sheet is a client
+          // bug whatever the stored state is), while a card or block that does
+          // not exist is a 404 — the same `fail` style the other verbs use for
+          // "there is nothing here to write".
+          if (action === 'answer-quiz') {
+            const address = typeof record.address === 'string' ? record.address : ''
+            const blockId = typeof record.blockId === 'string' && BLOCK_TARGET.test(record.blockId)
+              ? record.blockId
+              : ''
+            if (blockId === '') {
+              fail(response, 400, 'bad-block', 'blockId 必须是 blk- 开头的块编号')
+              return
+            }
+            const answers = Array.isArray(record.answers) ? record.answers : null
+            const sheetOk = answers !== null
+              && answers.length > 0
+              && answers.length <= QUIZ_ANSWERS_MAX
+              && answers.every(item => Number.isInteger(item) && item >= 0 && item <= 9)
+            if (!sheetOk) {
+              fail(response, 400, 'bad-answers', `answers 必须是 0–9 的整数数组（1–${QUIZ_ANSWERS_MAX} 项）`)
+              return
+            }
+            const quizCard = cardOf(notebook, address)
+            if (quizCard === null) {
+              fail(response, 404, 'no-card', '这张卡还没有收入笔记')
+              return
+            }
+            const quizBlocks = Array.isArray(quizCard.blocks) ? quizCard.blocks : []
+            const quizBlock = quizBlocks.find(block => block !== null && typeof block === 'object' && block.id === blockId)
+            if (quizBlock === undefined) {
+              fail(response, 404, 'no-block', '这张卡上没有这个块')
+              return
+            }
+            // The reader's answers live on a `check` block (the store's own rule).
+            // A block that is not one has no quiz to answer, and `setQuizAnswer`
+            // would refuse it by returning the same notebook — a no-op this
+            // route must not report as a write.
+            if (quizBlock.type !== 'check') {
+              fail(response, 400, 'bad-block', '这个块不是答题块')
+              return
+            }
+            sendJson(response, 200, {
+              ok: true,
+              notebook: await writeNotebook(
+                library,
+                match.book.id,
+                match.chapter.code,
+                setQuizAnswer(notebook, address, blockId, answers, at),
+              ),
             })
             return
           }
@@ -565,6 +633,21 @@ export function createNoteRoutes(context) {
           fail(response, 400, 'invalid-kind', '这个接口只支持生成笔记（kind:generate）、收入笔记（kind:absorb）或按例子/检验答案（kind:answer）')
           return
         }
+        // 2026-12-14 (片 G): a 「补齐缺的」 run reuses this endpoint and names the
+        // addresses it may write (`only`). The route owns the field's shape only:
+        // absent (or empty after trimming) keeps `only` out of the start request
+        // so the body stays the one an older client sends, a non-array or an
+        // array with a non-string item is a 400, and the address space plus the
+        // write window belong to `startNoteTask`. `absorb`/`answer` never read it.
+        let only
+        if (kind === 'generate' && record.only !== undefined && record.only !== null) {
+          if (!Array.isArray(record.only) || record.only.some(item => typeof item !== 'string')) {
+            fail(response, 400, 'bad-only', 'only 必须是地址字符串数组')
+            return
+          }
+          const wanted = [...new Set(record.only.map(item => item.trim()).filter(item => item !== ''))]
+          if (wanted.length > 0) only = wanted
+        }
         if (kind === 'absorb' && (record.card === null || typeof record.card !== 'object' || Array.isArray(record.card))) {
           fail(response, 400, 'bad-card', '缺少要收入的卡片（card）')
           return
@@ -626,6 +709,9 @@ export function createNoteRoutes(context) {
             // unknown value is refused by startNoteTask, not silently widened.
             scope: typeof record.scope === 'string' ? record.scope : undefined,
             section: typeof record.section === 'string' ? record.section : undefined,
+            // 片 G: only a non-empty address list crosses this line; an absent or
+            // emptied one leaves the start object exactly as it was.
+            ...(only === undefined ? {} : { only }),
             chapterPdf,
             pending,
             services,
@@ -705,7 +791,14 @@ export function createNoteRoutes(context) {
           // sections, every 条目 and its page render at once, before the model
           // answers anything; a written entry still renders its cards.
           const { markdown, callouts, toc } = projectNoteDocument(
-            notebook, prepared.source, { view: 'full', exercises, skeleton: true },
+            // 2026-12-14 (片 E): an answer run in flight leaves a grey placeholder
+            // where its block will land; the registry that knows it is the Host's.
+            notebook, prepared.source, {
+              view: 'full',
+              exercises,
+              skeleton: true,
+              pendingAnswers: pendingAnswers(match.book.id, match.chapter.code),
+            },
           )
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')

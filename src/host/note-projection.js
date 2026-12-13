@@ -278,6 +278,27 @@ const ANSWER_TITLES = new Map([
 ])
 
 /**
+ * The one-line body of a placeholder answer (2026-12-14, 片 E).
+ *
+ * While a walk/check answer is being generated, the note page shows a quiet
+ * card where the answer will sit instead of the entry looking untouched; the
+ * card is replaced by the real answer when the task writes it.
+ */
+const PENDING_ANSWER_TEXT = '正在生成…'
+
+/**
+ * The fence a `check` block's text carries (2026-12-14, 片 E).
+ *
+ * The text of a quiz block is one ```` ```pdfdesk-quiz ```` JSON fence — the
+ * questions and their choices — and the fence itself is what the note page's
+ * renderer parses. `^`/`$` are multiline so the fence may sit after prose or
+ * trailing whitespace, and the body is matched lazily to the first closing
+ * fence line. A check block written before the quiz existed has no fence and
+ * keeps printing its plain text.
+ */
+const QUIZ_FENCE = /^[ \t]*```pdfdesk-quiz[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*```[ \t]*$/mu
+
+/**
  * The 导读 block types: the three the guide generation writes. They are the
  * content an 条目 exists for, so an address whose 导读 blocks are all hidden
  * still keeps its skeleton row in the 精品 view — the row is the place the
@@ -398,6 +419,9 @@ function chineseNumberOf(value) {
  *   whose shape stays exactly as it was.
  * @property {boolean} [skeleton] - a 待写 placeholder row of a chapter whose
  *   entry has no note content; `html-render.js` draws it quieter and without actions.
+ * @property {{ answers: number[], submitted: boolean }} [quiz] - the reader's
+ *   answers on a `check` block (2026-12-14, 片 E); present only on a quiz
+ *   callout, whose block carries them.
  */
 
 /**
@@ -729,8 +753,43 @@ function blockLines(block) {
   if (mapping !== undefined && !(type === 'guide-card' && hasBlockText(block))) {
     for (const [key, label] of mapping) pushField(lines, label, fields[key])
   }
-  pushText(lines, record.text)
+  // 2026-12-14 (片 E): a `check` block's text is one quiz fence, and the fence
+  // is what the page's renderer parses; it is printed verbatim. A block without
+  // a fence — every check block written before the quiz existed — keeps
+  // rendering its plain text, so old data reads exactly as it did.
+  const fence = type === 'check' ? quizFenceOf(block) : ''
+  pushText(lines, fence === '' ? record.text : fence)
   return lines.length === 0 ? null : lines
+}
+
+/**
+ * The quiz fence a `check` block's text carries, or '' when it has none.
+ *
+ * The whole fence is returned (surrounding blank space trimmed), never its
+ * parsed body: the renderer owns the JSON, and the projection only has to keep
+ * it in one piece inside the callout.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the fence, or ''.
+ */
+function quizFenceOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'check') return ''
+  const text = /** @type {{ text?: unknown }} */ (block).text
+  if (typeof text !== 'string') return ''
+  const match = QUIZ_FENCE.exec(text)
+  if (match !== null) return match[0].trim()
+  // 2026-12-14: the task's answer cleaner peels one outer fence off the model's
+  // output, so a stored answer may be the bare JSON object rather than a
+  // ```pdfdesk-quiz fence. Wrap it back so the renderer keeps one input shape;
+  // anything that is not a quiz object stays prose.
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return ''
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (!isRecord(parsed) || !Array.isArray(parsed.questions) || parsed.questions.length === 0) return ''
+    return ['```pdfdesk-quiz', trimmed, '```'].join('\n')
+  } catch {
+    return ''
+  }
 }
 
 /**
@@ -1057,10 +1116,34 @@ function answerOf(block) {
 }
 
 /**
+ * The reader's answers a `check` callout carries, or null for every other callout.
+ *
+ * 2026-12-14 (片 E): the notebook store validates the quiz when it reads the
+ * block, so the projection only forwards it — the renderer decides whether the
+ * choices are prefilled, which is why `submitted` travels with the answers. No
+ * other callout gains the field, so every old descriptor keeps its shape.
+ * @param {unknown} block - a stored block.
+ * @returns {{ answers: number[], submitted: boolean } | null} the quiz.
+ */
+function quizOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'check') return null
+  const quiz = /** @type {{ quiz?: unknown }} */ (block).quiz
+  if (!isRecord(quiz)) return null
+  const answers = /** @type {{ answers?: unknown }} */ (quiz).answers
+  if (!Array.isArray(answers)) return null
+  return {
+    answers: answers.slice(),
+    submitted: /** @type {{ submitted?: unknown }} */ (quiz).submitted === true,
+  }
+}
+
+/**
  * Push one rendered callout's descriptor, naming its answer kind when it has one.
  *
  * `answer` is added last and only for an answer block, so every other descriptor
  * is the same object shape (and the same key order) it has always been.
+ * `quiz` follows it on a `check` callout whose block carries the reader's
+ * answers (2026-12-14, 片 E); a descriptor without either keeps the old shape.
  * @param {CalloutDescriptor[]} callouts - the list to append to.
  * @param {{ address: string, anchorId: boolean, block: string, hidden: boolean, link: string }} descriptor - the base descriptor.
  * @param {unknown} block - the stored block the descriptor renders.
@@ -1068,7 +1151,9 @@ function answerOf(block) {
  */
 function pushCallout(callouts, descriptor, block) {
   const answer = answerOf(block)
-  callouts.push(answer === '' ? descriptor : { ...descriptor, answer })
+  const quiz = quizOf(block)
+  const withAnswer = answer === '' ? descriptor : { ...descriptor, answer }
+  callouts.push(quiz === null ? withAnswer : { ...withAnswer, quiz })
 }
 
 /**
@@ -1123,6 +1208,70 @@ function exercisePlanOf(options, index) {
     }
   }
   return { byAddress, groups, emitted: new Set() }
+}
+
+/**
+ * The answers a live task is still generating, grouped by the address they
+ * belong to (2026-12-14, 片 E).
+ *
+ * `options.pendingAnswers` is the caller's list of `{ action, address }` — one
+ * per answer a generation task has in flight. Only the two action names the
+ * note page produces are accepted, only a well-formed P4 address can own one,
+ * and the same action is rendered once per address; everything else is dropped
+ * one entry at a time, so a stale or malformed value never costs the page.
+ * @param {unknown} options - the projection options.
+ * @returns {Map<string, Array<'walk' | 'check'>>} address → actions, in caller order.
+ */
+function pendingPlanOf(options) {
+  const input = isRecord(options) ? /** @type {{ pendingAnswers?: unknown }} */ (options).pendingAnswers : null
+  /** @type {Map<string, Array<'walk' | 'check'>>} */
+  const plan = new Map()
+  for (const item of Array.isArray(input) ? input : []) {
+    if (!isRecord(item)) continue
+    const action = trimOf(item.action)
+    if (action !== 'walk' && action !== 'check') continue
+    const address = trimOf(item.address)
+    if (!isNoteAddress(address)) continue
+    const list = plan.get(address)
+    if (list === undefined) plan.set(address, [action])
+    else if (!list.includes(action)) list.push(action)
+  }
+  return plan
+}
+
+/**
+ * The placeholder cards one in-flight answer renders under its 条目.
+ *
+ * A walk/check answer takes a while to generate, and an entry that looks
+ * untouched while it runs reads as a press that did nothing. Each pending
+ * action therefore prints one quiet card — the answer's own printed type (the
+ * same {@link calloutKindOf} rule the real answer uses) with a single
+ * `正在生成…` line — right after the entry, where the answer will sit. The
+ * descriptor says `skeleton: true`, which is what makes the renderer draw it
+ * quieter and without actions, and it owns no address, no anchor and no TOC
+ * entry: it is a status card, not an 条目.
+ * @param {string} address - the 条目's address.
+ * @param {Map<string, Array<'walk' | 'check'>> | null} pending - the plan, or null.
+ * @param {ProjectionOutput | null} output - where to record the callout.
+ * @returns {string[]} the placeholder callouts, in the caller's action order.
+ */
+function pendingAnswerCallouts(address, pending, output) {
+  if (pending === null) return []
+  const actions = pending.get(address)
+  if (actions === undefined) return []
+  const chunks = []
+  for (const action of actions) {
+    const type = action === 'check' ? 'check' : 'walk'
+    const kind = calloutKindOf(type, '', '')
+    chunks.push([
+      `> [!${kind}] ${PENDING_ANSWER_TEXT}`,
+      quoteLine(PENDING_ANSWER_TEXT),
+    ].join('\n'))
+    if (output !== null) {
+      output.callouts.push({ address: '', anchorId: false, block: '', hidden: false, link: '', skeleton: true })
+    }
+  }
+  return chunks
 }
 
 /**
@@ -2375,9 +2524,12 @@ function renderExerciseNode(node, group, plan, index, layout, view, output, hidd
  * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {boolean} [skeleton] - whether a 条目 with no content keeps a 待写 row.
+ * @param {Map<string, Array<'walk' | 'check'>> | null} [pending] - the answers
+ *   a live task is still generating (2026-12-14, 片 E), each rendered as one
+ *   placeholder card right after the entry it belongs to.
  * @returns {string[]} callout chunks.
  */
-function renderTheorem(node, index, layout, view, output, hidden, skeleton = false) {
+function renderTheorem(node, index, layout, view, output, hidden, skeleton = false, pending = null) {
   const chunks = []
   const theorem = node.theorem
   const theoremEntry = entryOf(index, theorem.id)
@@ -2398,6 +2550,10 @@ function renderTheorem(node, index, layout, view, output, hidden, skeleton = fal
       theorem.id, theoremEntry, theoremCards, view, output, hidden,
       skeleton, placeholder,
     ))
+    // A 条目's answers sit under it: the placeholder for one still generating
+    // follows the entry row and its blocks, and the proof's cards follow it
+    // (2026-12-14, 片 E).
+    chunks.push(...pendingAnswerCallouts(theorem.id, pending, output))
   }
   if (proofSink === null) {
     if (node.proof !== null) chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
@@ -2457,15 +2613,16 @@ function renderFigure(node, index, layout, view, output, hidden) {
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} [exercises] - the exercise plan, or null.
  * @param {boolean} [skeleton] - whether a 条目 with no content keeps a 待写 row.
+ * @param {Map<string, Array<'walk' | 'check'>> | null} [pending] - the answers a live task is still generating.
  * @returns {string[]} callout chunks.
  */
-function renderNode(node, index, layout, view, output, hidden, exercises = null, skeleton = false) {
+function renderNode(node, index, layout, view, output, hidden, exercises = null, skeleton = false, pending = null) {
   if (node.type === 'theorem') {
     const group = exercises === null ? null : exercises.byAddress.get(node.theorem.id) ?? null
     if (group !== null) {
       return renderExerciseNode(node, group, exercises, index, layout, view, output, hidden)
     }
-    return renderTheorem(node, index, layout, view, output, hidden, skeleton)
+    return renderTheorem(node, index, layout, view, output, hidden, skeleton, pending)
   }
   if (node.type === 'proof') return renderProof(node.record, index, layout, view, output, hidden)
   return renderFigure(node, index, layout, view, output, hidden)
@@ -2503,9 +2660,10 @@ function renderNode(node, index, layout, view, output, hidden, exercises = null,
  * @param {boolean} [skeleton] - whether the page lists the whole chapter, so an
  *   empty section is still an index entry and a content-less 条目 keeps a 待写 row.
  * @param {Map<string, { anchor: string, address: string, label: string }> | null} [sectionMeta] - each section's rendered slug and label.
+ * @param {Map<string, Array<'walk' | 'check'>> | null} [pending] - the answers a live task is still generating.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null, skeleton = false, sectionMeta = null) {
+function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null, skeleton = false, sectionMeta = null, pending = null) {
   const entry = entryOf(index, section.id)
   const meta = sectionMeta === null ? null : sectionMeta.get(section.id) ?? null
   const label = meta !== null ? meta.label : (entry === null || entry.title === '' ? trimOf(section.id) : entry.title)
@@ -2539,7 +2697,7 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
       }
       continue
     }
-    chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises, skeleton))
+    chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises, skeleton, pending))
   }
   const placeholder = chunks.length === 1
   // The skeleton page lists every section — a jump to a 待写 section is exactly
@@ -2754,11 +2912,20 @@ function buildNodes(index, layout, exercises = null, skeleton = false) {
  * invisible anchor, every section is listed, and an empty notebook still renders
  * the chapter's skeleton. Only a source with no section at all falls back to the
  * fixed empty state. A written entry renders exactly as before.
+ *
+ * `pendingAnswers` is the live-generation channel (2026-12-14, 片 E): the caller
+ * names the answers a task is still writing as `{ action, address }`, and each
+ * one is rendered as a quiet `正在生成…` card right after that 条目, where the
+ * real answer will land. The placeholder owns no address, no anchor and no TOC
+ * entry, and a pending answer whose address renders no 条目 (an unknown address,
+ * or an 习题 covered by a produced page) prints nothing. Without the option the
+ * projection is byte-identical to before.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished',
  *   exercises?: Array<{ stem: string, label: string, addresses: string[] }>,
- *   skeleton?: boolean }
+ *   skeleton?: boolean,
+ *   pendingAnswers?: Array<{ action: 'walk' | 'check', address: string }> }
  *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
  * @returns {{ markdown: string, callouts: CalloutDescriptor[],
  *   toc: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>,
@@ -2775,6 +2942,9 @@ export function projectNoteDocument(notebook, source, options = {}) {
   // type predicate, so the flag is read through a local record view.
   const skeleton = isRecord(options)
     && /** @type {{ skeleton?: unknown }} */ (options).skeleton === true
+  // A live task's unfinished answers are placed under their 条目, never in the
+  // index: they are a status card, not content (2026-12-14, 片 E).
+  const pending = pendingPlanOf(options)
   const index = buildNoteIndex(source)
   // The page's printed words follow the book, not the UI: an English chapter
   // lists `Theorem 2.1` in its cards and its TOC, a Chinese one keeps 定理.
@@ -2841,13 +3011,13 @@ export function projectNoteDocument(notebook, source, options = {}) {
     // keeps its heading but not an index entry (see renderSection).
     blocks.push(renderSection(
       section, direct, assigned.sort(compareNode), index, layout, view, output, hidden, owned.get(section.id) ?? [],
-      exercises, skeleton, sectionMeta,
+      exercises, skeleton, sectionMeta, pending,
     ))
   }
 
   if (sections.length === 0) {
     for (const node of orphans.sort(compareNode)) {
-      const chunks = renderNode(node, index, layout, view, output, hidden, exercises, skeleton)
+      const chunks = renderNode(node, index, layout, view, output, hidden, exercises, skeleton, pending)
       if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
     }
   }
@@ -2860,7 +3030,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   const hasUnsorted = (sections.length > 0 && orphans.length > 0) || layout.unknown.length > 0
   if (hasUnsorted && output !== null) output.toc.push({ kind: 'unsorted' })
   if (sections.length > 0 && orphans.length > 0) {
-    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden, exercises, skeleton)))
+    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden, exercises, skeleton, pending)))
   }
   for (const card of layout.unknown.slice().sort(compareUnknown)) {
     unsorted.push(...renderUnknown(card, view, output, hidden))

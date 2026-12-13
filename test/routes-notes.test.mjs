@@ -475,6 +475,92 @@ try {
     ok('an action outside the whitelist is still a 400 invalid-action',
       invalidAction.status === 400 && invalidAction.json?.error?.code === 'invalid-action', invalidAction.json)
 
+    // --------------------------------------- 片 E: 读者作答 (answer-quiz) --
+    // A quiz block's 提交 stores the reader's choices on that block instead of
+    // rewriting it. The verb names both the card (`address`) and the block
+    // (`blockId`), and its own answer sheet is checked before the notebook is
+    // touched: a malformed id or sheet is a 400 (`bad-block` / `bad-answers`),
+    // while a card or block that is not there is a 404. The success answer stays
+    // the same `{ ok, notebook }` every other write answers.
+    await seedNotebook([{
+      id: 'card-thm-thm-1.1',
+      address: 'thm-thm-1.1',
+      kind: 'theorem',
+      blocks: [
+        { id: 'blk-1', type: 'guide-card', text: '一句话' },
+        { id: 'blk-2', type: 'check', text: '这道题选哪个？' },
+      ],
+      hidden: false,
+      deletedAt: null,
+      review: blankReview,
+    }])
+    /** One block of the stored notebook, by id. */
+    const storedBlock = (notebook, id) => (Array.isArray(notebook?.cards) ? notebook.cards : [])
+      .flatMap(card => (Array.isArray(card?.blocks) ? card.blocks : []))
+      .find(block => block !== null && typeof block === 'object' && block.id === id)
+    const answeredQuiz = await call('POST', '/pdfdesk/notebook', {
+      action: 'answer-quiz',
+      book: 'book1',
+      code: 'c01',
+      address: 'thm-thm-1.1',
+      blockId: 'blk-2',
+      answers: [2, 0],
+    })
+    ok('POST answer-quiz answers 200 with the unchanged { ok, notebook } shape',
+      answeredQuiz.status === 200 && answeredQuiz.json?.ok === true
+      && JSON.stringify(Object.keys(answeredQuiz.json ?? {})) === '["ok","notebook"]', answeredQuiz.json)
+    same('POST answer-quiz stores the sheet on the block it names',
+      storedBlock(answeredQuiz.json?.notebook, 'blk-2')?.quiz?.answers, [2, 0])
+    same('POST answer-quiz leaves the other block alone',
+      storedBlock(answeredQuiz.json?.notebook, 'blk-1')?.quiz, undefined)
+    same('POST answer-quiz writes the sheet to disk',
+      storedBlock(JSON.parse(await readFile(notebookFile, 'utf8')), 'blk-2')?.quiz?.answers, [2, 0])
+    const beforeBadQuiz = await readFile(notebookFile, 'utf8')
+    const badQuizBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'answer-quiz', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'quiz-1', answers: [0],
+    })
+    ok('answer-quiz with a malformed blockId is a 400 bad-block',
+      badQuizBlock.status === 400 && badQuizBlock.json?.ok === false
+      && badQuizBlock.json?.error?.code === 'bad-block', badQuizBlock.json)
+    const missingQuizBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'answer-quiz', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-nope', answers: [0],
+    })
+    ok('answer-quiz for a block this card does not carry is a 404 no-block',
+      missingQuizBlock.status === 404 && missingQuizBlock.json?.error?.code === 'no-block', missingQuizBlock.json)
+    const missingQuizCard = await call('POST', '/pdfdesk/notebook', {
+      action: 'answer-quiz', book: 'book1', code: 'c01', address: 'card-unknown', blockId: 'blk-2', answers: [0],
+    })
+    ok('answer-quiz for a card the notebook does not have is a 404 no-card',
+      missingQuizCard.status === 404 && missingQuizCard.json?.error?.code === 'no-card', missingQuizCard.json)
+    // The answers live on a `check` block; a block that is not one has no quiz
+    // to answer, and the store would refuse the write by returning the same
+    // notebook. The route refuses it as a bad target instead of answering a
+    // success that wrote nothing.
+    const notQuizBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'answer-quiz', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-1', answers: [0],
+    })
+    ok('answer-quiz on a block that is not a quiz block is a 400 bad-block',
+      notQuizBlock.status === 400 && notQuizBlock.json?.error?.code === 'bad-block', notQuizBlock.json)
+    const badSheets = [
+      ['out-of-range', [2, 10]],
+      ['negative', [-1]],
+      ['not whole', [1.5]],
+      ['not numbers', ['2', '0']],
+      ['empty', []],
+      ['over the ceiling', Array.from({ length: 21 }, () => 0)],
+      ['not an array', '2,0'],
+      ['missing', undefined],
+    ]
+    for (const [name, answers] of badSheets) {
+      const refused = await call('POST', '/pdfdesk/notebook', {
+        action: 'answer-quiz', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-2', answers,
+      })
+      ok(`answer-quiz refuses an answers sheet that is ${name} (400 bad-answers)`,
+        refused.status === 400 && refused.json?.error?.code === 'bad-answers', refused.json)
+    }
+    ok('a refused answer-quiz writes nothing',
+      (await readFile(notebookFile, 'utf8')) === beforeBadQuiz)
+
     // ---------------------------------------- N2a block-level hide/restore --
     // The same two verbs take an optional `blockId`. With it the Host records a
     // block tombstone (`{ cardId, blockId, at, action }`) and leaves the card —
@@ -643,6 +729,50 @@ try {
     ok('note-task forwards scope/section: a section start on text without sections is a 409 no-sections',
       noIndexSection.status === 409 && noIndexSection.json?.error?.code === 'no-sections', noIndexSection.json)
 
+    // ------------------------------------------- 片 G: the `only` passthrough --
+    // 「补齐缺的」 starts the same generate task with the addresses a finished run
+    // left unwritten. The route owns only that field's shape: a string array
+    // crosses into `startNoteTask`, a non-array (or an array with a non-string
+    // item) is a 400, and an empty list is the old request again. The Host
+    // half's acceptance of the list is `test/note-task.test.mjs`'s; the runtime
+    // proof here is that a valid list still starts and a malformed one never
+    // reaches a start at all.
+    const plainGenerate = await startAndStop({ kind: 'generate', book: 'book1', code: 'c01' })
+    ok('note-task generate without only starts and answers 202 { ok, taskId }',
+      plainGenerate.status === 202 && plainGenerate.json?.ok === true
+      && typeof plainGenerate.json?.taskId === 'string', plainGenerate.json)
+    const onlyStart = await startAndStop({
+      kind: 'generate', book: 'book1', code: 'c01', only: ['thm-thm-1.1'],
+    })
+    ok('note-task generate with only:[…] answers 202 with a taskId',
+      onlyStart.status === 202 && onlyStart.json?.ok === true
+      && typeof onlyStart.json?.taskId === 'string', onlyStart.json)
+    const onlyNotArray = await call('POST', '/pdfdesk/note-task', {
+      kind: 'generate', book: 'book1', code: 'c01', only: 'thm-thm-1.1',
+    })
+    ok('note-task with a non-array only is a 400 bad-only',
+      onlyNotArray.status === 400 && onlyNotArray.json?.error?.code === 'bad-only', onlyNotArray.json)
+    const onlyBadItem = await call('POST', '/pdfdesk/note-task', {
+      kind: 'generate', book: 'book1', code: 'c01', only: ['thm-thm-1.1', 2],
+    })
+    ok('note-task with a non-string item in only is a 400 bad-only',
+      onlyBadItem.status === 400 && onlyBadItem.json?.error?.code === 'bad-only', onlyBadItem.json)
+    const onlyEmpty = await startAndStop({ kind: 'generate', book: 'book1', code: 'c01', only: [] })
+    ok('note-task with only:[] answers the same 202 envelope as the plain generate',
+      onlyEmpty.status === 202
+      && JSON.stringify(Object.keys(onlyEmpty.json ?? {}))
+        === JSON.stringify(Object.keys(plainGenerate.json ?? {})), onlyEmpty.json)
+    // The route itself never knows the chapter's addresses; that refusal is
+    // `startNoteTask`'s. Seeing it here is the runtime proof that the list
+    // crossed the route boundary (the runner names the unknown address back).
+    const onlyUnknown = await call('POST', '/pdfdesk/note-task', {
+      kind: 'generate', book: 'book1', code: 'c01', only: ['thm-not-in-this-chapter'],
+    })
+    ok('the route forwards only into startNoteTask: the runner refuses an address it does not know',
+      onlyUnknown.status === 400 && onlyUnknown.json?.error?.code === 'bad-only'
+      && String(onlyUnknown.json?.error?.message).includes('thm-not-in-this-chapter'),
+      onlyUnknown.json)
+
     // ------------------------------------ the answer card's empty address --
     // The model writes `"address":""` when the turn named no printed item.
     // The route resolves it from the card's own words and answers the resolved
@@ -720,7 +850,19 @@ try {
     async function startAndStop(body) {
       const answer = await call('POST', '/pdfdesk/note-task', body)
       if (answer.status === 202 && typeof answer.json?.taskId === 'string') {
-        await call('POST', '/pdfdesk/note-task', { action: 'cancel', taskId: answer.json.taskId })
+        const taskId = answer.json.taskId
+        await call('POST', '/pdfdesk/note-task', { action: 'cancel', taskId })
+        // A chapter's single-flight slot frees only when the runner settles, and
+        // a start while the cancelled job still reads waiting/running joins that
+        // old job instead of starting its own. Wait for the terminal state so
+        // each of these checks really starts (and stops) its own task, and so
+        // no support log lands after the temp library is removed.
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          const read = await call('GET', `/pdfdesk/note-task?task=${encodeURIComponent(taskId)}`)
+          const state = read.json?.task?.state
+          if (state === 'done' || state === 'failed' || state === 'cancelled') break
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
       }
       return answer
     }
@@ -786,7 +928,19 @@ try {
       probe.status === 404 && probe.json?.error?.code === 'not-found', probe.json)
   }
 } finally {
-  await rm(work, { recursive: true, force: true })
+  // A cancelled generation writes its support log with `mkdir`/`rename` after
+  // the task settles, so a one-shot removal can lose that race on Windows
+  // (`ENOTEMPTY`). This is cleanup of a temp directory, not an assertion: retry
+  // briefly instead of failing the file on the last write.
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      await rm(work, { recursive: true, force: true })
+      break
+    } catch (error) {
+      if (attempt === 19) throw error
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`)

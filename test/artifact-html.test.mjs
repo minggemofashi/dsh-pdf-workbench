@@ -487,6 +487,129 @@ try {
     && !exercisePrinted.html.includes('pdfdesk:open-address'),
     { scripts: (exercisePrinted.html.match(/<script>/gu) ?? []).length })
 
+  /* ------------------- address fallback without a sidecar (片 F) ----- */
+  // 2026-12-14: a product published before `<stem>.addresses.json` existed has
+  // no address map, so its `::: stmt` boxes get no address and the page draws
+  // none of the three 拆分题目 buttons. When the page's `##` sections and the
+  // chapter source's `exr` records line up one-to-one, the renderer pairs them
+  // by position. A count mismatch pairs nothing — a wrong address is worse than
+  // no button — and a sidecar always wins over the fallback.
+  const sourceRoot = join(work, '库', '.pdfdesk', 'source', '书')
+
+  /** Write one chapter source record carrying `count` exercise rows. */
+  async function writeChapterSource(code, count) {
+    await mkdir(sourceRoot, { recursive: true })
+    await writeFile(join(sourceRoot, `${code}.json`), `${JSON.stringify({
+      format: 1,
+      version: 1,
+      parserVersion: 5,
+      book: '书',
+      code,
+      provider: 'text',
+      pdf: null,
+      quality: { chars: 2000, pageCount: 2, provider: 'text', labelLoss: false, warnings: [] },
+      sections: [],
+      theorems: Array.from({ length: count }, (unused, index) => ({
+        id: `thm-exr-${index + 1}`,
+        kind: 'exr',
+        number: String(index + 1),
+        title: '',
+        page: index + 1,
+        statement: `第 ${index + 1} 题`,
+      })),
+      proofs: [],
+      figures: [],
+      tables: [],
+      updatedAt: Date.now(),
+    }, null, 2)}\n`, 'utf8')
+  }
+
+  /** Write one product of `headings` exercise sections, each holding a `stmt` box. */
+  async function writeExerciseProduct(dir, name, headings) {
+    const lines = [`# ${name.replace(/\.md$/u, '')}`, '']
+    for (let index = 0; index < headings; index += 1) {
+      lines.push(`## ${index + 1}. 第 ${index + 1} 节`, '', '::: stmt', `求第 ${index + 1} 题。`, ':::', '')
+    }
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, name), lines.join('\n'), 'utf8')
+  }
+
+  /** The addresses the page put on its `##` headings, in document order. */
+  function headingAddresses(text) {
+    return [...text.matchAll(/<h2 [^>]*data-pdfdesk-address="([^"]+)"/gu)].map(match => match[1])
+  }
+
+  await writeChapterSource('c01', 3)
+  await writeExerciseProduct(chapterDir, '无侧车.md', 3)
+  const fallbackDocument = await requestHtml({ name: '无侧车.md' })
+  const fallbackText = fallbackDocument.body.toString('utf8')
+  ok('a product with no address sidecar is paired with the chapter exr records by position',
+    fallbackDocument.status === 200
+    && headingAddresses(fallbackText).join(',') === 'thm-exr-1,thm-exr-2,thm-exr-3',
+    { status: fallbackDocument.status, addresses: headingAddresses(fallbackText) })
+  ok('the fallback draws the three 拆解 buttons on every addressed exercise box',
+    fallbackDocument.status === 200
+    && (fallbackText.match(/data-pdfdesk-action="scaffold-same"/gu) ?? []).length === 3
+    && (fallbackText.match(/data-pdfdesk-action="scaffold-steps"/gu) ?? []).length === 3
+    && (fallbackText.match(/data-pdfdesk-action="scaffold-auto"/gu) ?? []).length === 3
+    && fallbackText.includes('data-pdfdesk-link="无侧车"'),
+    { status: fallbackDocument.status })
+
+  // A count mismatch is not a pairing: the page groups its sections differently
+  // from the chapter's exercise list (or an OCR parse repeats an exercise), so
+  // position means nothing and the page stays as it was published.
+  const c02Dir = join(artifactDir, '书', 'c02')
+  await writeChapterSource('c02', 2)
+  await writeExerciseProduct(c02Dir, '三节两题.md', 3)
+  const mismatchedDocument = await requestHtml({ book: '书', code: 'c02', name: '三节两题.md' })
+  const mismatchedText = mismatchedDocument.body.toString('utf8')
+  ok('three ## sections against two exr records pair nothing at all',
+    mismatchedDocument.status === 200 && mismatchedText.includes('第 1 节')
+    && headingAddresses(mismatchedText).length === 0
+    && !mismatchedText.includes('data-pdfdesk-address=')
+    && !mismatchedText.includes('scaffold-same'),
+    { status: mismatchedDocument.status, addresses: headingAddresses(mismatchedText) })
+  await writeExerciseProduct(c02Dir, '两节两题.md', 2)
+  const matchedDocument = await requestHtml({ book: '书', code: 'c02', name: '两节两题.md' })
+  ok('the same chapter pairs a product whose section count does match',
+    matchedDocument.status === 200
+    && headingAddresses(matchedDocument.body.toString('utf8')).join(',') === 'thm-exr-1,thm-exr-2',
+    { status: matchedDocument.status })
+
+  // A sidecar that names this exact Markdown is the page's own map: it wins over
+  // the positional fallback, and a fresh render of the same input is byte for
+  // byte what it was before the fallback existed.
+  await writeExerciseProduct(chapterDir, '有侧车.md', 3)
+  const anchoredPath = join(chapterDir, '有侧车.md')
+  const anchoredInfo = await stat(anchoredPath)
+  await writeFile(join(chapterDir, '有侧车.addresses.json'), `${JSON.stringify({
+    format: 1,
+    book: '书',
+    code: 'c01',
+    source: { size: anchoredInfo.size, mtimeMs: Math.round(anchoredInfo.mtimeMs) },
+    items: [
+      { headingIndex: 0, address: 'thm-exr-3' },
+      { headingIndex: 1, address: 'thm-exr-2' },
+      { headingIndex: 2, address: 'thm-exr-1' },
+    ],
+  }, null, 2)}\n`, 'utf8')
+  const reRender = async () => {
+    await rm(join(chapterDir, '有侧车.html'), { force: true })
+    await rm(join(chapterDir, '有侧车.html.meta.json'), { force: true })
+    return requestHtml({ name: '有侧车.md' })
+  }
+  const sidecarFirst = await reRender()
+  const sidecarText = sidecarFirst.body.toString('utf8')
+  ok('a matching sidecar still decides every heading address',
+    sidecarFirst.status === 200
+    && headingAddresses(sidecarText).join(',') === 'thm-exr-3,thm-exr-2,thm-exr-1',
+    { status: sidecarFirst.status, addresses: headingAddresses(sidecarText) })
+  ok('the fallback never runs while a sidecar names this Markdown',
+    sidecarText.includes('data-pdfdesk-action="scaffold-same"'))
+  const sidecarSecond = await reRender()
+  ok('a sidecar product renders the same bytes twice, exactly as before 片 F',
+    sidecarSecond.status === 200 && sidecarSecond.body.equals(sidecarFirst.body))
+
   /* -------------------------------------------- 拆解 sub-problems (S4) ----- */
   // `POST /pdfdesk/artifact-scaffold` stores one 拆解 answer for one `##`
   // exercise section beside that product's Markdown. The page reads it only

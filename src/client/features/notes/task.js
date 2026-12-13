@@ -241,9 +241,10 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ request?: Function, section?: string }} [options] - a transport
-     *   for tests, and the section a per-section run is scoped to (`s-4.1`).
-     *   An absent or blank section keeps the whole-chapter body unchanged.
+     * @param {{ request?: Function, section?: string, only?: string[] }} [options] - a
+     *   transport for tests, the section a per-section run is scoped to (`s-4.1`),
+     *   and the addresses a 「补齐缺的」 run may write. An absent or blank section,
+     *   and an absent/empty `only`, keep the whole-chapter body unchanged.
      * @returns {Promise<string>} the Host task id.
      */
     function startNoteTask(bookId, code, options) {
@@ -266,6 +267,16 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
         ? options.section
         : undefined
       const section = typeof wantedSection === 'string' ? wantedSection.trim() : ''
+      // 片 G: 「补齐缺的」 re-issues a generate start for the addresses a finished
+      // run left unwritten. The list is normalized here — trimmed, de-duplicated
+      // and with blanks dropped — and an absent or empty one adds no key at all,
+      // so every body that existed before this field stays byte-for-byte the same.
+      const wantedOnly = options !== null && options !== undefined && typeof options === 'object'
+        ? options.only
+        : undefined
+      const only = Array.isArray(wantedOnly)
+        ? [...new Set(wantedOnly.map(item => (typeof item === 'string' ? item.trim() : '')).filter(item => item !== ''))]
+        : []
       const transport = noteTaskTransport(options)
       /**
        * The fresh start: one POST, remembered under the chapter key until it
@@ -279,12 +290,13 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
           // filling the missing ones. A first generation has no notebook to
           // replace, so the flag is inert there; an older Host ignores it.
           .then(() => {
-            /** @type {{ kind: string, book: string, code: string, replace: boolean, scope?: string, section?: string }} */
+            /** @type {{ kind: string, book: string, code: string, replace: boolean, scope?: string, section?: string, only?: string[] }} */
             const body = { kind: 'generate', book, code: chapter, replace: true }
             if (section !== '') {
               body.scope = 'section'
               body.section = section
             }
+            if (only.length > 0) body.only = only
             return transport('POST', 'note-task', body, NOTE_TASK_TIMEOUT_MS)
           })
           .then(result => {

@@ -81,6 +81,22 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     const BRIDGE_SELECTION_TYPE = 'pdfdesk:selection'
 
     /**
+     * The message a note page sends when the reader submits a quiz block's
+     * answers (2026-12-14, 片 E). It is its own message, not an act: it carries
+     * a block id, an answer sheet and the address of the card that block sits
+     * on, and the pane writes it back through the notebook route's
+     * `answer-quiz` verb.
+     */
+    const BRIDGE_QUIZ_TYPE = 'pdfdesk:quiz'
+
+    /**
+     * The most answers one quiz sheet may carry. The Host's `answer-quiz` route
+     * refuses more; the parent repeats the rule so an unbounded message cannot
+     * make the pane post a sheet the Host would refuse.
+     */
+    const BRIDGE_QUIZ_ANSWERS_MAX = 20
+
+    /**
      * The most characters one selection report carries. The Host page cuts to
      * the same number; the parent repeats the rule so a stale or foreign
      * message cannot put an unbounded label on a chip.
@@ -136,10 +152,18 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * writes one answer block at the address and then re-read the note page.
      * None of them is a question, so none of them ever enters the chat queue:
      * the list is separate from {@link BRIDGE_ACT_ACTIONS} on purpose.
+     *
+     * 2026-12-14 (片 E): `quiz-answer` is the same side of the line — a quiz
+     * block's 提交 is a write to the notebook, never a chat turn. It travels in
+     * its own message ({@link BRIDGE_QUIZ_TYPE}, read by
+     * {@link readQuizMessage}) rather than as an act, because a sheet of answers
+     * does not fit the act's one-text shape; listing it here keeps one action
+     * family and stops a page that still sends it as an act from reaching the
+     * chat.
      */
     const BRIDGE_ACT_PANE_ACTIONS = Object.freeze([
       'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
-      'walk', 'check', 'answer-again', 're-ocr',
+      'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
     ])
 
     /** The pane-action whitelist as a set. */
@@ -411,6 +435,58 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
         pages,
         answer: bridgeActAnswer(data.answer),
       }
+    }
+
+    /**
+     * One quiz sheet's answers, or null when the field is not a sheet this
+     * module may carry: 1–{@link BRIDGE_QUIZ_ANSWERS_MAX} whole numbers from 0
+     * to 9. A copy is returned, so the page's own array cannot be mutated
+     * through the pane.
+     * @param {*} value - the message's `answers`.
+     * @returns {number[] | null} the answers, or null.
+     */
+    function bridgeQuizAnswers(value) {
+      if (!Array.isArray(value)) return null
+      if (value.length === 0 || value.length > BRIDGE_QUIZ_ANSWERS_MAX) return null
+      for (const item of value) {
+        if (typeof item !== 'number' || !Number.isInteger(item) || item < 0 || item > 9) return null
+      }
+      return [...value]
+    }
+
+    /**
+     * The answers a `pdfdesk:quiz` message from one bridge frame reports, or
+     * null (2026-12-14, 片 E).
+     *
+     * The source gate is the same one {@link readActMessage} applies — the event
+     * must come from a registered note/html frame (the page is sandboxed, so
+     * `event.origin` says nothing) — plus the message's own shape: the quiz
+     * type, a `blk-…` block id and a valid answer sheet. The address is read as
+     * an optional P4 string: the Host page sends the nearest
+     * `[data-pdfdesk-address]` ancestor's address, and '' when the block sits
+     * outside any addressed card. The pane needs it to name the card in the
+     * notebook write, so it never invents one here.
+     * @param {{ source?: *, data?: * } | null} event - the DOM event.
+     * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
+     * @returns {{ block: string, answers: number[], address: string } | null} the sheet, or null.
+     */
+    function readQuizMessage(event, win) {
+      if (event === null || typeof event !== 'object') return null
+      const source = event.source
+      if (source === null || source === undefined) return null
+      if (win === undefined) {
+        if (bridgeFrameOfSource(source) === null) return null
+      } else if (win === null || source !== win) {
+        return null
+      }
+      const data = event.data
+      if (data === null || typeof data !== 'object') return null
+      if (data.type !== BRIDGE_QUIZ_TYPE) return null
+      const block = bridgeActBlock(data.block)
+      if (block === '') return null
+      const answers = bridgeQuizAnswers(data.answers)
+      if (answers === null) return null
+      return { block, answers, address: isBridgeAddress(data.address) ? data.address : '' }
     }
 
     /**
@@ -778,6 +854,8 @@ export {
   BRIDGE_RESTORE_TYPE,
   BRIDGE_SELECTION_TYPE,
   BRIDGE_SELECTION_TEXT_MAX,
+  BRIDGE_QUIZ_TYPE,
+  BRIDGE_QUIZ_ANSWERS_MAX,
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ACT_ANSWER_VALUES,
@@ -801,6 +879,7 @@ export {
   bridgeSelectionText,
   readOpenAddress,
   readActMessage,
+  readQuizMessage,
   readScrollMessage,
   readSelectionMessage,
   scrollMemoryKey,

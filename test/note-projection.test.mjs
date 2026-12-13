@@ -1898,6 +1898,124 @@ same('a fully pruned polished notebook has no TOC',
       .includes('> [!定理] 定理 1.1 答案条 · 第 1 页\n> 若 A 则 B。\n\n> [!按例子的证明]- '))
 }
 
+/* --------------------------------------- the quiz block (2026-12-14, 片 E) -- */
+{
+  // A `check` block's text is one ```pdfdesk-quiz fence — the questions — and
+  // the reader's answers ride on the block as `quiz`. The fence is printed
+  // verbatim inside the folded 检验 callout (the renderer parses it), and the
+  // descriptor carries the answers so the renderer can prefill them. A check
+  // block written before the quiz existed has no fence and no quiz, and keeps
+  // its exact old rendering.
+  const QUIZ_FENCE_TEXT = '```pdfdesk-quiz\n{"questions":[{"type":"judge","stem":"$A$ 成立"}]}\n```'
+  const quizGuide = block('guide-card', { fields: { condition: '测验条件' } })
+  const quizBlock = block('check', {
+    text: QUIZ_FENCE_TEXT,
+    quiz: { answers: [1, 0], submitted: true, at: 1_768_000_000_002 },
+  })
+  const quizDocument = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-2.1', 'theorem', [quizGuide, quizBlock])],
+  }, SOURCE, 'full')
+  ok('a quiz block prints its fence verbatim in the folded 检验 callout',
+    quizDocument.markdown.includes(
+      `> [!检验]- 检验理解 · 第 5 页\n> ${QUIZ_FENCE_TEXT.replaceAll('\n', '\n> ')}`,
+    ),
+    quizDocument.markdown)
+  same('the quiz callout names the answers on its descriptor',
+    quizDocument.callouts.find(item => item.block === quizBlock.id),
+    {
+      address: 'thm-thm-2.1', anchorId: false, block: quizBlock.id, hidden: false, link: '',
+      answer: 'check', quiz: { answers: [1, 0], submitted: true },
+    })
+  same('only the quiz callout gains the quiz field',
+    quizDocument.callouts.filter(item => 'quiz' in item).length, 1)
+
+  const plainCheck = block('check', { text: '判断题：…\n\n答案：…' })
+  const plainDocument = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-2.1', 'theorem', [quizGuide, plainCheck])],
+  }, SOURCE, 'full')
+  ok('a check block without a fence keeps its plain text',
+    plainDocument.markdown.includes('> [!检验]- 检验理解 · 第 5 页\n> 判断题：…\n>\n> 答案：…'),
+    plainDocument.markdown)
+  same('a check block without a quiz grows no quiz field', plainDocument.callouts.some(item => 'quiz' in item), false)
+
+  // A quiz is printed with the reader's submission state, and an unsubmitted
+  // one still travels (the renderer decides); it is not the projection's call.
+  const unsubmitted = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-2.1', 'theorem', [
+      quizGuide, block('check', { text: QUIZ_FENCE_TEXT, quiz: { answers: [0], submitted: false, at: 5 } }),
+    ])],
+  }, SOURCE, 'full')
+  same('an unsubmitted quiz travels with submitted false',
+    unsubmitted.callouts.find(item => 'quiz' in item).quiz, { answers: [0], submitted: false })
+}
+
+/* ------------------------------ the pending answer placeholder (2026-12-14) -- */
+{
+  // 片 E: while a task generates a walk/check answer, the page shows a quiet
+  // `正在生成…` card right after the entry — the answer's own printed type, one
+  // body line, no address, no anchor, no index entry and no actions.
+  const pendingGuide = block('guide-card', { fields: { condition: '条件一' } })
+  const pendingNotebook = {
+    format: 1,
+    cards: [card('thm-thm-2.1', 'theorem', [pendingGuide])],
+  }
+  const before = projectNoteDocument(pendingNotebook, SOURCE, 'full')
+  const waiting = projectNoteDocument(pendingNotebook, SOURCE, {
+    view: 'full',
+    pendingAnswers: [
+      { action: 'walk', address: 'thm-thm-2.1' },
+      { action: 'check', address: 'thm-thm-2.1' },
+    ],
+  })
+  ok('the two pending answers print one quiet card each, after the entry',
+    waiting.markdown.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 若 A 则 B。\n>\n> **条件**：条件一'
+      + '\n\n> [!按例子的证明] 正在生成…\n> 正在生成…'
+      + '\n\n> [!检验] 正在生成…\n> 正在生成…'),
+    waiting.markdown)
+  ok('the placeholder sits before the next 条目',
+    waiting.markdown.indexOf('> [!按例子的证明] 正在生成…')
+      < waiting.markdown.indexOf('> [!锚] 定义 2.2'), waiting.markdown)
+  same('a placeholder is a skeleton descriptor with no address, anchor or block',
+    waiting.callouts.filter(item => item.skeleton === true), [
+      { address: '', anchorId: false, block: '', hidden: false, link: '', skeleton: true },
+      { address: '', anchorId: false, block: '', hidden: false, link: '', skeleton: true },
+    ])
+  same('the placeholder adds no index entry', waiting.toc, before.toc)
+  same('the placeholder owns no anchor', waiting.callouts.filter(item => item.anchorId).length,
+    before.callouts.filter(item => item.anchorId).length)
+  same('without pending answers the page is byte-identical',
+    projectNoteMarkdown(pendingNotebook, SOURCE, { view: 'full', pendingAnswers: [] }), before.markdown)
+  same('one action renders one placeholder, never two',
+    projectNoteMarkdown(pendingNotebook, SOURCE, {
+      view: 'full',
+      pendingAnswers: [
+        { action: 'walk', address: 'thm-thm-2.1' },
+        { action: 'walk', address: 'thm-thm-2.1' },
+      ],
+    }).split('> [!按例子的证明] 正在生成…').length - 1,
+    1)
+  same('a pending answer for an address with no 条目 prints nothing',
+    projectNoteMarkdown(pendingNotebook, SOURCE, {
+      view: 'full',
+      pendingAnswers: [
+        { action: 'walk', address: 'thm-thm-9.9' },
+        { action: 'bogus', address: 'thm-thm-2.1' },
+        { action: 'check', address: 'not an address' },
+      ],
+    }),
+    before.markdown)
+  ok('a pending answer follows a 待写 row too',
+    projectNoteDocument({ format: 1, cards: [] }, SOURCE, {
+      view: 'full',
+      skeleton: true,
+      pendingAnswers: [{ action: 'check', address: 'thm-thm-2.1' }],
+    }).markdown.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 待写'
+      + '\n\n> [!检验] 正在生成…\n> 正在生成…'))
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {
   console.log(`NOTE-PROJECTION FAILED (${failures})`)

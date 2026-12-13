@@ -489,6 +489,234 @@ const BRIDGE_SCRIPT = `(function () {
 `
 
 /* ------------------------------------------------------------------------- *
+ * Interactive check (quiz)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The page script of one 检验理解 quiz (2026-12-14, slice E).
+ *
+ * A `check` block's text is one ```` ```pdfdesk-quiz ```` fence, and the note
+ * page renders it as a quiz (see `renderQuizFence`). This script is the whole
+ * interactive half, shipped only into a page that draws one:
+ *
+ * - every `.pdfdesk-quiz` is wired on its own. Its nearest
+ *   `[data-pdfdesk-quiz-block]` ancestor is the `check` callout, which is what
+ *   names the block; a quiz outside such a card is still interactive and simply
+ *   reports nothing (a quiz that names no block cannot be saved).
+ * - A card that already carries `data-pdfdesk-quiz-submitted="1"` shows the
+ *   reader's own previous answers: the radios named by
+ *   `data-pdfdesk-quiz-answers` are checked, the key is open, the chosen options
+ *   are marked right/wrong and the button reads 已提交 and is disabled.
+ * - Otherwise the button stays disabled until every question has an answer. A
+ *   press settles the quiz locally (key open, marks, 已提交) and then reports
+ *   `{ type: 'pdfdesk:quiz', address, block, answers }` to the parent. `address`
+ *   is the nearest `[data-pdfdesk-address]` ancestor's address — the note card
+ *   that owns the block — and `answers` are the 0-based option values, so the
+ *   parent can store the reader's submission with the block it belongs to.
+ * - Printing always shows the answers: `beforeprint` opens every key and
+ *   disables every button, `afterprint` puts an unsubmitted quiz back the way
+ *   the reader left it.
+ *
+ * The script has no network request, no `eval`, no `innerHTML` and no storage
+ * access: the document is sandboxed without same-origin, and localStorage would
+ * not survive it. Nothing is reported twice, and the message is sent only from
+ * the submit press — never from a restored submission.
+ */
+const QUIZ_SCRIPT = `(function () {
+  var QUIZ = '.pdfdesk-quiz';
+  var QUESTION = '.pdfdesk-quiz-q';
+  var OPTION = 'input[type="radio"]';
+  var OPT = '.pdfdesk-quiz-opt';
+  var SUBMIT = '.pdfdesk-quiz-submit';
+  var KEY = '.pdfdesk-quiz-key';
+  var BLOCK_ATTR = 'data-pdfdesk-quiz-block';
+  var ANSWERS_ATTR = 'data-pdfdesk-quiz-answers';
+  var SUBMITTED_ATTR = 'data-pdfdesk-quiz-submitted';
+  var ADDRESS_ATTR = 'data-pdfdesk-address';
+  var TYPE = 'pdfdesk:quiz';
+  var ASK_TEXT = '提交答案';
+  var DONE_TEXT = '已提交';
+  var MAX_ANSWERS = 20;
+
+  function attrOf(node, name) {
+    if (node === null || node === undefined || typeof node.getAttribute !== 'function') return '';
+    var value = node.getAttribute(name);
+    return typeof value === 'string' ? value : '';
+  }
+  function listOf(node, selector) {
+    var found = node !== null && node !== undefined && typeof node.querySelectorAll === 'function'
+      ? node.querySelectorAll(selector)
+      : [];
+    var list = [];
+    for (var index = 0; index < found.length; index += 1) list.push(found[index]);
+    return list;
+  }
+  function firstOf(node, selector) {
+    var found = listOf(node, selector);
+    return found.length === 0 ? null : found[0];
+  }
+  function trimOf(value) {
+    var text = String(value);
+    var start = 0;
+    var end = text.length;
+    while (start < end && text.charAt(start) === ' ') start += 1;
+    while (end > start && text.charAt(end - 1) === ' ') end -= 1;
+    return text.slice(start, end);
+  }
+  function numberAt(value) {
+    var text = trimOf(value);
+    if (text === '') return -1;
+    var number = Number(text);
+    if (!isFinite(number) || Math.floor(number) !== number) return -1;
+    if (number < 0 || number > 99) return -1;
+    return number;
+  }
+  function answersOf(value) {
+    var parts = String(value).split(',');
+    var list = [];
+    for (var index = 0; index < parts.length && index < MAX_ANSWERS; index += 1) {
+      list.push(numberAt(parts[index]));
+    }
+    return list;
+  }
+  function optionsOf(question) {
+    return listOf(question, OPTION);
+  }
+  function chosenOf(question) {
+    var inputs = optionsOf(question);
+    for (var index = 0; index < inputs.length; index += 1) {
+      if (inputs[index].checked === true) return numberAt(attrOf(inputs[index], 'value'));
+    }
+    return -1;
+  }
+  function chosenAll(questions) {
+    var list = [];
+    for (var index = 0; index < questions.length; index += 1) list.push(chosenOf(questions[index]));
+    return list;
+  }
+  function completeOf(questions) {
+    if (questions.length === 0) return false;
+    var chosen = chosenAll(questions);
+    for (var index = 0; index < chosen.length; index += 1) {
+      if (chosen[index] < 0) return false;
+    }
+    return true;
+  }
+  function labelOf(input) {
+    if (input === null || input === undefined) return null;
+    if (typeof input.closest !== 'function') return null;
+    return input.closest(OPT);
+  }
+  function clearMarks(quiz) {
+    var labels = listOf(quiz, OPT);
+    for (var index = 0; index < labels.length; index += 1) {
+      labels[index].removeAttribute('data-correct');
+      labels[index].removeAttribute('data-wrong');
+    }
+  }
+  function markAll(quiz, questions, chosen) {
+    clearMarks(quiz);
+    for (var index = 0; index < questions.length; index += 1) {
+      var value = chosen[index];
+      if (typeof value !== 'number' || value < 0) continue;
+      var expected = numberAt(attrOf(questions[index], 'data-answer'));
+      var inputs = optionsOf(questions[index]);
+      for (var cursor = 0; cursor < inputs.length; cursor += 1) {
+        if (numberAt(attrOf(inputs[cursor], 'value')) !== value) continue;
+        var label = labelOf(inputs[cursor]);
+        if (label === null) break;
+        label.setAttribute(value === expected ? 'data-correct' : 'data-wrong', '1');
+        break;
+      }
+    }
+  }
+  function selectAll(questions, answers) {
+    for (var index = 0; index < questions.length && index < answers.length; index += 1) {
+      if (answers[index] < 0) continue;
+      var inputs = optionsOf(questions[index]);
+      for (var cursor = 0; cursor < inputs.length; cursor += 1) {
+        if (numberAt(attrOf(inputs[cursor], 'value')) !== answers[index]) continue;
+        inputs[cursor].checked = true;
+        break;
+      }
+    }
+  }
+  function showKey(quiz, shown) {
+    var key = firstOf(quiz, KEY);
+    if (key === null) return;
+    if (shown) key.removeAttribute('hidden');
+    else key.setAttribute('hidden', '');
+  }
+  function setButton(quiz, text, disabled) {
+    var button = firstOf(quiz, SUBMIT);
+    if (button === null) return;
+    if (typeof text === 'string' && text !== '') button.textContent = text;
+    button.disabled = disabled === true;
+  }
+  function wire(quiz) {
+    var questions = listOf(quiz, QUESTION);
+    if (questions.length === 0) return null;
+    var closable = typeof quiz.closest === 'function';
+    var blockNode = closable ? quiz.closest('[' + BLOCK_ATTR + ']') : null;
+    var addressNode = closable ? quiz.closest('[' + ADDRESS_ATTR + ']') : null;
+    var block = attrOf(blockNode, BLOCK_ATTR);
+    var address = attrOf(addressNode, ADDRESS_ATTR);
+    var submitted = false;
+    function settle(chosen) {
+      submitted = true;
+      markAll(quiz, questions, chosen);
+      showKey(quiz, true);
+      setButton(quiz, DONE_TEXT, true);
+    }
+    function refresh() {
+      if (submitted) return;
+      setButton(quiz, ASK_TEXT, !completeOf(questions));
+    }
+    if (attrOf(blockNode, SUBMITTED_ATTR) === '1') {
+      selectAll(questions, answersOf(attrOf(blockNode, ANSWERS_ATTR)));
+      settle(chosenAll(questions));
+    } else {
+      refresh();
+    }
+    quiz.addEventListener('change', refresh);
+    var button = firstOf(quiz, SUBMIT);
+    if (button !== null) {
+      button.addEventListener('click', function () {
+        if (submitted) return;
+        var chosen = chosenAll(questions);
+        settle(chosen);
+        if (block === '' || window.parent === window) return;
+        window.parent.postMessage({ type: TYPE, address: address, block: block, answers: chosen }, '*');
+      });
+    }
+    return {
+      expand: function () {
+        showKey(quiz, true);
+        setButton(quiz, '', true);
+      },
+      restore: function () {
+        showKey(quiz, submitted);
+        setButton(quiz, submitted ? DONE_TEXT : ASK_TEXT, submitted ? true : !completeOf(questions));
+      },
+    };
+  }
+  var wired = [];
+  var quizzes = listOf(document, QUIZ);
+  for (var index = 0; index < quizzes.length; index += 1) {
+    var state = wire(quizzes[index]);
+    if (state !== null) wired.push(state);
+  }
+  if (wired.length === 0) return;
+  window.addEventListener('beforeprint', function () {
+    for (var index = 0; index < wired.length; index += 1) wired[index].expand();
+  });
+  window.addEventListener('afterprint', function () {
+    for (var index = 0; index < wired.length; index += 1) wired[index].restore();
+  });
+})();
+`
+
+/* ------------------------------------------------------------------------- *
  * Escaping and small helpers
  * ------------------------------------------------------------------------- */
 
@@ -646,6 +874,7 @@ function installRules(md) {
   installMath(md)
   installHighlight(md)
   installBoxes(md)
+  installQuiz(md)
   md.core.ruler.push('pdfdesk_callouts', calloutCoreRule)
   md.core.ruler.push('pdfdesk_exercise', exerciseCoreRule)
   // After the callout/exercise passes: they may rewrite a paragraph's children,
@@ -825,6 +1054,234 @@ function installHighlight(md) {
   md.inline.ruler.after('emphasis', 'pdfdesk_highlight', highlightRule)
   md.renderer.rules.pdfdesk_highlight = (tokens, index, options, env, renderer) =>
     `<mark class="pdfdesk-mark">${renderer.renderInline(tokens[index].children, options, env)}</mark>`
+}
+
+/* ------------------------------------------------------------------------- *
+ * The quiz fence (2026-12-14, slice E)
+ * ------------------------------------------------------------------------- */
+
+/** The one info string the quiz fence is written with. */
+const QUIZ_FENCE_INFO = 'pdfdesk-quiz'
+
+/** Most questions one fence may ask; a longer block is a broken one, not a quiz. */
+const QUIZ_MAX_QUESTIONS = 20
+
+/** Most answers one submission may carry (the descriptor and the store agree). */
+const QUIZ_MAX_ANSWERS = 20
+
+/** The widest option index one answer can name: 0–9, so one digit. */
+const QUIZ_MAX_OPTION = 9
+
+/**
+ * Trimmed text of one quiz field.
+ * @param {unknown} value - a JSON value.
+ * @returns {string} the text, or '' for anything that is not a string.
+ */
+function quizTrim(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/**
+ * One validated question of a quiz fence.
+ *
+ * A `judge` question's answer is 0 (对) or 1 (错) and its two options are the
+ * fixed words; a `choice` question carries 2–4 options and an answer that is a
+ * 0-based index into them. `why` is one sentence and may be missing (an older
+ * writer), but a non-string `why` is not a question this page can show. Every
+ * rejected shape returns null, which makes the whole fence fall back to its
+ * escaped source — the page never renders half a quiz.
+ * @param {unknown} entry - one element of `questions`.
+ * @returns {{ type: 'judge' | 'choice', stem: string, why: string, answer: number, options: string[] } | null} the question, or null.
+ */
+function quizQuestion(entry) {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null
+  const record = /** @type {Record<string, unknown>} */ (entry)
+  const stem = quizTrim(record.stem)
+  if (stem === '') return null
+  if (record.why !== undefined && typeof record.why !== 'string') return null
+  const why = quizTrim(record.why)
+  if (record.type === 'judge') {
+    const answer = typeof record.answer === 'number' ? record.answer : Number.NaN
+    if (!Number.isInteger(answer) || answer < 0 || answer > 1) return null
+    return { type: 'judge', stem, why, answer, options: ['对', '错'] }
+  }
+  if (record.type === 'choice') {
+    if (!Array.isArray(record.options)) return null
+    if (record.options.length < 2 || record.options.length > 4) return null
+    const options = record.options.map(quizTrim)
+    for (const option of options) if (option === '') return null
+    const answer = typeof record.answer === 'number' ? record.answer : Number.NaN
+    if (!Number.isInteger(answer) || answer < 0 || answer >= options.length) return null
+    return { type: 'choice', stem, why, answer, options }
+  }
+  return null
+}
+
+/**
+ * Parse one quiz fence body, or null when it is not a complete quiz.
+ *
+ * The fence is the only machine-readable part of the product, so its shape is
+ * checked whole: bad JSON, a missing/oversized `questions`, or one bad question
+ * all mean the fence is not a quiz. The caller then renders the raw text, which
+ * keeps what the model wrote visible instead of throwing the block away.
+ * @param {string} content - the fence body.
+ * @returns {Array<{ type: 'judge' | 'choice', stem: string, why: string, answer: number, options: string[] }> | null} the questions, or null.
+ */
+function parseQuizQuestions(content) {
+  let spec = null
+  try {
+    spec = JSON.parse(String(content))
+  } catch {
+    return null
+  }
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return null
+  if (!Array.isArray(spec.questions)) return null
+  if (spec.questions.length === 0 || spec.questions.length > QUIZ_MAX_QUESTIONS) return null
+  const questions = []
+  for (const entry of spec.questions) {
+    const question = quizQuestion(entry)
+    if (question === null) return null
+    questions.push(question)
+  }
+  return questions
+}
+
+/**
+ * The reader's answers one check block's descriptor carries, or null.
+ *
+ * The note projection forwards what the notebook store already validated; this
+ * page still re-checks it, because a saved page may only carry the values the
+ * route itself would accept. `answers` is a short list of 0–9 integers and
+ * `submitted` says whether those answers are the reader's finished submission
+ * (a half-filled quiz is never stored as submitted). Anything else is null, and
+ * a callout with no quiz keeps its exact old markup.
+ * @param {unknown} value - the descriptor's `quiz` field.
+ * @returns {{ answers: number[], submitted: boolean } | null} the quiz, or null.
+ */
+function quizAnswersOf(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = /** @type {Record<string, unknown>} */ (value)
+  if (!Array.isArray(record.answers)) return null
+  if (record.answers.length > QUIZ_MAX_ANSWERS) return null
+  const answers = []
+  for (const answer of record.answers) {
+    if (!Number.isInteger(answer) || answer < 0 || answer > QUIZ_MAX_OPTION) return null
+    answers.push(answer)
+  }
+  return { answers, submitted: record.submitted === true }
+}
+
+/**
+ * The per-document number of the next quiz, so two quizzes on one page never
+ * share a radio group. Two radios with one `name` are one group even when they
+ * sit in different cards, which would let the reader answer only one question
+ * across the whole page. The counter lives in the render environment, so the
+ * same document always renders the same names.
+ * @param {object} env - render environment.
+ * @returns {number} 1 for the first quiz of this document.
+ */
+function nextQuizNumber(env) {
+  const state = env !== null && typeof env === 'object' ? env.pdfdesk : undefined
+  if (state === null || typeof state !== 'object') return 1
+  const current = Number.isInteger(state.quizSeq) ? state.quizSeq : 0
+  state.quizSeq = current + 1
+  return state.quizSeq
+}
+
+/**
+ * Render one quiz text field as inline Markdown.
+ *
+ * The text is escaped **before** the parser sees it, so `<script>` in a stem is
+ * text and can never become a tag, while `$…$` still goes through the same
+ * inline math rule every other paragraph uses (the KaTeX style sheet is already
+ * shipped with the page whenever the body draws a formula).
+ * @param {object} md - markdown-it instance.
+ * @param {string} text - the raw field text.
+ * @param {object} env - render environment.
+ * @returns {string} inline HTML.
+ */
+function quizInline(md, text, env) {
+  return md.renderInline(escapeHtml(text), env)
+}
+
+/**
+ * The answer line of one question: 对/错 for a judgment, the letter plus the
+ * option for a choice.
+ *
+ * The letter is dropped when the option already starts with it, because the
+ * models write `A 的说法` as the option itself; `答案：B. 错在…` is what stays for
+ * an option that carries no letter of its own.
+ * @param {{ type: 'judge' | 'choice', answer: number, options: string[] }} question - the question.
+ * @returns {string} the answer text.
+ */
+function quizKeyBody(question) {
+  const option = question.options[question.answer]
+  if (question.type === 'judge') return option
+  const letter = String.fromCharCode(65 + question.answer)
+  return new RegExp(`^${letter}(?![A-Za-z])`, 'iu').test(option) ? option : `${letter}. ${option}`
+}
+
+/**
+ * Render one ```pdfdesk-quiz fence as the interactive block.
+ *
+ * A valid fence is a bordered panel of numbered questions (radios, one group per
+ * question), one 提交答案 button that starts disabled, and a hidden answer key.
+ * The key prints every answer with its one-sentence reason; `QUIZ_SCRIPT` opens
+ * it on submit and for the print pass. The question number, the key line and the
+ * radio names are generated here, so a page's markup is exactly what the script
+ * expects.
+ *
+ * A fence that is not a complete quiz renders as `<pre class="pdfdesk-quiz-bad">`
+ * with its escaped source: the page keeps showing what was written instead of
+ * dropping the block or failing the whole render.
+ * @param {object} token - the fence token.
+ * @param {object} md - markdown-it instance.
+ * @param {object} env - render environment.
+ * @returns {string} HTML.
+ */
+function renderQuizFence(token, md, env) {
+  const questions = parseQuizQuestions(token.content)
+  if (questions === null) {
+    return `<pre class="pdfdesk-quiz-bad"><code>${escapeHtml(String(token.content).trimEnd())}</code></pre>\n`
+  }
+  const number = nextQuizNumber(env)
+  const parts = ['<div class="pdfdesk-quiz" data-quiz>\n']
+  questions.forEach((question, index) => {
+    const name = `pdfdesk-quiz-${number}-q${index}`
+    parts.push(`<div class="pdfdesk-quiz-q" data-answer="${question.answer}">\n`)
+    parts.push(`<p class="pdfdesk-quiz-stem"><span class="pdfdesk-quiz-no">${index + 1}.</span>${quizInline(md, question.stem, env)}</p>\n`)
+    question.options.forEach((option, value) => {
+      parts.push(`<label class="pdfdesk-quiz-opt"><input type="radio" name="${name}" value="${value}"> ${quizInline(md, option, env)}</label>\n`)
+    })
+    parts.push('</div>\n')
+  })
+  parts.push('<button type="button" class="pdfdesk-quiz-submit" disabled>提交答案</button>\n')
+  parts.push('<div class="pdfdesk-quiz-key" hidden>\n')
+  questions.forEach((question, index) => {
+    const why = question.why === '' ? '' : quizInline(md, `（${question.why}）`, env)
+    parts.push(`<p class="pdfdesk-quiz-ans"><span class="pdfdesk-quiz-no">${index + 1}.</span>答案：${quizInline(md, quizKeyBody(question), env)}${why}</p>\n`)
+  })
+  parts.push('</div>\n</div>\n')
+  return parts.join('')
+}
+
+/**
+ * Register the quiz fence renderer.
+ *
+ * Only the one info string is claimed: every other fence (and a fence with no
+ * info string) goes to markdown-it's own rule, saved here first, so a page
+ * without the quiz syntax keeps byte-for-byte the code blocks it always had.
+ * @param {object} md - markdown-it instance.
+ * @returns {void}
+ */
+function installQuiz(md) {
+  const fallback = md.renderer.rules.fence
+  md.renderer.rules.fence = (tokens, index, options, env, renderer) => {
+    if (String(tokens[index].info ?? '').trim() !== QUIZ_FENCE_INFO) {
+      return fallback(tokens, index, options, env, renderer)
+    }
+    return renderQuizFence(tokens[index], md, env)
+  }
 }
 
 /* ------------------------------------------------------------------------- *
@@ -1129,15 +1586,20 @@ function countTopLevelCallouts(tokens) {
  * `answer` (whether this callout renders one of the two generated answers, 2026-12-14):
  * each is re-validated here, because a page may carry only the ids and stems the
  * notebook route itself would accept.
+ *
+ * `quiz` (2026-12-14, slice E) is the reader's saved answers on a `check` card,
+ * re-validated the same way: the card then carries the block id and the answers
+ * as attributes, which is what lets the page show the quiz already answered.
+ * Every other callout gets null, and therefore no quiz markup at all.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', skeleton: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, and whether it is a 待写 skeleton row.
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers and whether it is a 待写 skeleton row.
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', skeleton: boolean }} */
-  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '', answer: '', skeleton: false }
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean }} */
+  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '', answer: '', quiz: null, skeleton: false }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
   if (!Array.isArray(list) || token.level !== 0 || token.meta?.scaffold === true || state.calloutCursor >= list.length) {
@@ -1155,12 +1617,13 @@ function calloutAnchorAttributes(token, env) {
   // page can be in, so it is ignored instead of reaching the markup.
   /** @type {'' | 'walk' | 'check'} */
   const answer = entry.answer === 'walk' ? 'walk' : entry.answer === 'check' ? 'check' : ''
+  const quiz = quizAnswersOf(entry.quiz)
   const skeleton = entry.skeleton === true
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
-  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link, answer, skeleton }
+  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
-  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link, answer, skeleton }
+  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link, answer, quiz, skeleton }
 }
 
 /**
@@ -1177,10 +1640,11 @@ function calloutAnchorAttributes(token, env) {
  * Two N2b additions ride on the same element, both only when the page ships the
  * bridge (`actions` on, so the print page has neither): a block's 隐藏/恢复
  * control next to the title, and — for an exercise card the notebook linked —
- * the whole card as the control that opens that product, plus the one 去习题
- * 会话生成 circle after the title (2026-12-14) that starts a round for that card
- * (the button sits before any other control, and a card without a link keeps
- * exactly the old markup).
+ * the whole card as the control that opens that product. A third one
+ * (2026-12-14) is the one 去习题会话生成 circle after the title of every 习题
+ * group row — the linked card, a 待写 group row and an ordinary 习题 card alike —
+ * which starts a round for that card (the button sits before any other control;
+ * `link` only decides the whole-card press above).
  *
  * A generated answer (2026-12-14) is folded by default, so its two controls — the
  * new 重新生成 and that 隐藏/恢复 — are drawn **inside** its `<summary>`, after the
@@ -1205,9 +1669,9 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const button = actions ? noteActionButton(callout, anchor) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
   const againButton = actions ? answerAgainButton(anchor) : ''
-  const askButton = actions ? exerciseAskButton(anchor) : ''
+  const askButton = actions ? exerciseAskButton(callout, anchor) : ''
   const askGroup = askButton === '' ? '' : `<span class="pdfdesk-act-group">${askButton}</span>`
-  const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}`
+  const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
   if (callout.details) {
     if (againButton !== '') {
       return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
@@ -1936,30 +2400,50 @@ function linkCardAttributes(anchor) {
   return ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_EXERCISE}" data-pdfdesk-link="${escapeAttr(anchor.link)}"`
 }
 
+/**
+ * The quiz attributes of one 检验理解 card (2026-12-14, slice E).
+ *
+ * The card is the container `QUIZ_SCRIPT` looks up: the block id names the block
+ * a submission belongs to, and — once the reader has submitted — the answers
+ * themselves plus the submitted flag are what the page uses to put the quiz back
+ * the way it was left. A card with no block, or with no saved quiz, gets no
+ * attribute at all, so every other callout keeps its exact old markup.
+ * @param {{ block: string, quiz: { answers: number[], submitted: boolean } | null }} anchor - the callout's validated facts.
+ * @returns {string} the attribute HTML, or '' for a card that renders no saved quiz.
+ */
+function quizBlockAttributes(anchor) {
+  if (anchor.quiz === null || anchor.block === '') return ''
+  const head = ` data-pdfdesk-quiz-block="${escapeAttr(anchor.block)}"`
+  if (anchor.quiz.submitted !== true) return head
+  const answers = anchor.quiz.answers.join(',')
+  return `${head} data-pdfdesk-quiz-answers="${escapeAttr(answers)}" data-pdfdesk-quiz-submitted="1"`
+}
+
 /** The card's own label, the text an ask circle names when its descriptor carries no title. */
 const EXERCISE_ASK_TEXT = '习题'
 
 /**
- * The 去习题会话生成 circle of one linked exercise card (2026-12-14).
+ * The 去习题会话生成 circle of one exercise group row (2026-12-14).
  *
- * A linked card is already a control that opens the exercise product the
- * notebook produced; the circle next to its title is the second way out, into a
- * chat round that generates an exercise page for the same card. Only a card
- * that really opens a product gets one (`link`), so an ordinary 习题 callout and
- * every other card keep their old markup.
+ * A 习题 callout is a group row whether the notebook linked it, whether it is
+ * still 待写, or whether it has no product at all: the circle is the way into a
+ * chat round that generates an exercise page for that card, and it has to be
+ * there before that page exists. So the rule is the callout's type plus a real
+ * P4 address, never `link` — `link` only decides whether the whole card opens a
+ * product (`linkCardAttributes`). A 待写 row of another type (定理/定义) is not an
+ * exercise group and still gets no circle.
  *
  * The press names the card by its address (the card's own action is
  * `open-exercise`, but the bridge reads the nearest action element, and the
  * circle is that element) and repeats the card's text: the descriptor list
  * carries no headline, so the card's own label rides along and the chat round
  * has something to name.
- * @param {{ address: string, link: string, skeleton?: boolean }} anchor - the callout's validated facts.
- * @returns {string} the button HTML, or '' for a card that opens no product.
+ * @param {{ style: { slug: string } }} callout - the callout meta.
+ * @param {{ address: string }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML, or '' for a callout that is not an exercise group row.
  */
-function exerciseAskButton(anchor) {
-  // A 待写 skeleton row is not an entry yet, like every other action: the same
-  // rule `linkCardAttributes` applies to the card's own control.
-  if (anchor.link === '' || anchor.skeleton === true) return ''
+function exerciseAskButton(callout, anchor) {
+  if (callout.style.slug !== 'exercise' || anchor.address === '') return ''
   return `<button type="button" class="pdfdesk-act"`
     + ` data-pdfdesk-action="${BRIDGE_ACTION_ASK_EXERCISE}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
     + ` data-pdfdesk-text="${escapeAttr(EXERCISE_ASK_TEXT)}"`
@@ -3560,6 +4044,8 @@ const DOCUMENT_CSS = `:root {
   --note-co-edge: #d1d5db;
   --note-co-title: #283040;
   --note-co-example-ink: #1d4d2b;
+  --note-quiz-right: var(--note-co-example-ink);
+  --note-quiz-wrong: #b42318;
 }
 @page { size: A4; margin: 18mm; }
 * { box-sizing: border-box; }
@@ -3900,6 +4386,33 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-page-act-btn[disabled],
 .pdfdesk-doc .pdfdesk-page-act-btn[data-pdfdesk-busy="true"] { opacity: .5; cursor: default; }
 .pdfdesk-doc .pdfdesk-page-act-btn[disabled]:hover { background: color-mix(in srgb, var(--note-text) 4%, transparent); }
+/* 检验理解 (2026-12-14, slice E): the quiz panel inside a note card. The panel is
+   the same 1px edge and 8px corner as every other framed block; the questions are
+   plain radio rows, and the answer key is a quiet 8px inset that the page script
+   opens on submit (and for the print pass, so paper always carries the answers). */
+.pdfdesk-doc .pdfdesk-quiz { margin: 12px 0; padding: 12px; border: 1px solid var(--note-border);
+  border-radius: 8px; }
+.pdfdesk-doc .pdfdesk-quiz-q { margin: 0 0 10px; }
+.pdfdesk-doc .pdfdesk-quiz-q:last-of-type { margin-bottom: 0; }
+.pdfdesk-doc .pdfdesk-quiz-stem { margin: 0 0 6px; font-weight: 550; }
+.pdfdesk-doc .pdfdesk-quiz-no { margin-right: .35em; font-weight: 650; color: var(--note-text-sub); }
+.pdfdesk-doc .pdfdesk-quiz-opt { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0;
+  cursor: pointer; }
+.pdfdesk-doc .pdfdesk-quiz-opt > input { margin: 3px 0 0; }
+.pdfdesk-doc .pdfdesk-quiz-opt[data-correct="1"] { color: var(--note-quiz-right); font-weight: 550; }
+.pdfdesk-doc .pdfdesk-quiz-opt[data-wrong="1"] { color: var(--note-quiz-wrong); font-weight: 550; }
+.pdfdesk-doc .pdfdesk-quiz-submit { margin-top: 12px; padding: 6px 14px; border: 1px solid var(--note-border);
+  border-radius: 8px; background: color-mix(in srgb, var(--note-text) 4%, transparent);
+  color: var(--note-text); font: inherit; font-size: 13px; line-height: 1.4; cursor: pointer; }
+.pdfdesk-doc .pdfdesk-quiz-submit:hover { background: color-mix(in srgb, var(--note-text) 10%, transparent); }
+.pdfdesk-doc .pdfdesk-quiz-submit:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
+/* One answer is one press: until every question is answered the button is off. */
+.pdfdesk-doc .pdfdesk-quiz-submit[disabled] { opacity: .5; cursor: default; }
+.pdfdesk-doc .pdfdesk-quiz-submit[disabled]:hover { background: color-mix(in srgb, var(--note-text) 4%, transparent); }
+.pdfdesk-doc .pdfdesk-quiz-key { margin-top: 8px; padding: 8px 10px; border-radius: 6px;
+  background: var(--note-pre-bg); font-size: 13px; line-height: 1.6; }
+.pdfdesk-doc .pdfdesk-quiz-key > p { margin: 0 0 4px; }
+.pdfdesk-doc .pdfdesk-quiz-key > p:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
@@ -4046,6 +4559,7 @@ body { color: var(--note-text);
     --note-co-red-ink: #fca5a5;
     --note-co-gray: #9ca3af;
     --note-co-gray-ink: #d1d5db;
+    --note-quiz-wrong: var(--note-co-red-ink);
   }
   /* Type in the dark palette: the title row keeps the family's ink and a 10%
      wash of it; every card body stays transparent, as on screen. */
@@ -4109,6 +4623,14 @@ body { color: var(--note-text);
     color: var(--note-co-blue-ink);
     background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
   }
+}
+
+/* Print, last so it wins over the screen rules above: paper carries no buttons,
+   and it does carry the answers. The key prints even when the page script never
+   ran, because a print pass may skip beforeprint altogether. */
+@media print {
+  .pdfdesk-doc .pdfdesk-quiz-submit { display: none; }
+  .pdfdesk-doc .pdfdesk-quiz-key[hidden] { display: block; }
 }`
 
 /**
@@ -4191,7 +4713,11 @@ const STARS_CSS = `/* Difficulty stars: the ★/☆ run that opens a ::: stmt bo
  */
 function documentHtml(title, body, mathCss, options = {}) {
   const safeTitle = escapeHtml(title)
-  const scripts = `<script>\n${PRINT_SCRIPT}</script>\n`
+  // The quiz script ships only into a page that draws one, the same rule the math
+  // and break-down stylesheets follow: a page without a quiz keeps the exact
+  // script list — and therefore the bytes — it had.
+  const quizScript = body.includes('class="pdfdesk-quiz"') ? `<script>\n${QUIZ_SCRIPT}</script>\n` : ''
+  const scripts = `<script>\n${PRINT_SCRIPT}</script>\n${quizScript}`
     + (options.bridge === true ? `<script>\n${BRIDGE_SCRIPT}</script>\n` : '')
   // The extras join into one line so a page without any keeps the exact bytes
   // it had: `DOCUMENT_CSS` + one newline + `''` + one newline.

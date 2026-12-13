@@ -144,6 +144,16 @@ export const NOTE_TITLE_LIMIT = 200
 const NOTE_ARTIFACT_LIMIT = 500
 
 /**
+ * Most answers one `check` block's quiz may carry (2026-12-14, 片 E): a quiz
+ * with more questions than this is not a shape the note page writes, so it is
+ * dropped rather than stored half-understood.
+ */
+const QUIZ_MAX_ANSWERS = 20
+
+/** Highest answer index a quiz may carry (the ten choices A–J). */
+const QUIZ_MAX_CHOICE = 9
+
+/**
  * An `exercise` block's `link`: one artifact stem, the same rule the notebook
  * store applies (a bare file name, no path punctuation, at most 160
  * characters).
@@ -277,6 +287,35 @@ function pageOf(value) {
 function stampOf(value) {
   const stamp = Number(value)
   return Number.isFinite(stamp) && stamp > 0 ? stamp : 0
+}
+
+/**
+ * The reader's answers on one `check` block, or null when the shape is unusable.
+ *
+ * 2026-12-14 (片 E): the quiz a `check` block's text carries is a set of
+ * questions, and the answers the reader picked are stored on the block itself
+ * as `{ answers, submitted, at }`. `answers` holds zero-based choice indices, so
+ * a value outside 0–9 is not an answer this page can prefill and the whole quiz
+ * is dropped — never the block, whose text is still the note. The rule is
+ * duplicated in `stores/notebook.js` on purpose, exactly like the address and
+ * text limits above.
+ * @param {unknown} value - the block's incoming `quiz`.
+ * @returns {{ answers: number[], submitted: boolean, at: number } | null} the quiz.
+ */
+function sanitizeQuiz(value) {
+  if (!isRecord(value)) return null
+  const record = /** @type {{ answers?: unknown, submitted?: unknown, at?: unknown }} */ (value)
+  if (!Array.isArray(record.answers)) return null
+  if (record.answers.length === 0 || record.answers.length > QUIZ_MAX_ANSWERS) return null
+  const answers = []
+  for (const raw of record.answers) {
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > QUIZ_MAX_CHOICE) return null
+    answers.push(raw)
+  }
+  if (typeof record.submitted !== 'boolean') return null
+  const at = stampOf(record.at)
+  if (at === 0) return null
+  return { answers, submitted: record.submitted, at }
 }
 
 /**
@@ -847,6 +886,12 @@ export function parseNoteJsonl(text) {
  * and the named fields are read from the block's top level too when they are
  * not under `fields`. Anything else that is malformed, over the limits, a `qa`
  * block, or carries no content at all is an error.
+ *
+ * A `check` block may also carry `quiz`, the answers the reader submitted
+ * (2026-12-14, 片 E). The field is additive: it is kept on a check block when
+ * its shape holds, dropped on every other type, and a malformed quiz costs the
+ * quiz only — never the block. It is not content: a quiz without text is still
+ * an empty block.
  * @param {unknown} value - one incoming block.
  * @param {{ maxText: number, maxField: number }} limits - effective limits.
  * @param {{ allowQa?: boolean }} [options] - N3's notebook route accepts qa
@@ -946,6 +991,13 @@ function readBlock(value, limits, options = {}) {
     }
   }
   if (!hasText && !hasBody) return { code: 'empty-block' }
+  // The reader's own answers live on the block, not in the model's envelope:
+  // only a check block can own them, and a bad quiz is dropped instead of
+  // failing a card the reader already has (2026-12-14, 片 E).
+  if (type === 'check') {
+    const quiz = sanitizeQuiz(record.quiz)
+    if (quiz !== null) block.quiz = quiz
+  }
   return { block }
 }
 
