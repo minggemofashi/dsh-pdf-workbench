@@ -1165,6 +1165,83 @@ function cutOutsideMath(chars, limit) {
 const SENTENCE_END = /[。；！？!?;]|\.(?=\s|$)/u
 
 /**
+ * The ranges one flat statement spends inside math: `$…$`, `$$…$$`, `\(…\)`
+ * and `\[…\]`.
+ *
+ * Sentence detection must not see a terminator inside a formula. The real 袁荣
+ * c05 例 5.2 statement carries `y(0)=0,\;y_{+}=…` inside its display formula,
+ * and that `;` used to end the row there, leaving a lone `$$` on the page.
+ * Escaped `\$` is literal text, and a delimiter with no partner is no range at
+ * all: the text after it reads as prose, which is the fail-open reading of a
+ * damaged source.
+ * @param {string} text - the flat statement.
+ * @returns {Array<[number, number]>} half-open ranges, in text order.
+ */
+function mathSpansOf(text) {
+  /** @type {Array<[number, number]>} */
+  const spans = []
+  let index = 0
+  while (index < text.length) {
+    if (text[index] === '\\' && (text[index + 1] === '(' || text[index + 1] === '[')) {
+      const close = text[index + 1] === '(' ? '\\)' : '\\]'
+      const end = text.indexOf(close, index + 2)
+      if (end !== -1) {
+        spans.push([index, end + close.length])
+        index = end + close.length
+        continue
+      }
+      index += 1
+      continue
+    }
+    if (text[index] === '$' && text[index - 1] !== '\\') {
+      const display = text[index + 1] === '$'
+      const open = display ? 2 : 1
+      let cursor = index + open
+      while (cursor < text.length) {
+        if (text[cursor] === '$' && text[cursor - 1] !== '\\') {
+          if (!display || text[cursor + 1] === '$') break
+        }
+        cursor += 1
+      }
+      const end = cursor < text.length ? cursor + open : -1
+      if (end !== -1) {
+        spans.push([index, end])
+        index = end
+        continue
+      }
+    }
+    index += 1
+  }
+  return spans
+}
+
+/**
+ * The first sentence terminator of one flat statement that sits outside every
+ * math span.
+ *
+ * A terminator inside `$…$` / `$$…$$` belongs to a formula (`,\;`, `1.`, …) and
+ * ends no sentence; only prose punctuation does. `null` when the statement
+ * holds no prose terminator at all.
+ * @param {string} text - the flat statement.
+ * @returns {RegExpExecArray | null} the match (with its `index`), or null.
+ */
+function sentenceEndOf(text) {
+  const spans = mathSpansOf(text)
+  // A fresh global copy per call: the shared rule has no `g` flag, and a saved
+  // `lastIndex` would make the next statement start mid-way.
+  const pattern = new RegExp(SENTENCE_END.source, 'gu')
+  let match = pattern.exec(text)
+  while (match !== null) {
+    // Read the index out before the callback: the narrowing of `match` does not
+    // reach into a closure.
+    const at = match.index
+    if (!spans.some(([start, end]) => at >= start && at < end)) return match
+    match = pattern.exec(text)
+  }
+  return null
+}
+
+/**
  * Emphasis the source kept at the head of a statement (`** When…`, `.** When…`):
  * a label's closing bold mark, never an emphasis mark inside the text.
  */
@@ -1186,13 +1263,15 @@ const LEADING_PUNCTUATION = /^[\s.。,，、;；:：!?！？"'“”‘’*_]+/u
  * the label's leftover period (`. If …`, from `**Theorem 13.**`), not a
  * one-character sentence: skip it and take the sentence after it. Nothing left
  * after the skip keeps the flat text.
+ * A terminator inside a formula is not one ({@link sentenceEndOf}), so a
+ * display formula that carries `;` or `,` stays in one piece.
  * @param {string} flat - the statement with line breaks collapsed.
  * @returns {string} the first sentence; '' only for empty input.
  */
 function firstSentenceOf(flat) {
   let rest = flat
   while (rest !== '') {
-    const end = SENTENCE_END.exec(rest)
+    const end = sentenceEndOf(rest)
     if (end === null) return rest
     const head = rest.slice(0, end.index)
     if (end.index > 0 && /[\p{L}\p{N}]/u.test(head)) return rest.slice(0, end.index + end[0].length)
@@ -1212,6 +1291,46 @@ function firstSentenceOf(flat) {
 const LEAD_IN_LABEL = /^(?:证明|解|答|答复|说明|注)\s*[:：]\s*/u
 
 /**
+ * The offset of a `$$` opener no later `$$` closes, or -1 when they all pair.
+ *
+ * A skeleton row may only carry a display formula whole: half of one printed as
+ * `$$ …` is exactly the broken row this rule exists for (the real 袁荣 c05
+ * 例 5.2 excerpt). The scan pairs the openers in text order, so `$$a$$ … $$b`
+ * reports the last one, and an escaped `\$` stays literal text.
+ * @param {string} text - the candidate excerpt.
+ * @returns {number} the unmatched opener's offset, or -1.
+ */
+function unpairedDisplayStartOf(text) {
+  let open = -1
+  let index = 0
+  while (index < text.length - 1) {
+    if (text[index] === '$' && text[index + 1] === '$' && text[index - 1] !== '\\') {
+      open = open === -1 ? index : -1
+      index += 2
+      continue
+    }
+    index += 1
+  }
+  return open
+}
+
+/**
+ * Drop the tail of a row that a display formula without a partner opens.
+ *
+ * The display formula either prints whole or does not print at all, so the row
+ * ends before the unmatched `$$` and keeps the `…` that marks it as an excerpt.
+ * Nothing is prepended, and an excerpt that starts with the bad opener is empty.
+ * @param {string} line - the candidate excerpt.
+ * @returns {string} the excerpt with its unpaired display tail cut off.
+ */
+function withoutUnpairedDisplay(line) {
+  const start = unpairedDisplayStartOf(line)
+  if (start === -1) return line
+  const head = line.slice(0, start).trim()
+  return head === '' ? '' : `${head}…`
+}
+
+/**
  * The one-line excerpt a skeleton row prints for a source statement.
  *
  * The rule is the boss's: the statement's **first sentence**, line breaks
@@ -1220,6 +1339,10 @@ const LEAD_IN_LABEL = /^(?:证明|解|答|答复|说明|注)\s*[:：]\s*/u
  * lands inside a formula, so the excerpt always renders as balanced math. A
  * leading lead-in label ({@link LEAD_IN_LABEL}) is dropped first: it announces
  * the statement instead of stating anything.
+ *
+ * A display formula is all or nothing: a statement whose own `$$` is unpaired
+ * is cut at that opener ({@link withoutUnpairedDisplay}), so the row never
+ * prints half a formula.
  * @param {unknown} statement - the source record's `statement`.
  * @returns {string} the excerpt; '' when there is nothing to print.
  */
@@ -1233,9 +1356,9 @@ function skeletonLineOf(statement) {
   if (flat === '') return ''
   const sentence = firstSentenceOf(flat)
   const chars = [...sentence]
-  if (chars.length <= SKELETON_LIMIT) return sentence.trim()
+  if (chars.length <= SKELETON_LIMIT) return withoutUnpairedDisplay(sentence.trim())
   const body = chars.slice(0, cutOutsideMath(chars, SKELETON_LIMIT - 1)).join('').trim()
-  return body === '' ? '' : `${body}…`
+  return withoutUnpairedDisplay(body === '' ? '' : `${body}…`)
 }
 
 /**
@@ -1408,6 +1531,84 @@ function cardCallouts(card, context, view, output, hidden, keep = null) {
 }
 
 /**
+ * Whether one 条目 is an example, by the very rule its printed type uses.
+ *
+ * 2026-12-14: an example is one visible line plus the book's text folded below,
+ * so the projection needs the same `ex` / `example` judgement as
+ * {@link calloutKindOf} — never a second rule of its own.
+ * @param {string} cardKind - notebook card kind.
+ * @param {string} sourceKind - source record kind.
+ * @returns {boolean} true for an example 条目.
+ */
+function isExampleEntry(cardKind, sourceKind) {
+  return sourceKind === 'ex' || cardKind === 'example'
+}
+
+/**
+ * Whether a guide card is the shape written before 2026-12-14: any of
+ * 条件 / 结论 / 触发 has content.
+ *
+ * The new shape names the passage and writes one `example` sentence (怎么用);
+ * a card carrying any of the old three fields is an old card, whose `example`
+ * field is the old 最小对象 and never the sentence. Reading it this way means
+ * no stored card ever changes meaning under the new rule.
+ * @param {unknown} block - a stored block.
+ * @returns {boolean} true for an old-shape guide card.
+ */
+function isLegacyGuideCard(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return false
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
+  return ['condition', 'conclusion', 'trigger'].some(key => trimOf(fields[key]) !== '')
+}
+
+/**
+ * The one sentence an example 条目 prints after its headline.
+ *
+ * 2026-12-14: only the new-shape card's `example` field carries it — the 怎么用
+ * line — read through the same excerpt rule as a statement
+ * ({@link skeletonLineOf}), so it is one line of at most 80 characters with its
+ * formulas kept whole. An old-shape card contributes nothing
+ * ({@link isLegacyGuideCard}), and neither does a card with an empty field.
+ * @param {object[]} guides - the visible guide cards, in card order.
+ * @returns {string} the sentence, or '' for none.
+ */
+function exampleSentenceOf(guides) {
+  for (const block of guides) {
+    if (isLegacyGuideCard(block)) continue
+    const record = /** @type {Record<string, unknown>} */ (block)
+    const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
+    const sentence = skeletonLineOf(fields.example)
+    if (sentence !== '') return sentence
+  }
+  return ''
+}
+
+/**
+ * The one visible row of an example 条目 (2026-12-14).
+ *
+ * An example prints its headline — label, page, intent tag — with the card's
+ * one sentence after a colon, and nothing else; every field stays off the page.
+ * The book's own text is the body, and because that body is what a reader would
+ * otherwise scroll past, a non-empty one folds (`-`); an example with nothing
+ * quoted is a plain one-line card. The card type comes from
+ * {@link calloutKindOf}, never from a literal here.
+ * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
+ * @param {string[]} body - the folded body lines.
+ * @param {string} tag - the block's printed intent tag, '' for none.
+ * @param {string} sentence - the card's one sentence, '' for none.
+ * @returns {string} the callout Markdown.
+ */
+function exampleCalloutMarkdown(context, body, tag, sentence) {
+  const kind = calloutKindOf('guide-card', context.kind, context.sourceKind)
+  const headline = headlineOf(context.label, context.page, context.pruned, tag)
+  const title = sentence === '' ? headline : `${headline}：${sentence}`
+  const lines = [`> [!${kind}]${body.length > 0 ? '-' : ''} ${title}`]
+  for (const line of body) lines.push(quoteLine(line))
+  return lines.join('\n')
+}
+
+/**
  * Render one 条目: its skeleton row first, then its blocks in the fixed order.
  *
  * The skeleton is one callout whose headline is the printed label, the card's
@@ -1427,6 +1628,11 @@ function cardCallouts(card, context, view, output, hidden, keep = null) {
  * `id="addr-<address>"`, which is what the
  * chapter's main-line index links to, and — with `actions` on — the
  * 按例子的证明 / 生成习题 buttons.
+ *
+ * An example is the exception (2026-12-14): its card prints **one** visible
+ * line — the headline and, for a new-shape card, the card's `example` sentence —
+ * and folds the book's own text below it; no field row ever reaches the page
+ * ({@link exampleCalloutMarkdown}).
  *
  * A theorem-like entry is listed in the index as soon as it renders its
  * skeleton: the skeleton exists exactly when the entry has any content, and an
@@ -1479,6 +1685,8 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
     reference,
     tocLabel: reference ? oneLine(label) : '',
   }
+  /** Whether this 条目 is an example: one visible row plus its folded book text (2026-12-14). */
+  const example = isExampleEntry(entry.kind, context.sourceKind)
   const statement = skeletonLineOf(entry.record?.statement)
   /** Whether the row should print the card's Chinese conclusion instead. */
   const english = looksEnglish(entry.record?.statement)
@@ -1541,11 +1749,22 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   const quoted = guides.filter(block => hasBlockText(block))
   const usedConclusion = quoted.length === 0 && english && conclusion !== ''
   const details = []
-  if (quoted.length === 0) {
+  // 2026-12-14: an example prints no field row at all — its one sentence is
+  // already in the headline and the book's text is the folded body below.
+  if (!example && quoted.length === 0) {
     for (const block of guides) pushGuideRows(block, details, !usedConclusion)
   }
   const body = []
-  if (quoted.length > 0) {
+  if (example) {
+    // The fold is the book's own text: a card that quotes it wins, and an entry
+    // whose card wrote no text falls back to the source statement. Every line
+    // break stays, so a `$$…$$` formula keeps its own line.
+    if (quoted.length > 0) {
+      for (const block of quoted) pushText(body, /** @type {{ text?: unknown }} */ (block).text)
+    } else {
+      pushText(body, entry.record?.statement)
+    }
+  } else if (quoted.length > 0) {
     for (const block of quoted) pushText(body, /** @type {{ text?: unknown }} */ (block).text)
   } else {
     if (usedConclusion) body.push(conclusion)
@@ -1564,7 +1783,10 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   // One guide card built the row, so its intent tag (if it carries one) belongs
   // on the row exactly as {@link renderCallout} would put it there; two cards
   // share the row and neither's tag may speak for it.
-  const chunks = [calloutMarkdown('guide-card', context, body, rowBlock === null ? '' : intentLabelOf(rowBlock.block))]
+  const tag = rowBlock === null ? '' : intentLabelOf(rowBlock.block)
+  const chunks = [example
+    ? exampleCalloutMarkdown(context, body, tag, exampleSentenceOf(guides))
+    : calloutMarkdown('guide-card', context, body, tag)]
   const recorded = known ? address : ''
   if (output !== null) {
     output.callouts.push({

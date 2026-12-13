@@ -3358,6 +3358,7 @@ const DOCUMENT_CSS = `:root {
   --note-co-bg: #f6f7f9;
   --note-co-edge: #d1d5db;
   --note-co-title: #283040;
+  --note-co-example-ink: #1d4d2b;
 }
 @page { size: A4; margin: 18mm; }
 * { box-sizing: border-box; }
@@ -3570,6 +3571,14 @@ body { color: var(--note-text);
 .pdfdesk-note .pdfdesk-co--stmt, .pdfdesk-note .pdfdesk-co--solution {
   padding: 0; border: 0; border-radius: 0; background: none;
   --co-pad-y: 0px; --co-pad-x: 0px; }
+/* The example's row is the only thing a folded 例子 card shows on the note page,
+   so it carries the family colour at full strength instead of the 55% mix the
+   artifact pages keep (2026-12-14). */
+.pdfdesk-note .pdfdesk-co--example:not(.pdfdesk-co--skeleton) > .pdfdesk-co-title {
+  --co-ink: var(--note-co-example-ink);
+  border-left-width: 3px;
+  background: color-mix(in srgb, var(--note-co-example-ink) 8%, transparent);
+}
 .pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
 /* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
@@ -3808,6 +3817,7 @@ body { color: var(--note-text);
     --note-co-blue-ink: #93c5fd;
     --note-co-green: #4ade80;
     --note-co-green-ink: #86efac;
+    --note-co-example-ink: #86efac;
     --note-co-orange: #fb923c;
     --note-co-orange-ink: #fdba74;
     --note-co-amber: #fbbf24;

@@ -122,7 +122,7 @@ const GOOD_TEXT = [
 // c07 has neither a text nor a source, and c08 is a scan whose OCR sidecar
 // flags a page for review — both must explain themselves instead of showing
 // the bare 「本章还没有笔记卡片」 that hid why nothing could be generated.
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09']
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
   const code = codes[index]
@@ -313,6 +313,42 @@ await writeFile(join(c05ArtifactDir, '一本书 第五章 习题八 解答.addre
   code: 'c05',
   items: [{ headingIndex: 0, address: C05_EXR_IDS[0] }],
 })}\n`, 'utf8')
+
+// c09 is the 2026-12-14 example 条目: one visible line — its headline and the
+// card's 怎么用 sentence — plus the book's statement folded below it.
+const EXAMPLE_STATEMENT = '研究初值问题\n'
+  + '$$ y^{\\prime}=2x-2\\sqrt{y_{+}},\\quad y(0)=0,\\;y_{+}=\\max\\{y,0\\}. $$\n'
+  + '记  $f(x,y)=2x-2\\sqrt{y_{+}}$，解存在且唯一。'
+await writeSource(library, 'book1', 'c09', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c09',
+  sections: [{ id: 's-9', number: '9', title: '迭代序列', page: 1, order: 0 }],
+  theorems: [{
+    id: 'thm-ex-9.1', kind: 'ex', number: '9.1', title: '迭代序列不收敛',
+    page: 1, pageEnd: 1, statement: EXAMPLE_STATEMENT, proofId: '',
+  }],
+  proofs: [],
+  figures: [],
+  tables: [],
+})
+await writeNotebook(library, 'book1', 'c09', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c09',
+  updatedAt: 1,
+  cards: [card('thm-ex-9.1', 'example', [{
+    id: 'blk-1',
+    type: 'guide-card',
+    fields: {
+      name: '迭代序列不收敛',
+      example: '用 $\\phi_0=0$ 迭代，奇偶项在 $0$ 与 $x^2$ 之间跳，说明解唯一但迭代不收敛。',
+    },
+  }])],
+  prune: [],
+})
 
 /* -------------------------------------------------------- fake host -- */
 /**
@@ -630,6 +666,35 @@ async function noteHtml(harness, input = {}) {
     && !groupedBody.includes('pdfdesk-co--anchor" id="addr-thm-exr-2-s4.5"'), groupedBody)
   ok('the TOC action row survives the page\'s self-link pass',
     groupedToc.includes('href="#"') && groupedToc.includes('data-pdfdesk-link='))
+}
+
+/* --------------------------------------------- the example 条目 (2026-12-14) -- */
+{
+  // An example is the only folded card a note page has: its `<details>` summary
+  // carries the headline and the card's one sentence, and the fold holds the
+  // book's own statement, display formula included. No field row is printed.
+  const harness = makeHarness()
+  const page = await noteHtml(harness, { query: '?book=book1&code=c09' })
+  const body = articleHtml(page.text)
+  const exampleStart = body.indexOf('<details class="pdfdesk-co pdfdesk-co--example')
+  const summaryEnd = exampleStart < 0 ? -1 : body.indexOf('</summary>', exampleStart)
+  const foldEnd = summaryEnd < 0 ? -1 : body.indexOf('</details>', summaryEnd)
+  const foldBody = summaryEnd < 0 || foldEnd < 0 ? '' : body.slice(summaryEnd, foldEnd)
+  ok('an example entry answers 200 HTML',
+    page.statusCode === 200 && page.text.startsWith('<!doctype html'), page.json)
+  ok('an example renders one folded example card',
+    (body.match(/<details class="pdfdesk-co pdfdesk-co--example pdfdesk-co--details"/gu) ?? []).length === 1,
+    body.slice(0, 900))
+  ok('the summary carries the headline, its page and the card\'s one sentence',
+    body.includes('例 9.1 迭代序列不收敛 · 第 1 页：用 ')
+    && body.includes('迭代，奇偶项在 ')
+    && body.includes('之间跳，说明解唯一但迭代不收敛。</summary>'), body.slice(0, 900))
+  ok('the folded body is the book statement with its display formula',
+    foldBody.includes('研究初值问题')
+    && foldBody.includes('<div class="pdfdesk-math-block">')
+    && foldBody.includes('解存在且唯一。'), foldBody)
+  ok('an example prints no field row',
+    !body.includes('最小对象') && !body.includes('条件：') && !body.includes('结论：'), body)
 }
 
 /* ---------------------------------------------------- empty notebook -- */

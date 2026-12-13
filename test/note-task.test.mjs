@@ -1238,22 +1238,32 @@ ok('a rerun fills missing classes without duplicating the first block',
     built.prompt.includes('name 字段是 4–8 字短名')
     && built.prompt.includes('text 字段逐字抄书上原文')
     && built.prompt.includes('这两类不再写 condition/conclusion/trigger/example')
-    // 2026-12-13: the example's field keys are named in English now. The old
-    // 「用 fields 写设置与结论」 made the model write Chinese *keys* (设置/解法/结论),
-    // which the validator drops — 14 of 123 cards came back empty and the batch
-    // failed.
-    && built.prompt.includes('example（例）的 guide-card 用 fields，且键名必须是英文')
-    && built.prompt.includes('condition（题面/设置）')
-    && built.prompt.includes('不要用「设置」「解法」「结论」这类中文键')
+    // 2026-12-14: 例子卡降级成「一句话讲清这个例子如何体现定理/定义的应用」。
+    // 投影与页面已改成只认 name + example（老形状的四字段卡一律不显示字段、
+    // 只留标题加折起的原文），所以生成契约不再让模型写 condition/conclusion/
+    // trigger/example 四字段，也不许复述题干、抄原文或再写 text。
+    // 这替换掉了 2026-12-13 的英文四字段口径（当时是为了修「模型写出中文键，
+    // 被校验器丢掉，14/123 张卡变空导致整批失败」）。
+    // 旧的「不要用「设置」「解法」「结论」这类中文键」只兜底定理/定义的 fields；
+    // 新文案里已经没有任何 fields 指令，故从断言里去掉，不再钉它。
+    && built.prompt.includes('example（例）的 guide-card 只写两样')
+    && built.prompt.includes('name（4–8 字短名，和定理/定义一样）与 example（一句话')
+    && built.prompt.includes('说清这个例子如何体现这条定理/定义的应用')
+    && built.prompt.includes('不超过 80 字')
+    && built.prompt.includes('不写 condition/conclusion/trigger')
+    && built.prompt.includes('也不要抄原文')
+    && built.prompt.includes('例子的 guide-card 不写 text')
     && built.prompt.includes('习题地址不写 guide-card')
     && !built.prompt.includes('写命题骨架'), built.prompt.slice(0, 1600))
   ok('the math-writing rule asks for Chinese quotation marks, not ASCII quotes',
     built.prompt.includes('正文里要引号时用「」或『』')
     && built.prompt.includes('不要写 ASCII 双引号'), built.prompt.slice(0, 2000))
-  ok('the math-writing rule covers name/text and example fields, and a paragraph break is a \\n escape',
+  ok('the math-writing rule covers name/text and the example card\'s name, and a paragraph break is a \\n escape',
     built.prompt.includes('段间写 \\n')
     && built.prompt.includes('JSONL 一行一卡不能真换行')
-    && built.prompt.includes('guide-card 的 name/text/fields'), built.prompt.slice(0, 1600))
+    // 2026-12-14: 例子卡不再有 fields，写法口径改成「name/example（例）」。
+    && built.prompt.includes('guide-card 的 name/text（定理/定义）与 name/example（例）'),
+    built.prompt.slice(0, 1600))
   ok('the limits line keeps text at 20000 and counts name as an 8000-char field',
     built.prompt.includes('每块 text ≤20000 字')
     && built.prompt.includes('fields 里每个字段（含 name）≤8000 字'), built.prompt.slice(0, 1600))

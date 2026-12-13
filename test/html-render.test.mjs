@@ -986,6 +986,36 @@ try {
     && /\.pdfdesk-note \.pdfdesk-co--skeleton > \.pdfdesk-co-title \{[^}]*color: var\(--note-text-sub\)/u.test(styleText),
     styleText.match(/\.pdfdesk-note \.pdfdesk-co--skeleton > \.pdfdesk-co-title \{[^}]*\}/u))
 
+  // 2026-12-14: a folded 例子 card shows only its title row on the note page, so
+  // that row carries the family colour at full strength instead of the 55% mix
+  // the artifact pages keep. Both inks live in the two palettes and nowhere else.
+  ok('the example row has its own ink token in both palettes',
+    rootBlock !== null && /--note-co-example-ink:\s*#1d4d2b/u.test(rootBlock.body)
+    && screenBlock !== null && /--note-co-example-ink:\s*#86efac/u.test(screenBlock.body)
+    && (styleText.match(/#1d4d2b/gu) ?? []).length === 1,
+    styleText.match(/--note-co-example-ink:[^;]*/gu))
+  // The 待写 row of an example is not the folded card: it keeps the quiet mix
+  // every skeleton row uses, so the strong ink is scoped away from it.
+  const exampleNoteRule = '.pdfdesk-note .pdfdesk-co--example:not(.pdfdesk-co--skeleton) > .pdfdesk-co-title {'
+  const framelessRule = '.pdfdesk-note .pdfdesk-co--example, .pdfdesk-note .pdfdesk-co--proof'
+  const exampleNoteAt = styleText.indexOf(exampleNoteRule)
+  const framelessAt = styleText.indexOf(framelessRule)
+  ok('only the note page paints the example title row with the full-strength ink',
+    exampleNoteAt > 0 && exampleNoteAt > framelessAt && framelessAt >= 0
+    && /\.pdfdesk-note \.pdfdesk-co--example:not\(\.pdfdesk-co--skeleton\) > \.pdfdesk-co-title \{[^}]*--co-ink: var\(--note-co-example-ink\);[^}]*border-left-width: 3px;[^}]*background: color-mix\(in srgb, var\(--note-co-example-ink\) 8%, transparent\);/u.test(styleText),
+    styleText.match(/\.pdfdesk-note \.pdfdesk-co--example[^}]*\}/gu))
+  ok('the artifact pages keep the old 55% example ink',
+    /\.pdfdesk-co--example > \.pdfdesk-co-title \{\s*--co-ink: color-mix\(in srgb, #34583a 55%/u.test(styleText))
+  const foldedExample = await renderMarkdownFragment([
+    '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页：一句怎么用。',
+    '> 正文。',
+  ].join('\n'))
+  ok('a folded example callout is a details whose summary keeps the whole sentence',
+    /<details class="pdfdesk-co pdfdesk-co--example pdfdesk-co--details">/u.test(foldedExample.body)
+    && foldedExample.body.includes('<summary class="pdfdesk-co-title">例 5.2 迭代序列不收敛 · 第 9 页：一句怎么用。</summary>')
+    && !/<details[^>]*pdfdesk-co--example[^>]* open/u.test(foldedExample.body),
+    foldedExample.body.slice(0, 300))
+
   // ---- `::: ` boxes: the handout's stmt/prf/note/aside fences --------------
   // Real exercise products open a box on its own line (`::: stmt`) and often
   // glue the closing `:::` to the last body line. markdown-it only sees a fence

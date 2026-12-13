@@ -551,9 +551,11 @@ ok('the entry keeps the fixed element order',
   inStructure('> **条件**：条件一') < inStructure('卡住的地方')
   && inStructure('卡住的地方') < inStructure('一句话答案')
   && inStructure('一句话答案') < inStructure('> [!锚] 定理 1.2'), structure)
-// 2026-12-14: the derivation was the one folded callout; it is retired, so nothing
-// on the page opens as a `<details>` any more.
-ok('nothing is folded any more: the derivation callout is retired',
+// 2026-12-14: the derivation was the one folded callout and is retired. The only
+// fold a note page has now is the example 条目 (one visible line plus the book's
+// text below, see the example block). This document holds no example, so nothing
+// here folds.
+ok('the only fold a note page has is the example 条目: the derivation is retired',
   !structure.includes('> [!推导]') && !structure.includes('推导过程')
   && !/^> \[![^\]]+\]-/mu.test(structure), structure)
 
@@ -1597,6 +1599,156 @@ same('a fully pruned polished notebook has no TOC',
     tables: [],
   }, { view: 'full', skeleton: true })
   same('the skeleton TOC is capped at 200 entries', capSkeleton.toc.length, 200)
+}
+
+/* ---------------------------------------------- the example 条目 (2026-12-14) -- */
+{
+  // The real 袁荣常微分方程/c05 例 5.2 (handoff 2026-12-14): the statement opens
+  // with a display formula whose `,\;` was read as a sentence stop, so the row
+  // printed a lone `$$`. An example now prints one visible line — its headline
+  // and, for a new-shape card, the card's one sentence — and folds the book's
+  // own text below it. No field of the card reaches the page.
+  const EXAMPLE_STATEMENT = '研究初值问题\n'
+    + '$$ y^{\\prime}=2x-2\\sqrt{y_{+}},\\quad y(0)=0,\\;y_{+}=\\max\\{y,0\\}. $$\n'
+    + '记  $f(x,y)=2x-2\\sqrt{y_{+}}$，易见它是连续的且关于 y 是单调递减的，所以初值问题的解存在且唯一（见习题）。'
+  const OLD_FIELDS = {
+    name: '迭代序列不收敛',
+    condition: '研究初值问题 $y\'=2x-2\\sqrt{y_+}$，$y(0)=0$，其中 $y_+=\\max\\{y,0\\}$；取 $\\phi_0(x)=0$ 作 Picard 序列。',
+    conclusion: '$f$ 连续且关于 $y$ 单调递减，故解存在且唯一；但 $\\phi_1(x)=x^2$，$\\phi_2(x)=0$，一般地 $\\phi_{2n}(x)=0$，$\\phi_{2n+1}(x)=x^2$，Picard 序列不收敛。',
+    trigger: '想知道「解存在唯一」是否等于「Picard 迭代可用」；不满足 Lipschitz 条件时，逐次迭代可能根本不收敛。',
+    example: '$y\'=2x-2\\sqrt{y_+}$，$y(0)=0$：解唯一，但迭代在 $0$ 与 $x^2$ 间振荡。',
+  }
+  const NEW_FIELDS = {
+    name: '迭代序列不收敛',
+    example: '用 $\\phi_0=0$ 迭代，奇偶项在 $0$ 与 $x^2$ 之间跳，说明解唯一但迭代不收敛。',
+  }
+  const EXAMPLE_SOURCE = {
+    format: 1,
+    version: 1,
+    book: '袁荣常微分方程',
+    code: 'c05',
+    sections: [{ id: 's-5.1', number: '5.1', title: 'Picard 存在和唯一性定理', page: 1, order: 0 }],
+    theorems: [{
+      id: 'thm-ex-5.2', kind: 'ex', number: '5.2', title: '迭代序列不收敛',
+      page: 9, pageEnd: 9, statement: EXAMPLE_STATEMENT, proofId: '',
+    }],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const oldBlock = block('guide-card', { fields: OLD_FIELDS })
+  const realExample = projectNoteDocument({
+    cards: [card('thm-ex-5.2', 'example', [oldBlock])],
+  }, EXAMPLE_SOURCE, 'full')
+  const realMarkdown = realExample.markdown
+  const realCallout = realMarkdown.slice(
+    realMarkdown.indexOf('> [!例子]'),
+    realMarkdown.indexOf('\n\n> [!锚]'),
+  )
+  const quotedStatement = EXAMPLE_STATEMENT.split('\n').map(line => `> ${line}`).join('\n')
+  same('an old-shape example is one folded row: the frozen Markdown shape', realCallout,
+    `> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n${quotedStatement}`)
+  ok('the row names the page and an old card adds no 怎么用 sentence',
+    realMarkdown.includes('> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n')
+    && !realMarkdown.includes('· 第 9 页：'), realMarkdown)
+  ok('the folded body keeps the book statement line for line',
+    realCallout.includes('> 研究初值问题\n')
+    && realCallout.includes('> $$ y^{\\prime}=2x-2\\sqrt{y_{+}},\\quad y(0)=0,\\;y_{+}=\\max\\{y,0\\}. $$\n')
+    && realCallout.includes('> 记  $f(x,y)=2x-2\\sqrt{y_{+}}$，易见它是连续的且关于 y 是单调递减的，'
+      + '所以初值问题的解存在且唯一（见习题）。'), realCallout)
+  ok('an example prints no field row at all',
+    ['**条件**', '**结论**', '**触发**', '**最小对象**']
+      .every(label => !realMarkdown.includes(label)), realMarkdown)
+  ok('an old card\'s 最小对象 field is never reused as the sentence',
+    !realMarkdown.includes('解唯一，但迭代在'), realMarkdown)
+  same('an example still contributes one descriptor with its address anchor',
+    realExample.callouts.filter(item => item.address === 'thm-ex-5.2'),
+    [{ address: 'thm-ex-5.2', anchorId: true, block: oldBlock.id, hidden: false, link: '' }])
+  same('an example keeps its index entry', realExample.toc.filter(entry => entry.anchor === 'addr-thm-ex-5.2'),
+    [{ level: 2, label: '例 5.2 迭代序列不收敛', anchor: 'addr-thm-ex-5.2' }])
+
+  // 精品 view, only guide card hidden: the sentence goes with its card, but the
+  // row stays (it is the anchor) and the folded book text does not depend on it.
+  const hiddenExample = projectNoteMarkdown({
+    cards: [card('thm-ex-5.2', 'example', [oldBlock])],
+    prune: [{ cardId: 'card-thm-ex-5.2', blockId: oldBlock.id, at: 1_768_000_000_600, action: 'hide' }],
+  }, EXAMPLE_SOURCE, 'polished')
+  ok('a hidden guide card leaves the example row and its folded book text',
+    hiddenExample.includes('> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n> 研究初值问题\n')
+    && !hiddenExample.includes('· 第 9 页：') && !hiddenExample.includes('**条件**'), hiddenExample)
+
+  // The same statement on a 定理 entry still goes through the excerpt rule: the
+  // 80-character cut lands outside the display formula, so the row is prose plus
+  // `…`, never half a formula and never the `,\;` fragment the bug printed.
+  const summaryLine = (projectNoteMarkdown({
+    cards: [card('thm-thm-5.1', 'theorem', [block('guide-gap', { text: '摘要缺口' })])],
+  }, {
+    ...EXAMPLE_SOURCE,
+    theorems: [{
+      id: 'thm-thm-5.1', kind: 'thm', number: '5.1', title: '原文摘要',
+      page: 9, pageEnd: 9, statement: EXAMPLE_STATEMENT, proofId: '',
+    }],
+  }, 'full').split('\n').find(line => line.startsWith('> 研究初值问题')) ?? '').slice(2)
+  ok('a long statement with a display formula is an excerpt, never half a formula',
+    summaryLine !== '' && summaryLine.endsWith('…') && [...summaryLine].length <= 80
+    && (summaryLine.match(/\$\$/gu) ?? []).length % 2 === 0
+    && !summaryLine.endsWith('y(0)=0,\\;'), { summaryLine })
+
+  // A new-shape card (name + example only) supplies the 怎么用 sentence; it is
+  // one line, at most 80 characters, and the book's text stays the fold.
+  const newExample = projectNoteMarkdown({
+    cards: [card('thm-ex-5.2', 'example', [block('guide-card', { fields: NEW_FIELDS })])],
+  }, EXAMPLE_SOURCE, 'full')
+  same('a new-shape example puts its one sentence after the headline',
+    newExample.split('\n').find(line => line.startsWith('> [!例子]')) ?? '',
+    '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页：用 $\\phi_0=0$ 迭代，'
+      + '奇偶项在 $0$ 与 $x^2$ 之间跳，说明解唯一但迭代不收敛。')
+  ok('that sentence appears once and never replaces the folded original',
+    newExample.split('用 $\\phi_0=0$ 迭代').length - 1 === 1
+    && newExample.includes('> 研究初值问题\n'), newExample)
+  const foldedLines = newExample.split('\n').filter(line => /^> \[![^\]]+\]-/mu.test(line))
+  same('the only folded callout on the page is the example 条目', foldedLines.length, 1)
+  ok('no retired derivation is folded beside it',
+    foldedLines[0].startsWith('> [!例子]-') && !newExample.includes('推导过程'), newExample)
+
+  // A short sentence keeps its paired display formula in full (no 80-char cut).
+  const shortSource = {
+    sections: [{ id: 's-1', number: '1', title: '短句', page: 1, order: 0 }],
+    theorems: [{
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '短句', page: 1,
+      statement: '设 $\\alpha>0$，且 $$x^{2}=1$$。第二句不出现。', proofId: '',
+    }],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const shortMarkdown = projectNoteMarkdown({
+    cards: [card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '短句缺口' })])],
+  }, shortSource, 'full')
+  ok('a short sentence keeps its paired display formula whole',
+    shortMarkdown.includes('> 设 $\\alpha>0$，且 $$x^{2}=1$$。\n')
+    && !shortMarkdown.includes('…') && !shortMarkdown.includes('第二句不出现'), shortMarkdown)
+
+  // A damaged source with one `$$` is cut at that opener: a display formula is
+  // printed whole or not at all.
+  const brokenMarkdown = projectNoteMarkdown({
+    cards: [card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '坏公式缺口' })])],
+  }, {
+    ...shortSource,
+    theorems: [{
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '坏公式', page: 1,
+      statement: '研究 $$ x=1 与 y=2。第二句不出现。', proofId: '',
+    }],
+  }, 'full')
+  const brokenLine = (brokenMarkdown.split('\n').find(line => line.startsWith('> 研究')) ?? '').slice(2)
+  ok('an unpaired display formula is cut at its opener, not printed',
+    brokenLine === '研究…' && !brokenLine.includes('$$'), { brokenLine })
+
+  // The red line: a non-example 条目 keeps its exact old shape, field rows and
+  // all. `theoremCard` is the 定理 2.1 slice of the fixture projection above.
+  same('a 定理 条目 keeps its old shape, field rows included', theoremCard,
+    '> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 若 A 则 B。\n>\n> **条件**：条件一\n>\n> **结论**：结论一'
+      + '\n>\n> **触发**：触发一\n>\n> **最小对象**：最小对象一')
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
