@@ -4369,6 +4369,17 @@
 - 回退：单 commit `git revert`（含 `client.js`）。
 - **CHANGELOG 草稿**：答疑与习题的头像换成两张专属插画（答疑在发问、习题在写题），加载失败会自动退回字母占位。
 
+## T-20261213-71 · 笔记卡改「原文 + 短名」、目录只列有内容的节、按钮收进标题条
+
+- 用户可感知：笔记页的定理/定义卡不再是一句话截断 + 「条件 / 结论 / 触发 / 最小对象」四行表格，而是**书上原文整段照抄**（保留自然段，关键处加粗），标题和目录里都带上模型起的短名，例如「定理 4.1.1 素域」；目录只列真正写了内容的节，空节不再出现「· 待写」的跳转项；条目右上角的两枚圆按钮从 30px 收到 22px，完整落进标题条里、与标题同一行右端（隐藏/恢复同尺寸），打印时标题右侧的按钮留白一并收回。
+- 入口：`src/host/note-projection.js`（`entryCallouts` 对带 `text` 的 guide-card 只印引文、不再走 `skeletonLineOf` 的 80 字截断与 `pushGuideRows`；新增 `cardNameOf` / `guideNameOf` / `labelWithName` / `CARD_NAME_LIMIT`；`renderSection` 一次渲染进私有 sink，只有真出内容才把 callouts/toc/rendered 合并回输出；`tocEntriesOf` 跳过 `placeholder: true` 的节）；`src/host/note-cards.js`（`NOTE_FIELD_KEYS` 增加 `name`；`readBlock` 把「只有 name」的 guide-card 判 `empty-block`）；`src/host/stores/notebook.js`（`FIELD_KEYS` 同步）；`src/host/note-task.js`（guide-card 只写 `name` + `text`，text 逐字抄原文、段间写 `\n`、关键处加粗，不再写 condition/conclusion/trigger/example；习题地址不写 guide-card）；`src/host/html-render.js`（`.pdfdesk-co` 暴露 `--co-pad-*`，按钮 `top/right` 跟卡片 padding 走，标题条 `min-height: 24px`，留白 34/60/86px，`@media print` 复位 `padding-right: 8px`）。
+- 原因：用户 2026-12-13 晚两次截图反馈——「定理摘抄原文即可，采用恰当的分段方式、强调重点（加粗）……现在这样实在读不下去」「这个目录索引太罗里吧嗦了……习题不要全部堆出来」「将按钮也设置在卡片里」。旧实现把原文截成第一句、把模型的理解拆成四行字段，读起来像填表；目录为每个 习题 1…10 各列一行、空节还带「· 待写」。
+- 契约：**卡片块新增一个可选字段 `name`**（`fields.name`，≤8000 字，存储顺序放最前；旧数据无此字段照常读，向后兼容）；`name` 不算正文，只有 name 的 guide-card 现在会被校验判 `empty-block`（防止存进去却渲染不出来）。**无路由 / locale / 存储键 / 事件名 / `package.json` 变化**；locale 计数仍 `zh=1499 en=1499`。`notes-callout` 的 CSS 只改几何，不改 markup。
+- 验证（全部 exit 0）：`node --check` 五个改动文件；`note-projection` 223、`note-cards` 227、`note-html` 73、`html-render` 311、`note-task` 153、`stores` 133、`notes-callout` 82、`artifact-html` 102、`routes-notes` 76、`notebook`；`node scripts\arch-snapshot.mjs` 零 diff（`124/2/1499/1499/53/103`）；`node test\client-build.test.mjs` 16；`node scripts\check-routes.mjs` 0；`node test\shelf-tree.test.mjs` 68；全套 **149/149**；T1 **0**、T2 **0**；`node .dsh-scratch\check-keys.mjs` / `check-deps.mjs` 0。
+- 风险 / 未覆盖：①旧卡（无 `text`/`name`）逐字节走旧路径，未批量重生成；要看到新形态需重新生成一次该节笔记。②提示词每条净增约 147 字（c07 合成章 1448→1595），属长上下文成本。③未真机截图（沙箱起不了无头 Chromium）；几何用 `.dsh-scratch/geom-probe/note-geom.html` 的页内测量脚本自证，需重启后手测三档宽度。④`host-test.mjs` 在备份导入的 rename 上被沙箱 EPERM 挡住（与本次改动无关，记入未覆盖）。⑤习题改成「一行超链到产物页」是下一片 T-72，本次 `note-task` 已先停写习题卡，产物链还没接上。
+- 回退：单 commit `git revert`；无 `client.js` 变化（本次只改 Host 侧），重启即生效。
+- **CHANGELOG 草稿**：笔记页的定理、定义改成照抄书上原文：分段、关键处加粗，标题和目录带上一句短名（如「定理 4.1.1 素域」）；目录只列写过的节；卡片右上角的两个按钮收进标题行，不再探出卡片外。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

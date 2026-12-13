@@ -18,25 +18,28 @@
  * The page itself is a **main-line index** plus 条目, in the structure the
  * product fixed on 2026-12-13: the index is the returned `toc` (sections and
  * their entries, which `html-render.js` renders shown). Every section of the
- * source is listed, written or not: a section with no note content still renders
- * its `##` heading — so the chapter keeps the book's structure and the index has
- * a real anchor to jump to — and its index entry carries a `·待写` mark, which is
- * how the reader sees the part of the chapter not written yet. A section's 条目
- * are listed only when one rendered (a chapter's dozens of theorems would bury
- * the sections, so the 2026-12-13 decision listed the sections only). Every 条目 opens
- * with a **skeleton row** — its printed label and page, then **one** line of
- * text — followed by its blocks in one fixed order: the example derivation
- * (folded), stuck point, Q&A card, exercise cards. An address of a rendered
- * section that has no content renders no card at all: it keeps only an
- * invisible anchor.
+ * source renders its `##` heading — so the chapter keeps the book's structure —
+ * but only a section that rendered note content is listed: a jump to an empty
+ * page is not an index entry (2026-12-13: 目录里不要什么有的没的都堆进来). A
+ * section's 条目 are listed only when one rendered (a chapter's dozens of
+ * theorems would bury the sections, so the 2026-12-13 decision listed the
+ * sections only). Every 条目 opens with a **skeleton row** — its printed label,
+ * the card's short `name` when it wrote one (「定理 4.1.1 素域」), and the page —
+ * followed by its blocks in one fixed order: the example derivation (folded),
+ * stuck point, Q&A card, exercise cards. An address of a rendered section that
+ * has no content renders no card at all: it keeps only an invisible anchor.
  *
- * The skeleton row's one line is the source statement's first sentence, cut to
- * 80 characters with the formulas kept (2026-12-13: 定理直接给原文就行了). An
- * English statement is the exception: the row prints the guide card's Chinese
- * `conclusion` instead — the original is one click away in the book — and falls
- * back to the statement when the card wrote no conclusion. Nothing is ever
- * invented from another field. The card's other fields (条件/触发/最小对象)
- * follow below the row; `结论` is printed only as the row, never twice.
+ * A card written since 2026-12-13 quotes the book: its `text` is the statement
+ * itself, paragraph for paragraph and with the key places in `**…**`, and that
+ * quote is the row's body — no 80-character excerpt and no field rows (定理/定义
+ * 只抄原文). A card from before the field keeps the old row: the statement's
+ * first sentence, cut to 80 characters with the formulas kept (2026-12-13:
+ * 定理直接给原文就行了). An English statement is the exception: that legacy row
+ * prints the guide card's Chinese `conclusion` instead — the original is one
+ * click away in the book — and falls back to the statement when the card wrote
+ * no conclusion. Nothing is ever invented from another field. The legacy card's
+ * other fields (条件/触发/最小对象) follow below the row; `结论` is printed only
+ * as the row, never twice.
  *
  * Blocks are separated by a blank line, and so are the paragraphs inside one
  * card (the row and each labelled field), because a soft break is printed as a
@@ -194,16 +197,6 @@ const TOC_SOURCE_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex'
 const ADDRESS_ANCHOR_PREFIX = 'addr-'
 
 /**
- * The mark an index entry carries when its section has no note content yet.
- *
- * It is written into the label the index shows, never into the heading: the
- * heading's own slug is what the entry links to, so the two must stay one label.
- * The chapter's structure is complete either way; this only says whether the
- * reader will find notes behind the link.
- */
-const PLACEHOLDER_MARK = ' ·待写'
-
-/**
  * The callout type of an invisible address anchor.
  *
  * `html-render.js` gives this type a zero-height box that paints nothing, so a
@@ -268,6 +261,32 @@ const NO_HIDDEN_BLOCKS = new Set()
  * here; it is an at-a-glance reminder, not a second copy of the statement.
  */
 const SKELETON_LIMIT = 80
+
+/**
+ * Longest short name a card may hang on its 条目, in characters.
+ *
+ * The name is printed beside the book's own label in the card headline and in
+ * the TOC (「定理 4.1.1 素域」), so it has to stay a phrase: a TOC line is one
+ * line, and a headline that wraps stops being scannable.
+ */
+const CARD_NAME_LIMIT = 24
+
+/**
+ * The label one 条目 prints: the book's own, plus the card's short name.
+ * @param {string} label - the source label (`定理 4.1.1`).
+ * @param {string} name - the card's short name, '' for none.
+ * @returns {string} the label, unchanged when there is no name and the name alone
+ *   when the entry has no label of its own.
+ */
+function labelWithName(label, name) {
+  // An entry can carry no label at all (a record with no kind, number or title);
+  // the name is then the whole label, with no join space in front of it.
+  if (label === '') return name
+  if (name === '') return label
+  // A source record may already carry the name in its own title
+  // (`定理 2.1 基本定理`); appending the card's copy would print it twice.
+  return label.includes(name) ? label : `${label} ${name}`
+}
 
 /** The document's fixed h1; it always takes this heading slug first. */
 const NOTE_TITLE = '笔记'
@@ -614,11 +633,57 @@ function blockLines(block) {
   const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
   const lines = []
   const mapping = FIELD_LABELS.get(type)
-  if (mapping !== undefined) {
+  // A guide card that quotes the book carries its whole body in `text` (2026-12-13:
+  // 定理/定义只抄原文). The model's old field rows must not print under the quote,
+  // and a card with no text keeps them, so every card written before still reads.
+  if (mapping !== undefined && !(type === 'guide-card' && hasBlockText(block))) {
     for (const [key, label] of mapping) pushField(lines, label, fields[key])
   }
   pushText(lines, record.text)
   return lines.length === 0 ? null : lines
+}
+
+/**
+ * Whether a block carries its own prose text.
+ * @param {unknown} block - a stored block.
+ * @returns {boolean} true when `text` has visible content.
+ */
+function hasBlockText(block) {
+  if (!isRecord(block)) return false
+  const text = /** @type {{ text?: unknown }} */ (block).text
+  return typeof text === 'string' && text.trim() !== ''
+}
+
+/**
+ * The short name a guide card gives its 条目 (2026-12-13: 目录里写「定理 4.1.1 素域」).
+ *
+ * The name is one line of at most {@link CARD_NAME_LIMIT} characters — a TOC entry
+ * has to stay one line — and a card without one (every card written before this
+ * field existed) contributes nothing, so the label stays the book's own.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the name, or '' when the card has none.
+ */
+function cardNameOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return ''
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
+  const name = oneLine(fields.name)
+  return name.length <= CARD_NAME_LIMIT ? name : name.slice(0, CARD_NAME_LIMIT).trim()
+}
+
+/**
+ * The name the first guide card of one 条目 gives it.
+ * @param {object[]} cards - the cards stored at the entry's address.
+ * @returns {string} the name, or '' when no card wrote one.
+ */
+function guideNameOf(cards) {
+  for (const card of cards) {
+    for (const block of orderedBlocks(card)) {
+      const name = cardNameOf(block)
+      if (name !== '') return name
+    }
+  }
+  return ''
 }
 
 /**
@@ -719,13 +784,12 @@ function isTocReference(entry) {
  *
  * `sections` candidates get the heading slug the renderer will assign:
  * `# 笔记` always renders first and takes `笔记`, so it is reserved, and the
- * sections that actually render follow in document order — every section of the
- * source now renders, so every section is listed. The slug is always computed
- * from the section's own label, because that is the heading the renderer sees;
- * a section with no note content then gets {@link PLACEHOLDER_MARK} appended to
- * the label only, so the entry reads 待写 while its link still lands on the
- * heading. A `card` candidate is listed only while the render is inside a
- * section; an `unsorted` marker (the `## 未归类` heading) ends that, so a known
+ * sections that actually render follow in document order. A section with no
+ * note content still renders its heading but is **not listed**: a 待写 line in
+ * the main line is a jump to an empty page, and the index is meant to say what
+ * the note actually holds (2026-12-13: 目录里不要什么有的没的都堆进来). A `card`
+ * candidate is listed only while the render is inside a section; an
+ * `unsorted` marker (the `## 未归类` heading) ends that, so a known
  * card the projection could not place under a section is not listed either.
  * Card candidates already carry their `addr-…` anchor; a card with no usable
  * anchor never reaches this function. The whole list is capped at
@@ -744,8 +808,9 @@ function tocEntriesOf(candidates) {
       const label = oneLine(candidate.label)
       inSection = true
       if (label === '') continue
+      if (candidate.placeholder === true) continue
       const anchor = uniqueSlug(slugify(label), used)
-      entries.push({ level: 1, label: candidate.placeholder === true ? `${label}${PLACEHOLDER_MARK}` : label, anchor })
+      entries.push({ level: 1, label, anchor })
       continue
     }
     if (candidate.kind === 'unsorted') {
@@ -1161,17 +1226,20 @@ function cardCallouts(card, context, view, output, hidden) {
 /**
  * Render one 条目: its skeleton row first, then its blocks in the fixed order.
  *
- * The skeleton is one callout whose headline is the printed label and page
- * (`定理 9 · 第 3 页`, `习题 3.1 · 第 8 页`, …), followed by **one** line of
- * text: the source statement's first sentence ({@link skeletonLineOf}) — the
- * boss's 定理直接给原文就行了. An English statement is the one exception: the row
- * prints the guide card's Chinese `conclusion` instead
- * ({@link conclusionRowOf}), because the original is one click away in the book,
- * and keeps the statement when the card wrote none. The boss's element list has
- * no separate slot for a `guide-card`, so its remaining fields
- * (条件/触发/最小对象, {@link pushGuideRows}) follow below the row inside the same
- * card, each its own paragraph; `结论` is printed as a field when it did not
- * become the row, so it is never printed twice. The row also owns
+ * The skeleton is one callout whose headline is the printed label, the card's
+ * short `name` when it wrote one, and the page (`定理 9 素域 · 第 3 页`,
+ * `习题 3.1 · 第 8 页`, …). A card that quotes the book (a `guide-card` with
+ * `text`) has that quote as the body — paragraph for paragraph, `**…**` kept,
+ * and no field rows (2026-12-13: 定理/定义只抄原文). Otherwise the body opens
+ * with **one** line of text: the source statement's first sentence
+ * ({@link skeletonLineOf}) — the boss's 定理直接给原文就行了. An English statement
+ * is the one exception: the row prints the guide card's Chinese `conclusion`
+ * instead ({@link conclusionRowOf}), because the original is one click away in
+ * the book, and keeps the statement when the card wrote none. The boss's element
+ * list has no separate slot for a `guide-card`, so a legacy card's remaining
+ * fields (条件/触发/最小对象, {@link pushGuideRows}) follow below the row inside
+ * the same card, each its own paragraph; `结论` is printed as a field when it
+ * did not become the row, so it is never printed twice. The row also owns
  * `id="addr-<address>"`, which is what the
  * chapter's main-line index links to, and — with `actions` on — the
  * 按例子的证明 / 生成习题 buttons.
@@ -1204,8 +1272,12 @@ function cardCallouts(card, context, view, output, hidden) {
 function entryCallouts(address, entry, cards, view, output, hidden) {
   const known = isNoteAddress(address)
   const reference = isTocReference(entry)
+  // 2026-12-13: a card may hang a short name on its 条目 (「定理 4.1.1 素域」);
+  // the label is the book's own unless the card wrote one, so every note that
+  // predates the field reads exactly as before.
+  const label = labelWithName(entry.title, guideNameOf(cards))
   const context = {
-    label: entry.title,
+    label,
     page: entry.page,
     kind: entry.kind,
     sourceKind: textOf(entry.record?.kind) || entry.kind,
@@ -1213,7 +1285,7 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
     address: known ? address : '',
     known: true,
     reference,
-    tocLabel: reference ? oneLine(entry.title) : '',
+    tocLabel: reference ? oneLine(label) : '',
   }
   const statement = skeletonLineOf(entry.record?.statement)
   /** Whether the row should print the card's Chinese conclusion instead. */
@@ -1248,19 +1320,28 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
       shows = true
     }
   }
-  // The one row of a skeleton: the statement as the book wrote it, or — for an
-  // English statement — the card's own Chinese sentence. The card's other fields
-  // follow as their own paragraphs, so the row never runs into them. When the
-  // row prints the statement, the card's `conclusion` joins those fields instead
-  // of being dropped: the reader still gets the guide's own answer.
-  const usedConclusion = english && conclusion !== ''
+  // The one row of a skeleton. A card written since 2026-12-13 quotes the book
+  // itself: its `text` is the whole statement, paragraph for paragraph and with
+  // the key places in bold, so that quote is the body and neither the 80-char
+  // excerpt nor the field rows print. A card from before the change keeps the
+  // old row: the statement as the book wrote it, or — for an English statement —
+  // the card's own Chinese sentence, followed by the card's fields.
+  /** The guide cards that quote the book, in card order. */
+  const quoted = guides.filter(block => hasBlockText(block))
+  const usedConclusion = quoted.length === 0 && english && conclusion !== ''
   const details = []
-  for (const block of guides) pushGuideRows(block, details, !usedConclusion)
+  if (quoted.length === 0) {
+    for (const block of guides) pushGuideRows(block, details, !usedConclusion)
+  }
   const body = []
-  if (usedConclusion) body.push(conclusion)
-  else if (statement !== '') body.push(statement)
-  if (details.length > 0 && body.length > 0) body.push(PARAGRAPH_BREAK)
-  body.push(...details)
+  if (quoted.length > 0) {
+    for (const block of quoted) pushText(body, /** @type {{ text?: unknown }} */ (block).text)
+  } else {
+    if (usedConclusion) body.push(conclusion)
+    else if (statement !== '') body.push(statement)
+    if (details.length > 0 && body.length > 0) body.push(PARAGRAPH_BREAK)
+    body.push(...details)
+  }
   // The skeleton row is what an 条目 is: it exists for a source address that has
   // note content. In the 精品 view a fully hidden 答疑/习题 card is no content —
   // the row goes too and the address keeps only its invisible anchor. A hidden
@@ -1673,11 +1754,11 @@ function renderNode(node, index, layout, view, output, hidden) {
  * whole document has been walked (see {@link tocEntriesOf}).
  *
  * A section with no note content still renders its heading: the chapter keeps
- * the book's structure, the index entry has a heading to link to, and the
- * candidate says `placeholder: true` so the index can mark it 待写. Such a
- * section renders nothing else — the per-address anchors below are for a section
- * that has notes, so a chapter's unwritten sections do not each add a run of
- * invisible callouts.
+ * the book's structure, and the candidate says `placeholder: true`, which keeps
+ * the section out of the index — a jump to an empty page is no index entry
+ * (2026-12-13). Such a section renders nothing else — the per-address anchors
+ * below are for a section that has notes, so a chapter's unwritten sections do
+ * not each add a run of invisible callouts.
  *
  * The anchors come last on purpose: an address with no content has no place of
  * its own in the reading order, so it sits where the reader would look for it —
@@ -1697,20 +1778,35 @@ function renderNode(node, index, layout, view, output, hidden) {
 function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = []) {
   const entry = entryOf(index, section.id)
   const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
-  const placeholder = direct.length === 0 && nodes.length === 0
+  // A section is written when one of its cards renders: a card whose blocks are
+  // all hidden in the 精品 view leaves the heading alone, exactly like a source
+  // section nobody wrote on. Render once into a private sink and publish it only
+  // if something came out, so the caller records every callout, TOC candidate
+  // and rendered address exactly once and in render order — and the index never
+  // offers a jump to an empty page (2026-12-13).
+  const collected = { callouts: [], toc: [], rendered: new Set() }
   const chunks = [`## ${label}`]
-  if (output !== null) output.toc.push({ kind: 'section', label, placeholder })
   if (entry !== null) {
-    for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view), view, output, hidden))
-  }
-  for (const node of nodes) chunks.push(...renderNode(node, index, layout, view, output, hidden))
-  if (!placeholder) {
-    for (const address of owned) {
-      if (output !== null && output.rendered.has(address)) continue
-      const anchorEntry = entryOf(index, address)
-      if (anchorEntry === null) continue
-      chunks.push(...anchorCallouts(address, anchorEntry, output))
+    for (const card of direct) {
+      chunks.push(...cardCallouts(card, contextOf(card, entry, view), view, collected, hidden))
     }
+  }
+  for (const node of nodes) {
+    chunks.push(...renderNode(node, index, layout, view, collected, hidden))
+  }
+  const placeholder = chunks.length === 1
+  if (output !== null) output.toc.push({ kind: 'section', label, placeholder })
+  if (placeholder) return chunks.join('\n\n')
+  if (output !== null) {
+    output.callouts.push(...collected.callouts)
+    output.toc.push(...collected.toc)
+    for (const address of collected.rendered) output.rendered.add(address)
+  }
+  for (const address of owned) {
+    if (output !== null && output.rendered.has(address)) continue
+    const anchorEntry = entryOf(index, address)
+    if (anchorEntry === null) continue
+    chunks.push(...anchorCallouts(address, anchorEntry, output))
   }
   return chunks.join('\n\n')
 }
@@ -1819,7 +1915,7 @@ function buildNodes(index, layout) {
  * headline; `polished` drops them before any ordering, so a section whose only
  * cards were pruned loses its content — but not its heading: every section of
  * the source is emitted, in `order`, and one with nothing to show is written as
- * a heading plus a 待写 mark in the index. Inside one section,
+ * a heading that is not listed in the index (2026-12-13). Inside one section,
  * theorems, figures/tables and unattached proofs are sorted by page and then
  * source order; the cards written at a theorem's proof address are emitted
  * immediately after the theorem's own 条目, and a step address renders nothing.
@@ -1852,13 +1948,15 @@ function buildNodes(index, layout) {
  * the Markdown is the fixed empty state.
  *
  * `toc` is the note page's own main-line index, in document order:
- * `{ level: 1, label, anchor }` for **every** section of the source — the
- * heading slug it rendered, with ` ·待写` appended to the label when that
- * section has no note content yet — and `{ level: 2, label, anchor }` for every
+ * `{ level: 1, label, anchor }` for every section that rendered note content —
+ * the heading slug it rendered — and `{ level: 2, label, anchor }` for every
  * 条目 that rendered its skeleton row under a known theorem-like address
- * (`addr-<address>`). It is the same two-level shape and the same channel as
- * before, so the note page keeps one table of contents; the renderer shows this
- * explicit list open, because it is the page's main line. Entries stay out:
+ * (`addr-<address>`); a 条目's label carries the card's short `name` when it
+ * wrote one (「定理 4.1.1 素域」). An empty section keeps its heading but is not
+ * listed (2026-12-13: 目录里不要什么有的没的都堆进来). It is the same two-level
+ * shape and the same channel as before, so the note page keeps one table of
+ * contents; the renderer shows this explicit list open, because it is the page's
+ * main line. Entries stay out:
  * proofs, steps, figures, tables, section cards, invisible anchors and cards
  * under `## 未归类` are not 条目 — a chapter's whole list of theorems would bury
  * its sections, so the 2026-12-13 decision listed the sections only. The whole
@@ -1924,7 +2022,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
     const direct = layout.section.get(section.id) ?? []
     const assigned = grouped.get(section.id) ?? []
     // Every section renders, written or not: a section with no note content
-    // keeps its heading and its index entry, marked 待写 (see renderSection).
+    // keeps its heading but not an index entry (see renderSection).
     blocks.push(renderSection(
       section, direct, assigned.sort(compareNode), index, layout, view, output, hidden, owned.get(section.id) ?? [],
     ))

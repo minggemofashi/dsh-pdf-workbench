@@ -85,7 +85,7 @@ const GUIDE_BLOCK_TYPES = new Set(['guide-card', 'guide-derivation', 'guide-gap'
  * it and a schema change must not eat old data. `lens` / `question` / `why`
  * are the 2026-12-13 intent-card fields, in the order the card reads.
  */
-const FIELD_KEYS = ['condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check']
+const FIELD_KEYS = ['name', 'condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check']
 
 /**
  * Every block intent tag a stored notebook may carry.

@@ -3271,9 +3271,13 @@ body { color: var(--note-text);
 /* Callouts: no frame at all. The type lives on the title row — a 3px colour bar
    and one faint wash of it — and the card body paints nothing. Cards are
    separated by space (28px between groups, 14px inside one), never by an edge;
-   the 8px inset is what keeps the bar and the body off the section text. */
+   the 8px inset is what keeps the bar and the body off the section text.
+   The two custom properties restate that padding for the action buttons of the
+   title row: every rule below that changes a card's padding sets them too, so a
+   button can be pinned inside the row without repeating a position per kind. */
 .pdfdesk-doc .pdfdesk-co { margin: 28px 0; padding: 12px 8px; border: 0; border-radius: 0;
-  background: transparent; break-inside: avoid; position: relative; }
+  background: transparent; break-inside: avoid; position: relative;
+  --co-pad-y: 12px; --co-pad-x: 8px; }
 /* One card directly after another belongs to the same group, so the gap drops
    to 14px — expressed as a margin, never with an empty paragraph. Two entries
    of a note are the document's own groups and keep the full 28px. */
@@ -3296,10 +3300,8 @@ body { color: var(--note-text);
   border-left: 3px solid var(--note-co-edge);
   background: color-mix(in srgb, currentColor 8%, var(--note-co-bg));
   font-weight: 650; font-size: .9375em; line-height: 1.5; color: var(--note-co-title); }
-/* A title row that owns the action button keeps its right end free for it: the
-   30px circle starts 42px in from the card's right edge, so the title leaves
-   24px of its own plus the 8px card inset clear. */
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title { padding-right: 24px; }
+/* A title row that hosts a card's action buttons leaves them its right end: the
+   reserve and its arithmetic live with the buttons, further down. */
 .pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > p { margin: 8px 0; }
@@ -3309,7 +3311,8 @@ body { color: var(--note-text);
    own — only a 2px bar and a 600 title. */
 .pdfdesk-doc .pdfdesk-co--example, .pdfdesk-doc .pdfdesk-co--proof,
 .pdfdesk-doc .pdfdesk-co--stmt, .pdfdesk-doc .pdfdesk-co--solution {
-  padding: 0; border: 0; border-radius: 0; background: none; }
+  padding: 0; border: 0; border-radius: 0; background: none;
+  --co-pad-y: 0px; --co-pad-x: 0px; }
 .pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title { font-weight: 600; border-left-width: 2px; }
 /* Level 3: a Q&A or exercise card. It is a place to find, so it keeps the
@@ -3323,7 +3326,8 @@ body { color: var(--note-text);
   font-weight: 550; border-left-width: 1px; border-left-style: dashed; }
 /* Type colour: a 55% mix of the type's own colour into the text colour, the
    same value for the title text and (through currentColor) its bar. */
-.pdfdesk-doc .pdfdesk-co--chapter { border-radius: 4px; padding: .7em 1em; }
+.pdfdesk-doc .pdfdesk-co--chapter { border-radius: 4px; padding: .7em 1em;
+  --co-pad-y: .7em; --co-pad-x: 1em; }
 .pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { font-size: 1.02em; }
 .pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--theorem > .pdfdesk-co-title,
@@ -3416,18 +3420,33 @@ body { color: var(--note-text);
   align-items: center; gap: 4px; }
 .pdfdesk-doc .pdfdesk-act-group > .pdfdesk-act { position: static; width: 44px; height: 22px; padding: 0 4px;
   border-radius: 6px; font-size: 12px; white-space: nowrap; }
-/* A note 条目 carries two circles (按例子的证明 / 生成习题), so its title keeps the
-   60px they occupy at the right end plus an 8px gap. */
-.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act { width: 30px; height: 30px; padding: 0;
+/* A note 条目 carries two circles (按例子的证明 / 生成习题) inside the title row
+   itself: a 22px circle in a row that is 24px tall, so the pair rides the row
+   instead of hanging over its edge. The row is the card's first line, so the
+   pair is pinned to the card's own padding — 1px below the row's top edge and
+   4px in from its right end — and no card kind has to restate the position. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group,
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block {
+  top: calc(var(--co-pad-y) + 1px); right: calc(var(--co-pad-x) + 4px); }
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act { width: 22px; height: 22px; padding: 0;
   border-radius: 50%; }
+/* The title row that hosts a circle grows to 24px: its own line box is 23.1px,
+   and 1px of air above and below the 22px circle needs 24px. */
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title { min-height: 24px; }
+/* The title's right end is what the buttons take: a 4px gap at the row's end,
+   the buttons, and an 8px gap before the text — 34px for the hide control, 60px
+   for the pair (2 x 22px plus their 4px gap), 86px for both. */
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title { padding-right: 34px; }
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title { padding-right: 60px; }
-/* The 隐藏/恢复 control of one note block sits at the same top-right corner as
-   an entry's actions. A skeleton row carries both, so there the actions move
-   left by that control's width and the title keeps room for the pair. */
-.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block { width: 30px; height: 30px; padding: 0; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group { right: 46px; }
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
-  padding-right: 92px; }
+  padding-right: 86px; }
+/* The 隐藏/恢复 control of one note block is the same 22px circle at the same
+   row end. A skeleton row carries both, so there the pair moves left by that
+   control and its 4px gap: 4 + 22 + 4 = 30px. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block { width: 22px; height: 22px; padding: 0; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group {
+  right: calc(var(--co-pad-x) + 30px); }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
    so it keeps its content and only its type and body go quiet. The card has no
    frame to dim, so the title row's bar turns dashed; its control is left at
@@ -3447,7 +3466,7 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label { font-weight: 600; border-left-width: 2px; }
 
 /* Folded answers/hints */
-.pdfdesk-doc .pdfdesk-co--details { padding-top: .5em; }
+.pdfdesk-doc .pdfdesk-co--details { padding-top: .5em; --co-pad-y: .5em; }
 .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title { cursor: pointer; list-style: none; }
 .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::-webkit-details-marker { display: none; }
 .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: "▸"; display: inline-block;
@@ -3505,6 +3524,15 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { border-left-style: solid; }
   .pdfdesk-doc .pdfdesk-act { display: none; }
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
+  /* Paper carries no buttons, so the title row takes its right end back: the
+     34/60/86 reserves of the screen rules collapse to the row's own 8px inset.
+     A media query adds no specificity, so the reset repeats the reserve
+     selectors instead of naming the title alone — otherwise they would win. */
+  .pdfdesk-doc .pdfdesk-co > .pdfdesk-co-title,
+  .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title,
+  .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title,
+  .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
+    padding-right: 8px; }
   .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-ex--sol { break-inside: auto; page-break-inside: auto; }
   .pdfdesk-doc pre { font-size: 9.5pt; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }

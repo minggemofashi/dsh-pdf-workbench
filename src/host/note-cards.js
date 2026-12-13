@@ -71,6 +71,7 @@ export const NOTE_BLOCK_TYPES = Object.freeze([
  * card's own order survives. The same order is used by `stores/notebook.js`.
  */
 export const NOTE_FIELD_KEYS = Object.freeze([
+  'name',
   'condition',
   'conclusion',
   'trigger',
@@ -831,8 +832,13 @@ function readBlock(value, limits, options = {}) {
   if (Object.keys(fields).length > 0) block.fields = fields
 
   const hasText = typeof block.text === 'string' && block.text.trim() !== ''
-  const hasFields = block.fields !== undefined
-  if (!hasText && !hasFields) return { code: 'empty-block' }
+  // A guide card's `name` is its short label for the 条目, not body: a card that
+  // wrote only a name has nothing the note page can print, so it is as empty as
+  // one with no content at all (2026-12-13). Any other field, or a text, is
+  // still content — and a `qa` block's fields are unaffected.
+  const hasBody = block.fields !== undefined
+    && (type !== 'guide-card' || Object.keys(block.fields).some(key => key !== 'name'))
+  if (!hasText && !hasBody) return { code: 'empty-block' }
   return { block }
 }
 

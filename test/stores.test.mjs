@@ -471,6 +471,28 @@ same('the notebook stores the intent-card fields, and writes no position',
   Object.keys(intentJson.cards[0].blocks[0].fields), ['lens', 'question', 'why', 'answer', 'check'])
 same('the intent tag reads back untouched',
   (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].intent, 'why')
+// 2026-12-13: a guide card may carry a short `name` beside its quoted text; it
+// is an ordinary named field, stored first in the canonical order and read back.
+await writeNotebook(notebookLibrary, '数学分析', 'c01', upsertCard(
+  emptyNotebook('数学分析', 'c01'),
+  {
+    address: 'thm-thm-2.1',
+    kind: 'theorem',
+    blocks: [{
+      type: 'guide-card',
+      text: '设 $F$ 是一个域。',
+      fields: { name: '素域', condition: '无真子域' },
+    }],
+  },
+  1_700_000_002_000,
+))
+const namedJson = JSON.parse(await readFile(notebookPath, 'utf8'))
+same('the notebook stores the card short name first among the fields',
+  Object.keys(namedJson.cards[0].blocks[0].fields), ['name', 'condition'])
+same('the card short name and quoted text read back',
+  [(await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].fields.name,
+    (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].text],
+  ['素域', '设 $F$ 是一个域。'])
 await noTempFiles(join(notebookLibrary, '.pdfdesk', 'notebook', '数学分析'), 'notebook.json')
 await writeFile(notebookPath, '{"format":1,"cards":', 'utf8')
 same('a damaged notebook reads as empty', (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards, [])

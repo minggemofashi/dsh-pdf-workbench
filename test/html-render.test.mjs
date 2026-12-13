@@ -1410,6 +1410,12 @@ try {
   ok('print CSS hides the action buttons and the 拆解 group',
     printBlock !== null && /\.pdfdesk-doc \.pdfdesk-act \{ display: none; \}/u.test(printBlock.body)
     && /\.pdfdesk-doc \.pdfdesk-act-group \{ display: none; \}/u.test(printBlock.body))
+  // A hidden button still left its reserve behind: on paper the title row has to
+  // give the 34/60/86 back to the text. The reset repeats the reserve selectors
+  // because a media query adds no specificity of its own.
+  ok('the printed title row takes the action reserve back',
+    printBlock !== null
+    && /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-co-title,\n  \.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title,\n  \.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title,\n  \.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n    padding-right: 8px; \}/u.test(printBlock.body))
   ok('the action button leaves the ::: parsing and the addr anchor as they were',
     actBody.includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">')
     && (actBody.match(/class="pdfdesk-box /gu) ?? []).length === 3
@@ -1491,11 +1497,14 @@ try {
     !article(noBridgeNote).includes('pdfdesk-act') && !noBridgeNote.includes('pdfdesk:act'))
   ok('the fixed bridge looks for the card container as well as the box',
     lastScriptOf(noteActHtml).includes("'.pdfdesk-box, .pdfdesk-co'"))
-  ok('the card CSS anchors the circle and reserves the title row',
-    /\.pdfdesk-doc \.pdfdesk-co \{[^}]*position:\s*relative/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ padding-right: 24px; \}/u.test(styleText))
-  ok('a card\'s two circles keep the same geometry, and its title clears 60px',
-    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: 30px; height: 30px; padding: 0;[^}]*border-radius: 50%; \}/u.test(styleText)
+  ok('the card reports its own padding to the buttons in its title row',
+    /\.pdfdesk-doc \.pdfdesk-co \{[^}]*position: relative;[^}]*--co-pad-y: 12px; --co-pad-x: 8px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co--example, \.pdfdesk-doc \.pdfdesk-co--proof,[^}]*--co-pad-y: 0px; --co-pad-x: 0px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co--chapter \{[^}]*--co-pad-y: \.7em; --co-pad-x: 1em; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co--details \{ padding-top: \.5em; --co-pad-y: \.5em; \}/u.test(styleText))
+  ok('a card\'s two circles sit inside its 24px title row, which clears 60px for them',
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group,\n\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{\n  top: calc\(var\(--co-pad-y\) \+ 1px\); right: calc\(var\(--co-pad-x\) \+ 4px\); \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: 22px; height: 22px; padding: 0;[^}]*border-radius: 50%; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: 60px; \}/u.test(styleText))
   ok('an invisible anchor callout paints nothing but keeps its box',
     /\.pdfdesk-doc \.pdfdesk-co--anchor \{[^}]*height: 0/u.test(styleText)
@@ -1547,10 +1556,34 @@ try {
     pruneBody.includes('<div class="pdfdesk-co pdfdesk-co--solution" id="addr-thm-exr-3.1"'
       + ' data-pdfdesk-address="thm-exr-3.1" data-pdfdesk-action="open-exercise"'
       + ' data-pdfdesk-link="习题 3.1 · 解答">'), pruneBody.slice(pruneBody.indexOf('习题')))
-  ok('the hide/restore CSS keeps one top-right corner and makes room for the actions',
-    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{ width: 30px; height: 30px; padding: 0; \}/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group \{ right: 46px; \}/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: 92px; \}/u.test(styleText))
+  ok('the hide/restore CSS keeps one row end and makes room for the pair',
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{ width: 22px; height: 22px; padding: 0; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group \{\n  right: calc\(var\(--co-pad-x\) \+ 30px\); \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: 86px; \}/u.test(styleText))
+  // The three reserves are one sum read from the row's right end, and the row's
+  // height is the circle plus its air: the numbers must agree with each other,
+  // not just with the comment next to them.
+  const cardPad = /\.pdfdesk-doc \.pdfdesk-co \{[^}]*--co-pad-y: (\d+)px; --co-pad-x: (\d+)px; \}/u.exec(styleText)
+  const actInset = /top: calc\(var\(--co-pad-y\) \+ (\d+)px\); right: calc\(var\(--co-pad-x\) \+ (\d+)px\)/u.exec(styleText)
+  const circleSize = /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: (\d+)px; height: (\d+)px/u.exec(styleText)
+  const rowMin = /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ min-height: (\d+)px; \}/u.exec(styleText)
+  const reserveOne = /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ padding-right: (\d+)px; \}/u.exec(styleText)
+  const reservePair = /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: (\d+)px; \}/u.exec(styleText)
+  const reserveBoth = /:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: (\d+)px; \}/u.exec(styleText)
+  const px = (match, index = 1) => Number(match?.[index] ?? NaN)
+  const padY = px(cardPad)
+  const padX = px(cardPad, 2)
+  const insetY = px(actInset)
+  const insetX = px(actInset, 2)
+  const circle = px(circleSize)
+  const row = px(rowMin)
+  ok('the circle fits the row, and every title reserve is the same gaps read from its end',
+    padY === 12 && padX === 8 && insetY === 1 && insetX === 4 && circle === 22 && row === 24
+    && insetY + circle + insetY === row
+    && px(reserveOne) === insetX + circle + 8
+    && px(reservePair) === insetX + circle * 2 + 4 + 8
+    && px(reserveBoth) === insetX + circle * 2 + 4 + insetX + circle + 8,
+    JSON.stringify({ padY, padX, insetY, insetX, circle, row, reserves: [px(reserveOne), px(reservePair), px(reserveBoth)] }))
   ok('a hidden block reads as hidden: dashed title bar and a quiet body, live control',
     /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > \.pdfdesk-co-title \{ border-left-style: dashed; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > :not\(\.pdfdesk-act\):not\(\.pdfdesk-act-group\) \{ opacity: \.55; \}/u.test(styleText)

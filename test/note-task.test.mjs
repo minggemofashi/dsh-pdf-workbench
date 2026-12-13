@@ -1153,14 +1153,24 @@ async function readChapterNotebook(harness, code) {
     && theoremLine !== undefined && theoremLine.includes(' | theorem | ')
     && exerciseLine !== undefined && exerciseLine.includes(' | exercise | ')
     && !exerciseLine.includes(' | theorem | '), { theoremLine, exerciseLine })
-  ok('an exercise line says how to shape its guide-card and derivation',
+  ok('an exercise line gets no guide-card, only a derivation of the solution',
     exerciseLine !== undefined
-    && exerciseLine.includes('习题：guide-card 写题干要点/条件与结论，不要写成定理骨架；推导写解题思路'),
-    exerciseLine)
-  ok('the guide-card note branches on kind instead of calling everything a theorem skeleton',
-    built.prompt.includes('exercise 写题干骨架（条件/结论/触发/最小检验）')
-    && built.prompt.includes('definition 写定义的条件与要点')
-    && built.prompt.includes('example 写例子的设置与结论'), built.prompt.slice(0, 1400))
+    && exerciseLine.includes('习题：不写 guide-card，推导（guide-derivation）写解题思路')
+    && !exerciseLine.includes('写题干要点/条件与结论'), exerciseLine)
+  ok('guide-card asks for a short name plus the book\'s own text, not the four fields',
+    built.prompt.includes('name 字段是 4–8 字短名')
+    && built.prompt.includes('text 字段逐字抄书上原文')
+    && built.prompt.includes('这两类不再写 condition/conclusion/trigger/example')
+    && built.prompt.includes('example（例）照旧用 fields 写设置与结论')
+    && built.prompt.includes('习题地址不写 guide-card')
+    && !built.prompt.includes('写命题骨架'), built.prompt.slice(0, 1600))
+  ok('the math-writing rule covers name/text and example fields, and a paragraph break is a \\n escape',
+    built.prompt.includes('段间写 \\n')
+    && built.prompt.includes('JSONL 一行一卡不能真换行')
+    && built.prompt.includes('guide-card 的 name/text/fields'), built.prompt.slice(0, 1600))
+  ok('the limits line keeps text at 20000 and counts name as an 8000-char field',
+    built.prompt.includes('每块 text ≤20000 字')
+    && built.prompt.includes('fields 里每个字段（含 name）≤8000 字'), built.prompt.slice(0, 1600))
   ok('the kind column keeps every address and the per-line cut logic',
     built.addresses === 4 && built.listed === 4, { addresses: built.addresses, listed: built.listed })
 }

@@ -680,15 +680,16 @@ ok('polished drops the pruned card and keeps only its invisible anchor',
 /* ------------------------------------------------------------------ toc -- */
 
 const tocFull = documentFull.toc
-same('the main-line index lists every section and the written 条目 in document order', tocFull, [
+same('the main-line index lists the written sections and their 条目 in document order', tocFull, [
   { level: 1, label: '§1 集合', anchor: '1-集合' },
   { level: 2, label: '例 1.1 例子', anchor: 'addr-thm-ex-1.1' },
   { level: 1, label: '§2 极限', anchor: '2-极限' },
   { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
   { level: 2, label: '定义 2.2', anchor: 'addr-thm-def-2.2' },
   { level: 2, label: '习题 3.1 习题一', anchor: 'addr-thm-exr-3.1' },
-  { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
 ])
+ok('a section with no note content is not an index entry, though its heading still renders',
+  documentFull.markdown.includes('## §3 连续') && !tocFull.some(entry => entry.anchor === '3-连续'))
 // An entry is listed as soon as it renders its skeleton row, whatever block
 // types it carries: the row itself is the main-line item.
 ok('a Q&A-only definition card is listed with its skeleton row',
@@ -712,10 +713,8 @@ const prunedReference = {
 }
 same('the full TOC lists a pruned reference card whose block still renders',
   projectNoteDocument(prunedReference, SOURCE, 'full').toc, [
-    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
     { level: 1, label: '§2 极限', anchor: '2-极限' },
     { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
-    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
   ])
 same('a notebook whose only card was pruned projects the empty state in polished',
   projectNoteDocument(prunedReference, SOURCE, 'polished').toc, [])
@@ -741,19 +740,11 @@ same('every reference kind is listed with its printed label, proofs and steps ar
   { level: 2, label: '公理 1.4', anchor: 'addr-thm-ax-1.4' },
   { level: 2, label: '定理 1.5', anchor: 'addr-thm-thm-1.5' },
 ])
-same('a card under 未归类 is not a TOC entry, its sections still are', unknownSource.toc, [
-  { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
-  { level: 1, label: '§2 极限 ·待写', anchor: '2-极限' },
-  { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
-])
+same('a card under 未归类 is not a TOC entry, and no empty section is either', unknownSource.toc, [])
 same('a source-less reference card is not a TOC entry',
   projectNoteDocument({
     cards: [card('thm-thm-9.9', 'theorem', [block('guide-card', { fields: { condition: '无源' } })], { page: 9 })],
-  }, SOURCE, 'full').toc, [
-    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
-    { level: 1, label: '§2 极限 ·待写', anchor: '2-极限' },
-    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
-  ])
+  }, SOURCE, 'full').toc, [])
 
 const orphanSource = {
   sections: [{ id: 's-1', number: '1', title: '集合', page: 1, order: 0 }],
@@ -765,9 +756,7 @@ const orphanSource = {
 const orphanDocument = projectNoteDocument({
   cards: [card('thm-thm-9.1', 'theorem', [block('guide-card', { fields: { condition: '孤儿条件' } })])],
 }, orphanSource, 'full')
-same('a known reference card rendered under 未归类 is not a TOC entry', orphanDocument.toc, [
-  { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
-])
+same('a known reference card rendered under 未归类 is not a TOC entry', orphanDocument.toc, [])
 ok('that card still renders under 未归类',
   orphanDocument.markdown.includes('## 未归类') && orphanDocument.markdown.includes('孤儿定理'))
 same('a sectionless projection has no TOC',
@@ -778,19 +767,15 @@ same('a derivation-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-derivation', { text: '只有推导' })])],
   }, SOURCE, 'full').toc, [
-    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
     { level: 1, label: '§2 极限', anchor: '2-极限' },
     { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
-    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
   ])
 same('a gap-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '只有缺口' })])],
   }, SOURCE, 'full').toc, [
-    { level: 1, label: '§1 集合 ·待写', anchor: '1-集合' },
     { level: 1, label: '§2 极限', anchor: '2-极限' },
     { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
-    { level: 1, label: '§3 连续 ·待写', anchor: '3-连续' },
   ])
 
 const slugSource = {
@@ -848,12 +833,12 @@ same('the empty state carries no TOC', projectNoteDocument(null, SOURCE).toc, []
 same('a fully pruned polished notebook has no TOC',
   projectNoteDocument(allPruned, SOURCE, 'polished').toc, [])
 
-/* ------------------------------------------- every section, 待写 or not -- */
+/* --------------------------------- written sections only, empty ones -- */
 {
-  // 2026-12-13: the index lists **every** section of the source. A section with
-  // no note content still renders its `##` heading — so the entry has the heading
-  // it links to and the chapter keeps the book's structure — and only the index
-  // label says 待写. The 条目 level stays as it was: only written entries list.
+  // 2026-12-13: the index lists only the sections that actually render
+  // something. A section with no note content still renders its `##` heading —
+  // the chapter keeps the book's structure — but a jump to an empty page is
+  // not an index entry (the boss's 目录里不要什么有的没的都堆进来).
   const THREE = {
     sections: [
       { id: 's-1', number: '1', title: '已写', page: 1, order: 0 },
@@ -868,23 +853,31 @@ same('a fully pruned polished notebook has no TOC',
   const written = projectNoteDocument({
     cards: [card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '唯一的缺口' })])],
   }, THREE, 'full')
-  same('the index lists every section of the source, 待写 on the unwritten ones', written.toc, [
+  same('the index lists the written section only', written.toc, [
     { level: 1, label: '§1 已写', anchor: '1-已写' },
     { level: 2, label: '定理 1.1 唯一', anchor: 'addr-thm-thm-1.1' },
-    { level: 1, label: '§2 未写 ·待写', anchor: '2-未写' },
-    { level: 1, label: '§3 也未写 ·待写', anchor: '3-也未写' },
   ])
-  ok('the mark stays on the index entry and never reaches the heading',
-    written.markdown.includes('## §2 未写') && !written.markdown.includes('待写'), written.markdown)
+  ok('an unwritten section keeps its heading and stays out of the index',
+    written.markdown.includes('## §2 未写') && !written.markdown.includes('待写')
+    && !written.toc.some(entry => entry.anchor === '2-未写'), written.markdown)
   ok('an unwritten section renders nothing but its heading',
     written.markdown.slice(written.markdown.indexOf('## §2 未写')).trim()
     === '## §2 未写\n\n## §3 也未写', written.markdown.slice(written.markdown.indexOf('## §2 未写')))
   ok('an unwritten section adds no invisible anchor',
     !written.markdown.includes('§2 未写 · 第 5 页') && written.markdown.includes('> [!锚] §1 已写 · 第 1 页'))
+  // A section renders once and is published once: the render that decides
+  // whether it is a placeholder must not double its callouts or index entries.
+  const writtenTags = written.markdown.split('\n').filter(line => /^> \[![^\]]+\]/u.test(line)).length
+  same('a written section describes each rendered callout exactly once',
+    written.callouts.length, writtenTags)
+  same('a written section renders its heading once',
+    written.markdown.split('## §1 已写').length - 1, 1)
+  same('a written section has one index entry',
+    written.toc.filter(entry => entry.anchor === '1-已写').length, 1)
 
   // The same section with its only card pruned away in the 精品 view is written
-  // nowhere: it keeps the heading and turns 待写, exactly like a source section
-  // that never had a note.
+  // nowhere: it keeps the heading but leaves the index, exactly like a source
+  // section that never had a note.
   const prunedCards = [
     card('thm-thm-1.1', 'theorem', [block('guide-gap', { text: '定理缺口' })]),
     card('s-2', 'guide', [block('guide-gap', { text: '写在第二节的卡' })], { hidden: true }),
@@ -892,11 +885,9 @@ same('a fully pruned polished notebook has no TOC',
   const pruned = projectNoteDocument({
     cards: prunedCards,
   }, THREE, 'polished')
-  same('a section whose only card was pruned is listed 待写 in the polished index', pruned.toc, [
+  same('a section whose only card was pruned leaves the polished index', pruned.toc, [
     { level: 1, label: '§1 已写', anchor: '1-已写' },
     { level: 2, label: '定理 1.1 唯一', anchor: 'addr-thm-thm-1.1' },
-    { level: 1, label: '§2 未写 ·待写', anchor: '2-未写' },
-    { level: 1, label: '§3 也未写 ·待写', anchor: '3-也未写' },
   ])
   ok('the full view keeps that section written',
     projectNoteDocument({ cards: prunedCards }, THREE, 'full').toc[2].label === '§2 未写')
@@ -1028,6 +1019,110 @@ same('a fully pruned polished notebook has no TOC',
     condition.includes('> 设 $x>0$，则 $x+1>0$。'), condition)
   ok('a single-row skeleton ends without a hard break',
     !condition.includes('。\\\n'), condition)
+}
+
+/* -------------------------------------------- the quoted card (2026-12-13) -- */
+{
+  // 2026-12-13: 定理/定义卡的正文就是书上原文. The model writes a 4–8 字 `name`
+  // and copies the statement into `text` — paragraphs kept, key places bold —
+  // so the page prints the whole statement and no 条件/结论 rows. A card from
+  // before the field keeps the old row and its four labelled fields.
+  const QUOTE_TEXT = '设 $F$ 是一个域。若 $F$ 没有真子域，则称 $F$ 为**素域**。'
+    + '\n\n每个域都含唯一一个素域：$\\mathbb{Q}$ 或 $\\mathbb{F}_p$。'
+  const QUOTE_SOURCE = {
+    sections: [{ id: 's-1', number: '1', title: '素域', page: 1, order: 0 }],
+    theorems: [
+      { id: 'thm-def-1.1', kind: 'def', number: '1.1', title: '', page: 1, statement: '设 $F$ 是一个域。', proofId: '' },
+      { id: 'thm-thm-1.2', kind: 'thm', number: '1.2', title: '基本定理', page: 2, statement: '若 $A$ 则 $B$。', proofId: '' },
+      { id: 'thm-thm-1.3', kind: 'thm', number: '1.3', title: '', page: 3, statement: '若 $C$ 则 $D$。', proofId: '' },
+      { id: 'thm-thm-1.4', kind: 'thm', number: '1.4', title: '', page: 4, statement: '若 $E$ 则 $F$。', proofId: '' },
+      { id: 'thm-weird-1', kind: 'weird', number: '', title: '', page: 5, statement: '无标签陈述。', proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const quoteGuide = block('guide-card', { fields: { name: '素域' }, text: QUOTE_TEXT })
+  const quoteDocument = projectNoteDocument({
+    cards: [
+      card('thm-def-1.1', 'definition', [quoteGuide]),
+      card('thm-thm-1.2', 'theorem', [block('guide-card', {
+        fields: { name: '基本定理', condition: '条件二' },
+      })]),
+      card('thm-thm-1.3', 'theorem', [block('guide-card', {
+        fields: { name: '甲'.repeat(30), condition: '条件三' },
+      })]),
+      card('thm-thm-1.4', 'theorem', [block('guide-card', {
+        fields: { name: '素[域]', condition: '条件四' },
+      })]),
+      card('thm-weird-1', 'theorem', [block('guide-card', {
+        fields: { name: '无名定理', condition: '条件五' },
+      })]),
+    ],
+  }, QUOTE_SOURCE, 'full')
+  const quoteMarkdown = quoteDocument.markdown
+  const quoteCallout = quoteMarkdown.slice(
+    quoteMarkdown.indexOf('> [!定义]'),
+    quoteMarkdown.indexOf('> [!定理] 定理 1.2'),
+  )
+  ok('a quoted card prints the whole statement, paragraph for paragraph in one callout',
+    quoteCallout.includes('> [!定义] 定义 1.1 素域 · 第 1 页')
+    && quoteCallout.includes('> 设 $F$ 是一个域。若 $F$ 没有真子域，则称 $F$ 为**素域**。\n>\n> '
+      + '每个域都含唯一一个素域：$\\mathbb{Q}$ 或 $\\mathbb{F}_p$。'), quoteCallout)
+  ok('the quoted body keeps its bold and prints no 条件/结论 rows',
+    quoteCallout.includes('**素域**')
+    && !quoteCallout.includes('**条件**') && !quoteCallout.includes('**结论**')
+    && !quoteCallout.includes('条件：') && !quoteCallout.includes('结论：'), quoteCallout)
+  same('the quoted card still describes exactly one callout',
+    quoteDocument.callouts.filter(item => item.address === 'thm-def-1.1'),
+    [{ address: 'thm-def-1.1', anchorId: true, block: quoteGuide.id, hidden: false, link: '' }])
+
+  // The name belongs to the 条目: the headline and the index print
+  // 「定义 1.1 素域」, and a source title that already holds the name is not
+  // printed twice; a long name is cut to 24 characters; a bracket is rewritten
+  // so it cannot break the callout tag; an entry with no label of its own gets
+  // the name alone, with no leading space.
+  const longNameLabel = `定理 1.3 ${'甲'.repeat(24)}`
+  same('the index prints the short name in the card label, once', quoteDocument.toc, [
+    { level: 1, label: '§1 素域', anchor: '1-素域' },
+    { level: 2, label: '定义 1.1 素域', anchor: 'addr-thm-def-1.1' },
+    { level: 2, label: '定理 1.2 基本定理', anchor: 'addr-thm-thm-1.2' },
+    { level: 2, label: longNameLabel, anchor: 'addr-thm-thm-1.3' },
+    { level: 2, label: '定理 1.4 素[域]', anchor: 'addr-thm-thm-1.4' },
+  ])
+  ok('a name the source title already carries is not printed twice',
+    (quoteMarkdown.match(/定理 1\.2 基本定理/gu) ?? []).length === 1, quoteMarkdown)
+  ok('a name longer than 24 characters is cut',
+    quoteMarkdown.includes(`> [!定理] ${longNameLabel} · 第 3 页`)
+    && !quoteMarkdown.includes('甲'.repeat(25)), quoteMarkdown)
+  ok('a bracket in the name cannot break the callout tag',
+    quoteMarkdown.includes('> [!定理] 定理 1.4 素［域］ · 第 4 页'), quoteMarkdown)
+  ok('an entry with no label of its own prints the name without a leading space',
+    quoteMarkdown.includes('> [!定理] 无名定理 · 第 5 页')
+    && !quoteMarkdown.includes('> [!定理]  无名定理'), quoteMarkdown)
+
+  // A card written before `name`/`text` renders exactly as it always did.
+  const LEGACY_SOURCE = {
+    sections: [{ id: 's-1', number: '1', title: '旧卡', page: 1, order: 0 }],
+    theorems: [{
+      id: 'thm-thm-4.1.1', kind: 'thm', number: '4.1.1', title: '', page: 1,
+      statement: '旧的陈述。', proofId: '',
+    }],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const legacyDocument = projectNoteDocument({
+    cards: [card('thm-thm-4.1.1', 'theorem', [block('guide-card', {
+      fields: { condition: '旧条件', conclusion: '旧结论', trigger: '旧触发', example: '旧最小对象' },
+    })])],
+  }, LEGACY_SOURCE, 'full')
+  ok('a legacy card keeps 定理 4.1.1 · 第 1 页 and its four field rows',
+    legacyDocument.markdown.includes('> [!定理] 定理 4.1.1 · 第 1 页\n> 旧的陈述。\n>\n> **条件**：旧条件'
+      + '\n>\n> **结论**：旧结论\n>\n> **触发**：旧触发\n>\n> **最小对象**：旧最小对象'),
+    legacyDocument.markdown)
+  same('a legacy card still describes exactly one callout for its entry',
+    legacyDocument.callouts.filter(item => item.address === 'thm-thm-4.1.1').length, 1)
 }
 
 /* ------------------------------------------------ the document language -- */

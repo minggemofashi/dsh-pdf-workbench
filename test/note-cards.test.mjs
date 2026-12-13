@@ -118,8 +118,8 @@ const VALID = [
 /* --------------------------------------------------------------- constants -- */
 
 same('five block types are fixed', NOTE_BLOCK_TYPES, ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise'])
-same('the field keys add the three intent-card keys before the legacy ones', NOTE_FIELD_KEYS,
-  ['condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
+same('the field keys add name, then the intent-card keys before the legacy ones', NOTE_FIELD_KEYS,
+  ['name', 'condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
 same('a qa block reads the intent-card keys and keeps the legacy ones', QA_FIELD_KEYS,
   ['lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
 same('the nine intent tags are fixed', NOTE_INTENTS,
@@ -523,6 +523,46 @@ same('an over-long top-level field is still capped',
   validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-card', condition: '1234' }] }], SOURCE,
     { maxField: 3 }).errors[0].code,
   'field-too-long')
+// 2026-12-13: a theorem/definition card writes a 4–8 字 short `name` and quotes
+// the book in `text`. Both are ordinary inputs — one named field and one text —
+// so the validator keeps them and a run of quoted cards lands as before.
+const quotedCard = validateNoteCards([{
+  address: 'thm-thm-2.1',
+  blocks: [{ type: 'guide-card', name: '基本定理', text: '若 $A$ 则 $B$。\n\n**关键**：$A$ 成立。' }],
+}], SOURCE)
+same('a quoted guide card passes validation', quotedCard.ok, true)
+same('the short name lands in fields', quotedCard.cards[0].blocks[0].fields, { name: '基本定理' })
+same('the quoted text is kept verbatim', quotedCard.cards[0].blocks[0].text,
+  '若 $A$ 则 $B$。\n\n**关键**：$A$ 成立。')
+same('the short name is the first canonical field', Object.keys(validateNoteCards([{
+  address: 's-1',
+  blocks: [{ type: 'guide-card', name: '素域', condition: '封闭', text: '原文' }],
+}], SOURCE).cards[0].blocks[0].fields), ['name', 'condition'])
+// A name is a label, not body (2026-12-13): a guide card that wrote only a name
+// has nothing the note page can print, so it is refused like an empty block —
+// and because a batch is atomic, it cannot ride in beside a valid card. A text,
+// or any field other than the name, is still content.
+const nameOnly = validateNoteCards([{
+  address: 'thm-thm-2.1',
+  line: 3,
+  blocks: [{ type: 'guide-card', fields: { name: '素域' } }],
+}], SOURCE)
+same('a name-only guide card is not valid', nameOnly.ok, false)
+same('a name-only guide card is an empty block', nameOnly.errors[0].code, 'empty-block')
+same('a refused name-only card writes nothing', nameOnly.cards, [])
+same('a top-level name alone is empty too',
+  validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-card', name: '素域' }] }], SOURCE).errors[0].code,
+  'empty-block')
+same('a name-only card fails the whole batch beside a valid card',
+  validateNoteCards([
+    { address: 's-1', blocks: [gap('ok')] },
+    { address: 'thm-thm-2.1', blocks: [{ type: 'guide-card', fields: { name: '素域' } }] },
+  ], SOURCE).ok, false)
+same('a guide card with a name and a body field passes',
+  validateNoteCards([{
+    address: 'thm-thm-2.1',
+    blocks: [{ type: 'guide-card', fields: { name: '素域', condition: '无真子域' } }],
+  }], SOURCE).ok, true)
 same('a block with neither text nor fields is still empty',
   validateNoteCards([{ address: 's-1', blocks: [{ type: 'guide-card', title: 'evil' }] }], SOURCE).errors[0].code,
   'empty-block')
@@ -691,6 +731,14 @@ const intentBridge = toNotebookCards([{
   blocks: [{ type: 'guide-gap', text: '缺口', intent: 'gap' }],
 }], SOURCE)
 same('toNotebookCards carries the intent tag through', intentBridge[0].blocks[0].intent, 'gap')
+
+const namedBridge = toNotebookCards([{
+  address: 's-1',
+  blocks: [{ type: 'guide-card', name: '素域', text: '原文' }],
+}], SOURCE)
+same('toNotebookCards carries the short name through', namedBridge[0].blocks[0].fields, { name: '素域' })
+same('toNotebookCards skips a name-only guide card',
+  toNotebookCards([{ address: 's-1', blocks: [{ type: 'guide-card', fields: { name: '素域' } }] }], SOURCE).length, 0)
 
 const unknownInput = toNotebookCards([{ address: 'thm-thm-9.9', blocks: [gap('x')] }], SOURCE)
 same('toNotebookCards skips an unknown address', unknownInput.length, 0)

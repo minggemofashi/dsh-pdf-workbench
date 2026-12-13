@@ -93,7 +93,7 @@ const GOOD_TEXT = [
   '习题 3.1 求值。',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03']
+const codes = ['c01', 'c02', 'c03', 'c04']
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
   const code = codes[index]
@@ -164,6 +164,39 @@ await writeNotebook(library, 'book1', 'c03', {
   code: 'c03',
   updatedAt: 1,
   cards: [card('s-9.9', 'guide', [{ id: 'blk-1', type: 'guide-gap', text: '无源未归类卡' }])],
+  prune: [],
+})
+
+// c04 is the 2026-12-13 card shape: the model writes a 4–8 字 `name` and quotes
+// the book in `text`, so the page prints the whole statement and no 条件/结论.
+const QUOTED_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 1.1 素域',
+  '',
+  '定义 1.1 设 $F$ 是一个域。若 $F$ 没有真子域，则称 $F$ 为素域。',
+].join('\n')
+const quotedSource = await writeSource(library, 'book1', 'c04', buildSourceRecord({
+  book: 'book1',
+  code: 'c04',
+  text: QUOTED_TEXT,
+  provider: 'text',
+  quality: 'ok',
+  pdf: null,
+}))
+const quotedTheorem = quotedSource.theorems[0]
+await writeNotebook(library, 'book1', 'c04', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c04',
+  updatedAt: 1,
+  cards: [card(quotedTheorem.id, 'definition', [{
+    id: 'blk-1',
+    type: 'guide-card',
+    fields: { name: '素域' },
+    text: '设 $F$ 是一个域。若 $F$ 没有真子域，则称 $F$ 为**素域**。\n\n每个域都含唯一一个素域。',
+  }])],
   prune: [],
 })
 
@@ -373,15 +406,15 @@ async function noteHtml(harness, input = {}) {
   ok('polished drops the hidden card', !polished.text.includes('整枝隐藏卡'))
   ok('polished drops the tombstoned card', !polished.text.includes('整枝删除卡'))
   ok('polished marks nothing 已剪枝', !polished.text.includes('已剪枝'))
-  // 2026-12-13: the index lists every section, so a section whose only card was
-  // pruned keeps its heading (and its 待写 entry) and loses only its content.
+  // 2026-12-13: the index lists only written sections, so a section whose only
+  // card was pruned keeps its heading but leaves the index.
   ok('polished keeps the heading of a section whose only card was pruned',
     polished.text.includes('<h2 id="1-2-映射论">§1.2 映射论</h2>'), polished.text?.slice(0, 600))
   const polishedTocStart = polished.text.indexOf('<details class="pdfdesk-toc"')
   const polishedTocEnd = polishedTocStart < 0 ? -1 : polished.text.indexOf('</details>', polishedTocStart)
   const polishedToc = polishedTocStart < 0 || polishedTocEnd < 0 ? '' : polished.text.slice(polishedTocStart, polishedTocEnd)
-  ok('the polished TOC lists that section as 待写 and links no card of it',
-    polishedToc.includes('§1.1 集合') && polishedToc.includes('§1.2 映射论 ·待写')
+  ok('the polished TOC drops that empty section and links no card of it',
+    polishedToc.includes('§1.1 集合') && !polishedToc.includes('§1.2 映射论')
     && !polishedToc.includes(`href="#addr-${sectionB}"`), polishedToc)
   ok('the polished TOC still links the theorem and exercise cards',
     polishedToc.includes(`href="#addr-${theoremA}"`)
@@ -410,6 +443,35 @@ async function noteHtml(harness, input = {}) {
     (await readFile(notebookFile(library, 'book1', 'c01'), 'utf8')) === notebookBefore)
   ok('the route did not rewrite the source record',
     (await readFile(sourceFile(library, 'book1', 'c01'), 'utf8')) === sourceBefore)
+}
+
+/* ----------------------------------------- the quoted card (2026-12-13) -- */
+{
+  // 2026-12-13: a theorem/definition card is the book's own text plus a short
+  // `name`; the saved page must print the whole quote (one callout, bold kept)
+  // and no 条件/结论 rows, and its title and index carry the name.
+  const harness = makeHarness()
+  const quoted = await noteHtml(harness, { query: '?book=book1&code=c04' })
+  const articleStart = quoted.text.indexOf('<article class="pdfdesk-doc">')
+  const articleEnd = quoted.text.indexOf('</article>')
+  const quotedBody = articleStart < 0 || articleEnd < 0 ? '' : quoted.text.slice(articleStart, articleEnd)
+  ok('a quoted card answers 200 HTML',
+    quoted.statusCode === 200 && quoted.text.startsWith('<!doctype html'), quoted.json)
+  ok('a quoted card renders the whole statement as one callout',
+    (quoted.text.match(/class="pdfdesk-co pdfdesk-co--definition"/gu) ?? []).length === 1
+    && quotedBody.includes('没有真子域，则称') && quotedBody.includes('<strong>素域</strong>')
+    && quotedBody.includes('每个域都含唯一一个素域。'), quotedBody)
+  ok('a quoted card prints no 条件/结论 rows',
+    !quoted.text.includes('**条件**') && !quoted.text.includes('**结论**')
+    && !quoted.text.includes('条件：') && !quoted.text.includes('结论：'), quotedBody)
+  ok('the card title prints the short name', quoted.text.includes('定义 1.1 素域'), quotedBody)
+  const quotedTocStart = quoted.text.indexOf('<details class="pdfdesk-toc"')
+  const quotedTocEnd = quotedTocStart < 0 ? -1 : quoted.text.indexOf('</details>', quotedTocStart)
+  const quotedToc = quotedTocStart < 0 || quotedTocEnd < 0 ? '' : quoted.text.slice(quotedTocStart, quotedTocEnd)
+  ok('the index links the quoted entry by its named label',
+    quotedToc.includes('定义 1.1 素域') && quotedToc.includes(`href="#addr-${quotedTheorem.id}"`), quotedToc)
+  ok('a quoted card still draws one block control, like an old card',
+    (quoted.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 1)
 }
 
 /* ---------------------------------------------------- empty notebook -- */

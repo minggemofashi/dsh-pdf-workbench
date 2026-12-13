@@ -541,7 +541,8 @@ export function describeNoteCardErrors(errors) {
  * the address family (`theorem`): `thm-exr-6` belongs to the theorem family but
  * must be written as an exercise, and the old family column made the model read
  * it as a theorem skeleton. An exercise row appends the one instruction that
- * differs for it.
+ * differs for it: it gets no `guide-card` (the 习题一 page carries the
+ * statement), only a derivation of how to solve it.
  * @param {string} address - the P4 address.
  * @param {object} entry - its `buildNoteIndex` entry.
  * @returns {string} the line.
@@ -551,7 +552,7 @@ function addressLine(address, entry) {
   const page = Number(entry.page) > 0 ? `p.${Math.round(Number(entry.page))}` : ''
   const line = `${address} | ${entry.kind} | ${title} | ${page}`
   if (entry.kind !== 'exercise') return line
-  return `${line}；习题：guide-card 写题干要点/条件与结论，不要写成定理骨架；推导写解题思路`
+  return `${line}；习题：不写 guide-card，推导（guide-derivation）写解题思路`
 }
 
 /**
@@ -604,7 +605,7 @@ export function noteTaskPrompt(input) {
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
     'blocks 类型（只使用下面四种；不要输出 qa）：',
-    '- guide-card：按该地址的 kind 写骨架：theorem（定理/引理/推论/命题/公理）写命题骨架，definition 写定义的条件与要点，example 写例子的设置与结论，exercise 写题干骨架（条件/结论/触发/最小检验）。fields 用 condition（条件）、conclusion（结论）、trigger（什么时候想到它）、example（一个最小例子）。',
+    '- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）照旧用 fields 写设置与结论；习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。',
     '- guide-derivation：一次完整推导或一个例子，说明该定理怎么用；习题地址写解题思路（关键一步与用到的条件）。用 text；步骤分行，最多 12 步。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
     '- exercise：习题的练习结果或解答摘要（没有可以不写）。用 text。',
@@ -612,10 +613,10 @@ export function noteTaskPrompt(input) {
     '数学写法（所有块都要遵守）：',
     '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`（独立式子）；禁止 `\\(...\\)` / `\\[...\\]`，也禁止裸写 Ind_H^G、t^{-1}st、H ≤ G、C[G] ⊗_{C[H]} W 这类式子（那样只会当普通文字，渲染不出公式）。',
     '正例：`$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$`；独立式子单独一行：`$$H \\le G$$`。输出 JSONL 时 LaTeX 的反斜杠按 JSON 规则转义，如 \\frac 写成 \\\\frac。',
-    '中文说明与公式混排时，只把公式放进 $…$，不要把整句包进公式；guide-card 的 condition/conclusion/trigger/example、guide-derivation/guide-gap 的 text、exercise 摘要都按这个写法。',
+    '中文说明与公式混排时，只把公式放进 $…$，不要把整句包进公式；guide-card 的 name/text/fields、guide-derivation/guide-gap 的 text、exercise 摘要都按这个写法。',
     '',
     '不要输出 qa 块（答疑由另一条流程写入）；不要输出 title/page/id/kind/createdAt/source，这些由程序填写。',
-    '限制：全章最多 2000 张卡；每张卡 1–4 块；每块 text ≤20000 字；每个字段 ≤8000 字。',
+    '限制：全章最多 2000 张卡；每张卡 1–4 块；每块 text ≤20000 字；fields 里每个字段（含 name）≤8000 字。',
     '只写有把握的地址；宁可少写，不要编造。按地址索引顺序输出。',
     '',
     `本章：${title === '' ? input.source.code ?? '' : title}`,
