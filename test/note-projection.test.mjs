@@ -1288,6 +1288,127 @@ same('a fully pruned polished notebook has no TOC',
     && pruneFull.markdown === projectNoteDocument(pruneNotebook, PRUNE_SOURCE, 'full').markdown)
 }
 
+/* ----------------------------- the grouped exercise page (2026-12-13) -- */
+{
+  // A produced 习题四 covers seven problems of this chapter. Those addresses no
+  // longer render one card each and are not laid out in the index one by one:
+  // the group prints **one** link row where its first problem sits, and that row
+  // is both the index entry and the page's way into the product
+  // (`> [!习题] 习题四 · 第 7 页` / `> 打开《习题四 解答》`).
+  const EXR_IDS = [
+    'thm-exr-1-s4.4',
+    'thm-exr-2-s4.4',
+    'thm-exr-3-s4.4',
+    'thm-exr-4-s4.4',
+    'thm-exr-5-s4.4',
+    'thm-exr-6-s4.4',
+    'thm-exr-7x',
+  ]
+  const GROUP_STEM = '代数学基础 第四章 习题四 解答'
+  const GROUP_SOURCE = {
+    format: 1,
+    sections: [
+      { id: 's-1', number: '1', title: '集合', page: 1, order: 0 },
+      { id: 's-4', number: '4', title: '习题课', page: 6, order: 1 },
+    ],
+    theorems: [
+      {
+        id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '基本定理',
+        page: 2, statement: '若 A 则 B。', proofId: '',
+      },
+      ...EXR_IDS.map((id, index) => ({
+        id, kind: 'exr', number: `${index + 1}`, title: '', page: 7, statement: '', proofId: '',
+      })),
+      { id: 'thm-exr-9-s5.1', kind: 'exr', number: '9', title: '没做的题', page: 9, statement: '', proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const coveredLink = block('exercise', { title: '习题 1', text: '', link: GROUP_STEM })
+  const coveredAnswer = block('exercise', { text: '被覆盖题正文' })
+  const coveredQa = block('qa', { fields: { question: '读者疑问', answer: '读者回答' } })
+  const uncoveredAnswer = block('exercise', { text: '未覆盖习题正文' })
+  const groupNotebook = {
+    format: 1,
+    cards: [
+      card('thm-thm-1.1', 'theorem', [block('guide-card', { fields: { condition: '定理条件' } })]),
+      // The first covered problem: the reader's own Q&A card still prints.
+      card(EXR_IDS[0], 'exercise', [coveredLink, coveredQa]),
+      // Another covered problem: its exercise block is the product's, so the
+      // group row stands for it.
+      card(EXR_IDS[1], 'exercise', [coveredAnswer]),
+      // A problem no product covers keeps the old per-problem rendering.
+      card('thm-exr-9-s5.1', 'exercise', [uncoveredAnswer]),
+    ],
+  }
+  const exercises = [{ stem: GROUP_STEM, label: '习题四', addresses: EXR_IDS }]
+  const grouped = projectNoteDocument(groupNotebook, GROUP_SOURCE, { view: 'full', exercises })
+  const ungrouped = projectNoteDocument(groupNotebook, GROUP_SOURCE, { view: 'full' })
+
+  // Only an addressed problem with a card renders an entry; the point here is
+  // that every such problem keeps its own row without the option.
+  same('without the exercises option every written problem still renders its own entry',
+    ungrouped.markdown.split('> [!习题]').length - 1, 3)
+  ok('an empty exercises list is exactly the old projection',
+    projectNoteDocument(groupNotebook, GROUP_SOURCE, { view: 'full', exercises: [] }).markdown === ungrouped.markdown)
+
+  const groupRows = grouped.markdown.split('> [!习题] 习题四').length - 1
+  same('a covered group prints one row for all its problems', groupRows, 1)
+  ok('the row names the group and its first problem\'s page',
+    grouped.markdown.includes('> [!习题] 习题四 · 第 7 页\n> 打开《习题四 解答》'), grouped.markdown)
+  ok('no covered problem prints its own entry or its exercise body',
+    !grouped.markdown.includes('> [!解] 习题 1')
+    && !grouped.markdown.includes('被覆盖题正文'), grouped.markdown)
+  ok('an uncovered exercise keeps the old per-problem rendering',
+    grouped.markdown.includes('> [!习题] 习题 9 没做的题 · 第 9 页')
+    && grouped.markdown.includes('> 未覆盖习题正文'), grouped.markdown)
+  // A card the reader wrote at a covered address is not the exercise entry: its
+  // Q&A blocks still render, under that problem's own label.
+  ok('a Q&A card at a covered address still renders',
+    grouped.markdown.includes('读者疑问') && grouped.markdown.includes('读者回答'), grouped.markdown)
+  same('the covered addresses are not laid out as their own entries',
+    grouped.toc.filter(entry => entry.level === 2).map(entry => entry.label),
+    ['定理 1.1 基本定理', '习题四', '习题 9 没做的题'])
+  const groupToc = grouped.toc.find(entry => entry.link !== undefined)
+  same('the group is one index entry with the product to open',
+    [groupToc?.level, groupToc?.label, groupToc?.link, groupToc?.address],
+    [2, '习题四', GROUP_STEM, EXR_IDS[0]])
+  ok('no covered address is listed as its own index entry',
+    !grouped.toc.some(entry => typeof entry.anchor === 'string' && EXR_IDS.some(id => entry.anchor.includes(id))),
+    grouped.toc)
+  // The row's descriptor is exactly what html-render.js needs to make the whole
+  // card open the product: the group's first address, no anchor id, no block.
+  const groupCallout = grouped.callouts.filter(item => item.link === GROUP_STEM)
+  same('one descriptor carries the product stem for the whole group',
+    groupCallout.map(item => [item.address, item.anchorId, item.block, item.hidden]),
+    [[EXR_IDS[0], false, '', false]])
+  // A covered address has no place of its own, so it must not get an invisible
+  // anchor either — the group row is where the reader is sent.
+  ok('no covered address gets an invisible anchor',
+    grouped.callouts.filter(item => item.anchorId === true && item.block === '')
+      .every(item => !EXR_IDS.includes(item.address)),
+    grouped.callouts)
+  same('the covered group adds no callout beyond its row and the reader\'s card',
+    grouped.callouts.filter(item => EXR_IDS.includes(item.address)).length, 2)
+
+  // A notebook whose only card is the client's 「加载习题」 block (a title and a
+  // product stem, no text) is not the empty state: it renders the link card.
+  const linkOnly = {
+    format: 1,
+    cards: [card(EXR_IDS[2], 'exercise', [
+      { id: 'blk-link-only', type: 'exercise', title: '习题 3 的超链', text: '', link: GROUP_STEM },
+    ])],
+  }
+  const linkOnlyProjection = projectNoteDocument(linkOnly, GROUP_SOURCE, { view: 'full' })
+  ok('a link-only exercise block is content, not the empty state',
+    projectNoteMarkdown(linkOnly, GROUP_SOURCE) !== EMPTY_NOTE_MARKDOWN, projectNoteMarkdown(linkOnly, GROUP_SOURCE))
+  ok('that block renders as the link card the page opens',
+    linkOnlyProjection.markdown.includes('> [!解] 习题 3 的超链')
+    && linkOnlyProjection.callouts.some(item => item.link === GROUP_STEM && item.block === 'blk-link-only'),
+    linkOnlyProjection.markdown)
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {
   console.log(`NOTE-PROJECTION FAILED (${failures})`)

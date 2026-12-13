@@ -757,6 +757,58 @@ try {
     article(noteHtml).includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>')
     && !article(noteHtml).includes('href="#笔记"'))
 
+  // 2026-12-13: a produced exercise page is one TOC row with a bridge action
+  // instead of an in-page anchor. The row has to survive `finalizeLinks` — it
+  // has no `#id` of its own — and it names its own text so the Host bridge
+  // dispatches the act from outside a `.pdfdesk-co`/`.pdfdesk-box`.
+  const groupStem = '代数学基础 第四章 习题四 解答'
+  const exerciseEntries = [
+    ...noteEntries,
+    { level: 2, label: '习题四', link: groupStem, address: 'thm-exr-1-s4.4' },
+  ]
+  const exerciseTocFragment = await renderMarkdownFragment(noteSource, {
+    callouts: noteCallouts,
+    tocEntries: exerciseEntries,
+  })
+  ok('a TOC row for a produced exercise page renders as its bridge action',
+    exerciseTocFragment.body.includes('<li><a href="#" data-pdfdesk-action="open-exercise"'
+      + ' data-pdfdesk-address="thm-exr-1-s4.4"'
+      + ` data-pdfdesk-link="${groupStem}" data-pdfdesk-text="习题四">习题四</a></li>`),
+    exerciseTocFragment.body.slice(0, 700))
+  ok('the exercise TOC row is not degraded to text by the self-link pass',
+    exerciseTocFragment.body.includes('>习题四</a>') && exerciseTocFragment.body.includes('data-pdfdesk-link='))
+  ok('an anchored row keeps its old in-page link',
+    exerciseTocFragment.body.includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>'))
+  const badLinkEntries = [
+    { level: 2, label: '逃逸题', link: '../../逃逸', address: 'thm-exr-1-s4.4' },
+    { level: 2, label: '坏地址题', link: groupStem, address: '坏 地址' },
+    { level: 2, label: '缺地址题', link: groupStem },
+    { level: 2, label: '缺链接题', anchor: '1-集合' },
+    { level: 2, label: '好链接题', link: groupStem, address: 'thm-exr-2-s4.4' },
+  ]
+  const badLinkFragment = await renderMarkdownFragment(noteSource, {
+    callouts: noteCallouts,
+    tocEntries: badLinkEntries,
+  })
+  const badLinkToc = badLinkFragment.body.slice(0, badLinkFragment.body.indexOf('</details>'))
+  ok('a TOC exercise row with a bad stem or address is dropped',
+    !badLinkToc.includes('逃逸题') && !badLinkToc.includes('坏地址题') && !badLinkToc.includes('缺地址题'),
+    badLinkToc)
+  ok('a mixed list keeps the good exercise row and the anchored rows',
+    badLinkToc.includes('好链接题') && badLinkToc.includes('缺链接题') && badLinkToc.includes('href="#1-集合"'),
+    badLinkToc)
+  ok('the bad rows never leave a stray action attribute behind',
+    (badLinkToc.match(/data-pdfdesk-action="open-exercise"/gu) ?? []).length === 1, badLinkToc)
+  const exerciseTocHtml = await renderMarkdownHtml(noteSource, {
+    title: '习题目录',
+    callouts: noteCallouts,
+    tocEntries: exerciseEntries,
+    bridge: true,
+  })
+  ok('renderMarkdownHtml carries the exercise TOC action into the document',
+    article(exerciseTocHtml).includes('data-pdfdesk-action="open-exercise"')
+    && article(exerciseTocHtml).includes('href="#"'))
+
   const linkSource = [
     '# 内链',
     '',

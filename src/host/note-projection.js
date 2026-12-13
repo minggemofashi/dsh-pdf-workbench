@@ -69,6 +69,17 @@
  * one click through to that exercise. An exercise block without a link keeps
  * rendering exactly as before.
  *
+ * A produced exercise page groups its problems (2026-12-13): when the caller
+ * passes `exercises` — one `{ stem, label, addresses }` per artifact whose
+ * `.addresses.json` sidecar covers this chapter — every covered 习题 address
+ * stops rendering as its own 条目 and the group prints **one** link row where
+ * the first covered problem sits (`> [!习题] 习题四 · 第 6 页` /
+ * `> 打开《习题四 解答》`). The row is both the TOC entry and the page's
+ * one-click way into the product; the cards the reader wrote at a covered
+ * address are not the exercise entry, so their Q&A blocks still print. No
+ * `exercises` option means no grouping, and the output is byte-identical to
+ * before.
+ *
  * A note card is no longer one fixed Q&A shape (2026-12-13): a block may carry
  * an `intent` tag (`why` / `what` / `origin` / `boundary` / `example` /
  * `check` / `gap` / `overview` / `other`) and the card's fields are read in the
@@ -253,6 +264,15 @@ const BLOCK_LINK = /^[^\\/:*?"<>|]{1,160}$/u
 /** The headline of a link card whose block carries no title. */
 const LINK_TITLE = '习题'
 
+/**
+ * The callout type of one grouped exercise product row (2026-12-13).
+ *
+ * The row stands where the group's first problem would sit and opens the
+ * produced page, so it prints the same 习题 type the book's own exercise rows
+ * use.
+ */
+const EXERCISE_GROUP_KIND = '习题'
+
 /** The hidden set of a card with no address, shared and never written to. */
 const NO_HIDDEN_BLOCKS = new Set()
 
@@ -320,7 +340,7 @@ const NOTE_TITLE = '笔记'
  * leaves the rest of a section's addresses to the invisible anchors.
  * @typedef {{ callouts: CalloutDescriptor[],
  *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
- *     placeholder?: boolean }>,
+ *     link?: string, address?: string, placeholder?: boolean }>,
  *   rendered: Set<string> }} ProjectionOutput
  */
 
@@ -794,9 +814,14 @@ function isTocReference(entry) {
  * Card candidates already carry their `addr-…` anchor; a card with no usable
  * anchor never reaches this function. The whole list is capped at
  * {@link TOC_LIMIT}.
+ *
+ * A candidate may instead name a produced exercise page (`link` + `address`):
+ * that entry is the group's one row, has no in-page anchor of its own, and
+ * prints as a link the page opens (2026-12-13). The address is the one the row
+ * opens at, so `html-render.js` can draw the bridge action.
  * @param {Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
- *   placeholder?: boolean }>} candidates - collected in document order.
- * @returns {Array<{ level: number, label: string, anchor: string }>} the TOC.
+ *   link?: string, address?: string, placeholder?: boolean }>} candidates - collected in document order.
+ * @returns {Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>} the TOC.
  */
 function tocEntriesOf(candidates) {
   const entries = []
@@ -818,6 +843,13 @@ function tocEntriesOf(candidates) {
       continue
     }
     if (!inSection) continue
+    if (typeof candidate.link === 'string' && candidate.link !== '') {
+      const address = typeof candidate.address === 'string' ? candidate.address : ''
+      if (typeof candidate.label !== 'string' || candidate.label === '') continue
+      if (!isNoteAddress(address)) continue
+      entries.push({ level: 2, label: candidate.label, link: candidate.link, address })
+      continue
+    }
     if (typeof candidate.anchor !== 'string' || candidate.anchor === '') continue
     if (typeof candidate.label !== 'string' || candidate.label === '') continue
     entries.push({ level: 2, label: candidate.label, anchor: candidate.anchor })
@@ -888,6 +920,60 @@ function blockLinkOf(block) {
   if (textOf(record.type) !== 'exercise') return ''
   const link = trimOf(record.link)
   return BLOCK_LINK.test(link) ? link : ''
+}
+
+/**
+ * The produced exercise pages that group this chapter's problems (2026-12-13).
+ *
+ * `options.exercises` is the route's artifact discovery: one
+ * `{ stem, label, addresses }` per exercise product, where `addresses` are the
+ * P4 addresses its `<stem>.addresses.json` sidecar covers. Only an address of a
+ * theorem-family `exr` record takes part — a stale sidecar that names another
+ * chapter, a proof or a section is dropped one entry at a time, so one broken
+ * value never hides the rest. The first surviving address is the group's
+ * `first`: the row opens the product there and prints that problem's page. A
+ * group with no usable address renders nothing, exactly like a missing sidecar.
+ * @param {unknown} options - the projection options.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @returns {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> }} the plan.
+ */
+function exercisePlanOf(options, index) {
+  const input = isRecord(options) ? /** @type {{ exercises?: unknown }} */ (options).exercises : null
+  /** @type {Map<string, object>} */
+  const byAddress = new Map()
+  /** @type {object[]} */
+  const groups = []
+  const claimed = new Set()
+  for (const item of Array.isArray(input) ? input : []) {
+    if (!isRecord(item)) continue
+    const stem = trimOf(item.stem)
+    const label = oneLine(item.label)
+    if (!BLOCK_LINK.test(stem) || label === '') continue
+    const addresses = []
+    for (const value of Array.isArray(item.addresses) ? item.addresses : []) {
+      const address = trimOf(value)
+      if (!isNoteAddress(address) || claimed.has(address)) continue
+      const entry = index.byAddress.get(address)
+      if (entry === undefined || entry.family !== 'theorem') continue
+      if (textOf(entry.record?.kind) !== 'exr') continue
+      addresses.push(address)
+    }
+    if (addresses.length === 0) continue
+    const first = addresses[0]
+    const group = {
+      stem,
+      label,
+      addresses,
+      first,
+      page: pageOf(index.byAddress.get(first)?.page),
+    }
+    groups.push(group)
+    for (const address of addresses) {
+      claimed.add(address)
+      byAddress.set(address, group)
+    }
+  }
+  return { byAddress, groups, emitted: new Set() }
 }
 
 /**
@@ -1172,8 +1258,12 @@ function linkCardContext(block, context) {
  */
 function renderCallout(block, context) {
   const body = blockLines(block)
-  if (body === null) return ''
-  return calloutMarkdown(textOf(block.type), linkCardContext(block, context), body, intentLabelOf(block))
+  const link = blockLinkOf(block)
+  // A block whose whole content is the product it opens (the client's
+  // 「加载习题」) still renders: the card itself is the control, so it needs no
+  // body text (2026-12-13). An empty block without a link renders nothing.
+  if (body === null && link === '') return ''
+  return calloutMarkdown(textOf(block.type), linkCardContext(block, context), body ?? [], intentLabelOf(block))
 }
 
 /**
@@ -1199,14 +1289,18 @@ function renderCallout(block, context) {
  * @param {'full' | 'polished'} view - the view.
  * @param {ProjectionOutput | null} output - where to record anchors, or null.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @param {((block: object) => boolean) | null} [keep] - optional block filter;
+ *   a covered exercise address prints only the reader's own blocks (see
+ *   {@link keepsExerciseReaderBlock}).
  * @returns {string[]} the callouts.
  */
-function cardCallouts(card, context, view, output, hidden) {
+function cardCallouts(card, context, view, output, hidden, keep = null) {
   const chunks = []
   const address = context.known === true && isNoteAddress(context.address) ? context.address : ''
   const hiddenIds = hidden(card)
   let anchored = false
   for (const block of orderedBlocks(card)) {
+    if (keep !== null && !keep(block)) continue
     const id = blockIdOf(block)
     const isHidden = id !== '' && hiddenIds.has(id)
     if (isHidden && view === 'polished') continue
@@ -1308,7 +1402,11 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
       if (GUIDE_TYPES.has(type)) guide = true
       if (type !== 'guide-card') {
         rest.push({ block, hidden: isHidden })
-        if (!isHidden || view === 'full') shows = shows || blockLines(block) !== null
+        // A link-only exercise block renders as the card that opens its product,
+        // so it is content for the 精品 view too (2026-12-13).
+        if (!isHidden || view === 'full') {
+          shows = shows || blockLines(block) !== null || blockLinkOf(block) !== ''
+        }
         continue
       }
       const lines = blockLines(block)
@@ -1422,6 +1520,11 @@ function renderableCard(card) {
   const record = /** @type {{ blocks?: unknown }} */ (card)
   for (const block of Array.isArray(record.blocks) ? record.blocks : []) {
     if (blockLines(block) !== null) return true
+    // A block whose whole content is the product it opens (the client's
+    // 「加载习题」 writes exactly that: a title and a `link`, no text) still
+    // renders — as the link card `renderBlockquoteOpen` turns clickable. Without
+    // this a notebook of only linked exercises would read as the empty state.
+    if (blockLinkOf(block) !== '') return true
   }
   return false
 }
@@ -1668,6 +1771,88 @@ function renderProofCards(proof, index, layout, view, output, hidden) {
 }
 
 /**
+ * The one row a grouped exercise product prints (2026-12-13).
+ *
+ * The row stands where the group's first problem would sit: the group's label
+ * and that problem's page as the headline, and one body line naming the product.
+ * The descriptor's `link` is what makes the whole card the control that opens
+ * the produced page (`html-render.js` adds the bridge attributes), so the body
+ * needs no link of its own and the renderer's self-link pass never sees it.
+ * @param {{ label: string, page: number }} group - the exercise plan's group.
+ * @returns {string} the callout Markdown.
+ */
+function exerciseGroupMarkdown(group) {
+  return [
+    `> [!${EXERCISE_GROUP_KIND}] ${headlineOf(group.label, group.page, false)}`,
+    quoteLine(`打开《${group.label} 解答》`),
+  ].join('\n')
+}
+
+/**
+ * Whether one block of a covered exercise address still prints (2026-12-13).
+ *
+ * The produced page *is* the 习题 entry and its solution cards, so the entry's
+ * skeleton row (`guide-card`) and every `exercise` block are represented by the
+ * group row instead. What the reader wrote there for their own sake — a Q&A
+ * card, a stuck point — is not the exercise, so it keeps printing under the
+ * address as before.
+ * @param {object} block - a stored block.
+ * @returns {boolean} true when the block is not the exercise entry's own.
+ */
+function keepsExerciseReaderBlock(block) {
+  const type = blockTypeOf(block)
+  return type !== 'exercise' && type !== 'guide-card'
+}
+
+/**
+ * Render one covered 习题 node: the group's one row, then the reader's own
+ * blocks at this address.
+ *
+ * The row is emitted once per product, at the first covered problem the
+ * document walk reaches; the group's other problems render nothing of their own
+ * (no skeleton row, no `exercise` card, no TOC entry, no invisible anchor) and
+ * keep only the cards the reader wrote on them. The row's descriptor carries
+ * `anchorId: false` so `html-render.js` draws no 按例子的证明 / 生成习题 buttons;
+ * the row is the control that opens the product, not an 条目.
+ * @param {object} node - a theorem node whose address a product covers.
+ * @param {object} group - the product covering it.
+ * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} plan - the exercise plan, or null.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
+ * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @returns {string[]} callout chunks.
+ */
+function renderExerciseNode(node, group, plan, index, layout, view, output, hidden) {
+  const chunks = []
+  if (plan !== null && !plan.emitted.has(group.stem)) {
+    plan.emitted.add(group.stem)
+    chunks.push(exerciseGroupMarkdown(group))
+    if (output !== null) {
+      output.callouts.push({
+        address: group.first,
+        anchorId: false,
+        block: '',
+        hidden: false,
+        link: group.stem,
+      })
+      output.toc.push({ kind: 'card', label: group.label, link: group.stem, address: group.first })
+    }
+  }
+  const theoremEntry = entryOf(index, node.theorem.id)
+  if (theoremEntry !== null) {
+    for (const card of layout.theorem.get(node.theorem.id) ?? []) {
+      chunks.push(...cardCallouts(
+        card, contextOf(card, theoremEntry, view), view, output, hidden, keepsExerciseReaderBlock,
+      ))
+    }
+  }
+  if (node.proof !== null) chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
+  return chunks
+}
+
+/**
  * Render one theorem node: its 条目 (skeleton row + blocks), then the cards at
  * its proof's address.
  *
@@ -1737,10 +1922,17 @@ function renderFigure(node, index, layout, view, output, hidden) {
  * @param {'full' | 'polished'} view - the view.
  * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} [exercises] - the exercise plan, or null.
  * @returns {string[]} callout chunks.
  */
-function renderNode(node, index, layout, view, output, hidden) {
-  if (node.type === 'theorem') return renderTheorem(node, index, layout, view, output, hidden)
+function renderNode(node, index, layout, view, output, hidden, exercises = null) {
+  if (node.type === 'theorem') {
+    const group = exercises === null ? null : exercises.byAddress.get(node.theorem.id) ?? null
+    if (group !== null) {
+      return renderExerciseNode(node, group, exercises, index, layout, view, output, hidden)
+    }
+    return renderTheorem(node, index, layout, view, output, hidden)
+  }
   if (node.type === 'proof') return renderProof(node.record, index, layout, view, output, hidden)
   return renderFigure(node, index, layout, view, output, hidden)
 }
@@ -1773,9 +1965,10 @@ function renderNode(node, index, layout, view, output, hidden) {
  * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {string[]} [owned] - the source addresses this section owns.
+ * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} [exercises] - the exercise plan, or null.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = []) {
+function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null) {
   const entry = entryOf(index, section.id)
   const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
   // A section is written when one of its cards renders: a card whose blocks are
@@ -1792,7 +1985,7 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
     }
   }
   for (const node of nodes) {
-    chunks.push(...renderNode(node, index, layout, view, collected, hidden))
+    chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises))
   }
   const placeholder = chunks.length === 1
   if (output !== null) output.toc.push({ kind: 'section', label, placeholder })
@@ -1843,12 +2036,15 @@ function renderUnknown(card, view, output, hidden) {
  * A proof node exists only for the cards written at its address: the proof body
  * is not a notebook element, so a proof nobody wrote a card on has no node at
  * all. A theorem node exists for the same reason — its own cards, or the cards
- * at its proof's address, which render right after its 条目.
+ * at its proof's address, which render right after its 条目. A covered exercise
+ * address is the exception (2026-12-13): the group's first problem owns a node
+ * even with no card, because that is where the product's one row prints.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
+ * @param {Map<string, object> | null} [exercises] - the covered exercise addresses, or null.
  * @returns {{ nodes: object[] }} the nodes.
  */
-function buildNodes(index, layout) {
+function buildNodes(index, layout, exercises = null) {
   const nodes = []
   const theoremById = new Map()
   for (const theorem of index.theorems) theoremById.set(theorem.id, theorem)
@@ -1872,7 +2068,11 @@ function buildNodes(index, layout) {
     const proof = proofForTheorem.get(theorem.id) ?? null
     const theoremCards = layout.theorem.get(theorem.id) ?? []
     const proofCards = proof === null ? [] : layout.proof.get(proof.id) ?? []
-    if (theoremCards.length === 0 && proofCards.length === 0) continue
+    // Only the group's first problem needs a card-less node: the other covered
+    // problems render nothing of their own.
+    const group = exercises === null ? null : exercises.get(theorem.id) ?? null
+    const opensGroup = group !== null && group.first === theorem.id
+    if (theoremCards.length === 0 && proofCards.length === 0 && !opensGroup) continue
     nodes.push({
       type: 'theorem',
       page: pageOf(theorem.page),
@@ -1962,11 +2162,22 @@ function buildNodes(index, layout) {
  * its sections, so the 2026-12-13 decision listed the sections only. The whole
  * list is capped at 200; it is empty exactly when the Markdown is the empty
  * state or the source has no section to list.
+ *
+ * `exercises` is the optional artifact discovery (2026-12-13): one
+ * `{ stem, label, addresses }` per produced exercise page, where `addresses`
+ * are the P4 addresses its sidecar covers. Those addresses stop rendering their
+ * own 条目 and the product prints one link row where its first problem sits
+ * (see {@link renderExerciseNode}); a TOC entry for that row carries `link` and
+ * `address` instead of `anchor`. Without the option — or with no usable address —
+ * the projection is byte-identical to the pre-grouping one.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
- * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
+ * @param {{ view?: 'full' | 'polished',
+ *   exercises?: Array<{ stem: string, label: string, addresses: string[] }> }
+ *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
  * @returns {{ markdown: string, callouts: CalloutDescriptor[],
- *   toc: Array<{ level: number, label: string, anchor: string }> }} the projection, its anchors and its TOC.
+ *   toc: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }> }}
+ *   the projection, its anchors and its TOC.
  */
 export function projectNoteDocument(notebook, source, options = {}) {
   const view = viewOf(options)
@@ -1979,12 +2190,18 @@ export function projectNoteDocument(notebook, source, options = {}) {
     if (view !== 'polished') return true
     return !isPruned(card)
   })
+  // The produced exercise pages this chapter has, if the caller discovered any.
+  // Without the option every covered address is unknown and nothing changes.
+  const exercises = exercisePlanOf(options, index)
   /** @type {{ callouts: CalloutDescriptor[],
    *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string,
-   *     placeholder?: boolean }>,
+   *     link?: string, address?: string, placeholder?: boolean }>,
    *   rendered: Set<string> }} */
   const output = { callouts: [], toc: [], rendered: new Set() }
   if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [] }
+  // A covered address is represented by its group's one row, so it must never
+  // get the invisible anchor a content-less section address would receive.
+  for (const address of exercises.byAddress.keys()) output.rendered.add(address)
 
   const hidden = hiddenLookupOf(notebook)
   const layout = layoutCards(cards, index)
@@ -1999,7 +2216,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   })
   const sections = orderedSections.map(item => item.section)
 
-  const { nodes } = buildNodes(index, layout)
+  const { nodes } = buildNodes(index, layout, exercises.byAddress)
   const owned = sectionAddresses(index, sections)
   const grouped = new Map()
   const orphans = []
@@ -2025,12 +2242,13 @@ export function projectNoteDocument(notebook, source, options = {}) {
     // keeps its heading but not an index entry (see renderSection).
     blocks.push(renderSection(
       section, direct, assigned.sort(compareNode), index, layout, view, output, hidden, owned.get(section.id) ?? [],
+      exercises,
     ))
   }
 
   if (sections.length === 0) {
     for (const node of orphans.sort(compareNode)) {
-      const chunks = renderNode(node, index, layout, view, output, hidden)
+      const chunks = renderNode(node, index, layout, view, output, hidden, exercises)
       if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
     }
   }
@@ -2043,7 +2261,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   const hasUnsorted = (sections.length > 0 && orphans.length > 0) || layout.unknown.length > 0
   if (hasUnsorted && output !== null) output.toc.push({ kind: 'unsorted' })
   if (sections.length > 0 && orphans.length > 0) {
-    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden)))
+    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden, exercises)))
   }
   for (const card of layout.unknown.slice().sort(compareUnknown)) {
     unsorted.push(...renderUnknown(card, view, output, hidden))
@@ -2063,7 +2281,9 @@ export function projectNoteDocument(notebook, source, options = {}) {
  * text keep this signature and its byte-identical output.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
- * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
+ * @param {{ view?: 'full' | 'polished',
+ *   exercises?: Array<{ stem: string, label: string, addresses: string[] }> }
+ *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
  * @returns {string} the Markdown projection, always ending in one newline.
  */
 export function projectNoteMarkdown(notebook, source, options = {}) {

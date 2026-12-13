@@ -81,6 +81,12 @@ const GOOD_TEXT = [
   '## 第 2 页',
   '',
   '推论 1.2 空集是唯一的。',
+  '',
+  '## 1.3 习题',
+  '',
+  '习题',
+  '',
+  '1. 求值。',
 ].join('\n')
 
 const SCAN_TEXT = [
@@ -108,7 +114,8 @@ for (let index = 0; index < codes.length; index += 1) {
 }
 
 const catalog = { books: [{ id: 'book1', dir: 'book1', title: '一本书', chapters }] }
-const library = { id: 'lib', name: '测试库', libraryDir, fragmentDir }
+const artifactRoot = join(libraryDir, '产物')
+const library = { id: 'lib', name: '测试库', libraryDir, fragmentDir, artifactDir: artifactRoot }
 
 await mkdir(join(libraryDir, '.pdfdesk', 'cache', 'book1', 'c01'), { recursive: true })
 await writeFile(chapterTextPath(libraryDir, 'book1', 'c01'), `${GOOD_TEXT}\n`, 'utf8')
@@ -133,6 +140,22 @@ const storedSource = await writeSource(library, 'book1', 'c01', buildSourceRecor
 }))
 
 const proofA = storedSource.proofs[0]?.id ?? ''
+
+// One produced 习题一 covers c01's single exercise address, so the live preview
+// must show the one link row instead of a per-problem card.
+const PREVIEW_EXR = storedSource.theorems.find(theorem => theorem.kind === 'exr')
+const PREVIEW_STEM = '一本书 第一章 习题一 解答'
+if (PREVIEW_EXR !== undefined) {
+  const dir = join(artifactRoot, 'book1', 'c01')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, `${PREVIEW_STEM}.md`), '# 习题一\n\n习题正文。\n', 'utf8')
+  await writeFile(join(dir, `${PREVIEW_STEM}.addresses.json`), `${JSON.stringify({
+    format: 1,
+    book: 'book1',
+    code: 'c01',
+    items: [{ headingIndex: 0, address: PREVIEW_EXR.id }],
+  }, null, 2)}\n`, 'utf8')
+}
 
 const VALID_CARDS = [{
   address: 's-1.1',
@@ -247,6 +270,53 @@ async function preview(harness, method = 'POST', body) {
     !toc.includes('href="#addr-'), toc)
   ok('the preview TOC link targets a heading the page rendered',
     toc.includes('href="#1-1-集合"') && response.text.includes('<h2 id="1-1-集合"'))
+}
+
+/* ------------------------------ the grouped 习题 row (2026-12-13) -- */
+{
+  if (PREVIEW_EXR === undefined) {
+    ok('the c01 fixture parses its exercise address', false,
+      storedSource.theorems.map(theorem => theorem.kind))
+  } else {
+    const harness = makeHarness({
+      body: {
+        book: 'book1',
+        code: 'c01',
+        cards: [{
+          address: PREVIEW_EXR.id,
+          blocks: [
+            { type: 'exercise', title: '习题 1', text: '', link: PREVIEW_STEM },
+            { type: 'guide-gap', text: '预览答疑' },
+          ],
+        }],
+      },
+    })
+    const response = await preview(harness)
+    ok('the live preview prints one link row for a produced exercise page',
+      response.statusCode === 200
+      && response.text.includes('打开《习题一 解答》')
+      && response.text.includes('data-pdfdesk-action="open-exercise"')
+      && response.text.includes(`data-pdfdesk-link="${PREVIEW_STEM}"`),
+      response.text?.slice(0, 900) ?? response.json)
+    ok('the preview keeps the reader\'s own note at the covered address',
+      response.text.includes('预览答疑'), response.text?.slice(0, 900))
+    ok('the preview index carries the exercise link row',
+      (() => {
+        const start = response.text.indexOf('<details class="pdfdesk-toc"')
+        const end = start < 0 ? -1 : response.text.indexOf('</details>', start)
+        const toc = start < 0 || end < 0 ? '' : response.text.slice(start, end)
+        return toc.includes('data-pdfdesk-link="') && toc.includes('href="#"')
+      })(), response.text?.slice(0, 700))
+    ok('the preview renders no per-problem card for the covered address',
+      (() => {
+        const start = response.text.indexOf('<article class="pdfdesk-doc">')
+        const end = response.text.indexOf('</article>')
+        const body = start < 0 || end < 0 ? '' : response.text.slice(start, end)
+        return body !== ''
+          && (body.match(/pdfdesk-co--exercise/gu) ?? []).length === 1
+          && !body.includes('pdfdesk-co--solution')
+      })(), response.text?.slice(0, 900))
+  }
 }
 
 /* ---------------------------------------------- preview TOC follows cards -- */

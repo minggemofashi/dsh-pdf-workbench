@@ -10,8 +10,11 @@
  *
  * @module dsh-pdf-workbench/routes/notes
  */
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard } from '../answer-card.js'
-import { resolveChapter } from '../artifacts.js'
+import { listArtifacts, resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
@@ -70,6 +73,104 @@ function sendNoteHtml(response, body) {
     'content-security-policy': NOTE_PREVIEW_CSP,
   })
   response.end(body)
+}
+
+/**
+ * The label of one exercise product, read from its file name: `习题四`.
+ *
+ * The stem carries the product's own title (`代数学基础 第四章 习题四 解答`), and
+ * the group row prints the shortest part that names it. A product whose name
+ * carries no 习题 number is not one of the chapter's exercise pages, so it is
+ * skipped rather than guessed at.
+ */
+const EXERCISE_LABEL = /习题\s*([一二三四五六七八九十百零〇]+)/u
+
+/**
+ * The produced files that may stand for an exercise product: the HTML page the
+ * pane opens, or the Markdown it was built from (the sidecar sits beside that
+ * one). Any other format names no page to open.
+ */
+const EXERCISE_PRODUCT = /\.(?:html|md|markdown)$/iu
+
+/** The schema marker of `<stem>.addresses.json`; any other number is not ours. */
+const ADDRESSES_FORMAT = 1
+
+/**
+ * The addresses one exercise product covers, from its `.addresses.json` sidecar.
+ *
+ * A missing, damaged, foreign or hand-edited sidecar reads as no addresses
+ * instead of an error: the note page degrades to the pre-grouping projection.
+ * The sidecar belongs to one chapter and one product (the writer stamps both),
+ * so a file copied from another chapter is refused as a whole.
+ * @param {string} dir - the chapter's artifact directory.
+ * @param {string} stem - the product's file name without its extension.
+ * @param {{ book: { id: string }, chapter: { code: string } }} match - the requested chapter.
+ * @returns {Promise<string[]>} the P4 addresses, in file order, without duplicates.
+ */
+async function exerciseAddressesOf(dir, stem, match) {
+  if (typeof dir !== 'string' || dir === '') return []
+  const text = await readFile(join(dir, `${stem}.addresses.json`), 'utf8').catch(() => null)
+  if (typeof text !== 'string') return []
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return []
+  if (parsed.format !== ADDRESSES_FORMAT) return []
+  if (parsed.book !== match.book.id || parsed.code !== match.chapter.code) return []
+  if (!Array.isArray(parsed.items)) return []
+  const addresses = []
+  const seen = new Set()
+  for (const item of parsed.items) {
+    if (item === null || typeof item !== 'object') continue
+    const address = typeof item.address === 'string' ? item.address.trim() : ''
+    if (!isNoteAddress(address) || seen.has(address)) continue
+    seen.add(address)
+    addresses.push(address)
+  }
+  return addresses
+}
+
+/**
+ * The chapter's produced exercise pages, for the note page's one link row.
+ *
+ * Both note routes discover the products the same way: list the chapter's
+ * produced files, keep the pages whose name carries a 习题 number, and read the
+ * sidecar beside each one. A library without an `artifactDir` (a test harness,
+ * an old entry) or an unreadable directory answers `[]`, so the routes behave
+ * exactly as before whenever discovery cannot answer.
+ * @param {object | null} library - the active library.
+ * @param {{ book: object, chapter: object }} match - the requested chapter.
+ * @returns {Promise<Array<{ stem: string, label: string, addresses: string[] }>>} the products.
+ */
+async function exerciseProductsOf(library, match) {
+  if (library === null || typeof library !== 'object') return []
+  if (typeof library.artifactDir !== 'string' || library.artifactDir === '') return []
+  let listing
+  try {
+    listing = await listArtifacts(library, match.book, match.chapter)
+  } catch {
+    return []
+  }
+  const seen = new Set()
+  const exercises = []
+  for (const artifact of listing.artifacts) {
+    const name = artifact !== null && typeof artifact === 'object' && typeof artifact.name === 'string'
+      ? artifact.name
+      : ''
+    if (!EXERCISE_PRODUCT.test(name)) continue
+    const stem = name.replace(/\.[^.]+$/u, '')
+    if (stem === '' || seen.has(stem)) continue
+    seen.add(stem)
+    const found = EXERCISE_LABEL.exec(stem)
+    if (found === null) continue
+    const addresses = await exerciseAddressesOf(listing.dir, stem, match)
+    if (addresses.length === 0) continue
+    exercises.push({ stem, label: `习题${found[1]}`, addresses })
+  }
+  return exercises
 }
 
 /**
@@ -512,7 +613,8 @@ export function createNoteRoutes(context) {
             cards,
             prune: [],
           }
-          const { markdown, callouts, toc } = projectNoteDocument(notebook, prepared.source, { view: 'full' })
+          const exercises = await exerciseProductsOf(library, match)
+          const { markdown, callouts, toc } = projectNoteDocument(notebook, prepared.source, { view: 'full', exercises })
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
@@ -565,7 +667,8 @@ export function createNoteRoutes(context) {
             readNotebook(library, match.book.id, match.chapter.code),
             readSource(library, match.book.id, match.chapter.code),
           ])
-          const { markdown, callouts, toc } = projectNoteDocument(notebook, source, { view })
+          const exercises = await exerciseProductsOf(library, match)
+          const { markdown, callouts, toc } = projectNoteDocument(notebook, source, { view, exercises })
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')

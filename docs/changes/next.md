@@ -4376,9 +4376,20 @@
 - 原因：用户 2026-12-13 晚两次截图反馈——「定理摘抄原文即可，采用恰当的分段方式、强调重点（加粗）……现在这样实在读不下去」「这个目录索引太罗里吧嗦了……习题不要全部堆出来」「将按钮也设置在卡片里」。旧实现把原文截成第一句、把模型的理解拆成四行字段，读起来像填表；目录为每个 习题 1…10 各列一行、空节还带「· 待写」。
 - 契约：**卡片块新增一个可选字段 `name`**（`fields.name`，≤8000 字，存储顺序放最前；旧数据无此字段照常读，向后兼容）；`name` 不算正文，只有 name 的 guide-card 现在会被校验判 `empty-block`（防止存进去却渲染不出来）。**无路由 / locale / 存储键 / 事件名 / `package.json` 变化**；locale 计数仍 `zh=1499 en=1499`。`notes-callout` 的 CSS 只改几何，不改 markup。
 - 验证（全部 exit 0）：`node --check` 五个改动文件；`note-projection` 223、`note-cards` 227、`note-html` 73、`html-render` 311、`note-task` 153、`stores` 133、`notes-callout` 82、`artifact-html` 102、`routes-notes` 76、`notebook`；`node scripts\arch-snapshot.mjs` 零 diff（`124/2/1499/1499/53/103`）；`node test\client-build.test.mjs` 16；`node scripts\check-routes.mjs` 0；`node test\shelf-tree.test.mjs` 68；全套 **149/149**；T1 **0**、T2 **0**；`node .dsh-scratch\check-keys.mjs` / `check-deps.mjs` 0。
-- 风险 / 未覆盖：①旧卡（无 `text`/`name`）逐字节走旧路径，未批量重生成；要看到新形态需重新生成一次该节笔记。②提示词每条净增约 147 字（c07 合成章 1448→1595），属长上下文成本。③未真机截图（沙箱起不了无头 Chromium）；几何用 `.dsh-scratch/geom-probe/note-geom.html` 的页内测量脚本自证，需重启后手测三档宽度。④`host-test.mjs` 在备份导入的 rename 上被沙箱 EPERM 挡住（与本次改动无关，记入未覆盖）。⑤习题改成「一行超链到产物页」是下一片 T-72，本次 `note-task` 已先停写习题卡，产物链还没接上。
+- 风险 / 未覆盖：①旧卡（无 `text`/`name`）逐字节走旧路径，未批量重生成；要看到新形态需重新生成一次该节笔记。②提示词每条净增约 147 字（c07 合成章 1448→1595），属长上下文成本。③未真机截图（沙箱起不了无头 Chromium）；几何用 `.dsh-scratch/geom-probe/note-geom.html` 的页内测量脚本自证，需重启后手测三档宽度。④`host-test.mjs` 在备份导入的 rename 上被沙箱 EPERM 挡住（与本次改动无关，记入未覆盖）。⑤「一行超链到习题产物页」已由紧随其后的 T-72 接上。
 - 回退：单 commit `git revert`；无 `client.js` 变化（本次只改 Host 侧），重启即生效。
 - **CHANGELOG 草稿**：笔记页的定理、定义改成照抄书上原文：分段、关键处加粗，标题和目录带上一句短名（如「定理 4.1.1 素域」）；目录只列写过的节；卡片右上角的两个按钮收进标题行，不再探出卡片外。
+
+## T-20261213-72 · 笔记里的习题改成「一组一行」超链到习题产物
+
+- 用户可感知：笔记页不再为每道习题各出一张卡、也不再在目录里平铺「习题 1…10」；一组习题只占**一行**——目录里是「习题四」，正文里是一张「习题四 · 第 18 页 / 打开《习题四 解答》」的卡片，点目录行或卡片整块都会直接打开这一章的《习题四 解答》产物页。没有对应产物的组（如 §4.1 的习题一）不出现空行，维持原来的不可见锚；读者写在该题地址上的答疑/卡点仍照常渲染。
+- 入口：`src/host/routes/notes.js` 新增 `exerciseProductsOf` / `exerciseAddressesOf`（`listArtifacts` 列本章产物 → 名字带「习题+中文数字」的 `.html/.md` → 读同名 `.addresses.json`，校验 `format:1`/book/code/地址，坏文件一律忽略），`/pdfdesk/note-preview` 与 `/pdfdesk/note-html` 都把它作为 `exercises` 传给投影；`src/host/note-projection.js` 新增 `exercisePlanOf` / `renderExerciseNode` / `exerciseGroupMarkdown` / `keepsExerciseReaderBlock`，`renderCallout`/`renderableCard`/`entryCallouts` 把「只有 link 的 exercise 块」算作内容，`renderSection`/`buildNodes` 为组首题建无卡节点并让被覆盖地址不再铺锚，TOC 候选可带 `link`+`address`；`src/host/html-render.js` 的 `tocHtml` 为外链条目渲染 `data-pdfdesk-action="open-exercise"` 的 `<a>`（带 `data-pdfdesk-text` 供桥取文本），`buildTocFromEntries` 双重校验 stem/地址，`finalizeLinks` 放行这条固定动作形态；`src/host/note-cards.js` 的 `readBlock` 终于保留 `exercise` 块的 `title`/`link`（旧债：以前丢字段后判 `empty-block`，「加载习题」的链接永远到不了页面）。
+- 原因：用户 2026-12-13 晚反馈「根本不需要搞这么多卡片，直接用超链链到习题产物里去就可以了，这是早就设计好的」。桥 (`open-exercise`) 与产物 sidecar 早就存在，缺的是笔记页把这一行画出来。
+- 契约：`projectNoteDocument` 新增**可选** `options.exercises`（`[{stem,label,addresses}]`）与 TOC 条目可选 `link`/`address`；不传或传 `[]` 时输出与 T-71 逐字节一致（测试已锁）。`note-cards.readBlock` 对 `exercise` 块额外保留合法 `link`/`title`（上限 200），其它块类型仍丢弃。**无路由、locale、存储 schema、事件名变化**；`arch-snapshot` 零 diff（`124/2/1499/1499/53/103`）。
+- 验证（全部 exit 0）：`note-projection` 238、`note-html` 83、`html-render` 318、`note-cards` 232、`note-preview` 43、`routes-notes` 76、`notes-callout` 82、`artifact-html` 102、`seed-exercise-addresses` 20；全套 **149/149**；T1 **0**、T2 **0**；`arch-snapshot` 零 diff；`check-routes` 32 files/36 names。真实数据核对：用 `D:\长期文件\…\产物\代数学基础\c04\…习题四 解答.addresses.json` 渲染，目录出 `<a href="#" data-pdfdesk-action="open-exercise" data-pdfdesk-address="thm-exr-1-s4.4" data-pdfdesk-link="代数学基础 第四章 习题四 解答" …>习题四</a>`，正文出对应 `.pdfdesk-co--exercise` 行、无按钮。
+- 风险 / 未覆盖：①空笔记本（0 卡）仍是固定空态，不出现组行；②sidecar 缺失/坏/跨章时 `exercises=[]`，页面退回 T-71 的逐题形态；产物名不含「习题+中文数字」（如 Serre 的「习题 解答」）不会分组；③`note-preview` 每次轮询都会 readdir + 读 sidecar（真库一章约 30 个产物，暂未缓存）；④`toNotebookCards`（生成/预览的卡片转换）仍不保留 `link`/`title`，实时预览里「加载习题」写的块不会成为链接卡（组行仍出，读盘页面不受影响）；⑤未真机点击验证（沙箱无 Chromium），需重启后实测「点目录行/点卡片 → 打开产物页」。
+- 回退：单 commit `git revert`；无 `client.js` 变化。
+- **CHANGELOG 草稿**：笔记里的习题不再一题一卡、一题一行目录：一组习题只占一行「习题四」，点它直接打开这一章的习题解答页；你自己写在该题上的答疑仍照常显示。
 
 ## 附：本批之后仍待做
 

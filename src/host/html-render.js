@@ -2759,7 +2759,17 @@ function tocTree(items) {
 
 /**
  * Render one TOC tree as the fixed `<details>` block.
- * @param {Array<{ level: number, anchor: string }>} items - entries to nest.
+ *
+ * One row may name a produced exercise page instead of an in-page heading or
+ * card anchor (2026-12-13): `{ level, label, link, address }`. That row is a
+ * bridge control rather than a jump, so it renders with the action attributes
+ * `buildTocFromEntries` validated. It carries its own label as
+ * `data-pdfdesk-text` because the Host bridge only dispatches an act from
+ * inside a `.pdfdesk-co`/`.pdfdesk-box` or from an element that names its text
+ * itself; a TOC row is neither. `href="#"` keeps it a link — the bridge cancels
+ * the default — and a page opened outside an iframe simply stays where it is.
+ * @param {Array<{ level: number, anchor?: string, label?: string, link?: string,
+ *   address?: string }>} items - entries to nest.
  * @param {(item: object) => string} titleOf - the entry's already-safe label HTML.
  * @param {{ open?: boolean }} [options] - `open: true` renders the list shown.
  * @returns {string} TOC HTML, or '' when there is nothing to list.
@@ -2767,8 +2777,18 @@ function tocTree(items) {
 function tocHtml(items, titleOf, options = {}) {
   if (items.length === 0) return ''
   const root = tocTree(items)
+  const anchorOf = item => {
+    const label = titleOf(item)
+    if (typeof item.link !== 'string' || item.link === '') {
+      return `<a href="#${escapeAttr(item.anchor ?? '')}">${label}</a>`
+    }
+    return `<a href="#" data-pdfdesk-action="${BRIDGE_ACTION_OPEN_EXERCISE}"`
+      + ` data-pdfdesk-address="${escapeAttr(item.address ?? '')}"`
+      + ` data-pdfdesk-link="${escapeAttr(item.link)}"`
+      + ` data-pdfdesk-text="${escapeAttr(item.label ?? '')}">${label}</a>`
+  }
   const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
-    .map(node => `<li><a href="#${escapeAttr(node.item.anchor)}">${titleOf(node.item)}</a>${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
+    .map(node => `<li>${anchorOf(node.item)}${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
     .join('')}</ol>`
   const open = options.open === true ? ' open' : ''
   return `<details class="pdfdesk-toc"${open}>\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
@@ -2804,12 +2824,16 @@ function buildToc(headings, md, env) {
  * markup `buildToc` produces. It is collapsed by default — the same one-line
  * 「目录」 shell every other document gets — and only `open: true` shows the
  * list, which is what the caller asks for when the list is the page's main
- * line. An entry is kept only when its anchor was actually rendered — a heading
- * slug or an `addr-…` id the note callouts emitted — so a TOC never contains a
- * link `finalizeLinks` would have to degrade to text. Labels are plain text and
- * are escaped, never rendered as Markdown/HTML. The list is capped at
+ * line. An anchored entry is kept only when its anchor was actually rendered —
+ * a heading slug or an `addr-…` id the note callouts emitted — so a TOC never
+ * contains a link `finalizeLinks` would have to degrade to text. A row whose
+ * entry names a produced exercise page (`link` + `address`, 2026-12-13) keeps
+ * the other branch: it is a bridge control rather than a jump, and a bad stem
+ * or address drops it instead of rendering a dead control. Labels are plain
+ * text and are escaped, never rendered as Markdown/HTML. The list is capped at
  * {@link TOC_LIMIT}; an empty result renders no TOC.
- * @param {unknown} entries - the caller's `{ level, label, anchor }` list.
+ * @param {unknown} entries - the caller's `{ level, label, anchor }` list, or
+ *   `{ level, label, link, address }` for one produced exercise page.
  * @param {Array<{ slug: string }>} headings - headings the render actually produced.
  * @param {Set<string>} addressAnchors - note-card ids the render actually produced.
  * @param {{ open?: boolean }} [options] - `open: true` renders the list shown.
@@ -2829,8 +2853,19 @@ function buildTocFromEntries(entries, headings, addressAnchors, options = {}) {
     if (!Number.isInteger(level) || level < 0 || level > 4) continue
     const anchor = typeof entry.anchor === 'string' ? entry.anchor : ''
     const label = typeof entry.label === 'string' ? entry.label : ''
-    if (anchor === '' || label.trim() === '') continue
-    if (!anchors.has(anchor)) continue
+    if (label.trim() === '') continue
+    const link = typeof entry.link === 'string' ? entry.link : ''
+    if (link !== '') {
+      // A produced exercise page row (2026-12-13): it has no in-page anchor, so
+      // both halves of the bridge control are re-validated here. A stem with
+      // path punctuation or an address the bridge would refuse drops the row
+      // instead of rendering a dead control.
+      const address = typeof entry.address === 'string' ? entry.address : ''
+      if (!LINK_STEM.test(link) || !isNoteAddress(address)) continue
+      items.push({ level, label, link, address })
+      continue
+    }
+    if (anchor === '' || !anchors.has(anchor)) continue
     items.push({ level, anchor, label })
   }
   return tocHtml(items, item => escapeHtml(item.label), { open: options.open === true })
@@ -2856,6 +2891,13 @@ function finalizeLinks(body, headings, extraAnchors) {
     for (const anchor of extraAnchors) anchors.add(anchor)
   }
   return body.replace(/<a href="([^"]*)"(?:[^>"]|"[^"]*")*>([\s\S]*?)<\/a>/gu, (match, rawHref, inner) => {
+    // The note TOC's exercise row is a bridge control, not a jump: it is emitted
+    // by this renderer from validated `{ link, address }` entries and has no
+    // `#id` of its own, so this pass would strip the very link the page needs
+    // (2026-12-13). Only the fixed action shape is exempted — a Markdown link
+    // cannot acquire a `data-pdfdesk-*` attribute, because the parser runs with
+    // `html: false`.
+    if (/^<a [^>]*data-pdfdesk-action="/u.test(match)) return match
     if (!rawHref.startsWith('#')) return inner
     return anchors.has(decodeSafe(rawHref.slice(1))) ? match : inner
   })
@@ -3833,7 +3875,7 @@ function prepareDocumentSource(markdown) {
  * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
- *   tocEntries?: Array<{ level: number, label: string, anchor: string }>, tocOpen?: boolean,
+ *   tocEntries?: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>, tocOpen?: boolean,
  *   actions?: boolean, pageStem?: string }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether that TOC starts shown, whether to render the box action buttons and the product stem this page is.
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }>, scaffolded: number }>} rendered fragment, its anchors, and how many break-down regions it carries.
  */
@@ -3910,7 +3952,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *   callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
- *   tocEntries?: Array<{ level: number, label: string, anchor: string }>, tocOpen?: boolean,
+ *   tocEntries?: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>, tocOpen?: boolean,
  *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, whether to ship the fixed iframe bridge and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */

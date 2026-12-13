@@ -760,6 +760,35 @@ const twice = toNotebookCards(VALID, SOURCE, { createdAt: NOW, sessionId: 'sessi
 const again = toNotebookCards(VALID, SOURCE, { createdAt: NOW, sessionId: 'session-1' })
 same('toNotebookCards is deterministic', twice, again)
 
+/* --------------------------------------- the exercise link (2026-12-13) -- */
+// The client's 「加载习题」 writes `{ type: 'exercise', title, text: '', link }`;
+// the validator used to drop both extra fields and then refuse the block as
+// empty, so the note page never received the product it should open.
+{
+  const linked = validateNoteCards([{
+    address: 'thm-exr-3.1',
+    blocks: [{ type: 'exercise', title: '习题 3.1', text: '', link: '习题 3.1 · 解答' }],
+  }], SOURCE)
+  same('a link-only exercise block is content, not an empty block', linked.ok, true)
+  same('its title and product stem survive validation',
+    [linked.cards[0].blocks[0].title, linked.cards[0].blocks[0].link], ['习题 3.1', '习题 3.1 · 解答'])
+  same('an unusable stem is dropped and the block still stands',
+    validateNoteCards([{
+      address: 'thm-exr-3.1',
+      blocks: [{ type: 'exercise', text: '答案', link: '../../逃逸' }],
+    }], SOURCE).cards[0].blocks[0].link, undefined)
+  same('an exercise title is capped at the note-title limit',
+    validateNoteCards([{
+      address: 'thm-exr-3.1',
+      blocks: [{ type: 'exercise', text: '答案', title: '长'.repeat(300), link: '习题 3.1 · 解答' }],
+    }], SOURCE).cards[0].blocks[0].title.length, 200)
+  same('a title on any other block type is still dropped',
+    validateNoteCards([{
+      address: 'thm-exr-3.1',
+      blocks: [{ type: 'exercise', text: '答案' }, { type: 'guide-gap', title: 'evil', text: 'x' }],
+    }], SOURCE).cards[0].blocks[1].title, undefined)
+}
+
 /* ------------------------------------------------------------------- stats -- */
 
 same('stats count cards, blocks and types', noteCardStats(inputs), {

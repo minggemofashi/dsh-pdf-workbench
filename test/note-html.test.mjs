@@ -68,6 +68,28 @@ function fakeResponse() {
   return response
 }
 
+/**
+ * The article body of one note-html page.
+ * @param {string} text - the complete document.
+ * @returns {string} the article markup, or '' when it is missing.
+ */
+function articleHtml(text) {
+  const start = text.indexOf('<article class="pdfdesk-doc">')
+  const end = text.indexOf('</article>')
+  return start < 0 || end < 0 ? '' : text.slice(start, end)
+}
+
+/**
+ * The table of contents of one note-html page.
+ * @param {string} text - the complete document.
+ * @returns {string} the TOC markup, or '' when none was rendered.
+ */
+function tocHtmlOf(text) {
+  const start = text.indexOf('<details class="pdfdesk-toc"')
+  const end = start < 0 ? -1 : text.indexOf('</details>', start)
+  return start < 0 || end < 0 ? '' : text.slice(start, end)
+}
+
 /* ----------------------------------------------------------- fixtures -- */
 const libraryDir = await mkdtemp(join(tmpdir(), 'pdfdesk-note-html-'))
 const dataDir = join(libraryDir, 'plugin-data')
@@ -93,7 +115,7 @@ const GOOD_TEXT = [
   '习题 3.1 求值。',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05']
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
   const code = codes[index]
@@ -103,7 +125,8 @@ for (let index = 0; index < codes.length; index += 1) {
 }
 
 const catalog = { books: [{ id: 'book1', dir: 'book1', title: '一本书', chapters }] }
-const library = { id: 'lib', name: '测试库', libraryDir, fragmentDir }
+const artifactRoot = join(libraryDir, '产物')
+const library = { id: 'lib', name: '测试库', libraryDir, fragmentDir, artifactDir: artifactRoot }
 
 const storedSource = await writeSource(library, 'book1', 'c01', buildSourceRecord({
   book: 'book1',
@@ -199,6 +222,66 @@ await writeNotebook(library, 'book1', 'c04', {
   }])],
   prune: [],
 })
+
+// c05 is the 2026-12-13 grouped-exercise case: a produced 习题五 covers two
+// problems of the chapter. The page must print **one** link row for the group
+// (not one card per problem), keep the reader's Q&A at a covered address, and
+// link the row both from the body and from the index.
+const C05_EXR_IDS = ['thm-exr-1-s4.5', 'thm-exr-2-s4.5']
+const C05_STEM = '一本书 第五章 习题五 解答'
+await writeSource(library, 'book1', 'c05', {
+  format: 1,
+  sections: [{ id: 's-5', number: '5', title: '习题课', page: 1, order: 0 }],
+  theorems: C05_EXR_IDS.map((id, index) => ({
+    id, kind: 'exr', number: `${index + 1}`, title: '', page: 6, statement: '', proofId: '',
+  })),
+  proofs: [],
+  figures: [],
+  tables: [],
+})
+await writeNotebook(library, 'book1', 'c05', {
+  format: 1,
+  version: 1,
+  book: 'book1',
+  code: 'c05',
+  updatedAt: 1,
+  cards: [
+    card(C05_EXR_IDS[0], 'exercise', [
+      { id: 'blk-1', type: 'qa', fields: { question: '读者在覆盖题上的疑问', answer: '读者自己的回答' } },
+    ]),
+    card(C05_EXR_IDS[1], 'exercise', [
+      { id: 'blk-2', type: 'exercise', text: '被产品覆盖的习题正文' },
+    ]),
+  ],
+  prune: [],
+})
+const c05ArtifactDir = join(artifactRoot, 'book1', 'c05')
+await mkdir(c05ArtifactDir, { recursive: true })
+await writeFile(join(c05ArtifactDir, `${C05_STEM}.md`), '# 习题五\n\n习题正文。\n', 'utf8')
+await writeFile(join(c05ArtifactDir, `${C05_STEM}.addresses.json`), `${JSON.stringify({
+  format: 1,
+  book: 'book1',
+  code: 'c05',
+  items: C05_EXR_IDS.map((address, headingIndex) => ({ headingIndex, address })),
+}, null, 2)}\n`, 'utf8')
+// Three damaged neighbours: another chapter's sidecar, invalid JSON, and a
+// different format. Each one is not an error, it simply covers no problem.
+await writeFile(join(c05ArtifactDir, '一本书 第五章 习题六 解答.md'), '# 习题六\n', 'utf8')
+await writeFile(join(c05ArtifactDir, '一本书 第五章 习题六 解答.addresses.json'), `${JSON.stringify({
+  format: 1,
+  book: 'book1',
+  code: 'c01',
+  items: [{ headingIndex: 0, address: C05_EXR_IDS[0] }],
+})}\n`, 'utf8')
+await writeFile(join(c05ArtifactDir, '一本书 第五章 习题七 解答.md'), '# 习题七\n', 'utf8')
+await writeFile(join(c05ArtifactDir, '一本书 第五章 习题七 解答.addresses.json'), '{ not json', 'utf8')
+await writeFile(join(c05ArtifactDir, '一本书 第五章 习题八 解答.md'), '# 习题八\n', 'utf8')
+await writeFile(join(c05ArtifactDir, '一本书 第五章 习题八 解答.addresses.json'), `${JSON.stringify({
+  format: 2,
+  book: 'book1',
+  code: 'c05',
+  items: [{ headingIndex: 0, address: C05_EXR_IDS[0] }],
+})}\n`, 'utf8')
 
 /* -------------------------------------------------------- fake host -- */
 /**
@@ -472,6 +555,47 @@ async function noteHtml(harness, input = {}) {
     quotedToc.includes('定义 1.1 素域') && quotedToc.includes(`href="#addr-${quotedTheorem.id}"`), quotedToc)
   ok('a quoted card still draws one block control, like an old card',
     (quoted.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 1)
+}
+
+/* ------------------------------ the grouped 习题 page (2026-12-13) -- */
+{
+  const harness = makeHarness()
+  const grouped = await noteHtml(harness, { query: '?book=book1&code=c05' })
+  const groupedBody = articleHtml(grouped.text)
+  const groupedToc = tocHtmlOf(grouped.text)
+  ok('a chapter with a produced exercise page answers 200 HTML',
+    grouped.statusCode === 200 && grouped.text.startsWith('<!doctype html'), grouped.json)
+  // One row stands for the whole product: the card is the control that opens it,
+  // and it draws no 按例子的证明 / 生成习题 buttons (it is no 条目).
+  ok('the group prints one row with the product body line',
+    groupedBody.includes('打开《习题五 解答》'), groupedBody)
+  ok('the one group card is the exercise link and carries no entry buttons',
+    (groupedBody.match(/class="pdfdesk-co pdfdesk-co--exercise"/gu) ?? []).length === 1
+    && groupedBody.includes('<div class="pdfdesk-co pdfdesk-co--exercise" data-pdfdesk-address="thm-exr-1-s4.5"'
+      + ` data-pdfdesk-action="open-exercise" data-pdfdesk-link="${C05_STEM}">`)
+    && !groupedBody.includes('title="按例子的证明"'),
+    groupedBody.slice(0, 1200))
+  ok('no covered problem renders its own entry or exercise body',
+    !groupedBody.includes('被产品覆盖的习题正文')
+    && (groupedBody.match(/pdfdesk-co--exercise/gu) ?? []).length === 1, groupedBody)
+  ok('the reader\'s own Q&A at a covered address still renders',
+    groupedBody.includes('读者在覆盖题上的疑问') && groupedBody.includes('读者自己的回答'), groupedBody)
+  ok('the covered group is one index row that opens the product',
+    groupedToc.includes('<li><a href="#" data-pdfdesk-action="open-exercise"'
+      + ' data-pdfdesk-address="thm-exr-1-s4.5"'
+      + ` data-pdfdesk-link="${C05_STEM}" data-pdfdesk-text="习题五">习题五</a></li>`),
+    groupedToc)
+  ok('no covered problem is listed in the index one by one',
+    !groupedToc.includes('习题 1') && !groupedToc.includes('习题 2'), groupedToc)
+  ok('a foreign, damaged or mismatched sidecar contributes no row',
+    !grouped.text.includes('习题六') && !grouped.text.includes('习题七') && !grouped.text.includes('习题八')
+    && (grouped.text.match(/data-pdfdesk-action="open-exercise"/gu) ?? []).length === 2,
+    (grouped.text.match(/data-pdfdesk-action="open-exercise"/gu) ?? []).length)
+  ok('that page never lays an invisible anchor for a covered problem',
+    !groupedBody.includes('pdfdesk-co--anchor" id="addr-thm-exr-1-s4.5"')
+    && !groupedBody.includes('pdfdesk-co--anchor" id="addr-thm-exr-2-s4.5"'), groupedBody)
+  ok('the TOC action row survives the page\'s self-link pass',
+    groupedToc.includes('href="#"') && groupedToc.includes('data-pdfdesk-link='))
 }
 
 /* ---------------------------------------------------- empty notebook -- */

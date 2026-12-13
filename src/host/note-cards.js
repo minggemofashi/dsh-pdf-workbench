@@ -136,6 +136,13 @@ export const NOTE_TITLE_LIMIT = 200
 /** Longest artifact path kept on an exercise block's provenance. */
 const NOTE_ARTIFACT_LIMIT = 500
 
+/**
+ * An `exercise` block's `link`: one artifact stem, the same rule the notebook
+ * store applies (a bare file name, no path punctuation, at most 160
+ * characters).
+ */
+const BLOCK_LINK = /^[^\\/:*?"<>|]{1,160}$/u
+
 /** Longest session id kept on a block's provenance. */
 const SESSION_ID = /^[\w-]{1,80}$/u
 
@@ -764,9 +771,12 @@ export function parseNoteJsonl(text) {
 /**
  * Read one block against the N2 contract.
  *
- * Only `type`, `intent`, `text` and `fields` survive; `id`, `title`, `source`
- * and `createdAt` are the Host's to fill and are discarded even when the model
- * sends them. Unknown field keys and an intent tag outside
+ * Only `type`, `intent`, `text` and `fields` survive, plus — for an `exercise`
+ * block only — the product `link` it opens and the `title` that names it
+ * (2026-12-13: 「加载习题」 writes exactly those two fields). `id`, `source` and
+ * `createdAt` are the Host's to fill and are discarded even when the model
+ * sends them, and a title on any other block type is still dropped. Unknown
+ * field keys and an intent tag outside
  * {@link NOTE_INTENTS} are dropped (not errors) and empty values are dropped,
  * and the named fields are read from the block's top level too when they are
  * not under `fields`. Anything else that is malformed, over the limits, a `qa`
@@ -796,6 +806,18 @@ function readBlock(value, limits, options = {}) {
     if (typeof record.text !== 'string') return { code: 'bad-text' }
     if (record.text.length > limits.maxText) return { code: 'text-too-long' }
     if (record.text.trim() !== '') block.text = record.text
+  }
+  // The client's 「加载习题」 writes an `exercise` block that carries only the
+  // product it opens (`{ type, title, link }`, no text). The notebook store has
+  // always kept both fields, but this validator used to drop them and then
+  // refuse the block as empty, so the link never reached the page
+  // (2026-12-13). Only an exercise block can own them, and only a bare stem is
+  // accepted; anything else is dropped like an unknown key, never an error.
+  if (type === 'exercise') {
+    const title = trimOf(record.title)
+    if (title !== '') block.title = title.slice(0, NOTE_TITLE_LIMIT)
+    const link = trimOf(record.link)
+    if (BLOCK_LINK.test(link)) block.link = link
   }
 
   const keys = type === 'qa' ? QA_FIELD_KEYS : NOTE_FIELD_KEYS
@@ -836,8 +858,11 @@ function readBlock(value, limits, options = {}) {
   // wrote only a name has nothing the note page can print, so it is as empty as
   // one with no content at all (2026-12-13). Any other field, or a text, is
   // still content — and a `qa` block's fields are unaffected.
-  const hasBody = block.fields !== undefined
-    && (type !== 'guide-card' || Object.keys(block.fields).some(key => key !== 'name'))
+  const hasBody = (block.fields !== undefined
+    && (type !== 'guide-card' || Object.keys(block.fields).some(key => key !== 'name')))
+    // A block that exists only to open a product is content: the note page
+    // draws it as the link card that opens that page (2026-12-13).
+    || block.link !== undefined
   if (!hasText && !hasBody) return { code: 'empty-block' }
   return { block }
 }
