@@ -50,9 +50,9 @@ function actEvent(source, data) {
 
 /* ------------------------------------------------------------- protocol -- */
 ok('the act type is the fixed Host string', BRIDGE_ACT_TYPE === 'pdfdesk:act', BRIDGE_ACT_TYPE)
-ok('the action whitelist holds the three 拆解 modes, the check and both legacy values',
+ok('the action whitelist holds the three 拆解 modes, the check, the walk and both legacy values',
   JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
-    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'simple-exercise',
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
   ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
@@ -72,6 +72,8 @@ ok('a valid act from the frame yields exactly action/address/text',
   act !== null && act.action === 'simple-exercise' && act.address === 'thm-1.2'
   && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text"]',
   act)
+ok('a walk act from the frame is accepted as it was sent',
+  readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2', text: '定理' }), frame)?.action === 'walk')
 ok('the chapter never travels in the payload', act !== null && act.bookId === undefined && act.code === undefined, act)
 
 ok('another message type is refused',

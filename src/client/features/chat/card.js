@@ -202,6 +202,33 @@ import { request, requestRaw } from '../../shared/api.js'
       return null
     }
 
+    /** The block types one answer card may write into a notebook. */
+    const CARD_WRITE_TYPES = Object.freeze(['qa', 'guide-derivation'])
+
+    /**
+     * The first writable block of one answer card: a `qa` block (the income
+     * row's shape) or a `guide-derivation` block (the 按例子证明 answer's shape).
+     *
+     * The envelope is the same `{ address, blocks }` card every fenced answer
+     * uses; only the block type says which route the block takes into the
+     * notebook. An unknown block type (an `exercise` / `guide-card` / … block)
+     * is not writable here and yields null, exactly as a qa-less card did
+     * before.
+     * @param {unknown} card - the parsed card.
+     * @returns {{ address: string, block: object, fields: Record<string, string> } | null} the block, or null.
+     */
+    function cardWriteBlockOf(card) {
+      if (!isRecord(card)) return null
+      const record = /** @type {{ address?: unknown, blocks?: unknown }} */ (card)
+      const address = textOf(record.address)
+      if (address === '' || !Array.isArray(record.blocks)) return null
+      for (const block of record.blocks) {
+        if (!isRecord(block) || !CARD_WRITE_TYPES.includes(block.type)) continue
+        return { address, block, fields: isRecord(block.fields) ? block.fields : {} }
+      }
+      return null
+    }
+
     /** JSON length of a value, 0 when it cannot be serialised. */
     function jsonSize(value) {
       try {
@@ -723,6 +750,7 @@ export {
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
+  cardWriteBlockOf,
   extractCard,
   fetchAnswerCard,
   fetchNotebook,

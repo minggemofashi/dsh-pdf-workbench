@@ -275,7 +275,8 @@ ok('a created session is stored under the chapter that started the create',
   && /createKeyRef\.current = `\$\{bookId\}\|\$\{code\}`/u.test(paneText)
   && /const key = createKeyRef\.current/u.test(paneText))
 // Three explicit user actions change the slot: the mode picker, a panel pick,
-// and the 答疑 guard's 切到习题会话并解答 hand-off (boss 2026-12-12 22:1x).
+// and the act entry (the 答疑 guard's 切到习题会话并解答 hand-off, or a page
+// act landing in its own slot) (boss 2026-12-12 22:1x, N1b).
 // Neither chapter switching nor the auto-fallback resets it to 答疑.
 const setSlotCalls = paneText.match(/setSlot\(/gu) ?? []
 ok('the slot changes only through explicit user actions',
@@ -283,7 +284,7 @@ ok('the slot changes only through explicit user actions',
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
   && /setSlot\(row\.mode\)/u.test(paneText)
   && /const exerciseSlot = chatSlotOf\('exercise'\)/u.test(paneText)
-  && /setSlot\(exerciseSlot\)/u.test(paneText), setSlotCalls)
+  && /setSlot\(actSlot\)/u.test(paneText), setSlotCalls)
 ok('switching chapters does not reset the slot to qa',
   setSlotCalls.length === 3
   && !/setSlot\(CHAT_DEFAULT_SLOT\)/u.test(paneText)

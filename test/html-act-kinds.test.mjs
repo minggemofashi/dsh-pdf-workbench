@@ -16,18 +16,25 @@
  * choose between beforehand — same solution logic / step by step / auto — and
  * makes every answer declare the mode it used on its first line.
  *
+ * N1b adds a third note act, `walk` (按例子的证明): the chat accepts it and
+ * injects one request that walks the proof through a concrete example. The
+ * Host-markup half above pins the action pair itself; the client half below
+ * only takes the act and builds that request.
+ *
  * Pinned here, without a browser:
  *
  *   1. the Host markup: `thm-exr-…` → the three 拆解 buttons (action, long
- *      title, short visible name), every other addressed card → `check`, a
- *      stmt box of an unaddressed section and a proof render no button, a page
- *      without the bridge and the print page render neither;
+ *      title, short visible name), a note 条目's skeleton row → the pair
+ *      `walk` + `check` (按例子的证明 / 生成习题, full label as both the text
+ *      and the title), a stmt box of an unaddressed section and a proof render
+ *      no button, a page without the bridge and the print page render neither;
  *   2. the client whitelist: the three modes, both older values (`scaffold` from
  *      the previous single button, `simple-exercise` from the first one of all)
- *      and `check`, so a cached page keeps working;
+ *      `check` and `walk`, so a cached page keeps working;
  *   3. `htmlActRequest`: three different 拆解 requests, each naming its mode and
  *      asking for the declaration first line, all keeping the shared ladder
- *      rules; the legacy values fall back to `auto`; the check is unchanged.
+ *      rules; the legacy values fall back to `auto`; the check is unchanged;
+ *      the walk asks for one concrete example and the guide-derivation fence.
  *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/html-act-kinds
@@ -155,20 +162,40 @@ const noteCallouts = [
 ]
 const noteHtml = await renderMarkdownHtml(noteSource, { title: '笔记', callouts: noteCallouts, bridge: true })
 const noteBody = article(noteHtml)
-const noteButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>/gu)]
-  .map(match => match[1])
-ok('every addressed theorem-family card keeps its one 检验 button',
-  noteButtons.length === 3
-  && noteButtons.every(attrs => attrs.includes('data-pdfdesk-action="check"')
-    && attrs.includes('title="检验理解"')
-    && attrs.includes('aria-label="检验理解"')),
+const noteButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
+  .map(match => ({ attrs: match[1], text: match[2] }))
+// N1a: an entry (its skeleton row) offers both actions at once, in document
+// order — 定理 1.1, 定义 1.2, then the folded 例 1.3. The proof card between
+// them carries its address but no row.
+const noteEntries = ['thm-thm-1.1', 'thm-def-1.2', 'thm-eg-1.3']
+const noteActs = ['walk', 'check']
+ok('every addressed entry row carries 按例子的证明 + 生成习题',
+  noteButtons.length === noteEntries.length * noteActs.length
+  && noteButtons.every((button, index) => {
+    const action = noteActs[index % noteActs.length]
+    const address = noteEntries[Math.floor(index / noteActs.length)]
+    const label = action === 'walk' ? '按例子的证明' : '生成习题'
+    return button.attrs.includes(`data-pdfdesk-action="${action}"`)
+      && button.attrs.includes(`data-pdfdesk-address="${address}"`)
+      && button.attrs.includes(`title="${label}"`)
+      && button.attrs.includes(`aria-label="${label}"`)
+      && button.text === label
+  }),
   noteButtons)
-ok('the note card keeps the single icon button the 拆解 group must not leak into',
-  !noteBody.includes('pdfdesk-act-group')
-  && /<button type="button" class="pdfdesk-act"[^>]*><svg width="14" height="14"/u.test(noteBody))
-ok('a definition card is a check exactly like a theorem card (no per-kind split)',
-  noteButtons.some(attrs => attrs.includes('data-pdfdesk-address="thm-def-1.2"'))
-  && noteButtons.some(attrs => attrs.includes('data-pdfdesk-address="thm-thm-1.1"')))
+const noteGroups = [...noteBody.matchAll(/<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/gu)]
+  .map(match => match[1])
+ok('each entry row groups exactly its two word buttons, never a 拆解 action',
+  noteGroups.length === noteEntries.length
+  && noteGroups.every(group => (group.match(/class="pdfdesk-act"/gu) ?? []).length === 2
+    && group.includes('data-pdfdesk-action="walk"')
+    && group.includes('data-pdfdesk-action="check"')
+    && !group.includes('scaffold') && !group.includes('<svg')),
+  noteGroups)
+ok('a definition card offers the same pair as a theorem card (no per-kind split)',
+  noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-def-1.2"')
+    && button.attrs.includes('data-pdfdesk-action="walk"'))
+  && noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-thm-1.1"')
+    && button.attrs.includes('data-pdfdesk-action="walk"')))
 const noteProofAt = noteBody.indexOf('pdfdesk-co--proof')
 const noteExampleAt = noteBody.indexOf('pdfdesk-co--example')
 const noteProofCard = noteProofAt < 0 || noteExampleAt <= noteProofAt
@@ -202,9 +229,9 @@ const actEvent = (action, address) => ({
   source: frame,
   data: { type: BRIDGE_ACT_TYPE, action, address, text: '题干' },
 })
-ok('the whitelist carries the three modes, the check and both legacy values',
+ok('the whitelist carries the three modes, the check, the walk and both legacy values',
   JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
-    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'simple-exercise',
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
   ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
@@ -214,9 +241,11 @@ ok('the previous single 拆解 value is still accepted',
   readActMessage(actEvent('scaffold', 'thm-exr-3'), frame)?.action === 'scaffold')
 ok('a check act is accepted',
   readActMessage(actEvent('check', 'thm-def-1.2'), frame)?.action === 'check')
+ok('a walk act is accepted',
+  readActMessage(actEvent('walk', 'thm-thm-1.1'), frame)?.action === 'walk')
 ok('a cached page\'s legacy act is still accepted',
   readActMessage(actEvent('simple-exercise', 'thm-exr-3'), frame)?.action === 'simple-exercise')
-ok('an action outside the six is still refused',
+ok('an action outside the seven is still refused',
   readActMessage(actEvent('make-harder', 'thm-exr-3'), frame) === null)
 off()
 resetAddressFrames()
@@ -227,6 +256,7 @@ const same = htmlActRequest({ action: 'scaffold-same', address: 'thm-exr-3', tex
 const steps = htmlActRequest({ action: 'scaffold-steps', address: 'thm-exr-3', text: stem })
 const auto = htmlActRequest({ action: 'scaffold-auto', address: 'thm-exr-3', text: stem })
 const check = htmlActRequest({ action: 'check', address: 'thm-def-1.2', text: '若 f 在 [a,b] 上连续，则 f 有界。' })
+const walk = htmlActRequest({ action: 'walk', address: 'thm-thm-1.1', text: '定理 1.1：若 A 自反，则 A 包含于自身。' })
 const scaffolds = { 'scaffold-same': same, 'scaffold-steps': steps, 'scaffold-auto': auto }
 ok('the three 拆解 modes inject three different requests, none empty',
   new Set([same, steps, auto]).size === 3 && [same, steps, auto].every(text => text !== ''),
@@ -260,9 +290,19 @@ ok('the check request asks for a true-false or choice understanding check',
   && check.includes('判断或选择题')
   && check.includes('给出答案与一句理由'),
   check)
-ok('neither family borrows the other\'s instruction',
+ok('the walk request asks for one concrete example, the walk-through and the derivation fence',
+  walk.startsWith('\u2063【来自笔记 · 按例子证明】\n地址：thm-thm-1.1\n定理/定义：')
+  && walk.includes('具体例子') && walk.includes('数值、低维、有限群')
+  && walk.includes('把证明的关键步骤走一遍') && walk.includes('「回到一般情形」')
+  && walk.includes('pdfdesk-card 围栏') && walk.includes('guide-derivation')
+  && walk.includes('address 用上面的地址'),
+  walk)
+ok('neither family borrows another\'s instruction',
   !same.includes('判断或选择题') && !steps.includes('判断或选择题') && !auto.includes('判断或选择题')
-  && !check.includes('同一解题逻辑') && !check.includes('拆法：'))
+  && !check.includes('同一解题逻辑') && !check.includes('拆法：')
+  && !walk.includes('同一解题逻辑') && !walk.includes('判断或选择题') && !walk.includes('拆法：')
+  && !check.includes('具体例子') && !same.includes('具体例子') && !steps.includes('具体例子')
+  && !auto.includes('具体例子'))
 ok('the previous single 拆解 value falls back to the auto mode',
   htmlActRequest({ action: 'scaffold', address: 'thm-exr-3', text: stem }) === auto)
 ok('the legacy value names an auto 拆解 act on an exercise-section address',

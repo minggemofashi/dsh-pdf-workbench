@@ -30,9 +30,11 @@
  *     A bare `**证明**` paragraph folds the blocks after it until a heading, a
  *     horizontal rule, the next lead paragraph or the end of its container.
  *     The heading numbers above them are kept as written.
- *   - TOC: a collapsed-by-default `<details>` list built from h1–h4, with
- *     stable slugs (a repeated title gets `-2`, `-3`, …) and heading anchors.
- *     `[文字](#id)` jumps inside the note; a missing id degrades to plain text.
+ *   - TOC: a `<details>` list built from h1–h4, with stable slugs (a repeated
+ *     title gets `-2`, `-3`, …) and heading anchors. It starts collapsed, except
+ *     on the note page, whose caller passes the projection's own two-level main
+ *     line and gets it shown. `[文字](#id)` jumps inside the note; a missing id
+ *     degrades to plain text.
  *
  * Everything that leaves this module is escaped or generated here. A complete
  * document carries at most two fixed scripts: the print helper below, and — only
@@ -133,6 +135,9 @@ const BRIDGE_ACTION_SCAFFOLD_AUTO = 'scaffold-auto'
 /** The page action an addressed theorem-family note card offers: a true/false or choice check. */
 const BRIDGE_ACTION_CHECK = 'check'
 
+/** The page action a note 条目 offers: work the proof out the way the example did. */
+const BRIDGE_ACTION_WALK = 'walk'
+
 /**
  * The address prefix of an exercise section: `thm-exr-3`, `thm-exr-1.1`. It is
  * the only address family that means "this is a problem to solve", so the
@@ -158,13 +163,14 @@ const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
  *     `#addr-…` link reports `{ type: 'pdfdesk:open-address', address }` to the
  *     parent. An in-page `#addr-…` link keeps its default jump: the bridge does
  *     not call `preventDefault` for it.
- *   - A click on a `[data-pdfdesk-action]` button — the one action a
- *     theorem-family note card carries, three of them on an exercise box —
- *     reports `{ type: 'pdfdesk:act', action, address, text }`, where `text` is
- *     the nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the action
- *     buttons' own labels, whitespace-collapsed and cut at 4000 characters. Its
- *     default action and further bubbling are cancelled here, so a button that
- *     sits in a clickable card never reaches the `#addr-…` jump.
+ *   - A click on a `[data-pdfdesk-action]` button — the two actions a note 条目
+ *     carries (按例子的证明 / 生成习题), three break-down modes on an exercise
+ *     box — reports `{ type: 'pdfdesk:act', action, address, text }`, where
+ *     `text` is the nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the
+ *     action buttons' own labels, whitespace-collapsed and cut at 4000
+ *     characters. Its default action and further bubbling are cancelled here,
+ *     so a button that sits in a clickable card never reaches the `#addr-…`
+ *     jump.
  *   - `{ type: 'pdfdesk:focus-address', address }` from the parent scrolls to
  *     `id="addr-<address>"` when that anchor is on this page, and is ignored
  *     otherwise.
@@ -648,6 +654,11 @@ const CALLOUT_STYLES = new Map([
   ['题干', { slug: 'stmt', label: '题干', prefix: '', mode: 'title' }],
   ['缺口', { slug: 'gap', label: '缺口', prefix: '', mode: 'title' }],
   ['出处', { slug: 'source', label: '出处', prefix: '', mode: 'title' }],
+  // Not a printed card: `note-projection.js` writes `> [!锚]` for a source
+  // address that has no note content, and the CSS below makes it invisible but
+  // still a real element at its place in the document, so a deep link to it
+  // still scrolls there.
+  ['锚', { slug: 'anchor', label: '锚', prefix: '', mode: 'title' }],
   ['解', { slug: 'solution', label: '解', prefix: '', mode: 'fixed' }],
 ])
 
@@ -861,35 +872,36 @@ function countTopLevelCallouts(tokens) {
  * must not repeat the attribute-only work.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address.
+ * @returns {{ attributes: string, address: string, anchorId: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address and whether this element owns the `addr-…` id.
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
   if (!Array.isArray(list) || token.level !== 0 || state.calloutCursor >= list.length) {
-    return { attributes: '', address: '' }
+    return { attributes: '', address: '', anchorId: false }
   }
   state.calloutCursor += 1
   const entry = list[state.calloutCursor - 1]
-  if (entry === null || typeof entry !== 'object') return { attributes: '', address: '' }
+  if (entry === null || typeof entry !== 'object') return { attributes: '', address: '', anchorId: false }
   const address = typeof entry.address === 'string' ? entry.address : ''
-  if (!isNoteAddress(address)) return { attributes: '', address: '' }
+  if (!isNoteAddress(address)) return { attributes: '', address: '', anchorId: false }
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
-  if (entry.anchorId !== true) return { attributes: data, address }
+  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
-  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address }
+  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true }
 }
 
 /**
  * Open a callout: a card, or a `<details>` when the type/`-` asks for folding.
  * A plain quote block falls through to markdown-it's own renderer.
  *
- * An addressed theorem-family card — a note page's 定理/定义/例子 and the like —
- * carries the same action button as an addressed `stmt` box, right after its
- * title line (after `<summary>` for a folded card, so the button never becomes
- * the summary itself). A proof, a note card or an unserialised card keeps the
- * old markup: the address alone does not make a card a place to be checked.
+ * A note page's 条目 — the skeleton row of a 定理/定义/例子/习题 and the like —
+ * carries its two actions (按例子的证明 / 生成习题) right after the title line
+ * (after `<summary>` for a folded card, so the buttons never become the summary
+ * itself). Only the callout that owns the `addr-…` id is a skeleton row, so a
+ * proof, a note card or an unserialised card keeps the old markup: an address
+ * alone does not make a card an entry.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -903,7 +915,7 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const header = calloutHeader(callout, options, env, renderer)
   const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
   const anchor = calloutAnchorAttributes(tokens[index], env)
-  const button = env.pdfdesk.actions === true ? noteActionButton(callout, anchor.address) : ''
+  const button = env.pdfdesk.actions === true ? noteActionButton(callout, anchor) : ''
   if (callout.details) {
     return `<details class="${classes}"${anchor.attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${button}`
   }
@@ -1285,27 +1297,48 @@ function boxActionButton(address) {
 }
 
 /**
- * The callout styles that offer the action button: the theorem family.
+ * The callout styles that offer an 条目's two actions: the statement-like family
+ * plus 习题.
  *
  * `theorem`/`definition`/`lemma`/`corollary`/`proposition`/`axiom`/`example` are
  * what `KIND_ALIASES` resolves 定理/定义/引理/推论/命题/公理/例子 (and `thm`/`def`/
- * `lem`/`cor`/`prop`/`ax`/`eg`) to. A proof (`prf`/证明), a 说明/补注, a 答案或提示,
- * a 习题 or an unknown type is deliberately not here: "check my understanding of
- * this" reads as a request about a statement, not about a solution.
+ * `lem`/`cor`/`prop`/`ax`/`eg`) to, and `exercise` is 习题: every 条目 of the note
+ * page renders as one of these, and each one is a place to ask for the proof
+ * worked out by example or for exercises on it. A proof (`prf`/证明), a 说明/补注
+ * and an 答案或提示 are callouts *inside* an entry, not entries, so they stay out.
  */
 const ACT_CALLOUT_SLUGS = new Set([
-  'theorem', 'definition', 'lemma', 'corollary', 'proposition', 'axiom', 'example',
+  'theorem', 'definition', 'lemma', 'corollary', 'proposition', 'axiom', 'example', 'exercise',
 ])
 
 /**
- * The action button one addressed theorem-family note card carries.
- * @param {{ style: { slug: string } }} callout - the callout meta.
- * @param {string} address - the card's P4 address, or '' when it has none.
- * @returns {string} the button HTML, or '' when the card gets none.
+ * The two actions one 条目 offers, in the order they are drawn. The visible name
+ * is the whole action — the row has the width for it — and `title`/`aria-label`
+ * repeat it for the tooltip and the screen reader.
+ * @type {ReadonlyArray<{ action: string, label: string }>}
  */
-function noteActionButton(callout, address) {
-  if (address === '' || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
-  return boxActionButton(address)
+const ENTRY_ACTIONS = Object.freeze([
+  { action: BRIDGE_ACTION_WALK, label: '按例子的证明' },
+  { action: BRIDGE_ACTION_CHECK, label: '生成习题' },
+])
+
+/**
+ * The two action buttons one 条目 (its skeleton row) carries.
+ *
+ * Only the element that owns the `addr-…` id gets them: that element is the
+ * skeleton row of the entry, and repeating the pair on a second callout of the
+ * same entry would draw two identical rows. Both buttons repeat the address by
+ * design — the fixed bridge reads it from the button, not from the card.
+ * @param {{ style: { slug: string } }} callout - the callout meta.
+ * @param {{ address: string, anchorId: boolean }} anchor - the card's anchor attributes.
+ * @returns {string} the button row HTML, or '' when the entry gets none.
+ */
+function noteActionButton(callout, anchor) {
+  if (anchor.anchorId !== true || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
+  const buttons = ENTRY_ACTIONS.map(act => `<button type="button" class="pdfdesk-act"`
+    + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` title="${escapeAttr(act.label)}" aria-label="${escapeAttr(act.label)}">${escapeHtml(act.label)}</button>`)
+  return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
 /**
@@ -1995,15 +2028,17 @@ function tocTree(items) {
  * Render one TOC tree as the fixed `<details>` block.
  * @param {Array<{ level: number, anchor: string }>} items - entries to nest.
  * @param {(item: object) => string} titleOf - the entry's already-safe label HTML.
+ * @param {{ open?: boolean }} [options] - `open: true` renders the list shown.
  * @returns {string} TOC HTML, or '' when there is nothing to list.
  */
-function tocHtml(items, titleOf) {
+function tocHtml(items, titleOf, options = {}) {
   if (items.length === 0) return ''
   const root = tocTree(items)
   const listOf = nodes => `<ol class="pdfdesk-toc-list">${nodes
     .map(node => `<li><a href="#${escapeAttr(node.item.anchor)}">${titleOf(node.item)}</a>${node.children.length > 0 ? listOf(node.children) : ''}</li>`)
     .join('')}</ol>`
-  return `<details class="pdfdesk-toc">\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
+  const open = options.open === true ? ' open' : ''
+  return `<details class="pdfdesk-toc"${open}>\n<summary class="pdfdesk-toc-title">目录</summary>\n${listOf(root)}\n</details>`
 }
 
 /**
@@ -2032,13 +2067,15 @@ function buildToc(headings, md, env) {
  * Build the TOC from a caller's explicit entries instead of the headings.
  *
  * `note-projection.js` owns what a note's TOC should list (sections and
- * reference cards); this function only turns that list into the same
- * `<details>` markup `buildToc` produces. An entry is kept only when its
- * anchor was actually rendered — a heading slug or an `addr-…` id the note
- * callouts emitted — so a TOC never contains a link `finalizeLinks` would
- * have to degrade to text. Labels are plain text and are escaped, never
- * rendered as Markdown/HTML. The list is capped at {@link TOC_LIMIT}; an
- * empty result renders no TOC.
+ * entries); this function only turns that list into the same `<details>`
+ * markup `buildToc` produces, always shown (`open`): the explicit list is the
+ * note page's main line, which the reader must see without a click, while a
+ * plain artifact keeps its collapsed heading TOC. An entry is kept only when
+ * its anchor was actually rendered — a heading slug or an `addr-…` id the note
+ * callouts emitted — so a TOC never contains a link `finalizeLinks` would have
+ * to degrade to text. Labels are plain text and are escaped, never rendered as
+ * Markdown/HTML. The list is capped at {@link TOC_LIMIT}; an empty result
+ * renders no TOC.
  * @param {unknown} entries - the caller's `{ level, label, anchor }` list.
  * @param {Array<{ slug: string }>} headings - headings the render actually produced.
  * @param {Set<string>} addressAnchors - note-card ids the render actually produced.
@@ -2062,7 +2099,7 @@ function buildTocFromEntries(entries, headings, addressAnchors) {
     if (!anchors.has(anchor)) continue
     items.push({ level, anchor, label })
   }
-  return tocHtml(items, item => escapeHtml(item.label))
+  return tocHtml(items, item => escapeHtml(item.label), { open: true })
 }
 
 /**
@@ -2518,6 +2555,12 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--solution { background: transparent; border-left: 0; padding-left: 0; padding-right: 0; }
 .pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title { color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-co--unknown { background: #f6f7f9; border-left-color: #9aa1ab; }
+/* An address with no note content yet: the projection's invisible anchor. It
+   keeps a zero-height box where the entry would sit, so a deep link still
+   scrolls there, and it paints nothing at all. */
+.pdfdesk-doc .pdfdesk-co--anchor { margin: 0; padding: 0; border: 0; border-radius: 0;
+  background: none; height: 0; overflow: hidden; }
+.pdfdesk-doc .pdfdesk-co--anchor > * { display: none; }
 
 /* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
    Same rhythm as a callout, one label line above the body; colours come from
@@ -2546,6 +2589,10 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-act-group { position: absolute; top: 9px; right: 12px; display: inline-flex; gap: 4px; }
 .pdfdesk-doc .pdfdesk-act-group > .pdfdesk-act { position: static; width: 44px; height: 22px; padding: 0 4px;
   font-size: 12px; white-space: nowrap; }
+/* A note 条目 carries its two rows as words (按例子的证明 / 生成习题), so its
+   buttons size to their label and its title keeps the whole right end free. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act { width: auto; padding: 0 8px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title { padding-right: 176px; }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
@@ -2801,17 +2848,18 @@ ${scripts}</body>
  *
  * `tocEntries` replaces the heading-built TOC with a caller's explicit list
  * (`{ level, label, anchor }`, from `note-projection.js`). The same
- * `<details class="pdfdesk-toc">` structure is kept, nesting by `level`, but
- * only entries whose anchor the render actually produced are listed (a heading
+ * `<details class="pdfdesk-toc">` structure is kept, nesting by `level`, and it
+ * is rendered shown (`open`): an explicit list is a note page's main line.
+ * Only entries whose anchor the render actually produced are listed (a heading
  * slug or a rendered `addr-…` card id), and labels are escaped text. Without
- * the option the TOC is built from the headings exactly as before.
+ * the option the TOC is built from the headings, collapsed, exactly as before.
  *
  * `actions` is the in-page action half: a top-level `::: stmt` box that sits in
- * an addressed exercise section gets the 拆解 button, an addressed theorem family
- * note card gets the 检验 button, and the fixed bridge of the complete document
- * is what answers either click. It is off by default — a fragment has no script,
- * and the print page asks for no bridge, so neither ships a button that could
- * not work.
+ * an addressed exercise section gets the three 拆解 buttons, a note 条目's
+ * skeleton row gets 按例子的证明 and 生成习题, and the fixed bridge of the
+ * complete document is what answers a click. It is off by default — a fragment
+ * has no script, and the print page asks for no bridge, so neither ships a
+ * button that could not work.
  *
  * The fragment never carries a script: the fixed print helper and the optional
  * iframe bridge belong to the complete document (`renderMarkdownHtml`).

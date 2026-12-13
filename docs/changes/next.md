@@ -3929,6 +3929,28 @@
 - 回退：`git checkout -- <6 files>` 后**必须把行尾改回 LF** 再跑测试。
 - **CHANGELOG 草稿**：无（纯类型注解，用户不可感知）。
 
+## T-20261213-27 · 笔记页重排：主线索引 + 骨架行 + 固定元素顺序 + 不可见地址锚 + 两枚动作按钮
+
+- 用户可感知：一章的「笔记」页顶部多一张**常显**的主线索引（节 → 条目两级，点条目跳到该条、并可在右侧打开原文），下面每个条目先是一行**骨架**（`定理 9` + 书上原文第一句摘录，长句截到 80 字、公式保留成对），再依次是「按例子的证明」（默认折叠）/「答疑卡」/「简单习题」/「习题卡」；条目右上角两枚按钮「按例子的证明」「生成习题」。没有内容的条目不再显示空卡片，但仍可跳到它的位置（不可见锚）；索引只列有内容的条目。
+- 入口：`src/host/note-projection.js`（新增 `BLOCK_ORDER`/`FOLDED_TYPES`/`SKELETON_LIMIT`/`ANCHOR_KIND`、`orderedBlocks`、`skeletonLineOf`+`cutOutsideMath`、`calloutMarkdown`、`entryCallouts`、`anchorCallouts`、`sectionAddresses`；`cardCallouts` 改按固定顺序并记 `rendered`；`renderTheorem` 走 `entryCallouts`；`renderSection` 末尾补空锚；`output` 增 `rendered`）；`src/host/html-render.js`（`ENTRY_ACTIONS`+`BRIDGE_ACTION_WALK`、`noteActionButton` 产两枚文字按钮、`calloutAnchorAttributes` 返回 `anchorId`、`CALLOUT_STYLES` 加 `锚`、`.pdfdesk-co--anchor` 零高 CSS、两条按钮宽度/让位 CSS、`tocHtml(…, {open})` + `buildTocFromEntries` 传 `open`）。
+- 原因：boss 2026-12-13 08:3x 定的结构——主线先看见（索引常显、节→条目两级），每个条目先给「它到底说什么」的原文骨架，再按读者固定会问的顺序给解释；没内容的地方不占地方。全仓库只有 `/note-preview`、`/note-html` 传 `tocEntries`，因此复用既有 `toc` 通道，不造第二套目录。
+- 契约：无新路由/端点/locale 键/localStorage/事件名/存储 schema；`pdfdesk:act` 形状不变，新增动作值 `walk`（客户端白名单见 T-20261213-28）；`HTML_RENDERER_VERSION` 保持 8（笔记页 `no-store` 现渲，artifact 缓存不受影响）；arch 零 diff。测试 pin：`note-projection` 140→**153**、`note-html` 58→**61**、`html-render` 234→**236**、`html-act-kinds` 30→**32**；`note-preview` 未改。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 2 文件；`note-projection` 153、`note-html` 61、`note-preview` 39、`html-render` 236、`artifact-html` 74、`note-cards` 208、`note-task` 131、`routes-notes` 68、`note-live-tab` 120、`note-view` 93；`arch-snapshot` 零 diff；`check-routes` 32/36；`shelf-tree` 68。
+- 风险 / 未覆盖：未真机（两枚文字按钮 ≈156px 与 176px 标题让位需窄栏确认）；三处实现取舍待 boss 确认（`guide-card` 四字段并入骨架行、`guide-gap` 排在推导之后、习题条目也给两枚按钮）；空锚只补「已渲染的节」，整节无内容处的地址仍不可跳；索引标题仍是「目录」。
+- 回退：与 T-28 同 commit `git revert`（含 `client.js` 重建；无 schema 迁移）。
+- **CHANGELOG 草稿**：笔记页按「先看主线，再看解释」重排——顶部一张常显的主线索引；每条先给一行原文骨架，下面依次是「按例子的证明」（折叠）/「答疑卡」/「简单习题」/「习题卡」，右上角两枚按钮「按例子的证明」「生成习题」；没有内容的条目不再显示空卡片，但链接照样能跳过去。
+
+## T-20261213-28 · 笔记骨架行「按例子的证明」：`walk` → 答疑槽隐藏注入 → `guide-derivation` 自动写回
+
+- 用户可感知：笔记条目右边的「按例子的证明」点得动——聊天切到**答疑槽**（本章没开会话自动建、前缀未建时显示既有建前缀卡片），自动发一次隐藏请求，让 AI 挑一个**最小、能算或能验证的具体例子**把该条定理/定义的证明走一遍（2–4 段，结尾回到一般情形）；这一轮结束后结果**自动写回该条目地址**，笔记刷新后以折叠的「按例子的证明」出现。旁边「生成习题」仍落习题槽。
+- 入口：`src/client/features/workspace/address-bridge.js`（白名单加 `walk`）；`src/client/features/chat/pane.js`（`htmlActKindOf` 加 walk；新增 `htmlActSlotOf`：walk→答疑、其余→习题；`htmlActRequest` 第三套 `﻿【来自笔记 · 按例子证明】`；`beginExerciseTurn` 支持 `options.slot`，队列/离槽/发送 effect 按 pending 自己的 slot；自动写回与「加载卡片」改走 `cardWriteBlockOf`）；`src/client/features/chat/card.js`（新增 `CARD_WRITE_TYPES` 与纯函数 `cardWriteBlockOf(card)`，取第一条 `qa`/`guide-derivation` 块；`qaCardOf` 未动）；测试 `act-bridge`/`chat-action`/`chat-card`/`html-act-kinds` 新增，`chat-chapter`/`chat-act-queue` 各同步 1 条 pin。
+- 原因：Host 已出按钮，但客户端三层都不认 `walk`——桥接白名单拒收、`htmlActKindOf`/`htmlActRequest` 没有第三种 kind、自动写回只认 `qa` 块（`guide-derivation` 会被当「无卡」丢弃）；且 act 入口把槽硬编码为习题，而讲解类按已定口径归答疑。`check` 与 `walk` 共用 `thm-…` 地址，落槽只能按 action 判定。
+- 契约：无路由 / locale 键 / localStorage / 事件名 / notebook schema 变化；`pdfdesk:act` 形状不变，action 只增 `walk`；去重签名仍 `${book}|${code}|${address}|${JSON(block)}`；arch 零 diff。测试 pin：`act-bridge` 白名单、`chat-action` 写回 pin、`chat-card` 新组、`html-act-kinds` 客户端段、`chat-chapter` 的 `setSlot` 实参、`chat-act-queue` 的队列调用串。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 3 文件；`act-bridge` **23**、`chat-action` **37**、`chat-card` **208**、`html-act-kinds` 32、`chat-pane` 311、`chat-act-queue` 36、`chat-concepts` 38、`chat-chapter` 86、`chat-slots` 35、`client-modules` 9、`events` 21；`arch-snapshot` 零 diff。
+- 风险 / 未覆盖：未真机（重建后手点：切槽/自动建会话/隐藏注入/写回/笔记折叠块）；walk 答案**不出**「加载卡片」行（防止把已自动写回的同一 `guide-derivation` 再 append 一次；要这一行需先加 `cardHasBlock`）；模型若返回 `qa` 块也会被写入（提示已要求 `guide-derivation`）；离槽只丢弃未发送的 pending（在途条目由 settle 清）。
+- 回退：与 T-27 同 commit（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：笔记条目右边的「按例子的证明」现在可以直接点：AI 会挑一个具体小例子把这条定理的证明走一遍，结果自动写回笔记并折叠显示，不打断阅读；旁边「生成习题」不变。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

@@ -212,14 +212,15 @@ ok('a theorem card uses the theorem callout', full.includes('> [!定理] 定理 
 ok('a definition card uses the definition callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
 ok('an example card uses the example callout', full.includes('> [!例子] 例 1.1 例子 · 第 2 页'))
 ok('a gap card on a section uses the question callout', full.includes('> [!问题] §2 极限 · 第 5 页 · 已剪枝'))
-ok('a derived block uses the derivation callout', full.includes('> [!推导] 定理 2.1 基本定理 · 第 5 页'))
+ok('a derived block uses the folded derivation callout',
+  full.includes('> [!推导]- 定理 2.1 基本定理 · 第 5 页'))
 ok('a gap block uses the question callout', full.includes('> [!问题] 证明（定理 2.1 基本定理） · 第 5 页'))
 ok('a qa block uses the note callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
 ok('an exercise block uses the solution callout', full.includes('> [!解] 习题 3.1 习题一 · 第 8 页'))
 ok('a figure card uses the guide callout', full.includes('> [!说明] 图 1 示意图 · 第 2 页'))
 ok('a table card uses the guide callout', full.includes('> [!说明] 表 1 数据 · 第 6 页'))
 
-const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]'))
+const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]-'))
 ok('a guide card renders the condition first', theoremCard.indexOf('**条件**') < theoremCard.indexOf('**结论**'))
 ok('a guide card renders the conclusion before the trigger', theoremCard.indexOf('**结论**') < theoremCard.indexOf('**触发**'))
 ok('a guide card renders the trigger before the minimal object', theoremCard.indexOf('**触发**') < theoremCard.indexOf('**最小对象**'))
@@ -234,7 +235,7 @@ ok('a qa block renders the one-line answer', qaCard.includes('**一句话**：�
 ok('a qa block renders the minimal check', qaCard.includes('**检验**：最小检验'))
 ok('an exercise block renders its text', full.includes('> 习题结果'))
 ok('a card with two blocks renders both in stored order',
-  full.includes('> [!定理]') && full.includes('> [!推导]'))
+  full.includes('> [!定理]') && full.includes('> [!推导]-'))
 
 const definitionGuide = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [block('guide-card', { fields: { condition: '定义条件' } })])],
@@ -381,6 +382,114 @@ const unknownTyped = projectNoteMarkdown({
 ok('an unknown exercise card falls back to its own kind and title',
   unknownTyped.includes('> [!习题] 未知习题卡 · 第 9 页'))
 
+/* --------------------------------------------------- the entry structure -- */
+
+// The structure the product fixed on 2026-12-13: a chapter's note page is a
+// main-line index plus 条目. Every 条目 opens with its **skeleton row** — the
+// printed label and the source statement's first sentence, cut to 80 characters
+// with the formulas kept — and then carries its blocks in one fixed order: the
+// proof walkthrough (folded), the stuck point, the Q&A card, the exercise cards.
+// An address with no content draws nothing: it keeps only an invisible anchor.
+// One formula straddles the 80th character, one statement has no formula at all.
+const MATH_CUT_STATEMENT = `${'甲'.repeat(76)}$x+y=z$。第二句不出现。`
+const PLAIN_LONG_STATEMENT = `${'乙'.repeat(200)}。第二句不出现。`
+
+const STRUCTURE_SOURCE = {
+  sections: [{ id: 's-1', number: '1', title: '结构', page: 1, order: 0 }],
+  theorems: [
+    {
+      id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '短句', page: 1,
+      statement: '若 $a>0$ 则 $a+1>0$。第二句不出现。', proofId: 'proof-thm-1.1',
+    },
+    {
+      id: 'thm-thm-1.2', kind: 'thm', number: '1.2', title: '长句', page: 1,
+      statement: MATH_CUT_STATEMENT, proofId: '',
+    },
+    {
+      id: 'thm-thm-1.3', kind: 'thm', number: '1.3', title: '纯长句', page: 1,
+      statement: PLAIN_LONG_STATEMENT, proofId: '',
+    },
+  ],
+  proofs: [{ id: 'proof-thm-1.1', theoremId: 'thm-thm-1.1', steps: [] }],
+  figures: [],
+  tables: [],
+}
+
+const structureCards = {
+  format: 1,
+  cards: [
+    card('thm-thm-1.1', 'theorem', [
+      block('exercise', { text: '习题结果' }),
+      block('qa', { fields: { answer: '一句话答案' } }),
+      block('guide-gap', { text: '卡住的地方' }),
+      block('guide-derivation', { text: '推导过程' }),
+      block('guide-card', { fields: { condition: '条件一', conclusion: '结论一' } }),
+    ]),
+  ],
+}
+const structureDocument = projectNoteDocument(structureCards, STRUCTURE_SOURCE, 'full')
+const structure = structureDocument.markdown
+/** The first index of a needle in the structured projection. */
+function inStructure(needle) {
+  return structure.indexOf(needle)
+}
+
+ok('an entry opens with its skeleton row',
+  inStructure('> [!定理] 定理 1.1 短句') === inStructure('> [!'))
+ok('the skeleton row prints the statement\'s first sentence with its math',
+  structure.includes('> 若 $a>0$ 则 $a+1>0$。'))
+ok('the statement\'s second sentence is not printed', !structure.includes('第二句不出现'))
+ok('a guide-card rides inside the skeleton row instead of its own card',
+  (structure.match(/> \[!定理\]/gu) ?? []).length === 1)
+
+const skeletonBlock = structure.slice(inStructure('> [!定理]'), inStructure('> [!推导]-'))
+ok('the skeleton carries the excerpt first and the card fields after it',
+  skeletonBlock.indexOf('若 $a>0$') < skeletonBlock.indexOf('**条件**')
+  && skeletonBlock.includes('**结论**：结论一'))
+
+// The long statements' entries have no card above, so they are only anchors
+// there; one card at each is enough to see how the excerpt is cut.
+const longDocument = projectNoteDocument({
+  cards: [
+    card('thm-thm-1.2', 'theorem', [block('guide-gap', { text: '长句缺口' })]),
+    card('thm-thm-1.3', 'theorem', [block('guide-gap', { text: '纯长句缺口' })]),
+  ],
+}, STRUCTURE_SOURCE, 'full')
+const mathCutLine = (longDocument.markdown.split('\n').find(line => line.startsWith('> 甲')) ?? '').slice(2)
+const plainLongLine = (longDocument.markdown.split('\n').find(line => line.startsWith('> 乙')) ?? '').slice(2)
+ok('a long statement is cut at 80 characters with an ellipsis',
+  [...plainLongLine].length === 80 && plainLongLine.endsWith('…'),
+  { length: [...plainLongLine].length, tail: plainLongLine.slice(-8) })
+ok('the cut never leaves a formula open',
+  mathCutLine !== '' && [...mathCutLine].length <= 80 && mathCutLine.endsWith('…') && !mathCutLine.includes('$'),
+  { length: [...mathCutLine].length, tail: mathCutLine.slice(-8) })
+
+ok('the entry keeps the fixed element order',
+  inStructure('> **条件**：条件一') < inStructure('> 推导过程')
+  && inStructure('> 推导过程') < inStructure('卡住的地方')
+  && inStructure('卡住的地方') < inStructure('一句话答案')
+  && inStructure('一句话答案') < inStructure('习题结果'), structure)
+ok('the proof walkthrough is the only folded block',
+  structure.includes('> [!推导]- 定理 1.1 短句 · 第 1 页')
+  && !structure.includes('> [!说明]-') && !structure.includes('> [!解]-') && !structure.includes('> [!问题]-'))
+
+const anchorLine = structure.split('\n')
+ok('a content-less address keeps only an invisible anchor',
+  structure.includes('> [!锚] 定理 1.2 长句 · 第 1 页')
+  && structure.includes('> [!锚] 证明（定理 1.1 短句） · 第 1 页')
+  && anchorLine[anchorLine.findIndex(line => line.startsWith('> [!锚] 定理 1.2')) + 1] === '', structure)
+same('the entries of the projection are the ones the index lists', structureDocument.toc, [
+  { level: 1, label: '§1 结构', anchor: '1-结构' },
+  { level: 2, label: '定理 1.1 短句', anchor: 'addr-thm-thm-1.1' },
+])
+
+const proofOnly = projectNoteMarkdown({
+  cards: [card('proof-thm-1.1', 'theorem', [block('guide-gap', { text: '证明缺口' })])],
+}, STRUCTURE_SOURCE, 'full')
+ok('an entry whose only content sits on its proof still opens with the skeleton row',
+  proofOnly.includes('> [!定理] 定理 1.1 短句 · 第 1 页\n> 若 $a>0$ 则 $a+1>0$。')
+  && proofOnly.includes('> [!问题] 证明（定理 1.1 短句） · 第 1 页'), proofOnly)
+
 /* ----------------------------------------------------------- determinism -- */
 
 same('two full projections are byte-identical',
@@ -423,17 +532,29 @@ same('a multi-block card anchors only its first callout',
   documentFull.callouts.slice(theoremCallout, theoremCallout + 2),
   [{ address: 'thm-thm-2.1', anchorId: true }, { address: 'thm-thm-2.1', anchorId: false }])
 
+// One theorem in one section: the entry renders its skeleton row, the empty
+// block renders nothing, and the section's own address has no card, so it is
+// the one invisible anchor.
+const SINGLE_SOURCE = {
+  sections: [{ id: 's-1', number: '1', title: '单节', page: 1, order: 0 }],
+  theorems: [{ id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '唯一', page: 1, statement: '', proofId: '' }],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
 const skippedBlock = {
-  cards: [card('thm-thm-2.1', 'theorem', [
+  cards: [card('thm-thm-1.1', 'theorem', [
     { type: 'guide-gap' },
     block('guide-card', { fields: { condition: '只此一块' } }),
   ])],
 }
-const skipped = projectNoteDocument(skippedBlock, SOURCE, { view: 'full' })
+const skipped = projectNoteDocument(skippedBlock, SINGLE_SOURCE, { view: 'full' })
 same('a block with nothing to show contributes no descriptor',
-  skipped.callouts, [{ address: 'thm-thm-2.1', anchorId: true }])
-same('that block is absent from the Markdown too', skipped.markdown.split('> [!').length - 1, 1)
-ok('the first rendered block still owns the anchor', skipped.markdown.includes('只此一块'))
+  skipped.callouts,
+  [{ address: 'thm-thm-1.1', anchorId: true }, { address: 's-1', anchorId: true }])
+same('that block is absent from the Markdown too',
+  skipped.markdown.split('> [!').length - 1, 2)
+ok('the skeleton row still owns the entry anchor', skipped.markdown.includes('只此一块'))
 
 const badAddresses = projectNoteDocument({
   cards: [
@@ -442,9 +563,17 @@ const badAddresses = projectNoteDocument({
     card('s-1', 'guide', [block('guide-gap', { text: '好地址' })]),
   ],
 }, SOURCE, { view: 'full' })
+// §1 renders its own card, then anchors the two addresses of the section that
+// stayed empty; the two unaddressable cards keep their slot under 未归类.
 same('no-address and bad-address callouts keep their slot without an anchor',
   badAddresses.callouts,
-  [{ address: 's-1', anchorId: true }, { address: '', anchorId: false }, { address: '', anchorId: false }])
+  [
+    { address: 's-1', anchorId: true },
+    { address: 'thm-ex-1.1', anchorId: true },
+    { address: 'fig-p2-1', anchorId: true },
+    { address: '', anchorId: false },
+    { address: '', anchorId: false },
+  ])
 
 const unknownSource = projectNoteDocument({
   cards: [card('thm-thm-9.9', 'theorem', [block('guide-gap', { text: '源里没有的卡' })], { page: 9 })],
@@ -457,26 +586,35 @@ ok('that card still renders under 未归类 with its address as the label',
 
 same('two document projections are identical',
   projectNoteDocument(NOTEBOOK, SOURCE, { view: 'full' }), documentFull)
-same('the polished document has no anchor for a pruned card',
-  documentPolished.callouts.some(item => item.address === 's-2'), false)
+ok('polished drops the pruned card and keeps only its invisible anchor',
+  !documentPolished.markdown.includes('隐藏的节二')
+  && documentPolished.markdown.includes('> [!锚] §2 极限 · 第 5 页'))
 
 /* ------------------------------------------------------------------ toc -- */
 
 const tocFull = documentFull.toc
-same('the TOC lists rendered sections and reference cards in document order', tocFull, [
+same('the main-line index lists rendered sections and their 条目 in document order', tocFull, [
   { level: 1, label: '§1 集合', anchor: '1-集合' },
   { level: 2, label: '例 1.1 例子', anchor: 'addr-thm-ex-1.1' },
   { level: 1, label: '§2 极限', anchor: '2-极限' },
   { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+  { level: 2, label: '定义 2.2', anchor: 'addr-thm-def-2.2' },
+  { level: 2, label: '习题 3.1 习题一', anchor: 'addr-thm-exr-3.1' },
 ])
-ok('a Q&A-only definition card is not a TOC entry',
-  !tocFull.some(entry => entry.anchor === 'addr-thm-def-2.2'))
-ok('an exercise-block-only exercise card is not a TOC entry',
-  !tocFull.some(entry => entry.anchor === 'addr-thm-exr-3.1'))
-ok('figure and table guide cards are not TOC entries',
+// An entry is listed as soon as it renders its skeleton row, whatever block
+// types it carries: the row itself is the main-line item.
+ok('a Q&A-only definition card is listed with its skeleton row',
+  tocFull.some(entry => entry.anchor === 'addr-thm-def-2.2'))
+ok('an exercise-block-only exercise card is listed with its skeleton row',
+  tocFull.some(entry => entry.anchor === 'addr-thm-exr-3.1'))
+ok('figure and table cards are not 条目',
   !tocFull.some(entry => entry.anchor === 'addr-fig-p2-1' || entry.anchor === 'addr-tbl-p6-1'))
-ok('proof and step cards are not TOC entries',
+ok('proof and step cards are not 条目',
   !tocFull.some(entry => entry.anchor.includes('proof-') || entry.anchor.includes('step-')))
+ok('an invisible anchor is never an index entry',
+  skipped.markdown.includes('> [!锚] §1 单节 · 第 1 页')
+  && skipped.toc.some(entry => entry.anchor === 'addr-thm-thm-1.1')
+  && !skipped.toc.some(entry => entry.anchor === 'addr-s-1'), skipped.toc)
 ok('every TOC entry has a level, a label and an anchor',
   tocFull.every(entry => (entry.level === 1 || entry.level === 2) && entry.label !== '' && entry.anchor !== ''))
 same('the polished TOC follows the polished sections', documentPolished.toc, tocFull)
@@ -536,14 +674,20 @@ same('a sectionless projection has no TOC',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-card', { fields: { condition: '无节条件' } })])],
   }, { ...SOURCE, sections: [] }, 'full').toc, [])
-same('a derivation-only theorem card adds no reference entry',
+same('a derivation-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-derivation', { text: '只有推导' })])],
-  }, SOURCE, 'full').toc, [{ level: 1, label: '§2 极限', anchor: '2-极限' }])
-same('a gap-only theorem card adds no reference entry',
+  }, SOURCE, 'full').toc, [
+    { level: 1, label: '§2 极限', anchor: '2-极限' },
+    { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+  ])
+same('a gap-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '只有缺口' })])],
-  }, SOURCE, 'full').toc, [{ level: 1, label: '§2 极限', anchor: '2-极限' }])
+  }, SOURCE, 'full').toc, [
+    { level: 1, label: '§2 极限', anchor: '2-极限' },
+    { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
+  ])
 
 const slugSource = {
   sections: [

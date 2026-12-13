@@ -57,6 +57,7 @@ import {
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
+  cardWriteBlockOf,
   extractCard,
   fetchAnswerCard,
   fetchNotebook,
@@ -377,15 +378,15 @@ import {
      * The request kind one act asks for, and the 拆解 mode it names.
      *
      * The renderer writes the mode into the action itself, so the three 拆解
-     * buttons and the one check button each say what they want. Two cached-page
-     * values name no mode: `scaffold` (the previous single button) and
-     * `simple-exercise` (the first button of all) both read as `auto`, and the
-     * latter still reads its kind off the address through the same prefix rule
-     * the renderer uses — an old exercise section is still broken down, an old
-     * note card is still checked.
+     * buttons, the check button and the 按例子证明 button each say what they
+     * want. Two cached-page values name no mode: `scaffold` (the previous single
+     * button) and `simple-exercise` (the first button of all) both read as
+     * `auto`, and the latter still reads its kind off the address through the
+     * same prefix rule the renderer uses — an old exercise section is still
+     * broken down, an old note card is still checked.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`, `mode` is `same`/`steps`/`auto` (both '' when the act asks for neither).
+     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`walk`, `mode` is `same`/`steps`/`auto` (both '' when the act asks for neither).
      */
     function htmlActKindOf(action, address) {
       const mode = typeof action === 'string'
@@ -394,6 +395,7 @@ import {
         : ''
       if (mode !== '') return { kind: 'scaffold', mode }
       if (action === 'check') return { kind: 'check', mode: '' }
+      if (action === 'walk') return { kind: 'walk', mode: '' }
       if (action !== HTML_ACT_LEGACY_ACTION) return { kind: '', mode: '' }
       return address.startsWith(EXERCISE_ADDRESS_PREFIX)
         ? { kind: 'scaffold', mode: 'auto' }
@@ -401,17 +403,35 @@ import {
     }
 
     /**
-     * The request one page act injects into the 习题 conversation.
+     * The chat slot one page act answers in.
+     *
+     * A 按例子证明 (`walk`) act is an explanation request and lands in 答疑;
+     * every other act — the three 拆解 modes, the legacy values and the 检验
+     * check — is an exercise task and lands in 习题. The slot follows the act's
+     * kind, never the button's position, and this is the one place the two
+     * slots are named for a page act.
+     * @param {*} action - the act's action.
+     * @param {string} address - the act's normalised P4 address.
+     * @returns {string} `qa` or `exercise`.
+     */
+    function htmlActSlotOf(action, address) {
+      return chatSlotOf(htmlActKindOf(action, address).kind === 'walk' ? 'qa' : 'exercise')
+    }
+
+    /**
+     * The request one page act injects into its own slot's conversation (`walk`
+     * into 答疑, every other act into 习题; see {@link htmlActSlotOf}).
      *
      * The address is normalised through the reader's own parser (`#addr-…` and
      * a bare id name the same entry) and re-checked against the bridge's P4
      * rule. A text longer than the bridge's ceiling is cut, never refused: the
      * page already sent it, and the model only needs the readable stem.
      *
-     * The kind decides the hidden marker and the requirement line, so the two
+     * The kind decides the hidden marker and the requirement line, so the
      * families never share one instruction: an exercise section is broken into
      * simpler propositions that follow the same solution logic, a
-     * theorem/definition card is checked with true-false or choice questions.
+     * theorem/definition card is checked with true-false or choice questions,
+     * and 按例子证明 walks the proof through one concrete example.
      * The three 拆解 modes share the ladder rules and differ in two places: the
      * one sentence that says how to take the problem apart, and the first line
      * the answer must write so the reader sees which break-down was used.
@@ -431,6 +451,11 @@ import {
       if (act.kind === 'scaffold') {
         return `${HTML_ACT_MARK}【来自笔记 · 拆解】\n地址：${address}\n拆法：${HTML_ACT_MODE_NAME[act.mode]}\n原题：${text}\n`
           + `需求：${HTML_ACT_MODE_ASK[act.mode]}${HTML_ACT_SCAFFOLD_LADDER}${HTML_ACT_MODE_DECLARE[act.mode]}`
+      }
+      if (act.kind === 'walk') {
+        return `${HTML_ACT_MARK}【来自笔记 · 按例子证明】\n地址：${address}\n定理/定义：${text}\n`
+          + '需求：先挑一个最小、能算或能验证的具体例子（数值、低维、有限群等），在该例子上把证明的关键步骤走一遍；2–4 段，结尾用一句「回到一般情形」收口。'
+          + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON），blocks 里放一个 guide-derivation 块（text 是这段讲解），address 用上面的地址。'
       }
       return `${HTML_ACT_MARK}【来自笔记 · 检验】\n地址：${address}\n定理/定义：${text}\n`
         + '需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。'
@@ -504,7 +529,7 @@ import {
      * @param {string} bookId - the chapter's book.
      * @param {string} code - the chapter code.
      * @param {string} address - the card's P4 address.
-     * @param {*} block - the qa block the answer carried.
+     * @param {*} block - the qa or guide-derivation block the answer carried.
      * @returns {string} the signature.
      */
     function cardWriteSignature(bookId, code, address, block) {
@@ -1557,10 +1582,11 @@ import {
      * guessing, and an answer with neither source shows nothing. A fence answer
      * stays the zero-token path (the Host validates it locally); the turn
      * address makes 「生成卡片」 the Host's one short model call. 「加载卡片」
-     * inserts the generated card's qa block through the same `add-block` route
-     * the income row uses, and only when the chapter notebook already contains
-     * that address. It never creates a notebook and never starts the paid
-     * absorb task.
+     * inserts the generated card's writable block (a `qa` or a
+     * `guide-derivation` block) through the same `add-block` route the income
+     * row uses, and only when the chapter notebook already contains that
+     * address. It never creates a notebook and never starts the paid absorb
+     * task.
      * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook.
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
@@ -1608,15 +1634,15 @@ import {
         if (typeof props.onRefresh === 'function') props.onRefresh(payload)
       }
 
-      /** Insert the generated card's qa block into the notebook that already has the address. */
+      /** Insert the generated card's writable block into the notebook that already has the address. */
       const load = async () => {
-        const qa = qaCardOf(card)
-        if (busy.current || qa === null || address === '' || bookId === '' || code === '' || notebookHasAddress !== true) return
+        const writeBlock = cardWriteBlockOf(card)
+        if (busy.current || writeBlock === null || address === '' || bookId === '' || code === '' || notebookHasAddress !== true) return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'load'))
         try {
-          const stored = await addNotebookBlock(bookId, code, address, qa.block)
+          const stored = await addNotebookBlock(bookId, code, address, writeBlock.block)
           markAnswerCardLoaded(memoryKey)
           if (!alive.current) return
           setLoaded(true)
@@ -2029,10 +2055,10 @@ import {
       // A 答疑 draft moved to 习题: sent once that slot's own conversation is
       // retained (never guessed with a timer), dropped by any other slot move.
       const pendingSendRef = useRef(null)
-      // A 拆解/检验 act from a note/exercise page. It waits here until the 习题
-      // slot owns a retained conversation (the same rule as the hand-off
-      // above), then one controlled send uses it and clears it. A fresh click
-      // replaces an older waiting request: one act is one turn.
+      // A 拆解/检验/按例子证明 act from a note/exercise page. It waits here until
+      // the act's own slot owns a retained conversation (the same rule as the
+      // hand-off above), then one controlled send uses it and clears it. A fresh
+      // click replaces an older waiting request: one act is one turn.
       const pendingExerciseRequest = useRef(null)
       // B7: the act this mount has already handed to that entry, with the
       // chapter it belongs to. The queue outlives the mount, so the pane must
@@ -2226,9 +2252,10 @@ import {
       // N6b-3 follow-up: the notebook write an injected turn owes. Once that
       // turn has settled (no run, no send, no streaming row) and its answer is
       // a new message, the `pdfdesk-card` fence is parsed and written into the
-      // chapter's notebook through the existing add-block path. Only a card at
-      // the act's own address is taken; the same chapter + address + block is
-      // written once per mount; a failure is logged, never shown in the chat.
+      // chapter's notebook through the existing add-block path. Only a writable
+      // block (a `qa` or a `guide-derivation`) at the act's own address is
+      // taken; the same chapter + address + block is written once per mount; a
+      // failure is logged, never shown in the chat.
       useEffect(() => {
         const target = autoCard.current
         if (target === null) return
@@ -2240,11 +2267,13 @@ import {
         // One turn owes one write: consume the target even when the answer has
         // no usable card, so a later unrelated answer cannot inherit it.
         autoCard.current = null
-        // B5: this answer belongs to an addressed 拆解/检验 turn, so it knows an
-        // address even without a fence. Remember it for this message, or the
-        // row could never offer the Host's short fallback; the fence, when the
-        // answer has one, still wins inside the row.
-        if (target.address !== '') {
+        // B5: a 拆解/检验 answer belongs to an addressed exercise turn, so it
+        // knows an address even without a fence. Remember it for this message,
+        // or the row could never offer the Host's short fallback; the fence,
+        // when the answer has one, still wins inside the row. A walk answer is
+        // the exception: its guide-derivation block is already written back, and
+        // a second 「加载卡片」 row would append it again.
+        if (target.address !== '' && chatSlotOf(target.slot) === chatSlotOf('exercise')) {
           const turnKey = turnAddressKey(chatKey, chatSlotOf('exercise'), lastAnswerKey)
           setTurnAddresses(previous => {
             if (previous.has(turnKey)) return previous
@@ -2254,21 +2283,21 @@ import {
           })
         }
         const parsed = extractCard(message.text)
-        const qa = qaCardOf(parsed === null ? null : parsed.card)
-        const address = qa === null ? '' : addressIdOf(qa.address)
+        const writeBlock = cardWriteBlockOf(parsed === null ? null : parsed.card)
+        const address = writeBlock === null ? '' : addressIdOf(writeBlock.address)
         const warn = text => {
           if (typeof console !== 'undefined' && typeof console.warn === 'function') {
             console.warn(`[pdfdesk:html-action] ${text}`)
           }
         }
-        if (qa === null || address !== target.address) {
+        if (writeBlock === null || address !== target.address) {
           warn(`the answer carried no card for ${target.address}`)
           return
         }
-        const signature = cardWriteSignature(target.bookId, target.code, address, qa.block)
+        const signature = cardWriteSignature(target.bookId, target.code, address, writeBlock.block)
         if (writtenCards.current.has(signature)) return
         writtenCards.current.add(signature)
-        void addNotebookBlock(target.bookId, target.code, address, qa.block).then(stored => {
+        void addNotebookBlock(target.bookId, target.code, address, writeBlock.block).then(stored => {
           if (mounted.current) refreshNotebook(stored)
         }).catch(reason => {
           writtenCards.current.delete(signature)
@@ -2387,14 +2416,17 @@ import {
         const pending = pendingSendRef.current
         if (pending !== null && pending.slot !== activeSlot) pendingSendRef.current = null
       }, [activeSlot])
-      // A 拆解/检验 request belongs to the 习题 slot of one chapter too: another
-      // slot spends it (the click can land while the user is reading 答疑).
+      // A 拆解/检验/按例子证明 request belongs to the act's own slot of one
+      // chapter too: another slot spends it (the click can land while the user
+      // is reading the other slot).
       useEffect(() => {
-        if (activeSlot === chatSlotOf('exercise')) return
+        const pending = pendingExerciseRequest.current
+        if (pending === null) return
+        if (chatSlotOf(pending.slot) === activeSlot) return
         pendingExerciseRequest.current = null
         // B7: the queue entry behind that request is spent with it. Moving the
-        // pane off 习题 is the user dropping the click; the act must not fire
-        // later into whatever slot is back when the gate finally opens.
+        // pane off the act's slot is the user dropping the click; the act must
+        // not fire later into whatever slot is back when the gate finally opens.
         const waiting = armedAct.current
         armedAct.current = null
         if (waiting !== null) dropChatAct(waiting.bookId, waiting.code, waiting.id)
@@ -2640,15 +2672,21 @@ import {
         setSessionPanelOpen(false)
       }
 
-      // The one entry into the 习题 slot for both explicit doors: the 答疑
-      // guard's 切到习题会话并解答 (its draft moves with it) and a note/exercise
-      // page's 拆解/检验 act (it queues a controlled send). Writing the slot here
-      // once keeps the invariant the chapter tests pin: no effect or chapter
-      // switch may move the user's slot behind their back.
+      // The one entry into an act turn for both explicit doors: the 答疑 guard's
+      // 切到习题会话并解答 (its draft moves with it, always into 习题) and a
+      // note/exercise page's act (it queues a controlled send into the act's own
+      // slot: 按例子证明 asks in 答疑, every other act stays in 习题). Writing the
+      // slot here once keeps the invariant the chapter tests pin: no effect or
+      // chapter switch may move the user's slot behind their back.
       const beginExerciseTurn = (text, options) => {
         if (text === '') return
         const opts = options !== null && typeof options === 'object' ? options : {}
         const exerciseSlot = chatSlotOf('exercise')
+        // A page act carries the slot it answers in; the guard hand-off always
+        // moves to 习题 (an absent or unknown slot keeps that old default).
+        const actSlot = opts.guard === true
+          ? exerciseSlot
+          : chatSlotOf(typeof opts.slot === 'string' && opts.slot !== '' ? opts.slot : 'exercise')
         if (opts.guard === true) {
           setGuardText('')
           pendingSendRef.current = { key: chatKey, slot: exerciseSlot, text }
@@ -2656,6 +2694,7 @@ import {
         } else {
           pendingExerciseRequest.current = {
             key: chatKey,
+            slot: actSlot,
             address: typeof opts.address === 'string' ? opts.address : '',
             text,
             // B7: the queued act this request came from. The send spends
@@ -2665,7 +2704,7 @@ import {
           }
           setHtmlActionRevision(value => value + 1)
         }
-        setSlot(exerciseSlot)
+        setSlot(actSlot)
       }
 
       // boss 2026-12-12 22:1x: 切到习题会话并解答 moves the guarded draft into
@@ -2675,10 +2714,10 @@ import {
       // the pending text waits in its draft until then.
       const moveGuardToExercise = () => beginExerciseTurn(guardText, { guard: true })
 
-      // N6b-3 follow-up: 拆解/检验 from a note/exercise page. Only an act from the
-      // chapter this conversation is on is taken, because an address is
-      // chapter-local and a cross-chapter one would write into the wrong
-      // notebook (warn, no UI).
+      // N6b-3 follow-up: 拆解/检验/按例子证明 from a note/exercise page. Only an
+      // act from the chapter this conversation is on is taken, because an
+      // address is chapter-local and a cross-chapter one would write into the
+      // wrong notebook (warn, no UI).
       //
       // B7 (boss 2026-12-13): the page layer parks the act in this chapter's
       // queue *before* it announces it, so the announcement is only a wake-up
@@ -2707,7 +2746,7 @@ import {
       // B7: the queue is read here, not in the announcement above, so an act
       // parked before this pane existed is still delivered — after a chat is
       // opened for it, after the tab it belongs to is lit again, or after a
-      // remount. It waits in the queue while the pane cannot send: the 习题
+      // remount. It waits in the queue while the pane cannot send: the act's own
       // slot moves first (the click's only slot write), then the chapter's
       // prefix gate and that slot's own conversation decide when the request
       // becomes sendable, and every one of those states re-runs this effect.
@@ -2721,8 +2760,8 @@ import {
         }
         // The workspace gate (C2b) holds this chapter's automatic create back.
         // The prefix card and the empty-slot bubble already say what is missing;
-        // only a chosen workspace stands between 习题 and its first session, so
-        // that one case repeats the page's existing sentence.
+        // only a chosen workspace stands between the act's slot and its first
+        // session, so that one case repeats the page's existing sentence.
         const needsWorkspace = workspaceReady !== true && prefixAction === 'session'
         setActNotice(needsWorkspace ? format('workspaceRequired') : '')
         if (armedAct.current !== null && armedAct.current.id === act.id) return
@@ -2733,8 +2772,9 @@ import {
           takeChatAct(act.bookId, act.code)
           return
         }
+        const address = addressIdOf(act.address)
         armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
-        beginExerciseTurn(text, { address: addressIdOf(act.address), act: armedAct.current })
+        beginExerciseTurn(text, { address, act: armedAct.current, slot: htmlActSlotOf(act.action, address) })
       }, [chatChapter.bookId, chatChapter.code, htmlActionRevision, workspaceReady, prefixAction])
 
       /**
@@ -2971,16 +3011,16 @@ import {
         void sendDraft({ bypass: true, text: pending.text })
       }, [chatKey, activeSlot, effectiveId, face, sending])
 
-      // N6b-3 follow-up: the queued 拆解/检验 request fires here, once the 习题
-      // slot owns a retained conversation and the prefix gate is open. The
-      // request is consumed before the send, and the exact prompt text is
-      // recorded first so the runtime's own `user/message` can be hidden by
+      // N6b-3 follow-up: the queued 拆解/检验/按例子证明 request fires here, once
+      // the act's own slot owns a retained conversation and the prefix gate is
+      // open. The request is consumed before the send, and the exact prompt text
+      // is recorded first so the runtime's own `user/message` can be hidden by
       // text. A refused prompt clears both records: nothing may hide a later
       // real message, and no failed turn may write a card.
       useEffect(() => {
         const pending = pendingExerciseRequest.current
         if (pending === null) return
-        if (pending.key !== chatKey || activeSlot !== chatSlotOf('exercise')) return
+        if (pending.key !== chatKey || activeSlot !== chatSlotOf(pending.slot)) return
         if (effectiveId === '' || faceRef.current === null || face === null) return
         if (sendingRef.current === true || prefixLocked) return
         pendingExerciseRequest.current = null
@@ -2991,6 +3031,7 @@ import {
         const baselineKey = lastAnswerKey
         autoCard.current = {
           address: pending.address,
+          slot: pending.slot,
           bookId: chatChapter.bookId,
           code: chatChapter.code,
           baselineKey,
@@ -3594,6 +3635,7 @@ export {
   emptyChatView,
   chatMessages,
   htmlActRequest,
+  htmlActSlotOf,
   htmlActionInChapter,
   hideInjectedUserMessage,
   cardWriteSignature,

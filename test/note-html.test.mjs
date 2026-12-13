@@ -22,6 +22,7 @@ import { join } from 'node:path'
 
 import { resolveChapter } from '../src/host/artifacts.js'
 import { buildSourceRecord } from '../src/host/chapter-source.js'
+import { buildNoteIndex } from '../src/host/note-cards.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { notebookFile, writeNotebook } from '../src/host/stores/notebook.js'
 import { sourceFile, writeSource } from '../src/host/stores/source.js'
@@ -256,22 +257,40 @@ async function noteHtml(harness, input = {}) {
     full.text.split(`id="addr-${theoremA}"`).length - 1 === 1)
   ok('every rendered block of the same card carries the address attribute',
     (full.text.match(new RegExp(`class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address="${theoremA}"`, 'gu')) ?? []).length === 2)
-  // The addressed theorem card also carries the one action button, and that
-  // button repeats the card address by design (the page contract reads it there).
-  ok('an addressed theorem card carries the 检验 button for its address',
-    full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="check"'
-      + ` data-pdfdesk-address="${theoremA}" title="检验理解" aria-label="检验理解">`),
+  // A 条目's skeleton row also carries its two actions, and each button repeats
+  // the entry's address by design (the page contract reads it there).
+  ok('an addressed theorem entry row carries 按例子的证明 + 生成习题',
+    full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="walk"'
+      + ` data-pdfdesk-address="${theoremA}" title="按例子的证明" aria-label="按例子的证明">按例子的证明</button>`)
+    && full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="check"'
+      + ` data-pdfdesk-address="${theoremA}" title="生成习题" aria-label="生成习题">生成习题</button>`),
     full.text?.slice(0, 600))
+  ok('the skeleton row prints the statement excerpt the source already owned',
+    (() => {
+      const statement = String(storedSource.theorems[0]?.statement ?? '').trim()
+      const head = [...statement].slice(0, 12).join('')
+      return head !== '' && full.text.includes(head)
+    })(), storedSource.theorems[0]?.statement?.slice(0, 60))
+  ok('the page opens with the main-line index, shown',
+    full.text.indexOf('<details class="pdfdesk-toc" open>') > 0, full.text.indexOf('<details class="pdfdesk-toc"'))
   ok('no page id repeats',
     (() => {
       const ids = [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1])
       return ids.length > 0 && new Set(ids).size === ids.length
     })(), [...full.text.matchAll(/ id="([^"]+)"/gu)].map(match => match[1]))
-  ok('only rendered cards carry a data address',
-    [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)]
-      .every(match => [theoremA, sectionA, sectionB, exerciseA].includes(match[1])))
-  // Four card addresses plus the theorem card's action button.
-  ok('a pruned card still has its data address', full.text.split('data-pdfdesk-address=').length - 1 === 6)
+  // Every address the page names is a source address: a rendered card, or an
+  // address that has no content yet and is only an invisible anchor.
+  const sourceIds = new Set(buildNoteIndex(storedSource).byAddress.keys())
+  ok('only source addresses reach a data attribute',
+    [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)].every(match => sourceIds.has(match[1])),
+    [...full.text.matchAll(/data-pdfdesk-address="([^"]+)"/gu)].map(match => match[1]))
+  // Five rendered callouts (two at the theorem, one per pruned card and one at
+  // the exercise) plus the one address of this chapter that still has no note,
+  // then the two entry rows' pairs of buttons.
+  const dataAddresses = (full.text.match(/class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address=/gu) ?? []).length
+  const actButtons = (full.text.match(/class="pdfdesk-act"[^>]*data-pdfdesk-address=/gu) ?? []).length
+  ok('a pruned card still has its data address', dataAddresses === 6, { dataAddresses, actButtons })
+  ok('each of the two 条目 rows carries its two actions', actButtons === 4, actButtons)
   ok('a same-document link to a rendered card stays a link',
     full.text.includes(`<a href="#addr-${sectionB}">看卡</a>`))
   ok('a same-document link with no target degrades to text',

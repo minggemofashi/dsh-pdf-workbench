@@ -45,16 +45,17 @@
      *
      * `scaffold-same` / `scaffold-steps` / `scaffold-auto` are the three ways an
      * asked-for break-down of an addressed exercise section can run (same
-     * solution logic / step by step / let the model pick), and `check` is a
-     * theorem/definition card (a true/false or choice question); the renderer
-     * decides which family by the address alone. Two older values stay accepted
-     * because a cached page may still send them: `scaffold` is the one value the
-     * previous single 拆解 button shipped, and `simple-exercise` is the first
-     * value of all. Neither names a mode, so the chat reads that act's kind off
-     * its address and takes the mode as `auto`.
+     * solution logic / step by step / let the model pick), `check` is a
+     * theorem/definition card (a true/false or choice question) and `walk` is
+     * the note skeleton's 按例子证明 button (walk the proof through one concrete
+     * example); the renderer decides which family by the address alone. Two
+     * older values stay accepted because a cached page may still send them:
+     * `scaffold` is the one value the previous single 拆解 button shipped, and
+     * `simple-exercise` is the first value of all. Neither names a mode, so the
+     * chat reads that act's kind off its address and takes the mode as `auto`.
      */
     const BRIDGE_ACT_ACTIONS = Object.freeze([
-      'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'simple-exercise',
+      'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
     ])
 
     /** The action whitelist as a set, so one lookup cannot forget `hasOwn`. */

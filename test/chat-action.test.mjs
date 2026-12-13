@@ -1,5 +1,5 @@
 /**
- * N6b-3 follow-up: the chat side of the 给简单题 act (client half).
+ * N6b-3 follow-up: the chat side of the page act (client half).
  *
  *   node test/chat-action.test.mjs
  *
@@ -8,11 +8,13 @@
  * user message, and writes the answer's card into the notebook. This file pins
  * the parts that can be decided without a browser:
  *
- *   1. the exact injected request text and its P4 address gate;
+ *   1. the exact injected request text and its P4 address gate (the three 拆解
+ *      modes, the 检验 check and the 按例子证明 walk);
  *   2. the chapter gate (an act from another chapter is ignored with a warn);
  *   3. the hidden-message reducer: exact text, one message, and never twice —
  *      a later real message with the same text keeps its own key and stays;
- *   4. the notebook write signature that de-duplicates one card;
+ *   4. the notebook write signature that de-duplicates one card, and the slot
+ *      each act answers in (walk → 答疑, everything else → 习题);
  *   5. the pane's wiring: the event listener, the queue, the failure clears and
  *      the automatic `addNotebookBlock` call.
  *
@@ -25,6 +27,7 @@ import {
   cardWriteSignature,
   hideInjectedUserMessage,
   htmlActRequest,
+  htmlActSlotOf,
   htmlActionInChapter,
 } from '../src/client/features/chat/pane.js'
 import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX } from '../src/client/features/workspace/address-bridge.js'
@@ -67,6 +70,10 @@ const modeRequest = mode => `【来自笔记 · 拆解】\n地址：thm-exr-2\n�
   + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}`
 const scaffoldExpected = modeRequest('auto')
 const checkExpected = `【来自笔记 · 检验】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。`
+const walkAct = { action: 'walk', address: 'thm-thm-1.2', text: '设 f 在 [a,b] 上连续，则 f 有界。' }
+const walkExpected = `【来自笔记 · 按例子证明】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n`
+  + '需求：先挑一个最小、能算或能验证的具体例子（数值、低维、有限群等），在该例子上把证明的关键步骤走一遍；2–4 段，结尾用一句「回到一般情形」收口。'
+  + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON），blocks 里放一个 guide-derivation 块（text 是这段讲解），address 用上面的地址。'
 ok('the auto 拆解 request is the frozen template behind the marker',
   htmlActRequest(problem) === `\u2063${scaffoldExpected}`
   && htmlActRequest(problem).startsWith('\u2063'), htmlActRequest(problem))
@@ -76,14 +83,30 @@ ok('each 拆解 mode is the same template with its own sentence and declaration 
   ['same', 'steps', 'auto'].map(mode => htmlActRequest({ ...problem, action: `scaffold-${mode}` })))
 ok('the note-card request is the other four-line template behind the marker',
   htmlActRequest(detail) === `\u2063${checkExpected}`, htmlActRequest(detail))
-ok('the three modes and the check never share one request',
+ok('the walk request asks for one concrete example, the way back and the fence',
+  htmlActRequest(walkAct) === `\u2063${walkExpected}`, htmlActRequest(walkAct))
+ok('the walk request names the concrete example, the general-case close and the fence',
+  htmlActRequest(walkAct).includes('具体例子')
+  && htmlActRequest(walkAct).includes('数值、低维、有限群')
+  && htmlActRequest(walkAct).includes('「回到一般情形」')
+  && htmlActRequest(walkAct).includes('pdfdesk-card 围栏')
+  && htmlActRequest(walkAct).includes('guide-derivation')
+  && htmlActRequest(walkAct).includes('address 用上面的地址'), htmlActRequest(walkAct))
+ok('the three modes, the check and the walk never share one request',
   htmlActRequest(problem) !== htmlActRequest(detail)
+  && htmlActRequest(problem) !== htmlActRequest(walkAct)
+  && htmlActRequest(detail) !== htmlActRequest(walkAct)
   && htmlActRequest({ ...problem, action: 'scaffold-same' })
     !== htmlActRequest({ ...problem, action: 'scaffold-steps' })
   && !htmlActRequest(problem).includes('判断或选择题')
-  && !htmlActRequest(detail).includes('同一解题逻辑'))
-ok('the three modes and the check are on the bridge whitelist',
-  ['scaffold-same', 'scaffold-steps', 'scaffold-auto', 'check']
+  && !htmlActRequest(problem).includes('具体例子')
+  && !htmlActRequest(detail).includes('同一解题逻辑')
+  && !htmlActRequest(detail).includes('具体例子')
+  && !htmlActRequest(walkAct).includes('判断或选择题')
+  && !htmlActRequest(walkAct).includes('同一解题逻辑')
+  && !htmlActRequest(walkAct).includes('拆法：'))
+ok('the three modes, the check and the walk are on the bridge whitelist',
+  ['scaffold-same', 'scaffold-steps', 'scaffold-auto', 'check', 'walk']
     .every(action => BRIDGE_ACT_ACTIONS.includes(action)), BRIDGE_ACT_ACTIONS)
 ok('the address is normalised through the reader parser',
   htmlActRequest({ ...detail, address: '#addr-thm-thm-1.2' }).includes('\n地址：thm-thm-1.2\n'))
@@ -101,6 +124,16 @@ ok('an over-long stem is cut to the bridge ceiling',
     const text = htmlActRequest({ ...problem, text: 'x'.repeat(5000) })
     return text.includes('原题：' + 'x'.repeat(BRIDGE_ACT_TEXT_MAX) + '\n需求：')
   })())
+
+/* --------------------------------------------------------------- slot -- */
+ok('a 按例子证明 act lands in 答疑, every other act stays in 习题',
+  htmlActSlotOf('walk', 'thm-thm-1.2') === 'qa'
+  && htmlActSlotOf('check', 'thm-thm-1.2') === 'exercise'
+  && htmlActSlotOf('scaffold-auto', 'thm-exr-2') === 'exercise'
+  && htmlActSlotOf('scaffold', 'thm-exr-2') === 'exercise'
+  && htmlActSlotOf('simple-exercise', 'thm-exr-2') === 'exercise'
+  && htmlActSlotOf('simple-exercise', 'thm-thm-1.2') === 'exercise'
+  && htmlActSlotOf('other', 'thm-thm-1.2') === 'exercise')
 
 /* ---------------------------------------------------------- chapter gate -- */
 const chapter = { bookId: 'book', code: 'c04' }
@@ -175,6 +208,12 @@ ok('a changed block, address or chapter is a new signature',
   cardWriteSignature('book', 'c04', 'thm-1.2', block) !== cardWriteSignature('book', 'c04', 'thm-1.2', { ...block, id: 'b2' })
   && cardWriteSignature('book', 'c04', 'thm-1.2', block) !== cardWriteSignature('book', 'c04', 'thm-1.3', block)
   && cardWriteSignature('book', 'c04', 'thm-1.2', block) !== cardWriteSignature('book', 'c05', 'thm-1.2', block))
+const derivation = { type: 'guide-derivation', text: '取 A={1} 把关键步骤走一遍。' }
+ok('a guide-derivation block is signed the same chapter|address|JSON way',
+  cardWriteSignature('book', 'c04', 'thm-1.2', derivation)
+    === cardWriteSignature('book', 'c04', 'thm-1.2', { ...derivation })
+  && cardWriteSignature('book', 'c04', 'thm-1.2', derivation)
+    !== cardWriteSignature('book', 'c04', 'thm-1.2', block))
 
 /* -------------------------------------------------------------- wiring -- */
 ok('the pane listens for the page event the page layer dispatches',
@@ -185,10 +224,21 @@ ok('the pane listens for the page event the page layer dispatches',
 ok('the cross-chapter act is warned about and not handled',
   /console\.warn\(`\[pdfdesk:html-action\] ignored act from/u.test(paneText)
   && paneText.indexOf('htmlActionInChapter(detail, chatChapter)') < paneText.indexOf('beginExerciseTurn(text'))
-ok('the click queues the 习题 slot through the shared slot entry',
+ok('the click queues the act\'s own slot through the shared act entry',
   /pendingExerciseRequest\.current = \{/u.test(paneText)
   && /const beginExerciseTurn = \(text, options\) => \{/u.test(paneText)
-  && /setSlot\(exerciseSlot\)/u.test(paneText))
+  && /const actSlot = opts\.guard === true/u.test(paneText)
+  && /slot: actSlot,/u.test(paneText)
+  && /setSlot\(actSlot\)/u.test(paneText))
+ok('the walk slot is decided by the act kind at the one queue entry, not by the guard hand-off',
+  /beginExerciseTurn\(text, \{ address, act: armedAct\.current, slot: htmlActSlotOf\(act\.action, address\) \}\)/u.test(paneText)
+  && (() => {
+    const queueBlock = paneText.slice(
+      paneText.indexOf('const act = peekChatAct(chatChapter.bookId, chatChapter.code)'),
+      paneText.indexOf('const spendAct = act =>'),
+    )
+    return queueBlock.indexOf('htmlActSlotOf(') > 0 && queueBlock.indexOf('moveGuardToExercise') < 0
+  })())
 ok('the queued request sends through the one controlled entry and records the exact prompt',
   /const hiddenText = chatPromptText\(pending\.text, target\)/u.test(paneText)
   && /hiddenRequest\.current = hidden/u.test(paneText)
@@ -199,10 +249,13 @@ ok('the reducer paints through the hidden-message helper',
 ok('sendDraft reports one success signal for the controlled entry',
   /return true\s*\n\s*\} catch \(reason\) \{/u.test(paneText))
 ok('the settled turn writes the card through the existing add-block path, deduped',
-  /const qa = qaCardOf\(parsed === null \? null : parsed\.card\)/u.test(paneText)
+  /const writeBlock = cardWriteBlockOf\(parsed === null \? null : parsed\.card\)/u.test(paneText)
   && /if \(writtenCards\.current\.has\(signature\)\) return/u.test(paneText)
-  && /addNotebookBlock\(target\.bookId, target\.code, address, qa\.block\)/u.test(paneText)
+  && /addNotebookBlock\(target\.bookId, target\.code, address, writeBlock\.block\)/u.test(paneText)
   && /writtenCards\.current\.delete\(signature\)/u.test(paneText))
+ok('both writable block types reach the notebook (the load row uses the same reader)',
+  /const writeBlock = cardWriteBlockOf\(card\)/u.test(paneText)
+  && /const writeBlock = cardWriteBlockOf\(parsed === null \? null : parsed\.card\)/u.test(paneText))
 ok('the automatic write only takes the act address and only a settled turn',
   /address !== target\.address/u.test(paneText)
   && /if \(running === true \|\| sending === true \|\| view\.streaming === true\) return/u.test(paneText)

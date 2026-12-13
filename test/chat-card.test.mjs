@@ -7,7 +7,7 @@
  * Plain Node + one SSR render. Groups:
  *   1. `extractCard` / `stripCardFence`: a legal fence, no fence, broken JSON,
  *      several fences, a streaming half-written fence;
- *   2. `qaCardOf`, the token estimate and `cardHasAddress`;
+ *   2. `qaCardOf` / `cardWriteBlockOf`, the token estimate and `cardHasAddress`;
  *   3. `incomeState` / `incomePhaseAfter` / `incomeLabelKey`: the button is
  *      hidden without notes or without a card, and the click asks a paid-turn
  *      question only when the notebook has no card at the address;
@@ -42,6 +42,7 @@ import {
   cardAddressOf,
   cardHasAddress,
   cardTokenEstimate,
+  cardWriteBlockOf,
   extractCard,
   fetchAnswerCard,
   fetchNotebook,
@@ -163,6 +164,48 @@ ok('qaCardOf of a bad card is null',
   qaCardOf(null) === null && qaCardOf({ address: '', blocks: [] }) === null && qaCardOf('x') === null)
 ok('qaCardOf of a card without fields still works',
   qaCardOf({ address: 's-1.1', blocks: [{ type: 'qa' }] })?.fields !== undefined)
+
+/* ------------------------------------------------------- writable block -- */
+const writeQa = cardWriteBlockOf(CARD)
+ok('cardWriteBlockOf finds the qa block and its address',
+  writeQa !== null && writeQa.address === 's-1.1' && writeQa.block.type === 'qa', writeQa)
+ok('cardWriteBlockOf exposes the qa fields',
+  writeQa.fields.answer === '因为定义' && writeQa.fields.check === '边界', writeQa.fields)
+const DERIVATION_CARD = {
+  address: 'thm-1.2',
+  blocks: [{ type: 'guide-derivation', text: '取 A={1} 把关键步骤走一遍。' }],
+}
+const writeDerivation = cardWriteBlockOf(DERIVATION_CARD)
+ok('cardWriteBlockOf takes a guide-derivation block',
+  writeDerivation !== null && writeDerivation.address === 'thm-1.2'
+  && writeDerivation.block.type === 'guide-derivation'
+  && writeDerivation.block.text === '取 A={1} 把关键步骤走一遍。', writeDerivation)
+ok('a guide-derivation block carries no fields (the empty object)',
+  writeDerivation.fields !== undefined && JSON.stringify(writeDerivation.fields) === '{}')
+ok('the first writable block wins over a later one',
+  cardWriteBlockOf({
+    address: 's-1.1',
+    blocks: [{ type: 'guide-derivation', text: '先' }, { type: 'qa', fields: { answer: '后' } }],
+  })?.block.type === 'guide-derivation'
+  && cardWriteBlockOf({
+    address: 's-1.1',
+    blocks: [{ type: 'qa', fields: { answer: '先' } }, { type: 'guide-derivation', text: '后' }],
+  })?.block.type === 'qa')
+ok('a non-writable block before a writable one is skipped',
+  cardWriteBlockOf({
+    address: 's-1.1',
+    blocks: [{ type: 'guide-card', fields: {} }, { type: 'guide-derivation', text: '推导' }],
+  })?.block.type === 'guide-derivation')
+ok('an unknown or non-writable block type yields null',
+  cardWriteBlockOf({ address: 's-1.1', blocks: [{ type: 'exercise' }] }) === null
+  && cardWriteBlockOf({ address: 's-1.1', blocks: [{ type: 'guide-card', fields: {} }] }) === null
+  && cardWriteBlockOf({ address: 's-1.1', blocks: [{ type: 'guide-gap' }] }) === null)
+ok('a bad card yields null',
+  cardWriteBlockOf(null) === null && cardWriteBlockOf('x') === null
+  && cardWriteBlockOf({ address: '', blocks: [{ type: 'qa' }] }) === null
+  && cardWriteBlockOf({ address: 's-1.1', blocks: [] }) === null)
+ok('qaCardOf keeps its qa-only rule (a guide-derivation card is not a qa card)',
+  qaCardOf(DERIVATION_CARD) === null)
 
 /* -------------------------------------------------------------- tokens -- */
 ok('the token estimate never goes below 10', cardTokenEstimate(null, null) === 10)

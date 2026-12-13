@@ -10,6 +10,16 @@
  * their theorem; figures and tables follow by page; a card whose address is not
  * in the source falls back to `page` + `address` under `## 未归类`.
  *
+ * The page itself is a **main-line index** plus 条目, in the structure the
+ * product fixed on 2026-12-13: the index is the returned `toc` (sections and
+ * their entries, which `html-render.js` renders shown), and every 条目 opens
+ * with a **skeleton row** — its printed label plus the source statement's first
+ * sentence, cut to 80 characters with the formulas kept — followed by its
+ * blocks in one fixed order: proof walkthrough (folded), stuck point, Q&A card,
+ * exercise cards. An address of a rendered section that has no content renders
+ * no card at all: it keeps only an invisible anchor, and the index never lists
+ * it.
+ *
  * Both views are projections of the same `cards` array, never a second copy:
  * `full` keeps hidden and tombstoned cards and marks them 已剪枝, `polished`
  * drops them. No timestamp, no file, no clock and no randomness enter the
@@ -75,8 +85,60 @@ const TOC_SOURCE_KINDS = new Set(['thm', 'lem', 'cor', 'prop', 'ax', 'def', 'ex'
 /** The prefix `html-render.js` uses for a note-card address anchor. */
 const ADDRESS_ANCHOR_PREFIX = 'addr-'
 
+/**
+ * The callout type of an invisible address anchor.
+ *
+ * `html-render.js` gives this type a zero-height box that paints nothing, so a
+ * source address with no note content still owns `id="addr-<address>"` without
+ * taking any room on the page. It exists because the renderer parses with
+ * `html: false`: a literal `<a id="addr-…"></a>` written here would be printed
+ * as text, not as an anchor.
+ */
+const ANCHOR_KIND = '锚'
+
+/**
+ * The fixed order of one entry's blocks, after its skeleton row.
+ *
+ * The reader meets a proof walkthrough (`guide-derivation`, folded), then the
+ * point the reader is stuck at (`guide-gap`), then the Q&A card (`qa`), then the
+ * exercise cards (`exercise`; a card with a `link` is N3's exercise card, which
+ * this slice still renders as an ordinary exercise). A `guide-card` never
+ * reaches this order: it is the skeleton row's own body (see
+ * {@link entryCallouts}). Ties keep the stored order.
+ */
+const BLOCK_ORDER = new Map([
+  ['guide-card', 0],
+  ['guide-derivation', 1],
+  ['guide-gap', 2],
+  ['qa', 3],
+  ['exercise', 4],
+])
+
+/** The block types that render folded (`<details>` without `open`). */
+const FOLDED_TYPES = new Set(['guide-derivation'])
+
+/**
+ * Longest skeleton excerpt, in characters. A statement is shown as its first
+ * sentence, cut here; the row is an at-a-glance reminder, not a second copy of
+ * the book.
+ */
+const SKELETON_LIMIT = 80
+
 /** The document's fixed h1; it always takes this heading slug first. */
 const NOTE_TITLE = '笔记'
+
+/**
+ * Where one projection records what it rendered.
+ *
+ * `callouts` is one descriptor per rendered top-level callout, in render order
+ * (the list `html-render.js` consumes); `toc` is the main-line index candidates
+ * in document order, before their heading slugs are assigned; `rendered` is
+ * every known source address that produced at least one callout, which is what
+ * leaves the rest of a section's addresses to the invisible anchors.
+ * @typedef {{ callouts: Array<{ address: string, anchorId: boolean }>,
+ *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }>,
+ *   rendered: Set<string> }} ProjectionOutput
+ */
 
 /**
  * Whether a value is a plain object.
@@ -272,7 +334,9 @@ export function noteDocumentLang(source) {
 function localizedTitleOf(entry, lang) {
   const title = textOf(isRecord(entry) ? entry.title : '')
   if (lang !== 'en' || title === '') return title
-  const record = isRecord(entry) && isRecord(entry.record) ? entry.record : {}
+  const record = /** @type {Record<string, unknown>} */ (
+    isRecord(entry) && isRecord(entry.record) ? entry.record : {}
+  )
   const kind = trimOf(record.kind)
   const zh = THEOREM_LABEL_ZH.get(kind)
   const en = THEOREM_LABEL_EN.get(kind)
@@ -535,6 +599,116 @@ function quoteLine(line) {
 }
 
 /**
+ * The stored type of one block, or '' for anything but a block-shaped object.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the type.
+ */
+function blockTypeOf(block) {
+  if (!isRecord(block)) return ''
+  return textOf(/** @type {Record<string, unknown>} */ (block).type)
+}
+
+/**
+ * One card's blocks in the entry's fixed element order.
+ *
+ * The stored order is not the reading order: a proof walkthrough belongs before
+ * the Q&A card and both belong before an exercise card. Ties (two `guide-gap`
+ * blocks, several exercise cards) keep the order the notebook stored them in.
+ * @param {unknown} card - a notebook card.
+ * @returns {object[]} the blocks.
+ */
+function orderedBlocks(card) {
+  const record = /** @type {{ blocks?: unknown }} */ (isRecord(card) ? card : {})
+  const blocks = Array.isArray(record.blocks) ? record.blocks : []
+  return blocks
+    .map((block, index) => ({ block, index }))
+    .sort((left, right) => {
+      const leftRank = BLOCK_ORDER.get(blockTypeOf(left.block)) ?? 9
+      const rightRank = BLOCK_ORDER.get(blockTypeOf(right.block)) ?? 9
+      return leftRank === rightRank ? left.index - right.index : leftRank - rightRank
+    })
+    .map(item => item.block)
+}
+
+/**
+ * The length of the longest prefix of `chars` that stays outside a math span.
+ *
+ * A cut inside `$…$` would leave an unterminated formula in the excerpt, so the
+ * prefix ends at the opening delimiter instead. Escaped `\$` is literal, and a
+ * `$$…$$` span is skipped as one. An unclosed span is ignored: the text after it
+ * is prose as far as this helper is concerned.
+ * @param {string[]} chars - the text, one code point per cell.
+ * @param {number} limit - characters allowed.
+ * @returns {number} the cut position, never more than `limit`.
+ */
+function cutOutsideMath(chars, limit) {
+  let index = 0
+  while (index < chars.length) {
+    if (chars[index] === '$' && chars[index - 1] !== '\\') {
+      const display = chars[index + 1] === '$'
+      const open = display ? 2 : 1
+      let cursor = index + open
+      while (cursor < chars.length) {
+        if (chars[cursor] === '$' && chars[cursor - 1] !== '\\') {
+          if (!display || chars[cursor + 1] === '$') break
+        }
+        cursor += 1
+      }
+      const end = cursor < chars.length ? cursor + open : -1
+      if (end !== -1) {
+        if (index < limit && limit < end) return index
+        index = end
+        continue
+      }
+    }
+    index += 1
+  }
+  return limit
+}
+
+/** A sentence terminator: CJK punctuation, or a full stop before a space or the end. */
+const SENTENCE_END = /[。；！？!?;]|\.(?=\s|$)/u
+
+/**
+ * The one-line excerpt a skeleton row prints for a source statement.
+ *
+ * The rule is the boss's: the statement's **first sentence**, line breaks
+ * collapsed to spaces, formulas kept as written (`$…$`), and the result cut to
+ * {@link SKELETON_LIMIT} characters with `…` when it is longer. The cut never
+ * lands inside a formula, so the excerpt always renders as balanced math.
+ * @param {unknown} statement - the source record's `statement`.
+ * @returns {string} the excerpt; '' when there is nothing to print.
+ */
+function skeletonLineOf(statement) {
+  const flat = textOf(statement).replace(/\s+/gu, ' ').trim()
+  if (flat === '') return ''
+  const end = SENTENCE_END.exec(flat)
+  const sentence = end === null ? flat : flat.slice(0, end.index + end[0].length)
+  const chars = [...sentence]
+  if (chars.length <= SKELETON_LIMIT) return sentence.trim()
+  const body = chars.slice(0, cutOutsideMath(chars, SKELETON_LIMIT - 1)).join('').trim()
+  return body === '' ? '' : `${body}…`
+}
+
+/**
+ * One callout as Markdown: the tag line with its printed type, then its body.
+ * A folded type carries the `-` marker, which `html-render.js` turns into a
+ * `<details>` without `open`.
+ * @param {string} type - block type, which decides the printed type.
+ * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
+ * @param {string[]} body - body lines.
+ * @returns {string} the callout Markdown.
+ */
+function calloutMarkdown(type, context, body) {
+  const kind = calloutKindOf(type, context.kind, context.sourceKind)
+  const headline = headlineOf(context.label, context.page, context.pruned)
+  const fold = FOLDED_TYPES.has(type) ? '-' : ''
+  const lines = [`> [!${kind}]${fold} ${headline}`]
+  for (const line of body) lines.push(quoteLine(line))
+  return lines.join('\n')
+}
+
+/**
  * Render one block as a notes callout.
  * @param {object} block - a stored block.
  * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
@@ -543,16 +717,11 @@ function quoteLine(line) {
 function renderCallout(block, context) {
   const body = blockLines(block)
   if (body === null) return ''
-  const type = textOf(block.type)
-  const kind = calloutKindOf(type, context.kind, context.sourceKind)
-  const headline = headlineOf(context.label, context.page, context.pruned)
-  const lines = [`> [!${kind}] ${headline}`]
-  for (const line of body) lines.push(quoteLine(line))
-  return lines.join('\n')
+  return calloutMarkdown(textOf(block.type), context, body)
 }
 
 /**
- * Every callout one card renders, in stored block order.
+ * Every callout one card renders, in the entry's fixed element order.
  *
  * A block with nothing to show renders `''` here, so the descriptors pushed to
  * `output.callouts` are one per **rendered callout**, never one per stored
@@ -562,24 +731,19 @@ function renderCallout(block, context) {
  * emitted only for a card the chapter source actually owns; a card with
  * no/unusable address, or with an address the source does not know (rendered
  * under 未归类), contributes `address: ''`, so the descriptor still occupies
- * its slot and later cards stay aligned.
- *
- * A reference card is listed in the TOC at its first rendered `guide-card`
- * block. The entry's anchor is the card's `addr-…` id, which the first
- * rendered callout owns; a card whose address is unusable has no such id and
- * is therefore not listed (its callout cannot be jumped to anyway).
+ * its slot and later cards stay aligned. A known address that rendered
+ * something is recorded in `output.rendered`, which is what tells a section
+ * which of its addresses still need an invisible anchor.
  * @param {object} card - a notebook card.
  * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean, address: string, known: boolean, reference: boolean, tocLabel: string }} context - item facts.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - where to record anchors and TOC candidates, or null.
+ * @param {ProjectionOutput | null} output - where to record anchors, or null.
  * @returns {string[]} the callouts.
  */
 function cardCallouts(card, context, output) {
   const chunks = []
   const address = context.known === true && isNoteAddress(context.address) ? context.address : ''
-  const tocAnchor = context.reference === true && address !== '' ? `${ADDRESS_ANCHOR_PREFIX}${address}` : ''
   let anchored = false
-  let listed = false
-  for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+  for (const block of orderedBlocks(card)) {
     const chunk = renderCallout(block, context)
     if (chunk === '') continue
     chunks.push(chunk)
@@ -587,13 +751,105 @@ function cardCallouts(card, context, output) {
       const anchorId = address !== '' && !anchored
       output.callouts.push({ address, anchorId })
       if (anchorId) anchored = true
-      if (!listed && tocAnchor !== '' && textOf(block.type) === 'guide-card') {
-        output.toc.push({ kind: 'card', label: context.tocLabel, anchor: tocAnchor })
-        listed = true
-      }
+      if (address !== '') output.rendered.add(address)
     }
   }
   return chunks
+}
+
+/**
+ * Render one 条目: its skeleton row first, then its blocks in the fixed order.
+ *
+ * The skeleton is one callout whose headline is the printed label (`定理 9`,
+ * `习题 3.1`, …) and whose first body line is the source statement's first
+ * sentence ({@link skeletonLineOf}). The boss's element list has no separate
+ * slot for a `guide-card`, and that block is the most valuable content the
+ * generator writes, so it becomes part of the skeleton: its four fields follow
+ * the excerpt inside the same card. The row also owns `id="addr-<address>"`,
+ * which is what the chapter's main-line index links to, and — with `actions` on
+ * — the 按例子的证明 / 生成习题 buttons.
+ *
+ * A theorem-like entry is listed in the index as soon as it renders its
+ * skeleton: the skeleton exists exactly when the entry has any content, and an
+ * address with no content at all is rendered as an invisible anchor instead
+ * (see {@link anchorCallouts}).
+ * @param {string} address - the entry's source address.
+ * @param {object} entry - its `buildNoteIndex` entry.
+ * @param {object[]} cards - the notebook cards stored at that address.
+ * @param {'full' | 'polished'} view - the view.
+ * @param {ProjectionOutput | null} output - where to record anchors and TOC candidates, or null.
+ * @returns {string[]} the callouts.
+ */
+function entryCallouts(address, entry, cards, view, output) {
+  const known = isNoteAddress(address)
+  const reference = isTocReference(entry)
+  const context = {
+    label: entry.title,
+    page: entry.page,
+    kind: entry.kind,
+    sourceKind: textOf(entry.record?.kind) || entry.kind,
+    pruned: view === 'full' && cards.some(card => isPruned(card)),
+    address: known ? address : '',
+    known: true,
+    reference,
+    tocLabel: reference ? oneLine(entry.title) : '',
+  }
+  const body = []
+  const statement = skeletonLineOf(entry.record?.statement)
+  if (statement !== '') body.push(statement)
+  const rest = []
+  for (const card of cards) {
+    for (const block of orderedBlocks(card)) {
+      if (blockTypeOf(block) !== 'guide-card') {
+        rest.push({ block })
+        continue
+      }
+      const lines = blockLines(block)
+      if (lines !== null) body.push(...lines)
+    }
+  }
+  const chunks = [calloutMarkdown('guide-card', context, body)]
+  const recorded = known ? address : ''
+  if (output !== null) {
+    output.callouts.push({ address: recorded, anchorId: known })
+    if (known) {
+      output.rendered.add(address)
+      if (context.tocLabel !== '') {
+        output.toc.push({ kind: 'card', label: context.tocLabel, anchor: `${ADDRESS_ANCHOR_PREFIX}${address}` })
+      }
+    }
+  }
+  for (const item of rest) {
+    const chunk = renderCallout(item.block, context)
+    if (chunk === '') continue
+    chunks.push(chunk)
+    if (output !== null) output.callouts.push({ address: recorded, anchorId: false })
+  }
+  return chunks
+}
+
+/**
+ * The invisible anchor of a source address that has no note content.
+ *
+ * The note page must still answer `#addr-<address>` and a parent pane's
+ * `pdfdesk:focus-address` for that address, so it is rendered as an empty
+ * callout of the `锚` type. `html-render.js` styles that type as a zero-height
+ * box whose children are not painted: no visual space, but a real `id` in the
+ * document and a descriptor in the same list every other card uses. Raw HTML is
+ * not an option — the renderer parses with `html: false`, so a literal
+ * `<a id="addr-…"></a>` in the Markdown would print as text.
+ *
+ * The headline is the address's printed label so the Markdown stays readable;
+ * nothing of it reaches the page.
+ * @param {string} address - a source address.
+ * @param {object} entry - its `buildNoteIndex` entry.
+ * @param {ProjectionOutput | null} output - where to record the anchor.
+ * @returns {string[]} the one callout, or [] for an unusable address.
+ */
+function anchorCallouts(address, entry, output) {
+  if (!isNoteAddress(address)) return []
+  if (output !== null) output.callouts.push({ address, anchorId: true })
+  return [`> [!${ANCHOR_KIND}] ${headlineOf(entry.title, entry.page, false)}`]
 }
 
 /**
@@ -742,6 +998,54 @@ function sectionForTheorem(theorem, sections) {
 }
 
 /**
+ * The source addresses each section owns, in index order.
+ *
+ * The projection renders a card where the source record it belongs to sits, and
+ * a section that renders nothing at all is dropped. Every address a rendered
+ * section owns but whose cards produced no callout is what
+ * {@link anchorCallouts} keeps as an invisible anchor, so a deep link into any
+ * address of a rendered section still lands somewhere. Addresses whose section
+ * does not render are not anchored: there is no heading for them to sit under.
+ *
+ * The placement mirrors the node walk: a theorem goes to the section its
+ * page/number/suffix hints at, a proof or step follows its theorem, and a
+ * figure, table or section card follows its page.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object[]} sections - sections in document order.
+ * @returns {Map<string, string[]>} section id → addresses.
+ */
+function sectionAddresses(index, sections) {
+  /** @type {Map<string, string[]>} */
+  const owned = new Map()
+  const add = (section, address) => {
+    if (section === null) return
+    const id = trimOf(section.id)
+    if (id === '') return
+    const list = owned.get(id)
+    if (list === undefined) owned.set(id, [address])
+    else list.push(address)
+  }
+  for (const [address, entry] of index.byAddress) {
+    if (!isNoteAddress(address)) continue
+    if (entry.family === 'section') {
+      add(entry.record, address)
+      continue
+    }
+    if (entry.family === 'theorem') {
+      add(sectionForTheorem(entry.record, sections), address)
+      continue
+    }
+    const theorem = /** @type {object | null} */ (isRecord(entry.theorem) ? entry.theorem : null)
+    if (theorem !== null) {
+      add(sectionForTheorem(theorem, sections), address)
+      continue
+    }
+    add(sectionForPage(entry.page, sections), address)
+  }
+  return owned
+}
+
+/**
  * Sort key for a node inside one section: page, then family rank, then source order.
  * @param {object} left - first node.
  * @param {object} right - second node.
@@ -779,12 +1083,13 @@ function stepsOf(proof) {
 }
 
 /**
- * Render one theorem node, its proof card, and its step cards.
+ * Render one theorem node: its 条目 (skeleton row + blocks), then its proof
+ * card and its step cards.
  * @param {object} node - a theorem node.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
 function renderTheorem(node, index, layout, view, output) {
@@ -792,9 +1097,7 @@ function renderTheorem(node, index, layout, view, output) {
   const theorem = node.theorem
   const theoremEntry = entryOf(index, theorem.id)
   if (theoremEntry !== null) {
-    for (const card of layout.theorem.get(theorem.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, theoremEntry, view), output))
-    }
+    chunks.push(...entryCallouts(theorem.id, theoremEntry, layout.theorem.get(theorem.id) ?? [], view, output))
   }
   if (node.proof === null) return chunks
   const proof = node.proof
@@ -822,7 +1125,7 @@ function renderTheorem(node, index, layout, view, output) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
 function renderProof(proof, index, layout, view, output) {
@@ -850,7 +1153,7 @@ function renderProof(proof, index, layout, view, output) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
 function renderFigure(node, index, layout, view, output) {
@@ -869,7 +1172,7 @@ function renderFigure(node, index, layout, view, output) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
 function renderNode(node, index, layout, view, output) {
@@ -879,21 +1182,28 @@ function renderNode(node, index, layout, view, output) {
 }
 
 /**
- * Render one section: its heading, its direct cards, then its nodes in book order.
+ * Render one section: its heading, its direct cards, its nodes in book order,
+ * then the invisible anchors of its addresses that rendered nothing.
  *
  * The heading is also a TOC candidate; it is recorded here, where the exact
  * label the Markdown renders is known, and its slug is assigned only after the
  * whole document has been walked (see {@link tocEntriesOf}).
+ *
+ * The anchors come last on purpose: an address with no content has no place of
+ * its own in the reading order, so it sits where the reader would look for it —
+ * at the end of the section that owns it — and, being invisible, costs nothing.
+ * The index lists none of them (`output.toc` is only fed by skeleton rows).
  * @param {object} section - a source section.
  * @param {object[]} direct - cards addressed at the section.
  * @param {object[]} nodes - theorem/proof/figure nodes assigned to it.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {'full' | 'polished'} view - the view.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
+ * @param {string[]} [owned] - the source addresses this section owns.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view, output) {
+function renderSection(section, direct, nodes, index, layout, view, output, owned = []) {
   const entry = entryOf(index, section.id)
   const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
   const chunks = [`## ${label}`]
@@ -902,6 +1212,12 @@ function renderSection(section, direct, nodes, index, layout, view, output) {
     for (const card of direct) chunks.push(...cardCallouts(card, contextOf(card, entry, view), output))
   }
   for (const node of nodes) chunks.push(...renderNode(node, index, layout, view, output))
+  for (const address of owned) {
+    if (output !== null && output.rendered.has(address)) continue
+    const anchorEntry = entryOf(index, address)
+    if (anchorEntry === null) continue
+    chunks.push(...anchorCallouts(address, anchorEntry, output))
+  }
   return chunks.join('\n\n')
 }
 
@@ -909,7 +1225,7 @@ function renderSection(section, direct, nodes, index, layout, view, output) {
  * Render one unknown-address card with its own fallback title and page.
  * @param {object} card - a card whose address is not in the source.
  * @param {'full' | 'polished'} view - the view.
- * @param {{ callouts: Array<{ address: string, anchorId: boolean }>, toc: object[] } | null} output - anchors and TOC candidates.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @returns {string[]} callout chunks.
  */
 function renderUnknown(card, view, output) {
@@ -1007,9 +1323,16 @@ function buildNodes(index, layout) {
  * cards were pruned disappears. Sections are emitted in `order`; inside one,
  * theorems, figures/tables and unattached proofs are sorted by page and then
  * source order; a theorem's proof and steps are emitted immediately after the
- * theorem's own cards. Cards whose address is not in the source are sorted by
+ * theorem's own 条目. Cards whose address is not in the source are sorted by
  * `page` + `address` at the end under `## 未归类`. No clock is read, so two
  * calls with the same inputs return byte-identical output.
+ *
+ * Each 条目 starts with its skeleton row (see {@link entryCallouts}) and then
+ * carries its blocks in one fixed order — proof walkthrough (folded), stuck
+ * point, Q&A card, exercise cards — because the reader's questions are always
+ * the same ones in the same sequence. An address of a rendered section that has
+ * no content is rendered as an invisible anchor callout, so a deep link to it
+ * still lands in the right place while nothing is painted.
  *
  * `callouts` is in render order and describes exactly the callouts the
  * Markdown will open: `{ address, anchorId }`. `address` is the card's address
@@ -1023,14 +1346,16 @@ function buildNodes(index, layout) {
  * rendered callout, not `card.blocks`. The list is empty exactly when the
  * Markdown is the fixed empty state.
  *
- * `toc` is what the note page's own table of contents should list, in document
- * order: `{ level: 1, label, anchor }` for every section that actually renders
- * (its heading slug) and `{ level: 2, label, anchor }` for every reference card
- * that renders at least one `guide-card` block under a known theorem-like
- * address (`addr-<address>`). Derivation/gap/Q&A/exercise-only cards, proofs,
- * steps, figures, tables and cards under `## 未归类` are not reference cards
- * and stay out. The whole list is capped at 200; it is empty exactly when the
- * Markdown has no section to list.
+ * `toc` is the note page's own main-line index, in document order:
+ * `{ level: 1, label, anchor }` for every section that actually renders (its
+ * heading slug) and `{ level: 2, label, anchor }` for every 条目 that rendered
+ * its skeleton row under a known theorem-like address (`addr-<address>`). It is
+ * the same two-level shape and the same channel as before, so the note page
+ * keeps one table of contents; the renderer shows this explicit list open,
+ * because it is the page's main line. Proofs, steps, figures, tables, section
+ * cards, invisible anchors and cards under `## 未归类` are not 条目 and stay out.
+ * The whole list is capped at 200; it is empty exactly when the Markdown has no
+ * section to list.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished' } | 'full' | 'polished'} [options] - the view.
@@ -1049,8 +1374,9 @@ export function projectNoteDocument(notebook, source, options = {}) {
     return !isPruned(card)
   })
   /** @type {{ callouts: Array<{ address: string, anchorId: boolean }>,
-   *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }> }} */
-  const output = { callouts: [], toc: [] }
+   *   toc: Array<{ kind: 'section' | 'card' | 'unsorted', label?: string, anchor?: string }>,
+   *   rendered: Set<string> }} */
+  const output = { callouts: [], toc: [], rendered: new Set() }
   if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [] }
 
   const layout = layoutCards(cards, index)
@@ -1066,6 +1392,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   const sections = orderedSections.map(item => item.section)
 
   const { nodes } = buildNodes(index, layout)
+  const owned = sectionAddresses(index, sections)
   const grouped = new Map()
   const orphans = []
   for (const node of nodes) {
@@ -1087,7 +1414,9 @@ export function projectNoteDocument(notebook, source, options = {}) {
     const direct = layout.section.get(section.id) ?? []
     const assigned = grouped.get(section.id) ?? []
     if (direct.length === 0 && assigned.length === 0) continue
-    blocks.push(renderSection(section, direct, assigned.sort(compareNode), index, layout, view, output))
+    blocks.push(renderSection(
+      section, direct, assigned.sort(compareNode), index, layout, view, output, owned.get(section.id) ?? [],
+    ))
   }
 
   if (sections.length === 0) {

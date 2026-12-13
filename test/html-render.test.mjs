@@ -657,8 +657,10 @@ try {
   ok('an explicit TOC nests a reference card under its section',
     noteToc.includes('<li><a href="#1-集合">§1 集合</a><ol class="pdfdesk-toc-list"><li><a href="#addr-thm-thm-1.1">定理 1.1</a></li></ol></li>'),
     noteToc)
-  ok('an explicit TOC keeps the fixed details/summary shell at the top',
-    noteFragment.body.startsWith('<details class="pdfdesk-toc">\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
+  // The explicit list is the note page's main line, so it is shown (`open`);
+  // the heading-built TOC of every other document stays collapsed.
+  ok('an explicit TOC keeps the fixed details/summary shell at the top, shown',
+    noteFragment.body.startsWith('<details class="pdfdesk-toc" open>\n<summary class="pdfdesk-toc-title">目录</summary>\n'))
   ok('an explicit TOC link to a rendered card survives the self-link pass',
     noteFragment.body.includes('<a href="#addr-thm-thm-1.1">定理 1.1</a>'), noteFragment.body.slice(0, 500))
 
@@ -1109,12 +1111,12 @@ try {
     && (actBody.match(/class="pdfdesk-box /gu) ?? []).length === 3
     && !actBody.includes(':::'))
 
-  // ---- the action button on note cards -------------------------------------
-  // A note page renders each card as a `> [!类型]` callout (`.pdfdesk-co`) and
-  // the projection owns its address. The same button rides on an addressed
-  // theorem-family card — 定理/定义/引理/推论/命题/公理/例子 — but never on a proof
-  // or a 说明/答案 card, and never on a card the projection left unaddressed.
-  // Its address is never an exercise section's, so its action is the check.
+  // ---- the action buttons on note cards ------------------------------------
+  // A note page renders each 条目 as a `> [!类型]` callout (`.pdfdesk-co`) and
+  // the projection owns its address. The skeleton row of a statement-like card
+  // — 定理/定义/引理/推论/命题/公理/例子/习题 — carries two actions: the proof
+  // worked out by example (`walk`) and exercises on it (`check`). A proof, a
+  // 说明/答案 card and a card the projection left unaddressed carry neither.
   const noteActSource = [
     '# 笔记',
     '',
@@ -1146,13 +1148,17 @@ try {
     bridge: true,
   })
   const noteActBody = article(noteActHtml)
-  ok('an addressed theorem card gets the 检验 button right after its title',
-    noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="检验理解" aria-label="检验理解">'))
-  ok('the note card keeps the icon-only button (the 拆解 group never leaks into it)',
-    /class="pdfdesk-act"[^>]*><svg width="14" height="14" viewBox="0 0 24 24"[^>]*stroke="currentColor"/u.test(noteActBody)
-    && !noteActBody.includes('pdfdesk-act-group'))
-  ok('an addressed example card gets one, a proof and a remark card do not',
-    (noteActBody.match(/class="pdfdesk-act"/gu) ?? []).length === 2
+  ok('an addressed theorem card gets 按例子的证明 + 生成习题 right after its title',
+    noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<span class="pdfdesk-act-group">'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="walk" data-pdfdesk-address="thm-thm-1.1" title="按例子的证明" aria-label="按例子的证明">按例子的证明</button>'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="生成习题" aria-label="生成习题">生成习题</button>'
+      + '</span>'), noteActBody.slice(0, 600))
+  ok('the two buttons are words, not the 拆解 icon row',
+    (noteActBody.match(/class="pdfdesk-act"[^>]*>[^<]+<\/button>/gu) ?? []).length === 4
+    && !/class="pdfdesk-act"[^>]*><svg/u.test(noteActBody))
+  ok('an addressed example card gets the pair, a proof and a remark card do not',
+    (noteActBody.match(/class="pdfdesk-act"/gu) ?? []).length === 4
+    && (noteActBody.match(/class="pdfdesk-act-group"/gu) ?? []).length === 2
     && noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--proof" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">证明：定理 1.1</p>')
     && noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--remark" id="addr-s-remark" data-pdfdesk-address="s-remark">\n<p class="pdfdesk-co-title">说明卡</p>'))
   const unaddressedNoteHtml = await renderMarkdownHtml(noteActSource, {
@@ -1170,6 +1176,12 @@ try {
   ok('the card CSS anchors the button and reserves the title row',
     /\.pdfdesk-doc \.pdfdesk-co \{[^}]*position:\s*relative/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ padding-right: 32px; \}/u.test(styleText))
+  ok('the two-row CSS sizes the buttons to their words and clears the title',
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: auto; padding: 0 8px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: 176px; \}/u.test(styleText))
+  ok('an invisible anchor callout paints nothing but keeps its box',
+    /\.pdfdesk-doc \.pdfdesk-co--anchor \{[^}]*height: 0/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co--anchor > \* \{ display: none; \}/u.test(styleText))
 
   // ---- options and old print.js contract ----------------------------------
   const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })
@@ -1693,13 +1705,13 @@ try {
       assetDir: dirname(library.note),
       callouts: Array.from({ length: noteCalloutCount }, (_, index) => ({
         address: `s-${index + 1}`,
-        anchorId: index === 0,
+        anchorId: true,
       })),
       bridge: true,
     })
     const notePageButtons = (article(noteAsPage).match(/class="pdfdesk-act"/gu) ?? []).length
-    ok('library note as a note page: one button per addressed theorem-family card',
-      notePageButtons === noteFamilyCards, { noteFamilyCards, notePageButtons })
+    ok('library note as a note page: two buttons per addressed entry row',
+      notePageButtons === noteFamilyCards * 2, { noteFamilyCards, notePageButtons })
     console.log(`INFO  library note page: ${noteCalloutCount} cards, ${noteFamilyCards} theorem-family, ${notePageButtons} action buttons`)
     console.log(`INFO  library note: ${library.note} (${text.length} B → ${Buffer.byteLength(rendered)} B)`)
   } else {
