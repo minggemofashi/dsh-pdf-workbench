@@ -4502,3 +4502,15 @@
 - 风险 / 未覆盖：①**未真机点过**（沙箱起不了 Chromium/CUA）；Host 与 `client.js` 都改了，**用户需重启插件实例**再验：扫描章出说明页、未写过笔记的文本章出骨架且「生成本节」真的起任务、已写完的章再按「生成本章笔记」真的重跑；②说明页只说「哪一页要重新识别」，因为产品目前**没有逐页复核/修补 OCR 的界面**（`needsReview` 由 `ocr.js` 写 `finish_reason !== 'stop'`），重跑 OCR 的入口仍是「新建前缀与 OCR」；文案里没有指路，怕指错；③入口前置门仍比 Host 宽（`ocr.state === 'done'` ≠ 质量过门），本次没动它——它需要 `chapter-prefix` 暴露质量字段（受保护响应形状），要改先出计划；④分节「生成本节」在另一节正在生成时仍会 join 那一节的任务（同一缺陷的孪生面，`book|code` 单槽、store 不带 section），本次只修了整章 blind join；⑤说明页对「有落盘解析记录、但正文读不出地址」的章不触发（那种章仍有骨架）。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：笔记生成不再「点了没反应」——扫描件会直接告诉你 OCR 识别了多少页、哪几页没识别完整；没写过笔记的章点一下就出整章骨架，每节旁边都能单独生成；已经写完的章再点「生成本章笔记」会真的重新生成（以前只是页面说完成了）。
+
+## T-20261213-80 · 笔记链路剩余三处「点了等于没点」：预览页的分节按钮 / 空章的「重建」/ 失败后的「重试」
+
+- 用户可感知：①生成过程中那张实时预览页**不再带「生成本节」按钮**——那些按钮点下去只会挂到正在跑的那一节上、界面却显示「正在生成」，让人以为刚点的那一节在写；要按节生成，等这一轮结束在笔记页上点。②一章**还没有任何卡片时，页脚的「重建」圆圈不再出现**（它点下去只是把页面重读一遍，什么都不生成）；有卡片时照旧。③**生成失败后点「重试」会真的重发那一次请求**（原来是把错误行擦掉然后把请求换成「有卡片才生成」的判定，于是空章上一按就什么都不发生）；而且重试的是**同一范围**——那一节失败就重试那一节，不再悄悄变成重跑整章。
+- 入口：`src/host/routes/notes.js`（`note-preview` 的 `sectionActions: []`，附原因注释）；`src/client/features/notes/panel.js`（`NoteNotebookActions` 新增可选 `hasCards`：显式 `false` 时整个「重建」不渲染，未传时保持原样——浮层面板的「重建」发的是真请求，不受影响）；`src/client/features/notes/task-store.js`（记录新增 `section`，快照一并带出）；`src/client/features/notes/view.js`（saved 模式下读一次 `GET notebook` 决定 `hasCards`（读失败按「有卡片」处理，宁可多给一个按钮也不误删）；`retry()` 先判断「失败的是一次启动」或「失败的是一次运行」，两种情况都用 `record.section` 原样重发）；`client.js` 重建 2,447,398 B（2,390.9 KB）。
+- 原因（只读审计 + 复现）：①预览页由 `note-preview` 渲染，而它和整页一样传了 `sectionActions`；预览页只在有任务跑的时候上屏，此时点任何一节都只会 join 在飞的那个任务（Host 每章单飞），界面照样说「正在生成」。②saved 模式下「重建」走 `startNoteTaskIfWritten`，空笔记本返回 `''` → 只 `reread()`，没有任何提示。③失败记录是 `{taskId:'', error}`，`noteStageMode` 判成 `saved`；`retry()` 先 `clearNoteTask` 把错误行清掉，再走 saved 分支 → 空章同样返回 `''` → 什么都不发生，错误行也没了。
+- 行为：三处都只影响「本来要发生什么都没发生」的路径；正常生成、停止、整理/删除、浮层 N2c 面板、`note-task`/`notebook` 路由与所有存储 schema 未动。saved 模式每次挂载多一次 `GET notebook`（与入口按钮按一次的成本相同，`shared/api.js` 会与并发同 URL 合并）。
+- 契约：路由 / 端点 / locale 键 / localStorage / 事件名 / schema 全无变化；`arch-snapshot` 零 diff（`124/2/1499/1499/53/103`）。
+- 验证（仓库根目录，exit 0）：`node --check` 3 个客户端文件 + `client.js`；`node test/note-view.test.mjs` → 109；`node test/note-live-tab.test.mjs` → **129**（+4：记录带 section、失败记录带 section、整章记录无 section、`retry` 原样重发）；`node test/note-task-client.test.mjs` → **205**（+3：空章无重建圆圈 / 未读过笔记本仍有 / 已写章仍有）；`node test/note-preview.test.mjs` → **44**（+1：预览页无 `generate-section`）；`node test/note-html.test.mjs` → 97；`node scripts/build-client.mjs --out client.js` → 0；`client-build` 0（16）；`arch-snapshot` 0；`check-routes` 0；全套 **149/149 FILES, FAILED 0**；T1/T2 0/0。
+- 风险 / 未覆盖：①未真机（三处都要重启实例后手点：生成中看预览页没有分节按钮、空章页脚只有两个圆圈、失败后点重试会重新转圈）；②分节按钮消失后，若读者恰好在预览页想换一节，只有等这一轮结束——没有「排队下一节」；③`saved` 模式多的一次 `GET notebook` 未做跨视图缓存，章很多时是每开一次读一次（与入口按钮同量级）；④cancelled 后中间区域可能短暂空白的组合与「poll 一次失败就停」两个更边缘的静默点本轮没动。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：笔记生成中的预览页不再显示「生成本节」（那会儿点它只会挂到正在跑的任务上）；没写过笔记的章页脚不再出现「重建」；生成失败后点「重试」会真的重发那一节或整章，不再把错误擦掉、什么都不做。

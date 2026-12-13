@@ -173,6 +173,24 @@ ok('starting the same chapter again joins the live task',
   && getNoteTask('book 1b', 'c/01').taskId === 'task-live',
   liveTransport.calls)
 
+// 2026-12-13: the record carries the scope the start asked for, so the stage's
+// 重试 re-issues the same request (this section, not the whole chapter) instead
+// of re-deciding whether to generate at all.
+const sectionStore = recorder(() => response(202, { ok: true, taskId: 'task-sec' }))
+await startNoteTaskFor('book 5', 'c05', { request: sectionStore.request, section: ' s-2.1 ' })
+ok('the record keeps the section scope for a retry',
+  getNoteTask('book 5', 'c05').section === 's-2.1'
+  && sectionStore.calls[0].body.section === 's-2.1', getNoteTask('book 5', 'c05'))
+const sectionFails = recorder(() => response(409, { ok: false, code: 'no-ocr', message: '扫描件' }))
+await startNoteTaskFor('book 6', 'c06', { request: sectionFails.request, section: 's-3.1' }).catch(() => {})
+ok('a failed section start keeps its scope and its error',
+  getNoteTask('book 6', 'c06').section === 's-3.1'
+  && getNoteTask('book 6', 'c06').taskId === ''
+  && getNoteTask('book 6', 'c06').error !== null, getNoteTask('book 6', 'c06'))
+const wholeStore = recorder(() => response(202, { ok: true, taskId: 'task-whole2' }))
+await startNoteTaskFor('book 7', 'c07', { request: wholeStore.request })
+ok('a whole-chapter record has no section scope', getNoteTask('book 7', 'c07').section === '')
+
 // The store keys by chapter, so another chapter is its own record.
 const otherTransport = recorder(() => response(202, { ok: true, taskId: 'task-other' }))
 await startNoteTaskFor('book 2', 'c02', { request: otherTransport.request })
@@ -500,9 +518,16 @@ ok('retry forgets both the stored and adapter task before starting again',
   (() => {
     const cleared = stageText.indexOf('clearNoteTask(bookId, code)')
     const forgotten = stageText.indexOf('forgetNoteTask(bookId, code)', cleared)
-    const restarted = stageText.indexOf('startNoteTaskFor(bookId, code)', forgotten)
+    const restarted = stageText.indexOf('startNoteTaskFor(bookId, code', forgotten)
     return cleared >= 0 && forgotten > cleared && restarted > forgotten
-  })(), stageText.indexOf('startNoteTaskFor(bookId, code)'))
+  })(), stageText.indexOf('startNoteTaskFor(bookId, code'))
+// 2026-12-13: a failed start is retried as the request it was — the section it
+// named, not whatever the notebook says now (that made the retry a silent no-op
+// on an unwritten chapter).
+ok('retry re-issues the failed start and keeps its section scope',
+  stageText.includes('const failedStart = ')
+  && stageText.includes('if (failedStart || mode !== \'saved\')')
+  && stageText.includes('startedSection === \'\' ? undefined : { section: startedSection }'), true)
 ok('the rebuild action is offered by the footer too',
   stageText.includes('h(NoteNotebookActions,') && stageText.includes('onRebuild: retry'), true)
 ok('the saved stage has no stop button', !savedHtml.includes('md-note-task-stop'), savedHtml.slice(-500))

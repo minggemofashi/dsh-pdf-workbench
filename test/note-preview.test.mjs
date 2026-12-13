@@ -272,6 +272,13 @@ async function preview(harness, method = 'POST', body) {
     toc.includes('href="#addr-thm-'), toc)
   ok('the preview TOC link targets a heading the page rendered',
     toc.includes('href="#1-1-集合"') && response.text.includes('<h2 id="1-1-集合"'))
+  // 2026-12-13: no 「生成本节」 buttons on the live preview. This page is only on
+  // screen while a run owns the chapter, and a section press there could only
+  // join that run (writing nothing for the clicked section) while the page said
+  // 「正在生成」 — generation actions belong to the saved page.
+  ok('the live preview offers no per-section generate button',
+    !response.text.includes('data-pdfdesk-action="generate-section"'),
+    (response.text.match(/data-pdfdesk-action="[a-z-]+"/gu) ?? []).slice(0, 12))
 }
 
 /* ------------------------------ the grouped 习题 row (2026-12-13) -- */

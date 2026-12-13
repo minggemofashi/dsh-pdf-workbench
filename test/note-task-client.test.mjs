@@ -21,6 +21,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import {
+  NoteNotebookActions,
   NotePreviewFrame,
   NoteTaskButton,
   NoteTaskPanel,
@@ -727,6 +728,26 @@ ok('an open task panel renders its actions outside the scrolling body',
   && panelHtml.indexOf('md-note-task-body') < panelHtml.indexOf('md-note-task-footer')
   && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes(zh.noteOrganize),
   panelHtml.slice(-600))
+
+// 2026-12-13: 「重建」 only exists when there is something to rebuild. On a
+// chapter with no card the stage hides it (its press re-read the page and did
+// nothing); the floating panel, whose 重建 posts a real run, keeps it.
+{
+  const unwritten = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, hasCards: false, onRebuild: () => {},
+  }))
+  ok('an unwritten chapter offers no 重建 circle',
+    !unwritten.includes('md-note-rebuild') && unwritten.includes('md-note-organize')
+    && unwritten.includes('md-note-delete'), unwritten)
+  const written = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, onRebuild: () => {},
+  }))
+  ok('a chapter that never read its notebook keeps 重建', written.includes('md-note-rebuild'), written)
+  const unreadable = renderToStaticMarkup(createElement(NoteNotebookActions, {
+    bookId: 'b', code: 'c', canRebuild: true, hasCards: true, onRebuild: () => {},
+  }))
+  ok('a known-written chapter keeps 重建 too', unreadable.includes('md-note-rebuild'), unreadable)
+}
 
 /* ----------------------------------------- 13a. the usage summary fold -- */
 

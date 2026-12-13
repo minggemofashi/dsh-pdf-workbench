@@ -684,7 +684,7 @@ export function createNoteRoutes(context) {
           // 2026-12-13: the note page is the chapter's skeleton first — index,
           // sections, every 条目 and its page render at once, before the model
           // answers anything; a written entry still renders its cards.
-          const { markdown, callouts, toc, sections } = projectNoteDocument(
+          const { markdown, callouts, toc } = projectNoteDocument(
             notebook, prepared.source, { view: 'full', exercises, skeleton: true },
           )
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
@@ -694,7 +694,13 @@ export function createNoteRoutes(context) {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
             callouts,
             tocEntries: toc,
-            sectionActions: sections,
+            // 2026-12-13: no 「生成本节」 buttons on the live preview. This page
+            // is only on screen while a run owns the chapter, and the Host runs
+            // one generation per chapter: a section button here could only join
+            // the run already in flight (writing nothing for the section the
+            // reader clicked) while the page said 「正在生成」. Generation actions
+            // belong to the saved page, which is exactly when no run is live.
+            sectionActions: [],
             note: true,
             // 2026-12-13: the main-line index starts collapsed — one 「目录」 line
             // the reader opens when wanted. Only a note page lists an explicit

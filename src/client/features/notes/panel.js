@@ -499,7 +499,11 @@ import { startNoteTaskIfWritten } from './task-store.js'
      * clears every 导读 block and retires the 导读 branch). 重建 is the
      * existing generation entry again — the same `kind: 'generate'` task path,
      * never a new route — and the container owns what starting it means.
-     * @param {{ bookId: string, code: string, live?: boolean, canRebuild?: boolean, onRebuild?: Function, onChanged?: Function }} props - the chapter, whether a job owns it, whether 重建 may run, and the two callbacks.
+     * `hasCards: false` drops 重建 entirely: a chapter with no card has nothing
+     * to rebuild, and a disabled circle there only invited a press that did
+     * nothing (2026-12-13). Callers that do not read the notebook — the floating
+     * panel, whose 重建 posts a real run — keep the button.
+     * @param {{ bookId: string, code: string, live?: boolean, canRebuild?: boolean, hasCards?: boolean, onRebuild?: Function, onChanged?: Function }} props - the chapter, whether a job owns it, whether 重建 may run, whether the notebook has any card, and the two callbacks.
      * @returns {import('react').ReactElement[]} the buttons, plus one reason line on failure.
      */
     function NoteNotebookActions(props) {
@@ -507,6 +511,7 @@ import { startNoteTaskIfWritten } from './task-store.js'
       const code = typeof props.code === 'string' ? props.code : ''
       const live = props.live === true
       const canRebuild = props.canRebuild === true && !live
+      const hasCards = props.hasCards !== false
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
 
@@ -542,14 +547,16 @@ import { startNoteTaskIfWritten } from './task-store.js'
           disabled: busy !== '' || live,
           onClick: () => run('organize'),
         }),
-        h(NoteIconButton, {
-          key: 'rebuild',
-          icon: 'rebuild',
-          className: 'md-note-rebuild',
-          label: format('noteRebuild'),
-          disabled: busy !== '' || !canRebuild,
-          onClick: rebuild,
-        }),
+        hasCards
+          ? h(NoteIconButton, {
+            key: 'rebuild',
+            icon: 'rebuild',
+            className: 'md-note-rebuild',
+            label: format('noteRebuild'),
+            disabled: busy !== '' || !canRebuild,
+            onClick: rebuild,
+          })
+          : null,
         h(NoteIconButton, {
           key: 'delete',
           icon: 'delete',

@@ -43,8 +43,12 @@ import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } 
     /**
      * A caller-safe copy of one record: the tab may render it, but never edit
      * the map entry by accident.
+     *
+     * `section` is the scope the start asked for (`s-4.1`, '' for the whole
+     * chapter). A retry has to re-issue the same request, and the section is the
+     * difference between 「重试这一节」 and 「重跑整章」 (2026-12-13).
      * @param {object|null} record - the stored record.
-     * @returns {{ taskId: string, startedAt: number, error: object|null }|null} the copy.
+     * @returns {{ taskId: string, startedAt: number, error: object|null, section: string }|null} the copy.
      */
     function noteTaskSnapshot(record) {
       if (record === null || record === undefined || typeof record !== 'object') return null
@@ -54,6 +58,7 @@ import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } 
         error: record.error !== null && record.error !== undefined && typeof record.error === 'object'
           ? record.error
           : null,
+        section: textOf(/** @type {{ section?: unknown }} */ (record).section),
       }
     }
 
@@ -136,7 +141,8 @@ import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } 
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
      * @param {{ request?: Function, section?: string }} [options] - for the
-     *   adapter: a test transport, and the section one run is scoped to.
+     *   adapter: a test transport, and the section one run is scoped to. The
+     *   section is kept on the record so a retry re-issues the same request.
      * @returns {Promise<string>} the Host task id.
      */
     function startNoteTaskFor(bookId, code, options) {
@@ -148,18 +154,22 @@ import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } 
         failure.code = 'missing-chapter'
         return Promise.reject(failure)
       }
+      const wanted = options !== null && options !== undefined && typeof options === 'object'
+        ? options.section
+        : undefined
+      const section = typeof wanted === 'string' ? wanted.trim() : ''
       const key = `${book}|${chapter}`
       const startedAt = Date.now()
-      const pending = { taskId: '', startedAt, error: null }
+      const pending = { taskId: '', startedAt, error: null, section }
       noteTaskRecords.set(key, pending)
       notifyNoteTask(key, pending)
       return startNoteTask(book, chapter, options).then(taskId => {
-        const record = { taskId, startedAt, error: null }
+        const record = { taskId, startedAt, error: null, section }
         noteTaskRecords.set(key, record)
         notifyNoteTask(key, record)
         return taskId
       }, reason => {
-        const record = { taskId: '', startedAt, error: noteTaskError(reason) }
+        const record = { taskId: '', startedAt, error: noteTaskError(reason), section }
         noteTaskRecords.set(key, record)
         notifyNoteTask(key, record)
         throw reason

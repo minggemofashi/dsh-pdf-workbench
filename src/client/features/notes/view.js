@@ -29,6 +29,7 @@ import {
   cancelNoteTask,
   forgetNoteTask,
   listNoteTask,
+  noteNotebookHasCards,
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
@@ -37,6 +38,7 @@ import {
   noteTaskNextDelay,
   noteTaskStatus,
   postNotePreview,
+  readNoteNotebook,
 } from './task.js'
 import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTaskIfWritten, subscribeNoteTask } from './task-store.js'
 
@@ -819,6 +821,12 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const [summary, setSummary] = useState({ text: '', state: 'idle', cards: 0, code: '' })
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
+      // Whether this chapter's notebook already holds a card. 「重建」 is the
+      // only footer action that means "generate again", and an empty chapter has
+      // nothing to rebuild: pressing it there re-read the page and did nothing
+      // (2026-12-13). Unknown reads as true, so a broken read never hides a
+      // control the reader may need.
+      const [hasCards, setHasCards] = useState(true)
       // The passage the page last reported a selection for, waiting for the
       // reader's「引用」click. A selection alone adds nothing; see `pickQuote`.
       const [quotePick, setQuotePick] = useState(null)
@@ -961,6 +969,22 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const mode = interrupted === null ? noteStageMode(record) : 'saved'
       const taskId = record !== null && record !== undefined && typeof record.taskId === 'string' ? record.taskId : ''
       const status = noteStageStatus(record, task)
+
+      // Whether there is anything for 「重建」 to replace. Read once per chapter
+      // (and again after any notebook change); a failed read leaves the button
+      // in place, because a broken read cannot prove the chapter is empty.
+      useEffect(() => {
+        if (!active || mode !== 'saved') return undefined
+        let cancelled = false
+        void readNoteNotebook(bookId, code).then(notebook => {
+          if (cancelled || !mounted.current) return
+          setHasCards(noteNotebookHasCards(notebook))
+        }, () => {
+          if (cancelled || !mounted.current) return
+          setHasCards(true)
+        })
+        return () => { cancelled = true }
+      }, [bookId, code, active, mode, notebookRevision])
 
       // A different task starts a fresh poll and drops the previous job's cards,
       // preview time limits and log. The generation token makes a late preview
@@ -1290,6 +1314,17 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
       const retry = () => {
         // A retry must not join the old failed Host job: drop both the store
         // record and the adapter's single-flight entry, then start again.
+        // A *start* that failed is retried as the same request (whole chapter or
+        // the section it asked for), because that is what the reader tried to
+        // do; re-evaluating "does this chapter have cards" there would quietly
+        // turn the retry into a no-op and erase the failure line with it
+        // (2026-12-13).
+        const failedStart = record !== null && record !== undefined
+          && record.error !== null && record.error !== undefined
+          && (typeof record.taskId !== 'string' || record.taskId === '')
+        const startedSection = record !== null && record !== undefined && typeof record.section === 'string'
+          ? record.section.trim()
+          : ''
         clearNoteTask(bookId, code)
         forgetNoteTask(bookId, code)
         setTask(null)
@@ -1297,16 +1332,21 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
         setInterrupted(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        // 2026-12-13: the saved stage is the chapter's skeleton. 重建/重试 there
-        // must not turn into a whole-chapter model run with nothing to replace,
-        // so it reads the notebook first: no card re-reads the page (the
-        // skeleton stays) and posts nothing, a card keeps the old regeneration.
-        // A failed run (`mode === 'task'`) always retries: the reader asked for
-        // that run, and its cards are the result being retried.
-        if (mode !== 'saved') {
-          void startNoteTaskFor(bookId, code).catch(() => {})
+        // 2026-12-13: two retries re-issue a request instead of re-deciding one.
+        // A failed *start* (`taskId === ''` with an error) and a failed *run*
+        // (`mode === 'task'`) both mean the reader already asked for this
+        // generation, so the same scope — this section, or the whole chapter —
+        // is what gets retried. Anything else would drop the failure line and
+        // quietly do nothing on an unwritten chapter.
+        if (failedStart || mode !== 'saved') {
+          void startNoteTaskFor(bookId, code, startedSection === '' ? undefined : { section: startedSection })
+            .catch(() => {})
           return
         }
+        // The saved stage is the chapter's skeleton. 重建 there must not turn
+        // into a whole-chapter model run with nothing to replace, so it reads
+        // the notebook first: no card re-reads the page (the skeleton stays) and
+        // posts nothing, a card keeps the old regeneration.
         const reread = () => {
           forgetNoteHtml(bookId, code)
           setNotebookRevision(value => value + 1)
@@ -1384,6 +1424,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
           h(NoteNotebookActions, {
             bookId,
             code,
+            // The only rule this prop carries: a chapter with no card has
+            // nothing to rebuild, so the circle is not rendered at all (the
+            // page's own 「生成本节」 buttons are how it gets written).
+            hasCards,
             live: canStop || (mode === 'task' && status === 'starting'),
             canRebuild: canRestart,
             onRebuild: retry,
