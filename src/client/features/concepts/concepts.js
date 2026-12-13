@@ -40,12 +40,17 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
 
     /**
      * The per-message「懂了吗」row.
-     * @param {{ sessionId?: string, messageId?: string, onAsk?: (text: string) => void }} props - the session, the durable message the row belongs to, and the composer that takes a × question.
+     * @param {{ sessionId?: string, messageId?: string, last?: boolean, onAsk?: (text: string) => void }} props - the session, the durable message the row belongs to, whether it is the newest settled answer, and the composer that takes a × question.
      * @returns {import('react').ReactElement | null} the action row.
      */
     function ConceptAction(props) {
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
       const messageId = typeof props.messageId === 'string' ? props.messageId : ''
+      // The manual「＋ 添加概念」entry is one per conversation, not one per
+      // answer: an older answer without marks must not paint another empty
+      // line. The pane marks its newest settled answer, so a reader who wants
+      // to add a mark by hand still has exactly one place to do it.
+      const last = props.last === true
       // The pane's own composer, when there is one; the host path is chosen once
       // per render so the × branch cannot disagree with its own decision rule.
       const onAsk = typeof props.onAsk === 'function' ? props.onAsk : null
@@ -178,7 +183,7 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
       }
 
       if (items.length === 0) {
-        if (!noMarks || chapter === null) return null
+        if (!last || !noMarks || chapter === null) return null
         return h('div', { className: 'md-concept-action md-concept-empty' },
           h('button', {
             type: 'button',

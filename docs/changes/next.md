@@ -4281,6 +4281,39 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建；Host 改动重启生效）。
 - **CHANGELOG 草稿**：聊天里的用户头像改成和 AI 一样大，并会读取你的 DSH 账号头像；默认头像不再是那张动漫图，换成了朴素的模式首字圆。
 
+## T-20261213-59 · 聊天状态四件：滚动贴底 / 计时不断 / 空行收敛 / 步数刷新
+
+- 用户可感知：切 tab 再回来**停在原处**、新回答自动贴底（上翻时不被拽回）；流式计时切走再回来**接着走**（不再是 0 秒）；每条回答下面不再挂一排空「＋」；「步数」在回合结束后会再刷一次，不再停在旧值。
+- 入口：`chat/pane.js`（模块级 `chatScrolls` / `chatTurnStarts` + `chatAtBottom` 阈值 48px；`hidePending`/`clearPending` 拆分；adopt effect；贴底/恢复合并成一条 effect；`last` 只给最后一条已结算回答）、`concepts/concepts.js`（空态只在最后一条出「＋」）、`chat/context.js`（`useChatContext(id, running, messageKey)`，依赖加 `tail`）。
+- 原因：滚动与计时都只活在组件 state 里，卸载即丢；概念行无条件挂；context 依赖缺消息窗口。
+- 契约：无 locale/协议/存储变化；`useChatContext` 多一个可选参数（内部 hook）。
+- 验证（exit 0）：`chat-pane` **348**、`chat-concepts` **41**、`chat-chapter` 86、`chat-message` 76、`client-modules` 9、`hook-bindings` 33；全套 **149/149**。
+- 风险 / 未覆盖：同一会话在两个 pane 同时展示时共用同一 `scrollKey`（极端覆盖）；turn 在卸载期间结束会留一条 Map 项到下次挂载；未真机。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：聊天会记住你读到哪、新回答自动贴底；计时切走再回来接着走；每条回答下不再挂空按钮；步数在回合结束后会刷新。
+
+## T-20261213-60 · 阅读器缩放平滑（手势期只做 CSS transform）
+
+- 用户可感知：滚轮/触控板连续缩放**跟手**，约 180ms 后一次性变清晰，不再每档白闪一次；连续模式下 9 页同步缩放、当前页不被推走；`+/−` 连点合并成一次。
+- 入口：`reader/page.js`（`ZOOM_SETTLE_MS=180`、`zoomTargetScale`/`zoomFactorProduct`/`createZoomGesture`、`applyPageZoom`、页容器注册表）、`reader/reader.js`（`zoomStep` 取代逐事件 `onZoomBy`；切章/卸载 `cancel()`）、`reader/view.js`（单页视图注册）。
+- 原因：每个滚轮档位都改 state → 重取 viewport + 全量 raster，连续模式最多 9 张 canvas 排队而队列一帧一个；且每档还写存储、跑 `scrollToPage` 的 4 次重试。
+- 契约：`writeBookScale`/`scrollToPage` 语义不变，只是每手势一次；无存储/locale 变化。
+- 验证（exit 0）：`zoom-gesture` **61**（新）、`reader-presence` 17、`html-tab` 59、`workspace-split` 281、`paint-queue` 14、`page-tool-path` 8；全套 149/149。
+- 风险 / 未覆盖：未像素验证；缩小手势期页面下方有约 180ms 空白；settle 时仍有一次瞬时白闪（从每档降到每手势）；键盘缩放与右栏预览缩放未纳入。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：阅读器缩放变顺了：滚轮连续缩放不再一档一闪，松手后一次变清晰。
+
+## T-20261213-61 · 白纸加可拖动滚动条
+
+- 用户可感知：白纸右缘与底缘各出现一条滚动条（内容装不下时才有），thumb 比例与内容占比一致；拖它就能移动画布；不靠近时半透明，悬停/拖动变实。
+- 入口：`blanks/blanks.js`（`blankScrollBox/Track/Lane/Bars/Shift` 纯函数 + `beginScrollDrag`；拖动期只 `applyView(clampView())`，松手才 `flushView`）、`app/theme.js`（9 条 lane/thumb 规则，`pointer-events:none` 的 lane + 只有 thumb 吃事件）。
+- 原因：白纸只有滚轮与手形拖动，没有可见的位置入口。
+- 契约：`view` 仍是唯一位置真相；无新存储/locale；thumb 颜色用纸墨 `--pdf-shadow-ink`（深色下纸仍是浅色）。
+- 验证（exit 0）：`blanks-feel` **81**、`blanks-window` **20**、`client-modules` 9、`theme-scope` 17；全套 149/149。
+- 风险 / 未覆盖：未像素验证；lane 标 `aria-hidden`（没做键盘/读屏滚动条）；内容装得下时不画；轨道不含 ±40 格平移余量。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：白纸多了两条滚动条，拖动就能移动画布；平时半透明，鼠标靠近才明显。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

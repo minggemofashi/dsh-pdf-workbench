@@ -175,11 +175,22 @@ const streamingHtml = renderToStaticMarkup(createElement(ChatBubble, {
   role: 'assistant',
   text: '正在写 $x^2$ 和 **粗体**',
   streaming: true,
+  seconds: 5,
 }))
 ok('a streaming row stays plain text (no re-typeset per chunk)',
   streamingHtml.includes('$x^2$') && streamingHtml.includes('**粗体**')
   && !streamingHtml.includes('<strong>') && !streamingHtml.includes('class="katex"'), streamingHtml)
 ok('a streaming row keeps the elapsed-seconds note', streamingHtml.includes('chatGeneratingElapsed'), streamingHtml)
+// 2026-12-13: the stopwatch start now lives in a module Map. A remount that
+// cannot adopt the running turn has no start, and a false 「0 秒」 would read as
+// if the answer had just begun; no start means no note, not a zero.
+const unknownClockHtml = renderToStaticMarkup(createElement(ChatBubble, {
+  role: 'assistant',
+  text: '正在写',
+  streaming: true,
+}))
+ok('a streaming row without a known start paints no elapsed note',
+  !unknownClockHtml.includes('chatGeneratingElapsed'), unknownClockHtml)
 
 /* ---------------------------------------------------------- 3. Markdown -- */
 const rich = htmlOf([

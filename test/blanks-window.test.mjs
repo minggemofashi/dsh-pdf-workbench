@@ -12,10 +12,15 @@
  * These checks render the real component through `react-dom/server` (the same
  * SKIP rule as the other render tests) and read the world layer and the ink
  * viewBox back, so a fixed-world regression fails here instead of in the app.
+ *
+ * The scrollbar lanes are read the same way (2026-12-13): their thumbs are
+ * written into the markup, so the same render shows whether a thumb is the
+ * pane's share of the ink's box, whether a zoom shortens it, and whether an
+ * axis with nothing to scroll draws a lane at all.
  */
 import { createElement } from 'react'
 
-import { BlankView } from '../src/client/features/blanks/blanks.js'
+import { BLANK_SCROLL_LANE, BlankView } from '../src/client/features/blanks/blanks.js'
 import { format } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -35,6 +40,15 @@ const UNIT = { width: 794, height: 1123 }
 
 /** The pane size the editor falls back to before it has measured the DOM. */
 const PANE = { width: 600, height: 800 }
+
+/** The canvas base the editor measures `view` from, in sheets (see blankWindow). */
+const BLANK_BASE_U0 = -8
+
+/** The two lanes' track lengths on that pane, CSS pixels. */
+const TRACK = {
+  x: PANE.width - BLANK_SCROLL_LANE.inset - BLANK_SCROLL_LANE.end,
+  y: PANE.height - BLANK_SCROLL_LANE.inset * 2,
+}
 
 let renderToStaticMarkup = null
 try {
@@ -70,6 +84,25 @@ function worldStyle(html) {
 function inkBox(html) {
   const match = /<svg class="md-annot-ink" viewBox="([^"]+)"/u.exec(html)
   return match === null ? null : match[1].split(' ').map(Number)
+}
+
+/** The two lanes' thumb styles, keyed by axis; null when that lane is absent. */
+function scrollThumbs(html) {
+  const found = { x: null, y: null }
+  for (const axis of ['x', 'y']) {
+    const match = new RegExp(
+      `<div class="md-blank-scroll md-blank-scroll-${axis}"[^>]*><span class="md-blank-scroll-thumb" style="([^"]*)"`,
+      'u').exec(html)
+    if (match !== null) found[axis] = match[1]
+  }
+  return found
+}
+
+/** One `NNpx` declaration out of an inline style string; NaN when absent. */
+function styleNumber(style, property) {
+  if (style === null) return Number.NaN
+  const match = new RegExp(`(?:^|;)\\s*${property}:\\s*(-?[\\d.]+)px`, 'u').exec(style)
+  return match === null ? Number.NaN : Number(match[1])
 }
 
 if (renderToStaticMarkup !== null) {
@@ -131,6 +164,36 @@ if (renderToStaticMarkup !== null) {
   ok('the center entry sits left of the zoom percentage',
     farHtml.indexOf(centreLabel) >= 0 && farHtml.indexOf(centreLabel) < farHtml.indexOf('md-blank-zoom'),
     { centre: farHtml.indexOf(centreLabel), percent: farHtml.indexOf('md-blank-zoom') })
+
+  // The scrollbars (2026-12-13): one lane per edge, and the thumb is the pane's
+  // share of the ink's box — so a zoom shortens it. A view whose content starts
+  // at the pane's corner is the clean reading: the thumb sits at 0 and its
+  // length is `pane / content * track`.
+  const corner = { x: -BLANK_BASE_U0 * UNIT.width, y: -BLANK_BASE_U0 * UNIT.height, zoom: 1 }
+  const cornerThumbs = scrollThumbs(render(corner))
+  ok('the sheet carries one scrollbar lane per edge',
+    cornerThumbs.x !== null && cornerThumbs.y !== null, cornerThumbs)
+  ok('the vertical thumb is the pane\'s share of the A4',
+    Math.abs(styleNumber(cornerThumbs.y, 'height') - (PANE.height / UNIT.height) * TRACK.y) < 1e-9,
+    cornerThumbs.y)
+  ok('the horizontal thumb is the pane\'s share of the A4',
+    Math.abs(styleNumber(cornerThumbs.x, 'width') - (PANE.width / UNIT.width) * TRACK.x) < 1e-9,
+    cornerThumbs.x)
+  ok('a thumb sits at its lane\'s start when the pane is at the content\'s start',
+    styleNumber(cornerThumbs.y, 'top') === 0 && styleNumber(cornerThumbs.x, 'left') === 0,
+    { top: styleNumber(cornerThumbs.y, 'top'), left: styleNumber(cornerThumbs.x, 'left') })
+  ok('the lanes carry no reading for a screen reader',
+    (render(corner).match(/md-blank-scroll md-blank-scroll-[xy]" aria-hidden="true"/gu) ?? []).length === 2)
+
+  const zoomThumbs = scrollThumbs(render({ ...corner, zoom: 2 }))
+  ok('zooming in shortens the thumb on both lanes',
+    styleNumber(zoomThumbs.y, 'height') < styleNumber(cornerThumbs.y, 'height')
+      && styleNumber(zoomThumbs.x, 'width') < styleNumber(cornerThumbs.x, 'width'),
+    { before: cornerThumbs.y, after: zoomThumbs.y })
+
+  const fitThumbs = scrollThumbs(render({ x: 0, y: 0, zoom: 0.4 }))
+  ok('a sheet whose marks fit the pane shows no lane at all',
+    fitThumbs.x === null && fitThumbs.y === null, fitThumbs)
 }
 
 console.log(`\n${checks} checks`)

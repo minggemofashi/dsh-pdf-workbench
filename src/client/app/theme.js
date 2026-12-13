@@ -741,6 +741,27 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
    pressing down with the eraser swapped the rubber for a grabbing hand. */
 .md-blank-viewport[data-tool=""]:active { cursor: grabbing; }
 .md-blank-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* Two scrollbar lanes float over the sheet's edges (2026-12-13). The canvas is
+   endless, so a lane is the way back to the ink: it spans the marks' box (the
+   origin A4 on an empty sheet) and its thumb is the share of that box the pane
+   shows, so a zoom shortens the thumb and a pan slides it. The lanes sit out of
+   the flow, their track is transparent to the pointer and only the thumb takes
+   a press, so neither the pen nor a pan near the edge is blocked. They stay
+   faint until the pointer is on the thumb, so the white paper stays white.
+   The paper is light in both themes, so the thumb takes the paper's own ink
+   (near-black in dark mode too) rather than a label colour that flips with the
+   theme and would vanish on it.
+   BLANK_SCROLL_LANE in features/blanks/blanks.js repeats inset 4 / width 14 /
+   end 22: a track is the pane minus them, and test/blanks-feel.test.mjs keeps
+   the two in step. */
+.md-blank-scroll { position: absolute; z-index: 4; pointer-events: none; }
+.md-blank-scroll-y { top: 4px; right: 4px; bottom: 4px; width: 14px; }
+.md-blank-scroll-x { left: 4px; right: 22px; bottom: 4px; height: 14px; }
+.md-blank-scroll-thumb { position: absolute; border-radius: 999px; opacity: .35; pointer-events: auto; cursor: grab; touch-action: none; background: color-mix(in srgb, var(--pdf-shadow-ink, var(--dsw-static-neutral-bluish-1000)) 70%, transparent); transition: opacity .12s ease; }
+.md-blank-scroll-y > .md-blank-scroll-thumb { left: 3px; right: 3px; }
+.md-blank-scroll-x > .md-blank-scroll-thumb { top: 3px; bottom: 3px; }
+.md-blank-scroll-thumb:hover, .md-blank-scroll-thumb:active, .md-blank-scroll-thumb[data-on="true"] { opacity: 1; }
+.md-blank-scroll-thumb:active { cursor: grabbing; }
 .md-blank-viewport .md-annot-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
 .md-blank-viewport .md-annot-text { pointer-events: none; }
 .md-blank-viewport[data-tool=""] .md-annot-text { pointer-events: auto; cursor: text; }

@@ -61,6 +61,397 @@ import { createPaintQueue } from './paint-queue.js'
       })
     }
 
+    /*
+     * Zoom gestures.
+     *
+     * A wheel notch used to write `reader.scale` on every event. Each write
+     * re-viewport'ed and re-rendered every visible page — nine canvases in
+     * continuous mode, one per frame through the paint queue — so a pinch was a
+     * chain of full PDF rasters. A zoom is now a gesture: while it lasts the
+     * page boxes are only scaled with a compositor-friendly CSS transform, and
+     * the committed scale (and with it the one real raster) is written once the
+     * input has been quiet for `ZOOM_SETTLE_MS`.
+     *
+     * The page heights must still follow the gesture: `minHeight` is written
+     * from the same frame, or the column's scrollbar and `scrollToPage`'s
+     * anchors would be wrong the moment the gesture settles.
+     */
+    /** How long the wheel/button must be quiet before the real raster starts. */
+    const ZOOM_SETTLE_MS = 180
+    /** The reader's zoom limits, mirrored from the panel's own clamp. */
+    const ZOOM_MIN = 0.3
+    const ZOOM_MAX = 4
+
+    /**
+     * The scale a gesture has accumulated so far: the scale on screen when it
+     * began times every factor since, rounded like the reader rounds and
+     * clamped to the zoom limits.
+     * @param {number} base - the committed scale the gesture started from.
+     * @param {number} product - every factor since, multiplied together.
+     * @param {number} [minScale] - the smallest allowed zoom.
+     * @param {number} [maxScale] - the largest allowed zoom.
+     * @returns {number} the target scale.
+     */
+    function zoomTargetScale(base, product, minScale = ZOOM_MIN, maxScale = ZOOM_MAX) {
+      if (!Number.isFinite(base) || base <= 0) return 1
+      const wanted = base * product
+      if (!Number.isFinite(wanted)) return base
+      const clamped = Math.max(minScale, Math.min(maxScale, wanted))
+      return Math.round(clamped * 100) / 100
+    }
+
+    /**
+     * Multiply one more wheel/button factor into a gesture. The product is
+     * clamped (not just the scale) so a gesture that reached a limit turns
+     * around immediately: one notch back leaves the limit instead of being
+     * swallowed by it.
+     * @param {number} product - the factor accumulated so far.
+     * @param {number} factor - the new factor.
+     * @param {number} base - the committed scale the gesture started from.
+     * @param {number} [minScale] - the smallest allowed zoom.
+     * @param {number} [maxScale] - the largest allowed zoom.
+     * @returns {number} the clamped product.
+     */
+    function zoomFactorProduct(product, factor, base, minScale = ZOOM_MIN, maxScale = ZOOM_MAX) {
+      const next = product * factor
+      if (!Number.isFinite(next) || next <= 0) return product
+      if (!Number.isFinite(base) || base <= 0) return product
+      return Math.max(minScale / base, Math.min(maxScale / base, next))
+    }
+
+    /**
+     * Schedule one callback for the next animation frame.
+     * @param {Function} callback - what to run.
+     * @returns {any} the frame handle.
+     */
+    function zoomFrame(callback) {
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        return window.requestAnimationFrame(() => { callback() })
+      }
+      return setTimeout(callback, 0)
+    }
+
+    /**
+     * Cancel a frame scheduled by {@link zoomFrame}.
+     * @param {any} handle - the handle it returned.
+     * @returns {void}
+     */
+    function zoomCancelFrame(handle) {
+      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(handle)
+      else clearTimeout(handle)
+    }
+
+    /**
+     * One zoom gesture: accumulate wheel/button factors, preview them with CSS
+     * for at most one frame of lag, and commit a single scale change once the
+     * input goes quiet.
+     *
+     * The engine knows nothing about the DOM: `paint` is handed
+     * `{ from, to, phase, preview }` (`gesture` per frame, `settle` once before
+     * the commit, `cancel` when the gesture is abandoned) and `commit` gets the
+     * multiplier the reader must apply to its scale. That keeps the ordering
+     * rules testable without a browser.
+     * @param {{ paint?: Function, commit?: Function, currentScale?: Function, settleMs?: number, minScale?: number, maxScale?: number, requestFrame?: Function, cancelFrame?: Function, setTimer?: Function, clearTimer?: Function }} [options] - the sink, the commit, the quiet threshold and the scheduler (all injectable for tests).
+     * @returns {{ step: Function, cancel: Function, dispose: Function, active: Function, target: Function }} the gesture.
+     */
+    function createZoomGesture(options) {
+      const settings = options === null || options === undefined ? {} : options
+      const paint = typeof settings.paint === 'function' ? settings.paint : null
+      const commit = typeof settings.commit === 'function' ? settings.commit : null
+      const currentScale = typeof settings.currentScale === 'function' ? settings.currentScale : null
+      const settleMs = Number.isFinite(Number(settings.settleMs)) ? Number(settings.settleMs) : ZOOM_SETTLE_MS
+      const minScale = Number.isFinite(Number(settings.minScale)) ? Number(settings.minScale) : ZOOM_MIN
+      const maxScale = Number.isFinite(Number(settings.maxScale)) ? Number(settings.maxScale) : ZOOM_MAX
+      const requestFrame = typeof settings.requestFrame === 'function' ? settings.requestFrame : zoomFrame
+      const cancelFrame = typeof settings.cancelFrame === 'function' ? settings.cancelFrame : zoomCancelFrame
+      const setTimer = typeof settings.setTimer === 'function' ? settings.setTimer : (callback, delay) => setTimeout(callback, delay)
+      const clearTimer = typeof settings.clearTimer === 'function' ? settings.clearTimer : handle => clearTimeout(handle)
+      let open = false
+      let base = 1
+      let product = 1
+      let preview = false
+      let frame = null
+      let timer = null
+
+      const target = () => (open ? zoomTargetScale(base, product, minScale, maxScale) : base)
+
+      const clearFrame = () => {
+        if (frame === null || frame === undefined) return
+        cancelFrame(frame)
+        frame = null
+      }
+
+      const clearQuiet = () => {
+        if (timer === null || timer === undefined) return
+        clearTimer(timer)
+        timer = null
+      }
+
+      const emit = phase => {
+        if (paint !== null) paint({ from: base, to: target(), phase, preview })
+      }
+
+      const onFrame = () => {
+        frame = null
+        if (!open) return
+        emit('gesture')
+      }
+
+      const onQuiet = () => {
+        timer = null
+        if (!open) return
+        const shown = base
+        const shownPreview = preview
+        const settled = target()
+        const factor = settled / shown
+        const moved = currentScale === null ? NaN : Number(currentScale())
+        // Someone else changed the committed scale while the gesture was open
+        // (a keyboard zoom, a restore, "fit"): its own raster is on the way and
+        // committing this gesture's factor on top of a different base would
+        // land somewhere the reader never asked for.
+        const interrupted = Number.isFinite(moved) && moved > 0 && Math.abs(moved - shown) > 0.0001
+        open = false
+        product = 1
+        preview = false
+        base = 1
+        clearFrame()
+        if (interrupted || settled === shown) {
+          // No scale change to commit (abandoned, or zoomed back to the start):
+          // just put the CSS preview back.
+          if (paint !== null) paint({ from: shown, to: shown, phase: 'cancel', preview: shownPreview })
+          return
+        }
+        if (paint !== null) paint({ from: shown, to: settled, phase: 'settle', preview: shownPreview })
+        if (commit !== null) commit(factor)
+      }
+
+      /**
+       * Accumulate one input step and (re)arm the quiet timer.
+       * @param {number} factor - the zoom multiplier of this step.
+       * @param {number} [shownScale] - the scale actually on screen.
+       * @returns {void}
+       */
+      const step = (factor, shownScale) => {
+        const value = Number(factor)
+        if (!Number.isFinite(value) || value <= 0) return
+        const shown = Number(shownScale)
+        const known = Number.isFinite(shown) && shown > 0
+        if (!open) {
+          open = true
+          base = known ? shown : 1
+          product = 1
+          preview = known
+        } else if (known && Math.abs(shown - base) > 0.0001) {
+          // A committed zoom landed under the gesture: restart from it.
+          if (preview && paint !== null) paint({ from: base, to: base, phase: 'cancel', preview })
+          base = shown
+          product = 1
+          preview = true
+          clearFrame()
+        }
+        product = zoomFactorProduct(product, value, base, minScale, maxScale)
+        if (frame === null || frame === undefined) frame = requestFrame(onFrame)
+        clearQuiet()
+        timer = setTimer(onQuiet, settleMs)
+      }
+
+      /** Abandon the gesture: drop the preview, commit nothing. */
+      const cancel = () => {
+        if (!open) return
+        const shown = base
+        const shownPreview = preview
+        open = false
+        product = 1
+        preview = false
+        base = 1
+        clearFrame()
+        clearQuiet()
+        if (paint !== null) paint({ from: shown, to: shown, phase: 'cancel', preview: shownPreview })
+      }
+
+      return {
+        step,
+        cancel,
+        /** The viewer is going away. */
+        dispose: cancel,
+        /** Whether a gesture is still collecting input. */
+        active: () => open,
+        /** The scale the gesture would settle on. */
+        target: () => target(),
+      }
+    }
+
+    /**
+     * Every mounted page box a gesture can scale: `canvas` carries the bitmap,
+     * `box` is the page container (canvas plus ink, the transform target) and
+     * `slot` is the column slot whose height the next page follows.
+     * @type {Set<{ canvas: any, box: any, slot: any, snapshot: any }>}
+     */
+    const zoomPages = new Set()
+
+    /**
+     * Register one mounted page for zoom previews. The registry is global and
+     * gestures filter it by scroll container, so the single view, the
+     * continuous column and the right column's copy never fight: a gesture only
+     * touches the pages inside its own stage.
+     * @param {{ canvas?: any, box?: any, slot?: any }} page - the page's nodes.
+     * @returns {() => void} unregister (also clears any preview left on it).
+     */
+    function registerZoomPage(page) {
+      const entry = {
+        canvas: page === null || page === undefined ? null : page.canvas,
+        box: page === null || page === undefined ? null : page.box,
+        slot: page === null || page === undefined ? null : (page.slot === undefined ? null : page.slot),
+        snapshot: null,
+      }
+      if (entry.canvas === null || entry.canvas === undefined || entry.box === null || entry.box === undefined) {
+        return () => {}
+      }
+      zoomPages.add(entry)
+      return () => {
+        clearZoomTransform(entry)
+        entry.snapshot = null
+        zoomPages.delete(entry)
+      }
+    }
+
+    /**
+     * What a page looked like when the gesture started: the CSS size of its
+     * bitmap, the reserved height, the slot's page-number band and where the
+     * page sat in the viewport. Read once per gesture (it costs a layout)
+     * instead of on every wheel tick.
+     * @param {{ canvas: any, box: any, slot: any }} entry - the registered page.
+     * @returns {{ width: number, height: number, minHeight: number, boxMin: string, slotMin: string, chrome: number, top: number } | null} the snapshot, or null for an unpainted page.
+     */
+    function zoomSnapshot(entry) {
+      const width = Number.parseFloat(String(entry.canvas.style.width))
+      const height = Number.parseFloat(String(entry.canvas.style.height))
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) return null
+      const minHeight = Number.parseFloat(String(entry.box.style.minHeight))
+      const chrome = entry.slot === null || entry.slot === undefined
+        ? 0
+        : Math.max(0, Number(entry.slot.offsetHeight) - Number(entry.box.offsetHeight))
+      const rect = typeof entry.box.getBoundingClientRect === 'function' ? entry.box.getBoundingClientRect() : null
+      return {
+        width,
+        height,
+        minHeight: Number.isFinite(minHeight) ? minHeight : 0,
+        boxMin: String(entry.box.style.minHeight ?? ''),
+        slotMin: entry.slot === null || entry.slot === undefined ? '' : String(entry.slot.style.minHeight ?? ''),
+        chrome: Number.isFinite(chrome) ? chrome : 0,
+        top: rect === null ? 0 : Number(rect.top),
+      }
+    }
+
+    /**
+     * The page at the top of each zooming stage, per gesture: its viewport
+     * `top`. Pages above it are left alone — growing them would push the page
+     * being read hundreds of pixels down while the reader is still pinching.
+     * @type {WeakMap<any, number>}
+     */
+    const zoomAnchors = new WeakMap()
+
+    /**
+     * Drop the gesture's inline transform from one page. Only the styles this
+     * module wrote are cleared; the page's own size stays whatever the gesture
+     * left it at (the settle stretch) and React owns it again.
+     * @param {{ box: any }} entry - the registered page.
+     * @returns {void}
+     */
+    function clearZoomTransform(entry) {
+      entry.box.style.transform = ''
+      entry.box.style.transformOrigin = ''
+    }
+
+    /**
+     * Apply one phase of a zoom gesture to a stage's pages.
+     *
+     * `gesture` writes only `transform` on the page box (compositor work) plus
+     * the slot's reserved height (layout, but no PDF raster).
+     * `settle` stretches the old bitmap to its final CSS size, keeps the new
+     * reserved height, and drops the transform: the state update that follows
+     * re-rasterises once, and until then the page already occupies its final
+     * box instead of flashing back to the old one. `cancel` just puts the
+     * inline styles back.
+     * @param {any} stage - the scroll container whose pages are zooming.
+     * @param {{ from: number, to: number, phase: string, preview: boolean }} event - the gesture event.
+     * @returns {void}
+     */
+    function applyPageZoom(stage, event) {
+      if (stage === null || stage === undefined || typeof stage.contains !== 'function') return
+      if (event === null || event === undefined) return
+      const from = Number(event.from)
+      const to = Number(event.to)
+      const usable = event.preview === true && Number.isFinite(from) && from > 0 && Number.isFinite(to) && to > 0
+      const ratio = usable ? to / from : 1
+      const pages = []
+      for (const entry of zoomPages) {
+        if (stage.contains(entry.box)) pages.push(entry)
+      }
+      if (event.phase === 'gesture') {
+        if (!usable) return
+        let anchorTop = zoomAnchors.get(stage)
+        const needAnchor = anchorTop === undefined
+        const viewTop = needAnchor && typeof stage.getBoundingClientRect === 'function'
+          ? Number(stage.getBoundingClientRect().top)
+          : 0
+        for (const entry of pages) {
+          if (entry.snapshot === null) entry.snapshot = zoomSnapshot(entry)
+        }
+        if (needAnchor) {
+          let lowest = Infinity
+          for (const entry of pages) {
+            const snapshot = entry.snapshot
+            if (snapshot === null) continue
+            if (snapshot.top < lowest) lowest = snapshot.top
+            if (snapshot.top <= viewTop + 1 && snapshot.top > (anchorTop ?? -Infinity)) anchorTop = snapshot.top
+          }
+          if (anchorTop === undefined && Number.isFinite(lowest)) anchorTop = lowest
+          // No painted page yet: try again next frame rather than pinning the
+          // anchor to a made-up top.
+          if (anchorTop !== undefined) zoomAnchors.set(stage, anchorTop)
+        }
+        for (const entry of pages) {
+          const snapshot = entry.snapshot
+          if (snapshot === null) continue
+          // The page above the reader's viewport stays at its old bitmap: it is
+          // (almost) off screen, and growing its slot would shift everything
+          // below it — the page being read included — while the finger moves.
+          if (anchorTop !== undefined && snapshot.top < anchorTop - 0.5) continue
+          entry.box.style.transformOrigin = '50% 0'
+          entry.box.style.transform = `scale(${ratio})`
+          // A page measured before its height is cached has no inline
+          // `minHeight`; its canvas is the layout height then, and the slot has
+          // to reserve the same zoomed box or the next page lands on top.
+          const layoutHeight = snapshot.minHeight > 0 ? snapshot.minHeight : snapshot.height
+          if (entry.slot !== null && layoutHeight > 0) {
+            entry.slot.style.minHeight = `${Math.round(layoutHeight * ratio + snapshot.chrome)}px`
+          }
+        }
+        return
+      }
+      zoomAnchors.delete(stage)
+      for (const entry of pages) {
+        const snapshot = entry.snapshot
+        entry.snapshot = null
+        if (snapshot === null) {
+          clearZoomTransform(entry)
+          continue
+        }
+        if (event.phase === 'settle' && usable) {
+          entry.canvas.style.width = `${Math.max(1, Math.round(snapshot.width * ratio))}px`
+          entry.canvas.style.height = `${Math.max(1, Math.round(snapshot.height * ratio))}px`
+          entry.box.style.minHeight = snapshot.minHeight > 0
+            ? `${Math.round(snapshot.minHeight * ratio)}px`
+            : snapshot.boxMin
+        } else {
+          entry.box.style.minHeight = snapshot.boxMin
+        }
+        if (entry.slot !== null) entry.slot.style.minHeight = snapshot.slotMin
+        clearZoomTransform(entry)
+      }
+    }
+
     // Page heights at scale 1, per document. Continuous mode reserves every
     // mounted page's box from this, so a page that has not painted yet already
     // holds its real height instead of the canvas' default 150px.
@@ -82,6 +473,10 @@ import { createPaintQueue } from './paint-queue.js'
       const [baseHeight, setBaseHeight] = useState(0)
       const holder = useRef(null)
       const canvas = useRef(null)
+      // The page container (canvas plus this page's ink): the thing a zoom
+      // gesture scales with CSS. The slot is not it — it also carries the page
+      // number above the paper.
+      const box = useRef(null)
       const task = useRef(null)
 
       useEffect(() => {
@@ -149,6 +544,16 @@ import { createPaintQueue } from './paint-queue.js'
         canvas.current.height = 1
       }, [painted])
 
+      // Let a zoom gesture scale this page with CSS while the wheel is moving:
+      // the registry is filtered by scroll container, so the single view and the
+      // right column's copy never scale this page by mistake.
+      useEffect(() => {
+        const node = canvas.current
+        const wrap = box.current
+        if (node === null || wrap === null) return undefined
+        return registerZoomPage({ canvas: node, box: wrap, slot: holder.current })
+      }, [])
+
       useEffect(() => {
         if (!painted) return undefined
         let cancelled = false
@@ -200,6 +605,7 @@ import { createPaintQueue } from './paint-queue.js'
           // paper, so a slot-based ruler put every stroke ~20px below the
           // cursor at the top of the page, tapering to zero at the bottom.
           ref: node => {
+            box.current = node
             if (typeof props.onPageNode === 'function') props.onPageNode(props.pageNumber, node)
           },
           style: baseHeight > 0 ? { minHeight: `${Math.round(baseHeight * props.scale)}px` } : undefined,
@@ -257,9 +663,17 @@ import { createPaintQueue } from './paint-queue.js'
     }
 
 export {
+  ZOOM_MAX,
+  ZOOM_MIN,
+  ZOOM_SETTLE_MS,
+  applyPageZoom,
+  createZoomGesture,
   paintDensity,
   paintPageCanvas,
   pageHeightCache,
+  registerZoomPage,
+  zoomFactorProduct,
+  zoomTargetScale,
   ReaderPage,
   BlockOverlay,
 }

@@ -11,7 +11,7 @@ import { KitButton } from '../../shared/kit.js'
 import { format, translate } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useLayoutEffect, useRef, useState } from '../../shared/react.js'
 import { PLANE_MARGINS_KEY } from '../../shared/storage-keys.js'
-import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './page.js'
+import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas, registerZoomPage } from './page.js'
 
     /**
      * The shared plane's dashed edge with one "+" square per side. Used by the
@@ -408,6 +408,9 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
      */
     function PdfViewer(props) {
       const canvas = useRef(null)
+      // The page container (canvas plus its ink): what a zoom gesture scales
+      // with CSS while the wheel is moving.
+      const pageBox = useRef(null)
       const stage = useRef(null)
       const task = useRef(null)
       // Warm bitmaps for the pages around this one, so turning a page shows the
@@ -499,6 +502,17 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
         if (Math.abs(used - entry.scale) > 0.001) return null
         return { entry, used }
       }, [props.fitScale, props.scale])
+
+      // Let a zoom gesture scale the single page with CSS while the wheel is
+      // moving; the registry is filtered by scroll container, so this page is
+      // only touched by a gesture inside its own stage.
+      useEffect(() => {
+        if (props.mode === 'continuous' || props.doc === null || props.doc === undefined) return undefined
+        const node = canvas.current
+        const box = pageBox.current
+        if (node === null || box === null) return undefined
+        return registerZoomPage({ canvas: node, box, slot: null })
+      }, [props.mode, props.doc])
 
       // Paint the single page. A page or zoom change cancels the previous
       // render, so a fast zoom never leaves a stale bitmap on top.
@@ -776,6 +790,7 @@ import { BlockOverlay, ReaderPage, pageHeightCache, paintPageCanvas } from './pa
           h('div', {
             className: 'md-reader-single-page',
             ref: node => {
+              pageBox.current = node
               if (typeof props.onPageNode === 'function') props.onPageNode(props.page, node)
             },
           },

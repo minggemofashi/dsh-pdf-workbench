@@ -12,11 +12,21 @@
  * ease step, and the ink gesture's batch path. Those are checked for real below;
  * the wiring that needs a browser (rAF, coalesced events) is checked against the
  * module source, like the other seam tests in this folder.
+ *
+ * The scrollbar lanes are one more such piece (2026-12-13): the track is the
+ * ink's box, the thumb is the pane's share of it, and a drag maps back onto the
+ * same `view` — so both the numbers and the wiring are checked here as well.
  */
 import { readFile } from 'node:fs/promises'
 
 import {
   BLANK_PAN_STOP_SPEED,
+  BLANK_SCROLL_LANE,
+  BLANK_SCROLL_MIN_THUMB,
+  blankScrollBars,
+  blankScrollBox,
+  blankScrollShift,
+  blankScrollTrack,
   clampBlankView,
   createInkGestures,
   glideStep,
@@ -284,6 +294,88 @@ eraser.moveMany([{ event: {}, point: [0.5, 0.5] }, { event: {}, point: [0.5, 0.5
 same('a batched eraser sweep is one commit for the whole frame', commits, 2)
 same('the sweep wiped the marks it crossed', eraserStrokes.current.length, 0)
 
+/* ----------------------------------------------------------- the scrollbars -- */
+
+// Two lanes float over the sheet's edges (2026-12-13). The track is the ink's
+// box (the origin A4 on an empty sheet), the thumb is the share of it the pane
+// shows, and dragging the thumb writes the same `view` a hand pan does.
+const TRACK = blankScrollTrack(SIZE)
+same('a lane is the pane minus its own insets', [TRACK.x, TRACK.y],
+  [SIZE.width - BLANK_SCROLL_LANE.inset - BLANK_SCROLL_LANE.end, SIZE.height - BLANK_SCROLL_LANE.inset * 2])
+
+const emptyBox = blankScrollBox([])
+same('an empty sheet scrolls the origin A4', [emptyBox.x, emptyBox.y, emptyBox.w, emptyBox.h], [0, 0, 1, 1])
+const inkBox = blankScrollBox([
+  { kind: 'image', x: 0.2, y: 0.3, w: 0.25, h: 0.25, src: 'data:,' },
+  { kind: 'image', x: 1.2, y: 1.4, w: 0.25, h: 0.25, src: 'data:,' },
+])
+ok('the lane follows the marks, not the pane',
+  inkBox.x === 0.2 && inkBox.y === 0.3
+  && Math.abs(inkBox.w - 1.25) < 1e-12 && Math.abs(inkBox.h - 1.35) < 1e-12, inkBox)
+
+/** A view that puts the box's top-left corner on the pane's top-left corner. */
+const cornerView = zoom => ({ x: -BASE.u0 * UNIT.width * zoom, y: -BASE.v0 * UNIT.height * zoom, zoom })
+
+const whole = blankScrollBars(emptyBox, SIZE, cornerView(1))
+ok('the thumb is the pane\'s share of the content',
+  Math.abs(whole.y.length - (SIZE.height / UNIT.height) * TRACK.y) < 1e-9
+  && Math.abs(whole.x.length - (SIZE.width / UNIT.width) * TRACK.x) < 1e-9, { x: whole.x.length, y: whole.y.length })
+ok('a thumb starts at its lane\'s start when the content does',
+  whole.y.position === 0 && whole.y.at === 0 && whole.x.position === 0, { at: whole.y.at, position: whole.y.position })
+ok('a content that fits the pane has nothing to drag',
+  blankScrollBars(emptyBox, SIZE, cornerView(0.4)).y.travel === 0)
+
+// A canvas far larger than the pane must still leave something to grab.
+const spread = [
+  { kind: 'image', x: 0, y: 0, w: 0.25, h: 0.25, src: '' },
+  { kind: 'image', x: 39, y: 39, w: 0.25, h: 0.25, src: '' },
+]
+const wideBars = blankScrollBars(blankScrollBox(spread), SIZE, { x: 0, y: 0, zoom: 1 })
+ok('a huge canvas leaves the 24px floor instead of a sliver',
+  wideBars.y.length === BLANK_SCROLL_MIN_THUMB && wideBars.x.length === BLANK_SCROLL_MIN_THUMB,
+  { x: wideBars.x.length, y: wideBars.y.length })
+ok('the floored thumb still has room to travel',
+  wideBars.y.room === TRACK.y - BLANK_SCROLL_MIN_THUMB && wideBars.y.room > 0, wideBars.y.room)
+const tiny = blankScrollBars(emptyBox, { width: 20, height: 20 }, cornerView(4))
+ok('a pane shorter than the floor keeps the thumb inside its lane',
+  tiny.y.length === tiny.y.track && tiny.y.room === 0, tiny.y)
+
+// The drag: the thumb's room stands for the content's travel.
+const lane = whole.y
+ok('dragging the thumb across its room scrolls the whole travel',
+  Math.abs(blankScrollShift(lane, lane.room) - lane.travel) < 1e-9, blankScrollShift(lane, lane.room))
+ok('half the room is half the travel',
+  Math.abs(blankScrollShift(lane, lane.room / 2) - lane.travel / 2) < 1e-9)
+ok('a lane with no room does not move the sheet',
+  blankScrollShift({ room: 0, travel: 10 }, 50) === 0)
+ok('a broken drag does not move the sheet',
+  blankScrollShift(lane, Number.NaN) === 0 && blankScrollShift(lane, Number.POSITIVE_INFINITY) === 0
+  && blankScrollShift(lane, -Number.POSITIVE_INFINITY) === 0)
+
+const startView = cornerView(1)
+const toEnd = { x: startView.x, y: startView.y + blankScrollShift(whole.y, whole.y.room), zoom: 1 }
+ok('a thumb dragged to the end ends the content at the pane\'s edge',
+  Math.abs(blankScrollBars(emptyBox, SIZE, toEnd).y.at - 1) < 1e-9,
+  blankScrollBars(emptyBox, SIZE, toEnd).y.at)
+ok('a thumb dragged back up returns the view it started from',
+  Math.abs(blankScrollShift(whole.y, -whole.y.room) + whole.y.travel) < 1e-9)
+
+// The pan limit still decides how far a drag can go: the lane is a second way
+// to pan, so it obeys the same clamp.
+const past = { x: startView.x, y: startView.y + blankScrollShift(whole.y, whole.y.room * 8), zoom: 1 }
+const bounded = { x0: 0, y0: 0, x1: 1, y1: 1 }
+const clamped = clampBlankView(past, SIZE, bounded)
+ok('a drag past the lane\'s end is clamped like a pan', centreOf(clamped).y === 1, centreOf(clamped))
+ok('the clamp leaves the zoom alone', clamped.zoom === 1)
+
+// A zoom changes the content's length, so the thumb is re-derived with it.
+const zoomed = blankScrollBars(emptyBox, SIZE, cornerView(2))
+ok('zooming in shortens the thumb', zoomed.y.length < whole.y.length, { before: whole.y.length, after: zoomed.y.length })
+ok('...by exactly the new share of the track',
+  Math.abs(zoomed.y.length - (SIZE.height / (2 * UNIT.height)) * TRACK.y) < 1e-9, zoomed.y.length)
+ok('the thumb of a zoomed-out sheet fills the lane',
+  blankScrollBars(emptyBox, SIZE, cornerView(0.4)).y.length === TRACK.y)
+
 /* ------------------------------------------------------------- the wiring -- */
 
 const source = await readFile(new URL('../src/client/features/blanks/blanks.js', import.meta.url), 'utf8')
@@ -304,6 +396,54 @@ ok('the wheel zooms by its delta, anchored at the pointer, eased on a frame',
   && /requestAnimationFrame\(zoomFrame\)/u.test(source))
 ok('the fixed 1.12 wheel step is gone', !/1\.12/u.test(source))
 ok('the −/+ buttons keep their 1.2 step', /zoomBy\(1 \/ 1\.2\)/u.test(source) && /zoomBy\(1\.2\)/u.test(source))
+
+// The scrollbars: the thumb is the only press target, every frame goes through
+// the pan limit, and the drag writes the same `view` (one debounced save on
+// release, not one per frame).
+ok('the thumb takes the press and the lane leaves it to the canvas',
+  /onPointerDown: event => beginScrollDrag\(axis, lane, event\)/u.test(source)
+  && /md-blank-scroll md-blank-scroll-/u.test(source))
+ok('every scrollbar frame passes the pan limit like a pan',
+  /const shift = blankScrollShift\(lane, now - startClient\)/u.test(source)
+  && /applyView\(clampView\(axis === 'y'/u.test(source))
+ok('the release flushes the same debounced save',
+  /const onUp = \(\) => \{[\s\S]{0,160}flushView\(\)/u.test(source))
+ok('a lane is hidden when that axis cannot scroll',
+  /!\s*\(lane\.travel > 0\)\) return null/u.test(source))
+
+// The stylesheet repeats the lane numbers: a drift would walk the thumb off its
+// lane without any obvious symptom.
+const theme = await readFile(new URL('../src/client/app/theme.js', import.meta.url), 'utf8')
+/** One CSS rule body by exact selector, '' when the rule is missing. */
+function cssRule(selector) {
+  const at = theme.indexOf(`\n${selector} {`)
+  if (at < 0) return ''
+  const open = theme.indexOf('{', at)
+  const close = theme.indexOf('}', open)
+  return open < 0 || close < 0 ? '' : theme.slice(open + 1, close)
+}
+/** One `NNpx` declaration out of a rule body, NaN when absent. */
+function cssPx(body, property) {
+  const match = new RegExp(`(?:^|;)\\s*${property}:\\s*(-?[\\d.]+)px`, 'u').exec(body)
+  return match === null ? Number.NaN : Number(match[1])
+}
+const laneY = cssRule('.md-blank-scroll-y')
+const laneX = cssRule('.md-blank-scroll-x')
+same('the vertical lane sits where the math puts it',
+  [cssPx(laneY, 'top'), cssPx(laneY, 'right'), cssPx(laneY, 'bottom'), cssPx(laneY, 'width')],
+  [BLANK_SCROLL_LANE.inset, BLANK_SCROLL_LANE.inset, BLANK_SCROLL_LANE.inset, BLANK_SCROLL_LANE.width])
+same('the bottom lane stops short of the vertical one',
+  [cssPx(laneX, 'left'), cssPx(laneX, 'right'), cssPx(laneX, 'bottom'), cssPx(laneX, 'height')],
+  [BLANK_SCROLL_LANE.inset, BLANK_SCROLL_LANE.end, BLANK_SCROLL_LANE.inset, BLANK_SCROLL_LANE.width])
+ok('a lane is out of the flow and never blocks the pen',
+  /position:\s*absolute/u.test(cssRule('.md-blank-scroll')) && /pointer-events:\s*none/u.test(cssRule('.md-blank-scroll')),
+  cssRule('.md-blank-scroll'))
+const thumbRule = cssRule('.md-blank-scroll-thumb')
+ok('only the thumb takes a press', /pointer-events:\s*auto/u.test(thumbRule), thumbRule)
+ok('the idle thumb is faint', /opacity:\s*0?\.35/u.test(thumbRule), thumbRule)
+const hotRule = theme.split('\n').find(line => line.includes('md-blank-scroll-thumb[data-on="true"]'))
+ok('the thumb goes solid under the pointer and while dragged',
+  hotRule !== undefined && /opacity:\s*1\s*;/u.test(hotRule), hotRule)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

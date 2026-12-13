@@ -158,6 +158,117 @@ import { requestDeskOpen } from '../sessions/host.js'
     }
 
     /**
+     * A scrollbar thumb never gets shorter than this, so a canvas far larger
+     * than the pane still leaves something to grab. CSS pixels.
+     */
+    const BLANK_SCROLL_MIN_THUMB = 24
+
+    /**
+     * Where the two scrollbar lanes sit inside the stage, in CSS pixels: `inset`
+     * from the edge they run along, `width` across it, and `end` in from the
+     * right for the bottom lane so the two never share a corner. The stylesheet
+     * carries the same three numbers (`.md-blank-scroll-x`/`-y`); a lane's track
+     * is the pane minus them, so changing one side alone would walk the thumb
+     * off its lane.
+     */
+    const BLANK_SCROLL_LANE = { inset: 4, width: 14, end: 22 }
+
+    /**
+     * The box the scrollbars span, in A4 fractions: the marks' box, or the
+     * origin A4 when the sheet is empty (the paper an empty sheet centres on).
+     * The pan limit is deliberately left out — the lanes are for finding the
+     * ink, not for walking into empty canvas.
+     * @param {object[]} elements - the sheet's marks.
+     * @returns {{ x: number, y: number, w: number, h: number }} the content box.
+     */
+    function blankScrollBox(elements) {
+      const box = blankBounds(elements)
+      return box === null ? { x: 0, y: 0, w: 1, h: 1 } : box
+    }
+
+    /**
+     * Each lane's length on a pane of this size: the stage's box minus the
+     * lane's own insets.
+     * @param {{ width: number, height: number }} size - the pane, CSS pixels.
+     * @returns {{ x: number, y: number }} the two track lengths, CSS pixels.
+     */
+    function blankScrollTrack(size) {
+      const width = Number.isFinite(size.width) ? size.width : 0
+      const height = Number.isFinite(size.height) ? size.height : 0
+      return {
+        x: Math.max(0, width - BLANK_SCROLL_LANE.inset - BLANK_SCROLL_LANE.end),
+        y: Math.max(0, height - BLANK_SCROLL_LANE.inset * 2),
+      }
+    }
+
+    /**
+     * One lane's numbers, all in CSS pixels: how long the content is on that
+     * axis on screen, how long the pane is, how far the pane has scrolled into
+     * the content, and the thumb that maps the second onto the first.
+     *
+     * `view.x`/`view.y` is the screen offset of the canvas origin — the same
+     * quantity {@link blankWindow} divides by the zoom — so the content's own
+     * start sits at `(origin - base) * zoom * unit - offset` on screen.
+     * @param {{ origin: number, size: number, base: number, unit: number,
+     *   viewport: number, offset: number, zoom: number, track: number }} axis - one axis' inputs.
+     * @returns {{ content: number, viewport: number, offset: number, track: number,
+     *   travel: number, ratio: number, length: number, room: number, at: number,
+     *   position: number }} the lane.
+     */
+    function blankScrollLane(axis) {
+      const zoom = Number.isFinite(axis.zoom) && axis.zoom > 0 ? axis.zoom : 1
+      const track = Math.max(0, Number.isFinite(axis.track) ? axis.track : 0)
+      const viewport = Math.max(0, Number.isFinite(axis.viewport) ? axis.viewport : 0)
+      const scale = zoom * axis.unit
+      const content = Math.max(0.001, Number.isFinite(axis.size) ? axis.size : 0) * scale
+      // 0 puts the content's start on the pane's start, `travel` its end.
+      const scrolled = (Number.isFinite(axis.offset) ? axis.offset : 0) - (axis.origin - axis.base) * scale
+      const travel = Math.max(0, content - viewport)
+      const at = travel > 0 ? Math.min(1, Math.max(0, scrolled / travel)) : 0
+      // The thumb is the share of the content the pane shows, with a floor so a
+      // huge canvas still leaves something to grab.
+      const ratio = Math.min(1, Math.max(0, viewport / content))
+      const length = Math.min(track, Math.max(BLANK_SCROLL_MIN_THUMB, ratio * track))
+      const room = Math.max(0, track - length)
+      return { content, viewport, offset: scrolled, track, travel, ratio, length, room, at, position: at * room }
+    }
+
+    /**
+     * Both lanes of the sheet's scrollbars for one view.
+     * @param {{ x: number, y: number, w: number, h: number }} box - the content box.
+     * @param {{ width: number, height: number }} size - the pane, CSS pixels.
+     * @param {{ x: number, y: number, zoom: number }} view - the pane's view.
+     * @returns {{ x: ReturnType<typeof blankScrollLane>, y: ReturnType<typeof blankScrollLane> }} one lane per axis.
+     */
+    function blankScrollBars(box, size, view) {
+      const track = blankScrollTrack(size)
+      return {
+        x: blankScrollLane({
+          origin: box.x, size: box.w, base: BLANK_BASE.u0, unit: BLANK_UNIT.width,
+          viewport: size.width, offset: view.x, zoom: view.zoom, track: track.x,
+        }),
+        y: blankScrollLane({
+          origin: box.y, size: box.h, base: BLANK_BASE.v0, unit: BLANK_UNIT.height,
+          viewport: size.height, offset: view.y, zoom: view.zoom, track: track.y,
+        }),
+      }
+    }
+
+    /**
+     * How far the pane moves for a thumb dragged `delta` pixels along its lane:
+     * the thumb's room stands for the content's travel, so the content moves by
+     * the share of itself that the thumb moved of its room. The result is a
+     * `view.x`/`view.y` delta — the same screen-pixel pan a hand drag writes.
+     * @param {ReturnType<typeof blankScrollLane>} lane - the axis being dragged.
+     * @param {number} delta - the pointer's travel along the axis, CSS pixels.
+     * @returns {number} the offset to add to `view.x` or `view.y`.
+     */
+    function blankScrollShift(lane, delta) {
+      if (!(lane.room > 0) || !(lane.travel > 0) || !Number.isFinite(delta)) return 0
+      return (delta / lane.room) * lane.travel
+    }
+
+    /**
      * The speed a released pan keeps, in CSS pixels per 60 Hz frame, read from
      * the gesture's last moves: a careful placement stops dead, a flick glides.
      * Only the moves within {@link BLANK_PAN_SAMPLE_MS} of the release count, so
@@ -430,6 +541,9 @@ import { requestDeskOpen } from '../sessions/host.js'
       // handle is the way back (P1.5c 收尾, boss 23:0x).
       const [railHidden, setRailHidden] = useState(false)
       const [notice, setNotice] = useState('')
+      // Which scrollbar lane is being dragged: the thumb stays solid while the
+      // pointer is down, even after it leaves the thumb. Not a position.
+      const [scrollDragAxis, setScrollDragAxis] = useState('')
       const fileInputRef = useRef(null)
       const imageMoveRef = useRef(null)
       const imageResizeRef = useRef(null)
@@ -468,6 +582,9 @@ import { requestDeskOpen } from '../sessions/host.js'
       const viewRef = useRef(view)
       const viewportRef = useRef(null)
       const panRef = useRef(null)
+      // The scrollbar drag in flight: only the way to detach it on unmount, so a
+      // sheet that closes mid-drag leaves no window listener behind.
+      const scrollRef = useRef(null)
       const viewTimer = useRef(null)
       const fitted = useRef(false)
       // Pan momentum and the zoom ease keep their speed and target in refs, not
@@ -762,6 +879,11 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (viewTimer.current !== null) {
           window.clearTimeout(viewTimer.current)
           viewTimer.current = null
+        }
+        // A sheet that closes mid-drag must not keep the drag's window listeners.
+        if (scrollRef.current !== null) {
+          scrollRef.current.detach()
+          scrollRef.current = null
         }
         // A sheet that closes mid-gesture must not leave a frame running: the
         // glide and the zoom ease would keep writing into an unmounted view.
@@ -1280,13 +1402,69 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (speed === null) flushView()
         else startGlide(speed)
       }
+      /**
+       * Start a thumb drag. The pointer's travel along the lane maps onto the
+       * canvas through {@link blankScrollShift}, and every frame passes through
+       * `clampView`, so the lane cannot walk the sheet past the pan limit. Only
+       * `view` is written — the lane is a second way to pan, not a second
+       * position — and the save keeps its debounce: one flush on release.
+       * @param {'x' | 'y'} axis - which lane.
+       * @param {ReturnType<typeof blankScrollLane>} lane - that lane's numbers for this render.
+       * @param {PointerEvent} event - the press on the thumb.
+       * @returns {void}
+       */
+      const beginScrollDrag = (axis, lane, event) => {
+        const start = viewRef.current
+        if (start === null || event.button !== 0 || !(lane.room > 0)) return
+        event.preventDefault()
+        // The press belongs to the thumb, not to the canvas: no pan, no mark.
+        event.stopPropagation()
+        stopGlide()
+        stopZoom()
+        setScrollDragAxis(axis)
+        const startClient = axis === 'y' ? event.clientY : event.clientX
+        const onMove = moveEvent => {
+          // A release this gesture never heard (the pointer left the window, a
+          // window switch) comes back as a move with no button held: end the
+          // drag there instead of letting the sheet follow a bare hover.
+          if (moveEvent.buttons === 0) {
+            onUp()
+            return
+          }
+          const now = axis === 'y' ? moveEvent.clientY : moveEvent.clientX
+          const shift = blankScrollShift(lane, now - startClient)
+          moveEvent.preventDefault()
+          applyView(clampView(axis === 'y'
+            ? { x: start.x, y: start.y + shift, zoom: start.zoom }
+            : { x: start.x + shift, y: start.y, zoom: start.zoom }))
+        }
+        const detach = () => {
+          window.removeEventListener('pointermove', onMove)
+          window.removeEventListener('pointerup', onUp)
+          window.removeEventListener('pointercancel', onUp)
+        }
+        const onUp = () => {
+          detach()
+          scrollRef.current = null
+          setScrollDragAxis('')
+          flushView()
+        }
+        // `detach` unhooks the listeners without saving; `stop` is the release,
+        // which the wheel also takes over with so a zoom never lands on a lane
+        // measured for the old zoom.
+        scrollRef.current = { detach, stop: onUp }
+        window.addEventListener('pointermove', onMove)
+        window.addEventListener('pointerup', onUp)
+        window.addEventListener('pointercancel', onUp)
+      }
       const wheel = event => {
         const node = viewportRef.current
         const current = viewRef.current
         if (node === null || current === null) return
         event.preventDefault()
-        // The wheel takes over from a glide; it never adds to one.
+        // The wheel takes over from a glide or a thumb drag; it never adds to one.
         stopGlide()
+        if (scrollRef.current !== null) scrollRef.current.stop()
         if (event.ctrlKey || event.metaKey) {
           const rect = node.getBoundingClientRect()
           // The delta decides how far the zoom goes (a trackpad nudge a little,
@@ -1321,7 +1499,10 @@ import { requestDeskOpen } from '../sessions/host.js'
       const wheelRef = useRef(null)
       wheelRef.current = wheel
       useEffect(() => {
-        const node = viewportRef.current
+        // The scrollbar lanes are the viewport's siblings, so the wheel is heard
+        // on the stage — the same box — or two fingers over a thumb would do
+        // nothing.
+        const node = viewportRef.current === null ? null : viewportRef.current.parentElement
         if (node === null) return undefined
         const handler = event => {
           if (wheelRef.current !== null) wheelRef.current(event)
@@ -1459,6 +1640,37 @@ import { requestDeskOpen } from '../sessions/host.js'
       // user can reach is on screen instead of being clipped to a fixed world.
       const pane = panePx.width > 0 && panePx.height > 0 ? panePx : paneSize()
       const frame = blankWindow(view === null ? { x: 0, y: 0, zoom: 1 } : view, pane)
+      // The scrollbars' numbers: the lane spans the ink's box (the origin A4 when
+      // the sheet is empty), so the track is fixed to the marks and only the
+      // thumb's length and place follow the view. A zoom moves them through this
+      // same expression — the thumb is the pane's share of the content — with no
+      // state of its own.
+      const scrollBars = view === null ? null : blankScrollBars(blankScrollBox(elements), pane, view)
+      /**
+       * One scrollbar lane, or null when that axis has nothing to scroll: a
+       * full-length thumb would read as a frame around the paper.
+       * @param {'x' | 'y'} axis - which lane.
+       * @returns {import('react').ReactElement | null} the lane.
+       */
+      const scrollLaneOf = axis => {
+        const lane = scrollBars === null ? null : scrollBars[axis]
+        if (lane === null || !(lane.travel > 0)) return null
+        return h('div', {
+          key: `blank-scroll-${axis}`,
+          className: `md-blank-scroll md-blank-scroll-${axis}`,
+          // The lane is a pointer affordance for a canvas that pans with the
+          // hand or the wheel; it carries no reading for a screen reader.
+          'aria-hidden': 'true',
+        }, h('span', {
+          key: 'thumb',
+          className: 'md-blank-scroll-thumb',
+          'data-on': scrollDragAxis === axis ? 'true' : undefined,
+          style: axis === 'y'
+            ? { top: `${lane.position}px`, height: `${lane.length}px` }
+            : { left: `${lane.position}px`, width: `${lane.length}px` },
+          onPointerDown: event => beginScrollDrag(axis, lane, event),
+        }))
+      }
       const content = h('div', { className: 'md-blank-body' },
           railHidden
             ? h(KitButton, {
@@ -1772,7 +1984,12 @@ import { requestDeskOpen } from '../sessions/host.js'
                       onCancel: () => setNoteEdit(null),
                     }))
                 )
-            )
+            ),
+            // The two lanes float over the sheet's edges, out of the flow: the
+            // canvas keeps its size, the pen keeps the edges, and only the thumb
+            // takes a press.
+            scrollLaneOf('y'),
+            scrollLaneOf('x')
           )
       )
       if (props.inline === true) {
@@ -2116,6 +2333,8 @@ import { requestDeskOpen } from '../sessions/host.js'
 export {
   BLANK_HISTORY_LIMIT,
   BLANK_PAN_STOP_SPEED,
+  BLANK_SCROLL_LANE,
+  BLANK_SCROLL_MIN_THUMB,
   ChapterBlanks,
   BlankPane,
   BlankView,
@@ -2125,6 +2344,11 @@ export {
   SHAPE_TOOLS,
   createInkGestures,
   clampBlankView,
+  blankScrollBars,
+  blankScrollBox,
+  blankScrollLane,
+  blankScrollShift,
+  blankScrollTrack,
   glideStep,
   panFlickSpeed,
   pointerSamples,

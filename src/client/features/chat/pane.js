@@ -108,6 +108,38 @@ import {
   exercisePresetVisible,
 } from './guard.js'
 
+    /* ---------------------------------- scroll & turn memory (module) -- */
+    // The pane is unmounted whenever its tab is not the active one, so a
+    // per-mount ref cannot remember where the reader was or when the running
+    // turn started. Both live at module level, keyed by `scrollKey`
+    // (`chatKey|slot|sessionId`): a remount restores the reading position, and
+    // a turn that is still running is adopted instead of restarting at zero.
+    // Client memory only: no storage key, no session event, no third state.
+
+    /** How close to the bottom still counts as「在底部」, in px. */
+    const CHAT_BOTTOM_GAP = 48
+
+    /** `scrollKey` → `{ top, atBottom }`, the message list's last position. */
+    const chatScrolls = new Map()
+
+    /** `scrollKey` → `Date.now()` when that conversation's running turn began. */
+    const chatTurnStarts = new Map()
+
+    /**
+     * Whether a message list is close enough to its end to follow new text.
+     * @param {number} scrollHeight - the list's full content height.
+     * @param {number} scrollTop - the list's scrolled offset.
+     * @param {number} clientHeight - the list's visible height.
+     * @returns {boolean} true when the end is within `CHAT_BOTTOM_GAP` px.
+     */
+    function chatAtBottom(scrollHeight, scrollTop, clientHeight) {
+      const height = Number(scrollHeight)
+      const top = Number(scrollTop)
+      const visible = Number(clientHeight)
+      if (!Number.isFinite(height) || !Number.isFinite(top) || !Number.isFinite(visible)) return false
+      return height - top - visible < CHAT_BOTTOM_GAP
+    }
+
     /**
      * The text blocks of one message content.
      * @param {*} content - a `ContentBlock[]`, a string, or garbage.
@@ -1503,10 +1535,14 @@ import {
     function ChatBubble(props) {
       const user = props.role === 'user'
       const streaming = props.streaming === true
+      // A streaming row only carries an elapsed note when its turn's start is
+      // known. A remount that cannot adopt the running turn (another window
+      // started it, or the page reloaded) shows no stopwatch at all: a false
+      // 「0 秒」 would look like the answer just began.
       const seconds = typeof props.seconds === 'number' && Number.isFinite(props.seconds)
         ? Math.max(0, Math.floor(props.seconds))
-        : 0
-      const elapsed = format('chatGeneratingElapsed', { seconds })
+        : null
+      const elapsed = seconds === null ? '' : format('chatGeneratingElapsed', { seconds })
       const attachments = attachmentsOf(props.attachments)
       const quote = user && attachments.length > 0
         ? h(MessageAttachmentQuote, { attachments, onOpen: props.onOpenAttachment })
@@ -1526,7 +1562,7 @@ import {
             openLabel: props.openLabel,
           })
           : props.children,
-        streaming
+        streaming && seconds !== null
           ? h('span', { style: MUTED_STYLE },
             `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
           : null)
@@ -2319,6 +2355,7 @@ import {
       const [avatarUrl, setAvatarUrl] = useState('')
       // One rule for the running turn, read before the stopwatch effects so
       // they can end on it. Kept identical to the later status/button checks.
+      const faceReady = face !== null && face !== undefined
       const running = face !== null && face !== undefined && face.running === true
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
@@ -2348,7 +2385,9 @@ import {
       // effect below (the pending row shares it). UI state only.
       const writingStartedRef = useRef(null)
       const writingSeenRunningRef = useRef(false)
-      const [writingSeconds, setWritingSeconds] = useState(0)
+      // `null` means "no known start": a streaming row then shows no stopwatch
+      // instead of a false 0 (see `ChatBubble`).
+      const [writingSeconds, setWritingSeconds] = useState(null)
       const faceRef = useRef(null)
       const listRef = useRef(null)
       // boss 2026-12-11 08:2x: the message list is one bordered region whose
@@ -2358,7 +2397,6 @@ import {
       const logRef = useRef(null)
       const dragRef = useRef(null)
       const [logHeight, setLogHeight] = useState(null)
-      const scrolls = useRef({})
       const mounted = useRef(true)
       const sendingRef = useRef(false)
       // The assistant baseline and conversation key of the send the stopwatch
@@ -2420,15 +2458,28 @@ import {
       // (a same-value `setSlot` would otherwise paint nothing).
       const [htmlActionRevision, setHtmlActionRevision] = useState(0)
 
-      /** Drop the pending stopwatch and its baseline; every clear path calls this. */
-      const clearPending = () => {
+      /**
+       * Drop the local stopwatch but keep the module-level turn start: this
+       * conversation may still be running in the Host after an unmount or a
+       * slot switch, and the next mount adopts the start from the map.
+       */
+      const hidePending = () => {
         setPendingSince(null)
         setPendingElapsed(0)
         writingStartedRef.current = null
         writingSeenRunningRef.current = false
-        setWritingSeconds(0)
+        setWritingSeconds(null)
         pendingBaseRef.current = { count: 0, key: '', streaming: false }
         pendingKeyRef.current = ''
+      }
+
+      /**
+       * Drop the stopwatch and forget this conversation's turn start: the turn
+       * ended, failed or was stopped, so there is nothing left to adopt.
+       */
+      const clearPending = () => {
+        if (pendingKeyRef.current !== '') chatTurnStarts.delete(pendingKeyRef.current)
+        hidePending()
       }
 
       // The chapter's shared prefix gates this pane (P3-2c): while it is
@@ -2458,8 +2509,9 @@ import {
         return () => {
           mounted.current = false
           // boss 2026-12-11 11:5x: an unmount drops the pending row with the
-          // mount; its interval is cleared by that effect too.
-          clearPending()
+          // mount; its interval is cleared by that effect too. The turn start
+          // stays in the module map so a remount can adopt a running turn.
+          hidePending()
         }
       }, [])
 
@@ -2853,8 +2905,52 @@ import {
       // started in. Switching slot, session or chapter (the inner chapter
       // switch keeps this body mounted) drops it and stops its timer.
       useEffect(() => {
-        clearPending()
+        hidePending()
       }, [chatKey, activeSlot, effectiveId])
+
+      // A tab switch unmounts the pane, so a turn that was still running comes
+      // back with this body: adopt the module-level start instead of restarting
+      // its stopwatch at zero. Adoption needs the Host to still say "running";
+      // an idle conversation drops whatever start an older mount left behind.
+      // When no start is known (another window began the turn, or the page
+      // reloaded), nothing is adopted and the streaming row shows no 0 秒.
+      useEffect(() => {
+        if (faceReady !== true) return
+        if (running === true) {
+          if (pendingSince !== null) return
+          const started = chatTurnStarts.get(scrollKey)
+          if (typeof started !== 'number' || !Number.isFinite(started)) return
+          // This mount did not send the turn, so its baseline is rebuilt from
+          // the window: every assistant row before the turn's own (last) user
+          // message. The live row / settled answer after it is what hides the
+          // stopwatch row, exactly as `chatPendingBaseline` would have recorded
+          // at the send; a turn still thinking keeps its row after a remount.
+          const messages = view.messages
+          let turnStart = -1
+          for (let index = messages.length - 1; index >= 0; index -= 1) {
+            if (messages[index] !== null && typeof messages[index] === 'object'
+              && messages[index].role === 'user') {
+              turnStart = index
+              break
+            }
+          }
+          const before = turnStart < 0 ? messages : messages.slice(0, turnStart)
+          pendingBaseRef.current = {
+            count: before.filter(item => item !== null && typeof item === 'object'
+              && item.role === 'assistant').length,
+            key: '',
+            streaming: false,
+          }
+          pendingKeyRef.current = scrollKey
+          writingStartedRef.current = started
+          setPendingSince(started)
+          setPendingElapsed(chatPendingSeconds(started, Date.now()))
+          setWritingSeconds(chatPendingSeconds(started, Date.now()))
+          return
+        }
+        // An idle conversation cannot own a running turn: forget a stale start.
+        if (pendingSince === null) chatTurnStarts.delete(scrollKey)
+      }, [scrollKey, running, faceReady, pendingSince])
 
       // The 答疑 gate belongs to the slot and chapter its question was asked
       // in: a switch drops the bubble (the draft itself stays in the
@@ -3304,12 +3400,25 @@ import {
         }
       }, [effectiveId])
 
-      // The slot (and its session) keeps its reading position across switches.
+      // The slot (and its session) keeps its reading position across switches,
+      // and the position lives in the module map because a tab remount throws
+      // the old ref away. Every content change re-applies it: at the bottom it
+      // follows the newest line, anywhere else it holds the remembered offset
+      // (which the reader's own scroll event just updated). A fresh list has no
+      // entry yet, so it opens at its newest line. That is also why a delayed
+      // window restore works: the first paint is empty, and the effect runs
+      // again when the messages arrive.
       useEffect(() => {
         const node = listRef.current
         if (node === null || node === undefined) return
-        node.scrollTop = scrolls.current[scrollKey] ?? 0
-      }, [scrollKey])
+        const remembered = chatScrolls.get(scrollKey)
+        if (remembered === undefined || remembered.atBottom === true) {
+          node.scrollTop = node.scrollHeight
+          chatScrolls.set(scrollKey, { top: node.scrollTop, atBottom: true })
+          return
+        }
+        node.scrollTop = remembered.top
+      }, [scrollKey, view.messages, view.streaming, pendingSince])
 
       // B: only a settled message with a formula needs KaTeX. Streaming rows
       // stay plain text, so a live answer never asks for the loader; the final
@@ -3419,6 +3528,9 @@ import {
         const writingStarted = Date.now()
         pendingBaseRef.current = chatPendingBaseline(view)
         pendingKeyRef.current = `${writeKey}|${writeSlot}|${effectiveId}`
+        // The start also lives at module level: a tab switch unmounts this body,
+        // and the next mount adopts this very instant for the streaming row.
+        chatTurnStarts.set(pendingKeyRef.current, writingStarted)
         writingStartedRef.current = writingStarted
         writingSeenRunningRef.current = false
         setWritingSeconds(0)
@@ -3528,8 +3640,14 @@ import {
       }
 
       // C3: the status line's numbers. The hook is unconditional (empty ids are
-      // handled inside it) and polls only while this turn is running.
-      const chatStatus = useChatContext(effectiveId, running)
+      // handled inside it) and polls only while this turn is running. The last
+      // row's key is the hook's extra trigger: the turn's settled events can
+      // land after the read taken the instant `running` flipped false, and that
+      // missing second read is what left the step count one behind.
+      const lastMessageKey = view.messages.length === 0
+        ? ''
+        : String(view.messages[view.messages.length - 1].key ?? '')
+      const chatStatus = useChatContext(effectiveId, running, lastMessageKey)
       // C4: the panel's per-row context lookup reads the ref cache only; the
       // revision makes a landed read repaint the open panel once.
       const contextOf = useMemo(() => sessionId => {
@@ -3804,7 +3922,13 @@ import {
       const messageList = h('ul', {
         style: LIST_STYLE,
         ref: listRef,
-        onScroll: event => { scrolls.current[scrollKey] = event.currentTarget.scrollTop },
+        onScroll: event => {
+          const node = event.currentTarget
+          chatScrolls.set(scrollKey, {
+            top: node.scrollTop,
+            atBottom: chatAtBottom(node.scrollHeight, node.scrollTop, node.clientHeight),
+          })
+        },
       },
         prefixMessage,
         prefixCta,
@@ -3869,6 +3993,10 @@ import {
                 h(ConceptAction, {
                   sessionId: effectiveId,
                   messageId: String(message.key),
+                  // Only the newest settled answer offers the manual add row
+                  // when it has no marks; every older answer would otherwise
+                  // paint the same empty「＋」line under itself.
+                  last: lastAnswerKey === String(message.key),
                   onAsk: text => { writeDraft(activeSlot, appendQuestionText(draft, text)) },
                 }))
               : null
@@ -4218,6 +4346,8 @@ export {
   CHAT_AVATAR_INITIALS,
   chatAvatarSrc,
   chatAvatarInitial,
+  CHAT_BOTTOM_GAP,
+  chatAtBottom,
   chatPendingBaseline,
   chatPendingReplaced,
   chatPendingSeconds,

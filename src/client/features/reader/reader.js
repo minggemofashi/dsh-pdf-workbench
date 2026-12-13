@@ -29,7 +29,7 @@ import { ERASER_ICON, annotIcon } from './icons.js'
 import { MaskBoxes } from './masks.js'
 import { readOverlayReflow, writeOverlayReflow } from './overlay-state.js'
 import { OverlayTextLayer, overlayTextPageOk } from './overlay.js'
-import { BlockOverlay } from './page.js'
+import { BlockOverlay, ZOOM_SETTLE_MS, applyPageZoom, createZoomGesture } from './page.js'
 import { createPageDraftStore, saveReaderPage, useChapterView } from './state.js'
 import { bumpAnnotRev, syncChapterAnnotations } from './sync.js'
 import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins } from './view.js'
@@ -472,6 +472,49 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         if (stored === 'crop') setOverlay(true)
         else if (stored === 'overlay') setCover(true)
       }, [reader.bookId, reader.code, reader.name, reader.variant, translation.known, translation.exists])
+      // Zoom is a gesture now (P0): the wheel and the +/− buttons only
+      // accumulate a target scale and scale the page boxes with a CSS
+      // transform; the committed scale — and with it the one real raster — is
+      // written once the input has been quiet for ZOOM_SETTLE_MS. Before this,
+      // every notch called `onZoomBy`, i.e. a state change that re-viewport'ed
+      // and re-rendered up to nine canvases, and `scrollToPage`/
+      // `writeBookScale` ran on each of those notches.
+      const zoomShownScale = useRef(reader.scale)
+      zoomShownScale.current = reader.scale
+      const zoomCommit = useRef(props.onZoomBy)
+      zoomCommit.current = props.onZoomBy
+      const zoomStageRef = useRef(props.stageRef)
+      zoomStageRef.current = props.stageRef
+      const zoomGestureRef = useRef(null)
+      if (zoomGestureRef.current === null) {
+        zoomGestureRef.current = createZoomGesture({
+          settleMs: ZOOM_SETTLE_MS,
+          // The preview only touches the pages inside this reader's stage; the
+          // right column's copy has its own scale and repaints when the bus
+          // tells it to, at settle.
+          currentScale: () => zoomShownScale.current,
+          paint: event => {
+            const ref = zoomStageRef.current
+            applyPageZoom(ref === null || ref === undefined ? null : ref.current, event)
+          },
+          commit: factor => {
+            const run = zoomCommit.current
+            if (typeof run === 'function') run(factor)
+          },
+        })
+      }
+      const zoomStep = useCallback(factor => {
+        if (typeof zoomCommit.current !== 'function') return
+        const gesture = zoomGestureRef.current
+        if (gesture === null) return
+        gesture.step(factor, zoomShownScale.current)
+      }, [])
+      // Moving to another chapter or view abandons a gesture in flight: the
+      // pages it was scaling are about to unmount, and its zoom must not land
+      // on the document that replaces them.
+      useEffect(() => () => {
+        if (zoomGestureRef.current !== null) zoomGestureRef.current.cancel()
+      }, [reader.bookId, reader.code, reader.name, reader.variant, reader.mode])
       // Trackpad pinch arrives in Chromium as a wheel with ctrlKey set. The
       // browser would zoom the whole page; inside the page area it should zoom
       // the PDF instead, with the same feel as the +/- buttons.
@@ -490,11 +533,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             ? event.deltaY * 16
             : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY
           const factor = Math.max(0.67, Math.min(1.5, Math.exp(-delta * 0.0025)))
-          if (typeof props.onZoomBy === 'function') props.onZoomBy(factor)
+          zoomStep(factor)
         }
         node.addEventListener('wheel', onWheel, { passive: false, capture: true })
         return () => node.removeEventListener('wheel', onWheel, { capture: true })
-      }, [props.paneRef, props.onZoomBy])
+      }, [props.paneRef, zoomStep])
       const jobRef = useRef('')
       const noteKey = `pdfdesk:translate-note:${reader.bookId}:${reader.code}`
       const noteClosedKey = `${NOTE_CLOSED_PREFIX}${reader.bookId}:${reader.code}`
@@ -3199,7 +3242,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
               title: format('readerZoomOut'), 'aria-label': format('readerZoomOut'),
-              onClick: props.onZoomOut,
+              onClick: () => zoomStep(1 / 1.2),
             }, '−'),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small md-reader-fit', disabled: !ready,
@@ -3209,7 +3252,7 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
               title: format('readerZoomIn'), 'aria-label': format('readerZoomIn'),
-              onClick: props.onZoomIn,
+              onClick: () => zoomStep(1.2),
             }, '＋'),
             h('span', { className: 'md-reader-scale', 'aria-hidden': true }, `${Math.round((reader.scale ?? 1) * 100)}%`)
           ),

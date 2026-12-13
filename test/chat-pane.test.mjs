@@ -41,6 +41,7 @@ import {
   ARTIFACT_MENU_LIMIT,
   CHAT_AVATAR_INITIALS,
   CHAT_AVATAR_SOURCES,
+  CHAT_BOTTOM_GAP,
   CHAT_DEFAULT_SLOT,
   CHAT_SLOTS,
   ChatAvatar,
@@ -51,6 +52,7 @@ import {
   chapterSessionOptions,
   chatAvatarSrc,
   chatAvatarInitial,
+  chatAtBottom,
   chatArtifactRows,
   composerContextMenu,
   chatMessages,
@@ -963,8 +965,14 @@ ok('a failed or thrown prompt clears the pending row',
   && /catch \(reason\) \{\s*clearPending\(\)/u.test(sendBlock))
 ok('stopping a run clears the pending row before it cancels',
   /setSendError\(''\)[\s\S]{0,80}clearPending\(\)[\s\S]{0,120}await session\.cancel\(\)/u.test(stopBlock))
-ok('a slot, chapter or session switch clears the pending row',
-  /useEffect\(\(\) => \{\s*clearPending\(\)\s*\}, \[chatKey, activeSlot, effectiveId\]\)/u.test(paneText))
+// 2026-12-13: a switch now drops the local row with `hidePending`, which keeps
+// the module-level turn start for the adopt when the reader switches back.
+ok('a slot, chapter or session switch hides the pending row and keeps its start',
+  /useEffect\(\(\) => \{\s*hidePending\(\)\s*\}, \[chatKey, activeSlot, effectiveId\]\)/u.test(paneText)
+  && /const hidePending = \(\) => \{/u.test(paneText)
+  && /const hidePending = \(\) => \{[\s\S]{0,400}?pendingKeyRef\.current = ''/u.test(paneText)
+  && !/const hidePending = \(\) => \{[\s\S]{0,400}?chatTurnStarts\.delete/u.test(paneText),
+  paneText.slice(paneText.indexOf('const hidePending'), paneText.indexOf('const clearPending')))
 ok('one interval repaints both stopwatches and stops with the turn',
   /const tick = \(\) => \{/u.test(paneText)
   && /setPendingElapsed\(chatPendingSeconds\(pendingSince, now\)\)/u.test(paneText)
@@ -996,6 +1004,61 @@ ok('the pending row is the last list child, after the mapped messages',
   && /messages\.length === 0 && pendingMessage === null[\s\S]{0,120}sideSessionsEmpty/u.test(pendingListBlock))
 ok('the pending row is plain text: a bubble child, not a Markdown text prop',
   /h\('span', null, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
+
+/* ---------------------------------- scroll & turn memory across tabs -- */
+// boss 2026-12-13: switching tab unmounts the pane, so the reading position and
+// the running turn's start cannot live in a per-mount ref. Both are module Maps
+// keyed by the same `scrollKey` the message list uses.
+ok('the message list keeps its position in a module Map keyed by scrollKey',
+  /const chatScrolls = new Map\(\)/u.test(paneText)
+  && /const scrollKey = `\$\{chatKey\}\|\$\{activeSlot\}\|\$\{effectiveId\}`/u.test(paneText)
+  && /const remembered = chatScrolls\.get\(scrollKey\)/u.test(paneText)
+  && /chatScrolls\.set\(scrollKey, \{/u.test(paneText)
+  && !/const scrolls = useRef\(/u.test(paneText)
+  && !/scrolls\.current/u.test(paneText), paneText.slice(0, 300))
+ok('48px from the end still counts as the bottom',
+  CHAT_BOTTOM_GAP === 48
+  && chatAtBottom(1000, 520, 433) === true
+  && chatAtBottom(1000, 519, 433) === false
+  && chatAtBottom(1000, 500, 500) === true
+  && chatAtBottom(Number.NaN, 0, 0) === false
+  && chatAtBottom(undefined, 0, 0) === false,
+  [CHAT_BOTTOM_GAP, chatAtBottom(1000, 520, 433), chatAtBottom(1000, 519, 433)])
+ok('a fresh list opens at the newest line, a remembered one at its own offset',
+  /node\.scrollTop = node\.scrollHeight/u.test(paneText)
+  && /node\.scrollTop = remembered\.top/u.test(paneText)
+  && /const remembered = chatScrolls\.get\(scrollKey\)/u.test(paneText))
+ok('new text follows only while the reader was at the bottom',
+  /if \(remembered === undefined \|\| remembered\.atBottom === true\)/u.test(paneText)
+  && /node\.scrollTop = node\.scrollHeight\s+chatScrolls\.set\(scrollKey, \{ top: node\.scrollTop, atBottom: true \}\)/u.test(paneText)
+  && /atBottom: chatAtBottom\(node\.scrollHeight, node\.scrollTop, node\.clientHeight\)/u.test(paneText)
+  && /\[scrollKey, view\.messages, view\.streaming, pendingSince\]/u.test(paneText))
+ok('the turn start is a module Map keyed like the scroll position',
+  /const chatTurnStarts = new Map\(\)/u.test(paneText)
+  && /chatTurnStarts\.set\(pendingKeyRef\.current, writingStarted\)/u.test(paneText)
+  && /const started = chatTurnStarts\.get\(scrollKey\)/u.test(paneText)
+  && /if \(pendingKeyRef\.current !== ''\) chatTurnStarts\.delete\(pendingKeyRef\.current\)/u.test(paneText)
+  && /pendingKeyRef\.current = `\$\{writeKey\}\|\$\{writeSlot\}\|\$\{effectiveId\}`/u.test(paneText))
+ok('a remount adopts a still-running turn instead of restarting the clock',
+  /if \(running === true\) \{\s*if \(pendingSince !== null\) return/u.test(paneText)
+  && /setPendingSince\(started\)/u.test(paneText)
+  && /if \(pendingSince === null\) chatTurnStarts\.delete\(scrollKey\)/u.test(paneText))
+ok('an unknown stopwatch is null, not 0',
+  /const \[writingSeconds, setWritingSeconds\] = useState\(null\)/u.test(paneText)
+  && /setWritingSeconds\(null\)/u.test(paneText))
+ok('a streaming row with no known start paints no false 0 秒',
+  (() => {
+    const row = ChatBubble({ role: 'assistant', text: '答案', streaming: true })
+    const parts = row.props.children[1].props.children
+    return Array.isArray(parts) && parts[1] === null
+  })(), ChatBubble({ role: 'assistant', text: '答案', streaming: true }).props.children[1].props.children)
+ok('a known start still paints the streaming stopwatch',
+  (() => {
+    const row = ChatBubble({ role: 'assistant', text: '答案', streaming: true, seconds: 3 })
+    const parts = row.props.children[1].props.children
+    return Array.isArray(parts) && parts[1] !== null
+      && parts[1].props.children === ` ${format('chatGeneratingElapsed', { seconds: 3 })}`
+  })(), ChatBubble({ role: 'assistant', text: '答案', streaming: true, seconds: 3 }).props.children[1].props.children)
 
 /* --------------------------------------- artifact bubble wiring (12-13) -- */
 // The trigger is the composer's right click (not an artifact row): the menu is
@@ -1064,7 +1127,17 @@ ok('the pane imports the C4 session tree and panel',
   && /import \{ ChatSessionPanel \} from \u0027\.\/session-panel\.js\u0027/u.test(paneText))
 ok('the status hook runs unconditionally after the running flag is derived',
   (paneText.match(/const running = face !== null/gu) ?? []).length === 1
-  && paneText.indexOf('const running = face') < paneText.indexOf('const chatStatus = useChatContext(effectiveId, running)'))
+  && paneText.indexOf('const running = face') < paneText.indexOf('const chatStatus = useChatContext(effectiveId, running,'))
+// 2026-12-13: the status line's step count stayed one behind because the hook
+// only re-read when the session or `running` changed. The last row's key is the
+// third trigger: it moves once when the turn's settled events land.
+ok('the status hook reads again when the conversation\'s last row changes',
+  paneText.includes('const lastMessageKey = view.messages.length === 0')
+  && paneText.includes("String(view.messages[view.messages.length - 1].key ?? '')")
+  && /const chatStatus = useChatContext\(effectiveId, running, lastMessageKey\)/u.test(paneText)
+  && /export function useChatContext\(sessionId, running, messageKey\)/u.test(chatContextText)
+  && /const tail = typeof messageKey === 'string' \? messageKey : ''/u.test(chatContextText)
+  && /\}, \[id, poll, tail\]\)/u.test(chatContextText))
 ok('the status bar replaces the old title/running row',
   /h\(ChatStatusBar, \{\s*data: chatStatus,\s*running,\s*labels: \{/u.test(paneText)
   && !/statusRunning/u.test(paneText) && !/statusTitle/u.test(paneText))
@@ -1359,7 +1432,8 @@ if (renderToStaticMarkup !== null) {
       const legacyAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'guide' }))
       const userWithMode = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
       const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
-      const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
+      const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true, seconds: 0 }))
+      const unknownClockRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
       // boss 2026-12-13: both roles are 39px/8px. The assistant is a neutral
       // tile with the slot initial; the user is 「我」 unless the account
       // picture arrives, in which case the marker is that <img>.
@@ -1425,6 +1499,11 @@ if (renderToStaticMarkup !== null) {
         assistantRow.includes('background:var(--pdf-surface)')
         && assistantRow.includes('border:1px solid var(--pdf-border)')
         && assistantRow.includes('答案') && assistantRow.includes(format('chatGeneratingElapsed', { seconds: 0 })), assistantRow)
+      // A remount that cannot adopt a running turn has no start to show; a
+      // false 「0 秒」 would read as if the answer had just begun.
+      ok('a streaming bubble without a known start renders no stopwatch',
+        unknownClockRow.includes('答案')
+        && !unknownClockRow.includes(format('chatGeneratingElapsed', { seconds: 0 })), unknownClockRow)
     } finally {
       bindLocale(null, 'chat-pane-avatar')
     }

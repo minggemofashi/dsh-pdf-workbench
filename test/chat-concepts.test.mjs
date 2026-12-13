@@ -96,7 +96,9 @@ ok('a failing onAsk reports the ask, not the mark',
   /catch \(reason\) \{\n\s+setNotice\(`\$\{format\('conceptAskFailed'\)\}\$\{errorText\(reason\)\}`\)/u.test(askBody),
   askBody.slice(-300))
 ok('the row takes the pane callback as a prop',
-  /@param \{\{ sessionId\?: string, messageId\?: string, onAsk\?: \(text: string\) => void \}\} props/u.test(conceptsText))
+  // 2026-12-13: the signature gained `last?: boolean` (the manual add row is
+  // one per conversation); the rest of the contract is unchanged.
+  /@param \{\{ sessionId\?: string, messageId\?: string, last\?: boolean, onAsk\?: \(text: string\) => void \}\} props/u.test(conceptsText))
 ok('the rule is exported for this pin', /^ {2}shouldAskViaComposer,$/mu.test(conceptsText))
 
 /* ------------------------------------------ concepts.js: the ledger is not -- */
@@ -141,6 +143,20 @@ ok('the × question lands in the draft writer, not in a send',
   !/\bsendDraft\b|createChatSession|setSlot\(|setChatChapter\(|beginPrefill/u.test(conceptBlock), conceptBlock.slice(-400))
 ok('the row is placed with the concept style',
   conceptBlock.includes('style: CONCEPT_ROW_STYLE'))
+
+/* -------------------------- the empty add row is one per conversation -- */
+// boss 2026-12-13: every answer used to mount the row, so a conversation whose
+// marks an older answer had already consumed painted one empty
+// 「＋ 添加概念」line under each later answer. The row is now told which answer
+// is the newest settled one, and only that one keeps the manual entry (still
+// gated by `noMarks` and a resolvable chapter).
+ok('the row reads whether it is the newest settled answer',
+  /const last = props\.last === true/u.test(conceptsText))
+ok('only the newest answer keeps the manual add row',
+  /if \(items\.length === 0\) \{\s*if \(!last \|\| !noMarks \|\| chapter === null\) return null/u.test(conceptsText))
+ok('the pane marks exactly its newest settled answer',
+  conceptBlock.includes('last: lastAnswerKey === String(message.key)'),
+  conceptBlock.slice(-400))
 
 const liAt = paneText.indexOf("return h('li', {", conceptAt)
 const childCardAt = paneText.indexOf('cardRow,', liAt)
