@@ -1,4 +1,6 @@
-# 右侧文档预览接入 PdfViewer（实现手册）
+# 右侧文档预览接入 PdfViewer（实现手册 · 已退役）
+
+> **已退役（T-20261213-13 / commit `c0c27f5`，2026-12-13）。** 本插件不再向宿主右栏注册任何标签类型，也不再注入 `sidebar.right.pane.tab` / `sidebar.right.pane.tab.title`：右栏交给**宿主自己的文件预览**（本章 PDF、会话文件、Office 一视同仁，且不跟随阅读页）。本插件在右栏只剩一处贡献——`contextMenus` 的**共用菜单**（分栏 pane 与章节预览的 ⋯ / 右键行，含「文字增强」等动作）。**下文是 v0.61.0–v0.72.x 期间的历史实现记录**，只作来由与决策依据，照着做会与现状不符；现行口径以本段与 `docs/changes/next.md` 的 T-20261213-13 为准。
 
 > 目标：点「提取 / 答疑 / 习题」跳转会话后，右侧栏里的 PDF 预览是**PDF阅读自己的阅读器**（翻页、缩放、单页/连续、只读标注），并与插件阅读器**同步页码、阅读模式、译文版本**。
 >
@@ -6,7 +8,9 @@
 
 ---
 
-## 1. 结论：用**自己的标签类型**，不替换 DSH 的 PDF 呈现
+## 1. 结论（历史）：用**自己的标签类型**，不替换 DSH 的 PDF 呈现
+
+> **本节已作废（`c0c27f5`）。** 当时的判断是「并列而不是劫持」，但 `sidebarRightTabs.register()` + 两个 slot 注入实际会抢掉宿主自己的文件预览：右栏一旦被插件认领 `dsh-resource://pdfdesk/**`，宿主的会话文件 / Office 预览与本章 PDF 就不再是同一套。所以 2026-12-13 把整段注册删掉，只留 §6.4 的共用菜单；现在右栏里显示的是**宿主的文件预览**，本插件不认领任何右栏地址。
 
 先查清了 DSH 右侧栏的两层扩展点（`cordis_inspect_query` → client / Slots，并核对了 `@deepseek-ai/dsh-client-ui-sidebar-right` 源码）：
 
@@ -32,7 +36,9 @@
 - 不做双栏页叠加（已决定停掉），不做跨页段落合并；
 - 不改 DSH 对 docx / xlsx / 普通 PDF 的呈现。
 
-## 3. 地址与注册
+## 3. 地址与注册（历史）
+
+> **`c0c27f5` 起不再生效：** 下面的 `sidebarRightTabs.register` 与两个 `slots.inject('sidebar.right.pane.tab'[.title])` 已整段删除，`sideAddress` / `SIDE_TAB_ID` / `blankSide*` 因此成为未使用的常量（保留未删）。**`SidePdfView` 本体没有退役**——分栏 pane 仍在用它（`features/workspace/split.js`），`sideMenuProviders` 仍是 ⋯ / 右键菜单的动作来源（§6.4）。开会话时本章 PDF 改用宿主文件地址 `dsh-resource://file/session/<session>/<相对路径>` + `{ destination: 'sidebar' }`。
 
 ```
 dsh-resource://pdfdesk/chapter/<encodeURIComponent(bookId)>/<encodeURIComponent(code)>
@@ -212,6 +218,7 @@ ctx.contextMenus.register({
 | 9 | 右侧可写：笔 / 擦除 / 文本框 / 框选 / 清空 + 共享 `annotRev` 双向同步 | ✅ v0.63.0（文本框 v0.69.0） |
 | 10 | 「跳到会话」：已有直跳，缺失交给工作台新建 | ✅ v0.63.0 |
 | 11 | 关闭时的状态清理 / 侧栏浮动面板下的适配回归 | ⏳ 可选 |
+| 12 | 右栏 tab 注册退役：右栏交给宿主文件预览，本插件只留 `contextMenus` 共用菜单 | ✅ T-20261213-13（`c0c27f5`） |
 
 ## 8. 验收矩阵
 
@@ -267,7 +274,7 @@ ctx.contextMenus.register({
 | 右键菜单 | `SIDE_MENU_KIND` / `sideMenuProviders` / `registerSidePreview` 里的 `menus.register` / 组件内 `menuActions` / `openSideMenu` |
 | 自动适应 | `autoScale` / `renderScale` / `stageWidth` / `baseWidth` / `zoomTo` / `fitToColumn` |
 | 右侧组件 | `SidePdfView` / `SideTitle` |
-| 注册 | `registerSidePreview(ctx)`（`apply` 末尾调用） |
+| 注册 | `registerSidePreview(ctx)`（`apply` 里调用；现在**只**注册 `contextMenus` 共用菜单，tab / slot 注册已在 `c0c27f5` 删除） |
 | 打开右侧 | `openPdfInSession`（`sideTabAvailable` 判定后走自建地址） |
 | 阅读器同步 | `WorkbenchPage` 的 `readerViewKey` / `readerLinkKey`；`ReaderView` 的 `docRev`、`remoteAnnotRev` 与写回判据 |
 | 取数路由 | `src/host/routes.js` 的 `/pdf`（`variant`、`rev`），文件由 `src/host/pdf-stream.js` 发送 |

@@ -3896,6 +3896,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：习题页的「拆解」拆成三个按钮——「同逻辑」先证更简单的命题再让原题跟着成立，「按逻辑」把解答拆成前后依赖的子目标，「自动」让 AI 自己挑；不用事先判断哪种合适，AI 每次回答第一行都会写明本次用的拆法。
 
+## T-20261213-26 · 文档漂移修正：右栏退役后的 SIDE-PREVIEW / todo / TESTING 对齐
+
+- 用户可感知：无（文档）。
+- 入口：`docs/SIDE-PREVIEW.md`（H1 加「· 已退役」+ 开头退役 banner；§1/§3 标「（历史）」并加作废说明；§7 新增「右栏 tab 注册退役」行；§10「注册」行改成「只注册 contextMenus 共用菜单」，历史章节一条未删）；`docs/todo.md`（T-20261124-06 / T-20261125-14 / T-20261125-15 三行状态格与 T-20261124-06 详情改成「已关闭」，未重排其它条目）；`docs/TESTING.md`（§4b 标题标「已退役」+ 一条只作历史的说明）。
+- 原因：`c0c27f5`（T-20261213-13）删掉 `sidebarRightTabs.register` 与两个 `sidebar.right.pane.tab` slot 注入后，本插件在右栏只留 `contextMenus` 共用菜单；开会话改走 `dsh-resource://file/session/<sid>/<rel>` + `{destination:'sidebar'}`。`next.md` T-20261213-13 的风险行与本批「仍待做」⑥ 都记着这几份文档仍是旧口径。`todo.md` 里本批五件事从无条目（只在 `next.md`），本片不新增条目（新增属队长权限）。
+- 契约：无（零代码 / 零测试 / 零 locale / `next.md` 未动）；arch 零 diff。
+- 验证：`node .dsh-scratch/check-docs.mjs docs/SIDE-PREVIEW.md docs/TESTING.md` → `DOC LINKS OK (2 files checked)`；`docs/todo.md` 的 26 个缺失 token 在 HEAD 原文即存在（本片净增 0）；三份文件 `U+FFFD` = 0、无 BOM、行尾与改前一致、表格 pipe 数与表头一致。
+- 风险 / 未覆盖：`docs/SIDE-PREVIEW.md` §10 标题「（client.js）」与「右侧组件」行仍列已删的 `SideTitle`（超出本片范围）；README 5 处旧口径（右栏疑问框、右栏白纸 tab、右栏「跳到会话」、番茄钟「自家预览」、`给简单题` 旧名）与 `locale.js:1305` 的 `questionInjectHint` 未改——已列进本批「仍待做」。
+- 回退：`git checkout -- docs/SIDE-PREVIEW.md docs/TESTING.md docs/todo.md`。
+- **CHANGELOG 草稿**：无（文档）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
