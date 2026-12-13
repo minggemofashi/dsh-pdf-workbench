@@ -8,6 +8,7 @@
  * @module dsh-pdf-workbench/client/features/artifacts/artifacts
  */
 
+import { request } from '../../shared/api.js'
 import { formatSize, formatDate } from '../../shared/format.js'
 import { KitButton, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
@@ -103,6 +104,41 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         product.size = product.files.reduce((sum, file) => sum + (Number(file.size) || 0), 0)
       }
       return products
+    }
+
+    /**
+     * The note row of one chapter's product list (B10, 2026-12-13 — boss:
+     * 「笔记也是一种产物」, and 置顶).
+     *
+     * The notebook is not a file, so its row is not a product: it says how many
+     * cards the chapter's notebook holds and when it was last written, and it
+     * exists only when there is something to read — an empty notebook is not a
+     * product yet. The Host answers `GET notebook` with the whole notebook
+     * (`{ book, code, updatedAt, cards: [...] }`); anything unreadable hides the
+     * row instead of drawing an empty one.
+     * @param {{ cards?: object[], updatedAt?: number } | null | undefined} input - the notebook the Host read.
+     * @returns {{ note: true, cards: number, mtime: number } | null} the row, or null when it must not show.
+     */
+    function noteRowOf(input) {
+      if (input === null || input === undefined || typeof input !== 'object') return null
+      const cards = Array.isArray(input.cards) ? input.cards.length : 0
+      if (cards === 0) return null
+      const stamp = Number(input.updatedAt)
+      return { note: true, cards, mtime: Number.isFinite(stamp) && stamp > 0 ? stamp : 0 }
+    }
+
+    /**
+     * Put the chapter's note row at the head of the list (B10): whatever the
+     * products are, the notebook is the first row, and the file rows keep the
+     * order `productsOf` gave them. Only the note's position changes.
+     * @param {object[]} rows - the product rows, in display order.
+     * @param {object | null | undefined} noteRow - what `noteRowOf` returned, if anything.
+     * @returns {object[]} the rows to draw.
+     */
+    function withNoteRowFirst(rows, noteRow) {
+      const list = Array.isArray(rows) ? rows : []
+      if (noteRow === null || noteRow === undefined) return list
+      return [noteRow, ...list]
     }
 
     /**
@@ -251,6 +287,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
      * @param {{ bookId: string, bookTitle: string, code: string, chapter: object, state: object | undefined,
      *   sessionIndex: object | undefined, canRender?: boolean, allowNonPdfDelete?: boolean,
      *   onEnvRequired?: Function, onTraceProducts?: Function, onOpenSession?: Function,
+     *   onOpenNotebook?: Function,
      *   onOpen: Function, onRetry: Function, onReload: Function, onCopyPath: Function,
      *   onReveal?: Function, onRender?: Function, onPrint?: Function, onTrashArtifact?: Function,
      *   registerRef: Function }} props - book and chapter, the listing state and every row action.
@@ -267,6 +304,30 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       // One row per product: `<stem>.md` and `<stem>.pdf` share a row (boss
       // 2026-12-10: a file-per-row list was too long).
       const products = productsOf(items)
+      // B10 (2026-12-13): the chapter's notebook is a product too, so the list
+      // leads with it. The row's facts are the Host's answer to the existing
+      // `GET notebook`; a read that fails only hides the row — the produced
+      // files never wait for it.
+      const [notebook, setNotebook] = useState(null)
+      useEffect(() => {
+        const bookId = props.bookId
+        const code = props.code
+        if (typeof bookId !== 'string' || bookId === '' || typeof code !== 'string' || code === '') return undefined
+        let alive = true
+        setNotebook(null)
+        request('GET', `notebook?book=${encodeURIComponent(bookId)}&code=${encodeURIComponent(code)}`).then(payload => {
+          if (!alive) return
+          const read = payload !== null && payload !== undefined && typeof payload === 'object' ? payload.notebook : null
+          setNotebook(read !== null && read !== undefined && typeof read === 'object' ? read : null)
+        }).catch(() => {
+          if (alive) setNotebook(null)
+        })
+        return () => { alive = false }
+      }, [props.bookId, props.code])
+      const noteRow = noteRowOf({
+        cards: notebook !== null && Array.isArray(notebook.cards) ? notebook.cards : [],
+        updatedAt: notebook === null ? 0 : notebook.updatedAt,
+      })
       // Old products have no provenance row; their sessions still hold the tool
       // call that wrote the file. Ask the Host to trace them once per set of
       // unrecorded products, then the listing reloads with real provenance (the
@@ -339,6 +400,41 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         }
         return rows
       }
+      // B10: the chapter's notebook, drawn with the product row's own markup —
+      // badge, name and 打开 — so the list has one row shape, not two. Both
+      // clickable parts are buttons, which is what makes the row Tab/Enter
+      // reachable without a second keyboard path.
+      const noteItem = row => {
+        const openNotebook = () => {
+          if (typeof props.onOpenNotebook === 'function') props.onOpenNotebook(props.chapter)
+        }
+        return h('li', { key: '__note', className: 'md-product' },
+          h('div', { className: 'md-product-head' },
+            h('span', { className: 'md-product-formats' },
+              h('span', {
+                // The badge names the row's kind, like `MD`/`PDF` on a file.
+                // It is not a second control: no pointer affordance.
+                className: 'md-file-kind md-product-badge',
+                style: { cursor: 'default' },
+                'aria-hidden': true,
+              }, format('noteGroup'))),
+            h('button', {
+              type: 'button',
+              className: 'md-product-name',
+              title: format('noteViewTitle'),
+              onClick: openNotebook,
+            }, format('noteGroup')),
+            h('span', { className: 'md-product-meta', 'aria-hidden': true },
+              [format('noteCards', { n: row.cards }), formatDate(row.mtime)].filter(Boolean).join(' · ')),
+            h(KitButton, {
+              type: 'button',
+              className: 'md-btn md-btn-small md-product-open',
+              title: format('artifactOpen'),
+              onClick: openNotebook,
+            }, format('artifactOpen'))
+          )
+        )
+      }
       let body
       if (phase === 'error') {
         const failed = state.error === '' ? format('artifactsFailed') : state.error
@@ -353,7 +449,7 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
         )
       } else if (phase !== 'ready') {
         body = h('div', { className: 'md-session-state', role: 'status' }, format('artifactsLoading'))
-      } else if (items.length === 0) {
+      } else if (items.length === 0 && noteRow === null) {
         body = h('div', { className: 'md-artifacts-empty' },
           h('span', null, state.missing === true ? format('artifactsMissing') : format('artifactsEmpty')),
           h('span', { className: 'md-artifacts-hint' }, format('artifactsEmptyHint')),
@@ -369,7 +465,12 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           h('span', { className: 'md-artifacts-hint' }, format('artifactsScope'))
         )
       } else {
-        body = h('ul', { className: 'md-product-list' }, products.map(product => {
+        // B10: `withNoteRowFirst` owns the pin, so the notebook is the list's
+        // first row even when a chapter has no produced file at all.
+        const listRows = withNoteRowFirst(products, noteRow)
+        body = h('ul', { className: 'md-product-list' }, listRows.map(row => {
+          if (row.note === true) return noteItem(row)
+          const product = row
           const rows = menuFor(product)
           return h('li', {
             key: product.stem,
@@ -526,7 +627,9 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
 export {
   ChapterFiles,
   PreviewPane,
+  noteRowOf,
   productRank,
   productsOf,
   sourceSessionState,
+  withNoteRowFirst,
 }

@@ -77,10 +77,14 @@ ok('the old grouping and conversation lists are gone',
   && !/SessionGroupMenu/.test(artifactsText)
   && !/md-product-group/.test(artifactsText)
   && !/artifactSessions/.test(artifactsText), true)
+// B10 (2026-12-13) put the chapter's notebook at the head of this same list, so
+// the map now walks the pinned rows instead of `products` directly. The claim
+// is unchanged — one row per product, its primary on click — plus the pin first.
 ok('a product row opens its primary file',
-  /products\.map\(product =>/.test(artifactsText)
-  && /props\.onOpen\(product\.primary\)/.test(artifactsText)
-  && /className: 'md-product-formats'/.test(artifactsText), true)
+  /const listRows = withNoteRowFirst\(products, noteRow\)/u.test(artifactsText)
+  && /listRows\.map\(row =>/u.test(artifactsText)
+  && /props\.onOpen\(product\.primary\)/u.test(artifactsText)
+  && /className: 'md-product-formats'/u.test(artifactsText), true)
 // S2b: the primary is the screen product now. A product that has all three
 // formats opens its `.html`; the `.md` and `.pdf` stay one row's other badges.
 const formats = productsOf([

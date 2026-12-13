@@ -37,6 +37,7 @@ import { useShelfPanel } from '../features/shelf/panel.js'
 import { useUpdateCenter } from '../features/settings/update.js'
 import { viewerBus } from '../shared/viewer-bus.js'
 import { writeQuestionInject } from '../features/questions/brief.js'
+import { LAYOUT_SINGLE, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../features/workspace/layout.js'
 import { setSettingsHandler } from './settings-request.js'
 
     /** How long a reading position may sit before it is written. */
@@ -893,6 +894,45 @@ import { setSettingsHandler } from './settings-request.js'
         book,
       })
 
+      /**
+       * Open one chapter's notebook from its produced-files list (B10,
+       * 2026-12-13 — boss: 「笔记也是一种产物」, so the row lives in the list and
+       * opens the same tab the reader's 查看笔记 does).
+       *
+       * The workspace store owns the tab, so the move is `notebookOpenActions`,
+       * the one the reader's own `openNotebook` wraps: keep the document in the
+       * half that takes the focus, light the notebook in the other one (boss
+       * 2026-12-11 17:5x: beside the document, never in its place). Only the
+       * layout record changes here; the reader is opened only when it is not
+       * already on this chapter, so a page, zoom and ink in progress stay put.
+       * @param {object} chapter - catalog chapter row.
+       * @returns {void}
+       */
+      const openChapterNotebook = useCallback(chapter => {
+        if (book === null || chapter === null || typeof chapter !== 'object') return
+        if (typeof chapter.code !== 'string' || chapter.code === '') return
+        const bookId = book.id
+        const key = layoutKey(bookId, chapter.code)
+        const live = chapterLayout(getWorkspace(), key)
+        const showing = reader !== null && reader !== undefined && reader.bookId === bookId && reader.code === chapter.code
+        // The single column draws one half: place the document being read in
+        // the focused half first, exactly as the reader's opener does.
+        if (live.layout === LAYOUT_SINGLE) {
+          const tab = layoutTabOfDocument(showing ? { name: reader.name, variant: reader.variant } : {})
+          for (const action of placeTabActions(live, key, tab, live.focus === 1 ? 1 : 0)) dispatchWorkspace(action)
+        }
+        for (const action of notebookOpenActions(live, key, live.focus === 1 ? 0 : 1)) dispatchWorkspace(action)
+        if (showing) return
+        openReader({
+          bookId,
+          code: chapter.code,
+          title: typeof chapter.title === 'string' ? chapter.title : '',
+          fileName: typeof chapter.file === 'string' ? chapter.file : '',
+          name: '',
+          bookTitle: book.title,
+        })
+      }, [book, openReader, reader])
+
       const refreshSessions = useCallback(() => {
         const sessions = sessionService()
         if (sessions !== null && typeof sessions.refresh === 'function') void sessions.refresh().catch(() => {})
@@ -1445,6 +1485,8 @@ import { setSettingsHandler } from './settings-request.js'
             })
           },
           onOpenSession: openSessionRow,
+          // B10: the produced-files list's first row is the chapter's notebook.
+          onOpenNotebook: openChapterNotebook,
           onArchiveSession: archiveSessionRow,
           onRetryRename: retryRename,
           onDigest: generateDigest,
