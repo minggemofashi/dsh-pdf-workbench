@@ -118,7 +118,9 @@ import { h } from '../../shared/react.js'
           onDrop,
         },
           h('div', { className: 'md-drop-hint', 'aria-hidden': true }, format('importDropHint')),
-          h('header', { className: 'md-head', inert: covered ? '' : undefined },
+          // 书库页是一个整屏的「幻灯片」：标题、面包屑都由它自己画，
+          // 否则页头会和它的大标题撞在一起。
+          librariesView ? null : h('header', { className: 'md-head', inert: covered ? '' : undefined },
             h('div', {
               className: 'md-head-titles',
               title: format('librariesTitleHint'),
@@ -151,7 +153,7 @@ import { h } from '../../shared/react.js'
                 : null
             )
           ),
-          h('nav', { className: 'md-crumbs', 'aria-label': format('crumbsLabel'), inert: covered ? '' : undefined },
+          librariesView ? null : h('nav', { className: 'md-crumbs', 'aria-label': format('crumbsLabel'), inert: covered ? '' : undefined },
             h(KitButton, {
               type: 'button',
               className: librariesView ? 'md-crumb-current' : 'md-crumb',

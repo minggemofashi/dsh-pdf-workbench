@@ -4347,6 +4347,17 @@
 - 回退：单 commit `git revert`（含 `client.js`）。
 - **CHANGELOG 草稿**：修：聊天里的头像在部分容器里会整个消失（底色与描边依赖的变量解析不到）——现在改成带宿主回落的派生色，深浅主题与浮层里都能看见。
 
+## T-20261213-69 · 书库页改「两页翻页」（deck）
+
+- 用户可感知：书库首页从一条长页改成**两页**——第 1 页是书库本身（书库列表 + 添加书库表单），第 2 页是能对书库做的事（整本拆章、导入文件、载入示例书、环境检查、看手册）；页面上下翻，底部一条导航条。
+- 入口：新增 `src/client/features/shelf/deck.js`（`LibrariesDeck`，组件只持一个「当前页」状态 + 纯视图状态，所有书库动作仍走 `props.on*`）；`src/client/app/use-workbench.js`（把 `LibrariesPage` 换成 `LibrariesDeck`，补 `onSettings` / `onReload` 两个 prop）；`src/client/features/shelf/libraries.js`（额外导出 `PixelWhale` 给 deck 复用）；`src/client/app/theme.js`（deck 样式，+541 行）；`src/client/app/panes/shelf.js`（外壳接线）；`src/client/shared/locale.js`（+11 个 `deck*` 键，zh/en 1488→1499）；`test/arch/snapshot.json`（`--write`）。
+- 原因：书库页功能越堆越多，一页拉到底；分成「看库」与「对库做事」两页，底部导航承担切换。
+- 契约：locale **+11 键**（zh/en 1499，已 `--write`）；无新路由/端点/存储键（localStorage 仍 53）。
+- 验证（exit 0）：`arch-snapshot` 零 diff（`124/2/1499/1499/53/103`）；T1/T2 0/0；全套 **149/149**；`client.js` 重建 **2,384.8 KB**。
+- 风险 / 未覆盖：deck 的 7 处 `var(--pdf-text, #000)` 硬编码回落已改为 `var(--dsw-alias-label-primary)`（否则 `theme-scope` 红）；**`git stash` 往返会把文件写成 CRLF**，本次已把 6 个文件 + 快照转回 LF——以后不要用 `git stash`/`git checkout --` 碰源码（AGENTS 已记）。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：书库首页改成两页：第一页是你的书库和添加书库，第二页是拆章、导入、示例书、环境检查与手册；底部导航翻页，不再一页拉到底。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

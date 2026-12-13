@@ -11,7 +11,7 @@ import { ENDPOINT, errorText, request } from '../shared/api.js'
 import { format, useT } from '../shared/locale.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../shared/react.js'
 import { KitButton } from '../shared/kit.js'
-import { LibrariesPage } from '../features/shelf/libraries.js'
+import { LibrariesDeck } from '../features/shelf/deck.js'
 import { loadAiCatalog, readAiChoice, refreshXiaolaiFont, resolvedAiModel, useWorkflowMode, writeAiChoice } from '../features/settings/prefs.js'
 import { loadPdfjs } from '../shared/pdfjs.js'
 import { ALL_MODES, MODES } from '../shared/session-modes.js'
@@ -1421,7 +1421,7 @@ import { setSettingsHandler } from './settings-request.js'
       } else if (work.view === 'libraries' || (problemText !== '' && book === null)) {
         // An unreadable library is not a dead end: keep the libraries page, show
         // its path and the reason, and let the user add or pick another root.
-        body = h(LibrariesPage, {
+        body = h(LibrariesDeck, {
           libraries: libs.items,
           activeId: libs.activeId,
           envTools,
@@ -1447,6 +1447,8 @@ import { setSettingsHandler } from './settings-request.js'
           onImport: () => importInput.current?.click(),
           onLoadSample: installSample,
           onCopyPrompt: copyAiPrompt,
+          onSettings: () => setSettingsOpen(true),
+          onReload: reload,
           libraryDir: library === null ? (catalog === null ? '' : catalog.libraryDir) : library.libraryDir,
         })
       } else if (blockingError !== '') {

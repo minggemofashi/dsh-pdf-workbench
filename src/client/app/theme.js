@@ -2339,6 +2339,589 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   border-color: var(--pdf-border-strong, var(--dsw-alias-border-l3));
 }
 
+/* ==========================================================================
+   Library deck: two slides instead of one long page.
+   01 书库（已有书库 / 添加书库，两卡叠放）  02 功能（五片斜块 + 右侧说明）
+   底部一条可点的翻页条；鲸鱼在整页最底层慢慢漂。
+   ========================================================================== */
+.md-body:has(.md-deck) { padding: 0; overflow: hidden; }
+
+.md-deck {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+
+/* 鲸鱼：整页最底层，浅色偏灰、深色偏白 */
+.md-deck .md-hero-whale {
+  position: absolute;
+  z-index: 0;
+  top: 24%;
+  left: 50%;
+  width: min(900px, 88%);
+  height: auto;
+  margin: 0;
+  transform: translateX(-50%);
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  opacity: .07;
+  pointer-events: none;
+  animation: md-deck-whale 26s ease-in-out infinite alternate;
+}
+@keyframes md-deck-whale {
+  0% { transform: translate3d(-50%, 0, 0) rotate(0deg); }
+  35% { transform: translate3d(calc(-50% - 18px), 10px, 0) rotate(-.6deg); }
+  70% { transform: translate3d(calc(-50% - 6px), 18px, 0) rotate(.4deg); }
+  100% { transform: translate3d(calc(-50% - 28px), 4px, 0) rotate(-.3deg); }
+}
+
+.md-deck-track {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform .34s cubic-bezier(.22, .61, .36, 1);
+}
+.md-deck[data-page="2"] .md-deck-track { transform: translateY(-100%); }
+
+.md-deck-page {
+  position: relative;
+  flex: 0 0 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 10px 0 14px;
+}
+.md-deck-page-one { padding-top: 30px; justify-content: center; }
+
+/* 入场：只在这一页“活着”时跑一次 */
+@keyframes md-deck-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.md-deck-page[data-active="true"] .md-rise {
+  animation: md-deck-rise .5s cubic-bezier(.22, .61, .36, 1) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+
+.md-deck-top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.md-deck-meta {
+  margin: 0;
+  margin-left: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-deck-topbtn {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+.md-deck-topbtn:hover {
+  background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+
+.md-deck-title {
+  margin: 34px 0 0;
+  font-size: clamp(46px, 6.2cqw, 76px);
+  line-height: 1.04;
+  /* 与书目页、书架卡片同一套标题字：衬线 + 500 */
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.md-deck-title-small { font-size: clamp(32px, 3.9cqw, 46px); margin-top: 26px; }
+.md-deck-lead {
+  margin: 14px 0 0;
+  max-width: 26em;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+
+/* ---------- 第一页：两卡叠放 ---------- */
+.md-deck-stack {
+  position: absolute;
+  top: calc(50% - 258px);
+  right: 80px;
+  width: 344px;
+  height: 424px;
+  perspective: 1600px;
+  perspective-origin: 50% 40%;
+}
+.md-deck-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 268px;
+  height: 356px;
+  margin: -178px 0 0 -134px;
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
+  border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  border-radius: 3px;
+  cursor: pointer;
+  transform-style: preserve-3d;
+  transition: transform .52s cubic-bezier(.22, .61, .36, 1), box-shadow .4s ease, background-color .3s ease;
+  box-shadow: 0 1px 1px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, transparent);
+}
+.md-deck-card[data-on="false"] {
+  transform: translate3d(30px, 24px, 0) rotate(-2deg) scale(.96);
+  z-index: 1;
+  border-style: solid;
+  border-color: var(--pdf-border, var(--dsw-alias-border-l2));
+}
+/* 叠在后面那张只露一条边，里面的字不探出来 */
+.md-deck-card[data-on="false"] > * { visibility: hidden; }
+.md-deck-card[data-on="true"] {
+  transform: translateZ(0) rotate(0deg) scale(1);
+  z-index: 3;
+  box-shadow:
+    0 2px 2px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, transparent),
+    0 30px 56px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 16%, transparent);
+}
+.md-deck-cardhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  letter-spacing: .14em;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-deck-cardhead em { font-style: normal; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-deck-rows { list-style: none; margin: 16px 0 0; padding: 0; }
+.md-deck-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+}
+.md-deck-row:last-child { border-bottom: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); }
+.md-deck-rowpick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 11px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  cursor: pointer;
+}
+.md-deck-row.is-current .md-deck-rowpick {
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  font-weight: 600;
+}
+.md-deck-rowpick:hover { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-deck-rowname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-deck-current {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: .04em;
+  color: var(--pdf-accent, var(--dsw-static-blue-600));
+}
+.md-deck-rowacts { display: flex; gap: 2px; opacity: 0; transition: opacity .16s ease; }
+.md-deck-row:hover .md-deck-rowacts,
+.md-deck-row:focus-within .md-deck-rowacts { opacity: 1; }
+.md-deck-icon {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.md-deck-icon:hover:not(:disabled) { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); }
+.md-deck-cardfoot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+}
+.md-deck-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+
+.md-deck-add {
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  background: transparent;
+  border-style: dashed;
+}
+.md-deck-add[data-on="true"] {
+  background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
+  border-style: solid;
+}
+.md-deck-plus { font-size: 30px; font-weight: 300; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-deck-add[data-on="true"] .md-deck-plus { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-deck-addtitle {
+  margin: 0;
+  font-size: 20px;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.md-deck-addhint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+
+.md-deck-form { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 14px; }
+.md-deck-formrow { display: flex; gap: 8px; }
+.md-deck-formrow .md-input { flex: 1; min-width: 0; }
+.md-deck-submit { justify-content: center; }
+
+.md-deck-empty { flex: 1; display: flex; align-items: center; }
+.md-deck-emptycard {
+  width: 100%;
+  max-width: 420px;
+  padding: 26px;
+  border: 1px dashed var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  border-radius: 6px;
+}
+.md-deck-emptylabel { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+.md-deck-emptyhint { margin: 8px 0 0; font-size: 12px; line-height: 1.75; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+
+.md-deck-ctl {
+  position: absolute;
+  top: calc(50% + 180px);
+  right: 80px;
+  width: 344px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.md-deck-arrow {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  border-radius: 50%;
+  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+  font: inherit;
+  font-size: 12px;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  cursor: pointer;
+  transition: border-color .16s ease, color .16s ease;
+}
+.md-deck-arrow:hover { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-deck-dots { display: flex; gap: 6px; }
+.md-deck-dots i { width: 16px; height: 1px; background: var(--pdf-border-strong, var(--dsw-alias-border-l3)); transition: background-color .2s ease; }
+.md-deck-dots i.on { background: var(--pdf-accent, var(--dsw-static-blue-600)); }
+
+/* ---------- 底部翻页条 ---------- */
+.md-deck-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  margin-top: auto;
+  padding: 15px 2px 0;
+  border: 0;
+  border-top: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+.md-deck-bar:hover,
+.md-deck-bar:focus-visible {
+  border-top-color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  background: color-mix(in srgb, var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)) 70%, transparent);
+}
+.md-deck-jumps { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+.md-deck-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  transition: color .14s ease;
+}
+.md-deck-jump em {
+  font-style: normal;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: .06em;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-deck-bar:hover .md-deck-jump:hover,
+.md-deck-bar:hover .md-deck-jump:hover em { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-deck-barright { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.md-deck-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: .1em;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-deck-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity .16s ease, transform .16s ease, color .16s ease;
+}
+.md-deck-bar:hover .md-deck-cue,
+.md-deck-bar:focus-visible .md-deck-cue {
+  opacity: 1;
+  transform: none;
+  color: var(--pdf-accent, var(--dsw-static-blue-600));
+}
+
+/* ---------- 第二页：五片斜块 + 右侧说明 ---------- */
+.md-deck-cols {
+  display: flex;
+  gap: 44px;
+  flex: 1;
+  min-height: 0;
+  margin-top: 24px;
+  padding-bottom: 18px;
+}
+.md-fan {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  height: 440px;
+  --shear: 59px;
+}
+.md-blade {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-right: 6px solid var(--pdf-bg, var(--dsw-alias-bg-base));
+  background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, var(--pdf-bg, var(--dsw-alias-bg-base)));
+  cursor: pointer;
+  overflow: hidden;
+  transform: skewX(-15deg);
+  transition: background-color .24s ease, box-shadow .24s ease;
+}
+.md-blade:last-child { border-right: 0; }
+.md-blade:hover {
+  background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 8%,
+    color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, var(--pdf-bg, var(--dsw-alias-bg-base))));
+}
+.md-blade[data-on="true"] {
+  background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
+  box-shadow: 0 18px 44px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 14%, transparent);
+}
+.md-blade-no,
+.md-blade-name {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.md-blade-no {
+  top: 18px;
+  left: 18px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-blade[data-on="true"] .md-blade-no { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+.md-blade-name {
+  top: 40px;
+  left: 18px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+.md-blade:hover .md-blade-name { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
+
+.md-panel {
+  position: relative;
+  flex: none;
+  align-self: flex-start;
+  width: 380px;
+  height: 400px;
+  max-height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 20px 20px 24px;
+  /* 与左边斜块同一个灰（.md-blade 的 5%），贴在一起时是一块面 */
+  background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, var(--pdf-bg, var(--dsw-alias-bg-base)));
+  border: 0;
+  border-radius: 10px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  animation: md-deck-swap .3s cubic-bezier(.22, .61, .36, 1) both;
+}
+.md-panel:hover { scrollbar-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)) transparent; }
+@keyframes md-deck-swap {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+.md-panel-idx {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  letter-spacing: .14em;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-panel-title {
+  margin: 12px 0 0;
+  font-size: 34px;
+  line-height: 1.15;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.md-panel-body {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-panel-strong { margin: 12px 0 0; font-size: 14px; font-weight: 600; }
+.md-panel-label {
+  margin: 22px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+.md-panel-tree {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
+  border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+  border-radius: 6px;
+}
+.md-panel-list {
+  margin: 8px 0 0;
+  padding: 0 0 0 16px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-panel-path {
+  display: block;
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
+  border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.md-panel-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.md-panel-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-panel .md-library-tools { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.md-panel-ghost {
+  position: absolute;
+  right: 0;
+  bottom: 40px;
+  font-size: 150px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -.06em;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+  opacity: .035;
+  pointer-events: none;
+}
+
+.md-deck-error { flex: none; margin-top: 12px; }
+
+@media (max-width: 980px) {
+  .md-deck-stack { width: 300px; height: 386px; }
+  .md-deck-card { width: 238px; height: 318px; margin: -159px 0 0 -119px; padding: 16px; }
+  .md-deck-ctl { top: 414px; width: 300px; }
+  .md-panel { width: 320px; padding-left: 20px; }
+  .md-deck-cols { gap: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-deck-track { transition: none; }
+  .md-deck-page[data-active="true"] .md-rise { animation: none; }
+  .md-deck .md-hero-whale { animation: none; }
+  .md-panel { animation: none; }
+  .md-deck-card { transition: none; }
+}
+
 `
 
 export {

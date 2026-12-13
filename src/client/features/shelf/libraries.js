@@ -446,4 +446,5 @@ import { SplitStart } from '../split/start.js'
 
 export {
   LibrariesPage,
+  PixelWhale,
 }
