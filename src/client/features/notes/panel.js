@@ -240,7 +240,7 @@ import { startNoteTaskFor } from './task-store.js'
      * when that request fails, so it can show the existing error row and keep
      * the task state. Success is not reported here: the Host finishes the turn,
      * a later poll reports `cancelled` and the container leaves the live stage.
-     * @param {{ onStop?: Function, onError?: Function, disabled?: boolean }} props - the request, its failure sink and the container's own disable rule.
+     * @param {{ onStop: Function, onError?: Function, disabled?: boolean }} props - the request, its failure sink and the container's own disable rule.
      * @returns {import('react').ReactElement} the button.
      */
     function NoteTaskStopButton(props) {

@@ -32,7 +32,11 @@ export const INTENT_TEXT_MAX_BYTES = 4 * 1024
  */
 export const INTENT_TIMEOUT_MS = 20 * 1000
 
-/** Whether a value is a plain object. */
+/**
+ * Whether a value is a plain object.
+ * @param {unknown} value - the candidate.
+ * @returns {value is Record<string, unknown>} true for a plain object.
+ */
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

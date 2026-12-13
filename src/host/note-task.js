@@ -128,7 +128,7 @@ function noteTaskKey(library, book, code) {
 /**
  * Whether a value is a non-array object.
  * @param {unknown} value - candidate.
- * @returns {boolean} true for records.
+ * @returns {value is Record<string, unknown>} true for records.
  */
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -1355,6 +1355,7 @@ async function runTask(task) {
   // `cancelNoteTask` resolves this to stop waiting for the turn. The live turn
   // is asked to abort first; this is the guarantee that a cancel never depends
   // on the agent reporting idle before the task can end.
+  /** @type {{ promise: Promise<void> | null, resolve: ((value?: unknown) => void) | null }} */
   const cancelSignal = { promise: null, resolve: null }
   cancelSignal.promise = new Promise(resolve => { cancelSignal.resolve = resolve })
   task.cancelSignal = cancelSignal
@@ -1667,6 +1668,7 @@ async function runTask(task) {
  */
 async function runAbsorbTask(task) {
   const { services, config, library, book, code, chosen, scanMap, chapterText, chapterTitle, bookTitle } = task
+  /** @type {{ promise: Promise<void> | null, resolve: ((value?: unknown) => void) | null }} */
   const cancelSignal = { promise: null, resolve: null }
   cancelSignal.promise = new Promise(resolve => { cancelSignal.resolve = resolve })
   task.cancelSignal = cancelSignal

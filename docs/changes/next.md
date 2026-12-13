@@ -3918,6 +3918,17 @@
 - 回退：单 commit `git revert`（无 `client.js` 重建、无 schema 迁移；回退后遗留的 `blockId` 剪枝记录是惰性数据，`sanitizePrune` 照样读得进）。
 - **CHANGELOG 草稿**：笔记支持按块隐藏——一张卡里的答疑、习题结果、导读条目可以各自收起，不再必须整张卡一起隐藏；隐藏只做记录，原文与顺序都还在，随时可恢复。（与渲染片合并发布时再据此措辞。）
 
+## T-20261213-25 · T1/T2 类型欠债收口（纯 JSDoc/类型，零行为）
+
+- 用户可感知：无（只改 JSDoc 注解、类型谓词与局部类型收窄变量；无分支/返回值/文案变化）。
+- 入口：`src/host/intent.js`（`isRecord` 的 `@returns` 写成类型谓词 `value is Record<string, unknown>`，清 5 条 `services` unknown 收窄错误）；`src/host/note-task.js`（同法清 `block`/`usage` 8 条；两处 `cancelSignal` 加 `@type {promise: Promise<void> | null, resolve: ((value?: unknown) => void) | null}`，清 4 条 `Promise<any> → null`）；`src/client/features/chat/draft-store.js`（`drafts` 加 `@type`）；`src/client/features/notes/view.js`（`entry` 补 `@type`）；`src/client/features/notes/panel.js`（props JSDoc `onStop?:` → `onStop:`；运行期 `typeof` 守卫保留）；`src/client/features/workspace/split.js`（`props.onPageJumpConsumed` 先读进局部 const，让 `typeof` 收窄进闭包）。
+- 原因：T1/T2 基线 11/22 条全部落在 `ctx.get()`/`services` 的 `unknown` 收窄与 `{ promise: null }` 初值上；`isRecord` 本有谓词语义，被显式 `@returns {boolean}` 挡住了 TS 5.5 的推断。
+- 契约：无路由/locale/localStorage/事件/schema 变化；arch 零 diff（`122/2/1486/1486/51/101`）；`client.js` 需整批重建。
+- 验证（仓库根目录）：`node --check` 6 文件 0；T1 **11 → 1**、T2 **22 → 1**（都只剩 `src/host/note-projection.js:276`，属 N1 片文件）；全套 141 文件里唯一红是 `client-build` 的**陈旧产物戳**（HEAD 上本来就红：戳 `34ba29e9…` ≠ `src/client` 哈希 `683c804e…`），重建即绿，其余全绿。
+- 风险 / 未覆盖：`panel.js` 的 `onStop` 在 JSDoc 里从可选收紧为必填（两个调用点本来就都传；源码扫描测试还 pin 了字面量 `props.onStop()`，故不用局部别名）；**本仓 `core.autocrlf=true` 且无 `.gitattributes`：不要用 `git checkout --`/`git restore` 复原源码**，会把 LF 写成 CRLF 并弄红 `chat-pane`/`workspace-pane-chapters` 一类按 `,\n` 匹配的源码扫描断言；无真机验证（纯类型）。
+- 回退：`git checkout -- <6 files>` 后**必须把行尾改回 LF** 再跑测试。
+- **CHANGELOG 草稿**：无（纯类型注解，用户不可感知）。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

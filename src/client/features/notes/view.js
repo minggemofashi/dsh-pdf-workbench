@@ -425,7 +425,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const transport = options !== null && options !== undefined && typeof options.request === 'function'
         ? options.request
         : requestRaw
-      /** The entry this read owns; a page forgotten mid-flight is no longer ours. */
+      /**
+       * The entry this read owns; a page forgotten mid-flight is no longer ours.
+       * @type {{ promise: Promise<string> | null }}
+       */
       const entry = { promise: null }
       const call = Promise.resolve()
         .then(() => transport('GET', noteHtmlPath(book, chapter, wanted), undefined, NOTE_VIEW_TIMEOUT_MS))

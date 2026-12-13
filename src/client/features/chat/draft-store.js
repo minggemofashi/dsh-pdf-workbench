@@ -86,6 +86,7 @@ import { CHAT_DRAFT_STORAGE } from '../../shared/storage-keys.js'
         return {}
       }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+      /** @type {{[mode: string]: string}} */
       const drafts = {}
       for (const mode of Object.keys(parsed)) {
         const value = parsed[mode]

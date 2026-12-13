@@ -654,6 +654,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         && props.pageJump.index === props.index
         && tab !== undefined
         && props.pageJump.tabId === layoutTabId(tab) ? props.pageJump : null
+      // The workspace's address-jump sink, held in a local so the callback below
+      // can call the function its own guard has already proved is one.
+      const onPageJumpConsumed = props.onPageJumpConsumed
       // A pane already showing the chat keeps the `＋` menu free of the chat row:
       // starting it here would only re-light the tab that is already open.
       const chatActive = tab !== undefined && tab.kind === 'chat'
@@ -943,9 +946,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // the same page distinguishable.
                   pageJump: pageJump === null ? 0 : pageJump.nonce,
                   pageJumpPage: pageJump === null ? 0 : pageJump.page,
-                  onPageJumpConsumed: pageJump === null || typeof props.onPageJumpConsumed !== 'function'
+                  onPageJumpConsumed: pageJump === null || typeof onPageJumpConsumed !== 'function'
                     ? null
-                    : () => props.onPageJumpConsumed(pageJump.nonce),
+                    : () => onPageJumpConsumed(pageJump.nonce),
                   focus: focused,
                   onPage: page => props.onPageChange(props.index, tab, page),
                 },
