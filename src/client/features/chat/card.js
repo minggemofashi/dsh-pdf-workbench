@@ -155,6 +155,11 @@ import { request, requestRaw } from '../../shared/api.js'
      * JSON is not a `{ address, blocks }` envelope — the caller hides the button
      * and never reports an error. `textWithoutFence` is still the stripped text
      * in that case, so a broken card cannot leak its JSON into the bubble.
+     *
+     * An empty `address` is still a card (2026-12-13 late): the model writes one
+     * when nothing in the turn named the printed item, and the Host resolves it
+     * from the card's own position. Only a missing address (not a string) is not
+     * an envelope.
      * @param {unknown} text - the message text.
      * @returns {{ card: object | null, textWithoutFence: string } | null} the card, or null for a non-string input.
      */
@@ -171,12 +176,35 @@ import { request, requestRaw } from '../../shared/api.js'
           parsed = null
         }
         if (isRecord(parsed)
-          && typeof parsed.address === 'string' && parsed.address.trim() !== ''
+          && typeof parsed.address === 'string'
           && Array.isArray(parsed.blocks) && parsed.blocks.length > 0) {
           card = parsed
         }
       }
       return { card, textWithoutFence: scan.text }
+    }
+
+    /**
+     * The first qa block of one card, whatever its address.
+     *
+     * The address-less card is the reason this is separate from
+     * {@link qaCardOf}: the row still needs to know a qa block is there (it
+     * offers the Host's identification path) while loading still needs a real
+     * address.
+     * @param {unknown} card - the parsed card.
+     * @returns {{ address: string, block: object, fields: Record<string, string> } | null} the qa block, or null.
+     */
+    function qaBlockOf(card) {
+      if (!isRecord(card)) return null
+      // The envelope is validated field by field above; the cast only names the
+      // two keys this reader touches.
+      const record = /** @type {{ address?: unknown, blocks?: unknown }} */ (card)
+      if (!Array.isArray(record.blocks)) return null
+      for (const block of record.blocks) {
+        if (!isRecord(block) || block.type !== 'qa') continue
+        return { address: textOf(record.address), block, fields: isRecord(block.fields) ? block.fields : {} }
+      }
+      return null
     }
 
     /**
@@ -189,17 +217,8 @@ import { request, requestRaw } from '../../shared/api.js'
      * @returns {{ address: string, block: object, fields: Record<string, string> } | null} the qa block, or null.
      */
     function qaCardOf(card) {
-      if (!isRecord(card)) return null
-      // The envelope is validated field by field above; the cast only names the
-      // two keys this reader touches.
-      const record = /** @type {{ address?: unknown, blocks?: unknown }} */ (card)
-      const address = textOf(record.address)
-      if (address === '' || !Array.isArray(record.blocks)) return null
-      for (const block of record.blocks) {
-        if (!isRecord(block) || block.type !== 'qa') continue
-        return { address, block, fields: isRecord(block.fields) ? block.fields : {} }
-      }
-      return null
+      const qa = qaBlockOf(card)
+      return qa === null || qa.address === '' ? null : qa
     }
 
     /** The block types one answer card may write into a notebook. */
@@ -569,9 +588,11 @@ import { request, requestRaw } from '../../shared/api.js'
      * Which button one answer shows. Pure so the visibility rules are pinned
      * without a component:
      *
-     *   - no address at all → hidden (there is nothing to ask the Host about);
-     *     the address may come from the card fence or from the answered turn
-     *     (see {@link cardAddressOf});
+     *   - no address and no qa block → hidden (there is nothing to ask the Host
+     *     about); the address may come from the card fence or from the answered
+     *     turn (see {@link cardAddressOf});
+     *   - no address but a qa block → generate: the Host resolves the printed
+     *     item from the card's own position and returns the address;
      *   - no generated card → generate / generating / retry;
      *   - generated, notebook still probing → disabled 加载卡片;
      *   - generated, address absent from the notebook → disabled 加载卡片 with
@@ -584,9 +605,17 @@ import { request, requestRaw } from '../../shared/api.js'
      */
     function answerCardState(input) {
       const record = isRecord(input) ? input : {}
-      if (textOf(record.address) === '') return 'hidden'
       const phase = textOf(record.phase)
       const card = isRecord(record.card) ? record.card : null
+      if (textOf(record.address) === '') {
+        // The model wrote `"address":""` because it could not tell where the
+        // card belongs. The qa block is still worth keeping: the row offers
+        // 「识别条目并生成」 and the Host fills the address in.
+        if (card === null || qaBlockOf(card) === null) return 'hidden'
+        if (phase === 'working') return 'generating'
+        if (phase === 'error') return 'error'
+        return 'generate'
+      }
       if (phase === 'working') return 'generating'
       if (phase === 'loading') return 'loading'
       if (phase === 'error') return 'error'
@@ -614,6 +643,9 @@ import { request, requestRaw } from '../../shared/api.js'
       const problem = textOf(record.error)
       const base = { state, label: '', disabled: false, title: '' }
       if (state === 'generate') {
+        if (textOf(record.address) === '') {
+          return { ...base, label: '识别条目并生成', title: '先识别这条回答对应本章的哪一条，再生成卡片' }
+        }
         return { ...base, label: '生成卡片', title: '从这条回答生成卡片' }
       }
       if (state === 'generating') {
@@ -751,21 +783,30 @@ import { request, requestRaw } from '../../shared/api.js'
      * by the Host (zero tokens); an answer without one is the Host's single
      * short model turn. The returned card is client-memory state until
      * 「加载卡片」 writes its qa block through the notebook route.
+     *
+     * An empty address is allowed: the Host resolves it from the card's own
+     * words and returns the address it used, which is what the row then loads
+     * by.
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {string} address - the answer's P4 address ({@link cardAddressOf}).
+     * @param {string} address - the answer's P4 address ({@link cardAddressOf}), or '' for the Host to resolve.
      * @param {string} text - the answer text (the Host reads the fence itself).
-     * @returns {Promise<{ card: object, source: string }>} the card and its source.
+     * @returns {Promise<{ card: object, source: string, address: string }>} the card, its source and the address it belongs to.
      */
     async function fetchAnswerCard(bookId, code, address, text) {
       const body = answerCardBody({ book: bookId, code, address, text })
-      if (body.book === '' || body.code === '' || body.address === '' || body.text.trim() === '') {
-        throw new Error('missing book, code, address or answer text')
+      if (body.book === '' || body.code === '' || body.text.trim() === '') {
+        throw new Error('missing book, code or answer text')
       }
       const payload = await request('POST', 'answer-card', body, ANSWER_CARD_TIMEOUT_MS)
       const card = isRecord(payload) && isRecord(payload.card) ? payload.card : null
       if (card === null) throw new Error('answer-card returned no card')
-      return { card, source: textOf(isRecord(payload) ? payload.source : '') }
+      const resolved = textOf(isRecord(payload) ? payload.address : '')
+      return {
+        card,
+        source: textOf(isRecord(payload) ? payload.source : ''),
+        address: resolved === '' ? body.address : resolved,
+      }
     }
 
     /** Read one generated card from client memory (null when absent). */
@@ -1041,6 +1082,7 @@ export {
   postArtifactScaffold,
   readAnswerCardMemory,
   rememberAnswerCard,
+  qaBlockOf,
   qaCardOf,
   readAbsorbTask,
   scaffoldOf,

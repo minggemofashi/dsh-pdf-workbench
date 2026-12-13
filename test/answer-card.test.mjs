@@ -23,7 +23,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { ANSWER_PROMPT_TEXT_BYTES, answerCardPrompt } from '../src/host/answer-card.js'
+import { ANSWER_PROMPT_TEXT_BYTES, answerCardPrompt, resolveNoteAddress } from '../src/host/answer-card.js'
 import { chapterSessionsPath } from '../src/host/chapter-sessions.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
@@ -150,6 +150,74 @@ const ANSWER = [
   '',
   '边界：空集同样成立，不需要额外假设。',
 ].join('\n')
+
+/**
+ * A chapter source with the printed items the address resolver must map.
+ *
+ * `习题 1` appears twice on purpose: a real book restarts exercise numbering
+ * per section, and that is the case the resolver must refuse instead of guess.
+ */
+const RESOLVE_SOURCE = {
+  sections: [{ id: 's-4.1', number: '4.1', title: '预备', page: 1 }],
+  theorems: [
+    { id: 'thm-thm-4.1.1', kind: 'thm', number: '4.1.1', title: '主定理', page: 1 },
+    { id: 'thm-lem-4.1.2', kind: 'lem', number: '4.1.2', title: '小引理', page: 1 },
+    { id: 'thm-def-4.3.1', kind: 'def', number: '4.3.1', title: '某定义', page: 2 },
+    { id: 'thm-exr-1-s2.1', kind: 'exr', number: '1', title: '第一题', page: 3 },
+    { id: 'thm-exr-1-s2.3', kind: 'exr', number: '1', title: '第二题', page: 4 },
+  ],
+  proofs: [],
+  figures: [],
+  tables: [],
+}
+
+/** One reference resolved from the position field only. */
+function resolvePosition(position) {
+  return resolveNoteAddress({ position, text: '', source: RESOLVE_SOURCE })
+}
+
+/* ------------------------------------------------------ address resolver -- */
+{
+  ok('a 定理 reference resolves to its printed address',
+    resolvePosition('定理 4.1.1').address === 'thm-thm-4.1.1', resolvePosition('定理 4.1.1'))
+  ok('a 引理 reference keeps its kind',
+    resolvePosition('引理 4.1.2').address === 'thm-lem-4.1.2', resolvePosition('引理 4.1.2'))
+  ok('a 定义 reference resolves to the definition address',
+    resolvePosition('定义 4.3.1').address === 'thm-def-4.3.1', resolvePosition('定义 4.3.1'))
+  ok('the label names the printed entry',
+    resolvePosition('定理 4.1.1').label.includes('定理 4.1.1'), resolvePosition('定理 4.1.1'))
+  ok('a printed number the chapter repeats is refused, not guessed',
+    resolvePosition('习题 1').address === '', resolvePosition('习题 1'))
+  ok('a field with no numbered reference resolves to nothing',
+    resolvePosition('这一步为什么成立？').address === '', resolvePosition('这一步为什么成立？'))
+  ok('the position wins over the answer prose',
+    resolveNoteAddress({
+      position: '定理 4.1.1',
+      text: '由引理 4.1.2 可得。',
+      source: RESOLVE_SOURCE,
+    }).address === 'thm-thm-4.1.1')
+  ok('the prose resolves when the position names no numbered item',
+    resolveNoteAddress({
+      position: '这道题',
+      text: '由引理 4.1.2 可得。',
+      source: RESOLVE_SOURCE,
+    }).address === 'thm-lem-4.1.2')
+  ok('two different entries in one field are ambiguous, not guessed',
+    resolveNoteAddress({
+      text: '定理 4.1.1 与 引理 4.1.2 都用到了。',
+      source: RESOLVE_SOURCE,
+    }).address === '')
+  ok('the fence position is read when no explicit position is given',
+    resolveNoteAddress({
+      text: fence(JSON.stringify({
+        address: '',
+        blocks: [{ type: 'qa', fields: { position: '定义 4.3.1', answer: '按定义。' } }],
+      })),
+      source: RESOLVE_SOURCE,
+    }).address === 'thm-def-4.3.1')
+  ok('a source with no entries resolves nothing',
+    resolveNoteAddress({ text: '定理 4.1.1', source: null }).address === '')
+}
 
 /* ----------------------------------------------------------- fake host -- */
 /**
@@ -279,11 +347,22 @@ async function writesNothing(label) {
   ok('answer-card refuses a GET with 405 method-not-allowed',
     get.statusCode === 405 && get.json.ok === false && get.json.error.code === 'method-not-allowed', get.json)
   const missing = await post(harness, { book: 'book1', code: 'c01', text: ANSWER })
-  ok('a missing address is a 400 bad-address',
-    missing.statusCode === 400 && missing.json.error.code === 'bad-address', missing.json)
+  ok('an answer with no address and no numbered reference is a 400 no-address',
+    missing.statusCode === 400 && missing.json.error.code === 'no-address', missing.json)
   const badAddress = await post(harness, { book: 'book1', code: 'c01', address: '../escape', text: ANSWER })
   ok('an address with path characters is a 400 bad-address',
     badAddress.statusCode === 400 && badAddress.json.error.code === 'bad-address', badAddress.json)
+  const resolved = await post(harness, {
+    book: 'book1',
+    code: 'c01',
+    text: `${ANSWER}\n\n定理 1.1 就是自反包含。\n\n${fence(cardBody(''))}`,
+  })
+  ok('an empty address is resolved from the answer and the response carries it',
+    resolved.statusCode === 200 && resolved.json.ok === true
+    && resolved.json.address === 'thm-thm-1.1'
+    && resolved.json.card.address === 'thm-thm-1.1', resolved.json)
+  ok('the resolved fence path asks no model',
+    harness.state.created.length === 0, harness.state.created)
   const noText = await post(harness, { book: 'book1', code: 'c01', address: ADDRESS })
   ok('a missing answer is a 400 bad-text',
     noText.statusCode === 400 && noText.json.error.code === 'bad-text', noText.json)
@@ -435,6 +514,21 @@ async function writesNothing(label) {
   ok('the agent handle is disposed',
     harness.state.disposed.length === 1 && harness.state.disposed[0] === create.sessionId, harness.state.disposed)
   await writesNothing('model path')
+}
+
+/* -------------------------------------- model: empty address resolved -- */
+{
+  const harness = makeHarness({ output: fence(cardBody('thm-cor-1.2')) })
+  const answer = await post(harness, {
+    book: 'book1',
+    code: 'c01',
+    text: `${ANSWER}\n\n推论 1.2 说明空集唯一。`,
+  })
+  ok('a fence-less answer with an empty address resolves it before the short turn',
+    answer.statusCode === 200 && answer.json.address === 'thm-cor-1.2'
+    && answer.json.card.address === 'thm-cor-1.2', answer.json)
+  ok('the short turn is asked for the resolved address',
+    (harness.state.followups[0] ?? '').includes('地址：thm-cor-1.2'), harness.state.followups[0])
 }
 
 /* ---------------------------------------------------- prompt truncation -- */

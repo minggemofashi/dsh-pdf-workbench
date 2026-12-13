@@ -569,8 +569,10 @@ const buttonText = buttonStart < 0 ? '' : panelText.slice(buttonStart)
 ok('the entry opens the tab before it starts the task',
   buttonText.indexOf('openTab()') >= 0
   && buttonText.indexOf('startForTab()') > buttonText.indexOf('openTab()'), buttonText.slice(0, 500))
-ok('the entry starts through the tab store',
-  buttonText.includes('startNoteTaskFor(props.bookId, props.code)'), true)
+// 2026-12-13: the entry's whole-chapter start is gated on the notebook already
+// having a card (the store owns both the read and the start).
+ok('the entry starts through the tab store once the chapter is written',
+  buttonText.includes('startNoteTaskIfWritten(props.bookId, props.code)'), true)
 ok('the entry maps a failed start beside the button',
   buttonText.includes('noteTaskError(reason)') && buttonText.includes('noteTaskFailureText(startError)'), true)
 ok('the entry only starts the task once open',

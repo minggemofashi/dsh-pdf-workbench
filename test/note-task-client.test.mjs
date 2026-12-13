@@ -506,8 +506,13 @@ const taskCode = stripCommentsAndStrings(taskText)
 const panelCode = stripCommentsAndStrings(panelText)
 ok('the notes feature writes no localStorage',
   !taskCode.includes('localStorage') && !panelCode.includes('localStorage'))
-ok('the notes feature never writes the notebook itself',
-  !taskCode.includes('notebook') && !panelCode.includes('notebook') && !panelCode.includes('note-cards'))
+// 2026-12-13: the entry reads the notebook (GET notebook) to tell an unwritten
+// chapter from a written one, but the feature still never writes it — the
+// notebook's own route handles every mutation, and none is named here.
+ok('the notes feature reads the notebook but never writes it',
+  taskText.includes("transport('GET', noteNotebookPath(")
+  && !/['"]POST['"],\s*['"]notebook['"]/u.test(taskText)
+  && !panelCode.includes('notebook') && !panelCode.includes('note-cards'), taskText.slice(0, 400))
 ok('the panel is a reader-pane absolute layer, not a new modal',
   panelText.includes("position: 'absolute'") && panelText.includes("role: 'dialog'"))
 ok('the panel styles with --pdf-* tokens',
@@ -657,8 +662,10 @@ ok('an open controlled entry with an opener still mounts no panel',
   !controlledTabHtml.includes('md-note-task-panel'), controlledTabHtml.slice(0, 300))
 const taskButtonStart = panelText.indexOf('function NoteTaskButton')
 const taskButtonText = taskButtonStart < 0 ? '' : panelText.slice(taskButtonStart)
-ok('the tab entry starts the chapter job through the task store',
-  taskButtonText.includes('startNoteTaskFor(props.bookId, props.code)'), true)
+// 2026-12-13: the tab entry's start is gated on the notebook already having a
+// card; the task store owns both the read and the start.
+ok('the tab entry starts the chapter job through the task store once written',
+  taskButtonText.includes('startNoteTaskIfWritten(props.bookId, props.code)'), true)
 ok('the tab entry opens the notebook tab before it starts',
   taskButtonText.indexOf('openTab()') >= 0
   && taskButtonText.indexOf('startForTab()') > taskButtonText.indexOf('openTab()'), true)

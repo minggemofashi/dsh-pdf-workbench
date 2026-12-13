@@ -38,7 +38,7 @@ import {
   noteTaskStatus,
   postNotePreview,
 } from './task.js'
-import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNoteTask } from './task-store.js'
+import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTaskIfWritten, subscribeNoteTask } from './task-store.js'
 
     /** The two projections of one notebook, in display order. */
     const NOTE_VIEWS = Object.freeze(['full', 'polished'])
@@ -1297,7 +1297,27 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         setInterrupted(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        void startNoteTaskFor(bookId, code).catch(() => {})
+        // 2026-12-13: the saved stage is the chapter's skeleton. 重建/重试 there
+        // must not turn into a whole-chapter model run with nothing to replace,
+        // so it reads the notebook first: no card re-reads the page (the
+        // skeleton stays) and posts nothing, a card keeps the old regeneration.
+        // A failed run (`mode === 'task'`) always retries: the reader asked for
+        // that run, and its cards are the result being retried.
+        if (mode !== 'saved') {
+          void startNoteTaskFor(bookId, code).catch(() => {})
+          return
+        }
+        const reread = () => {
+          forgetNoteHtml(bookId, code)
+          setNotebookRevision(value => value + 1)
+        }
+        void startNoteTaskIfWritten(bookId, code).then(taskId => {
+          if (taskId === '') reread()
+        }, () => {
+          // A read that failed cannot prove the notebook is empty: the page
+          // itself reports the failure, and no model run may start on a guess.
+          reread()
+        })
       }
 
       return h('div', {

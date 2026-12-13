@@ -127,6 +127,73 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
         : requestRaw
     }
 
+    /**
+     * The one notebook read the 「生成本章笔记」 entry uses to tell an unwritten
+     * chapter from a written one (2026-12-13): a chapter with no card opens its
+     * notes page — the Host always projects the skeleton — and starts no model
+     * run; a chapter that already has cards keeps the entry's old meaning,
+     * regenerate the whole chapter.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @returns {string} `notebook?book=…&code=…`, the existing N3 read.
+     */
+    function noteNotebookPath(bookId, code) {
+      return `notebook?book=${encodeURIComponent(textOf(bookId))}&code=${encodeURIComponent(textOf(code))}`
+    }
+
+    /**
+     * Whether one notebook already holds a card.
+     *
+     * Any addressed card counts, pruned or not: the card is what a whole-chapter
+     * regeneration replaces, and a chapter the reader already wrote something in
+     * is not an unwritten chapter. A malformed notebook (or a card without an
+     * address) holds nothing this client can name.
+     * @param {unknown} notebook - the Host's notebook.
+     * @returns {boolean} true when at least one card is addressed.
+     */
+    function noteNotebookHasCards(notebook) {
+      if (notebook === null || notebook === undefined || typeof notebook !== 'object') return false
+      // `unknown` narrows to `object` above; the notebook's shape comes from the
+      // Host route, so it is read through a local record view.
+      const record = /** @type {{ cards?: unknown }} */ (notebook)
+      const cards = Array.isArray(record.cards) ? record.cards : []
+      for (const card of cards) {
+        if (card === null || card === undefined || typeof card !== 'object') continue
+        if (textOf(/** @type {{ address?: unknown }} */ (card).address) !== '') return true
+      }
+      return false
+    }
+
+    /**
+     * Read one chapter's notebook through the existing `GET notebook` route.
+     *
+     * A missing file is the empty notebook, exactly as the route answers it. A
+     * refused or malformed read rejects with the Host's code, so the caller can
+     * show the existing failure line instead of guessing whether the chapter is
+     * written.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @returns {Promise<object | null>} the notebook, or null for a bad chapter.
+     */
+    function readNoteNotebook(bookId, code, options) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') return Promise.resolve(null)
+      const transport = noteTaskTransport(options)
+      return Promise.resolve()
+        .then(() => transport('GET', noteNotebookPath(book, chapter), undefined, NOTE_TASK_TIMEOUT_MS))
+        .then(result => {
+          const payload = parsePayload(result)
+          if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {
+            throw failureOf(result, payload)
+          }
+          return payload.notebook !== null && payload.notebook !== undefined && typeof payload.notebook === 'object'
+            ? payload.notebook
+            : null
+        })
+    }
+
     /** One key per chapter, matching the reader's chapter identity. */
     function noteChapterKey(bookId, code) {
       return `${textOf(bookId)}|${textOf(code)}`
@@ -708,6 +775,8 @@ export {
   forgetNoteTask,
   listNoteTask,
   noteLogText,
+  noteNotebookHasCards,
+  noteNotebookPath,
   notePreviewBytes,
   notePreviewDecision,
   notePreviewKey,
@@ -720,6 +789,7 @@ export {
   noteTaskNextDelay,
   noteTaskStatus,
   postNotePreview,
+  readNoteNotebook,
   startNoteTask,
   useNoteSourceGate,
 }

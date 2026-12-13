@@ -641,6 +641,37 @@ try {
     ok('note-task forwards scope/section: a section start with no index is a 409 no-sections',
       noIndexSection.status === 409 && noIndexSection.json?.error?.code === 'no-sections', noIndexSection.json)
 
+    // ------------------------------------ the answer card's empty address --
+    // The model writes `"address":""` when the turn named no printed item.
+    // The route resolves it from the card's own words and answers the resolved
+    // address instead of refusing; a card that names nothing is a 400.
+    const emptyAddressFence = [
+      '```pdfdesk-card',
+      JSON.stringify({
+        address: '',
+        blocks: [{ type: 'qa', fields: { position: '定理 1.1', answer: '按定义，任意 x∈A 推出 x∈A。' } }],
+      }),
+      '```',
+    ].join('\n')
+    const resolvedCard = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1',
+      code: 'c01',
+      address: '',
+      text: `定理 1.1 对任意集合成立。\n\n${emptyAddressFence}`,
+    })
+    ok('an empty answer-card address resolves from the text and answers 200 with that address',
+      resolvedCard.status === 200 && resolvedCard.json?.ok === true
+      && resolvedCard.json?.address === 'thm-thm-1.1'
+      && resolvedCard.json?.card?.address === 'thm-thm-1.1', resolvedCard.json)
+    const noAddress = await call('POST', '/pdfdesk/answer-card', {
+      book: 'book1',
+      code: 'c01',
+      address: '',
+      text: '这一步为什么成立？',
+    })
+    ok('an answer that names no printed item is a 400 no-address',
+      noAddress.status === 400 && noAddress.json?.error?.code === 'no-address', noAddress.json)
+
     // ------------------------------------------------ the intent judgement --
     // `/pdfdesk/intent` answers `{ ok, kind }` for a question the client will
     // send anyway; its refusals keep the repository's `{ ok:false, error:{ code,

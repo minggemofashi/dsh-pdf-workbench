@@ -31,6 +31,9 @@ import {
   noteStageMode,
   noteStageStatus,
 } from '../src/client/features/notes/view.js'
+import { NoteTaskButton } from '../src/client/features/notes/panel.js'
+import { clearNoteTaskFlights, noteNotebookHasCards } from '../src/client/features/notes/task.js'
+import { clearNoteTasks, getNoteTask, startNoteTaskIfWritten } from '../src/client/features/notes/task-store.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
 
@@ -314,6 +317,72 @@ const fillFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: 
 ok('a filling frame takes the height its stage leaves',
   fillFrameHtml.includes('height:auto') && fillFrameHtml.includes('flex:1 1 auto')
   && fillFrameHtml.includes('sandbox="allow-scripts allow-modals"'), fillFrameHtml.slice(0, 300))
+
+/* ------------------------- 5b. the entry starts only once written (2026-12-13) -- */
+
+// The boss's real log: a press on 「生成本章笔记」 in a chapter with no card yet
+// started a whole-chapter model run (22 pages of pdf_text, 203 s, 0 cards). The
+// first generation of an unwritten chapter is its Host skeleton instead, so the
+// entry may only open the notes page; a written chapter keeps the old
+// whole-chapter regeneration.
+clearNoteTaskFlights()
+clearNoteTasks()
+const unwrittenBook = 'note-entry-unwritten'
+const unwrittenTransport = recorder((index, method) => (method === 'GET'
+  ? response(200, JSON.stringify({ ok: true, notebook: { format: 1, cards: [] } }))
+  : response(202, JSON.stringify({ ok: true, taskId: 'task-unwritten' }))))
+const unwrittenStart = await startNoteTaskIfWritten(unwrittenBook, 'c01', { request: unwrittenTransport.request })
+ok('an entry press on an unwritten chapter starts no task', unwrittenStart === '')
+ok('it only reads the notebook: zero POSTs',
+  unwrittenTransport.calls.length === 1 && unwrittenTransport.calls[0].method === 'GET',
+  unwrittenTransport.calls)
+ok('the read is the existing GET notebook',
+  unwrittenTransport.calls[0].path === `notebook?book=${unwrittenBook}&code=c01`, unwrittenTransport.calls[0].path)
+ok('an unwritten chapter leaves no task record for the tab to follow', getNoteTask(unwrittenBook, 'c01') === null)
+
+const writtenBook = 'note-entry-written'
+const writtenTransport = recorder((index, method) => (method === 'GET'
+  ? response(200, JSON.stringify({ ok: true, notebook: { format: 1, cards: [{ address: 'thm-thm-1.1' }] } }))
+  : response(202, JSON.stringify({ ok: true, taskId: 'task-written' }))))
+const writtenStart = await startNoteTaskIfWritten(writtenBook, 'c01', { request: writtenTransport.request })
+ok('a written chapter keeps the old whole-chapter start',
+  writtenStart === 'task-written' && writtenTransport.calls.map(call => call.method).join(',') === 'GET,POST',
+  writtenTransport.calls)
+ok('the start is the same note-task body',
+  writtenTransport.calls[1].path === 'note-task'
+  && writtenTransport.calls[1].body.kind === 'generate'
+  && writtenTransport.calls[1].body.replace === true, writtenTransport.calls[1])
+ok('the written start is the tab\'s task', getNoteTask(writtenBook, 'c01')?.taskId === 'task-written')
+
+// A read that cannot answer posts nothing: a broken read must never turn into a
+// 200-second run, and the entry shows the existing failure line instead.
+const brokenRead = recorder(() => response(500, JSON.stringify({
+  ok: false, error: { code: 'notebook-failed', message: '读不了' },
+})))
+let readFailure = null
+try {
+  await startNoteTaskIfWritten('note-entry-broken', 'c01', { request: brokenRead.request })
+} catch (reason) {
+  readFailure = reason
+}
+ok('a failed notebook read posts nothing',
+  readFailure !== null && !brokenRead.calls.some(call => call.method === 'POST'), brokenRead.calls)
+ok('the failed read keeps its Host code', readFailure !== null && readFailure.code === 'notebook-failed')
+
+ok('a notebook with no addressed card is unwritten',
+  !noteNotebookHasCards(null) && !noteNotebookHasCards({}) && !noteNotebookHasCards({ cards: [] })
+  && !noteNotebookHasCards({ cards: [{ id: 'card-x' }, null] }))
+ok('any addressed card makes the chapter written',
+  noteNotebookHasCards({ cards: [{ address: 'thm-thm-1.1' }] }))
+const entryPanelText = readFileSync(new URL('../src/client/features/notes/panel.js', import.meta.url), 'utf8')
+ok('the 生成本章笔记 entry starts through the gated store call',
+  entryPanelText.includes('startNoteTaskIfWritten(props.bookId, props.code)')
+  && !entryPanelText.includes('startNoteTaskFor(props.bookId, props.code)'))
+// The tab entry still renders the same copy, so the first press reads as the
+// notes page's own entry rather than a silent no-op.
+ok('the tab entry keeps the 生成本章笔记 copy',
+  renderToStaticMarkup(createElement(NoteTaskButton, { bookId: 'b', code: 'c', onOpen: () => {} }))
+    .includes(zh.noteGenerate))
 
 /* ------------------------------------------------------ 6. source seams -- */
 

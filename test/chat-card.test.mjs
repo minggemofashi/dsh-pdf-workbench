@@ -91,6 +91,17 @@ const CARD = {
   address: 's-1.1',
   blocks: [{ type: 'qa', fields: { position: 'p.1', stuck: '为什么', answer: '因为定义', check: '边界' } }],
 }
+// What the model writes when the turn never named the printed item: the qa
+// block is there, the address is not. The Host resolves it from `position`.
+const EMPTY_ADDRESS_CARD = {
+  address: '',
+  blocks: [{ type: 'qa', fields: { position: '定理 4.1.1', answer: '因为定义', check: '边界' } }],
+}
+// The card the Host returns once it resolved that empty address.
+const RESOLVED_CARD = {
+  address: 'thm-thm-4.1.1',
+  blocks: [{ type: 'qa', fields: { position: '定理 4.1.1', answer: '因为定义', check: '边界' } }],
+}
 const FENCE = [
   '答案的第一段。',
   '',
@@ -129,6 +140,16 @@ ok('a non-object envelope is not a card', arrayJson.card === null, arrayJson)
 
 const noBlocks = extractCard('答案\n```pdfdesk-card\n{"address":"s-1.1","blocks":[]}\n```')
 ok('a card with no blocks is not usable', noBlocks.card === null, noBlocks)
+
+const emptyAddressFence = extractCard([
+  '答案',
+  '```pdfdesk-card',
+  JSON.stringify(EMPTY_ADDRESS_CARD),
+  '```',
+].join('\n'))
+ok('a fence whose address is empty is still a card (the Host resolves it)',
+  emptyAddressFence.card !== null && emptyAddressFence.card.address === ''
+  && emptyAddressFence.card.blocks.length === 1, emptyAddressFence)
 
 const multiple = extractCard([
   '答案',
@@ -173,6 +194,8 @@ ok('qaCardOf of a bad card is null',
   qaCardOf(null) === null && qaCardOf({ address: '', blocks: [] }) === null && qaCardOf('x') === null)
 ok('qaCardOf of a card without fields still works',
   qaCardOf({ address: 's-1.1', blocks: [{ type: 'qa' }] })?.fields !== undefined)
+ok('qaCardOf still needs a real address (loading writes by address)',
+  qaCardOf(EMPTY_ADDRESS_CARD) === null)
 
 /* ------------------------------------------------------- writable block -- */
 const writeQa = cardWriteBlockOf(CARD)
@@ -353,7 +376,21 @@ ok('the memory key is session|message', answerCardKey('session-1', 'msg:2') === 
   answerCardKey('session-1', 'msg:2'))
 ok('a missing session falls back to the message key', answerCardKey('', 'msg:2') === 'msg:2')
 ok('an empty key stays empty', answerCardKey(null, null) === '' && answerCardKey('', '') === '')
-ok('a fence without an address hides the row', answerCardState({ address: '', card: CARD }) === 'hidden')
+ok('an address-less card with a qa block offers the Host identification',
+  answerCardState({ address: '', card: EMPTY_ADDRESS_CARD }) === 'generate',
+  answerCardState({ address: '', card: EMPTY_ADDRESS_CARD }))
+ok('an address-less card without a qa block stays hidden',
+  answerCardState({ address: '', card: { address: '', blocks: [{ type: 'guide-card', fields: {} }] } }) === 'hidden')
+ok('an address-less row shows generating while the Host answers',
+  answerCardState({ address: '', card: EMPTY_ADDRESS_CARD, phase: 'working' }) === 'generating')
+ok('after the Host returns the address the row goes on to load',
+  answerCardState({
+    address: 'thm-thm-4.1.1', card: RESOLVED_CARD, notebookReady: true, notebookHasAddress: true,
+  }) === 'load')
+ok('... and says 已加载 once it was written',
+  answerCardState({
+    address: 'thm-thm-4.1.1', card: RESOLVED_CARD, loaded: true, notebookReady: true, notebookHasAddress: true,
+  }) === 'loaded')
 ok('an address without a generated card offers generate',
   answerCardState({ address: 's-1.1' }) === 'generate')
 ok('a generating row wins over the card state',
@@ -443,6 +480,11 @@ ok('a retry generates when there is no load target',
 const generateButton = answerCardButton({ address: 's-1.1' })
 ok('the generate button is short and enabled',
   generateButton.label === '生成卡片' && generateButton.disabled === false, generateButton)
+const identifyButton = answerCardButton({ address: '', card: EMPTY_ADDRESS_CARD })
+ok('an address-less card offers 识别条目并生成 and says it identifies first',
+  identifyButton.label === '识别条目并生成' && identifyButton.disabled === false
+  && identifyButton.title.includes('识别'), identifyButton)
+ok('an address-less answer without a card has no button', answerCardButton({ address: '' }) === null)
 const generatingButton = answerCardButton({ address: 's-1.1', phase: 'working' })
 ok('the generating button says 生成中… and is disabled',
   generatingButton.label === '生成中…' && generatingButton.disabled === true, generatingButton)
@@ -456,7 +498,9 @@ const errorButton = answerCardButton({ address: 's-1.1', phase: 'error', error: 
 ok('the error button offers 重试 and carries the Host message',
   errorButton.label === '重试' && errorButton.disabled === false
   && errorButton.title === '模型调用失败', errorButton)
-ok('a hidden answer has no button', answerCardButton({ address: '' }) === null)
+ok('a no-address failure offers 重试 and carries the Host message',
+  answerCardButton({ address: '', card: EMPTY_ADDRESS_CARD, phase: 'error', error: '这条回答没有对应到本章的条目' })
+    ?.title === '这条回答没有对应到本章的条目')
 
 /* -------------------------------------------------- exercise page row -- */
 const EXERCISE_NOTEBOOK = {
@@ -693,6 +737,18 @@ try {
 
   globalThis.fetch = async (url, init) => {
     answerCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
+    return reply({ ok: true, address: 'thm-thm-4.1.1', card: RESOLVED_CARD, source: 'fence' })
+  }
+  const resolvedResult = await fetchAnswerCard('book-1', 'c01', '', FENCE)
+  const resolvedCall = answerCalls[answerCalls.length - 1]
+  ok('an empty address may be sent: the Host identifies it',
+    resolvedCall?.body.address === '', resolvedCall?.body)
+  ok('the Host-resolved address comes back with the card',
+    resolvedResult.address === 'thm-thm-4.1.1' && resolvedResult.card.address === 'thm-thm-4.1.1',
+    resolvedResult)
+
+  globalThis.fetch = async (url, init) => {
+    answerCalls.push({ url, method: init.method, body: init.body === undefined ? null : JSON.parse(init.body) })
     return reply({ ok: false, error: { code: 'bad-card', message: '卡片围栏里的 JSON 不合法' } }, { ok: false, status: 422 })
   }
   let answerFailure = null
@@ -770,6 +826,24 @@ ok('the qa contract fence is the same tag the parser reads', zh.qaContract.inclu
 ok('the qa contract produces nothing and refuses products in both languages',
   zh.qaContract.includes('不调用 article_pdf') && zh.qaContract.includes('这个会话不生成产物')
   && en.qaContract.includes('no article_pdf') && en.qaContract.includes('this session does not produce them'))
+// 2026-12-13 late: the contract is the reader's own note register — prose, one
+// chain, no lists or dashes, at most one bolded term, and C capped at 200.
+ok('the qa contract writes as a continuation of the book notes in both languages',
+  zh.qaContract.includes('像给这本书的笔记续写一段') && zh.qaContract.includes('用「我们」')
+  && en.qaContract.includes("write as if continuing this book's notes") && en.qaContract.includes('Use 「we」'))
+ok('the qa contract voice sample keeps the final verbs in both languages',
+  zh.qaContract.includes('必然存在') && zh.qaContract.includes('收集起来') && zh.qaContract.includes('唯一确定')
+  && en.qaContract.includes('necessarily exist') && en.qaContract.includes('uniquely determined by the image of 1'))
+ok('the qa contract caps C at 200 characters in both languages',
+  zh.qaContract.includes('C ≤200 字') && en.qaContract.includes('C ≤200;'))
+ok('the qa contract answers only the point asked and leaves no black box',
+  zh.qaContract.includes('只答被问的那点，讲到问题为止') && zh.qaContract.includes('不留黑箱')
+  && en.qaContract.includes('Answer only what was asked and stop at the question')
+  && en.qaContract.includes('leave no black box'))
+ok('the qa contract bans lists, dashes and whole-sentence bold',
+  zh.qaContract.includes('不列表、不用破折号') && zh.qaContract.includes('最多把一个术语加粗')
+  && en.qaContract.includes('do not use lists or dashes') && en.qaContract.includes('bold at most one term')
+  && !zh.qaContract.includes('（i）（ii）（iii）') && !en.qaContract.includes('(i)(ii)(iii)'))
 ok('the exercise contract asks for the scaffold key in both languages',
   zh.exerciseContract.includes('"scaffold"') && en.exerciseContract.includes('"scaffold"'))
 ok('the exercise contract names the three modes and the three step fields in both languages',
@@ -834,9 +908,13 @@ ok('the card row never starts the paid absorb task',
   !/h\(ChatAnswerCard,[\s\S]{0,700}startAbsorbTask/u.test(paneText))
 ok('the row takes the turn address only when the fence has none',
   /cardAddressOf\(\{[\s\S]{0,140}qaAddress: sourceQa === null \? '' : sourceQa\.address,[\s\S]{0,80}turnAddress: props\.turnAddress,/u.test(paneText))
-ok('the generate guard needs an address, not a fence card',
-  /const generate = async \(\) => \{[\s\S]{0,200}if \(busy\.current \|\| address === '' \|\| bookId === '' \|\| code === ''\) return/u.test(paneText)
-  && !/const generate = async \(\) => \{[\s\S]{0,200}sourceQa === null/u.test(paneText))
+ok('the generate guard allows an empty address (the Host identifies it)',
+  /const generate = async \(\) => \{[\s\S]{0,200}if \(busy\.current \|\| bookId === '' \|\| code === ''\) return/u.test(paneText)
+  && !/const generate = async \(\) => \{[\s\S]{0,200}address === ''/u.test(paneText))
+ok('the row keeps the Host-resolved address for load/loaded',
+  /const \[resolvedAddress, setResolvedAddress\] = useState/u.test(paneText)
+  && /const address = resolvedAddress !== '' \? resolvedAddress : propsAddress/u.test(paneText)
+  && /if \(typeof result\.address === 'string' && result\.address !== ''\) \{[\s\S]{0,80}setResolvedAddress\(result\.address\)/u.test(paneText))
 ok('a failed generate only logs a warning and stays retryable',
   /\[pdfdesk:answer-card\][\s\S]{0,160}setPhase\(answerCardPhaseAfter\('working', 'fail'\)\)/u.test(paneText))
 ok('the answered turn is remembered by chapter, slot and message',
@@ -944,6 +1022,28 @@ if (renderToStaticMarkup !== null) {
     code: 'c01',
   }))
   ok('an answer without a fence renders no card row', noFenceRow === '', noFenceRow)
+
+  const identifyRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:identify',
+    text: ['答案', '```pdfdesk-card', JSON.stringify(EMPTY_ADDRESS_CARD), '```'].join('\n'),
+    card: EMPTY_ADDRESS_CARD,
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('an address-less qa card renders 识别条目并生成 instead of hiding',
+    identifyRow.includes('data-card="generate"') && identifyRow.includes('识别条目并生成'), identifyRow)
+  const identifyNoQaRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:identify-noqa',
+    text: '答案',
+    card: { address: '', blocks: [{ type: 'guide-card', fields: {} }] },
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('an address-less non-qa card renders no row', identifyNoQaRow === '', identifyNoQaRow)
 
   const turnRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
     conversationId: 'ssr',

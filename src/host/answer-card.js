@@ -132,6 +132,135 @@ function describeCardErrors(errors) {
   return parts.length === 0 ? '卡片不合法' : parts.join('；')
 }
 
+/* -------------------------------------------------------------- address -- */
+
+/**
+ * The printed label a reference opens with, and the theorem `kind` the chapter
+ * source stores it under (the same eight kinds `note-cards` labels).
+ * @type {Map<string, string>}
+ */
+const NOTE_REFERENCE_KINDS = new Map([
+  ['定理', 'thm'],
+  ['引理', 'lem'],
+  ['推论', 'cor'],
+  ['命题', 'prop'],
+  ['公理', 'ax'],
+  ['定义', 'def'],
+  ['例', 'ex'],
+  ['习题', 'exr'],
+])
+
+/** One printed reference in prose: `定理 4.1.1`, `引理4.1.2`, `习题 1`. */
+const NOTE_REFERENCE = /(定理|引理|推论|命题|公理|定义|例|习题)\s*([0-9]+(?:\.[0-9]+)*)/gu
+
+/**
+ * A printed number as the chapter source stores it: dots kept, full-width dots
+ * and a trailing dot dropped.
+ * @param {unknown} value - the printed number.
+ * @returns {string} the comparable number.
+ */
+function referenceNumber(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/[．]/gu, '.')
+    .replace(/[.\s]+$/u, '')
+}
+
+/**
+ * The theorem entries of one index that print exactly `kind number`.
+ *
+ * Zero (unknown) and several (numbering restarts per section: two `习题 1`)
+ * both mean the address cannot be told, so the caller must not guess.
+ * @param {{ byAddress: Map<string, { family: string, title: string, record: object }> }} index - the chapter index.
+ * @param {string} kind - the theorem kind.
+ * @param {string} number - the printed number.
+ * @returns {{ address: string, label: string }[]} the matches.
+ */
+function referenceEntries(index, kind, number) {
+  const hits = []
+  for (const [address, entry] of index.byAddress) {
+    const theorem = entry.family === 'theorem' ? entry.record : null
+    if (!isRecord(theorem) || theorem.kind !== kind) continue
+    if (referenceNumber(theorem.number) !== number) continue
+    hits.push({ address, label: textOf(entry.title) })
+  }
+  return hits
+}
+
+/**
+ * One field's references resolved to one address.
+ *
+ * `none` means the field names no numbered item, `ok` means every reference
+ * lands on the same entry, and `ambiguous` means an unknown or duplicated
+ * reference (or two different entries in one field) — the one outcome that
+ * must never be turned into an address.
+ * @param {unknown} value - the text to scan.
+ * @param {{ byAddress: Map<string, object> }} index - the chapter index.
+ * @returns {{ status: 'none' | 'ok' | 'ambiguous', address: string, label: string }} the result.
+ */
+function resolveReferences(value, index) {
+  const field = textOf(value)
+  if (field === '') return { status: 'none', address: '', label: '' }
+  const found = new Map()
+  for (const match of field.matchAll(NOTE_REFERENCE)) {
+    const kind = NOTE_REFERENCE_KINDS.get(match[1])
+    if (kind === undefined) continue
+    const hits = referenceEntries(index, kind, referenceNumber(match[2]))
+    if (hits.length !== 1) return { status: 'ambiguous', address: '', label: '' }
+    found.set(hits[0].address, hits[0].label)
+  }
+  if (found.size === 0) return { status: 'none', address: '', label: '' }
+  if (found.size > 1) return { status: 'ambiguous', address: '', label: '' }
+  const [address, label] = found.entries().next().value
+  return { status: 'ok', address, label }
+}
+
+/**
+ * The `position` of the first qa block in an answer's fence, or ''.
+ * @param {unknown} source - the answer text.
+ * @returns {string} the position.
+ */
+function fencePositionOf(source) {
+  const fence = extractCardFence(source)
+  if (fence.found !== true || fence.closed !== true) return ''
+  let value = null
+  try {
+    value = JSON.parse(fence.body)
+  } catch {
+    return ''
+  }
+  if (!isRecord(value) || !Array.isArray(value.blocks)) return ''
+  for (const block of value.blocks) {
+    if (!isRecord(block) || block.type !== 'qa' || !isRecord(block.fields)) continue
+    return textOf(block.fields.position)
+  }
+  return ''
+}
+
+/**
+ * Map one card's own words back to a chapter address.
+ *
+ * The model often writes an empty `address` because nothing in the turn says
+ * which printed item was asked about, while the card's `position` (or the
+ * answer prose) still names it — `定理 4.1.1`, `引理 4.1.2`. The chapter source
+ * already knows the address that print maps to, so the Host can resolve it
+ * instead of failing. A reference that is unknown, or that the chapter prints
+ * more than once (`习题 1` in §2.1 and again in §2.3), is never guessed: the
+ * caller reports `no-address` and the reader opens the item first.
+ * @param {{ text?: unknown, position?: unknown, source?: object | null }} input - the answer, an explicit position and the chapter source.
+ * @returns {{ address: string, label: string }} the address ('' when none) and its printed label.
+ */
+export function resolveNoteAddress(input) {
+  const record = isRecord(input) ? input : {}
+  const index = buildNoteIndex(record.source)
+  const position = textOf(record.position) !== '' ? record.position : fencePositionOf(record.text)
+  for (const field of [position, record.text]) {
+    const resolved = resolveReferences(field, index)
+    if (resolved.status === 'ok') return { address: resolved.address, label: resolved.label }
+    if (resolved.status === 'ambiguous') return { address: '', label: '' }
+  }
+  return { address: '', label: '' }
+}
+
 /* ------------------------------------------------------------- validation -- */
 
 /**
@@ -139,7 +268,10 @@ function describeCardErrors(errors) {
  *
  * The request address is the only allowed spelling: a card written for another
  * address is refused instead of being placed somewhere the caller did not ask
- * for (`address-mismatch`). The blocks go through N3's `validateNotePatch`, so
+ * for (`address-mismatch`). An empty written address is the one exception: it
+ * is what the model writes when it could not tell the address, and the Host
+ * has just resolved it ({@link resolveNoteAddress}), so the request address
+ * fills it in. The blocks go through N3's `validateNotePatch`, so
  * the same caps and block shapes the notebook route accepts apply here; `qa` is
  * allowed because this is an answer card. The Host fills `id`/`kind`/`title`/
  * `page` from the chapter source, exactly like a card read back from a
@@ -158,14 +290,14 @@ function cardFromFenceBody(body, address, source) {
   }
   if (!isRecord(value)) return { ok: false, code: 'bad-card', message: '卡片围栏必须是一个 JSON 对象' }
   const written = textOf(value.address)
-  if (written !== address) {
+  if (written !== '' && written !== address) {
     return {
       ok: false,
       code: 'address-mismatch',
-      message: `卡片地址（${written === '' ? '缺失' : written}）与请求地址（${address}）不一致`,
+      message: `卡片地址（${written}）与请求地址（${address}）不一致`,
     }
   }
-  const patch = validateNotePatch({ address: written, blocks: value.blocks }, source)
+  const patch = validateNotePatch({ address, blocks: value.blocks }, source)
   if (patch.ok !== true) return { ok: false, code: 'bad-card', message: describeCardErrors(patch.errors) }
   const meta = buildNoteIndex(source).byAddress.get(address)
   if (meta === undefined || meta === null) {

@@ -1312,6 +1312,14 @@ ok('the notes group still owns its three entries, states and panel', (() => {
     && notesRowText.includes('activeNotesPanel === \'review\'')
     && notesRowText.includes('h(NotesReviewPanel,')
 })(), notesRowText.slice(0, 300))
+// 2026-12-13: the split pane's 生成本章笔记 entry is the same reader-bar button,
+// so it is gated too — its first press on an unwritten chapter only lights the
+// notebook tab (the Host's skeleton), and the row itself owns no start path.
+ok('the split pane\'s generate entry is the gated reader-bar button', (() => {
+  return notesRowText.includes('h(NoteTaskButton,')
+    && notesRowText.includes('onOpen: openNotebook,')
+    && !/startNoteTaskFor|startNoteTask\(/u.test(notesRowText)
+})(), notesRowText.slice(0, 600))
 ok('the notes group only exists on a chapter document', (() => {
   return /const chapterDocument = paneName === '' && bookId !== '' && code !== ''/u.test(sideText)
     && /const notesRow = chapterDocument\s*\n\s*\? h\('div', \{/u.test(sideText)

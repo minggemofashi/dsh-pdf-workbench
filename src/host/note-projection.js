@@ -316,6 +316,30 @@ const NOTE_TITLE = '笔记'
 /** The one body line of a 待写 skeleton row: an entry the chapter has not written yet. */
 const SKELETON_PLACEHOLDER = '待写'
 
+/** The Chinese numerals one section's 习题 group label may need (一 … 九十九). */
+const CN_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九']
+
+/**
+ * The Chinese numeral of one 1..99 ordinal (一, 十, 二十一, …).
+ *
+ * The 待写 习题 group row is named by its section's place in the chapter
+ * (`习题一`, `习题二`), the same way a produced exercise page is named. Values
+ * outside 1..99 are not ordinals this page produces, so they print as-is.
+ * @param {unknown} value - the ordinal.
+ * @returns {string} the numeral, or the value itself for an unusable one.
+ */
+function chineseNumberOf(value) {
+  const number = Math.trunc(Number(value))
+  if (!Number.isFinite(number) || number < 1) return textOf(value)
+  // A chapter with more than 99 sections is not a shape this label serves;
+  // printing the digits is still better than losing the ordinal entirely.
+  if (number > 99) return String(number)
+  if (number < 10) return CN_DIGITS[number]
+  const tens = Math.trunc(number / 10)
+  const ones = number % 10
+  return `${tens === 1 ? '' : CN_DIGITS[tens]}十${ones === 0 ? '' : CN_DIGITS[ones]}`
+}
+
 /**
  * One rendered callout, as `html-render.js` needs it.
  *
@@ -1597,6 +1621,66 @@ function skeletonRowCallouts(address, entry, output) {
 }
 
 /**
+ * The label of one section's 待写 习题 group (2026-12-13): `习题一` for the
+ * chapter's first section, `习题二` for the second, and so on.
+ *
+ * The section's own number decides the ordinal when it carries one
+ * (`4.1` → 一, `4.2` → 二), so a group keeps its name even when an earlier
+ * section is missing; a section without a number falls back to its appearance
+ * order (`order`), exactly the order the document renders its sections in.
+ * @param {object} section - a source section.
+ * @returns {string} the printed group label.
+ */
+function skeletonExerciseLabelOf(section) {
+  const number = trimOf(section.number)
+  const tail = number.includes('.') ? number.slice(number.lastIndexOf('.') + 1) : number
+  const ordinal = tail === '' ? 0 : Math.trunc(Number(tail))
+  const value = Number.isFinite(ordinal) && ordinal >= 1 ? ordinal : sectionOrder(section, 0) + 1
+  return `${EXERCISE_GROUP_KIND}${chineseNumberOf(value)}`
+}
+
+/**
+ * The one 待写 row a section's unwritten 习题 entries share (2026-12-13).
+ *
+ * A chapter's exercise block is one run of problems (习题 1 … 10), so the
+ * skeleton lists the run as one row named after its section (`习题一`,
+ * `习题二`, …) instead of one row per problem. The row stands where the run's
+ * first problem sits and owns that address's anchor; the run's other problems
+ * render no row and no index entry of their own. A 条目 the source has already
+ * written still renders its own content, exactly as before. A run covered by a
+ * produced exercise page is represented by that page's one link row instead
+ * ({@link renderExerciseNode}), so no duplicate group row is printed.
+ * @param {object} section - the section owning the run.
+ * @param {string} address - the run's first problem.
+ * @param {ProjectionOutput | null} output - where to record the row.
+ * @returns {string[]} the one callout, or [] for an unusable address.
+ */
+function skeletonExerciseRowCallouts(section, address, output) {
+  if (!isNoteAddress(address)) return []
+  const label = skeletonExerciseLabelOf(section)
+  if (output !== null) {
+    output.callouts.push({ address, anchorId: true, block: '', hidden: false, link: '', skeleton: true })
+    output.rendered.add(address)
+    output.toc.push({ kind: 'card', label, anchor: `${ADDRESS_ANCHOR_PREFIX}${address}` })
+  }
+  return [[
+    `> [!${EXERCISE_GROUP_KIND}] ${label}`,
+    quoteLine(SKELETON_PLACEHOLDER),
+  ].join('\n')]
+}
+
+/**
+ * Whether one node is an unwritten 习题 entry the skeleton would print a row
+ * for: a theorem-family `exr` with no card, on the always-complete page.
+ * @param {object} node - a node from {@link buildNodes}.
+ * @returns {boolean} true when the node belongs in its section's 习题 group row.
+ */
+function isSkeletonExerciseNode(node) {
+  return node.type === 'theorem' && node.placeholder === true
+    && textOf(node.theorem.kind) === 'exr'
+}
+
+/**
  * Whether a card has at least one block this projection can show.
  * @param {unknown} card - a notebook card.
  * @returns {boolean} true when the card renders something.
@@ -2099,7 +2183,23 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
       chunks.push(...cardCallouts(card, contextOf(card, entry, view), view, collected, hidden))
     }
   }
+  // 2026-12-13: a section's unwritten 习题 entries are one 待写 group row, not
+  // one row per problem (the user's §4.1 listed 习题 1 … 10 as ten lines). A
+  // section whose exercise run a produced page covers keeps that page's one
+  // link row; grouping only its leftover placeholders would print the same
+  // 习题 name twice, so a covered section keeps the per-entry rows.
+  const coveredRun = exercises !== null && nodes.some(node => (
+    node.type === 'theorem' && exercises.byAddress.has(node.theorem.id)
+  ))
+  let exerciseGroup = false
   for (const node of nodes) {
+    if (skeleton && !coveredRun && isSkeletonExerciseNode(node)) {
+      if (!exerciseGroup) {
+        exerciseGroup = true
+        chunks.push(...skeletonExerciseRowCallouts(section, node.theorem.id, collected))
+      }
+      continue
+    }
     chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises, skeleton))
   }
   const placeholder = chunks.length === 1

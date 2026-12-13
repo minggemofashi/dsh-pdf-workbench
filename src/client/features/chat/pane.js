@@ -89,6 +89,7 @@ import {
   nextAbsorbDelay,
   notebookHasExerciseLink,
   postArtifactScaffold,
+  qaBlockOf,
   qaCardOf,
   readAbsorbTask,
   readAnswerCardMemory,
@@ -1125,12 +1126,13 @@ import {
      * the fence's JSON shape is protocol and reads the same in both
      * dictionaries.
      *
-     * 2026-12-13 evening: the body also moved from 500 字 / 3 段 to the per-type
-     * budget table (A≤120 … H≤220) with a bolded first sentence, so a conversation
-     * created before that change needs the new rules too, not just the fence
-     * sentence; its seed is frozen and this prompt is still the only channel.
+     * 2026-12-13 late: the body moved to the 「教科书式」 version — write as a
+     * continuation of the book's notes, one chain of reasons, every sentence
+     * self-contained, no lists/dashes/self-test — so a conversation created
+     * before that change needs these rules too; its seed is frozen and this
+     * prompt is still the only channel.
      */
-    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：**第一句直接给答案并整句加粗**；按题型定长（不算公式）：A≤120/1段、B≤150、C≤150、D≤150、E≤100、F≤100/2段、G≤120、H≤220/3段；每段关键词加粗 1–2 处，列点写（i）（ii）（iii）各一行；不写开场白与总结。此前「三段 / 500 字」的要求作废。末尾必须输出一个 `pdfdesk-card` 围栏（三行：```pdfdesk-card / 一行 JSON / ```，JSON 形如 `{"address":"…","blocks":[{"type":"qa","fields":{"position":"…","stuck":"…","answer":"…","check":"…"}}]}`）；读者看不到它，程序靠它把这次答疑收入笔记。'
+    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：像给这本书的笔记续写一段，用「我们」，纯文字为主、式子用 $…$；第一句写清我们在问什么，紧接着直接给答案；只写一条链、每句话自足，禁用「这一步 / 这样一来 / 白给的 / 本质上 / 说白了」和「你卡的是 / 念头只有一个」这类话；只答被问的点，不预告下一步（核、商域、分支都不提）；不要列表、不要破折号，最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉 / 定死 / 收起来」。此前「三段 / 500 字」作废。末尾仍要输出三行 pdfdesk-card 围栏（单行 JSON）。'
 
     /**
      * Put the hidden reminder ahead of one turn's prompt.
@@ -1984,6 +1986,11 @@ import {
      * row uses, and only when the chapter notebook already contains that
      * address. It never creates a notebook and never starts the paid absorb
      * task.
+     *
+     * An empty fence address is not hidden any more: when the card still has a
+     * qa block the row reads 「识别条目并生成」, the Host resolves the printed
+     * item from the card's own position, and the address it returns is kept in
+     * `resolvedAddress` so load/loaded work from then on.
      * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook.
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
@@ -1991,8 +1998,8 @@ import {
       const sourceCard = props.card !== null && props.card !== undefined && typeof props.card === 'object'
         ? props.card
         : null
-      const sourceQa = qaCardOf(sourceCard)
-      const address = cardAddressOf({
+      const sourceQa = qaCardOf(sourceCard) ?? qaBlockOf(sourceCard)
+      const propsAddress = cardAddressOf({
         qaAddress: sourceQa === null ? '' : sourceQa.address,
         turnAddress: props.turnAddress,
       })
@@ -2001,12 +2008,18 @@ import {
       const code = typeof props.code === 'string' ? props.code : ''
       const memoryKey = answerCardKey(props.conversationId, props.messageKey)
       const remembered = readAnswerCardMemory(memoryKey)
+      const rememberedCard = remembered !== null && remembered.card !== null
+        && typeof remembered.card === 'object' ? remembered.card : null
+      const [resolvedAddress, setResolvedAddress] = useState(
+        cardAddressOf({ qaAddress: rememberedCard === null ? '' : rememberedCard.address }),
+      )
       const [card, setCard] = useState(remembered === null ? null : remembered.card)
       const [loaded, setLoaded] = useState(remembered !== null && remembered.loaded === true)
       const [phase, setPhase] = useState('idle')
       const [error, setError] = useState('')
       const alive = useRef(true)
       const busy = useRef(false)
+      const address = resolvedAddress !== '' ? resolvedAddress : propsAddress
 
       useEffect(() => {
         alive.current = true
@@ -2016,9 +2029,14 @@ import {
       const notebookReady = props.notebook !== null && props.notebook !== undefined
         && typeof props.notebook === 'object'
       const notebookHasAddress = cardHasAddress(props.notebook, address)
+      // The generated card owns the row once it exists. Before that, an
+      // address-less row's only card is the fence itself: it is what proves a
+      // qa block is there (the state machine never loads it, only offers the
+      // Host identification).
+      const stateCard = card === null && address === '' ? sourceCard : card
       const button = answerCardButton({
         address,
-        card,
+        card: stateCard,
         phase,
         loaded,
         notebook: props.notebook,
@@ -2061,7 +2079,7 @@ import {
        * the Host's one short model turn.
        */
       const generate = async () => {
-        if (busy.current || address === '' || bookId === '' || code === '') return
+        if (busy.current || bookId === '' || code === '') return
         busy.current = true
         setError('')
         setPhase(answerCardPhaseAfter(phase, 'generate'))
@@ -2069,6 +2087,9 @@ import {
           const result = await fetchAnswerCard(bookId, code, address, text)
           rememberAnswerCard(memoryKey, result.card, result.source)
           if (!alive.current) return
+          if (typeof result.address === 'string' && result.address !== '') {
+            setResolvedAddress(result.address)
+          }
           setCard(result.card)
           setPhase(answerCardPhaseAfter('working', 'ok'))
         } catch (reason) {

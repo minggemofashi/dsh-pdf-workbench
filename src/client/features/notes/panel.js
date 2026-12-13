@@ -37,7 +37,7 @@ import {
   startNoteTask,
   useNoteSourceGate,
 } from './task.js'
-import { startNoteTaskFor } from './task-store.js'
+import { startNoteTaskIfWritten } from './task-store.js'
 
     /**
      * The floating layer's chrome: tokens only, no new stylesheet rules. This is
@@ -885,10 +885,19 @@ import { startNoteTaskFor } from './task-store.js'
      *
      * B2 (2026-12-11): `onOpen` makes the entry a tab entry — the 100% reader
      * bar and a split pane's notes row pass it. One press opens (or focuses)
-     * the chapter's notebook tab and starts the task there; the tab follows the
-     * job through `task-store.js` and draws the live generation itself, so no
-     * floating panel mounts. A 409/404 is shown beside the button (and kept in
-     * the store for the tab) instead of being swallowed.
+     * the chapter's notebook tab; the tab follows the job through
+     * `task-store.js` and draws the live generation itself, so no floating
+     * panel mounts. A 409/404 is shown beside the button (and kept in the
+     * store for the tab) instead of being swallowed.
+     *
+     * 2026-12-13: the press no longer starts a whole-chapter model run by
+     * default. A chapter whose notebook has no card yet only opens the tab —
+     * the Host always projects the complete skeleton there — and posts nothing;
+     * only a chapter that already has cards regenerates the whole chapter, the
+     * entry's old meaning. The two branches share the existing 生成本章笔记 copy
+     * (no new locale key): with no card the button is the way to the skeleton,
+     * with cards it is 重新生成整章, and the per-section 「生成本节」 buttons on
+     * that page stay the way an unwritten chapter is actually generated.
      *
      * Without `onOpen` the entry keeps its old role: the side column with no
      * tab strip still opens the N2c panel, whose controlled state (`open` +
@@ -930,12 +939,15 @@ import { startNoteTaskFor } from './task-store.js'
 
       // The store is the tab's hand-over, not a second UI state: writing the
       // pending record before the POST resolves is what makes the tab show the
-      // generation instead of the saved page.
+      // generation instead of the saved page. `startNoteTaskIfWritten` reads
+      // the notebook first and posts only when the chapter already has a card;
+      // a `''` answer means the press only opened the notes page, whose
+      // skeleton is the whole first-generation surface (2026-12-13).
       const startForTab = () => {
         setStartError(null)
-        setStatus('starting')
-        void startNoteTaskFor(props.bookId, props.code).then(() => {
-          setStatus('started')
+        setStatus('reading')
+        void startNoteTaskIfWritten(props.bookId, props.code).then(taskId => {
+          setStatus(taskId === '' ? 'saved' : 'started')
         }, reason => {
           setStatus('failed')
           setStartError(noteTaskError(reason))

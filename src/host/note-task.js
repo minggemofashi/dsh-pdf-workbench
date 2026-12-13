@@ -49,7 +49,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } from './base-session.js'
 import { buildSourceRecord } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
-import { chapterTextPath, textQualityOf } from './chapter-text.js'
+import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
 import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards, validateNotePatch } from './note-cards.js'
 import { writeNoteLog } from './note-log.js'
 import { projectNoteMarkdown } from './note-projection.js'
@@ -74,6 +74,13 @@ export const NOTE_ADDRESS_LINES = 4000
 
 /** Characters of the address index sent to the model. */
 export const NOTE_ADDRESS_CHARS = 240_000
+
+/**
+ * Characters of one section's literal pages injected into a scan section task.
+ * A section is 3–6 pages; the cap only bounds an unusually long one, whose tail
+ * is then left to `pdf_text` instead of pushing the address index out.
+ */
+export const NOTE_SECTION_TEXT_CHARS = 16_000
 
 /** Characters of the current notebook projection one absorb prompt carries. */
 export const NOTE_ABSORB_NOTEBOOK_CHARS = 60_000
@@ -340,6 +347,142 @@ export function sliceChapterTextByPages(text, fromPage, toPage) {
 }
 
 /**
+ * Slice one section's page window out of a chapter text, capped at `limit`
+ * characters on a page boundary.
+ *
+ * A scan section's pages are injected as literal text, so they are never cut
+ * mid-sentence: whole pages are kept in order until the next page would pass
+ * the budget, and the result names the pages left out. It returns null when the
+ * text has no page markers, when the window holds no body, or when even its
+ * first page alone passes the budget — the caller then falls back to `pdf_text`
+ * instead of injecting half a page.
+ * @param {string} text - a chapter text (`## 第 N 页` markers).
+ * @param {number} fromPage - first page (inclusive).
+ * @param {number} toPage - last page (inclusive).
+ * @param {number} [limit] - character budget.
+ * @returns {{ text: string, from: number, to: number, keptTo: number, omittedFrom: number, omittedTo: number } | null} the slice.
+ */
+export function sectionPageText(text, fromPage, toPage, limit = NOTE_SECTION_TEXT_CHARS) {
+  const source = typeof text === 'string' ? text : ''
+  const from = Math.max(1, Math.round(Number(fromPage)) || 1)
+  const to = Math.max(from, Math.round(Number(toPage)) || from)
+  const budget = Number.isFinite(limit) && limit > 0 ? Math.round(limit) : NOTE_SECTION_TEXT_CHARS
+  /** @type {Map<number, string[]>} */
+  const pageLines = new Map()
+  let marked = false
+  let current = 0
+  for (const line of source.split(/\r?\n/u)) {
+    const match = PAGE_MARKER.exec(line.trim())
+    if (match !== null) {
+      marked = true
+      current = Number(match[1])
+      const pageBody = pageLines.get(current)
+      if (pageBody === undefined) pageLines.set(current, [line])
+      else pageBody.push(line)
+      continue
+    }
+    // Text before the first marker belongs to page 1 (`formatChapterText`
+    // writes no preamble, but a hand-written text.md may).
+    const page = current === 0 ? 1 : current
+    const preamble = pageLines.get(page)
+    if (preamble === undefined) pageLines.set(page, [line])
+    else preamble.push(line)
+  }
+  if (!marked) return null
+  const kept = []
+  let chars = 0
+  let keptTo = 0
+  let omittedFrom = 0
+  for (let page = from; page <= to; page += 1) {
+    const lines = pageLines.get(page)
+    if (lines === undefined) continue
+    const body = lines.join('\n').trim()
+    if (body === '') continue
+    if (chars === 0 && body.length > budget) return null
+    if (chars > 0 && chars + body.length + 2 > budget) {
+      omittedFrom = page
+      break
+    }
+    kept.push(body)
+    chars += body.length + 2
+    keptTo = page
+  }
+  if (kept.length === 0) return null
+  let omittedTo = omittedFrom
+  if (omittedFrom > 0) {
+    for (let page = omittedFrom + 1; page <= to; page += 1) {
+      const lines = pageLines.get(page)
+      if (lines !== undefined && lines.join('\n').trim() !== '') omittedTo = page
+    }
+  }
+  return { text: kept.join('\n\n'), from, to, keptTo, omittedFrom, omittedTo }
+}
+
+/**
+ * The hidden-section block that carries one section's literal pages after a
+ * scan's quick-browse map.
+ * @param {{ text: string, from: number, to: number, omittedFrom: number, omittedTo: number }} section - a {@link sectionPageText} slice.
+ * @returns {string} the block.
+ */
+export function scanSectionBlock(section) {
+  const from = Math.max(1, Math.round(Number(section.from)) || 1)
+  const to = Math.max(from, Math.round(Number(section.to)) || from)
+  const omittedFrom = Math.round(Number(section.omittedFrom)) || 0
+  const omittedTo = Math.max(omittedFrom, Math.round(Number(section.omittedTo)) || omittedFrom)
+  const lines = [
+    `本节原文（第 ${from}–${to} 页），逐字引用即可：`,
+    typeof section.text === 'string' ? section.text : '',
+  ]
+  if (omittedFrom > 0) {
+    lines.push(`（本节后几页未给出：第 ${omittedFrom}–${omittedTo} 页；这几页确实是本节内容时再用 pdf_text 读。）`)
+  }
+  return lines.join('\n')
+}
+
+/** A page body that says nothing: the extractor's scan marker or an empty OCR page. */
+const EMPTY_PAGE_TEXT = /（本页无文本[^）]*）/gu
+
+/**
+ * Whether a slice is nothing but page headers and 「本页无文本」 placeholders.
+ * @param {string} text - a {@link sectionPageText} slice.
+ * @returns {boolean} true when there is no prose to inject.
+ */
+function isEmptyPageSlice(text) {
+  const body = String(text)
+    .replace(/^#{1,3}\s*第\s*\d+\s*页\s*$/gmu, '')
+    .replace(EMPTY_PAGE_TEXT, '')
+    .trim()
+  return body === ''
+}
+
+/**
+ * One scan section's literal pages for the branch's hidden section.
+ *
+ * On a scan the chosen text is the only usable one: `text.md` is the native
+ * layer, i.e. exactly the unusable layer that made the chapter a scan (its
+ * pages read 「本页无文本，可能是扫描页」), while `chosen.text` is the OCR view
+ * the task already parsed. `readChapterText` is tried next for a text.md that
+ * does carry the pages; a slice of placeholders is rejected like a missing one.
+ *
+ * Never throws: a miss is the caller's signal to keep the `pdf_text` fallback.
+ * @param {string} libraryDir - the library root.
+ * @param {string} book - book id.
+ * @param {string} code - chapter code.
+ * @param {{ text: string }} chosen - the text `chooseNoteText` picked.
+ * @param {{ page: number, pageEnd: number }} target - the section page window.
+ * @returns {Promise<object | null>} the slice, or null.
+ */
+async function readSectionScanText(libraryDir, book, code, chosen, target) {
+  const first = sectionPageText(chosen.text, target.page, target.pageEnd)
+  if (first !== null && !isEmptyPageSlice(first.text)) return first
+  const native = await readChapterText(libraryDir, book, code).catch(() => null)
+  if (typeof native !== 'string' || native.trim() === '') return null
+  const second = sectionPageText(native, target.page, target.pageEnd)
+  if (second === null || isEmptyPageSlice(second.text)) return null
+  return second
+}
+
+/**
  * Every address one section owns: the section card itself plus every theorem,
  * proof or step whose start page falls inside the section's window. A card on
  * another page belongs to another section and must not be written by this run.
@@ -564,9 +707,12 @@ function addressLine(address, entry) {
  * double the input cost and make two copies disagree.
  * A section-scoped turn (`input.section`) uses the same contract: only that
  * section's address index is listed and the prompt says which page window it
- * owns, because the branch's hidden section carries only those pages.
+ * owns, because the branch's hidden section carries only those pages. On a scan
+ * `sectionText` says whether those pages were actually injected there, so the
+ * prompt can drop the `pdf_text` instruction that would otherwise burn turns.
  * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean,
- *   section?: { id: string, number: string, title: string, page: number, pageEnd: number } | null }} input - the chapter and optional section.
+ *   section?: { id: string, number: string, title: string, page: number, pageEnd: number } | null,
+ *   sectionText?: boolean }} input - the chapter and optional section.
  * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and index sizes.
  */
 export function noteTaskPrompt(input) {
@@ -622,7 +768,9 @@ export function noteTaskPrompt(input) {
     `本章：${title === '' ? input.source.code ?? '' : title}`,
     section !== null
       ? input.scan === true
-        ? `${label}是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 读 ${pages}，地址索引仍是唯一可用的 address。`
+        ? input.sectionText === true
+          ? `${label}是扫描件：章节地图和本节原文（${pages}）都在系统说明里，本节原文已给出，逐字引用即可；不要再用 pdf_text。地址索引仍是唯一可用的 address。`
+          : `${label}是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 读 ${pages}，地址索引仍是唯一可用的 address。`
         : `${label}的原文（${pages}）在系统说明里，只看这些页并按地址索引作答；其它节不在上下文里。`
       : input.scan === true
         ? '本章是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 按页读，地址索引仍是唯一可用的 address。'
@@ -1519,6 +1667,12 @@ async function runTask(task) {
     // re-reading keeps this run from writing back an older branch map.
     const currentManifest = await readChapterSessions(library.libraryDir, book, code)
     throwIfCancelled(task)
+    // A scan section carries its own pages right after the chapter map; a miss
+    // (no usable page text) keeps the map-only section and the pdf_text prompt.
+    const scanSection = isRecord(task.scanSection) ? task.scanSection : null
+    const scanInput = chosen.scan && scanSection !== null
+      ? `${scanMap}\n\n${scanSectionBlock(scanSection)}`
+      : scanMap
     const branch = await withTimeout(ensureBranchSession({
       agents: services.agents,
       sessionQuery: services.query,
@@ -1535,7 +1689,7 @@ async function runTask(task) {
       section: true,
       chapterText: chosen.scan ? '' : chapterText,
       scan: chosen.scan,
-      scanMap: chosen.scan ? scanMap : '',
+      scanMap: chosen.scan ? scanInput : '',
       agentOptions: task.model,
       newId: () => {
         createdSessionId = `session-${randomUUID()}`
@@ -1613,11 +1767,18 @@ async function runTask(task) {
         // settled step.
       }
     }
-    const built = noteTaskPrompt({ source: task.source, bookTitle, chapterTitle, scan: chosen.scan, section: task.target })
+    const built = noteTaskPrompt({
+      source: task.source,
+      bookTitle,
+      chapterTitle,
+      scan: chosen.scan,
+      section: task.target,
+      sectionText: scanSection !== null,
+    })
     task.prompt = built.prompt
     task.section = {
       kind: chosen.scan ? 'scan-map' : 'chapter-text',
-      chars: chosen.scan ? scanMap.length : chapterText.length,
+      chars: chosen.scan ? scanInput.length : chapterText.length,
       ...(task.target === null ? {} : {
         pages: [task.target.page, task.target.pageEnd],
         slice: typeof task.slice === 'string' ? task.slice : 'pages',
@@ -2379,10 +2540,15 @@ async function beginNoteTask(input) {
   // 6. The section this run owns, its page window and the addresses inside it.
   //    Only these pages ride into the branch and only these addresses may be
   //    written; everything else is handled exactly like a whole-chapter run.
+  /**
+   * The section this run owns, or null for the whole chapter.
+   * @type {{ id: string, number: string, title: string, page: number, pageEnd: number } | null}
+   */
   let target = null
   let sectionText = chapterText
   let slice = chosen.scan ? 'scan-map' : 'whole'
   let sectionAddresses = null
+  let scanSection = null
   if (scope === 'section') {
     const found = findNoteSection(prepared.source, input.section)
     if (found.ok !== true) return found
@@ -2410,6 +2576,12 @@ async function beginNoteTask(input) {
         sectionText = chapterText
         slice = sliced.marked ? 'whole-empty' : 'whole'
       }
+    }
+    // A scan section's literal pages ride in the same hidden section as the
+    // chapter map, so the model does not spend its first steps re-reading them
+    // with pdf_text. A miss is not an error: the prompt keeps the old fallback.
+    if (chosen.scan) {
+      scanSection = await readSectionScanText(library.libraryDir, book, code, chosen, target)
     }
   }
   const task = {
@@ -2443,6 +2615,7 @@ async function beginNoteTask(input) {
     manifest,
     chosen,
     scanMap,
+    scanSection,
     chapterText: sectionText,
     bookTitle: typeof input.bookTitle === 'string' ? input.bookTitle : '',
     chapterTitle: typeof input.chapterTitle === 'string' ? input.chapterTitle : '',

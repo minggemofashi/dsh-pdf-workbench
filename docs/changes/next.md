@@ -4413,6 +4413,50 @@
 - 回退：单 commit `git revert`（含重建的 `client.js`）；Host 与 client 两侧要一起回。
 - **CHANGELOG 草稿**：笔记页现在一打开就是整章骨架（节、条目、页码，未写的标「待写」），不用等模型；每节标题旁有「生成本节」，点哪个生成哪个；卡片有可见的框和底色，不再像散在页面上的文字。
 
+## T-20261213-75 · 答疑语感改成「像给这本书的笔记续写一段」
+
+- 用户可感知：答疑不再写「你卡的是…」「念头只有一个…不是选择」「顺序和你以为的相反」这种教练腔/反转句；第一句先写清「我们在问什么」，紧接着直接给答案；一条链、每句自足（跳读任何一句都懂），只答被问的点、讲到问题为止（不预告下一步、不解释核/商域/分支），不留黑箱；不列表、不用破折号、最多加粗一个术语；不留口子、不要自测。用书面动词（必然存在、包含、收集、由……唯一确定），不用「躲不掉/定死/收起来」。
+- 入口：`src/client/shared/locale.js`（zh `qaContract`、en 对应，含用户逐词改定的「语感正例」）；`src/client/features/chat/pane.js`（`FENCE_REMINDER_TEXT` 旧会话每轮覆盖）；`src/client/features/concepts/concepts.js`（concepts 请求未回时「懂了吗」也画）；`tools/规范/02_答疑.md`（整份按新语感重写）。
+- 原因：用户 2026-12-13 晚连续三次否掉旧写法——870 字像作文、「冒出更多不知道的」（答「φ 怎么来的」却把核/商域/分支拖进来）、「AI 味」；并给出自己 5 篇笔记作语感参照（设问开场、动机先行、每句自足、「这说明…」翻译句、例子算到底、总纲收口）。
+- 契约：locale 键数仍 **zh=1499 / en=1499**；`FENCE_REMINDER` 机制不变；`pdfdesk-card` 围栏保留三行；无路由/存储/事件变化。
+- 验证（exit 0）：`chat-pane` 377、`chat-card` 266、`concepts` 36、`chat-question-inject` 38、`client-modules` 9；全套 **149/149**；T1/T2 **0/0**；`arch-snapshot` 零 diff；`client.js` 重建 **2,389.4 KB**、`client-build` 16。
+- 风险 / 未覆盖：①旧会话靠隐藏提醒覆盖，仍带旧 seed，模型可能折中，未真机对照；②预算与用词现在同时存在 `qaContract` 与 `规范/02_答疑.md` 两处，再调要一起改（书库副本要手工同步）；③「语感正例」是 φ 那一段，只覆盖 C 型；定义解释型（B）还没有样例；④真机未验。
+- 回退：与 T-76/77/78 同一 commit；locale 值可单独回滚（不影响键结构），但规范与 reminder 要一起回。
+- **CHANGELOG 草稿**：答疑不再用「你卡的是」「念头只有一个」这种口气，改成像给这本书的笔记续写一段：先说清在问什么，直接给答案，一条链讲到底，每句都能单独读懂。
+
+## T-20261213-76 · 「生成本章笔记」不再空跑整章；骨架里的习题按组一行
+
+- 用户可感知：笔记还没有任何卡时，点「生成本章笔记」只打开整章骨架（不调模型、不会再现 200 秒 0 输出），真正生成靠每节标题旁的「生成本节」；只有已有卡的章再点才是「重新生成整章」。目录里同一节的 10 道习题不再逐条排开，只留一行「习题一/习题二」（有产物时仍指向产物页）。
+- 入口：`src/client/features/notes/task-store.js`（新增 `startNoteTaskIfWritten`：先读 notebook，无卡返回 '' 不 POST）；`src/client/features/notes/panel.js`、`view.js`（入口与重试分支）；`src/host/note-projection.js`（骨架里 exr 条目按节分组，组标签用中文数字）；`src/client/features/notes/task.js`（已 settle 的节任务先 `listNoteTask` 判定 running↔join、终态↔新 POST）。
+- 原因：真实日志 `note-e8d4e3ab` 证明用户点的是整章入口——prompt 8239 字、119 条地址、扫描件先 pdf_text 读 22 页，203 秒被取消 0 卡；目录截图里习题 1…10 逐条占行。
+- 契约：`projectNoteDocument` 的骨架分组标签（纯展示，无新键）；`note-task` POST 语义不变（有卡才整章）；无路由/locale/存储变化。
+- 验证（exit 0）：`note-view` 109、`note-projection` 261、`workspace-split` 289、`note-task-client` 200、`note-live-tab` 125、`note-html` 87；全套 **149/149**、T1/T2 0/0、`arch` 零 diff。
+- 风险 / 未覆盖：①失败后的「重试」仍会整章重跑（那是用户点的重试，卡片即结果）；②已有卡的章点按钮仍是整章重生成，节按钮才是增量路径；③真机未验。
+- 回退：同 commit；`startNoteTaskIfWritten` 可单独回退为 `startNoteTaskFor`。
+- **CHANGELOG 草稿**：笔记还没写时，「生成本章笔记」只打开整章目录骨架，不再白等模型；每一节点「生成本节」才真正生成。习题在目录里合并成「习题一」一行。
+
+## T-20261213-77 · 「收入笔记」：空地址自动识别条目
+
+- 用户可感知：答疑回答的卡片围栏没写地址时，答案下方终于出现「识别条目并生成」按钮；点了由 Host 从「定理 4.1.1」这类文本里识别出本章条目地址再生成/加载。识别不到会给明确提示（不再静默消失）；不同节重号的习题/例不猜。
+- 入口：`src/host/answer-card.js`（新增 `resolveNoteAddress`：`buildNoteIndex` + 编号正则 + kind 映射，唯一命中才返回）；`src/host/routes/notes.js`（`/answer-card` 允许空 address，解析后回填响应 `address`；解析不到 400 `no-address`）；`src/client/features/chat/card.js`（`extractCard` 空地址保留卡、`answerCardState` 空地址+qa 块 → `generate`）；`src/client/features/chat/pane.js`（`resolvedAddress` 状态、成功后走 load）。
+- 原因：模型围栏常写 `"address":""`，旧客户端因此把整张卡判 null，「收入笔记」行从未出现（用户原话「基本从没看到过」）。
+- 契约：`/pdfdesk/answer-card` 响应新增 `address`（additive）；空 address 从 422 改为解析或 400 `no-address`；**无新路由、无 locale 键、`/notebook` 写入契约不变**。
+- 验证（exit 0）：`answer-card` 85、`routes-notes` 78、`chat-card` 279、`chat-pane` 377、`chat-question-inject` 38、`client-modules` 9；全套 **149/149**、T1/T2 0/0、`arch` 零 diff。
+- 风险 / 未覆盖：①习题/例的编号在不同节重复时不解析（保守，不猜），需先点开条目再问；②解析到地址但本章笔记还没有该地址时，「加载卡片」仍按原规则禁用；③`ChatIncome`（旧收入行）仍要求真地址，本片补的是 `ChatAnswerCard` 行；④无真实点击测试（只有 SSR + 状态机 + transport 桩）。
+- 回退：同 commit；`resolveNoteAddress` 与路由分支可单独回退，客户端回落为空地址隐藏。
+- **CHANGELOG 草稿**：答疑回答没对上条目时，现在会先在答案下方出现「识别条目并生成」，点一下由程序从回答里认出是哪条定理/定义，再把卡片收进笔记。
+
+## T-20261213-78 · 扫描件「生成本节」不再逐页读 PDF，直接把本节 OCR 原文给模型
+
+- 用户可感知：扫描件章节按节生成笔记时，模型不再先 `pdf_text` 逐页读 3–6 页才开始写；本节原文（第 X–Y 页，来自已 OCR 的文本）已经在系统说明里，出卡更快。
+- 入口：`src/host/note-task.js`（`NOTE_SECTION_TEXT_CHARS = 16_000`、`sectionPageText` 按 `## 第 N 页` 切本节页窗、`scanSectionBlock` 注入块、`readSectionScanText` 读取、`noteTaskPrompt` 的 `sectionText` 分支、`beginNoteTask` 预算本节文本、`runTask` 拼进隐藏系统段）。
+- 原因：真实任务日志显示扫描件节任务仍要求模型自己 `pdf_text` 读页，白烧几轮；Host 已有 OCR 缓存（`text.md` 在扫描件上全是「本页无文本」，`ocr.md` 才是正文，所以优先用 `chosen.text`）。
+- 契约：**不新增** `section.kind`/slice 取值；整章任务（无 section）与「无可用页文本」分支逐字节不变；注入文本上限 16,000 字、只在整页边界截断并注明；无缓存/切不出 → 回退原 `pdf_text` 分支，不报错。
+- 验证（exit 0）：`note-task` 163、`note-task-client` 200、`note-preview` 43、`note-html` 87；全套 **149/149**、T1/T2 0/0、`arch` 零 diff。真实数据核对：c04 第 1–6 页切片 9,897 字；22 页在 14,537 字处到第 9 页边界。
+- 风险 / 未覆盖：①页码是本章分片 PDF 的物理页（与 `pdf_text`/地址索引同一套），不是书上印刷页码；②本节异常长时只给前几页并注明，其余仍要 `pdf_text`；③OCR 与 `text.md` 同时缺失属既有 `no-ocr` 拒绝，行为未变；④未跑真实模型，只跑 fake-agent 夹具。
+- 回退：同 commit；`sectionText` 开关置 false 即回到旧路径。
+- **CHANGELOG 草稿**：扫描版的章节按节生成笔记时，程序先把这一节已经识别好的文字直接交给模型，不再让模型自己一页页翻。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

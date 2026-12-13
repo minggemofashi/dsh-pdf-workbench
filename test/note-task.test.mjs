@@ -21,7 +21,9 @@ import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapt
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
-import { cancelNoteTask, noteTaskPrompt, noteUsagePrompt, noteUsageSummary } from '../src/host/note-task.js'
+import {
+  cancelNoteTask, noteTaskPrompt, noteUsagePrompt, noteUsageSummary, scanSectionBlock, sectionPageText,
+} from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
@@ -123,7 +125,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -165,6 +167,9 @@ const chapterTexts = {
   c14: SCAN_TEXT,
   c15: TWO_SECTION_TEXT,
   c16: GOOD_TEXT,
+  // c17: the OCR cache is real, but it carries no page markers, and there is no
+  // `text.md` — a scan section with no usable page text must fall back.
+  c17: null,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -215,6 +220,38 @@ const c14Ocr = {
   pages: OCR_PAGES.map(page => ({ ...page, chars: page.text.length })),
 }
 await writeOcr(ocrPaths(libraryDir, 'book1', 'c14'), c14Ocr, formatOcrMarkdown(c14Ocr))
+
+/* c17: a scan whose OCR text has no page markers and no `text.md` at all —
+   a section task cannot slice its pages and must keep the pdf_text path. */
+const c17info = await stat(pdfPaths.c17)
+const c17Ocr = {
+  version: 1,
+  engine: { id: 'deepseek-ocr', mode: 'text_recognition', api: 'v1/tools/ocr' },
+  pdf: { size: c17info.size, mtimeMs: Math.round(c17info.mtimeMs), pages: 2 },
+  quality: { text: 'ocr', coverage: 1, needsReview: [] },
+  pages: OCR_PAGES.map(page => ({ ...page, chars: page.text.length })),
+}
+await writeOcr(ocrPaths(libraryDir, 'book1', 'c17'), c17Ocr,
+  '## 1.1 集合\n\n定理 1.1 对任意集合 A，都有 A 包含于 A 自身。')
+await writeChapterSessions(libraryDir, 'book1', 'c17', {
+  format: CHAPTER_SESSIONS_FORMAT,
+  base: { id: 'base-c17', atSeq: 3 },
+  pdf: { size: c17info.size, mtimeMs: Math.round(c17info.mtimeMs) },
+  branches: {},
+  scan: true,
+  scanText: '## 章节地图\n1.1 集合：p1–2，定理 1.1。',
+})
+// The reader would have written this index when the chapter was opened; the
+// source text is marked so sections exist even though the OCR cache is not.
+await writeSource(library, 'book1', 'c17', buildSourceRecord({
+  book: 'book1',
+  code: 'c17',
+  text: ['## 第 1 页', '', '## 1.1 集合', '', '定理 1.1 对任意集合 A，都有 A 包含于 A 自身。', '',
+    '## 第 2 页', '', '推论 1.2 空集是唯一的。'].join('\n'),
+  provider: 'ocr',
+  quality: 'ok',
+  pdf: null,
+}))
 
 
 /* -------------------------------------------------------- fake host -- */
@@ -1207,6 +1244,92 @@ async function readChapterNotebook(harness, code) {
   ok('an OCR sidecar below the quality gate is a 409 no-ocr',
     refused.statusCode === 409 && refused.json.error.code === 'no-ocr', refused.json)
   ok('the OCR gate refusal creates no session', belowGate.state.created.length === 0)
+}
+
+/* ------------------------ scan section: its own pages, no pdf_text -- */
+{
+  // T-75: a scan section task used to spend its first steps reading the pages
+  // with pdf_text. The section's OCR pages now ride in the same hidden section
+  // as the chapter map; `text.md` is only 「本页无文本」 markers and must not be
+  // the source. c13's OCR covers pages 1–2, so the window is 1–2.
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  const started = await startTask(harness, 'book1', 'c13', { scope: 'section', section: '1.1' })
+  const task = await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  ok('a scan section feeds its own literal OCR pages into the hidden section',
+    task.state === 'done' && typeof harness.state.sectionText === 'string'
+    && harness.state.sectionText.includes('本节原文（第 1–2 页）')
+    && harness.state.sectionText.includes('定理 1.1 对任意集合 A')
+    && harness.state.sectionText.includes('## 第 1 页')
+    && harness.state.sectionText.includes('## 第 2 页'), harness.state.sectionText)
+  ok('the scan section keeps the chapter map before its pages',
+    typeof harness.state.sectionText === 'string'
+    && harness.state.sectionText.indexOf('章节地图') >= 0
+    && harness.state.sectionText.indexOf('章节地图') < harness.state.sectionText.indexOf('本节原文'),
+    harness.state.sectionText)
+  ok('the scan-section prompt names the page window and forbids pdf_text again',
+    log.prompt.includes('本节原文已给出') && log.prompt.includes('不要再用 pdf_text')
+    && log.prompt.includes('第 1–2 页')
+    && !log.prompt.includes('需要正文时用 pdf_text'), log.prompt.slice(-1200))
+  ok('the scan-section log records the window and the injected size',
+    log.section.kind === 'scan-map' && Array.isArray(log.section.pages)
+    && log.section.pages.join(',') === '1,2' && log.section.chars > 100, log.section)
+
+  // c17 has usable OCR but no page markers and no text.md: there is nothing to
+  // inject, and the start must keep working through the pdf_text branch.
+  const fallback = makeHarness({ output: CARD_OUTPUT })
+  const fallbackStarted = await startTask(fallback, 'book1', 'c17', { scope: 'section', section: '1.1' })
+  const fallbackTask = await waitTask(fallback, fallbackStarted.json.taskId, 'done')
+  const fallbackLog = await waitTaskLog(fallback, fallbackStarted.json.taskId)
+  ok('a scan section with no usable page text keeps the pdf_text fallback',
+    fallbackTask.state === 'done'
+    && fallbackLog.prompt.includes('需要正文时用 pdf_text')
+    && !fallbackLog.prompt.includes('本节原文已给出')
+    && !fallback.state.sectionText.includes('本节原文'), fallbackLog.prompt.slice(-800))
+
+  // The prompt wording itself, without a live run: the flag is the only switch.
+  const sectionSource = {
+    code: 'c-scan',
+    sections: [{ id: 's-1.1', number: '1.1', title: '集合', page: 1 }],
+    theorems: [],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const window = { id: 's-1.1', number: '1.1', title: '集合', page: 1, pageEnd: 3 }
+  const asked = noteTaskPrompt({
+    source: sectionSource, bookTitle: '一本书', chapterTitle: '第 1 章', scan: true, section: window,
+  })
+  ok('without injected pages a scan section still asks the model for pdf_text',
+    asked.prompt.includes('需要正文时用 pdf_text 读 第 1–3 页')
+    && !asked.prompt.includes('本节原文已给出'), asked.prompt.slice(-500))
+  const injected = noteTaskPrompt({
+    source: sectionSource, bookTitle: '一本书', chapterTitle: '第 1 章', scan: true, section: window, sectionText: true,
+  })
+  ok('with injected pages the scan-section prompt drops the pdf_text request',
+    injected.prompt.includes('本节原文已给出') && injected.prompt.includes('不要再用 pdf_text')
+    && !injected.prompt.includes('需要正文时用 pdf_text'), injected.prompt.slice(-500))
+
+  // The 16k cap cuts on a page boundary and says which pages are missing.
+  const longPage = '长'.repeat(900)
+  const longText = [
+    '## 第 1 页', '', longPage, '',
+    '## 第 2 页', '', longPage, '',
+    '## 第 3 页', '', longPage,
+  ].join('\n')
+  const clipped = sectionPageText(longText, 1, 3, 1500)
+  ok('an over-budget section is cut on a page boundary, never mid-sentence',
+    clipped !== null && clipped.text.includes('## 第 1 页')
+    && !clipped.text.includes('## 第 2 页')
+    && clipped.omittedFrom === 2 && clipped.omittedTo === 3, clipped)
+  const clippedBlock = scanSectionBlock(clipped)
+  ok('the cut section names the later pages it left out',
+    clippedBlock.includes('本节原文（第 1–3 页）')
+    && clippedBlock.includes('本节后几页未给出：第 2–3 页')
+    && clippedBlock.includes(longPage), clippedBlock.slice(0, 160))
+  ok('an unmarked text or a page larger than the cap is not injected at all',
+    sectionPageText('没有页码的正文', 1, 1) === null
+    && sectionPageText(longPage, 1, 1, 100) === null)
 }
 
 /* ------------------------------------------- batch merge semantics -- */

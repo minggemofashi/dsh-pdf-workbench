@@ -1429,13 +1429,15 @@ same('a fully pruned polished notebook has no TOC',
       [1, '§2 极限', '2-极限'],
       [2, '定理 2.1 基本定理', 'addr-thm-thm-2.1'],
       [2, '定义 2.2', 'addr-thm-def-2.2'],
-      [2, '习题 3.1 习题一', 'addr-thm-exr-3.1'],
+      // 2026-12-13: the section's unwritten 习题 run is one group row named
+      // after the section (§2 → 习题二), not one row per problem.
+      [2, '习题二', 'addr-thm-exr-3.1'],
       [1, '§3 连续', '3-连续'],
     ])
   ok('an empty 条目 is one 待写 row with its printed type and page',
     skeleton.markdown.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 待写')
     && skeleton.markdown.includes('> [!定义] 定义 2.2 · 第 6 页\n> 待写')
-    && skeleton.markdown.includes('> [!习题] 习题 3.1 习题一 · 第 8 页\n> 待写')
+    && skeleton.markdown.includes('> [!习题] 习题二\n> 待写')
     && skeleton.markdown.includes('> [!例子] 例 1.1 例子 · 第 2 页\n> 待写'), skeleton.markdown)
   same('the skeleton row descriptors are marked skeleton and carry no action',
     skeleton.callouts.filter(item => item.skeleton === true)
@@ -1493,6 +1495,84 @@ same('a fully pruned polished notebook has no TOC',
   ok('both views keep every entry anchor in the skeleton',
     partialPolished.callouts.filter(item => item.skeleton === true)
       .map(item => item.address).join(',') === 'thm-def-1.2,thm-cor-1.3', partialPolished.callouts)
+
+  // 2026-12-13: a section's unwritten 习题 run is one 待写 group row named after
+  // the section (习题一 / 习题二 …) plus one index entry, instead of one row per
+  // problem — the boss's §4.1 listed 习题 1 … 10 as ten rows.
+  const runTheorems = []
+  for (let index = 1; index <= 10; index += 1) {
+    runTheorems.push({
+      id: `thm-exr-4.${index}`, kind: 'exr', number: `4.${index}`, title: '', page: 1, proofId: '',
+    })
+  }
+  const runSource = {
+    sections: [
+      { id: 's-4.1', number: '4.1', title: '环', page: 1, order: 0 },
+      { id: 's-4.2', number: '4.2', title: '域', page: 9, order: 1 },
+    ],
+    theorems: [
+      { id: 'thm-def-4.0', kind: 'def', number: '4.0', title: '预备', page: 1, proofId: '' },
+      ...runTheorems,
+      { id: 'thm-exr-4.2.1', kind: 'exr', number: '4.2.1', title: '', page: 9, proofId: '' },
+      { id: 'thm-exr-4.2.2', kind: 'exr', number: '4.2.2', title: '', page: 9, proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const runSkeleton = projectNoteDocument(empty, runSource, { view: 'full', skeleton: true })
+  same('ten unwritten 习题 entries in one section print one row, and one per section',
+    runSkeleton.markdown.split('> [!习题]').length - 1, 2)
+  ok('the group row is named after its section and marked 待写',
+    runSkeleton.markdown.includes('> [!习题] 习题一\n> 待写')
+    && runSkeleton.markdown.includes('> [!习题] 习题二\n> 待写'), runSkeleton.markdown)
+  same('the group owns its first problem\'s address and the rest print no row',
+    runSkeleton.callouts.filter(item => item.skeleton === true && item.address.includes('exr'))
+      .map(item => item.address), ['thm-exr-4.1', 'thm-exr-4.2.1'])
+  same('the group is one index entry, not one per problem',
+    runSkeleton.toc.filter(entry => entry.level === 2).map(entry => [entry.label, entry.anchor]), [
+      ['定义 4.0 预备', 'addr-thm-def-4.0'],
+      ['习题一', 'addr-thm-exr-4.1'],
+      ['习题二', 'addr-thm-exr-4.2.1'],
+    ])
+  ok('the section\'s other 条目 are untouched',
+    runSkeleton.markdown.includes('> [!定义] 定义 4.0 预备 · 第 1 页\n> 待写'), runSkeleton.markdown)
+  // A produced exercise page still owns its run (T-72): the link row replaces
+  // the group row, and no duplicate 待写 row prints beside it.
+  const coveredRun = projectNoteDocument(empty, runSource, {
+    view: 'full',
+    skeleton: true,
+    exercises: [{
+      stem: '习题一 解答',
+      label: '习题一',
+      addresses: runTheorems.map(item => item.id),
+    }],
+  })
+  ok('a covered run keeps the product link row and no 待写 group row',
+    coveredRun.markdown.includes('> [!习题] 习题一 · 第 1 页\n> 打开《习题一 解答》')
+    && !coveredRun.markdown.includes('> [!习题] 习题一\n> 待写'), coveredRun.markdown)
+  same('the covered run is one row, and the other section keeps its group row',
+    coveredRun.markdown.split('> [!习题]').length - 1, 2)
+  same('the covered run is one product index entry',
+    coveredRun.toc.filter(entry => entry.level === 2).map(entry => entry.label),
+    ['定义 4.0 预备', '习题一', '习题二'])
+  // A section with no number names its group by appearance order.
+  const unnumbered = projectNoteDocument(empty, {
+    sections: [
+      { id: 's-a', number: '', title: '甲', page: 1, order: 0 },
+      { id: 's-b', number: '', title: '乙', page: 5, order: 1 },
+    ],
+    theorems: [
+      { id: 'thm-exr-a1', kind: 'exr', number: '', title: '', page: 2, proofId: '' },
+      { id: 'thm-exr-b1', kind: 'exr', number: '', title: '', page: 6, proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }, { view: 'full', skeleton: true })
+  ok('an unnumbered section names its group by appearance order',
+    unnumbered.markdown.includes('> [!习题] 习题一\n> 待写')
+    && unnumbered.markdown.includes('> [!习题] 习题二\n> 待写'), unnumbered.markdown)
 
   // The TOC cap is unchanged: a skeleton of 205 entries lists the first 200.
   const manyTheorems = []

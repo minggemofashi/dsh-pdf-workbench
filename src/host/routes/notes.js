@@ -13,7 +13,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard } from '../answer-card.js'
+import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolveNoteAddress } from '../answer-card.js'
 import { listArtifacts, resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
@@ -725,7 +725,11 @@ export function createNoteRoutes(context) {
           return
         }
         const address = typeof record.address === 'string' ? record.address.trim() : ''
-        if (!isNoteAddress(address)) {
+        // An empty address is what the model writes when the turn never named
+        // the printed item; the route resolves it below from the card's own
+        // position or the answer prose. A malformed non-empty address is still
+        // a client bug.
+        if (address !== '' && !isNoteAddress(address)) {
           fail(response, 400, 'bad-address', '缺少合法的卡片地址')
           return
         }
@@ -747,9 +751,22 @@ export function createNoteRoutes(context) {
             fail(response, prepared.status, prepared.code, prepared.message)
             return
           }
-          const local = answerCardFromFence({ text, address, source: prepared.source })
+          // The card's own words are the last way to learn where it belongs:
+          // `定理 4.1.1` in its position or its prose maps to the address the
+          // chapter source already has. A reference that is unknown or printed
+          // twice is not guessed; the reader is asked to open the item first.
+          let target = address
+          if (target === '') {
+            const resolved = resolveNoteAddress({ text, source: prepared.source })
+            if (resolved.address === '') {
+              fail(response, 400, 'no-address', '这条回答没有对应到本章的条目，先点开对应条目再问，或在笔记里手写')
+              return
+            }
+            target = resolved.address
+          }
+          const local = answerCardFromFence({ text, address: target, source: prepared.source })
           if (local.ok === true) {
-            sendJson(response, 200, { ok: true, card: local.card, source: 'fence' })
+            sendJson(response, 200, { ok: true, address: target, card: local.card, source: 'fence' })
             return
           }
           // Every failure except "there is no fence" is final: a broken card is
@@ -768,7 +785,7 @@ export function createNoteRoutes(context) {
           const generated = await generateAnswerCard({
             services,
             cwd: config.dataDir,
-            address,
+            address: target,
             text,
             timeoutMs: answerCardTimeoutMs,
           })
@@ -776,13 +793,13 @@ export function createNoteRoutes(context) {
             fail(response, generated.status, generated.code, generated.message)
             return
           }
-          const parsed = answerCardFromFence({ text: generated.output, address, source: prepared.source })
+          const parsed = answerCardFromFence({ text: generated.output, address: target, source: prepared.source })
           if (parsed.ok !== true) {
             if (parsed.code === 'no-fence') fail(response, 422, 'bad-card', '模型没有按约定输出 pdfdesk-card 围栏')
             else fail(response, parsed.status, parsed.code, parsed.message)
             return
           }
-          sendJson(response, 200, { ok: true, card: parsed.card, source: 'model' })
+          sendJson(response, 200, { ok: true, address: target, card: parsed.card, source: 'model' })
         } catch (error) {
           fail(response, 500, 'answer-card-failed', String(error && error.message ? error.message : error))
         }

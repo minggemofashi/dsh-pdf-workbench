@@ -117,6 +117,13 @@ try {
     && client.includes('md-concept-ask') && client.includes("'✔'") && client.includes("'?'") && client.includes("'×'"))
   ok('a chapter session without marks offers the manual picker', client.includes('md-concept-empty')
     && client.includes('conceptAddHint') && client.includes('toggleManual'))
+  // 2026-12-13: the row used to return null while `concepts/session` was in
+  // flight, so a slow host silently removed 「懂了吗」 from the newest answer.
+  ok('a loading concepts list still paints the「懂了吗」row',
+    /if \(items === null\) \{\n\s+if \(!last\) return null\n\s+return h\('div', \{ className: 'md-concept-action' \},/u.test(client)
+    && client.includes("format('conceptUnderstood')"), client.slice(0, 120))
+  ok('the loading row is no longer the old silent null',
+    !/if \(items === null\) return null/u.test(client))
   ok('the session route falls back to the durable chapter link', route.includes('all[sessionId]') && route.includes('entry.bookId'))
   const locale = readFileSync(join(root, 'src/client/shared/locale.js'), 'utf8')
   for (const key of ['conceptAdd', 'conceptAddHint', 'conceptNamePlaceholder', 'conceptAlreadyListed', 'conceptNameRequired']) {

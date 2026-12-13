@@ -13,7 +13,7 @@
  * (the footer still offers a fresh generation).
  * @module dsh-pdf-workbench/client/features/notes/task-store
  */
-import { noteTaskError, startNoteTask } from './task.js'
+import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } from './task.js'
 
     /** One record per `book|code`, for the lifetime of this page. */
     const noteTaskRecords = new Map()
@@ -166,11 +166,44 @@ import { noteTaskError, startNoteTask } from './task.js'
       })
     }
 
+    /**
+     * The 「生成本章笔记」 entry's whole-chapter start (2026-12-13): only a
+     * chapter whose notebook already holds a card regenerates here.
+     *
+     * The first generation of an unwritten chapter used to be a whole-chapter
+     * model run that read every page of the chapter (203 s for the 22-page
+     * chapter in the real log) while the Host's page already opens as the
+     * complete skeleton. So the entry reads the notebook first: no card means
+     * '' and no POST — the caller only shows the notes page — and a written
+     * chapter keeps the old meaning of the entry, regenerate the whole chapter.
+     * The read is the existing `GET notebook`; its failure rejects with the
+     * Host's code and posts nothing, so a broken read can never start a long
+     * run by accident.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ request?: Function, section?: string }} [options] - the adapter's transport (tests).
+     * @returns {Promise<string>} the Host task id, or '' when the chapter has no card yet.
+     */
+    function startNoteTaskIfWritten(bookId, code, options) {
+      const book = textOf(bookId)
+      const chapter = textOf(code)
+      if (book === '' || chapter === '') {
+        /** @type {Error & { code?: string }} */
+        const failure = new Error('missing chapter')
+        failure.code = 'missing-chapter'
+        return Promise.reject(failure)
+      }
+      return readNoteNotebook(book, chapter, options).then(notebook => (
+        noteNotebookHasCards(notebook) ? startNoteTaskFor(book, chapter, options) : ''
+      ))
+    }
+
 export {
   clearNoteTask,
   clearNoteTasks,
   getNoteTask,
   noteTaskKey,
   startNoteTaskFor,
+  startNoteTaskIfWritten,
   subscribeNoteTask,
 }

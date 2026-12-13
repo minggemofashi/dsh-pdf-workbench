@@ -562,15 +562,24 @@ const remindedPrompt = promptWithFenceReminder('问题', 'qa')
 ok('the reminder is on and names the fence the notes pipeline reads',
   FENCE_REMINDER === true
   && FENCE_REMINDER_TEXT.includes('pdfdesk-card')
-  && FENCE_REMINDER_TEXT.includes('"address"')
-  && ['position', 'stuck', 'answer', 'check'].every(field => FENCE_REMINDER_TEXT.includes(`"${field}"`)),
-  FENCE_REMINDER_TEXT)
-ok('the reminder re-states the per-type budget and voids the old one',
-  FENCE_REMINDER_TEXT.includes('**第一句直接给答案并整句加粗**')
-  && FENCE_REMINDER_TEXT.includes('A≤120/1段')
-  && FENCE_REMINDER_TEXT.includes('H≤220/3段')
-  && FENCE_REMINDER_TEXT.includes('（i）（ii）（iii）')
-  && FENCE_REMINDER_TEXT.includes('「三段 / 500 字」的要求作废'), FENCE_REMINDER_TEXT)
+  && FENCE_REMINDER_TEXT.includes('三行')
+  && FENCE_REMINDER_TEXT.includes('单行 JSON'), FENCE_REMINDER_TEXT)
+// 2026-12-13 late: the 「教科书式」 contract — one chain, every sentence
+// self-contained, no lists/dashes, no self-test — must reach old sessions too.
+ok('the reminder re-states the new voice and bans the old habits',
+  FENCE_REMINDER_TEXT.includes('像给这本书的笔记续写一段')
+  && FENCE_REMINDER_TEXT.includes('用「我们」')
+  && FENCE_REMINDER_TEXT.includes('第一句写清我们在问什么')
+  && FENCE_REMINDER_TEXT.includes('只写一条链')
+  && FENCE_REMINDER_TEXT.includes('每句话自足')
+  && FENCE_REMINDER_TEXT.includes('只答被问的点')
+  && FENCE_REMINDER_TEXT.includes('不预告下一步')
+  && FENCE_REMINDER_TEXT.includes('不要列表')
+  && FENCE_REMINDER_TEXT.includes('不要破折号')
+  && FENCE_REMINDER_TEXT.includes('最多加粗一个术语')
+  && FENCE_REMINDER_TEXT.includes('不留口子、不要自测')
+  && FENCE_REMINDER_TEXT.includes('「你卡的是 / 念头只有一个」')
+  && FENCE_REMINDER_TEXT.includes('「三段 / 500 字」作废'), FENCE_REMINDER_TEXT)
 ok('a qa turn carries the hidden reminder block',
   remindedPrompt.startsWith(`${FENCE_REMINDER_START}\n`)
   && remindedPrompt.includes(`${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}`), remindedPrompt)
@@ -586,20 +595,53 @@ ok('a body that already carries the block is not doubled',
 // extra block is redundant there, and that redundancy is still just one block.
 ok('a session whose seed already has the contract still gets one reminder',
   promptWithFenceReminder(`${zh.qaContract}\n\n问题`, 'qa').split(FENCE_REMINDER_START).length - 1 === 1)
-ok('the qa contract opens with the bolded answer sentence',
-  zh.qaContract.startsWith('答疑写法（一针见血）：**第一句就是答案本身**')
-  && en.qaContract.startsWith('Answer style (pointed): **the first sentence is the answer itself**'),
+ok('the qa contract opens as a continuation of the book notes',
+  zh.qaContract.startsWith('答疑写法：像给这本书的笔记续写一段。用「我们」')
+  && en.qaContract.startsWith("Answer style: write as if continuing this book's notes. Use 「we」"),
   zh.qaContract.slice(0, 60))
 ok('the qa contract sets a per-type budget instead of one global length',
-  ['≤120 字', '≤150 字', '≤100 字', '≤220 字'].every(token => zh.qaContract.includes(token))
-  && ['≤120 characters', '≤150 characters', '≤100 characters', '≤220 characters']
-    .every(token => en.qaContract.includes(token))
-  && zh.qaContract.includes('A 这一步为什么成立') && zh.qaContract.includes('H 这章在讲什么')
-  && en.qaContract.includes('A why a step holds') && en.qaContract.includes('H what is the chapter about'),
-  zh.qaContract.slice(100, 400))
-ok('the qa contract puts points on their own lines as (i)(ii)(iii)',
-  zh.qaContract.includes('（i）（ii）（iii）各占一行') && en.qaContract.includes('(i)(ii)(iii)'),
-  zh.qaContract.slice(400, 700))
+  ['A ≤120 字', 'B ≤150 字', 'C ≤200 字', 'D ≤150 字', 'E 文字 ≤100 字', 'F ≤100 字', 'G 文字 ≤120 字', 'H ≤220 字']
+    .every(token => zh.qaContract.includes(token))
+  && ['A ≤120 characters', 'B ≤150;', 'C ≤200;', 'D ≤150;', 'E ≤100 of text', 'F ≤100;', 'G ≤120 of text', 'H ≤220.']
+    .every(token => en.qaContract.includes(token)),
+  zh.qaContract.slice(200, 520))
+// 2026-12-13 late: the user's own note is prose — no lists, no dashes, no
+// whole-sentence bold, and the C type's cap moved from 150 to 200.
+ok('the qa contract writes prose with at most one bold term',
+  zh.qaContract.includes('不列表、不用破折号')
+  && zh.qaContract.includes('最多把一个术语加粗')
+  && en.qaContract.includes('do not use lists or dashes')
+  && en.qaContract.includes('bold at most one term')
+  && !zh.qaContract.includes('（i）（ii）（iii）')
+  && !en.qaContract.includes('(i)(ii)(iii)'),
+  zh.qaContract.slice(0, 300))
+ok('the qa contract answers only the point asked and leaves no black box',
+  zh.qaContract.includes('只答被问的那点，讲到问题为止')
+  && zh.qaContract.includes('不预告下一步')
+  && zh.qaContract.includes('不留黑箱')
+  && en.qaContract.includes('Answer only what was asked and stop at the question')
+  && en.qaContract.includes('no preview of the next step')
+  && en.qaContract.includes('leave no black box'),
+  zh.qaContract.slice(300, 700))
+ok('the qa contract keeps one chain, self-contained sentences and no meta-narration',
+  zh.qaContract.includes('理由只写一条链')
+  && zh.qaContract.includes('每句话要自足')
+  && zh.qaContract.includes('不写「这一步」「这样一来」「白给的」「本质上」「说白了」')
+  && en.qaContract.includes('Give one chain of reasons')
+  && en.qaContract.includes('Every sentence must stand on its own')
+  && en.qaContract.includes('Never write 「this step」, 「in this way」, 「given for free」, 「essentially」 or 「put plainly」'),
+  zh.qaContract.slice(100, 500))
+// 2026-12-13 late: the voice sample uses the reader's final verbs; the words the
+// user rejected (躲不掉的 / 收起来 / 定死) must not come back through it.
+ok('the qa contract voice sample uses the final verbs and drops the rejected ones',
+  zh.qaContract.includes('必然存在') && zh.qaContract.includes('收集起来') && zh.qaContract.includes('唯一确定')
+  && zh.qaContract.includes('包含 $S$ 的最小子域')
+  && en.qaContract.includes('necessarily exist') && en.qaContract.includes('collecting')
+  && en.qaContract.includes('uniquely determined by the image of 1')
+  && en.qaContract.includes('the smallest subfield containing $S$')
+  && !zh.qaContract.includes('躲不掉的') && !zh.qaContract.includes('收起来') && !zh.qaContract.includes('定死')
+  && !en.qaContract.includes('nothing can avoid') && !en.qaContract.includes('pinned down'),
+  zh.qaContract.slice(-700))
 ok('the qa contract no longer promises the 500 字 / 3 段 budget',
   !zh.qaContract.includes('硬上限 500 字、3 段') && !zh.qaContract.includes('按题自适应')
   && !en.qaContract.includes('hard cap is 500 characters and 3 paragraphs'))

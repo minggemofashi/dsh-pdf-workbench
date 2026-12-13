@@ -135,7 +135,18 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
         return () => document.removeEventListener('keydown', onKey, true)
       }, [manualOpen])
 
-      if (items === null) return null
+      // 2026-12-13: a concepts request that has not come back yet must not hide
+      // the whole row — the reader used to lose the「懂了吗」line whenever the
+      // host was slow, and the answer then looked like the feature was gone.
+      // The newest answer paints its prompt while the list is in flight; the
+      // chips (or the「＋」entry) replace it the moment the payload lands. Older
+      // answers keep waiting silently: an empty line under every answer is
+      // worse than one that appears together with its marks.
+      if (items === null) {
+        if (!last) return null
+        return h('div', { className: 'md-concept-action' },
+          h('span', { className: 'md-concept-prompt', title: format('conceptActionHint') }, format('conceptUnderstood')))
+      }
 
       /**
        * Open the manual picker and load the chapter's ledger as suggestions.
