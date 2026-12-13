@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapter-sessions.js'
-import { buildSourceRecord } from '../src/host/chapter-source.js'
+import { buildSourceRecord, PARSER_VERSION } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
 import {
@@ -125,7 +125,7 @@ const CARD_OUTPUT = [
   '{"address":"thm-thm-1.1","blocks":[{"type":"guide-gap","text":"为什么要用定义而不是反证？"}]}',
 ].join('\n')
 
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15', 'c16', 'c17', 'c18']
 const pdfPaths = {}
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
@@ -170,6 +170,8 @@ const chapterTexts = {
   // c17: the OCR cache is real, but it carries no page markers, and there is no
   // `text.md` — a scan section with no usable page text must fall back.
   c17: null,
+  // c18: only the stale-parser-generation test writes here.
+  c18: GOOD_TEXT,
 }
 
 for (const [code, text] of Object.entries(chapterTexts)) {
@@ -1175,6 +1177,27 @@ async function readChapterNotebook(harness, code) {
   ok('a built-index run stays scoped to its section and writes nothing when the answer is junk',
     builtTask.state === 'failed' && builtTask.scope === 'section'
     && await readFile(notebookFile(library, 'book1', 'c16'), 'utf8').catch(() => null) === null, builtTask)
+}
+
+/* -------------------- a record from an older parser is rebuilt -- */
+{
+  // 2026-12-13: parser v4 stopped taking a page's running header for a new
+  // section. A record an older parser wrote describes a different section index
+  // (a six-section chapter listed twenty-eight), so a run must rebuild it
+  // instead of reusing it — otherwise the note page would keep showing the
+  // duplicates and every one of them could be generated again.
+  const stale = buildSourceRecord({
+    book: 'book1', code: 'c18', text: GOOD_TEXT, provider: 'text', quality: 'ok', pdf: null,
+  })
+  await writeSource(library, 'book1', 'c18', { ...stale, parserVersion: 3 })
+  const harness = makeHarness({ output: CARD_OUTPUT })
+  const began = await startTask(harness, 'book1', 'c18')
+  ok('a run on a stale-generation record is accepted',
+    began.statusCode === 202 && typeof began.json.taskId === 'string', began.json)
+  const rebuilt = await readSource(library, 'book1', 'c18')
+  ok('the stored record is rebuilt with the current parser generation',
+    rebuilt !== null && rebuilt.parserVersion === PARSER_VERSION, rebuilt?.parserVersion)
+  await waitTask(harness, began.json.taskId, 'done')
 }
 
 /* ------------------------------ address index kind + exercise hint -- */

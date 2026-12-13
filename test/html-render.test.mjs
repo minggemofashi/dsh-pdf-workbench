@@ -131,10 +131,17 @@ function fakeElement({ tag, attrs = {}, parent = null, text = '' }) {
     attrs,
     parent,
     scrolled: null,
+    disabled: false,
     innerText: text,
     getAttribute(name) {
       const value = node.attrs[name]
       return value === undefined ? null : String(value)
+    },
+    setAttribute(name, value) {
+      node.attrs[name] = String(value)
+    },
+    removeAttribute(name) {
+      delete node.attrs[name]
     },
     closest(selector) {
       let cursor = node
@@ -193,10 +200,16 @@ function bridgeHarness(script, setup = {}) {
   const listeners = { click: [], message: [], scroll: [], mouseup: [] }
   const clock = { now: typeof setup.now === 'number' ? setup.now : 1000 }
   const parent = { postMessage(message) { posted.push(message) } }
+  /** Timers the bridge armed, run only when a test asks for them. */
+  const timers = []
   const windowObject = {
     parent: parent,
     addEventListener(type, handler) {
       if (Array.isArray(listeners[type])) listeners[type].push(handler)
+    },
+    setTimeout(callback) {
+      timers.push(callback)
+      return timers.length
     },
     requestAnimationFrame(callback) {
       callback()
@@ -221,6 +234,13 @@ function bridgeHarness(script, setup = {}) {
     posted,
     listeners,
     clock,
+    /** Run every armed timer, oldest first (the bridge's self-heal). */
+    flush() {
+      while (timers.length > 0) {
+        const callback = timers.shift()
+        callback()
+      }
+    },
     /**
      * Dispatch one click, with the two event methods the bridge may call.
      * @param {object} target - fake element the click lands on.
@@ -2739,6 +2759,32 @@ async function findExerciseSamples() {
   ok('paper hides the page action',
     /@media print \{[\s\S]*?\.pdfdesk-doc \.pdfdesk-page-act \{ display: none; \}/u.test(pageActionHtml),
     pageActionHtml.slice(pageActionHtml.indexOf('@media print'), pageActionHtml.indexOf('@media print') + 200))
+
+  // One press, one bill: the press reports the pages and greys the button until
+  // the pane re-renders the page. The timer is the self-heal for a pane that
+  // never answers, so a reader is never stuck with a dead control.
+  const pageButton = fakeElement({
+    tag: 'button',
+    attrs: {
+      'data-pdfdesk-action': 're-ocr',
+      'data-pdfdesk-pages': '39',
+      'data-pdfdesk-text': '重新识别第 39 页',
+    },
+    text: '重新识别第 39 页',
+  })
+  const pageBridge = bridgeHarness(lastScriptOf(pageActionHtml), {})
+  pageBridge.click(pageButton)
+  ok('a page action reports the pages it names, with no address',
+    pageBridge.posted.length === 1 && pageBridge.posted[0].action === 're-ocr'
+    && pageBridge.posted[0].pages === '39' && pageBridge.posted[0].address === '', pageBridge.posted)
+  ok('a page action greys itself out at once',
+    pageButton.disabled === true && pageButton.getAttribute('data-pdfdesk-busy') === 'true'
+    && pageButton.getAttribute('aria-busy') === 'true', pageButton.attrs)
+  pageBridge.click(pageButton)
+  ok('a greyed page action cannot spend again', pageBridge.posted.length === 1, pageBridge.posted.length)
+  pageBridge.flush()
+  ok('the self-heal puts the button back if the pane never answers',
+    pageButton.disabled === false && pageButton.getAttribute('data-pdfdesk-busy') === null, pageButton.attrs)
 
   // A 待写 descriptor makes the renderer draw the quiet row and no action at
   // all — no entry pair, no block control — even on a bridged note page.

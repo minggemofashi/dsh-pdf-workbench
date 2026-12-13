@@ -42,7 +42,7 @@ export const SOURCE_VERSION = 1
  * it is served, because the sections and statements in it were found by rules
  * that no longer describe the text.
  */
-export const PARSER_VERSION = 3
+export const PARSER_VERSION = 4
 
 /** Longest statement kept: a chapter is context, not a database. */
 export const MAX_STATEMENT = 4000
@@ -473,6 +473,8 @@ function createState(labelLoss) {
     proofCounts: new Map(),
     unnumbered: new Map(),
     unnumberedSections: new Map(),
+    /** The printed depth of a section (`5.1` → 2); 0 until the first one. */
+    sectionDepth: 0,
     warnings: [],
     truncated: false,
     stepsCapped: false,
@@ -584,6 +586,7 @@ function startSection(state, number, title, page) {
   state.exerciseMode = false
   state.lastTheorem = null
   const cleanNumber = String(number).replace(/[.．]+$/u, '')
+  const cleanTitled = stripPageTail(title)
   let id
   if (cleanNumber !== '') {
     id = claimId(state.used, `s-${cleanNumber}`)
@@ -592,9 +595,64 @@ function startSection(state, number, title, page) {
     state.unnumberedSections.set(page, count)
     id = claimId(state.used, `s-p${page}-${count}`)
   }
-  const section = { id, number: cleanNumber, title, page, order: state.sections.length }
+  const section = { id, number: cleanNumber, title: cleanTitled, page, order: state.sections.length }
   state.sections.push(section)
   state.section = section
+}
+
+/**
+ * Whether a numbered line names a section this chapter already has.
+ *
+ * A printed book repeats the running section at the top of every page, and the
+ * OCR layer carries that line as ordinary text. The same printed number is the
+ * same section, whether the header also printed a page number or not.
+ * @param {object} state - the parse state.
+ * @param {string} number - the printed number (`5.1`).
+ * @returns {boolean} true when some section already claimed it.
+ */
+function isRepeatedSection(state, number) {
+  const clean = String(number).replace(/[.．]+$/u, '')
+  if (clean === '') return false
+  return state.sections.some(section => section.number === clean)
+}
+
+/**
+ * Whether a numbered line is deeper than this chapter's sections (`5.1.1` under
+ * `5.1`).
+ *
+ * The first numbered section fixes the depth the chapter prints: following lines
+ * with more components are sub-headings inside that section, so their statements
+ * belong to it. A chapter that prints three levels throughout is unaffected —
+ * its own first section sets the depth to three.
+ * @param {object} state - the parse state.
+ * @param {string} number - the printed number.
+ * @returns {boolean} true when the line is a sub-heading, not a section.
+ */
+function isDeeperThanSections(state, number) {
+  const depth = String(number).split(/[.．]/u).filter(part => part !== '').length
+  if (state.sectionDepth === 0) {
+    state.sectionDepth = depth
+    return false
+  }
+  return depth > state.sectionDepth
+}
+
+/** A running header's printed page number, e.g. the `193` of `解的延伸 193`. */
+const PAGE_TAIL = /(?:\s|·|•|\|)+(?:\d{1,4}|第\s*\d{1,4}\s*页)$/u
+
+/**
+ * Drop a printed page number a running header appended to a section title.
+ *
+ * A section title that is nothing but a number is left alone (the number is the
+ * title), and so is a title whose tail is its own content — only a tail that
+ * looks like `… 193` / `… 第 193 页` goes.
+ * @param {string} title - the cleaned section title.
+ * @returns {string} the title without the page tail.
+ */
+function stripPageTail(title) {
+  const text = typeof title === 'string' ? title : ''
+  const stripped = text.replace(PAGE_TAIL, '').trim()
+  return stripped === '' ? text : stripped
 }
 
 /**
@@ -770,12 +828,24 @@ function parseLine(state, raw, page) {
   //    section title without the marker, so the line is judged by its shape.
   const section = SECTION_SIGN.exec(text)
   if (section !== null) {
+    if (isRepeatedSection(state, section[1])) return
+    if (isDeeperThanSections(state, section[1])) return
     startSection(state, section[1], cleanTitle(section[2]), page)
     return
   }
   const numbered = NUMBERED_SECTION.exec(heading === null ? stripDecoration(text) : text)
   if (numbered !== null && matchLabel(text) === null
     && (heading !== null || isBareSection(state, numbered[1], numbered[2]))) {
+    // Parser v4: a running header repeats the chapter's current section at the
+    // top of every page, and the OCR layer keeps it as a line — `5.1 Picard存在
+    // 和唯一性定理` 或 `5.1 … 167`. Taking each one as a new section turned a
+    // six-section chapter into twenty-eight, and every one of them could be
+    // generated again with the same pages. A number that is already a section is
+    // the same section seen again, never a second one.
+    if (isRepeatedSection(state, numbered[1])) return
+    // A deeper number (`5.1.1`) is a sub-heading inside the section, not a
+    // section of the chapter: its statements belong to the section above it.
+    if (isDeeperThanSections(state, numbered[1])) return
     startSection(state, numbered[1], cleanTitle(numbered[2]), page)
     return
   }

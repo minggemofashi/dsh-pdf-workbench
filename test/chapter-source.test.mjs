@@ -414,7 +414,43 @@ same('a statement belongs to the bare-text section it sits in',
   enOcr.theorems.map(theorem => theorem.id),
   ['thm-thm-1', 'ex-s1.1-n1', 'thm-thm-2', 'thm-thm-1-s1.2', 'thm-thm-3'])
 same('the record states the parser generation it was built with',
-  [enOcr.parserVersion, PARSER_VERSION], [3, 3])
+  [enOcr.parserVersion, PARSER_VERSION], [4, 4])
+
+/* --------------------------- parser v4: one printed section, one entry -- */
+// The 袁荣常微分方程 c05 report (2026-12-13): a chapter with six sections showed
+// twenty-eight, because every page's running header (`5.1 Picard存在和唯一性定理`
+// / `5.1 … 167`) was taken for a new section — and every one of them could be
+// generated again over the same pages. A printed number that already exists is
+// the same section; a deeper number (`5.1.1`) is a sub-heading inside it; a
+// trailing page number belongs to the header, not to the title.
+const RUNNING = [
+  '## 第 1 页', '', '## 5.1 Picard存在和唯一性定理', '',
+  '定理 5.1 Picard 定理 设 f 在区域 D 内连续.', '',
+  '## 第 2 页', '', '5.1 Picard存在和唯一性定理 167', '',
+  '定义 5.1 设函数 f(x,y) 满足 Lipschitz 条件.', '',
+  '5.1.1 Picard 存在和唯一性定理', '',
+  '定理 5.2 设 f 在区域上连续，则解存在.', '',
+  '## 第 3 页', '', '## 5.4 解的延伸 193', '',
+  '定理 5.4 解可以延伸到边界.', '',
+  '## 第 4 页', '', '5.4 解的延伸', '',
+  '定理 5.5 延伸的唯一性.', '',
+].join('\n')
+const running = parseChapterSource({ text: RUNNING, provider: 'ocr' })
+same('parser v4: a repeated running header is not a second section',
+  running.sections.map(section => section.number), ['5.1', '5.4'])
+same('parser v4: each section keeps the first printed title',
+  running.sections.map(section => section.title), ['Picard存在和唯一性定理', '解的延伸'])
+ok('parser v4: a header page number is not part of the title',
+  running.sections.every(section => !/\s+\d{1,4}$/u.test(section.title)),
+  running.sections.map(section => section.title))
+ok('parser v4: a sub-heading folds into the section above it',
+  running.theorems.some(theorem => theorem.number === '5.2')
+  && running.sections.find(section => section.number === '5.1') !== undefined,
+  running.theorems.map(theorem => theorem.number))
+ok('parser v4: the repeated page still indexes its own statements',
+  running.theorems.some(theorem => String(theorem.statement ?? '').includes('Lipschitz')
+    && theorem.page === 2),
+  running.theorems.map(theorem => [theorem.number, theorem.page, theorem.statement]))
 
 /* ---------------------------------------------------------- degradation -- */
 

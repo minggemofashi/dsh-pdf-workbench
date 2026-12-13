@@ -193,6 +193,13 @@ const BRIDGE_EXERCISE_ADDRESS_PREFIX = 'thm-exr'
 /** Longest box text one action message may carry, in characters. */
 const BRIDGE_ACT_TEXT_LIMIT = 4000
 
+/**
+ * How long a page action stays greyed out if the pane never re-renders the
+ * page (a Host restart, a lost poll): long enough to cover a one-page OCR, short
+ * enough that a reader is never stuck with a dead button.
+ */
+const BRIDGE_ACT_HEAL_MS = 60000
+
 /** The only addresses the bridge may carry; the P4 rule `isNoteAddress` also uses. */
 const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
 
@@ -294,6 +301,7 @@ const BRIDGE_SCRIPT = `(function () {
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
   var TEXT_LIMIT = ${BRIDGE_ACT_TEXT_LIMIT};
+  var PAGE_ACTION_HEAL_MS = ${BRIDGE_ACT_HEAL_MS};
   function isAddress(value) {
     return typeof value === 'string' && value !== '' && ADDRESS.test(value);
   }
@@ -314,6 +322,10 @@ const BRIDGE_SCRIPT = `(function () {
     if (target === null || typeof target.closest !== 'function') return;
     var button = target.closest(ACT_CLICKABLE);
     if (button === null) return;
+    // A control that already reported its press must not report it again: the
+    // page action greys itself out below, and a browser would not fire this
+    // handler for a disabled button anyway.
+    if (button.disabled === true || button.getAttribute('data-pdfdesk-busy') === 'true') return;
     var box = button.closest(BOX);
     var own = String(button.getAttribute('data-pdfdesk-text') || '');
     if (own === '' && box === null) return;
@@ -345,6 +357,20 @@ const BRIDGE_SCRIPT = `(function () {
     if (LINK.test(link)) message.link = link;
     if (pages !== '') message.pages = pages;
     window.parent.postMessage(message, '*');
+    // A page action spends money (one OCR request per click), so the press
+    // greys it out at once: a second click while the pane is working must not
+    // buy the same pages twice. The page is re-rendered when the work settles,
+    // and the timer is only the self-heal for a pane that never answers.
+    if (pages !== '' && button.disabled !== true) {
+      button.disabled = true;
+      button.setAttribute('data-pdfdesk-busy', 'true');
+      button.setAttribute('aria-busy', 'true');
+      window.setTimeout(function () {
+        button.disabled = false;
+        button.removeAttribute('data-pdfdesk-busy');
+        button.removeAttribute('aria-busy');
+      }, PAGE_ACTION_HEAL_MS);
+    }
   });
   window.addEventListener('message', function (event) {
     var data = event.data;
@@ -3644,6 +3670,10 @@ body { color: var(--note-text);
   color: var(--note-text); font: inherit; font-size: 13px; line-height: 1.4; cursor: pointer; }
 .pdfdesk-doc .pdfdesk-page-act-btn:hover { background: color-mix(in srgb, var(--note-text) 10%, transparent); }
 .pdfdesk-doc .pdfdesk-page-act-btn:focus-visible { outline: 2px solid var(--note-link); outline-offset: 2px; }
+/* One press, one OCR bill: the button greys out until the page is re-read. */
+.pdfdesk-doc .pdfdesk-page-act-btn[disabled],
+.pdfdesk-doc .pdfdesk-page-act-btn[data-pdfdesk-busy="true"] { opacity: .5; cursor: default; }
+.pdfdesk-doc .pdfdesk-page-act-btn[disabled]:hover { background: color-mix(in srgb, var(--note-text) 4%, transparent); }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }

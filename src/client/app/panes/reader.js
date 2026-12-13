@@ -468,6 +468,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
                   const text = status.error === '' ? format('ocrFailedLine', { message: format('ocrUnknownError') }) : status.error
                   if (typeof showNotice === 'function') showNotice(text)
                   warn(text)
+                  // The page still carries the greyed-out button the press left
+                  // behind; re-reading it puts a fresh one back.
+                  refresh()
                   return
                 }
                 poll(tries - 1)
@@ -482,13 +485,16 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             force: true,
           }, 60000).then(() => {
             if (typeof showNotice === 'function') {
-              showNotice(format('ocrProgress', { done: 0, total: pages.length, seconds: 0 }))
+              showNotice(format('ocrPagesRunning'))
             }
             poll(60)
           }).catch(reason => {
             const text = errorText(reason)
             if (typeof showNotice === 'function') showNotice(text)
             warn(text)
+            // The press already greyed the button in the page; a refused start
+            // must put a usable one back.
+            refresh()
           })
           return true
         }

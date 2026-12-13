@@ -47,7 +47,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 
 import { ensureBranchSession, sumSessionUsage, turnEndKind, turnEndMessage } from './base-session.js'
-import { buildSourceRecord } from './chapter-source.js'
+import { buildSourceRecord, PARSER_VERSION } from './chapter-source.js'
 import { chapterSessionsStale, readChapterSessions } from './chapter-sessions.js'
 import { chapterTextPath, readChapterText, textQualityOf } from './chapter-text.js'
 import { buildNoteIndex, parseNoteJsonl, toNotebookCards, validateNoteCards, validateNotePatch } from './note-cards.js'
@@ -601,6 +601,9 @@ async function ensureTaskSource(input) {
   const stored = await readSource(library, book, code)
   if (stored !== null
     && stored.provider === chosen.provider
+    // A record an older parser wrote describes a different address space (the
+    // section index rules changed in v4), so it is rebuilt instead of reused.
+    && stored.parserVersion === PARSER_VERSION
     && stored.updatedAt >= Math.floor(chosen.mtimeMs)) {
     return { ok: true, source: stored }
   }
@@ -643,6 +646,9 @@ export async function readNotePreviewSource(input) {
   // validate cards that the task generated against the text layer.
   const fresh = stored !== null
     && stored.provider === chosen.provider
+    // Same rule as the task's reuse: a record from an older parser describes a
+    // different section index and must not be projected.
+    && stored.parserVersion === PARSER_VERSION
     && stored.updatedAt >= Math.floor(chosen.mtimeMs)
     && buildNoteIndex(stored).byAddress.size > 0
   const source = fresh
