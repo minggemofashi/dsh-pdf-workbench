@@ -847,6 +847,71 @@ function usedBlockIds(cards) {
 }
 
 /**
+ * The block types no generation writes any more (2026-12-14).
+ *
+ * 推导 (`guide-derivation`) and 习题 (`exercise`) were retired at the user's
+ * request: every theorem carried a derivation and every exercise address carried
+ * an exercise card, and 习题 belong on their 「习题一」 product page, which the
+ * exercise session writes. The validator still parses the two types (an older
+ * notebook stays readable) and the projection prints nothing for them; this list
+ * is what the one-off cleanup takes out of the files.
+ */
+export const RETIRED_BLOCK_TYPES = Object.freeze(['guide-derivation', 'exercise'])
+
+/**
+ * Drop the retired block types from a notebook.
+ *
+ * A card left with no block at all is dropped (an anchor with nothing under it is
+ * noise), and so is every prune record that pointed at a removed card or block.
+ * Everything else — ids, review schedules, hidden flags, block order — is carried
+ * over untouched, so a chapter that never had one of these blocks reads back the
+ * same.
+ * `options.dropAddress` removes whole cards by address: the same 2026-12-14
+ * decision retired the exercise cards too (习题 live on their 「习题一」 product
+ * page), and an exercise address is `thm-exr-…`.
+ * @param {Notebook} notebook - the notebook to clean.
+ * @param {{ dropAddress?: (card: Card) => boolean }} [options] - extra cards to drop.
+ * @returns {{ notebook: Notebook, blocks: number, cards: number }} the cleaned copy and what went.
+ */
+export function stripRetiredBlocks(notebook, options = {}) {
+  const retired = new Set(RETIRED_BLOCK_TYPES)
+  const dropAddress = typeof options.dropAddress === 'function' ? options.dropAddress : null
+  /** @type {Card[]} */
+  const cards = []
+  let removedBlocks = 0
+  let removedCards = 0
+  for (const card of cardsOf(notebook)) {
+    if (dropAddress !== null && dropAddress(card) === true) {
+      removedCards += 1
+      continue
+    }
+    const blocks = Array.isArray(card.blocks) ? card.blocks : []
+    const kept = blocks.filter(block => !retired.has(textOf(block.type)))
+    removedBlocks += blocks.length - kept.length
+    if (kept.length === 0 && blocks.length > 0) {
+      removedCards += 1
+      continue
+    }
+    cards.push(kept.length === blocks.length ? card : { ...card, blocks: kept })
+  }
+  const blockIds = new Map(cards.map(card => [
+    card.id,
+    new Set((Array.isArray(card.blocks) ? card.blocks : []).map(block => textOf(block.id))),
+  ]))
+  const prune = pruneOf(notebook).filter(record => {
+    const ids = blockIds.get(textOf(record?.cardId))
+    if (ids === undefined) return false
+    const block = textOf(record?.blockId)
+    return block === '' || ids.has(block)
+  })
+  return {
+    notebook: { ...notebook, cards, prune },
+    blocks: removedBlocks,
+    cards: removedCards,
+  }
+}
+
+/**
  * The next free block number in a chapter: one past the highest stored id.
  * @param {Card[]} cards - the chapter's cards.
  * @returns {number} the next number.

@@ -3495,8 +3495,10 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--exercise > .pdfdesk-co-title {
   font-weight: 550; border-left-width: 1px; border-left-style: dashed; }
-/* Type colour: a 55% mix of the type's own colour into the text colour, the
-   same value for the title text and (through currentColor) its bar. */
+/* Type colour: a 55% mix of the type's own colour into the text colour. The
+   mix lands in the --co-ink custom property, so the title text and its bar share
+   one value while a quieter row (a 待写 skeleton) can still keep the type-coloured
+   bar without shouting the type on the text (2026-12-14). */
 .pdfdesk-doc .pdfdesk-co--chapter { border-radius: 4px; padding: .7em 1em;
   --co-pad-y: .7em; --co-pad-x: 1em; }
 .pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { font-size: 1.02em; }
@@ -3511,41 +3513,43 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--stmt > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--exercise > .pdfdesk-co-title {
-  color: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--definition > .pdfdesk-co-title {
-  color: color-mix(in srgb, #828791 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #828791 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title {
-  color: color-mix(in srgb, #34583a 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #34583a 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--scene > .pdfdesk-co-title {
-  color: color-mix(in srgb, #aa6e5a 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #aa6e5a 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--note > .pdfdesk-co-title {
-  color: color-mix(in srgb, #a8843a 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #a8843a 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--hint > .pdfdesk-co-title {
-  color: color-mix(in srgb, #b58b2a 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #b58b2a 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--question > .pdfdesk-co-title {
-  color: color-mix(in srgb, #76608c 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #76608c 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--answer > .pdfdesk-co-title {
-  color: color-mix(in srgb, #3f7a4f 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #3f7a4f 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--important > .pdfdesk-co-title {
-  color: color-mix(in srgb, #a24545 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #a24545 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 .pdfdesk-doc .pdfdesk-co--gap > .pdfdesk-co-title {
-  color: color-mix(in srgb, #b08a4a 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #b08a4a 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
+/* 说明 (the generic "this entry has something to say" callout, and a Q&A card)
+   is amber: it read as another definition while it shared the grey. */
 .pdfdesk-doc .pdfdesk-co--remark > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--aside > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--source > .pdfdesk-co-title,
 .pdfdesk-doc .pdfdesk-co--unknown > .pdfdesk-co-title {
-  color: color-mix(in srgb, #9aa1ab 55%, var(--note-text));
-  border-left-color: currentColor; }
+  --co-ink: color-mix(in srgb, #a8843a 55%, var(--note-text));
+  color: var(--co-ink); border-left-color: var(--co-ink); }
 /* An address with no note content yet: the projection's invisible anchor. It
    keeps a zero-height box where the entry would sit, so a deep link still
    scrolls there, and it paints nothing at all. */
@@ -3569,12 +3573,15 @@ body { color: var(--note-text);
 .pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
 /* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
-   quieter title and body, so it reads as "not written yet" at a glance. */
+   quieter title and body, so it reads as "not written yet" at a glance. Its bar
+   keeps a muted shave of the entry's own type colour, so a page of 待写 rows still
+   tells 定理 from 定义 from 例 at a glance (2026-12-14). */
 .pdfdesk-note .pdfdesk-co--skeleton { padding: 8px 12px;
   border: 1px dashed color-mix(in srgb, var(--note-text) 22%, transparent);
   background: transparent; --co-pad-y: 8px; --co-pad-x: 12px; }
 .pdfdesk-note .pdfdesk-co--skeleton > .pdfdesk-co-title { background: transparent;
-  border-left-color: var(--note-border-strong); color: var(--note-text-sub); font-weight: 550; }
+  border-left-color: color-mix(in srgb, var(--co-ink, var(--note-border-strong)) 70%, var(--note-border-strong));
+  color: var(--note-text-sub); font-weight: 550; }
 .pdfdesk-note .pdfdesk-co--skeleton > p { color: var(--note-text-sub); }
 
 /* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
@@ -3825,41 +3832,45 @@ body { color: var(--note-text);
   html[data-theme="dark"] .pdfdesk-co--proof > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--stmt > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--solution > .pdfdesk-co-title {
-    color: var(--note-co-blue-ink);
+    --co-ink: var(--note-co-blue-ink);
+    color: var(--co-ink);
     background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--answer > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--example > .pdfdesk-co-title {
-    color: var(--note-co-green-ink);
+    --co-ink: var(--note-co-green-ink);
+    color: var(--co-ink);
     background: color-mix(in srgb, var(--note-co-green) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--scene > .pdfdesk-co-title {
-    color: var(--note-co-orange-ink);
+    --co-ink: var(--note-co-orange-ink);
+    color: var(--co-ink);
     background: color-mix(in srgb, var(--note-co-orange) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--note > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--hint > .pdfdesk-co-title,
-  html[data-theme="dark"] .pdfdesk-co--gap > .pdfdesk-co-title {
-    color: var(--note-co-amber-ink);
-    background: color-mix(in srgb, var(--note-co-amber) 10%, var(--note-co-bg));
-  }
-  html[data-theme="dark"] .pdfdesk-co--question > .pdfdesk-co-title {
-    color: var(--note-co-purple-ink);
-    background: color-mix(in srgb, var(--note-co-purple) 10%, var(--note-co-bg));
-  }
-  html[data-theme="dark"] .pdfdesk-co--important > .pdfdesk-co-title {
-    color: var(--note-co-red-ink);
-    background: color-mix(in srgb, var(--note-co-red) 10%, var(--note-co-bg));
-  }
-  html[data-theme="dark"] .pdfdesk-co--definition > .pdfdesk-co-title {
-    color: var(--note-co-gray-ink);
-    background: color-mix(in srgb, var(--note-co-gray) 10%, var(--note-co-bg));
-  }
+  html[data-theme="dark"] .pdfdesk-co--gap > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--remark > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--aside > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--source > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--unknown > .pdfdesk-co-title {
-    color: var(--note-co-gray-ink);
+    --co-ink: var(--note-co-amber-ink);
+    color: var(--co-ink);
+    background: color-mix(in srgb, var(--note-co-amber) 10%, var(--note-co-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--question > .pdfdesk-co-title {
+    --co-ink: var(--note-co-purple-ink);
+    color: var(--co-ink);
+    background: color-mix(in srgb, var(--note-co-purple) 10%, var(--note-co-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--important > .pdfdesk-co-title {
+    --co-ink: var(--note-co-red-ink);
+    color: var(--co-ink);
+    background: color-mix(in srgb, var(--note-co-red) 10%, var(--note-co-bg));
+  }
+  html[data-theme="dark"] .pdfdesk-co--definition > .pdfdesk-co-title {
+    --co-ink: var(--note-co-gray-ink);
+    color: var(--co-ink);
     background: color-mix(in srgb, var(--note-co-gray) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-ex--sol > .pdfdesk-ex-title {

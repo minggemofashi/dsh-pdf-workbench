@@ -952,19 +952,39 @@ try {
   ok('dark callout orange family tints its card and title',
     darkRule('scene') && familyTint('orange') && /--note-co-orange-ink:\s*#fdba74/u.test(screen))
   ok('dark callout amber family tints its card and title',
-    darkRule('note') && darkRule('hint') && darkRule('gap') && familyTint('amber')
+    darkRule('note') && darkRule('hint') && darkRule('gap')
+    // 2026-12-14: 说明 moved from the grey family to amber — it read as a second
+    // definition while it shared the grey. A Q&A card (qa → 说明) comes along.
+    && darkRule('remark') && darkRule('unknown') && familyTint('amber')
     && /--note-co-amber-ink:\s*#fcd34d/u.test(screen))
   ok('dark callout purple family tints its card and title',
     darkRule('question') && familyTint('purple') && /--note-co-purple-ink:\s*#c4b5fd/u.test(screen))
   ok('dark callout red family tints its card and title',
     darkRule('important') && familyTint('red') && /--note-co-red-ink:\s*#fca5a5/u.test(screen))
   ok('dark callout gray family tints definition, remark and source',
-    darkRule('definition') && darkRule('remark') && darkRule('unknown') && darkRule('source')
+    darkRule('definition')
     && familyTint('gray') && /--note-co-gray-ink:\s*#d1d5db/u.test(screen))
   ok('dark exercise cards tint the solution title row only',
     !/html\[data-theme="dark"\] \.pdfdesk-ex--stem/u.test(screen)
     && /html\[data-theme="dark"\] \.pdfdesk-ex--sol > \.pdfdesk-ex-title \{[^}]*color: var\(--note-co-blue-ink\)/u.test(screen)
     && /html\[data-theme="dark"\] \.pdfdesk-ex--sol > \.pdfdesk-ex-title \{[^}]*background: color-mix\(in srgb, var\(--note-co-blue\) 10%, var\(--note-co-bg\)\)/u.test(screen))
+
+  // 2026-12-14: type colours are one value in two places — the title text and its
+  // bar — carried by a custom property, so a 待写 row can keep a muted type bar
+  // while its text stays secondary.
+  ok('the light palette routes every type through one --co-ink value',
+    (styleText.match(/--co-ink:/gu) ?? []).length >= 10
+    && /--co-ink: color-mix\(in srgb, var\(--note-accent-ink\) 55%, var\(--note-text\)\);\s*color: var\(--co-ink\); border-left-color: var\(--co-ink\)/u.test(styleText)
+    && /\.pdfdesk-co--definition > \.pdfdesk-co-title \{\s*--co-ink: color-mix\(in srgb, #828791 55%/u.test(styleText)
+    && /\.pdfdesk-co--example > \.pdfdesk-co-title \{\s*--co-ink: color-mix\(in srgb, #34583a 55%/u.test(styleText)
+    && /\.pdfdesk-co--question > \.pdfdesk-co-title \{\s*--co-ink: color-mix\(in srgb, #76608c 55%/u.test(styleText), styleText.match(/--co-ink:[^;]*/gu))
+  ok('说明 is amber, not a second grey',
+    /\.pdfdesk-co--remark > \.pdfdesk-co-title,[\s\S]{0,200}\.pdfdesk-co--unknown > \.pdfdesk-co-title \{\s*--co-ink: color-mix\(in srgb, #a8843a 55%/u.test(styleText)
+    && /\.pdfdesk-co--definition > \.pdfdesk-co-title \{\s*--co-ink: color-mix\(in srgb, #828791 55%/u.test(styleText), styleText.match(/--co-ink:[^;]*/gu))
+  ok('a 待写 row keeps a muted version of its type bar',
+    /\.pdfdesk-note \.pdfdesk-co--skeleton > \.pdfdesk-co-title \{[^}]*border-left-color: color-mix\(in srgb, var\(--co-ink, var\(--note-border-strong\)\) 70%, var\(--note-border-strong\)\)/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co--skeleton > \.pdfdesk-co-title \{[^}]*color: var\(--note-text-sub\)/u.test(styleText),
+    styleText.match(/\.pdfdesk-note \.pdfdesk-co--skeleton > \.pdfdesk-co-title \{[^}]*\}/u))
 
   // ---- `::: ` boxes: the handout's stmt/prf/note/aside fences --------------
   // Real exercise products open a box on its own line (`::: stmt`) and often

@@ -127,6 +127,17 @@ const NOTE_USAGE_SETTLE_MS = 3000
 const OCR_MIN_COVERAGE = 0.8
 
 /**
+ * The blocks a note generation may put in the notebook (2026-12-14).
+ *
+ * 推导 (`guide-derivation`) and 习题 (`exercise`) are retired: the reader got a
+ * pile of 推导/解 callouts under every theorem and every exercise address, and
+ * 习题 are supposed to live on their 「习题一」 product page, which the exercise
+ * session writes. The validator still *parses* the two types (older notebooks and
+ * an in-flight answer stay readable), but a generation drops them here.
+ */
+const NOTE_TASK_BLOCK_TYPES = new Set(['guide-card', 'guide-gap'])
+
+/**
  * Live tasks by id, and the one live task per chapter. Module memory: never
  * written, gone on restart (the client then shows 「重新生成」).
  * @type {Map<string, object>}
@@ -699,9 +710,7 @@ export function describeNoteCardErrors(errors) {
 function addressLine(address, entry) {
   const title = String(entry.title ?? '').replace(/\s+/gu, ' ').slice(0, 240)
   const page = Number(entry.page) > 0 ? `p.${Math.round(Number(entry.page))}` : ''
-  const line = `${address} | ${entry.kind} | ${title} | ${page}`
-  if (entry.kind !== 'exercise') return line
-  return `${line}；习题：不写 guide-card，推导（guide-derivation）写解题思路`
+  return `${address} | ${entry.kind} | ${title} | ${page}`
 }
 
 /**
@@ -734,6 +743,11 @@ export function noteTaskPrompt(input) {
   const entries = []
   for (const [address, entry] of index.byAddress) {
     if (allowed !== null && !allowed.has(address)) continue
+    // 2026-12-14: an exercise address gets no card at all. 习题 live on their
+    // 「习题一」 product page, which the exercise session generates; the note task
+    // used to list them and ask for a 解题思路 derivation, which the reader saw
+    // as a pile of 推导/解 callouts.
+    if (entry.kind === 'exercise') continue
     entries.push([address, entry])
   }
   const lines = []
@@ -756,18 +770,16 @@ export function noteTaskPrompt(input) {
     '地址必须逐字复制；proof/step 地址本身已包含 thm-/lem-/cor- 段（例：`proof-thm-thm-2.3.2`），不要删掉任何一段；不确定就少写。',
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
-    'blocks 类型（只使用下面四种；不要输出 qa）：',
+    'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
 '- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 用 fields，且键名必须是英文：condition（题面/设置）、conclusion（结论）、trigger（什么时候想起它）、example（最小例子）；不要用「设置」「解法」「结论」这类中文键（程序只认英文键，其余会被丢掉）。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。',
-    '- guide-derivation：一次完整推导或一个例子，说明该定理怎么用；习题地址写解题思路（关键一步与用到的条件）。用 text；步骤分行，最多 12 步。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
-    '- exercise：习题的练习结果或解答摘要（没有可以不写）。用 text。',
     '',
     '数学写法（所有块都要遵守）：',
     '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`（独立式子）；禁止 `\\(...\\)` / `\\[...\\]`，也禁止裸写 Ind_H^G、t^{-1}st、H ≤ G、C[G] ⊗_{C[H]} W 这类式子（那样只会当普通文字，渲染不出公式）。',
     '正例：`$\\operatorname{Ind}_H^G f(s)=\\frac1h\\sum_{t\\in G}f(t^{-1}st)$`；独立式子单独一行：`$$H \\le G$$`。输出 JSONL 时 LaTeX 的反斜杠按 JSON 规则转义，如 \\frac 写成 \\\\frac。正文里要引号时用「」或『』，不要写 ASCII 双引号（它必须转义成 \\" 才不会把这一行 JSON 弄坏）。',
-    '中文说明与公式混排时，只把公式放进 $…$，不要把整句包进公式；guide-card 的 name/text/fields、guide-derivation/guide-gap 的 text、exercise 摘要都按这个写法。',
+    '中文说明与公式混排时，只把公式放进 $…$，不要把整句包进公式；guide-card 的 name/text/fields、guide-gap 的 text 都按这个写法。',
     '',
-    '不要输出 qa 块（答疑由另一条流程写入）；不要输出 title/page/id/kind/createdAt/source，这些由程序填写。',
+    '不要输出 qa 块（答疑由另一条流程写入），也不要输出推导与习题块（2026-12-14：推导已取消，习题只在「习题一」这类产物页里由习题会话生成）；不要输出 title/page/id/kind/createdAt/source，这些由程序填写。',
     '限制：全章最多 2000 张卡；每张卡 1–4 块；每块 text ≤20000 字；fields 里每个字段（含 name）≤8000 字。',
     '只写有把握的地址；宁可少写，不要编造。按地址索引顺序输出。',
     '',
@@ -1888,11 +1900,21 @@ async function runTask(task) {
     let notebook = await readNotebook(library, book, code)
     let next = notebook
     for (const input of inputs) {
-      const blocks = blocksToAdd(next, input, replaceGuides)
+      // 2026-12-14: 推导 (`guide-derivation`) and 习题 (`exercise`) blocks are
+      // retired. A model that still writes them — an older prompt in flight, a
+      // cached page, a browser tab that was open before this run — must not put
+      // them back into the notebook.
+      const wanted = {
+        ...input,
+        blocks: (Array.isArray(input.blocks) ? input.blocks : [])
+          .filter(block => isRecord(block) && NOTE_TASK_BLOCK_TYPES.has(String(block.type))),
+      }
+      if (wanted.blocks.length === 0) continue
+      const blocks = blocksToAdd(next, wanted, replaceGuides)
       if (blocks.length === 0) continue
       next = replaceGuides
-        ? mergeCardWithReplacement(next, input, blocks, now)
-        : upsertCard(next, { ...input, blocks }, now)
+        ? mergeCardWithReplacement(next, wanted, blocks, now)
+        : upsertCard(next, { ...wanted, blocks }, now)
       written += blocks.length
     }
     // One write per run: an all-or-nothing batch merged into whatever the

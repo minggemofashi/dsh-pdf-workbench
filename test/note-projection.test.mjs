@@ -185,8 +185,10 @@ ok('a step address is given no callout and no anchor',
   !full.includes('步骤 1（定理 2.1 基本定理）'), full)
 ok('a definition on a later page follows the proof group', at('证明（定理 2.1 基本定理）') < at('定义 2.2'))
 ok('a table on the definition\'s page follows it', at('定义 2.2') < at('表 1 数据'))
-ok('an exercise on a later page follows the table', at('表 1 数据') < at('习题 3.1 习题一'))
-ok('an unattached proof follows by page', at('习题 3.1 习题一') < at('证明 · 第 9 页'))
+// 2026-12-14: the exercise card is retired, so the table is followed directly by
+// the unattached proof; the exercise address keeps only its invisible anchor.
+ok('an exercise address keeps no row of its own', !full.includes('> [!习题] 习题 3.1'))
+ok('an unattached proof follows by page', at('表 1 数据') < at('证明 · 第 9 页'))
 ok('unknown cards come last', at('证明 · 第 9 页') < at('## 未归类'))
 ok('a section with no note content still renders its heading', full.includes('## §3 连续'))
 ok('an empty section renders nothing but its heading',
@@ -221,15 +223,25 @@ ok('a theorem card uses the theorem callout', full.includes('> [!定理] 定理 
 ok('a definition card uses the definition callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
 ok('an example card uses the example callout', full.includes('> [!例子] 例 1.1 例子 · 第 2 页'))
 ok('a gap card on a section uses the question callout', full.includes('> [!问题] §2 极限 · 第 5 页 · 已剪枝'))
-ok('a derived block uses the folded derivation callout',
-  full.includes('> [!推导]- 定理 2.1 基本定理 · 第 5 页'))
+// 2026-12-14: 推导 and 解 are retired. A notebook that still stores them renders
+// nothing — the page looks exactly like one generated under the new contract.
+ok('a stored derivation renders nothing (retired)',
+  !full.includes('> [!推导]') && !full.includes('推导过程'), full.slice(0, 400))
 ok('a gap block uses the question callout', full.includes('> [!问题] 证明（定理 2.1 基本定理） · 第 5 页'))
 ok('a qa block uses the note callout', full.includes('> [!说明] 定义 2.2 · 第 6 页'))
-ok('an exercise block uses the solution callout', full.includes('> [!解] 习题 3.1 习题一 · 第 8 页'))
+ok('a stored exercise block renders nothing (retired)',
+  !full.includes('> [!解]') && !full.includes('习题结果'), full.slice(0, 400))
 ok('a figure card uses the guide callout', full.includes('> [!说明] 图 1 示意图 · 第 2 页'))
 ok('a table card uses the guide callout', full.includes('> [!说明] 表 1 数据 · 第 6 页'))
 
-const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]-'))
+/** The slice of one card, from its first callout to the next one. */
+function cardSlice(text, start) {
+  const from = text.indexOf(start)
+  if (from < 0) return ''
+  const next = text.indexOf('\n\n> [!', from + start.length)
+  return next < 0 ? text.slice(from) : text.slice(from, next)
+}
+const theoremCard = cardSlice(full, '> [!定理] 定理 2.1 基本定理')
 // 2026-12-13: 定理直接给原文就行了 — the skeleton is **one** line, the statement as
 // the book wrote it. A Chinese statement prints no 白话 row; the guide card's
 // `conclusion` then follows as a labelled field below the row.
@@ -246,7 +258,7 @@ ok('the skeleton row and its fields are one blank quoted line apart',
   theoremCard.includes('若 A 则 B。\n>\n> **条件**：条件一'), theoremCard)
 ok('each labelled field is its own paragraph',
   theoremCard.includes('**条件**：条件一\n>\n> **结论**：结论一\n>\n> **触发**：触发一'), theoremCard)
-ok('a derivation keeps its own line break', full.includes('> 推导过程\n> 第二行'))
+ok('a retired derivation contributes no line to the card', !full.includes('推导过程'))
 
 const qaCard = full.slice(at('> [!说明] 定义 2.2'), at('> [!说明] 表 1 数据'))
 ok('a qa block renders its position', qaCard.includes('**位置**：第 6 页'))
@@ -285,11 +297,11 @@ ok('an intent card renders 定性 → 具体疑问 → 为什么有疑问 → �
 const intentOrdered = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [
     block('qa', { intent: 'gap', fields: { question: '缺了什么' } }),
-    block('guide-derivation', { text: '推导' }),
+    block('guide-gap', { text: '缺口' }),
   ])],
 }, SOURCE)
 ok('the intent tag never reorders a card\'s blocks',
-  intentOrdered.indexOf('> [!推导]') < intentOrdered.indexOf('> [!说明]'), intentOrdered)
+  intentOrdered.indexOf('> [!问题]') < intentOrdered.indexOf('> [!说明]'), intentOrdered)
 const unknownIntentGuide = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'because', fields: { answer: '一句话答案' } })])],
 }, SOURCE)
@@ -300,9 +312,8 @@ ok('a pruned intent card keeps the tag before the pruning mark',
   projectNoteMarkdown({
     cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'why', fields: { answer: '一句话答案' } })], { hidden: true })],
   }, SOURCE, 'full').includes('> [!说明] 定义 2.2 · 第 6 页 · 为什么 · 已剪枝\n'))
-ok('an exercise block renders its text', full.includes('> 习题结果'))
-ok('a card with two blocks renders both in stored order',
-  full.includes('> [!定理]') && full.includes('> [!推导]-'))
+ok('a card whose second block was retired renders only the first',
+  full.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页') && !full.includes('> [!推导]-'))
 
 const definitionGuide = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [block('guide-card', { fields: { condition: '定义条件' } })])],
@@ -537,13 +548,14 @@ ok('the cut never leaves a formula open',
   { length: [...mathCutLine].length, tail: mathCutLine.slice(-8) })
 
 ok('the entry keeps the fixed element order',
-  inStructure('> **条件**：条件一') < inStructure('> 推导过程')
-  && inStructure('> 推导过程') < inStructure('卡住的地方')
+  inStructure('> **条件**：条件一') < inStructure('卡住的地方')
   && inStructure('卡住的地方') < inStructure('一句话答案')
-  && inStructure('一句话答案') < inStructure('习题结果'), structure)
-ok('the proof walkthrough is the only folded block',
-  structure.includes('> [!推导]- 定理 1.1 短句 · 第 1 页')
-  && !structure.includes('> [!说明]-') && !structure.includes('> [!解]-') && !structure.includes('> [!问题]-'))
+  && inStructure('一句话答案') < inStructure('> [!锚] 定理 1.2'), structure)
+// 2026-12-14: the derivation was the one folded callout; it is retired, so nothing
+// on the page opens as a `<details>` any more.
+ok('nothing is folded any more: the derivation callout is retired',
+  !structure.includes('> [!推导]') && !structure.includes('推导过程')
+  && !/^> \[![^\]]+\]-/mu.test(structure), structure)
 
 const anchorLine = structure.split('\n')
 ok('a content-less address keeps only an invisible anchor',
@@ -605,11 +617,12 @@ same('descriptors follow the render order',
 
 const theoremCallout = documentFull.callouts.findIndex(item => item.address === 'thm-thm-2.1')
 const theoremBlocks = NOTEBOOK.cards.find(item => item.address === 'thm-thm-2.1').blocks
-same('a multi-block card anchors only its first callout',
-  documentFull.callouts.slice(theoremCallout, theoremCallout + 2),
+// 2026-12-14: this card's second block was a derivation, retired, so the card now
+// contributes exactly one descriptor — the skeleton row it owns.
+same('a card whose second block was retired contributes one descriptor',
+  documentFull.callouts.slice(theoremCallout, theoremCallout + 1),
   [
     { address: 'thm-thm-2.1', anchorId: true, block: theoremBlocks[0].id, hidden: false, link: '' },
-    { address: 'thm-thm-2.1', anchorId: false, block: theoremBlocks[1].id, hidden: false, link: '' },
   ])
 
 // One theorem in one section: the entry renders its skeleton row, the empty
@@ -686,7 +699,6 @@ same('the main-line index lists the written sections and their 条目 in documen
   { level: 1, label: '§2 极限', anchor: '2-极限' },
   { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
   { level: 2, label: '定义 2.2', anchor: 'addr-thm-def-2.2' },
-  { level: 2, label: '习题 3.1 习题一', anchor: 'addr-thm-exr-3.1' },
 ])
 ok('a section with no note content is not an index entry, though its heading still renders',
   documentFull.markdown.includes('## §3 连续') && !tocFull.some(entry => entry.anchor === '3-连续'))
@@ -694,8 +706,11 @@ ok('a section with no note content is not an index entry, though its heading sti
 // types it carries: the row itself is the main-line item.
 ok('a Q&A-only definition card is listed with its skeleton row',
   tocFull.some(entry => entry.anchor === 'addr-thm-def-2.2'))
-ok('an exercise-block-only exercise card is listed with its skeleton row',
-  tocFull.some(entry => entry.anchor === 'addr-thm-exr-3.1'))
+// 2026-12-14: 习题 are listed by their 「习题一」 product row, never by an entry of
+// their own — a stored exercise card is retired and leaves no row and no index.
+ok('an exercise card is not listed and leaves no row',
+  !tocFull.some(entry => entry.anchor === 'addr-thm-exr-3.1')
+  && !full.includes('> [!习题] 习题 3.1'), tocFull)
 ok('figure and table cards are not 条目',
   !tocFull.some(entry => entry.anchor === 'addr-fig-p2-1' || entry.anchor === 'addr-tbl-p6-1'))
 ok('proof and step cards are not 条目',
@@ -763,13 +778,12 @@ same('a sectionless projection has no TOC',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-card', { fields: { condition: '无节条件' } })])],
   }, { ...SOURCE, sections: [] }, 'full').toc, [])
-same('a derivation-only theorem card keeps its skeleton entry',
+// 2026-12-14: a card that only held a derivation is retired content, so the entry
+// is as unwritten as one with no card at all — no row, no index entry.
+same('a derivation-only theorem card leaves no entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-derivation', { text: '只有推导' })])],
-  }, SOURCE, 'full').toc, [
-    { level: 1, label: '§2 极限', anchor: '2-极限' },
-    { level: 2, label: '定理 2.1 基本定理', anchor: 'addr-thm-thm-2.1' },
-  ])
+  }, SOURCE, 'full').toc, [])
 same('a gap-only theorem card keeps its skeleton entry',
   projectNoteDocument({
     cards: [card('thm-thm-2.1', 'theorem', [block('guide-gap', { text: '只有缺口' })])],
@@ -1253,36 +1267,25 @@ same('a fully pruned polished notebook has no TOC',
     && !prunePolished.toc.some(entry => entry.anchor === 'addr-thm-thm-1.2'))
   ok('the dropped address still owns its invisible anchor',
     prunePolished.markdown.includes('> [!锚] 定理 1.2 只有答疑 · 第 2 页'), prunePolished.markdown)
-  ok('a visible address is unaffected by its neighbour being dropped',
-    prunePolished.markdown.includes('> [!解] 习题 1.3'))
-
-  // Polished, case 3: a visible block is untouched, hidden ones are absent.
-  ok('a plain exercise block keeps its old card and no link',
-    prunePolished.markdown.includes('> [!解] 习题 1.3 练习一 · 第 3 页\n> 普通习题正文'), prunePolished.markdown)
+  // Polished, case 3: a stored exercise card prints nothing at all any more —
+  // 习题 live on their 「习题一」 product page (2026-12-14).
+  ok('a visible exercise card renders nothing (retired)',
+    !prunePolished.markdown.includes('> [!解]') && !prunePolished.markdown.includes('普通习题正文'),
+    prunePolished.markdown)
   ok('the polished projection never marks a block hidden',
     prunePolished.callouts.every(item => item.hidden === false)
     && !prunePolished.markdown.includes('已剪枝'))
 
-  // A linked exercise block names itself and carries the stem the page opens.
-  ok('a linked exercise block prints its own title instead of the entry label',
-    prunePolished.markdown.includes('> [!解] 习题 1.3 的超链\n> 习题正文'), prunePolished.markdown)
-  const linkCard = prunePolished.callouts.find(item => item.link !== '')
-  same('its descriptor carries the artifact stem and its block',
-    [linkCard?.address, linkCard?.block, linkCard?.link], ['thm-exr-1.3', exerciseLink.id, '习题 1.3 · 解答'])
-  ok('an exercise block without a link keeps the entry headline and no stem',
-    pruneFull.callouts.some(item => item.block === exercisePlain.id && item.link === ''))
-  ok('an unusable stem renders as a plain exercise block',
-    projectNoteDocument({
+  // A linked exercise card is retired with the type: neither the linked nor the
+  // plain form prints, and no descriptor carries the old stem.
+  ok('neither a linked nor a plain exercise card prints, and no stem survives',
+    !pruneFull.markdown.includes('> [!解]') && !pruneFull.markdown.includes('习题正文')
+    && pruneFull.callouts.every(item => item.link === ''), pruneFull.markdown)
+  ok('an exercise card contributes no row at all',
+    !projectNoteDocument({
       format: 1,
-      cards: [card('thm-exr-1.3', 'exercise', [
-        block('exercise', { text: '坏链正文', link: '../../逃逸' }),
-      ])],
-    }, PRUNE_SOURCE, 'polished').callouts[0].link === '')
-  ok('a block whose stored id is not page-shaped reports no block',
-    projectNoteDocument({
-      format: 1,
-      cards: [card('thm-exr-1.3', 'exercise', [{ id: 'blk-中文', type: 'exercise', text: '中文 id' }])],
-    }, PRUNE_SOURCE, 'polished').callouts[0].block === '')
+      cards: [card('thm-exr-1.3', 'exercise', [block('exercise', { text: '只有习题卡' })])],
+    }, PRUNE_SOURCE, 'full').markdown.includes('习题 1.3'), 'retired cards leave no row')
   ok('block pruning never leaks a clock or a file into the page',
     !pruneFull.markdown.includes(String(at)) && !pruneFull.markdown.includes('prune')
     && pruneFull.markdown === projectNoteDocument(pruneNotebook, PRUNE_SOURCE, 'full').markdown)
@@ -1346,10 +1349,13 @@ same('a fully pruned polished notebook has no TOC',
   const grouped = projectNoteDocument(groupNotebook, GROUP_SOURCE, { view: 'full', exercises })
   const ungrouped = projectNoteDocument(groupNotebook, GROUP_SOURCE, { view: 'full' })
 
-  // Only an addressed problem with a card renders an entry; the point here is
-  // that every such problem keeps its own row without the option.
-  same('without the exercises option every written problem still renders its own entry',
-    ungrouped.markdown.split('> [!习题]').length - 1, 3)
+  // 2026-12-14: exercise cards are retired, so a problem's own card prints
+  // nothing; the reader's Q&A card at that address still prints.
+  ok('without the exercises option a retired exercise card prints nothing',
+    !ungrouped.markdown.includes('> [!解]')
+    && !ungrouped.markdown.includes('被覆盖题正文')
+    && !ungrouped.markdown.includes('未覆盖习题正文')
+    && ungrouped.markdown.includes('读者疑问'), ungrouped.markdown)
   ok('an empty exercises list is exactly the old projection',
     projectNoteDocument(groupNotebook, GROUP_SOURCE, { view: 'full', exercises: [] }).markdown === ungrouped.markdown)
 
@@ -1360,16 +1366,17 @@ same('a fully pruned polished notebook has no TOC',
   ok('no covered problem prints its own entry or its exercise body',
     !grouped.markdown.includes('> [!解] 习题 1')
     && !grouped.markdown.includes('被覆盖题正文'), grouped.markdown)
-  ok('an uncovered exercise keeps the old per-problem rendering',
-    grouped.markdown.includes('> [!习题] 习题 9 没做的题 · 第 9 页')
-    && grouped.markdown.includes('> 未覆盖习题正文'), grouped.markdown)
+  ok('an uncovered exercise keeps no per-problem row, only its invisible anchor',
+    !grouped.markdown.includes('> [!解]')
+    && !grouped.markdown.includes('未覆盖习题正文')
+    && grouped.markdown.includes('> [!锚] 习题 9 没做的题 · 第 9 页'), grouped.markdown)
   // A card the reader wrote at a covered address is not the exercise entry: its
   // Q&A blocks still render, under that problem's own label.
   ok('a Q&A card at a covered address still renders',
     grouped.markdown.includes('读者疑问') && grouped.markdown.includes('读者回答'), grouped.markdown)
   same('the covered addresses are not laid out as their own entries',
     grouped.toc.filter(entry => entry.level === 2).map(entry => entry.label),
-    ['定理 1.1 基本定理', '习题四', '习题 9 没做的题'])
+    ['定理 1.1 基本定理', '习题四'])
   const groupToc = grouped.toc.find(entry => entry.link !== undefined)
   same('the group is one index entry with the product to open',
     [groupToc?.level, groupToc?.label, groupToc?.link, groupToc?.address],
@@ -1401,12 +1408,13 @@ same('a fully pruned polished notebook has no TOC',
     ])],
   }
   const linkOnlyProjection = projectNoteDocument(linkOnly, GROUP_SOURCE, { view: 'full' })
-  ok('a link-only exercise block is content, not the empty state',
-    projectNoteMarkdown(linkOnly, GROUP_SOURCE) !== EMPTY_NOTE_MARKDOWN, projectNoteMarkdown(linkOnly, GROUP_SOURCE))
-  ok('that block renders as the link card the page opens',
-    linkOnlyProjection.markdown.includes('> [!解] 习题 3 的超链')
-    && linkOnlyProjection.callouts.some(item => item.link === GROUP_STEM && item.block === 'blk-link-only'),
-    linkOnlyProjection.markdown)
+  // 2026-12-14: a stored 「加载习题」 link card is retired with the type; the group
+  // row is the only way into a product now, so a notebook holding nothing else is
+  // the empty state.
+  ok('a link-only exercise card is retired and leaves the empty state',
+    !projectNoteMarkdown(linkOnly, GROUP_SOURCE).includes('> [!')
+    && !linkOnlyProjection.markdown.includes('> [!解]')
+    && linkOnlyProjection.callouts.every(item => item.link === ''), linkOnlyProjection.markdown)
 }
 
 /* ------------------------------------------- the always-complete skeleton -- */

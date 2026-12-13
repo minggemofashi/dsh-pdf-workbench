@@ -22,7 +22,7 @@ import { BLANKS_FORMAT, MAX_IMAGE_CHARS, blanksFile, createBlank, readBlanks } f
 import { CONCEPTS_FORMAT, conceptsFile, markConcepts, readConcepts } from '../src/host/stores/concepts.js'
 import { journalDir, journalFile, listJournalDays, readJournal, writeJournal } from '../src/host/stores/journal.js'
 import { LinksStore } from '../src/host/stores/links.js'
-import { NOTEBOOK_FORMAT, emptyNotebook, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
+import { NOTEBOOK_FORMAT, emptyNotebook, notebookFile, readNotebook, stripRetiredBlocks, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
 import { PendingStore } from '../src/host/stores/pending.js'
 import { ShelfGroups } from '../src/host/stores/shelves.js'
 import { defaultState, readState, sanitizeState, writeState } from '../src/host/stores/state.js'
@@ -494,6 +494,78 @@ same('the card short name and quoted text read back',
     (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].text],
   ['素域', '设 $F$ 是一个域。'])
 await noTempFiles(join(notebookLibrary, '.pdfdesk', 'notebook', '数学分析'), 'notebook.json')
+
+/* --------------------------- retiring 推导/习题 blocks (2026-12-14) -- */
+{
+  // The one-off cleanup: a stored derivation and a stored exercise card go, a
+  // card left with nothing goes with them, the prune records that pointed at
+  // either go too, and everything else stays byte-identical.
+  const before = {
+    format: 1,
+    version: 1,
+    book: '数学分析',
+    code: 'c02',
+    updatedAt: 1_700_000_003_000,
+    cards: [
+      {
+        id: 'card-thm-thm-1.1',
+        address: 'thm-thm-1.1',
+        kind: 'theorem',
+        blocks: [
+          { id: 'blk-1', type: 'guide-card', fields: { condition: '条件' } },
+          { id: 'blk-2', type: 'guide-derivation', text: '按例子的证明' },
+        ],
+        hidden: false,
+        deletedAt: null,
+      },
+      {
+        id: 'card-thm-exr-1.1',
+        address: 'thm-exr-1.1',
+        kind: 'exercise',
+        blocks: [{ id: 'blk-3', type: 'guide-card', fields: { condition: '习题卡' } }],
+        hidden: false,
+        deletedAt: null,
+      },
+      {
+        id: 'card-thm-thm-2.2',
+        address: 'thm-thm-2.2',
+        kind: 'theorem',
+        blocks: [{ id: 'blk-4', type: 'guide-derivation', text: '只有推导' }],
+        hidden: false,
+        deletedAt: null,
+      },
+      {
+        id: 'card-thm-def-3.3',
+        address: 'thm-def-3.3',
+        kind: 'definition',
+        blocks: [{ id: 'blk-5', type: 'qa', fields: { answer: '读者的话' } }],
+        hidden: false,
+        deletedAt: null,
+      },
+    ],
+    prune: [
+      { cardId: 'card-thm-thm-1.1', blockId: 'blk-2', at: 1, action: 'hide' },
+      { cardId: 'card-thm-def-3.3', blockId: 'blk-5', at: 2, action: 'hide' },
+      { cardId: 'card-thm-thm-2.2', blockId: 'blk-4', at: 3, action: 'hide' },
+    ],
+  }
+  const cleaned = stripRetiredBlocks(before, {
+    dropAddress: card => String(card.address).startsWith('thm-exr-'),
+  })
+  same('the cleanup drops the retired blocks and the exercise card',
+    [cleaned.blocks, cleaned.cards], [2, 2])
+  same('the cleaned notebook keeps one card per surviving address',
+    cleaned.notebook.cards.map(card => card.address), ['thm-thm-1.1', 'thm-def-3.3'])
+  same('the surviving card keeps only its live block',
+    cleaned.notebook.cards[0].blocks.map(block => block.type), ['guide-card'])
+  same('a prune record for a removed block or card goes with it',
+    cleaned.notebook.prune.map(record => record.cardId), ['card-thm-def-3.3'])
+  same('the reader\'s own qa card is untouched',
+    cleaned.notebook.cards[1].blocks[0].fields.answer, '读者的话')
+  same('the cleanup is idempotent',
+    stripRetiredBlocks(cleaned.notebook).blocks, 0)
+}
+
 await writeFile(notebookPath, '{"format":1,"cards":', 'utf8')
 same('a damaged notebook reads as empty', (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards, [])
 await writeFile(notebookPath, JSON.stringify({ format: 2, cards: [{ address: 'thm-thm-1', kind: 'theorem' }] }), 'utf8')

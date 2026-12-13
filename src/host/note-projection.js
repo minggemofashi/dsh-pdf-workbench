@@ -221,6 +221,17 @@ const ADDRESS_ANCHOR_PREFIX = 'addr-'
 const ANCHOR_KIND = '锚'
 
 /**
+ * The block types the note page no longer prints (2026-12-14).
+ *
+ * 推导 (`guide-derivation`) and 习题 (`exercise`) were retired: a derivation
+ * under every theorem and an exercise card under every exercise address made the
+ * page unreadable, and 习题 belong on their 「习题一」 product page. Stored blocks
+ * of these types are left alone (no migration on a read path) but render nothing,
+ * so an older notebook looks exactly like a freshly generated one.
+ */
+const RETIRED_TYPES = new Set(['guide-derivation', 'exercise'])
+
+/**
  * The fixed order of one entry's blocks, after its skeleton row.
  *
  * The reader meets the 按例子的证明 (`guide-derivation`, folded — the one proof
@@ -247,7 +258,7 @@ const FOLDED_TYPES = new Set(['guide-derivation'])
  * still keeps its skeleton row in the 精品 view — the row is the place the
  * index links to, and the statement excerpt is book text, not note text.
  */
-const GUIDE_TYPES = new Set(['guide-card', 'guide-derivation', 'guide-gap'])
+const GUIDE_TYPES = new Set(['guide-card', 'guide-gap'])
 
 /**
  * The block ids a page may carry: the same `blk-…` shape the notebook route
@@ -831,6 +842,19 @@ function isTocReference(entry) {
 }
 
 /**
+ * Whether one entry is a 习题 problem (an exercise address).
+ *
+ * 2026-12-14: 习题 are printed by their 「习题一」 product row and by nothing else,
+ * so an exercise address gets no 待写 row of its own and no row for a stored card
+ * left over from the generation that used to write them.
+ * @param {object | null} entry - a `buildNoteIndex` entry.
+ * @returns {boolean} true for an exercise address.
+ */
+function isExerciseEntry(entry) {
+  return entry !== null && typeof entry === 'object' && textOf(entry.kind) === 'exercise'
+}
+
+/**
  * Turn the in-render-order candidates into the final TOC entries.
  *
  * `sections` candidates get the heading slug the renderer will assign:
@@ -1320,6 +1344,9 @@ function linkCardContext(block, context) {
  * @returns {string} the callout Markdown, or '' when the block is empty.
  */
 function renderCallout(block, context) {
+  // Retired block types print nothing (2026-12-14): a stored derivation or
+  // exercise card disappears from the page without touching the notebook.
+  if (RETIRED_TYPES.has(textOf(block.type))) return ''
   const body = blockLines(block)
   const link = blockLinkOf(block)
   // A block whose whole content is the product it opens (the client's
@@ -1464,10 +1491,25 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   const row = []
   let guide = false
   let shows = false
-  for (const card of cards) {
+  // A card whose blocks are all retired (a stored 推导 or 习题 card) is no card at
+  // all: it prints no row of its own (2026-12-14).
+  const stored = Array.isArray(cards) ? cards : []
+  const live = stored.filter(card => (Array.isArray(card.blocks) ? card.blocks : [])
+    .some(block => !RETIRED_TYPES.has(blockTypeOf(block))))
+  // A card that only held a retired block is no card; an entry with *no* card is a
+  // different case (its proof may carry the reader's content), so only the first
+  // returns here.
+  if (stored.length > 0 && live.length === 0) {
+    if (!skeleton || isExerciseEntry(entry)) return []
+    return skeletonRowCallouts(address, entry, output)
+  }
+  for (const card of live.length > 0 ? live : stored) {
     const hiddenIds = hidden(card)
     for (const block of orderedBlocks(card)) {
       const type = blockTypeOf(block)
+      // A retired block is not content: it renders nothing and must not make the
+      // entry claim it has a note (2026-12-14).
+      if (RETIRED_TYPES.has(type)) continue
       const id = blockIdOf(block)
       const isHidden = id !== '' && hiddenIds.has(id)
       if (GUIDE_TYPES.has(type)) guide = true
@@ -1515,7 +1557,7 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   // note content. In the 精品 view a fully hidden 答疑/习题 card is no content —
   // the row goes too and the address keeps only its invisible anchor. A hidden
   // 导读 block is different: the row stays and prints its title and excerpt only.
-  if (view === 'polished' && cards.length > 0 && !shows && !guide) {
+  if (view === 'polished' && live.length > 0 && !shows && !guide) {
     return skeleton ? skeletonRowCallouts(address, entry, output) : []
   }
   const rowBlock = row.length === 1 ? row[0] : null
