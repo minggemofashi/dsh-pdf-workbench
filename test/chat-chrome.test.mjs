@@ -329,7 +329,10 @@ ok('the header band owns the 93px line above the message region',
   /const CHAT_BAND_STYLE = \{[\s\S]{0,500}boxSizing: 'border-box'[\s\S]{0,200}minHeight: '93px'[\s\S]{0,160}marginBottom: '-8px'/u.test(paneText)
   && /padding: '0 12px 8px'/u.test(paneText)
   && /const chatBand = h\('div', \{ className: 'md-chat-band', style: CHAT_BAND_STYLE \}, head, sessionSwitcher\)/u.test(paneText)
-  && /chatBand,\n\s+shownOpenError/u.test(paneText))
+  // T-20261213-19 put the queued-act reason line between the band and the
+  // error lines, so the pin is the order inside the pane's own JSX (band, then
+  // the optional status/error rows), not the adjacency it used to be.
+  && /h\('div', \{ className: 'md-chat-pane'[\s\S]{0,600}chatBand,[\s\S]{0,600}shownOpenError === ''/u.test(paneText))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

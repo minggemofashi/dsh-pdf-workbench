@@ -8,6 +8,7 @@ import { ReaderView } from '../../features/reader/reader.js'
 import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
+import { queueChatAct } from '../../features/chat/act-queue.js'
 import { NoteViewStage } from '../../features/notes/view.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
 import { bridgeFrameOfSource, readActMessage } from '../../features/workspace/address-bridge.js'
@@ -113,6 +114,10 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
       readerNow.current = reader
       const chapterNow = useRef(chapter)
       chapterNow.current = chapter
+      // The click's hand-off to the chat (B7): the act is parked in the chat
+      // queue and this chapter's chat is opened or lit here. The handler below
+      // is registered once, so the live entry is read through this ref.
+      const revealChatNow = useRef(null)
       const addressStillHere = (clickedBook, clickedCode) => readerNow.current !== null
         && readerNow.current !== undefined
         && readerNow.current.bookId === clickedBook
@@ -251,17 +256,27 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
       }, [book, openAtPage, showNotice])
 
       /**
-       * Broadcast one page action to the app (N6b-3 follow-up, 给简单题).
+       * Hand one page action to the app (N6b-3 follow-up, 给简单题).
        *
        * A note/exercise page sends an act to its parent; the panes gate and
        * tag it with their chapter, and this is the one place the page layer
-       * hands it on. The chat pane listens for the same event, so no component
-       * has to reach into another. `detail` carries `{ action, address, text,
-       * kind, bookId, code }`; nothing reads it back here.
+       * hands it on. `payload` carries `{ action, address, text, kind, bookId,
+       * code }`.
+       *
+       * boss 2026-12-13 (B7): the announcement alone was not enough. The chat
+       * pane only hears it while its own tab is the lit one of its half, so a
+       * chapter with no chat opened — or with another tab lit — swallowed the
+       * click without a word. The act is therefore parked in the chat queue
+       * first (it survives until a pane can send it), then this chapter's chat
+       * is opened or lit, and only then the old signal goes out to wake a pane
+       * that is already mounted. No component reaches into another.
        * @param {object} payload - the act and the chapter its frame belongs to.
        * @returns {void}
        */
       const dispatchHtmlAction = useCallback(payload => {
+        if (payload === null || typeof payload !== 'object') return
+        queueChatAct(payload)
+        if (typeof revealChatNow.current === 'function') revealChatNow.current()
         if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
         if (typeof CustomEvent !== 'function') return
         window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: payload }))
@@ -339,6 +354,40 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
         const tab = layoutTabOfDocument({ name: reader.name, variant: reader.variant })
         for (const action of chatOpenActions(chapter, key, tab)) dispatchWorkspace(action)
       }
+
+      /**
+       * Make this chapter's chat the visible half (B7, 2026-12-13).
+       *
+       * The queued 给简单题 act needs a chat pane to land in, and that pane only
+       * mounts while its tab is the lit tab of its half. So: a chapter that
+       * already holds a chat tab lights that tab and its half (the split is the
+       * layout that draws it, so the single column has to enter it too), and a
+       * chapter without one goes through the existing `开始聊天` opening —
+       * document in one half, chat in the other, focus on the chat. The live
+       * chapter and document are the ones this render holds: the entry is
+       * re-made and re-assigned on every render, and only the once-registered
+       * listener reads it through the ref.
+       * @returns {void}
+       */
+      const revealChat = () => {
+        if (reader === null) return
+        const key = layoutKey(reader.bookId, reader.code)
+        if (key === '') return
+        const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+        for (let pane = 0; pane < panes.length; pane += 1) {
+          const slot = panes[pane]
+          if (slot === null || typeof slot !== 'object' || !Array.isArray(slot.tabs)) continue
+          const found = slot.tabs.findIndex(tab => tab !== null && typeof tab === 'object' && tab.kind === 'chat')
+          if (found < 0) continue
+          // `activateTab` lights the tab and its half in one step; the layout
+          // action is free when the chapter is already split.
+          dispatchWorkspace({ type: 'activateTab', chapter: key, pane, index: found })
+          dispatchWorkspace({ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT })
+          return
+        }
+        openChat()
+      }
+      revealChatNow.current = revealChat
 
       /**
        * The notebook entry (B1, 2026-12-11): the chapter's saved notes page is

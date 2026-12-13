@@ -37,6 +37,7 @@ import { format, useT } from '../../shared/locale.js'
 import { KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { createPortal } from 'react-dom'
+import { dropChatAct, peekChatAct, takeChatAct } from './act-queue.js'
 import { chatContextQuery, useChatContext } from './context.js'
 import { isEmptyDrafts, readDrafts, writeDrafts } from './draft-store.js'
 import { appendQuestionText, questionInboxTarget } from './questions-inbox.js'
@@ -1859,6 +1860,12 @@ import {
       const running = face !== null && face !== undefined && face.running === true
       const [openError, setOpenError] = useState('')
       const [sendError, setSendError] = useState('')
+      // B7 (boss 2026-12-13): the one visible reason a queued act cannot be
+      // delivered. The prefix gate explains itself on screen (the 建立前缀与 OCR
+      // card owns that sentence), but an unchosen workspace holds this chapter's
+      // automatic create back with nothing to look at — so that case repeats the
+      // page's own sentence instead of ending as a dead click.
+      const [actNotice, setActNotice] = useState('')
       const [sending, setSending] = useState(false)
       // boss 2026-12-12 22:1x: the 答疑 exercise gate. `guardText` is the draft
       // the classifier called an exercise; the bubble under the messages is
@@ -1922,6 +1929,11 @@ import {
       // above), then one controlled send uses it and clears it. A fresh click
       // replaces an older waiting request: one act is one turn.
       const pendingExerciseRequest = useRef(null)
+      // B7: the act this mount has already handed to that entry, with the
+      // chapter it belongs to. The queue outlives the mount, so the pane must
+      // know which act it armed — and spend exactly that one, never a newer
+      // click that arrived while the turn was in flight.
+      const armedAct = useRef(null)
       // The one injected request this mount hides: `text` is the exact prompt
       // the runtime will report as a `user/message`, `droppedKey` the message
       // it already removed, so later paints keep hiding that same row. Only
@@ -2273,7 +2285,14 @@ import {
       // A 给简单题 request belongs to the 习题 slot of one chapter too: another
       // slot spends it (the click can land while the user is reading 答疑).
       useEffect(() => {
-        if (activeSlot !== chatSlotOf('exercise')) pendingExerciseRequest.current = null
+        if (activeSlot === chatSlotOf('exercise')) return
+        pendingExerciseRequest.current = null
+        // B7: the queue entry behind that request is spent with it. Moving the
+        // pane off 习题 is the user dropping the click; the act must not fire
+        // later into whatever slot is back when the gate finally opens.
+        const waiting = armedAct.current
+        armedAct.current = null
+        if (waiting !== null) dropChatAct(waiting.bookId, waiting.code, waiting.id)
       }, [activeSlot])
       // Which callback this one click would use decides whether the button may
       // be enabled at all: a status retry only re-reads the GET (it needs no
@@ -2534,6 +2553,10 @@ import {
             key: chatKey,
             address: typeof opts.address === 'string' ? opts.address : '',
             text,
+            // B7: the queued act this request came from. The send spends
+            // exactly that click when it settles, never a newer one that
+            // arrived while the turn was in flight.
+            act: opts.act !== null && typeof opts.act === 'object' ? opts.act : null,
           }
           setHtmlActionRevision(value => value + 1)
         }
@@ -2547,13 +2570,16 @@ import {
       // the pending text waits in its draft until then.
       const moveGuardToExercise = () => beginExerciseTurn(guardText, { guard: true })
 
-      // N6b-3 follow-up: 给简单题 from a note/exercise page. The page layer
-      // broadcasts one window event; only an act from the chapter this
-      // conversation is on is taken, because an address is chapter-local and a
-      // cross-chapter one would write into the wrong notebook (warn, no UI).
-      // The click only switches the slot and queues the text: the automatic
-      // create and the prefix gate keep their own rules, and the queue effect
-      // after `sendDraft` fires the one send.
+      // N6b-3 follow-up: 给简单题 from a note/exercise page. Only an act from the
+      // chapter this conversation is on is taken, because an address is
+      // chapter-local and a cross-chapter one would write into the wrong
+      // notebook (warn, no UI).
+      //
+      // B7 (boss 2026-12-13): the page layer parks the act in this chapter's
+      // queue *before* it announces it, so the announcement is only a wake-up
+      // call for a pane that is already mounted — the act is spent when it is
+      // actually sent, never here, and a pane that mounts after the click reads
+      // the same queue in the effect below.
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         const onHtmlAction = event => {
@@ -2566,13 +2592,62 @@ import {
             }
             return
           }
-          const text = simpleExerciseRequest(detail)
-          if (text === '') return
-          beginExerciseTurn(text, { address: addressIdOf(detail.address) })
+          if (peekChatAct(chatChapter.bookId, chatChapter.code) === null) return
+          setHtmlActionRevision(value => value + 1)
         }
         window.addEventListener(HTML_ACTION_EVENT, onHtmlAction)
         return () => window.removeEventListener(HTML_ACTION_EVENT, onHtmlAction)
       }, [chatChapter.bookId, chatChapter.code])
+
+      // B7: the queue is read here, not in the announcement above, so an act
+      // parked before this pane existed is still delivered — after a chat is
+      // opened for it, after the tab it belongs to is lit again, or after a
+      // remount. It waits in the queue while the pane cannot send: the 习题
+      // slot moves first (the click's only slot write), then the chapter's
+      // prefix gate and that slot's own conversation decide when the request
+      // becomes sendable, and every one of those states re-runs this effect.
+      // Nothing here waits on a timer, and nothing is dropped for being early.
+      useEffect(() => {
+        const act = peekChatAct(chatChapter.bookId, chatChapter.code)
+        if (act === null) {
+          armedAct.current = null
+          setActNotice('')
+          return
+        }
+        // The workspace gate (C2b) holds this chapter's automatic create back.
+        // The prefix card and the empty-slot bubble already say what is missing;
+        // only a chosen workspace stands between 习题 and its first session, so
+        // that one case repeats the page's existing sentence.
+        const needsWorkspace = workspaceReady !== true && prefixAction === 'session'
+        setActNotice(needsWorkspace ? format('workspaceRequired') : '')
+        if (armedAct.current !== null && armedAct.current.id === act.id) return
+        const text = simpleExerciseRequest(act)
+        if (text === '') {
+          // An act that can never become a request is spent instead of parked
+          // forever: the bridge already refuses these, so this is a guard.
+          takeChatAct(act.bookId, act.code)
+          return
+        }
+        armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
+        beginExerciseTurn(text, { address: addressIdOf(act.address), act: armedAct.current })
+      }, [chatChapter.bookId, chatChapter.code, htmlActionRevision, workspaceReady, prefixAction])
+
+      /**
+       * Spend the queued act the controlled send just came from.
+       *
+       * Called when the turn settles, whichever way it settled: a delivered act
+       * is one turn, and a refused one must not fire again on the next mount.
+       * The drop names the act's id, so a newer click that arrived while this
+       * one was in flight stays parked for its own turn.
+       * @param {{ id: number, bookId: string, code: string } | null} act - the act the request carried.
+       * @returns {void}
+       */
+      const spendAct = act => {
+        if (act === null || typeof act !== 'object') return
+        const armed = armedAct.current
+        if (armed !== null && armed.id === act.id) armedAct.current = null
+        dropChatAct(act.bookId, act.code, act.id)
+      }
 
       useEffect(() => {
         setView(emptyChatView())
@@ -2815,6 +2890,8 @@ import {
           baselineKey,
         }
         void sendDraft({ bypass: true, text: pending.text }).then(ok => {
+          // B7: this turn's queued act is spent whichever way it settled.
+          spendAct(pending.act)
           if (ok === true) return
           if (hiddenRequest.current === hidden) hiddenRequest.current = null
           if (autoCard.current !== null && autoCard.current.baselineKey === baselineKey
@@ -3374,6 +3451,9 @@ import {
 
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
         chatBand,
+        // B7: why a queued 给简单题 act has not been answered yet, when nothing
+        // else on screen says it (an unchosen workspace).
+        actNotice === '' ? null : h('div', { style: MUTED_STYLE, role: 'status', 'data-act-notice': 'true' }, actNotice),
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
         shownSendError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatSendFailed', { message: shownSendError })),
         agentError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, agentError),

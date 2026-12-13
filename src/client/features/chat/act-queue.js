@@ -1,0 +1,178 @@
+/**
+ * The waiting room between a page's 给简单题 act and the chapter's chat pane.
+ *
+ * A note/exercise page's button reaches the page layer as one `pdfdesk:act`
+ * message and leaves it as one `pdfdesk:html-action` event (`app/panes/
+ * reader.js`). That event is only heard while the chat pane of that chapter is
+ * **mounted**, and the pane is mounted only while its chat tab is the lit tab of
+ * its half: a chapter with no chat open — or with the chat opened but another
+ * tab lit — has no listener at all, and the click used to look dead.
+ *
+ * So the page layer parks the act here first and only then announces it. The
+ * chat pane reads this queue when it mounts and whenever the page repeats the
+ * click, and it spends the act when it is actually sent: the queue is what
+ * survives the gap between the click and a pane that can take it, and it is the
+ * reason a second click on the same button cannot become a second turn while
+ * the first one is still waiting.
+ *
+ * One entry per chapter (`book|code`, compared case-insensitively because the
+ * catalog writes chapter codes both ways). A newer act for the same chapter
+ * replaces the older one — one act is one turn — unless it is the *same* act,
+ * in which case the waiting entry is kept as it is.
+ *
+ * These helpers are the pure half (React-free, no `window`), pinned by
+ * `test/chat-act-queue.test.mjs`; the reader parks acts and the chat pane
+ * spends them.
+ * @module dsh-pdf-workbench/client/features/chat/act-queue
+ */
+
+    /**
+     * The parked act of each chapter, by {@link chatActKey}.
+     * @type {Map<string, { id: number, action: string, address: string, text: string, bookId: string, code: string }>}
+     */
+    const chatActs = new Map()
+
+    /** The id of the last parked act; one act is one turn, so ids never repeat. */
+    let chatActSequence = 0
+
+    /** A trimmed string, or '' for anything else. */
+    function textOf(value) {
+      return typeof value === 'string' ? value.trim() : ''
+    }
+
+    /**
+     * The queue key of one chapter: `<bookId>|<code>`, both lowercased.
+     *
+     * The Host's catalog writes a code as `c04` in one record and `C04` in
+     * another, so the key is case-folded the way the 疑问 inbox folds its
+     * chapter ids; an empty half yields '' and never names a chapter.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @returns {string} the key, or '' when either half is missing.
+     */
+    function chatActKey(bookId, code) {
+      const book = textOf(bookId).toLowerCase()
+      const chapter = textOf(code).toLowerCase()
+      if (book === '' || chapter === '') return ''
+      return `${book}|${chapter}`
+    }
+
+    /**
+     * What makes two clicks the same act: the action, the address and the text.
+     * A different address or another stem is another request.
+     * @param {{ action?: unknown, address?: unknown, text?: unknown }} act - the act.
+     * @returns {string} the signature.
+     */
+    function chatActSignature(act) {
+      return `${textOf(act.action)}\n${textOf(act.address)}\n${textOf(act.text)}`
+    }
+
+    /**
+     * Park one act for its chapter, replacing whatever was waiting there.
+     *
+     * The chapter comes from the frame that sent the act (the page layer tags
+     * it), never from the address: an address is chapter-local. An act without
+     * a chapter or without an action cannot be routed and is refused here
+     * instead of being parked under a key nobody reads.
+     *
+     * The same act is parked once: a second click while the first one waits
+     * returns the waiting entry unchanged, so one click cannot turn into two
+     * turns when the pane finally sends it.
+     * @param {{ action?: unknown, address?: unknown, text?: unknown, bookId?: unknown, code?: unknown }} payload - the act and its chapter.
+     * @returns {{ id: number, action: string, address: string, text: string, bookId: string, code: string } | null} the parked act, or null when it cannot be routed.
+     */
+    function queueChatAct(payload) {
+      if (payload === null || typeof payload !== 'object') return null
+      const action = textOf(payload.action)
+      const bookId = textOf(payload.bookId)
+      const code = textOf(payload.code)
+      const key = chatActKey(bookId, code)
+      if (key === '' || action === '') return null
+      const waiting = chatActs.get(key)
+      if (waiting !== undefined && chatActSignature(waiting) === chatActSignature(payload)) return waiting
+      chatActSequence += 1
+      const act = {
+        id: chatActSequence,
+        action,
+        address: typeof payload.address === 'string' ? payload.address : '',
+        text: typeof payload.text === 'string' ? payload.text : '',
+        bookId,
+        code,
+      }
+      chatActs.set(key, act)
+      return act
+    }
+
+    /**
+     * The act waiting for one chapter, without spending it.
+     *
+     * The chat pane polls this: the act stays parked while the pane is not able
+     * to send it (no chat yet, the prefix gate, an empty 习题 slot) and is only
+     * spent by {@link takeChatAct} or {@link dropChatAct} when it is sent.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @returns {{ id: number, action: string, address: string, text: string, bookId: string, code: string } | null} the act, or null.
+     */
+    function peekChatAct(bookId, code) {
+      const key = chatActKey(bookId, code)
+      if (key === '') return null
+      return chatActs.get(key) ?? null
+    }
+
+    /**
+     * Spend one chapter's waiting act and return it.
+     *
+     * Reading it and clearing it is one step on purpose: the two consumption
+     * paths (the page's announcement and the pane's own mount) can both run
+     * around one click, and only the first one may get the act.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @returns {{ id: number, action: string, address: string, text: string, bookId: string, code: string } | null} the spent act, or null.
+     */
+    function takeChatAct(bookId, code) {
+      const key = chatActKey(bookId, code)
+      if (key === '') return null
+      const act = chatActs.get(key) ?? null
+      if (act !== null) chatActs.delete(key)
+      return act
+    }
+
+    /**
+     * Spend one chapter's waiting act only when it is still the named act.
+     *
+     * A turn that finishes late must not drop the click the user made meanwhile:
+     * the newer act has its own id and stays parked.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @param {unknown} id - the act the caller believes it spent.
+     * @returns {boolean} true when that act was the waiting one and is gone.
+     */
+    function dropChatAct(bookId, code, id) {
+      const key = chatActKey(bookId, code)
+      if (key === '') return false
+      const act = chatActs.get(key)
+      if (act === undefined || act.id !== id) return false
+      chatActs.delete(key)
+      return true
+    }
+
+    /**
+     * Forget every parked act and the id counter. Tests and debugging only:
+     * the app never clears the queue, because an act belongs to its chapter
+     * until it is sent or the user moves the pane off 习题.
+     * @returns {void}
+     */
+    function clearChatActs() {
+      chatActs.clear()
+      chatActSequence = 0
+    }
+
+export {
+  chatActKey,
+  chatActSignature,
+  queueChatAct,
+  peekChatAct,
+  takeChatAct,
+  dropChatAct,
+  clearChatActs,
+}

@@ -1,0 +1,226 @@
+/**
+ * B7: the 给简单题 act queue, and the wiring that makes the click land.
+ *
+ *   node test/chat-act-queue.test.mjs
+ *
+ * The bug this file guards (boss 2026-12-13): the exercise page's 给简单题
+ * button rendered, was clickable, and did nothing. The chain was fine up to the
+ * page layer (`pdfdesk:act` → iframe → `dispatchHtmlAction` → window event);
+ * the chat pane's listener only exists while its own tab is the lit tab of its
+ * half, so a chapter with no chat opened — or with the chat open but another
+ * tab lit — had no receiver at all, and the click vanished without a word.
+ *
+ * The fix has three parts, pinned here without a browser:
+ *
+ *   1. the queue: park the act per chapter before announcing it, so it survives
+ *      until a pane can send it; the same click never becomes two turns;
+ *   2. the page layer: every act is parked first, then this chapter's chat is
+ *      opened or lit (the split is the only layout that draws it);
+ *   3. the chat pane: the announcement only wakes the queue effect, the act is
+ *      armed into the one 习题 entry as soon as the pane exists, waits there
+ *      through the prefix gate / session create, and is spent when that one
+ *      controlled send settles — no timers, no dropping an early click.
+ *
+ * Exit: 0 = every check passes, 1 = at least one failed.
+ * @module dsh-pdf-workbench/test/chat-act-queue
+ */
+import { readFileSync } from 'node:fs'
+
+import {
+  chatActKey,
+  chatActSignature,
+  clearChatActs,
+  dropChatAct,
+  peekChatAct,
+  queueChatAct,
+  takeChatAct,
+} from '../src/client/features/chat/act-queue.js'
+import { simpleExerciseRequest } from '../src/client/features/chat/pane.js'
+
+let checks = 0
+let failures = 0
+
+/** One named assertion. */
+function ok(name, condition, detail) {
+  checks += 1
+  if (condition) {
+    console.log(`PASS  ${name}`)
+    return
+  }
+  failures += 1
+  console.log(`FAIL  ${name}  ${detail === undefined ? '' : JSON.stringify(detail)}`)
+}
+
+const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')
+const readerText = readFileSync(new URL('../src/client/app/panes/reader.js', import.meta.url), 'utf8')
+const queueText = readFileSync(new URL('../src/client/features/chat/act-queue.js', import.meta.url), 'utf8')
+const localeText = readFileSync(new URL('../src/client/shared/locale.js', import.meta.url), 'utf8')
+
+/** One act as the page layer hands it up. */
+function act(patch) {
+  return {
+    action: 'simple-exercise',
+    address: 'thm-1.2',
+    text: '设 f 在 [a,b] 上连续，证明 f 有界。',
+    bookId: 'book',
+    code: 'c04',
+    ...patch,
+  }
+}
+
+/* -------------------------------------------------------------- the key -- */
+clearChatActs()
+ok('the chapter key folds both halves (the catalog writes codes both ways)',
+  chatActKey('book', 'C04') === chatActKey('BOOK', 'c04') && chatActKey('book', 'c04') === 'book|c04',
+  chatActKey('BOOK', 'c04'))
+ok('a key needs both halves', chatActKey('', 'c04') === '' && chatActKey('book', '') === ''
+  && chatActKey(null, undefined) === '' && chatActKey(7, 'c04') === '')
+
+/* --------------------------------------------------------------- queue -- */
+clearChatActs()
+const first = queueChatAct(act())
+ok('one act is parked with an id and its chapter',
+  first !== null && first.id === 1 && first.action === 'simple-exercise'
+  && first.address === 'thm-1.2' && first.bookId === 'book' && first.code === 'c04',
+  first)
+ok('a parked act is readable without being spent',
+  peekChatAct('book', 'c04') === first && peekChatAct('BOOK', 'C04') === first)
+ok('a chapter with no act reads null', peekChatAct('book', 'c05') === null && peekChatAct('', '') === null)
+ok('an act without a chapter or an action is refused, not parked',
+  queueChatAct({ action: 'simple-exercise', text: 'x' }) === null
+  && queueChatAct({ text: 'x', bookId: 'book', code: 'c04' }) === null
+  && queueChatAct(null) === null
+  && peekChatAct('book', 'c04') === first)
+
+const sameClick = queueChatAct(act())
+ok('the same click again keeps the waiting act (one click is one turn)',
+  sameClick === first && peekChatAct('book', 'c04').id === 1, sameClick)
+const otherAddress = queueChatAct(act({ address: 'thm-1.3' }))
+ok('another address is a new act that replaces the waiting one',
+  otherAddress.id === 2 && peekChatAct('book', 'c04') === otherAddress, otherAddress)
+ok('a signature is the action, the address and the text',
+  chatActSignature(act()) === chatActSignature(act({ bookId: 'another', code: 'c09' }))
+  && chatActSignature(act()) !== chatActSignature(act({ text: '别的题干' })))
+
+const second = queueChatAct(act({ bookId: 'book', code: 'c05' }))
+ok('chapters never share an act',
+  second !== null && peekChatAct('book', 'c05') === second && peekChatAct('book', 'c04').id === 2)
+
+/* ------------------------------------------------- the parked act is usable -- */
+clearChatActs()
+const parkedAct = queueChatAct(act())
+const expected = '\u2063【来自笔记 · 给简单题】\n地址：thm-1.2\n定理/题干：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：请出 1–2 道辅助理解这个定理的简单题。'
+ok('the parked act is exactly what the chat turns into its request',
+  simpleExerciseRequest(parkedAct) === expected, simpleExerciseRequest(parkedAct))
+ok('the act survives the take unchanged (no field is renamed on the way)',
+  simpleExerciseRequest(takeChatAct('book', 'c04')) === expected
+  && peekChatAct('book', 'c04') === null)
+
+/* ------------------------------------------------- peek / take / drop -- */
+clearChatActs()
+const parked = queueChatAct(act())
+ok('take spends the act and hands it back',
+  takeChatAct('book', 'c04') === parked && peekChatAct('book', 'c04') === null)
+ok('taking an empty chapter is null', takeChatAct('book', 'c04') === null)
+const next = queueChatAct(act())
+ok('a spent act leaves the next one its own id', next.id === parked.id + 1, next)
+ok('drop only spends the act it names',
+  dropChatAct('book', 'c04', parked.id) === false && peekChatAct('book', 'c04') === next
+  && dropChatAct('book', 'c04', next.id) === true && peekChatAct('book', 'c04') === null)
+ok('dropping a chapter that holds nothing is false',
+  dropChatAct('book', 'c04', 1) === false && dropChatAct('', '', 1) === false)
+
+clearChatActs()
+const beforeClear = [queueChatAct(act({ code: 'c04' })), queueChatAct(act({ code: 'c05' }))]
+clearChatActs()
+const afterClear = queueChatAct(act({ code: 'c04' }))
+ok('clearing forgets every act and restarts the ids',
+  beforeClear[0].id === 1 && beforeClear[1].id === 2
+  && peekChatAct('book', 'c05') === null && afterClear.id === 1,
+  { before: beforeClear.map(item => item.id), after: afterClear.id })
+clearChatActs()
+ok('the queue is React-free and never touches the window',
+  queueText.indexOf('shared/react.js') < 0 && !/\bwindow\./u.test(queueText) && !/\bdocument\./u.test(queueText))
+
+/* ------------------------------------------------------- page layer (B7) -- */
+const dispatchBlock = readerText.slice(
+  readerText.indexOf('const dispatchHtmlAction = useCallback'),
+  readerText.indexOf('// The single column has no SplitPane'),
+)
+ok('the page layer parks the act before it announces it',
+  /queueChatAct\(payload\)/u.test(dispatchBlock)
+  && dispatchBlock.indexOf('queueChatAct(payload)') < dispatchBlock.indexOf('window.dispatchEvent')
+  && /import \{ queueChatAct \} from '\.\.\/\.\.\/features\/chat\/act-queue\.js'/u.test(readerText),
+  dispatchBlock.slice(0, 200))
+ok('the page layer opens or lights this chapter\'s chat for the act',
+  dispatchBlock.indexOf('revealChatNow.current()') > 0
+  && dispatchBlock.indexOf('revealChatNow.current()') < dispatchBlock.indexOf('window.dispatchEvent'))
+const revealBlock = readerText.slice(
+  readerText.indexOf('const revealChat = () => {'),
+  readerText.indexOf('revealChatNow.current = revealChat'),
+)
+ok('a chapter that already holds a chat tab lights that tab and its half',
+  /dispatchWorkspace\(\{ type: 'activateTab', chapter: key, pane, index: found \}\)/u.test(revealBlock)
+  && /dispatchWorkspace\(\{ type: 'setLayout', chapter: key, layout: LAYOUT_SPLIT \}\)/u.test(revealBlock)
+  && revealBlock.indexOf("type: 'activateTab'") < revealBlock.indexOf("type: 'setLayout'"))
+ok('a chapter with no chat tab opens it through the one 开始聊天 entry',
+  /openChat\(\)/u.test(revealBlock)
+  && revealBlock.indexOf('openChat()') > revealBlock.indexOf('found < 0'))
+ok('the page layer adds no third action vocabulary',
+  !/type: '(?!activateTab|setLayout)[a-zA-Z]+'/u.test(revealBlock), revealBlock)
+
+/* -------------------------------------------------------- chat pane (B7) -- */
+const listenerBlock = paneText.slice(
+  paneText.indexOf('const onHtmlAction = event =>'),
+  paneText.indexOf('window.addEventListener(HTML_ACTION_EVENT, onHtmlAction)'),
+)
+ok('the announcement only wakes the queue; it does not send by itself',
+  /peekChatAct\(chatChapter\.bookId, chatChapter\.code\) === null/u.test(listenerBlock)
+  && /setHtmlActionRevision\(value => value \+ 1\)/u.test(listenerBlock)
+  && listenerBlock.indexOf('beginExerciseTurn') < 0
+  && listenerBlock.indexOf('sendDraft') < 0,
+  listenerBlock.slice(0, 240))
+ok('an act from another chapter is still warned about and not handled',
+  /console\.warn\(`\[pdfdesk:html-action\] ignored act from/u.test(listenerBlock)
+  && listenerBlock.indexOf('htmlActionInChapter(detail, chatChapter)') < listenerBlock.indexOf('peekChatAct('))
+
+const queueEffect = paneText.slice(
+  paneText.indexOf('const act = peekChatAct(chatChapter.bookId, chatChapter.code)'),
+  paneText.indexOf('const spendAct = act => {'),
+)
+ok('the pane reads the queue itself, so a pane opened after the click still sends',
+  queueEffect.indexOf('beginExerciseTurn(text, { address: addressIdOf(act.address), act: armedAct.current })') > 0
+  && queueEffect.indexOf('peekChatAct(') < queueEffect.indexOf('beginExerciseTurn('))
+ok('an act that arrives while the pane waits is armed once, not every render',
+  /if \(armedAct\.current !== null && armedAct\.current\.id === act\.id\) return/u.test(queueEffect)
+  && /armedAct\.current = \{ id: act\.id, bookId: act\.bookId, code: act\.code \}/u.test(queueEffect))
+ok('waiting is driven by the pane\'s own states, never by a timer',
+  !/setTimeout|setInterval/u.test(queueEffect))
+ok('the queue effect re-runs on the states that unblock it',
+  /\[chatChapter\.bookId, chatChapter\.code, htmlActionRevision, workspaceReady, prefixAction\]/u.test(queueEffect))
+ok('an unusable act is spent instead of parked forever',
+  /takeChatAct\(act\.bookId, act\.code\)/u.test(queueEffect))
+ok('the prefix gate is never reported as a failure: only an unchosen workspace is',
+  /const needsWorkspace = workspaceReady !== true && prefixAction === 'session'/u.test(queueEffect)
+  && /setActNotice\(needsWorkspace \? format\('workspaceRequired'\) : ''\)/u.test(queueEffect)
+  && queueEffect.indexOf('chatPrefixMissing') < 0
+  && queueEffect.indexOf('chatPrefixFailed') < 0)
+ok('the one visible reason reuses the page\'s existing sentence (no new locale key)',
+  (localeText.match(/workspaceRequired:/gu) ?? []).length === 2
+  && /data-act-notice/u.test(paneText))
+ok('the act is spent when the one controlled send settles, whatever way it settled',
+  /void sendDraft\(\{ bypass: true, text: pending\.text \}\)\.then\(ok => \{\n\s*\/\/ B7[^\n]*\n\s*spendAct\(pending\.act\)/u.test(paneText),
+  paneText.indexOf('spendAct(pending.act)'))
+ok('spending names the act the send came from, so a newer click survives',
+  /const spendAct = act => \{[\s\S]{0,320}dropChatAct\(act\.bookId, act\.code, act\.id\)/u.test(paneText)
+  && /act: opts\.act !== null && typeof opts\.act === 'object' \? opts\.act : null,/u.test(paneText))
+ok('leaving the 习题 slot spends the waiting click with the old pending request',
+  /pendingExerciseRequest\.current = null\n[\s\S]{0,420}dropChatAct\(waiting\.bookId, waiting\.code, waiting\.id\)/u.test(paneText))
+
+clearChatActs()
+console.log(`\n${checks} checks`)
+if (failures > 0) {
+  console.log(`CHAT ACT QUEUE FAILED (${failures})`)
+  process.exit(1)
+}
+console.log('chat act queue ok')

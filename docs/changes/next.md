@@ -3841,6 +3841,28 @@
 - 回退：单 commit `git revert`（纯测试文件，无数据/构建影响）。
 - **CHANGELOG 草稿**：无（测试稳定性：只改测试，用户可见行为不变）。
 
+## T-20261213-19 · 「给简单题」点了必须落地：没开聊天自动开、开了没点亮就点亮、就绪后自动发一次
+
+- 用户可感知：习题/笔记 HTML 里的「给简单题」不再点了没反应——本章没开聊天时自动分栏把聊天开出来、习题会话自动建好，前缀/会话就绪后自动把请求发出去**一次**；聊天开着但没点亮时会把那个聊天标签点亮再发。前缀还没建时聊天里显示既有的「建立前缀与 OCR」卡片（**不弹错误**），建完自动发出；只有工作区未选时才多一行既有文案「请先选择或新建一个工作区，再开始会话。」。连着点同一个按钮只发一次。
+- 入口：新增 `src/client/features/chat/act-queue.js`（按章等待队列：`queueChatAct` 同一次点击保留原 id / `peekChatAct` / `takeChatAct` / `dropChatAct` 按 id / `clearChatActs`）；`src/client/app/panes/reader.js`（`dispatchHtmlAction` 改成「先入队 → 再叫醒」；新增 `revealChat`：已有 chat tab → `activateTab` + `setLayout split`，没有则走既有 `openChat()`/`chatOpenActions`）；`src/client/features/chat/pane.js`（事件监听只当叫醒；新增队列 effect：落习题槽 → 交给既有 prefix 门槛/自动建会话/受控发送，状态变化重跑、不用定时器；`spendAct` 按这次发送携带的 act id 清队列；`actNotice` 只承载「工作区未选」）；新增 `test/chat-act-queue.test.mjs`（36 断言）。
+- 原因：监听只存在于聊天 pane 挂载时，而 `ChatPane` 只在「本章 layout=split 且该 pane 的激活 tab 是 chat」时渲染（`workspace/split.js:838`），所以没开聊天/没点亮时点击**没有任何接收者**；而且即便这次点击把聊天开出来，页层 `dispatchEvent` 发生在 pane 挂载**之前**，事件必丢——队列是唯一能跨挂载边界的手递。既有 prefix/会话等待逻辑本身是对的（发送 effect 在 `prefixLocked` 处早退且不清请求），缺的只是让 act 活到 pane 存在。
+- 契约：无路由 / localStorage / endpoints / 事件名 / locale 键变化（原因行复用既有 `workspaceRequired`）；无第三套动作（只用 `activateTab`/`setLayout`/`openTab` 等既有 action）；arch 零 diff（`122/2/1486/1486/51/101`）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 3 文件；`chat-act-queue` **36**（新）、`act-bridge` 22、`chat-action` 27、`workspace-split` 247、`workspace-pane-chapters` 66、`panes-render`、`chat-pane` 311、`client-modules` 9、`hook-bindings` 33；另 `chat-chapter`/`chat-slots`/`chat-question-inject`/`chat-draft`/`chat-guard`/`chat-prefix`/`chat-session-*`/`chat-message`/`chat-card`/`events`/`workspace-layout`/`workspace-chapters`/`notices`/`notice-dismiss`/`answer-card` 全 0；`arch-snapshot` 零 diff；`check-routes` 32/36。T1 **13→13** / T2 **24→24**（净增 0，pane.js 仍为既有 2 条 `sendDraft` 类型错）。
+- 风险 / 未覆盖：未真机（重建 client.js 后手点）；**窄栏（<900px）**聊天不出现，act 在队列里等区域变宽（与既有「开始聊天」同源，未加提示以免新增 locale 键）；聊天被切到别的章时 act 等该章被选中（跨章仍只 warn）；打开聊天时若答疑槽本就为空，既有默认槽自动建会话仍可能发生（未真机确认）；act 只在内存、刷新即丢；发送被拒视为花掉、不重试（与旧行为一致）；队列只在用户切离习题槽时丢弃（沿用既有语义），无 TTL。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：习题里的「给简单题」现在点了就一定有着落——自动把聊天开出来、自动建好习题会话并发出请求；前缀还没建时会显示建前缀卡片，建完自动发送；聊天开着但没选中也会自动点亮；连点只发一次。
+
+## T-20261213-21 · 笔记进产物区并置顶（笔记也是一种产物）
+
+- 用户可感知：书架里展开一章，产物列表**最上面多一行「笔记」**，显示「已生成 N 张卡片 · 最后修改时间」；点名称或「打开」就把本章笔记 tab 打开——本章正在读时只在旁边点亮笔记半栏（页码/缩放/墨迹不动），没在读就先打开本章再并排开笔记。没有卡片时不显示这一行；章里有笔记、却一个产物文件都没有时，列表也还在（不再落回空态提示）。
+- 入口：`src/client/features/artifacts/artifacts.js`（新增纯函数 `noteRowOf({cards, updatedAt})` → `{note:true,cards,mtime}|null`、`withNoteRowFirst(rows, noteRow)` → 置顶且不改产物顺序；`ChapterFiles` 一次 `GET /pdfdesk/notebook?book&code` 读章笔记 + `noteItem(row)` 行，复用 `md-product*` 行式，名按钮与「打开」都是真按钮）；`src/client/features/env/diagnostics.js`（ChapterRow→ChapterFiles、BookSheet→ChapterRow 两跳转发 `onOpenNotebook`）；`src/client/app/use-workbench.js`（新增 `openChapterNotebook`：`notebookOpenActions` + 单栏先 `placeTabActions`，仅当阅读器不在本章时 `openReader`）；新增 `test/artifact-note-row.test.mjs`（35 断言）。
+- 原因：产物区只渲染 `productsOf(items)` 的文件行，笔记是 store 里的 `notebook` tab、入口只在阅读器顶栏，所以「笔记也是产物」缺的只是一行 + 一次点击接回既有 `notebookOpenActions`（不新增第三套状态/tab/菜单）。
+- 契约：路由无（复用 `GET /pdfdesk/notebook`）；locale 键无（复用 `noteGroup`/`noteCards`/`noteViewTitle`/`artifactOpen`）；localStorage / 事件名 / notebook schema 无变化；arch 零 diff（`122/2/1486/1486/51/101`）。测试 pin 改 1 条：`artifact-source-session` 的「a product row opens its primary file」由 `products.map(product =>` 改为 `listRows.map(row =>`（另两条主张保留，顺带钉住置顶）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 5 文件；`artifact-note-row` **35**（新）、`artifact-source-session` 19、`html-tab` 59、`panes-render`、`hook-bindings` 33、`client-modules` 9、`shelf-tree` 68、`workspace-split` 247；另 `notebook-tab`/`note-live-tab` 120/`note-view` 93/`chat-pane`/`clock-messages`/`heat-style`/`journal-toggle` 全 0；`arch-snapshot` 零 diff；全套 **138/138**。T1 **13→13** / T2 **24→24**（净增 0）。
+- 风险 / 未覆盖：未真机（重建 client.js 后手点）；副信息复用 `noteCards` 呈「已生成 N 张卡片」（boss 原话「N 张卡片」，要逐字需新增 locale 键，本波未开）；卡数含 hidden/墓碑未过滤；章内加卡片后回书页数字可能短暂偏旧（靠重载/重新展开刷新，未加跨视图同步）；「有笔记零产物」时不再显示原空态提示（一行可回退）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：产物列表最上面新增一行「笔记」，有卡片才出现并永远置顶；点它直接打开本章笔记（正在读的时候开在旁边，不打断阅读），不用再进阅读器顶栏找。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
