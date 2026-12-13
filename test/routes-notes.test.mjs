@@ -397,6 +397,146 @@ try {
     ok('an action outside the whitelist is still a 400 invalid-action',
       invalidAction.status === 400 && invalidAction.json?.error?.code === 'invalid-action', invalidAction.json)
 
+    // ---------------------------------------- N2a block-level hide/restore --
+    // The same two verbs take an optional `blockId`. With it the Host records a
+    // block tombstone (`{ cardId, blockId, at, action }`) and leaves the card —
+    // and every block on it — alone; without it both verbs answer exactly as
+    // they did before. A malformed blockId is the one new refusal.
+    await seedNotebook([
+      {
+        id: 'card-thm-thm-1.1',
+        address: 'thm-thm-1.1',
+        kind: 'theorem',
+        blocks: [
+          { id: 'blk-1', type: 'guide-card', text: '一句话' },
+          { id: 'blk-2', type: 'qa', text: '答疑' },
+        ],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+      {
+        id: 'card-thm-def-1.1',
+        address: 'thm-def-1.1',
+        kind: 'definition',
+        blocks: [{ id: 'blk-3', type: 'guide-gap', text: '卡点' }],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+    ])
+    const hiddenBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-2',
+    })
+    ok('POST hide with a blockId keeps the unchanged { ok, notebook } shape',
+      hiddenBlock.status === 200 && hiddenBlock.json?.ok === true
+      && JSON.stringify(Object.keys(hiddenBlock.json ?? {})) === '["ok","notebook"]'
+      && JSON.stringify(Object.keys(hiddenBlock.json?.notebook ?? {}))
+        === '["format","version","book","code","updatedAt","cards","prune"]', hiddenBlock.json)
+    ok('POST hide with a blockId records the block tombstone',
+      hiddenBlock.json?.notebook?.prune?.length === 1
+      && hiddenBlock.json.notebook.prune[0].cardId === 'card-thm-thm-1.1'
+      && hiddenBlock.json.notebook.prune[0].blockId === 'blk-2'
+      && hiddenBlock.json.notebook.prune[0].action === 'hide'
+      && hiddenBlock.json.notebook.prune[0].at > 0, hiddenBlock.json?.notebook?.prune)
+    same('POST hide with a blockId leaves the card and its blocks alone',
+      [hiddenBlock.json?.notebook?.cards?.[0]?.hidden,
+        hiddenBlock.json?.notebook?.cards?.[0]?.blocks?.map(block => block.id)],
+      [false, ['blk-1', 'blk-2']])
+    const storedHiddenBlock = JSON.parse(await readFile(notebookFile, 'utf8'))
+    same('POST hide with a blockId stores the block id on disk',
+      [storedHiddenBlock.prune.length, storedHiddenBlock.prune[0].blockId,
+        storedHiddenBlock.cards[0].blocks.length], [1, 'blk-2', 2])
+
+    const hiddenBlockAgain = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-2',
+    })
+    same('hiding the same block twice stores one record',
+      [hiddenBlockAgain.status, hiddenBlockAgain.json?.notebook?.prune?.length], [200, 1])
+
+    const restoredBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'restore', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-2',
+    })
+    same('POST restore with a blockId records the way back',
+      [restoredBlock.status, restoredBlock.json?.notebook?.prune?.map(entry => entry.action)],
+      [200, ['hide', 'restore']])
+    same('the restored block is still on the card',
+      restoredBlock.json?.notebook?.cards?.[0]?.blocks?.map(block => block.id), ['blk-1', 'blk-2'])
+    same('the block-level round trip reaches the file',
+      JSON.parse(await readFile(notebookFile, 'utf8')).prune.map(entry => entry.blockId), ['blk-2', 'blk-2'])
+
+    // A block of another card: only this card's own blocks can be pruned, so the
+    // route answers 200 with the notebook it read and writes no record.
+    const foreignBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk-3',
+    })
+    same('a blockId owned by another card stores nothing',
+      [foreignBlock.status, foreignBlock.json?.notebook?.prune?.length], [200, 2])
+
+    const beforeBadBlock = await readFile(notebookFile, 'utf8')
+    const badBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: 'blk bad!',
+    })
+    ok('a malformed blockId is a 400 invalid-block',
+      badBlock.status === 400 && badBlock.json?.ok === false
+      && badBlock.json?.error?.code === 'invalid-block', badBlock.json)
+    const emptyBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'restore', book: 'book1', code: 'c01', address: 'thm-thm-1.1', blockId: '',
+    })
+    ok('an empty blockId is a 400 invalid-block',
+      emptyBlock.status === 400 && emptyBlock.json?.error?.code === 'invalid-block', emptyBlock.json)
+    ok('a refused blockId writes nothing', (await readFile(notebookFile, 'utf8')) === beforeBadBlock)
+
+    // The shape of the input is settled before the card is looked for: a
+    // malformed id is a client bug whatever the card state is, so it answers
+    // `invalid-block` even on an address with no card.
+    const badBlockOnMissingCard = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'card-unknown', blockId: 'bad id',
+    })
+    ok('a malformed blockId beats the missing-card check',
+      badBlockOnMissingCard.status === 400 && badBlockOnMissingCard.json?.error?.code === 'invalid-block',
+      badBlockOnMissingCard.json)
+    const knownBlockOnMissingCard = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'card-unknown', blockId: 'blk-1',
+    })
+    ok('a well-formed blockId on a missing card is still a 400 no-card',
+      knownBlockOnMissingCard.status === 400 && knownBlockOnMissingCard.json?.error?.code === 'no-card',
+      knownBlockOnMissingCard.json)
+
+    // `review` never reads `blockId`: the old action keeps answering even when a
+    // client sends the field by mistake.
+    const reviewWithBlock = await call('POST', '/pdfdesk/notebook', {
+      action: 'review', book: 'book1', code: 'c01', address: 'thm-thm-1.1', result: 'pass', blockId: 'nonsense',
+    })
+    same('review ignores a stray blockId',
+      [reviewWithBlock.status, reviewWithBlock.json?.notebook?.cards?.[0]?.review?.streak], [200, 1])
+
+    // The whole-card path is untouched: no blockId means no block record, and the
+    // card tombstone plus its schedule land exactly where they did before.
+    await seedNotebook([{
+      id: 'card-thm-thm-1.1',
+      address: 'thm-thm-1.1',
+      kind: 'theorem',
+      blocks: [
+        { id: 'blk-1', type: 'guide-card', text: '一句话' },
+        { id: 'blk-2', type: 'qa', text: '答疑' },
+      ],
+      hidden: false,
+      deletedAt: null,
+      review: blankReview,
+    }])
+    const plainHide = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide', book: 'book1', code: 'c01', address: 'thm-thm-1.1',
+    })
+    same('a hide without a blockId is still the card-level verb',
+      [plainHide.status, plainHide.json?.notebook?.cards?.[0]?.hidden,
+        Object.keys(plainHide.json?.notebook?.prune?.[0] ?? {})],
+      [200, true, ['cardId', 'at', 'action']])
+    same('a hide without a blockId still schedules the first review',
+      plainHide.json?.notebook?.cards?.[0]?.review?.intervalDays, 1)
+    same('a hide without a blockId still keeps every block',
+      plainHide.json?.notebook?.cards?.[0]?.blocks?.length, 2)
+
     // ---------------------------------------- N7e scope/section passthrough --
     // `/pdfdesk/note-task` only forwards `scope`/`section`; `startNoteTask` owns
     // their validation. An unknown scope coming back as 400 invalid-scope is

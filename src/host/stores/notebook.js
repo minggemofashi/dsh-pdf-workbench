@@ -21,9 +21,12 @@
  *
  * Every mutator is pure: it returns a new notebook and never edits its input.
  * `hidden` / `deletedAt` are pruning tombstones — `deleteCard` never removes a
- * card from `cards`, so a delete can be reviewed (and restored) later. Writes
- * are atomic (temp file + rename); a missing, damaged or wrong-format file
- * reads as an empty notebook.
+ * card from `cards`, so a delete can be reviewed (and restored) later.
+ * `hideBlock` / `restoreBlock` are the block-level tombstones: they append one
+ * `prune` record with its `blockId` and leave `cards` untouched, so a hidden
+ * block keeps its content, its id and its place in the card.
+ * Writes are atomic (temp file + rename); a missing, damaged or wrong-format
+ * file reads as an empty notebook.
  *
  * Schema: `format: 1`; there is no migration yet — a file at another format
  * reads as absent rather than being half-understood.
@@ -983,6 +986,131 @@ export function deleteCard(notebook, handle, now) {
   if (card.deletedAt != null) return notebook
   const at = nowOf(now)
   return withCard(notebook, index, { ...card, deletedAt: at }, { cardId: card.id, at, action: 'delete' }, at)
+}
+
+/**
+ * Whether one card really carries a block.
+ * @param {Card} card - the card.
+ * @param {string} blockId - canonical block id.
+ * @returns {boolean} true when the block is stored on this card.
+ */
+function carriesBlock(card, blockId) {
+  if (blockId === '') return false
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  return blocks.some(block => isRecord(block) && blockIdOf(block.id) === blockId)
+}
+
+/**
+ * The last block-level prune action recorded for one block of one card.
+ * Card-level records (`hideCard` / `restoreCard`) carry no `blockId` and are
+ * skipped: pruning a whole card says nothing about its blocks.
+ * @param {Prune[]} prune - the notebook's prune history.
+ * @param {string} cardId - canonical card id.
+ * @param {string} blockId - canonical block id.
+ * @returns {string} `hide`, `restore`, `delete`, or '' when never pruned.
+ */
+function lastBlockAction(prune, cardId, blockId) {
+  let action = ''
+  for (const entry of prune) {
+    if (entry.cardId !== cardId) continue
+    if (blockIdOf(entry.blockId) !== blockId) continue
+    if (!ACTIONS.has(entry.action)) continue
+    action = entry.action
+  }
+  return action
+}
+
+/**
+ * Record one block-level prune action: the block stays in `cards`, untouched,
+ * and the `prune` history gains `{ cardId, blockId, at, action }`. A no-op
+ * unless the block is really on that card and it is not already in the state
+ * the action would produce, so a repeated hide/restore returns the very same
+ * notebook.
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} handle - card id or address.
+ * @param {unknown} blockId - block id to prune.
+ * @param {'hide' | 'restore'} action - what to record.
+ * @param {number} [now] - action time.
+ * @returns {Notebook} the new notebook (the same one when nothing changes).
+ */
+function pruneBlock(notebook, handle, blockId, action, now) {
+  if (!isRecord(notebook)) return notebook
+  const index = locateCard(notebook, handle)
+  if (index < 0) return notebook
+  const card = cardsOf(notebook)[index]
+  const id = blockIdOf(blockId)
+  // A block the card does not carry (a typo, or one another card owns) is
+  // refused: only this card's own blocks can be pruned from it.
+  if (!carriesBlock(card, id)) return notebook
+  const hidden = lastBlockAction(pruneOf(notebook), card.id, id) === 'hide'
+  // Hiding a hidden block and restoring a visible one are both no-ops: the
+  // history already says what the caller asked for.
+  if (action === 'hide' ? hidden : !hidden) return notebook
+  const at = nowOf(now)
+  return withCard(notebook, index, card, { cardId: card.id, blockId: id, at, action }, at)
+}
+
+/**
+ * Hide one block of a card (N2a): a block-level tombstone in `prune`, nothing
+ * else. The block is not removed, not reordered and not rewritten — `blocks`
+ * keeps it, so the full view can still read it and `restoreBlock` is the way
+ * back. The card itself is untouched (`hidden` / `deletedAt` / `review`), and
+ * `format` / `version` are never changed.
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} handle - card id or address.
+ * @param {unknown} blockId - the block to hide.
+ * @param {number} [now] - action time.
+ * @returns {Notebook} the new notebook (the same one when already hidden, when
+ * the block is missing, or when the block is not on that card).
+ */
+export function hideBlock(notebook, handle, blockId, now) {
+  return pruneBlock(notebook, handle, blockId, 'hide', now)
+}
+
+/**
+ * Show one block of a card again (N2a): the explicit way back from
+ * `hideBlock`, recorded as its own `restore` tombstone. Restoring a block that
+ * is not hidden (or not on that card) changes nothing.
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} handle - card id or address.
+ * @param {unknown} blockId - the block to restore.
+ * @param {number} [now] - action time.
+ * @returns {Notebook} the new notebook (the same one when nothing changes).
+ */
+export function restoreBlock(notebook, handle, blockId, now) {
+  return pruneBlock(notebook, handle, blockId, 'restore', now)
+}
+
+/**
+ * The block ids of one card that are hidden right now: the blocks the last
+ * recorded block-level action hides. Only `hide` hides — a later `restore`
+ * (or a `delete` record) takes the block out of the set — and only blocks the
+ * card still carries are returned, so a tombstone left behind by a removed
+ * block never leaks out.
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} handle - card id or address.
+ * @returns {Set<string>} the hidden block ids (empty when the card is missing).
+ */
+export function hiddenBlockIds(notebook, handle) {
+  const index = locateCard(notebook, handle)
+  if (index < 0) return new Set()
+  const card = cardsOf(notebook)[index]
+  /** @type {Map<string, string>} */
+  const last = new Map()
+  for (const entry of pruneOf(notebook)) {
+    if (entry.cardId !== card.id) continue
+    const id = blockIdOf(entry.blockId)
+    if (id === '') continue
+    last.set(id, entry.action)
+  }
+  const hidden = new Set()
+  const blocks = Array.isArray(card.blocks) ? card.blocks : []
+  for (const block of blocks) {
+    if (!isRecord(block)) continue
+    const id = blockIdOf(block.id)
+    if (id !== '' && last.get(id) === 'hide') hidden.add(id)
+  }
+  return hidden
 }
 
 /**

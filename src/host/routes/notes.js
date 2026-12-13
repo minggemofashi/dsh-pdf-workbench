@@ -14,7 +14,7 @@ import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard } from '
 import { resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardOf, clearGuide, duePruned, hideCard, organizeNotebook, readNotebook, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -40,6 +40,12 @@ const INTENT_BODY_MAX_BYTES = 64 * 1024
  * chapter's 导读 branch, the second groups and de-duplicates each card's blocks.
  */
 const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize'])
+
+/**
+ * A `blockId` a `hide` / `restore` body may name: `blk-` plus at most 40 safe
+ * characters. Without it the verbs keep pruning the whole card.
+ */
+const BLOCK_TARGET = /^blk-[A-Za-z0-9-]{1,40}$/u
 
 /**
  * The note documents (live preview and the saved `note-html` view) are
@@ -111,6 +117,8 @@ export function createNoteRoutes(context) {
       // verbs: `reset-guide` (clear the 导读 blocks + retire the 导读 branch)
       // and `organize` (group and de-duplicate each card's blocks). There is
       // deliberately no delete/purge verb: a tombstone stays a tombstone.
+      // N2a lets `hide` / `restore` name one `blockId` and prune that block
+      // instead of the card; without it both verbs answer exactly as before.
     {
       path: `${PREFIX}/notebook`,
       async handler(request, response, url) {
@@ -212,6 +220,19 @@ export function createNoteRoutes(context) {
           // there is nothing to hide, restore or review.
           if (action === 'hide' || action === 'restore' || action === 'review') {
             const address = typeof record.address === 'string' ? record.address : ''
+            // N2a: `hide` / `restore` take an optional `blockId` and then prune
+            // that one block instead of the whole card. An absent `blockId`
+            // keeps the whole-card path byte for byte; a malformed one is
+            // refused before the store is asked (an id for a block this card
+            // does not carry is not an error — the store leaves it untouched).
+            // `review` never reads the field.
+            const blockId = action === 'review' || record.blockId === undefined || record.blockId === null
+              ? ''
+              : (typeof record.blockId === 'string' && BLOCK_TARGET.test(record.blockId) ? record.blockId : null)
+            if (blockId === null) {
+              fail(response, 400, 'invalid-block', 'blockId 必须是 blk- 开头的块编号')
+              return
+            }
             const target = cardOf(notebook, address)
             if (target === null) {
               fail(response, 400, 'no-card', '这张卡还没有收入笔记')
@@ -225,9 +246,9 @@ export function createNoteRoutes(context) {
               return
             }
             const next = action === 'hide'
-              ? hideCard(notebook, target.address, at)
+              ? (blockId === '' ? hideCard(notebook, target.address, at) : hideBlock(notebook, target.address, blockId, at))
               : action === 'restore'
-                ? restoreCard(notebook, target.address, at)
+                ? (blockId === '' ? restoreCard(notebook, target.address, at) : restoreBlock(notebook, target.address, blockId, at))
                 : advanceReview(notebook, target.address, { result: result ?? undefined }, at)
             sendJson(response, 200, {
               ok: true,

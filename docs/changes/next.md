@@ -3907,6 +3907,17 @@
 - 回退：`git checkout -- docs/SIDE-PREVIEW.md docs/TESTING.md docs/todo.md`。
 - **CHANGELOG 草稿**：无（文档）。
 
+## T-20261213-24 · 笔记块级隐藏（数据层）：按块记录剪枝、卡片与块内容不动
+
+- 用户可感知：无（本片只落存储与接口；块级隐藏的按钮/渲染由另一片接管）。行为上：一张卡里的块可以各自被隐藏/恢复，隐藏只写一条剪枝记录，块正文、id、顺序、整卡的隐藏状态都不受影响。
+- 入口：`src/host/stores/notebook.js`（新增导出 `hideBlock` / `restoreBlock` / `hiddenBlockIds`，内部 `pruneBlock` / `carriesBlock` / `lastBlockAction`；模块头补块级 tombstone 说明）；`src/host/routes/notes.js`（`BLOCK_TARGET = /^blk-[A-Za-z0-9-]{1,40}$/u`；`/pdfdesk/notebook` 的 `hide`/`restore` 增可选 `blockId`，非法 → 400 `invalid-block`，不带时旧整卡路径逐字不变）；新增 `test/notebook-block-prune.test.mjs`（50 断言）；`test/routes-notes.test.mjs` +18（50→68）。
+- 原因：`prune` 记录形状与 `sanitize` 读写早已允许 `blockId?`（`stores/registry.js` 的 schema 也写了），但没有任何写入函数用它；boss「把笔记读薄」要求块可单独隐藏，且答疑卡/习题卡各自独立，不能隐藏定理连带答疑。渲染与 UI 分片做，本片只补 API。
+- 契约：无新路由/端点/action 白名单项/locale 键/localStorage/事件名/存储 schema 变化（`blockId?` 是既有 schema）；请求体新增可选 `blockId`（additive），新增错误码 `invalid-block`（同一端点、仅新字段非法时出现）；返回形状仍 `{ ok, notebook }`；arch 零 diff（`122/2/1486/1486/51/101`）。测试 pin 只加不改：`routes-notes` 50→68。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 4 文件；`notebook-block-prune` **50**（新）、`routes-notes` **68**、`notebook` 166、`notebook-prune` 57、`stores` 127、`note-projection` 140；`arch-snapshot` 零 diff；`check-routes` 32/36；`shelf-tree` 68；T1/T2 本片改过文件 0 条。
+- 风险 / 未覆盖：无 UI/无真机；渲染片需按 `hiddenBlockIds` 过滤块（它只返回该卡仍携带的 id）；`blockId: ''` 判 400（严格按规格）；合法但不存在/属于别卡的 id 返回 200 + 原样 notebook；卡级与块级剪枝是两条独立轴（`hideCard` 不隐藏块，`hideBlock` 不隐藏卡）。
+- 回退：单 commit `git revert`（无 `client.js` 重建、无 schema 迁移；回退后遗留的 `blockId` 剪枝记录是惰性数据，`sanitizePrune` 照样读得进）。
+- **CHANGELOG 草稿**：笔记支持按块隐藏——一张卡里的答疑、习题结果、导读条目可以各自收起，不再必须整张卡一起隐藏；隐藏只做记录，原文与顺序都还在，随时可恢复。（与渲染片合并发布时再据此措辞。）
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。
