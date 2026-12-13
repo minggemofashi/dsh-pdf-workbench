@@ -32,11 +32,12 @@ import { PdfViewer, PlaneBounds, createPlane, expandPlaneMargin, usePlaneMargins
 import { openHostSession, requestDeskOpen, requestDeskSession, useArchivedIds } from '../sessions/host.js'
 import { SESSION_TITLE, parseSessionTitle, useSessionList } from '../sessions/state.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
+import { useInkStyle } from '../settings/ink-style.js'
 import { readGlobalMode, writeGlobalMode } from '../settings/mode.js'
 import { nextPaperMode, usePaperMode, useWorkflowMode } from '../settings/prefs.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 import { errorText, request } from '../../shared/api.js'
-import { ROUGHNESS_KEY, SIDE_TOOLBAR_KEY } from '../../shared/storage-keys.js'
+import { ROUGHNESS_KEY, SIDE_TOOLBAR_KEY, readTranslateMode, writeTranslateMode } from '../../shared/storage-keys.js'
 import { chapterKey, chapterPdfUrl } from '../../shared/chapter.js'
 import { sharedDocuments } from '../../shared/documents.js'
 import { chapterEditKind } from '../../shared/edit-kind.js'
@@ -407,7 +408,12 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // open draft when there is one.
       // Tool defaults and the hover settings panel for the side rail.
       const [sideColor, setSideColor] = useState('#1f1f1f')
-      const [sideWidth, setSideWidth] = useState(2)
+      // The pen width is the one width the reader and this preview share: a
+      // stroke handed in either pane keeps the width both panes show, and a
+      // remount starts from the remembered record instead of 2px.
+      const [sideInkStyle, setSideInkStyle] = useInkStyle()
+      const sideWidth = sideInkStyle.penWidth
+      const setSideWidth = value => setSideInkStyle({ penWidth: value })
       // The right preview's own pen state: the highlighter form of the same pen.
       const [sideHighlight, setSideHighlight] = useState(false)
       const [sideHighlightColor, setSideHighlightColor] = useState(HIGHLIGHT_COLORS[0])
@@ -2184,6 +2190,22 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         void refreshTranslationFacts(bookId, code)
         return undefined
       }, [bookId, code, translation.known])
+      // The translation view picked last comes back here too (P1): both entries
+      // read one key, so the column reopens whichever surface was used. It waits
+      // for the chapter's translation facts (a view opened on a chapter with
+      // none would show nothing), stays shut in a produced pane (translation is
+      // a product-scope door there), and runs once per mount: a chapter switch
+      // never reopens it by itself.
+      const modeRestored = useRef(false)
+      useEffect(() => {
+        if (modeRestored.current) return
+        if (translation.known !== true) return
+        modeRestored.current = true
+        if (paneReadOnly || translation.exists !== true) return
+        const stored = readTranslateMode()
+        if (stored === 'crop') setTool('mask')
+        else if (stored === 'overlay') setCover(true)
+      }, [paneReadOnly, translation.known, translation.exists])
 
       const body = target === null
         ? h('div', { className: 'md-reader-state', role: 'alert' }, format('sideForeign'))
@@ -2386,19 +2408,26 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
               : []),
           ],
           onChange: id => {
+            // The pick is the mode for both entries (P1): the reader reads the
+            // same key, so whichever surface was used last is where the next
+            // visit starts. Picking the current view again closes it, and a
+            // close is not a view: it writes nothing.
             if (id === 'box') {
               setCover(false)
               toggleTool('mask')
+              if (tool !== 'mask') writeTranslateMode('crop')
               return
             }
             if (id === 'dual') {
               setCover(false)
+              writeTranslateMode('dual')
               // The option only exists when the handler does; the guard keeps
               // the call typed without changing what a click does.
               if (typeof props.onBilingual === 'function') props.onBilingual()
               return
             }
             setCover(value => !value)
+            if (cover !== true) writeTranslateMode('overlay')
           },
         }),
       ]

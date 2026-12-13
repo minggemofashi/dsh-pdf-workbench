@@ -21,7 +21,7 @@ import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapt
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
-import { cancelNoteTask, noteTaskPrompt } from '../src/host/note-task.js'
+import { cancelNoteTask, noteTaskPrompt, noteUsageSummary } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
@@ -314,6 +314,11 @@ function makeHarness(options = {}) {
     summaryArchived: [],
     summaryPrompt: '',
     summaryOutput: options.summaryOutput ?? '本次用了题框和公式，两张卡片地址没对上；下次先核对地址。',
+    // The fake summary turn: the log carries it only after this delay, which
+    // models DSH writing `turn/start` a moment after `followup` returns.
+    summaryStartDelayMs: options.summaryStartDelayMs ?? 0,
+    summaryReadyAt: 0,
+    summaryDisposedAt: 0,
     messages: [],
     pendingPuts: [],
     pendingRemoves: [],
@@ -393,11 +398,14 @@ function makeHarness(options = {}) {
         state.summaryCreated.push(createOptions)
         return {
           agent: {
-            followup(message) { state.summaryPrompt = String(message) },
+            followup(message) {
+              state.summaryPrompt = String(message)
+              state.summaryReadyAt = Date.now() + state.summaryStartDelayMs
+            },
             whenIdle: async () => {},
             cancel() {},
           },
-          async dispose() {},
+          async dispose() { state.summaryDisposedAt = Date.now() },
         }
       }
       state.created.push(createOptions)
@@ -413,14 +421,20 @@ function makeHarness(options = {}) {
   const query = {
     async readSession(sessionId) {
       if (String(sessionId).startsWith('session-pdfdesk-usage-')) {
+        // Before the turn exists the log is empty, exactly like the real race.
+        if (Date.now() < state.summaryReadyAt) return { sessionId, events: [] }
         return {
           sessionId,
-          events: [{
-            type: 'assistant/message',
-            seq: 1,
-            time: 1,
-            data: { message: { content: [{ type: 'text', text: state.summaryOutput }] } },
-          }],
+          events: [
+            { type: 'turn/start', seq: 1, time: 1, data: { turn: 1 } },
+            {
+              type: 'assistant/message',
+              seq: 2,
+              time: 2,
+              data: { message: { content: [{ type: 'text', text: state.summaryOutput }] } },
+            },
+            { type: 'turn/end', seq: 3, time: 3, data: { reason: { kind: 'completed' } } },
+          ],
         }
       }
       return { sessionId, events: state.events() }
@@ -916,6 +930,85 @@ async function readChapterNotebook(harness, code) {
   ok('a failed usage summary is recorded as a warning beside the log',
     log !== null && log.summaryError !== undefined && log.summaryError.code === 'summary-failed',
     log?.summaryError)
+}
+
+/* ----------------------------- usage summary: the turn starts late -- */
+{
+  // The bug this guards: `whenIdle()` resolves while the session is still idle
+  // (the turn is queued, not started), so the log is empty and the summary was
+  // recorded as `summary-empty`. The fake here resolves idle at once and only
+  // writes the turn 50 ms after `followup`; the Host must wait for the turn's
+  // first log event instead of reading the empty log.
+  const harness = makeHarness({ output: CARD_OUTPUT, summaryStartDelayMs: 50 })
+  const started = await startTask(harness, 'book1', 'c01')
+  await waitTask(harness, started.json.taskId, 'done')
+  const log = await waitTaskLog(harness, started.json.taskId)
+  ok('a summary turn that appears 50 ms after followup is still read',
+    log !== null && log.summary === harness.state.summaryOutput, log?.summary)
+  ok('a late-starting summary is not recorded as empty or a timeout',
+    !Object.hasOwn(log, 'summaryError'), log?.summaryError)
+  ok('the summary session is disposed only after its turn reached the log',
+    harness.state.summaryReadyAt > 0
+    && harness.state.summaryDisposedAt >= harness.state.summaryReadyAt, {
+      readyAt: harness.state.summaryReadyAt,
+      disposedAt: harness.state.summaryDisposedAt,
+    })
+}
+
+/* -------------------------- usage summary: the turn never appears -- */
+{
+  // A summary turn that never reaches the session log must end as
+  // `summary-timeout`, not as "the model said nothing". The wall clock is
+  // advanced by hand so the 20 s budget is spent without a 20 s test; only this
+  // direct call runs under the patched clock.
+  const calls = { created: 0, cancelled: 0, disposed: 0, reads: 0 }
+  const task = {
+    kind: 'generate',
+    state: 'running',
+    prompt: '一段生成提示词',
+    config: { dataDir },
+    model: { provider: 'fake', model: 'fake-model' },
+    services: {
+      agents: {
+        async create() {
+          calls.created += 1
+          return {
+            agent: {
+              followup() {},
+              // The old race: idle is true before the turn started.
+              whenIdle: () => new Promise(() => {}),
+              cancel() { calls.cancelled += 1 },
+            },
+            async dispose() { calls.disposed += 1 },
+          }
+        },
+      },
+      query: {
+        async readSession(sessionId) {
+          calls.reads += 1
+          return { sessionId, events: [] }
+        },
+      },
+      workspace: { async archiveSession() {} },
+    },
+  }
+  const realNow = Date.now
+  let clock = realNow()
+  Date.now = () => {
+    clock += 10_000
+    return clock
+  }
+  let usage = null
+  try {
+    usage = await noteUsageSummary(task, { output: '', parsed: null, accepted: 0, written: 0, archived: true })
+  } finally {
+    Date.now = realNow
+  }
+  ok('a summary turn that never appears times out as summary-timeout',
+    usage !== null && usage.summary === '' && usage.warning !== null
+    && usage.warning.code === 'summary-timeout', usage)
+  ok('a timed-out summary cancels its queued turn and still disposes the session',
+    calls.created === 1 && calls.cancelled === 1 && calls.disposed === 1 && calls.reads >= 1, calls)
 }
 
 /* ------------------------------------------------- per-section scope -- */

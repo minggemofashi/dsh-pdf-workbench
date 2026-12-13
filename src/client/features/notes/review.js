@@ -22,6 +22,7 @@ import { errorText, request } from '../../shared/api.js'
 import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
+import { NoteIconButton } from './panel.js'
 
     /** One review round trip is a small JSON read/write, not a chapter render. */
     const REVIEW_TIMEOUT_MS = 15000
@@ -109,11 +110,14 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
       background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
     }
 
-    /** Action rows wrap on a narrow reader pane. */
+    /**
+     * The card's four actions: one row of circles, 2px apart, drawn on the card
+     * itself — the row paints no container, so the buttons are the only shape.
+     */
     const ROW_STYLE = {
       display: 'flex',
       alignItems: 'center',
-      gap: '8px',
+      gap: '2px',
       flexWrap: 'wrap',
     }
 
@@ -349,31 +353,35 @@ import { h, useEffect, useRef, useState } from '../../shared/react.js'
           )
           : null,
         h('div', { style: ROW_STYLE },
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-note-review-pass',
+          h(NoteIconButton, {
+            icon: 'remember',
+            className: 'md-note-review-pass',
+            label: format('noteReviewRemember'),
             disabled: busy,
             onClick: () => { if (typeof props.onPass === 'function') props.onPass() },
-          }, format('noteReviewRemember')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-btn-ghost md-note-review-fail',
+          }),
+          h(NoteIconButton, {
+            icon: 'forget',
+            className: 'md-note-review-fail',
+            label: format('noteReviewForget'),
             disabled: busy,
             onClick: () => { if (typeof props.onFail === 'function') props.onFail() },
-          }, format('noteReviewForget')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-btn-ghost md-note-review-answer',
+          }),
+          h(NoteIconButton, {
+            icon: 'answer',
+            className: 'md-note-review-answer',
+            label: revealed ? format('noteReviewHideAnswer') : format('noteReviewAnswer'),
+            expanded: revealed ? 'true' : 'false',
             disabled: busy,
-            'aria-expanded': revealed ? 'true' : 'false',
             onClick: () => { if (typeof props.onReveal === 'function') props.onReveal() },
-          }, revealed ? format('noteReviewHideAnswer') : format('noteReviewAnswer')),
-          h(KitButton, {
-            type: 'button',
-            className: 'md-btn md-btn-small md-btn-ghost md-note-review-restore',
+          }),
+          h(NoteIconButton, {
+            icon: 'restore',
+            className: 'md-note-review-restore',
+            label: format('noteReviewRestore'),
             disabled: busy,
             onClick: () => { if (typeof props.onRestore === 'function') props.onRestore() },
-          }, format('noteReviewRestore'))
+          })
         )
       )
     }

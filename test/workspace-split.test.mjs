@@ -711,6 +711,33 @@ ok('the 100% column hands the notebook stage the PDF-page resolver',
   && /onOpenAddress: openNoteAddress/u.test(paneText), true)
 ok('the note stage registers itself as the note page of its chapter',
   /registerAddressFrame\(win, \{ kind: 'note', bookId, code \}\)/u.test(viewText), true)
+// N7 (2026-12-13): the page cannot read its own scroll into the parent (opaque
+// sandbox origin), so the parent remembers the position it was told and posts it
+// back on the next load. The restore goes BEFORE the registration on purpose:
+// registration may deliver a pending `focus-address` for a card the reader just
+// clicked, and that message must be the later of the two so the explicit jump
+// wins over the remembered place.
+ok('the produced page is restored before it is registered',
+  /restoreScrollPosition\(win, htmlScrollKey\)\s*\n\s*htmlFrameOff\.current = registerAddressFrame\(win, \{ kind: 'html'/u.test(splitText),
+  true)
+ok('the note page is restored before it is registered',
+  /restoreScrollPosition\(win, noteScrollKey\)\s*\n\s*frameOff\.current = registerAddressFrame\(win, \{ kind: 'note'/u.test(viewText),
+  true)
+ok('each surface keys the position by the page it shows',
+  /scrollMemoryKey\('html', props\.bookId, props\.code, tab\.name\)/u.test(splitText)
+  && /scrollMemoryKey\('note', bookId, code, view\)/u.test(viewText), true)
+ok('the pane remembers what its own page reports',
+  /const top = readScrollMessage\(event, win\)/u.test(splitText)
+  && /rememberScrollPosition\(htmlScrollKey, top\)/u.test(splitText), true)
+ok('the note stage remembers what its own page reports',
+  /const top = readScrollMessage\(event, win\)/u.test(viewText)
+  && /rememberScrollPosition\(noteScrollKey, top\)/u.test(viewText), true)
+ok('the scroll report is read before the click paths, never mixed with them',
+  splitText.indexOf('readScrollMessage(event, win)') < splitText.indexOf('readActMessage(event, win)')
+  && viewText.indexOf('readScrollMessage(event, win)') < viewText.indexOf('readOpenAddress(event, win)'),
+  true)
+ok('the note stage re-listens when its view changes',
+  /\[bookId, code, noteScrollKey, props\.onOpenAddress\]/u.test(viewText), true)
 // The note -> exercise move end to end at the layout level: the helper names
 // the other pane's tab, and the one store action the resolver dispatches lights
 // that tab and moves the focus there. An absent counterpart stays a no-op.

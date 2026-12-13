@@ -41,9 +41,10 @@
  * document carries at most two fixed scripts: the print helper below, and — only
  * when the caller asks with `bridge: true` (the note and artifact pages, never
  * the print page) — the iframe bridge that reports an `#addr-…` click or a box
- * action to the parent pane, and scrolls to an address on request. The fragment
- * renderer ships no script at all, and the box action buttons only in a
- * document that ships the bridge.
+ * action to the parent pane, scrolls to an address on request, and carries the
+ * reader's scroll position across a rebuilt frame. The fragment renderer ships
+ * no script at all, and the box action buttons only in a document that ships the
+ * bridge.
  *
  * @module dsh-pdf-workbench/html-render
  */
@@ -118,6 +119,20 @@ const BRIDGE_TYPE_FOCUS = 'pdfdesk:focus-address'
 
 /** The bridge message one box action button sends to the parent pane. */
 const BRIDGE_TYPE_ACT = 'pdfdesk:act'
+
+/**
+ * The bridge message a page sends when the reader scrolled it: the parent pane
+ * remembers the position, because the position lives only in this sandboxed
+ * document and a rebuilt frame starts at its top otherwise.
+ */
+const BRIDGE_TYPE_SCROLL = 'pdfdesk:scroll'
+
+/**
+ * The bridge message the parent sends back to put the reader where it left the
+ * page: a frame rebuilt by a tab switch, a revision or a hide/restore hands the
+ * remembered top back, and the page clamps it to its own height.
+ */
+const BRIDGE_TYPE_RESTORE = 'pdfdesk:restore-scroll'
 
 /**
  * The three page actions an addressed `::: stmt` box of an exercise section
@@ -217,6 +232,14 @@ const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
  *   - `{ type: 'pdfdesk:focus-address', address }` from the parent scrolls to
  *     `id="addr-<address>"` when that anchor is on this page, and is ignored
  *     otherwise.
+ *   - A scroll of the viewport reports `{ type: 'pdfdesk:scroll', top }` to the
+ *     parent: at most one report per animation frame, and a position that
+ *     already went out is not sent twice. This is the page half of "come back
+ *     where the reader was"; the parent stores the number and, when it builds
+ *     the page again, sends `{ type: 'pdfdesk:restore-scroll', top }` back. The
+ *     page clamps that top to its own `scrollHeight - clientHeight` and sets it,
+ *     so a page that is shorter after a re-render lands at its end instead of
+ *     out of range. A negative or non-finite `top` means the top of the page.
  *
  * The address is always re-validated before it is sent or used. The script has
  * no network request, no `eval`, no `innerHTML` and no storage access, and it
@@ -228,6 +251,8 @@ const BRIDGE_SCRIPT = `(function () {
   var OPEN_TYPE = '${BRIDGE_TYPE_OPEN}';
   var FOCUS_TYPE = '${BRIDGE_TYPE_FOCUS}';
   var ACT_TYPE = '${BRIDGE_TYPE_ACT}';
+  var SCROLL_TYPE = '${BRIDGE_TYPE_SCROLL}';
+  var RESTORE_TYPE = '${BRIDGE_TYPE_RESTORE}';
   var ACTION = /^[a-z][a-z0-9-]{0,63}$/;
   var BLOCK = /${BRIDGE_BLOCK_PATTERN}/;
   var LINK = /${BRIDGE_LINK_PATTERN}/;
@@ -291,6 +316,61 @@ const BRIDGE_SCRIPT = `(function () {
     var node = document.getElementById('addr-' + address);
     if (node === null || typeof node.scrollIntoView !== 'function') return;
     node.scrollIntoView({ block: 'start' });
+  });
+  // The reader's place in this page. The document is sandboxed without
+  // same-origin, so the parent can neither read nor write this scroll offset:
+  // the page reports it and takes it back, and nothing is stored here.
+  function scrollRoot() {
+    var element = document.scrollingElement;
+    if (element !== null && element !== undefined) return element;
+    element = document.documentElement;
+    if (element !== null && element !== undefined) return element;
+    return document.body === undefined || document.body === null ? null : document.body;
+  }
+  // A whole number of pixels, and never negative: Math.round keeps a
+  // fractional zoomed scrollTop from flickering between reports.
+  function scrollNumber(value) {
+    var number = Number(value);
+    return isFinite(number) && number > 0 ? Math.round(number) : 0;
+  }
+  function scrollTopNow() {
+    var root = scrollRoot();
+    return root === null ? 0 : scrollNumber(root.scrollTop);
+  }
+  var sentScrollTop = -1;
+  var scrollQueued = false;
+  function sendScroll() {
+    scrollQueued = false;
+    var top = scrollTopNow();
+    if (top === sentScrollTop) return;
+    sentScrollTop = top;
+    window.parent.postMessage({ type: SCROLL_TYPE, top: top }, '*');
+  }
+  function reportScroll() {
+    if (scrollQueued) return;
+    scrollQueued = true;
+    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(sendScroll);
+    else sendScroll();
+  }
+  function restoreScroll(top) {
+    var root = scrollRoot();
+    if (root === null) return;
+    var value = scrollNumber(top);
+    var limit = scrollNumber(root.scrollHeight) - scrollNumber(root.clientHeight);
+    if (limit < 0) limit = 0;
+    if (value > limit) value = limit;
+    root.scrollTop = value;
+    // A restore is not a reader scroll: the next real scroll still reports, so
+    // a page that clamped the number does not remember the clamped one only.
+    sentScrollTop = -1;
+  }
+  window.addEventListener('scroll', reportScroll);
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (data === null || typeof data !== 'object') return;
+    if (data.type !== RESTORE_TYPE) return;
+    if (typeof data.top !== 'number') return;
+    restoreScroll(data.top);
   });
 })();
 `
@@ -1396,31 +1476,59 @@ function boxStarsBadge(stars) {
 }
 
 /**
- * The 14px stroke icon of a box action button: inline SVG, so the document
- * stays self-contained, and `currentColor` keeps both themes working.
+ * The 15px stroke icons of the in-page action buttons: inline SVG, so the
+ * document stays self-contained, and `stroke="currentColor"` keeps both themes
+ * working without a second rule. One path set per action, so the same action
+ * reads the same everywhere it is offered.
+ *
+ * A word-only button carries `icon: ''` and a label instead: the three 拆解
+ * modes are parallel choices that no single picture can tell apart.
  */
-const ACT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
-  + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
-  + '<path d="M12 3.6l1.7 4.7 4.7 1.7-4.7 1.7-1.7 4.7-1.7-4.7L5.6 10l4.7-1.7z"/>'
-  + '<path d="M18.6 15.9l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/>'
-  + '</svg>'
+const ACT_ICON_PATHS = Object.freeze({
+  // 按例子的证明: the worked derivation, not a probe.
+  walk: '<path d="M4 6h10M4 12h7M4 18h10"/><path d="M17 4v7l3-2-3 5"/>',
+  // 生成习题: a sheet of exercises.
+  check: '<path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5"/><path d="M9 14h6M9 17h4"/>',
+  // 隐藏 / 显示: one eye, struck through while the block is folded away.
+  hide: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
+    + '<circle cx="12" cy="12" r="2.6"/><path d="M4 20 20 4"/>',
+  show: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
+    + '<circle cx="12" cy="12" r="2.6"/>',
+  // 检验理解: the understanding check an addressed theorem-family box asks for.
+  understanding: '<path d="M12 3.6l1.7 4.7 4.7 1.7-4.7 1.7-1.7 4.7-1.7-4.7L5.6 10l4.7-1.7z"/>'
+    + '<path d="M18.6 15.9l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/>',
+})
+
+/**
+ * The icon of one action button.
+ * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`).
+ * @returns {string} the SVG markup, or '' for an unknown name.
+ */
+function actIconHtml(name) {
+  const paths = ACT_ICON_PATHS[name]
+  if (paths === undefined) return ''
+  return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+    + paths
+    + '</svg>'
+}
 
 /**
  * The three break-down buttons one addressed exercise box offers, in the order
  * they are drawn. The visible name is three characters or fewer (the row sits
  * on the label line); `title` carries the long explanation for the tooltip and
  * the screen reader.
- * @type {ReadonlyArray<{ action: string, label: string, title: string, icon: boolean }>}
+ * @type {ReadonlyArray<{ action: string, label: string, title: string, icon: string }>}
  */
 const SCAFFOLD_BUTTONS = Object.freeze([
-  { action: BRIDGE_ACTION_SCAFFOLD_SAME, label: '同逻辑', title: '拆解（同逻辑）：先证更简单的命题', icon: false },
-  { action: BRIDGE_ACTION_SCAFFOLD_STEPS, label: '按逻辑', title: '拆解（按逻辑）：分步拆成子目标', icon: false },
-  { action: BRIDGE_ACTION_SCAFFOLD_AUTO, label: '自动', title: '拆解（自动）：让我挑一种', icon: false },
+  { action: BRIDGE_ACTION_SCAFFOLD_SAME, label: '同逻辑', title: '拆解（同逻辑）：先证更简单的命题', icon: '' },
+  { action: BRIDGE_ACTION_SCAFFOLD_STEPS, label: '按逻辑', title: '拆解（按逻辑）：分步拆成子目标', icon: '' },
+  { action: BRIDGE_ACTION_SCAFFOLD_AUTO, label: '自动', title: '拆解（自动）：让我挑一种', icon: '' },
 ])
 
 /** The one action button an addressed theorem-family note card offers. */
 const CHECK_BUTTON = Object.freeze([
-  { action: BRIDGE_ACTION_CHECK, label: '检验理解', title: '检验理解', icon: true },
+  { action: BRIDGE_ACTION_CHECK, label: '检验理解', title: '检验理解', icon: 'understanding' },
 ])
 
 /**
@@ -1429,7 +1537,7 @@ const CHECK_BUTTON = Object.freeze([
  * — a 拆解 row of three and a 检验 row of one — because the destination does not
  * depend on what kind of address it is.
  */
-const NOTE_BUTTON = Object.freeze({ action: BRIDGE_ACTION_OPEN_NOTE, label: '看笔记', title: '在笔记中查看', icon: false })
+const NOTE_BUTTON = Object.freeze({ action: BRIDGE_ACTION_OPEN_NOTE, label: '看笔记', title: '在笔记中查看', icon: '' })
 
 /**
  * The action buttons one addressed container offers, decided by its address alone.
@@ -1441,7 +1549,7 @@ const NOTE_BUTTON = Object.freeze({ action: BRIDGE_ACTION_OPEN_NOTE, label: '看
  * question. The address family is never rewritten and both call sites already
  * carry it, so no card kind and no document type takes part in the decision.
  * @param {string} address - the container's P4 address (already validated).
- * @returns {ReadonlyArray<{ action: string, label: string, title: string, icon: boolean }>} the buttons.
+ * @returns {ReadonlyArray<{ action: string, label: string, title: string, icon: string }>} the buttons.
  */
 function boxActOf(address) {
   return String(address).startsWith(BRIDGE_EXERCISE_ADDRESS_PREFIX) ? SCAFFOLD_BUTTONS : CHECK_BUTTON
@@ -1460,7 +1568,7 @@ function boxActOf(address) {
  * it (`pageStem`): the act a reader sends from an exercise page starts a round
  * about that product, and the answer's 加载习题 row can only name it because the
  * act carried it. A note page has no product of its own and passes none.
- * @param {{ action: string, label: string, title: string, icon: boolean }} act - the button's action and labels.
+ * @param {{ action: string, label: string, title: string, icon: string }} act - the button's action, labels and icon name.
  * @param {string} address - the container's P4 address (already validated).
  * @param {string} link - the product stem attribute, or '' when the page has none.
  * @param {string} [text] - the text the button names itself, or '' to read it from the nearest box.
@@ -1471,7 +1579,7 @@ function actButtonHtml(act, address, link, text = '') {
     + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(address)}"`
     + link
     + (text === '' ? '' : ` data-pdfdesk-text="${escapeAttr(text)}"`)
-    + ` title="${act.title}" aria-label="${act.title}">${act.icon ? ACT_ICON : escapeHtml(act.label)}</button>`
+    + ` title="${act.title}" aria-label="${act.title}">${act.icon === '' ? escapeHtml(act.label) : actIconHtml(act.icon)}</button>`
 }
 
 /**
@@ -1526,14 +1634,15 @@ const ACT_CALLOUT_SLUGS = new Set([
 ])
 
 /**
- * The two actions one 条目 offers, in the order they are drawn. The visible name
- * is the whole action — the row has the width for it — and `title`/`aria-label`
- * repeat it for the tooltip and the screen reader.
- * @type {ReadonlyArray<{ action: string, label: string }>}
+ * The two actions one 条目 offers, in the order they are drawn. The card's top
+ * right corner has room for two circles only, so each button is its icon and
+ * `title`/`aria-label` carry the whole action for the tooltip and the screen
+ * reader.
+ * @type {ReadonlyArray<{ action: string, label: string, title: string, icon: string }>}
  */
 const ENTRY_ACTIONS = Object.freeze([
-  { action: BRIDGE_ACTION_WALK, label: '按例子的证明' },
-  { action: BRIDGE_ACTION_CHECK, label: '生成习题' },
+  { action: BRIDGE_ACTION_WALK, label: '按例子的证明', title: '按例子的证明', icon: 'walk' },
+  { action: BRIDGE_ACTION_CHECK, label: '生成习题', title: '生成习题', icon: 'check' },
 ])
 
 /**
@@ -1549,9 +1658,7 @@ const ENTRY_ACTIONS = Object.freeze([
  */
 function noteActionButton(callout, anchor) {
   if (anchor.anchorId !== true || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
-  const buttons = ENTRY_ACTIONS.map(act => `<button type="button" class="pdfdesk-act"`
-    + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
-    + ` title="${escapeAttr(act.label)}" aria-label="${escapeAttr(act.label)}">${escapeHtml(act.label)}</button>`)
+  const buttons = ENTRY_ACTIONS.map(act => actButtonHtml(act, anchor.address, ''))
   return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
@@ -1559,9 +1666,9 @@ function noteActionButton(callout, anchor) {
  * The 隐藏/恢复 control of one note block (N2b).
  *
  * It sits at the same top-right corner as an entry's actions and is the same
- * one-character-wide word as the 拆解 row, because it acts on the block whose
- * title it shares that corner with. The visible word is one character; `title`
- * and `aria-label` carry the sentence. The block id is repeated on the button —
+ * circle as the 拆解 row, because it acts on the block whose title it shares
+ * that corner with. Its icon is the closed or the open eye; `title` and
+ * `aria-label` carry the sentence. The block id is repeated on the button —
  * that is where the bridge reads it — so the message names exactly one block,
  * and a hidden block's control restores it instead of hiding it again.
  * @param {{ block: string, hidden: boolean, address: string }} anchor - the callout's validated facts.
@@ -1571,12 +1678,12 @@ function noteBlockButton(anchor) {
   if (anchor.block === '') return ''
   const restore = anchor.hidden === true
   const action = restore ? BRIDGE_ACTION_RESTORE_BLOCK : BRIDGE_ACTION_HIDE_BLOCK
-  const label = restore ? '显' : '隐'
   const title = restore ? '恢复这一块' : '隐藏这一块'
   return `<button type="button" class="pdfdesk-act pdfdesk-act-block"`
     + ` data-pdfdesk-action="${action}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
     + ` data-pdfdesk-block="${escapeAttr(anchor.block)}"`
-    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">${escapeHtml(label)}</button>`
+    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">`
+    + `${actIconHtml(restore ? 'show' : 'hide')}</button>`
 }
 
 /**
@@ -3128,8 +3235,10 @@ body { color: var(--note-text);
   border-left: 3px solid var(--note-co-edge);
   background: color-mix(in srgb, currentColor 8%, var(--note-co-bg));
   font-weight: 650; font-size: .9375em; line-height: 1.5; color: var(--note-co-title); }
-/* A title row that owns the action button keeps its right end free for it. */
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title { padding-right: 32px; }
+/* A title row that owns the action button keeps its right end free for it: the
+   30px circle starts 42px in from the card's right edge, so the title leaves
+   24px of its own plus the 8px card inset clear. */
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title { padding-right: 24px; }
 .pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > p { margin: 8px 0; }
@@ -3222,34 +3331,42 @@ body { color: var(--note-text);
 /* The label row keeps its right end free for the action button below. */
 .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { padding-right: 32px; }
 /* An exercise box carries the three 拆解 buttons and 在笔记中查看, so its label
-   needs the whole row. */
-.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 210px; }
-/* The in-page action of an addressed ::: stmt box: one 14px stroke icon in a
-   bordered 22px control at the label row's right edge. Every colour is a
-   palette variable, so the dark theme below retints it without its own rule. */
+   needs the whole row. Four 44px words and their 4px gaps leave the label 184px
+   of text plus an 8px gap before the first button. */
+.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 184px; }
+/* The in-page action of an addressed box or card: a 15px stroke icon in a 30px
+   circle. The circle is a 6% wash of the text colour and no border — the cards
+   are frameless, so a button that drew a frame would read as a second card;
+   hovering doubles the wash and the keyboard ring is the link colour. Every
+   colour is a palette variable or a color-mix of one, so the dark theme below
+   retints it without its own rule. */
 .pdfdesk-doc .pdfdesk-act { position: absolute; top: 9px; right: 12px; display: inline-flex; align-items: center;
-  justify-content: center; width: 26px; height: 22px; padding: 0; border: 1px solid var(--note-border-strong);
-  border-radius: 6px; background: var(--note-bg); color: var(--note-co-title); font: inherit; line-height: 1;
-  cursor: pointer; }
-.pdfdesk-doc .pdfdesk-act:hover { border-color: var(--note-accent-ink); color: var(--note-accent-ink); }
+  justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
+  background: color-mix(in srgb, var(--note-text) 6%, transparent); color: var(--note-co-title);
+  font: inherit; line-height: 1; cursor: pointer; }
+.pdfdesk-doc .pdfdesk-act:hover { background: color-mix(in srgb, var(--note-text) 12%, transparent); }
 .pdfdesk-doc .pdfdesk-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
-.pdfdesk-doc .pdfdesk-act > svg { display: block; width: 14px; height: 14px; }
+.pdfdesk-doc .pdfdesk-act > svg { display: block; width: 15px; height: 15px; }
 /* The three 拆解 buttons of an exercise box: one equal-width, equally spaced row
-   in the same 22px control, anchored where the single icon button used to sit. */
-.pdfdesk-doc .pdfdesk-act-group { position: absolute; top: 9px; right: 12px; display: inline-flex; gap: 4px; }
+   of words, anchored where the single circle sits. They are three parallel modes
+   — no picture tells them apart — so they keep a word's 22px box and 6px radius
+   on the circles' own wash, and the row centers them on that line. */
+.pdfdesk-doc .pdfdesk-act-group { position: absolute; top: 9px; right: 12px; display: inline-flex;
+  align-items: center; gap: 4px; }
 .pdfdesk-doc .pdfdesk-act-group > .pdfdesk-act { position: static; width: 44px; height: 22px; padding: 0 4px;
-  font-size: 12px; white-space: nowrap; }
-/* A note 条目 carries its two rows as words (按例子的证明 / 生成习题), so its
-   buttons size to their label and its title keeps the whole right end free. */
-.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act { width: auto; padding: 0 8px; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title { padding-right: 176px; }
+  border-radius: 6px; font-size: 12px; white-space: nowrap; }
+/* A note 条目 carries two circles (按例子的证明 / 生成习题), so its title keeps the
+   60px they occupy at the right end plus an 8px gap. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act { width: 30px; height: 30px; padding: 0;
+  border-radius: 50%; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title { padding-right: 60px; }
 /* The 隐藏/恢复 control of one note block sits at the same top-right corner as
    an entry's actions. A skeleton row carries both, so there the actions move
    left by that control's width and the title keeps room for the pair. */
-.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block { width: 26px; padding: 0; }
-.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group { right: 44px; }
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block { width: 30px; height: 30px; padding: 0; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group { right: 46px; }
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
-  padding-right: 212px; }
+  padding-right: 92px; }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
    so it keeps its content and only its type and body go quiet. The card has no
    frame to dim, so the title row's bar turns dashed; its control is left at

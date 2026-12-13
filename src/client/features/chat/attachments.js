@@ -5,19 +5,20 @@
  * `{ kind, id, label, payload }` and renders one single-line row of chips,
  * with `‹`/`›` only when the row actually overflows. Clicking a chip opens a
  * read-only detail (the payload) and its delete `×`; there is no inline edit.
- * A future `quote` or `artifact` producer reuses this component as-is — only
- * its own model builder and `attachmentDetailText` branch are new.
+ * The `question` and `artifact` producers both reuse this component as-is —
+ * only their own model builders and `attachment-model` branches are new.
  *
  * `MessageAttachmentQuote` is the sent half: one expandable `引用：…` row
  * above the user's bubble. It reads the attachments parsed out of the sent
- * prompt; the bubble body itself never contains them.
+ * prompt; the bubble body itself never contains them. Each row's wording comes
+ * from `attachmentQuoteRow`, so this file never branches on a kind.
  * @module dsh-pdf-workbench/client/features/chat/attachments
  */
 
 import { createPortal } from 'react-dom'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
-import { attachmentDetailText, attachmentKey, attachmentSummary, attachmentsOf } from './attachment-model.js'
+import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSummary, attachmentsOf } from './attachment-model.js'
 
     const ROW_STYLE = {
       display: 'flex',
@@ -335,19 +336,18 @@ import { attachmentDetailText, attachmentKey, attachmentSummary, attachmentsOf }
       return h('details', { className: 'md-chat-attachment-quote', style: QUOTE_STYLE, 'data-attachment-quote': 'true' },
         h('summary', { style: QUOTE_SUMMARY_STYLE, title: summary }, summary),
         h('div', { style: QUOTE_BODY_STYLE }, attachments.map(item => {
-          const payload = item.payload
-          const page = Math.round(Number(payload.page))
-          const address = typeof payload.address === 'string' ? payload.address.trim() : ''
-          const where = Number.isFinite(page) && page > 0 ? `第 ${page} 页` : ''
+          const row = attachmentQuoteRow(item)
           return h('div', { key: attachmentKey(item), style: QUOTE_ROW_STYLE },
-            h('span', { style: QUOTE_LABEL_STYLE }, item.label),
+            row.label === ''
+              ? null
+              : h('span', { style: QUOTE_LABEL_STYLE }, row.label),
             h('button', {
               type: 'button',
               className: 'md-chat-attachment-link',
               style: QUOTE_LINK_STYLE,
-              title: address !== '' ? address : where,
+              title: row.title,
               onClick: () => { if (typeof props.onOpen === 'function') props.onOpen(item) },
-            }, address !== '' ? address : (where === '' ? item.label : where)))
+            }, row.text))
         })))
     }
 

@@ -170,14 +170,16 @@ const noteCallouts = [
 ]
 const noteHtml = await renderMarkdownHtml(noteSource, { title: '笔记', callouts: noteCallouts, bridge: true })
 const noteBody = article(noteHtml)
-const noteButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
-  .map(match => ({ attrs: match[1], text: match[2] }))
+const noteButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([\s\S]*?)<\/button>/gu)]
+  .map(match => ({ attrs: match[1], html: match[2] }))
 // N1a: an entry (its skeleton row) offers both actions at once, in document
 // order — 定理 1.1, 定义 1.2, then the folded 例 1.3. The proof card between
 // them carries its address but no row.
 const noteEntries = ['thm-thm-1.1', 'thm-def-1.2', 'thm-eg-1.3']
 const noteActs = ['walk', 'check']
-ok('every addressed entry row carries 按例子的证明 + 生成习题',
+// 2026-12-13: the pair is drawn as 15px circle icons; `title`/`aria-label` keep
+// the whole action, so the act never depends on a picture being understood.
+ok('every addressed entry row carries 按例子的证明 + 生成习题 as 15px circles',
   noteButtons.length === noteEntries.length * noteActs.length
   && noteButtons.every((button, index) => {
     const action = noteActs[index % noteActs.length]
@@ -187,17 +189,21 @@ ok('every addressed entry row carries 按例子的证明 + 生成习题',
       && button.attrs.includes(`data-pdfdesk-address="${address}"`)
       && button.attrs.includes(`title="${label}"`)
       && button.attrs.includes(`aria-label="${label}"`)
-      && button.text === label
+      && button.html.startsWith('<svg width="15" height="15"')
+      && button.html.includes('stroke="currentColor"')
+      && !button.html.includes('<img')
   }),
   noteButtons)
 const noteGroups = [...noteBody.matchAll(/<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/gu)]
   .map(match => match[1])
-ok('each entry row groups exactly its two word buttons, never a 拆解 action',
+ok('each entry row groups exactly its two circles, never a 拆解 action',
   noteGroups.length === noteEntries.length
   && noteGroups.every(group => (group.match(/class="pdfdesk-act"/gu) ?? []).length === 2
     && group.includes('data-pdfdesk-action="walk"')
     && group.includes('data-pdfdesk-action="check"')
-    && !group.includes('scaffold') && !group.includes('<svg')),
+    && !group.includes('scaffold')
+    && (group.match(/<svg width="15" height="15"/gu) ?? []).length === 2
+    && !group.includes('<img')),
   noteGroups)
 ok('a definition card offers the same pair as a theorem card (no per-kind split)',
   noteButtons.some(button => button.attrs.includes('data-pdfdesk-address="thm-def-1.2"')

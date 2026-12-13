@@ -19,6 +19,7 @@ import {
   attachmentContextText,
   attachmentDetailText,
   attachmentKey,
+  attachmentQuoteRow,
   attachmentSummary,
   attachmentsOf,
   parseAttachmentContext,
@@ -26,6 +27,7 @@ import {
   removeAttachment,
   stripAttachmentContext,
 } from '../src/client/features/chat/attachment-model.js'
+import { MessageAttachmentQuote } from '../src/client/features/chat/attachments.js'
 import { QA_SLOT, questionAttachmentOf } from '../src/client/features/chat/questions-inbox.js'
 import { attachmentDraftKey, readDrafts } from '../src/client/features/chat/draft-store.js'
 import { addQuestionToChat } from '../src/client/features/questions/inject.js'
@@ -75,6 +77,53 @@ ok('a future kind uses the same shape without a new field',
 ok('a quote travels as its address, not its body',
   attachmentContextText([QUOTE_ATTACHMENT]).includes('"address":"s-1.1"')
   && attachmentDetailText(QUOTE_ATTACHMENT) === '引用\n地址：s-1.1')
+
+/* ------------------------------------------------ the artifact chip -- */
+
+// boss 2026-12-13: a produced file joins the draft from the composer's own
+// right-click menu. The chip is an address as well: its payload is the
+// product's stem only, so the sent prompt names the product without shipping
+// the file.
+const ARTIFACT_ATTACHMENT = { kind: 'artifact', id: 'artifact:a', label: 'a', payload: { stem: 'a' } }
+ok('an artifact is the same generic shape with a one-key payload',
+  attachmentsOf([ARTIFACT_ATTACHMENT])[0].kind === 'artifact'
+  && Object.keys(attachmentsOf([ARTIFACT_ATTACHMENT])[0].payload).join() === 'stem'
+  && attachmentsOf([ARTIFACT_ATTACHMENT])[0].payload.stem === 'a')
+ok('its human detail names the product',
+  attachmentDetailText(ARTIFACT_ATTACHMENT) === 'a\n产物：a', attachmentDetailText(ARTIFACT_ATTACHMENT))
+ok('its sent quote row is one 产物： link and no repeated name',
+  attachmentQuoteRow(ARTIFACT_ATTACHMENT).text === '产物：a'
+  && attachmentQuoteRow(ARTIFACT_ATTACHMENT).label === ''
+  && attachmentQuoteRow(ARTIFACT_ATTACHMENT).title === 'a', attachmentQuoteRow(ARTIFACT_ATTACHMENT))
+ok('a stem-less artifact still shows its label as 产物：',
+  attachmentQuoteRow({ kind: 'artifact', id: 'artifact:x', label: '无产物' }).text === '产物：无产物')
+ok('the question and quote rows keep their old wording',
+  attachmentQuoteRow(QUESTION_ATTACHMENT).label === '疑问 3'
+  && attachmentQuoteRow(QUESTION_ATTACHMENT).text === 's-1.2'
+  && attachmentQuoteRow(QUESTION_ATTACHMENT).title === 's-1.2'
+  && attachmentQuoteRow(QUOTE_ATTACHMENT).text === 's-1.1')
+ok('a question without an address falls back to its page, then its name',
+  attachmentQuoteRow({ kind: 'question', id: 'q-9', label: '疑问 9', payload: { page: 7 } }).text === '第 7 页'
+  && attachmentQuoteRow({ kind: 'question', id: 'q-8', label: '疑问 8', payload: {} }).text === '疑问 8'
+  && attachmentQuoteRow(null).text === '')
+ok('the same stem twice is one chip',
+  addAttachment([ARTIFACT_ATTACHMENT], { ...ARTIFACT_ATTACHMENT, label: '改名' }).length === 1)
+ok('two products are two chips',
+  addAttachment([ARTIFACT_ATTACHMENT], { kind: 'artifact', id: 'artifact:b', label: 'b', payload: { stem: 'b' } }).length === 2)
+const ARTIFACT_CONTEXT = attachmentContextText([ARTIFACT_ATTACHMENT])
+const artifactBlock = ARTIFACT_CONTEXT.split('\n').find(line => line.startsWith('[')) ?? ''
+ok('the sent block carries kind/id/label and only the stem',
+  JSON.stringify(JSON.parse(artifactBlock)) === JSON.stringify([
+    { kind: 'artifact', id: 'artifact:a', label: 'a', payload: { stem: 'a' } },
+  ]), artifactBlock)
+ok('the sent block never carries the chip\'s preview or a body',
+  !ARTIFACT_CONTEXT.includes('"preview"') && !ARTIFACT_CONTEXT.includes('"text"'), ARTIFACT_CONTEXT)
+ok('the model is told what a stem names',
+  ARTIFACT_CONTEXT.includes('payload.stem') && ARTIFACT_CONTEXT.includes('产物'), ARTIFACT_CONTEXT)
+ok('an artifact rides ahead of the typed text like any other chip',
+  promptWithAttachments('看看这个', [ARTIFACT_ATTACHMENT]) === `${ARTIFACT_CONTEXT}\n\n看看这个`)
+ok('the sent message parses its artifact back for the quote row',
+  parseAttachmentContext(`${ARTIFACT_CONTEXT}\n\n看看这个`)[0].payload.stem === 'a')
 
 /* ---------------------------------------------------------- the model -- */
 
@@ -259,6 +308,36 @@ ok('the model keeps the kinds behind one detail switch',
 ok('the sent prompt is JSON of kind/id/label/payload only',
   model.includes('JSON.stringify(attachments.map(item => ({')
   && model.includes('payload: item.payload'))
+
+/* ------------------------------------------ the sent quote row (artifact) -- */
+
+// The row a send leaves above the bubble. Calling the component directly is
+// enough: it holds no hook, so the element tree is exactly what React paints.
+const opened = []
+const artifactQuote = MessageAttachmentQuote({
+  attachments: [ARTIFACT_ATTACHMENT],
+  onOpen: item => opened.push(item),
+})
+const artifactRows = artifactQuote.props.children[1].props.children
+ok('the sent row shows 产物：<name> for an artifact, with no repeated name',
+  artifactRows.length === 1
+  && artifactRows[0].props.children[0] === null
+  && artifactRows[0].props.children[1].props.children === '产物：a',
+  artifactRows[0].props)
+artifactRows[0].props.children[1].props.onClick()
+ok('clicking that row hands the whole attachment to the opener',
+  opened.length === 1 && opened[0].kind === 'artifact'
+  && opened[0].payload.stem === 'a', opened)
+ok('the row summary names the label',
+  artifactQuote.props.children[0].props.title === '引用：a', artifactQuote.props.children[0].props.title)
+const questionQuote = MessageAttachmentQuote({ attachments: [QUESTION_ATTACHMENT], onOpen: () => {} })
+const questionRows = questionQuote.props.children[1].props.children
+ok('a question row keeps its name and its address',
+  questionRows[0].props.children[0].props.children === '疑问 3'
+  && questionRows[0].props.children[1].props.children === 's-1.2', questionRows[0].props)
+ok('the quote row itself still never branches on a kind',
+  !composer.includes("kind === 'artifact'")
+  && composer.includes('attachmentQuoteRow('))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

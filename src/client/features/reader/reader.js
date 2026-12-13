@@ -36,6 +36,7 @@ import { ContinuousView, PdfViewer, PlaneBounds, createPlane, expandPlaneMargin,
 import { modeOf } from '../sessions/state.js'
 import { TabAddMenu } from '../workspace/tabs.js'
 import { HIGHLIGHT_OPACITY, useHighlightWidth } from '../settings/highlight.js'
+import { useInkStyle } from '../settings/ink-style.js'
 import { nextPaperMode, readAiChoice, readPrefBool, usePaperMode } from '../settings/prefs.js'
 import { TOOL_SHORTCUTS, shortcutActionOf } from '../settings/shortcuts.js'
 import { forgetStoredJob, ownsStoredJob, readStoredJob, readTranslateTarget, refreshTranslationFacts, translationJobKey, useTranslationFacts, writeTranslateTarget, writeTranslationFacts } from '../translation/facts.js'
@@ -54,7 +55,7 @@ import { recordNotice } from '../../shared/notices.js'
 import { PaperInvertProvider } from '../../shared/paper.js'
 import { loadPdfjs, pdfAssetUrls } from '../../shared/pdfjs.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
-import { NOTE_CLOSED_PREFIX, TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK } from '../../shared/storage-keys.js'
+import { NOTE_CLOSED_PREFIX, TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, readTranslateMode, writeTranslateMode } from '../../shared/storage-keys.js'
 import { bumpViewer, readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
 
     /**
@@ -245,11 +246,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         return () => window.removeEventListener('keydown', walk)
       }, [props.onHistoryBack, props.onHistoryForward])
       const [annotColor, setAnnotColor] = useState('#1f1f1f')
-      const [annotWidth, setAnnotWidth] = useState(2)
-      // The eraser's own pad size in page pixels. It used to borrow each
-      // stroke's width, so a thin line was harder to erase than a thick one and
-      // the user could not make the eraser bigger.
-      const [annotEraseSize, setAnnotEraseSize] = useState(14)
+      // The pen's width and the eraser's pad are one remembered record, shared
+      // with the right preview: whichever pane last moved a slider is what the
+      // next visit draws with, instead of each mount starting at 2/14 again.
+      const [inkStyle, setInkStyle] = useInkStyle()
+      const annotWidth = inkStyle.penWidth
+      const annotEraseSize = inkStyle.eraseSize
+      const setAnnotWidth = value => setInkStyle({ penWidth: value })
+      const setAnnotEraseSize = value => setInkStyle({ eraseSize: value })
       // The pen's highlighter form: same tool, thick translucent marker.
       const [annotHighlight, setAnnotHighlight] = useState(false)
       const [annotHighlightColor, setAnnotHighlightColor] = useState(HIGHLIGHT_COLORS[0])
@@ -428,6 +432,46 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         setInkPan({ x: 0, y: 0 })
         setPlaneExpanded(0)
       }, [cover])
+      // The box view and the cover belong to the document they were opened on,
+      // so a chapter or file change puts both away. Left on, the rail's mask
+      // tool stayed lit (and, before the gate, enabled) on a chapter that has no
+      // translation. This only answers "the document changed"; the mode memory
+      // below decides what the visit's first document opens with.
+      const translationView = useRef({
+        opened: `${chapterKey(reader.bookId, reader.code)}|${reader.name}|${reader.variant}`,
+        shown: '',
+        restored: false,
+      })
+      useEffect(() => {
+        const key = `${chapterKey(reader.bookId, reader.code)}|${reader.name}|${reader.variant}`
+        const view = translationView.current
+        if (view.shown === key) return
+        const first = view.shown === ''
+        view.shown = key
+        if (first) return
+        setOverlay(false)
+        setCover(false)
+        setAnnotTool(value => (value === 'mask' ? '' : value))
+      }, [reader.bookId, reader.code, reader.name, reader.variant])
+      // The last translation view the user picked comes back once per visit
+      // (P1), on the document the visit opened with, and only after the Host has
+      // confirmed this chapter has a translation: opening either view on a
+      // chapter without one paints a failure line and logs it. A chapter switch
+      // never reopens anything by itself.
+      useEffect(() => {
+        const view = translationView.current
+        if (view.restored) return
+        if (view.shown !== view.opened || reader.variant === 'translated') {
+          view.restored = true
+          return
+        }
+        if (translation.known !== true) return
+        view.restored = true
+        if (translation.exists !== true) return
+        const stored = readTranslateMode()
+        if (stored === 'crop') setOverlay(true)
+        else if (stored === 'overlay') setCover(true)
+      }, [reader.bookId, reader.code, reader.name, reader.variant, translation.known, translation.exists])
       // Trackpad pinch arrives in Chromium as a wheel with ctrlKey set. The
       // browser would zoom the whole page; inside the page area it should zoom
       // the PDF instead, with the same feel as the +/- buttons.
@@ -1413,14 +1457,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
        * @param {boolean} [disabled] - whether the tool is unavailable right now.
        * @param {Function} [onPick] - replaces the default tool toggle (the mask
        *   tool also needs the overlay layer that its boxes draw through).
+       * @param {string} [hint] - tooltip override, for a disabled tool that has
+       *   to say which switch turns it on.
        * @returns {import('react').ReactElement} the button.
        */
-      const railTool = (id, labelKey, path, disabled, onPick) => h(KitButton, {
+      const railTool = (id, labelKey, path, disabled, onPick, hint) => h(KitButton, {
         type: 'button',
         className: 'md-rail-btn',
         disabled: disabled === true,
         'aria-pressed': annotTool === id ? 'true' : 'false',
-        title: format(labelKey),
+        title: typeof hint === 'string' && hint !== '' ? hint : format(labelKey),
         'aria-label': format(labelKey),
         onPointerEnter: event => beginRailPanel(event.currentTarget, id),
         onClick: () => {
@@ -2257,19 +2303,26 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
           // over to the two-pane workspace (left original, right translated)
           // instead of drawing a second column inside itself. The dropdown keeps
           // the "双语对照" value as the one entry to that preset.
+          writeTranslateMode('dual')
           if (typeof props.onBilingual === 'function') props.onBilingual()
           return
         }
         if (mode === 'box' && reader.mode !== 'single') props.onMode('single')
+        // The pick is remembered (P1) for both entries to reopen with. Picking
+        // the current view again is "off", which is not a view: it writes
+        // nothing, so the last real pick survives.
+        if (mode === 'box') writeTranslateMode('crop')
+        else if (mode === 'cover') writeTranslateMode('overlay')
         setOverlay(mode === 'box')
         setCover(mode === 'cover')
+        // The mask tool draws through the box view; with that view closed it has
+        // nothing to draw on, and the rail next to it is greyed by the same gate.
+        if (mode !== 'box') setAnnotTool(value => (value === 'mask' ? '' : value))
         // Each view loads its own second document (overlay layer vs whole-page
         // translation): drop the held one and let the loader fetch the right file.
         setTranslatedDoc(null)
         setTimeout(bumpViewer, 80)
       }
-      // The overlay rail tool still toggles: picking it on opens the box view.
-      const toggleOverlay = () => setTranslationMode(overlay ? 'off' : 'box')
       const label = reader.name === '' ? `${reader.fileName}.pdf` : reader.name
       const ready = reader.phase === 'ready'
       // The page this document can paint. The chapter's page stays the source of
@@ -2299,10 +2352,6 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // The block button is a toggle: pressed while the page still holds exactly
       // the boxes it made, plain when the user has moved or added their own.
       const autoBoxed = autoBoxes !== null && sameMasks(masks, autoBoxes)
-      // "叠加" frames reveal the translated page, so it needs this chapter's
-      // translation artifact. The preview computes the very same condition from
-      // the same per-chapter facts, so the two buttons cannot disagree.
-      const overlayUnavailable = !hasTranslation || translating
       // Question marks share one chapter-wide stack, and the last kind of edit
       // picks the stack: a deleted mark comes back from the question stack, a
       // stroke from ink.
@@ -3400,7 +3449,14 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
               }, format('chatOpenPanel')))
             : null,
         ),
-        translateNote === '' || translateNote === closedNote ? null : h('div', { className: 'md-reader-note-reveal' },
+        // This line always carries the × (and often cancel / retry / export
+        // cancel), so it is pinned: a control the user must press cannot live in
+        // a hover reveal that fades as soon as the pointer leaves the bar to
+        // reach it. A pure progress line with no control would keep the floating
+        // form (theme.js keeps those rules); today every shown line has the ×.
+        translateNote === '' || translateNote === closedNote
+          ? null
+          : h('div', { className: 'md-reader-note-reveal', 'data-pinned': 'true' },
           h('div', { className: 'md-reader-note', role: 'status' },
           h('span', null, translateNote),
           translating ? h(KitButton, {
@@ -3584,16 +3640,13 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
             railTool('rect', 'shapeRect', 'M4 5h16v14H4z'),
             railTool('diamond', 'shapeDiamond', 'M12 3 21 12 12 21 3 12z'),
             railTool('ellipse', 'shapeEllipse', 'M12 5c5 0 8 3 8 7s-3 7-8 7-8-3-8-7 3-7 8-7z'),
-            railTool('mask', 'translateBox', 'M4 4h16v16H4zM8 4v16M16 4v16', overlayUnavailable, () => {
-              if (annotTool === 'mask') {
-                setAnnotTool('')
-                return
-              }
-              setAnnotTool('mask')
-              // The boxes live on the overlay layer; picking the tool without
-              // switching that layer on is what made the button look inert (T-09).
-              if (!overlay) toggleOverlay()
-            }),
+            // The boxes live on the box view's own layer, so this tool is only
+            // usable while that view is on; the button no longer opens it by
+            // itself (picking a greyed tool used to switch the view on, which
+            // read as a dead button doing something else). The hint names the
+            // switch at the top with two existing labels, not a new locale key.
+            railTool('mask', 'translateBox', 'M4 4h16v16H4zM8 4v16M16 4v16', overlay !== true, undefined,
+              overlay ? undefined : `${format('translateMenu')} → ${format('translateBox')}`),
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',

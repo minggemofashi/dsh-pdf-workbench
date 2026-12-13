@@ -159,25 +159,32 @@ function fakeElement({ tag, attrs = {}, parent = null, text = '' }) {
  * Run one fixed bridge script against the fake DOM it meets in the pane.
  *
  * The script is the exact text the renderer shipped, so this covers the click
- * reporting, the focus scroll and the "not in an iframe" early return instead of
- * trusting a substring of the HTML.
+ * reporting, the focus scroll, the scroll report/restore pair and the "not in an
+ * iframe" early return instead of trusting a substring of the HTML.
+ * `requestAnimationFrame` runs its callback at once, so a scroll report is
+ * observable without a timer.
  * @param {string} script - the bridge body from the document.
- * @param {{ inIframe?: boolean, anchors?: Map<string, object> }} [setup] - whether `window.parent` differs and which ids exist.
- * @returns {object} the harness: posted messages, listeners and the two dispatchers.
+ * @param {{ inIframe?: boolean, anchors?: Map<string, object>, scrollingElement?: object }} [setup] - whether `window.parent` differs, which ids exist and the element the page scrolls.
+ * @returns {object} the harness: posted messages, listeners and the three dispatchers.
  */
 function bridgeHarness(script, setup = {}) {
   const byId = setup.anchors ?? new Map()
   const posted = []
-  const listeners = { click: [], message: [] }
+  const listeners = { click: [], message: [], scroll: [] }
   const parent = { postMessage(message) { posted.push(message) } }
   const windowObject = {
     parent: parent,
     addEventListener(type, handler) {
       if (Array.isArray(listeners[type])) listeners[type].push(handler)
     },
+    requestAnimationFrame(callback) {
+      callback()
+      return 1
+    },
   }
   if (setup.inIframe === false) windowObject.parent = windowObject
   const documentObject = {
+    scrollingElement: setup.scrollingElement ?? null,
     addEventListener(type, handler) {
       if (Array.isArray(listeners[type])) listeners[type].push(handler)
     },
@@ -207,6 +214,9 @@ function bridgeHarness(script, setup = {}) {
     },
     message(data) {
       for (const handler of listeners.message) handler({ data })
+    },
+    scroll() {
+      for (const handler of listeners.scroll) handler({ type: 'scroll' })
     },
   }
 }
@@ -1349,15 +1359,22 @@ try {
   ok('a ### subsection inside an addressed exercise keeps the ## address',
     (subsectionAct.match(/class="pdfdesk-act"/gu) ?? []).length === 4
     && subsectionAct.includes('data-pdfdesk-address="thm-exr-1"'))
-  ok('the action CSS is a top-right inline-flex control reading the palette',
-    /\.pdfdesk-doc \.pdfdesk-act\s*\{[^}]*position:\s*absolute[^}]*top:\s*9px[^}]*right:\s*12px[^}]*display:\s*inline-flex[^}]*align-items:\s*center/u.test(styleText)
-    && /border:\s*1px solid var\(--note-border-strong\)/u.test(styleText)
-    && /background:\s*var\(--note-bg\)/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-act > svg\s*\{[^}]*width:\s*14px[^}]*height:\s*14px/u.test(styleText))
-  ok('the 拆解 group is one anchored row of equal-width text buttons',
-    /\.pdfdesk-doc \.pdfdesk-act-group \{ position: absolute; top: 9px; right: 12px; display: inline-flex; gap: 4px; \}/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-act-group > \.pdfdesk-act \{[^}]*position: static[^}]*width: 44px[^}]*font-size: 12px/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{ padding-right: 210px; \}/u.test(styleText))
+  // 2026-12-13: the in-page actions are circles (the boss picked the 淡底圆
+  // sample): 30px across, a 15px icon, a 6% text-colour wash and no border, and
+  // the wash doubles on hover. The words of the 拆解 row keep a word's box.
+  ok('the action CSS is a 30px circle with a 6% wash, no border and a 15px icon',
+    /\.pdfdesk-doc \.pdfdesk-act \{ position: absolute; top: 9px; right: 12px; display: inline-flex;/u.test(styleText)
+    && /align-items: center;\s*\n?\s*justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;/u.test(styleText)
+    && /background: color-mix\(in srgb, var\(--note-text\) 6%, transparent\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-act:hover \{ background: color-mix\(in srgb, var\(--note-text\) 12%, transparent\); \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-act:focus-visible \{ outline: 2px solid var\(--note-link\); outline-offset: 1px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-act > svg \{ display: block; width: 15px; height: 15px; \}/u.test(styleText),
+    styleText.split('\n').filter(line => line.includes('pdfdesk-act')).join('\n'))
+  ok('the 拆解 group is one anchored row that centers its word buttons on the line',
+    /\.pdfdesk-doc \.pdfdesk-act-group \{ position: absolute; top: 9px; right: 12px; display: inline-flex;/u.test(styleText)
+    && /align-items: center; gap: 4px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-act-group > \.pdfdesk-act \{[^}]*position: static; width: 44px; height: 22px; padding: 0 4px;[^}]*border-radius: 6px; font-size: 12px/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{ padding-right: 184px; \}/u.test(styleText))
   const actRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-act'))
   ok('the action rules add no hardcoded colour',
     actRuleLines.length >= 4 && actRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
@@ -1369,6 +1386,18 @@ try {
     actBody.includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">')
     && (actBody.match(/class="pdfdesk-box /gu) ?? []).length === 3
     && !actBody.includes(':::'))
+
+  // The 15px stroke icon every circle button carries, spelled out here so the
+  // sample's paths are pinned (a redrawn or replaced icon fails this block).
+  const actIcon = paths => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+    + paths + '</svg>'
+  const WALK_ICON = actIcon('<path d="M4 6h10M4 12h7M4 18h10"/><path d="M17 4v7l3-2-3 5"/>')
+  const CHECK_ICON = actIcon('<path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5"/><path d="M9 14h6M9 17h4"/>')
+  const HIDE_ICON = actIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
+    + '<circle cx="12" cy="12" r="2.6"/><path d="M4 20 20 4"/>')
+  const SHOW_ICON = actIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
+    + '<circle cx="12" cy="12" r="2.6"/>')
 
   // ---- the action buttons on note cards ------------------------------------
   // A note page renders each 条目 as a `> [!类型]` callout (`.pdfdesk-co`) and
@@ -1407,14 +1436,16 @@ try {
     bridge: true,
   })
   const noteActBody = article(noteActHtml)
-  ok('an addressed theorem card gets 按例子的证明 + 生成习题 right after its title',
+  ok('an addressed theorem card gets 按例子的证明 + 生成习题 as circles right after its title',
     noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<span class="pdfdesk-act-group">'
-      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="walk" data-pdfdesk-address="thm-thm-1.1" title="按例子的证明" aria-label="按例子的证明">按例子的证明</button>'
-      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="生成习题" aria-label="生成习题">生成习题</button>'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="walk" data-pdfdesk-address="thm-thm-1.1" title="按例子的证明" aria-label="按例子的证明">' + WALK_ICON + '</button>'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="生成习题" aria-label="生成习题">' + CHECK_ICON + '</button>'
       + '</span>'), noteActBody.slice(0, 600))
-  ok('the two buttons are words, not the 拆解 icon row',
-    (noteActBody.match(/class="pdfdesk-act"[^>]*>[^<]+<\/button>/gu) ?? []).length === 4
-    && !/class="pdfdesk-act"[^>]*><svg/u.test(noteActBody))
+  ok('the two buttons are inline SVG icons reading currentColor, not words or images',
+    (noteActBody.match(/class="pdfdesk-act"[^>]*><svg /gu) ?? []).length === 4
+    && (noteActBody.match(/class="pdfdesk-act"[^>]*>[^<]+<\/button>/gu) ?? []).length === 0
+    && (noteActBody.match(/stroke="currentColor"/gu) ?? []).length === 4
+    && !noteActBody.includes('<img'))
   ok('an addressed example card gets the pair, a proof and a remark card do not',
     (noteActBody.match(/class="pdfdesk-act"/gu) ?? []).length === 4
     && (noteActBody.match(/class="pdfdesk-act-group"/gu) ?? []).length === 2
@@ -1432,12 +1463,12 @@ try {
     !article(noBridgeNote).includes('pdfdesk-act') && !noBridgeNote.includes('pdfdesk:act'))
   ok('the fixed bridge looks for the card container as well as the box',
     lastScriptOf(noteActHtml).includes("'.pdfdesk-box, .pdfdesk-co'"))
-  ok('the card CSS anchors the button and reserves the title row',
+  ok('the card CSS anchors the circle and reserves the title row',
     /\.pdfdesk-doc \.pdfdesk-co \{[^}]*position:\s*relative/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ padding-right: 32px; \}/u.test(styleText))
-  ok('the two-row CSS sizes the buttons to their words and clears the title',
-    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: auto; padding: 0 8px; \}/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: 176px; \}/u.test(styleText))
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act\) > \.pdfdesk-co-title \{ padding-right: 24px; \}/u.test(styleText))
+  ok('a card\'s two circles keep the same geometry, and its title clears 60px',
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: 30px; height: 30px; padding: 0;[^}]*border-radius: 50%; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: 60px; \}/u.test(styleText))
   ok('an invisible anchor callout paints nothing but keeps its box',
     /\.pdfdesk-doc \.pdfdesk-co--anchor \{[^}]*height: 0/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co--anchor > \* \{ display: none; \}/u.test(styleText))
@@ -1473,13 +1504,13 @@ try {
   ok('a visible block carries the 隐藏 control naming its own block',
     pruneBody.includes('<button type="button" class="pdfdesk-act pdfdesk-act-block"'
       + ' data-pdfdesk-action="hide-block" data-pdfdesk-address="thm-thm-2.1" data-pdfdesk-block="blk-1"'
-      + ' title="隐藏这一块" aria-label="隐藏这一块">隐</button>'), pruneBody.slice(0, 700))
+      + ' title="隐藏这一块" aria-label="隐藏这一块">' + HIDE_ICON + '</button>'), pruneBody.slice(0, 700))
   ok('a hidden block keeps its content but is marked and offers 恢复',
     pruneBody.includes('推导内容。')
     && /<details class="pdfdesk-co pdfdesk-co--proof pdfdesk-co--details pdfdesk-hidden" data-pdfdesk-address="thm-thm-2\.1">/u.test(pruneBody)
     && pruneBody.includes('<button type="button" class="pdfdesk-act pdfdesk-act-block"'
       + ' data-pdfdesk-action="restore-block" data-pdfdesk-address="thm-thm-2.1" data-pdfdesk-block="blk-2"'
-      + ' title="恢复这一块" aria-label="恢复这一块">显</button>'), pruneBody.slice(0, 900))
+      + ' title="恢复这一块" aria-label="恢复这一块">' + SHOW_ICON + '</button>'), pruneBody.slice(0, 900))
   ok('the restore control is drawn even though the card is the hidden one',
     (pruneBody.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 3
     && !pruneBody.includes('pdfdesk-hidden" data-pdfdesk-address="thm-thm-2.1">\n<p class="pdfdesk-co-title">定理 2.1'),
@@ -1489,9 +1520,9 @@ try {
       + ' data-pdfdesk-address="thm-exr-3.1" data-pdfdesk-action="open-exercise"'
       + ' data-pdfdesk-link="习题 3.1 · 解答">'), pruneBody.slice(pruneBody.indexOf('习题')))
   ok('the hide/restore CSS keeps one top-right corner and makes room for the actions',
-    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{ width: 26px; padding: 0; \}/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group \{ right: 44px; \}/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: 212px; \}/u.test(styleText))
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{ width: 30px; height: 30px; padding: 0; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group \{ right: 46px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: 92px; \}/u.test(styleText))
   ok('a hidden block reads as hidden: dashed title bar and a quiet body, live control',
     /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > \.pdfdesk-co-title \{ border-left-style: dashed; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > :not\(\.pdfdesk-act\):not\(\.pdfdesk-act-group\) \{ opacity: \.55; \}/u.test(styleText)
@@ -2136,6 +2167,8 @@ try {
     ok('a focus message scrolls to the matching anchor',
       heading.scrolled !== null && heading.scrolled.block === 'start', heading.scrolled)
     heading.scrolled = null
+    // Two message listeners — the focus one and the restore one — and neither
+    // may act on the other's messages.
     const messageCount = focus.listeners.message.length
     focus.message({ type: 'pdfdesk:focus-address', address: '坏 地址' })
     focus.message({ type: 'pdfdesk:focus-address', address: 'thm-exr-9' })
@@ -2143,12 +2176,55 @@ try {
     focus.message('不是对象')
     focus.message(null)
     ok('only a valid focus address with a matching anchor scrolls',
-      heading.scrolled === null && messageCount === 1, heading.scrolled)
+      heading.scrolled === null && messageCount === 2, heading.scrolled)
+    focus.message({ type: 'pdfdesk:restore-scroll', top: 400 })
+    ok('the focus listener ignores a restore message', heading.scrolled === null, heading.scrolled)
+
+    // The scroll half: the page reports where the reader is (at most one report
+    // per animation frame, never the same position twice) and applies a restore
+    // the parent sends, clamped to its own height.
+    const scrolling = { scrollTop: 0, scrollHeight: 5000, clientHeight: 800 }
+    const scrollHarness = bridgeHarness(bridgeScript, { scrollingElement: scrolling })
+    scrolling.scrollTop = 1234
+    scrollHarness.scroll()
+    ok('a scroll reports the page position to the parent',
+      scrollHarness.posted.length === 1 && scrollHarness.posted[0].type === 'pdfdesk:scroll'
+      && scrollHarness.posted[0].top === 1234, scrollHarness.posted)
+    scrollHarness.scroll()
+    ok('a position that already went out is not sent again', scrollHarness.posted.length === 1)
+    scrolling.scrollTop = 2000
+    scrollHarness.scroll()
+    ok('the next position is reported',
+      scrollHarness.posted.length === 2 && scrollHarness.posted[1].top === 2000, scrollHarness.posted)
+    const scrollMessageCount = scrollHarness.posted.length
+    scrollHarness.message({ type: 'pdfdesk:restore-scroll', top: 1500 })
+    ok('a restore message puts the page back where it was',
+      scrolling.scrollTop === 1500, scrolling.scrollTop)
+    ok('a restore message alone posts nothing — only a real scroll does',
+      scrollHarness.posted.length === scrollMessageCount, scrollHarness.posted)
+    scrollHarness.message({ type: 'pdfdesk:restore-scroll', top: 99999 })
+    ok('a restore beyond the page is clamped to its height', scrolling.scrollTop === 4200, scrolling.scrollTop)
+    scrollHarness.scroll()
+    ok('the clamped place is reported back, so the parent stores what the page shows',
+      scrollHarness.posted.length === scrollMessageCount + 1
+      && scrollHarness.posted[scrollMessageCount].top === 4200, scrollHarness.posted)
+    scrollHarness.message({ type: 'pdfdesk:restore-scroll', top: -5 })
+    ok('a negative restore puts the page at its top', scrolling.scrollTop === 0, scrolling.scrollTop)
+    scrollHarness.message({ type: 'pdfdesk:restore-scroll', top: '900' })
+    ok('a restore without a number is ignored', scrolling.scrollTop === 0, scrolling.scrollTop)
+    scrollHarness.message({ type: 'pdfdesk:focus-address', address: 'thm-exr-1' })
+    scrollHarness.message({ type: 'pdfdesk:scroll', top: 10 })
+    ok('neither a focus message nor a page-shaped one moves the page',
+      scrolling.scrollTop === 0 && scrollHarness.posted.length === scrollMessageCount + 1,
+      scrollHarness.posted)
+    ok('the bridge declares the two scroll messages',
+      bridgeScript.includes("'pdfdesk:scroll'") && bridgeScript.includes("'pdfdesk:restore-scroll'")
+      && bridgeScript.includes('SCROLL_TYPE') && bridgeScript.includes('RESTORE_TYPE'))
 
     const standalone = bridgeHarness(bridgeScript, { inIframe: false })
     ok('outside an iframe the bridge registers nothing and posts nothing',
       standalone.listeners.click.length === 0 && standalone.listeners.message.length === 0
-      && standalone.posted.length === 0)
+      && standalone.listeners.scroll.length === 0 && standalone.posted.length === 0)
   }
 
   // ---- the existing print-page route wiring -------------------------------

@@ -97,6 +97,21 @@ const NOTE_USAGE_CHARS = 1200
 /** At most this many unmatched addresses ride into the summary prompt. */
 const NOTE_USAGE_WARNINGS = 20
 
+/**
+ * How often the summary wait re-reads the session log until the turn it just
+ * asked for exists. The turn appears right after `followup`; the delay is only
+ * the log's own write latency.
+ */
+const NOTE_USAGE_START_POLL_MS = 100
+
+/**
+ * How long a started summary turn gets to report idle after its 20 s budget ran
+ * out, before the session is archived and disposed anyway. A turn that started
+ * is never disposed while it still runs; this only bounds a turn that ignores
+ * the cancel.
+ */
+const NOTE_USAGE_SETTLE_MS = 3000
+
 /** The OCR quality gate the spec fixed for scanned chapters. */
 const OCR_MIN_COVERAGE = 0.8
 
@@ -1181,6 +1196,76 @@ export function noteUsagePrompt(task, facts) {
 }
 
 /**
+ * Whether the summary session's log already carries the turn `followup` asked
+ * for.
+ *
+ * DSH writes `turn/start` before the first token. An assistant event (a turn
+ * whose start was projected away) and `turn/end` (a turn that failed before its
+ * first token) are the same evidence that the turn exists.
+ * @param {object[]} events - the session log.
+ * @returns {boolean} true once the turn exists.
+ */
+function usageTurnStarted(events) {
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!isRecord(event)) continue
+    if (event.type === 'turn/start' || event.type === 'turn/end') return true
+    if (typeof event.type === 'string' && event.type.startsWith('assistant/')) return true
+  }
+  return false
+}
+
+/**
+ * Wait until the summary turn exists in the session log, bounded by the one
+ * 20 s budget of the whole summary wait.
+ *
+ * `whenIdle()` immediately after `followup` returns while the session is still
+ * idle — the turn is queued, not started — so the log is empty and the caller
+ * used to record that as `summary-empty`. Waiting for the turn's own first
+ * event first makes "the model ran and said nothing" distinguishable from "the
+ * turn never ran"; the latter is a timeout.
+ * @param {object} sessionQuery - the host session reader.
+ * @param {string} sessionId - the summary session.
+ * @param {number} deadlineAt - `Date.now()` deadline of the whole wait.
+ * @returns {Promise<void>} resolves once the turn exists.
+ */
+async function waitUsageTurnStart(sessionQuery, sessionId, deadlineAt) {
+  let lastReadError = null
+  for (;;) {
+    if (Date.now() >= deadlineAt) throw usageWaitFailure(lastReadError)
+    try {
+      const events = await readSessionEvents(sessionQuery, sessionId)
+      if (usageTurnStarted(events)) return
+      // A successful read of a still-empty log is the normal "not started yet";
+      // it also clears a transient read failure from an earlier poll.
+      lastReadError = null
+    } catch (error) {
+      // A session being written can be unreadable for a moment (the runner's
+      // progress poll tolerates the same); keep waiting until the deadline.
+      lastReadError = error
+    }
+    const remaining = deadlineAt - Date.now()
+    if (remaining <= 0) throw usageWaitFailure(lastReadError)
+    await new Promise(resolve => {
+      setTimeout(resolve, Math.min(NOTE_USAGE_START_POLL_MS, remaining))
+    })
+  }
+}
+
+/**
+ * The failure of the wait for the summary turn's first log event: a timeout
+ * when the log stayed readable but empty, the read failure when it never
+ * became readable.
+ * @param {unknown} lastReadError - the last failed read, or null.
+ * @returns {Error} the coded failure.
+ */
+function usageWaitFailure(lastReadError) {
+  if (lastReadError === null || lastReadError === undefined) {
+    return taskFailure('timeout', '使用总结超时（20 秒）')
+  }
+  return taskFailure('session-log-failed', `读不到使用总结会话日志：${messageOf(lastReadError)}`)
+}
+
+/**
  * Ask the model for the 3–6 sentence usage summary of one finished generation.
  *
  * One fresh, preset-free, history-free short turn (the shape `intent.js` and
@@ -1212,6 +1297,21 @@ export async function noteUsageSummary(task, facts) {
   const sessionId = `session-pdfdesk-usage-${randomUUID()}`
   let handle = null
   let created = false
+  /** @type {Record<string, any> | null} */
+  let agent = null
+  let turnStarted = false
+  let turnEnded = false
+  let stopped = false
+  /** Ask the live summary turn to end; best-effort and only once. */
+  const stopTurn = () => {
+    if (stopped || agent === null || typeof agent.cancel !== 'function') return
+    stopped = true
+    try {
+      agent.cancel({ kind: 'user' })
+    } catch {
+      // Cancelling is best-effort; the session is still archived and disposed.
+    }
+  }
   try {
     handle = await agents.create({
       sessionId,
@@ -1222,22 +1322,54 @@ export async function noteUsageSummary(task, facts) {
       ...(isRecord(task.model) ? { agentOptions: task.model } : {}),
     })
     created = true
-    const agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
+    agent = handle !== null && handle !== undefined && handle.agent !== undefined ? handle.agent : handle
     if (!isRecord(agent) || typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') {
       return { summary: '', warning: { code: 'summary-session', message: '使用总结会话缺少 followup/whenIdle' } }
     }
+    const deadlineAt = Date.now() + NOTE_USAGE_TIMEOUT_MS
     agent.followup(noteUsagePrompt(task, facts))
-    await withTimeout(agent.whenIdle(), NOTE_USAGE_TIMEOUT_MS, () => {
-      if (typeof agent.cancel === 'function') agent.cancel({ kind: 'user' })
-    }, '使用总结超时（20 秒）')
+    // The turn is queued, not started: `whenIdle()` here would return at once
+    // (the session is still idle) and the log would be empty. Wait for the
+    // turn's own first event first, then for idle — under the same 20 s budget.
+    await waitUsageTurnStart(query, sessionId, deadlineAt)
+    turnStarted = true
+    const remaining = deadlineAt - Date.now()
+    if (remaining <= 0) throw taskFailure('timeout', '使用总结超时（20 秒）')
+    await withTimeout(agent.whenIdle(), remaining, stopTurn, '使用总结超时（20 秒）')
+    turnEnded = true
     const events = await readSessionEvents(query, sessionId)
     const text = finalAssistantText(events).replace(/\s*(?:\r?\n)+\s*/gu, ' ').trim().slice(0, NOTE_USAGE_CHARS)
-    if (text === '') return { summary: '', warning: { code: 'summary-empty', message: '模型没有输出使用总结' } }
+    if (text === '') {
+      // An empty log after a turn that really ended is "the model said
+      // nothing"; a turn that ended in failure is a model failure, not a model
+      // with nothing to say.
+      const turnFailure = turnFailureOf(events)
+      if (turnFailure !== '') return { summary: '', warning: { code: 'summary-failed', message: turnFailure } }
+      return { summary: '', warning: { code: 'summary-empty', message: '模型没有输出使用总结' } }
+    }
     return { summary: text, warning: null }
   } catch (error) {
-    return { summary: '', warning: { code: 'summary-failed', message: messageOf(error) } }
+    // A turn that never appeared (or outlived the budget) is a timeout, not an
+    // empty answer: the reader can tell "the model failed / did not run" from
+    // "the model had nothing to summarize".
+    const timedOut = isRecord(error) && error.code === 'timeout'
+    if (timedOut) stopTurn()
+    return {
+      summary: '',
+      warning: { code: timedOut ? 'summary-timeout' : 'summary-failed', message: messageOf(error) },
+    }
   } finally {
     if (created) {
+      // Never dispose a session while its turn still runs: that is what cut the
+      // old turn off and left the log at `turn/start`. A timed-out turn was
+      // just cancelled; the grace only bounds a turn that ignores the cancel.
+      if (turnStarted && !turnEnded && agent !== null && typeof agent.whenIdle === 'function') {
+        try {
+          await withTimeout(agent.whenIdle(), NOTE_USAGE_SETTLE_MS, () => {}, '使用总结回合在超时后没有结束')
+        } catch {
+          // Best-effort: the archive still hides the session.
+        }
+      }
       await archiveTaskSession(services?.workspace, sessionId)
       if (handle !== null && handle !== undefined && typeof handle.dispose === 'function') {
         try {

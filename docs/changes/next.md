@@ -4182,6 +4182,105 @@
 - 回退：单 commit `git revert`（无 `client.js`）。
 - **CHANGELOG 草稿**：笔记与习题的公式改成跟正文一样大，独立公式上下不再多一截空白；标题层级拉开、上面留白更多；卡片去掉整圈虚线，只留标题行一条色条；笔记页顶部索引默认收起，点一下展开。
 
+## T-20261213-50 · 产物加入聊天（输入框右键 → 气泡）+ 原生右键保留
+
+- 用户可感知：输入框**空着**时右键，出现「加入聊天 ▸ 本章产物」；选一份就多一枚「产物：<名>」气泡，正文一个字不动；发送后气泡清空，消息上方一条可展开的「产物：<名>」，点它打开该产物。**框里有字/有选区/Shift+右键时仍走系统原生菜单**（复制、粘贴、全选都在）。
+- 入口：`chat/attachment-model.js`（`attachmentQuoteRow`）、`chat/attachments.js`（引用行走模型）、`chat/pane.js`（`composerContextMenu` 策略函数、`chatArtifactRows`、`artifactProductOf`、`openAttachment` 的 artifact 分支、`addArtifact`）。
+- 原因：用户要「整个产物加入聊天」，且明确要保留 DSH 原生右键复制。
+- 契约：附件形状 `{kind:'artifact', id:'artifact:<stem>', label, payload:{stem}}`；只序列化 kind/id/label/payload；无新 locale 键（复用 `questionAddToChat` / `artifactsEmpty`）。
+- 验证（exit 0）：`attachments` **60**、`chat-pane` **334**、`chat-draft` 36、`client-modules` 9。
+- 风险 / 未覆盖：空框右键不再弹原生「粘贴」（Ctrl+V 仍在，Shift+右键是逃生口）；未真机。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：在聊天输入框上右键可以把本章的产物挂进对话，输入框里只多一枚小气泡；右键复制/粘贴照旧。
+
+## T-20261213-51 · HTML 页记忆阅读位置
+
+- 用户可感知：笔记或习题页滚到中间，切走再回来**停在原处**；全程/精品各记各的位置；点卡片跳转仍优先于位置记忆。
+- 入口：`workspace/address-bridge.js`（`pdfdesk:scroll` / `pdfdesk:restore-scroll` 两条 additive 消息 + 模块级 Map）、`split.js`（html iframe 的 key 与恢复时序）、`notes/view.js`（笔记 tab）、`html-render.js`（页面侧上报/恢复）、`routes/artifacts.js`（`HTML_RENDERER_VERSION` **10→11**）。
+- 原因：滚动只活在沙箱 iframe 里，父层读不到也写不了，切 tab 重建即回顶。
+- 契约：无新存储键/locale；桥消息 additive；旧 `.html` 首开重渲。
+- 验证（exit 0）：`address-bridge` **72**、`html-render` **302**、`workspace-split` **281**、`artifact-html` 102、`html-tab` 59。
+- 风险 / 未覆盖：未真机；笔记实时预览与正式页共用一个 key。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：笔记和习题页会记住你读到哪，切走再回来不用重新找。
+
+## T-20261213-52 · 阅读器三处收口：翻译模式记忆 / 框选门控 / 提示 × 可点
+
+- 用户可感知：重新打开后回到上次用的翻译视图（框选/覆盖）；没打开框选翻译时，竖排那个按钮**灰着**，不会自己把视图打开；顶栏提示条的 × **点得到**（提示改为行内一行，不再只在悬停时出现）。
+- 入口：`shared/storage-keys.js`（新键 `pdfdesk:translate-mode` + 白名单读写）、`reader/reader.js`（模式写点/恢复、mask 按钮门控、`data-pinned`）、`reader/side.js`（右栏同键）、`app/theme.js`（`[data-pinned]` 行内行）。
+- 原因：模式只在组件 state；按钮 disabled 只看「有译文」，点它会 `toggleOverlay()` 自己开门；提示是零高浮层 + `pointer-events:none`，× 物理不可达。
+- 契约：`localStorage` **+1 键**（51→52，已 `--write`）；无新 locale 键（tooltip 用既有键拼）。
+- 验证（exit 0）：`reader-polish` **46**（新）、`theme-scope` 17、`reader-presence` 17、`client-modules` 9、`hook-bindings` 33。
+- 风险 / 未覆盖：tooltip 不是原句（缺键）；恢复只在每次挂载的首个文档；未真机。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：翻译视图会记住上次用的是框选还是覆盖；框选工具只在框选视图打开时可用；顶栏提示的关闭按钮现在点得到。
+
+## T-20261213-53 · 「使用总结」不再永远为空
+
+- 用户可感知：笔记生成完后「使用总结」要么有一段话，要么明确写「生成失败（原因）」并给重试，不再一律显示「本次没有总结」。
+- 入口：`src/host/note-task.js`（followup 后先等本回合 `turn/start` 再 `whenIdle`；`summary-timeout` / `summary-failed` / `summary-empty` 三态；`dispose` 不早于回合结束）、`notes/panel.js` + `notes/view.js`（读 `summaryError` 显示失败与重试）。
+- 原因：`followup()` 后立刻 `whenIdle()` 抢跑，回合没起来就读空日志判成「模型没输出」，随即 dispose 把回合掐掉（真实日志 mtime 只比结束晚 81ms）。
+- 契约：日志格式/schema 不变；未新增 locale 键（复用 `noteFailed`）。
+- 验证（exit 0）：`note-task` **148**、`note-live-tab` 125、`note-task-client` **183**、`note-view` 93。
+- 风险 / 未覆盖：重试会重跑整次生成（没有 summary-only 路由）；20s 预算未变；未真机。
+- 回退：单 commit `git revert`（Host 重启生效）。
+- **CHANGELOG 草稿**：笔记生成完的「使用总结」不再总是空的；生成失败会直接说失败并给重试。
+
+## T-20261213-54 · 白纸手感：惯性 / 连续缩放 / 落笔跟手
+
+- 用户可感知：快速甩一下画布会继续滑一段并减速停（撞到边界即停）；`Ctrl+滚轮` 变成连续缩放、指针下的内容不漂；落笔跟手、抬笔不跳；橡皮一划只产生一步撤销。
+- 入口：`blanks/blanks.js`（7 个纯函数 + ref；`beginPan/movePan/endPan` 记速起滑；`wheel` 连续缩放；`flushInk/queueInk` 合帧 + `getCoalescedEvents` + `smoothLive` 分段平滑）。
+- 原因：平移无惯性、缩放固定 1.12/档、每样本一次 setState、平滑只在抬手。
+- 契约：`view` 仍是唯一位置真相；无新存储/locale。
+- 验证（exit 0）：`blanks-feel` **51**（新）、`blanks-window` 13、`blank-export` 16、`client-modules` 9。
+- 风险 / 未覆盖：未像素验证（参数是经验值）；斜甩单轴撞界整体停；非 Ctrl 滚轮仍无平滑；Ctrl+滚轮缓动中拖动会抢 `view`。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：白纸的平移有了惯性、缩放变连续、落笔更跟手；橡皮一划只算一步撤销。
+
+## T-20261213-55 · 白纸橡皮按下不再消失 + 笔宽/橡皮尺寸记忆
+
+- 用户可感知：白纸里按住橡皮，光标不再变成抓手/消失；笔的粗细与橡皮大小**重开、切栏、重启后还在**（两栏共用一份）。
+- 入口：`app/theme.js`（`:active` 加 `[data-tool=""]` 门控、笔/橡皮补 `:active` 变体、删死选择器）、`shared/storage-keys.js`（新键 `pdfdesk:ink-style`）、新 `settings/ink-style.js`（`useInkStyle`）、`reader/reader.js` + `reader/side.js`（改由 hook 派生）。
+- 原因：抓手按下态与橡皮光标同节点同特异性、只靠源码顺序；笔宽/橡皮尺寸只在组件 state。
+- 契约：`localStorage` **+1 键**（52→53，已 `--write`）；clamp 笔 1–10 / 橡皮 8–40；坏 JSON 回落默认。
+- 验证（exit 0）：`ink-style` **39**（新）、`theme-scope` 17、`client-modules` 9、`reader-presence` 17。
+- 风险 / 未覆盖：右栏仍无橡皮尺寸控件（`eraseSize` 已存好）；白纸仍用自己的笔宽；未真机。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：白纸里按住橡皮不再看不见光标；笔的粗细和橡皮大小会记住，重开还在。
+
+## T-20261213-56 · 聊天里加粗的公式能渲染了
+
+- 用户可感知：`**特征公式 $\mathrm{Ind}_H^G W$**` 这种「加粗里带公式」不再把 `$…$` 原样吐出来，`**`code`**` 也正常。
+- 入口：`chat/message.js`（`chatInlineNodes` 加 `depth`，strong/em 递归分词；`CHAT_INLINE_MAX_DEPTH = 3` 防环）。
+- 原因：`chatInlineParts` 把 `**…**` 当不透明 token，strong/em 直接输出原文，里面的 `$…$` 到不了 KaTeX。实测会话里 `**…$…$…**` 有 232 处。
+- 契约：只新增一个导出（供测试）；无 locale/存储变化。
+- 验证（exit 0）：`chat-message` **75**、`chat-pane` 334、`client-modules` 9。
+- 风险 / 未覆盖：`**snake_case_name**` 会按现有下划线规则渲染成斜体（加粗外本来就这样）；未真机。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：聊天里加粗的句子中夹着的公式现在能正常显示了。
+
+## T-20261213-57 · 笔记/复习按钮改圆形矢量图标
+
+- 用户可感知：笔记卡片右上角、笔记工具栏、复习卡的动作按钮从文字按钮变成**圆形矢量图标**（30px、常驻极淡底、hover 加深、悬停有说明）；习题页的「同逻辑/按逻辑/自动」仍是文字。
+- 入口：`html-render.js`（图标表 `ACT_ICON_PATHS` + `.pdfdesk-act` 圆形 CSS + 让位宽度）、`notes/panel.js`（`NoteIconButton` + 工具栏三枚）、`notes/review.js`（复习四枚一排）。
+- 原因：用户从五套样张里选了「B 淡底圆 + 30px + 复习卡一排四枚」。
+- 契约：动作语义、`data-pdfdesk-*` 属性、locale 文案全部不变；无新键。
+- 验证（exit 0）：`html-render` **302**、`note-html` 67、`note-view` **96**、`notes-review` **75**、`note-live-tab` 125、`theme-scope` 17。
+- 风险 / 未覆盖：未像素验证（二级卡按钮圆心与标题行有约 13px 落差）；客户端 12% hover 用组件内展示态而非 CSS 规则；习题三枚模式按钮也吃到了同族淡底（可一行回退）。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：笔记与复习的按钮换成圆形小图标，界面更安静，鼠标移上去才亮。
+
+## T-20261213-58 · 聊天头像：39px 对齐 + 读 DSH 账号头像
+
+- 用户可感知：用户头像从 20px 小圆变成 **39px、与 AI 同大**（8px 圆角）；能读到 DSH 账号头像就显示，读不到显示「我」的占位圆；AI 默认不再是那张动漫图，改成「答 / 习 / 问」的中性圆（`vendor/chat/*.png` 保留但默认不加载）。
+- 入口：`chat/pane.js`（`AVATAR_STYLE` 39px、`ChatAvatar` 三态、`avatarUrl` 单一 state、挂载时请求一次）、`src/host/routes/bootstrap.js`（只读 `GET /pdfdesk/avatar`）、`src/host/index.js`（`accountProfile(locale)` 桥接 `ctx.get('deepseekAccount')`）。
+- 原因：用户反复提「头像改动未实装、大小不一致、没读账号头像」；仓库里从来没有这条代码路径（`ctx.get('avatar')` 全仓 0 命中）。
+- 契约：**路由 123→124、端点 102→103**（已 `--write`）；路由只回 `{ok,url}`，scheme 白名单 `http(s)`/`data:image`；账号不可用一律 200 空 url，不 500；无新 locale 键。
+- 验证（exit 0）：`chat-pane` **337**、`chat-chrome` **62**、`avatar-route` **15**（新）、`client-modules` 9、`check-routes` ok。
+- 风险 / 未覆盖：`index.js` 是清单外必需改动（否则路由拿不到账号服务）；路由未进 `LIBRARY_FREE`（无书库时 409，客户端静默回落）；只回 url 不回名字，占位字固定「我」；未真机。
+- 回退：单 commit `git revert`（含 `client.js` 重建；Host 改动重启生效）。
+- **CHANGELOG 草稿**：聊天里的用户头像改成和 AI 一样大，并会读取你的 DSH 账号头像；默认头像不再是那张动漫图，换成了朴素的模式首字圆。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

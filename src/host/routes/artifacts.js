@@ -24,8 +24,12 @@ import { bodyRecord } from './shared.js'
 /** Format of the `<stem>.html.meta.json` sidecar written beside a rendered document. */
 const HTML_META_FORMAT = 1
 
-/** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 10
+/**
+ * Renderer generation; a bump makes every sidecar stale and re-renders on
+ * demand. 11 adds the scroll bridge (`pdfdesk:scroll` / `pdfdesk:restore-scroll`),
+ * so a document already on disk is rendered once more and carries it.
+ */
+const HTML_RENDERER_VERSION = 11
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

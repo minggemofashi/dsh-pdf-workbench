@@ -2,6 +2,8 @@
  * The one payload the browser half boots from: the library list, the catalog
  * with a resolved PDF path per chapter, the stored reading position, pending
  * sessions, attached sessions, shelves, cover ids and the environment summary.
+ * Also the signed-in account's picture (`GET /avatar`), the one read the chat's
+ * user marker needs.
  *
  * Moved out of `routes.js` in Phase 1.2 without a behaviour change.
  *
@@ -17,6 +19,36 @@ import { PREFIX } from '../contracts.js'
 import { generatedCoverIds, userCoverIds } from './covers.js'
 
 /**
+ * A profile picture the browser may load: an http(s) or inline image URL.
+ * Platform returns a plain URL; rejecting any other scheme keeps a malformed
+ * profile from putting `javascript:` or a local path into an `<img src>`.
+ * @param {{ avatarUrl?: unknown } | null | undefined} profile - the account profile, or nothing.
+ * @returns {string} the URL, or `''` when there is no usable picture.
+ */
+function avatarUrlOf(profile) {
+  if (profile === null || profile === undefined || typeof profile !== 'object') return ''
+  const value = typeof profile.avatarUrl === 'string' ? profile.avatarUrl.trim() : ''
+  if (value === '') return ''
+  return /^(?:https?:\/\/|data:image\/)/iu.test(value) ? value : ''
+}
+
+/**
+ * The UI language to name on the account request: the browser's first
+ * preferred tag, or `zh` when it sends none. Only the primary subtag matters
+ * to the Platform, which picks its wire locale from it.
+ * @param {import('node:http').IncomingMessage} request - inbound request.
+ * @returns {string} a BCP-47-looking tag.
+ */
+function avatarLocale(request) {
+  const header = request !== null && request !== undefined && request.headers !== null && request.headers !== undefined
+    ? request.headers['accept-language']
+    : undefined
+  if (typeof header !== 'string' || header === '') return 'zh'
+  const tag = header.split(',')[0].split(';')[0].trim()
+  return /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(tag) ? tag : 'zh'
+}
+
+/**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
@@ -24,6 +56,28 @@ export function createBootstrapRoutes(context) {
   const { config, options, libraries, pending, links, catalog, activeLibrary } = context
 
   return [
+    {
+      // Read-only: the signed-in account's picture for the chat's user marker.
+      // Every failure (no account service, signed out, no picture, a failed
+      // read) is an empty URL on a 200, never an error page: the marker just
+      // keeps its neutral tile.
+      path: `${PREFIX}/avatar`,
+      async handler(request, response) {
+        if (request.method !== 'GET') {
+          fail(response, 405, 'method-not-allowed', '这个接口只接受 GET')
+          return
+        }
+        let profile = null
+        try {
+          profile = typeof options.accountProfile === 'function'
+            ? await options.accountProfile(avatarLocale(request))
+            : null
+        } catch {
+          profile = null
+        }
+        sendJson(response, 200, { ok: true, url: avatarUrlOf(profile) })
+      },
+    },
     {
       path: `${PREFIX}/bootstrap`,
       async handler(request, response, url) {

@@ -11,8 +11,9 @@
  *      picker and the two chips (boss 2026-12-11 11:5x moved it back there);
  *   3. the message list is a bordered `.md-chat-log` region whose lower hairline
  *      is a drag handle; the clamp is a pure function and nothing is persisted;
- *   4. the assistant avatar is the vendored 128×128 PNG, served with the new
- *      `image/png` vendor type; the user avatar stays a plain circle.
+ *   4. the assistant avatar is a neutral 39px tile (the vendored PNGs remain
+ *      an opt-in skin, still served with the `image/png` vendor type); the
+ *      user avatar is the account picture, or the 39px 「我」 tile.
  *
  * Plus the boss 2026-12-11 09:2x hand-test fixes: the model menu now portals to
  * <body> as fixed chrome (the chat pane has no .md-reader ancestor, so the old
@@ -150,41 +151,68 @@ try {
 }
 if (renderToStaticMarkup !== null) {
   const { createElement } = await import('react')
-  const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
-  const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
-  // T-20261211-14: this old assistant.png assertion now pins the default qa
-  // face, because a marker with no mode renders as the pane's default slot.
-  // N7b: 答疑 paints the old 会话 picture now.
-  ok('the assistant avatar is an image at the merged qa face',
-    avatar.startsWith('<img') && avatar.includes('src="/pdfdesk/vendor/chat/general.png"'), avatar)
-  ok('the assistant avatar is a 39px slightly-rounded cover image (boss 09:2x)',
-    avatar.includes('width:39px') && avatar.includes('height:39px')
-    && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
-    && avatar.includes('display:block'), avatar)
-  ok('the assistant image stays decorative but titled',
-    avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
-    && avatar.includes('alt=""'), avatar)
-  for (const [mode, src] of Object.entries(AVATAR_PATHS)) {
-    const face = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode }))
-    ok(`the ${mode} mode renders its own face with the shared 39px/8px mark`,
-      face.startsWith('<img') && face.includes(`src="${src}"`)
-      && face.includes('width:39px') && face.includes('height:39px')
-      && face.includes('border-radius:8px'), face)
+  // The marker text is localized; bind zh for this block and unbind afterwards.
+  bindLocale({ bind: () => key => zh[key] ?? key }, 'chat-chrome-avatar')
+  try {
+    const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
+    const userAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user' }))
+    // boss 2026-12-13: the default is a neutral tile with the slot initial;
+    // the vendor faces stay as an opt-in skin and are never the default.
+    ok('the assistant avatar is a neutral 39px tile at the merged qa slot',
+      avatar.startsWith('<span') && !avatar.includes('<img')
+      && avatar.includes('>答</span>') && !avatar.includes('vendor/chat/'), avatar)
+    ok('the assistant tile is 39px with the shared 8px corner',
+      avatar.includes('width:39px') && avatar.includes('height:39px')
+      && avatar.includes('border-radius:8px')
+      && avatar.includes('background:var(--pdf-surface)')
+      && avatar.includes('border:1px solid var(--pdf-border)'), avatar)
+    ok('the assistant tile stays decorative but titled',
+      avatar.includes('aria-hidden="true"') && avatar.includes('title="AI"')
+      && /^<span[^>]*>[^<]+<\/span>$/u.test(avatar), avatar)
+    for (const [mode, initial] of Object.entries({ qa: '答', exercise: '习', general: '问' })) {
+      const face = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode }))
+      ok(`the ${mode} mode renders its own initial with the shared 39px/8px mark`,
+        face.startsWith('<span') && face.includes(`>${initial}</span>`)
+        && face.includes('width:39px') && face.includes('height:39px')
+        && face.includes('border-radius:8px') && !face.includes('vendor/chat/'), face)
+    }
+    const legacyFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'extract' }))
+    ok('the extract slot gets the neutral 问 tile instead of the legacy picture',
+      legacyFace.includes('>问</span>') && !legacyFace.includes('vendor/chat/'), legacyFace)
+    ok('the user avatar is the 39px 「我」 tile with the shared 8px corner',
+      userAvatar.startsWith('<span') && !userAvatar.includes('<img')
+      && userAvatar.includes('width:39px') && userAvatar.includes('height:39px')
+      && userAvatar.includes('border-radius:8px')
+      && userAvatar.includes('aria-hidden="true"') && userAvatar.includes('title="我"')
+      && userAvatar.includes('background:var(--pdf-text-sub)')
+      && userAvatar.includes('>我</span>'), userAvatar)
+    const userFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
+    ok('a mode never reaches the user marker: it stays the same tile',
+      userFace.startsWith('<span') && !userFace.includes('<img')
+      && !userFace.includes('/pdfdesk/vendor/chat/')
+      && userFace.includes('width:39px') && userFace.includes('border-radius:8px'), userFace)
+    const picture = ChatAvatar({
+      role: 'user',
+      avatarUrl: 'https://example.com/me.png',
+      onAvatarError: () => {},
+    })
+    let failedPicture = ''
+    const broken = ChatAvatar({
+      role: 'user',
+      avatarUrl: 'https://example.com/broken.png',
+      onAvatarError: url => { failedPicture = url },
+    })
+    ok('an account picture replaces the tile with a 39px/8px no-referrer image',
+      picture.type === 'img' && picture.props.src === 'https://example.com/me.png'
+      && picture.props.referrerPolicy === 'no-referrer'
+      && String(picture.props.style.width) === '39px'
+      && String(picture.props.style.borderRadius) === '8px', picture.props)
+    ok('a broken picture reports its URL so the pane can fall back to the tile',
+      typeof broken.props.onError === 'function'
+      && (broken.props.onError(), failedPicture === 'https://example.com/broken.png'), failedPicture)
+  } finally {
+    bindLocale(null, 'chat-chrome-avatar')
   }
-  const legacyFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'extract' }))
-  ok('the extract slot keeps the legacy assistant picture',
-    legacyFace.includes(`src="${LEGACY_AVATAR_SRC}"`), legacyFace)
-  ok('the user avatar is still the plain 20px secondary-colour circle',
-    userAvatar.startsWith('<span') && !userAvatar.includes('<img')
-    && userAvatar.includes('width:20px') && userAvatar.includes('height:20px')
-    && userAvatar.includes('border-radius:50%')
-    && userAvatar.includes('aria-hidden="true"') && userAvatar.includes('title="chatRoleUser"')
-    && userAvatar.includes('background:var(--pdf-text-sub)'), userAvatar)
-  const userFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
-  ok('a mode never reaches the user marker: it stays the same plain circle',
-    userFace.startsWith('<span') && !userFace.includes('<img')
-    && !userFace.includes('/pdfdesk/vendor/chat/')
-    && userFace.includes('width:20px') && userFace.includes('border-radius:50%'), userFace)
 
   /* ------------------------- 3b. pending generating row (boss 11:5x) -- */
   // boss 2026-12-11 11:5x: the stopwatch is a real assistant row (same avatar
@@ -194,7 +222,7 @@ if (renderToStaticMarkup !== null) {
     const pending = renderToStaticMarkup(createElement(ChatPendingBubble, { seconds: 7, mode: 'qa' }))
     ok('the generating stopwatch is a pending assistant list row with the seconds copy',
       pending.startsWith('<li data-pending="true" data-role="assistant">')
-      && pending.includes('src="/pdfdesk/vendor/chat/general.png"')
+      && pending.includes('>答</span>')
       && pending.includes('正在奋笔疾书，耗时 7 秒')
       && !pending.includes('<p>'), pending)
     ok('a missing or negative seconds value falls back to zero',
@@ -289,8 +317,9 @@ ok('the assistant picture is a real PNG',
 ok('the assistant picture is 128x128',
   image.readUInt32BE(16) === 128 && image.readUInt32BE(20) === 128,
   [image.readUInt32BE(16), image.readUInt32BE(20)])
-// T-20261211-14: the three per-mode faces must exist as real PNGs, or the
-// marker would show a broken image instead of the mode's character.
+// T-20261211-14: the three per-mode faces must exist as real PNGs. They are an
+// opt-in skin now (T-20261213-avatar), so the files stay shipped even though the
+// default marker does not load them.
 ok('every mode face on the table is a real vendored PNG',
   Object.keys(AVATAR_PATHS).every(mode => {
     const bytes = readFileSync(new URL(`../vendor/chat/${mode}.png`, import.meta.url))
@@ -318,10 +347,10 @@ ok('boss 09:2x: the theme pins the body-portaled menu above the pane layers',
 ok('boss 09:2x: the message region keeps 10px between both hairlines and the bubbles',
   /const LOG_STYLE = \{[\s\S]{0,500}borderTop: '1px solid var\(--pdf-border\)'[\s\S]{0,140}borderBottom: '1px solid var\(--pdf-border\)'/u.test(paneText)
   && /const LOG_STYLE = \{[\s\S]{0,500}padding: '10px 2px'/u.test(paneText))
-ok('boss 09:2x: the assistant marker is 39px/8px while the user circle stays 20px/50%',
-  /const AVATAR_STYLE = \{[\s\S]{0,160}width: '20px'[\s\S]{0,100}borderRadius: '50%'/u.test(paneText)
-  && /const AVATAR_ASSISTANT_STYLE = \{[\s\S]{0,300}width: '39px'[\s\S]{0,100}height: '39px'[\s\S]{0,100}borderRadius: '8px'/u.test(paneText)
-  && /const AVATAR_USER_STYLE = \{ \.\.\.AVATAR_STYLE, background: 'var\(--pdf-text-sub\)' \}/u.test(paneText))
+ok('boss 2026-12-13: both markers are 39px/8px and share the avatar box',
+  /const AVATAR_STYLE = \{[\s\S]{0,160}width: '39px'[\s\S]{0,100}height: '39px'[\s\S]{0,100}borderRadius: '8px'/u.test(paneText)
+  && /const AVATAR_USER_STYLE = \{\s*\.\.\.AVATAR_STYLE,\s*background: 'var\(--pdf-text-sub\)'/u.test(paneText)
+  && !/borderRadius: '50%'/u.test(paneText))
 // boss 2026-12-12: head + switcher are one band whose bottom edge is the
 // message region's hairline at 93px; the pane's top padding is folded into it
 // and the negative bottom margin spends the pane's own 8px row gap.

@@ -186,6 +186,120 @@ import { startNoteTaskFor } from './task-store.js'
     }
 
     /**
+     * The icon button's own geometry: a 30px square that `border-radius: 50%`
+     * turns into a circle. No border — the wash is the whole control, and the
+     * cards around it are frameless too.
+     */
+    const NOTE_ICON_BUTTON_STYLE = {
+      boxSizing: 'border-box',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: '30px',
+      minWidth: '30px',
+      height: '30px',
+      minHeight: '30px',
+      padding: 0,
+      border: '0',
+      borderRadius: '50%',
+      background: 'color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 6%, transparent)',
+      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
+      lineHeight: 1,
+      cursor: 'pointer',
+    }
+
+    /** The same wash, doubled: the only thing a hover changes. */
+    const NOTE_ICON_HOVER_BACKGROUND =
+      'color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 12%, transparent)'
+
+    /**
+     * The stroke icons of the notes' icon buttons, as inline SVG path data.
+     *
+     * One set, shared by the two surfaces that use circles (the notebook
+     * actions and the review card), so the same action reads the same
+     * everywhere. The shapes are the ones the note page's own action buttons
+     * use; the page carries them as strings and these as data, because here
+     * they are React elements and there they are document bytes.
+     */
+    const NOTE_ICONS = Object.freeze({
+      organize: { paths: ['M4 6h16M4 12h10M4 18h13'] },
+      rebuild: { paths: ['M4 12a8 8 0 1 0 3-6.2', 'M4 4v5h5'] },
+      delete: { paths: ['M5 7h14M10 7V5h4v2M8 7l1 12h6l1-12'] },
+      remember: { paths: ['M4 12.5 9 17.5 20 6.5'] },
+      forget: { paths: ['M6 6l12 12M18 6 6 18'] },
+      answer: { paths: ['M12 8.2v4.4l2.8 1.7'], circles: [{ cx: 12, cy: 12, r: 8.2 }] },
+      restore: { paths: ['M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z'], circles: [{ cx: 12, cy: 12, r: 2.6 }] },
+    })
+
+    /**
+     * The 15px stroke icon of one icon button: inline SVG with
+     * `stroke="currentColor"`, so the dark palette retints it for free.
+     * @param {{ name: string }} props - the icon name in `NOTE_ICONS`.
+     * @returns {import('react').ReactElement | null} the icon, or nothing for an unknown name.
+     */
+    function NoteIcon(props) {
+      const icon = NOTE_ICONS[props.name]
+      if (icon === undefined) return null
+      const circles = Array.isArray(icon.circles) ? icon.circles : []
+      return h('svg', {
+        width: 15,
+        height: 15,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false',
+        style: { display: 'block' },
+      },
+        ...icon.paths.map((d, index) => h('path', { key: `p${index}`, d })),
+        ...circles.map((circle, index) => h('circle', {
+          key: `c${index}`, cx: circle.cx, cy: circle.cy, r: circle.r,
+        }))
+      )
+    }
+
+    /**
+     * The notes' one circular icon button: a 30px circle holding a 15px stroke
+     * icon, the same shape the note page's in-page actions use.
+     *
+     * The wash is a 6% mix of the text colour at rest and 12% while hovered — a
+     * stylesheet rule would be this feature's to inherit, not to add, so the two
+     * states are the button's own inline style and its one hover bit. `title` and
+     * `aria-label` carry the action's name (the icon alone cannot), `disabled`
+     * keeps the container's rule, and the focus ring comes from the existing
+     * `.md-icon-btn` rule in the shell stylesheet.
+     * @param {{ icon: string, label: string, className?: string, disabled?: boolean, expanded?: string, onClick?: Function }} props - the icon, its spoken name and the caller's wiring.
+     * @returns {import('react').ReactElement} the button.
+     */
+    function NoteIconButton(props) {
+      const disabled = props.disabled === true
+      const [over, setOver] = useState(false)
+      const extra = typeof props.className === 'string' && props.className !== ''
+        ? ` ${props.className}`
+        : ''
+      const style = {
+        ...NOTE_ICON_BUTTON_STYLE,
+        background: over && !disabled ? NOTE_ICON_HOVER_BACKGROUND : NOTE_ICON_BUTTON_STYLE.background,
+        ...(disabled ? { opacity: 0.45, cursor: 'default' } : null),
+      }
+      return h(KitButton, {
+        type: 'button',
+        className: `md-icon-btn${extra}`,
+        title: typeof props.label === 'string' ? props.label : '',
+        'aria-label': typeof props.label === 'string' ? props.label : '',
+        'aria-expanded': props.expanded,
+        disabled,
+        style,
+        onMouseEnter: () => setOver(true),
+        onMouseLeave: () => setOver(false),
+        onClick: props.onClick,
+      }, h(NoteIcon, { name: props.icon }))
+    }
+
+    /**
      * The self-contained preview page in its sandboxed frame. Exported so the
      * plain-Node test can render it and pin the sandbox/srcDoc pair.
      * `dark` is the shell's palette: the page is stamped with it before it
@@ -228,6 +342,46 @@ import { startNoteTaskFor } from './task-store.js'
         return format('noteErrorGeneric', { message: detail })
       }
       return format(failure.key)
+    }
+
+    /**
+     * What a finished task's support log says about its 「使用总结」.
+     *
+     * The Host writes the model's paragraph as the additive `summary`, and a
+     * failed short turn as `summaryError`. Keeping the two apart is what lets
+     * the panel say 「生成失败」 instead of 「本次没有总结」 when the summary
+     * turn failed; an older log carries neither field and stays 「没有总结」.
+     * Shared with the notebook tab, which reads the same log.
+     * @param {unknown} log - the task's support log (`listNoteTask(..., { log: true })`).
+     * @returns {{ text: string, error: { code: string, message: string } | null }} the summary, or why it is missing.
+     */
+    function noteUsageOf(log) {
+      const record = log !== null && typeof log === 'object' && !Array.isArray(log)
+        ? /** @type {{ summary?: unknown, summaryError?: { code?: unknown, message?: unknown } | null }} */ (log)
+        : {}
+      const text = typeof record.summary === 'string' ? record.summary.trim() : ''
+      const failure = record.summaryError
+      if (failure === null || failure === undefined || typeof failure !== 'object') {
+        return { text, error: null }
+      }
+      return {
+        text,
+        error: {
+          code: typeof failure.code === 'string' ? failure.code : '',
+          message: typeof failure.message === 'string' ? failure.message : '',
+        },
+      }
+    }
+
+    /**
+     * The copy of a failed 「使用总结」 turn. The block's own title already says
+     * 「使用总结」, so the line only names the failure and its code.
+     * @param {string} code - the Host's `summaryError.code`.
+     * @returns {string} the sentence.
+     */
+    function noteUsageErrorText(code) {
+      const value = typeof code === 'string' ? code : ''
+      return value === '' ? format('noteFailed') : `${format('noteFailed')}（${value}）`
     }
 
     /**
@@ -314,31 +468,36 @@ import { startNoteTaskFor } from './task-store.js'
         if (typeof props.onRebuild === 'function') props.onRebuild()
       }
 
+      // The three actions are circles: the row sits at the foot of a panel whose
+      // body already carries the words, so the name goes to the tooltip and the
+      // screen reader instead of taking a third line of the footer.
       const nodes = [
-        h(KitButton, {
+        h(NoteIconButton, {
           key: 'organize',
-          type: 'button',
-          className: 'md-btn md-btn-small md-note-organize',
+          icon: 'organize',
+          className: 'md-note-organize',
+          label: format('noteOrganize'),
           disabled: busy !== '' || live,
           onClick: () => run('organize'),
-        }, format('noteOrganize')),
-        h(KitButton, {
+        }),
+        h(NoteIconButton, {
           key: 'rebuild',
-          type: 'button',
-          className: 'md-btn md-btn-small md-note-rebuild',
+          icon: 'rebuild',
+          className: 'md-note-rebuild',
+          label: format('noteRebuild'),
           disabled: busy !== '' || !canRebuild,
           onClick: rebuild,
-        }, format('noteRebuild')),
-        h(KitButton, {
+        }),
+        h(NoteIconButton, {
           key: 'delete',
-          type: 'button',
-          className: 'md-btn md-btn-small md-btn-ghost md-note-delete',
+          icon: 'delete',
+          className: 'md-note-delete',
           // The footer's "删除" is the chapter's notes, not the chapter: say so
           // on hover, from the two existing keys (no new copy).
-          title: `${format('noteViewTitle')} · ${format('insightsDelete')}`,
+          label: `${format('noteViewTitle')} · ${format('insightsDelete')}`,
           disabled: busy !== '' || live,
           onClick: () => run('reset-guide'),
-        }, format('insightsDelete')),
+        }),
       ]
       if (error !== '') {
         nodes.push(h('p', {
@@ -369,7 +528,7 @@ import { startNoteTaskFor } from './task-store.js'
       const [error, setError] = useState(null)
       const [clock, setClock] = useState(0)
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
-      const [summary, setSummary] = useState({ text: '', state: 'idle' })
+      const [summary, setSummary] = useState({ text: '', state: 'idle', code: '' })
       // The preview's own clock: first request, last request, last cards key,
       // measured bytes and the one-way pause flag.
       const previewClock = useRef({ startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false })
@@ -408,7 +567,7 @@ import { startNoteTaskFor } from './task-store.js'
         setError(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        setSummary({ text: '', state: 'idle' })
+        setSummary({ text: '', state: 'idle', code: '' })
 
         const poll = async () => {
           if (cancelled || id === '') return
@@ -525,18 +684,24 @@ import { startNoteTaskFor } from './task-store.js'
                 tries += 1
                 timer = setTimeout(read, NOTE_USAGE_RETRY_MS)
               } else {
-                setSummary({ text: '', state: 'empty' })
+                setSummary({ text: '', state: 'empty', code: '' })
               }
               return
             }
-            const text = typeof log === 'object' && typeof log.summary === 'string' ? log.summary.trim() : ''
-            setSummary({ text, state: text === '' ? 'empty' : 'ready' })
+            // `summaryError` is the Host's own record of a failed summary
+            // turn: it must read as a failure, not as 「本次没有总结」.
+            const usage = noteUsageOf(log)
+            setSummary({
+              text: usage.text,
+              state: usage.error !== null ? 'error' : (usage.text === '' ? 'empty' : 'ready'),
+              code: usage.error !== null ? usage.error.code : '',
+            })
           }, () => {
             if (cancelled || !mounted.current) return
-            setSummary({ text: '', state: 'failed' })
+            setSummary({ text: '', state: 'failed', code: '' })
           })
         }
-        setSummary({ text: '', state: 'loading' })
+        setSummary({ text: '', state: 'loading', code: '' })
         read()
         return () => {
           cancelled = true
@@ -576,13 +741,21 @@ import { startNoteTaskFor } from './task-store.js'
         setError(null)
         setStarting(true)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
-        setSummary({ text: '', state: 'idle' })
+        setSummary({ text: '', state: 'idle', code: '' })
         setAttempt(value => value + 1)
       }
 
       const summaryNodes = () => {
         if (summary.state === 'loading') return [h('p', { key: 'summary-busy', style: META_STYLE }, format('noteLogLoading'))]
         if (summary.state === 'failed') return [h('p', { key: 'summary-failed', style: DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
+        if (summary.state === 'error') return [
+          h('div', { key: 'summary-error', style: { ...FAILURE_STYLE, alignItems: 'flex-start' } },
+            h('p', { style: { ...SUMMARY_TEXT_STYLE, ...DANGER_STYLE }, role: 'alert' }, noteUsageErrorText(summary.code)),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small',
+              onClick: retry,
+            }, format('noteRetry'))),
+        ]
         if (summary.text === '') return [h('p', { key: 'summary-empty', style: SUMMARY_TEXT_STYLE }, format('noteUsageEmpty'))]
         return [h('p', { key: 'summary-text', style: SUMMARY_TEXT_STYLE }, summary.text)]
       }
@@ -822,10 +995,14 @@ import { startNoteTaskFor } from './task-store.js'
     }
 
 export {
+  NoteIcon,
+  NoteIconButton,
   NoteNotebookActions,
   NotePreviewFrame,
   NoteTaskButton,
   NoteTaskPanel,
   NoteTaskStopButton,
+  noteUsageErrorText,
+  noteUsageOf,
   noteTaskFailureText,
 }

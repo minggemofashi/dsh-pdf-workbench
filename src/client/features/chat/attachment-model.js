@@ -2,10 +2,11 @@
  * Composer attachments: the one data shape behind the chips above the input.
  *
  * A chip is `{ kind, id, label, payload }`. `kind` names the producer
- * (`question` today; `quote` and `artifact` can join without touching the
- * composer); `id` is what dedupe and removal use; `label` is all the reader
- * sees on the chip; `payload` is the structured content that is hidden until
- * send and expanded read-only on demand.
+ * (`question` from a 疑问 mark, `artifact` from the composer's own menu; a
+ * `quote` producer can join without touching the composer); `id` is what
+ * dedupe and removal use; `label` is all the reader sees on the chip;
+ * `payload` is the structured content that is hidden until send and expanded
+ * read-only on demand.
  *
  * The sent prompt carries the whole list as one JSON block between two
  * markers. The composer never shows it, and the rendered user message strips
@@ -165,11 +166,38 @@
     }
 
     /**
+     * The one row a sent quote shows for one attachment: an optional leading
+     * label plus the clickable address. A question names itself and points at
+     * its page / P4 address; an artifact is an address already, so its row is
+     * one link and no repeated name. Keeping the branch here leaves the quote
+     * row itself kind-agnostic.
+     * @param {unknown} attachment - one attachment.
+     * @returns {{ label: string, text: string, title: string }} the row's parts.
+     */
+    function attachmentQuoteRow(attachment) {
+      const item = attachmentOf(attachment)
+      if (item === null) return { label: '', text: '', title: '' }
+      const payload = item.payload
+      if (item.kind === 'artifact') {
+        const stem = textOf(payload.stem)
+        const name = stem === '' ? item.label : stem
+        return { label: '', text: `产物：${name}`, title: name }
+      }
+      const page = Math.round(Number(payload.page))
+      const address = textOf(payload.address)
+      const where = Number.isFinite(page) && page > 0 ? `第 ${page} 页` : ''
+      if (address !== '') return { label: item.label, text: address, title: address }
+      if (where !== '') return { label: item.label, text: where, title: where }
+      return { label: item.label, text: item.label, title: item.label }
+    }
+
+    /**
      * The hidden block one send carries: one JSON line with the generic shape,
      * so the model gets kind/id/label/payload without the composer ever showing
      * them. Only `kind`, `id`, `label` and `payload` go out: `preview` is
      * human-only, and a question's payload is the page plus its P4 address —
-     * the model opens the page itself when it needs the content.
+     * the model opens the page itself when it needs the content. An artifact's
+     * payload is only its stem: the product is an address, never its body.
      * @param {unknown} list - the attachments.
      * @returns {string} the block, or '' without attachments.
      */
@@ -188,6 +216,9 @@
       ]
       if (attachments.some(item => item.kind === 'question')) {
         lines.push('这是本章 PDF 的物理页定位；要看框里的内容，自己调 pdf_page 取那一页。')
+      }
+      if (attachments.some(item => item.kind === 'artifact')) {
+        lines.push('artifact 的 payload.stem 是本章产物的文件名去掉扩展名（.html 优先于 .pdf）；要看内容，自己去本章产物目录读这个文件。')
       }
       lines.push(ATTACHMENT_CONTEXT_END)
       return lines.join('\n')
@@ -267,6 +298,7 @@ export {
   attachmentDetailText,
   attachmentKey,
   attachmentOf,
+  attachmentQuoteRow,
   attachmentSummary,
   attachmentsOf,
   parseAttachmentContext,

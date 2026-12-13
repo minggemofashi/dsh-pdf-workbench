@@ -22,6 +22,11 @@
  * fallback and 答疑 as the default), and the message list plus the prefix
  * placeholder hand the active slot down.
  *
+ * T-20261213-avatar turns that default into a neutral 39px tile with the
+ * slot's initial, and gives the user marker the signed-in account's picture
+ * (`GET /pdfdesk/avatar`) with a 39px 「我」 tile as the fallback. The vendored
+ * faces remain an opt-in skin table and are never rendered by default.
+ *
  * T-20261211-15 (boss 2026-12-11 11:5x) moves 另起 back onto the composer's
  * tool row after the chips, and adds the temporary "generating, N seconds"
  * assistant row: its pure baseline/replace/seconds helpers, the send wiring
@@ -33,6 +38,8 @@
 import { readFileSync } from 'node:fs'
 
 import {
+  ARTIFACT_MENU_LIMIT,
+  CHAT_AVATAR_INITIALS,
   CHAT_AVATAR_SOURCES,
   CHAT_DEFAULT_SLOT,
   CHAT_SLOTS,
@@ -40,8 +47,12 @@ import {
   ChatBubble,
   ChatPane,
   ChatPendingBubble,
+  artifactProductOf,
   chapterSessionOptions,
   chatAvatarSrc,
+  chatAvatarInitial,
+  chatArtifactRows,
+  composerContextMenu,
   chatMessages,
   chatPendingBaseline,
   chatPendingReplaced,
@@ -54,7 +65,7 @@ import {
   sessionsForSlot,
 } from '../src/client/features/chat/pane.js'
 import { chatSlotOf } from '../src/client/shared/session-modes.js'
-import { en, format, zh } from '../src/client/shared/locale.js'
+import { bindLocale, en, format, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
 let failures = 0
@@ -419,6 +430,89 @@ ok('the html label drops .html and the note label still drops .pdf',
   && chatTargetLabel({ kind: 'reader', name: '' }) === 'chatTargetChapter'
   && chatTargetLabel({ kind: 'translated', name: '' }) === 'translatedLabel')
 
+/* -------------------------------------------------- artifact bubble -- */
+// boss 2026-12-13: the composer's right-click menu adds a produced file to the
+// draft as an address. The rows are the chapter's products: one per stem, the
+// HTML screen page before its PDF, sorted by file name, at most 20 — so a
+// chapter with a long folder still opens a menu, and one product is one row.
+const menuProducts = [
+  { name: 'b.pdf' }, { name: 'a.html' }, { name: 'a.md' }, null, 1,
+  { name: '' }, { name: '.md' }, { name: 'c' },
+]
+const menuRows = chatArtifactRows(menuProducts)
+ok('the menu lists one row per product stem, sorted by file name',
+  JSON.stringify(menuRows) === JSON.stringify([
+    { stem: 'a', name: 'a.html' },
+    { stem: 'b', name: 'b.pdf' },
+    { stem: 'c', name: 'c' },
+  ]), menuRows)
+ok('the HTML screen page represents a product that also has a PDF',
+  menuRows.some(row => row.stem === 'a' && row.name === 'a.html'), menuRows)
+ok('a missing, empty or malformed product list is an empty menu',
+  chatArtifactRows(null).length === 0 && chatArtifactRows([]).length === 0
+  && chatArtifactRows([null, 1, {}, { name: '' }, 'x']).length === 0)
+const manyProducts = Array.from({ length: 25 }, (unused, index) => ({ name: `p${String(index).padStart(2, '0')}.pdf` }))
+const cappedRows = chatArtifactRows(manyProducts)
+ok('the menu stops at its 20-row cap and keeps the first names',
+  ARTIFACT_MENU_LIMIT === 20 && cappedRows.length === 20
+  && cappedRows[0].stem === 'p00' && cappedRows[19].stem === 'p19', cappedRows.map(row => row.stem))
+ok('a product stem resolves to its HTML screen page first, then its PDF',
+  JSON.stringify(artifactProductOf([{ name: 'a.pdf' }, { name: 'a.html' }], 'a')) === JSON.stringify({ name: 'a.html', kind: 'html' })
+  && JSON.stringify(artifactProductOf([{ name: 'a.pdf' }], 'a')) === JSON.stringify({ name: 'a.pdf', kind: 'note' })
+  && artifactProductOf([{ name: 'a.md', kind: 'html' }], 'a')?.kind === 'html',
+  [artifactProductOf([{ name: 'a.pdf' }, { name: 'a.html' }], 'a'), artifactProductOf([{ name: 'a.pdf' }], 'a')])
+ok('a Markdown product names the screen page, outranking its PDF like the target chip',
+  JSON.stringify(artifactProductOf([{ name: 'a.md' }, { name: 'a.pdf' }], 'a')) === JSON.stringify({ name: 'a.html', kind: 'html' })
+  && JSON.stringify(artifactProductOf([{ name: 'a.md' }], 'a')) === JSON.stringify({ name: 'a.html', kind: 'html' })
+  && JSON.stringify(artifactProductOf([{ name: 'a.pdf' }, { name: 'a.md' }], 'a')) === JSON.stringify({ name: 'a.html', kind: 'html' }),
+  [artifactProductOf([{ name: 'a.md' }, { name: 'a.pdf' }], 'a'), artifactProductOf([{ name: 'a.md' }], 'a')])
+ok('a product the chapter no longer has resolves to nothing (a no-op, not a guess)',
+  artifactProductOf([{ name: 'a.pdf' }], 'b') === null
+  && artifactProductOf([{ name: 'a.pdf' }], '') === null
+  && artifactProductOf([{ name: 'a.pdf' }], null) === null
+  && artifactProductOf(null, 'a') === null
+  && artifactProductOf([{ name: 'a.pdf' }], '  a  ').name === 'a.pdf')
+
+// The host's own text menu is the only way to copy and paste in the box, so the
+// composer menu only claims a click an empty, unselected box has nothing to
+// offer for. A selection, a box that already holds text, and Shift + right-click
+// all reach the host; a fake DOM event pins that with `defaultPrevented`.
+const menuEvent = (extra = {}) => ({
+  defaultPrevented: false,
+  propagationStopped: false,
+  clientX: 10,
+  clientY: 20,
+  preventDefault() { this.defaultPrevented = true },
+  stopPropagation() { this.propagationStopped = true },
+  ...extra,
+})
+const selectedEvent = menuEvent()
+let selectedOpen = null
+ok('a selection keeps the host menu and is never prevented',
+  composerContextMenu(selectedEvent, { draft: '选中的文字', selectionStart: 0, selectionEnd: 3 }, at => { selectedOpen = at }) === false
+  && selectedEvent.defaultPrevented === false
+  && selectedEvent.propagationStopped === false
+  && selectedOpen === null, selectedEvent)
+const textEvent = menuEvent()
+ok('a box with text and no selection keeps the host menu (paste / select all)',
+  composerContextMenu(textEvent, { draft: '还要粘贴', selectionStart: 4, selectionEnd: 4 }, () => {}) === false
+  && textEvent.defaultPrevented === false, textEvent)
+const emptyEvent = menuEvent()
+let emptyAt = null
+ok('only an empty, unselected composer opens the product menu',
+  composerContextMenu(emptyEvent, { draft: '', selectionStart: 0, selectionEnd: 0 }, at => { emptyAt = at }) === true
+  && emptyEvent.defaultPrevented === true
+  && emptyEvent.propagationStopped === true
+  && emptyAt !== null && emptyAt.x === 10 && emptyAt.y === 20, emptyEvent)
+const shiftEvent = menuEvent({ shiftKey: true })
+ok('Shift + right-click always keeps the host menu',
+  composerContextMenu(shiftEvent, { draft: '', selectionStart: 0, selectionEnd: 0 }, () => {}) === false
+  && shiftEvent.defaultPrevented === false, shiftEvent)
+ok('a right click outside the box (no selection numbers) still opens the menu',
+  composerContextMenu(menuEvent(), { draft: '' }, () => {}) === true)
+ok('a malformed event never claims the click',
+  composerContextMenu(null, null, null) === false && composerContextMenu(undefined) === false)
+
 /* ------------------------------------------------------- prompt text -- */
 const readerTarget = { kind: 'reader', name: '' }
 const noteTarget = { kind: 'note', name: 'a.pdf' }
@@ -624,16 +718,20 @@ ok('the mode picker is one KitSelect in the composer above the textarea, not a b
   /import \{ KitSelect \} from '\.\.\/\.\.\/shared\/kit\.js'/u.test(paneText)
   && /h\(KitSelect, \{[\s\S]{0,220}value: activeSlot,/u.test(paneText)
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
-  && /const composer = h\('div', \{ style: COMPOSER_STYLE \},\s*slotSwitch,\s*attachmentRow,\s*h\('textarea'/u.test(paneText)
+  // boss 2026-12-13: the composer root took the right-click menu, so the style
+  // is no longer the only prop; the order (picker, chips, box) still holds.
+  && /const composer = h\('div', \{\s*style: COMPOSER_STYLE,/u.test(paneText)
+  && /const composer = h\('div', \{[\s\S]{0,1200}slotSwitch,\s*attachmentRow,\s*h\('textarea'/u.test(paneText)
   && !/'aria-pressed': item\.mode === activeSlot/u.test(paneText), paneText.slice(0, 200))
 ok('the picker offers only the two chat slots through CHAT_SLOTS and the choose-mode key',
   /options: CHAT_SLOTS\.map\(item => \(\{ value: item\.mode, label: format\(item\.labelKey\) \}\)\)/u.test(paneText)
   && paneText.includes("format('chatChooseMode')"))
-ok('the message row is a round, letterless avatar plus a bubble',
+ok('the message row is a 39px role avatar plus a bubble',
   /function ChatAvatar\(props\)/u.test(paneText)
   && /function ChatBubble\(props\)/u.test(paneText)
-  && /'aria-hidden': 'true',[\s\S]{0,120}title: user \? format\('chatRoleUser'\) : format\('chatRoleAssistant'\)/u.test(paneText)
-  && /borderRadius: '50%'/u.test(paneText))
+  && /const title = user \? format\('chatRoleUser'\) : format\('chatRoleAssistant'\)/u.test(paneText)
+  && /'aria-hidden': 'true',\s*title,/u.test(paneText)
+  && /borderRadius: '8px'/u.test(paneText))
 ok('the user row is mirrored and both bubbles cap at 78%',
   /MESSAGE_ROW_USER_STYLE = \{ \.\.\.MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' \}/u.test(paneText)
   && /maxWidth: '78%'/u.test(paneText))
@@ -647,9 +745,11 @@ ok('the fixed prefix placeholder uses the assistant bubble and keeps its attribu
   /h\('li', \{ 'data-prefix': prefixAction, 'data-role': 'assistant' \},[\s\S]{0,120}h\(ChatBubble, \{ role: 'assistant', mode: activeSlot \}/u.test(paneText))
 ok('the message list hands the active slot to every bubble',
   /h\(ChatBubble, \{\s*role: message\.role,\s*mode: activeSlot,/u.test(paneText))
-ok('the bubble forwards its mode to the marker and the marker reads it',
-  /h\(ChatAvatar, \{ role: props\.role, mode: props\.mode \}\)/u.test(paneText)
-  && /src: chatAvatarSrc\(props\.mode\)/u.test(paneText))
+ok('the bubble forwards its mode and the account picture to the marker',
+  /h\(ChatAvatar, \{\s*role: props\.role,\s*mode: props\.mode,\s*avatarUrl: props\.userAvatarUrl,\s*onAvatarError: props\.onUserAvatarError,/u.test(paneText))
+ok('the marker no longer renders a vendored picture by default',
+  !/src: chatAvatarSrc\(props\.mode\)/u.test(paneText)
+  && !/h\('img', \{[\s\S]{0,200}vendor\/chat/u.test(paneText))
 const NEW_CHAT_KEYS = ['chatTarget', 'chatTargetChapter', 'chatTargetPrompt', 'chatNoSessions',
   'chatSend', 'chatStop', 'chatSending', 'chatSendFailed', 'chatInputHint', 'chatRoleUser', 'chatRoleAssistant',
   'chatChooseMode', 'chatModel', 'chatChooseWorkspace', 'chatNewSession', 'chatGeneratingElapsed']
@@ -897,6 +997,62 @@ ok('the pending row is the last list child, after the mapped messages',
 ok('the pending row is plain text: a bubble child, not a Markdown text prop',
   /h\('span', null, format\('chatGeneratingElapsed', \{ seconds \}\)\)/u.test(paneText))
 
+/* --------------------------------------- artifact bubble wiring (12-13) -- */
+// The trigger is the composer's right click (not an artifact row): the menu is
+// the shared fallback primitive in a body portal, so the pane's clipping and
+// the split's stacking cannot eat it; Escape and an outside click both close
+// it, because those are the primitive's own two exits.
+const addArtifactBlock = paneText.slice(
+  paneText.indexOf('const addArtifact = row => {'),
+  paneText.indexOf('const artifactRows = chatArtifactRows(products)'),
+)
+ok('the menu opens from the composer right-click and closes itself',
+  // The handler only forwards: the policy (selection / text / Shift) lives in
+  // `composerContextMenu`, so the native copy menu is not lost with the box.
+  /onContextMenu: event => \{[\s\S]{0,140}const input = inputRef\.current[\s\S]{0,240}input\.selectionStart,[\s\S]{0,200}input\.selectionEnd,[\s\S]{0,120}setComposerMenu\(at\)/u.test(paneText)
+  && /function composerContextMenu\(event, composer, open\)/u.test(paneText)
+  && /if \(event\.shiftKey === true \|\| text !== '' \|\| selected\) return false/u.test(paneText)
+  && /const \[composerMenu, setComposerMenu\] = useState\(null\)/u.test(paneText)
+  && /const inputRef = useRef\(null\)/u.test(paneText)
+  && /ref: inputRef,/u.test(paneText)
+  && /onClose: \(\) => setComposerMenu\(null\)/u.test(paneText), paneText.slice(0, 200))
+ok('the menu is the shared floating primitive in a body portal',
+  /import \{ FallbackMenu \} from '\.\.\/reader\/chrome\.js'/u.test(paneText)
+  && /createPortal\(h\(FallbackMenu, \{[\s\S]{0,180}rows: composerMenuRows,[\s\S]{0,120}\}\), document\.body\)/u.test(paneText))
+ok('the menu offers the chapter products under the existing add-to-chat copy',
+  addArtifactBlock !== ''
+  && /id: 'artifact',/u.test(paneText)
+  && paneText.includes("format('questionAddToChat')")
+  && /children: artifactRows\.map\(row => \(\{[\s\S]{0,160}label: row\.stem,[\s\S]{0,80}run: \(\) => addArtifact\(row\)/u.test(paneText),
+  paneText.slice(paneText.indexOf("format('questionAddToChat')") - 80, paneText.indexOf("format('questionAddToChat')") + 320))
+ok('a chapter with no product disables the row and says why',
+  /disabled: true \},\s*\{ id: 'artifact-empty', label: format\('artifactsEmpty'\), disabled: true \}/u.test(paneText)
+  && paneText.includes("format('artifactsEmpty')"))
+ok('an artifact chip is an address: one stem, no body, no preview',
+  addArtifactBlock.includes("addAttachment(attachments, { kind: 'artifact', id: `artifact:${stem}`, label: stem, payload: { stem } })")
+  && !addArtifactBlock.includes('preview')
+  && !addArtifactBlock.includes('text'), addArtifactBlock)
+ok('adding a bubble writes only the attachment slot, never the drafted text',
+  addArtifactBlock.includes('writeDraft(attachmentSlotKey, next)')
+  && !addArtifactBlock.includes('writeDraft(activeSlot'),
+  addArtifactBlock)
+ok('the same stem never adds a second bubble',
+  addArtifactBlock.includes('if (next.length === attachments.length) return')
+  && addArtifactBlock.indexOf('addAttachment(') < addArtifactBlock.indexOf('writeDraft(attachmentSlotKey, next)'),
+  addArtifactBlock)
+ok('the sent quote row opens the artifact through the same open branch',
+  /onOpenAttachment: openAttachment,/u.test(paneText)
+  && /if \(attachment\.kind === 'artifact'\) \{[\s\S]{0,200}const product = artifactProductOf\(products, payload\.stem\)[\s\S]{0,120}openChatProduct\(product\)/u.test(paneText),
+  paneText.slice(paneText.indexOf('const openAttachment'), paneText.indexOf('const openAttachment') + 800))
+ok('the artifact branch opens the same tab the artifacts panel draws',
+  paneText.includes('const openChatProduct = useCallback(product => {')
+  && /const kind = \(product\.kind === 'html' \|\| \/\\.html\$\/iu\.test\(product\.name\)\) \? 'html' : 'note'/u.test(paneText))
+ok('the artifact menu reuses existing copy instead of a new locale key',
+  typeof zh.questionAddToChat === 'string' && zh.questionAddToChat !== ''
+  && typeof zh.artifactsEmpty === 'string' && zh.artifactsEmpty !== ''
+  && typeof en.questionAddToChat === 'string' && typeof en.artifactsEmpty === 'string',
+  [zh.questionAddToChat, zh.artifactsEmpty])
+
 /* --------------------------------------------- C3/C4: status / panel -- */
 // C3: the status line is the module's bar, fed by the context hook. C4: the
 // native one-chapter select became a button opening the whole-book panel.
@@ -1019,39 +1175,51 @@ ok('the unlocked composer keeps the sending/running/send branches',
 ok('the prefix module adds no storage, history write or model turn',
   !/localStorage\s*\./u.test(prefixText) && !/prompt\s*\(/u.test(prefixText) && !/addEventListener\s*\(/u.test(prefixText))
 
-/* -------------------------------------------- assistant faces by mode -- */
-// T-20261211-14: the assistant marker is the chat character of the mode the
-// pane is showing. N7b merged 会话(general) into 答疑, so the merged slot keeps
-// the old 会话 picture: both `general` and `qa` answer general.png, 习题 keeps
-// exercise.png, and the old generic picture is the legacy extract/guide
-// fallback (a missing mode reads as the pane's default slot, 答疑).
+/* ------------------------------------------ avatars: neutral + account -- */
+// T-20261213-avatar: the default assistant marker is a neutral 39px tile with
+// the read slot's initial (答 / 习 / 问), not the vendored anime picture. The
+// per-mode picture table stays intact as an opt-in skin (`chatAvatarSrc`), but
+// the rendered marker never uses it: the PNGs remain under vendor/chat/.
 const AVATAR_PATHS = {
   general: '/pdfdesk/vendor/chat/general.png',
   qa: '/pdfdesk/vendor/chat/general.png',
   exercise: '/pdfdesk/vendor/chat/exercise.png',
 }
 const LEGACY_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
-ok('the mode table maps general/qa/exercise to their vendored pictures (qa shares general.png)',
+ok('the opt-in skin table keeps general/qa/exercise and qa shares general.png',
   JSON.stringify(Object.keys(CHAT_AVATAR_SOURCES).sort()) === '["exercise","general","qa"]'
   && Object.entries(CHAT_AVATAR_SOURCES).every(([mode, src]) => AVATAR_PATHS[mode] === src), CHAT_AVATAR_SOURCES)
 ok('the merged qa slot uses the 会话 picture',
   CHAT_AVATAR_SOURCES.qa === CHAT_AVATAR_SOURCES.general
   && CHAT_AVATAR_SOURCES.qa === '/pdfdesk/vendor/chat/general.png', CHAT_AVATAR_SOURCES)
-ok('every mapped picture is a chat PNG under the vendor route',
+ok('every skin picture is a chat PNG under the vendor route',
   Object.values(CHAT_AVATAR_SOURCES).every(src => /^\/pdfdesk\/vendor\/chat\/[a-z]+\.png$/u.test(src)), CHAT_AVATAR_SOURCES)
-for (const [mode, src] of Object.entries(AVATAR_PATHS)) {
-  ok(`the ${mode} mode shows its own picture`, chatAvatarSrc(mode) === src, chatAvatarSrc(mode))
-}
-ok('a missing or blank mode falls back to the qa default picture',
-  chatAvatarSrc() === AVATAR_PATHS.qa && chatAvatarSrc('') === AVATAR_PATHS.qa
-  && chatAvatarSrc(null) === AVATAR_PATHS.qa && chatAvatarSrc(42) === AVATAR_PATHS.qa,
-  [chatAvatarSrc(), chatAvatarSrc(''), chatAvatarSrc(null), chatAvatarSrc(42)])
-ok('the legacy guide/extract slots and an unknown mode keep the old assistant picture',
-  chatAvatarSrc('guide') === LEGACY_AVATAR_SRC && chatAvatarSrc('extract') === LEGACY_AVATAR_SRC
-  && chatAvatarSrc('mystery') === LEGACY_AVATAR_SRC,
-  [chatAvatarSrc('guide'), chatAvatarSrc('extract'), chatAvatarSrc('mystery')])
-ok('the default slot is the qa slot the table resolves to',
-  CHAT_DEFAULT_SLOT === 'qa' && chatAvatarSrc(CHAT_DEFAULT_SLOT) === AVATAR_PATHS[CHAT_DEFAULT_SLOT], CHAT_DEFAULT_SLOT)
+ok('the skin lookup still answers every mapped slot and falls back to the legacy picture',
+  Object.entries(AVATAR_PATHS).every(([mode, src]) => chatAvatarSrc(mode) === src)
+  && chatAvatarSrc() === AVATAR_PATHS.qa && chatAvatarSrc('guide') === LEGACY_AVATAR_SRC,
+  [chatAvatarSrc('qa'), chatAvatarSrc(), chatAvatarSrc('guide')])
+ok('the neutral tile is 答 / 习 / 问 by slot',
+  Object.keys(CHAT_AVATAR_INITIALS).sort().join(',') === 'exercise,general,qa'
+  && CHAT_AVATAR_INITIALS.general === '问' && CHAT_AVATAR_INITIALS.qa === '答'
+  && CHAT_AVATAR_INITIALS.exercise === '习'
+  && chatAvatarInitial('qa') === '答' && chatAvatarInitial('exercise') === '习'
+  && chatAvatarInitial('general') === '问', CHAT_AVATAR_INITIALS)
+ok('a missing or blank mode reads as the default 答疑 tile',
+  CHAT_DEFAULT_SLOT === 'qa' && chatAvatarInitial() === '答' && chatAvatarInitial('') === '答'
+  && chatAvatarInitial(null) === '答' && chatAvatarInitial(42) === '答',
+  [chatAvatarInitial(), chatAvatarInitial(''), chatAvatarInitial(null), chatAvatarInitial(42)])
+ok('the legacy guide/extract slots and an unknown mode get the neutral 问 tile',
+  chatAvatarInitial('guide') === '问' && chatAvatarInitial('extract') === '问'
+  && chatAvatarInitial('mystery') === '问'
+  && chatAvatarInitial('constructor') === '问' && chatAvatarInitial('__proto__') === '问',
+  [chatAvatarInitial('guide'), chatAvatarInitial('extract'), chatAvatarInitial('mystery')])
+ok('the pane reads the account picture once per mount and never stores it',
+  paneText.includes("request('GET', 'avatar')")
+  && /const \[avatarUrl, setAvatarUrl\] = useState\(''\)/u.test(paneText)
+  && !/localStorage\s*\./u.test(paneText))
+ok('a broken account picture drops the URL so the 「我」 tile returns',
+  /const avatarFailed = useCallback\(\(\) => \{ setAvatarUrl\(''\) \}, \[\]\)/u.test(paneText)
+  && /onUserAvatarError: avatarFailed/u.test(paneText))
 
 /* --------------------------------------------------------------- render -- */
 // The whole point of this slice: no switch, no console step. A server render
@@ -1180,60 +1348,86 @@ if (renderToStaticMarkup !== null) {
     }))
     ok('a chosen workspace hides the chip', !workspaceChosen.includes('chatChooseWorkspace'), workspaceChosen.slice(0, 800))
 
-    const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
-    const qaAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'qa' }))
-    const generalAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'general' }))
-    const exerciseAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'exercise' }))
-    const legacyAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'guide' }))
-    const userWithMode = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
-    const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
-    const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
-    // boss 2026-12-11 08:1x: the assistant marker is the supplied picture now;
-    // the user marker stays the plain secondary-colour circle.
-    // boss 2026-12-11 09:2x: the picture matches a one-line bubble's height
-    // (39px) with an 8px corner, instead of the old 20px full circle.
-    // T-20261211-14: the picture is the current mode's face; without a mode the
-    // pane's default slot (答疑) decides. N7b: 答疑 now paints the old 会话
-    // picture (general.png), so this assertion is general.png instead of qa.png.
-    ok('the assistant avatar is a 39px slightly-rounded vendor image',
-      avatar.includes('aria-hidden="true"') && avatar.includes('title="chatRoleAssistant"')
-      && avatar.includes('src="/pdfdesk/vendor/chat/general.png"')
-      && avatar.includes('width:39px') && avatar.includes('height:39px')
-      && avatar.includes('border-radius:8px') && avatar.includes('object-fit:cover')
-      && avatar.includes('display:block') && /^<img[^>]*\/>$/u.test(avatar), avatar)
-    ok('the marker shows the picture of the mode it is given',
-      qaAvatar.includes(`src="${AVATAR_PATHS.qa}"`)
-      && generalAvatar.includes(`src="${AVATAR_PATHS.general}"`)
-      && exerciseAvatar.includes(`src="${AVATAR_PATHS.exercise}"`)
-      && qaAvatar.includes('general.png') && !qaAvatar.includes('qa.png'),
-      [qaAvatar, generalAvatar, exerciseAvatar])
-    ok('the guide slot keeps the old assistant picture',
-      legacyAvatar.includes(`src="${LEGACY_AVATAR_SRC}"`), legacyAvatar)
-    ok('the user marker stays a 20px plain circle even when a mode is passed',
-      userWithMode.startsWith('<span') && !userWithMode.includes('<img')
-      && userWithMode.includes('width:20px') && userWithMode.includes('height:20px')
-      && userWithMode.includes('border-radius:50%')
-      && userWithMode.includes('background:var(--pdf-text-sub)'), userWithMode)
-    // The same conversation repainted in another slot: only the face changes.
-    const bubbleQa = renderToStaticMarkup(createElement(ChatBubble, {
-      role: 'assistant', mode: 'qa', text: '同一段答案', streaming: false,
-    }))
-    const bubbleGeneral = renderToStaticMarkup(createElement(ChatBubble, {
-      role: 'assistant', mode: 'general', text: '同一段答案', streaming: false,
-    }))
-    ok('switching the mode repaints an already rendered message with the new face',
-      bubbleQa.includes(`src="${AVATAR_PATHS.qa}"`)
-      && bubbleGeneral.includes(`src="${AVATAR_PATHS.general}"`)
-      && bubbleQa.includes('同一段答案') && bubbleGeneral.includes('同一段答案'),
-      [bubbleQa.slice(0, 400), bubbleGeneral.slice(0, 400)])
-    ok('the user bubble row is mirrored with a round avatar and a 78% bubble',
-      userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:50%')
-      && userRow.includes('max-width:78%') && userRow.includes('你好')
-      && /<span aria-hidden="true" title="chatRoleUser"[^>]*><\/span>/u.test(userRow), userRow)
-    ok('the assistant bubble is a bordered surface bubble with the streaming stopwatch',
-      assistantRow.includes('background:var(--pdf-surface)')
-      && assistantRow.includes('border:1px solid var(--pdf-border)')
-      && assistantRow.includes('答案') && assistantRow.includes(format('chatGeneratingElapsed', { seconds: 0 })), assistantRow)
+    // The marker text is localized, so bind the zh table for this block and
+    // unbind it afterwards (the pane's own render assertions stay key-based).
+    bindLocale({ bind: () => key => zh[key] ?? key }, 'chat-pane-avatar')
+    try {
+      const avatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant' }))
+      const qaAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'qa' }))
+      const generalAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'general' }))
+      const exerciseAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'exercise' }))
+      const legacyAvatar = renderToStaticMarkup(createElement(ChatAvatar, { role: 'assistant', mode: 'guide' }))
+      const userWithMode = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
+      const userRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'user', text: '你好', streaming: false }))
+      const assistantRow = renderToStaticMarkup(createElement(ChatBubble, { role: 'assistant', text: '答案', streaming: true }))
+      // boss 2026-12-13: both roles are 39px/8px. The assistant is a neutral
+      // tile with the slot initial; the user is 「我」 unless the account
+      // picture arrives, in which case the marker is that <img>.
+      ok('the assistant avatar is a 39px neutral tile, not a vendor image',
+        avatar.startsWith('<span') && !avatar.includes('<img')
+        && avatar.includes('aria-hidden="true"') && avatar.includes('title="AI"')
+        && avatar.includes('width:39px') && avatar.includes('height:39px')
+        && avatar.includes('border-radius:8px')
+        && avatar.includes('background:var(--pdf-surface)')
+        && avatar.includes('border:1px solid var(--pdf-border)')
+        && avatar.includes('>答</span>') && !avatar.includes('vendor/chat/'), avatar)
+      ok('the tile shows the initial of the mode it is given',
+        qaAvatar.includes('>答</span>') && exerciseAvatar.includes('>习</span>')
+        && generalAvatar.includes('>问</span>')
+        && !qaAvatar.includes('vendor/chat/') && !exerciseAvatar.includes('vendor/chat/'),
+        [qaAvatar, generalAvatar, exerciseAvatar])
+      ok('the legacy guide slot gets the neutral 问 tile, not the old picture',
+        legacyAvatar.includes('>问</span>') && !legacyAvatar.includes('vendor/chat/'), legacyAvatar)
+      const userPictureElement = ChatAvatar({
+        role: 'user',
+        avatarUrl: 'https://example.com/me.png',
+        onAvatarError: () => {},
+      })
+      let failedPicture = ''
+      const failedElement = ChatAvatar({
+        role: 'user',
+        avatarUrl: 'https://example.com/broken.png',
+        onAvatarError: url => { failedPicture = url },
+      })
+      ok('an account picture is a 39px/8px no-referrer image',
+        userPictureElement.type === 'img'
+        && userPictureElement.props.src === 'https://example.com/me.png'
+        && userPictureElement.props.referrerPolicy === 'no-referrer'
+        && String(userPictureElement.props.style.width) === '39px'
+        && String(userPictureElement.props.style.borderRadius) === '8px',
+        userPictureElement.props)
+      ok('a broken account picture reports its URL so the pane drops it',
+        typeof failedElement.props.onError === 'function'
+        && (failedElement.props.onError(), failedPicture === 'https://example.com/broken.png'),
+        failedPicture)
+      ok('without an account picture the user marker is the 39px 「我」 tile',
+        userWithMode.startsWith('<span') && !userWithMode.includes('<img')
+        && userWithMode.includes('width:39px') && userWithMode.includes('height:39px')
+        && userWithMode.includes('border-radius:8px')
+        && userWithMode.includes('background:var(--pdf-text-sub)')
+        && userWithMode.includes('title="我"') && userWithMode.includes('>我</span>'), userWithMode)
+      // The same conversation repainted in another slot: only the initial changes.
+      const bubbleQa = renderToStaticMarkup(createElement(ChatBubble, {
+        role: 'assistant', mode: 'qa', text: '同一段答案', streaming: false,
+      }))
+      const bubbleGeneral = renderToStaticMarkup(createElement(ChatBubble, {
+        role: 'assistant', mode: 'general', text: '同一段答案', streaming: false,
+      }))
+      ok('switching the mode repaints an already rendered message with the new initial',
+        bubbleQa.includes('>答</span>') && bubbleGeneral.includes('>问</span>')
+        && bubbleQa.includes('同一段答案') && bubbleGeneral.includes('同一段答案'),
+        [bubbleQa.slice(0, 400), bubbleGeneral.slice(0, 400)])
+      ok('the user bubble row is mirrored with a 39px tile and a 78% bubble',
+        userRow.includes('flex-direction:row-reverse') && userRow.includes('border-radius:8px')
+        && userRow.includes('max-width:78%') && userRow.includes('你好')
+        && /<span aria-hidden="true" title="我"[^>]*>我<\/span>/u.test(userRow), userRow)
+      ok('the assistant bubble is a bordered surface bubble with the streaming stopwatch',
+        assistantRow.includes('background:var(--pdf-surface)')
+        && assistantRow.includes('border:1px solid var(--pdf-border)')
+        && assistantRow.includes('答案') && assistantRow.includes(format('chatGeneratingElapsed', { seconds: 0 })), assistantRow)
+    } finally {
+      bindLocale(null, 'chat-pane-avatar')
+    }
   } finally {
     globalThis.window = originalWindow
   }

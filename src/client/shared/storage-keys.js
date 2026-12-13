@@ -168,6 +168,16 @@
     /** The remembered highlighter width, in CSS pixels. */
     const HIGHLIGHT_WIDTH_KEY = 'pdfdesk:highlight-width'
 
+    /**
+     * The pen's stroke width and the eraser's pad size, JSON
+     * `{ penWidth, eraseSize }`. One record for both fields: the reader and the
+     * right-column preview read and write the same two numbers, so the pen is
+     * the same in either pane and survives a remount. `settings/ink-style.js`
+     * owns the ranges and clamps whatever it reads.
+     * @type {string}
+     */
+    const INK_STYLE_KEY = 'pdfdesk:ink-style'
+
     /** The key of {@link NOTE_FONTS} the note editor should start with. */
     const NOTE_FONT_KEY = 'pdfdesk:note-font'
 
@@ -210,6 +220,23 @@
 
     /** The translation target language: `en` or `zh`. */
     const TRANSLATE_TARGET = 'pdfdesk:translate-target'
+
+    /**
+     * The translation view the reader and the right-column preview both open
+     * with: `crop` (box reveal), `overlay` (whole-page cover) or `dual`
+     * (bilingual). The two entries read and write it through
+     * {@link readTranslateMode} / {@link writeTranslateMode}, so whichever one
+     * was used last is where the next visit starts.
+     * @type {string}
+     */
+    const TRANSLATE_MODE = 'pdfdesk:translate-mode'
+
+    /**
+     * The only values {@link TRANSLATE_MODE} may hold. Anything else is treated
+     * as no memory, never as a guess.
+     * @type {string[]}
+     */
+    const TRANSLATE_MODES = ['crop', 'overlay', 'dual']
 
     /**
      * Whether a finished answer offers the preview-PDF button.
@@ -286,6 +313,37 @@
      */
     const DEBUG_KEY = 'pdfdesk:debug'
 
+    /**
+     * The translation view to reopen with: one of {@link TRANSLATE_MODES}, or
+     * `''` when nothing (or nothing this build knows) was remembered. The
+     * whitelist lives here, not at the two call sites, so the reader and the
+     * preview can never disagree about what a stored value means.
+     * @returns {'' | 'crop' | 'overlay' | 'dual'} the remembered mode.
+     */
+    function readTranslateMode() {
+      try {
+        const raw = window.localStorage.getItem(TRANSLATE_MODE) ?? ''
+        return TRANSLATE_MODES.includes(raw) ? /** @type {'crop' | 'overlay' | 'dual'} */ (raw) : ''
+      } catch {
+        return ''
+      }
+    }
+
+    /**
+     * Remember one translation view. Closing a view is not a view, so an empty
+     * or unknown value writes nothing and the last real pick stays.
+     * @param {string} mode - `crop`, `overlay` or `dual`.
+     * @returns {void}
+     */
+    function writeTranslateMode(mode) {
+      if (!TRANSLATE_MODES.includes(mode)) return
+      try {
+        window.localStorage.setItem(TRANSLATE_MODE, mode)
+      } catch {
+        // storage unavailable: the pick lasts for this visit
+      }
+    }
+
 export {
   SESSION_TIER_PREFIX,
   WORKFLOW_STORAGE,
@@ -315,6 +373,7 @@ export {
   CUSTOM_COLORS_KEY,
   BLANK_SPLIT_KEY,
   HIGHLIGHT_WIDTH_KEY,
+  INK_STYLE_KEY,
   NOTE_FONT_KEY,
   PLANE_MARGINS_KEY,
   PAPER_MODE_KEY,
@@ -327,6 +386,10 @@ export {
   TRANSLATE_SKIP_ASK,
   TRANSLATE_AUTO_OVERLAY,
   TRANSLATE_TARGET,
+  TRANSLATE_MODE,
+  TRANSLATE_MODES,
+  readTranslateMode,
+  writeTranslateMode,
   PREVIEW_PDF_KEY,
   DELETE_NON_PDF_KEY,
   RAIL_SIDE_KEY,

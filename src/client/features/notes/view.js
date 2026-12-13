@@ -21,8 +21,8 @@ import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
-import { readOpenAddress, registerAddressFrame } from '../workspace/address-bridge.js'
-import { NoteNotebookActions, NoteTaskStopButton, noteTaskFailureText } from './panel.js'
+import { readOpenAddress, readScrollMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey } from '../workspace/address-bridge.js'
+import { NoteNotebookActions, NoteTaskStopButton, noteTaskFailureText, noteUsageErrorText, noteUsageOf } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
@@ -822,11 +822,15 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const [clock, setClock] = useState(0)
       const [page, setPage] = useState({ state: 'loading', html: '', error: '' })
       const [preview, setPreview] = useState({ html: '', loading: false, paused: false, reason: '' })
-      const [summary, setSummary] = useState({ text: '', state: 'idle', cards: 0 })
+      const [summary, setSummary] = useState({ text: '', state: 'idle', cards: 0, code: '' })
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
       const frame = useRef(null)
       const frameOff = useRef(null)
+      // The 全程 and 精品 pages are two different documents, so each keeps its
+      // own reading place (`note|book|code|view`); switching the view must not
+      // drop the reader at the top of the other projection.
+      const noteScrollKey = scrollMemoryKey('note', bookId, code, view)
       const mounted = useRef(true)
       // The live preview's own clock: first request, last request, last cards
       // key, measured bytes and the one-way pause flag (the N2c panel's shape).
@@ -853,6 +857,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       /**
        * Register the loaded page with the bridge and deliver the focus request
        * that arrived while it was still loading.
+       *
+       * The remembered scroll position goes first: registering may post a
+       * pending `focus-address` for a card the reader just clicked, and the
+       * explicit jump has to be the later message so it wins.
        * @returns {void}
        */
       const bindFrame = () => {
@@ -860,6 +868,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         const win = node === null || node === undefined ? null : node.contentWindow
         if (win === null || win === undefined) return
         if (frameOff.current !== null) frameOff.current()
+        restoreScrollPosition(win, noteScrollKey)
         frameOff.current = registerAddressFrame(win, { kind: 'note', bookId, code })
       }
 
@@ -879,6 +888,15 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         const onMessage = event => {
           const node = frame.current
           const win = node === null || node === undefined ? null : node.contentWindow
+          if (win === null || win === undefined) return
+          // The reader's place in this page, reported by the page itself: the
+          // sandbox has no same-origin, so this number is the only way the stage
+          // can hand it back to a rebuilt frame.
+          const top = readScrollMessage(event, win)
+          if (top !== null) {
+            rememberScrollPosition(noteScrollKey, top)
+            return
+          }
           const address = readOpenAddress(event, win)
           if (address === '') return
           if (typeof props.onOpenAddress !== 'function') return
@@ -886,7 +904,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [bookId, code, props.onOpenAddress])
+      }, [bookId, code, noteScrollKey, props.onOpenAddress])
 
       useEffect(() => {
         mounted.current = true
@@ -929,7 +947,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         setInterrupted(null)
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
-        setSummary({ text: '', state: 'idle', cards: 0 })
+        setSummary({ text: '', state: 'idle', cards: 0, code: '' })
       }, [taskId])
 
       // Poll the task the store handed over. Done and failed stop the loop; the
@@ -1089,11 +1107,13 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
                 tries += 1
                 timer = setTimeout(read, NOTE_USAGE_RETRY_MS)
               } else {
-                setSummary({ text: '', state: 'empty', cards: 0 })
+                setSummary({ text: '', state: 'empty', cards: 0, code: '' })
               }
               return
             }
-            const text = typeof log === 'object' && typeof log.summary === 'string' ? log.summary.trim() : ''
+            // `summaryError` is the Host's own record of a failed summary
+            // turn: it must read as a failure, not as 「本次没有总结」.
+            const usage = noteUsageOf(log)
             // A restored task carries no preview cards (the log stores no card
             // body), so its logged count stands in for the array length.
             const stats = typeof log === 'object' && log.cards !== null && typeof log.cards === 'object'
@@ -1104,13 +1124,18 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             const cards = Number.isFinite(accepted) && accepted > 0
               ? Math.round(accepted)
               : (Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0)
-            setSummary({ text, state: text === '' ? 'empty' : 'ready', cards })
+            setSummary({
+              text: usage.text,
+              state: usage.error !== null ? 'error' : (usage.text === '' ? 'empty' : 'ready'),
+              cards,
+              code: usage.error !== null ? usage.error.code : '',
+            })
           }, () => {
             if (cancelled || !mounted.current) return
-            setSummary({ text: '', state: 'failed', cards: 0 })
+            setSummary({ text: '', state: 'failed', cards: 0, code: '' })
           })
         }
-        setSummary({ text: '', state: 'loading', cards: 0 })
+        setSummary({ text: '', state: 'loading', cards: 0, code: '' })
         read()
         return () => {
           cancelled = true
@@ -1249,6 +1274,15 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const summaryNodes = () => {
         if (summary.state === 'loading') return [h('p', { key: 'summary-busy', style: STAGE_META_STYLE }, format('noteLogLoading'))]
         if (summary.state === 'failed') return [h('p', { key: 'summary-failed', style: STAGE_DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
+        if (summary.state === 'error') return [
+          h('div', { key: 'summary-error', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+            h('p', { style: { ...STAGE_SUMMARY_TEXT_STYLE, ...STAGE_DANGER_STYLE }, role: 'alert' },
+              noteUsageErrorText(summary.code)),
+            h(KitButton, {
+              type: 'button', className: 'md-btn md-btn-small md-note-stage-retry',
+              onClick: retry,
+            }, format('noteRetry'))),
+        ]
         if (summary.text === '') return [h('p', { key: 'summary-empty', style: STAGE_SUMMARY_TEXT_STYLE }, format('noteUsageEmpty'))]
         return [h('p', { key: 'summary-text', style: STAGE_SUMMARY_TEXT_STYLE }, summary.text)]
       }

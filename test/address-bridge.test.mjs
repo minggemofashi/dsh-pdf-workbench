@@ -17,17 +17,25 @@ import {
   BRIDGE_FOCUS_TYPE,
   BRIDGE_FRAME_KINDS,
   BRIDGE_OPEN_TYPE,
+  BRIDGE_RESTORE_TYPE,
+  BRIDGE_SCROLL_TYPE,
   bridgeFocusMessage,
   bridgeFrameKey,
   bridgeFrameMatches,
+  bridgeRestoreMessage,
   counterpartHtmlTab,
   isBridgeAddress,
   isBridgeFrameKind,
   postFocus,
   readOpenAddress,
+  readScrollMessage,
+  readScrollPosition,
   registerAddressFrame,
+  rememberScrollPosition,
   requestFrameFocus,
   resetAddressFrames,
+  restoreScrollPosition,
+  scrollMemoryKey,
   takePendingFocus,
 } from '../src/client/features/workspace/address-bridge.js'
 
@@ -225,6 +233,94 @@ resetAddressFrames()
 ok('reset drops frames and pending requests',
   postFocus('note', 'book', 'c04', 'a1') === 0
   && takePendingFocus({ kind: 'html', bookId: 'book', code: 'c04' }) === '', true)
+
+/* --------------------------------------------- remembered scroll place -- */
+// The scroll offset lives only inside the sandboxed page, which the parent may
+// neither read nor write. The page reports it (`pdfdesk:scroll`), the parent
+// keeps it per page and posts `pdfdesk:restore-scroll` back when the frame is
+// built again. The key is what keeps two products — or the two note
+// projections — from sharing one number.
+ok('the scroll type is the fixed Host string', BRIDGE_SCROLL_TYPE === 'pdfdesk:scroll', BRIDGE_SCROLL_TYPE)
+ok('the restore type is the fixed Host string', BRIDGE_RESTORE_TYPE === 'pdfdesk:restore-scroll', BRIDGE_RESTORE_TYPE)
+ok('the produced page key names kind, chapter and file name',
+  scrollMemoryKey('html', 'book', 'c04', '4.1 笔记.html') === 'html|book|c04|4.1 笔记.html',
+  scrollMemoryKey('html', 'book', 'c04', '4.1 笔记.html'))
+ok('the note page key names kind, chapter and view',
+  scrollMemoryKey('note', 'book', 'c04', 'full') === 'note|book|c04|full'
+  && scrollMemoryKey('note', 'book', 'c04', 'polished') === 'note|book|c04|polished',
+  [scrollMemoryKey('note', 'book', 'c04', 'full'), scrollMemoryKey('note', 'book', 'c04', 'polished')])
+ok('two products of one chapter keep two places',
+  scrollMemoryKey('html', 'book', 'c04', 'a.html') !== scrollMemoryKey('html', 'book', 'c04', 'b.html'), true)
+ok('an incomplete scroll key is empty',
+  scrollMemoryKey('pdf', 'book', 'c04', 'a.html') === ''
+  && scrollMemoryKey('html', '', 'c04', 'a.html') === ''
+  && scrollMemoryKey('html', 'book', '', 'a.html') === ''
+  && scrollMemoryKey('html', 'book', 'c04', '') === ''
+  && scrollMemoryKey('html', 'book', 'c04', 42) === '', true)
+ok('the restore message is exactly { type, top }',
+  JSON.stringify(bridgeRestoreMessage(720)) === JSON.stringify({ type: 'pdfdesk:restore-scroll', top: 720 }),
+  bridgeRestoreMessage(720))
+
+resetAddressFrames()
+const scrolledFrame = fakeFrame()
+ok('nothing is restored for a page that never reported a position',
+  restoreScrollPosition(scrolledFrame.win, scrollMemoryKey('html', 'book', 'c04', 'a.html')) === false
+  && scrolledFrame.sent.length === 0)
+ok('a reported position is remembered and rounded',
+  rememberScrollPosition('html|book|c04|a.html', 719.6) === true
+  && readScrollPosition('html|book|c04|a.html') === 720, readScrollPosition('html|book|c04|a.html'))
+ok('an unusable position is never remembered',
+  rememberScrollPosition('html|book|c04|a.html', -1) === false
+  && rememberScrollPosition('html|book|c04|a.html', 'top') === false
+  && rememberScrollPosition('html|book|c04|a.html', Number.NaN) === false
+  && rememberScrollPosition('', 10) === false
+  && readScrollPosition('html|book|c04|a.html') === 720, readScrollPosition('html|book|c04|a.html'))
+ok('a rebuilt frame is put back where it was left',
+  restoreScrollPosition(scrolledFrame.win, 'html|book|c04|a.html') === true
+  && JSON.stringify(scrolledFrame.sent[0]) === JSON.stringify({
+    message: { type: 'pdfdesk:restore-scroll', top: 720 }, origin: '*',
+  }), scrolledFrame.sent)
+ok('the top of the page needs no restore',
+  rememberScrollPosition('note|book|c04|full', 0) === true
+  && restoreScrollPosition(scrolledFrame.win, 'note|book|c04|full') === false
+  && scrolledFrame.sent.length === 1, scrolledFrame.sent)
+ok('the two note views keep two places',
+  rememberScrollPosition('note|book|c04|polished', 333) === true
+  && readScrollPosition('note|book|c04|full') === 0
+  && readScrollPosition('note|book|c04|polished') === 333, true)
+const throwingRestore = { postMessage() { throw new Error('frame is gone') } }
+ok('a dead frame does not throw into the caller',
+  (() => {
+    try { return restoreScrollPosition(throwingRestore, 'note|book|c04|polished') === false } catch { return false }
+  })())
+
+/* ------------------------------------------------- incoming scroll gate -- */
+const scrollFrame = fakeFrame()
+const scrollEvent = { source: scrollFrame.win, data: { type: BRIDGE_SCROLL_TYPE, top: 640 } }
+ok('a scroll message from the registered frame yields its position',
+  readScrollMessage(scrollEvent, scrollFrame.win) === 640)
+ok('another frame is ignored',
+  readScrollMessage({ ...scrollEvent, source: fakeFrame().win }, scrollFrame.win) === null)
+ok('a missing window is ignored',
+  readScrollMessage(scrollEvent, null) === null && readScrollMessage(scrollEvent, undefined) === null)
+ok('a null event is ignored', readScrollMessage(null, scrollFrame.win) === null)
+ok('another message type is ignored',
+  readScrollMessage({ source: scrollFrame.win, data: { type: BRIDGE_FOCUS_TYPE, address: 'a1' } }, scrollFrame.win) === null)
+ok('a malformed position is ignored',
+  readScrollMessage({ source: scrollFrame.win, data: { type: BRIDGE_SCROLL_TYPE, top: -2 } }, scrollFrame.win) === null
+  && readScrollMessage({ source: scrollFrame.win, data: { type: BRIDGE_SCROLL_TYPE, top: '640' } }, scrollFrame.win) === null
+  && readScrollMessage({ source: scrollFrame.win, data: { type: BRIDGE_SCROLL_TYPE, top: Number.NaN } }, scrollFrame.win) === null
+  && readScrollMessage({ source: scrollFrame.win, data: { type: BRIDGE_SCROLL_TYPE } }, scrollFrame.win) === null)
+ok('a non-object payload is ignored',
+  readScrollMessage({ source: scrollFrame.win, data: null }, scrollFrame.win) === null
+  && readScrollMessage({ source: scrollFrame.win, data: 'x' }, scrollFrame.win) === null)
+ok('a string source never matches',
+  readScrollMessage({ source: 'frame', data: { type: BRIDGE_SCROLL_TYPE, top: 1 } }, scrollFrame.win) === null)
+
+resetAddressFrames()
+rememberScrollPosition('html|book|c04|a.html', 100)
+resetAddressFrames()
+ok('reset drops the remembered positions too', readScrollPosition('html|book|c04|a.html') === 0)
 
 /* --------------------------------------------------- counterpart target -- */
 ok('the counterpart is the other pane\'s first html tab',

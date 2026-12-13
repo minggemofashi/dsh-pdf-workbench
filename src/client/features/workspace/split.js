@@ -26,7 +26,7 @@ import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
 import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
-import { counterpartHtmlTab, isBridgeAddress, isBridgePaneAct, readActMessage, readOpenAddress, registerAddressFrame, requestFrameFocus } from './address-bridge.js'
+import { counterpartHtmlTab, isBridgeAddress, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
@@ -698,6 +698,12 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // that frame's messages.
       const htmlFrame = useRef(null)
       const htmlFrameOff = useRef(null)
+      // The produced page's own scroll memory key (`html|book|code|tabName`):
+      // a chapter can open several products, and each one has to come back at
+      // its own place instead of sharing one number with its neighbours.
+      const htmlScrollKey = tab === undefined || tab === null || tab.kind !== 'html' || typeof tab.name !== 'string'
+        ? ''
+        : scrollMemoryKey('html', props.bookId, props.code, tab.name)
 
       /**
        * The iframe's ref callback. It is stable so React does not detach and
@@ -717,6 +723,10 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       /**
        * Register the loaded exercise page with the bridge and deliver the focus
        * message that arrived before its script existed.
+       *
+       * The remembered scroll position goes first: registering may post a
+       * pending `focus-address` for a card the reader just clicked, and the
+       * explicit jump has to be the later message so it wins.
        * @returns {void}
        */
       const bindHtmlFrame = () => {
@@ -724,6 +734,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const win = node === null || node === undefined ? null : node.contentWindow
         if (win === null || win === undefined) return
         if (htmlFrameOff.current !== null) htmlFrameOff.current()
+        restoreScrollPosition(win, htmlScrollKey)
         htmlFrameOff.current = registerAddressFrame(win, { kind: 'html', bookId: props.bookId, code: props.code })
       }
 
@@ -742,10 +753,19 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         const onMessage = event => {
           const node = htmlFrame.current
           const win = node === null || node === undefined ? null : node.contentWindow
+          if (win === null) return
+          // The page's place in itself: the sandbox has no same-origin, so the
+          // parent can only be told where the reader is and hand it back when
+          // this tab is rebuilt. It is never a click and never climbs further.
+          const top = readScrollMessage(event, win)
+          if (top !== null) {
+            rememberScrollPosition(htmlScrollKey, top)
+            return
+          }
           // The page's 给简单题 button is an act, not an address jump. It goes
           // up with the frame's own chapter (an address is chapter-local) and
           // leaves the open-address path below untouched.
-          const act = win === null ? null : readActMessage(event, win)
+          const act = readActMessage(event, win)
           if (act !== null) {
             // N2b/N3 (2026-12-13): 隐藏/恢复 one note block and opening the
             // counterpart document are the page layer's own moves — it hears
@@ -764,7 +784,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [props.index, props.bookId, props.code, props.onOpenAddress, props.onHtmlAction])
+      }, [props.index, props.bookId, props.code, htmlScrollKey, props.onOpenAddress, props.onHtmlAction])
 
       // N6b-3 follow-up (2026-12-13, boss: 超链跳转像卡住): an exercise page's
       // own click lights this chapter's notebook in the other half, and that

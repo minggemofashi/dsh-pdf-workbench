@@ -28,6 +28,13 @@
  *     `block` (`blk-…`, one note block) and a `link` (a bare product stem, the
  *     page the card belongs to). A malformed value drops that field only, never
  *     the whole act.
+ *   - The page also reports where the reader is: `{ type: 'pdfdesk:scroll',
+ *     top }`. The position is remembered per page (see
+ *     {@link scrollMemoryKey}) because the number lives only inside the
+ *     sandboxed document and a rebuilt frame would otherwise start at its top.
+ *     When a frame is registered again the caller posts the remembered top back
+ *     (`pdfdesk:restore-scroll`) — before the registration, so a pending
+ *     `focus-address` still lands after it and wins.
  *
  * The registry is memory-only: no storage key, no workspace schema change, no
  * locale key. Everything here is plain data, so the plain-Node test can drive
@@ -43,6 +50,12 @@
 
     /** The message a note/exercise page sends when its action button is pressed. */
     const BRIDGE_ACT_TYPE = 'pdfdesk:act'
+
+    /** The message a note/exercise page sends when the reader scrolled it. */
+    const BRIDGE_SCROLL_TYPE = 'pdfdesk:scroll'
+
+    /** The message the parent sends to put one page back where it was left. */
+    const BRIDGE_RESTORE_TYPE = 'pdfdesk:restore-scroll'
 
     /**
      * The act actions that become a chat turn: the actions the parent hands to
@@ -137,6 +150,17 @@
     }
 
     /**
+     * The restore message the page half expects. The number is the page's own
+     * `scrollTop`; the page clamps it to its height, so a shorter page lands at
+     * its end instead of out of range.
+     * @param {number} top - the remembered scroll position.
+     * @returns {{ type: string, top: number }} the message.
+     */
+    function bridgeRestoreMessage(top) {
+      return { type: BRIDGE_RESTORE_TYPE, top }
+    }
+
+    /**
      * The one identity of a bridge frame: its kind plus the chapter it belongs
      * to. Two panes never show the same note page, but the chapter is part of
      * the key so a message cannot cross chapters.
@@ -178,6 +202,15 @@
 
     /** One pending address per frame key; a newer request replaces an older one. */
     const pendingFocus = new Map()
+
+    /**
+     * The reader's last scroll position per page, keyed by
+     * {@link scrollMemoryKey}: `html|book|code|tabName` for a produced page and
+     * `note|book|code|view` for the 全程 / 精品 note page. Memory-only — the page
+     * itself is rebuilt from the Host, so the number only has to outlive the
+     * frame, never the session, and nothing is written to storage.
+     */
+    const scrollPositions = new Map()
 
     /**
      * The registered bridge frame a `message` event came from, or null.
@@ -399,6 +432,105 @@
     }
 
     /**
+     * The key one remembered scroll position lives under: the frame kind, the
+     * chapter, and the one page that frame shows — an html tab's file name
+     * (`html|book|code|tabName`), or a note view (`note|book|code|view`, the
+     * 全程 / 精品 page). A chapter can open several products and both note
+     * projections are different documents, so each keeps its own place instead
+     * of sharing one number with its neighbours.
+     * @param {*} kind - `note` or `html`.
+     * @param {*} bookId - the chapter's book id.
+     * @param {*} code - the chapter code.
+     * @param {*} page - the html tab's file name, or the note view.
+     * @returns {string} the key, or '' when a part is unusable.
+     */
+    function scrollMemoryKey(kind, bookId, code, page) {
+      if (!isBridgeFrameKind(kind)) return ''
+      if (typeof bookId !== 'string' || bookId === '') return ''
+      if (typeof code !== 'string' || code === '') return ''
+      if (typeof page !== 'string' || page === '') return ''
+      return `${kind}|${bookId}|${code}|${page}`
+    }
+
+    /**
+     * Whether one value is a scroll position this module may store: a whole
+     * pixel count, never negative. A page cannot make the parent keep a
+     * `NaN`, a string or an offset that could not exist.
+     * @param {*} value - the candidate.
+     * @returns {boolean} true for a finite, non-negative number.
+     */
+    function isScrollTop(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    }
+
+    /**
+     * Remember the scroll position one page reported.
+     * @param {string} key - a key from {@link scrollMemoryKey}.
+     * @param {*} top - the page's own `scrollTop`.
+     * @returns {boolean} true when the position was stored.
+     */
+    function rememberScrollPosition(key, top) {
+      if (typeof key !== 'string' || key === '') return false
+      if (!isScrollTop(top)) return false
+      scrollPositions.set(key, Math.round(top))
+      return true
+    }
+
+    /**
+     * The remembered scroll position of one page.
+     * @param {string} key - a key from {@link scrollMemoryKey}.
+     * @returns {number} the position, or 0 when the page never reported one.
+     */
+    function readScrollPosition(key) {
+      const top = scrollPositions.get(key)
+      return top === undefined ? 0 : top
+    }
+
+    /**
+     * The scroll position a `message` event from one known frame reports, or
+     * null. The gate is the same one {@link readOpenAddress} applies — the event
+     * must come from *this* frame (anything can post to the window) — plus the
+     * scroll message's own shape: the type, and a finite non-negative `top`.
+     * @param {{ source?: *, data?: * } | null} event - the DOM event.
+     * @param {*} win - the frame's `contentWindow`.
+     * @returns {number | null} the position, or null when the event is not this frame's scroll message.
+     */
+    function readScrollMessage(event, win) {
+      if (event === null || typeof event !== 'object') return null
+      if (win === null || win === undefined) return null
+      if (event.source !== win) return null
+      const data = event.data
+      if (data === null || typeof data !== 'object') return null
+      if (data.type !== BRIDGE_SCROLL_TYPE) return null
+      return isScrollTop(data.top) ? data.top : null
+    }
+
+    /**
+     * Put one freshly loaded page back where the reader left it.
+     *
+     * The caller runs this *before* {@link registerAddressFrame}. Registration
+     * may post a pending `focus-address` for a card the reader just clicked, and
+     * that message has to be the later of the two: messages from one parent to
+     * one frame arrive in order, so the explicit jump wins over the remembered
+     * place instead of being scrolled over by it.
+     * @param {*} win - the iframe's `contentWindow`.
+     * @param {string} key - a key from {@link scrollMemoryKey}.
+     * @returns {boolean} true when a restore message was handed to the window.
+     */
+    function restoreScrollPosition(win, key) {
+      if (win === null || win === undefined || typeof win.postMessage !== 'function') return false
+      if (typeof key !== 'string' || key === '') return false
+      const top = readScrollPosition(key)
+      if (top <= 0) return false
+      try {
+        win.postMessage(bridgeRestoreMessage(top), '*')
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    /**
      * The first produced-HTML tab of the pane opposite the one that asked
      * (v1: the exercise page of this chapter). A note card can only be clicked
      * while its stage is the lit tab, so its counterpart cannot be lit in the
@@ -445,20 +577,24 @@
     }
 
     /**
-     * Drop every registered frame and pending request. Tests call it between
-     * sections so one fake window cannot hear another section's message; the
-     * app never calls it (the frames unregister themselves).
+     * Drop every registered frame, pending request and remembered scroll
+     * position. Tests call it between sections so one fake window cannot hear
+     * another section's message; the app never calls it (the frames unregister
+     * themselves).
      * @returns {void}
      */
     function resetAddressFrames() {
       addressFrames.clear()
       pendingFocus.clear()
+      scrollPositions.clear()
     }
 
 export {
   BRIDGE_OPEN_TYPE,
   BRIDGE_FOCUS_TYPE,
   BRIDGE_ACT_TYPE,
+  BRIDGE_SCROLL_TYPE,
+  BRIDGE_RESTORE_TYPE,
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ACT_BLOCK_PATTERN,
@@ -470,6 +606,7 @@ export {
   isBridgeFrameKind,
   isBridgePaneAct,
   bridgeFocusMessage,
+  bridgeRestoreMessage,
   bridgeFrameKey,
   bridgeFrameMatches,
   bridgeFrameOfSource,
@@ -478,6 +615,11 @@ export {
   bridgeActLink,
   readOpenAddress,
   readActMessage,
+  readScrollMessage,
+  scrollMemoryKey,
+  rememberScrollPosition,
+  readScrollPosition,
+  restoreScrollPosition,
   registerAddressFrame,
   postFocus,
   requestFrameFocus,

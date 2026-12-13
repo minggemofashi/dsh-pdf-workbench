@@ -20,7 +20,14 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-import { NotePreviewFrame, NoteTaskButton, NoteTaskPanel, NoteTaskStopButton } from '../src/client/features/notes/panel.js'
+import {
+  NotePreviewFrame,
+  NoteTaskButton,
+  NoteTaskPanel,
+  NoteTaskStopButton,
+  noteUsageErrorText,
+  noteUsageOf,
+} from '../src/client/features/notes/panel.js'
 import {
   cancelNoteTask,
   clearNoteTaskFlights,
@@ -474,7 +481,36 @@ ok('only one notes panel can be open at a time',
   && /const activeNotesPanel = notesPanel\.owner === notesOwner \? notesPanel\.name : null/u.test(sideText), true)
 ok('the panel reuses the pure preview decision', panelText.includes('notePreviewDecision') && panelText.includes('notePreviewKey'))
 ok('the panel measures the cards for the cap', panelText.includes('notePreviewBytes'))
-ok('the panel reads the additive usage summary', panelText.includes('log.summary') && panelText.includes("format('noteUsageEmpty')"))
+ok('the panel reads the additive usage summary through the shared reader',
+  panelText.includes('noteUsageOf(log)') && panelText.includes("format('noteUsageEmpty')"))
+ok('the panel separates a failed summary from an absent one',
+  panelText.includes("summary.state === 'error'")
+  && panelText.includes('noteUsageErrorText(summary.code)')
+  && panelText.includes("format('noteRetry')"), true)
+
+/* ---------------------------------------- usage summary state -- */
+
+// The Host writes `summary` or `summaryError`; the reader must not collapse
+// "the model failed / the turn never ran" into 「本次没有总结」. No new locale
+// key: the block's own title says 「使用总结」, so the line is noteFailed + code.
+const usageReady = noteUsageOf({ summary: '  本次用了题框和公式。 ', summaryError: null })
+ok('a successful summary is the model paragraph, trimmed',
+  usageReady.text === '本次用了题框和公式。' && usageReady.error === null, usageReady)
+const usageError = noteUsageOf({
+  summaryError: { code: 'summary-timeout', message: '使用总结超时（20 秒）' },
+})
+ok('a summaryError is a failure, not an empty summary',
+  usageError.text === '' && usageError.error !== null
+  && usageError.error.code === 'summary-timeout'
+  && usageError.error.message === '使用总结超时（20 秒）', usageError)
+const usageOld = noteUsageOf({})
+ok('an older log with neither field stays empty (no false failure)',
+  usageOld.text === '' && usageOld.error === null, usageOld)
+ok('a missing log or a stray summaryError value reads as empty',
+  noteUsageOf(null).error === null && noteUsageOf({ summaryError: 'boom' }).error === null)
+ok('the failed-summary copy names the failure and the Host code',
+  noteUsageErrorText('summary-timeout') === `${zh.noteFailed}（summary-timeout）`
+  && noteUsageErrorText('') === zh.noteFailed, noteUsageErrorText('summary-timeout'))
 ok('the panel stops polling on the shared delay rule', panelText.includes('noteTaskNextDelay'))
 ok('the panel sandboxes the preview with scripts and modals', panelText.includes("sandbox: 'allow-scripts allow-modals'"))
 ok('the preview frame never gets same-origin', !panelText.includes('allow-same-origin'))

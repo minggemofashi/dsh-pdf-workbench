@@ -24,6 +24,7 @@ import { setChapterPage } from '../reader/state.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { ConceptAction } from '../concepts/concepts.js'
 import { OcrProgressLine } from '../ocr/progress.js'
+import { FallbackMenu } from '../reader/chrome.js'
 import { annotIcon } from '../reader/icons.js'
 import { loadKatex } from '../reader/overlay.js'
 import {
@@ -906,6 +907,106 @@ import {
       return targets
     }
 
+    /** How many chapter products the composer's menu lists. */
+    const ARTIFACT_MENU_LIMIT = 20
+
+    /**
+     * The chapter products the composer's right-click menu offers, one row per
+     * product stem.
+     *
+     * The attachment is an address, so the row only needs the stem: the same
+     * stem is one bubble whatever formats the folder holds (`a.html` next to
+     * `a.pdf` is one product, `.html` first), and a chapter with a long list
+     * still opens a readable menu instead of a wall of rows. Names sort by file
+     * name so the order does not depend on the listing.
+     * @param {Array<{ name?: string }>} [products] - the chapter's produced files.
+     * @returns {Array<{ stem: string, name: string }>} the rows, at most {@link ARTIFACT_MENU_LIMIT}.
+     */
+    function chatArtifactRows(products) {
+      const list = Array.isArray(products) ? products : []
+      const named = []
+      for (const item of list) {
+        if (item === null || typeof item !== 'object') continue
+        if (typeof item.name !== 'string' || item.name === '') continue
+        const stem = item.name.replace(/\.[^.]+$/u, '')
+        if (stem === '') continue
+        named.push({ stem, name: item.name })
+      }
+      named.sort((left, right) => left.name.localeCompare(right.name))
+      const seen = new Set()
+      const rows = []
+      for (const row of named) {
+        if (seen.has(row.stem)) continue
+        seen.add(row.stem)
+        rows.push(row)
+        if (rows.length >= ARTIFACT_MENU_LIMIT) break
+      }
+      return rows
+    }
+
+    /**
+     * The product an `artifact` attachment names: its HTML screen page first,
+     * its PDF second, nothing when the chapter no longer has that product. A
+     * Markdown-only listing names the screen page the Host renders from it, the
+     * same way `chatProducts` and the target chip do — the file already exists,
+     * only its screen copy is made on demand.
+     * @param {Array<{ name?: string, kind?: string }> | null} products - the chapter's produced files.
+     * @param {unknown} stem - the product's file name without its extension.
+     * @returns {{ name: string, kind: string } | null} the product to open.
+     */
+    function artifactProductOf(products, stem) {
+      const wanted = typeof stem === 'string' ? stem.trim() : ''
+      if (wanted === '') return null
+      const list = Array.isArray(products) ? products : []
+      let markdown = null
+      let pdf = null
+      for (const item of list) {
+        if (item === null || typeof item !== 'object') continue
+        if (typeof item.name !== 'string' || item.name === '') continue
+        if (item.name.replace(/\.[^.]+$/u, '') !== wanted) continue
+        if (item.kind === 'html' || /\.html$/iu.test(item.name)) return { name: item.name, kind: 'html' }
+        // A Markdown source is the screen page too (the Host renders it on the
+        // first `artifact-html` request), and it outranks a PDF of the same
+        // stem exactly as the target chip's `chatProducts` does.
+        if (/\.(?:md|markdown)$/iu.test(item.name)) {
+          if (markdown === null) markdown = { name: `${wanted}.html`, kind: 'html' }
+          continue
+        }
+        if (pdf === null) pdf = { name: item.name, kind: 'note' }
+      }
+      return markdown ?? pdf
+    }
+
+    /**
+     * What a right click on the composer belongs to.
+     *
+     * The host's own text menu is the only way to copy, paste and select all in
+     * the box, and losing it to this menu would trade a working control for an
+     * extra one. So this menu only claims the click an empty box has nothing to
+     * offer for; every other case returns false and the host menu opens as
+     * before: Shift is the explicit "host menu please" key at any time, a box
+     * that holds text keeps it (paste, select all), and a selection keeps it
+     * (copy). Claiming the click means `preventDefault` + `stopPropagation`
+     * here, so the caller only has to open what it is told.
+     * @param {{ shiftKey?: boolean, clientX?: number, clientY?: number, preventDefault?: Function, stopPropagation?: Function }} event - the DOM context-menu event.
+     * @param {{ draft?: unknown, selectionStart?: unknown, selectionEnd?: unknown }} composer - the box's text and its selection.
+     * @param {Function} [open] - called with `{ x, y }` when this menu owns the click.
+     * @returns {boolean} true when this menu opened (the host menu was preempted).
+     */
+    function composerContextMenu(event, composer, open) {
+      if (event === null || typeof event !== 'object') return false
+      const state = composer !== null && typeof composer === 'object' ? composer : {}
+      const text = typeof state.draft === 'string' ? state.draft : ''
+      const start = Number(state.selectionStart)
+      const end = Number(state.selectionEnd)
+      const selected = Number.isFinite(start) && Number.isFinite(end) && start !== end
+      if (event.shiftKey === true || text !== '' || selected) return false
+      if (typeof event.preventDefault === 'function') event.preventDefault()
+      if (typeof event.stopPropagation === 'function') event.stopPropagation()
+      if (typeof open === 'function') open({ x: event.clientX, y: event.clientY })
+      return true
+    }
+
     /**
      * The chapter sessions one slot may show. The slot is `chatSlotOf`'s
      * mapping, not the raw record mode: the old 会话 (general) conversation
@@ -1107,24 +1208,51 @@ import {
       width: '100%',
     }
     const MESSAGE_ROW_USER_STYLE = { ...MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' }
+    // boss 2026-12-13: both roles are 39px with the same 8px corner. The user
+    // marker shows the signed-in account's picture when the Host can read it;
+    // without one it is a neutral tile with 「我」 (the localized user label's
+    // first letter). The assistant marker is always a neutral tile with the
+    // read slot's initial (答 / 习 / 问): the anime-style PNGs stay under
+    // vendor/ as an opt-in skin, never the default.
     const AVATAR_STYLE = {
-      width: '20px',
-      height: '20px',
-      borderRadius: '50%',
+      width: '39px',
+      height: '39px',
+      borderRadius: '8px',
       flex: '0 0 auto',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      boxSizing: 'border-box',
+      fontSize: '15px',
+      fontWeight: 600,
+      lineHeight: 1,
+      userSelect: 'none',
     }
-    // boss 2026-12-11 08:1x: the assistant paints the supplied picture inside
-    // its marker; the user stays a plain secondary-colour circle.
-    // boss 2026-12-11 09:2x: at 20px the picture was too small to read and its
-    // 50% radius rounded it into a dot. Boss then asked for it to match the
-    // height of a one-line bubble (13px × 1.65 + 8px padding × 2 + 1px border
-    // × 2 ≈ 39.45px), so it is 39px with a slight (8px) corner and reads as a
-    // portrait, not another circle. The user marker keeps the 20px circle
-    // untouched.
-    // boss 2026-12-11 11:3x: the assistant marker now shows the chat character
-    // of the mode being read (答疑 / 习题), so one pane has one face per mode
-    // instead of one generic picture everywhere. Only `src` changes: the
-    // 39px/8px-cover styling below stays, and the user marker is untouched.
+    const AVATAR_ASSISTANT_STYLE = {
+      ...AVATAR_STYLE,
+      background: 'var(--pdf-surface)',
+      border: '1px solid var(--pdf-border)',
+      color: 'var(--pdf-text-sub)',
+    }
+    const AVATAR_USER_STYLE = {
+      ...AVATAR_STYLE,
+      background: 'var(--pdf-text-sub)',
+      color: 'var(--pdf-bg)',
+    }
+    const AVATAR_USER_IMAGE_STYLE = {
+      ...AVATAR_STYLE,
+      display: 'block',
+      objectFit: 'cover',
+      background: 'var(--pdf-text-sub)',
+    }
+    // The neutral assistant tile names the slot being read. Plain characters,
+    // so no new locale key: 答 (答疑), 习 (习题), 问 (the legacy 会话 / guide
+    // slots and anything unknown). A missing mode reads as 答疑.
+    const CHAT_AVATAR_INITIALS = Object.freeze({ qa: '答', exercise: '习', general: '问' })
+    // boss 2026-12-11 11:3x: the per-mode vendor faces. Kept as the opt-in
+    // skin table (`chatAvatarSrc`) so a future skin can switch back to a
+    // picture without rebuilding the rule; the default marker above never
+    // renders these paths.
     // N7b: 会话(general) merged into 答疑 — the merged slot keeps the old 会话
     // picture, so a legacy general record and a qa session share one face.
     const CHAT_AVATAR_SOURCES = {
@@ -1135,27 +1263,26 @@ import {
     // The picture every slot used before the per-mode faces; kept as the
     // fallback for the legacy guide/extract slots and any unknown mode.
     const ASSISTANT_AVATAR_SRC = '/pdfdesk/vendor/chat/assistant.png'
-    const AVATAR_ASSISTANT_STYLE = {
-      ...AVATAR_STYLE,
-      width: '39px',
-      height: '39px',
-      borderRadius: '8px',
-      display: 'block',
-      objectFit: 'cover',
-    }
-    const AVATAR_USER_STYLE = { ...AVATAR_STYLE, background: 'var(--pdf-text-sub)' }
 
     /**
-     * The assistant picture for one chat mode.
+     * The letter on the neutral assistant tile.
+     * @param {string} [mode] - one of `ALL_MODES`, or nothing.
+     * @returns {string} 答 / 习 / 问.
+     */
+    function chatAvatarInitial(mode) {
+      const key = typeof mode === 'string' && mode !== '' ? mode : CHAT_DEFAULT_SLOT
+      return Object.hasOwn(CHAT_AVATAR_INITIALS, key) ? CHAT_AVATAR_INITIALS[key] : CHAT_AVATAR_INITIALS.general
+    }
+
+    /**
+     * The opt-in skin's assistant picture for one chat mode.
      *
-     * The marker follows the slot the pane is showing right now, not the mode a
-     * message was created in: boss asked for the mode's chat character, so a
-     * mode switch repaints the whole visible history with the new face. A
+     * The default marker does not render this: it shows the neutral initial
+     * from {@link chatAvatarInitial}. The table is kept intact so a later skin
+     * can restore a picture per slot without rebuilding the mapping. A
      * missing/blank mode reads as the pane's default slot (答疑, `qa`); 答疑 and
      * the legacy 会话 share one picture (N7b merged the two modes), and a mode
-     * without its own picture (the legacy guide/extract slots, or an unknown
-     * name) keeps the old assistant picture. Pure, so the rule is pinned by a
-     * unit test instead of by a render.
+     * without its own picture keeps the old assistant picture.
      * @param {string} [mode] - one of `ALL_MODES`, or nothing.
      * @returns {string} the vendored picture path.
      */
@@ -1280,27 +1407,46 @@ import {
     const PLUS_ICON = 'M12 5v14M5 12h14'
 
     /**
-     * One letterless role marker: the current mode's assistant picture (39px,
-     * 8px corner) for the model, a 20px secondary-colour circle for the user.
-     * The tag is chosen per role, so the user marker stays a real empty circle;
-     * both keep only an `aria-hidden`/`title` pair, never visible initials.
-     * @param {{ role: string, mode?: string }} props - `user` or `assistant`, plus the chat slot the assistant picture follows.
-     * @returns {import('react').ReactElement} the circle or image.
+     * One role marker, 39px with an 8px corner for both roles.
+     *
+     * The user marker is the account picture when `avatarUrl` is set; a failed
+     * load calls `onAvatarError` so the pane drops that URL and this marker
+     * falls back to the neutral 「我」 tile. Without an account (or without a
+     * picture) the tile is the first letter of the localized user label. The
+     * assistant marker is the slot's initial from {@link chatAvatarInitial};
+     * the vendored pictures are an opt-in skin and are not rendered here.
+     * Both roles keep only an `aria-hidden`/`title` pair.
+     * @param {{ role: string, mode?: string, avatarUrl?: string, onAvatarError?: (url: string) => void }} props - `user` or `assistant`, the assistant slot, and the user's account picture.
+     * @returns {import('react').ReactElement} the tile or picture.
      */
     function ChatAvatar(props) {
       const user = props.role === 'user'
-      return h(user ? 'span' : 'img', {
+      const title = user ? format('chatRoleUser') : format('chatRoleAssistant')
+      const picture = user && typeof props.avatarUrl === 'string' ? props.avatarUrl.trim() : ''
+      if (picture !== '') {
+        return h('img', {
+          'aria-hidden': 'true',
+          title,
+          src: picture,
+          alt: '',
+          draggable: 'false',
+          // Platform avatars are hotlink-protected; the account UI loads them
+          // with no referrer too.
+          referrerPolicy: 'no-referrer',
+          onError: () => {
+            if (typeof props.onAvatarError === 'function') props.onAvatarError(picture)
+          },
+          style: AVATAR_USER_IMAGE_STYLE,
+        })
+      }
+      const label = user
+        ? (String(format('chatRoleUser')).trim().slice(0, 1) || '我')
+        : chatAvatarInitial(props.mode)
+      return h('span', {
         'aria-hidden': 'true',
-        title: user ? format('chatRoleUser') : format('chatRoleAssistant'),
-        ...(user
-          ? { style: AVATAR_USER_STYLE }
-          : {
-            src: chatAvatarSrc(props.mode),
-            alt: '',
-            draggable: 'false',
-            style: AVATAR_ASSISTANT_STYLE,
-          }),
-      })
+        title,
+        style: user ? AVATAR_USER_STYLE : AVATAR_ASSISTANT_STYLE,
+      }, label)
     }
 
     /**
@@ -1351,7 +1497,7 @@ import {
      * row), so the stopwatch survives the first chunk. `children` is only for
      * the fixed prefix placeholder, which needs the custom bubble body plus the
      * OCR progress line.
-     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, children?: any }} props - the row.
+     * @param {{ role: string, mode?: string, text?: string, streaming?: boolean, seconds?: number, katex?: object|null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string, attachments?: Array<object>, onOpenAttachment?: Function, userAvatarUrl?: string, onUserAvatarError?: (url: string) => void, children?: any }} props - the row; `userAvatarUrl` is the account picture the user marker shows.
      * @returns {import('react').ReactElement} the row.
      */
     function ChatBubble(props) {
@@ -1385,7 +1531,12 @@ import {
             `${typeof props.text === 'string' && props.text.trim() !== '' ? ' ' : ''}${elapsed}`)
           : null)
       return h('div', { style: user ? MESSAGE_ROW_USER_STYLE : MESSAGE_ROW_STYLE },
-        h(ChatAvatar, { role: props.role, mode: props.mode }),
+        h(ChatAvatar, {
+          role: props.role,
+          mode: props.mode,
+          avatarUrl: props.userAvatarUrl,
+          onAvatarError: props.onUserAvatarError,
+        }),
         quote === null
           ? bubble
           : h('div', { style: MESSAGE_ATTACHMENT_COLUMN_STYLE }, quote, bubble))
@@ -2162,6 +2313,10 @@ import {
       const [notebook, setNotebook] = useState(null)
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [face, setFace] = useState(null)
+      // The signed-in account's picture, read once per mount. `''` covers both
+      // "no account / no picture" and "the picture failed to load", so the
+      // marker needs no separate loading or failed state. Never persisted.
+      const [avatarUrl, setAvatarUrl] = useState('')
       // One rule for the running turn, read before the stopwatch effects so
       // they can end on it. Kept identical to the later status/button checks.
       const running = face !== null && face !== undefined && face.running === true
@@ -2307,6 +2462,29 @@ import {
           clearPending()
         }
       }, [])
+
+      // One read per mount: the Host's view of the signed-in account's picture.
+      // A missing account, a Host without the service, or a failed request all
+      // leave the URL empty, and the marker keeps its neutral tile. A late
+      // answer after unmount is dropped.
+      useEffect(() => {
+        let alive = true
+        request('GET', 'avatar')
+          .then(payload => {
+            if (!alive) return
+            const url = payload !== null && typeof payload === 'object' && typeof payload.url === 'string'
+              ? payload.url.trim()
+              : ''
+            if (url !== '') setAvatarUrl(url)
+          })
+          .catch(() => {
+            // No picture is not an error the user needs to see.
+          })
+        return () => { alive = false }
+      }, [])
+
+      /** A broken account picture drops its URL, so every row falls back to the tile. */
+      const avatarFailed = useCallback(() => { setAvatarUrl('') }, [])
 
       // A drag still on when the pane unmounts must not leave the whole
       // document unselectable; the saved value is restored exactly once.
@@ -2663,6 +2841,13 @@ import {
       const attachmentSlotKey = attachmentDraftKey(activeSlot)
       const attachments = attachmentsOf(draftValues[attachmentSlotKey])
       const scrollKey = `${chatKey}|${activeSlot}|${effectiveId}`
+      // boss 2026-12-13: the composer's own right-click menu. It holds a
+      // position only; what it offers is derived from the chapter products on
+      // every render, so a product written while the pane is open is listed.
+      const [composerMenu, setComposerMenu] = useState(null)
+      // The box itself, for the one fact the menu's policy needs and the draft
+      // state cannot carry on its own: whether a selection is being copied.
+      const inputRef = useRef(null)
 
       // boss 2026-12-11 11:5x: the stopwatch belongs to the conversation it was
       // started in. Switching slot, session or chapter (the inner chapter
@@ -3146,8 +3331,11 @@ import {
 
       /**
        * Open one attachment's address: a question jumps the chapter PDF to its
-       * physical page. A future quote/artifact adds its own branch here; the
-       * composer and the quote row stay generic.
+       * physical page; an artifact opens the product its stem names, the HTML
+       * screen page first and the PDF second (both through the same tab the
+       * artifacts panel draws). A product the chapter no longer has is a no-op,
+       * because a guessed tab would show the wrong document. A future quote
+       * adds its own branch here; the composer and the quote row stay generic.
        * @param {object} attachment - one `{ kind, id, label, payload }`.
        * @returns {void}
        */
@@ -3157,6 +3345,11 @@ import {
         const page = Math.round(Number(payload.page))
         if (attachment.kind === 'question' && Number.isFinite(page) && page > 0) {
           setChapterPage(chatChapter.bookId, chatChapter.code, 'reader', page)
+          return
+        }
+        if (attachment.kind === 'artifact') {
+          const product = artifactProductOf(products, payload.stem)
+          if (product !== null) openChatProduct(product)
         }
       }
 
@@ -3695,6 +3888,8 @@ import {
                 openLabel: format('artifactOpen'),
                 attachments: message.attachments,
                 onOpenAttachment: openAttachment,
+                userAvatarUrl: avatarUrl,
+                onUserAvatarError: avatarFailed,
               }),
               exerciseRow,
               cardRow,
@@ -3863,11 +4058,66 @@ import {
         onRemove: attachment => writeDraft(attachmentSlotKey, removeAttachment(attachments, attachmentKey(attachment))),
       })
 
-      const composer = h('div', { style: COMPOSER_STYLE },
+      // boss 2026-12-13: a produced file joins the draft from the composer's
+      // right-click menu, as an address. It is the same generic chip the 疑问
+      // mark writes — the text in the box is untouched, and the same stem is
+      // one chip (a second pick is a no-op, not a duplicate).
+      const addArtifact = row => {
+        const stem = typeof row.stem === 'string' ? row.stem : ''
+        if (stem === '') return
+        const next = addAttachment(attachments, { kind: 'artifact', id: `artifact:${stem}`, label: stem, payload: { stem } })
+        if (next.length === attachments.length) return
+        writeDraft(attachmentSlotKey, next)
+      }
+      // The menu lists the chapter's products (the screen page before the PDF)
+      // and nothing else: no session, no question, no page. With no product yet
+      // the row is disabled and one line says why, instead of an empty submenu.
+      const artifactRows = chatArtifactRows(products)
+      const composerMenuRows = artifactRows.length === 0
+        ? [
+          { id: 'artifact', label: format('questionAddToChat'), disabled: true },
+          { id: 'artifact-empty', label: format('artifactsEmpty'), disabled: true },
+        ]
+        : [{
+          id: 'artifact',
+          label: format('questionAddToChat'),
+          children: artifactRows.map(row => ({
+            id: `artifact:${row.stem}`,
+            label: row.stem,
+            run: () => addArtifact(row),
+          })),
+        }]
+      // The reader's fallback menu is the shared floating primitive: grouped
+      // rows, Escape and an outside click both close it. Its portal keeps it out
+      // of the split pane's clipping, exactly like the model chip's menu.
+      const composerMenuView = composerMenu === null || typeof document === 'undefined'
+        ? null
+        : createPortal(h(FallbackMenu, {
+          x: composerMenu.x,
+          y: composerMenu.y,
+          rows: composerMenuRows,
+          onClose: () => setComposerMenu(null),
+        }), document.body)
+
+      const composer = h('div', {
+        style: COMPOSER_STYLE,
+        // The whole composer answers the right click, but only when the box is
+        // empty and nothing is selected: with text or a selection the host's
+        // own copy/paste menu must open instead (see `composerContextMenu`).
+        onContextMenu: event => {
+          const input = inputRef.current
+          composerContextMenu(event, {
+            draft,
+            selectionStart: input === null || input === undefined ? 0 : input.selectionStart,
+            selectionEnd: input === null || input === undefined ? 0 : input.selectionEnd,
+          }, at => setComposerMenu(at))
+        },
+      },
         slotSwitch,
         attachmentRow,
         h('textarea', {
           className: 'md-settings-input',
+          ref: inputRef,
           value: draft,
           rows: 2,
           // boss 2026-12-13: the hint sentence was noise in a narrow pane; the
@@ -3891,7 +4141,8 @@ import {
         }),
         h('div', { style: BOTTOM_BAR_STYLE },
           h('div', { style: BOTTOM_STATUS_STYLE }, status),
-          h('div', { style: BOTTOM_ACTIONS_STYLE }, sendAction)))
+          h('div', { style: BOTTOM_ACTIONS_STYLE }, sendAction)),
+        composerMenuView)
 
       // C4: the overlay is the pane's last child, so it paints over the
       // conversation without a portal. `open !== true` renders nothing; the
@@ -3948,10 +4199,14 @@ export {
   chapterSessionOptions,
   CHAT_SLOTS,
   CHAT_DEFAULT_SLOT,
+  ARTIFACT_MENU_LIMIT,
   chatChapterOptions,
   chatChapterFallback,
   chatTargetKey,
   chatTargetsOf,
+  chatArtifactRows,
+  artifactProductOf,
+  composerContextMenu,
   chatTargetLabel,
   chatPromptText,
   chatModelOptions,
@@ -3960,7 +4215,9 @@ export {
   chatLogDragHeight,
   sessionsForSlot,
   CHAT_AVATAR_SOURCES,
+  CHAT_AVATAR_INITIALS,
   chatAvatarSrc,
+  chatAvatarInitial,
   chatPendingBaseline,
   chatPendingReplaced,
   chatPendingSeconds,

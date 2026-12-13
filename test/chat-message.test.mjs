@@ -7,7 +7,8 @@
  *   1. the reducer drops the runtime's injected `user/message` rows (instruction
  *      files, the hidden `pdfdesk-` base session) and keeps real/unknown ones;
  *   2. formulas: inline `$…$`, display `$$…$$`, KaTeX when loaded, source text
- *      when it is not;
+ *      when it is not — and the same inline Markdown (`$…$`, code, links) when
+ *      it sits inside `**bold**`, which is tokenised recursively;
  *   3. lightweight Markdown: paragraphs, headings, bold/italic/code, lists,
  *      quotes, fenced code, pipe tables and links;
  *   4. safety: raw HTML is text, images are not rendered, only http(s) becomes
@@ -24,6 +25,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import {
   chatFileProduct,
   chatFileReference,
+  chatInlineNodes,
   chatInlineParts,
   chatMessageBlocks,
   chatMessageNodes,
@@ -141,6 +143,33 @@ ok('a $$…$$ block renders as display maths',
   displayHtml.includes('data-chat-math="display"') && displayHtml.includes('data-display="true"'), displayHtml)
 ok('display maths is not swallowed by a paragraph',
   displayHtml.includes('定义') && displayHtml.includes('katex'), displayHtml)
+
+const boldMathHtml = htmlOf('结论是 **特征公式 $\\mathrm{Ind}_H^G W$** 结束', { katex: fakeKatex })
+const boldOpen = boldMathHtml.indexOf('<strong>')
+const boldClose = boldMathHtml.indexOf('</strong>')
+const boldKatex = boldMathHtml.indexOf('class="katex"')
+ok('a formula inside **…** is typeset, not left as source',
+  boldOpen !== -1 && boldKatex > boldOpen && boldKatex < boldClose && !boldMathHtml.includes('$'), boldMathHtml)
+const boldCodeHtml = htmlOf('用 **`npm i`** 安装')
+ok('inline code inside **…** stays a code span',
+  boldCodeHtml.indexOf('<strong>') !== -1 && boldCodeHtml.indexOf('<code') > boldCodeHtml.indexOf('<strong>')
+  && boldCodeHtml.includes('</code>') && !boldCodeHtml.includes('`'), boldCodeHtml)
+const boldLinkHtml = htmlOf('**[文档](https://example.com/a)**')
+ok('a bold http(s) link keeps the same whitelist and href',
+  boldLinkHtml.indexOf('<strong>') !== -1
+  && boldLinkHtml.indexOf('href="https://example.com/a"') > boldLinkHtml.indexOf('<strong>')
+  && boldLinkHtml.indexOf('href="https://example.com/a"') < boldLinkHtml.indexOf('</strong>'), boldLinkHtml)
+const boldBadLinkHtml = htmlOf('**[x](javascript:alert(1))**')
+ok('a bold non-http(s) link is still not a link', !boldBadLinkHtml.includes('href'), boldBadLinkHtml)
+const nestedBoldHtml = htmlOf('**a **b** c**')
+ok('a nested-ish **a **b** c** keeps every character and no marker',
+  nestedBoldHtml.replace(/<[^>]+>/gu, '') === 'a b c', nestedBoldHtml)
+const depthCapped = chatInlineNodes('**公式 $x$**', {}, 'cap', 3)
+ok('at the depth cap the run is emitted verbatim, with no markup',
+  depthCapped.length === 1 && depthCapped[0] === '**公式 $x$**', depthCapped)
+const depthTwo = chatInlineNodes('**公式 $x$**', { katex: fakeKatex }, 'd2', 2)
+ok('just below the depth cap inline markup still renders',
+  depthTwo.some(node => node !== null && typeof node === 'object' && node.type === 'strong'), depthTwo)
 
 const streamingHtml = renderToStaticMarkup(createElement(ChatBubble, {
   role: 'assistant',

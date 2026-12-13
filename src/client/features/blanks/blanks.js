@@ -75,6 +75,162 @@ import { requestDeskOpen } from '../sessions/host.js'
     const BLANK_ZOOM_MIN = 0.2
     const BLANK_ZOOM_MAX = 4
 
+    /** A zoom ease snaps to its target once the gap is this small, and closes this share of it per frame. */
+    const BLANK_ZOOM_EPSILON = 0.0005
+    const BLANK_ZOOM_EASE = 0.35
+
+    /**
+     * How far one wheel pixel moves the zoom. A 100 px notch lands near the old
+     * fixed 12% step (1.0015^100 ≈ 1.16), while a trackpad's small deltas move
+     * the zoom a little at a time instead of a whole step per event.
+     */
+    const BLANK_ZOOM_PER_PIXEL = 1.0015
+
+    /** How much of a released pan's speed is left after each 60 Hz frame. */
+    const BLANK_PAN_INERTIA = 0.92
+    /** A release slower than this (CSS px per 60 Hz frame) does not start a glide. */
+    const BLANK_PAN_MIN_SPEED = 0.6
+    /** A glide ends once its speed falls under this (CSS px per 60 Hz frame). */
+    const BLANK_PAN_STOP_SPEED = 0.12
+    /** How many recent moves the release speed is read from, and over how long. */
+    const BLANK_PAN_SAMPLES = 5
+    const BLANK_PAN_SAMPLE_MS = 120
+
+    /**
+     * Clamp a zoom to the canvas limits.
+     * @param {number} zoom - the wanted zoom.
+     * @returns {number} the zoom the canvas accepts.
+     */
+    function clampZoom(zoom) {
+      if (!Number.isFinite(zoom)) return 1
+      return Math.min(BLANK_ZOOM_MAX, Math.max(BLANK_ZOOM_MIN, zoom))
+    }
+
+    /**
+     * The zoom a wheel event asks for: its delta is an exponent, so the size of
+     * the gesture decides how far the zoom moves instead of every event taking
+     * the same fixed step. Clamped to the canvas limits.
+     * @param {number} zoom - the zoom to start from.
+     * @param {number} deltaY - the wheel's vertical delta.
+     * @param {number} deltaMode - 0 pixels, 1 lines, 2 pages.
+     * @returns {number} the zoom to aim at.
+     */
+    function zoomFromWheel(zoom, deltaY, deltaMode) {
+      const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1
+      const delta = (Number.isFinite(deltaY) ? deltaY : 0) * unit
+      return clampZoom(zoom * Math.pow(BLANK_ZOOM_PER_PIXEL, -delta))
+    }
+
+    /**
+     * One frame of a zoom ease: the share of the remaining gap it closes, or
+     * the target itself once the gap is small enough to snap. Both ends are
+     * clamped by the callers, so an eased zoom never leaves the canvas limits.
+     * @param {number} current - the zoom on screen.
+     * @param {number} target - the zoom being eased to.
+     * @returns {number} the zoom for this frame.
+     */
+    function zoomEaseStep(current, target) {
+      const gap = target - current
+      return Math.abs(gap) < BLANK_ZOOM_EPSILON ? target : current + gap * BLANK_ZOOM_EASE
+    }
+
+    /**
+     * Clamp a view so the canvas centre stays inside `bounds` (sheet fractions
+     * grown by {@link BLANK_PAN_LIMIT}). Past the limit the offset is clamped —
+     * no rubber band — and a view already inside comes back unchanged, which is
+     * how the pan inertia tells that it hit the limit.
+     * @param {{ x: number, y: number, zoom: number }} next - the wanted view.
+     * @param {{ width: number, height: number }} size - the pane size in CSS pixels.
+     * @param {{ x0: number, y0: number, x1: number, y1: number }} bounds - the allowed centre box, in sheets.
+     * @returns {{ x: number, y: number, zoom: number }} the view to apply.
+     */
+    function clampBlankView(next, size, bounds) {
+      const centreX = BLANK_BASE.u0 + (size.width / 2 + next.x) / (next.zoom * BLANK_UNIT.width)
+      const centreY = BLANK_BASE.v0 + (size.height / 2 + next.y) / (next.zoom * BLANK_UNIT.height)
+      const x = Math.min(bounds.x1, Math.max(bounds.x0, centreX))
+      const y = Math.min(bounds.y1, Math.max(bounds.y0, centreY))
+      if (x === centreX && y === centreY) return next
+      return {
+        x: (x - BLANK_BASE.u0) * next.zoom * BLANK_UNIT.width - size.width / 2,
+        y: (y - BLANK_BASE.v0) * next.zoom * BLANK_UNIT.height - size.height / 2,
+        zoom: next.zoom,
+      }
+    }
+
+    /**
+     * The speed a released pan keeps, in CSS pixels per 60 Hz frame, read from
+     * the gesture's last moves: a careful placement stops dead, a flick glides.
+     * Only the moves within {@link BLANK_PAN_SAMPLE_MS} of the release count, so
+     * a pointer that came to rest before lifting keeps nothing.
+     * @param {Array<{ t: number, x: number, y: number }>} samples - client px and ms, oldest first.
+     * @returns {{ x: number, y: number } | null} the speed, or null when the release should not glide.
+     */
+    function panFlickSpeed(samples) {
+      if (!Array.isArray(samples) || samples.length < 2) return null
+      const last = samples[samples.length - 1]
+      const first = samples.find(sample => last.t - sample.t <= BLANK_PAN_SAMPLE_MS)
+      const anchor = first === undefined ? samples[0] : first
+      const span = last.t - anchor.t
+      if (!(span > 0)) return null
+      const speed = {
+        x: ((last.x - anchor.x) / span) * (1000 / 60),
+        y: ((last.y - anchor.y) / span) * (1000 / 60),
+      }
+      if (!Number.isFinite(speed.x) || !Number.isFinite(speed.y)) return null
+      return Math.hypot(speed.x, speed.y) >= BLANK_PAN_MIN_SPEED ? speed : null
+    }
+
+    /**
+     * Carry a released pan one animation frame: how far it still travels and
+     * the speed left for the next frame. The decay counts 60 Hz frames, so a
+     * faster screen glides the same distance, and a long stall (a background
+     * tab) is capped instead of flinging the sheet across the canvas.
+     * @param {{ x: number, y: number }} speed - CSS px per 60 Hz frame.
+     * @param {number} elapsed - milliseconds since the previous frame.
+     * @returns {{ dx: number, dy: number, speed: { x: number, y: number } }} the step.
+     */
+    function glideStep(speed, elapsed) {
+      // A missing or zero interval counts as one 60 Hz frame: a glide that
+      // never advances would keep its frame loop alive forever.
+      const interval = Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 1000 / 60
+      const frames = Math.min(2, interval / (1000 / 60))
+      const left = Math.pow(BLANK_PAN_INERTIA, frames)
+      return {
+        dx: speed.x * frames,
+        dy: speed.y * frames,
+        speed: { x: speed.x * left, y: speed.y * left },
+      }
+    }
+
+    /** A monotonic millisecond clock for gesture speeds. */
+    function gestureClock() {
+      return typeof performance === 'object' && performance !== null && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now()
+    }
+
+    /**
+     * The pointer positions one move stands for. A pen or a trackpad reports
+     * several samples between two paints, and `getCoalescedEvents` hands them
+     * over instead of only the newest position. React's synthetic pointer event
+     * does not forward the method, so the native event behind it is asked; an
+     * event without it (or an empty list) stands for itself.
+     * @param {PointerEvent & { nativeEvent?: any }} event - the move.
+     * @returns {Array<{ clientX: number, clientY: number }>} the samples, oldest first.
+     */
+    function pointerSamples(event) {
+      const native = event !== null && event !== undefined && typeof event.nativeEvent === 'object' && event.nativeEvent !== null
+        ? event.nativeEvent
+        : event
+      if (native !== null && native !== undefined && typeof native.getCoalescedEvents === 'function') {
+        const list = native.getCoalescedEvents()
+        if (list !== null && list !== undefined && typeof list.length === 'number' && list.length > 0) {
+          return Array.from(list)
+        }
+      }
+      return [event]
+    }
+
     /**
      * The chapter's blank-paper cards: one row per sheet, a New button and the
      * sheet itself when one is opened. The list carries metadata only; the marks
@@ -314,6 +470,18 @@ import { requestDeskOpen } from '../sessions/host.js'
       const panRef = useRef(null)
       const viewTimer = useRef(null)
       const fitted = useRef(false)
+      // Pan momentum and the zoom ease keep their speed and target in refs, not
+      // in state: `view` stays the only position truth, and these only say
+      // where the next animation frame takes it.
+      const glideRef = useRef(null)
+      const zoomTargetRef = useRef(view === null ? 1 : view.zoom)
+      const zoomAnchorRef = useRef(null)
+      const zoomFrameRef = useRef(0)
+      // One frame of pointer work: a press and the moves after it can arrive
+      // several times per paint, so they wait here for the frame that publishes
+      // them (a stroke keeps every sample, the last position wins for a shape).
+      const pendingOpsRef = useRef(null)
+      const sampleFrameRef = useRef(0)
       const applyView = next => {
         viewRef.current = next
         setView(next)
@@ -340,6 +508,8 @@ import { requestDeskOpen } from '../sessions/host.js'
         }
       }
       const fitTo = () => {
+        stopGlide()
+        stopZoom()
         const size = paneSize()
         const box = blankBounds(elementsRef.current)
         applyView(fitView(box === null ? { x: 0, y: 0, w: 1, h: 1 } : box, size.width, size.height))
@@ -378,6 +548,8 @@ import { requestDeskOpen } from '../sessions/host.js'
       const centerOnContent = () => {
         const current = viewRef.current
         if (current === null) return
+        stopGlide()
+        stopZoom()
         const size = paneSize()
         const box = blankBounds(elementsRef.current)
         const centreX = box === null ? 0.5 : box.x + box.w / 2
@@ -418,18 +590,142 @@ import { requestDeskOpen } from '../sessions/host.js'
        * @param {{ x: number, y: number, zoom: number }} next - the wanted view.
        * @returns {{ x: number, y: number, zoom: number }} the view to apply.
        */
-      const clampView = next => {
-        const size = paneSize()
-        const bounds = panBounds()
-        const centreX = BLANK_BASE.u0 + (size.width / 2 + next.x) / (next.zoom * BLANK_UNIT.width)
-        const centreY = BLANK_BASE.v0 + (size.height / 2 + next.y) / (next.zoom * BLANK_UNIT.height)
-        const x = Math.min(bounds.x1, Math.max(bounds.x0, centreX))
-        const y = Math.min(bounds.y1, Math.max(bounds.y0, centreY))
-        if (x === centreX && y === centreY) return next
+      const clampView = next => clampBlankView(next, paneSize(), panBounds())
+      /**
+       * Stop a released pan where it is: a press, a wheel or the pan limit ends
+       * it. The ref is cleared first, so a frame that is still in flight finds
+       * nothing to carry and returns.
+       * @returns {void}
+       */
+      const stopGlide = () => {
+        const glide = glideRef.current
+        if (glide === null) return
+        if (glide.frame !== 0) window.cancelAnimationFrame(glide.frame)
+        glideRef.current = null
+      }
+      /**
+       * Let the sheet glide after a flick: the release speed decays one
+       * animation frame at a time and every frame passes through `clampView`,
+       * so the sheet stops at the pan limit instead of sliding into empty
+       * canvas (no rubber band, the same rule the drag itself obeys).
+       * @param {{ x: number, y: number }} speed - CSS px per 60 Hz frame.
+       * @returns {void}
+       */
+      const startGlide = speed => {
+        if (glideRef.current !== null) return
+        const glide = { speed, frame: 0, last: 0 }
+        glideRef.current = glide
+        const step = stamp => {
+          if (glideRef.current !== glide) return
+          const current = viewRef.current
+          if (current === null) {
+            stopGlide()
+            return
+          }
+          // A frame callback always carries a timestamp; if one ever does not,
+          // assume 60 Hz instead of standing still (a glide that never decays
+          // would keep the frame loop alive forever).
+          const elapsed = Number.isFinite(stamp) && glide.last !== 0 ? Math.max(0, stamp - glide.last) : 1000 / 60
+          glide.last = Number.isFinite(stamp) ? stamp : 0
+          const next = glideStep(glide.speed, elapsed)
+          // The speed is measured on the screen; the view is stored in canvas
+          // units, so a 2x zoom needs half as much of it for the same glide.
+          const wanted = {
+            x: current.x + next.dx / current.zoom,
+            y: current.y + next.dy / current.zoom,
+            zoom: current.zoom,
+          }
+          const clamped = clampView(wanted)
+          glide.speed = next.speed
+          applyView(clamped)
+          if (clamped !== wanted || Math.hypot(glide.speed.x, glide.speed.y) < BLANK_PAN_STOP_SPEED) {
+            stopGlide()
+            flushView()
+            return
+          }
+          glide.frame = window.requestAnimationFrame(step)
+        }
+        glide.frame = window.requestAnimationFrame(step)
+      }
+      /**
+       * The zoom the next wheel or button step grows from: the target while an
+       * ease is running (so two notches in one frame add up), else the view's.
+       * @returns {number} the zoom to step from.
+       */
+      const zoomBase = () => {
+        if (zoomFrameRef.current !== 0) return zoomTargetRef.current
+        const current = viewRef.current
+        return current === null ? 1 : current.zoom
+      }
+      /**
+       * Stop an in-flight zoom ease where it is: a press, a fit or a new step
+       * takes over from the zoom on screen instead of fighting the old target.
+       * @returns {void}
+       */
+      const stopZoom = () => {
+        if (zoomFrameRef.current !== 0) {
+          window.cancelAnimationFrame(zoomFrameRef.current)
+          zoomFrameRef.current = 0
+        }
+        const current = viewRef.current
+        zoomTargetRef.current = current === null ? 1 : current.zoom
+      }
+      /**
+       * One frame of the zoom ease: close part of the gap and keep the anchor
+       * still (screen = world * zoom - offset), so the point under the pointer
+       * does not drift while the zoom moves.
+       * @returns {void}
+       */
+      const zoomFrame = () => {
+        zoomFrameRef.current = 0
+        const anchor = zoomAnchorRef.current
+        const current = viewRef.current
+        if (anchor === null || current === null) return
+        const target = zoomTargetRef.current
+        const zoom = zoomEaseStep(current.zoom, target)
+        applyView({
+          x: anchor.worldX * zoom - anchor.px,
+          y: anchor.worldY * zoom - anchor.py,
+          zoom,
+        })
+        if (zoom === target) {
+          zoomTargetRef.current = zoom
+          flushView()
+          return
+        }
+        zoomFrameRef.current = window.requestAnimationFrame(zoomFrame)
+      }
+      /**
+       * Aim the canvas at a zoom and ease toward it. The anchor — the canvas
+       * point under the pointer, or the pane's middle for the buttons — holds
+       * still while the zoom moves, so a trackpad's many small deltas read as
+       * one continuous motion instead of a stack of jumps.
+       * @param {number} target - the zoom to reach, clamped to the canvas limits.
+       * @param {{ px: number, py: number, worldX: number, worldY: number } | null} anchor - the point to hold still.
+       * @returns {void}
+       */
+      const zoomTo = (target, anchor) => {
+        if (viewRef.current === null) return
+        zoomTargetRef.current = clampZoom(target)
+        zoomAnchorRef.current = anchor
+        if (zoomFrameRef.current !== 0) return
+        zoomFrameRef.current = window.requestAnimationFrame(zoomFrame)
+      }
+      /**
+       * The canvas point under a pane pixel, and where that pixel is: the
+       * anchor a zoom keeps still.
+       * @param {number} px - a pixel from the pane's left edge.
+       * @param {number} py - a pixel from the pane's top edge.
+       * @returns {{ px: number, py: number, worldX: number, worldY: number } | null} the anchor.
+       */
+      const anchorAt = (px, py) => {
+        const current = viewRef.current
+        if (current === null) return null
         return {
-          x: (x - BLANK_BASE.u0) * next.zoom * BLANK_UNIT.width - size.width / 2,
-          y: (y - BLANK_BASE.v0) * next.zoom * BLANK_UNIT.height - size.height / 2,
-          zoom: next.zoom,
+          px,
+          py,
+          worldX: (px + current.x) / current.zoom,
+          worldY: (py + current.y) / current.zoom,
         }
       }
       useEffect(() => {
@@ -467,6 +763,14 @@ import { requestDeskOpen } from '../sessions/host.js'
           window.clearTimeout(viewTimer.current)
           viewTimer.current = null
         }
+        // A sheet that closes mid-gesture must not leave a frame running: the
+        // glide and the zoom ease would keep writing into an unmounted view.
+        stopGlide()
+        if (zoomFrameRef.current !== 0) window.cancelAnimationFrame(zoomFrameRef.current)
+        zoomFrameRef.current = 0
+        if (sampleFrameRef.current !== 0) window.cancelAnimationFrame(sampleFrameRef.current)
+        sampleFrameRef.current = 0
+        pendingOpsRef.current = null
       }, [])
       void historyTick
 
@@ -888,6 +1192,10 @@ import { requestDeskOpen } from '../sessions/host.js'
         color,
         width,
         smooth: true,
+        // The draft shows the same average the release will store, so the
+        // stroke does not twitch when the pen lifts (the reader keeps its raw
+        // draft; only this sheet opts in).
+        smoothLive: true,
         sample: (event, point) => {
           const pressure = Number(event.pressure)
           return [point[0], point[1], Number.isFinite(pressure) && pressure > 0 ? Math.min(1, Math.max(0.05, pressure)) : 0.5]
@@ -909,10 +1217,23 @@ import { requestDeskOpen } from '../sessions/host.js'
           BLANK_BASE.v0 + ((event.clientY - rect.top + current.y) / current.zoom) / BLANK_UNIT.height,
         ]
       }
+      /**
+       * Start a pan. The moves are sampled here so the release can tell a flick
+       * from a careful placement; `down` has already stopped any glide or zoom
+       * ease that was still running.
+       * @param {PointerEvent} event - the press.
+       * @returns {void}
+       */
       const beginPan = event => {
         const current = viewRef.current
         if (current === null) return
-        panRef.current = { x0: event.clientX, y0: event.clientY, view: current, pointerId: event.pointerId }
+        panRef.current = {
+          x0: event.clientX,
+          y0: event.clientY,
+          view: current,
+          pointerId: event.pointerId,
+          samples: [{ t: gestureClock(), x: event.clientX, y: event.clientY }],
+        }
         const node = viewportRef.current
         if (node !== null && typeof node.setPointerCapture === 'function') {
           try { node.setPointerCapture(event.pointerId) } catch { /* capture is a nicety */ }
@@ -923,13 +1244,22 @@ import { requestDeskOpen } from '../sessions/host.js'
         const pan = panRef.current
         if (pan === null) return
         event.preventDefault()
+        pan.samples.push({ t: gestureClock(), x: event.clientX, y: event.clientY })
+        if (pan.samples.length > BLANK_PAN_SAMPLES) pan.samples.shift()
         applyView(clampView({
           x: pan.view.x - (event.clientX - pan.x0) / pan.view.zoom,
           y: pan.view.y - (event.clientY - pan.y0) / pan.view.zoom,
           zoom: pan.view.zoom,
         }))
       }
-      const endPan = () => {
+      /**
+       * End the drag. The moves just before the release decide whether the
+       * sheet keeps gliding (a flick) or stops where it is (a careful
+       * placement); a cancelled pointer or a lost capture never glides.
+       * @param {PointerEvent} [event] - the release.
+       * @returns {void}
+       */
+      const endPan = event => {
         const pan = panRef.current
         if (pan === null) return
         panRef.current = null
@@ -942,41 +1272,48 @@ import { requestDeskOpen } from '../sessions/host.js'
         if (node !== null && typeof node.releasePointerCapture === 'function') {
           try { node.releasePointerCapture(pan.pointerId) } catch { /* already released */ }
         }
-        flushView()
+        // The release point counts too: a pointer that came to rest before
+        // lifting must not glide on the speed it had a moment earlier.
+        const released = event !== null && event !== undefined && Number.isFinite(event.clientX)
+        if (released) pan.samples.push({ t: gestureClock(), x: event.clientX, y: event.clientY })
+        const speed = released && event.type === 'pointerup' ? panFlickSpeed(pan.samples) : null
+        if (speed === null) flushView()
+        else startGlide(speed)
       }
       const wheel = event => {
         const node = viewportRef.current
         const current = viewRef.current
         if (node === null || current === null) return
         event.preventDefault()
+        // The wheel takes over from a glide; it never adds to one.
+        stopGlide()
         if (event.ctrlKey || event.metaKey) {
           const rect = node.getBoundingClientRect()
-          const px = event.clientX - rect.left
-          const py = event.clientY - rect.top
-          const worldX = (px + current.x) / current.zoom
-          const worldY = (py + current.y) / current.zoom
-          const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
-          const zoom = Math.min(BLANK_ZOOM_MAX, Math.max(BLANK_ZOOM_MIN, current.zoom * factor))
-          // Keep the canvas point under the pointer still: screen = -x + w*z.
-          applyView({ x: worldX * zoom - px, y: worldY * zoom - py, zoom })
-        } else {
-          const dx = event.shiftKey ? (event.deltaY !== 0 ? event.deltaY : event.deltaX) : event.deltaX
-          const dy = event.shiftKey ? 0 : event.deltaY
-          applyView(clampView({ x: current.x + dx / current.zoom, y: current.y + dy / current.zoom, zoom: current.zoom }))
+          // The delta decides how far the zoom goes (a trackpad nudge a little,
+          // a full notch ~16%) and the pointer stays the anchor; the ease runs
+          // on the animation frame, so a burst of notches is one motion.
+          zoomTo(
+            zoomFromWheel(zoomBase(), event.deltaY, event.deltaMode),
+            anchorAt(event.clientX - rect.left, event.clientY - rect.top))
+          return
         }
+        const dx = event.shiftKey ? (event.deltaY !== 0 ? event.deltaY : event.deltaX) : event.deltaX
+        const dy = event.shiftKey ? 0 : event.deltaY
+        applyView(clampView({ x: current.x + dx / current.zoom, y: current.y + dy / current.zoom, zoom: current.zoom }))
         scheduleView()
       }
+      /**
+       * The −/+ buttons keep their discrete 20% step, but the zoom still eases
+       * into place (anchored at the pane's middle) instead of jumping.
+       * @param {number} factor - the step.
+       * @returns {void}
+       */
       const zoomBy = factor => {
         const current = viewRef.current
         if (current === null) return
+        stopGlide()
         const size = paneSize()
-        const px = size.width / 2
-        const py = size.height / 2
-        const worldX = (px + current.x) / current.zoom
-        const worldY = (py + current.y) / current.zoom
-        const zoom = Math.min(BLANK_ZOOM_MAX, Math.max(BLANK_ZOOM_MIN, current.zoom * factor))
-        applyView({ x: worldX * zoom - px, y: worldY * zoom - py, zoom })
-        flushView()
+        zoomTo(zoomBase() * factor, anchorAt(size.width / 2, size.height / 2))
       }
       // React attaches wheel listeners as passive, and Ctrl+wheel is the
       // browser's own zoom gesture: the canvas needs a non-passive listener of
@@ -992,8 +1329,43 @@ import { requestDeskOpen } from '../sessions/host.js'
         node.addEventListener('wheel', handler, { passive: false })
         return () => node.removeEventListener('wheel', handler)
       }, [])
+      /**
+       * Publish the frame's ink work: one draft update for the whole batch, so
+       * the sheet renders once per paint instead of once per pointer event.
+       * @returns {void}
+       */
+      const flushInk = () => {
+        if (sampleFrameRef.current !== 0) {
+          window.cancelAnimationFrame(sampleFrameRef.current)
+          sampleFrameRef.current = 0
+        }
+        const ops = pendingOpsRef.current
+        pendingOpsRef.current = null
+        if (ops === null) return
+        for (const op of ops) {
+          if (op.kind === 'down') inkGestures.down(op.event, op.point)
+          else inkGestures.moveMany(op.items)
+        }
+      }
+      /**
+       * Queue one piece of ink work for the next frame. A press and the moves
+       * after it can arrive several times per paint, and the sheet only needs
+       * to show the newest state once.
+       * @param {{ kind: 'down', event: PointerEvent, point: number[] }
+       *   | { kind: 'samples', items: Array<{ event: { clientX: number, clientY: number }, point: number[] }> }} op - the work.
+       * @returns {void}
+       */
+      const queueInk = op => {
+        if (pendingOpsRef.current === null) pendingOpsRef.current = []
+        pendingOpsRef.current.push(op)
+        if (sampleFrameRef.current === 0) sampleFrameRef.current = window.requestAnimationFrame(flushInk)
+      }
       const down = event => {
         if (event.button !== 0) return
+        // A press takes the canvas back: a glide or a zoom ease still running
+        // stops here, so the pen writes where the paper is now.
+        stopGlide()
+        stopZoom()
         if (tool === '') {
           // A press on the bare canvas clears the image selection; the image
           // itself stops its own presses before they reach here.
@@ -1014,7 +1386,10 @@ import { requestDeskOpen } from '../sessions/host.js'
           setTextDraft({ x0: point[0], y0: point[1], x1: point[0], y1: point[1] })
           return
         }
-        inkGestures.down(event, point)
+        // The press rides the frame with the moves after it: one draft covers
+        // the first point and every coalesced sample, instead of one render
+        // for the press and one per move.
+        queueInk({ kind: 'down', event, point })
       }
       const move = event => {
         if (panRef.current !== null) {
@@ -1028,17 +1403,28 @@ import { requestDeskOpen } from '../sessions/host.js'
           setTextDraft(current => (current === null ? null : { ...current, x1: point[0], y1: point[1] }))
           return
         }
-        if (strokeDraftRef.current === null && shapeDraftRef.current === null && !erasing.current) return
-        const point = pointOf(event)
-        if (point === null) return
+        // A press may still be waiting for its frame: the gesture is armed by
+        // the queue too, not only by the draft that has not been built yet.
+        if (strokeDraftRef.current === null && shapeDraftRef.current === null
+          && !erasing.current && pendingOpsRef.current === null) return
+        const items = []
+        for (const sample of pointerSamples(event)) {
+          const point = pointOf(sample)
+          if (point !== null) items.push({ event: sample, point })
+        }
+        if (items.length === 0) return
         event.preventDefault()
-        inkGestures.move(event, point)
+        queueInk({ kind: 'samples', items })
       }
-      const up = () => {
+      const up = event => {
         if (panRef.current !== null) {
-          endPan()
+          endPan(event)
           return
         }
+        // The release cannot wait for a frame: the last samples must land
+        // before the stroke is committed, or it ends short of where the pen
+        // lifted.
+        flushInk()
         if (textDraft !== null) {
           const draft = textDraft
           setTextDraft(null)
@@ -1555,10 +1941,11 @@ import { requestDeskOpen } from '../sessions/host.js'
      * @param {{ tool: string, strokesRef: object, draftRef: object, erasing: object,
      *   saveAnnots: Function, setDraftStroke: Function, hitTest: Function,
      *   eraseHit?: Function, color: string, width: number, smooth?: boolean,
-     *   sample?: Function, shapeTools?: string[], shapeDraftRef?: object,
+     *   smoothLive?: boolean, sample?: Function, shapeTools?: string[],
+     *   shapeDraftRef?: object,
      *   setShapeDraft?: Function, opacity?: number, flat?: boolean,
      *   aspect?: Function, onShape?: Function }} options - the gesture environment.
-     * @returns {{ down: Function, move: Function, up: Function }} the gestures.
+     * @returns {{ down: Function, move: Function, moveMany: Function, up: Function }} the gestures.
      */
     function createInkGestures(options) {
       const { strokesRef, draftRef, erasing, saveAnnots, setDraftStroke, hitTest } = options
@@ -1573,10 +1960,59 @@ import { requestDeskOpen } from '../sessions/host.js'
       // A marker keeps one even width: drop the per-point pressure the reader's
       // sampler attaches, or the committed band would thin out segment by segment.
       const flat = options.flat === true
+      // A live draft can show the same moving average the release commits, so
+      // the stroke does not twitch when the pointer lifts. The reader keeps its
+      // raw draft: only the blank sheet, which asked for it, opts in.
+      const liveSmooth = options.smooth === true && options.smoothLive === true
       // The eraser wipes exactly what its pad covers, so it gets its own reach;
       // a selection press keeps the wider slack `hitTest` carries.
       const eraseHit = typeof options.eraseHit === 'function' ? options.eraseHit : hitTest
       const eraseAt = point => saveAnnots(strokesRef.current.filter(entry => !eraseHit(entry, point)))
+      /**
+       * Show the stroke as it is being drawn. The draft keeps the raw samples
+       * (that is what the release stores) and only its published copy is
+       * smoothed, so storage never carries two smoothed passes.
+       * @returns {void}
+       */
+      const publishDraft = () => {
+        const current = draftRef.current
+        if (current === null) return
+        setDraftStroke(liveSmooth ? { ...current, points: smoothStroke(current.points) } : current)
+      }
+      /**
+       * Add the samples of one frame to the gesture in progress. A stroke keeps
+       * every sample (that is what the coalesced events are for); the shape
+       * draft and the eraser only need the newest position, and the eraser
+       * wipes every sample of the frame in a single commit.
+       * @param {Array<{ event: MouseEvent, point: number[] }>} items - the samples, oldest first.
+       * @returns {boolean} whether the gesture consumed them.
+       */
+      const append = items => {
+        if (tool === 'erase' && erasing.current) {
+          const points = items.map(item => item.point)
+          saveAnnots(strokesRef.current.filter(entry => !points.some(point => eraseHit(entry, point))))
+          return true
+        }
+        if (shapeRef !== null && shapeRef.current !== null && setShapeDraft !== null) {
+          const last = items[items.length - 1]
+          shapeRef.current = { ...shapeRef.current, x1: last.point[0], y1: last.point[1] }
+          setShapeDraft(shapeRef.current)
+          return true
+        }
+        const current = draftRef.current
+        if (current === null) return false
+        const points = current.points.slice()
+        for (const item of items) {
+          const next = sample(item.event, item.point)
+          const last = points[points.length - 1]
+          if (last !== undefined && Math.hypot(next[0] - last[0], next[1] - last[1]) < 0.0025) continue
+          points.push(next)
+        }
+        if (points.length === current.points.length) return true
+        draftRef.current = { ...current, points }
+        publishDraft()
+        return true
+      }
       return {
         /**
          * @param {MouseEvent} event - pointer event.
@@ -1608,7 +2044,7 @@ import { requestDeskOpen } from '../sessions/host.js'
             width: options.width,
             ...(opacity === undefined ? {} : { opacity }),
           }
-          setDraftStroke(draftRef.current)
+          publishDraft()
           return true
         },
         /**
@@ -1617,23 +2053,16 @@ import { requestDeskOpen } from '../sessions/host.js'
          * @returns {boolean} whether the gesture consumed the move.
          */
         move(event, point) {
-          if (tool === 'erase' && erasing.current) {
-            eraseAt(point)
-            return true
-          }
-          if (shapeRef !== null && shapeRef.current !== null && setShapeDraft !== null) {
-            shapeRef.current = { ...shapeRef.current, x1: point[0], y1: point[1] }
-            setShapeDraft(shapeRef.current)
-            return true
-          }
-          const current = draftRef.current
-          if (current === null) return false
-          const next = sample(event, point)
-          const last = current.points[current.points.length - 1]
-          if (last !== undefined && Math.hypot(next[0] - last[0], next[1] - last[1]) < 0.0025) return true
-          draftRef.current = { ...current, points: [...current.points, next] }
-          setDraftStroke(draftRef.current)
-          return true
+          return append([{ event, point }])
+        },
+        /**
+         * The batch path: one pointer move can stand for several coalesced
+         * samples, and a frame publishes them together.
+         * @param {Array<{ event: MouseEvent, point: number[] }>} items - the samples, oldest first.
+         * @returns {boolean} whether the gesture consumed them.
+         */
+        moveMany(items) {
+          return Array.isArray(items) && items.length > 0 ? append(items) : false
         },
         /**
          * @returns {boolean} whether anything was in progress.
@@ -1686,6 +2115,7 @@ import { requestDeskOpen } from '../sessions/host.js'
 
 export {
   BLANK_HISTORY_LIMIT,
+  BLANK_PAN_STOP_SPEED,
   ChapterBlanks,
   BlankPane,
   BlankView,
@@ -1694,4 +2124,10 @@ export {
   defaultNoteStyle,
   SHAPE_TOOLS,
   createInkGestures,
+  clampBlankView,
+  glideStep,
+  panFlickSpeed,
+  pointerSamples,
+  zoomEaseStep,
+  zoomFromWheel,
 }

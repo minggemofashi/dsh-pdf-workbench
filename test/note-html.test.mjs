@@ -266,12 +266,18 @@ async function noteHtml(harness, input = {}) {
   ok('every rendered block of the same card carries the address attribute',
     (full.text.match(new RegExp(`class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address="${theoremA}"`, 'gu')) ?? []).length === 2)
   // A 条目's skeleton row also carries its two actions, and each button repeats
-  // the entry's address by design (the page contract reads it there).
-  ok('an addressed theorem entry row carries 按例子的证明 + 生成习题',
+  // the entry's address by design (the page contract reads it there). 2026-12-13:
+  // each is a 15px stroke icon in a circle, its name left to title/aria-label.
+  const actIcon = paths => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+    + paths + '</svg>'
+  ok('an addressed theorem entry row carries 按例子的证明 + 生成习题 as icons',
     full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="walk"'
-      + ` data-pdfdesk-address="${theoremA}" title="按例子的证明" aria-label="按例子的证明">按例子的证明</button>`)
+      + ` data-pdfdesk-address="${theoremA}" title="按例子的证明" aria-label="按例子的证明">`
+      + actIcon('<path d="M4 6h10M4 12h7M4 18h10"/><path d="M17 4v7l3-2-3 5"/>') + '</button>')
     && full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="check"'
-      + ` data-pdfdesk-address="${theoremA}" title="生成习题" aria-label="生成习题">生成习题</button>`),
+      + ` data-pdfdesk-address="${theoremA}" title="生成习题" aria-label="生成习题">`
+      + actIcon('<path d="M5 4h9l5 5v11H5z"/><path d="M14 4v5h5"/><path d="M9 14h6M9 17h4"/>') + '</button>'),
     full.text?.slice(0, 600))
   ok('the skeleton row prints the statement excerpt the source already owned',
     (() => {
@@ -308,11 +314,15 @@ async function noteHtml(harness, input = {}) {
   ok('a rendered block carries the 隐藏 control naming its own block',
     full.text.includes(`<button type="button" class="pdfdesk-act pdfdesk-act-block"`
       + ` data-pdfdesk-action="hide-block" data-pdfdesk-address="${theoremA}" data-pdfdesk-block="blk-1"`
-      + ` title="隐藏这一块" aria-label="隐藏这一块">隐</button>`), full.text?.slice(0, 900))
+      + ` title="隐藏这一块" aria-label="隐藏这一块">`
+      + actIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
+        + '<circle cx="12" cy="12" r="2.6"/><path d="M4 20 20 4"/>') + '</button>'), full.text?.slice(0, 900))
   ok('a hidden block stays on the full page, marked and offering 恢复',
     full.text.includes(`<div class="pdfdesk-co pdfdesk-co--exercise pdfdesk-hidden" id="addr-${exerciseA}"`)
     && full.text.includes(`data-pdfdesk-action="restore-block" data-pdfdesk-address="${exerciseA}"`
-      + ` data-pdfdesk-block="blk-5" title="恢复这一块" aria-label="恢复这一块">显</button>`)
+      + ` data-pdfdesk-block="blk-5" title="恢复这一块" aria-label="恢复这一块">`
+      + actIcon('<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/>'
+        + '<circle cx="12" cy="12" r="2.6"/>') + '</button>')
     && full.text.includes('习题题干条件'), full.text?.slice(0, 1200))
   ok('the full page draws one control per rendered block',
     (full.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 5,

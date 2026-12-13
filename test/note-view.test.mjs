@@ -280,9 +280,27 @@ ok('a stored task switches the stage to the live generation',
   noteStageMode({ taskId: 't1' }) === 'task' && noteStageStatus({ taskId: '' }, null) === 'starting')
 ok('a failed start falls back to the saved page',
   noteStageMode({ taskId: '', error: { key: 'noteErrorNoOcr' } }) === 'saved')
-ok('the stage footer offers the three notebook actions',
-  stageHtml.includes('md-note-stage-footer') && stageHtml.includes(zh.noteOrganize)
-  && stageHtml.includes(zh.noteRebuild) && stageHtml.includes(zh.insightsDelete), stageHtml.slice(-500))
+// 2026-12-13: the three notebook actions are 30px circles (整理 / 重建 / 删除);
+// their copy moved into `title`/`aria-label`, and the wash is the sidebar's own
+// 6% text mix, so the footer is three shapes instead of three words.
+const stageButtons = [...stageHtml.matchAll(/<button[^>]*>/gu)].map(match => match[0])
+const notebookButtons = stageButtons.filter(tag => tag.includes('md-note-organize')
+  || tag.includes('md-note-rebuild') || tag.includes('md-note-delete'))
+const rebuildButton = notebookButtons.find(tag => tag.includes(`aria-label="${zh.noteRebuild}"`)) ?? ''
+ok('the stage footer offers the three notebook actions as circles',
+  stageHtml.includes('md-note-stage-footer')
+  && notebookButtons.length === 3
+  && notebookButtons.every(tag => tag.includes('class="md-icon-btn ')
+    && tag.includes('width:30px')
+    && tag.includes('height:30px')
+    && tag.includes('border-radius:50%')
+    && tag.includes('color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 6%, transparent)'))
+  && notebookButtons.some(tag => tag.includes(`aria-label="${zh.noteOrganize}"`))
+  && notebookButtons.some(tag => tag.includes(zh.insightsDelete)),
+  stageHtml.slice(-500))
+ok('the three icons are inline SVG strokes reading currentColor, not images',
+  (stageHtml.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"/gu) ?? []).length === 3
+  && !stageHtml.includes('<img'), stageHtml.slice(-500))
 ok('the old log toggle and generate button left the stage footer',
   !stageHtml.includes('查看日志') && !stageHtml.includes('生成本章笔记'), stageHtml.slice(-500))
 ok('the stage footer sits outside the scrolling body',
@@ -291,7 +309,7 @@ ok('the stage footer sits outside the scrolling body',
   && !stageHtml.slice(stageHtml.indexOf('md-note-stage-body'), stageHtml.indexOf('md-note-stage-footer'))
     .includes('查看日志'), stageHtml.slice(-700))
 ok('the saved stage offers 重建, the same generation path',
-  !/<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(stageHtml), stageHtml.slice(-500))
+  rebuildButton !== '' && !rebuildButton.includes('disabled'), stageHtml.slice(-500))
 const fillFrameHtml = renderToStaticMarkup(createElement(NoteViewFrame, { html: '<p>x</p>', fill: true }))
 ok('a filling frame takes the height its stage leaves',
   fillFrameHtml.includes('height:auto') && fillFrameHtml.includes('flex:1 1 auto')
@@ -330,6 +348,23 @@ ok('a refused print dialog is said out loud', viewText.includes("format('printBl
 ok('the panel styles with --pdf-* tokens',
   viewText.includes('var(--pdf-border') && viewText.includes('var(--pdf-surface'))
 ok('the panel adds no hardcoded colour', !/#[0-9a-f]{3,8}\b/iu.test(viewText))
+// 2026-12-13: the footer's circles are a shared primitive in `panel.js` — one
+// class, 30px, a 6% wash that doubles to 12% on hover (the one state a
+// stylesheet would hold, done with the button's own inline style), and the
+// three notebook verbs untouched.
+const panelText = readFileSync(new URL('../src/client/features/notes/panel.js', import.meta.url), 'utf8')
+ok('the notebook circles are .md-icon-btn with a 6% wash and a 12% hover',
+  panelText.includes("className: `md-icon-btn${extra}`")
+  && panelText.includes('6%, transparent')
+  && panelText.includes('12%, transparent')
+  && /width: '30px'/u.test(panelText) && /height: '30px'/u.test(panelText)
+  && /borderRadius: '50%'/u.test(panelText))
+ok('the three circles keep their actions: organize / rebuild / reset-guide',
+  panelText.includes("onClick: () => run('organize')")
+  && panelText.includes('onClick: rebuild')
+  && panelText.includes("onClick: () => run('reset-guide')")
+  && panelText.includes("label: format('noteOrganize')")
+  && panelText.includes("label: format('noteRebuild')"), panelText.slice(panelText.indexOf('function NoteNotebookActions')))
 ok('the panel is a reader-pane absolute layer, not a new modal',
   viewText.includes("position: 'absolute'") && viewText.includes("role: 'dialog'"))
 

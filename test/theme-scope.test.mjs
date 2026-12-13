@@ -9,6 +9,11 @@
  *
  * Static on purpose: no browser needed, and it fails at the source line that
  * reintroduces either half of the bug (scope or missing fallback).
+ *
+ * Section 7 pins a second tie in the same sheet: the blank viewport's pressed
+ * pan hand and a tool's own cursor had equal specificity, so the rubber only
+ * lost the tie by being written earlier. Cursor rules are checked by tool there,
+ * not by source order.
  */
 import { CSS } from '../src/client/app/theme.js'
 
@@ -124,6 +129,58 @@ ok('the print dialog frame keeps the white paper',
 ok('no dark rule repaints the print dialog frame',
   !rules.some(rule => rule.selectors.some(selector =>
     selector.includes('data-ds-dark-theme') && selector.endsWith('.md-print-frame'))))
+
+// ── 7. Blank sheet: a tool cursor has to survive the press ─────────────────
+// `.md-blank-viewport:active { cursor: grabbing }` (0,2,0) tied on specificity
+// with `.md-blank-viewport[data-tool="erase"]` (0,2,0) and only lost because it
+// was written first, so pressing the rubber showed a grabbing hand. The press
+// cursor is now gated to the hand tool — an empty data-tool is the only one
+// that pans — and the tools repeat their own cursor in the pressed state, so
+// neither half depends on source order again.
+const viewportRules = rules.filter(rule =>
+  rule.selectors.some(selector => selector.startsWith('.md-blank-viewport')))
+const pressedRules = viewportRules.filter(rule =>
+  rule.selectors.some(selector => selector.includes(':active')))
+
+const ungated = pressedRules.filter(rule => rule.selectors.some(selector =>
+  selector.includes(':active') && !/\[data-tool="[^"]*"\]/u.test(selector)))
+ok('no pressed cursor on the sheet is left ungated by a tool',
+  ungated.length === 0, ungated.map(rule => rule.selectors.join(', ')))
+
+/** The cursor a selector paints, or null when no rule sets one. */
+function cursorOf(selector) {
+  const rule = viewportRules.find(entry => entry.selectors.includes(selector))
+  if (rule === undefined) return null
+  const found = /cursor:\s*([^;]+)/u.exec(rule.body)
+  return found === null ? null : found[1].trim()
+}
+
+ok('the idle sheet still shows the open hand',
+  cursorOf('.md-blank-viewport') === 'grab', cursorOf('.md-blank-viewport'))
+ok('the hand tool still grabs while the sheet is dragged',
+  cursorOf('.md-blank-viewport[data-tool=""]:active') === 'grabbing',
+  cursorOf('.md-blank-viewport[data-tool=""]:active'))
+
+for (const tool of ['pen', 'erase']) {
+  const idle = cursorOf(`.md-blank-viewport[data-tool="${tool}"]`)
+  const pressed = cursorOf(`.md-blank-viewport[data-tool="${tool}"]:active`)
+  ok(`the ${tool} keeps its own cursor while pressed`,
+    typeof pressed === 'string' && pressed.startsWith('url(') && pressed === idle,
+    { idle, pressed })
+}
+
+// `.md-blank-page` was the shell before the endless canvas; its markup went
+// away, but two cursor rules still listed it beside live selectors. A dead
+// selector in a shared rule is invisible until someone deletes its neighbour.
+const retired = rules.filter(rule =>
+  rule.selectors.some(selector => selector.startsWith('.md-blank-page')))
+const shared = retired.filter(rule =>
+  rule.selectors.some(selector => !selector.startsWith('.md-blank-page')))
+ok('no rule mixes the retired .md-blank-page selector with a live one',
+  shared.length === 0, shared.map(rule => rule.selectors.join(', ')))
+ok('no cursor rule names .md-blank-page',
+  !rules.some(rule => /cursor:\s*url\(/u.test(rule.body)
+    && rule.selectors.some(selector => selector.startsWith('.md-blank-page'))))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

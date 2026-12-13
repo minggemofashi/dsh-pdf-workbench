@@ -209,8 +209,26 @@ ok('a card hides its block text before the reveal', !hiddenMarkup.includes(SECRE
 ok('the answer region is absent before the reveal', !hiddenMarkup.includes('data-note-review-answer'))
 ok('the answer button is collapsed',
   hiddenMarkup.includes('查看答案') && hiddenMarkup.includes('aria-expanded="false"'), hiddenMarkup)
-ok('all four actions are offered',
-  ['记得', '不记得', '查看答案', '恢复'].every(label => hiddenMarkup.includes(`>${label}<`)), hiddenMarkup)
+// 2026-12-13: the four actions are one row of 30px circles, 2px apart. The icon
+// is the action; `title`/`aria-label` carry its name (the user picked this from
+// the sample: circles, no border, a 6% text wash, a 15px stroke icon).
+const reviewButtonTags = [...hiddenMarkup.matchAll(/<button[^>]*>/gu)].map(match => match[0])
+ok('all four actions are offered as labelled 30px circles',
+  ['记得', '不记得', '查看答案', '恢复']
+    .every(label => hiddenMarkup.includes(`title="${label}"`) && hiddenMarkup.includes(`aria-label="${label}"`))
+  && reviewButtonTags.length === 4
+  && reviewButtonTags.every(tag => tag.includes('class="md-icon-btn ')
+    && tag.includes('width:30px')
+    && tag.includes('height:30px')
+    && tag.includes('border:0')
+    && tag.includes('border-radius:50%')
+    && tag.includes('color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 6%, transparent)')),
+  hiddenMarkup)
+ok('the four icons are inline SVG strokes reading currentColor, not images',
+  (hiddenMarkup.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"/gu) ?? []).length === 4
+  && !hiddenMarkup.includes('<img')
+  && hiddenMarkup.includes('style="display:flex;align-items:center;gap:2px;flex-wrap:wrap"'),
+  hiddenMarkup)
 ok('the card offers no delete/purge verb', !hiddenMarkup.includes('删除') && !hiddenMarkup.includes('purge'))
 
 const revealedMarkup = renderToStaticMarkup(createElement(ReviewCard, { card, revealed: true }))
@@ -276,6 +294,20 @@ ok('the review feature adds no stylesheet or theme change',
 ok('the panel styles with --pdf-* tokens',
   reviewText.includes('var(--pdf-border') && reviewText.includes('var(--pdf-surface'))
 ok('the panel adds no hardcoded colour', !/#[0-9a-f]{3,8}\b/iu.test(reviewText))
+// 2026-12-13: the four circles keep the old verbs, in the old order: 记得 →
+// pass, 不记得 → fail, 查看答案 → reveal, 恢复 → restore. Only the drawing
+// changed, so the order of icon and handler in the source is the contract.
+ok('the four circles are wired to the same four verbs, in the same order',
+  (() => {
+    const order = ["icon: 'remember'", 'props.onPass()', "icon: 'forget'", 'props.onFail()',
+      "icon: 'answer'", 'props.onReveal()', "icon: 'restore'", 'props.onRestore()']
+    let at = -1
+    return order.every(token => {
+      const next = reviewText.indexOf(token, at + 1)
+      at = next
+      return next > -1
+    })
+  })(), reviewText.slice(reviewText.indexOf("icon: 'remember'"), reviewText.indexOf("icon: 'remember'") + 900))
 ok('the panel is absolute, not a new modal',
   reviewText.includes("position: 'absolute'") && reviewText.includes("role: 'dialog'"))
 ok('the entry does not reveal content before the answer is asked',

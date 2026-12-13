@@ -735,7 +735,11 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 /* The sheet is an endless canvas: one viewport, one scaled world layer. The A4
    paper is only a shadow at the origin, so old ink keeps a reference. */
 .md-blank-viewport { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
-.md-blank-viewport:active { cursor: grabbing; }
+/* The hand tool is the only one that pans (an empty data-tool calls beginPan),
+   so only it may show the closed hand. This was a bare :active, which ties on
+   specificity with every tool cursor below (0,2,0) and won on source order:
+   pressing down with the eraser swapped the rubber for a grabbing hand. */
+.md-blank-viewport[data-tool=""]:active { cursor: grabbing; }
 .md-blank-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .md-blank-viewport .md-annot-ink { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 2; }
 .md-blank-viewport .md-annot-text { pointer-events: none; }
@@ -755,8 +759,11 @@ details.md-manual-sub { margin-top: 4px; padding: 10px 14px; border: 1px solid v
 .md-blank-notice { margin: 0 0 8px; font-size: 12px; line-height: 1.5; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-note-editor-host { position: absolute; }
 .md-blank-zoom { width: auto; min-width: 44px; padding: 0 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
-.md-blank-viewport[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
-.md-blank-viewport[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
+/* A tool cursor holds while the button is down too: one declaration covers the
+   idle and the pressed state, so a mark gesture never reads as a pan and the
+   result does not depend on where the :active rules sit. */
+.md-blank-viewport[data-tool="pen"], .md-blank-viewport[data-tool="pen"]:active { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
+.md-blank-viewport[data-tool="erase"], .md-blank-viewport[data-tool="erase"]:active { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
 .md-blank-viewport[data-tool="text"], .md-blank-viewport[data-tool="line"], .md-blank-viewport[data-tool="arrow"],
 .md-blank-viewport[data-tool="rect"], .md-blank-viewport[data-tool="diamond"], .md-blank-viewport[data-tool="ellipse"] { cursor: crosshair; }
 .md-blank-close { margin-left: 4px; }
@@ -1103,11 +1110,11 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
    the pen's tip and the eraser's front edge midpoint (user decision 2026-11-29);
    every other tool keeps the system crosshair, whose hotspot is its own centre.
    Both icons are plain on purpose, so they read on any page. */
-.md-canvas-capture[data-tool="pen"], .md-annot[data-tool="pen"], .md-annot-edit[data-tool="pen"], .md-blank-page[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
+.md-canvas-capture[data-tool="pen"], .md-annot[data-tool="pen"], .md-annot-edit[data-tool="pen"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4.6 16.6 15.7 5.4 18.6 8.3 7.4 19.4Z' fill='%23fff' stroke='%23111827' stroke-width='1.2' stroke-linejoin='round'/%3E%3Cpath d='M3 21 5.1 17.2 6.8 18.9Z' fill='%23111827'/%3E%3C/svg%3E") 3 21, crosshair; }
 .md-canvas-capture[data-tool="text"], .md-canvas-capture[data-tool="line"], .md-canvas-capture[data-tool="arrow"], .md-canvas-capture[data-tool="rect"], .md-canvas-capture[data-tool="diamond"], .md-canvas-capture[data-tool="ellipse"] { cursor: crosshair; }
 /* The eraser is a slanted rubber held in the right hand: the hotspot sits on
    the rubber's near corner, not in the middle of a box. */
-.md-canvas-capture[data-tool="erase"], .md-annot[data-tool="erase"], .md-annot-edit[data-tool="erase"], .md-blank-page[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
+.md-canvas-capture[data-tool="erase"], .md-annot[data-tool="erase"], .md-annot-edit[data-tool="erase"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg transform='rotate(38 14 14)'%3E%3Crect x='9' y='4' width='10' height='20' rx='2' fill='%23fff' stroke='%23111827' stroke-width='1.4'/%3E%3Cpath d='M9 13h10v9a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2Z' fill='%23e2e8f0' stroke='%23111827' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 19, cell; }
 .md-canvas-capture[data-tool="select"] { cursor: default; }
 .md-annot[data-extended="true"] .md-annot-ink { overflow: visible; }
 .md-annot-static { pointer-events: none; }
@@ -1145,6 +1152,17 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader-bar:hover ~ .md-reader-note-reveal > .md-reader-note,
 .md-reader-subbar:hover ~ .md-reader-note-reveal > .md-reader-note,
 .md-reader-note-reveal:hover > .md-reader-note {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+/* A note that carries a control (×, retry, cancel) is pinned into the flow
+   instead: reaching it meant leaving the bar, which faded the floating line
+   before the pointer arrived. Only those lines pay the row of reading height;
+   a progress line with no control keeps the floating rule above. */
+.md-reader-note-reveal[data-pinned="true"] { height: auto; }
+.md-reader-note-reveal[data-pinned="true"] > .md-reader-note {
+  position: static;
   opacity: 1;
   transform: none;
   pointer-events: auto;

@@ -44,6 +44,9 @@ import { overlayMathNode } from '../reader/overlay.js'
     /** Extensions a chat file reference may name (the card list only has PDFs). */
     const CHAT_FILE_SUFFIX = /\.(?:pdf|md|docx|xlsx|pptx)$/iu
 
+    /** How many `**`/`__`/`*`/`_` levels one inline run may nest before the rest is verbatim. */
+    const CHAT_INLINE_MAX_DEPTH = 3
+
     /** Cheap file-name badge, same shape as the artifacts list's. */
     function chatFileBadge(name) {
       const match = /\.([^.\\/]+)$/u.exec(String(name ?? ''))
@@ -320,8 +323,24 @@ import { overlayMathNode } from '../reader/overlay.js'
       }, overlayMathNode(katex, latex, true, `${key}-math`))
     }
 
-    /** Inline nodes for one line/cell: text is escaped by React, maths by KaTeX. */
-    function chatInlineNodes(text, options, keyPrefix) {
+    /**
+     * Inline nodes for one line/cell: text is escaped by React, maths by KaTeX.
+     *
+     * Emphasis is tokenised *again* from its own source, so the Markdown inside
+     * it behaves like the same Markdown outside it: `**特征公式 $\mathrm{Ind}_H^G W$**`
+     * typesets the formula, `` **`code`** `` keeps its code span, `**[a](url)**`
+     * keeps the link whitelist. `depth` bounds that recursion — past
+     * `CHAT_INLINE_MAX_DEPTH` the run is emitted verbatim, so a pathological
+     * source can never nest without end.
+     * @param {unknown} text - one line or cell.
+     * @param {{ katex?: object | null, products?: Array<{ name: string }>, onOpenFile?: Function, openLabel?: string }} options - the loaded KaTeX and this chapter's products.
+     * @param {string} keyPrefix - React key prefix for this run.
+     * @param {number} [depth] - emphasis nesting level; `0` (default) at the call site.
+     * @returns {Array<any>} nodes.
+     */
+    function chatInlineNodes(text, options, keyPrefix, depth) {
+      const level = typeof depth === 'number' ? depth : 0
+      if (level >= CHAT_INLINE_MAX_DEPTH) return [String(text === null || text === undefined ? '' : text)]
       return chatInlineParts(text).map((part, index) => {
         const key = `${keyPrefix}-${index}`
         if (part.type === 'code') {
@@ -336,8 +355,10 @@ import { overlayMathNode } from '../reader/overlay.js'
             },
           }, part.text)
         }
-        if (part.type === 'strong') return h('strong', { key }, part.text)
-        if (part.type === 'em') return h('em', { key }, part.text)
+        if (part.type === 'strong' || part.type === 'em') {
+          const tag = part.type
+          return h(tag, { key }, chatInlineNodes(part.text, options, `${key}-${tag}`, level + 1))
+        }
         if (part.type === 'math') return overlayMathNode(options.katex, part.latex, part.display, key)
         if (part.type === 'link') {
           return h('a', {
@@ -490,6 +511,7 @@ export {
   chatFileBadge,
   chatFileProduct,
   chatFileReference,
+  chatInlineNodes,
   chatInlineParts,
   chatMessageBlocks,
   chatMessageNodes,

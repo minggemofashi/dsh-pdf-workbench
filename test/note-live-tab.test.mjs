@@ -248,6 +248,11 @@ ok('the cards travel as their JSON byte weight', notePreviewBytes(stageCards) > 
 
 clearNoteTasks()
 const savedHtml = stageMarkup()
+// 2026-12-13: the footer's three notebook actions are circles now, so their name
+// lives in `aria-label`; the disable rule is still read off the button's tag.
+const rebuildTag = html => [...html.matchAll(/<button[^>]*>/gu)]
+  .map(match => match[0])
+  .find(tag => tag.includes(`aria-label="${zh.noteRebuild}"`)) ?? ''
 ok('with no task the stage shows the saved page', savedHtml.includes('正在读取笔记…'), savedHtml.slice(0, 400))
 ok('the saved stage has no live status line', !savedHtml.includes('data-note-task'), savedHtml.slice(0, 300))
 ok('the saved stage keeps both views',
@@ -258,7 +263,7 @@ ok('the stage footer is always on screen and holds the three notebook actions',
 ok('the old log toggle and generate button left the footer',
   !savedHtml.includes('查看日志') && !savedHtml.includes('生成本章笔记'), savedHtml.slice(-500))
 ok('the saved page can start a fresh generation through 重建',
-  !/<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(savedHtml), savedHtml.slice(-500))
+  rebuildTag(savedHtml) !== '' && !rebuildTag(savedHtml).includes('disabled'), savedHtml.slice(-500))
 ok('print waits for the official page',
   /<button[^>]*disabled=""[^>]*>打印<\/button>/u.test(savedHtml), savedHtml.slice(0, 900))
 ok('the footer stays outside the scrolling body',
@@ -292,7 +297,7 @@ ok('the progress zone states the phase in one big line',
 ok('the pending stage footer is still fixed',
   pendingHtml.includes('md-note-stage-footer') && pendingHtml.includes(zh.noteOrganize))
 ok('重建 waits for the current job to settle',
-  /<button[^>]*disabled=""[^>]*>重建<\/button>/u.test(pendingHtml), pendingHtml.slice(-500))
+  rebuildTag(pendingHtml) !== '' && rebuildTag(pendingHtml).includes('disabled'), pendingHtml.slice(-500))
 releaseStart()
 await gated
 clearNoteTaskFlights()
@@ -475,8 +480,13 @@ ok('the done task drops the page cached before the task',
 ok('the stage footer is the fixed band over a scrolling body',
   stageText.includes('md-note-stage-body') && stageText.includes('md-note-stage-footer')
   && viewText.includes("flex: '0 0 auto'") && viewText.includes("overflowY: 'auto'"), true)
-ok('the summary reads through listNoteTask log=1 and the additive summary field',
-  stageText.includes('listNoteTask(taskId, { log: true })') && stageText.includes('log.summary'), true)
+ok('the summary reads through listNoteTask log=1 and the shared usage reader',
+  stageText.includes('listNoteTask(taskId, { log: true })') && stageText.includes('noteUsageOf(log)'), true)
+ok('the stage separates a failed summary from an absent one',
+  stageText.includes("summary.state === 'error'")
+  && stageText.includes('noteUsageErrorText(summary.code)')
+  && stageText.includes("format('noteRetry')"),
+  true)
 ok('retry forgets both the stored and adapter task before starting again',
   (() => {
     const cleared = stageText.indexOf('clearNoteTask(bookId, code)')

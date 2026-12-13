@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createSplitRoleSection } from './src/host/split-role.js'
-import { resolveConfig } from './src/host/config.js'
+import { PLUGIN_VERSION, resolveConfig } from './src/host/config.js'
 import { readState } from './src/host/stores/state.js'
 import { resolveArticleTypeset, resolveTypeset } from './src/host/engine.js'
 import { readTypesetPreferenceSync } from './src/host/typeset-preference.js'
@@ -654,6 +654,41 @@ export function apply(ctx, rawConfig) {
       if (connection === undefined || connection === null || typeof connection.requestRejection !== 'function') return undefined
       return connection.requestRejection(request)
     },
+    /**
+     * The signed-in DeepSeek account's profile, for `/pdfdesk/avatar`.
+     *
+     * The account service belongs to the Host; the browser only receives the
+     * picture URL, never the id, name or contact. A Host without the service, a
+     * signed-out account and a failed Platform read are all null — the route
+     * turns that into `{ ok: true, url: '' }`, so the chat marker simply keeps
+     * its neutral tile.
+     * @param {string} locale - the browser's preferred UI language.
+     * @returns {Promise<{ avatarUrl?: string } | null>} the ready profile, if any.
+     */
+    async accountProfile(locale) {
+      const account = ctx.get('deepseekAccount')
+      if (account === undefined || account === null || typeof account.getProfile !== 'function') return null
+      try {
+        const result = await account.getProfile({
+          // Desktop forwards its build-inlined version to the Host; a plain web
+          // build has none, so fall back to this plugin's version.
+          version: typeof process.env.DSH_CLIENT_VERSION === 'string' && process.env.DSH_CLIENT_VERSION !== ''
+            ? process.env.DSH_CLIENT_VERSION
+            : PLUGIN_VERSION,
+          locale: typeof locale === 'string' && locale !== '' ? locale : 'zh',
+          // Platform wants seconds east of UTC; Date reports minutes west.
+          timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+        })
+        if (result === null || result === undefined || result.status !== 'ready') return null
+        const value = result.value
+        if (value === null || value === undefined || typeof value !== 'object') return null
+        // Project the one field the route may expose; the id, name and contact
+        // stay in the Host.
+        return { avatarUrl: typeof value.avatarUrl === 'string' ? value.avatarUrl : '' }
+      } catch {
+        return null
+      }
+    },
     md2texScript: typeset.readingScript,
     overlayScript: typeset.overlayScript,
     overlayName: typeset.overlayName,
@@ -919,4 +954,3 @@ export function apply(ctx, rawConfig) {
     // measurement only
   }
 }
-
