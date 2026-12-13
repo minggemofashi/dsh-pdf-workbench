@@ -1341,22 +1341,28 @@ import {
       lineHeight: 1,
       userSelect: 'none',
     }
+    // The marker must stay visible even where `.md-root`'s `--pdf-*` tokens do
+    // not reach (a host modal, a portalled overlay): an unresolved token makes
+    // the whole declaration invalid, which is exactly "the avatar disappeared".
+    // Every token therefore carries a `--dsw-*` fallback, and the tile's own
+    // wash/edge are derived from the text colour so it reads in both themes.
+    const AVATAR_INK = 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))'
     const AVATAR_ASSISTANT_STYLE = {
       ...AVATAR_STYLE,
-      background: 'var(--pdf-surface)',
-      border: '1px solid var(--pdf-border)',
-      color: 'var(--pdf-text-sub)',
+      background: `color-mix(in srgb, ${AVATAR_INK} 14%, var(--pdf-bg, var(--dsw-alias-bg-base)))`,
+      border: `1px solid color-mix(in srgb, ${AVATAR_INK} 30%, transparent)`,
+      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
     }
     const AVATAR_USER_STYLE = {
       ...AVATAR_STYLE,
-      background: 'var(--pdf-text-sub)',
-      color: 'var(--pdf-bg)',
+      background: AVATAR_INK,
+      color: 'var(--pdf-bg, var(--dsw-alias-bg-base))',
     }
     const AVATAR_USER_IMAGE_STYLE = {
       ...AVATAR_STYLE,
       display: 'block',
       objectFit: 'cover',
-      background: 'var(--pdf-text-sub)',
+      background: AVATAR_INK,
     }
     // The neutral assistant tile names the slot being read. Plain characters,
     // so no new locale key: 答 (答疑), 习 (习题), 问 (the legacy 会话 / guide

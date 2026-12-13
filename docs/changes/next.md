@@ -4336,6 +4336,17 @@
 - 回退：单 commit `git revert`（含 `client.js`）。
 - **CHANGELOG 草稿**：设置里的「HTML 笔记」统一叫「笔记」；疑问注入不再是个开关，改成一句「画好疑问框后右键它，选『加入聊天』」的说明。
 
+## T-20261213-68 · 修复：聊天头像「看不见」
+
+- 用户可感知：AI 与用户头像在聊天里重新**看得见**——两侧都是 39px/8px 的方块，底色是「次级墨色 14% 的淡洗」、描边 30%，首字用正文色；深色、浅色、以及被宿主 portal 出去的浮层里都一样。
+- 入口：`src/client/features/chat/pane.js`（`AVATAR_INK` 常量 + `AVATAR_ASSISTANT_STYLE` / `AVATAR_USER_STYLE` / `AVATAR_USER_IMAGE_STYLE` 全部带 `--dsw-*` 回落，底色与描边改成由 ink 派生的 `color-mix`）。
+- 原因：头像瓦片原来直接吃 `var(--pdf-surface)` / `var(--pdf-border)` / `var(--pdf-text-sub)`。`--pdf-*` 只在 `.md-root` / `.md-side` 上声明，**一旦这块 UI 被 portal 到宿主层**（或任何不在那个作用域的容器），三个 token 都未解析 → 三条声明整条失效 → 结果是「透明底 + 无描边 + 继承色」，看上去就是头像没了。改成带 `--dsw-*` 回落的派生色后，任何作用域都能画出可见的瓦片。
+- 契约：无路由/locale/存储变化；`client.js` 重建（构建时**临时 stash 了另一路未提交的 deck 改动**，构建完已 `git stash pop` 原样还原，产物里确认不含 `LibrariesDeck`）。
+- 验证（exit 0）：`chat-pane` 369、`chat-chrome` 62、`client-build` 16、`arch-snapshot` 零 diff（`zh=1488`）；`client.js` 2,363.2 KB。
+- 风险 / 未覆盖：未真机截图（CUA 与无头浏览器在本机都起不来）；若宿主主题的 `--dsw-alias-label-secondary` 本身极浅，瓦片仍会偏淡，届时把 14%/30% 调大即可（一行）。
+- 回退：单 commit `git revert`（含 `client.js`）。
+- **CHANGELOG 草稿**：修：聊天里的头像在部分容器里会整个消失（底色与描边依赖的变量解析不到）——现在改成带宿主回落的派生色，深浅主题与浮层里都能看见。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。
@@ -4354,3 +4365,15 @@
 - ~~全局「默认输出 chat / pdf / both」设置~~：**已做 `023c0f4`（T-20261213-15）**——`pdfdesk:output` 三档（chat / html / both，缺省 both），seed 一处生效，答疑恒对话。
 - **夜跑批（2026-12-13）之后仍待做**：①**A1 真机 smoke 没跑成**（CUA 原生通道 `NATIVE_IO` 起不来、会话进程是 Low 完整性、无 CDP 端口），重启后需人工点一遍（清单见 `PDF阅读插件-夜间跑批报告-2026-12-13.md` §6）；②**`engines.dsh` 仍 `>=0.2.2-rc.5`**——**2026-12-13 07:3x boss 拍板：暂不提**（还没手测），手测通过后再一行提；③**T1/T2 当前基线不是 0/0**（T1 13 条、T2 24 条，集中在 `host/intent.js`、`host/note-task.js`、`host/note-projection.js`、`client/chat/draft-store.js`、`client/chat/pane.js` 的 `sendDraft` 返回类型、`notes/*`、`workspace/split.js`），本轮 5 片净增 0；**2026-12-13 07:3x boss 拍板：收口排下一批第一件**（纯 JSDoc/类型、无行为变化）；④右栏退役后**旧的 `dsh-resource://pdfdesk/**` tab 可能残留在宿主右栏**（需真机看一眼）；**右栏不跟随阅读页已由 boss 接受（现状）**，要跟随就用分栏 pane；⑤「加载卡片」对已自动写回过的同一 block 会重复 append（`addBlock` 不去重），建议加 `cardHasBlock` 守卫；**B5 的行 gate 按 boss 拍板保持窄口径**（答疑槽围栏 / 任意槽回合地址）；⑥`docs/SIDE-PREVIEW.md` 与 `docs/todo.md` 仍在描述右栏 tab 注册的旧流程；⑦`shared/side-panel.js` 的 `SIDE_TAB_ID`/`sideAddress`/`blankSide*`、`theme.js` 的 `.md-blank-side` 规则成未使用代码（删它们要连带改测试/文档）；⑧locale 里 7 处「HTML 笔记」旧称未统一。
 - Markdown 版 handout 还排不出 04 的 `stmt`/`prf`/`aside` 题框，需要模型走 `.tex` 模板。
+
+## T-20261213-01 · 书库页改成两页「放映」：入口 + 功能面板
+
+- 入口：新增 `src/client/features/shelf/deck.js`（`LibrariesDeck`、`TABS`）；`src/client/app/use-workbench.js:14,1424` 把 `LibrariesPage` 换成 `LibrariesDeck` 并补 `onSettings`/`onReload`；`src/client/app/panes/shelf.js` 在 `librariesView` 时不再画页头与面包屑；`src/client/app/theme.js` 末尾追加 `.md-deck*` 样式块；`src/client/shared/locale.js` zh/en 各加 11 个 `deck*` 键。
+- 原因：用户要书库页做成两页放映——01 书库（已有书库 / 添加书库，两卡叠放，空库时只留建库），02 各种功能（五片斜块，点/扫过换右侧说明：整本拆分、导入、示例书、环境、说明书），底部一条可点的翻页条。
+- 契约：路由 / 存储键 / schema / 事件名均未动；locale 只增键，`scripts/arch-snapshot.mjs --write` 已重写快照（zh=1499 en=1499）。`LibrariesPage` 保留未删（`PixelWhale` 改为具名导出供 deck 复用）。
+- 行为：deck 自己持有「第几页 / 哪张卡在前 / 哪片斜块」三个纯视图状态；所有库操作仍走 `props.on*`（切换、进入、移除带二次确认、打开目录、添加、选目录、拆分、导入、示例、环境）。方向键上下翻页，输入框聚焦时不劫持。
+- 验证：`node scripts/build-client.mjs --out client.js` → 0（2383.7 KB）；`node test/client-build.test.mjs` → 0（16）；`client-modules` → 0（9）；`hook-bindings` → 0（33）；`scripts/arch-snapshot.mjs` → 0；`check-routes` → 0；`check-keys` → 0；`check-deps` → 0；`node --check` 四个改动文件 → 0。
+- 视觉自检：`.dsh-scratch/deck-gallery/` 用真组件 + 真 CSS + 假 token 出图（1600×1000 / 1280×800 / 空库）。
+- 未覆盖（需用户手检）：真机未重启验证（客户端改动不热更）；斜块在 1040 内容宽下比样章窄（每片约 104px），要样章那种大斜块得让第二页满幅出血，是否做待定；面板滚动、鲸鱼漂移、翻页 340ms、入场 stagger 都只在静态图里校过版式。
+- 风险：书库页现在没有页头（标题由 deck 画，设置/刷新收到 deck 右上）；`librariesView` 的页头/面包屑被隐藏，只影响这一屏。
+- CHANGELOG 草稿：书库页换成两页翻页式首页：第一页选库或建库，第二页是功能面板与说明书；底部一条可点的翻页条，鲸鱼在底下慢慢游。

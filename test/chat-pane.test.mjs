@@ -1521,8 +1521,11 @@ if (renderToStaticMarkup !== null) {
         && avatar.includes('aria-hidden="true"') && avatar.includes('title="AI"')
         && avatar.includes('width:39px') && avatar.includes('height:39px')
         && avatar.includes('border-radius:8px')
-        && avatar.includes('background:var(--pdf-surface)')
-        && avatar.includes('border:1px solid var(--pdf-border)')
+        // The wash and edge come from the secondary ink with host fallbacks,
+        // so the tile cannot resolve to "no background, no border" (which read
+        // as a missing avatar on portalled surfaces).
+        && avatar.includes('background:color-mix(in srgb, var(--pdf-text-sub')
+        && avatar.includes('border:1px solid color-mix(in srgb, var(--pdf-text-sub')
         && avatar.includes('>答</span>') && !avatar.includes('vendor/chat/'), avatar)
       ok('the tile shows the initial of the mode it is given',
         qaAvatar.includes('>答</span>') && exerciseAvatar.includes('>习</span>')
@@ -1557,7 +1560,7 @@ if (renderToStaticMarkup !== null) {
         userWithMode.startsWith('<span') && !userWithMode.includes('<img')
         && userWithMode.includes('width:39px') && userWithMode.includes('height:39px')
         && userWithMode.includes('border-radius:8px')
-        && userWithMode.includes('background:var(--pdf-text-sub)')
+        && userWithMode.includes('background:var(--pdf-text-sub, var(--dsw-alias-label-secondary))')
         && userWithMode.includes('title="我"') && userWithMode.includes('>我</span>'), userWithMode)
       // The same conversation repainted in another slot: only the initial changes.
       const bubbleQa = renderToStaticMarkup(createElement(ChatBubble, {

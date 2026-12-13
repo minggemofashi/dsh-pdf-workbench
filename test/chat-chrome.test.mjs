@@ -164,8 +164,11 @@ if (renderToStaticMarkup !== null) {
     ok('the assistant tile is 39px with the shared 8px corner',
       avatar.includes('width:39px') && avatar.includes('height:39px')
       && avatar.includes('border-radius:8px')
-      && avatar.includes('background:var(--pdf-surface)')
-      && avatar.includes('border:1px solid var(--pdf-border)'), avatar)
+      // The tile derives its wash and edge from the secondary ink so it stays
+      // visible in either theme and where `--pdf-*` falls back to the host's
+      // tokens (a portalled surface used to render it invisible).
+      && avatar.includes('background:color-mix(in srgb, var(--pdf-text-sub')
+      && avatar.includes('border:1px solid color-mix(in srgb, var(--pdf-text-sub'), avatar)
     ok('the assistant tile stays decorative but titled',
       avatar.includes('aria-hidden="true"') && avatar.includes('title="AI"')
       && /^<span[^>]*>[^<]+<\/span>$/u.test(avatar), avatar)
@@ -184,7 +187,7 @@ if (renderToStaticMarkup !== null) {
       && userAvatar.includes('width:39px') && userAvatar.includes('height:39px')
       && userAvatar.includes('border-radius:8px')
       && userAvatar.includes('aria-hidden="true"') && userAvatar.includes('title="我"')
-      && userAvatar.includes('background:var(--pdf-text-sub)')
+      && userAvatar.includes('background:var(--pdf-text-sub, var(--dsw-alias-label-secondary))')
       && userAvatar.includes('>我</span>'), userAvatar)
     const userFace = renderToStaticMarkup(createElement(ChatAvatar, { role: 'user', mode: 'general' }))
     ok('a mode never reaches the user marker: it stays the same tile',
@@ -352,7 +355,8 @@ ok('boss 09:2x: the message region keeps 10px between both hairlines and the bub
   && /const LOG_STYLE = \{[\s\S]{0,500}padding: '10px 2px'/u.test(paneText))
 ok('boss 2026-12-13: both markers are 39px/8px and share the avatar box',
   /const AVATAR_STYLE = \{[\s\S]{0,160}width: '39px'[\s\S]{0,100}height: '39px'[\s\S]{0,100}borderRadius: '8px'/u.test(paneText)
-  && /const AVATAR_USER_STYLE = \{\s*\.\.\.AVATAR_STYLE,\s*background: 'var\(--pdf-text-sub\)'/u.test(paneText)
+  && /const AVATAR_USER_STYLE = \{\s*\.\.\.AVATAR_STYLE,\s*background: AVATAR_INK/u.test(paneText)
+  && /const AVATAR_INK = 'var\(--pdf-text-sub, var\(--dsw-alias-label-secondary\)\)'/u.test(paneText)
   && !/borderRadius: '50%'/u.test(paneText))
 // boss 2026-12-12: head + switcher are one band whose bottom edge is the
 // message region's hairline at 93px; the pane's top padding is folded into it
