@@ -231,7 +231,7 @@ ok('the click queues the act\'s own slot through the shared act entry',
   && /slot: actSlot,/u.test(paneText)
   && /setSlot\(actSlot\)/u.test(paneText))
 ok('the walk slot is decided by the act kind at the one queue entry, not by the guard hand-off',
-  /beginExerciseTurn\(text, \{ address, act: armedAct\.current, slot: htmlActSlotOf\(act\.action, address\) \}\)/u.test(paneText)
+  /beginExerciseTurn\(text, \{\s*\n\s*address,\s*\n\s*act: armedAct\.current,\s*\n\s*slot: htmlActSlotOf\(act\.action, address\),/u.test(paneText)
   && (() => {
     const queueBlock = paneText.slice(
       paneText.indexOf('const act = peekChatAct(chatChapter.bookId, chatChapter.code)'),
@@ -260,6 +260,10 @@ ok('the automatic write only takes the act address and only a settled turn',
   /address !== target\.address/u.test(paneText)
   && /if \(running === true \|\| sending === true \|\| view\.streaming === true\) return/u.test(paneText)
   && /lastAnswerKey === target\.baselineKey/u.test(paneText))
+ok('the page a turn came from is carried with the address, not guessed later',
+  /link: typeof act\.link === 'string' \? act\.link : '',/u.test(paneText)
+  && /link: pending\.link,/u.test(paneText)
+  && /link: typeof opts\.link === 'string' \? opts\.link : '',/u.test(paneText))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

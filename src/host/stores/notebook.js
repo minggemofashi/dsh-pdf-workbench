@@ -15,9 +15,14 @@
  *   <库根>/.pdfdesk/notebook/<书>/<章>.json
  *     { format: 1, version: 1, book, code, updatedAt,
  *       cards: [ { id, address, kind, title?, page?,
- *                  blocks: [ { id, type, title?, text?, fields?, source?, createdAt } ],
+ *                  blocks: [ { id, type, title?, text?, link?, fields?, source?, createdAt } ],
  *                  hidden, deletedAt, review } ],
  *       prune: [ { cardId, blockId?, at, action } ] }
+ *
+ * An `exercise` block may also carry `link`: the stem of the exercise product
+ * it came from, so the note card can open that page. It is the one type that
+ * takes the field — a guide card or a Q&A has no product of its own — and it is
+ * a bare stem, never a path or an extension.
  *
  * Every mutator is pure: it returns a new notebook and never edits its input.
  * `hidden` / `deletedAt` are pruning tombstones — `deleteCard` never removes a
@@ -81,6 +86,13 @@ const ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u
 
 /** A block id: `blk-<n>`, numbered from 1. */
 const BLOCK_ID = /^blk-([1-9]\d{0,6})$/u
+
+/**
+ * An `exercise` block's `link`: one artifact stem — a product name without its
+ * extension — at most 160 characters and no path punctuation, so it can never
+ * name a file outside the chapter's product folder.
+ */
+const BLOCK_LINK = /^[^\\/:*?"<>|]{1,160}$/u
 
 /** A session id, the shape the rest of the stores accept. */
 const SESSION_ID = /^[\w-]{1,80}$/u
@@ -150,6 +162,7 @@ const CARD_PREFIX = 'card-'
  * @property {unknown} [type] - one of `BLOCK_TYPES`.
  * @property {unknown} [title] - the block's title.
  * @property {unknown} [text] - the block's text.
+ * @property {unknown} [link] - an exercise's artifact stem.
  * @property {unknown} [fields] - the agreed named fields.
  * @property {StoredSource} [source] - where the block came from.
  * @property {unknown} [createdAt] - epoch ms.
@@ -161,6 +174,7 @@ const CARD_PREFIX = 'card-'
  * @property {string} type - one of `BLOCK_TYPES`.
  * @property {string} [title] - the block's title.
  * @property {string} [text] - the block's text.
+ * @property {string} [link] - the artifact stem an exercise block opens.
  * @property {Record<string, string>} [fields] - the agreed named fields.
  * @property {Source} [source] - where the block came from.
  * @property {number} createdAt - epoch ms.
@@ -494,6 +508,12 @@ function sanitizeBlockBody(value) {
   if (title !== '') body.title = title.slice(0, MAX_TITLE)
   const text = textOf(record.text)
   if (text.trim() !== '') body.text = text.slice(0, MAX_TEXT)
+  // Only an exercise block opens a product page, so only it can carry the
+  // stem; the same key on any other block type is dropped like an unknown one.
+  if (type === 'exercise') {
+    const link = trimOf(record.link)
+    if (BLOCK_LINK.test(link)) body.link = link
+  }
   const fields = sanitizeFields(record.fields)
   if (fields !== null) body.fields = fields
   const source = sanitizeSource(record.source)
@@ -514,10 +534,12 @@ function blockWithId(body, id) {
 
 /**
  * A value-level signature of one block, ignoring the Host-owned `id`,
- * `createdAt` and `source`: two blocks with the same type, text and named
- * fields are the same note even when different turns wrote them. `organizeNotebook`
- * uses it to drop a duplicate inside one card, and the absorb task uses it to
- * skip a block the card already carries.
+ * `createdAt` and `source`: two blocks with the same type, text, `link` and
+ * named fields are the same note even when different turns wrote them.
+ * `organizeNotebook` uses it to drop a duplicate inside one card, and the absorb
+ * task uses it to skip a block the card already carries. `link` takes part
+ * because it is the product an exercise block opens: re-running an exercise
+ * against the same text but a new product must be recorded, not swallowed.
  * @param {unknown} block - a stored or incoming block.
  * @returns {string} a stable signature ('' for garbage).
  */
@@ -527,6 +549,7 @@ export function blockSignature(block) {
   return JSON.stringify({
     type: typeof record.type === 'string' ? record.type : '',
     text: typeof record.text === 'string' ? record.text : '',
+    link: typeof record.link === 'string' ? record.link : '',
     fields: isRecord(record.fields) ? record.fields : {},
   })
 }

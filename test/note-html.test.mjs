@@ -150,7 +150,10 @@ await writeNotebook(library, 'book1', 'c01', {
       { id: 'blk-5', type: 'guide-card', fields: { condition: '习题题干条件', conclusion: '习题结论' } },
     ]),
   ],
-  prune: [],
+  // N2b: this exercise card's only block is hidden, so the full page keeps its
+  // skeleton row, marks it and offers 恢复, while the 精品 page keeps the row
+  // without the body and without any control for it.
+  prune: [{ cardId: `card-${exerciseA}`, blockId: 'blk-5', at: PRUNED_AT, action: 'hide' }],
 })
 
 // c03 has a notebook but deliberately no source record.
@@ -291,6 +294,29 @@ async function noteHtml(harness, input = {}) {
   const actButtons = (full.text.match(/class="pdfdesk-act"[^>]*data-pdfdesk-address=/gu) ?? []).length
   ok('a pruned card still has its data address', dataAddresses === 6, { dataAddresses, actButtons })
   ok('each of the two 条目 rows carries its two actions', actButtons === 4, actButtons)
+  // N2b: every rendered block names itself in its own 隐藏 control, and a block
+  // the reader hid keeps its content, is marked, and offers 恢复 instead.
+  ok('a rendered block carries the 隐藏 control naming its own block',
+    full.text.includes(`<button type="button" class="pdfdesk-act pdfdesk-act-block"`
+      + ` data-pdfdesk-action="hide-block" data-pdfdesk-address="${theoremA}" data-pdfdesk-block="blk-1"`
+      + ` title="隐藏这一块" aria-label="隐藏这一块">隐</button>`), full.text?.slice(0, 900))
+  ok('a hidden block stays on the full page, marked and offering 恢复',
+    full.text.includes(`<div class="pdfdesk-co pdfdesk-co--exercise pdfdesk-hidden" id="addr-${exerciseA}"`)
+    && full.text.includes(`data-pdfdesk-action="restore-block" data-pdfdesk-address="${exerciseA}"`
+      + ` data-pdfdesk-block="blk-5" title="恢复这一块" aria-label="恢复这一块">显</button>`)
+    && full.text.includes('习题题干条件'), full.text?.slice(0, 1200))
+  ok('the full page draws one control per rendered block',
+    (full.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 5,
+    (full.text.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length)
+  // A note page is no artifact of its own, so its buttons name no product: only
+  // an exercise page's acts carry the stem the chat's 加载习题 row opens.
+  ok('a note page never stamps a product stem on its buttons',
+    (() => {
+      const start = full.text.indexOf('<article class="pdfdesk-doc">')
+      const end = full.text.indexOf('</article>')
+      const body = start < 0 || end < 0 ? '' : full.text.slice(start, end)
+      return body.includes('data-pdfdesk-action="walk"') && !body.includes('data-pdfdesk-link')
+    })(), full.text?.slice(0, 700))
   ok('a same-document link to a rendered card stays a link',
     full.text.includes(`<a href="#addr-${sectionB}">看卡</a>`))
   ok('a same-document link with no target degrades to text',
@@ -339,6 +365,20 @@ async function noteHtml(harness, input = {}) {
     && polishedToc.includes(`href="#addr-${exerciseA}"`) && polishedToc.includes('习题 3.1'), polishedToc)
   ok('polished degrades a link to a pruned card',
     !polished.text.includes(`href="#addr-${sectionB}"`) && polished.text.includes('看卡'))
+  ok('polished drops the body of a hidden block but keeps its skeleton row',
+    !polished.text.includes('习题题干条件') && polished.text.includes(`id="addr-${exerciseA}"`),
+    polished.text?.slice(0, 900))
+  ok('polished draws 隐藏 for a visible block and no control for a hidden one',
+    (() => {
+      const start = polished.text.indexOf('<article class="pdfdesk-doc">')
+      const end = polished.text.indexOf('</article>')
+      const body = start < 0 || end < 0 ? '' : polished.text.slice(start, end)
+      return body !== ''
+        && body.includes(`data-pdfdesk-action="hide-block" data-pdfdesk-address="${theoremA}" data-pdfdesk-block="blk-1"`)
+        && !body.includes('data-pdfdesk-action="restore-block"')
+        && !body.includes('data-pdfdesk-block="blk-5"')
+        && !body.includes('pdfdesk-hidden')
+    })(), polished.text?.slice(0, 900))
   ok('the two views are different documents', !full.bytes.equals(polished.bytes))
 
   const again = await noteHtml(harness, { query: '?book=book1&code=c01&view=full' })

@@ -433,6 +433,53 @@ ok('blockSignature separates type, text and fields', new Set([
 ]).size === 4)
 same('blockSignature of garbage is empty', blockSignature(null), '')
 
+/* ----------------------------------------------------- the exercise link -- */
+// N2b: an exercise block may name the artifact it opens. It is a bare stem —
+// no path, no extension, at most 160 characters — and no other block type takes
+// it, because no other type describes a product of the chapter.
+{
+  const linked = upsertCard(emptyNotebook(BOOK, CODE), {
+    address: 'thm-exr-3.1',
+    kind: 'exercise',
+    blocks: [
+      { type: 'exercise', text: '解出来的结果', link: '  习题 3.1 · 解答  ' },
+      { type: 'qa', text: '答疑也带了 link', link: '不该留下' },
+    ],
+  }, NOW)
+  same('an exercise block keeps its trimmed link', linked.cards[0].blocks[0].link, '习题 3.1 · 解答')
+  same('the link is stored after the text, before the fields',
+    Object.keys(linked.cards[0].blocks[0]), ['id', 'type', 'text', 'link', 'createdAt'])
+  same('another block type ignores the link', linked.cards[0].blocks[1].link, undefined)
+  const written = await writeNotebook(library, BOOK, 'c09', linked)
+  same('the link survives a write and read',
+    (await readNotebook(library, BOOK, 'c09')).cards[0].blocks[0].link, '习题 3.1 · 解答')
+  same('a reloaded notebook is the one that was written',
+    (await readNotebook(library, BOOK, 'c09')), written)
+
+  const rejected = upsertCard(emptyNotebook(BOOK, CODE), {
+    address: 'thm-exr-3.2',
+    kind: 'exercise',
+    blocks: [
+      { type: 'exercise', text: '路径', link: '../越界' },
+      { type: 'exercise', text: '扩展名', link: 'a/b.pdf' },
+      { type: 'exercise', text: '太长', link: 'x'.repeat(161) },
+      { type: 'exercise', text: '空', link: '   ' },
+      { type: 'exercise', text: '正好 160', link: 'y'.repeat(160) },
+    ],
+  }, NOW)
+  same('a path, an extension, an over-long or an empty stem is dropped',
+    rejected.cards[0].blocks.map(block => block.link === undefined),
+    [true, true, true, true, false])
+  same('the longest accepted stem is 160 characters',
+    rejected.cards[0].blocks[4].link.length, 160)
+  same('the link takes part in the block signature',
+    blockSignature({ type: 'exercise', text: 'x', link: 'a' })
+      !== blockSignature({ type: 'exercise', text: 'x', link: 'b' }),
+    true)
+  same('a block with no link keeps the old signature shape',
+    blockSignature({ type: 'exercise', text: 'x' }), blockSignature({ type: 'exercise', text: 'x', link: '' }))
+}
+
 let messy = emptyNotebook(BOOK, CODE)
 messy = upsertCard(messy, {
   address: 'thm-thm-2.1',

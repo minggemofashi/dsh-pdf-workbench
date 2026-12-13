@@ -1028,20 +1028,31 @@ try {
   const actBody = article(actHtml)
   const actButtons = actBody.match(/class="pdfdesk-act"/gu) ?? []
   ok('only the stmt box under the addressed exercise section gets the action buttons',
-    actButtons.length === 3
+    actButtons.length === 4
     && actBody.includes('<span class="pdfdesk-box-label">题干</span><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
     actButtons.length)
   const actButtonTags = [...actBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
   ok('the three exercise buttons carry the three 拆解 actions, a short name and the long title',
-    actButtonTags.length === 3
-    && actButtonTags.every((match, index) => match[1].includes(`data-pdfdesk-action="${['scaffold-same', 'scaffold-steps', 'scaffold-auto'][index]}"`)
+    actButtonTags.length === 4
+    && actButtonTags.slice(0, 3).every((match, index) => match[1].includes(`data-pdfdesk-action="${['scaffold-same', 'scaffold-steps', 'scaffold-auto'][index]}"`)
       && match[1].includes('data-pdfdesk-address="thm-exr-1"')
       && match[1].includes('title="拆解（')
       && match[1].includes('aria-label="拆解（'))
-    && actButtonTags.map(match => match[2]).join('|') === '同逻辑|按逻辑|自动',
+    && actButtonTags.map(match => match[2]).join('|') === '同逻辑|按逻辑|自动|看笔记',
     actButtonTags.map(match => match[0]))
+  // N3: the same row ends with the way into the notes, so a reader who came for
+  // the break-down can go read what the notebook says about this address.
+  ok('the exercise row ends with 在笔记中查看 for the same address',
+    actButtonTags[3] !== undefined
+    && actButtonTags[3][1].includes('data-pdfdesk-action="open-note"')
+    && actButtonTags[3][1].includes('data-pdfdesk-address="thm-exr-1"')
+    && actButtonTags[3][1].includes('title="在笔记中查看"')
+    && actButtonTags[3][1].includes('aria-label="在笔记中查看"')
+    && !actButtonTags[3][1].includes('data-pdfdesk-block')
+    && !actButtonTags[3][1].includes('<svg'),
+    actButtonTags[3]?.[0])
   const actGroup = /<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/u.exec(actBody)
-  ok('the three buttons are text controls in one group, so no icon rides on them',
+  ok('the four buttons are text controls in one group, so no icon rides on them',
     actGroup !== null && !actGroup[1].includes('<svg') && !actBody.includes('<img'))
   const secondSection = actBody.slice(actBody.indexOf('<h2 id="2-第二题"'))
   ok('a stmt box with no address renders no button',
@@ -1064,6 +1075,35 @@ try {
   const printedAct = await printPageHtml('打印', actSource, {})
   ok('printPageHtml renders no action button',
     !article(printedAct).includes('pdfdesk-act') && !printedAct.includes('pdfdesk:act'))
+  // N3: an exercise page is a product, so every action it offers names itself.
+  // The chat's 加载习题 row can only open the artifact the round came from when
+  // the act carried that stem; a note page is not a product and carries none.
+  ok('an artifact page without a page stem adds no data-pdfdesk-link',
+    !actBody.includes('data-pdfdesk-link') && article(printedAct).length > 0
+    && !article(printedAct).includes('data-pdfdesk-link'))
+  const stemmedAct = await renderMarkdownHtml(actSource, {
+    title: '带产物',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+    pageStem: '习题 3.1 · 解答',
+  })
+  const stemmedBody = article(stemmedAct)
+  const stemmedButtons = [...stemmedBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>/gu)].map(match => match[1])
+  ok('every action button of an artifact page repeats its product stem',
+    stemmedButtons.length === 4
+    && stemmedButtons.every(attrs => attrs.includes('data-pdfdesk-link="习题 3.1 · 解答"'))
+    && stemmedButtons.every(attrs => attrs.includes('data-pdfdesk-address="thm-exr-1"')),
+    stemmedButtons)
+  ok('the stem rides on the buttons of the addressed section only',
+    stemmedBody.slice(stemmedBody.indexOf('<h2 id="2-第二题"')).includes('data-pdfdesk-link') === false)
+  const badStemAct = await renderMarkdownHtml(actSource, {
+    title: '坏产物',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+    pageStem: '../../etc/passwd',
+  })
+  ok('a page stem with path punctuation is dropped, not escaped through',
+    !article(badStemAct).includes('data-pdfdesk-link') && !article(badStemAct).includes('passwd'))
   const nestedAct = await renderMarkdownHtml([
     '## 1. 题',
     '',
@@ -1075,7 +1115,7 @@ try {
     ':::',
   ].join('\n'), { title: '嵌套', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], bridge: true })
   ok('a stmt box nested inside another gets no second button',
-    (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length === 3
+    (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length === 4
     && (nestedAct.match(/class="pdfdesk-act-group"/gu) ?? []).length === 1,
     (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length)
   const subsectionAct = await renderMarkdownHtml([
@@ -1088,7 +1128,7 @@ try {
     ':::',
   ].join('\n'), { title: '小问', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], bridge: true })
   ok('a ### subsection inside an addressed exercise keeps the ## address',
-    (subsectionAct.match(/class="pdfdesk-act"/gu) ?? []).length === 3
+    (subsectionAct.match(/class="pdfdesk-act"/gu) ?? []).length === 4
     && subsectionAct.includes('data-pdfdesk-address="thm-exr-1"'))
   ok('the action CSS is a top-right inline-flex control reading the palette',
     /\.pdfdesk-doc \.pdfdesk-act\s*\{[^}]*position:\s*absolute[^}]*top:\s*9px[^}]*right:\s*12px[^}]*display:\s*inline-flex[^}]*align-items:\s*center/u.test(styleText)
@@ -1098,7 +1138,7 @@ try {
   ok('the 拆解 group is one anchored row of equal-width text buttons',
     /\.pdfdesk-doc \.pdfdesk-act-group \{ position: absolute; top: 9px; right: 12px; display: inline-flex; gap: 4px; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-act-group > \.pdfdesk-act \{[^}]*position: static[^}]*width: 44px[^}]*font-size: 12px/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{ padding-right: 156px; \}/u.test(styleText))
+    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{ padding-right: 210px; \}/u.test(styleText))
   const actRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-act'))
   ok('the action rules add no hardcoded colour',
     actRuleLines.length >= 4 && actRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
@@ -1182,6 +1222,79 @@ try {
   ok('an invisible anchor callout paints nothing but keeps its box',
     /\.pdfdesk-doc \.pdfdesk-co--anchor \{[^}]*height: 0/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co--anchor > \* \{ display: none; \}/u.test(styleText))
+
+  // ---- block-level pruning and linked exercise cards (N2b) -----------------
+  // An entry renders one callout per block, and the descriptor names the block
+  // it came from: a visible one gets its 隐藏 control, a hidden one is marked and
+  // gets 恢复 instead. A linked exercise card is the control that opens its own
+  // product, so the action sits on the card itself.
+  const pruneSource = [
+    '# 笔记',
+    '',
+    '> [!定理] 定理 2.1',
+    '> 定理内容。',
+    '',
+    '> [!推导]- 定理 2.1',
+    '> 推导内容。',
+    '',
+    '> [!解] 习题 3.1',
+    '> 习题结果。',
+  ].join('\n')
+  const pruneDescriptors = [
+    { address: 'thm-thm-2.1', anchorId: true, block: 'blk-1', hidden: false, link: '' },
+    { address: 'thm-thm-2.1', anchorId: false, block: 'blk-2', hidden: true, link: '' },
+    { address: 'thm-exr-3.1', anchorId: true, block: 'blk-3', hidden: false, link: '习题 3.1 · 解答' },
+  ]
+  const pruneHtml = await renderMarkdownHtml(pruneSource, {
+    title: '块剪枝',
+    callouts: pruneDescriptors,
+    bridge: true,
+  })
+  const pruneBody = article(pruneHtml)
+  ok('a visible block carries the 隐藏 control naming its own block',
+    pruneBody.includes('<button type="button" class="pdfdesk-act pdfdesk-act-block"'
+      + ' data-pdfdesk-action="hide-block" data-pdfdesk-address="thm-thm-2.1" data-pdfdesk-block="blk-1"'
+      + ' title="隐藏这一块" aria-label="隐藏这一块">隐</button>'), pruneBody.slice(0, 700))
+  ok('a hidden block keeps its content but is marked and offers 恢复',
+    pruneBody.includes('推导内容。')
+    && /<details class="pdfdesk-co pdfdesk-co--proof pdfdesk-co--details pdfdesk-hidden" data-pdfdesk-address="thm-thm-2\.1">/u.test(pruneBody)
+    && pruneBody.includes('<button type="button" class="pdfdesk-act pdfdesk-act-block"'
+      + ' data-pdfdesk-action="restore-block" data-pdfdesk-address="thm-thm-2.1" data-pdfdesk-block="blk-2"'
+      + ' title="恢复这一块" aria-label="恢复这一块">显</button>'), pruneBody.slice(0, 900))
+  ok('the restore control is drawn even though the card is the hidden one',
+    (pruneBody.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 3
+    && !pruneBody.includes('pdfdesk-hidden" data-pdfdesk-address="thm-thm-2.1">\n<p class="pdfdesk-co-title">定理 2.1'),
+    (pruneBody.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length)
+  ok('a linked exercise card is the control that opens its product',
+    pruneBody.includes('<div class="pdfdesk-co pdfdesk-co--solution" id="addr-thm-exr-3.1"'
+      + ' data-pdfdesk-address="thm-exr-3.1" data-pdfdesk-action="open-exercise"'
+      + ' data-pdfdesk-link="习题 3.1 · 解答">'), pruneBody.slice(pruneBody.indexOf('习题')))
+  ok('the hide/restore CSS keeps one top-right corner and makes room for the actions',
+    /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{ width: 26px; padding: 0; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group \{ right: 44px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-block\):has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{\n  padding-right: 212px; \}/u.test(styleText))
+  ok('a hidden block reads as hidden: dashed edge and a quiet body, live control',
+    /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden \{ border-left-style: dashed; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co\.pdfdesk-hidden > :not\(\.pdfdesk-act\):not\(\.pdfdesk-act-group\) \{ opacity: \.55; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co\[data-pdfdesk-link\] \{ cursor: pointer; \}/u.test(styleText))
+  const badPrune = await renderMarkdownFragment('> [!推导]- 甲\n> 一', {
+    actions: true,
+    callouts: [{ address: 's-1', anchorId: true, block: 'blk-1" onmouseover="x', hidden: true, link: '../../etc' }],
+  })
+  ok('a block id or stem outside the accepted shape draws no control and no injection',
+    !badPrune.body.includes('pdfdesk-act') && !badPrune.body.includes('onmouseover')
+    && !badPrune.body.includes('data-pdfdesk-link') && !badPrune.body.includes('pdfdesk-hidden'),
+    badPrune.body)
+  const noBridgePrune = await renderMarkdownHtml(pruneSource, { title: '无桥块', callouts: pruneDescriptors })
+  ok('a page without the bridge marks a hidden block but draws no dead control',
+    !article(noBridgePrune).includes('pdfdesk-act')
+    && article(noBridgePrune).includes('pdfdesk-hidden')
+    && !article(noBridgePrune).includes('data-pdfdesk-link'))
+  const printedPrune = await printPageHtml('打印块', pruneSource, {})
+  ok('the print page knows nothing of blocks or links',
+    !article(printedPrune).includes('pdfdesk-act') && !article(printedPrune).includes('pdfdesk-hidden')
+    && !article(printedPrune).includes('data-pdfdesk-link') && !article(printedPrune).includes('data-pdfdesk-block')
+    && !printedPrune.includes('pdfdesk:act'))
 
   // ---- options and old print.js contract ----------------------------------
   const noFonts = await renderMarkdownHtml('$x$', { title: '无字体', inlineFonts: false })
@@ -1591,6 +1704,113 @@ try {
     ok('a three-button box sends its text without any of the three labels',
       trioHarness.posted.length === 1 && trioHarness.posted[0].action === 'scaffold-steps'
       && trioHarness.posted[0].text === '题干 求 $x$。', trioHarness.posted)
+
+    // N2b: a block's 隐藏/恢复 control names the block in the message, and a
+    // linked exercise card carries the stem of the product it opens. Both fields
+    // are optional and re-validated, so a page cannot push an id or a path the
+    // Host would refuse.
+    const pruneCard = fakeElement({
+      tag: 'div',
+      attrs: {
+        class: 'pdfdesk-co pdfdesk-co--theorem',
+        id: 'addr-thm-thm-1.1',
+        'data-pdfdesk-address': 'thm-thm-1.1',
+      },
+      text: '定理 1.1\n条件一条',
+    })
+    const hideButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act pdfdesk-act-block',
+        'data-pdfdesk-action': 'hide-block',
+        'data-pdfdesk-address': 'thm-thm-1.1',
+        'data-pdfdesk-block': 'blk-12',
+      },
+      parent: pruneCard,
+      text: '隐',
+    })
+    const hideHarness = bridgeHarness(bridgeScript)
+    hideHarness.click(hideButton)
+    ok('a hide-block button sends its block id and no product stem',
+      hideHarness.posted.length === 1
+      && hideHarness.posted[0].type === 'pdfdesk:act'
+      && hideHarness.posted[0].action === 'hide-block'
+      && hideHarness.posted[0].address === 'thm-thm-1.1'
+      && hideHarness.posted[0].block === 'blk-12'
+      && !('link' in hideHarness.posted[0]), hideHarness.posted)
+
+    const badBlockButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act pdfdesk-act-block',
+        'data-pdfdesk-action': 'restore-block',
+        'data-pdfdesk-address': 'thm-thm-1.1',
+        'data-pdfdesk-block': 'blk-1" onmouseover="x',
+      },
+      parent: pruneCard,
+    })
+    const badBlockHarness = bridgeHarness(bridgeScript)
+    badBlockHarness.click(badBlockButton)
+    ok('a block id outside the accepted shape is dropped from the message',
+      badBlockHarness.posted.length === 1 && !('block' in badBlockHarness.posted[0]),
+      badBlockHarness.posted)
+
+    // A linked exercise card is its own control: the click lands on the card
+    // (or on its title, which is inside it) and must report one act — never an
+    // address jump as well.
+    const linkCard = fakeElement({
+      tag: 'div',
+      attrs: {
+        class: 'pdfdesk-co pdfdesk-co--solution',
+        id: 'addr-thm-exr-3.1',
+        'data-pdfdesk-address': 'thm-exr-3.1',
+        'data-pdfdesk-action': 'open-exercise',
+        'data-pdfdesk-link': '习题3.1 解答',
+      },
+      text: '习题\n结果一',
+    })
+    const linkTitle = fakeElement({ tag: 'p', attrs: { class: 'pdfdesk-co-title' }, parent: linkCard })
+    const linkHarness = bridgeHarness(bridgeScript)
+    linkHarness.click(linkTitle)
+    ok('a linked exercise card reports one act with its stem, not an address',
+      linkHarness.posted.length === 1
+      && linkHarness.posted[0].type === 'pdfdesk:act'
+      && linkHarness.posted[0].action === 'open-exercise'
+      && linkHarness.posted[0].address === 'thm-exr-3.1'
+      && linkHarness.posted[0].link === '习题3.1 解答', linkHarness.posted)
+    const badLinkCard = fakeElement({
+      tag: 'div',
+      attrs: {
+        class: 'pdfdesk-co pdfdesk-co--solution',
+        'data-pdfdesk-address': 'thm-exr-3.2',
+        'data-pdfdesk-action': 'open-exercise',
+        'data-pdfdesk-link': '../../etc/passwd',
+      },
+      text: '习题',
+    })
+    const badLinkHarness = bridgeHarness(bridgeScript)
+    badLinkHarness.click(badLinkCard)
+    ok('a stem carrying path punctuation is dropped from the message',
+      badLinkHarness.posted.length === 1 && !('link' in badLinkHarness.posted[0])
+      && badLinkHarness.posted[0].address === 'thm-exr-3.2', badLinkHarness.posted)
+    const openNoteButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': 'open-note',
+        'data-pdfdesk-address': 'thm-exr-3',
+      },
+      parent: fakeElement({ tag: 'div', attrs: { class: 'pdfdesk-box pdfdesk-box-stmt' }, text: '题干' }),
+      text: '看笔记',
+    })
+    const openNoteHarness = bridgeHarness(bridgeScript)
+    openNoteHarness.click(openNoteButton)
+    ok('an open-note button sends its address and nothing else optional',
+      openNoteHarness.posted.length === 1
+      && openNoteHarness.posted[0].action === 'open-note'
+      && openNoteHarness.posted[0].address === 'thm-exr-3'
+      && !('block' in openNoteHarness.posted[0]) && !('link' in openNoteHarness.posted[0]),
+      openNoteHarness.posted)
 
     const focus = bridgeHarness(bridgeScript, {
       anchors: new Map([['addr-thm-exr-1', heading]]),

@@ -11,14 +11,24 @@
  * refused. The act yields `{ action, address, text }` only — the chapter comes
  * from the frame the caller registered, never from the address.
  *
+ * N2b/N3 (2026-12-13) adds two optional fields and a second action family: the
+ * pane's own four actions (`hide-block` / `restore-block` / `open-note` /
+ * `open-exercise`) carry an optional `block` (`blk-…`) and `link` (a bare
+ * product stem), and a malformed one is dropped instead of refusing the act.
+ * The act yields `{ action, address, text, block, link }` only — the chapter
+ * comes from the frame the caller registered, never from the address.
+ *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/act-bridge
  */
 import {
   BRIDGE_ACT_ACTIONS,
+  BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ACT_TEXT_MAX,
   BRIDGE_ACT_TYPE,
   bridgeFrameOfSource,
+  exerciseTabOf,
+  isBridgePaneAct,
   readActMessage,
   registerAddressFrame,
   resetAddressFrames,
@@ -56,6 +66,17 @@ ok('the action whitelist holds the three 拆解 modes, the check, the walk and b
   ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
+ok('the pane actions are their own frozen list, never a chat turn',
+  JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
+    'hide-block', 'restore-block', 'open-note', 'open-exercise',
+  ])
+  && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
+  && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
+  BRIDGE_ACT_PANE_ACTIONS)
+ok('the two lists are told apart by one predicate',
+  BRIDGE_ACT_PANE_ACTIONS.every(action => isBridgePaneAct(action))
+  && BRIDGE_ACT_ACTIONS.every(action => isBridgePaneAct(action) === false)
+  && isBridgePaneAct('') === false && isBridgePaneAct(null) === false && isBridgePaneAct(7) === false)
 ok('the text ceiling is 4000 characters', BRIDGE_ACT_TEXT_MAX === 4000, BRIDGE_ACT_TEXT_MAX)
 
 /* --------------------------------------------------------------- the gate -- */
@@ -68,9 +89,10 @@ const valid = actEvent(frame, {
   text: '设 f 在 [a,b] 上连续…',
 })
 const act = readActMessage(valid, frame)
-ok('a valid act from the frame yields exactly action/address/text',
+ok('a valid act from the frame yields exactly action/address/text/block/link',
   act !== null && act.action === 'simple-exercise' && act.address === 'thm-1.2'
-  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text"]',
+  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","link"]'
+  && act.block === '' && act.link === '',
   act)
 ok('a walk act from the frame is accepted as it was sent',
   readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2', text: '定理' }), frame)?.action === 'walk')
@@ -144,6 +166,65 @@ ok('a note frame is accepted too (the single column hears its stage)',
     type: BRIDGE_ACT_TYPE, action: 'simple-exercise', address: 's-1.1', text: '定理',
   }))?.address === 's-1.1')
 resetAddressFrames()
+
+/* ----------------------------------------- N2b/N3: block, link, pane acts -- */
+const paneFrame = fakeFrame()
+registerAddressFrame(paneFrame, { kind: 'note', bookId: 'book', code: 'c06' })
+const paneAct = data => readActMessage(
+  actEvent(paneFrame, { type: BRIDGE_ACT_TYPE, address: 's-1.1', text: '', ...data }),
+  paneFrame,
+)
+
+ok('the four pane actions are taken without 题干 text (they ask nothing of the model)',
+  BRIDGE_ACT_PANE_ACTIONS.every(action => paneAct({ action })?.action === action),
+  BRIDGE_ACT_PANE_ACTIONS.map(action => paneAct({ action })))
+ok('a chat action without text is still refused',
+  paneAct({ action: 'check', text: '  ' }) === null && paneAct({ action: 'check', text: '' }) === null)
+ok('hide/restore carry the block id they name',
+  paneAct({ action: 'hide-block', block: 'blk-1a2b3c' })?.block === 'blk-1a2b3c'
+  && paneAct({ action: 'restore-block', block: 'blk-9' })?.block === 'blk-9')
+ok('a malformed block id is dropped, the act itself is kept',
+  ['blk-', 'blk_1', 'block-1', `blk-${'a'.repeat(41)}`, '', 'blk-1 2'].every(block => {
+    const out = paneAct({ action: 'hide-block', block })
+    return out !== null && out.action === 'hide-block' && out.block === ''
+  })
+  && paneAct({ action: 'hide-block', block: 7 })?.block === ''
+  && paneAct({ action: 'hide-block', block: { id: 'blk-1' } })?.block === '')
+ok('open-exercise carries the product stem it names',
+  paneAct({ action: 'open-exercise', link: '第二章习题2' })?.link === '第二章习题2'
+  && paneAct({ action: 'open-exercise', link: 'a.md' })?.link === 'a.md')
+ok('a malformed stem is dropped, the act itself is kept',
+  ['', 'a/b', 'a\\b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a|b', 'x'.repeat(161)].every(link => {
+    const out = paneAct({ action: 'open-exercise', link })
+    return out !== null && out.action === 'open-exercise' && out.link === ''
+  })
+  && paneAct({ action: 'open-exercise', link: 7 })?.link === ''
+  && paneAct({ action: 'open-exercise', link: null })?.link === '')
+ok('a chat action may carry a stem too (an exercise page starts the turn)',
+  paneAct({ action: 'scaffold-auto', text: '题干', link: 'ex-1' })?.link === 'ex-1')
+ok('the link does not replace the address gate',
+  paneAct({ action: 'hide-block', address: '', block: 'blk-1' }) === null
+  && paneAct({ action: 'open-exercise', address: 'bad address', link: 'ex-1' }) === null)
+resetAddressFrames()
+
+/* ------------------------------------ N2b/N3: the stem back to its page --- */
+const products = [
+  { name: 'b.html', kind: 'html' },
+  { name: 'a.html', kind: 'html' },
+  { name: 'c.pdf', kind: 'note' },
+]
+ok('the stem names the produced page the html tab draws',
+  JSON.stringify(exerciseTabOf(products, 'a')) === JSON.stringify({ kind: 'html', name: 'a.html' })
+  && JSON.stringify(exerciseTabOf(products, 'b')) === JSON.stringify({ kind: 'html', name: 'b.html' }))
+ok('a PDF-only product has no page to open',
+  exerciseTabOf(products, 'c') === null)
+ok('an unknown stem, an empty link or no listing is null',
+  exerciseTabOf(products, 'zzz') === null && exerciseTabOf(products, '') === null
+  && exerciseTabOf(products, 7) === null && exerciseTabOf(null, 'a') === null
+  && exerciseTabOf(undefined, 'a') === null && exerciseTabOf('a.html', 'a') === null)
+ok('the folded product name is what the search compares, not the raw file',
+  JSON.stringify(exerciseTabOf([{ name: 'a.html', kind: 'html' }], 'a')) === JSON.stringify({ kind: 'html', name: 'a.html' })
+  && exerciseTabOf([{ name: 'a.html', kind: 'html' }], 'a.html') === null)
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

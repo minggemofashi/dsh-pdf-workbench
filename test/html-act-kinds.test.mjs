@@ -107,7 +107,7 @@ const exerciseButtons = [...(exerciseGroup === null ? '' : exerciseGroup[1])
   .matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
   .map(match => ({ attrs: match[1], text: match[2] }))
 ok('an exercise page renders the three 拆解 buttons in one group (the addressed stmt box)',
-  exerciseButtons.length === 3 && (exerciseBody.match(/class="pdfdesk-act"/gu) ?? []).length === 3,
+  exerciseButtons.length === 4 && (exerciseBody.match(/class="pdfdesk-act"/gu) ?? []).length === 4,
   exerciseButtons)
 const exerciseModes = [
   ['scaffold-same', '同逻辑', '拆解（同逻辑）：先证更简单的命题'],
@@ -128,6 +128,14 @@ ok('the three buttons carry the three 拆解 actions, a short visible name and t
 ok('the three buttons are text controls, not the note card icon',
   exerciseGroup !== null && !exerciseGroup[1].includes('<svg')
   && exerciseButtons.every(button => button.text !== ''))
+// N3: the same row ends with the way into this address's notes.
+ok('the row ends with 在笔记中查看 for the section address',
+  exerciseButtons[3] !== undefined
+  && exerciseButtons[3].attrs.includes('data-pdfdesk-action="open-note"')
+  && exerciseButtons[3].attrs.includes('data-pdfdesk-address="thm-exr-3"')
+  && exerciseButtons[3].attrs.includes('title="在笔记中查看"')
+  && exerciseButtons[3].text === '看笔记',
+  exerciseButtons[3])
 const secondSection = exerciseBody.slice(exerciseBody.indexOf('<h2 id="4-无地址的题"'))
 ok('a stmt box whose section the sidecar did not address gets no button',
   secondSection.includes('pdfdesk-box-stmt') && !secondSection.includes('pdfdesk-act'), secondSection)

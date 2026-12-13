@@ -3951,6 +3951,39 @@
 - 回退：与 T-27 同 commit（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：笔记条目右边的「按例子的证明」现在可以直接点：AI 会挑一个具体小例子把这条定理的证明走一遍，结果自动写回笔记并折叠显示，不打断阅读；旁边「生成习题」不变。
 
+## T-20261213-29 · 笔记块级隐藏/恢复 + 精品骨架 + 习题超链卡 + 题节「看笔记」 + 产物页 stem（Host）
+
+- 用户可感知：笔记页每个块右上角多一枚极短「隐」按钮（已隐藏的块变灰虚线并变成「显」），点了立刻生效、父页整页重读；精品视图跳过被隐藏的块——导读块全隐藏时仍保留骨架行（标题 + 原文摘录 + 锚），只剩被隐藏的答疑/习题时整条不出；笔记里的习题卡带「习题」超链，点一下打开对应习题页并滚到该题；习题页每个题节多一枚「看笔记」，点了切到本章笔记并滚到该地址；从习题页的拆解/检验发起的回合，回答下会出现可点的「加载习题」。
+- 入口：`src/host/note-projection.js`（`hiddenLookupOf`/`blockIdOf`/`blockLinkOf`/`linkCardContext`；`CalloutDescriptor` 增 `block`/`hidden`/`link`；`cardCallouts`/`entryCallouts` 读隐藏集与超链）；`src/host/html-render.js`（四个新动作常量 + `BRIDGE_BLOCK_PATTERN`/`BRIDGE_LINK_PATTERN`；桥脚本发 `block`/`link`、点击落在 act 元素内不再发 `open-address`；`noteBlockButton`「隐/显」、`linkCardAttributes`、题节 `NOTE_BUTTON`「看笔记」+ 全页按钮带 `data-pdfdesk-link`；CSS `.pdfdesk-act-block`/`.pdfdesk-hidden`；`pageStem` 选项）；`src/host/stores/notebook.js`（`BLOCK_LINK`、`sanitizeBlockBody` 保留 `exercise.link`、`blockSignature` 计入 `link`）；`src/host/routes/artifacts.js`（`pageStem` + `HTML_RENDERER_VERSION` **8 → 9**，让旧缓存页也长出 `data-pdfdesk-link`）。
+- 原因：块级剪枝（T-24）此前只有数据没有渲染出口；习题与笔记之间缺双向入口；聊天「加载习题」需要产生该回合的那条 act 自带产物 stem。
+- 契约：`pdfdesk:act` 新增可选 `block`/`link` 与四个动作值；新增页面属性 `data-pdfdesk-block`/`data-pdfdesk-link`、class `pdfdesk-act-block`/`pdfdesk-hidden`；notebook `format:1` 增加可选 `blocks[].link`（无迁移）；渲染 option 新增 `pageStem`。路由/端点/locale/localStorage 零变化（arch 零 diff）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 4 文件；T1/T2 **0/0**；`note-projection` **171**、`note-html` **67**、`note-preview` 39、`html-render` **255**、`artifact-html` 76、`notebook` **175**、`note-cards` 208、`routes-notes` 68、`note-task` 131、`html-act-kinds` 33、`notebook-block-prune` 50；`arch-snapshot` 零 diff；`check-routes` 32/36；全套 **141/141**。
+- 风险 / 未覆盖：未真机（新按钮几何按固定宽度推算，需手测一页笔记 + 一页习题）；骨架行仅在「恰好一个 guide-card 块」时带块按钮（多个时宁缺勿错）；`/note-preview` 的实时预览不显示块按钮与超链卡（`toNotebookCards` 不产块 id/link）。
+- 回退：与 T-30 同 commit `git revert`（含 `client.js` 重建；无 schema 迁移）。
+- **CHANGELOG 草稿**：笔记里可以把某一层内容先「隐藏」起来（精品视图不再显示，全程视图可点「显」恢复），笔记与习题页之间可以互相跳转并定位到对应条目。
+
+## T-20261213-30 · 笔记隐藏/互跳/「加载习题」的客户端链路
+
+- 用户可感知：①笔记页每块的「隐/显」点得动——隐藏后该块从「精品」消失、页面自动重读不刷新；②习题页题节的「看笔记」切到本章笔记的对应该地址（笔记已开就点亮它自己那一栏）；③笔记里带 `link` 的习题卡整张可点，打开本章对应产物页并滚到该题；④从习题页发起的拆解/检验回合，回答下多一行「加载习题」，一键把该习题页挂进本章笔记对应地址（已有同一页时置灰「已加载」；失败只变「重试」+ 记日志，不打断聊天）。
+- 入口：`src/client/features/workspace/address-bridge.js`（`BRIDGE_ACT_PANE_ACTIONS`、`block`/`link` 校验、`readActMessage` 对 pane 动作放宽 `text`、`exerciseTabOf`）；`src/client/app/panes/reader.js`（`dispatchPaneAct`：hide/restore → `POST /pdfdesk/notebook` 带 `blockId` → `forgetNoteHtml` + 笔记页 revision 重挂；open-note/open-exercise 按记录选栏 + `requestFrameFocus`；100% 单栏点亮笔记时预热产物列表）；`src/client/features/workspace/split.js`（`isBridgePaneAct` 拦截 + `noteRevision` 进 notebook stage key）；`src/client/features/chat/act-queue.js`（队列条目带 `link`）；`src/client/features/chat/pane.js`（`ChatAnswerExercise` 行，限习题槽且该轮带 `link`；`turnAddresses` 值改 `{address, link}`；link 一路透传）；`src/client/features/chat/card.js`（`exerciseBlockOf`/`notebookHasExerciseLink`/`exerciseCardButton`）。
+- 原因：Host 已画出按钮并给 act 加了 `block`/`link`，但客户端白名单只认 chat 动作且要求 `text` 非空，这些按钮会被整条丢弃；`hide/restore` 也没有落点（不进聊天、不写 notebook）；「加载习题」需要一个能从点击活到回答落定的 stem 通道（页层入队发生在聊天挂载之前，事件必丢，所以 link 必须随队列走）。
+- 契约：无路由 / locale 键 / localStorage / 事件名 / notebook schema 变化；`pdfdesk:act` 只增两个可选字段；chat 白名单一字未动；arch 零 diff。测试 pin 改：`act-bridge`（键序 +14 条）、`chat-action`（link 透传）、`chat-act-queue`（调用串）、`chat-card`（行挂载距离 + 16 条 + 槽过滤）、`notebook-tab`（「无第二份笔记开关」放宽为「不得有布尔 state，reader.js 恰好一处 useState 且是 notePageRevision」）、`workspace-split`（+13 条接线）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 6 文件；T1/T2 **0/0**；`act-bridge` **37**、`chat-action` **38**、`chat-act-queue` 36、`chat-card` **225**、`chat-pane` 311、`workspace-split` **260**、`panes-render`、`client-modules` 9、`hook-bindings` 33、`events` 21、`note-view`、`notebook-tab` 89、`address-bridge` 49、`html-act-kinds` 33；`arch-snapshot` 零 diff；全套 **141/141**。
+- 风险 / 未覆盖：未真机（重挂节奏、显隐、滚动落点）；`open-exercise` 找不到产物页只 warn + 顺手拉一次列表；`add-block` 需要地址已在本章笔记，否则 Host 400 `no-card` → 行显示重试；`walk`（答疑槽）回合即使带 link 也不显示该行（已钉）。
+- 回退：与 T-29 同 commit（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：从习题页发起的拆解/检验，回答下可以一键把这一套挂到本章笔记对应地址上；笔记与习题页互相点开、互相定位，重复挂会置灰，失败可重试。
+
+## T-20261213-31 · 文案漂移修正：README / features / locale 的右栏与按钮旧口径
+
+- 用户可感知：README、`docs/features.md` 与设置里「疑问注入」的说明不再提已退役的右栏预览／白纸 tab／「跳到会话」旧入口；HTML 产物按钮说明改成现状（习题题节「拆解（同逻辑/按逻辑/自动）」、笔记定理/定义卡「检验理解」、证明无按钮）；番茄钟只写宿主自带预览算阅读。
+- 入口：`README.md`（框选就能问 / 白纸入口 / 跳到会话 / 产物按钮 / 番茄钟 / 翻译入口 / 疑问截图 / 设置项，共 8 行）；`docs/features.md`（阅读器行「右侧可开同章预览」→「右栏交给宿主文件预览」）；`src/client/shared/locale.js`（**只改值**：`questionInjectHint` zh/en）。
+- 原因：`037064f`(T-26) 只改了 `docs/`；README/features/locale 仍有右栏与「给简单题」旧口径，与 T-13/T-14/T-22/T-23 的现状不符。
+- 契约：无路由 / localStorage / 事件名 / schema / locale 键变化（zh/en 仍 1486）；arch 零 diff。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check src/client/shared/locale.js`；`arch-snapshot` 零 diff；`env-steps` 37、`settings-request` 6、`chat-question-inject` 47、`html-render` 255；`check-keys` 0；`check-docs README.md docs/features.md` 0。
+- 风险 / 未覆盖：未真机；`previewPdf` 的值（「右侧预览」）与 `aboutIntro` 的「白纸在右栏编辑」未改（改名要连带键语义，另议）。
+- 回退：单 commit `git revert`（纯文档 + locale 值）。
+- **CHANGELOG 草稿**：README 和功能说明里的右栏预览、白纸 tab、「给简单题」等旧说法已按现状更正。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

@@ -24,7 +24,7 @@ import { bodyRecord } from './shared.js'
 const HTML_META_FORMAT = 1
 
 /** Renderer generation; a bump makes every sidecar stale and re-renders on demand. */
-const HTML_RENDERER_VERSION = 8
+const HTML_RENDERER_VERSION = 9
 
 /**
  * The served document is self-contained: no network, inline styles, inline
@@ -248,6 +248,10 @@ export function createArtifactRoutes(context) {
         // This document lives in the split pane's iframe: the fixed bridge lets
         // a card/section click reach the parent, which places the counterpart.
         bridge: true,
+        // The product itself, so an act sent from this page names the artifact
+        // its round is about: the chat's 加载习题 row can only open it when the
+        // stem came in with the act (N2b/N3, `data-pdfdesk-link`).
+        pageStem: markdownName.replace(/\.(?:md|markdown)$/iu, ''),
       })
       return { ok: true, html, source: identity }
     }

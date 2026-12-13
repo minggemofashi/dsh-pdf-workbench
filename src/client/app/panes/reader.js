@@ -5,16 +5,17 @@
  */
 
 import { ReaderView } from '../../features/reader/reader.js'
-import { SplitWorkspace, bilingualActions, useTooNarrow } from '../../features/workspace/split.js'
+import { SplitWorkspace, bilingualActions, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct } from '../../features/chat/act-queue.js'
-import { NoteViewStage } from '../../features/notes/view.js'
+import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
-import { bridgeFrameOfSource, readActMessage } from '../../features/workspace/address-bridge.js'
+import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
+import { errorText, request } from '../../shared/api.js'
 import { HTML_ACTION_EVENT } from '../../shared/events.js'
 import { format } from '../../shared/locale.js'
-import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
+import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 
     /**
      * The reader half of the page, or nothing while the shelf is showing.
@@ -114,6 +115,31 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
       readerNow.current = reader
       const chapterNow = useRef(chapter)
       chapterNow.current = chapter
+      // The note page's own revision (N2b/N3, 2026-12-13). A hide/restore act
+      // changes the notebook on disk, so the stage must read the projection
+      // again: the counter rides the stage's React key, which is the stage's own
+      // fetch entry. It is not a notes-open flag — the lit tab of the strip stays
+      // the only truth about what the column shows.
+      const [notePageRevision, setNotePageRevision] = useState(0)
+      // N2b/N3: the note page's linked exercise cards name their product by a
+      // bare stem, and only the chapter's artifact listing says which page that
+      // stem is. A split pane reads that listing anyway; the 100% column would
+      // otherwise ask only when the artifacts panel is opened, so the first card
+      // click would find no page. One non-forcing read (the loader de-duplicates
+      // and is a no-op once cached) while the notes are the tab on screen keeps
+      // that click warm.
+      useEffect(() => {
+        if (bookId === '' || code === '') return
+        const panes = Array.isArray(chapter.panes) ? chapter.panes : []
+        const slot = panes[chapter.focus === 1 ? 1 : 0]
+        if (slot === null || slot === undefined || typeof slot !== 'object') return
+        const tabs = Array.isArray(slot.tabs) ? slot.tabs : []
+        const index = Number.isInteger(slot.active) ? slot.active : 0
+        const lit = tabs[index]
+        if (lit === undefined || lit === null || typeof lit !== 'object' || lit.kind !== 'notebook') return
+        if (typeof loadArtifacts !== 'function') return
+        loadArtifacts(bookId, code)
+      }, [bookId, code, chapter, loadArtifacts])
       // The click's hand-off to the chat (B7): the act is parked in the chat
       // queue and this chapter's chat is opened or lit here. The handler below
       // is registered once, so the live entry is read through this ref.
@@ -282,24 +308,146 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
         window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: payload }))
       }, [])
 
+      /**
+       * The four page actions the pane owns (N2b/N3, 2026-12-13): hide/restore
+       * one note block, and bring the counterpart document forward.
+       *
+       * These are not questions, so they never enter the chat queue: the queue
+       * and its hidden-request machinery belong to 拆解/检验/按例子证明 only.
+       * `hide-block` / `restore-block` write the notebook through the route the
+       * notebook already has (`POST /pdfdesk/notebook`, one `blockId`) and then
+       * make the note page re-read: the cached projection is dropped and the
+       * stage's key changes, so its own fetch runs again. The two open verbs
+       * light the counterpart tab — its own half when it is already open, the
+       * other one when it has to be opened — and let the bridge deliver the
+       * scroll, exactly like the reader bar's notebook entry.
+       *
+       * A refused write is a line plus a log, never a dead click; an act for a
+       * chapter this column is not showing is logged and dropped (an address is
+       * chapter-local).
+       * @param {object} payload - the act and the chapter its frame belongs to.
+       * @returns {boolean} true when this is a pane act (handled, or refused, here).
+       */
+      const dispatchPaneAct = useCallback(payload => {
+        if (payload === null || typeof payload !== 'object') return false
+        const action = payload.action
+        if (!BRIDGE_ACT_PANE_ACTIONS.includes(action)) return false
+        const bookId = typeof payload.bookId === 'string' ? payload.bookId : ''
+        const code = typeof payload.code === 'string' ? payload.code : ''
+        const key = layoutKey(bookId, code)
+        const current = readerNow.current
+        if (key === '' || current === null || current === undefined) return true
+        const warn = detail => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:act] ${action}: ${detail}`)
+          }
+        }
+        if (current.bookId !== bookId || current.code !== code) {
+          warn(`ignored, this column shows ${current.bookId}/${current.code}`)
+          return true
+        }
+        const address = typeof payload.address === 'string' ? payload.address : ''
+        // The live record, not the render's copy: a click may arrive between a
+        // layout change and the repaint that would have shown it.
+        const live = chapterLayout(getWorkspace(), key)
+        /**
+         * The pane whose strip holds one tab kind, or -1.
+         *
+         * The counterpart is chosen by the record, not by the focused pane: a
+         * click inside a sandboxed iframe never bubbles to the pane's own pointer
+         * handler, so the focus is still where the user last clicked and says
+         * nothing about the page that asked.
+         * @param {string} kind - `notebook` or `html`.
+         * @returns {number} the pane index, or -1.
+         */
+        const paneHolding = kind => {
+          const panes = Array.isArray(live.panes) ? live.panes : []
+          for (let index = 0; index < panes.length; index += 1) {
+            const slot = panes[index]
+            if (slot === null || slot === undefined || typeof slot !== 'object') continue
+            const tabs = Array.isArray(slot.tabs) ? slot.tabs : []
+            if (tabs.some(tab => tab !== null && typeof tab === 'object' && tab.kind === kind)) return index
+          }
+          return -1
+        }
+        const opposite = pane => (pane === 1 ? 0 : 1)
+        const focusedPane = live.focus === 1 ? 1 : 0
+        if (action === 'hide-block' || action === 'restore-block') {
+          const block = typeof payload.block === 'string' ? payload.block : ''
+          if (block === '') {
+            warn('no block id')
+            return true
+          }
+          void request('POST', 'notebook', {
+            action: action === 'hide-block' ? 'hide' : 'restore',
+            book: bookId,
+            code,
+            address,
+            blockId: block,
+          }).then(() => {
+            // The notebook changed: drop the cached projection and let the stage
+            // read the official page again through its own fetch entry.
+            forgetNoteHtml(bookId, code)
+            setNotePageRevision(value => value + 1)
+          }).catch(reason => {
+            const text = errorText(reason)
+            if (typeof showNotice === 'function') showNotice(text)
+            warn(text)
+          })
+          return true
+        }
+        if (action === 'open-note') {
+          // The notes page is one per chapter: light the copy that is already
+          // open, and only a chapter without one opens it in the other half.
+          const openAt = paneHolding('notebook')
+          const pane = openAt >= 0 ? openAt : opposite(focusedPane)
+          for (const step of notebookOpenActions(live, key, pane)) dispatchWorkspace(step)
+          requestFrameFocus('note', bookId, code, address)
+          return true
+        }
+        // `open-exercise`: the act names the product by its bare stem, and the
+        // chapter's folded product list is what says which file its page is.
+        const entry = artifacts === null || artifacts === undefined ? undefined : artifacts[key]
+        const tab = exerciseTabOf(chatProducts(entry), payload.link)
+        if (tab === null) {
+          // A chapter whose products were never listed asks the Host once; the
+          // next click finds the page.
+          if (typeof loadArtifacts === 'function') loadArtifacts(bookId, code)
+          warn(`no produced page for ${String(payload.link)}`)
+          return true
+        }
+        // The exercise page goes to the half the notes page does not use, so
+        // opening (or re-lighting) it never takes the notes off screen.
+        const notesAt = paneHolding('notebook')
+        const target = notesAt >= 0 ? opposite(notesAt) : opposite(focusedPane)
+        for (const step of placeTabActions(live, key, tab, target)) dispatchWorkspace(step)
+        requestFrameFocus('html', bookId, code, address)
+        return true
+      }, [artifacts, loadArtifacts, showNotice])
+
       // The single column has no SplitPane to forward a page's act, so the
-      // page hears its registered note frame itself. Only a `note` frame is
-      // taken here: an `html` frame belongs to a split pane, which tags the act
-      // with that pane's chapter and calls `dispatchHtmlAction` directly.
+      // page hears its registered note frame itself. A chat act from a `note`
+      // frame is taken here; an `html` frame belongs to a split pane, which tags
+      // the act with that pane's chapter and calls `dispatchHtmlAction` directly.
       // `readActMessage` without a window validates the source against the
       // bridge registry, so a message from an unregistered frame is ignored.
+      // N2b/N3 (2026-12-13): the pane's own four actions are routed here for
+      // both frame kinds — they are not chat turns, whatever page sent them.
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
         const onMessage = event => {
           const act = readActMessage(event)
           if (act === null) return
           const frame = bridgeFrameOfSource(event.source)
-          if (frame === null || frame.kind !== 'note') return
-          dispatchHtmlAction({ ...act, kind: frame.kind, bookId: frame.bookId, code: frame.code })
+          if (frame === null) return
+          const payload = { ...act, kind: frame.kind, bookId: frame.bookId, code: frame.code }
+          if (dispatchPaneAct(payload)) return
+          if (frame.kind !== 'note') return
+          dispatchHtmlAction(payload)
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [dispatchHtmlAction])
+      }, [dispatchHtmlAction, dispatchPaneAct])
 
       /**
        * The `视图` pick. The split picture's halves are placement targets: the
@@ -451,7 +599,9 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
       // One instance per chapter: switching chapters starts on 全程 again.
       const notebook = notebookActive
         ? h(NoteViewStage, {
-          key: `notebook|${bookId}|${code}`,
+          // The revision is part of the identity on purpose: a hide/restore
+          // write remounts the stage, which is its own way to read the page again.
+          key: `notebook|${bookId}|${code}|${notePageRevision}`,
           bookId,
           code,
           fill: false,
@@ -488,6 +638,9 @@ import { h, useCallback, useEffect, useRef } from '../../shared/react.js'
           code,
           title: reader.title,
           bookTitle: reader.bookTitle,
+          // N2b/N3: the same note-page revision the single column's stage key
+          // carries, so a hide/restore made in a pane's notes page re-reads there.
+          noteRevision: notePageRevision,
           // P3 W1: the 100% reader is still one chapter; the split's `＋` menu
           // offers the book's other chapters, so its list travels as a prop.
           chapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],

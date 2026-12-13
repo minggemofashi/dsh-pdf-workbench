@@ -26,7 +26,7 @@ import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
 import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
-import { counterpartHtmlTab, isBridgeAddress, readActMessage, readOpenAddress, registerAddressFrame, requestFrameFocus } from './address-bridge.js'
+import { counterpartHtmlTab, isBridgeAddress, isBridgePaneAct, readActMessage, readOpenAddress, registerAddressFrame, requestFrameFocus } from './address-bridge.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
@@ -635,6 +635,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   bookChapters?: Array<object>, onOpenAddress?: Function, onHtmlAction?: Function,
      *   pageJump?: { index: number, page: number, nonce: number, tabId: string } | null,
      *   onPageJumpConsumed?: Function,
+     *   noteRevision?: number,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
      */
@@ -666,6 +667,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // exercise page's clicks can only light a tab that exists, so this is the
       // gate for reading that page before a click asks for it.
       const notebookOpen = chapterHasNotebook(props.chapter)
+      // N2b/N3: the page's note-page revision. It rides the notebook stage's key
+      // so a hide/restore write (made by the page layer) makes this pane re-read.
+      const noteRevision = typeof props.noteRevision === 'number' ? props.noteRevision : 0
       // P3 W2: a `reader` tab may belong to another chapter of the book. Its
       // document is the viewing chapter; everything the workspace names for
       // this pane (page memory, bilingual pair) stays with this chapter.
@@ -737,6 +741,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           // leaves the open-address path below untouched.
           const act = win === null ? null : readActMessage(event, win)
           if (act !== null) {
+            // N2b/N3 (2026-12-13): 隐藏/恢复 one note block and opening the
+            // counterpart document are the page layer's own moves — it hears
+            // every registered frame, this pane included. They are never a chat
+            // turn, so they stop here instead of entering the queue.
+            if (isBridgePaneAct(act.action)) return
             if (typeof props.onHtmlAction === 'function') {
               props.onHtmlAction({ ...act, kind: 'html', bookId: props.bookId, code: props.code })
             }
@@ -912,7 +921,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // exercise page in the other half.
                   : tab.kind === 'notebook'
                     ? h(NoteViewStage, {
-                      key: `${props.index}|${layoutTabId(tab)}|${props.bookId}|${props.code}`,
+                      key: `${props.index}|${layoutTabId(tab)}|${props.bookId}|${props.code}|${noteRevision}`,
                       bookId: props.bookId,
                       code: props.code,
                       fill: true,
@@ -980,6 +989,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      *   bookChapters?: Array<object>, onNotice?: Function, onHtmlAction?: Function,
+     *   noteRevision?: number,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -1524,6 +1534,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             code: props.code,
             title: props.title,
             bookTitle: props.bookTitle,
+            // N2b/N3: the page's note-page revision, part of the notebook stage key.
+            noteRevision: props.noteRevision,
             products,
             chatProducts: chatProductList,
             chapters: otherChapters,
@@ -1580,6 +1592,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             code: props.code,
             title: props.title,
             bookTitle: props.bookTitle,
+            // N2b/N3: the page's note-page revision, part of the notebook stage key.
+            noteRevision: props.noteRevision,
             products,
             chatProducts: chatProductList,
             chapters: otherChapters,

@@ -192,7 +192,8 @@ const queueEffect = paneText.slice(
   paneText.indexOf('const spendAct = act => {'),
 )
 ok('the pane reads the queue itself, so a pane opened after the click still sends',
-  queueEffect.indexOf('beginExerciseTurn(text, { address, act: armedAct.current, slot: htmlActSlotOf(act.action, address) })') > 0
+  queueEffect.indexOf('beginExerciseTurn(text, {') > 0
+  && /beginExerciseTurn\(text, \{[\s\S]{0,240}act: armedAct\.current,[\s\S]{0,120}slot: htmlActSlotOf\(act\.action, address\),/u.test(queueEffect)
   && queueEffect.indexOf('peekChatAct(') < queueEffect.indexOf('beginExerciseTurn('))
 ok('an act that arrives while the pane waits is armed once, not every render',
   /if \(armedAct\.current !== null && armedAct\.current\.id === act\.id\) return/u.test(queueEffect)

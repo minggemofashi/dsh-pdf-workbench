@@ -481,6 +481,84 @@ import { request, requestRaw } from '../../shared/api.js'
       return isRecord(record.card) && record.notebookHasAddress === true ? 'load' : 'generate'
     }
 
+    /* -------------------------------- the exercise page entry (N2b/N3) -- */
+    // The compact 「加载习题」 entry under an exercise-page answer: one click writes
+    // one `exercise` block at the answered address, naming the produced page the
+    // turn came from. That block is what the note page links its card with, so it
+    // must carry exactly the stem the page sent — never a guessed file name.
+
+    /**
+     * The notebook block one 「加载习题」 click writes.
+     *
+     * The answered address is the card the block belongs to, and `link` is the
+     * produced page's bare stem: the note page turns it back into `<stem>.html`.
+     * `text` stays empty because the page owns the problem text; `title` only
+     * names the address, so the note reads without asking the Host.
+     * @param {unknown} address - the answered P4 address.
+     * @param {unknown} link - the product stem the act carried.
+     * @returns {{ type: string, title: string, text: string, link: string } | null} the block, or null without both halves.
+     */
+    function exerciseBlockOf(address, link) {
+      const target = textOf(address)
+      const stem = textOf(link)
+      if (target === '' || stem === '') return null
+      return { type: 'exercise', title: `习题 ${target}`, text: '', link: stem }
+    }
+
+    /**
+     * Whether the notebook already carries this page's exercise block at one
+     * address. This is the client's own de-duplication: one address links one
+     * page once, so the button greys out instead of writing the block twice.
+     * @param {unknown} notebook - the chapter's notebook.
+     * @param {unknown} address - the answered P4 address.
+     * @param {unknown} link - the product stem.
+     * @returns {boolean} true when a matching block is already stored.
+     */
+    function notebookHasExerciseLink(notebook, address, link) {
+      const target = textOf(address)
+      const stem = textOf(link)
+      if (target === '' || stem === '') return false
+      for (const card of cardsOf(notebook)) {
+        if (!isRecord(card) || textOf(card.address) !== target) continue
+        const blocks = Array.isArray(card.blocks) ? card.blocks : []
+        return blocks.some(block => isRecord(block)
+          && textOf(block.type) === 'exercise' && textOf(block.link) === stem)
+      }
+      return false
+    }
+
+    /**
+     * The visible label, disabled flag and hover reason of the 「加载习题」 row.
+     *
+     * Hidden without an address or a stem: a row that names no page would write a
+     * block nobody can follow. A stored block with the same stem greys the row
+     * out (one address links one page once), and a failure keeps the same button
+     * in its retry state, exactly like the card row above it.
+     * @param {{ address?: unknown, link?: unknown, phase?: unknown, hasBlock?: unknown, error?: unknown }} input - one answered turn's state.
+     * @returns {{ state: string, label: string, disabled: boolean, title: string } | null} the button, or null when hidden.
+     */
+    function exerciseCardButton(input) {
+      const record = isRecord(input) ? input : {}
+      if (textOf(record.address) === '' || textOf(record.link) === '') return null
+      const phase = textOf(record.phase)
+      const problem = textOf(record.error)
+      if (phase === 'error') {
+        return {
+          state: 'error',
+          label: '重试',
+          disabled: false,
+          title: problem === '' ? '加载失败，点击重试' : problem,
+        }
+      }
+      if (phase === 'working') {
+        return { state: 'working', label: '加载中…', disabled: true, title: '正在把这套习题写进本章笔记' }
+      }
+      if (record.hasBlock === true) {
+        return { state: 'loaded', label: '已加载', disabled: true, title: '本章笔记已经有了这套习题' }
+      }
+      return { state: 'idle', label: '加载习题', disabled: false, title: '把这套习题的页配到本章笔记' }
+    }
+
     /**
      * The body of one `POST /pdfdesk/answer-card` call.
      * @param {{ book?: unknown, code?: unknown, address?: unknown, text?: unknown }} input - the answer and its address.
@@ -752,6 +830,8 @@ export {
   cardTokenEstimate,
   cardWriteBlockOf,
   extractCard,
+  exerciseBlockOf,
+  exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
   incomeLabelKey,
@@ -760,6 +840,7 @@ export {
   markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookQuery,
+  notebookHasExerciseLink,
   readAnswerCardMemory,
   rememberAnswerCard,
   qaCardOf,

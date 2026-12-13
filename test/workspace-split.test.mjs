@@ -645,6 +645,64 @@ ok('the note click opens the counterpart html tab and focuses its pane',
 ok('no counterpart means no layout change at all',
   counterpartHtmlTab(splitRecord([{ kind: 'notebook' }], [{ kind: 'reader' }], 1), 0) === null, true)
 
+/* ------------------------------------ N2b/N3: the four pane actions (12-13) -- */
+// 隐藏/恢复 a note block and opening the counterpart document are the page
+// layer's own moves: they never become a chat turn, and the note page is re-read
+// through the stage's own fetch entry. The pure gate is `test/act-bridge.test.mjs`.
+const paneActAt = paneText.indexOf('const dispatchPaneAct = useCallback(')
+const paneActEnd = paneText.indexOf('}, [artifacts, loadArtifacts, showNotice])', paneActAt)
+const paneActBody = paneActAt < 0 || paneActEnd < 0 ? '' : paneText.slice(paneActAt, paneActEnd)
+const paneListenerAt = paneText.indexOf('const onMessage = event => {')
+const paneListenerEnd = paneText.indexOf('window.addEventListener(\'message\', onMessage)', paneListenerAt)
+const paneListenerBody = paneListenerAt < 0 || paneListenerEnd < 0 ? '' : paneText.slice(paneListenerAt, paneListenerEnd)
+ok('the page layer takes the four pane actions out of the chat path first',
+  /BRIDGE_ACT_PANE_ACTIONS\.includes\(action\)/u.test(paneActBody)
+  && paneListenerBody.indexOf('if (dispatchPaneAct(payload)) return') > 0
+  && paneListenerBody.indexOf('dispatchPaneAct(payload)') < paneListenerBody.indexOf('dispatchHtmlAction(payload)'),
+  paneListenerBody.slice(0, 400))
+ok('the pane actions are never queued as a chat turn',
+  !/queueChatAct|dispatchHtmlAction/u.test(paneActBody), paneActBody.slice(0, 400))
+ok('hide/restore write the notebook through its one route, naming the block',
+  /request\('POST', 'notebook', \{[\s\S]{0,220}blockId: block,/u.test(paneActBody)
+  && /action: action === 'hide-block' \? 'hide' : 'restore',/u.test(paneActBody), paneActBody.slice(0, 800))
+ok('a successful write re-reads the note page through the existing entries',
+  /forgetNoteHtml\(bookId, code\)/u.test(paneActBody)
+  && /setNotePageRevision\(value => value \+ 1\)/u.test(paneActBody), paneActBody.slice(0, 800))
+ok('a failed write is a line plus a log, never a dead click',
+  /showNotice\(text\)/u.test(paneActBody) && /console\.warn\(`\[pdfdesk:act\]/u.test(paneActBody))
+ok('the note stage remounts on the revision in both surfaces',
+  /key: `notebook\|\$\{bookId\}\|\$\{code\}\|\$\{notePageRevision\}`/u.test(paneText)
+  && /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}\|\$\{props\.bookId\}\|\$\{props\.code\}\|\$\{noteRevision\}`/u.test(splitText)
+  && /noteRevision: props\.noteRevision,/u.test(splitText)
+  && /noteRevision: notePageRevision,/u.test(paneText), true)
+ok('open-note lights the notebook where it already is, else in the other half',
+  /const openAt = paneHolding\('notebook'\)/u.test(paneActBody)
+  && /notebookOpenActions\(live, key, pane\)/u.test(paneActBody)
+  && /requestFrameFocus\('note', bookId, code, address\)/u.test(paneActBody))
+ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
+  /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
+  && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)
+  && /placeTabActions\(live, key, tab, target\)/u.test(paneActBody)
+  && /requestFrameFocus\('html', bookId, code, address\)/u.test(paneActBody))
+ok('the counterpart half is read off the record, not off the focused pane',
+  /const paneHolding = kind =>/u.test(paneActBody)
+  && /never bubbles to the pane's own pointer/u.test(paneText))
+ok('a cold product listing is asked for once instead of guessing a page',
+  paneActBody.indexOf('loadArtifacts(bookId, code)') > 0 && /warn\(`no produced page/u.test(paneActBody))
+ok('the 100% column warms the chapter product list while the notes are on screen',
+  (() => {
+    const warmAt = paneText.indexOf("// N2b/N3: the note page's linked exercise cards name their product")
+    const warmBody = warmAt < 0 ? '' : paneText.slice(warmAt, warmAt + 1200)
+    return /lit\.kind !== 'notebook'/u.test(warmBody) && /loadArtifacts\(bookId, code\)/u.test(warmBody)
+  })(), true)
+ok('an act from another chapter is logged and dropped',
+  /current\.bookId !== bookId \|\| current\.code !== code/u.test(paneActBody)
+  && /ignored, this column shows/u.test(paneActBody))
+ok('the split pane stops a pane act before the chat path',
+  /if \(isBridgePaneAct\(act\.action\)\) return/u.test(splitText)
+  && splitText.indexOf('isBridgePaneAct(act.action)') < splitText.indexOf('props.onHtmlAction({ ...act'),
+  splitText.slice(splitText.indexOf('isBridgePaneAct'), splitText.indexOf('isBridgePaneAct') + 240))
+
 /* ------------------------------------------------ single-strip filtering -- */
 const showable = tab => tab.kind !== 'blank'
 ok('the single strip skips a hidden active tab',

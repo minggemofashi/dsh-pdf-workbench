@@ -95,8 +95,10 @@ function card(address, kind, blocks, extra = {}) {
 }
 
 /** One block, with an id like N0 stores. */
+let blockSeq = 0
 function block(type, body) {
-  return { id: `blk-${type}-${body.text ?? ''}`, type, ...body }
+  blockSeq += 1
+  return { id: `blk-${blockSeq}`, type, ...body }
 }
 
 function makeNotebook() {
@@ -528,9 +530,13 @@ same('descriptors follow the render order',
   documentFull.callouts.slice(0, 3).map(item => item.address), ['s-1', 'thm-ex-1.1', 'fig-p2-1'])
 
 const theoremCallout = documentFull.callouts.findIndex(item => item.address === 'thm-thm-2.1')
+const theoremBlocks = NOTEBOOK.cards.find(item => item.address === 'thm-thm-2.1').blocks
 same('a multi-block card anchors only its first callout',
   documentFull.callouts.slice(theoremCallout, theoremCallout + 2),
-  [{ address: 'thm-thm-2.1', anchorId: true }, { address: 'thm-thm-2.1', anchorId: false }])
+  [
+    { address: 'thm-thm-2.1', anchorId: true, block: theoremBlocks[0].id, hidden: false, link: '' },
+    { address: 'thm-thm-2.1', anchorId: false, block: theoremBlocks[1].id, hidden: false, link: '' },
+  ])
 
 // One theorem in one section: the entry renders its skeleton row, the empty
 // block renders nothing, and the section's own address has no card, so it is
@@ -551,16 +557,22 @@ const skippedBlock = {
 const skipped = projectNoteDocument(skippedBlock, SINGLE_SOURCE, { view: 'full' })
 same('a block with nothing to show contributes no descriptor',
   skipped.callouts,
-  [{ address: 'thm-thm-1.1', anchorId: true }, { address: 's-1', anchorId: true }])
+  [
+    { address: 'thm-thm-1.1', anchorId: true, block: skippedBlock.cards[0].blocks[1].id, hidden: false, link: '' },
+    { address: 's-1', anchorId: true, block: '', hidden: false, link: '' },
+  ])
 same('that block is absent from the Markdown too',
   skipped.markdown.split('> [!').length - 1, 2)
 ok('the skeleton row still owns the entry anchor', skipped.markdown.includes('只此一块'))
 
+const noAddressBlock = block('guide-gap', { text: '无地址' })
+const badAddressBlock = block('guide-gap', { text: '坏地址' })
+const goodAddressBlock = block('guide-gap', { text: '好地址' })
 const badAddresses = projectNoteDocument({
   cards: [
-    card('', 'guide', [block('guide-gap', { text: '无地址' })]),
-    card('bad address!', 'guide', [block('guide-gap', { text: '坏地址' })]),
-    card('s-1', 'guide', [block('guide-gap', { text: '好地址' })]),
+    card('', 'guide', [noAddressBlock]),
+    card('bad address!', 'guide', [badAddressBlock]),
+    card('s-1', 'guide', [goodAddressBlock]),
   ],
 }, SOURCE, { view: 'full' })
 // §1 renders its own card, then anchors the two addresses of the section that
@@ -568,18 +580,19 @@ const badAddresses = projectNoteDocument({
 same('no-address and bad-address callouts keep their slot without an anchor',
   badAddresses.callouts,
   [
-    { address: 's-1', anchorId: true },
-    { address: 'thm-ex-1.1', anchorId: true },
-    { address: 'fig-p2-1', anchorId: true },
-    { address: '', anchorId: false },
-    { address: '', anchorId: false },
+    { address: 's-1', anchorId: true, block: goodAddressBlock.id, hidden: false, link: '' },
+    { address: 'thm-ex-1.1', anchorId: true, block: '', hidden: false, link: '' },
+    { address: 'fig-p2-1', anchorId: true, block: '', hidden: false, link: '' },
+    { address: '', anchorId: false, block: noAddressBlock.id, hidden: false, link: '' },
+    { address: '', anchorId: false, block: badAddressBlock.id, hidden: false, link: '' },
   ])
 
+const unknownBlock = block('guide-gap', { text: '源里没有的卡' })
 const unknownSource = projectNoteDocument({
-  cards: [card('thm-thm-9.9', 'theorem', [block('guide-gap', { text: '源里没有的卡' })], { page: 9 })],
+  cards: [card('thm-thm-9.9', 'theorem', [unknownBlock], { page: 9 })],
 }, SOURCE, { view: 'full' })
 same('a card absent from the source keeps its slot but gets no anchor address',
-  unknownSource.callouts, [{ address: '', anchorId: false }])
+  unknownSource.callouts, [{ address: '', anchorId: false, block: unknownBlock.id, hidden: false, link: '' }])
 ok('that card still renders under 未归类 with its address as the label',
   unknownSource.markdown.includes('## 未归类')
   && unknownSource.markdown.includes('> [!问题] thm-thm-9.9 · 第 9 页'))
@@ -776,6 +789,116 @@ same('a fully pruned polished notebook has no TOC',
   ])
   same('a chapter with no language evidence keeps the Chinese labels',
     noteDocumentLang({ sections: [{ title: '§1' }], theorems: [] }) === '' ? 'unchanged' : 'changed', 'unchanged')
+}
+
+/* ------------------------------------------- block pruning and link cards -- */
+{
+  // N2b: `hiddenBlockIds` is the block axis of pruning, and the two views read
+  // it differently. `full` keeps a hidden block and marks it; `polished` skips
+  // it, keeps a 条目 whose 导读 content was all hidden (the row is the anchor,
+  // and the excerpt is book text), and drops a 条目 whose note content was all
+  // hidden 答疑/习题.
+  const PRUNE_SOURCE = {
+    format: 1,
+    sections: [{ id: 's-1', number: '1', title: '一节', page: 1, order: 0 }],
+    theorems: [
+      {
+        id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '带导读',
+        page: 1, statement: '若 A 则 B。', proofId: '',
+      },
+      { id: 'thm-thm-1.2', kind: 'thm', number: '1.2', title: '只有答疑', page: 2, statement: '', proofId: '' },
+      { id: 'thm-exr-1.3', kind: 'exr', number: '1.3', title: '练习一', page: 3, statement: '', proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const guideBlock = block('guide-card', { fields: { condition: '导读条件' } })
+  const qaBlock = block('qa', { fields: { answer: '答疑一句话' } })
+  const exerciseLink = block('exercise', { title: '习题 1.3 的超链', text: '习题正文', link: '习题 1.3 · 解答' })
+  const exercisePlain = block('exercise', { text: '普通习题正文' })
+  const at = 1_768_000_000_500
+  const pruneNotebook = {
+    format: 1,
+    cards: [
+      card('thm-thm-1.1', 'theorem', [guideBlock]),
+      card('thm-thm-1.2', 'theorem', [qaBlock]),
+      card('thm-exr-1.3', 'exercise', [exerciseLink, exercisePlain]),
+    ],
+    prune: [
+      { cardId: 'card-thm-thm-1.1', blockId: guideBlock.id, at, action: 'hide' },
+      { cardId: 'card-thm-thm-1.2', blockId: qaBlock.id, at, action: 'hide' },
+    ],
+  }
+  const pruneFull = projectNoteDocument(pruneNotebook, PRUNE_SOURCE, 'full')
+  const prunePolished = projectNoteDocument(pruneNotebook, PRUNE_SOURCE, 'polished')
+
+  // Full: every block is still rendered, dimmed by the page, and its descriptor
+  // names the block so the card can draw 恢复 instead of 隐.
+  const hiddenGuide = pruneFull.callouts.find(item => item.block === guideBlock.id)
+  ok('full keeps a hidden block and reports it hidden',
+    pruneFull.markdown.includes('导读条件') && hiddenGuide !== undefined && hiddenGuide.hidden === true,
+    hiddenGuide)
+  ok('full reports the visible blocks of the same address as visible',
+    pruneFull.callouts.filter(item => item.address === 'thm-exr-1.3')
+      .every(item => item.hidden === false))
+  same('the skeleton row names the one guide block it renders', [
+    hiddenGuide.address, hiddenGuide.anchorId,
+  ], ['thm-thm-1.1', true])
+
+  // Polished, case 1: all 导读 hidden → the row stays, its body does not.
+  ok('polished keeps the skeleton row of an address whose 导读 block was hidden',
+    prunePolished.markdown.includes('> [!定理] 定理 1.1 带导读 · 第 1 页'),
+    prunePolished.markdown)
+  ok('that retained row shows the statement excerpt and not the hidden body',
+    prunePolished.markdown.includes('若 A 则 B。') && !prunePolished.markdown.includes('导读条件'))
+  ok('the retained row keeps its anchor and its index entry',
+    prunePolished.callouts.some(item => item.address === 'thm-thm-1.1' && item.anchorId === true)
+    && prunePolished.toc.some(entry => entry.anchor === 'addr-thm-thm-1.1'))
+
+  // Polished, case 2: all 答疑/习题 hidden and nothing else → the entry goes.
+  ok('polished drops an address whose only block was a hidden Q&A card',
+    !prunePolished.markdown.includes('> [!定理] 定理 1.2 只有答疑')
+    && !prunePolished.markdown.includes('答疑一句话'),
+    prunePolished.markdown)
+  ok('the dropped address keeps no descriptor and no index entry',
+    prunePolished.callouts.filter(item => item.address === 'thm-thm-1.2').every(item => item.block === '')
+    && !prunePolished.toc.some(entry => entry.anchor === 'addr-thm-thm-1.2'))
+  ok('the dropped address still owns its invisible anchor',
+    prunePolished.markdown.includes('> [!锚] 定理 1.2 只有答疑 · 第 2 页'), prunePolished.markdown)
+  ok('a visible address is unaffected by its neighbour being dropped',
+    prunePolished.markdown.includes('> [!解] 习题 1.3'))
+
+  // Polished, case 3: a visible block is untouched, hidden ones are absent.
+  ok('a plain exercise block keeps its old card and no link',
+    prunePolished.markdown.includes('> [!解] 习题 1.3 练习一 · 第 3 页\n> 普通习题正文'), prunePolished.markdown)
+  ok('the polished projection never marks a block hidden',
+    prunePolished.callouts.every(item => item.hidden === false)
+    && !prunePolished.markdown.includes('已剪枝'))
+
+  // A linked exercise block names itself and carries the stem the page opens.
+  ok('a linked exercise block prints its own title instead of the entry label',
+    prunePolished.markdown.includes('> [!解] 习题 1.3 的超链\n> 习题正文'), prunePolished.markdown)
+  const linkCard = prunePolished.callouts.find(item => item.link !== '')
+  same('its descriptor carries the artifact stem and its block',
+    [linkCard?.address, linkCard?.block, linkCard?.link], ['thm-exr-1.3', exerciseLink.id, '习题 1.3 · 解答'])
+  ok('an exercise block without a link keeps the entry headline and no stem',
+    pruneFull.callouts.some(item => item.block === exercisePlain.id && item.link === ''))
+  ok('an unusable stem renders as a plain exercise block',
+    projectNoteDocument({
+      format: 1,
+      cards: [card('thm-exr-1.3', 'exercise', [
+        block('exercise', { text: '坏链正文', link: '../../逃逸' }),
+      ])],
+    }, PRUNE_SOURCE, 'polished').callouts[0].link === '')
+  ok('a block whose stored id is not page-shaped reports no block',
+    projectNoteDocument({
+      format: 1,
+      cards: [card('thm-exr-1.3', 'exercise', [{ id: 'blk-中文', type: 'exercise', text: '中文 id' }])],
+    }, PRUNE_SOURCE, 'polished').callouts[0].block === '')
+  ok('block pruning never leaks a clock or a file into the page',
+    !pruneFull.markdown.includes(String(at)) && !pruneFull.markdown.includes('prune')
+    && pruneFull.markdown === projectNoteDocument(pruneNotebook, PRUNE_SOURCE, 'full').markdown)
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`)

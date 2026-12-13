@@ -44,6 +44,8 @@ import {
   cardTokenEstimate,
   cardWriteBlockOf,
   extractCard,
+  exerciseBlockOf,
+  exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
   incomeLabelKey,
@@ -52,6 +54,7 @@ import {
   markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookQuery,
+  notebookHasExerciseLink,
   qaCardOf,
   readAbsorbTask,
   readAnswerCardMemory,
@@ -60,7 +63,7 @@ import {
   stripCardFence,
   turnAddressKey,
 } from '../src/client/features/chat/card.js'
-import { ChatAnswerCard, ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
+import { ChatAnswerCard, ChatAnswerExercise, ChatBubble, ChatIncome } from '../src/client/features/chat/pane.js'
 import { en, zh } from '../src/client/shared/locale.js'
 
 let checks = 0
@@ -305,6 +308,52 @@ ok('the error button offers 重试 and carries the Host message',
   && errorButton.title === '模型调用失败', errorButton)
 ok('a hidden answer has no button', answerCardButton({ address: '' }) === null)
 
+/* -------------------------------------------------- exercise page row -- */
+const EXERCISE_NOTEBOOK = {
+  ...NOTEBOOK,
+  cards: [
+    { id: 'card-s-1.1', address: 's-1.1', kind: 'guide', blocks: [] },
+    { id: 'card-thm-exr-3', address: 'thm-exr-3', kind: 'exercise', blocks: [
+      { id: 'blk-1', type: 'exercise', title: '习题 thm-exr-3', text: '', link: 'ex-1' },
+    ] },
+  ],
+}
+const exerciseBlock = exerciseBlockOf('thm-exr-3', 'ex-1')
+ok('the exercise block names the answered address and the page',
+  JSON.stringify(exerciseBlock) === JSON.stringify({
+    type: 'exercise', title: '习题 thm-exr-3', text: '', link: 'ex-1',
+  }), exerciseBlock)
+ok('a block needs both the address and the page',
+  exerciseBlockOf('', 'ex-1') === null && exerciseBlockOf('thm-exr-3', '') === null
+  && exerciseBlockOf(null, null) === null)
+ok('the row is de-duplicated by address and link',
+  notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-3', 'ex-1') === true
+  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-3', 'ex-2') === false
+  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-4', 'ex-1') === false
+  && notebookHasExerciseLink(NOTEBOOK, 'thm-exr-3', 'ex-1') === false)
+ok('an exercise block of another type or without a link never matches',
+  notebookHasExerciseLink({ cards: [{ address: 'thm-exr-3', blocks: [{ type: 'qa' }, { type: 'exercise' }] }] }, 'thm-exr-3', 'ex-1') === false
+  && notebookHasExerciseLink(null, 'thm-exr-3', 'ex-1') === false
+  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, '', 'ex-1') === false
+  && notebookHasExerciseLink(EXERCISE_NOTEBOOK, 'thm-exr-3', '') === false, true)
+const exerciseIdle = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1' })
+ok('the exercise button asks to 加载习题 and is enabled',
+  exerciseIdle.state === 'idle' && exerciseIdle.label === '加载习题' && exerciseIdle.disabled === false, exerciseIdle)
+const exerciseLoadedButton = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1', hasBlock: true })
+ok('a linked page greys the row out with 已加载',
+  exerciseLoadedButton.state === 'loaded' && exerciseLoadedButton.label === '已加载'
+  && exerciseLoadedButton.disabled === true, exerciseLoadedButton)
+const exerciseWorking = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1', phase: 'working' })
+ok('a write in flight says 加载中… and cannot re-click',
+  exerciseWorking.state === 'working' && exerciseWorking.disabled === true, exerciseWorking)
+const exerciseError = exerciseCardButton({ address: 'thm-exr-3', link: 'ex-1', phase: 'error', error: '这张卡还没有收入笔记' })
+ok('a failed write offers 重试 with the Host message',
+  exerciseError.state === 'error' && exerciseError.label === '重试'
+  && exerciseError.disabled === false && exerciseError.title === '这张卡还没有收入笔记', exerciseError)
+ok('without an address or a page the row is hidden',
+  exerciseCardButton({ link: 'ex-1' }) === null && exerciseCardButton({ address: 'thm-exr-3' }) === null
+  && exerciseCardButton(null) === null)
+
 /* ------------------------------------------------------- turn address -- */
 ok('the fence address wins over the turn address',
   cardAddressOf({ qaAddress: 's-1.1', turnAddress: 's-2.2' }) === 's-1.1',
@@ -546,7 +595,7 @@ ok('the KaTeX probe ignores the card fence', /stripCardFence\(message\.text\)\.i
 ok('the answer list parses every settled answer card once',
   /const answerCards = useMemo\(\(\) => \{[\s\S]{0,700}extractCard\(message\.text\)/u.test(paneText))
 ok('the income row is mounted under the assistant bubble',
-  /h\(ChatBubble,[\s\S]{0,400}card === null \|\| notebook === null[\s\S]{0,120}h\(ChatIncome,/u.test(paneText))
+  /h\(ChatBubble,[\s\S]{0,1800}card === null \|\| notebook === null[\s\S]{0,120}h\(ChatIncome,/u.test(paneText))
 ok('the row receives the chapter, the card and the notebook',
   /h\(ChatIncome, \{[\s\S]{0,200}bookId: chatChapter\.bookId,[\s\S]{0,60}code: chatChapter\.code,[\s\S]{0,60}card,[\s\S]{0,60}notebook,/u.test(paneText))
 ok('the notebook is probed on chapter change and refresh',
@@ -594,6 +643,24 @@ ok('the answered turn is remembered by chapter, slot and message',
   /turnAddressKey\(chatKey, chatSlotOf\('exercise'\), lastAnswerKey\)/u.test(paneText))
 ok('the turn address is client memory only',
   !/localStorage[\s\S]{0,80}turnAddress/iu.test(paneText) && /const \[turnAddresses, setTurnAddresses\] = useState/u.test(paneText))
+ok('the answered turn keeps the page its act named, next to the address',
+  /const turn = turnAddresses\.get\(turnAddressKey\(chatKey, activeSlot, message\.key\)\) \?\? null/u.test(paneText)
+  && /const turnAddress = turn === null \? '' : turn\.address/u.test(paneText)
+  && /const turnLink = turn === null \? '' : turn\.link/u.test(paneText)
+  && /next\.set\(turnKey, \{\s*\n\s*address: target\.address,/u.test(paneText), true)
+ok('the exercise row rides the same answer and only when a page was named',
+  /const exerciseRow = turnLink === ''[\s\S]{0,80}\? null[\s\S]{0,400}h\(ChatAnswerExercise, \{/u.test(paneText)
+  && /\n\s+exerciseRow,\s*\n\s+cardRow,/u.test(paneText))
+ok('the exercise row is 习题-slot only: a 答疑 按例子证明 turn never offers it',
+  /const exerciseRow = turnLink === '' \|\| activeSlot !== chatSlotOf\('exercise'\)/u.test(paneText)
+  && paneText.indexOf("activeSlot !== chatSlotOf('exercise')") < paneText.indexOf('h(ChatAnswerExercise, {'),
+  paneText.slice(paneText.indexOf('const exerciseRow ='), paneText.indexOf('const exerciseRow =') + 200))
+ok('the exercise row writes one exercise block through the existing add-block route',
+  /const block = exerciseBlockOf\(address, link\)/u.test(paneText)
+  && /await addNotebookBlock\(bookId, code, address, block\)/u.test(paneText)
+  && /props\.onRefresh\(stored\)/u.test(paneText))
+ok('a failed exercise write only logs and stays retryable',
+  /\[pdfdesk:answer-exercise\][\s\S]{0,200}setPhase\('error'\)/u.test(paneText))
 
 /* ------------------------------------------------------------------ SSR -- */
 let renderToStaticMarkup = null
@@ -749,6 +816,41 @@ if (renderToStaticMarkup !== null) {
     noNoteRow.includes('data-card="no-note"') && noNoteRow.includes('加载卡片')
     && /<button[^>]*disabled=""[^>]*>[\s\S]*加载卡片/u.test(noNoteRow)
     && noNoteRow.includes('本章笔记还没有这个地址'), noNoteRow)
+
+  const exerciseIdleRow = renderToStaticMarkup(createElement(ChatAnswerExercise, {
+    conversationId: 'ssr',
+    messageKey: 'msg:7',
+    address: 'thm-exr-3',
+    link: 'ex-1',
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a turn that named a page offers 加载习题',
+    exerciseIdleRow.includes('data-exercise="idle"') && exerciseIdleRow.includes('加载习题')
+    && !/<button[^>]*disabled=""[^>]*加载习题/u.test(exerciseIdleRow), exerciseIdleRow)
+  const exerciseLinkedRow = renderToStaticMarkup(createElement(ChatAnswerExercise, {
+    conversationId: 'ssr',
+    messageKey: 'msg:8',
+    address: 'thm-exr-3',
+    link: 'ex-1',
+    notebook: EXERCISE_NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('an address that already links the page says 已加载 and is disabled',
+    exerciseLinkedRow.includes('data-exercise="loaded"') && exerciseLinkedRow.includes('已加载')
+    && /<button[^>]*disabled=""[^>]*>[\s\S]*已加载/u.test(exerciseLinkedRow), exerciseLinkedRow)
+  const exerciseNoLinkRow = renderToStaticMarkup(createElement(ChatAnswerExercise, {
+    conversationId: 'ssr',
+    messageKey: 'msg:9',
+    address: 'thm-exr-3',
+    link: '',
+    notebook: NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a turn without a page renders no exercise row', exerciseNoLinkRow === '', exerciseNoLinkRow)
 }
 
 console.log(`\n${checks} checks`)

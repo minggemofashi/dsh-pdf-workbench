@@ -139,6 +139,20 @@ const BRIDGE_ACTION_CHECK = 'check'
 const BRIDGE_ACTION_WALK = 'walk'
 
 /**
+ * The page actions one note block offers (N2b): hide it from the 精品 view, or
+ * bring it back. The block's id rides along in the message, because the action
+ * is about one block of a card, never the card itself.
+ */
+const BRIDGE_ACTION_HIDE_BLOCK = 'hide-block'
+const BRIDGE_ACTION_RESTORE_BLOCK = 'restore-block'
+
+/** The page action a linked exercise card offers: open that exercise product. */
+const BRIDGE_ACTION_OPEN_EXERCISE = 'open-exercise'
+
+/** The page action an addressed exercise section offers: read this address in the notes. */
+const BRIDGE_ACTION_OPEN_NOTE = 'open-note'
+
+/**
  * The address prefix of an exercise section: `thm-exr-3`, `thm-exr-1.1`. It is
  * the only address family that means "this is a problem to solve", so the
  * button's action is read off it rather than off the card kind or the document.
@@ -150,6 +164,24 @@ const BRIDGE_ACT_TEXT_LIMIT = 4000
 
 /** The only addresses the bridge may carry; the P4 rule `isNoteAddress` also uses. */
 const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
+
+/**
+ * The only block ids a page may carry, as a pattern string: the same `blk-…`
+ * shape the notebook route accepts. Written as text because the bridge script
+ * embeds it as its own literal and this module validates with the same source.
+ */
+const BRIDGE_BLOCK_PATTERN = '^blk-[A-Za-z0-9-]{1,40}$'
+
+/**
+ * The only product stems a page may carry: one bare file name, no path
+ * punctuation, at most 160 characters. The doubled backslash keeps a literal
+ * backslash inside the emitted character class.
+ */
+const BRIDGE_LINK_PATTERN = '^[^\\\\/:*?"<>|]{1,160}$'
+
+/** The compiled rules the renderer itself validates a descriptor's `block`/`link` with. */
+const BLOCK_ID = new RegExp(BRIDGE_BLOCK_PATTERN, 'u')
+const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
 
 /**
  * The fixed iframe bridge, shipped only in the note/artifact documents.
@@ -165,12 +197,20 @@ const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
  *     not call `preventDefault` for it.
  *   - A click on a `[data-pdfdesk-action]` button — the two actions a note 条目
  *     carries (按例子的证明 / 生成习题), three break-down modes on an exercise
- *     box — reports `{ type: 'pdfdesk:act', action, address, text }`, where
- *     `text` is the nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the
- *     action buttons' own labels, whitespace-collapsed and cut at 4000
- *     characters. Its default action and further bubbling are cancelled here,
- *     so a button that sits in a clickable card never reaches the `#addr-…`
- *     jump.
+ *     box, a block's 隐藏/恢复 control, an exercise section's 在笔记中查看 and a
+ *     linked exercise card's own body — reports
+ *     `{ type: 'pdfdesk:act', action, address, text }`, where `text` is the
+ *     nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the action buttons'
+ *     own labels, whitespace-collapsed and cut at 4000 characters. Two optional
+ *     fields ride along when the element that was clicked carries them:
+ *     `block` (`data-pdfdesk-block`, the block a hide/restore is about) and
+ *     `link` (`data-pdfdesk-link`, the exercise product a card opens). Its
+ *     default action and further bubbling are cancelled here, so a button that
+ *     sits in a clickable card never reaches the `#addr-…` jump.
+ *   - A click that lands inside ANY `[data-pdfdesk-action]` element is left to
+ *     the action listener alone: a linked exercise card carries the action
+ *     itself, so its title is part of the link and must not also report an
+ *     address.
  *   - `{ type: 'pdfdesk:focus-address', address }` from the parent scrolls to
  *     `id="addr-<address>"` when that anchor is on this page, and is ignored
  *     otherwise.
@@ -186,6 +226,8 @@ const BRIDGE_SCRIPT = `(function () {
   var FOCUS_TYPE = '${BRIDGE_TYPE_FOCUS}';
   var ACT_TYPE = '${BRIDGE_TYPE_ACT}';
   var ACTION = /^[a-z][a-z0-9-]{0,63}$/;
+  var BLOCK = /${BRIDGE_BLOCK_PATTERN}/;
+  var LINK = /${BRIDGE_LINK_PATTERN}/;
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
   var ACT_CLICKABLE = '[data-pdfdesk-action]';
   var BOX = '.pdfdesk-box, .pdfdesk-co';
@@ -196,6 +238,7 @@ const BRIDGE_SCRIPT = `(function () {
   document.addEventListener('click', function (event) {
     var target = event.target;
     if (target === null || typeof target.closest !== 'function') return;
+    if (target.closest(ACT_CLICKABLE) !== null) return;
     if (target.closest(CLICKABLE) === null) return;
     var link = target.closest('a[href^="#addr-"]');
     var card = target.closest('[data-pdfdesk-address]');
@@ -225,7 +268,12 @@ const BRIDGE_SCRIPT = `(function () {
     }
     text = text.replace(/\\s+/g, ' ').trim();
     text = Array.from(text).slice(0, TEXT_LIMIT).join('');
-    window.parent.postMessage({ type: ACT_TYPE, action: action, address: address, text: text }, '*');
+    var message = { type: ACT_TYPE, action: action, address: address, text: text };
+    var block = String(button.getAttribute('data-pdfdesk-block') || '');
+    if (BLOCK.test(block)) message.block = block;
+    var link = String(button.getAttribute('data-pdfdesk-link') || '');
+    if (LINK.test(link)) message.link = link;
+    window.parent.postMessage(message, '*');
   });
   window.addEventListener('message', function (event) {
     var data = event.data;
@@ -859,37 +907,44 @@ function countTopLevelCallouts(tokens) {
  * The note-card deep-link attributes one callout may carry.
  *
  * `callouts` is a per-render list from `note-projection.js`, in callout order:
- * `{ address, anchorId }`. Only a **top-level** callout consumes one. A plain
- * quote has no callout meta and never reaches here; a quote nested inside a
- * callout body is not a card either, and consuming at a nested level would put
- * every later address on the wrong block. A non-object entry and an address
- * that fails the P4 rule render no attributes, so a caller that does not pass
- * `callouts` gets exactly the old HTML. The fragment renderer drops the whole
- * list when its length does not match the parsed top-level callout count, so a
- * mismatch never shifts an address onto another card.
+ * `{ address, anchorId, block, hidden, link }`. Only a **top-level** callout
+ * consumes one. A plain quote has no callout meta and never reaches here; a
+ * quote nested inside a callout body is not a card either, and consuming at a
+ * nested level would put every later address on the wrong block. A non-object
+ * entry and an address that fails the P4 rule render no attributes, so a caller
+ * that does not pass `callouts` gets exactly the old HTML. The fragment renderer
+ * drops the whole list when its length does not match the parsed top-level
+ * callout count, so a mismatch never shifts an address onto another card.
  *
- * The address is also returned on its own: the card's action button needs it and
- * must not repeat the attribute-only work.
+ * The address is also returned on its own: the card's action buttons need it and
+ * must not repeat the attribute-only work. So are `block` (one block id, or ''),
+ * `hidden` (that block's state) and `link` (the product an exercise card opens):
+ * each is re-validated here, because a page may carry only the ids and stems the
+ * notebook route itself would accept.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address and whether this element owns the `addr-…` id.
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, and the stem of a linked exercise card.
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
+  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '' }
   if (!Array.isArray(list) || token.level !== 0 || state.calloutCursor >= list.length) {
-    return { attributes: '', address: '', anchorId: false }
+    return none
   }
   state.calloutCursor += 1
   const entry = list[state.calloutCursor - 1]
-  if (entry === null || typeof entry !== 'object') return { attributes: '', address: '', anchorId: false }
+  if (entry === null || typeof entry !== 'object') return none
   const address = typeof entry.address === 'string' ? entry.address : ''
-  if (!isNoteAddress(address)) return { attributes: '', address: '', anchorId: false }
+  if (!isNoteAddress(address)) return none
+  const block = typeof entry.block === 'string' && BLOCK_ID.test(entry.block) ? entry.block : ''
+  const hidden = entry.hidden === true && block !== ''
+  const link = typeof entry.link === 'string' && LINK_STEM.test(entry.link) ? entry.link : ''
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
-  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false }
+  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
-  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true }
+  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link }
 }
 
 /**
@@ -902,6 +957,11 @@ function calloutAnchorAttributes(token, env) {
  * itself). Only the callout that owns the `addr-…` id is a skeleton row, so a
  * proof, a note card or an unserialised card keeps the old markup: an address
  * alone does not make a card an entry.
+ *
+ * Two N2b additions ride on the same element, both only when the page ships the
+ * bridge (`actions` on, so the print page has neither): a block's 隐藏/恢复
+ * control next to the title, and — for an exercise card the notebook linked —
+ * the whole card as the control that opens that product.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -913,13 +973,16 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const callout = tokens[index].meta?.callout
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
   const header = calloutHeader(callout, options, env, renderer)
-  const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
   const anchor = calloutAnchorAttributes(tokens[index], env)
-  const button = env.pdfdesk.actions === true ? noteActionButton(callout, anchor) : ''
+  const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}${anchor.hidden ? ' pdfdesk-hidden' : ''}`
+  const actions = env.pdfdesk.actions === true
+  const button = actions ? noteActionButton(callout, anchor) : ''
+  const blockButton = actions ? noteBlockButton(anchor) : ''
+  const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}`
   if (callout.details) {
-    return `<details class="${classes}"${anchor.attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${button}`
+    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${button}${blockButton}`
   }
-  return `<div class="${classes}"${anchor.attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${button}`
+  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${button}${blockButton}`
 }
 
 /**
@@ -1262,6 +1325,14 @@ const CHECK_BUTTON = Object.freeze([
 ])
 
 /**
+ * The button every addressed exercise section offers next to its 拆解 row
+ * (N3): read this address in the chapter's notes. It is drawn in both families
+ * — a 拆解 row of three and a 检验 row of one — because the destination does not
+ * depend on what kind of address it is.
+ */
+const NOTE_BUTTON = Object.freeze({ action: BRIDGE_ACTION_OPEN_NOTE, label: '看笔记', title: '在笔记中查看', icon: false })
+
+/**
  * The action buttons one addressed container offers, decided by its address alone.
  *
  * An exercise section's address (`thm-exr-…`) is a problem to break down, and it
@@ -1286,14 +1357,24 @@ function boxActOf(address) {
  * labels. A note card's check button is icon-only (`title`/`aria-label` carry the
  * name) so it adds no text to the card; an exercise box's three 拆解 buttons are
  * a short-name row, wrapped in one group span and anchored like the single one.
+ * The 在笔记中查看 button joins that row in both families, so the group always
+ * carries at least two buttons and one right edge keeps them all together.
+ *
+ * Every button also carries the page's own product stem when the caller knows
+ * it (`pageStem`): the act a reader sends from an exercise page starts a round
+ * about that product, and the answer's 加载习题 row can only name it because the
+ * act carried it. A note page has no product of its own and passes none.
  * @param {string} address - the container's P4 address (already validated).
+ * @param {string} stem - the page's product stem, or '' when it has none.
  * @returns {string} the button HTML.
  */
-function boxActionButton(address) {
-  const buttons = boxActOf(address).map(act => `<button type="button" class="pdfdesk-act"`
+function boxActionButton(address, stem) {
+  const link = stem === '' ? '' : ` data-pdfdesk-link="${escapeAttr(stem)}"`
+  const buttons = [...boxActOf(address), NOTE_BUTTON].map(act => `<button type="button" class="pdfdesk-act"`
     + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(address)}"`
+    + link
     + ` title="${act.title}" aria-label="${act.title}">${act.icon ? ACT_ICON : escapeHtml(act.label)}</button>`)
-  return buttons.length === 1 ? buttons[0] : `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
+  return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
 /**
@@ -1342,6 +1423,46 @@ function noteActionButton(callout, anchor) {
 }
 
 /**
+ * The 隐藏/恢复 control of one note block (N2b).
+ *
+ * It sits at the same top-right corner as an entry's actions and is the same
+ * one-character-wide word as the 拆解 row, because it acts on the block whose
+ * title it shares that corner with. The visible word is one character; `title`
+ * and `aria-label` carry the sentence. The block id is repeated on the button —
+ * that is where the bridge reads it — so the message names exactly one block,
+ * and a hidden block's control restores it instead of hiding it again.
+ * @param {{ block: string, hidden: boolean, address: string }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML, or '' for a callout that renders no block.
+ */
+function noteBlockButton(anchor) {
+  if (anchor.block === '') return ''
+  const restore = anchor.hidden === true
+  const action = restore ? BRIDGE_ACTION_RESTORE_BLOCK : BRIDGE_ACTION_HIDE_BLOCK
+  const label = restore ? '显' : '隐'
+  const title = restore ? '恢复这一块' : '隐藏这一块'
+  return `<button type="button" class="pdfdesk-act pdfdesk-act-block"`
+    + ` data-pdfdesk-action="${action}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` data-pdfdesk-block="${escapeAttr(anchor.block)}"`
+    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">${escapeHtml(label)}</button>`
+}
+
+/**
+ * The link attributes of one exercise card the notebook linked (N2b): the whole
+ * card becomes the control that opens that product.
+ *
+ * The action lives on the card element, not on a button, so the reader can click
+ * the card anywhere; the card is its own `.pdfdesk-co`, which is the container
+ * the bridge reads the text from. `data-pdfdesk-link` is the artifact stem and
+ * the bridge validates it again before sending it.
+ * @param {{ link: string }} anchor - the callout's validated facts.
+ * @returns {string} the attribute HTML, or '' for a card without a link.
+ */
+function linkCardAttributes(anchor) {
+  if (anchor.link === '') return ''
+  return ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_EXERCISE}" data-pdfdesk-link="${escapeAttr(anchor.link)}"`
+}
+
+/**
  * Open one `::: ` box.
  *
  * A top-level `stmt` box that {@link assignBoxAddresses} gave the address of
@@ -1350,14 +1471,17 @@ function noteActionButton(callout, anchor) {
  * exactly as it was.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
+ * @param {object} options - markdown-it options.
+ * @param {object} env - render environment.
  * @returns {string} HTML.
  */
-function renderBoxOpen(tokens, index) {
+function renderBoxOpen(tokens, index, options, env) {
   const token = tokens[index]
   const box = token.meta?.box
   if (box === undefined) return ''
   const address = typeof token.meta?.address === 'string' ? token.meta.address : ''
-  const button = box.slug === 'stmt' && address !== '' ? boxActionButton(address) : ''
+  const stem = typeof env?.pdfdesk?.pageStem === 'string' ? env.pdfdesk.pageStem : ''
+  const button = box.slug === 'stmt' && address !== '' ? boxActionButton(address, stem) : ''
   return `<div class="pdfdesk-box pdfdesk-box-${escapeAttr(box.slug)}">`
     + `<span class="pdfdesk-box-label">${escapeHtml(box.label)}</span>`
     + button
@@ -2572,8 +2696,9 @@ body { color: var(--note-text);
   font-size: 12px; letter-spacing: .04em; color: var(--note-co-title); }
 /* The label row keeps its right end free for the action button below. */
 .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { padding-right: 32px; }
-/* An exercise box carries the three 拆解 buttons, so its label needs the whole row. */
-.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 156px; }
+/* An exercise box carries the three 拆解 buttons and 在笔记中查看, so its label
+   needs the whole row. */
+.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 210px; }
 /* The in-page action of an addressed ::: stmt box: one 14px stroke icon in a
    bordered 22px control at the label row's right edge. Every colour is a
    palette variable, so the dark theme below retints it without its own rule. */
@@ -2593,6 +2718,20 @@ body { color: var(--note-text);
    buttons size to their label and its title keeps the whole right end free. */
 .pdfdesk-doc .pdfdesk-co > .pdfdesk-act-group > .pdfdesk-act { width: auto; padding: 0 8px; }
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-group) > .pdfdesk-co-title { padding-right: 176px; }
+/* The 隐藏/恢复 control of one note block sits at the same top-right corner as
+   an entry's actions. A skeleton row carries both, so there the actions move
+   left by that control's width and the title keeps room for the pair. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block { width: 26px; padding: 0; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group { right: 44px; }
+.pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block):has(> .pdfdesk-act-group) > .pdfdesk-co-title {
+  padding-right: 212px; }
+/* A hidden block stays in the full view — the reader hid it, not deleted it —
+   so it keeps its content and only its frame and body go quiet. Its control is
+   left at full strength: that is the way back. */
+.pdfdesk-doc .pdfdesk-co.pdfdesk-hidden { border-left-style: dashed; }
+.pdfdesk-doc .pdfdesk-co.pdfdesk-hidden > :not(.pdfdesk-act):not(.pdfdesk-act-group) { opacity: .55; }
+/* A linked exercise card is one click through to that product. */
+.pdfdesk-doc .pdfdesk-co[data-pdfdesk-link] { cursor: pointer; }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
@@ -2838,7 +2977,10 @@ ${scripts}</body>
  * when passed, each top-level callout consumes one entry and gets
  * `id="addr-<address>"` (first block of a card) and/or
  * `data-pdfdesk-address="<address>"`, and a `[文字](#addr-…)` link to a rendered
- * card survives the self-link pass. Without the option the body is unchanged.
+ * card survives the self-link pass. An entry that also names a `block` gives the
+ * card its 隐藏/恢复 control (and `pdfdesk-hidden` when that block is hidden), and
+ * one that names a `link` turns the whole card into the control that opens that
+ * exercise product. Without the option the body is unchanged.
  *
  * `headingAnchors` is the exercise sidecar's `[{ headingIndex, address }]`
  * list: `headingIndex` counts the document's `^##\s` lines (fenced code
@@ -2855,24 +2997,29 @@ ${scripts}</body>
  * the option the TOC is built from the headings, collapsed, exactly as before.
  *
  * `actions` is the in-page action half: a top-level `::: stmt` box that sits in
- * an addressed exercise section gets the three 拆解 buttons, a note 条目's
- * skeleton row gets 按例子的证明 and 生成习题, and the fixed bridge of the
- * complete document is what answers a click. It is off by default — a fragment
- * has no script, and the print page asks for no bridge, so neither ships a
- * button that could not work.
+ * an addressed exercise section gets the three 拆解 buttons plus 在笔记中查看, a
+ * note 条目's skeleton row gets 按例子的证明 and 生成习题, a note block gets its
+ * 隐藏/恢复 control, and the fixed bridge of the complete document is what
+ * answers a click. It is off by default — a fragment has no script, and the
+ * print page asks for no bridge, so neither ships a button that could not work.
+ *
+ * `pageStem` is the product this page is (an exercise artifact's own file name
+ * without its extension). Every in-page action button repeats it so the act
+ * message can name the product the round is about; a note page, which is no
+ * artifact, passes none and its buttons carry none.
  *
  * The fragment never carries a script: the fixed print helper and the optional
  * iframe bridge belong to the complete document (`renderMarkdownHtml`).
  * @param {string} markdown - the artifact's text.
- * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean }>,
+ * @param {{ assetDir?: string, callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
- *   actions?: boolean }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC and whether to render the box action buttons.
+ *   actions?: boolean, pageStem?: string }} [options] - image base directory, note-card anchors, exercise heading anchors, an explicit TOC, whether to render the box action buttons and the product stem this page is.
  * @returns {Promise<{ body: string, headings: Array<{ level: number, slug: string }> }>} rendered fragment and its anchors.
  */
 export async function renderMarkdownFragment(markdown, options = {}) {
   const md = getMarkdown()
-  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean } }} */
+  /** @type {{ pdfdesk: { images: Map<any, any>, headings: Array<{ level: number, slug: string, titleChildren: object[] }>, slugs: Set<any>, assetDir: string, calloutAnchors: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>, calloutCursor: number, addressAnchors: Set<any>, headingAnchors: Map<any, any>, actions: boolean, pageStem: string } }} */
   const env = {
     pdfdesk: {
       images: new Map(),
@@ -2884,6 +3031,7 @@ export async function renderMarkdownFragment(markdown, options = {}) {
       addressAnchors: new Set(),
       headingAnchors: new Map(),
       actions: options.actions === true,
+      pageStem: typeof options.pageStem === 'string' && LINK_STEM.test(options.pageStem) ? options.pageStem : '',
     },
   }
   const source = String(markdown ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
@@ -2934,10 +3082,10 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  *
  * @param {string} markdown - the artifact's Markdown text.
  * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
- *   callouts?: Array<{ address: string, anchorId: boolean }>,
+ *   callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor: string }>,
- *   bridge?: boolean }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, an explicit TOC and whether to ship the fixed iframe bridge.
+ *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, an explicit TOC, whether to ship the fixed iframe bridge and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -2948,6 +3096,7 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     headingAnchors: options.headingAnchors,
     tocEntries: options.tocEntries,
     actions: options.bridge === true,
+    pageStem: options.pageStem,
   })
   const hasMath = fragment.body.includes('class="katex')
   const mathCss = hasMath

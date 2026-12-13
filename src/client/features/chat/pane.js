@@ -59,6 +59,8 @@ import {
   cardTokenEstimate,
   cardWriteBlockOf,
   extractCard,
+  exerciseBlockOf,
+  exerciseCardButton,
   fetchAnswerCard,
   fetchNotebook,
   incomeLabelKey,
@@ -66,6 +68,7 @@ import {
   incomeState,
   markAnswerCardLoaded,
   nextAbsorbDelay,
+  notebookHasExerciseLink,
   qaCardOf,
   readAbsorbTask,
   readAnswerCardMemory,
@@ -1723,6 +1726,89 @@ import {
     }
 
     /**
+     * The compact 「加载习题」 entry under an exercise-page answer (N2b/N3, 2026-12-13).
+     *
+     * A 拆解/检验 turn started from an exercise page carries that page's product
+     * stem (`link`), and this row is the one way to write it into the notebook:
+     * one `exercise` block at the answered address, through the same `add-block`
+     * route the card row uses. The note page then links its card to the page the
+     * turn came from. A turn without a link keeps the row hidden — a guessed page
+     * would be a wrong link — and an address that already stores this page's
+     * block greys the row out instead of writing it twice.
+     * @param {{ conversationId?: string, messageKey?: string, address?: string, link?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answered turn's address and page, the chapter and its notebook.
+     * @returns {import('react').ReactElement | null} the row, or null when the turn names no page.
+     */
+    function ChatAnswerExercise(props) {
+      const address = typeof props.address === 'string' ? props.address : ''
+      const link = typeof props.link === 'string' ? props.link : ''
+      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+      const code = typeof props.code === 'string' ? props.code : ''
+      const block = exerciseBlockOf(address, link)
+      const hasBlock = notebookHasExerciseLink(props.notebook, address, link)
+      const [phase, setPhase] = useState('idle')
+      const [error, setError] = useState('')
+      const alive = useRef(true)
+      const busy = useRef(false)
+
+      useEffect(() => {
+        alive.current = true
+        return () => { alive.current = false }
+      }, [])
+
+      const button = exerciseCardButton({ address, link, phase, hasBlock, error })
+      if (button === null || block === null) return null
+
+      /** Write one `exercise` block at the answered address and re-read the notebook. */
+      const load = async () => {
+        if (busy.current || hasBlock === true || bookId === '' || code === '') return
+        busy.current = true
+        setError('')
+        setPhase('working')
+        try {
+          const stored = await addNotebookBlock(bookId, code, address, block)
+          if (!alive.current) return
+          setPhase('idle')
+          if (typeof props.onRefresh === 'function') props.onRefresh(stored)
+        } catch (reason) {
+          // A failed write is the reader's problem only when they click again:
+          // log it, keep the row retryable, never start a paid turn.
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:answer-exercise] no exercise block for ${address}: ${errorTextOf(reason)}`)
+          }
+          if (!alive.current) return
+          setError(errorTextOf(reason))
+          setPhase('error')
+        } finally {
+          busy.current = false
+        }
+      }
+
+      const act = () => {
+        if (button.disabled) return
+        void load()
+      }
+
+      const problem = button.state === 'error' && error !== ''
+        ? h('span', { style: ERROR_STYLE, role: 'status' }, error)
+        : null
+      return h('div', { className: 'md-chat-answer-card', 'data-exercise': button.state, style: INCOME_ROW_STYLE },
+        h('div', { style: INCOME_ACTIONS_STYLE },
+          h('span', { title: button.title, style: ANSWER_CARD_WRAP_STYLE },
+            h('button', {
+              type: 'button',
+              className: 'md-btn md-btn-small md-btn-ghost',
+              style: ANSWER_CARD_BUTTON_STYLE,
+              title: button.title,
+              'aria-label': button.label,
+              disabled: button.disabled,
+              onClick: act,
+            },
+              annotIcon(ANSWER_CARD_ICON, 13),
+              h('span', null, button.label))),
+          problem))
+    }
+
+    /**
      * The model chip (C2b, rebuilt 2026-12-11 08:1x, fixed 2026-12-11 09:2x).
      * A native <select> paints its popup with the OS palette, which turned
      * white-on-light in dark mode and washed the light one out; this chip opens
@@ -2278,7 +2364,14 @@ import {
           setTurnAddresses(previous => {
             if (previous.has(turnKey)) return previous
             const next = new Map(previous)
-            next.set(turnKey, target.address)
+            // N2b/N3: the address the turn asked for and the page it came from.
+            // The page is only known from the act (the answer carries neither),
+            // so a turn started without a link keeps it empty and its
+            // 「加载习题」 row stays hidden.
+            next.set(turnKey, {
+              address: target.address,
+              link: typeof target.link === 'string' ? target.link : '',
+            })
             return next
           })
         }
@@ -2696,6 +2789,9 @@ import {
             key: chatKey,
             slot: actSlot,
             address: typeof opts.address === 'string' ? opts.address : '',
+            // N2b/N3: the produced page the act came from, carried through the
+            // turn so its answer's 「加载习题」 row knows which page to link.
+            link: typeof opts.link === 'string' ? opts.link : '',
             text,
             // B7: the queued act this request came from. The send spends
             // exactly that click when it settles, never a newer one that
@@ -2774,7 +2870,14 @@ import {
         }
         const address = addressIdOf(act.address)
         armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
-        beginExerciseTurn(text, { address, act: armedAct.current, slot: htmlActSlotOf(act.action, address) })
+        beginExerciseTurn(text, {
+          address,
+          act: armedAct.current,
+          slot: htmlActSlotOf(act.action, address),
+          // N2b/N3: the page the act came from (validated by the bridge), kept for
+          // the answer's 「加载习题」 row. An act without one keeps it empty.
+          link: typeof act.link === 'string' ? act.link : '',
+        })
       }, [chatChapter.bookId, chatChapter.code, htmlActionRevision, workspaceReady, prefixAction])
 
       /**
@@ -3031,6 +3134,7 @@ import {
         const baselineKey = lastAnswerKey
         autoCard.current = {
           address: pending.address,
+          link: pending.link,
           slot: pending.slot,
           bookId: chatChapter.bookId,
           code: chatChapter.code,
@@ -3354,7 +3458,12 @@ import {
             // answer whose 拆解/检验 turn carried the address. A 习题 answer
             // with only a fence keeps hiding: its card was written back by that
             // turn already, so the row would be a second way to insert it.
-            const turnAddress = turnAddresses.get(turnAddressKey(chatKey, activeSlot, message.key)) ?? ''
+            // N2b/N3: the answered turn's address and the produced page its act
+            // came from. Both are client memory only, keyed by chapter, slot and
+            // message, so a reopened chat falls back to the answer's own fence.
+            const turn = turnAddresses.get(turnAddressKey(chatKey, activeSlot, message.key)) ?? null
+            const turnAddress = turn === null ? '' : turn.address
+            const turnLink = turn === null ? '' : turn.link
             const cardRow = (activeSlot === 'qa' && card !== null) || turnAddress !== ''
               ? h(ChatAnswerCard, {
                 key: `answer-card:${answerCardKey(effectiveId, message.key)}`,
@@ -3369,6 +3478,23 @@ import {
                 onRefresh: refreshNotebook,
               })
               : null
+            // The exercise page entry rides the same answer, on the same row
+            // style, but only in the 习题 slot and only when the turn's act named
+            // a page (宁缺勿错: a guessed stem would link the card to the wrong
+            // document, and a 答疑 按例子证明 turn is not an exercise task).
+            const exerciseRow = turnLink === '' || activeSlot !== chatSlotOf('exercise')
+              ? null
+              : h(ChatAnswerExercise, {
+                key: `answer-exercise:${answerCardKey(effectiveId, message.key)}`,
+                conversationId: effectiveId,
+                messageKey: String(message.key),
+                address: turnAddress,
+                link: turnLink,
+                notebook,
+                bookId: chatChapter.bookId,
+                code: chatChapter.code,
+                onRefresh: refreshNotebook,
+              })
             // B8: the「懂了吗」row rides the finished answer, in this chat. Only
             // a settled assistant message with a durable key gets one: a
             // streaming row would flash its chips mid-answer, and the row is
@@ -3401,6 +3527,7 @@ import {
                 onOpenFile: openChatProduct,
                 openLabel: format('artifactOpen'),
               }),
+              exerciseRow,
               cardRow,
               card === null || notebook === null
                 ? null
@@ -3664,5 +3791,6 @@ export {
   ChatPendingBubble,
   ChatIncome,
   ChatAnswerCard,
+  ChatAnswerExercise,
   ChatPane,
 }

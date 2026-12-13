@@ -24,6 +24,10 @@
  *     a P4 address and 1–4000 characters of 题干 text (a longer one is cut, not
  *     refused). It never carries the chapter — the address is chapter-local, so
  *     the caller adds the chapter its frame was registered with.
+ *   - The act gate also carries two optional fields (N2b/N3, 2026-12-13): a
+ *     `block` (`blk-…`, one note block) and a `link` (a bare product stem, the
+ *     page the card belongs to). A malformed value drops that field only, never
+ *     the whole act.
  *
  * The registry is memory-only: no storage key, no workspace schema change, no
  * locale key. Everything here is plain data, so the plain-Node test can drive
@@ -41,7 +45,9 @@
     const BRIDGE_ACT_TYPE = 'pdfdesk:act'
 
     /**
-     * The act actions the parent accepts.
+     * The act actions that become a chat turn: the actions the parent hands to
+     * the chat queue. The four actions the pane handles itself are listed
+     * separately in {@link BRIDGE_ACT_PANE_ACTIONS}.
      *
      * `scaffold-same` / `scaffold-steps` / `scaffold-auto` are the three ways an
      * asked-for break-down of an addressed exercise section can run (same
@@ -58,8 +64,36 @@
       'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'walk', 'simple-exercise',
     ])
 
-    /** The action whitelist as a set, so one lookup cannot forget `hasOwn`. */
+    /** The chat whitelist as a set, so one lookup cannot forget `hasOwn`. */
     const BRIDGE_ACT_ACTION_SET = new Set(BRIDGE_ACT_ACTIONS)
+
+    /**
+     * The act actions the pane owns instead of the chat (N2b/N3, 2026-12-13).
+     *
+     * `hide-block` / `restore-block` prune one note block and then re-read the
+     * note page; `open-note` / `open-exercise` light the counterpart document
+     * (the chapter's notes page, or the produced page of one product) and let
+     * the bridge scroll it to the address. None of them is a question, so none
+     * of them ever enters the chat queue: the list is separate from
+     * {@link BRIDGE_ACT_ACTIONS} on purpose.
+     */
+    const BRIDGE_ACT_PANE_ACTIONS = Object.freeze(['hide-block', 'restore-block', 'open-note', 'open-exercise'])
+
+    /** The pane-action whitelist as a set. */
+    const BRIDGE_ACT_PANE_ACTION_SET = new Set(BRIDGE_ACT_PANE_ACTIONS)
+
+    /**
+     * The block id an act may name: `blk-` plus at most 40 safe characters. It
+     * is the Host notebook route's own rule, restated here so a page cannot make
+     * the pane post an id the Host would refuse.
+     */
+    const BRIDGE_ACT_BLOCK_PATTERN = /^blk-[A-Za-z0-9-]{1,40}$/
+
+    /**
+     * The stem an act may name: a bare file name, no directory part, no
+     * extension and none of the characters Windows forbids in a name.
+     */
+    const BRIDGE_ACT_LINK_PATTERN = /^[^\\/:*?"<>|]{1,160}$/
 
     /** The most 题干 text one act may carry; a longer one is cut, never refused. */
     const BRIDGE_ACT_TEXT_MAX = 4000
@@ -181,13 +215,44 @@
     }
 
     /**
+     * One act's block id, or '' when the field is absent or malformed.
+     * @param {*} value - the message's `block`.
+     * @returns {string} the block id to carry, or ''.
+     */
+    function bridgeActBlock(value) {
+      return typeof value === 'string' && BRIDGE_ACT_BLOCK_PATTERN.test(value) ? value : ''
+    }
+
+    /**
+     * One act's product stem, or '' when the field is absent or malformed.
+     * @param {*} value - the message's `link`.
+     * @returns {string} the stem to carry, or ''.
+     */
+    function bridgeActLink(value) {
+      return typeof value === 'string' && BRIDGE_ACT_LINK_PATTERN.test(value) ? value : ''
+    }
+
+    /**
+     * Whether one action belongs to the pane rather than to the chat.
+     * @param {*} action - the act's action.
+     * @returns {boolean} true for the four pane actions.
+     */
+    function isBridgePaneAct(action) {
+      return typeof action === 'string' && BRIDGE_ACT_PANE_ACTION_SET.has(action)
+    }
+
+    /**
      * The act a `message` event from one bridge frame reports, or null.
      *
      * The gate is the same one {@link readOpenAddress} applies, plus the act's
      * own shape: the type must be `pdfdesk:act`, the action must be listed in
-     * {@link BRIDGE_ACT_ACTIONS}, the address must be P4-shaped and the text
-     * must be a non-empty string of at most {@link BRIDGE_ACT_TEXT_MAX}
-     * characters (a longer text is cut, because the page already sent it).
+     * {@link BRIDGE_ACT_ACTIONS} or {@link BRIDGE_ACT_PANE_ACTIONS}, the address
+     * must be P4-shaped and the text must be a string of at most
+     * {@link BRIDGE_ACT_TEXT_MAX} characters (a longer text is cut, because the
+     * page already sent it). A chat act needs that text — it is the 题干 the
+     * model answers; a pane act may carry none, because it only names a block or
+     * a page. `block` and `link` are optional: a malformed one is dropped and
+     * the rest of the act is kept.
      *
      * The source is checked against `win` when the caller holds the frame. When
      * `win` is omitted the registered-frame registry answers instead, which is
@@ -195,7 +260,7 @@
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, link: string } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -210,11 +275,18 @@
       if (data === null || typeof data !== 'object') return null
       if (data.type !== BRIDGE_ACT_TYPE) return null
       const action = typeof data.action === 'string' ? data.action : ''
-      if (!BRIDGE_ACT_ACTION_SET.has(action)) return null
+      const paneAct = isBridgePaneAct(action)
+      if (!BRIDGE_ACT_ACTION_SET.has(action) && !paneAct) return null
       if (!isBridgeAddress(data.address)) return null
       const text = bridgeActText(data.text)
-      if (text === '') return null
-      return { action, address: data.address, text }
+      if (text === '' && !paneAct) return null
+      return {
+        action,
+        address: data.address,
+        text,
+        block: bridgeActBlock(data.block),
+        link: bridgeActLink(data.link),
+      }
     }
 
     /**
@@ -349,6 +421,30 @@
     }
 
     /**
+     * The produced HTML page one `link` act names (N2b/N3, 2026-12-13).
+     *
+     * The act carries the product's bare stem, and the chapter's folded product
+     * list (`chatProducts`: one entry per stem, the screen product first) is what
+     * turns that stem back into the file the html tab shows. A PDF-only product
+     * has no page to open and yields null: the caller then asks the Host for the
+     * listing instead of inventing a file name.
+     * @param {Array<{ name?: string, kind?: string }> | null | undefined} products - the chapter's folded products.
+     * @param {*} link - the act's stem.
+     * @returns {{ kind: string, name: string } | null} the html tab, or null.
+     */
+    function exerciseTabOf(products, link) {
+      const stem = typeof link === 'string' ? link : ''
+      if (stem === '' || !Array.isArray(products)) return null
+      for (const product of products) {
+        if (product === null || product === undefined || typeof product !== 'object') continue
+        if (product.kind !== 'html' || typeof product.name !== 'string' || product.name === '') continue
+        if (product.name.replace(/\.[^.]+$/u, '') !== stem) continue
+        return { kind: 'html', name: product.name }
+      }
+      return null
+    }
+
+    /**
      * Drop every registered frame and pending request. Tests call it between
      * sections so one fake window cannot hear another section's message; the
      * app never calls it (the frames unregister themselves).
@@ -364,16 +460,22 @@ export {
   BRIDGE_FOCUS_TYPE,
   BRIDGE_ACT_TYPE,
   BRIDGE_ACT_ACTIONS,
+  BRIDGE_ACT_PANE_ACTIONS,
+  BRIDGE_ACT_BLOCK_PATTERN,
+  BRIDGE_ACT_LINK_PATTERN,
   BRIDGE_ACT_TEXT_MAX,
   BRIDGE_ADDRESS_PATTERN,
   BRIDGE_FRAME_KINDS,
   isBridgeAddress,
   isBridgeFrameKind,
+  isBridgePaneAct,
   bridgeFocusMessage,
   bridgeFrameKey,
   bridgeFrameMatches,
   bridgeFrameOfSource,
   bridgeActText,
+  bridgeActBlock,
+  bridgeActLink,
   readOpenAddress,
   readActMessage,
   registerAddressFrame,
@@ -381,5 +483,6 @@ export {
   requestFrameFocus,
   takePendingFocus,
   counterpartHtmlTab,
+  exerciseTabOf,
   resetAddressFrames,
 }

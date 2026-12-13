@@ -147,7 +147,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-    firstMeta.format === 1 && firstMeta.renderer === 8 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 9 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -251,7 +251,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-    upgradedMeta.renderer === 8 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 9 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
@@ -354,7 +354,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-    anchoredExerciseMeta.renderer === 8)
+    anchoredExerciseMeta.renderer === 9)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)
@@ -364,6 +364,41 @@ try {
     && !staleExercise.body.toString('utf8').includes('addr-thm-exr-')
     && !staleExercise.body.toString('utf8').includes('data-pdfdesk-address='),
     { status: staleExercise.status })
+
+  // N3: a product's own page names itself on every action button, so the act a
+  // reader sends from it carries the stem the chat's 加载习题 row needs. The
+  // stem is the Markdown file's own name without its extension.
+  const boxExercisePath = join(chapterDir, '题节.md')
+  const boxExerciseText = [
+    '# 题节',
+    '',
+    '## 1. 第一题',
+    '',
+    '::: stmt',
+    '求 $x$。',
+    ':::',
+    '',
+  ].join('\n')
+  await writeFile(boxExercisePath, boxExerciseText, 'utf8')
+  const boxInfo = await stat(boxExercisePath)
+  await writeFile(join(chapterDir, '题节.addresses.json'), `${JSON.stringify({
+    format: 1,
+    book: '书',
+    code: 'c01',
+    source: { size: boxInfo.size, mtimeMs: Math.round(boxInfo.mtimeMs) },
+    items: [{ headingIndex: 0, address: 'thm-exr-1' }],
+  }, null, 2)}\n`, 'utf8')
+  const boxDocument = await requestHtml({ name: '题节.md' })
+  const boxDocumentText = boxDocument.body.toString('utf8')
+  const boxButtons = [...boxDocumentText.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>/gu)]
+    .map(match => match[1])
+  ok('every action button of an artifact page carries the product stem',
+    boxDocument.status === 200 && boxButtons.length === 4
+    && boxButtons.every(attrs => attrs.includes('data-pdfdesk-link="题节"'))
+    && boxButtons.every(attrs => attrs.includes('data-pdfdesk-address="thm-exr-1"')),
+    { status: boxDocument.status, buttons: boxButtons })
+  ok('a product page with no addressed box draws no button, so no stem rides either',
+    ![...first.body.toString('utf8').matchAll(/<button[^>]*data-pdfdesk-action/gu)].length)
 
   await writeExerciseSidecar()
   const restoredExercise = await renderExerciseDocument()
