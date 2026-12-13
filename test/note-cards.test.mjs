@@ -21,8 +21,10 @@ import {
   NOTE_CARD_LIMIT,
   NOTE_FIELD_KEYS,
   NOTE_FIELD_LIMIT,
+  NOTE_INTENTS,
   NOTE_TEXT_LIMIT,
   NOTE_TITLE_LIMIT,
+  QA_FIELD_KEYS,
   buildNoteIndex,
   cardKindOf,
   noteCardStats,
@@ -31,6 +33,7 @@ import {
   resolveAddress,
   toNotebookCards,
   validateNoteCards,
+  validateNotePatch,
 } from '../src/host/note-cards.js'
 
 let checks = 0
@@ -115,8 +118,12 @@ const VALID = [
 /* --------------------------------------------------------------- constants -- */
 
 same('five block types are fixed', NOTE_BLOCK_TYPES, ['guide-card', 'guide-derivation', 'guide-gap', 'qa', 'exercise'])
-same('the eight field keys are fixed', NOTE_FIELD_KEYS,
-  ['condition', 'conclusion', 'trigger', 'example', 'position', 'stuck', 'answer', 'check'])
+same('the field keys add the three intent-card keys before the legacy ones', NOTE_FIELD_KEYS,
+  ['condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
+same('a qa block reads the intent-card keys and keeps the legacy ones', QA_FIELD_KEYS,
+  ['lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
+same('the nine intent tags are fixed', NOTE_INTENTS,
+  ['why', 'what', 'origin', 'boundary', 'example', 'check', 'gap', 'overview', 'other'])
 same('the card cap mirrors N0', NOTE_CARD_LIMIT, 2_000)
 same('the block cap mirrors N0', NOTE_BLOCK_LIMIT, 200)
 same('the text cap mirrors N0', NOTE_TEXT_LIMIT, 20_000)
@@ -431,6 +438,50 @@ const qaVerdict = validateNoteCards([{
 same('a qa block is rejected in N2', qaVerdict.ok, false)
 same('a qa block has the qa-not-allowed code', qaVerdict.errors[0].code, 'qa-not-allowed')
 
+/* --------------------------------------------- the intent card (N3 patch) -- */
+// 2026-12-13: a qa card is the intent card — one tag plus five fields. The tag
+// is additive and optional and an unknown one is dropped (never a reason to
+// refuse the card); the legacy `position` / `stuck` keys are still accepted, so
+// the answer-card fence and the absorb prompt keep landing until their own unit
+// moves, and no stored block loses a field.
+const intentPatch = validateNotePatch({
+  address: 'thm-def-2.2',
+  block: {
+    type: 'qa',
+    intent: 'why',
+    fields: {
+      lens: '前置知识欠缺',
+      question: '为什么这一步成立',
+      why: '把同态想成了群的',
+      answer: '由定义',
+      check: '拿 Z/2 试一遍',
+      position: 'p.1',
+    },
+  },
+}, SOURCE)
+same('a qa patch keeps its intent tag', intentPatch.blocks?.[0]?.intent, 'why')
+same('a qa patch keeps the three intent-card fields and the legacy position', intentPatch.blocks?.[0]?.fields, {
+  lens: '前置知识欠缺',
+  question: '为什么这一步成立',
+  why: '把同态想成了群的',
+  position: 'p.1',
+  answer: '由定义',
+  check: '拿 Z/2 试一遍',
+})
+const badIntentPatch = validateNotePatch({
+  address: 'thm-def-2.2',
+  block: { type: 'qa', intent: 'because', fields: { answer: '一句话' } },
+}, SOURCE)
+same('an unknown intent is dropped, not refused', badIntentPatch.ok && badIntentPatch.blocks[0], {
+  type: 'qa', fields: { answer: '一句话' },
+})
+const legacyPatch = validateNotePatch({
+  address: 'thm-def-2.2',
+  block: { type: 'qa', fields: { stuck: '卡在定义', answer: '一句话' } },
+}, SOURCE)
+same('a legacy qa patch still keeps where the reader is stuck',
+  legacyPatch.blocks?.[0]?.fields, { stuck: '卡在定义', answer: '一句话' })
+
 same('an unknown block type is rejected',
   validateNoteCards([{ address: 's-1', blocks: [{ type: 'essay', text: 'x' }] }], SOURCE).errors[0].code,
   'bad-block-type')
@@ -634,6 +685,12 @@ const qaSkipped = toNotebookCards([{
 }], SOURCE)
 same('toNotebookCards defensively skips a qa block', qaSkipped[0].blocks.length, 1)
 same('the surviving block is the guide-gap', qaSkipped[0].blocks[0].type, 'guide-gap')
+
+const intentBridge = toNotebookCards([{
+  address: 's-1',
+  blocks: [{ type: 'guide-gap', text: '缺口', intent: 'gap' }],
+}], SOURCE)
+same('toNotebookCards carries the intent tag through', intentBridge[0].blocks[0].intent, 'gap')
 
 const unknownInput = toNotebookCards([{ address: 'thm-thm-9.9', blocks: [gap('x')] }], SOURCE)
 same('toNotebookCards skips an unknown address', unknownInput.length, 0)

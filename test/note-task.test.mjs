@@ -21,7 +21,7 @@ import { CHAPTER_SESSIONS_FORMAT, writeChapterSessions } from '../src/host/chapt
 import { buildSourceRecord } from '../src/host/chapter-source.js'
 import { chapterTextPath } from '../src/host/chapter-text.js'
 import { writeNoteLog } from '../src/host/note-log.js'
-import { cancelNoteTask, noteTaskPrompt, noteUsageSummary } from '../src/host/note-task.js'
+import { cancelNoteTask, noteTaskPrompt, noteUsagePrompt, noteUsageSummary } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
 import { createNoteRoutes } from '../src/host/routes/notes.js'
 import { cardOf, deleteCard, emptyNotebook, hideCard, notebookFile, readNotebook, upsertCard, writeNotebook } from '../src/host/stores/notebook.js'
@@ -914,6 +914,22 @@ async function readChapterNotebook(harness, code) {
   const unsafe = await call(harness, harness.noteRoute, 'GET', '/pdfdesk/note-task?task=..%2F..%2Fetc%2Fpasswd')
   ok('an id that is not a task id never reaches the disk',
     unsafe.statusCode === 404 && unsafe.json.error.code === 'unknown-task', unsafe.json)
+}
+
+/* ---------------------------------------- usage summary prompt (T-64) -- */
+
+// The summary is a one-glance footnote, not a report: the prompt must cap it
+// and must not ask for the old four-part 3–6 sentence coverage.
+{
+  const prompt = noteUsagePrompt({ cards: [] }, { output: '', parsed: null, accepted: 0, written: 0, archived: false })
+  ok('the usage prompt caps the summary at 3 sentences / 120 characters',
+    prompt.includes('最多 3 句') && prompt.includes('不超过 120 字')
+    && !prompt.includes('3–6 句'), prompt.slice(0, 400))
+  ok('the usage prompt asks only for structures, friction and one suggestion',
+    prompt.includes('本次用了哪些结构') && prompt.includes('哪里不顺')
+    && prompt.includes('一条具体建议') && prompt.includes('不写客套话'), prompt.slice(0, 600))
+  ok('the usage prompt still carries the run metadata as JSON',
+    prompt.includes('"product"') && prompt.includes('"book"'), prompt.slice(-400))
 }
 
 /* ------------------------------------------- usage summary failure -- */

@@ -482,11 +482,10 @@ ok('the stage footer is the fixed band over a scrolling body',
   && viewText.includes("flex: '0 0 auto'") && viewText.includes("overflowY: 'auto'"), true)
 ok('the summary reads through listNoteTask log=1 and the shared usage reader',
   stageText.includes('listNoteTask(taskId, { log: true })') && stageText.includes('noteUsageOf(log)'), true)
-ok('the stage separates a failed summary from an absent one',
-  stageText.includes("summary.state === 'error'")
-  && stageText.includes('noteUsageErrorText(summary.code)')
-  && stageText.includes("format('noteRetry')"),
-  true)
+ok('the stage renders the one shared usage fold with its own retry',
+  stageText.includes('h(NoteUsageSummary, {')
+  && /state: summary\.state,[\s\S]{0,120}text: summary\.text,[\s\S]{0,80}code: summary\.code,[\s\S]{0,80}onRetry: retry,/u.test(stageText),
+  stageText.slice(stageText.indexOf('h(NoteUsageSummary'), stageText.indexOf('h(NoteUsageSummary') + 300))
 ok('retry forgets both the stored and adapter task before starting again',
   (() => {
     const cleared = stageText.indexOf('clearNoteTask(bookId, code)')

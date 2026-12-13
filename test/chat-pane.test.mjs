@@ -809,8 +809,8 @@ ok('the message row is a 39px role avatar plus a bubble',
 ok('the user row is mirrored and both bubbles cap at 78%',
   /MESSAGE_ROW_USER_STYLE = \{ \.\.\.MESSAGE_ROW_STYLE, flexDirection: 'row-reverse' \}/u.test(paneText)
   && /maxWidth: '78%'/u.test(paneText))
-ok('the message list keeps one data-role li and renders a ChatBubble inside',
-  /h\('li', \{\s*key: message\.key,\s*'data-role': message\.role,\s*\},[\s\S]{0,120}h\(ChatBubble,/u.test(paneText))
+ok('the message list keeps one data-role li, its quote address and a ChatBubble inside',
+  /h\('li', \{\s*key: message\.key,\s*'data-role': message\.role,\s*'data-address': messageAddress,\s*\},[\s\S]{0,120}h\(ChatBubble,/u.test(paneText))
 // T-20261211-14: this old assertion was tightened, not relaxed: the fixed
 // placeholder must now also hand the slot it is shown in to the bubble, so its
 // marker is the current mode's face (the previous form pinned `{ role:
@@ -1227,7 +1227,9 @@ ok('the pane owns the panel open/query state and groups the whole book',
   && /bookSessionGroups\(props\.sessionRecords, props\.bookChapters, sessionPanelQuery, props\.bookId, CHAT_SLOT_MODES\)/u.test(paneText))
 ok('the session panel is the last child and the pane is its positioning context',
   /position: \u0027relative\u0027/u.test(paneText)
-  && /composer,\s*sessionPanel\)/u.test(paneText))
+  // The quote float is a portal (it paints on <body>): it sits beside the
+  // composer, and the panel is still the last real child of the pane.
+  && /composer,\s*quotePickView,\s*sessionPanel\)/u.test(paneText))
 ok('the panel is wired with open/current/labels and the three verbs',
   /h\(ChatSessionPanel, \{[\s\S]{0,1000}open: sessionPanelOpen,[\s\S]{0,160}groups: sessionGroups,[\s\S]{0,160}query: sessionPanelQuery,[\s\S]{0,160}current: effectiveId,/u.test(paneText)
   && /onQuery: value => setSessionPanelQuery\(value\)/u.test(paneText)
@@ -1588,6 +1590,53 @@ if (renderToStaticMarkup !== null) {
     globalThis.window = originalWindow
   }
 }
+
+/* ------------------------------------------ quote chip in the chat (12-13) -- */
+// A text selection inside one message offers one「引用」float, and the chip is
+// written only when that float is pressed. The passage travels as its address:
+// the message row carries `data-address` (the answered turn's, or the answer's
+// own card fence) so a quote from an answer still points at the item it
+// discusses; a row without one quotes with `address: ''`.
+const quotePickAt = paneText.indexOf('const pickQuoteFromMessage = event => {')
+const quotePickEnd = quotePickAt < 0 ? -1 : paneText.indexOf('const addQuoteFromPick = () => {', quotePickAt)
+const quotePickBlock = quotePickAt < 0 || quotePickEnd < quotePickAt ? '' : paneText.slice(quotePickAt, quotePickEnd)
+const addQuoteAt = paneText.indexOf('const addQuoteFromPick = () => {')
+const addQuoteEnd = addQuoteAt < 0 ? -1 : paneText.indexOf('const messageList = h(', addQuoteAt)
+const addQuoteBlock = addQuoteAt < 0 || addQuoteEnd < addQuoteAt ? '' : paneText.slice(addQuoteAt, addQuoteEnd)
+ok('a selection offers the quote float and writes nothing by itself',
+  quotePickBlock.includes('window.getSelection()')
+  && quotePickBlock.includes("closest('li[data-role]')")
+  && quotePickBlock.includes('setQuotePick({')
+  && !quotePickBlock.includes('writeDraft(')
+  && !quotePickBlock.includes('addAttachment(')
+  && !quotePickBlock.includes('addQuoteFromPick'), quotePickBlock.slice(0, 400))
+ok('only a selection inside the current message list counts',
+  /list\.contains\(item\)/u.test(quotePickBlock)
+  && /if \(text === ''\) \{\s*setQuotePick\(null\)/u.test(quotePickBlock), quotePickBlock.slice(0, 400))
+ok('the message row carries the address a selection quotes',
+  /'data-address': messageAddress/u.test(paneText)
+  && /const messageAddress = turnAddress !== ''/u.test(paneText)
+  && /typeof card\.address === 'string' \? card\.address\.trim\(\) : ''/u.test(paneText))
+ok('the float writes the quote into the slot being read, never the typed text',
+  addQuoteBlock.includes('quoteAttachmentOf({ text: pick.text, address: pick.address })')
+  && addQuoteBlock.includes('addAttachment(attachments, attachment)')
+  && addQuoteBlock.includes('writeDraft(attachmentSlotKey, next)')
+  && !addQuoteBlock.includes('writeDraft(activeSlot')
+  && !addQuoteBlock.includes('sendDraft'), addQuoteBlock.slice(0, 400))
+ok('the same passage twice is one chip',
+  addQuoteBlock.includes('if (next.length !== attachments.length)'), addQuoteBlock.slice(0, 400))
+ok('the float is the shared quote button in a body portal',
+  /createPortal\(h\(QuotePickButton, \{/u.test(paneText)
+  && /onPick: addQuoteFromPick,/u.test(paneText)
+  && /position: 'fixed'/u.test(paneText))
+ok('a sent quote row goes back to its address through the workspace jump',
+  /if \(attachment\.kind === 'quote'\) \{/u.test(paneText)
+  && /props\.onOpenAddress\(props\.paneIndex, address, 'note', chatChapter\.bookId, chatChapter\.code\)/u.test(paneText)
+  && /if \(Number\.isFinite\(page\) && page > 0\) \{\s*setChapterPage/u.test(paneText),
+  paneText.slice(paneText.indexOf('const openAttachment'), paneText.indexOf('const openAttachment') + 1200))
+ok('a quote never adds a bubble or opens a session by itself',
+  !/addQuoteToChat|QUESTION_INJECT_EVENT/u.test(quotePickBlock)
+  && !/sendDraft|setSlot\(|createChatSession/u.test(quotePickBlock + addQuoteBlock))
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

@@ -15,9 +15,17 @@
  *   <库根>/.pdfdesk/notebook/<书>/<章>.json
  *     { format: 1, version: 1, book, code, updatedAt,
  *       cards: [ { id, address, kind, title?, page?,
- *                  blocks: [ { id, type, title?, text?, link?, fields?, source?, createdAt } ],
+ *                  blocks: [ { id, type, intent?, title?, text?, link?, fields?, source?, createdAt } ],
  *                  hidden, deletedAt, review } ],
  *       prune: [ { cardId, blockId?, at, action } ] }
+ *
+ * A block may also carry `intent`: the reader's own classification of the
+ * question the card answers (`why` / `what` / `origin` / `boundary` /
+ * `example` / `check` / `gap` / `overview` / `other`). It is additive and
+ * optional — a block without one (every block written before 2026-12-13) reads
+ * and renders exactly as it did, and nothing is migrated — and it takes part in
+ * {@link blockSignature}, so two notes that differ only in intent are two
+ * notes.
  *
  * An `exercise` block may also carry `link`: the stem of the exercise product
  * it came from, so the note card can open that page. It is the one type that
@@ -69,8 +77,24 @@ const BLOCK_TYPES = new Set(BLOCK_TYPE_ORDER)
 /** The block types the 导读 generation writes; `clearGuide` removes exactly these. */
 const GUIDE_BLOCK_TYPES = new Set(['guide-card', 'guide-derivation', 'guide-gap'])
 
-/** The agreed block fields, in storage order; anything else is dropped. */
-const FIELD_KEYS = ['condition', 'conclusion', 'trigger', 'example', 'position', 'stuck', 'answer', 'check']
+/**
+ * The agreed block fields, in storage order; anything else is dropped.
+ *
+ * `position` is kept on purpose: it is no longer written (the card's address
+ * says where the card sits), but every block stored before 2026-12-13 carries
+ * it and a schema change must not eat old data. `lens` / `question` / `why`
+ * are the 2026-12-13 intent-card fields, in the order the card reads.
+ */
+const FIELD_KEYS = ['condition', 'conclusion', 'trigger', 'example', 'lens', 'question', 'why', 'position', 'stuck', 'answer', 'check']
+
+/**
+ * Every block intent tag a stored notebook may carry.
+ *
+ * Mirrors `note-cards.js` (`NOTE_INTENTS`) on purpose: the store keeps its own
+ * copy for the same reason it keeps its own address pattern, so it stays usable
+ * without the validator. An unknown tag is dropped, never an error.
+ */
+const INTENTS = new Set(['why', 'what', 'origin', 'boundary', 'example', 'check', 'gap', 'overview', 'other'])
 
 /** Prune actions. */
 const ACTIONS = new Set(['hide', 'restore', 'delete'])
@@ -160,6 +184,7 @@ const CARD_PREFIX = 'card-'
  * @typedef {object} StoredBlock
  * @property {unknown} [id] - `blk-<n>`, allocated by the store.
  * @property {unknown} [type] - one of `BLOCK_TYPES`.
+ * @property {unknown} [intent] - one of `INTENTS`, the question class.
  * @property {unknown} [title] - the block's title.
  * @property {unknown} [text] - the block's text.
  * @property {unknown} [link] - an exercise's artifact stem.
@@ -172,6 +197,7 @@ const CARD_PREFIX = 'card-'
  * One validated block body: everything but its id.
  * @typedef {object} BlockBody
  * @property {string} type - one of `BLOCK_TYPES`.
+ * @property {string} [intent] - one of `INTENTS`, the question class.
  * @property {string} [title] - the block's title.
  * @property {string} [text] - the block's text.
  * @property {string} [link] - the artifact stem an exercise block opens.
@@ -504,6 +530,11 @@ function sanitizeBlockBody(value) {
   const type = typeof record.type === 'string' && BLOCK_TYPES.has(record.type) ? record.type : ''
   if (type === '') return null
   const body = { type }
+  // The intent tag is the reader's own classification of the question; an
+  // unknown value is dropped like an unknown field, never a reason to lose the
+  // note. An absent tag is the pre-2026-12-13 block and stays absent.
+  const intent = trimOf(record.intent)
+  if (INTENTS.has(intent)) body.intent = intent
   const title = trimOf(record.title)
   if (title !== '') body.title = title.slice(0, MAX_TITLE)
   const text = textOf(record.text)
@@ -534,12 +565,14 @@ function blockWithId(body, id) {
 
 /**
  * A value-level signature of one block, ignoring the Host-owned `id`,
- * `createdAt` and `source`: two blocks with the same type, text, `link` and
- * named fields are the same note even when different turns wrote them.
+ * `createdAt` and `source`: two blocks with the same type, intent, text, `link`
+ * and named fields are the same note even when different turns wrote them.
  * `organizeNotebook` uses it to drop a duplicate inside one card, and the absorb
  * task uses it to skip a block the card already carries. `link` takes part
  * because it is the product an exercise block opens: re-running an exercise
  * against the same text but a new product must be recorded, not swallowed.
+ * `intent` takes part for the same reason: the same answer filed under a
+ * different question class is a different note.
  * @param {unknown} block - a stored or incoming block.
  * @returns {string} a stable signature ('' for garbage).
  */
@@ -548,6 +581,7 @@ export function blockSignature(block) {
   const record = /** @type {Record<string, unknown>} */ (block)
   return JSON.stringify({
     type: typeof record.type === 'string' ? record.type : '',
+    intent: typeof record.intent === 'string' ? record.intent : '',
     text: typeof record.text === 'string' ? record.text : '',
     link: typeof record.link === 'string' ? record.link : '',
     fields: isRecord(record.fields) ? record.fields : {},

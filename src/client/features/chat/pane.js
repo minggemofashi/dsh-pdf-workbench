@@ -49,10 +49,11 @@ import {
   attachmentsOf,
   parseAttachmentContext,
   promptWithAttachments,
+  quoteAttachmentOf,
   removeAttachment,
   stripAttachmentContext,
 } from './attachment-model.js'
-import { ComposerAttachments, MessageAttachmentQuote } from './attachments.js'
+import { ComposerAttachments, MessageAttachmentQuote, QuotePickButton } from './attachments.js'
 import {
   QA_SLOT,
   appendQuestionText,
@@ -2310,7 +2311,7 @@ import {
      * session and the per-chapter slot memories never leak into the next
      * workspace chapter. Switching the conversation's chapter inside one body
      * (P3 W3) keeps each chapter's own memory.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -2329,7 +2330,7 @@ import {
      * artifacts and the three slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function }} props - the chapter and the workspace's chapter surfaces.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter and the workspace's chapter surfaces; `paneIndex`/`onOpenAddress` are the workspace's one address jump, which a quote row uses to go back to the passage it names.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -2980,6 +2981,33 @@ import {
       // The box itself, for the one fact the menu's policy needs and the draft
       // state cannot carry on its own: whether a selection is being copied.
       const inputRef = useRef(null)
+      // The one passage the reader selected in a message and has not quoted
+      // yet: `{ text, address, left, top }`. A transient position, not a third
+      // copy of the draft — the chip is written only when the float's「引用」is
+      // pressed, and selecting words alone never adds anything.
+      const [quotePick, setQuotePick] = useState(null)
+
+      // The quote float is a one-shot: an outside press, Escape, or a scroll of
+      // the list (which moves the passage out from under it) takes it away.
+      useEffect(() => {
+        if (quotePick === null || typeof document === 'undefined') return undefined
+        const onDown = event => {
+          const target = event.target
+          if (target !== null && target !== undefined && typeof target.closest === 'function'
+            && target.closest('.md-chat-quote-pick') !== null) return
+          setQuotePick(null)
+        }
+        const onKeyDown = event => {
+          if (event.key !== 'Escape') return
+          setQuotePick(null)
+        }
+        document.addEventListener('pointerdown', onDown, true)
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => {
+          document.removeEventListener('pointerdown', onDown, true)
+          document.removeEventListener('keydown', onKeyDown, true)
+        }
+      }, [quotePick])
 
       // boss 2026-12-11 11:5x: the stopwatch belongs to the conversation it was
       // started in. Switching slot, session or chapter (the inner chapter
@@ -3522,9 +3550,12 @@ import {
        * Open one attachment's address: a question jumps the chapter PDF to its
        * physical page; an artifact opens the product its stem names, the HTML
        * screen page first and the PDF second (both through the same tab the
-       * artifacts panel draws). A product the chapter no longer has is a no-op,
-       * because a guessed tab would show the wrong document. A future quote
-       * adds its own branch here; the composer and the quote row stay generic.
+       * artifacts panel draws); a quote goes back to where the passage sits —
+       * its page when the caller knew one, otherwise the workspace's address
+       * jump (the same one a clicked `#addr-…` link uses). A product the chapter
+       * no longer has is a no-op, because a guessed tab would show the wrong
+       * document, and a quote with no address is not a link at all (the row
+       * renders as text).
        * @param {object} attachment - one `{ kind, id, label, payload }`.
        * @returns {void}
        */
@@ -3534,6 +3565,18 @@ import {
         const page = Math.round(Number(payload.page))
         if (attachment.kind === 'question' && Number.isFinite(page) && page > 0) {
           setChapterPage(chatChapter.bookId, chatChapter.code, 'reader', page)
+          return
+        }
+        if (attachment.kind === 'quote') {
+          if (Number.isFinite(page) && page > 0) {
+            setChapterPage(chatChapter.bookId, chatChapter.code, 'reader', page)
+            return
+          }
+          const address = typeof payload.address === 'string' ? payload.address.trim() : ''
+          if (address === '') return
+          if (typeof props.onOpenAddress === 'function') {
+            props.onOpenAddress(props.paneIndex, address, 'note', chatChapter.bookId, chatChapter.code)
+          }
           return
         }
         if (attachment.kind === 'artifact') {
@@ -4004,16 +4047,80 @@ import {
         return found
       }, [view.messages])
 
+      /**
+       * The reader selected words in one message: offer the「引用」float, add
+       * nothing. The message row carries the address of the turn it belongs to
+       * (`data-address`), so a quote from an answer keeps the place it was
+       * written about; a row without one still quotes, with `address: ''`, and
+       * its row in the sent message is plain text.
+       * @param {object} event - the message list's `mouseup`.
+       * @returns {void}
+       */
+      const pickQuoteFromMessage = event => {
+        if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return
+        const list = event === null || event === undefined ? null : event.currentTarget
+        const selection = window.getSelection()
+        if (selection === null || selection === undefined || selection.rangeCount < 1) return
+        const text = String(selection).replace(/\s+/gu, ' ').trim()
+        if (text === '') {
+          setQuotePick(null)
+          return
+        }
+        const range = selection.getRangeAt(0)
+        const container = range === null || range === undefined ? null : range.commonAncestorContainer
+        if (container === null || container === undefined) return
+        /** @type {Element | null} */
+        const element = container.nodeType === 1 ? /** @type {Element} */ (container) : container.parentElement
+        const item = element === null || typeof element.closest !== 'function'
+          ? null
+          : element.closest('li[data-role]')
+        if (item === null || list === null || typeof list.contains !== 'function' || !list.contains(item)) return
+        const box = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null
+        const address = item.getAttribute('data-address')
+        setQuotePick({
+          text,
+          address: typeof address === 'string' ? address : '',
+          left: box === null ? 0 : Math.max(8, Math.min(box.left + box.width / 2, window.innerWidth - 64)),
+          top: box === null ? 0 : Math.max(8, box.top - 34),
+        })
+      }
+
+      /**
+       * The float's one action: turn the pending selection into a chip on the
+       * slot being read. Nothing is sent and no conversation is switched; the
+       * chip rides the composer exactly as a 疑问 does. A quote whose text was
+       * somehow lost is dropped instead of writing an empty chip.
+       * @returns {void}
+       */
+      const addQuoteFromPick = () => {
+        const pick = quotePick
+        if (pick !== null) {
+          const attachment = quoteAttachmentOf({ text: pick.text, address: pick.address })
+          if (attachment !== null) {
+            const next = addAttachment(attachments, attachment)
+            if (next.length !== attachments.length) writeDraft(attachmentSlotKey, next)
+          }
+        }
+        setQuotePick(null)
+        if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+          const selection = window.getSelection()
+          if (selection !== null && typeof selection.removeAllRanges === 'function') selection.removeAllRanges()
+        }
+      }
+
       const messageList = h('ul', {
         style: LIST_STYLE,
         ref: listRef,
         onScroll: event => {
           const node = event.currentTarget
+          // A fixed float over a scrolled-away passage would point at nothing.
+          setQuotePick(null)
           chatScrolls.set(scrollKey, {
             top: node.scrollTop,
             atBottom: chatAtBottom(node.scrollHeight, node.scrollTop, node.clientHeight),
           })
         },
+        onMouseUp: pickQuoteFromMessage,
       },
         prefixMessage,
         prefixCta,
@@ -4085,9 +4192,16 @@ import {
                   onAsk: text => { writeDraft(activeSlot, appendQuestionText(draft, text)) },
                 }))
               : null
+            // The address a selection inside this row quotes: the turn's own
+            // (a 拆解/检验 answer) or its card fence's. A row with neither still
+            // offers the quote; its chip then carries `address: ''`.
+            const messageAddress = turnAddress !== ''
+              ? turnAddress
+              : (card !== null && typeof card.address === 'string' ? card.address.trim() : '')
             return h('li', {
               key: message.key,
               'data-role': message.role,
+              'data-address': messageAddress,
             },
               h(ChatBubble, {
                 role: message.role,
@@ -4312,6 +4426,21 @@ import {
           onClose: () => setComposerMenu(null),
         }), document.body)
 
+      // The selection's「引用」float: fixed to the passage's own rectangle (the
+      // list scrolls under it, so any scroll puts it away), one click, one chip.
+      // It never writes anything until pressed.
+      const quotePickView = quotePick === null || typeof document === 'undefined'
+        ? null
+        : createPortal(h(QuotePickButton, {
+          style: {
+            position: 'fixed',
+            left: `${quotePick.left}px`,
+            top: `${quotePick.top}px`,
+            zIndex: 4,
+          },
+          onPick: addQuoteFromPick,
+        }), document.body)
+
       const composer = h('div', {
         style: COMPOSER_STYLE,
         // The whole composer answers the right click, but only when the box is
@@ -4394,6 +4523,7 @@ import {
         view.hasMore ? h('div', { style: MUTED_STYLE }, format('chatLoadOlder')) : null,
         chatLog,
         composer,
+        quotePickView,
         sessionPanel)
     }
 

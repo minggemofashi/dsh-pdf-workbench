@@ -439,6 +439,38 @@ try {
       addedOther.status === 200 && addedOther.json?.duplicate === undefined
       && addedOther.json?.notebook?.cards?.[0]?.blocks?.length === 3, addedOther.json)
 
+    // 2026-12-13: the intent card. `add-block` must carry the tag and the three
+    // new fields through to disk — `validateNotePatch` is the only gate between
+    // the client's block and `addBlock`, so a key it dropped would never land.
+    const intentBlock = {
+      type: 'qa',
+      intent: 'why',
+      fields: {
+        lens: '前置知识欠缺',
+        question: '为什么这一步成立',
+        why: '把同态想成了群的',
+        answer: '由定义',
+        check: '拿 Z/2 试一遍',
+        position: 'p.1',
+      },
+    }
+    const intentAdded = await call('POST', '/pdfdesk/notebook', {
+      action: 'add-block', book: 'book1', code: 'c01', address: 'thm-thm-1.1', block: intentBlock,
+    })
+    const intentStored = intentAdded.json?.notebook?.cards?.[0]?.blocks?.at(-1)
+    ok('POST add-block keeps the intent tag', intentAdded.status === 200 && intentStored?.intent === 'why',
+      intentAdded.json)
+    same('POST add-block keeps the three intent-card fields and the legacy position', intentStored?.fields, {
+      lens: '前置知识欠缺',
+      question: '为什么这一步成立',
+      why: '把同态想成了群的',
+      position: 'p.1',
+      answer: '由定义',
+      check: '拿 Z/2 试一遍',
+    })
+    same('POST add-block writes the intent card to disk',
+      JSON.parse(await readFile(notebookFile, 'utf8')).cards[0].blocks.at(-1).intent, 'why')
+
     const invalidAction = await call('POST', '/pdfdesk/notebook', { action: 'reset-all', book: 'book1', code: 'c01' })
     ok('an action outside the whitelist is still a 400 invalid-action',
       invalidAction.status === 400 && invalidAction.json?.error?.code === 'invalid-action', invalidAction.json)

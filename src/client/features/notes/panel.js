@@ -100,33 +100,43 @@ import { startNoteTaskFor } from './task-store.js'
       color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
     }
 
-    /** The read-only 「使用总结」 block: the model's paragraph and its title. */
-    const SUMMARY_STYLE = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '4px',
-      flex: '0 1 auto',
-      minHeight: 0,
-      maxHeight: '240px',
-      overflowY: 'auto',
-      padding: '8px 12px',
-      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
-      borderRadius: '6px',
-      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
+    /**
+     * The 「使用总结」 fold: this panel's one collapsible section. The class is
+     * the page's existing `.md-details`; the inline padding only fits it to the
+     * panel, and its bottom hairline is dropped because the footer already
+     * draws the band below it.
+     */
+    const USAGE_FOLD_STYLE = {
+      flex: '0 0 auto',
+      padding: '8px 2px',
+      borderBottom: 0,
     }
 
-    /** The block's one label; the paragraph below it is the model's text. */
-    const SUMMARY_TITLE_STYLE = {
+    /**
+     * The non-ready states (reading / empty / failed) are one line each, at the
+     * weight of the other secondary text — never a card of their own.
+     */
+    const USAGE_LINE_STYLE = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      flexWrap: 'wrap',
+      flex: '0 0 auto',
+      padding: '8px 2px',
+      borderTop: '1px solid var(--pdf-hairline, var(--dsw-alias-border-l2))',
+    }
+
+    /** One secondary line inside the row; a failure overrides only the colour. */
+    const USAGE_LINE_TEXT_STYLE = {
       margin: 0,
       fontSize: '12px',
-      fontWeight: 600,
-      lineHeight: '1.5',
+      lineHeight: '1.6',
       color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
     }
 
-    /** The 3–6 sentences, kept as one paragraph (the Host joins the lines). */
-    const SUMMARY_TEXT_STYLE = {
-      margin: 0,
+    /** The model's paragraph, read only after the fold opens. */
+    const USAGE_TEXT_STYLE = {
+      margin: '8px 0 0',
       fontSize: '12px',
       lineHeight: '1.6',
       whiteSpace: 'pre-wrap',
@@ -382,6 +392,58 @@ import { startNoteTaskFor } from './task-store.js'
     function noteUsageErrorText(code) {
       const value = typeof code === 'string' ? code : ''
       return value === '' ? format('noteFailed') : `${format('noteFailed')}（${value}）`
+    }
+
+    /**
+     * 「使用总结」: one fold, shared by this panel and the notebook tab.
+     *
+     * A finished run's paragraph is the only state worth the space, so it lives
+     * behind a default-closed `<details>` — the page's existing fold — and the
+     * collapsed title row is all a finished stage adds. The three other states
+     * are one line at secondary weight: reading and empty say why the fold is
+     * absent, a failure adds the same 重试 as the rest of the panel. None of
+     * them reads as loudly as the status line above.
+     * @param {{ state: string, text?: string, code?: string, onRetry?: Function }} props - the summary record (`text`/`code`) and the retry handler.
+     * @returns {import('react').ReactElement | null} the fold, one state line, or nothing while idle.
+     */
+    function NoteUsageSummary(props) {
+      const state = typeof props.state === 'string' ? props.state : 'idle'
+      if (state === 'idle') return null
+      if (state === 'ready') {
+        return h('details', {
+          className: 'md-details md-note-task-summary',
+          'data-note-summary': state,
+          style: USAGE_FOLD_STYLE,
+        },
+          h('summary', { className: 'md-details-summary' }, format('noteUsageSummary')),
+          h('p', { style: USAGE_TEXT_STYLE }, typeof props.text === 'string' ? props.text : '')
+        )
+      }
+      const failed = state === 'failed' || state === 'error'
+      const text = state === 'loading'
+        ? format('noteLogLoading')
+        : state === 'empty'
+          ? format('noteUsageEmpty')
+          : state === 'error'
+            ? noteUsageErrorText(typeof props.code === 'string' ? props.code : '')
+            : format('noteLogFailed')
+      return h('div', {
+        className: 'md-note-task-summary',
+        'data-note-summary': state,
+        style: USAGE_LINE_STYLE,
+      },
+        h('p', {
+          style: failed ? { ...USAGE_LINE_TEXT_STYLE, ...DANGER_STYLE } : USAGE_LINE_TEXT_STYLE,
+          role: failed ? 'alert' : undefined,
+        }, text),
+        failed && typeof props.onRetry === 'function'
+          ? h(KitButton, {
+            type: 'button',
+            className: 'md-btn md-btn-small md-note-summary-retry',
+            onClick: props.onRetry,
+          }, format('noteRetry'))
+          : null
+      )
     }
 
     /**
@@ -745,21 +807,6 @@ import { startNoteTaskFor } from './task-store.js'
         setAttempt(value => value + 1)
       }
 
-      const summaryNodes = () => {
-        if (summary.state === 'loading') return [h('p', { key: 'summary-busy', style: META_STYLE }, format('noteLogLoading'))]
-        if (summary.state === 'failed') return [h('p', { key: 'summary-failed', style: DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
-        if (summary.state === 'error') return [
-          h('div', { key: 'summary-error', style: { ...FAILURE_STYLE, alignItems: 'flex-start' } },
-            h('p', { style: { ...SUMMARY_TEXT_STYLE, ...DANGER_STYLE }, role: 'alert' }, noteUsageErrorText(summary.code)),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: retry,
-            }, format('noteRetry'))),
-        ]
-        if (summary.text === '') return [h('p', { key: 'summary-empty', style: SUMMARY_TEXT_STYLE }, format('noteUsageEmpty'))]
-        return [h('p', { key: 'summary-text', style: SUMMARY_TEXT_STYLE }, summary.text)]
-      }
-
       return h('section', {
         className: 'md-note-task-panel',
         'data-note-task': state,
@@ -812,16 +859,12 @@ import { startNoteTaskFor } from './task-store.js'
             ? h('p', { style: META_STYLE, role: 'status', 'data-note-preview': 'paused' }, pauseText(preview.reason))
             : null
         ),
-        summary.state === 'idle'
-          ? null
-          : h('div', {
-            className: 'md-note-task-summary',
-            style: SUMMARY_STYLE,
-            'data-note-summary': summary.state,
-          },
-            h('p', { style: SUMMARY_TITLE_STYLE }, format('noteUsageSummary')),
-            ...summaryNodes()
-          ),
+        h(NoteUsageSummary, {
+          state: summary.state,
+          text: summary.text,
+          code: summary.code,
+          onRetry: retry,
+        }),
         h('div', { className: 'md-settings-actions md-note-task-footer', style: FOOTER_STYLE },
           canStop
             ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed })
@@ -1002,6 +1045,7 @@ export {
   NoteTaskButton,
   NoteTaskPanel,
   NoteTaskStopButton,
+  NoteUsageSummary,
   noteUsageErrorText,
   noteUsageOf,
   noteTaskFailureText,

@@ -249,6 +249,91 @@ same('normalize drops bad prune records', clean.prune.length, 2)
 same('a format-2 document normalizes empty', [normalizeNotebook({ format: 2 }, BOOK, CODE).cards, normalizeNotebook({ format: 2 }, BOOK, CODE).prune], [[], []])
 same('a non-object normalizes empty', normalizeNotebook('x', BOOK, CODE).cards, [])
 
+/* --------------------------------------- intent card, additive (2026-12-13) -- */
+// A block may carry an `intent` tag (the question class the note answers) and
+// the three intent-card fields (定性 / 具体疑问 / 为什么有疑问). Both are additive:
+// `format` stays 1, an unknown tag is dropped like an unknown field, `position`
+// is still read off the blocks written before that date, and nothing migrates.
+const INTENT_DOC = {
+  format: 1,
+  version: 1,
+  book: BOOK,
+  code: CODE,
+  updatedAt: 7,
+  cards: [{
+    address: 'thm-def-1.1',
+    kind: 'definition',
+    blocks: [
+      {
+        id: 'blk-1',
+        type: 'qa',
+        intent: 'why',
+        fields: {
+          lens: '前置知识欠缺',
+          question: '为什么这一步成立',
+          why: '把同态想成了群的',
+          answer: '由定义',
+          check: '拿 Z/2 试一遍',
+          position: 'p.1',
+        },
+      },
+      { id: 'blk-2', type: 'qa', intent: 'because', fields: { answer: '另一句' } },
+      { id: 'blk-3', type: 'qa', intent: '   ', fields: { answer: '空标签' } },
+    ],
+  }],
+  prune: [],
+}
+const intentClean = normalizeNotebook(INTENT_DOC, BOOK, CODE)
+same('normalize keeps the block intent tag', intentClean.cards[0].blocks[0].intent, 'why')
+same('normalize keeps the three intent-card fields and the legacy position',
+  Object.keys(intentClean.cards[0].blocks[0].fields),
+  ['lens', 'question', 'why', 'position', 'answer', 'check'])
+same('normalize drops an unknown intent tag but keeps the block',
+  [intentClean.cards[0].blocks[1].intent, intentClean.cards[0].blocks[1].fields],
+  [undefined, { answer: '另一句' }])
+same('normalize drops a blank intent tag', intentClean.cards[0].blocks[2].intent, undefined)
+same('normalize is idempotent for an intent card',
+  normalizeNotebook(JSON.parse(JSON.stringify(intentClean)), BOOK, CODE), intentClean)
+
+const intentAdded = addBlock(intentClean, 'thm-def-1.1', {
+  type: 'qa',
+  intent: 'boundary',
+  fields: { lens: '条件边界', question: '能不能去掉 A 有限', why: '  ', answer: '不能', check: '取无限集' },
+}, NOW)
+same('addBlock stores the intent and the new fields on a new block',
+  [intentAdded.cards[0].blocks.at(-1).id, intentAdded.cards[0].blocks.at(-1).intent,
+    intentAdded.cards[0].blocks.at(-1).fields],
+  ['blk-4', 'boundary', { lens: '条件边界', question: '能不能去掉 A 有限', answer: '不能', check: '取无限集' }])
+
+// The write path is the only one that can prove the fields survive a restart:
+// the same key order, the same values, `format: 1` on disk.
+const intentLibrary = join(root, '意图库')
+await writeNotebook(intentLibrary, BOOK, CODE, upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-def-1.1',
+  kind: 'definition',
+  blocks: [{
+    type: 'qa',
+    intent: 'gap',
+    fields: { lens: '动机缺环', question: '中间缺了什么', answer: '补一步', check: '重写一遍' },
+  }],
+}, NOW))
+same('a stored intent card reads back byte for byte',
+  (await readNotebook(intentLibrary, BOOK, CODE)).cards[0].blocks[0],
+  {
+    id: 'blk-1',
+    type: 'qa',
+    intent: 'gap',
+    fields: {
+      lens: '动机缺环',
+      question: '中间缺了什么',
+      answer: '补一步',
+      check: '重写一遍',
+    },
+    createdAt: NOW,
+  })
+same('the intent card keeps format 1 on disk',
+  JSON.parse(await readFile(notebookFile(intentLibrary, BOOK, CODE), 'utf8')).format, NOTEBOOK_FORMAT)
+
 /* ----------------------------------------------------------------- upsert -- */
 const one = upsertCard(empty, {
   address: 'thm-thm-2.1',
@@ -433,6 +518,11 @@ ok('blockSignature separates type, text and fields', new Set([
   blockSignature({ type: 'qa', text: 'x', fields: { answer: '1' } }),
 ]).size === 4)
 same('blockSignature of garbage is empty', blockSignature(null), '')
+ok('blockSignature separates two intents of the same answer', new Set([
+  blockSignature({ type: 'qa', text: 'x' }),
+  blockSignature({ type: 'qa', text: 'x', intent: 'why' }),
+  blockSignature({ type: 'qa', text: 'x', intent: 'check' }),
+]).size === 3)
 
 /* -------------------------------------------------------- cardHasBlock -- */
 // 「加载卡片」 posts a block the walk turn already wrote back; the store answers
@@ -464,6 +554,14 @@ ok('cardHasBlock separates a different text, type or field value',
 ok('cardHasBlock drops the empty and unknown fields the store would drop',
   cardHasBlock(dedupeCard, { type: 'qa', fields: { answer: '由定义', position: 'p.1', bogus: 'x' } }) === true
   && cardHasBlock(dedupeCard, { type: 'qa', fields: { answer: '由定义', position: 'p.1', check: '  ' } }) === true)
+ok('cardHasBlock treats a different intent as a different note',
+  cardHasBlock({ blocks: [{ id: 'blk-1', type: 'qa', intent: 'why', text: '同一句' }] },
+    { type: 'qa', intent: 'why', text: '同一句' }) === true
+  && cardHasBlock({ blocks: [{ id: 'blk-1', type: 'qa', intent: 'why', text: '同一句' }] },
+    { type: 'qa', intent: 'check', text: '同一句' }) === false)
+ok('cardHasBlock drops an unknown intent tag like an unknown field',
+  cardHasBlock({ blocks: [{ id: 'blk-1', type: 'qa', text: '同一句' }] },
+    { type: 'qa', intent: 'because', text: '同一句' }) === true)
 ok('cardHasBlock compares an exercise block by its link too',
   cardHasBlock({ blocks: [{ id: 'blk-1', type: 'exercise', text: '解', link: 'ex-1' }] },
     { type: 'exercise', text: '解', link: 'ex-1' }) === true

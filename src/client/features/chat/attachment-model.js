@@ -2,11 +2,12 @@
  * Composer attachments: the one data shape behind the chips above the input.
  *
  * A chip is `{ kind, id, label, payload }`. `kind` names the producer
- * (`question` from a 疑问 mark, `artifact` from the composer's own menu; a
- * `quote` producer can join without touching the composer); `id` is what
- * dedupe and removal use; `label` is all the reader sees on the chip;
+ * (`question` from a 疑问 mark, `artifact` from the composer's own menu,
+ * `quote` from a text selection in the chat or in a note/artifact page); `id`
+ * is what dedupe and removal use; `label` is all the reader sees on the chip;
  * `payload` is the structured content that is hidden until send and expanded
- * read-only on demand.
+ * read-only on demand. Every producer is an address, not a body: a quote's
+ * payload is where the passage sits, never the passage.
  *
  * The sent prompt carries the whole list as one JSON block between two
  * markers. The composer never shows it, and the rendered user message strips
@@ -165,6 +166,89 @@
       return `${item.label}\n${JSON.stringify(payload)}`
     }
 
+    /* ------------------------------------------------------------- quotes -- */
+    // A quote is the one chip whose label is not a name but the opening words
+    // of what the reader selected. It still sends an address and never the
+    // passage: the model looks the original up by address, exactly as it does
+    // for a 疑问.
+
+    /** How many characters of a quote its chip's label keeps. */
+    const QUOTE_LABEL_CHARS = 12
+
+    /** How many characters of a quote its stable id hashes. */
+    const QUOTE_ID_CHARS = 24
+
+    /**
+     * One selected passage as plain text: whitespace runs collapsed to one
+     * space, both ends trimmed, or '' for anything that is not a string. A
+     * selection arrives with the page's own line breaks and indentation, and
+     * neither belongs in a chip label or an id.
+     * @param {unknown} value - the selected text.
+     * @returns {string} the passage.
+     */
+    function quoteTextOf(value) {
+      return typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : ''
+    }
+
+    /**
+     * The chip label of one quote: its first {@link QUOTE_LABEL_CHARS}
+     * characters, cut with an ellipsis when there is more. Counted in code
+     * points, not UTF-16 units, so a 12-character label cannot end on half a
+     * character.
+     * @param {unknown} value - the selected text.
+     * @returns {string} the label.
+     */
+    function quoteLabelOf(value) {
+      const text = quoteTextOf(value)
+      const chars = Array.from(text)
+      return chars.length > QUOTE_LABEL_CHARS ? `${chars.slice(0, QUOTE_LABEL_CHARS).join('')}…` : text
+    }
+
+    /**
+     * A stable 32-bit FNV-1a hash of a quote's first {@link QUOTE_ID_CHARS}
+     * characters, base36. Two selections of the same passage at the same
+     * address share an id; a different passage, or the same words at another
+     * address, does not. Memory-only, never stored anywhere else.
+     * @param {unknown} value - the selected text.
+     * @returns {string} the hash.
+     */
+    function quoteHashOf(value) {
+      const text = Array.from(quoteTextOf(value)).slice(0, QUOTE_ID_CHARS).join('')
+      let hash = 0x811c9dc5
+      for (let index = 0; index < text.length; index += 1) {
+        hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193) >>> 0
+      }
+      return hash.toString(36)
+    }
+
+    /**
+     * One selected passage as the generic composer attachment.
+     *
+     * A quote is an address, not a body: the payload is where the passage sits
+     * (`address`, and `page` when the caller knows it) and nothing else. The
+     * label carries the passage's opening characters so the chip says which
+     * words it means, but the passage itself never leaves the client and never
+     * enters the prompt. Without any text there is nothing to quote.
+     * @param {{ text?: unknown, address?: unknown, page?: unknown } | null} [quote] - the selection.
+     * @returns {{ kind: 'quote', id: string, label: string, payload: { address: string, page?: number } } | null} the attachment, or null.
+     */
+    function quoteAttachmentOf(quote) {
+      const record = recordOf(quote)
+      const text = quoteTextOf(record.text)
+      if (text === '') return null
+      const address = textOf(record.address)
+      const page = Math.round(Number(record.page))
+      /** @type {{ address: string, page?: number }} */
+      const payload = { address }
+      if (Number.isFinite(page) && page > 0) payload.page = page
+      return {
+        kind: 'quote',
+        id: `quote:${address}:${quoteHashOf(text)}`,
+        label: quoteLabelOf(text),
+        payload,
+      }
+    }
+
     /**
      * The one row a sent quote shows for one attachment: an optional leading
      * label plus the clickable address. A question names itself and points at
@@ -172,23 +256,32 @@
      * one link and no repeated name. Keeping the branch here leaves the quote
      * row itself kind-agnostic.
      * @param {unknown} attachment - one attachment.
-     * @returns {{ label: string, text: string, title: string }} the row's parts.
+     * @returns {{ label: string, text: string, title: string, link: boolean }} the row's parts; `link` is false when the row has nowhere to go, so it renders as plain text instead of a dead button.
      */
     function attachmentQuoteRow(attachment) {
       const item = attachmentOf(attachment)
-      if (item === null) return { label: '', text: '', title: '' }
+      if (item === null) return { label: '', text: '', title: '', link: false }
       const payload = item.payload
       if (item.kind === 'artifact') {
         const stem = textOf(payload.stem)
         const name = stem === '' ? item.label : stem
-        return { label: '', text: `产物：${name}`, title: name }
+        return { label: '', text: `产物：${name}`, title: name, link: true }
+      }
+      // A quote's label is the passage's opening words; the address is the one
+      // place to go back to. Without an address the row is just those words and
+      // there is nothing to open, so it must not look clickable.
+      if (item.kind === 'quote') {
+        const address = textOf(payload.address)
+        return address === ''
+          ? { label: '', text: item.label, title: item.label, link: false }
+          : { label: item.label, text: address, title: address, link: true }
       }
       const page = Math.round(Number(payload.page))
       const address = textOf(payload.address)
       const where = Number.isFinite(page) && page > 0 ? `第 ${page} 页` : ''
-      if (address !== '') return { label: item.label, text: address, title: address }
-      if (where !== '') return { label: item.label, text: where, title: where }
-      return { label: item.label, text: item.label, title: item.label }
+      if (address !== '') return { label: item.label, text: address, title: address, link: true }
+      if (where !== '') return { label: item.label, text: where, title: where, link: true }
+      return { label: item.label, text: item.label, title: item.label, link: false }
     }
 
     /**
@@ -219,6 +312,9 @@
       }
       if (attachments.some(item => item.kind === 'artifact')) {
         lines.push('artifact 的 payload.stem 是本章产物的文件名去掉扩展名（.html 优先于 .pdf）；要看内容，自己去本章产物目录读这个文件。')
+      }
+      if (attachments.some(item => item.kind === 'quote')) {
+        lines.push('quote 的 payload.address 是选区所在条目的 P4 地址（拿不到时是空串），label 是选区的开头几个字；选区正文不发过来，要看原文就按地址自己查，不要在回答里复述选区。')
       }
       lines.push(ATTACHMENT_CONTEXT_END)
       return lines.join('\n')
@@ -293,6 +389,7 @@
 export {
   ATTACHMENT_CONTEXT_END,
   ATTACHMENT_CONTEXT_START,
+  QUOTE_LABEL_CHARS,
   addAttachment,
   attachmentContextText,
   attachmentDetailText,
@@ -303,6 +400,9 @@ export {
   attachmentsOf,
   parseAttachmentContext,
   promptWithAttachments,
+  quoteAttachmentOf,
+  quoteLabelOf,
+  quoteTextOf,
   removeAttachment,
   stripAttachmentContext,
 }

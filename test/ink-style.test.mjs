@@ -245,6 +245,21 @@ ok('the pen slider still offers 1–10 in both panes',
 ok('the eraser slider still offers 8–40',
   readerText.includes('min: 8, max: 40, step: 2'),
   readerText.match(/min: 8, max: 40[^\n]*/u))
+ok('the preview derives its eraser pad from the same hook',
+  /const sideEraseSize = sideInkStyle\.eraseSize/u.test(sideText)
+  && /const setSideEraseSize = value => setSideInkStyle\(\{ eraseSize: value \}\)/u.test(sideText)
+  && sideText.includes("format('annotEraseSize')")
+  && !sideText.includes('useState(14)'),
+  sideText.match(/sideEraseSize[^\n]*/u))
+ok('the preview eraser slider offers the same 8–40 pad in steps of 2',
+  /type: 'range', min: 8, max: 40, step: 2,/u.test(sideText)
+  && /value: sideEraseSize,/u.test(sideText),
+  sideText.match(/min: 8, max: 40[^\n]*/u))
+ok('the preview erases to that pad, not to each stroke width',
+  /const eraseReach = \(\) => inkEraseReach\(sideEraseSize, boxSize\.current\.width\)/u.test(sideText)
+  && /const eraseHit = \(entry, point\) => inkHit\(entry, point, eraseReach\)/u.test(sideText)
+  && !sideText.includes('eraseToleranceFor'),
+  sideText.match(/eraseReach[^\n]*/u))
 ok('the key is registered once, with the pdfdesk prefix',
   keysText.includes("const INK_STYLE_KEY = 'pdfdesk:ink-style'")
   && /export \{[\s\S]*\n  INK_STYLE_KEY,[\s\S]*\}/u.test(keysText),

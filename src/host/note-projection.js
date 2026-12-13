@@ -66,6 +66,17 @@
  * one click through to that exercise. An exercise block without a link keeps
  * rendering exactly as before.
  *
+ * A note card is no longer one fixed Q&A shape (2026-12-13): a block may carry
+ * an `intent` tag (`why` / `what` / `origin` / `boundary` / `example` /
+ * `check` / `gap` / `overview` / `other`) and the card's fields are read in the
+ * order 定性 → 具体疑问 → 为什么有疑问 → 一句话 → 检验, each its own labelled
+ * paragraph and each dropped when empty. The tag is a **label only**: it is
+ * appended to the callout headline (never to the ordering of cards or blocks),
+ * so the printed page shows 「§1 集合 · 第 1 页 · 为什么」 while the card stays
+ * where its address puts it. A block without a tag — every block written before
+ * that date — renders exactly as it did, and a legacy `qa` block keeps its
+ * 位置 / 卡在哪 lines: old data is never migrated.
+ *
  * The printed words follow the document, not the UI locale (2026-12-13): the
  * chapter's own titles decide `zh`/`en` (the same CJK-share rule the reader's
  * address chip uses), and an English chapter's theorem-family cards print
@@ -94,10 +105,47 @@ export const EMPTY_NOTE_MARKDOWN = '# 笔记\n\n本章还没有笔记卡片。\n
 /** Block types as a set. */
 const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
 
-/** Field labels per block type, in render order. */
+/**
+ * Field labels per block type, in render order.
+ *
+ * The `qa` order is the intent card's (2026-12-13): 定性 → 具体疑问 → 为什么有
+ * 疑问 → 一句话 → 检验. `position` / `stuck` sit after the three new fields on
+ * purpose: a block written before that date carries only those two, so its
+ * lines keep the order the page always printed, while a new card (which writes
+ * neither) reads in the agreed order. Empty fields are dropped by
+ * {@link pushField}, so an absent group costs nothing.
+ */
 const FIELD_LABELS = new Map([
   ['guide-card', [['condition', '条件'], ['conclusion', '结论'], ['trigger', '触发'], ['example', '最小对象']]],
-  ['qa', [['position', '位置'], ['stuck', '卡在哪'], ['answer', '一句话'], ['check', '检验']]],
+  ['qa', [
+    ['lens', '定性'],
+    ['question', '具体疑问'],
+    ['why', '为什么有疑问'],
+    ['position', '位置'],
+    ['stuck', '卡在哪'],
+    ['answer', '一句话'],
+    ['check', '检验'],
+  ]],
+])
+
+/**
+ * The printed label of one intent tag, or '' for no/unknown tag.
+ *
+ * The words are the question shapes of 总表 §3.2 (为什么 / 是什么 / 怎么想到 /
+ * 条件边界 / 要个例子 / 我理解对吗 / 缺的一步 / 整章主线), not locale keys: the note
+ * page's words belong to the document, exactly like the theorem labels above.
+ * The tag only labels a callout; it never decides where anything is sorted.
+ */
+const INTENT_LABELS = new Map([
+  ['why', '为什么'],
+  ['what', '是什么'],
+  ['origin', '怎么想到'],
+  ['boundary', '条件边界'],
+  ['example', '要个例子'],
+  ['check', '我理解对吗'],
+  ['gap', '缺的一步'],
+  ['overview', '整章主线'],
+  ['other', '待归类'],
 ])
 
 /** The fixed heading for cards the source cannot place. */
@@ -713,17 +761,20 @@ function tocEntriesOf(candidates) {
 }
 
 /**
- * One callout headline: source label, optional page, optional pruning mark.
+ * One callout headline: source label, optional page, optional intent tag,
+ * optional pruning mark.
  * @param {string} label - source-owned label.
  * @param {number} page - page, 0 when unknown.
  * @param {boolean} pruned - whether to mark the card 已剪枝.
+ * @param {string} [tag] - the block's printed intent tag, '' for none.
  * @returns {string} the headline.
  */
-function headlineOf(label, page, pruned) {
+function headlineOf(label, page, pruned, tag = '') {
   const parts = []
   const text = oneLine(label).replaceAll('[', '［').replaceAll(']', '］')
   if (text !== '') parts.push(text)
   if (page > 0) parts.push(`第 ${page} 页`)
+  if (tag !== '') parts.push(tag)
   if (pruned) parts.push('已剪枝')
   return parts.length === 0 ? '笔记' : parts.join(' · ')
 }
@@ -772,6 +823,21 @@ function blockLinkOf(block) {
   if (textOf(record.type) !== 'exercise') return ''
   const link = trimOf(record.link)
   return BLOCK_LINK.test(link) ? link : ''
+}
+
+/**
+ * The printed intent tag of one block, or '' when it carries none.
+ *
+ * The tag is a label on the callout, never a sort key: a block without one (all
+ * data written before 2026-12-13) prints nothing extra, and an unrecognised
+ * value is ignored rather than printed raw.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the label ('为什么', '缺的一步', …) or ''.
+ */
+function intentLabelOf(block) {
+  if (!isRecord(block)) return ''
+  const tag = trimOf(/** @type {Record<string, unknown>} */ (block).intent)
+  return INTENT_LABELS.get(tag) ?? ''
 }
 
 /**
@@ -1003,11 +1069,12 @@ function pushGuideRows(block, lines, printConclusion) {
  * @param {string} type - block type, which decides the printed type.
  * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
  * @param {string[]} body - body lines.
+ * @param {string} [tag] - the block's printed intent tag, '' for none.
  * @returns {string} the callout Markdown.
  */
-function calloutMarkdown(type, context, body) {
+function calloutMarkdown(type, context, body, tag = '') {
   const kind = calloutKindOf(type, context.kind, context.sourceKind)
-  const headline = headlineOf(context.label, context.page, context.pruned)
+  const headline = headlineOf(context.label, context.page, context.pruned, tag)
   const fold = FOLDED_TYPES.has(type) ? '-' : ''
   const lines = [`> [!${kind}]${fold} ${headline}`]
   for (const line of body) lines.push(quoteLine(line))
@@ -1041,7 +1108,7 @@ function linkCardContext(block, context) {
 function renderCallout(block, context) {
   const body = blockLines(block)
   if (body === null) return ''
-  return calloutMarkdown(textOf(block.type), linkCardContext(block, context), body)
+  return calloutMarkdown(textOf(block.type), linkCardContext(block, context), body, intentLabelOf(block))
 }
 
 /**
@@ -1200,7 +1267,10 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
   // 导读 block is different: the row stays and prints its title and excerpt only.
   if (view === 'polished' && cards.length > 0 && !shows && !guide) return []
   const rowBlock = row.length === 1 ? row[0] : null
-  const chunks = [calloutMarkdown('guide-card', context, body)]
+  // One guide card built the row, so its intent tag (if it carries one) belongs
+  // on the row exactly as {@link renderCallout} would put it there; two cards
+  // share the row and neither's tag may speak for it.
+  const chunks = [calloutMarkdown('guide-card', context, body, rowBlock === null ? '' : intentLabelOf(rowBlock.block))]
   const recorded = known ? address : ''
   if (output !== null) {
     output.callouts.push({

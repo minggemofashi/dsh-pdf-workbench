@@ -408,12 +408,15 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       // open draft when there is one.
       // Tool defaults and the hover settings panel for the side rail.
       const [sideColor, setSideColor] = useState('#1f1f1f')
-      // The pen width is the one width the reader and this preview share: a
-      // stroke handed in either pane keeps the width both panes show, and a
-      // remount starts from the remembered record instead of 2px.
+      // The pen width and the eraser's pad are the two numbers the reader and
+      // this preview share: a stroke handed in either pane keeps the width both
+      // panes show, the eraser wipes to the same pad in both, and a remount
+      // starts from the remembered record instead of 2px/14px.
       const [sideInkStyle, setSideInkStyle] = useInkStyle()
       const sideWidth = sideInkStyle.penWidth
       const setSideWidth = value => setSideInkStyle({ penWidth: value })
+      const sideEraseSize = sideInkStyle.eraseSize
+      const setSideEraseSize = value => setSideInkStyle({ eraseSize: value })
       // The right preview's own pen state: the highlighter form of the same pen.
       const [sideHighlight, setSideHighlight] = useState(false)
       const [sideHighlightColor, setSideHighlightColor] = useState(HIGHLIGHT_COLORS[0])
@@ -790,9 +793,12 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
       }
       const toleranceFor = widthPx => inkReach(widthPx, boxSize.current.width)
       const hitTest = (entry, point) => inkHit(entry, point, toleranceFor)
-      // Same rule as the reader: the eraser covers its pad, not the selection slack.
-      const eraseToleranceFor = widthPx => inkEraseReach(widthPx, boxSize.current.width)
-      const eraseHit = (entry, point) => inkHit(entry, point, eraseToleranceFor)
+      // Same rule as the reader: one pad size for every stroke, not each
+      // stroke's own width. `inkEraseReach` turns that shared pad (px) into
+      // page units at this zoom, so a thin line is as easy to erase as a thick
+      // one and the two panes wipe the same distance.
+      const eraseReach = () => inkEraseReach(sideEraseSize, boxSize.current.width)
+      const eraseHit = (entry, point) => inkHit(entry, point, eraseReach)
       const openNote = (point, box) => {
         const list = strokesRef.current
         const found = box === undefined
@@ -2890,7 +2896,21 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
                   : sidePanelTool === 'mask'
                   ? h('p', { className: 'md-rail-panel-hint' }, format('toolPanelMaskHint'))
                   : sidePanelTool === 'erase'
-                    ? h('p', { className: 'md-rail-panel-hint' }, format('annotEraseHint'))
+                    ? h(React.Fragment, null,
+                      h('p', { className: 'md-rail-panel-hint' }, format('annotEraseHint')),
+                      // The reader's own slider, same range and step, writing
+                      // the one shared `eraseSize`: moving it here moves the
+                      // reader's pad too, and vice versa.
+                      h('div', { className: 'md-note-style-row' },
+                        h('span', { className: 'md-note-style-label' }, format('annotEraseSize')),
+                        h('input', {
+                          type: 'range', min: 8, max: 40, step: 2,
+                          value: sideEraseSize,
+                          'aria-label': format('annotEraseSize'),
+                          onChange: event => setSideEraseSize(Number(event.target.value) || 14),
+                        }),
+                        h('span', { className: 'md-note-size-value' }, `${sideEraseSize}px`)
+                      ))
                     : sidePanelTool === 'pen'
                       ? h(PenStyleControls, {
                         color: sideColor,

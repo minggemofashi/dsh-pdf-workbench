@@ -32,6 +32,12 @@
  * brace at the end of a block (`…"text":"…"}}`) is dropped before parsing. A
  * cut-short line is still `truncated` and still fails the run.
  *
+ * A block may carry `intent`, the question class the note answers
+ * (`why` / `what` / `origin` / `boundary` / `example` / `check` / `gap` /
+ * `overview` / `other`, 2026-12-13). It is optional and additive, and an
+ * unknown value is dropped with the rest of the unknown keys — a bad tag never
+ * costs the card.
+ *
  * Limits mirror `stores/notebook.js` (N0): 2 000 cards per run, 200 blocks per
  * card, 20 000 characters of block text, 8 000 per named field, 200 of title.
  * They are duplicated here instead of imported so this module stays usable
@@ -57,12 +63,21 @@ export const NOTE_BLOCK_TYPES = Object.freeze([
   'exercise',
 ])
 
-/** The named block fields, in the order N0 stores them. */
+/**
+ * The named block fields, in the order N0 stores them.
+ *
+ * `lens` / `question` / `why` are the 2026-12-13 intent-card fields (定性 /
+ * 具体疑问 / 为什么有疑问), read before the legacy `position` / `stuck` so the
+ * card's own order survives. The same order is used by `stores/notebook.js`.
+ */
 export const NOTE_FIELD_KEYS = Object.freeze([
   'condition',
   'conclusion',
   'trigger',
   'example',
+  'lens',
+  'question',
+  'why',
   'position',
   'stuck',
   'answer',
@@ -71,10 +86,36 @@ export const NOTE_FIELD_KEYS = Object.freeze([
 
 /**
  * The only fields a `qa` block may carry (N3). The notebook store accepts all
- * eight keys, but N3's answer card is a four-field exchange; a helper field on a
- * qa block would render as guide copy under a Q&A headline.
+ * of them, but N3's answer card is the five-field intent card — 定性 / 具体疑问 /
+ * 为什么有疑问 / 一句话 / 检验 — plus the legacy `stuck` (卡在哪) that an older
+ * client still writes; a helper field on a qa block would render as guide copy
+ * under a Q&A headline.
+ *
+ * `position` is kept for the same reason the store keeps it: the 2026-12-13
+ * intent card does not write it (the address says where the card sits), but the
+ * answer-card fence and the absorb prompt still produce it today, and a
+ * validator that dropped it would silently strip half of a card written by a
+ * Host path that has not moved yet. It is read order here, never a reason for
+ * anything to write it again.
  */
-export const QA_FIELD_KEYS = Object.freeze(['position', 'stuck', 'answer', 'check'])
+export const QA_FIELD_KEYS = Object.freeze(['lens', 'question', 'why', 'position', 'stuck', 'answer', 'check'])
+
+/**
+ * Every block intent tag (2026-12-13): the question class a note answers. The
+ * tag only labels — it changes no field, no ordering and no storage shape — and
+ * a value outside this list is dropped like an unknown field.
+ */
+export const NOTE_INTENTS = Object.freeze([
+  'why',
+  'what',
+  'origin',
+  'boundary',
+  'example',
+  'check',
+  'gap',
+  'overview',
+  'other',
+])
 
 /** Cards one N2 run may produce (N0's per-chapter cap). */
 export const NOTE_CARD_LIMIT = 2_000
@@ -117,6 +158,9 @@ export function isNoteAddress(value) {
 
 /** Block types as a set, for the hot checks. */
 const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
+
+/** Intent tags as a set, for the hot checks. */
+const INTENT_TAGS = new Set(NOTE_INTENTS)
 
 /**
  * Theorem `kind` → notebook card kind; independent of the address.
@@ -719,12 +763,13 @@ export function parseNoteJsonl(text) {
 /**
  * Read one block against the N2 contract.
  *
- * Only `type`, `text` and `fields` survive; `id`, `title`, `source` and
- * `createdAt` are the Host's to fill and are discarded even when the model
- * sends them. Unknown field keys are dropped (not errors) and empty values are
- * dropped, and the named fields are read from the block's top level too when
- * they are not under `fields`. Anything else that is malformed, over the
- * limits, a `qa` block, or carries no content at all is an error.
+ * Only `type`, `intent`, `text` and `fields` survive; `id`, `title`, `source`
+ * and `createdAt` are the Host's to fill and are discarded even when the model
+ * sends them. Unknown field keys and an intent tag outside
+ * {@link NOTE_INTENTS} are dropped (not errors) and empty values are dropped,
+ * and the named fields are read from the block's top level too when they are
+ * not under `fields`. Anything else that is malformed, over the limits, a `qa`
+ * block, or carries no content at all is an error.
  * @param {unknown} value - one incoming block.
  * @param {{ maxText: number, maxField: number }} limits - effective limits.
  * @param {{ allowQa?: boolean }} [options] - N3's notebook route accepts qa
@@ -741,6 +786,11 @@ function readBlock(value, limits, options = {}) {
   if (type === 'qa' && allowQa !== true) return { code: 'qa-not-allowed' }
 
   const block = { type }
+  // The intent tag only classifies the note; a value outside the agreed list is
+  // dropped with the unknown keys, so a model guessing at a tag never costs the
+  // whole card.
+  const intent = trimOf(record.intent)
+  if (INTENT_TAGS.has(intent)) block.intent = intent
   if (record.text !== undefined) {
     if (typeof record.text !== 'string') return { code: 'bad-text' }
     if (record.text.length > limits.maxText) return { code: 'text-too-long' }
@@ -1089,6 +1139,7 @@ export function toNotebookCards(cards, source, options = {}) {
     if (meta.page > 0) card.page = meta.page
     card.blocks = entry.blocks.map(block => {
       const result = { type: block.type }
+      if (block.intent !== undefined) result.intent = block.intent
       if (block.text !== undefined) result.text = block.text
       if (block.fields !== undefined) result.fields = { ...block.fields }
       const blockSource = sourceFor(block.type, provenance)

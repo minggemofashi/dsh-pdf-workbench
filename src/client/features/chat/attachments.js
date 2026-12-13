@@ -5,13 +5,18 @@
  * `{ kind, id, label, payload }` and renders one single-line row of chips,
  * with `‹`/`›` only when the row actually overflows. Clicking a chip opens a
  * read-only detail (the payload) and its delete `×`; there is no inline edit.
- * The `question` and `artifact` producers both reuse this component as-is —
- * only their own model builders and `attachment-model` branches are new.
+ * The `question`, `artifact` and `quote` producers all reuse this component
+ * as-is — only their own model builders and `attachment-model` branches are new.
  *
  * `MessageAttachmentQuote` is the sent half: one expandable `引用：…` row
  * above the user's bubble. It reads the attachments parsed out of the sent
  * prompt; the bubble body itself never contains them. Each row's wording comes
- * from `attachmentQuoteRow`, so this file never branches on a kind.
+ * from `attachmentQuoteRow`, so this file never branches on a kind, and a row
+ * with nowhere to go (a quote without an address) is plain text, not a dead
+ * button.
+ *
+ * `QuotePickButton` is the one explicit confirm of a live text selection:
+ * selecting words never adds a chip by itself, in the chat or in a page.
  * @module dsh-pdf-workbench/client/features/chat/attachments
  */
 
@@ -152,6 +157,23 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
       textDecoration: 'underline',
       cursor: 'pointer',
       wordBreak: 'break-all',
+    }
+    // A row with nowhere to go keeps the link's placement and loses its two
+    // link affordances: no accent, no underline, no pointer.
+    const QUOTE_TEXT_STYLE = {
+      ...QUOTE_LINK_STYLE,
+      color: 'inherit',
+      textDecoration: 'none',
+      cursor: 'default',
+    }
+    // The floating 「引用」 confirm sits in the top-right corner of the frame it
+    // belongs to (a note/artifact page); the chat's own float passes fixed
+    // coordinates instead.
+    const QUOTE_PICK_STYLE = {
+      position: 'absolute',
+      top: '8px',
+      right: '8px',
+      zIndex: 3,
     }
     const QUOTE_LABEL_STYLE = {
       flex: '1 1 auto',
@@ -341,18 +363,48 @@ import { attachmentDetailText, attachmentKey, attachmentQuoteRow, attachmentSumm
             row.label === ''
               ? null
               : h('span', { style: QUOTE_LABEL_STYLE }, row.label),
-            h('button', {
-              type: 'button',
-              className: 'md-chat-attachment-link',
-              style: QUOTE_LINK_STYLE,
-              title: row.title,
-              onClick: () => { if (typeof props.onOpen === 'function') props.onOpen(item) },
-            }, row.text))
+            row.link !== true
+              ? h('span', { className: 'md-chat-attachment-text', style: QUOTE_TEXT_STYLE, title: row.title }, row.text)
+              : h('button', {
+                type: 'button',
+                className: 'md-chat-attachment-link',
+                style: QUOTE_LINK_STYLE,
+                title: row.title,
+                onClick: () => { if (typeof props.onOpen === 'function') props.onOpen(item) },
+              }, row.text))
         })))
+    }
+
+    /**
+     * The one explicit「引用」action for a live text selection.
+     *
+     * Selecting words never adds a chip by itself: in the chat a small float
+     * appears above the selection and in a note/artifact page it appears in the
+     * frame's corner, and only this button writes the quote. Cancelling the
+     * mousedown keeps the browser from clearing the highlight under the pointer
+     * before the click lands, so the reader still sees what they are quoting.
+     * @param {{ style?: object, onPick?: Function }} props - where the button sits and the one add action.
+     * @returns {import('react').ReactElement} the button.
+     */
+    function QuotePickButton(props) {
+      return h('button', {
+        type: 'button',
+        className: 'md-btn md-btn-small md-chat-quote-pick',
+        title: '引用所选',
+        'aria-label': '引用所选',
+        style: props.style === null || typeof props.style !== 'object' ? QUOTE_PICK_STYLE : props.style,
+        onMouseDown: event => {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+        },
+        onClick: () => {
+          if (typeof props.onPick === 'function') props.onPick()
+        },
+      }, '引用')
     }
 
 export {
   AttachmentDetail,
   ComposerAttachments,
   MessageAttachmentQuote,
+  QuotePickButton,
 }

@@ -19,16 +19,21 @@ import {
   BRIDGE_OPEN_TYPE,
   BRIDGE_RESTORE_TYPE,
   BRIDGE_SCROLL_TYPE,
+  BRIDGE_SELECTION_TEXT_MAX,
+  BRIDGE_SELECTION_TYPE,
+  addQuoteToChat,
   bridgeFocusMessage,
   bridgeFrameKey,
   bridgeFrameMatches,
   bridgeRestoreMessage,
+  bridgeSelectionText,
   counterpartHtmlTab,
   isBridgeAddress,
   isBridgeFrameKind,
   postFocus,
   readOpenAddress,
   readScrollMessage,
+  readSelectionMessage,
   readScrollPosition,
   registerAddressFrame,
   rememberScrollPosition,
@@ -38,6 +43,10 @@ import {
   scrollMemoryKey,
   takePendingFocus,
 } from '../src/client/features/workspace/address-bridge.js'
+import { addAttachment, attachmentsOf } from '../src/client/features/chat/attachment-model.js'
+import { attachmentDraftKey, readDrafts } from '../src/client/features/chat/draft-store.js'
+import { QA_SLOT } from '../src/client/features/chat/questions-inbox.js'
+import { QUESTION_INJECT_EVENT } from '../src/client/shared/events.js'
 
 let checks = 0
 let failures = 0
@@ -321,6 +330,117 @@ resetAddressFrames()
 rememberScrollPosition('html|book|c04|a.html', 100)
 resetAddressFrames()
 ok('reset drops the remembered positions too', readScrollPosition('html|book|c04|a.html') === 0)
+
+/* ------------------------------------------- the selection report (12-13) -- */
+// The page reports a finished selection; the parent only offers a「引用」
+// button and writes the chip when it is pressed. The report is additive: it
+// carries the passage's opening text and, when the selection sits inside an
+// addressed element, that address. It never carries an id — the chip's id is
+// derived from text + address on the parent side.
+ok('the selection type is the fixed Host string', BRIDGE_SELECTION_TYPE === 'pdfdesk:selection', BRIDGE_SELECTION_TYPE)
+const selFrame = fakeFrame()
+const selEvent = {
+  source: selFrame.win,
+  data: { type: BRIDGE_SELECTION_TYPE, text: '  设 f\n 在 [a,b] 上连续  ', address: 's-1.2' },
+}
+const sel = readSelectionMessage(selEvent, selFrame.win)
+ok('a selection report yields its text and address',
+  sel !== null && sel.text === '设 f 在 [a,b] 上连续' && sel.address === 's-1.2', sel)
+ok('another frame is ignored',
+  readSelectionMessage({ ...selEvent, source: fakeFrame().win }, selFrame.win) === null)
+ok('a missing window is ignored',
+  readSelectionMessage(selEvent, null) === null && readSelectionMessage(selEvent, undefined) === null
+  && readSelectionMessage(null, selFrame.win) === null)
+ok('another message type is ignored',
+  readSelectionMessage({ source: selFrame.win, data: { type: BRIDGE_OPEN_TYPE, text: 'x', address: 'a1' } }, selFrame.win) === null)
+ok('an empty selection is never a report',
+  readSelectionMessage({ source: selFrame.win, data: { type: BRIDGE_SELECTION_TYPE, text: '   ' } }, selFrame.win) === null
+  && readSelectionMessage({ source: selFrame.win, data: { type: BRIDGE_SELECTION_TYPE } }, selFrame.win) === null)
+ok('a malformed address is dropped and the passage is kept',
+  readSelectionMessage({ source: selFrame.win, data: { type: BRIDGE_SELECTION_TYPE, text: 'x', address: '坏 地址' } }, selFrame.win).address === '')
+ok('a selection outside any addressed element has no address',
+  readSelectionMessage({ source: selFrame.win, data: { type: BRIDGE_SELECTION_TYPE, text: 'x' } }, selFrame.win).address === '')
+ok('the parent collapses whitespace and caps the text like the Host page',
+  bridgeSelectionText(' a\n\n b ') === 'a b'
+  && bridgeSelectionText(3) === ''
+  && Array.from(bridgeSelectionText('x'.repeat(BRIDGE_SELECTION_TEXT_MAX + 10))).length === BRIDGE_SELECTION_TEXT_MAX,
+  bridgeSelectionText('x'.repeat(BRIDGE_SELECTION_TEXT_MAX + 10)).length)
+
+// The one place a page selection becomes a chip. It rides the existing
+// question-inject announcement (mode `attachment`), so an open chat pane takes
+// it exactly as it takes a 疑问; with no pane listening the chapter's draft
+// store is written directly. Nothing is sent and no session is opened.
+const quoteStore = new Map()
+const quoteListeners = new Map()
+const originalWindow = globalThis.window
+function quoteWindow() {
+  return {
+    localStorage: {
+      getItem: key => (quoteStore.has(key) ? quoteStore.get(key) : null),
+      setItem: (key, value) => { quoteStore.set(key, String(value)) },
+      removeItem: key => { quoteStore.delete(key) },
+    },
+    addEventListener(type, handler) {
+      if (!quoteListeners.has(type)) quoteListeners.set(type, [])
+      quoteListeners.get(type).push(handler)
+    },
+    removeEventListener(type, handler) {
+      quoteListeners.set(type, (quoteListeners.get(type) ?? []).filter(item => item !== handler))
+    },
+    dispatchEvent(event) {
+      for (const handler of quoteListeners.get(event.type) ?? []) handler(event)
+      return true
+    },
+  }
+}
+const LONG_QUOTE = '设 f 在闭区间 [a,b] 上连续且可导，则存在 ξ 使得 f′(ξ)=0'
+try {
+  globalThis.window = quoteWindow()
+  const added = addQuoteToChat('book-1', 'c04', { text: LONG_QUOTE, address: 's-1.2' })
+  const stored = readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)]
+  ok('a page selection becomes one quote chip in the 答疑 draft',
+    added === true && Array.isArray(stored) && stored.length === 1
+    && stored[0].kind === 'quote' && stored[0].payload.address === 's-1.2', stored)
+  ok('the chip carries the address and only the passage\'s opening characters',
+    JSON.stringify(stored).includes('"address":"s-1.2"') && !JSON.stringify(stored).includes(LONG_QUOTE), stored)
+  ok('the composer text is not filled by a quote',
+    readDrafts('book-1', 'c04')[QA_SLOT] === undefined, readDrafts('book-1', 'c04'))
+  addQuoteToChat('book-1', 'c04', { text: LONG_QUOTE, address: 's-1.2' })
+  ok('the same passage at the same address is one chip',
+    readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)].length === 1)
+  addQuoteToChat('book-1', 'c04', { text: '另一段话', address: 's-1.2' })
+  ok('another passage is a second chip',
+    readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)].length === 2)
+  ok('an empty selection or a missing chapter adds nothing',
+    addQuoteToChat('book-1', 'c04', { text: '   ' }) === false
+    && addQuoteToChat('', 'c04', { text: 'x', address: 'a1' }) === false
+    && addQuoteToChat('book-1', '', { text: 'x', address: 'a1' }) === false)
+
+  // A mounted pane takes the event and writes its own state; the announcer must
+  // not also write the store.
+  quoteStore.clear()
+  let paneList = []
+  quoteListeners.set(QUESTION_INJECT_EVENT, [event => {
+    const detail = event.detail
+    if (detail.mode !== 'attachment' || detail.bookId !== 'book-1' || detail.code !== 'c04') return
+    paneList = addAttachment(paneList, detail.attachment)
+    detail.handled = true
+  }])
+  addQuoteToChat('book-1', 'c04', { text: LONG_QUOTE, address: 's-1.2' })
+  ok('an open pane receives the quote and the store stays untouched',
+    paneList.length === 1 && paneList[0].kind === 'quote'
+    && readDrafts('book-1', 'c04')[attachmentDraftKey(QA_SLOT)] === undefined,
+    { paneList, stored: readDrafts('book-1', 'c04') })
+  addQuoteToChat('book-1', 'c04', { text: LONG_QUOTE, address: 's-1.2' })
+  ok('the pane dedupes the same passage too', paneList.length === 1)
+  quoteListeners.set(QUESTION_INJECT_EVENT, [])
+} finally {
+  globalThis.window = originalWindow
+  quoteStore.clear()
+  quoteListeners.clear()
+}
+ok('a decoded quote is still the generic attachment shape',
+  attachmentsOf([{ kind: 'quote', id: 'quote::x', label: '一句话', payload: { address: '' } }]).length === 1)
 
 /* --------------------------------------------------- counterpart target -- */
 ok('the counterpart is the other pane\'s first html tab',

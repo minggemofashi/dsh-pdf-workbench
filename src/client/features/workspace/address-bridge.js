@@ -35,12 +35,28 @@
  *     When a frame is registered again the caller posts the remembered top back
  *     (`pdfdesk:restore-scroll`) — before the registration, so a pending
  *     `focus-address` still lands after it and wins.
+ *   - A finished text selection reports `{ type: 'pdfdesk:selection', text,
+ *     address }` (throttled to one report per 200 ms inside the page, additive
+ *     to the protocol above). The address is the nearest `data-pdfdesk-address`
+ *     ancestor of the selection, or '' — a passage mid-paragraph has none. This
+ *     parent never turns a report into a chip by itself: the pane that shows the
+ *     frame offers one「引用」button, and only its click calls
+ *     {@link addQuoteToChat}. That keeps selection and attachment apart, and it
+ *     is why the report carries no id: the same passage selected twice is still
+ *     one chip.
  *
  * The registry is memory-only: no storage key, no workspace schema change, no
  * locale key. Everything here is plain data, so the plain-Node test can drive
- * it with fake windows.
+ * it with fake windows — {@link addQuoteToChat} only touches the page's
+ * `window` and localStorage, both through the same guards the 疑问 inserter
+ * uses.
  * @module dsh-pdf-workbench/client/features/workspace/address-bridge
  */
+
+import { addAttachment, attachmentsOf, quoteAttachmentOf } from '../chat/attachment-model.js'
+import { attachmentDraftKey, readDrafts, writeDrafts } from '../chat/draft-store.js'
+import { QA_SLOT } from '../chat/questions-inbox.js'
+import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 
     /** The message the Host page sends when a card/section/link is clicked. */
     const BRIDGE_OPEN_TYPE = 'pdfdesk:open-address'
@@ -56,6 +72,16 @@
 
     /** The message the parent sends to put one page back where it was left. */
     const BRIDGE_RESTORE_TYPE = 'pdfdesk:restore-scroll'
+
+    /** The message a note/artifact page sends when a text selection ends. */
+    const BRIDGE_SELECTION_TYPE = 'pdfdesk:selection'
+
+    /**
+     * The most characters one selection report carries. The Host page cuts to
+     * the same number; the parent repeats the rule so a stale or foreign
+     * message cannot put an unbounded label on a chip.
+     */
+    const BRIDGE_SELECTION_TEXT_MAX = 4000
 
     /**
      * The act actions that become a chat turn: the actions the parent hands to
@@ -506,6 +532,49 @@
     }
 
     /**
+     * One selection report's text: whitespace runs collapsed to one space,
+     * trimmed, and cut to {@link BRIDGE_SELECTION_TEXT_MAX} code points. The
+     * page sends this shape already; the parent repeats the rule because the
+     * string ends up on a chip label and in a dedupe id.
+     * @param {*} value - the message's `text`.
+     * @returns {string} the text, or '' when there is none.
+     */
+    function bridgeSelectionText(value) {
+      if (typeof value !== 'string') return ''
+      const text = value.replace(/\s+/gu, ' ').trim()
+      if (text === '') return ''
+      const chars = Array.from(text)
+      return chars.length > BRIDGE_SELECTION_TEXT_MAX
+        ? chars.slice(0, BRIDGE_SELECTION_TEXT_MAX).join('')
+        : text
+    }
+
+    /**
+     * The selection a `message` event from one known frame reports, or null.
+     *
+     * The gate is the same one {@link readOpenAddress} applies — the event must
+     * come from *this* frame (anything can post to the window) — plus the
+     * report's own shape: the type and a non-empty text. The address is
+     * optional by design: a passage outside any `[data-pdfdesk-address]`
+     * element has none, and dropping the whole report for that would lose the
+     * passage. A malformed address is dropped to '' instead.
+     * @param {{ source?: *, data?: * } | null} event - the DOM event.
+     * @param {*} win - the frame's `contentWindow`.
+     * @returns {{ text: string, address: string } | null} the selection, or null when the event is not this frame's selection report.
+     */
+    function readSelectionMessage(event, win) {
+      if (event === null || typeof event !== 'object') return null
+      if (win === null || win === undefined) return null
+      if (event.source !== win) return null
+      const data = event.data
+      if (data === null || typeof data !== 'object') return null
+      if (data.type !== BRIDGE_SELECTION_TYPE) return null
+      const text = bridgeSelectionText(data.text)
+      if (text === '') return null
+      return { text, address: isBridgeAddress(data.address) ? data.address : '' }
+    }
+
+    /**
      * Put one freshly loaded page back where the reader left it.
      *
      * The caller runs this *before* {@link registerAddressFrame}. Registration
@@ -528,6 +597,53 @@
       } catch {
         return false
       }
+    }
+
+    /**
+     * Add one quoted selection to the chapter's unsent 答疑 draft.
+     *
+     * This is the one place a page selection becomes a chip, and nothing calls
+     * it until the reader presses the frame's「引用」button: a selection alone
+     * writes nothing. The chip is the same generic attachment the 疑问 mark
+     * writes, and it names an address, never the passage — the full text never
+     * leaves this function, and only the label's opening characters travel.
+     *
+     * The announcement is the existing `QUESTION_INJECT_EVENT` with
+     * `mode: 'attachment'`, so an open chat pane takes it as it takes a 疑问 and
+     * no second channel/event is introduced; with no pane listening the
+     * chapter's draft store is written directly and a chat opened later shows
+     * the chip. Nothing is sent, no conversation is switched and no session is
+     * created. Re-quoting the same passage at the same address is a no-op.
+     * @param {string} bookId - book id.
+     * @param {string} code - chapter code.
+     * @param {{ text?: unknown, address?: unknown, page?: unknown } | null} selection - the reported selection.
+     * @returns {boolean} true when the chip is now on the draft (or already was).
+     */
+    function addQuoteToChat(bookId, code, selection) {
+      const book = typeof bookId === 'string' ? bookId.trim() : ''
+      const chapter = typeof code === 'string' ? code.trim() : ''
+      if (book === '' || chapter === '') return false
+      const attachment = quoteAttachmentOf(selection)
+      if (attachment === null) return false
+      const detail = { bookId: book, code: chapter, mode: 'attachment', attachment, handled: false }
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function'
+        && typeof CustomEvent === 'function') {
+        try {
+          window.dispatchEvent(new CustomEvent(QUESTION_INJECT_EVENT, { detail }))
+        } catch {
+          // A listener's failure must not lose the draft write below.
+        }
+      }
+      if (detail.handled !== true) {
+        const drafts = readDrafts(book, chapter)
+        const key = attachmentDraftKey(QA_SLOT)
+        const current = attachmentsOf(drafts[key])
+        const next = addAttachment(current, attachment)
+        // The pane reports itself as handled; here a duplicate is still a
+        // successful add, because the chip is already on the draft.
+        if (next.length !== current.length) writeDrafts(book, chapter, { ...drafts, [key]: next })
+      }
+      return true
     }
 
     /**
@@ -595,6 +711,8 @@ export {
   BRIDGE_ACT_TYPE,
   BRIDGE_SCROLL_TYPE,
   BRIDGE_RESTORE_TYPE,
+  BRIDGE_SELECTION_TYPE,
+  BRIDGE_SELECTION_TEXT_MAX,
   BRIDGE_ACT_ACTIONS,
   BRIDGE_ACT_PANE_ACTIONS,
   BRIDGE_ACT_BLOCK_PATTERN,
@@ -613,9 +731,11 @@ export {
   bridgeActText,
   bridgeActBlock,
   bridgeActLink,
+  bridgeSelectionText,
   readOpenAddress,
   readActMessage,
   readScrollMessage,
+  readSelectionMessage,
   scrollMemoryKey,
   rememberScrollPosition,
   readScrollPosition,
@@ -624,6 +744,7 @@ export {
   postFocus,
   requestFrameFocus,
   takePendingFocus,
+  addQuoteToChat,
   counterpartHtmlTab,
   exerciseTabOf,
   resetAddressFrames,

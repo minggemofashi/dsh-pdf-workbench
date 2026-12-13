@@ -253,6 +253,53 @@ ok('a qa block renders its position', qaCard.includes('**位置**：第 6 页'))
 ok('a qa block renders where the reader is stuck', qaCard.includes('**卡在哪**：卡在定义'))
 ok('a qa block renders the one-line answer', qaCard.includes('**一句话**：一句话答案'))
 ok('a qa block renders the minimal check', qaCard.includes('**检验**：最小检验'))
+ok('a legacy qa block prints no intent tag', qaCard.startsWith('> [!说明] 定义 2.2 · 第 6 页\n'), qaCard.slice(0, 120))
+
+/* --------------------------------------------- the intent card (2026-12-13) -- */
+// 一个笔记卡不再固定叫「答疑卡」：block 顶层带 intent（只作标签，不影响排序），
+// 字段按 定性 → 具体疑问 → 为什么有疑问 → 一句话 → 检验 排，空的丢弃。
+const INTENT_FIELDS = {
+  lens: '前置知识欠缺',
+  question: '为什么这一步成立',
+  why: '把同态想成了群的',
+  answer: '一句话答案',
+  check: '最小检验',
+}
+const intentGuide = projectNoteMarkdown({
+  cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'why', fields: INTENT_FIELDS })])],
+}, SOURCE)
+ok('an intent tag is appended to the callout headline',
+  intentGuide.includes('> [!说明] 定义 2.2 · 第 6 页 · 为什么\n'), intentGuide)
+ok('an intent card renders 定性 → 具体疑问 → 为什么有疑问 → 一句话 → 检验',
+  intentGuide.includes([
+    '> **定性**：前置知识欠缺',
+    '>',
+    '> **具体疑问**：为什么这一步成立',
+    '>',
+    '> **为什么有疑问**：把同态想成了群的',
+    '>',
+    '> **一句话**：一句话答案',
+    '>',
+    '> **检验**：最小检验',
+  ].join('\n')), intentGuide)
+const intentOrdered = projectNoteMarkdown({
+  cards: [card('thm-def-2.2', 'definition', [
+    block('qa', { intent: 'gap', fields: { question: '缺了什么' } }),
+    block('guide-derivation', { text: '推导' }),
+  ])],
+}, SOURCE)
+ok('the intent tag never reorders a card\'s blocks',
+  intentOrdered.indexOf('> [!推导]') < intentOrdered.indexOf('> [!说明]'), intentOrdered)
+const unknownIntentGuide = projectNoteMarkdown({
+  cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'because', fields: { answer: '一句话答案' } })])],
+}, SOURCE)
+ok('an unknown intent tag prints nothing extra',
+  unknownIntentGuide.includes('> [!说明] 定义 2.2 · 第 6 页\n') && !unknownIntentGuide.includes('because'),
+  unknownIntentGuide)
+ok('a pruned intent card keeps the tag before the pruning mark',
+  projectNoteMarkdown({
+    cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'why', fields: { answer: '一句话答案' } })], { hidden: true })],
+  }, SOURCE, 'full').includes('> [!说明] 定义 2.2 · 第 6 页 · 为什么 · 已剪枝\n'))
 ok('an exercise block renders its text', full.includes('> 习题结果'))
 ok('a card with two blocks renders both in stored order',
   full.includes('> [!定理]') && full.includes('> [!推导]-'))

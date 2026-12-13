@@ -24,10 +24,12 @@ import {
   attachmentsOf,
   parseAttachmentContext,
   promptWithAttachments,
+  quoteAttachmentOf,
+  quoteLabelOf,
   removeAttachment,
   stripAttachmentContext,
 } from '../src/client/features/chat/attachment-model.js'
-import { MessageAttachmentQuote } from '../src/client/features/chat/attachments.js'
+import { MessageAttachmentQuote, QuotePickButton } from '../src/client/features/chat/attachments.js'
 import { QA_SLOT, questionAttachmentOf } from '../src/client/features/chat/questions-inbox.js'
 import { attachmentDraftKey, readDrafts } from '../src/client/features/chat/draft-store.js'
 import { addQuestionToChat } from '../src/client/features/questions/inject.js'
@@ -124,6 +126,58 @@ ok('an artifact rides ahead of the typed text like any other chip',
   promptWithAttachments('看看这个', [ARTIFACT_ATTACHMENT]) === `${ARTIFACT_CONTEXT}\n\n看看这个`)
 ok('the sent message parses its artifact back for the quote row',
   parseAttachmentContext(`${ARTIFACT_CONTEXT}\n\n看看这个`)[0].payload.stem === 'a')
+
+/* ------------------------------------------------------- the quote chip -- */
+// 2026-12-13: a text selection becomes the same generic chip, from the chat or
+// from a note/artifact page. The payload is where the passage sits — never the
+// passage — so the model looks the original up exactly as it does for a 疑问.
+const QUOTE_TEXT = '设 f 在闭区间 [a,b] 上连续且可导，则存在 ξ 使得 f′(ξ)=0'
+const QUOTE = quoteAttachmentOf({ text: QUOTE_TEXT, address: 's-1.2' })
+ok('a selection becomes the generic attachment shape',
+  QUOTE !== null && QUOTE.kind === 'quote' && QUOTE.label === `${Array.from(QUOTE_TEXT).slice(0, 12).join('')}…`
+  && QUOTE.payload.address === 's-1.2', QUOTE)
+ok('the label is the passage\'s first 12 characters, cut with an ellipsis',
+  quoteLabelOf(QUOTE_TEXT) === `${Array.from(QUOTE_TEXT).slice(0, 12).join('')}…`,
+  quoteLabelOf(QUOTE_TEXT))
+ok('a short passage keeps its whole label',
+  quoteLabelOf('连续可导') === '连续可导' && quoteLabelOf('') === '', quoteLabelOf('连续可导'))
+ok('its payload is only the address',
+  JSON.stringify(QUOTE.payload) === JSON.stringify({ address: 's-1.2' }), QUOTE.payload)
+ok('a known page joins the payload, rounded',
+  JSON.stringify(quoteAttachmentOf({ text: 'x', address: 'a1', page: 12.4 }).payload)
+    === JSON.stringify({ address: 'a1', page: 12 }),
+  quoteAttachmentOf({ text: 'x', address: 'a1', page: 12.4 }).payload)
+ok('the passage itself never travels in the chip',
+  !('text' in QUOTE.payload) && !JSON.stringify(QUOTE).includes(QUOTE_TEXT), QUOTE)
+ok('selection whitespace is collapsed, both ends trimmed',
+  quoteAttachmentOf({ text: '  a\n\n  b  ', address: '' }).label === 'a b')
+ok('an empty selection is not an attachment',
+  quoteAttachmentOf({ text: '   ', address: 'a1' }) === null && quoteAttachmentOf(null) === null)
+ok('the same passage at the same address is one chip',
+  addAttachment([QUOTE], quoteAttachmentOf({ text: `  ${QUOTE_TEXT}\n`, address: 's-1.2' })).length === 1)
+ok('the same passage at another address is a second chip',
+  addAttachment([QUOTE], quoteAttachmentOf({ text: QUOTE_TEXT, address: 's-2.1' })).length === 2)
+ok('another passage at the same address is a second chip',
+  addAttachment([QUOTE], quoteAttachmentOf({ text: '别的一段话', address: 's-1.2' })).length === 2)
+const QUOTE_CONTEXT = attachmentContextText([QUOTE])
+ok('the sent block carries the address and no body',
+  QUOTE_CONTEXT.includes('"address":"s-1.2"') && !QUOTE_CONTEXT.includes(QUOTE_TEXT), QUOTE_CONTEXT)
+ok('the model is told a quote is an address',
+  QUOTE_CONTEXT.includes('payload.address') && QUOTE_CONTEXT.includes('选区'), QUOTE_CONTEXT)
+ok('the quote detail names the passage and its address',
+  attachmentDetailText(QUOTE) === `${QUOTE.label}\n地址：s-1.2`, attachmentDetailText(QUOTE))
+ok('a quote row with an address is a link back to it',
+  attachmentQuoteRow(QUOTE).text === 's-1.2' && attachmentQuoteRow(QUOTE).link === true,
+  attachmentQuoteRow(QUOTE))
+ok('a quote row without an address is plain text, not a dead button',
+  (() => {
+    const row = attachmentQuoteRow({ kind: 'quote', id: 'quote::x', label: '一句话', payload: { address: '' } })
+    return row.label === '' && row.text === '一句话' && row.link === false
+  })(), attachmentQuoteRow({ kind: 'quote', id: 'quote::x', label: '一句话', payload: { address: '' } }))
+ok('a question/artifact row still knows whether it can be opened',
+  attachmentQuoteRow(QUESTION_ATTACHMENT).link === true
+  && attachmentQuoteRow(ARTIFACT_ATTACHMENT).link === true
+  && attachmentQuoteRow({ kind: 'question', id: 'q', label: '疑问', payload: {} }).link === false)
 
 /* ---------------------------------------------------------- the model -- */
 
@@ -338,6 +392,48 @@ ok('a question row keeps its name and its address',
 ok('the quote row itself still never branches on a kind',
   !composer.includes("kind === 'artifact'")
   && composer.includes('attachmentQuoteRow('))
+
+/* -------------------------------------- the sent quote row (quote chip) -- */
+
+// A quote's row is the same link-or-text decision its model row made: the
+// address opens the passage, and a passage with no address must not look
+// clickable. `MessageAttachmentQuote` is hook-free, so calling it is the tree
+// React would paint.
+const openedQuotes = []
+const linkedQuote = MessageAttachmentQuote({ attachments: [QUOTE], onOpen: item => openedQuotes.push(item) })
+const linkedRows = linkedQuote.props.children[1].props.children
+ok('a quote row with an address is the clickable way back',
+  linkedRows.length === 1
+  && linkedRows[0].props.children[0].props.children === QUOTE.label
+  && linkedRows[0].props.children[1].props.className === 'md-chat-attachment-link'
+  && linkedRows[0].props.children[1].props.children === 's-1.2',
+  linkedRows[0].props)
+linkedRows[0].props.children[1].props.onClick()
+ok('clicking it hands the whole quote to the opener',
+  openedQuotes.length === 1 && openedQuotes[0].kind === 'quote'
+  && openedQuotes[0].payload.address === 's-1.2', openedQuotes)
+ok('the quote row summary names its opening words',
+  linkedQuote.props.children[0].props.title === `引用：${QUOTE.label}`,
+  linkedQuote.props.children[0].props.title)
+const addresslessQuote = MessageAttachmentQuote({
+  attachments: [{ kind: 'quote', id: 'quote::x', label: '一句话', payload: { address: '' } }],
+  onOpen: () => { throw new Error('an addressless quote must not be clickable') },
+})
+const addresslessRows = addresslessQuote.props.children[1].props.children
+ok('a quote row without an address renders as text, not a dead button',
+  addresslessRows[0].props.children[0] === null
+  && addresslessRows[0].props.children[1].props.className === 'md-chat-attachment-text'
+  && typeof addresslessRows[0].props.children[1].props.onClick === 'undefined',
+  addresslessRows[0].props)
+const picked = []
+const pickButton = QuotePickButton({ onPick: () => picked.push('引用') })
+ok('the one quote action is a small button with the existing copy',
+  pickButton.props.className.includes('md-chat-quote-pick')
+  && pickButton.props.className.includes('md-btn-small')
+  && pickButton.props.children === '引用'
+  && pickButton.props['aria-label'] === '引用所选', pickButton.props)
+pickButton.props.onClick()
+ok('pressing it runs the one add action', picked.length === 1 && picked[0] === '引用')
 
 console.log(`\n${checks} checks`)
 if (failures > 0) {

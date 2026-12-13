@@ -21,8 +21,9 @@ import { KitButton } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
 import { useThemeDark, withDocumentTheme } from '../../shared/theme.js'
-import { readOpenAddress, readScrollMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey } from '../workspace/address-bridge.js'
-import { NoteNotebookActions, NoteTaskStopButton, noteTaskFailureText, noteUsageErrorText, noteUsageOf } from './panel.js'
+import { readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, restoreScrollPosition, scrollMemoryKey, addQuoteToChat } from '../workspace/address-bridge.js'
+import { QuotePickButton } from '../chat/attachments.js'
+import { NoteNotebookActions, NoteTaskStopButton, NoteUsageSummary, noteTaskFailureText, noteUsageOf } from './panel.js'
 import { NotesReviewButton, NotesReviewPanel } from './review.js'
 import {
   cancelNoteTask,
@@ -129,6 +130,28 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       ...FRAME_STYLE,
       height: 'auto',
       minHeight: '0',
+      flex: '1 1 auto',
+    }
+
+    /**
+     * The frame's own box: the page fills it, and a live text selection puts one
+     *「引用」button in its corner. Always rendered (not only while a selection
+     * exists), because adding a wrapper later would remount the iframe and
+     * reload the page under the reader.
+     */
+    const FRAME_BOX_STYLE = {
+      position: 'relative',
+      display: 'flex',
+      flexDirection: 'column',
+      boxSizing: 'border-box',
+      width: '100%',
+      minWidth: 0,
+      minHeight: 0,
+    }
+
+    /** The same box in a pane/reader stage, where the frame takes the rest. */
+    const FRAME_BOX_FILL_STYLE = {
+      ...FRAME_BOX_STYLE,
       flex: '1 1 auto',
     }
 
@@ -252,40 +275,6 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
     const STAGE_DANGER_STYLE = {
       margin: 0,
       color: 'var(--pdf-danger, var(--dsw-alias-state-error-primary))',
-    }
-
-    /** The read-only 「使用总结」 block: the model's paragraph and its title. */
-    const STAGE_SUMMARY_STYLE = {
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '4px',
-      flex: '0 1 auto',
-      minHeight: 0,
-      maxHeight: '240px',
-      overflowY: 'auto',
-      padding: '8px 12px',
-      border: '1px solid var(--pdf-border, var(--dsw-alias-border-l2))',
-      borderRadius: '6px',
-      background: 'var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1))',
-    }
-
-    /** The block's one label; the paragraph below it is the model's text. */
-    const STAGE_SUMMARY_TITLE_STYLE = {
-      margin: 0,
-      fontSize: '12px',
-      fontWeight: 600,
-      lineHeight: '1.5',
-      color: 'var(--pdf-text-sub, var(--dsw-alias-label-secondary))',
-    }
-
-    /** The 3–6 sentences, kept as one paragraph (the Host joins the lines). */
-    const STAGE_SUMMARY_TEXT_STYLE = {
-      margin: 0,
-      fontSize: '12px',
-      lineHeight: '1.6',
-      whiteSpace: 'pre-wrap',
-      wordBreak: 'break-word',
-      color: 'var(--pdf-text, var(--dsw-alias-label-primary))',
     }
 
     /** The stage's footer is the one always-visible action row; it wraps for a failure line. */
@@ -470,27 +459,32 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
      * panel's own look stays the default. `dark` says which palette the shell is
      * showing; the page is stamped with it before it reaches `srcDoc`, and a
      * caller that does not say gets the light page unchanged.
-     * @param {{ html: string, title?: string, frameRef?: object|Function, fill?: boolean, onLoad?: Function, dark?: boolean }} props - the Host page, its title, the print handle, the height mode, the load hook and the shell palette.
+     * @param {{ html: string, title?: string, frameRef?: object|Function, fill?: boolean, onLoad?: Function, dark?: boolean, onQuote?: Function }} props - the Host page, its title, the print handle, the height mode, the load hook, the shell palette and the one「引用」action of a live selection (absent in the print panel, which is read-only output).
      * @returns {import('react').ReactElement} the frame.
      */
     function NoteViewFrame(props) {
       const html = typeof props.html === 'string' ? props.html : ''
       const title = typeof props.title === 'string' && props.title !== '' ? props.title : format('noteViewTitle')
-      return h('iframe', {
-        className: 'md-print-frame md-note-view-frame',
-        title,
-        srcDoc: withDocumentTheme(html, props.dark === true),
-        // The Host page may run its own formula renderer and open the print
-        // dialog, but it must never share this origin: the same flags the HTML
-        // tab uses, minus same-origin.
-        sandbox: 'allow-scripts allow-modals',
-        ref: props.frameRef,
-        // The N6b-3 bridge: the frame's own script exists only once the page
-        // has loaded, so registration (and a pending focus message) waits for
-        // this event instead of the mount.
-        onLoad: typeof props.onLoad === 'function' ? props.onLoad : undefined,
-        style: props.fill === true ? FILL_FRAME_STYLE : FRAME_STYLE,
-      })
+      return h('div', {
+        className: 'md-note-frame-box',
+        style: props.fill === true ? FRAME_BOX_FILL_STYLE : FRAME_BOX_STYLE,
+      },
+        h('iframe', {
+          className: 'md-print-frame md-note-view-frame',
+          title,
+          srcDoc: withDocumentTheme(html, props.dark === true),
+          // The Host page may run its own formula renderer and open the print
+          // dialog, but it must never share this origin: the same flags the HTML
+          // tab uses, minus same-origin.
+          sandbox: 'allow-scripts allow-modals',
+          ref: props.frameRef,
+          // The N6b-3 bridge: the frame's own script exists only once the page
+          // has loaded, so registration (and a pending focus message) waits for
+          // this event instead of the mount.
+          onLoad: typeof props.onLoad === 'function' ? props.onLoad : undefined,
+          style: props.fill === true ? FILL_FRAME_STYLE : FRAME_STYLE,
+        }),
+        typeof props.onQuote === 'function' ? h(QuotePickButton, { onPick: props.onQuote }) : null)
     }
 
     /**
@@ -825,6 +819,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
       const [summary, setSummary] = useState({ text: '', state: 'idle', cards: 0, code: '' })
       const [notebookRevision, setNotebookRevision] = useState(0)
       const [blocked, setBlocked] = useState('')
+      // The passage the page last reported a selection for, waiting for the
+      // reader's「引用」click. A selection alone adds nothing; see `pickQuote`.
+      const [quotePick, setQuotePick] = useState(null)
       const frame = useRef(null)
       const frameOff = useRef(null)
       // The 全程 and 精品 pages are two different documents, so each keeps its
@@ -880,6 +877,27 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         frameOff.current = null
       }, [bookId, code])
 
+      // A page selection belongs to the document that reported it: switching
+      // the projection, the chapter or the loaded page drops it, so an old
+      // passage can never be quoted into the next document's chapter.
+      useEffect(() => {
+        setQuotePick(null)
+      }, [bookId, code, view, page.html, preview.html])
+
+      /**
+       * The one「引用」action for a selection reported by this note page: now —
+       * not when the words were selected — the passage becomes the same generic
+       * chip a 疑问 writes, in this chapter's 答疑 draft. Nothing is sent, no
+       * conversation is switched and no session is created.
+       * @returns {void}
+       */
+      const pickQuote = () => {
+        const pick = quotePick
+        setQuotePick(null)
+        if (pick === null) return
+        addQuoteToChat(bookId, code, pick)
+      }
+
       // N6b-3: the note page reports a clicked card to its own parent. Only
       // this frame's messages count; the address is handed to the workspace,
       // which decides whether an exercise page is open in the other pane.
@@ -895,6 +913,13 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           const top = readScrollMessage(event, win)
           if (top !== null) {
             rememberScrollPosition(noteScrollKey, top)
+            return
+          }
+          // A finished text selection is not a click: it only offers the「引用」
+          // button, and the chip is written when that button is pressed.
+          const picked = readSelectionMessage(event, win)
+          if (picked !== null) {
+            setQuotePick(picked)
             return
           }
           const address = readOpenAddress(event, win)
@@ -1227,6 +1252,9 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             // to the live preview, closing the tab, changing chapter).
             frameRef: attachFrame,
             onLoad: bindFrame,
+            // The page's own「引用」分界: a selection is reported by the page and
+            // this stage only turns the click into a chip.
+            onQuote: quotePick === null ? undefined : pickQuote,
             fill,
             dark,
           })
@@ -1245,6 +1273,7 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
           // a card click (and a focus request) working while a task is open.
           frameRef: attachFrame,
           onLoad: bindFrame,
+          onQuote: quotePick === null ? undefined : pickQuote,
           fill,
           dark,
         })
@@ -1269,22 +1298,6 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
         setPreview({ html: '', loading: false, paused: false, reason: '' })
         previewClock.current = { startedAt: 0, lastAt: 0, lastKey: '', bytes: 0, paused: false, inFlight: false }
         void startNoteTaskFor(bookId, code).catch(() => {})
-      }
-
-      const summaryNodes = () => {
-        if (summary.state === 'loading') return [h('p', { key: 'summary-busy', style: STAGE_META_STYLE }, format('noteLogLoading'))]
-        if (summary.state === 'failed') return [h('p', { key: 'summary-failed', style: STAGE_DANGER_STYLE, role: 'alert' }, format('noteLogFailed'))]
-        if (summary.state === 'error') return [
-          h('div', { key: 'summary-error', style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-            h('p', { style: { ...STAGE_SUMMARY_TEXT_STYLE, ...STAGE_DANGER_STYLE }, role: 'alert' },
-              noteUsageErrorText(summary.code)),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small md-note-stage-retry',
-              onClick: retry,
-            }, format('noteRetry'))),
-        ]
-        if (summary.text === '') return [h('p', { key: 'summary-empty', style: STAGE_SUMMARY_TEXT_STYLE }, format('noteUsageEmpty'))]
-        return [h('p', { key: 'summary-text', style: STAGE_SUMMARY_TEXT_STYLE }, summary.text)]
       }
 
       return h('div', {
@@ -1340,16 +1353,12 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, subscribeNot
             : null,
           content,
           blocked === '' ? null : h('p', { className: 'md-alert-text', role: 'alert' }, blocked)),
-        summary.state === 'idle'
-          ? null
-          : h('div', {
-            className: 'md-note-task-summary md-note-stage-summary',
-            style: STAGE_SUMMARY_STYLE,
-            'data-note-summary': summary.state,
-          },
-            h('p', { style: STAGE_SUMMARY_TITLE_STYLE }, format('noteUsageSummary')),
-            ...summaryNodes()
-          ),
+        h(NoteUsageSummary, {
+          state: summary.state,
+          text: summary.text,
+          code: summary.code,
+          onRetry: retry,
+        }),
         h('div', { className: 'md-settings-actions md-note-stage-footer', style: STAGE_FOOTER_STYLE },
           canStop ? h(NoteTaskStopButton, { onStop: stop, onError: stopFailed }) : null,
           h(NoteNotebookActions, {

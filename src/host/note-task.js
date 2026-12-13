@@ -91,7 +91,11 @@ const NOTE_LOG_OUTPUT_CHARS = 8 * 1024 * 1024
  */
 export const NOTE_USAGE_TIMEOUT_MS = 20 * 1000
 
-/** Longest usage summary kept in the log: 3–6 sentences, one paragraph. */
+/**
+ * Longest usage summary kept in the log. The prompt asks for at most 3
+ * sentences / 120 characters; this is only the backstop for a model that
+ * ignores it.
+ */
 const NOTE_USAGE_CHARS = 1200
 
 /** At most this many unmatched addresses ride into the summary prompt. */
@@ -1175,8 +1179,8 @@ export function noteUsageFacts(task, facts) {
 }
 
 /**
- * The one-turn prompt of a usage summary. It carries the metadata JSON and the
- * four things the summary must cover; it never carries the chapter.
+ * The one-turn prompt of a usage summary. It carries the metadata JSON and
+ * exactly three things the summary may cover; it never carries the chapter.
  * @param {object} task - the finished task.
  * @param {object} facts - its outcome.
  * @returns {string} the prompt.
@@ -1184,11 +1188,10 @@ export function noteUsageFacts(task, facts) {
 export function noteUsagePrompt(task, facts) {
   return [
     '下面是一次「生成本章笔记」任务结束后的元数据与产物统计（不含章节原文，也不含卡片正文）。',
-    '请用 3–6 句中文写一段使用总结，按顺序覆盖：',
-    '1. 本次实际用到了哪些结构（题框/锚点/公式/TOC）；',
-    '2. 哪些卡片地址没对上（没有就直说全部对上）；',
-    '3. 哪里不顺（截断、失败、警告、耗时）；',
-    '4. 下次生成的一条具体建议。',
+    '请写一段中文使用总结，硬性要求：最多 3 句、总共不超过 120 字；只写下面三件事，不写客套话：',
+    '1. 本次用了哪些结构（题框/锚点/公式/TOC）；',
+    '2. 哪里不顺（地址没对上、截断、失败、警告、耗时；没有就直说没有不顺）；',
+    '3. 下次生成的一条具体建议。',
     '只输出这段总结，不要标题、列表或代码块，也不要编造统计之外的内容。',
     '',
     JSON.stringify(noteUsageFacts(task, facts), null, 2),
@@ -1266,7 +1269,7 @@ function usageWaitFailure(lastReadError) {
 }
 
 /**
- * Ask the model for the 3–6 sentence usage summary of one finished generation.
+ * Ask the model for the ≤3-sentence usage summary of one finished generation.
  *
  * One fresh, preset-free, history-free short turn (the shape `intent.js` and
  * `answer-card.js` already use): the deployment model travels as `agentOptions`,

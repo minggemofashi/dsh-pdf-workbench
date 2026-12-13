@@ -127,6 +127,7 @@ function fakeDescends(candidate, ancestor) {
 function fakeElement({ tag, attrs = {}, parent = null, text = '' }) {
   const node = {
     tag,
+    nodeType: 1,
     attrs,
     parent,
     scrolled: null,
@@ -156,21 +157,41 @@ function fakeElement({ tag, attrs = {}, parent = null, text = '' }) {
 }
 
 /**
+ * A fake `Selection` for the bridge's selection report: its text and the node
+ * the selection starts in. `rangeCount` is 0 for the empty selection a plain
+ * click leaves behind.
+ * @param {{ text: string, anchor?: object | null }} input - the passage and its first node.
+ * @returns {object} the fake selection.
+ */
+function fakeSelection({ text, anchor = null }) {
+  return {
+    rangeCount: text === '' ? 0 : 1,
+    anchorNode: anchor,
+    // The bridge reads the range's start, not the anchor, so a backwards drag
+    // still names the element the passage starts in.
+    getRangeAt() { return { startContainer: anchor } },
+    toString() { return text },
+  }
+}
+
+/**
  * Run one fixed bridge script against the fake DOM it meets in the pane.
  *
  * The script is the exact text the renderer shipped, so this covers the click
- * reporting, the focus scroll, the scroll report/restore pair and the "not in an
- * iframe" early return instead of trusting a substring of the HTML.
- * `requestAnimationFrame` runs its callback at once, so a scroll report is
- * observable without a timer.
+ * reporting, the focus scroll, the scroll report/restore pair, the finished
+ * selection report and the "not in an iframe" early return instead of trusting
+ * a substring of the HTML. `requestAnimationFrame` runs its callback at once, so
+ * a scroll report is observable without a timer; `Date.now` is a settable clock
+ * so the selection throttle is testable without waiting 200 ms.
  * @param {string} script - the bridge body from the document.
- * @param {{ inIframe?: boolean, anchors?: Map<string, object>, scrollingElement?: object }} [setup] - whether `window.parent` differs, which ids exist and the element the page scrolls.
- * @returns {object} the harness: posted messages, listeners and the three dispatchers.
+ * @param {{ inIframe?: boolean, anchors?: Map<string, object>, scrollingElement?: object, selection?: object, now?: number }} [setup] - whether `window.parent` differs, which ids exist, the element the page scrolls, the current selection and the starting clock.
+ * @returns {object} the harness: posted messages, listeners, the dispatchers and the clock.
  */
 function bridgeHarness(script, setup = {}) {
   const byId = setup.anchors ?? new Map()
   const posted = []
-  const listeners = { click: [], message: [], scroll: [] }
+  const listeners = { click: [], message: [], scroll: [], mouseup: [] }
+  const clock = { now: typeof setup.now === 'number' ? setup.now : 1000 }
   const parent = { postMessage(message) { posted.push(message) } }
   const windowObject = {
     parent: parent,
@@ -182,6 +203,9 @@ function bridgeHarness(script, setup = {}) {
       return 1
     },
   }
+  if (setup.selection !== undefined) {
+    windowObject.getSelection = () => (setup.selection === null ? null : setup.selection)
+  }
   if (setup.inIframe === false) windowObject.parent = windowObject
   const documentObject = {
     scrollingElement: setup.scrollingElement ?? null,
@@ -192,10 +216,11 @@ function bridgeHarness(script, setup = {}) {
       return byId.get(id) ?? null
     },
   }
-  vm.runInNewContext(script, { window: windowObject, document: documentObject })
+  vm.runInNewContext(script, { window: windowObject, document: documentObject, Date: { now: () => clock.now } })
   return {
     posted,
     listeners,
+    clock,
     /**
      * Dispatch one click, with the two event methods the bridge may call.
      * @param {object} target - fake element the click lands on.
@@ -217,6 +242,9 @@ function bridgeHarness(script, setup = {}) {
     },
     scroll() {
       for (const handler of listeners.scroll) handler({ type: 'scroll' })
+    },
+    mouseup() {
+      for (const handler of listeners.mouseup) handler({ type: 'mouseup' })
     },
   }
 }
@@ -2221,10 +2249,52 @@ try {
       bridgeScript.includes("'pdfdesk:scroll'") && bridgeScript.includes("'pdfdesk:restore-scroll'")
       && bridgeScript.includes('SCROLL_TYPE') && bridgeScript.includes('RESTORE_TYPE'))
 
+    // The selection half (2026-12-13): a finished text selection reports its
+    // text and the nearest addressed ancestor, at most once per 200 ms. An
+    // empty selection is never reported, and the report adds no script tag.
+    const quotedCard = fakeElement({ tag: 'div', attrs: { 'data-pdfdesk-address': 's-1' } })
+    const quotedBody = fakeElement({ tag: 'p', parent: quotedCard })
+    const plainBody = fakeElement({ tag: 'p' })
+    const selectHarness = bridgeHarness(bridgeScript, {
+      selection: fakeSelection({ text: '  设 f 在 [a,b]\n上连续  ', anchor: quotedBody }),
+    })
+    ok('the bridge declares the selection message and its 200 ms gap',
+      bridgeScript.includes("'pdfdesk:selection'") && /SELECT_GAP = 200/u.test(bridgeScript)
+      && bridgeScript.includes('mouseup'), bridgeScript.slice(0, 200))
+    selectHarness.mouseup()
+    ok('a finished selection reports its text and the nearest address',
+      selectHarness.posted.length === 1
+      && JSON.stringify(selectHarness.posted[0]) === JSON.stringify({
+        type: 'pdfdesk:selection', text: '设 f 在 [a,b] 上连续', address: 's-1',
+      }), selectHarness.posted)
+    selectHarness.mouseup()
+    ok('a second selection inside the 200 ms window is throttled',
+      selectHarness.posted.length === 1, selectHarness.posted)
+    selectHarness.clock.now += 200
+    selectHarness.mouseup()
+    ok('the next selection after the gap is reported',
+      selectHarness.posted.length === 2, selectHarness.posted)
+    const emptyHarness = bridgeHarness(bridgeScript, {
+      selection: fakeSelection({ text: '', anchor: quotedBody }),
+    })
+    emptyHarness.mouseup()
+    ok('a collapsed selection (a plain click) reports nothing', emptyHarness.posted.length === 0, emptyHarness.posted)
+    const plainHarness = bridgeHarness(bridgeScript, {
+      selection: fakeSelection({ text: '没有地址的一段', anchor: plainBody }),
+    })
+    plainHarness.mouseup()
+    ok('a passage outside any addressed element reports an empty address',
+      plainHarness.posted.length === 1 && plainHarness.posted[0].address === '', plainHarness.posted)
+    ok('the selection report adds no script tag and no second listener set',
+      (bridgedHtml.match(/<script>/gu) ?? []).length === 2
+      && (bridgedHtml.match(/pdfdesk:selection/gu) ?? []).length === 1,
+      (bridgedHtml.match(/pdfdesk:selection/gu) ?? []).length)
+
     const standalone = bridgeHarness(bridgeScript, { inIframe: false })
     ok('outside an iframe the bridge registers nothing and posts nothing',
       standalone.listeners.click.length === 0 && standalone.listeners.message.length === 0
-      && standalone.listeners.scroll.length === 0 && standalone.posted.length === 0)
+      && standalone.listeners.scroll.length === 0 && standalone.listeners.mouseup.length === 0
+      && standalone.posted.length === 0)
   }
 
   // ---- the existing print-page route wiring -------------------------------

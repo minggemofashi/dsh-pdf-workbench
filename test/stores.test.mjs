@@ -443,6 +443,34 @@ same('the notebook keeps the derived card id', notebookJson.cards[0].id, 'card-t
 same('the notebook keeps the derived block id', notebookJson.cards[0].blocks[0].id, 'blk-1')
 same('the notebook reads back its block',
   (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].text, '这句话在讲什么')
+// 2026-12-13: the intent card is additive — a tag on the block plus 定性 / 具体疑问 /
+// 为什么有疑问 — and a write must still land as `format: 1` with no migration.
+await writeNotebook(notebookLibrary, '数学分析', 'c01', upsertCard(
+  emptyNotebook('数学分析', 'c01'),
+  {
+    address: 'thm-def-2.2',
+    kind: 'definition',
+    blocks: [{
+      type: 'qa',
+      intent: 'why',
+      fields: {
+        lens: '前置知识欠缺',
+        question: '为什么这一步成立',
+        why: '把同态想成了群的',
+        answer: '由定义',
+        check: '拿 Z/2 试一遍',
+      },
+    }],
+  },
+  1_700_000_001_000,
+))
+const intentJson = JSON.parse(await readFile(notebookPath, 'utf8'))
+same('an intent card keeps the notebook format 1', intentJson.format, NOTEBOOK_FORMAT)
+same('the notebook stores the block intent tag', intentJson.cards[0].blocks[0].intent, 'why')
+same('the notebook stores the intent-card fields, and writes no position',
+  Object.keys(intentJson.cards[0].blocks[0].fields), ['lens', 'question', 'why', 'answer', 'check'])
+same('the intent tag reads back untouched',
+  (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards[0].blocks[0].intent, 'why')
 await noTempFiles(join(notebookLibrary, '.pdfdesk', 'notebook', '数学分析'), 'notebook.json')
 await writeFile(notebookPath, '{"format":1,"cards":', 'utf8')
 same('a damaged notebook reads as empty', (await readNotebook(notebookLibrary, '数学分析', 'c01')).cards, [])

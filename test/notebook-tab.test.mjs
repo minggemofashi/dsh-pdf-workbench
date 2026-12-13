@@ -375,6 +375,18 @@ if (renderToStaticMarkup !== null) {
   ok('the filling frame takes the height the stage has left',
     fillFrame.includes('height:auto') && fillFrame.includes('min-height:0') && fillFrame.includes('flex:1 1 auto'),
     fillFrame.slice(0, 300))
+  // 2026-12-13: the frame sits in its own box so a live selection can put the
+  // one「引用」button in the corner. The box is always there (adding it later
+  // would remount the iframe); the button only when the stage passes an action.
+  const quotedFrame = renderToStaticMarkup(createElement(NoteViewFrame, {
+    html: '<p>x</p>', fill: true, onQuote: () => {},
+  }))
+  ok('a frame with a quote action draws the shared button in its box',
+    quotedFrame.includes('class="md-note-frame-box"')
+    && quotedFrame.includes('md-chat-quote-pick')
+    && quotedFrame.includes('>引用</button>'), quotedFrame.slice(0, 400))
+  ok('a frame without a quote action draws no quote button',
+    !fillFrame.includes('md-chat-quote-pick') && !fillFrame.includes('>引用</button>'), fillFrame.slice(0, 400))
   ok('the filling frame keeps the sandbox and drops same-origin',
     fillFrame.includes('sandbox="allow-scripts allow-modals"') && !fillFrame.includes('allow-same-origin')
     && /srcDoc="&lt;p&gt;x&lt;\/p&gt;"/u.test(fillFrame), fillFrame.slice(0, 300))

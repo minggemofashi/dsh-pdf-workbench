@@ -135,6 +135,21 @@ const BRIDGE_TYPE_SCROLL = 'pdfdesk:scroll'
 const BRIDGE_TYPE_RESTORE = 'pdfdesk:restore-scroll'
 
 /**
+ * The bridge message a page sends when a text selection ends: the selected
+ * text and the nearest `data-pdfdesk-address` ancestor's address (or '').
+ * The parent never adds a chip from it; the reader presses one「引用」button.
+ */
+const BRIDGE_TYPE_SELECTION = 'pdfdesk:selection'
+
+/**
+ * How many milliseconds apart two selection reports must be. A mouseup ends a
+ * selection, and dragging over a paragraph fires no other report; the gap only
+ * keeps a quick second drag from flooding the parent (the parent keeps the
+ * newest report anyway).
+ */
+const BRIDGE_SELECTION_GAP = 200
+
+/**
  * The three page actions an addressed `::: stmt` box of an exercise section
  * offers: same-solution-logic (prove a simpler or weaker statement first, the
  * problem then follows), step-by-step (split the solution into subgoals that
@@ -240,6 +255,14 @@ const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
  *     page clamps that top to its own `scrollHeight - clientHeight` and sets it,
  *     so a page that is shorter after a re-render lands at its end instead of
  *     out of range. A negative or non-finite `top` means the top of the page.
+ *   - A finished text selection reports `{ type: 'pdfdesk:selection', text,
+ *     address }` (2026-12-13, additive): `text` is the selection with its
+ *     whitespace collapsed and cut to 4000 characters, and `address` is the
+ *     nearest `[data-pdfdesk-address]` ancestor's address, or '' when the
+ *     passage has none. Reports are at least 200 ms apart, and an empty
+ *     selection is never reported — a plain click inside the page sends
+ *     nothing. The parent decides what to do with it: selecting alone adds no
+ *     chip, and the parent only quotes when the reader presses「引用」.
  *
  * The address is always re-validated before it is sent or used. The script has
  * no network request, no `eval`, no `innerHTML` and no storage access, and it
@@ -253,6 +276,8 @@ const BRIDGE_SCRIPT = `(function () {
   var ACT_TYPE = '${BRIDGE_TYPE_ACT}';
   var SCROLL_TYPE = '${BRIDGE_TYPE_SCROLL}';
   var RESTORE_TYPE = '${BRIDGE_TYPE_RESTORE}';
+  var SELECT_TYPE = '${BRIDGE_TYPE_SELECTION}';
+  var SELECT_GAP = ${BRIDGE_SELECTION_GAP};
   var ACTION = /^[a-z][a-z0-9-]{0,63}$/;
   var BLOCK = /${BRIDGE_BLOCK_PATTERN}/;
   var LINK = /${BRIDGE_LINK_PATTERN}/;
@@ -371,6 +396,42 @@ const BRIDGE_SCRIPT = `(function () {
     if (data.type !== RESTORE_TYPE) return;
     if (typeof data.top !== 'number') return;
     restoreScroll(data.top);
+  });
+  // A finished text selection, for the parent's one「引用」action. The sandbox
+  // hides this document from the parent, so the only way a passage can become a
+  // quote chip is this report: the reader selects, this page says what and
+  // where, and the parent waits for a real click before writing anything.
+  var selectionSentAt = 0;
+  function selectionText(selection) {
+    var text = typeof selection.toString === 'function' ? selection.toString() : '';
+    return text.replace(/\\s+/g, ' ').trim();
+  }
+  function selectionAddress(selection) {
+    // The range's start, not the anchor: a backwards drag anchors where the
+    // pointer went down (the end of the passage), and the address that matters
+    // is the one the selected text starts in.
+    var range = typeof selection.getRangeAt === 'function' ? selection.getRangeAt(0) : null;
+    var node = range === null || range === undefined ? selection.anchorNode : range.startContainer;
+    if (node === null || node === undefined) return '';
+    var element = node.nodeType === 1 ? node : node.parentElement;
+    if (element === null || element === undefined || typeof element.closest !== 'function') return '';
+    var owner = element.closest('[data-pdfdesk-address]');
+    if (owner === null) return '';
+    var address = String(owner.getAttribute('data-pdfdesk-address') || '');
+    return isAddress(address) ? address : '';
+  }
+  document.addEventListener('mouseup', function () {
+    if (typeof window.getSelection !== 'function') return;
+    var selection = window.getSelection();
+    if (selection === null || selection === undefined) return;
+    if (selection.rangeCount === 0) return;
+    var text = selectionText(selection);
+    if (text === '') return;
+    text = Array.from(text).slice(0, TEXT_LIMIT).join('');
+    var now = Date.now();
+    if (now - selectionSentAt < SELECT_GAP) return;
+    selectionSentAt = now;
+    window.parent.postMessage({ type: SELECT_TYPE, text: text, address: selectionAddress(selection) }, '*');
   });
 })();
 `

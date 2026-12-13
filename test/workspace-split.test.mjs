@@ -732,6 +732,38 @@ ok('the pane remembers what its own page reports',
 ok('the note stage remembers what its own page reports',
   /const top = readScrollMessage\(event, win\)/u.test(viewText)
   && /rememberScrollPosition\(noteScrollKey, top\)/u.test(viewText), true)
+// 2026-12-13: a finished selection is a third page report. It never becomes a
+// chip on its own — both parents only open a「引用」button, and the click is the
+// only path into `addQuoteToChat` (the 答疑 draft). The page kind is not in the
+// quote's payload (it is an address plus an optional page), so the parent does
+// not try to remember it either.
+const splitSelectAt = splitText.indexOf('const picked = readSelectionMessage(event, win)')
+const splitSelectBlock = splitSelectAt < 0 ? '' : splitText.slice(splitSelectAt, splitSelectAt + 320)
+const splitPickAt = splitText.indexOf('const pickQuote = () => {')
+const splitPickEnd = splitPickAt < 0 ? -1 : splitText.indexOf('}, [', splitPickAt)
+const splitPickBlock = splitPickAt < 0 || splitPickEnd < splitPickAt ? '' : splitText.slice(splitPickAt, splitPickEnd)
+ok('the produced page reports a selection the split only offers to quote',
+  /const picked = readSelectionMessage\(event, win\)/u.test(splitText)
+  && splitSelectBlock.includes('setQuotePick(picked)')
+  && !splitSelectBlock.includes('addQuoteToChat'), splitSelectBlock)
+ok('only the quote click writes the chip, into the chapter this pane shows',
+  splitPickBlock.includes('addQuoteToChat(props.bookId, props.code, pick)')
+  && splitPickBlock.indexOf('setQuotePick(null)') < splitPickBlock.indexOf('addQuoteToChat('),
+  splitPickBlock)
+ok('the html frame box keeps the frame and anchors the quote button',
+  /quotePick === null \? null : h\(QuotePickButton, \{ onPick: pickQuote \}\)/u.test(splitText)
+  && /flexDirection: 'column',\s*flex: '1 1 auto',\s*minWidth: 0,\s*minHeight: 0,/u.test(splitText)
+  && /ref: attachHtmlFrame,\s*onLoad: bindHtmlFrame,/u.test(splitText), true)
+ok('a page selection dies with the tab or chapter it came from',
+  /useEffect\(\(\) => \{\s*setQuotePick\(null\)\s*\}, \[htmlScrollKey, props\.bookId, props\.code\]\)/u.test(splitText), true)
+ok('the chat pane gets this pane\'s address jump for its quote rows',
+  /paneIndex: props\.index,\s*onOpenAddress: props\.onOpenAddress,/u.test(splitText), true)
+ok('the note page reports its selection and quotes on the click',
+  /const picked = readSelectionMessage\(event, win\)/u.test(viewText)
+  && /addQuoteToChat\(bookId, code, pick\)/u.test(viewText)
+  && /onQuote: quotePick === null \? undefined : pickQuote/u.test(viewText)
+  && /h\(QuotePickButton, \{ onPick: props\.onQuote \}\)/u.test(viewText), true)
+
 ok('the scroll report is read before the click paths, never mixed with them',
   splitText.indexOf('readScrollMessage(event, win)') < splitText.indexOf('readActMessage(event, win)')
   && viewText.indexOf('readScrollMessage(event, win)') < viewText.indexOf('readOpenAddress(event, win)'),

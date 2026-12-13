@@ -291,7 +291,10 @@ ok('the composer tool row keeps the mode picker, 另起 and both chips',
 ok('the composer bottom line carries the status bar and the send/stop slot, without 另起',
   /BOTTOM_STATUS_STYLE \}, status\)[\s\S]{0,160}BOTTOM_ACTIONS_STYLE \}, sendAction\)\)/u.test(paneText)
   && !/BOTTOM_ACTIONS_STYLE \},[\s\S]{0,80}newSessionButton/u.test(paneText)
-  && /chatLog,\s*composer,\s*sessionPanel\)/u.test(paneText))
+  // T-64 added the composer's attachment menu between `composer` and the
+  // session panel, so the three children are no longer adjacent; the claim is
+  // still "chat log, then composer, then session panel, in that order".
+  && /chatLog,[\s\S]{0,240}?composer,[\s\S]{0,240}?sessionPanel\)/u.test(paneText))
 ok('the drag captures the pointer, freezes text selection and restores it',
   paneText.includes('setPointerCapture(event.pointerId)')
   && paneText.includes("document.body.style.userSelect = 'none'")

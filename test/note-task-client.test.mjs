@@ -25,6 +25,7 @@ import {
   NoteTaskButton,
   NoteTaskPanel,
   NoteTaskStopButton,
+  NoteUsageSummary,
   noteUsageErrorText,
   noteUsageOf,
 } from '../src/client/features/notes/panel.js'
@@ -483,9 +484,11 @@ ok('the panel reuses the pure preview decision', panelText.includes('notePreview
 ok('the panel measures the cards for the cap', panelText.includes('notePreviewBytes'))
 ok('the panel reads the additive usage summary through the shared reader',
   panelText.includes('noteUsageOf(log)') && panelText.includes("format('noteUsageEmpty')"))
-ok('the panel separates a failed summary from an absent one',
-  panelText.includes("summary.state === 'error'")
-  && panelText.includes('noteUsageErrorText(summary.code)')
+ok('the panel and the tab share one summary fold',
+  panelText.includes('function NoteUsageSummary')
+  && panelText.includes("state === 'failed' || state === 'error'")
+  && panelText.includes("format('noteLogFailed')")
+  && panelText.includes("format('noteUsageEmpty')")
   && panelText.includes("format('noteRetry')"), true)
 
 /* ---------------------------------------- usage summary state -- */
@@ -592,6 +595,54 @@ ok('an open task panel renders its actions outside the scrolling body',
   && panelHtml.indexOf('md-note-task-body') < panelHtml.indexOf('md-note-task-footer')
   && !panelHtml.slice(panelHtml.indexOf('md-note-task-body'), panelHtml.indexOf('md-note-task-footer')).includes(zh.noteOrganize),
   panelHtml.slice(-600))
+
+/* ----------------------------------------- 13a. the usage summary fold -- */
+
+// T-64: 「使用总结」 is one collapsed section, and the three non-ready states
+// are a single secondary line — never the old bordered card that competed with
+// the status line. The panel and the notebook tab render this one component.
+const usageReadyHtml = renderToStaticMarkup(createElement(NoteUsageSummary, {
+  state: 'ready', text: '本次用了题框和公式。', onRetry: () => {},
+}))
+ok('a ready summary is the existing details fold under the shared title',
+  usageReadyHtml.startsWith('<details')
+  && usageReadyHtml.includes('md-details md-note-task-summary')
+  && usageReadyHtml.includes('<summary class="md-details-summary">使用总结</summary>')
+  && usageReadyHtml.includes('本次用了题框和公式。'), usageReadyHtml)
+ok('the summary fold is closed by default',
+  !/<details[^>]*\bopen\b/u.test(usageReadyHtml), usageReadyHtml.slice(0, 240))
+const usageLoadingHtml = renderToStaticMarkup(createElement(NoteUsageSummary, { state: 'loading', onRetry: () => {} }))
+ok('a reading summary is one secondary line, not a fold',
+  usageLoadingHtml.includes('data-note-summary="loading"')
+  && usageLoadingHtml.includes(zh.noteLogLoading)
+  && usageLoadingHtml.includes('var(--pdf-text-sub')
+  && !usageLoadingHtml.includes('<details')
+  && !usageLoadingHtml.includes('md-note-summary-retry'), usageLoadingHtml)
+const usageEmptyHtml = renderToStaticMarkup(createElement(NoteUsageSummary, { state: 'empty', onRetry: () => {} }))
+ok('an empty summary is the same one line, with no retry',
+  usageEmptyHtml.includes('data-note-summary="empty"')
+  && usageEmptyHtml.includes(zh.noteUsageEmpty)
+  && usageEmptyHtml.includes('var(--pdf-text-sub')
+  && !usageEmptyHtml.includes('<details')
+  && !usageEmptyHtml.includes('md-note-summary-retry'), usageEmptyHtml)
+const usageErrorHtml = renderToStaticMarkup(createElement(NoteUsageSummary, {
+  state: 'error', code: 'summary-timeout', onRetry: () => {},
+}))
+ok('a failed summary keeps one danger line and one retry',
+  usageErrorHtml.includes('data-note-summary="error"')
+  && usageErrorHtml.includes(`>${zh.noteFailed}（summary-timeout）</p>`)
+  && usageErrorHtml.includes('role="alert"')
+  && usageErrorHtml.includes('var(--pdf-danger')
+  && usageErrorHtml.includes('md-note-summary-retry')
+  && usageErrorHtml.includes(zh.noteRetry)
+  && !usageErrorHtml.includes('<details'), usageErrorHtml)
+const usageReadFailedHtml = renderToStaticMarkup(createElement(NoteUsageSummary, { state: 'failed', onRetry: () => {} }))
+ok('a log read failure is the same one line plus the retry',
+  usageReadFailedHtml.includes('data-note-summary="failed"')
+  && usageReadFailedHtml.includes(zh.noteLogFailed)
+  && usageReadFailedHtml.includes('md-note-summary-retry'), usageReadFailedHtml)
+ok('an idle summary renders nothing at all',
+  renderToStaticMarkup(createElement(NoteUsageSummary, { state: 'idle' })) === '')
 
 /* -------------------------------------------------- 13b. the stop button -- */
 

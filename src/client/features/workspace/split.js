@@ -25,8 +25,9 @@
 import { SidePdfView, usePaneInfo } from '../reader/side.js'
 import { BlankPane } from '../blanks/blanks.js'
 import { ChatPane } from '../chat/pane.js'
+import { QuotePickButton } from '../chat/attachments.js'
 import { NoteViewStage, fetchNoteHtml } from '../notes/view.js'
-import { counterpartHtmlTab, isBridgeAddress, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
+import { addQuoteToChat, counterpartHtmlTab, isBridgeAddress, isBridgePaneAct, readActMessage, readOpenAddress, readScrollMessage, readSelectionMessage, registerAddressFrame, rememberScrollPosition, requestFrameFocus, restoreScrollPosition, scrollMemoryKey } from './address-bridge.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, findAddressPages, readCachedChapterSource, readChapterSource } from '../reader/address.js'
 import { readStoredPage, saveReaderPage } from '../reader/state.js'
 import { KitButton } from '../../shared/kit.js'
@@ -698,12 +699,23 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
       // that frame's messages.
       const htmlFrame = useRef(null)
       const htmlFrameOff = useRef(null)
+      // The passage this pane's produced page last reported, waiting for the
+      // reader's「引用」click. A selection never adds a chip by itself; a tab or
+      // chapter change drops the pick (see the reset below).
+      const [quotePick, setQuotePick] = useState(null)
       // The produced page's own scroll memory key (`html|book|code|tabName`):
       // a chapter can open several products, and each one has to come back at
       // its own place instead of sharing one number with its neighbours.
       const htmlScrollKey = tab === undefined || tab === null || tab.kind !== 'html' || typeof tab.name !== 'string'
         ? ''
         : scrollMemoryKey('html', props.bookId, props.code, tab.name)
+
+      // A page selection belongs to the document that reported it: a tab or
+      // chapter change drops it, so an old passage can never be quoted into the
+      // next page's chapter.
+      useEffect(() => {
+        setQuotePick(null)
+      }, [htmlScrollKey, props.bookId, props.code])
 
       /**
        * The iframe's ref callback. It is stable so React does not detach and
@@ -738,6 +750,20 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
         htmlFrameOff.current = registerAddressFrame(win, { kind: 'html', bookId: props.bookId, code: props.code })
       }
 
+      /**
+       * The one「引用」action for a selection reported by this pane's produced
+       * page: now — not when the words were selected — the passage becomes the
+       * same generic chip a 疑问 writes, in this chapter's 答疑 draft. Nothing is
+       * sent and no conversation is switched.
+       * @returns {void}
+       */
+      const pickQuote = () => {
+        const pick = quotePick
+        setQuotePick(null)
+        if (pick === null) return
+        addQuoteToChat(props.bookId, props.code, pick)
+      }
+
       // The note stage inside this pane hands its clicks up with the pane's own
       // index; the workspace decides which half shows the counterpart.
       const noteAddress = useCallback((address, kind, bookId, code) => {
@@ -760,6 +786,14 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           const top = readScrollMessage(event, win)
           if (top !== null) {
             rememberScrollPosition(htmlScrollKey, top)
+            return
+          }
+          // A finished text selection is not a click and not an address jump:
+          // it only offers the pane's「引用」button, and nothing is written until
+          // that button is pressed.
+          const picked = readSelectionMessage(event, win)
+          if (picked !== null) {
+            setQuotePick(picked)
             return
           }
           // The page's 给简单题 button is an act, not an address jump. It goes
@@ -914,6 +948,11 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // S4: a 拆解 write in this chat makes this chapter's produced
                   // page read again; the workspace owns that counter.
                   onArtifactWritten: props.onArtifactWritten,
+                  // A quote row goes back to the passage it names through the
+                  // workspace's one address jump (`openAddress`), with this
+                  // pane's index as the sender.
+                  paneIndex: props.index,
+                  onOpenAddress: props.onOpenAddress,
                 })
                 // S2b: a produced HTML is the screen product. The Host serves
                 // the finished, self-contained page, so the pane embeds it in an
@@ -923,28 +962,44 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                 // produced (one written by hand would only ask this chapter for
                 // a file of that name, never read another chapter's file).
                 : tab.kind === 'html'
-                  ? h('iframe', {
-                    // One frame per tab: switching tabs drops the old document
-                    // (and its script state) instead of reusing the element.
-                    // S4: the revision joins the key on purpose — a written 拆解
-                    // section is a new page, so the old frame is replaced instead
-                    // of being repainted with the stale document.
-                    key: `${props.index}|${layoutTabId(tab)}|${artifactRevision}`,
-                    className: 'md-artifact-html',
-                    src: artifactHtmlUrl(props.bookId, props.code, tab.name),
-                    title: tab.name,
-                    // N6b-3: the page's fixed bridge reports a clicked card or
-                    // exercise section to this pane; `onLoad` is when its own
-                    // message listener exists, so registration waits for it.
-                    ref: attachHtmlFrame,
-                    onLoad: bindHtmlFrame,
-                    // The page is inert data with inline CSS/fonts/images; only
-                    // its fixed print helper and bridge script may run. No
-                    // `allow-same-origin`: the artifact must not reach the
-                    // workbench's storage or parent document.
-                    sandbox: 'allow-scripts allow-modals',
-                    style: { border: '0', width: '100%', height: '100%', background: '#fff', display: 'block' },
-                  })
+                  ? h('div', {
+                    // The frame's own box: the page fills it and a live text
+                    // selection gets one「引用」button in the corner. The box is
+                    // always here (not only while a selection exists), so the
+                    // iframe is never remounted — a remount would reload the
+                    // page and lose the reader's place.
+                    style: {
+                      position: 'relative',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      flex: '1 1 auto',
+                      minWidth: 0,
+                      minHeight: 0,
+                    },
+                  },
+                    h('iframe', {
+                      // One frame per tab: switching tabs drops the old document
+                      // (and its script state) instead of reusing the element.
+                      // S4: the revision joins the key on purpose — a written 拆解
+                      // section is a new page, so the old frame is replaced instead
+                      // of being repainted with the stale document.
+                      key: `${props.index}|${layoutTabId(tab)}|${artifactRevision}`,
+                      className: 'md-artifact-html',
+                      src: artifactHtmlUrl(props.bookId, props.code, tab.name),
+                      title: tab.name,
+                      // N6b-3: the page's fixed bridge reports a clicked card or
+                      // exercise section to this pane; `onLoad` is when its own
+                      // message listener exists, so registration waits for it.
+                      ref: attachHtmlFrame,
+                      onLoad: bindHtmlFrame,
+                      // The page is inert data with inline CSS/fonts/images; only
+                      // its fixed print helper and bridge script may run. No
+                      // `allow-same-origin`: the artifact must not reach the
+                      // workbench's storage or parent document.
+                      sandbox: 'allow-scripts allow-modals',
+                      style: { border: '0', width: '100%', height: '100%', background: '#fff', display: 'block' },
+                    }),
+                    quotePick === null ? null : h(QuotePickButton, { onPick: pickQuote }))
                   // B1 (2026-12-11): the chapter's saved notebook is a tab like
                   // any other, so a pane can hold it beside the PDF in the other
                   // half. It owns no document and asks the Host for its page;
