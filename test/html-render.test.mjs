@@ -969,11 +969,13 @@ try {
     boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
     boxRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
 
-  // ---- the box action button (「给简单题」) -----------------------------------
+  // ---- the box action button (拆解 / 检验) ------------------------------------
   // A `::: stmt` box has no address of its own: the address of the exercise
   // section (`## …`, from the sidecar) is the one it belongs to. Only an
   // addressed stmt box renders the button, and only in a document that ships
   // the bridge — the print page gets neither, so it never shows a dead control.
+  // The address family decides what the button asks for: `thm-exr-…` is a
+  // problem to break down, every other addressed card is an understanding check.
   const actSource = [
     '# 习题',
     '',
@@ -1005,12 +1007,12 @@ try {
     && actBody.includes('<span class="pdfdesk-box-label">题干</span><button type="button" class="pdfdesk-act"'),
     actButtons.length)
   const actButtonTag = /<button type="button" class="pdfdesk-act"[^>]*>/u.exec(actBody)
-  ok('the action button carries the frozen attributes',
+  ok('the exercise action button carries the frozen attributes of a 拆解 act',
     actButtonTag !== null
-    && actButtonTag[0].includes('data-pdfdesk-action="simple-exercise"')
+    && actButtonTag[0].includes('data-pdfdesk-action="scaffold"')
     && actButtonTag[0].includes('data-pdfdesk-address="thm-exr-1"')
-    && actButtonTag[0].includes('title="给简单题"')
-    && actButtonTag[0].includes('aria-label="给简单题"'),
+    && actButtonTag[0].includes('title="拆解这道题"')
+    && actButtonTag[0].includes('aria-label="拆解这道题"'),
     actButtonTag === null ? 'no button' : actButtonTag[0])
   ok('the action icon is an inline 14px stroke SVG',
     /class="pdfdesk-act"[^>]*>\s*<svg width="14" height="14" viewBox="0 0 24 24"[^>]*stroke="currentColor"/u.test(actBody)
@@ -1082,6 +1084,7 @@ try {
   // the projection owns its address. The same button rides on an addressed
   // theorem-family card — 定理/定义/引理/推论/命题/公理/例子 — but never on a proof
   // or a 说明/答案 card, and never on a card the projection left unaddressed.
+  // Its address is never an exercise section's, so its action is the check.
   const noteActSource = [
     '# 笔记',
     '',
@@ -1113,8 +1116,8 @@ try {
     bridge: true,
   })
   const noteActBody = article(noteActHtml)
-  ok('an addressed theorem card gets the action button right after its title',
-    noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<button type="button" class="pdfdesk-act" data-pdfdesk-action="simple-exercise" data-pdfdesk-address="thm-thm-1.1"'))
+  ok('an addressed theorem card gets the 检验 button right after its title',
+    noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="检验理解" aria-label="检验理解">'))
   ok('an addressed example card gets one, a proof and a remark card do not',
     (noteActBody.match(/class="pdfdesk-act"/gu) ?? []).length === 2
     && noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--proof" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">证明：定理 1.1</p>')

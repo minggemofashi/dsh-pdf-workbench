@@ -3874,6 +3874,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：「懂了吗」概念画像迁入阅读器聊天：每条 AI 回答后可直接标记「会了 / 没跟上」，点「没跟上」会把追问写进当前聊天的输入框等你确认发送；DSH 原生对话里不再出现这一行。
 
+## T-20261213-22 · HTML 按钮动作分两种：习题题节拆解搭梯子、定理/定义卡判断选择，证明无按钮
+
+- 用户可感知：习题 HTML 每个题节右上角的按钮改叫「**拆解这道题**」——点了让 AI 沿这道题**自己的解题逻辑**拆成 2–4 个更简单的命题（每个给简短证明/答案，由易到难或环环相扣，最后回到原题，并标出对应原题的哪一步）；笔记 HTML 里定理/定义/例子卡片的按钮改叫「**检验理解**」——点了出 1–2 道**判断或选择题**（给答案与一句理由）。证明、说明/答案卡、打印页照旧没有按钮；旧缓存页面（按钮值仍是 `simple-exercise`）也按地址自动落到新的两种语义。
+- 入口：`src/host/html-render.js`（新增 `boxActOf`：`thm-exr*` → `scaffold`「拆解这道题」、其它 → `check`「检验理解」；`boxActionButton` 用它；`BRIDGE_ACTION_SIMPLE` 拆成 `BRIDGE_ACTION_SCAFFOLD`/`BRIDGE_ACTION_CHECK`）；`src/client/features/workspace/address-bridge.js`（`BRIDGE_ACT_ACTIONS` = `['scaffold','check','simple-exercise']`，旧值保留兼容）；`src/client/features/chat/pane.js`（`htmlActKindOf` + `htmlActRequest` 生成 `【来自笔记 · 拆解】`/`【来自笔记 · 检验】` 两种隐藏注入，旧值按地址前缀回退；`SIMPLE_EXERCISE_ACTION`/`simpleExerciseRequest` 退役）；`src/client/shared/locale.js` 的 `exerciseContract` **值**（zh/en，键不变）；`src/host/routes/artifacts.js`（`HTML_RENDERER_VERSION` **6 → 7**：旧缓存 HTML 的按钮文案也跟着换）；新增 `test/html-act-kinds.test.mjs`（22 断言）。
+- 原因：boss 2026-12-13 当面纠正——所有按钮都发同一个 `simple-exercise` 并注入「出 1–2 道只考这个定理理解的简单题」，对习题题节语义是错的；习题要拆解搭梯子、笔记定理/定义卡要判断选择题、证明靠读者点地址跳原文 PDF 自己读。地址是唯一在两处都已存在且不会被改写的信号（习题题节只可能是 `thm-exr-*`），所以判定只放一处、不引入文档类型分支。
+- 契约：无新路由/端点/localStorage/事件名/locale 键；`pdfdesk:act` 消息形状不变，动作值新增 `scaffold`/`check`（旧 `simple-exercise` 保留）；arch 零 diff（`122/2/1486/1486/51/101`）。测试 pin 改：`act-bridge` 白名单、`chat-action` 导入/模板拆两条、`chat-act-queue` 导入/期望、`html-render` 两处、`note-html` 一处、`artifact-html` 三处（renderer 6→7）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 11 文件；`html-act-kinds` **22**（新）、`html-render` 231、`note-html` 58、`artifact-html` 74、`act-bridge` 22、`chat-action` 30、`chat-act-queue` 36、`chat-pane` 311、`client-modules` 9、`events` 21、`note-preview`/`routes-notes`/`note-projection` 等全 0；`arch-snapshot` 零 diff；`check-routes` 32/36；全套 **140/140**；T1 **11→11** / T2 **22→22**（改过文件 0 条）。`client.js` 重建 **2,280,666 B**。
+- 风险 / 未覆盖：未真机（重建后手点习题页/笔记页/旧缓存页）；`check` 仍落在本章「习题」会话并沿用自动写回笔记（B7 链路）；契约两种 kind 的开场白各改了一句（zh+en，用户可见）；`reader.js`/`act-queue.js`/`events.js`/`card.js`/`split.js` 共 7 处历史注释仍写「给简单题」；折叠定理卡按钮在 `<details>` 内、折叠时不显示（既有）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：HTML 页面按钮分两种：习题题节的「拆解这道题」会沿原题自己的解题逻辑拆成几步更简单的小题（每步给简短证明，最后回到原题），笔记里定理/定义卡的「检验理解」会出 1–2 道判断或选择题；证明不再带按钮，旧页面也自动按新语义工作。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

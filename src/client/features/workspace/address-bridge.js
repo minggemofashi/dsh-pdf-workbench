@@ -19,12 +19,11 @@
  *   - `readOpenAddress(event, win)` is the one message gate: the event must come
  *     from *this* frame, carry the open type and a P4-shaped address. The
  *     address, never a path or product name, is the only thing it yields.
- *   - `readActMessage(event, win)` is the same gate for the page's 给简单题
- *     button: a registered note/html frame, the act type, one action from the
- *     whitelist, a P4 address and 1–4000 characters of 题干 text (a longer one
- *     is cut, not refused). It never carries the chapter — the address is
- *     chapter-local, so the caller adds the chapter its frame was registered
- *     with.
+ *   - `readActMessage(event, win)` is the same gate for the page's action button:
+ *     a registered note/html frame, the act type, one action from the whitelist,
+ *     a P4 address and 1–4000 characters of 题干 text (a longer one is cut, not
+ *     refused). It never carries the chapter — the address is chapter-local, so
+ *     the caller adds the chapter its frame was registered with.
  *
  * The registry is memory-only: no storage key, no workspace schema change, no
  * locale key. Everything here is plain data, so the plain-Node test can drive
@@ -38,11 +37,20 @@
     /** The message the parent sends to scroll one anchor into view. */
     const BRIDGE_FOCUS_TYPE = 'pdfdesk:focus-address'
 
-    /** The message a note/exercise page sends when its 给简单题 button is pressed. */
+    /** The message a note/exercise page sends when its action button is pressed. */
     const BRIDGE_ACT_TYPE = 'pdfdesk:act'
 
-    /** The act actions the parent accepts; `simple-exercise` is the only one today. */
-    const BRIDGE_ACT_ACTIONS = Object.freeze(['simple-exercise'])
+    /**
+     * The act actions the parent accepts.
+     *
+     * `scaffold` is an addressed exercise section (break the problem into easier
+     * steps) and `check` is a theorem/definition card (a true/false or choice
+     * question); the renderer decides between them by the address alone.
+     * `simple-exercise` is the one value the button shipped with first: a cached
+     * page may still send it, so it stays accepted and the chat reads that act's
+     * kind off its address.
+     */
+    const BRIDGE_ACT_ACTIONS = Object.freeze(['scaffold', 'check', 'simple-exercise'])
 
     /** The action whitelist as a set, so one lookup cannot forget `hasOwn`. */
     const BRIDGE_ACT_ACTION_SET = new Set(BRIDGE_ACT_ACTIONS)

@@ -18,7 +18,7 @@
 import { sessionService } from '../sessions/state.js'
 import { useChapterLayout } from '../workspace/tabs.js'
 import { chapterLayout, dispatchWorkspace, documentOpenActions, getWorkspace, layoutKey } from '../workspace/layout.js'
-import { BRIDGE_ACT_TEXT_MAX, isBridgeAddress } from '../workspace/address-bridge.js'
+import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX, isBridgeAddress } from '../workspace/address-bridge.js'
 import { addressIdOf } from '../reader/address.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
 import { ConceptAction } from '../concepts/concepts.js'
@@ -306,17 +306,23 @@ import {
       return view
     }
 
-    /* ------------------------------- 给简单题 act (N6b-3 follow-up) -- */
-    // A note/exercise page's 给简单题 button reaches the page layer as one
+    /* ------------------------------- page act (N6b-3 follow-up) ------- */
+    // A note/exercise page's action button reaches the page layer as one
     // `pdfdesk:act` message and is broadcast as one window CustomEvent. The
     // chat turns it into a request in the 习题 slot. These four helpers are the
     // pure half: the component only owns the refs and the send.
 
-    /** The one act this pane handles; the bridge's whitelist names it too. */
-    const SIMPLE_EXERCISE_ACTION = 'simple-exercise'
+    /** The act actions this pane handles: the bridge's own whitelist, accepted as it is. */
+    const HTML_ACT_ACTION_SET = new Set(BRIDGE_ACT_ACTIONS)
+
+    /** The address prefix of an exercise section: the only address a 拆解 act names. */
+    const EXERCISE_ADDRESS_PREFIX = 'thm-exr'
+
+    /** The one legacy action value a cached page may still send; it names no kind. */
+    const HTML_ACT_LEGACY_ACTION = 'simple-exercise'
 
     /**
-     * The invisible prefix every injected 给简单题 request carries.
+     * The invisible prefix every injected page-act request carries.
      *
      * The runtime gives the message `source.kind = 'user'`, so the only durable
      * way to keep it out of the transcript — including after the pane is
@@ -327,25 +333,55 @@ import {
     const HTML_ACT_MARK = '\u2063'
 
     /**
-     * The request one 给简单题 act injects into the 习题 conversation.
+     * The request kind one act asks for, or '' when the action is not handled.
+     *
+     * The renderer writes the kind into the action itself (`scaffold` / `check`).
+     * A cached page may still carry the first value, `simple-exercise`, which
+     * names no kind: its address does, through the same prefix rule the renderer
+     * uses, so an old exercise section is still broken down and an old note card
+     * is still checked.
+     * @param {*} action - the act's action.
+     * @param {string} address - the act's normalised P4 address.
+     * @returns {string} `scaffold`, `check`, or '' when the act asks for neither.
+     */
+    function htmlActKindOf(action, address) {
+      if (action === 'scaffold' || action === 'check') return action
+      if (action !== HTML_ACT_LEGACY_ACTION) return ''
+      return address.startsWith(EXERCISE_ADDRESS_PREFIX) ? 'scaffold' : 'check'
+    }
+
+    /**
+     * The request one page act injects into the 习题 conversation.
      *
      * The address is normalised through the reader's own parser (`#addr-…` and
      * a bare id name the same entry) and re-checked against the bridge's P4
      * rule. A text longer than the bridge's ceiling is cut, never refused: the
      * page already sent it, and the model only needs the readable stem.
+     *
+     * The kind decides both the hidden marker and the requirement line, so the
+     * two requests never share one instruction: an exercise section is broken
+     * into simpler propositions that follow the same solution logic, a
+     * theorem/definition card is checked with true-false or choice questions.
      * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
-    function simpleExerciseRequest(detail) {
+    function htmlActRequest(detail) {
       if (detail === null || typeof detail !== 'object') return ''
-      if (detail.action !== SIMPLE_EXERCISE_ACTION) return ''
       const address = addressIdOf(detail.address)
       if (address === '' || !isBridgeAddress(address)) return ''
+      const kind = htmlActKindOf(detail.action, address)
+      if (kind === '') return ''
       const raw = typeof detail.text === 'string' ? detail.text.trim() : ''
       if (raw === '') return ''
       const chars = Array.from(raw)
       const text = chars.length > BRIDGE_ACT_TEXT_MAX ? chars.slice(0, BRIDGE_ACT_TEXT_MAX).join('') : raw
-      return `${HTML_ACT_MARK}【来自笔记 · 给简单题】\n地址：${address}\n定理/题干：${text}\n需求：请出 1–2 道辅助理解这个定理的简单题。`
+      if (kind === 'scaffold') {
+        return `${HTML_ACT_MARK}【来自笔记 · 拆解】\n地址：${address}\n原题：${text}\n`
+          + '需求：请按这道原题的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
+          + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。'
+      }
+      return `${HTML_ACT_MARK}【来自笔记 · 检验】\n地址：${address}\n定理/定义：${text}\n`
+        + '需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。'
     }
 
     /**
@@ -361,7 +397,7 @@ import {
      */
     function htmlActionInChapter(detail, chapter) {
       if (detail === null || typeof detail !== 'object') return false
-      if (detail.action !== SIMPLE_EXERCISE_ACTION) return false
+      if (!HTML_ACT_ACTION_SET.has(detail.action)) return false
       const around = chapter !== null && typeof chapter === 'object' ? chapter : {}
       const bookId = typeof detail.bookId === 'string' ? detail.bookId : ''
       const code = typeof detail.code === 'string' ? detail.code : ''
@@ -369,7 +405,7 @@ import {
     }
 
     /**
-     * Drop the hidden 给简单题 request from one reduced window.
+     * Drop the hidden 拆解/检验 request from one reduced window.
      *
      * The request is the runtime's normal `user/message` (its `source.kind` is
      * `user`), so no source/id filter can catch it; only the exact text can.
@@ -384,7 +420,7 @@ import {
     function hideInjectedUserMessage(view, hidden) {
       if (view === null || typeof view !== 'object') return emptyChatView()
       const messages = Array.isArray(view.messages) ? view.messages : []
-      // A 给简单题 request carries the marker for the rest of its life, so a
+      // A 拆解/检验 request carries the marker for the rest of its life, so a
       // reopened pane (a new mount with no `hidden` ref) still paints it away.
       const unmarked = messages.filter(message => !(message !== null && typeof message === 'object'
         && message.role === 'user' && typeof message.text === 'string'
@@ -1465,7 +1501,7 @@ import {
      * The compact card entry under one answer (N7b, B5).
      *
      * The address comes from the answer's card fence when it has one, and
-     * otherwise from the 给简单题 turn that produced the answer: no page-number
+     * otherwise from the 拆解/检验 turn that produced the answer: no page-number
      * guessing, and an answer with neither source shows nothing. A fence answer
      * stays the zero-token path (the Host validates it locally); the turn
      * address makes 「生成卡片」 the Host's one short model call. 「加载卡片」
@@ -1941,7 +1977,7 @@ import {
       // A 答疑 draft moved to 习题: sent once that slot's own conversation is
       // retained (never guessed with a timer), dropped by any other slot move.
       const pendingSendRef = useRef(null)
-      // A 给简单题 act from a note/exercise page. It waits here until the 习题
+      // A 拆解/检验 act from a note/exercise page. It waits here until the 习题
       // slot owns a retained conversation (the same rule as the hand-off
       // above), then one controlled send uses it and clears it. A fresh click
       // replaces an older waiting request: one act is one turn.
@@ -1963,7 +1999,7 @@ import {
       // Write signatures already sent in this mount: same chapter + address +
       // block is one notebook write, however often the answer is repainted.
       const writtenCards = useRef(new Set())
-      // B5: the address every answered 给简单题 turn asked for, keyed by
+      // B5: the address every answered 拆解/检验 turn asked for, keyed by
       // chapter+slot+message (`turnAddressKey`). Such an answer may carry no
       // `pdfdesk-card` fence at all, and the card row still has to offer
       // 「生成卡片」 with the address that turn was started for. Client memory
@@ -2152,7 +2188,7 @@ import {
         // One turn owes one write: consume the target even when the answer has
         // no usable card, so a later unrelated answer cannot inherit it.
         autoCard.current = null
-        // B5: this answer belongs to an addressed 给简单题 turn, so it knows an
+        // B5: this answer belongs to an addressed 拆解/检验 turn, so it knows an
         // address even without a fence. Remember it for this message, or the
         // row could never offer the Host's short fallback; the fence, when the
         // answer has one, still wins inside the row.
@@ -2299,7 +2335,7 @@ import {
         const pending = pendingSendRef.current
         if (pending !== null && pending.slot !== activeSlot) pendingSendRef.current = null
       }, [activeSlot])
-      // A 给简单题 request belongs to the 习题 slot of one chapter too: another
+      // A 拆解/检验 request belongs to the 习题 slot of one chapter too: another
       // slot spends it (the click can land while the user is reading 答疑).
       useEffect(() => {
         if (activeSlot === chatSlotOf('exercise')) return
@@ -2554,7 +2590,7 @@ import {
 
       // The one entry into the 习题 slot for both explicit doors: the 答疑
       // guard's 切到习题会话并解答 (its draft moves with it) and a note/exercise
-      // page's 给简单题 act (it queues a controlled send). Writing the slot here
+      // page's 拆解/检验 act (it queues a controlled send). Writing the slot here
       // once keeps the invariant the chapter tests pin: no effect or chapter
       // switch may move the user's slot behind their back.
       const beginExerciseTurn = (text, options) => {
@@ -2587,7 +2623,7 @@ import {
       // the pending text waits in its draft until then.
       const moveGuardToExercise = () => beginExerciseTurn(guardText, { guard: true })
 
-      // N6b-3 follow-up: 给简单题 from a note/exercise page. Only an act from the
+      // N6b-3 follow-up: 拆解/检验 from a note/exercise page. Only an act from the
       // chapter this conversation is on is taken, because an address is
       // chapter-local and a cross-chapter one would write into the wrong
       // notebook (warn, no UI).
@@ -2602,7 +2638,7 @@ import {
         const onHtmlAction = event => {
           const detail = event === null || typeof event !== 'object' ? null : event.detail
           if (detail === null || typeof detail !== 'object') return
-          if (detail.action !== SIMPLE_EXERCISE_ACTION) return
+          if (!HTML_ACT_ACTION_SET.has(detail.action)) return
           if (!htmlActionInChapter(detail, chatChapter)) {
             if (typeof console !== 'undefined' && typeof console.warn === 'function') {
               console.warn(`[pdfdesk:html-action] ignored act from ${String(detail.bookId)}/${String(detail.code)}; this chat is on ${chatChapter.bookId}/${chatChapter.code}`)
@@ -2638,7 +2674,7 @@ import {
         const needsWorkspace = workspaceReady !== true && prefixAction === 'session'
         setActNotice(needsWorkspace ? format('workspaceRequired') : '')
         if (armedAct.current !== null && armedAct.current.id === act.id) return
-        const text = simpleExerciseRequest(act)
+        const text = htmlActRequest(act)
         if (text === '') {
           // An act that can never become a request is spent instead of parked
           // forever: the bridge already refuses these, so this is a guard.
@@ -2715,7 +2751,7 @@ import {
           faceRef.current = session
           const paintWindow = () => {
             try {
-              // The 给简单题 turn's own user message is hidden here: it is a
+              // The 拆解/检验 turn's own user message is hidden here: it is a
               // normal `source.kind === 'user'` row, so only the exact text the
               // controlled entry recorded can pick it out.
               setView(hideInjectedUserMessage(chatMessages(binding.eventSource.getSnapshot()), hiddenRequest.current))
@@ -2780,7 +2816,7 @@ import {
        * and a classifier failure is `other`, so the send goes on.
        * @param {{ text?: string, bypass?: boolean }} [options] - the confirmed text and whether the gate already asked.
        * @returns {Promise<boolean | undefined>} `true` when the turn was handed to the
-       *   session; every other exit is falsy (the controlled 给简单题 entry reads it).
+       *   session; every other exit is falsy (the controlled 拆解/检验 entry reads it).
        */
       const sendDraft = async options => {
         // The prefix gate is also enforced here: Enter and a stray click on the
@@ -2856,7 +2892,7 @@ import {
             writeDrafts(writeBookId, writeCode, cleared)
             return { ...previous, [writeKey]: cleared }
           })
-          // The one success signal the controlled 给简单题 entry reads; every
+          // The one success signal the controlled 拆解/检验 entry reads; every
           // other exit stays falsy, so a refused send can clear its records.
           return true
         } catch (reason) {
@@ -2883,7 +2919,7 @@ import {
         void sendDraft({ bypass: true, text: pending.text })
       }, [chatKey, activeSlot, effectiveId, face, sending])
 
-      // N6b-3 follow-up: the queued 给简单题 request fires here, once the 习题
+      // N6b-3 follow-up: the queued 拆解/检验 request fires here, once the 习题
       // slot owns a retained conversation and the prefix gate is open. The
       // request is consumed before the send, and the exact prompt text is
       // recorded first so the runtime's own `user/message` can be hidden by
@@ -3155,7 +3191,7 @@ import {
         running: face !== null && face !== undefined && face.running === true,
         busy: sending,
         messageCount: view.messages.length,
-        // A queued 给简单题 request is about to send into this slot, so the
+        // A queued 拆解/检验 request is about to send into this slot, so the
         // preset must not ask the same question while it waits.
         refused: exercisePresetRefusals.current.has(exercisePresetKey(chatKey))
           || pendingExerciseRequest.current !== null,
@@ -3222,7 +3258,7 @@ import {
             // N7b/B5: the compact generate/load entry. It sits before the
             // existing income row. Two ways in, no page-number guessing: a
             // 答疑 answer with its own card fence (as before), or any slot's
-            // answer whose 给简单题 turn carried the address. A 习题 answer
+            // answer whose 拆解/检验 turn carried the address. A 习题 answer
             // with only a fence keeps hiding: its card was written back by that
             // turn already, so the row would be a second way to insert it.
             const turnAddress = turnAddresses.get(turnAddressKey(chatKey, activeSlot, message.key)) ?? ''
@@ -3487,7 +3523,7 @@ import {
 
       return h('div', { className: 'md-chat-pane', 'data-slot': activeSlot, style: BOX_STYLE },
         chatBand,
-        // B7: why a queued 给简单题 act has not been answered yet, when nothing
+        // B7: why a queued 拆解/检验 act has not been answered yet, when nothing
         // else on screen says it (an unchosen workspace).
         actNotice === '' ? null : h('div', { style: MUTED_STYLE, role: 'status', 'data-act-notice': 'true' }, actNotice),
         shownOpenError === '' ? null : h('div', { style: ERROR_STYLE, role: 'status' }, format('chatOpenFailed', { message: shownOpenError })),
@@ -3505,8 +3541,7 @@ export {
   liveTextOf,
   emptyChatView,
   chatMessages,
-  SIMPLE_EXERCISE_ACTION,
-  simpleExerciseRequest,
+  htmlActRequest,
   htmlActionInChapter,
   hideInjectedUserMessage,
   cardWriteSignature,

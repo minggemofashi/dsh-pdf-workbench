@@ -258,9 +258,9 @@ async function noteHtml(harness, input = {}) {
     (full.text.match(new RegExp(`class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address="${theoremA}"`, 'gu')) ?? []).length === 2)
   // The addressed theorem card also carries the one action button, and that
   // button repeats the card address by design (the page contract reads it there).
-  ok('an addressed theorem card carries the action button for its address',
-    full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="simple-exercise"'
-      + ` data-pdfdesk-address="${theoremA}" title="给简单题" aria-label="给简单题">`),
+  ok('an addressed theorem card carries the 检验 button for its address',
+    full.text.includes('<button type="button" class="pdfdesk-act" data-pdfdesk-action="check"'
+      + ` data-pdfdesk-address="${theoremA}" title="检验理解" aria-label="检验理解">`),
     full.text?.slice(0, 600))
   ok('no page id repeats',
     (() => {

@@ -116,8 +116,21 @@ const BRIDGE_TYPE_FOCUS = 'pdfdesk:focus-address'
 /** The bridge message one box action button sends to the parent pane. */
 const BRIDGE_TYPE_ACT = 'pdfdesk:act'
 
-/** The page action an addressed `::: stmt` box offers (the button markup's value). */
-const BRIDGE_ACTION_SIMPLE = 'simple-exercise'
+/**
+ * The page action an addressed `::: stmt` box of an exercise section offers:
+ * break the exercise into easier steps (the button markup's value).
+ */
+const BRIDGE_ACTION_SCAFFOLD = 'scaffold'
+
+/** The page action an addressed theorem-family note card offers: a true/false or choice check. */
+const BRIDGE_ACTION_CHECK = 'check'
+
+/**
+ * The address prefix of an exercise section: `thm-exr-3`, `thm-exr-1.1`. It is
+ * the only address family that means "this is a problem to solve", so the
+ * button's action is read off it rather than off the card kind or the document.
+ */
+const BRIDGE_EXERCISE_ADDRESS_PREFIX = 'thm-exr'
 
 /** Longest box text one action message may carry, in characters. */
 const BRIDGE_ACT_TEXT_LIMIT = 4000
@@ -865,8 +878,7 @@ function calloutAnchorAttributes(token, env) {
  * carries the same action button as an addressed `stmt` box, right after its
  * title line (after `<summary>` for a folded card, so the button never becomes
  * the summary itself). A proof, a note card or an unserialised card keeps the
- * old markup: the address alone does not make a card a place to ask for easier
- * exercises.
+ * old markup: the address alone does not make a card a place to be checked.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -1209,19 +1221,38 @@ const ACT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" st
   + '</svg>'
 
 /**
- * The one in-page action button an addressed `::: stmt` box carries.
+ * The action one addressed container offers, decided by its address alone.
  *
- * The markup is the frozen page contract of the "给简单题" button: the fixed
- * bridge script finds it by `data-pdfdesk-action`, reads the address from it,
- * and takes the text of the nearest `.pdfdesk-box`/`.pdfdesk-co`. The button is
- * icon-only — `title`/`aria-label` carry the name — so it adds no text to the
- * container it sits in.
+ * An exercise section's address (`thm-exr-…`) is a problem to break down; every
+ * other address a button rides on belongs to a theorem/definition card, where
+ * the useful check is a true/false or choice question. The address family is
+ * never rewritten and both call sites already carry it, so no card kind and no
+ * document type takes part in the decision.
+ * @param {string} address - the container's P4 address (already validated).
+ * @returns {{ action: string, label: string }} the action value and its short button name.
+ */
+function boxActOf(address) {
+  if (String(address).startsWith(BRIDGE_EXERCISE_ADDRESS_PREFIX)) {
+    return { action: BRIDGE_ACTION_SCAFFOLD, label: '拆解这道题' }
+  }
+  return { action: BRIDGE_ACTION_CHECK, label: '检验理解' }
+}
+
+/**
+ * The one in-page action button an addressed container carries.
+ *
+ * The markup is the frozen page contract of the button: the fixed bridge script
+ * finds it by `data-pdfdesk-action`, reads the address from it, and takes the
+ * text of the nearest `.pdfdesk-box`/`.pdfdesk-co`. The button is icon-only —
+ * `title`/`aria-label` carry the name — so it adds no text to the container it
+ * sits in.
  * @param {string} address - the container's P4 address (already validated).
  * @returns {string} the button HTML.
  */
 function boxActionButton(address) {
-  return `<button type="button" class="pdfdesk-act" data-pdfdesk-action="${BRIDGE_ACTION_SIMPLE}"`
-    + ` data-pdfdesk-address="${escapeAttr(address)}" title="给简单题" aria-label="给简单题">${ACT_ICON}</button>`
+  const act = boxActOf(address)
+  return `<button type="button" class="pdfdesk-act" data-pdfdesk-action="${act.action}"`
+    + ` data-pdfdesk-address="${escapeAttr(address)}" title="${act.label}" aria-label="${act.label}">${ACT_ICON}</button>`
 }
 
 /**
@@ -1230,8 +1261,8 @@ function boxActionButton(address) {
  * `theorem`/`definition`/`lemma`/`corollary`/`proposition`/`axiom`/`example` are
  * what `KIND_ALIASES` resolves 定理/定义/引理/推论/命题/公理/例子 (and `thm`/`def`/
  * `lem`/`cor`/`prop`/`ax`/`eg`) to. A proof (`prf`/证明), a 说明/补注, a 答案或提示,
- * a 习题 or an unknown type is deliberately not here: "give me easier exercises
- * for this" reads as a request about a statement, not about a solution.
+ * a 习题 or an unknown type is deliberately not here: "check my understanding of
+ * this" reads as a request about a statement, not about a solution.
  */
 const ACT_CALLOUT_SLUGS = new Set([
   'theorem', 'definition', 'lemma', 'corollary', 'proposition', 'axiom', 'example',
@@ -2739,10 +2770,11 @@ ${scripts}</body>
  * the option the TOC is built from the headings exactly as before.
  *
  * `actions` is the in-page action half: a top-level `::: stmt` box that sits in
- * an addressed exercise section gets the "给简单题" button, and the fixed bridge
- * of the complete document is what answers its click. It is off by default —
- * a fragment has no script, and the print page asks for no bridge, so neither
- * ships a button that could not work.
+ * an addressed exercise section gets the 拆解 button, an addressed theorem family
+ * note card gets the 检验 button, and the fixed bridge of the complete document
+ * is what answers either click. It is off by default — a fragment has no script,
+ * and the print page asks for no bridge, so neither ships a button that could
+ * not work.
  *
  * The fragment never carries a script: the fixed print helper and the optional
  * iframe bridge belong to the complete document (`renderMarkdownHtml`).

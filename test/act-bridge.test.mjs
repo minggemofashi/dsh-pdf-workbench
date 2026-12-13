@@ -50,8 +50,9 @@ function actEvent(source, data) {
 
 /* ------------------------------------------------------------- protocol -- */
 ok('the act type is the fixed Host string', BRIDGE_ACT_TYPE === 'pdfdesk:act', BRIDGE_ACT_TYPE)
-ok('the action whitelist holds exactly simple-exercise',
-  JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify(['simple-exercise']) && Object.isFrozen(BRIDGE_ACT_ACTIONS),
+ok('the action whitelist holds the two kinds plus the legacy value',
+  JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify(['scaffold', 'check', 'simple-exercise'])
+  && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
 ok('the text ceiling is 4000 characters', BRIDGE_ACT_TEXT_MAX === 4000, BRIDGE_ACT_TEXT_MAX)
 

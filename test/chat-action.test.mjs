@@ -22,11 +22,10 @@
 import { readFileSync } from 'node:fs'
 
 import {
-  SIMPLE_EXERCISE_ACTION,
   cardWriteSignature,
   hideInjectedUserMessage,
+  htmlActRequest,
   htmlActionInChapter,
-  simpleExerciseRequest,
 } from '../src/client/features/chat/pane.js'
 import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX } from '../src/client/features/workspace/address-bridge.js'
 import { HTML_ACTION_EVENT } from '../src/client/shared/events.js'
@@ -48,24 +47,35 @@ function ok(name, condition, detail) {
 const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')
 
 /* ------------------------------------------------------- injected text -- */
-const detail = { action: 'simple-exercise', address: 'thm-1.2', text: '设 f 在 [a,b] 上连续，证明 f 有界。' }
-const expected = `【来自笔记 · 给简单题】\n地址：thm-1.2\n定理/题干：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：请出 1–2 道辅助理解这个定理的简单题。`
-ok('the request is the frozen four-line template',
-  simpleExerciseRequest(detail) === `\u2063${expected}`
-  && simpleExerciseRequest(detail).startsWith('\u2063'), simpleExerciseRequest(detail))
-ok('the action is the bridge whitelist action',
-  SIMPLE_EXERCISE_ACTION === 'simple-exercise' && BRIDGE_ACT_ACTIONS.includes(SIMPLE_EXERCISE_ACTION))
+const problem = { action: 'scaffold', address: 'thm-exr-2', text: '设 f 在 [a,b] 上连续，证明 f 有界。' }
+const detail = { action: 'check', address: 'thm-thm-1.2', text: '设 f 在 [a,b] 上连续，则 f 有界。' }
+const scaffoldExpected = `【来自笔记 · 拆解】\n地址：thm-exr-2\n原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：请按这道原题的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。`
+const checkExpected = `【来自笔记 · 检验】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。`
+ok('the exercise request is the frozen four-line template behind the marker',
+  htmlActRequest(problem) === `\u2063${scaffoldExpected}`
+  && htmlActRequest(problem).startsWith('\u2063'), htmlActRequest(problem))
+ok('the note-card request is the other four-line template behind the marker',
+  htmlActRequest(detail) === `\u2063${checkExpected}`, htmlActRequest(detail))
+ok('the two kinds never share one request',
+  htmlActRequest(problem) !== htmlActRequest(detail)
+  && !htmlActRequest(problem).includes('判断或选择题')
+  && !htmlActRequest(detail).includes('同一解题逻辑'))
+ok('both kinds are on the bridge whitelist',
+  BRIDGE_ACT_ACTIONS.includes('scaffold') && BRIDGE_ACT_ACTIONS.includes('check'), BRIDGE_ACT_ACTIONS)
 ok('the address is normalised through the reader parser',
-  simpleExerciseRequest({ ...detail, address: '#addr-thm-1.2' }).includes('\n地址：thm-1.2\n'))
+  htmlActRequest({ ...detail, address: '#addr-thm-thm-1.2' }).includes('\n地址：thm-thm-1.2\n'))
+ok('the legacy action reads its kind off the address',
+  htmlActRequest({ ...problem, action: 'simple-exercise' }) === htmlActRequest(problem)
+  && htmlActRequest({ ...detail, action: 'simple-exercise' }) === htmlActRequest(detail))
 ok('another action, a bad address or no text yields nothing',
-  simpleExerciseRequest({ ...detail, action: 'other' }) === ''
-  && simpleExerciseRequest({ ...detail, address: 'bad address' }) === ''
-  && simpleExerciseRequest({ ...detail, text: '  ' }) === ''
-  && simpleExerciseRequest(null) === '')
+  htmlActRequest({ ...detail, action: 'other' }) === ''
+  && htmlActRequest({ ...detail, address: 'bad address' }) === ''
+  && htmlActRequest({ ...detail, text: '  ' }) === ''
+  && htmlActRequest(null) === '')
 ok('an over-long stem is cut to the bridge ceiling',
   (() => {
-    const text = simpleExerciseRequest({ ...detail, text: 'x'.repeat(5000) })
-    return text.includes('定理/题干：' + 'x'.repeat(BRIDGE_ACT_TEXT_MAX) + '\n需求：')
+    const text = htmlActRequest({ ...problem, text: 'x'.repeat(5000) })
+    return text.includes('原题：' + 'x'.repeat(BRIDGE_ACT_TEXT_MAX) + '\n需求：')
   })())
 
 /* ---------------------------------------------------------- chapter gate -- */
@@ -81,7 +91,7 @@ ok('an act without a chapter or with another action is ignored',
   && htmlActionInChapter(null, chapter) === false)
 
 /* ------------------------------------------------------- hidden request -- */
-const INJECTED = '【来自笔记 · 给简单题】\n地址：thm-1.2\n定理/题干：…\n需求：…'
+const INJECTED = '【来自笔记 · 检验】\n地址：thm-1.2\n定理/定义：…\n需求：…'
 const viewOf = messages => ({ messages, streaming: false, hasMore: false })
 const user = (key, text) => ({ key, role: 'user', text, streaming: false })
 const assistant = (key, text) => ({ key, role: 'assistant', text, streaming: false })

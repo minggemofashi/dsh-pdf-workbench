@@ -35,7 +35,7 @@ import {
   queueChatAct,
   takeChatAct,
 } from '../src/client/features/chat/act-queue.js'
-import { simpleExerciseRequest } from '../src/client/features/chat/pane.js'
+import { htmlActRequest } from '../src/client/features/chat/pane.js'
 
 let checks = 0
 let failures = 0
@@ -109,11 +109,14 @@ ok('chapters never share an act',
 /* ------------------------------------------------- the parked act is usable -- */
 clearChatActs()
 const parkedAct = queueChatAct(act())
-const expected = '\u2063【来自笔记 · 给简单题】\n地址：thm-1.2\n定理/题干：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：请出 1–2 道辅助理解这个定理的简单题。'
+// The queue keeps the legacy action value a cached page sends; the request is
+// the one its address names (a `thm-…` card is a check, a `thm-exr-…` section a
+// scaffold), so this also pins the compatibility path.
+const expected = '\u2063【来自笔记 · 检验】\n地址：thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。'
 ok('the parked act is exactly what the chat turns into its request',
-  simpleExerciseRequest(parkedAct) === expected, simpleExerciseRequest(parkedAct))
+  htmlActRequest(parkedAct) === expected, htmlActRequest(parkedAct))
 ok('the act survives the take unchanged (no field is renamed on the way)',
-  simpleExerciseRequest(takeChatAct('book', 'c04')) === expected
+  htmlActRequest(takeChatAct('book', 'c04')) === expected
   && peekChatAct('book', 'c04') === null)
 
 /* ------------------------------------------------- peek / take / drop -- */
