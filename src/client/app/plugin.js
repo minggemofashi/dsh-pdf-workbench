@@ -1,14 +1,13 @@
 /**
  * The plugin body: dictionaries, the stylesheet, the sidebar entry, the page,
- * the journal bridge, the concept action and the right column's shared menu.
- * Everything the DSH client sees of this bundle is registered here.
+ * the journal bridge and the right column's shared menu. Everything the DSH
+ * client sees of this bundle is registered here.
  * @module dsh-pdf-workbench/client/app/plugin
  */
 
 import { CSS } from './theme.js'
 import { WorkbenchRoot } from './workbench.js'
 import { requestDeskSettings } from './settings-request.js'
-import { ConceptAction } from '../features/concepts/concepts.js'
 import { JournalBridge } from '../features/journal/journal.js'
 import { startReadingPresence } from '../features/reader/presence.js'
 import { PANEL_ID } from '../features/sessions/host.js'
@@ -135,15 +134,6 @@ import { trace, traceRing } from '../shared/trace.js'
         id: 'pdfdesk-journal',
         order: 45,
       }, JournalBridge)), 'pdfdesk: journal bridge')
-
-      // The「懂了吗」row sits on every finished answer; it hides itself until the
-      // answer has fresh concept marks, and each concept carries its own ✔ / ×.
-      ctx.effect(() => ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
-        name: 'conversation.chat.assistant-actions',
-        id: 'pdfdesk-concepts',
-        order: 60,
-        label: () => format('conceptUnderstood'),
-      }, ConceptAction)), 'pdfdesk: concept action')
 
       // The right column's shared menu contribution. It is optional wiring: a
       // build without that menu service keeps its own rows.

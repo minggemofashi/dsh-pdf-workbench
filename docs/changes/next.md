@@ -3863,6 +3863,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：产物列表最上面新增一行「笔记」，有卡片才出现并永远置顶；点它直接打开本章笔记（正在读的时候开在旁边，不打断阅读），不用再进阅读器顶栏找。
 
+## T-20261213-20 · 「懂了吗」概念行迁进插件聊天，宿主会话里取消
+
+- 用户可感知：插件聊天里**每条已完成的 AI 回答下方**出现「懂了吗」概念行（流式中不出现）；✔ 变灰并写概念账本；× 写账本（`unknown`）并把「我没跟上「概念」：能换个说法再讲一遍吗？」**追加进当前槽的未发送草稿**（不发送、不切会话、别的槽草稿不动）；**DSH 原生会话底部不再出现这一行**。
+- 入口：`src/client/features/concepts/concepts.js`（新增并导出 `shouldAskViaComposer(props)`；`ConceptAction` 增加可选 `onAsk?: (text) => void`；`ask()` 改为「先写账本 → 有 `onAsk` 交给它，否则仍走宿主 `beginPrefill`」，GET/POST/手动添加/`conceptSeenAt` 去重一行未动）；`src/client/features/chat/pane.js`（`CONCEPT_ROW_STYLE` + 消息行内 `conceptRow`：`sessionId=effectiveId`、`messageId=message.key`、`onAsk=text => writeDraft(activeSlot, appendQuestionText(draft, text))`，门控 `assistant && !streaming && effectiveId!=='' && 有稳定 key`，放在 `ChatBubble → cardRow → ChatIncome` 之后收尾）；`src/client/app/plugin.js`（删 `conversation.chat.assistant-actions` 槽注册与 `ConceptAction` import，其它注册不动）；新增 `test/chat-concepts.test.mjs`（38 断言）。
+- 原因：boss「底部这个『懂了吗』概念画像要迁移到我们的聊天里去，把外面的取消掉」。旧挂载点是宿主会话槽（一条 finalized 回答一行），插件聊天面板没有；且 × 旧路径无条件写宿主输入框。
+- 契约：路由 / locale 键 / localStorage / 事件 / schema 全无变化（复用 `conceptQuestionLead` 等既有键）；arch 零 diff（`122/2/1486/1486/51/101`）。测试 pin 改 1 条：`chat-pane` 的「the pane keeps no dev diagnostics」放宽 `sessionId:`（本片要传这个合法 prop，其余 ban 保留，并钉 `sessionId:` 全场恰好 1 次）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 5 文件；`chat-concepts` **38**、`concepts` 34、`chat-pane` **311**、`chat-chapter` 86、`chat-guard` 32、`chat-message` 68、`panes-render`、`hook-bindings` 33、`client-modules` 9、`events` 21、`chat-question-inject` 47、`chat-card` 199、`answer-card`、`side-retire` 28、`theme-scope`、`imports` 全 0；`arch-snapshot` 零 diff；`check-routes` 32/36；**T1 13→11、T2 24→22**（顺带把 `sendDraft` 的 `@returns` 从 `Promise<void>` 改成 `Promise<boolean | undefined>`：1 行 JSDoc、零行为，消掉本文件两条既有类型错）。
+- 风险 / 未覆盖：未真机（重启 + 重建 `client.js` 后手点四处：聊天内行、× 落本槽草稿、宿主会话无此行、流式中不闪）；`conceptSeenAt` 是**全局**去重，整窗首次挂载时多条回答同时发 `concepts/session`，先返回的行拿走整批新概念，最新一轮可能挂到视窗里较老那条回答下（宿主时代同机制，聊天可见行更多、更容易撞上）；空账本时每条回答都会有一个「＋ 标记概念」（既有行为）；窄分栏里 `.md-concept-pop`（280px、行下弹出）可能被消息滚动区裁切（theme.js 边界外，未改）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：「懂了吗」概念画像迁入阅读器聊天：每条 AI 回答后可直接标记「会了 / 没跟上」，点「没跟上」会把追问写进当前聊天的输入框等你确认发送；DSH 原生对话里不再出现这一行。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

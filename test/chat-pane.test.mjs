@@ -672,8 +672,13 @@ ok('the pane sends through the session face in queue mode',
 ok('the pane can stop the running turn', /\.cancel\(\)/u.test(paneText))
 ok('Enter sends and Shift+Enter does not',
   /event\.key !== 'Enter'/u.test(paneText) && /event\.shiftKey === true/u.test(paneText))
+// B8 (2026-12-13): the「懂了吗」row passes `sessionId` as a prop, so that one
+// spelling is the component's, not a diagnostic dump; every other leftover of
+// the POC's dev panel stays banned.
 ok('the pane keeps no dev diagnostics',
-  !/retainCount|changeKind|lastType|DIAG_STYLE|sessionId:/u.test(paneText))
+  !/retainCount|changeKind|lastType|DIAG_STYLE/u.test(paneText)
+  && (paneText.match(/sessionId:/gu) ?? []).length === 1
+  && /h\(ConceptAction, \{[\s\S]{0,160}sessionId: effectiveId/u.test(paneText))
 ok('the pane never opens the native session', !/openHostSession\s*\(/u.test(paneText))
 ok('the pane never creates or rewrites a session', !/createSessionId|ensureSharedBranch|writeSessionRecord/u.test(paneText))
 ok('the pane writes no storage key', !/localStorage\s*\./u.test(paneText))

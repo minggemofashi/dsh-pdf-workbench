@@ -24,13 +24,32 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
     const conceptSnapshots = new Map()
 
     /**
+     * Whether the × verdict still asks through the host's composer.
+     *
+     * B8: the row also lives inside this plugin's own chat pane, which has its
+     * own draft store and no host composer, so it hands the question back as an
+     * `onAsk` callback. A row without one (the host's action slot, a direct
+     * mount) keeps the old `beginPrefill` path.
+     * @param {{ onAsk?: unknown }} [props] - the row's props.
+     * @returns {boolean} true when `beginPrefill` is the one that takes the text.
+     */
+    function shouldAskViaComposer(props) {
+      const source = props !== null && typeof props === 'object' ? props : {}
+      return typeof source.onAsk !== 'function'
+    }
+
+    /**
      * The per-message「懂了吗」row.
-     * @param {{ sessionId?: string, messageId?: string }} props - the session and durable message the row belongs to.
+     * @param {{ sessionId?: string, messageId?: string, onAsk?: (text: string) => void }} props - the session, the durable message the row belongs to, and the composer that takes a × question.
      * @returns {import('react').ReactElement | null} the action row.
      */
     function ConceptAction(props) {
       const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
       const messageId = typeof props.messageId === 'string' ? props.messageId : ''
+      // The pane's own composer, when there is one; the host path is chosen once
+      // per render so the × branch cannot disagree with its own decision rule.
+      const onAsk = typeof props.onAsk === 'function' ? props.onAsk : null
+      const askViaComposer = shouldAskViaComposer({ onAsk })
       const snapshotKey = `${sessionId}|${messageId === '' ? 'session' : messageId}`
       const [items, setItems] = useState(() => conceptSnapshots.get(snapshotKey) ?? null)
       const [book, setBook] = useState('')
@@ -231,9 +250,11 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
       }
 
       /**
-       * Record "not learned" and write a question about this concept into the
-       * composer. The mark is written first so the ledger is correct even when
-       * the composer is unavailable.
+       * Record "not learned" and ask a question about this concept. The mark is
+       * written first so the ledger is correct even when no composer takes the
+       * text. A row inside this plugin's chat hands the question to `onAsk`
+       * (the pane appends it to the slot's unsent draft and sends nothing); a
+       * row without one still asks through the host's `beginPrefill`.
        * @param {{ name: string, state: string }} item - the concept.
        * @returns {Promise<void>} completion.
        */
@@ -246,11 +267,20 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
           const next = items.map(entry => (entry.name === item.name ? { ...entry, state: 'unknown' } : entry))
           setItems(next)
           conceptSnapshots.set(snapshotKey, next)
-          const prefill = await beginPrefill(sessionId, format('conceptQuestionLead', { name: item.name }), 'append')
-          if (prefill.reference !== null) {
-            try { prefill.reference.release() } catch { /* already released */ }
+          const question = format('conceptQuestionLead', { name: item.name })
+          if (askViaComposer === true) {
+            const prefill = await beginPrefill(sessionId, question, 'append')
+            if (prefill.reference !== null) {
+              try { prefill.reference.release() } catch { /* already released */ }
+            }
+            if (!prefill.applied) setNotice(format('conceptAskFailed'))
+          } else if (onAsk !== null) {
+            try {
+              onAsk(question)
+            } catch (reason) {
+              setNotice(`${format('conceptAskFailed')}${errorText(reason)}`)
+            }
           }
-          if (!prefill.applied) setNotice(format('conceptAskFailed'))
         } catch (reason) {
           setNotice(`${format('conceptMarkFailed')}${errorText(reason)}`)
         } finally {
@@ -295,4 +325,5 @@ import { beginPrefill, parseSessionTitle, sessionService } from '../sessions/sta
 
 export {
   ConceptAction,
+  shouldAskViaComposer,
 }

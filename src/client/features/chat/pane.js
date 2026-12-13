@@ -21,6 +21,7 @@ import { chapterLayout, dispatchWorkspace, documentOpenActions, getWorkspace, la
 import { BRIDGE_ACT_TEXT_MAX, isBridgeAddress } from '../workspace/address-bridge.js'
 import { addressIdOf } from '../reader/address.js'
 import { chatPrefixAction, chatPrefixLocked, chatPrefixPhase, useChatPrefix } from './prefix.js'
+import { ConceptAction } from '../concepts/concepts.js'
 import { OcrProgressLine } from '../ocr/progress.js'
 import { annotIcon } from '../reader/icons.js'
 import { loadKatex } from '../reader/overlay.js'
@@ -1255,6 +1256,22 @@ import {
       return h('li', { 'data-pending': 'true', 'data-role': 'assistant' },
         h(ChatBubble, { role: 'assistant', mode: props.mode },
           h('span', null, format('chatGeneratingElapsed', { seconds }))))
+    }
+
+    /* ------------------------------------------------ concepts (B8) -- */
+    // boss 2026-12-13: the「懂了吗」row moved from the host conversation into
+    // this chat. It sits on the answer column — the 39px assistant marker plus
+    // the row's 8px gap — so its chips line up with the bubble's left edge,
+    // exactly like the card and income rows under it. The row's own styles are
+    // theme.js' `.md-concept-*` set; this only places it.
+    const CONCEPT_ROW_STYLE = {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
+      gap: '6px',
+      paddingLeft: '47px',
+      maxWidth: '100%',
+      boxSizing: 'border-box',
     }
 
     /* ------------------------------------------------ income (N3) -- */
@@ -2762,7 +2779,8 @@ import {
        * `bypass` (the guard's own 是的 button, the 习题 preset) skips the call,
        * and a classifier failure is `other`, so the send goes on.
        * @param {{ text?: string, bypass?: boolean }} [options] - the confirmed text and whether the gate already asked.
-       * @returns {Promise<void>} completion.
+       * @returns {Promise<boolean | undefined>} `true` when the turn was handed to the
+       *   session; every other exit is falsy (the controlled 给简单题 entry reads it).
        */
       const sendDraft = async options => {
         // The prefix gate is also enforced here: Enter and a stray click on the
@@ -3222,6 +3240,23 @@ import {
                 onRefresh: refreshNotebook,
               })
               : null
+            // B8: the「懂了吗」row rides the finished answer, in this chat. Only
+            // a settled assistant message with a durable key gets one: a
+            // streaming row would flash its chips mid-answer, and the row is
+            // keyed by the message so a remount keeps its own snapshot. ×
+            // appends the question to this slot's unsent draft through the
+            // writer the 疑问 inbox already uses; nothing is sent. It closes
+            // the row (boss: 「底部这个『懂了吗』」), under the card and income
+            // actions.
+            const conceptRow = message.role === 'assistant' && message.streaming !== true
+              && effectiveId !== '' && String(message.key ?? '') !== ''
+              ? h('div', { key: `concept:${effectiveId}|${String(message.key)}`, style: CONCEPT_ROW_STYLE },
+                h(ConceptAction, {
+                  sessionId: effectiveId,
+                  messageId: String(message.key),
+                  onAsk: text => { writeDraft(activeSlot, appendQuestionText(draft, text)) },
+                }))
+              : null
             return h('li', {
               key: message.key,
               'data-role': message.role,
@@ -3247,7 +3282,8 @@ import {
                   card,
                   notebook,
                   onRefresh: refreshNotebook,
-                }))
+                }),
+              conceptRow)
           }),
         guardMessage,
         exercisePreset,
