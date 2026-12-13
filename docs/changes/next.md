@@ -4017,9 +4017,87 @@
 - 回退：单 commit `git revert`（纯 locale 值 + `client.js` 重建）。
 - **CHANGELOG 草稿**：答疑回答统一走短答：先给结论、2–3 段讲完，问什么类型就按什么结构答（讲这一步为什么成立、拆概念、交代怎么想到的、分清条件能不能去、举个简单例子、判对错、补缺失的一步、串全章）；书上来的结论带页码、点了能跳到原文；答不了的时候只反问一句，不再硬凑。
 
+## T-20261213-35 · 教疑不再选档位：三档合并后的 UI 收口
+
+- 用户可感知：新建答疑会话的菜单只剩「继续 / 另起」（有导入时多一条），不再出现「快答 / 精读 / 长文」三行；新会话标题也不再带 `·精读` 这类档位词。旧会话照旧：老标题里的档位词仍显示、旧的档位记忆仍能读回。
+- 入口：`src/client/shared/session-modes.js`（`SESSION_TIERS` → `Object.freeze([])`；新增 `KNOWN_TIERS` 专供旧数据解码，`TIER_TITLE` 保留）；`src/client/features/sessions/dialogs.js`（删档位行与分隔、菜单高度算式同步）；`state.js` / `record.js`（读回校验改用 `KNOWN_TIERS`）；`locale.js` 只改 `tierHint.close` / `tierHint.long` 的值。
+- 原因：用户 2026-12-13 拍板「三档合并为一档」，契约已改但 UI 仍在让人选档，且悬停写着「≤700 字 / 独立短文」与短答口径矛盾。
+- 契约：locale 键零增删（1486/1486）；`pdfdesk:tier:` 存储键与旧值仍可读；arch 零 diff。
+- 验证（exit 0）：`node --check` 5 文件；T1/T2 0/0；`chat-slots` 36、`chat-chapter` 86、`chat-pane` 311、`session-record` 50、`session-modes` 10、`chapter-prefix` 60、全套 142/142。
+- 风险 / 未覆盖：`sessionSwitchTier` / `tierHint.*` 已成死文案（按「不删键」保留）；真机未手测。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：答疑不再分「快答 / 精读 / 长文」——新建会话直接开始问，回答统一走短答口径；旧会话仍按它原来的档位显示。
+
+## T-20261213-36 · 「加载卡片」幂等：同一块不再写第二遍
+
+- 用户可感知：同一条答疑/证明已经写回笔记后，再点「加载卡片」不会再在同一个地址下多出一份重复内容，按钮直接显示「已加载」。
+- 入口：`src/host/stores/notebook.js`（新增导出 `cardHasBlock`，复用既有 `blockSignature`）；`src/host/routes/notes.js`（`add-block` 逐块判重：全命中返回 `{ ok, notebook, duplicate: true }` 且不写盘，部分命中照写并带 `duplicate`）；`src/client/features/chat/card.js`（`notebookHasBlock` + `answerCardState` 复用 `loaded` 态）；`chat/pane.js` 一行传 `notebook`。
+- 原因：`walk` 回合会自动写回 `guide-derivation`，随后「加载卡片」又 POST 同一块，`addBlock` 不去重 → 同一地址出现两份相同内容。
+- 契约：`add-block` 成功响应只新增可选 `duplicate`；其它动作/错误码/schema 不变；无新路由/键。
+- 验证（exit 0）：`notebook` 181、`routes-notes` 73、`chat-card` 261、`answer-card` 70、`stores` 127、全套 142/142。
+- 风险 / 未覆盖：客户端不读响应的 `duplicate`（靠本地态 + Host 兜底）；多块请求逐块过滤；**另发现 `note-cards.readBlock` 会丢 `link`/`title`**，「加载习题」落盘块可能缺超链，已列进待做。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：已经收进笔记的卡片再点一次「加载卡片」不会重复添加，按钮会直接显示「已加载」。
+
+## T-20261213-37 · 题干框支持难度星标
+
+- 用户可感知：习题题干里最前面写的 `★☆☆` / `★★☆` / `★★★` 会从正文里移走、显示在题干框标签行右端（悬停提示「难度：易/中/难」），正文不再重复一遍星号。
+- 入口：`src/host/html-render.js`（`BOX_STARS` + `boxStarsCoreRule` 把星标搬到 `token.meta.stars` 并从行内 children 删掉；`boxStarsBadge` 出徽标；`STARS_CSS` 按需装载）。
+- 原因：用户 2026-12-13 要求「只要题干 + 难度星标」，而 `::: stmt` 的标签行原先装不下星标。
+- 契约：只对 `::: stmt` 生效；判据窄（框体首块必须是普通段落、星标串后必须空白/行尾）；星标不影响地址/按钮/TOC；无星标时输出逐字节不变（7 个样例 sha256 相同）。
+- 验证（exit 0）：`html-render` 286、`artifact-html` 102、`note-html` 67、`act-bridge` 37、全套 142/142。
+- 风险 / 未覆盖：未做像素目视（徽标位置靠 flex + `margin-left:auto` 推算）；以 `###` / 列表开头的框不识别星标（设计选择）。
+- 回退：单 commit `git revert`（无 schema/路由变化；`client.js` 不涉）。
+- **CHANGELOG 草稿**：习题的题干现在可以标难度——开头写几颗星（一颗易、两颗中、三颗难），页面会把它们显示在题干框右上角，正文里不再重复。
+
+## T-20261213-38 · 契约：习题证明写流畅全文、笔记不再产原文证明
+
+- 用户可感知：新生成的习题解答**不再有「第一步：」「第二步：」**，证明是自然段推进的完整推理、段间留白；题干最前面带难度星标，题干依赖前文时才有「对照 定理 X · p.N」；新生成的笔记不再出现原文证明块，只剩「按例子的证明」。
+- 入口：`src/client/shared/locale.js` **只改值**——`exerciseContract`（zh 1416 / en 2906：完整解答、难度星标、条件性对照行、流畅证明、分段、拆解句去掉「对应原题第几步」）、`guideContract`（zh 1420 / en 2910：跟随块去掉证明、`[!证明]` → `[!推导]`、陈述直接抄原文）。
+- 原因：用户 2026-12-13「习题的证明不要第一步第二步，直接写流畅的完整证明」「笔记里不给证明，只给按例子的证明」「定理直接给原文」。
+- 契约：locale 键零增删（1486/1486）、占位符不变；arch 零 diff。
+- 验证（exit 0）：`article-exercise-default` 57、`chat-pane` 311、`chat-guard` 32、`chat-card` 261、全套 142/142。
+- 风险 / 未覆盖：契约是 prompt，是否稳定遵守要真模型跑；`[!证明]` 渲染仍支持（老笔记照常显示）。
+- 回退：单 commit `git revert`（纯 locale 值 + `client.js` 重建）。
+- **CHANGELOG 草稿**：习题解答的证明改成连贯的完整写法（不再拆成「第一步、第二步」），题干可标难度；笔记只保留「按例子的证明」，原文证明留给点一下跳回书上。
+
+## T-20261213-39 · 笔记投影：骨架单行给原文、删掉原文证明、块内分段
+
+- 用户可感知：笔记条目第一行就是**书上原话**（英文书改显示中文结论，因为点一下就能跳回原文），不再有「白话：」第二行；页面上再也看不到原文证明与「步骤 N」，只剩读者自己写的卡和「按例子的证明」；条目内字段之间、卡之间有了空行。
+- 入口：`src/host/note-projection.js`（`looksEnglish` + `conclusionRowOf`；`entryCallouts` 单行骨架；`renderProofCards` 只渲染挂在 `proof-*` 上的卡；`buildNodes` 只在该地址有卡时才产出证明节点；`NO_ANCHOR_FAMILIES`/`NO_CARD_FAMILIES` 摘掉 step/proof 的锚与 step 卡；`PARAGRAPH_BREAK` 做块内分段）。
+- 原因：用户 2026-12-13 三条——定理给原文、笔记不给证明、做好分段。
+- 契约：`projectNoteDocument` 返回形状不变；无路由/locale/schema 变化；arch 零 diff。测试 pin 改 10 余条（step 卡不再渲染、`白话：` 不再出现、中文书不打印 conclusion 等）。
+- 验证（exit 0）：`note-projection` 197、`note-html` 67、`note-preview` 39、`note-view` 93、`note-task` 131、全套 142/142。
+- 风险 / 未覆盖：挂在同一 proof 地址的多张卡会各自成一个 callout（未合并成薄块，为保住每块的隐藏按钮）；英文判据是简单口径（公式开头的英文陈述不替换）；`note-task` 提示词仍允许写 `step-*` 卡（现在不会显示），已列待做。
+- 回退：单 commit `git revert`（无 `client.js`、无 schema）。
+- **CHANGELOG 草稿**：笔记里每条先给书上原话（英文书显示中文释义），原文证明不再占版面；需要证明时看「按例子的证明」，或点一下跳回书上的那一页。
+
+## T-20261213-40 · 版式定稿：15px / 720px + 卡片降噪
+
+- 用户可感知：笔记与习题的正文从 16px 收到 **15px**、阅读列从 760px 收到 **720px**；卡片不再是一叠同色块——边框变成很淡的虚线、卡体不再铺底色，只有标题行有淡底与左侧 3px 色条，类型靠色条粗细与字重分三级（骨架 650/3px、推导 600/2px、答疑习题 550/1px 虚线）；组间 28px、卡间 14px、卡内 8px；打印时虚线转实线。
+- 入口：`src/host/html-render.js` 的文档 CSS 三块（screen `3007`–`3258`、print `3274`–`3281`、深色 `3340`–`3396`）。
+- 原因：用户 2026-12-13 选「15 / 720」，并说「卡片堆砌、可读性不如预期」，四条主因（框太多 / 颜色太近 / 间距太小 / 权重一样）全中；方向定为「框保留、压噪」（B）。
+- 契约：只改 CSS；无 locale/路由/数据变化；`<article>` 字节金标未动（样式在 `<style>`），改了 3 条 CSS 断言到新值。
+- 验证（exit 0）：`html-render` 286、`artifact-html` 102、`note-html` 67、`artifact-scaffold` 28、`theme-scope` 10、静态 CSS 自检 14 项、全套 142/142。
+- 风险 / 未覆盖：**未做像素目视**（本机无头 Edge 起不来，CDP 端口与 `--screenshot` 都被沙箱挡）；`color-mix(currentColor …)` 在旧引擎会退化（3px 色条仍在）；深色/打印/窄屏只做了规则级验证。
+- 回退：单 commit `git revert`。
+- **CHANGELOG 草稿**：笔记与习题的版式做了一轮降噪：字号略小、行宽更紧，卡片之间的层级用更淡的虚线框和一条色条表达，读起来不再像一叠同色方块。
+
+## T-20261213-41 · 疑问框不再画到译文页
+
+- 用户可感知：双语对照时，左栏原 PDF 上画的疑问框不会再出现在右栏「译文」页上；单独打开译文也不会带上原文的疑问框。
+- 入口：`src/client/features/reader/reader.js`（`chapterDocument` 从 `reader.name === ''` 改成 `reader.name === '' && reader.variant !== 'translated'`，与 `panel.js` 已有的 `sourceDoc` 同一判据）；`test/question-document-scope.test.mjs` 新增一条断言。
+- 原因：疑问框是**章节级**标记（按原书页码记），译文页是与原页一一对应的另一份文档；原来的判据只看 `name`，译文变体的 `name` 也是空串，于是把原文的框画了上去。
+- 契约：无路由/locale/存储变化；疑问的加载/创建/撤销守卫随同一个布尔一起收紧（译文页不再能画疑问框）。
+- 验证（exit 0）：`question-document-scope` 12、全套 142/142、T1/T2 0/0。
+- 风险 / 未覆盖：未真机复看双语页；若将来要支持「在译文页上单独画框」，需要给疑问加 variant 维度（本次不做）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：双语对照时，原文上画的疑问框不会再跑到译文页上；译文页只显示译文本身。
+
 ## 附：本批之后仍待做
 
-- **2026-12-13 下午批（HEAD 见 `git log`）之后仍待做**：①「加载卡片」对已自动写回过的同一 block 可能重复 append（`addBlock` 不去重）→ 加 `cardHasBlock` 守卫；②三档 UI 与契约矛盾（`tier.long` / `tierHint.*` 文案，或直接撤掉档位选择）；③章级卡（H 型）地址族与 JSON 形状；④`previewPdf` / `aboutIntro` 的右栏旧口径；⑤`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑥笔记索引的 hover 页码（需要 `tocHtml` 支持 `title`）；⑦**版式与输出优化**：按《输出结构总表》P1 样张（15/16/17 × 680/720/760 × 明暗）→ P2 定稿 → P3–P9 逐项落地；⑧无头 Edge 在本机沙箱拿不到缓存目录权限，截图要另想办法（CUA 抓窗口或用户手动）。
+- **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。
+- **已收口（本批）**：S4 子题挂载；笔记索引全列+占位、骨架单行原文、删原文证明、块内分段；答疑单档八型 + 去 AI 腔；撤档位 UI；加载卡片幂等；题干难度星标；习题证明改流畅全文；版式 15/720 + 卡片降噪；疑问框不再画到译文页。
 
 - **2026-12-13 上午批（HEAD `4173dce`）之后仍待做**：①**S4 拆解子题挂载 + 重新生成**（唯一剩余逻辑片；方案 A/B/C 见 `.dsh-scratch/night-batch-2026-12-13/S4-scaffold-design.md`，**推荐 A**：新 sidecar `<stem>.scaffold.json` + 渲染期注入，需新增 1 个端点并 `arch --write`；待定「只重做这一题 / 整份」「拆解区默认展开 / 折叠」）；②「加载卡片」对已自动写回过的同一 block 仍可能重复 append（`addBlock` 不去重），建议加 `cardHasBlock` 守卫；③`previewPdf` 的值与 `aboutIntro` 里的「白纸在右栏编辑」仍是右栏旧口径（改名要连带键语义）；④`docs/SIDE-PREVIEW.md` §10 遗留 `client.js` 名字与已删的 `SideTitle` 行；⑤locale 里 7 处「HTML 笔记」旧称；⑥**版式与输出优化**（等《输出结构总表》签字后按类分片；此前先把「所有模型输出项的期望结构」定死，不要一次改全部）。
 - **已收口（同批）**：T1/T2 类型欠债 **0/0**；笔记页重构（主线索引/骨架/元素顺序/不可见锚/walk/check）；块级隐藏 + 精品骨架；笔记↔习题互跳 + 加载习题；右栏退役后的文档与 README/locale 文案对齐；`HTML_RENDERER_VERSION` 现为 **9**。

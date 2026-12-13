@@ -14,7 +14,7 @@ import { formatTime } from '../../shared/format.js'
 import { KitButton, KitInput, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
-import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'
+import { CHAT_SLOTS } from '../../shared/session-modes.js'
 
     /**
      * One chapter's bookmarks: add the page on screen, jump to one, delete one.
@@ -103,10 +103,11 @@ import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'
     }
 
     /**
-     * One session group's single button and its popover menu. The Q&A group
-     * chooses an answer tier; the other groups keep New / Start new / Import.
-     * Hover opens after a short delay, leaving closes after a longer one, and
-     * click (touch or keyboard) opens immediately.
+     * One session group's single button and its popover menu: continue the
+     * chapter's conversation, start a new one, or import one. Every group
+     * offers the same rows — the answer tier is no longer a choice (2026-12-13:
+     * one 答疑 answer). Hover opens after a short delay, leaving closes after a
+     * longer one, and click (touch or keyboard) opens immediately.
      * @param {{ chapter: object, mode: string, artifact?: string, busy: boolean, available: boolean, creating: boolean, onNewSession: Function, onImport: Function }} props - the group and its handlers; `artifact` scopes the menu to one product (an imported conversation cannot be placed under a product).
      * @returns {import('react').ReactElement} the button and menu.
      */
@@ -134,11 +135,9 @@ import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'
         if (node === null) return
         const rect = node.getBoundingClientRect()
         const width = 236
-        // Two rows always (continue / start new), three tier rows for Q&A, and
-        // the import pair only when the caller offers it.
-        const rowCount = props.mode === 'qa' ? 5 : 2
-        const height = 12 + rowCount * 45 + (props.mode === 'qa' ? 9 : 0)
-          + (importAllowed ? 54 : 0)
+        // Two rows always (continue / start new), and the import pair only when
+        // the caller offers it.
+        const height = 12 + 2 * 45 + (importAllowed ? 54 : 0)
         const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
         const below = rect.bottom + 4
         const top = below + height > window.innerHeight - 8
@@ -190,8 +189,8 @@ import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'
         ]
         : []
       // Every New button opens this one layer: continue the chapter's
-      // conversation, start a fresh one, or (Q&A) pick the answer tier. The tier
-      // rows always start a new session, because the tier is part of a seed.
+      // conversation or start a fresh one. There is no answer tier to pick any
+      // more — a new session is always the one 答疑 answer.
       const rows = [
         {
           id: 'continue',
@@ -205,19 +204,6 @@ import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'
           hint: format('sessionStartNewHint'),
           run: () => props.onNewSession(props.chapter, props.mode, artifact === '' ? { forceNew: true } : { artifact, forceNew: true }),
         },
-        ...(props.mode === 'qa'
-          ? [
-            { id: 'sep-tier', separator: true },
-            ...SESSION_TIERS.map(tier => ({
-              id: tier,
-              label: `${format('sessionSwitchTier')} · ${format(`tier.${tier}`)}`,
-              hint: format(`tierHint.${tier}`),
-              run: () => props.onNewSession(props.chapter, props.mode, artifact === ''
-                ? { tier, forceNew: true }
-                : { artifact, tier, forceNew: true }),
-            })),
-          ]
-          : []),
         ...importRows,
       ]
       const run = row => {

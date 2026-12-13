@@ -246,7 +246,12 @@ async function noteHtml(harness, input = {}) {
       header: full.headers['content-length'],
       bytes: full.bytes.length,
     })
-  ok('full renders the visible card', full.text.includes('可见条件甲') && full.text.includes('可见结论乙'))
+  // 2026-12-13: a Chinese entry prints its statement as the skeleton row and the
+  // guide card's 条件/触发/最小对象 below it. The card's `conclusion` used to be
+  // the 白话 row and is no longer printed beside a Chinese statement.
+  ok('full renders the visible card',
+    full.text.includes('可见条件甲') && !full.text.includes('可见结论乙'),
+    { condition: full.text.includes('可见条件甲'), conclusion: full.text.includes('可见结论乙') })
   ok('a typed card title keeps its printed type once',
     full.text.includes('<p class="pdfdesk-co-title">定理 1.1') && !full.text.includes('定理：定理 1.1'),
     full.text?.slice(0, 600))

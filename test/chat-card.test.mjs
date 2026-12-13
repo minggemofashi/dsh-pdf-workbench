@@ -56,6 +56,7 @@ import {
   markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookQuery,
+  notebookHasBlock,
   notebookHasExerciseLink,
   postArtifactScaffold,
   qaCardOf,
@@ -369,6 +370,64 @@ ok('a generated card missing from the notebook is explained, not loaded',
   answerCardState({ address: 's-1.1', card: CARD, notebookReady: true, notebookHasAddress: false }) === 'no-note')
 ok('an already loaded card stays loaded',
   answerCardState({ address: 's-1.1', card: CARD, loaded: true, notebookReady: true, notebookHasAddress: true }) === 'loaded')
+
+// The walk turn writes its block back before the row is ever clicked; the row
+// must read the stored copy as 已加载, not 加载卡片.
+const BLOCK_NOTEBOOK = {
+  ...NOTEBOOK,
+  cards: [{
+    id: 'card-s-1.1',
+    address: 's-1.1',
+    kind: 'guide',
+    blocks: [{
+      id: 'blk-9',
+      type: 'qa',
+      title: '问',
+      fields: { check: '边界', answer: '因为定义', stuck: '为什么', position: 'p.1' },
+      createdAt: 99,
+    }],
+  }],
+}
+ok('the stored copy of one block matches whatever its field order, id and createdAt are',
+  notebookHasBlock(BLOCK_NOTEBOOK, 's-1.1', CARD.blocks[0]) === true)
+ok('the stored-block match is address- and content-scoped',
+  notebookHasBlock(BLOCK_NOTEBOOK, 's-2.2', CARD.blocks[0]) === false
+  && notebookHasBlock(BLOCK_NOTEBOOK, 's-1.1', { type: 'qa', fields: { answer: '换一句' } }) === false
+  && notebookHasBlock(NOTEBOOK, 's-1.1', CARD.blocks[0]) === false)
+ok('a garbage stored-block lookup is false',
+  notebookHasBlock(null, 's-1.1', CARD.blocks[0]) === false
+  && notebookHasBlock(BLOCK_NOTEBOOK, '', CARD.blocks[0]) === false
+  && notebookHasBlock(BLOCK_NOTEBOOK, 's-1.1', null) === false)
+ok('a generated card already carrying its block is loaded',
+  answerCardState({ address: 's-1.1', card: CARD, notebook: BLOCK_NOTEBOOK, notebookReady: true, notebookHasAddress: true }) === 'loaded')
+const alreadyBlockedButton = answerCardButton({
+  address: 's-1.1', card: CARD, notebook: BLOCK_NOTEBOOK, notebookReady: true, notebookHasAddress: true,
+})
+ok('an already stored block greys 加载卡片 out with 已加载',
+  alreadyBlockedButton.state === 'loaded' && alreadyBlockedButton.label === '已加载'
+  && alreadyBlockedButton.disabled === true, alreadyBlockedButton)
+const DERIVATION_NOTEBOOK = {
+  ...NOTEBOOK,
+  cards: [{ id: 'card-thm-1.2', address: 'thm-1.2', kind: 'theorem', blocks: [
+    { id: 'blk-3', type: 'guide-derivation', text: '取 A={1} 把关键步骤走一遍。', createdAt: 7 },
+  ] }],
+}
+ok('the walk turn\'s stored guide-derivation block is loaded too',
+  answerCardState({
+    address: 'thm-1.2',
+    card: DERIVATION_CARD,
+    notebook: DERIVATION_NOTEBOOK,
+    notebookReady: true,
+    notebookHasAddress: true,
+  }) === 'loaded')
+ok('a different stored derivation block does not count as loaded',
+  answerCardState({
+    address: 'thm-1.2',
+    card: { address: 'thm-1.2', blocks: [{ type: 'guide-derivation', text: '另一段' }] },
+    notebook: DERIVATION_NOTEBOOK,
+    notebookReady: true,
+    notebookHasAddress: true,
+  }) === 'load')
 
 ok('the generate verb becomes generating', answerCardPhaseAfter('idle', 'generate') === 'working')
 ok('the load verb becomes loading', answerCardPhaseAfter('idle', 'load') === 'loading')
@@ -942,6 +1001,20 @@ if (renderToStaticMarkup !== null) {
   ok('a loaded card says 已加载 and is disabled',
     loadedRow.includes('data-card="loaded"') && loadedRow.includes('已加载')
     && /<button[^>]*disabled=""[^>]*>[\s\S]*已加载/u.test(loadedRow), loadedRow)
+
+  rememberAnswerCard('ssr|msg:10', CARD, 'fence')
+  const alreadyStoredRow = renderToStaticMarkup(createElement(ChatAnswerCard, {
+    conversationId: 'ssr',
+    messageKey: 'msg:10',
+    text: FENCE,
+    card: CARD,
+    notebook: BLOCK_NOTEBOOK,
+    bookId: 'book-1',
+    code: 'c01',
+  }))
+  ok('a row whose block is already stored says 已加载 and is disabled',
+    alreadyStoredRow.includes('data-card="loaded"') && alreadyStoredRow.includes('已加载')
+    && /<button[^>]*disabled=""[^>]*>[\s\S]*已加载/u.test(alreadyStoredRow), alreadyStoredRow)
 
   rememberAnswerCard('ssr|msg:4', CARD, 'fence')
   const noNoteRow = renderToStaticMarkup(createElement(ChatAnswerCard, {

@@ -120,9 +120,8 @@ function makeNotebook() {
         }),
         block('guide-derivation', { text: '推导过程\n第二行' }),
       ]),
-      card('proof-thm-thm-2.1', 'theorem', [block('guide-gap', { text: '证明缺口' })]),
+      card('proof-thm-thm-2.1', 'theorem', [block('guide-gap', { text: '已删证明卡' })], { deletedAt: PRUNED_AT }),
       card('step-thm-thm-2.1-1', 'theorem', [block('guide-gap', { text: '步骤一缺口' })]),
-      card('step-thm-thm-2.1-2', 'theorem', [block('guide-gap', { text: '步骤二缺口' })], { deletedAt: PRUNED_AT }),
       card('thm-def-2.2', 'definition', [block('qa', {
         fields: { position: '第 6 页', stuck: '卡在定义', answer: '一句话答案', check: '最小检验' },
       })]),
@@ -176,10 +175,15 @@ ok('a theorem is ordered by page, not source-array position', at('例 1.1 例子
 ok('a figure on the same page follows the theorem', at('例 1.1 例子') < at('图 1 示意图'))
 ok('the next section follows the previous section\'s items', at('图 1 示意图') < at('## §2 极限'))
 ok('a hidden section card is in full before the theorem', at('隐藏的节二') < at('定理 2.1 基本定理'))
-ok('a theorem card precedes its proof', at('定理 2.1 基本定理') < at('证明（定理 2.1 基本定理）'))
-ok('a proof card precedes its first step', at('证明（定理 2.1 基本定理）') < at('步骤 1（定理 2.1 基本定理）'))
-ok('step cards keep step order', at('步骤 1（定理 2.1 基本定理）') < at('步骤 2（定理 2.1 基本定理）'))
-ok('a definition on a later page follows the proof group', at('步骤 2（定理 2.1 基本定理）') < at('定义 2.2'))
+ok('a theorem card precedes the cards written on its proof',
+  at('定理 2.1 基本定理') < at('证明（定理 2.1 基本定理）'))
+// 2026-12-13: 笔记里不给证明. A step address renders nothing and is given no
+// invisible anchor; the proof address keeps only the cards the reader wrote on
+// it, because that content is the reader's, not the book's proof.
+ok('a step card renders nothing at all', !full.includes('步骤一缺口'), full)
+ok('a step address is given no callout and no anchor',
+  !full.includes('步骤 1（定理 2.1 基本定理）'), full)
+ok('a definition on a later page follows the proof group', at('证明（定理 2.1 基本定理）') < at('定义 2.2'))
 ok('a table on the definition\'s page follows it', at('定义 2.2') < at('表 1 数据'))
 ok('an exercise on a later page follows the table', at('表 1 数据') < at('习题 3.1 习题一'))
 ok('an unattached proof follows by page', at('习题 3.1 习题一') < at('证明 · 第 9 页'))
@@ -197,11 +201,11 @@ ok('a section card is rendered before the theorem', sectionOne.indexOf('节一�
 /* ------------------------------------------------------------ full/polished -- */
 
 ok('full keeps a hidden card', full.includes('隐藏的节二'))
-ok('full keeps a deleted card', full.includes('步骤二缺口'))
+ok('full keeps a deleted card', full.includes('已删证明卡'))
 ok('full marks hidden and deleted cards', full.split('已剪枝').length - 1 === 2, full.split('已剪枝').length - 1)
 ok('full does not mark a kept card', !full.includes('定理 2.1 基本定理 · 第 5 页 · 已剪枝'))
 ok('polished drops a hidden card', !polished.includes('隐藏的节二'))
-ok('polished drops a deleted card', !polished.includes('步骤二缺口'))
+ok('polished drops a deleted card', !polished.includes('已删证明卡'))
 ok('polished carries no pruning mark', !polished.includes('已剪枝'))
 ok('polished keeps the visible cards', polished.includes('定理 2.1 基本定理'))
 ok('polished keeps the section of a pruned direct card', polished.includes('## §2 极限'))
@@ -226,16 +230,22 @@ ok('a figure card uses the guide callout', full.includes('> [!说明] 图 1 示�
 ok('a table card uses the guide callout', full.includes('> [!说明] 表 1 数据 · 第 6 页'))
 
 const theoremCard = full.slice(at('> [!定理] 定理 2.1 基本定理'), at('> [!推导]-'))
-ok('the skeleton row prints the statement first and the 白话 row second',
-  theoremCard.indexOf('若 A 则 B。') < theoremCard.indexOf('> 白话：结论一'))
-ok('the two skeleton rows are one hard break apart',
-  theoremCard.includes('若 A 则 B。\\\n> 白话：结论一'))
-ok('the guide card\'s conclusion is printed once, as the 白话 row',
-  !theoremCard.includes('**结论**') && theoremCard.split('结论一').length - 1 === 1)
+// 2026-12-13: 定理直接给原文就行了 — the skeleton is **one** line, the statement as
+// the book wrote it. A Chinese statement prints no 白话 row, and the guide
+// card's `conclusion` is then not printed at all (it was that row).
+ok('the skeleton row is one line: the statement as the book wrote it',
+  theoremCard.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 若 A 则 B。\n'), theoremCard)
+ok('a Chinese statement prints no 白话 row', !theoremCard.includes('白话'), theoremCard)
+ok('the guide card\'s conclusion is not printed beside a Chinese statement',
+  !theoremCard.includes('结论一') && !theoremCard.includes('**结论**'), theoremCard)
 ok('a guide card renders the condition first', theoremCard.indexOf('**条件**') < theoremCard.indexOf('**触发**'))
 ok('a guide card renders the trigger before the minimal object', theoremCard.indexOf('**触发**') < theoremCard.indexOf('**最小对象**'))
-ok('a guide card keeps all four field values',
-  ['条件一', '结论一', '触发一', '最小对象一'].every(value => theoremCard.includes(value)))
+ok('a guide card keeps its three labelled field values',
+  ['条件一', '触发一', '最小对象一'].every(value => theoremCard.includes(value)))
+ok('the skeleton row and its fields are one blank quoted line apart',
+  theoremCard.includes('若 A 则 B。\n>\n> **条件**：条件一'), theoremCard)
+ok('each labelled field is its own paragraph',
+  theoremCard.includes('**条件**：条件一\n>\n> **触发**：触发一'), theoremCard)
 ok('a derivation keeps its own line break', full.includes('> 推导过程\n> 第二行'))
 
 const qaCard = full.slice(at('> [!说明] 定义 2.2'), at('> [!说明] 表 1 数据'))
@@ -382,7 +392,9 @@ ok('a prop guide card prints 命题', typed.includes('> [!命题] 命题 1.3 · 
 ok('an ax guide card prints 公理', typed.includes('> [!公理] 公理 1.4 · 第 6 页'))
 ok('a thm guide card still prints 定理', typed.includes('> [!定理] 定理 1.5 · 第 6 页'))
 ok('a proof guide card falls back to 定理', typed.includes('> [!定理] 证明（定理 1.5） · 第 6 页'))
-ok('a step guide card falls back to 定理', typed.includes('> [!定理] 步骤 1（定理 1.5） · 第 6 页'))
+// A step is a fragment of the book's proof: 笔记里不给证明, so its card renders
+// nowhere, not even as a 定理 card.
+ok('a step guide card renders nothing', !typed.includes('步骤 1（定理 1.5）'), typed)
 
 const unknownTyped = projectNoteMarkdown({
   cards: [card('thm-exr-9.9', 'exercise', typedGuide({ condition: '未知习题条件' }), {
@@ -453,10 +465,11 @@ ok('a guide-card rides inside the skeleton row instead of its own card',
   (structure.match(/> \[!定理\]/gu) ?? []).length === 1)
 
 const skeletonBlock = structure.slice(inStructure('> [!定理]'), inStructure('> [!推导]-'))
-ok('the skeleton carries the excerpt first, then the 白话 row, then the card fields',
-  skeletonBlock.indexOf('若 $a>0$') < skeletonBlock.indexOf('白话：结论一')
-  && skeletonBlock.indexOf('白话：结论一') < skeletonBlock.indexOf('**条件**')
-  && !skeletonBlock.includes('**结论**'), skeletonBlock)
+ok('the skeleton carries the statement first, then the card fields, with no 白话 row',
+  skeletonBlock.indexOf('若 $a>0$') < skeletonBlock.indexOf('**条件**')
+  && !skeletonBlock.includes('白话') && !skeletonBlock.includes('**结论**'), skeletonBlock)
+ok('the skeleton row and its fields are one blank quoted line apart',
+  skeletonBlock.includes('若 $a>0$ 则 $a+1>0$。\n>\n> **条件**：条件一'), skeletonBlock)
 
 // The long statements' entries have no card above, so they are only anchors
 // there; one card at each is enough to see how the excerpt is cut.
@@ -487,8 +500,12 @@ ok('the proof walkthrough is the only folded block',
 const anchorLine = structure.split('\n')
 ok('a content-less address keeps only an invisible anchor',
   structure.includes('> [!锚] 定理 1.2 长句 · 第 1 页')
-  && structure.includes('> [!锚] 证明（定理 1.1 短句） · 第 1 页')
   && anchorLine[anchorLine.findIndex(line => line.startsWith('> [!锚] 定理 1.2')) + 1] === '', structure)
+// Only cards make a proof render: this one carries none, so 证明（定理 1.1 短句）
+// appears nowhere — not as a card and not as an anchor that would open an empty
+// spot.
+ok('a proof nobody wrote a card on renders nothing and is not anchored',
+  !structure.includes('证明（定理 1.1 短句）'), structure)
 same('the entries of the projection are the ones the index lists', structureDocument.toc, [
   { level: 1, label: '§1 结构', anchor: '1-结构' },
   { level: 2, label: '定理 1.1 短句', anchor: 'addr-thm-thm-1.1' },
@@ -847,11 +864,12 @@ same('a fully pruned polished notebook has no TOC',
     misplaced.toc.every(entry => entry.level === 1), misplaced.toc)
 }
 
-/* ------------------------------------------------------ the 白话 row -- */
+/* --------------------------------------------------- the skeleton row -- */
 {
-  // The skeleton's second row is the guide card's own `conclusion`. Without one
-  // it is not rendered at all — no other field is used to fake it — and a long
-  // one is cut at 120 characters.
+  // 2026-12-13: 定理直接给原文就行了. The skeleton is one line — the statement as
+  // the book wrote it — and a Chinese book prints no 白话 row, so the guide
+  // card's `conclusion` is not printed beside it (it *was* that row). It is used
+  // only when the statement is English, where it replaces the original text.
   const PLAIN_SOURCE = {
     sections: [{ id: 's-1', number: '1', title: '白话', page: 1, order: 0 }],
     theorems: [
@@ -870,14 +888,15 @@ same('a fully pruned polished notebook has no TOC',
       card('thm-thm-1.3', 'theorem', [block('guide-card', { fields: { conclusion: '丙'.repeat(150) } })]),
     ],
   }, PLAIN_SOURCE, 'full')
-  ok('a guide card with a conclusion renders the 白话 row',
-    plainDocument.markdown.includes('> 白话：大白话结论'), plainDocument.markdown)
-  ok('a guide card without a conclusion renders no 白话 row',
-    plainDocument.markdown.split('白话：').length - 1 === 2, plainDocument.markdown)
-  const plainRow = (plainDocument.markdown.split('\n').find(line => line.startsWith('> 白话：丙')) ?? '')
-  ok('the 白话 row is cut at 120 characters with an ellipsis',
-    [...plainRow.slice('> 白话：'.length)].length === 120 && plainRow.endsWith('…'),
-    { length: [...plainRow.slice('> 白话：'.length)].length })
+  ok('a Chinese entry prints the statement and no 白话 row at all',
+    plainDocument.markdown.includes('> [!定理] 定理 1.1 有结论 · 第 1 页\n> 若 A 则 B。'), plainDocument.markdown)
+  ok('the projection never writes a 白话 label',
+    !plainDocument.markdown.includes('白话：'), plainDocument.markdown)
+  ok('a Chinese entry does not print the guide card\'s conclusion',
+    !plainDocument.markdown.includes('大白话结论') && !plainDocument.markdown.includes('丙丙'),
+    plainDocument.markdown)
+  ok('a conclusion is not printed as a labelled field either',
+    !plainDocument.markdown.includes('**结论**'), plainDocument.markdown)
 
   // The statement row is the book's own words: only a lead-in label goes, never a
   // symbol or a condition.
@@ -933,6 +952,25 @@ same('a fully pruned polished notebook has no TOC',
     { en: noteDocumentLang(EN_SOURCE), zh: noteDocumentLang(SOURCE) })
   ok('an English chapter prints its card label in English',
     enDocument.markdown.includes('> [!定理] Theorem 1.1 Group axioms · 第 1 页'), enDocument.markdown)
+  // 英文的给中文：an English statement is replaced by the guide card's own Chinese
+  // conclusion, because the reader can click back to the original. A card with no
+  // conclusion keeps the statement — nothing is invented.
+  ok('an English statement without a conclusion keeps its original text',
+    enDocument.markdown.includes('> A group is a set with an associative operation.'), enDocument.markdown)
+  const enConcluded = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-1.1', 'theorem', [
+      block('guide-card', { fields: { condition: 'closure', conclusion: '群是带结合运算的集合。' } }),
+    ])],
+  }, EN_SOURCE)
+  ok('an English statement with a conclusion prints the Chinese conclusion as its row',
+    enConcluded.markdown.includes('> [!定理] Theorem 1.1 Group axioms · 第 1 页\n> 群是带结合运算的集合。'),
+    enConcluded.markdown)
+  ok('that entry does not print the English statement again',
+    !enConcluded.markdown.includes('A group is a set'), enConcluded.markdown)
+  ok('the conclusion appears once, as the row, never as a field',
+    enConcluded.markdown.split('群是带结合运算的集合。').length - 1 === 1
+    && !enConcluded.markdown.includes('**结论**'), enConcluded.markdown)
   same('its TOC label follows the document language', enDocument.toc, [
     { level: 1, label: '§1 Groups', anchor: '1-groups' },
     { level: 2, label: 'Theorem 1.1 Group axioms', anchor: 'addr-thm-thm-1.1' },

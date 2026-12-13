@@ -26,7 +26,7 @@
  * @module dsh-pdf-workbench/client/features/sessions/record
  */
 
-import { ALL_MODES, SESSION_TIERS, TIER_TITLE } from '../../shared/session-modes.js'
+import { ALL_MODES, KNOWN_TIERS, TIER_TITLE } from '../../shared/session-modes.js'
 import { parseSessionTitle } from './state.js'
 
     /**
@@ -63,14 +63,14 @@ import { parseSessionTitle } from './state.js'
      * @param {string} title - the session's title.
      * @param {string} sessionId - the session.
      * @param {(id: string) => string} tierOf - reads the stored tier.
-     * @returns {string} one of `SESSION_TIERS`, or ''.
+     * @returns {string} one of `KNOWN_TIERS` (old data keeps its tier), or ''.
      */
     function recordTier(mode, title, sessionId, tierOf) {
       if (mode !== 'qa') return ''
       let stored = ''
       try {
         const value = tierOf(sessionId)
-        if (typeof value === 'string' && SESSION_TIERS.includes(value)) stored = value
+        if (typeof value === 'string' && KNOWN_TIERS.includes(value)) stored = value
       } catch {
         // An unreadable tier is the same as no stored tier.
       }
@@ -79,7 +79,7 @@ import { parseSessionTitle } from './state.js'
       // could hit a product name that happens to contain it.
       let best = ''
       let at = -1
-      for (const tier of SESSION_TIERS) {
+      for (const tier of KNOWN_TIERS) {
         const word = `·${TIER_TITLE[tier]}`
         const index = typeof title === 'string' ? title.indexOf(word) : -1
         if (index !== -1 && (at === -1 || index < at)) {

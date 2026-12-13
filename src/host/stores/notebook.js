@@ -555,6 +555,40 @@ export function blockSignature(block) {
 }
 
 /**
+ * Whether one card already carries a block with the same content signature.
+ *
+ * The comparison is {@link blockSignature}'s value-level signature, so the
+ * Host-owned `id`, `title`, `createdAt` and `source` never make a difference:
+ * two turns that wrote the same note are one note even when they wrote it at
+ * different times. Both sides are read through `sanitizeBlockBody` first, so
+ * the named fields come out in storage order (an incoming `{ answer, position }`
+ * equals a stored `{ position, answer }`) and a value the store would drop — an
+ * unknown field key, a `link` on a non-exercise block — cannot make an
+ * otherwise identical block look new.
+ *
+ * `add-block` uses this to make 「加载卡片」 / the walk turn's write-back
+ * idempotent: the block the card already has is not appended a second time.
+ * @param {unknown} card - the card.
+ * @param {unknown} block - a stored or incoming block.
+ * @returns {boolean} true when the card already has an equivalent block.
+ */
+export function cardHasBlock(card, block) {
+  if (!isRecord(card) || !isRecord(block)) return false
+  const incoming = sanitizeBlockBody(block)
+  if (incoming === null) return false
+  const signature = blockSignature(incoming)
+  if (signature === '') return false
+  const storedBlocks = /** @type {{ blocks?: unknown }} */ (card)
+  const blocks = Array.isArray(storedBlocks.blocks) ? storedBlocks.blocks : []
+  for (const stored of blocks) {
+    const body = sanitizeBlockBody(stored)
+    if (body === null) continue
+    if (blockSignature(body) === signature) return true
+  }
+  return false
+}
+
+/**
  * The group of one block type: the 导读 three first, then 答疑, then 习题.
  * @param {unknown} block - a stored block.
  * @returns {number} the rank; an unknown type sorts after every known one.

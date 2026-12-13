@@ -393,6 +393,52 @@ try {
     same('POST organize stores the tidied notebook',
       JSON.parse(await readFile(notebookFile, 'utf8')).cards[0].blocks.map(block => block.type),
       ['guide-card', 'qa'])
+
+    // ---------------------------------------------- add-block idempotency --
+    // 「加载卡片」 posts a block the walk turn already wrote back. The second
+    // call answers `duplicate: true` with the notebook it read and writes
+    // nothing; every other success keeps exactly `{ ok, notebook }`.
+    await seedNotebook([{
+      id: 'card-thm-thm-1.1',
+      address: 'thm-thm-1.1',
+      kind: 'theorem',
+      blocks: [{ id: 'blk-1', type: 'guide-card', text: '一句话' }],
+      hidden: false,
+      deletedAt: null,
+      review: blankReview,
+    }])
+    const derivationBlock = { type: 'guide-derivation', text: '取 A={1} 把关键步骤走一遍。' }
+    const addedOnce = await call('POST', '/pdfdesk/notebook', {
+      action: 'add-block', book: 'book1', code: 'c01', address: 'thm-thm-1.1', block: derivationBlock,
+    })
+    ok('POST add-block appends a new block with the unchanged { ok, notebook } shape',
+      addedOnce.status === 200 && addedOnce.json?.ok === true
+      && JSON.stringify(Object.keys(addedOnce.json ?? {})) === '["ok","notebook"]'
+      && addedOnce.json?.notebook?.cards?.[0]?.blocks?.length === 2, addedOnce.json)
+    const afterFirstAdd = await readFile(notebookFile, 'utf8')
+    const addedAgain = await call('POST', '/pdfdesk/notebook', {
+      action: 'add-block',
+      book: 'book1',
+      code: 'c01',
+      address: 'thm-thm-1.1',
+      block: { ...derivationBlock, title: '推导', createdAt: 123 },
+    })
+    ok('the same add-block again answers { ok, notebook, duplicate }',
+      addedAgain.status === 200 && addedAgain.json?.ok === true
+      && addedAgain.json?.duplicate === true
+      && JSON.stringify(Object.keys(addedAgain.json ?? {})) === '["ok","notebook","duplicate"]', addedAgain.json)
+    same('a duplicate add-block appends no second block',
+      addedAgain.json?.notebook?.cards?.[0]?.blocks?.length, 2)
+    ok('a duplicate add-block does not rewrite the notebook file',
+      (await readFile(notebookFile, 'utf8')) === afterFirstAdd)
+    const addedOther = await call('POST', '/pdfdesk/notebook', {
+      action: 'add-block', book: 'book1', code: 'c01', address: 'thm-thm-1.1',
+      block: { type: 'guide-derivation', text: '另一段推导' },
+    })
+    ok('a different block still appends normally and carries no duplicate flag',
+      addedOther.status === 200 && addedOther.json?.duplicate === undefined
+      && addedOther.json?.notebook?.cards?.[0]?.blocks?.length === 3, addedOther.json)
+
     const invalidAction = await call('POST', '/pdfdesk/notebook', { action: 'reset-all', book: 'book1', code: 'c01' })
     ok('an action outside the whitelist is still a 400 invalid-action',
       invalidAction.status === 400 && invalidAction.json?.error?.code === 'invalid-action', invalidAction.json)

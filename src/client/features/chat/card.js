@@ -372,6 +372,69 @@ import { request, requestRaw } from '../../shared/api.js'
     }
 
     /**
+     * A string exactly as stored, or '' for anything else.
+     *
+     * Deliberately not {@link textOf}: the Host's block signature compares the
+     * raw stored values, so trimming one side here would make two identical
+     * blocks look different.
+     * @param {unknown} value - candidate.
+     * @returns {string} the string.
+     */
+    function rawTextOf(value) {
+      return typeof value === 'string' ? value : ''
+    }
+
+    /**
+     * The content signature 「加载卡片」 compares with.
+     *
+     * Mirrors the Host's `blockSignature`: `type` + `text` + `link` + the named
+     * fields, ignoring the Host-owned `id`, `title`, `createdAt` and `source`.
+     * The field keys are sorted, because the browser keeps the fence's key
+     * order while the stored block is in schema order and the two must still be
+     * one block.
+     * @param {unknown} block - a stored or incoming block.
+     * @returns {string} the signature ('' for garbage).
+     */
+    function answerBlockSignature(block) {
+      if (!isRecord(block)) return ''
+      const record = /** @type {{ type?: unknown, text?: unknown, link?: unknown, fields?: unknown }} */ (block)
+      const fields = isRecord(record.fields)
+        ? /** @type {Record<string, unknown>} */ (record.fields)
+        : {}
+      return JSON.stringify({
+        type: rawTextOf(record.type),
+        text: rawTextOf(record.text),
+        link: rawTextOf(record.link),
+        fields: Object.keys(fields).sort().map(key => [key, rawTextOf(fields[key])]),
+      })
+    }
+
+    /**
+     * Whether the notebook already stores this block at one address.
+     *
+     * The same one-address/one-block test as {@link notebookHasExerciseLink},
+     * but over the whole content signature: an answer whose block is already on
+     * the card (the walk turn wrote it back) greys 「加载卡片」 out instead of
+     * posting it a second time. A field the Host would drop can only delay the
+     * grey out; the Host's own `cardHasBlock` still refuses the second write.
+     * @param {unknown} notebook - the chapter's notebook.
+     * @param {unknown} address - the answered P4 address.
+     * @param {unknown} block - the block the row would write.
+     * @returns {boolean} true when an equivalent block is already stored.
+     */
+    function notebookHasBlock(notebook, address, block) {
+      const target = textOf(address)
+      const wanted = answerBlockSignature(block)
+      if (target === '' || wanted === '') return false
+      for (const card of cardsOf(notebook)) {
+        if (!isRecord(card) || textOf(card.address) !== target) continue
+        const blocks = Array.isArray(card.blocks) ? card.blocks : []
+        return blocks.some(item => isRecord(item) && answerBlockSignature(item) === wanted)
+      }
+      return false
+    }
+
+    /**
      * The button state one message shows.
      *
      * Hidden unless the chapter has notes **and** the message carries a usable
@@ -513,8 +576,10 @@ import { request, requestRaw } from '../../shared/api.js'
      *   - generated, notebook still probing → disabled 加载卡片;
      *   - generated, address absent from the notebook → disabled 加载卡片 with
      *     the reason in its title;
+     *   - generated, the address already carries the same block → 已加载 (the
+     *     walk turn's write-back, or a click that already landed);
      *   - generated, address present → 加载卡片, then 已加载.
-     * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
+     * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebook?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
      * @returns {'hidden' | 'generate' | 'generating' | 'load' | 'loading' | 'loaded' | 'no-note' | 'pending' | 'error'} the state.
      */
     function answerCardState(input) {
@@ -528,6 +593,8 @@ import { request, requestRaw } from '../../shared/api.js'
       if (record.loaded === true && card !== null) return 'loaded'
       if (card === null) return 'generate'
       if (record.notebookReady !== true) return 'pending'
+      const write = cardWriteBlockOf(card)
+      if (write !== null && notebookHasBlock(record.notebook, record.address, write.block)) return 'loaded'
       return record.notebookHasAddress === true ? 'load' : 'no-note'
     }
 
@@ -537,7 +604,7 @@ import { request, requestRaw } from '../../shared/api.js'
      * No locale key is added for this row: the labels are the task's short
      * literal copy. A state that must explain itself does so in `title`
      * (including the Host's error), never in a dialog.
-     * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
+     * @param {{ address?: unknown, card?: unknown, phase?: unknown, loaded?: unknown, notebook?: unknown, notebookReady?: unknown, notebookHasAddress?: unknown, error?: unknown }} input - one message's state.
      * @returns {{ state: string, label: string, disabled: boolean, title: string } | null} the button, or null when hidden.
      */
     function answerCardButton(input) {
@@ -969,6 +1036,7 @@ export {
   markAnswerCardLoaded,
   nextAbsorbDelay,
   notebookQuery,
+  notebookHasBlock,
   notebookHasExerciseLink,
   postArtifactScaffold,
   readAnswerCardMemory,

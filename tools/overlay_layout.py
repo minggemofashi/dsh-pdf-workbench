@@ -122,12 +122,19 @@ def baseline_of(block, page_height, font_pt):
     return float(first) * page_height
 
 
-def leading_of(block, body_pt, page_height):
-    """Line spacing in points: the printed leading, kept readable."""
+def leading_of(block, body_pt, page_height, floor_ratio=1.15):
+    """Line spacing in points: the printed leading, kept readable.
+
+    `floor_ratio` is the smallest pitch the caller accepts; the Typst engine
+    passes 1.32 so a translated paragraph keeps book-like air instead of being
+    squeezed to the pitch of the printed English line it replaces (reported as
+    "字太密", 2026-12-13). The LaTeX engine keeps the old 1.15 default.
+    """
+    pitch = max(1.15, float(floor_ratio))
     leading = float(block.get("leading") or 0.0)
     if leading <= 0.0:
-        return body_pt * 1.25
-    return max(body_pt * 1.15, min(body_pt * 1.6, leading * page_height))
+        return body_pt * max(pitch, 1.25)
+    return max(body_pt * pitch, min(body_pt * 1.6, leading * page_height))
 
 
 def alignment_of(block):
@@ -292,7 +299,6 @@ def measure_page(pdf_path, placed):
 def plan_adjustments(placed, measured, font_pt, min_pt):
     """Second-pass correction per block: vertical origin, then font size."""
     adjustments = {}
-    limit = floor_pt(font_pt, min_pt)
     for entry, row in zip(placed, measured):
         if row is None:
             continue
@@ -301,6 +307,10 @@ def plan_adjustments(placed, measured, font_pt, min_pt):
         if abs(delta) > 0.05:
             adjustment["y"] = max(0.0, entry["y"] - delta)
         height = row["bounds"].height if row["bounds"] is not None else 0.0
+        # A placed entry may pin its own size floor: a heading never shrinks
+        # below the body size it is set above, while a body block bottoms out at
+        # the chapter's readable size.
+        limit = float(entry.get("floor") or 0.0) or floor_pt(font_pt, min_pt)
         if height > entry["room"] + 0.5 and entry["body"] > limit + 0.01:
             scale = max(limit / font_pt, entry["room"] / height)
             if scale < 0.999:

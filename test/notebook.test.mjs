@@ -21,6 +21,7 @@ import {
   addBlock,
   advanceReview,
   blockSignature,
+  cardHasBlock,
   cardOf,
   clearGuide,
   clearNotebook,
@@ -432,6 +433,47 @@ ok('blockSignature separates type, text and fields', new Set([
   blockSignature({ type: 'qa', text: 'x', fields: { answer: '1' } }),
 ]).size === 4)
 same('blockSignature of garbage is empty', blockSignature(null), '')
+
+/* -------------------------------------------------------- cardHasBlock -- */
+// 「加载卡片」 posts a block the walk turn already wrote back; the store answers
+// "the card already carries this content" by signature, not by id.
+const dedupeCard = {
+  id: 'card-thm-1.2',
+  address: 'thm-1.2',
+  kind: 'theorem',
+  blocks: [
+    {
+      id: 'blk-7',
+      type: 'guide-derivation',
+      title: '推导',
+      text: '取 A={1} 把关键步骤走一遍。',
+      createdAt: 5,
+      source: { sessionId: 'session-1' },
+    },
+    { id: 'blk-8', type: 'qa', title: '问', fields: { position: 'p.1', answer: '由定义' }, createdAt: 6 },
+  ],
+}
+ok('cardHasBlock matches the same content whatever the id/title/createdAt/source are',
+  cardHasBlock(dedupeCard, { type: 'guide-derivation', text: '取 A={1} 把关键步骤走一遍。' }) === true)
+ok('cardHasBlock reads the named fields in storage order',
+  cardHasBlock(dedupeCard, { type: 'qa', fields: { answer: '由定义', position: 'p.1' } }) === true)
+ok('cardHasBlock separates a different text, type or field value',
+  cardHasBlock(dedupeCard, { type: 'guide-derivation', text: '另一段推导' }) === false
+  && cardHasBlock(dedupeCard, { type: 'guide-card', text: '取 A={1} 把关键步骤走一遍。' }) === false
+  && cardHasBlock(dedupeCard, { type: 'qa', fields: { position: 'p.1', answer: '换一句' } }) === false)
+ok('cardHasBlock drops the empty and unknown fields the store would drop',
+  cardHasBlock(dedupeCard, { type: 'qa', fields: { answer: '由定义', position: 'p.1', bogus: 'x' } }) === true
+  && cardHasBlock(dedupeCard, { type: 'qa', fields: { answer: '由定义', position: 'p.1', check: '  ' } }) === true)
+ok('cardHasBlock compares an exercise block by its link too',
+  cardHasBlock({ blocks: [{ id: 'blk-1', type: 'exercise', text: '解', link: 'ex-1' }] },
+    { type: 'exercise', text: '解', link: 'ex-1' }) === true
+  && cardHasBlock({ blocks: [{ id: 'blk-1', type: 'exercise', text: '解', link: 'ex-1' }] },
+    { type: 'exercise', text: '解', link: 'ex-2' }) === false)
+ok('cardHasBlock of garbage is false',
+  cardHasBlock(null, { type: 'qa', text: 'x' }) === false
+  && cardHasBlock(dedupeCard, null) === false
+  && cardHasBlock(dedupeCard, { type: 'not-a-type', text: 'x' }) === false
+  && cardHasBlock(dedupeCard, { type: 'qa', fields: { answer: '由定义' } }) === false)
 
 /* ----------------------------------------------------- the exercise link -- */
 // N2b: an exercise block may name the artifact it opens. It is a bare stem —

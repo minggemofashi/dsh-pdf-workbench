@@ -10,18 +10,18 @@
 
 import { useEffect, useState } from '../../shared/react.js'
 import { clientContext } from '../../shared/plugin-context.js'
-import { SESSION_TIERS } from '../../shared/session-modes.js'
+import { KNOWN_TIERS } from '../../shared/session-modes.js'
 import { SESSION_TIER_PREFIX } from '../../shared/storage-keys.js'
 
     /**
      * The answer tier chosen for one session, or '' when it never had one.
      * @param {string} sessionId - the session.
-     * @returns {string} one of `SESSION_TIERS`, or ''.
+     * @returns {string} one of `KNOWN_TIERS` (an old record still has one), or ''.
      */
     function readSessionTier(sessionId) {
       try {
         const value = window.localStorage.getItem(`${SESSION_TIER_PREFIX}${sessionId}`) ?? ''
-        return SESSION_TIERS.includes(value) ? value : ''
+        return KNOWN_TIERS.includes(value) ? value : ''
       } catch {
         return ''
       }

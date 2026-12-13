@@ -454,6 +454,9 @@ function installRules(md) {
   installBoxes(md)
   md.core.ruler.push('pdfdesk_callouts', calloutCoreRule)
   md.core.ruler.push('pdfdesk_exercise', exerciseCoreRule)
+  // After the callout/exercise passes: they may rewrite a paragraph's children,
+  // and the rating has to be read from the run the paragraph really renders.
+  md.core.ruler.push('pdfdesk_box_stars', boxStarsCoreRule)
   md.renderer.rules.blockquote_open = renderBlockquoteOpen
   md.renderer.rules.blockquote_close = renderBlockquoteClose
   md.renderer.rules.heading_open = renderHeadingOpen
@@ -1093,6 +1096,25 @@ const BOX_FENCE_TAIL = /:::[ \t]*$/u
 const BOX_CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/u
 
 /**
+ * The difficulty stars a `::: stmt` body may open with: one to three `★`, and
+ * `☆` filling the same three slots (`★☆☆`, `★★☆`, `★★★`).
+ *
+ * The run is a rating, not body text, but only when a space or the line end
+ * follows it: a `★` inside a sentence (`若 ★ 表示…`) is content and stays. The
+ * ideographic space counts as a space, because the products are Chinese.
+ */
+const BOX_STARS = /^([★☆]{1,3})(?=[ \t\n\u3000]|$)/u
+
+/** A well-formed run fills from the left and never spans a fourth slot. */
+const BOX_STARS_SHAPE = /^★{1,3}☆{0,2}$/u
+
+/**
+ * The word one rating stands for, by its number of filled stars. The reader
+ * asked (2026-12-13) for 题干 + 难度星标 only: no 考点, no 预计时长.
+ */
+const BOX_STAR_TITLES = Object.freeze(['', '易', '中', '难'])
+
+/**
  * Resolve one fence type to the card style the handout aliases already use.
  *
  * `stmt` / `prf` / `note` / `aside` are the PDF's own box names (`04` §4, §8):
@@ -1305,6 +1327,74 @@ function boxCoreRule(state) {
 }
 
 /**
+ * The difficulty rating one `::: stmt` body opens with, or null.
+ *
+ * Only the box's own **first** block counts, and only when that block is a
+ * paragraph: a body that opens with a heading, a list, a table, a display
+ * formula or a nested box keeps whatever it says. The run must also be followed
+ * by a space or the end of the line, so `若 ★ 表示…` is never a rating.
+ * @param {string} text - the first text token's own content.
+ * @returns {{ stars: string, rest: string } | null} the rating and what is left of that text.
+ */
+function boxStarsOf(text) {
+  const lead = BOX_STARS.exec(text)
+  if (lead === null || !BOX_STARS_SHAPE.test(lead[1])) return null
+  const rest = text.slice(lead[1].length).replace(/^[ \t\u3000]+/u, '')
+  return { stars: lead[1], rest }
+}
+
+/**
+ * Move every box's difficulty stars out of its body and onto its label row.
+ *
+ * The rating is content, not an address: it rides on the box's own open token
+ * (`meta.stars`) and never takes part in `assignBoxAddresses`, the action
+ * buttons or the TOC. Only a paragraph that opens the box body is inspected, so
+ * a star run deeper in the box — or in any `prf` / `note` / `aside` body — stays
+ * exactly as written. When the rating was the whole paragraph, that paragraph is
+ * dropped with it: the label row already shows the badge, and an empty `<p>`
+ * would only push the body down.
+ * @param {object} state - markdown-it core state.
+ * @returns {void}
+ */
+function boxStarsCoreRule(state) {
+  const tokens = state.tokens
+  const drops = new Set()
+  for (let index = 0; index + 3 < tokens.length; index += 1) {
+    const open = tokens[index]
+    if (open.type !== 'pdfdesk_box_open' || open.meta?.box?.slug !== 'stmt') continue
+    if (tokens[index + 1].type !== 'paragraph_open' || tokens[index + 2].type !== 'inline') continue
+    if (tokens[index + 3].type !== 'paragraph_close') continue
+    const inline = tokens[index + 2]
+    const children = Array.isArray(inline.children) ? inline.children : []
+    const first = children[0]
+    if (first === undefined || first.type !== 'text') continue
+    const rating = boxStarsOf(String(first.content ?? ''))
+    if (rating === null) continue
+    open.meta = { ...(open.meta ?? {}), stars: rating.stars }
+    first.content = rating.rest
+    if (rating.rest !== '') continue
+    children.shift()
+    if (children.length > 0) continue
+    drops.add(index + 1)
+    drops.add(index + 2)
+    drops.add(index + 3)
+  }
+  if (drops.size === 0) return
+  state.tokens = tokens.filter((token, index) => !drops.has(index))
+}
+
+/**
+ * The badge one rating renders as: the run exactly as written, and the word its
+ * filled stars stand for in the tooltip.
+ * @param {string} stars - the rating (`★★☆`).
+ * @returns {string} the badge HTML.
+ */
+function boxStarsBadge(stars) {
+  const filled = (stars.match(/★/gu) ?? []).length
+  return `<span class="pdfdesk-stars" title="难度：${BOX_STAR_TITLES[filled] ?? ''}">${escapeHtml(stars)}</span>`
+}
+
+/**
  * The 14px stroke icon of a box action button: inline SVG, so the document
  * stays self-contained, and `currentColor` keeps both themes working.
  */
@@ -1510,7 +1600,9 @@ function linkCardAttributes(anchor) {
  * A top-level `stmt` box that {@link assignBoxAddresses} gave the address of
  * its exercise section renders the action button right after the label; every
  * other box, and every box on a page without addresses (the print page), stays
- * exactly as it was.
+ * exactly as it was. A `stmt` box whose body opened with a rating also carries
+ * the difficulty badge as the label row's last item — the stars are content and
+ * render even where no button does.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -1522,10 +1614,11 @@ function renderBoxOpen(tokens, index, options, env) {
   const box = token.meta?.box
   if (box === undefined) return ''
   const address = typeof token.meta?.address === 'string' ? token.meta.address : ''
+  const stars = typeof token.meta?.stars === 'string' ? token.meta.stars : ''
   const stem = typeof env?.pdfdesk?.pageStem === 'string' ? env.pdfdesk.pageStem : ''
   const button = box.slug === 'stmt' && address !== '' ? boxActionButton(address, stem) : ''
   return `<div class="pdfdesk-box pdfdesk-box-${escapeAttr(box.slug)}">`
-    + `<span class="pdfdesk-box-label">${escapeHtml(box.label)}</span>`
+    + `<span class="pdfdesk-box-label">${escapeHtml(box.label)}${stars === '' ? '' : boxStarsBadge(stars)}</span>`
     + button
     + '<div class="pdfdesk-box-body">\n'
 }
@@ -2911,11 +3004,11 @@ const DOCUMENT_CSS = `:root {
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--note-bg); }
 body { color: var(--note-text);
-  font: 16px/1.78 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
-/* Fluid reading column: fill the pane up to 760px, never wrap the text in
-   desktop-sized padding. At 760px the 32px sides leave a ~696px text column
+  font: 15px/1.75 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+/* Fluid reading column: fill the pane up to 720px, never wrap the text in
+   desktop-sized padding. At 720px the 32px sides leave a ~656px text column
    (roughly 60–75 characters); narrow panes give the text back its gutters. */
-.pdfdesk-doc { width: 100%; max-width: 760px; margin: 0 auto; padding: 40px 32px 80px;
+.pdfdesk-doc { width: 100%; max-width: 720px; margin: 0 auto; padding: 40px 32px 80px;
   color: var(--note-text); font: inherit; }
 @media (max-width: 720px) {
   .pdfdesk-doc { padding: 24px 20px 56px; }
@@ -2924,7 +3017,7 @@ body { color: var(--note-text);
   .pdfdesk-doc { padding: 20px 16px 48px; }
 }
 .pdfdesk-doc h1, .pdfdesk-doc h2, .pdfdesk-doc h3, .pdfdesk-doc h4, .pdfdesk-doc h5, .pdfdesk-doc h6 {
-  line-height: 1.3; margin: 1.6em 0 .6em; color: var(--note-heading); break-after: avoid; page-break-after: avoid; }
+  line-height: 1.3; margin: 28px 0 10px; color: var(--note-heading); break-after: avoid; page-break-after: avoid; }
 .pdfdesk-doc h1 { font-size: 1.7em; letter-spacing: -.01em; }
 .pdfdesk-doc h2 { font-size: 1.35em; padding-bottom: .22em; border-bottom: 1px solid var(--note-border); }
 .pdfdesk-doc h3 { font-size: 1.15em; }
@@ -2963,7 +3056,7 @@ body { color: var(--note-text);
 
 /* TOC: collapsed by default, one compact "目录" line; the print helper opens it
    for paper, so the list still carries every anchor. */
-.pdfdesk-doc .pdfdesk-toc { margin: 0 0 1.5em; padding: 8px 12px; background: var(--note-toc-bg);
+.pdfdesk-doc .pdfdesk-toc { margin: 0 0 28px; padding: 8px 12px; background: var(--note-toc-bg);
   border: 1px solid var(--note-border); border-radius: 8px; font-size: 14px; line-height: 1.65; }
 .pdfdesk-doc .pdfdesk-toc[open] { padding-bottom: 12px; }
 .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { cursor: pointer; font-weight: 650; color: var(--note-accent-ink);
@@ -2978,54 +3071,106 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-toc-list a { color: inherit; text-decoration: none; }
 .pdfdesk-doc .pdfdesk-toc-list a:hover { color: var(--note-link); text-decoration: underline; }
 
-/* Callouts: colours and rhythm follow 04 §10.3 (screen, not PDF pixels). */
-.pdfdesk-doc .pdfdesk-co { margin: 1em 0; padding: 12px 16px; border-radius: 6px;
-  border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg); break-inside: avoid; position: relative; }
-.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 8px; font-weight: 650; font-size: .9375em; color: var(--note-co-title); }
+/* Callouts: one faint dashed frame, one wash on the title row, one colour bar.
+   The body paints nothing: the type lives on the title row alone, so a card
+   inside a card no longer stacks a second coloured rectangle. */
+.pdfdesk-doc .pdfdesk-co { margin: 28px 0; padding: 12px 16px; border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--note-text) 13%, transparent);
+  background: transparent; break-inside: avoid; position: relative; }
+/* One card directly after another belongs to the same group, so the gap drops
+   to 14px — expressed as a margin, never with an empty paragraph. Two entries
+   of a note are the document's own groups and keep the full 28px. */
+.pdfdesk-doc .pdfdesk-co + .pdfdesk-co,
+.pdfdesk-doc .pdfdesk-co + .pdfdesk-box,
+.pdfdesk-doc .pdfdesk-co + .pdfdesk-ex,
+.pdfdesk-doc .pdfdesk-box + .pdfdesk-co,
+.pdfdesk-doc .pdfdesk-box + .pdfdesk-box,
+.pdfdesk-doc .pdfdesk-box + .pdfdesk-ex,
+.pdfdesk-doc .pdfdesk-ex + .pdfdesk-co,
+.pdfdesk-doc .pdfdesk-ex + .pdfdesk-box,
+.pdfdesk-doc .pdfdesk-ex + .pdfdesk-ex { margin-top: 14px; }
+.pdfdesk-doc > .pdfdesk-co + .pdfdesk-co { margin-top: 28px; }
+/* A card directly inside another one is a sub-card, not a group of its own. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-co,
+.pdfdesk-doc .pdfdesk-box-body > .pdfdesk-co { margin: 14px 0; }
+/* The title row carries the type: an 8% wash of its own ink and a 3px bar that
+   reads currentColor, so one color declaration paints both. */
+.pdfdesk-doc .pdfdesk-co-title { margin: 0 0 8px; padding: 1px 8px; border-radius: 3px;
+  border-left: 3px solid var(--note-co-edge);
+  background: color-mix(in srgb, currentColor 8%, var(--note-co-bg));
+  font-weight: 650; font-size: .9375em; line-height: 1.5; color: var(--note-co-title); }
 /* A title row that owns the action button keeps its right end free for it. */
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act) > .pdfdesk-co-title { padding-right: 32px; }
 .pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > p { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-co-qed { margin: .25em 0 0; text-align: right; color: var(--note-co-title); }
-.pdfdesk-doc .pdfdesk-co--chapter { background: #e9eff9; border-left: 0; border-top: 1px solid var(--note-accent-ink);
-  border-bottom: 1px solid var(--note-accent-ink); border-radius: 4px; padding: .7em 1em; }
-.pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { color: var(--note-accent-ink); font-size: 1.02em; }
-.pdfdesk-doc .pdfdesk-co--definition { background: #f3f4f6; border-left-color: #828791; }
-.pdfdesk-doc .pdfdesk-co--definition > .pdfdesk-co-title { color: var(--note-co-title); }
-.pdfdesk-doc .pdfdesk-co--theorem, .pdfdesk-doc .pdfdesk-co--lemma, .pdfdesk-doc .pdfdesk-co--corollary,
-.pdfdesk-doc .pdfdesk-co--proposition, .pdfdesk-doc .pdfdesk-co--axiom, .pdfdesk-doc .pdfdesk-co--exercise {
-  background: #e4edfb; border-left-color: var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-co--theorem > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--lemma > .pdfdesk-co-title,
-.pdfdesk-doc .pdfdesk-co--corollary > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--proposition > .pdfdesk-co-title,
-.pdfdesk-doc .pdfdesk-co--axiom > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--exercise > .pdfdesk-co-title { color: var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-co--formula { background: var(--note-bg); border: 1px solid var(--note-accent-ink); border-left: 3px solid var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-co--formula > .pdfdesk-co-title { color: var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-co--example, .pdfdesk-doc .pdfdesk-co--proof, .pdfdesk-doc .pdfdesk-co--stmt {
-  background: transparent; border-left: 0; border-radius: 0; padding-left: 0; padding-right: 0;
-  margin: .8em 0; }
-.pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title { color: #34583a; }
-.pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title, .pdfdesk-doc .pdfdesk-co--stmt > .pdfdesk-co-title { color: var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-co--scene { background: #fcf0eb; border-left-color: #aa6e5a; }
-.pdfdesk-doc .pdfdesk-co--scene > .pdfdesk-co-title { color: #8c5037; }
-.pdfdesk-doc .pdfdesk-co--note { background: #fcf6e9; border-left-color: #a8843a; }
-.pdfdesk-doc .pdfdesk-co--note > .pdfdesk-co-title { color: #765a20; }
-.pdfdesk-doc .pdfdesk-co--question { background: #f6f1f8; border-left-color: #76608c; }
-.pdfdesk-doc .pdfdesk-co--question > .pdfdesk-co-title { color: #523e66; }
-.pdfdesk-doc .pdfdesk-co--answer { background: #eef7f0; border-left-color: #3f7a4f; }
-.pdfdesk-doc .pdfdesk-co--answer > .pdfdesk-co-title { color: #2f5c3a; }
-.pdfdesk-doc .pdfdesk-co--hint { background: #fff8e6; border-left-color: #b58b2a; }
-.pdfdesk-doc .pdfdesk-co--hint > .pdfdesk-co-title { color: #765a20; }
-.pdfdesk-doc .pdfdesk-co--important { background: #fdf0f0; border-left-color: #a24545; }
-.pdfdesk-doc .pdfdesk-co--important > .pdfdesk-co-title { color: #7d2f2f; }
-.pdfdesk-doc .pdfdesk-co--remark, .pdfdesk-doc .pdfdesk-co--aside { background: #f6f7f9; border-left-color: #9aa1ab; }
-.pdfdesk-doc .pdfdesk-co--gap { background: #fffaf0; border-left-color: #b08a4a; }
-.pdfdesk-doc .pdfdesk-co--gap > .pdfdesk-co-title { color: #765a20; }
-.pdfdesk-doc .pdfdesk-co--source { background: transparent; border-left-color: #c4c9d1; }
-.pdfdesk-doc .pdfdesk-co--source > .pdfdesk-co-title { color: var(--note-text-sub); }
-.pdfdesk-doc .pdfdesk-co--solution { background: transparent; border-left: 0; padding-left: 0; padding-right: 0; }
-.pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title { color: var(--note-accent-ink); }
-.pdfdesk-doc .pdfdesk-co--unknown { background: #f6f7f9; border-left-color: #9aa1ab; }
+/* Level 2: a proof or derivation written in the example's own prose style
+   (「按例子的证明」). It already sits inside a card, so it draws no frame of its
+   own — only a 2px bar and a 600 title. */
+.pdfdesk-doc .pdfdesk-co--example, .pdfdesk-doc .pdfdesk-co--proof,
+.pdfdesk-doc .pdfdesk-co--stmt, .pdfdesk-doc .pdfdesk-co--solution {
+  padding: 0; border: 0; border-radius: 0; background: none; }
+.pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title { font-weight: 600; border-left-width: 2px; }
+/* Level 3: a Q&A or exercise card. The frame stays (it is a place to find),
+   the title is the lightest of the three and its bar is a thin dashed line. */
+.pdfdesk-doc .pdfdesk-co--question > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--answer > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--hint > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--exercise > .pdfdesk-co-title {
+  font-weight: 550; border-left-width: 1px; border-left-style: dashed; }
+/* Type colour: a 55% mix of the type's own colour into the text colour, the
+   same value for the title text and (through currentColor) its bar. */
+.pdfdesk-doc .pdfdesk-co--chapter { border-radius: 4px; padding: .7em 1em; }
+.pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title { font-size: 1.02em; }
+.pdfdesk-doc .pdfdesk-co--chapter > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--theorem > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--lemma > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--corollary > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--proposition > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--axiom > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--formula > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--proof > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--stmt > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--solution > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--exercise > .pdfdesk-co-title {
+  color: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--definition > .pdfdesk-co-title {
+  color: color-mix(in srgb, #828791 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--example > .pdfdesk-co-title {
+  color: color-mix(in srgb, #34583a 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--scene > .pdfdesk-co-title {
+  color: color-mix(in srgb, #aa6e5a 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--note > .pdfdesk-co-title {
+  color: color-mix(in srgb, #a8843a 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--hint > .pdfdesk-co-title {
+  color: color-mix(in srgb, #b58b2a 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--question > .pdfdesk-co-title {
+  color: color-mix(in srgb, #76608c 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--answer > .pdfdesk-co-title {
+  color: color-mix(in srgb, #3f7a4f 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--important > .pdfdesk-co-title {
+  color: color-mix(in srgb, #a24545 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--gap > .pdfdesk-co-title {
+  color: color-mix(in srgb, #b08a4a 55%, var(--note-text));
+  border-left-color: currentColor; }
+.pdfdesk-doc .pdfdesk-co--remark > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--aside > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--source > .pdfdesk-co-title,
+.pdfdesk-doc .pdfdesk-co--unknown > .pdfdesk-co-title {
+  color: color-mix(in srgb, #9aa1ab 55%, var(--note-text));
+  border-left-color: currentColor; }
 /* An address with no note content yet: the projection's invisible anchor. It
    keeps a zero-height box where the entry would sit, so a deep link still
    scrolls there, and it paints nothing at all. */
@@ -3034,13 +3179,17 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--anchor > * { display: none; }
 
 /* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
-   Same rhythm as a callout, one label line above the body; colours come from
-   the palette above, so the dark theme below only swaps which variable. */
-.pdfdesk-doc .pdfdesk-box { margin: 1em 0; padding: 12px 16px 16px; border-radius: 6px;
-  border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg);
-  break-inside: avoid; page-break-inside: avoid; position: relative; }
-.pdfdesk-doc .pdfdesk-box-label { display: block; margin: 0 0 8px; font-weight: 650;
-  font-size: 12px; letter-spacing: .04em; color: var(--note-co-title); }
+   The same frame, title row and rhythm as a callout, one label line above the
+   body; colours come from the palette above, so the dark theme below only
+   swaps which variable. */
+.pdfdesk-doc .pdfdesk-box { margin: 28px 0; padding: 12px 16px 16px; border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--note-text) 13%, transparent);
+  background: transparent; break-inside: avoid; page-break-inside: avoid; position: relative; }
+.pdfdesk-doc .pdfdesk-box-label { display: block; margin: 0 0 8px; padding: 1px 8px;
+  border-radius: 3px; border-left: 3px solid var(--note-co-edge);
+  background: color-mix(in srgb, currentColor 8%, var(--note-co-bg));
+  font-weight: 650; font-size: 12px; line-height: 1.5; letter-spacing: .04em;
+  color: var(--note-co-title); }
 /* The label row keeps its right end free for the action button below. */
 .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { padding-right: 32px; }
 /* An exercise box carries the three 拆解 buttons and 在笔记中查看, so its label
@@ -3082,9 +3231,12 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
-.pdfdesk-doc .pdfdesk-box-stmt { border-left-color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-box-stmt > .pdfdesk-box-label,
-.pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label { color: var(--note-accent-ink); }
+.pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label {
+  color: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
+  border-left-color: currentColor; }
+/* Level 2: the 证明 fence is a derivation, not a statement. */
+.pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label { font-weight: 600; border-left-width: 2px; }
 
 /* Folded answers/hints */
 .pdfdesk-doc .pdfdesk-co--details { padding-top: .5em; }
@@ -3095,12 +3247,15 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--details[open] > .pdfdesk-co-title::before { transform: rotate(90deg); }
 
 /* Exercise cards: real handouts lead with a bold 题./解./证明, not a callout. */
-.pdfdesk-doc .pdfdesk-ex { margin: 1em 0; padding: 12px 16px; border-radius: 6px;
-  border-left: 3px solid var(--note-co-edge); background: var(--note-co-bg); }
-.pdfdesk-doc .pdfdesk-ex--stem { background: #f5f8fd; border-left-color: var(--note-accent-ink); }
+.pdfdesk-doc .pdfdesk-ex { margin: 28px 0; padding: 12px 16px; border-radius: 6px;
+  border: 1px dashed color-mix(in srgb, var(--note-text) 13%, transparent);
+  background: transparent; }
 .pdfdesk-doc .pdfdesk-ex--stem > p { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-ex--sol { padding-top: 12px; }
-.pdfdesk-doc .pdfdesk-ex--sol > .pdfdesk-ex-title { color: var(--note-accent-ink); font-weight: 650; }
+/* Level 3: the 解 fold is a Q&A card — a 550 title and a thin dashed bar. */
+.pdfdesk-doc .pdfdesk-ex--sol > .pdfdesk-ex-title { font-weight: 550; border-left-width: 1px;
+  border-left-style: dashed; color: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
+  border-left-color: currentColor; }
 .pdfdesk-doc .pdfdesk-ex-body { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-ex-body:last-child { margin-bottom: 0; }
 
@@ -3119,8 +3274,14 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title { font-size: 10pt; }
   .pdfdesk-doc .pdfdesk-toc > .pdfdesk-toc-title::before { content: none; }
   .pdfdesk-doc .pdfdesk-co--details > .pdfdesk-co-title::before { content: none; }
-  .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; }
-  .pdfdesk-doc .pdfdesk-box { break-inside: avoid; page-break-inside: avoid; }
+  /* Paper keeps the frame but loses the weave: a dashed edge prints as a
+     broken hairline, so every card and every title bar turns solid here (the
+     faint colour stays). */
+  .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; border-style: solid; }
+  .pdfdesk-doc .pdfdesk-box { break-inside: avoid; page-break-inside: avoid; border-style: solid; }
+  .pdfdesk-doc .pdfdesk-ex { border-style: solid; }
+  .pdfdesk-doc .pdfdesk-co > .pdfdesk-co-title,
+  .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { border-left-style: solid; }
   .pdfdesk-doc .pdfdesk-act { display: none; }
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
   .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
@@ -3176,15 +3337,8 @@ body { color: var(--note-text);
     --note-co-gray: #9ca3af;
     --note-co-gray-ink: #d1d5db;
   }
-  html[data-theme="dark"] .pdfdesk-co--theorem,
-  html[data-theme="dark"] .pdfdesk-co--lemma,
-  html[data-theme="dark"] .pdfdesk-co--corollary,
-  html[data-theme="dark"] .pdfdesk-co--proposition,
-  html[data-theme="dark"] .pdfdesk-co--axiom,
-  html[data-theme="dark"] .pdfdesk-co--exercise {
-    border-left-color: var(--note-co-blue);
-    background: color-mix(in srgb, var(--note-co-blue) 14%, var(--note-bg));
-  }
+  /* Type in the dark palette: the title row keeps the family's ink and a 10%
+     wash of it; every card body stays transparent, as on screen. */
   html[data-theme="dark"] .pdfdesk-co--theorem > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--lemma > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--corollary > .pdfdesk-co-title,
@@ -3197,85 +3351,49 @@ body { color: var(--note-text);
   html[data-theme="dark"] .pdfdesk-co--stmt > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--solution > .pdfdesk-co-title {
     color: var(--note-co-blue-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-co--formula {
-    border-color: var(--note-co-blue);
-    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-bg));
-  }
-  html[data-theme="dark"] .pdfdesk-co--chapter {
-    border-top-color: var(--note-co-blue);
-    border-bottom-color: var(--note-co-blue);
-    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-bg));
-  }
-  html[data-theme="dark"] .pdfdesk-co--answer {
-    border-left-color: var(--note-co-green);
-    background: color-mix(in srgb, var(--note-co-green) 12%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--answer > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--example > .pdfdesk-co-title {
     color: var(--note-co-green-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-co--scene {
-    border-left-color: var(--note-co-orange);
-    background: color-mix(in srgb, var(--note-co-orange) 14%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-green) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--scene > .pdfdesk-co-title {
     color: var(--note-co-orange-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-co--note,
-  html[data-theme="dark"] .pdfdesk-co--hint,
-  html[data-theme="dark"] .pdfdesk-co--gap {
-    border-left-color: var(--note-co-amber);
-    background: color-mix(in srgb, var(--note-co-amber) 12%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-orange) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--note > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--hint > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--gap > .pdfdesk-co-title {
     color: var(--note-co-amber-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-co--question {
-    border-left-color: var(--note-co-purple);
-    background: color-mix(in srgb, var(--note-co-purple) 12%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-amber) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--question > .pdfdesk-co-title {
     color: var(--note-co-purple-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-co--important {
-    border-left-color: var(--note-co-red);
-    background: color-mix(in srgb, var(--note-co-red) 12%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-purple) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--important > .pdfdesk-co-title {
     color: var(--note-co-red-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-co--definition {
-    border-left-color: var(--note-co-gray);
-    background: color-mix(in srgb, var(--note-co-gray) 8%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-red) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--definition > .pdfdesk-co-title {
     color: var(--note-co-gray-ink);
+    background: color-mix(in srgb, var(--note-co-gray) 10%, var(--note-co-bg));
   }
-  html[data-theme="dark"] .pdfdesk-co--remark,
-  html[data-theme="dark"] .pdfdesk-co--aside,
-  html[data-theme="dark"] .pdfdesk-co--unknown {
-    border-left-color: var(--note-co-gray);
-    background: color-mix(in srgb, var(--note-co-gray) 6%, var(--note-bg));
-  }
-  html[data-theme="dark"] .pdfdesk-co--source {
-    border-left-color: var(--note-co-gray);
-  }
-  html[data-theme="dark"] .pdfdesk-ex--stem {
-    border-left-color: var(--note-co-blue);
-    background: color-mix(in srgb, var(--note-co-blue) 8%, var(--note-bg));
+  html[data-theme="dark"] .pdfdesk-co--remark > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--aside > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--source > .pdfdesk-co-title,
+  html[data-theme="dark"] .pdfdesk-co--unknown > .pdfdesk-co-title {
+    color: var(--note-co-gray-ink);
+    background: color-mix(in srgb, var(--note-co-gray) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-ex--sol > .pdfdesk-ex-title {
     color: var(--note-co-blue-ink);
-  }
-  html[data-theme="dark"] .pdfdesk-box {
-    border-left-color: var(--note-co-blue);
-    background: color-mix(in srgb, var(--note-co-blue) 7%, var(--note-bg));
+    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-box > .pdfdesk-box-label {
     color: var(--note-co-blue-ink);
+    background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
   }
 }`
 
@@ -3327,20 +3445,47 @@ const SCAFFOLD_CSS = `/* Exercise 拆解 (S4): one collapsed row under the probl
 }`
 
 /**
+ * The difficulty badge's own rules.
+ *
+ * Shipped only into a document that actually draws one (the same way the KaTeX
+ * and break-down stylesheets are), so a page whose boxes carry no rating keeps
+ * exactly the stylesheet — and therefore the bytes — it had before. The badge is
+ * the label row's last item: the label becomes a flex line only when it holds a
+ * badge, and `margin-left: auto` parks the stars at that row's right end, just
+ * before the room the action buttons reserve. Colour and size are the label's
+ * own token and its 12px, so each box type keeps its tint and the dark palette
+ * below retints the badge without a second rule.
+ */
+const STARS_CSS = `/* Difficulty stars: the ★/☆ run that opens a ::: stmt body. */
+.pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label:has(> .pdfdesk-stars) { display: flex; align-items: baseline; }
+.pdfdesk-doc .pdfdesk-stars { margin-left: auto; padding-left: 8px; font-weight: 400;
+  color: var(--note-caption); }
+
+/* Print: the action buttons are gone, so the badge keeps the plain right edge
+   of a printed label instead of the room the buttons reserved on screen. */
+@media print {
+  .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label:has(> .pdfdesk-stars) { padding-right: 32px; }
+}`
+
+/**
  * Wrap the rendered body in a complete, self-contained document.
  * @param {string} title - document title.
  * @param {string} body - rendered body HTML (TOC included).
  * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
- * @param {{ bridge?: boolean, scaffolds?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; every other caller (notably the print page) keeps the single print script and the old stylesheet.
+ * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; every other caller (notably the print page) keeps the single print script and the old stylesheet.
  * @returns {string} a complete HTML document.
  */
 function documentHtml(title, body, mathCss, options = {}) {
   const safeTitle = escapeHtml(title)
   const scripts = `<script>\n${PRINT_SCRIPT}</script>\n`
     + (options.bridge === true ? `<script>\n${BRIDGE_SCRIPT}</script>\n` : '')
-  // The extras join into one line so a page without either keeps the exact
-  // bytes it had: `DOCUMENT_CSS` + one newline + `''` + one newline.
-  const extraCss = [options.scaffolds === true ? SCAFFOLD_CSS : '', mathCss].filter(part => part !== '').join('\n')
+  // The extras join into one line so a page without any keeps the exact bytes
+  // it had: `DOCUMENT_CSS` + one newline + `''` + one newline.
+  const extraCss = [
+    options.scaffolds === true ? SCAFFOLD_CSS : '',
+    options.stars === true ? STARS_CSS : '',
+    mathCss,
+  ].filter(part => part !== '').join('\n')
   return `<!doctype html>
 <html lang="zh">
 <head>
@@ -3532,5 +3677,8 @@ export async function renderMarkdownHtml(markdown, options = {}) {
   return documentHtml(title, fragment.body, mathCss, {
     bridge: options.bridge === true,
     scaffolds: fragment.scaffolded > 0,
+    // Same rule as the math stylesheet: the badge's rules ship only into a page
+    // that draws one, so a rating-free product keeps its old bytes.
+    stars: fragment.body.includes('class="pdfdesk-stars"'),
   })
 }

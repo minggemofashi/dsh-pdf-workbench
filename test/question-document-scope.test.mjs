@@ -59,6 +59,12 @@ const around = (marker, length = 320) => {
 
 ok('the reader knows which document is the chapter',
   reader.includes("const chapterDocument = reader.name === ''"))
+// The translated variant shares the chapter's book+code but not its page ink:
+// the boxes were drawn on the original page. Without the variant test the
+// right-hand 译文 column painted the original's question boxes (2026-12-13).
+ok('the translated variant is not the chapter document',
+  /const chapterDocument = reader\.name === '' && reader\.variant !== 'translated'/u.test(reader),
+  around('const chapterDocument', 160))
 const load = around('if (!chapterDocument) {')
 ok('questions are only loaded for the chapter document',
   load.includes('setQuestions([])') && load.includes('loadChapterQuestions'))

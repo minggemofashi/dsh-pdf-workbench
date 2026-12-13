@@ -838,9 +838,10 @@ try {
   ok('dark callout gray family tints definition, remark and source',
     darkRule('definition') && darkRule('remark') && darkRule('unknown') && darkRule('source')
     && familyTint('gray') && /--note-co-gray-ink:\s*#d1d5db/u.test(screen))
-  ok('dark exercise cards tint the problem side and the solution title',
-    /html\[data-theme="dark"\] \.pdfdesk-ex--stem/u.test(screen)
-    && /html\[data-theme="dark"\] \.pdfdesk-ex--sol/u.test(screen))
+  ok('dark exercise cards tint the solution title row only',
+    !/html\[data-theme="dark"\] \.pdfdesk-ex--stem/u.test(screen)
+    && /html\[data-theme="dark"\] \.pdfdesk-ex--sol > \.pdfdesk-ex-title \{[^}]*color: var\(--note-co-blue-ink\)/u.test(screen)
+    && /html\[data-theme="dark"\] \.pdfdesk-ex--sol > \.pdfdesk-ex-title \{[^}]*background: color-mix\(in srgb, var\(--note-co-blue\) 10%, var\(--note-co-bg\)\)/u.test(screen))
 
   // ---- `::: ` boxes: the handout's stmt/prf/note/aside fences --------------
   // Real exercise products open a box on its own line (`::: stmt`) and often
@@ -978,21 +979,210 @@ try {
     boxAnchored.body.includes('<a id="addr-thm-exr-2"></a>\n<h2 id="2-第二题" data-pdfdesk-address="thm-exr-2">'),
     boxAnchored.body)
 
-  // Box CSS is scoped to `.pdfdesk-doc` and reads the palette, so both themes work.
+  // Box CSS is scoped to `.pdfdesk-doc` and reads the palette, so both themes
+  // work. The card body itself paints nothing: the type lives on the label row
+  // (a currentColor bar plus a wash), and the frame is one faint dashed line.
   ok('box CSS is scoped to the document and reads the palette variables',
-    /\.pdfdesk-doc \.pdfdesk-box\s*\{[^}]*border-left:\s*3px solid var\(--note-co-edge\)/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box\s*\{[^}]*background:\s*var\(--note-co-bg\)/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box-label\s*\{[^}]*color:\s*var\(--note-co-title\)/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box-stmt\s*\{[^}]*border-left-color:\s*var\(--note-accent-ink\)/u.test(styleText))
-  ok('the dark theme retints the boxes inside @media screen',
+    /\.pdfdesk-doc \.pdfdesk-box \{[^}]*border: 1px dashed color-mix\(in srgb, var\(--note-text\) 13%, transparent\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box \{[^}]*background: transparent/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*color: var\(--note-co-title\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*border-left: 3px solid var\(--note-co-edge\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-stmt > \.pdfdesk-box-label,\n\.pdfdesk-doc \.pdfdesk-box-proof > \.pdfdesk-box-label \{[^}]*color: color-mix\(in srgb, var\(--note-accent-ink\) 55%, var\(--note-text\)\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-proof > \.pdfdesk-box-label \{ font-weight: 600; border-left-width: 2px; \}/u.test(styleText))
+  ok('the dark theme retints the box label row inside @media screen',
     screenBlock !== null
-    && /html\[data-theme="dark"\] \.pdfdesk-box\s*\{[^}]*border-left-color:\s*var\(--note-co-blue\)/u.test(screenBlock.body)
-    && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label\s*\{[^}]*color:\s*var\(--note-co-blue-ink\)/u.test(screenBlock.body)
-    && /color-mix\(in srgb, var\(--note-co-blue\)/u.test(screenBlock.body))
+    && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label \{[^}]*color: var\(--note-co-blue-ink\)/u.test(screenBlock.body)
+    && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label \{[^}]*background: color-mix\(in srgb, var\(--note-co-blue\) 10%, var\(--note-co-bg\)\)/u.test(screenBlock.body))
   const boxRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-box'))
   ok('the box rules add no hardcoded colour',
     boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
     boxRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
+
+  // ---- 难度星标: the rating on the 题干 box's label row ---------------------
+  // 用户 2026-12-13: 习题每题只要题干 + 难度星标（不要考点、不要预计时长），星标
+  // 放在题干框的右上/标签行。A `★`/`☆` run that opens a `::: stmt` body is the
+  // difficulty: it is stripped from the body and drawn as the label row's last
+  // item. It is content, not an address — the boxes, the action buttons, the
+  // anchors and the TOC stay exactly what they were without it.
+  const starSource = [
+    '::: stmt',
+    '★★☆ 设 $A$ 是正规子群，证明 $a=1$。',
+    ':::',
+    '',
+    '::: stmt',
+    '★☆☆ 求最小的正整数。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★★ 证明该群不是单群。',
+    ':::',
+    '',
+    '::: stmt',
+    '★ 只有一颗实心星也要认。',
+    ':::',
+  ].join('\n')
+  const starBody = article(await renderMarkdownHtml(starSource, { title: '星标' }))
+  ok('a ★/☆ run opening a stmt body becomes a badge on the label row',
+    starBody.includes('<span class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★☆</span></span><div class="pdfdesk-box-body">'),
+    starBody.slice(0, 300))
+  ok('the filled stars decide 易 / 中 / 难, and a bare ★ is a rating too',
+    starBody.includes('<span class="pdfdesk-stars" title="难度：易">★☆☆</span>')
+    && starBody.includes('<span class="pdfdesk-stars" title="难度：难">★★★</span>')
+    && starBody.includes('<span class="pdfdesk-stars" title="难度：易">★</span>')
+    && (starBody.match(/class="pdfdesk-stars"/gu) ?? []).length === 4,
+    (starBody.match(/class="pdfdesk-stars"[^>]*>[^<]*/gu) ?? []))
+  ok('the rating is stripped from the body it opened',
+    starBody.includes('<p>求最小的正整数。</p>') && starBody.includes('<p>证明该群不是单群。</p>')
+    && starBody.includes('<p>只有一颗实心星也要认。</p>')
+    && starBody.includes('<div class="pdfdesk-box-body">\n<p>设 <span class="katex">')
+    && !starBody.includes('<p>★'),
+    starBody)
+  // A rating alone on its line leaves the rating paragraph empty; the label
+  // already shows the badge, so the body must not start with an empty <p>.
+  const loneStarBody = article(await renderMarkdownHtml([
+    '::: stmt',
+    '★★☆',
+    '',
+    '求两个正整数的最大公约数。',
+    ':::',
+  ].join('\n'), { title: '单独一行', inlineFonts: false }))
+  ok('a rating alone on its line leaves no empty paragraph behind',
+    loneStarBody === '\n<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干<span class="pdfdesk-stars" title="难度：中">★★☆</span></span><div class="pdfdesk-box-body">\n<p>求两个正整数的最大公约数。</p>\n</div>\n</div>\n\n',
+    loneStarBody)
+  // Only a `stmt` body carries a rating: the same run in a proof, a 说明 or a
+  // 补注 is that box's own text.
+  const proofStarBody = article(await renderMarkdownHtml([
+    '::: prf',
+    '★★☆ 这是证明正文里的星号。',
+    ':::',
+    '',
+    '::: aside',
+    '★★★ 补注正文里的星号。',
+    ':::',
+    '',
+    '::: note',
+    '★ 说明正文里的星号。',
+    ':::',
+  ].join('\n'), { title: '别的框' }))
+  ok('a star run in a prf / aside / note body stays that body\'s text',
+    proofStarBody.includes('<p>★★☆ 这是证明正文里的星号。</p>')
+    && proofStarBody.includes('<p>★★★ 补注正文里的星号。</p>')
+    && proofStarBody.includes('<p>★ 说明正文里的星号。</p>')
+    && !proofStarBody.includes('pdfdesk-stars'),
+    proofStarBody)
+  // The judgement is narrow: the run must open the body and a space or the line
+  // end must follow it, so a `★` inside a sentence stays exactly as written.
+  const middleStarBody = article(await renderMarkdownHtml([
+    '::: stmt',
+    '若 ★ 表示某种运算，求它的单位元。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★☆若中间没有空格，也不是难度。',
+    ':::',
+    '',
+    '::: stmt',
+    '★★★★ 四颗星不是难度。',
+    ':::',
+  ].join('\n'), { title: '中间星号' }))
+  ok('a ★ inside the sentence, glued to text or past three slots is not a rating',
+    middleStarBody.includes('<p>若 ★ 表示某种运算，求它的单位元。</p>')
+    && middleStarBody.includes('<p>★★☆若中间没有空格，也不是难度。</p>')
+    && middleStarBody.includes('<p>★★★★ 四颗星不是难度。</p>')
+    && !middleStarBody.includes('pdfdesk-stars'),
+    middleStarBody)
+  // The products are Chinese: an ideographic space after the run is a space.
+  const wideStarBody = article(await renderMarkdownHtml('::: stmt\n★☆☆\u3000全角空格后面也算难度。\n:::', {
+    title: '全角空格',
+    inlineFonts: false,
+  }))
+  ok('an ideographic space after the run separates the rating too',
+    wideStarBody.includes('title="难度：易">★☆☆</span></span><div class="pdfdesk-box-body">\n<p>全角空格后面也算难度。</p>'),
+    wideStarBody)
+  // The rating is not an address: the addressed section keeps its four buttons
+  // (badge before them, on the same label line), and the TOC lists the headings
+  // and nothing else.
+  const starActSource = [
+    '# 习题',
+    '',
+    '## 1. 第一题',
+    '',
+    '::: stmt',
+    '★★☆ 求 $x$。',
+    ':::',
+    '',
+    '::: prf',
+    '证明一。',
+    ':::',
+    '',
+    '## 2. 第二题',
+    '',
+    '::: stmt',
+    '★☆☆ 求 $y$。',
+    ':::',
+  ].join('\n')
+  const starActHtml = await renderMarkdownHtml(starActSource, {
+    title: '星标按钮',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+    inlineFonts: false,
+  })
+  const starActBody = article(starActHtml)
+  const starButtons = [...starActBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>/gu)].map(match => match[1])
+  ok('a rating takes no part in the address: the same four buttons ride on the box',
+    starButtons.length === 4
+    && starButtons.every(attrs => attrs.includes('data-pdfdesk-address="thm-exr-1"'))
+    && starActBody.includes('题干<span class="pdfdesk-stars" title="难度：中">★★☆</span></span><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
+    starButtons.length)
+  ok('the unaddressed section keeps its rating and gets no button',
+    starActBody.slice(starActBody.indexOf('<h2 id="2-第二题"')).includes('title="难度：易"')
+    && !starActBody.slice(starActBody.indexOf('<h2 id="2-第二题"')).includes('pdfdesk-act'))
+  const tocOf = text => (/<details class="pdfdesk-toc">[\s\S]*?<\/details>/u.exec(text) ?? [''])[0]
+  const plainStarSource = starActSource.replace(/★+☆*/gu, '')
+  const plainStarBody = article(await renderMarkdownHtml(plainStarSource, {
+    title: '星标按钮',
+    headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }],
+    bridge: true,
+    inlineFonts: false,
+  }))
+  ok('a rating never reaches the TOC',
+    tocOf(starActBody) !== '' && !tocOf(starActBody).includes('★')
+    && tocOf(starActBody) === tocOf(plainStarBody),
+    tocOf(starActBody))
+  // The badge's rules: the label row is a flex line only where it holds a badge,
+  // so the stars sit at that row's right end in an existing palette token — and
+  // the star rules ship only into a page that draws one.
+  const starStyle = starActHtml.slice(starActHtml.indexOf('<style>') + '<style>'.length, starActHtml.indexOf('</style>'))
+  const starCssAt = starStyle.indexOf('/* Difficulty stars')
+  const starCss = starCssAt < 0
+    ? ''
+    : starStyle.slice(starCssAt, starStyle.indexOf('}', starStyle.indexOf('@media print {', starCssAt)) + 1)
+  ok('the badge is the label row\'s right end in the existing caption token',
+    /\.pdfdesk-doc \.pdfdesk-box > \.pdfdesk-box-label:has\(> \.pdfdesk-stars\) \{ display: flex; align-items: baseline; \}/u.test(starCss)
+    && /\.pdfdesk-doc \.pdfdesk-stars \{ margin-left: auto;[^}]*color:\s*var\(--note-caption\)/u.test(starCss)
+    && /\.pdfdesk-doc \.pdfdesk-stars \{ margin-left: auto;[^}]*font-weight:\s*400/u.test(starCss),
+    starCss)
+  ok('the badge prints: the print block keeps it at the printed label edge',
+    /@media print \{[\s\S]*\.pdfdesk-box-label:has\(> \.pdfdesk-stars\) \{ padding-right: 32px; \}/u.test(starCss)
+    && !/display:\s*none/u.test(starCss),
+    starCss)
+  ok('the star rules add no hardcoded colour and no new palette token',
+    starCss.split('\n').filter(line => line.includes('pdfdesk-stars'))
+      .every(line => !/#[0-9a-f]{3,8}\b/iu.test(line))
+    && !/--note-[a-z-]+:/u.test(starCss),
+    starCss)
+  // Zero change without a rating: the body is the byte-exact markup it had
+  // before, and the document carries no star rule at all.
+  const plainBoxHtml = await renderMarkdownHtml('::: stmt\n求两个正整数的最大公约数。\n:::', { title: '无星标', inlineFonts: false })
+  ok('a box without a rating keeps the exact bytes it had and ships no star rule',
+    !plainBoxHtml.includes('pdfdesk-stars')
+    && article(plainBoxHtml) === '\n<div class="pdfdesk-box pdfdesk-box-stmt"><span class="pdfdesk-box-label">题干</span><div class="pdfdesk-box-body">\n<p>求两个正整数的最大公约数。</p>\n</div>\n</div>\n\n',
+    article(plainBoxHtml))
+  const middleStarsHtml = await renderMarkdownHtml('::: stmt\n若 ★ 表示某种运算。\n:::', { title: '中间', inlineFonts: false })
+  ok('a document whose only stars are body text ships no star rule either',
+    article(middleStarsHtml).includes('<p>若 ★ 表示某种运算。</p>')
+    && !middleStarsHtml.includes('pdfdesk-stars'),
+    article(middleStarsHtml))
 
   // ---- the box action button (拆解 / 检验) ------------------------------------
   // A `::: stmt` box has no address of its own: the address of the exercise

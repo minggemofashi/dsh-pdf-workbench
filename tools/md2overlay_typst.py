@@ -27,6 +27,7 @@ from overlay_layout import (
     assert_no_source_leak,
     baseline_of,
     body_of,
+    floor_pt,
     inline_formula,
     layout_target,
     leading_of,
@@ -47,6 +48,36 @@ font_pt = float(font_class.replace("pt", ""))
 
 MIN_PT = 9.0
 
+# Fit order: the line pitch is what makes a page readable, so it is kept and the
+# font size gives way first (the opposite of "shrink until the box is full",
+# which is how translated pages ended up looking like one grey block — reported
+# 2026-12-13). LEADING_RATIO_FLOOR is the readable pitch; LEADING_RATIO_HARD is
+# the last resort for a block that is already at the size floor and still does
+# not fit (the vertical reflow below absorbs the rest). Headings never go below
+# the floor.
+LEADING_RATIO_FLOOR = 1.32
+LEADING_RATIO_HARD = 1.18
+
+# Heading hierarchy by `#` depth (`#` / `##` / `###`): bold, and this many times
+# the block's own body size — never smaller than that body, never above
+# HEADING_MAX_SCALE × the chapter's own size. The pitch is fixed (headings are
+# one line) and a heading block is exempt from the leading squeeze.
+HEADING_SCALE = (1.24, 1.16, 1.08)
+HEADING_MAX_SCALE = 1.6
+HEADING_LEADING_RATIO = 1.30
+# Air between a heading and the paragraph it introduces (when both live in one
+# block), and the extra gap the vertical reflow leaves under a heading block.
+HEADING_BODY_GAP = 3.0
+HEADING_FLOW_GAP = 2.5
+
+# A block is a heading by its printed shape only when it is one line, short,
+# free of sentence punctuation and set *larger* than the page's body type: a
+# running head (smaller type), a short body line and a formula all stay body.
+# An explicit `#` mark from the translation always wins over this guess.
+HEADING_MAX_CHARS = 72
+HEADING_MIN_SIZE = 1.12
+HEADING_TEXT_END = "。．.，,；;、：:"
+
 # Typst's line pitch with `top-edge: "ascender", bottom-edge: "descender"` is
 # (ascender + descender) + par leading. The ratios are the measured metrics of
 # the product's CJK face (Microsoft YaHei); another face changes the pitch by a
@@ -63,7 +94,7 @@ blocks = merge_overlapping_blocks(blocks)
 
 MATH_SPLIT = re.compile(r"(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)")
 LIST_LINE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+(.*)$")
-HEADING_LINE = re.compile(r"^\s*#{1,6}\s+(.*)$")
+HEADING_LINE = re.compile(r"^\s*(#{1,6})\s+(.*)$")
 TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$")
 
 WARNINGS = []
@@ -212,6 +243,81 @@ def mixed_display_content(text, body_pt, lead_pt, align):
     return "[%s]" % body
 
 
+def heading_of(block, md):
+    """(level, title markdown, remaining markdown) for a heading block, else None.
+
+    An explicit `#` mark in the translation is authoritative: the translator is
+    told to keep the document structure, so a marked first line is a heading
+    wherever it sits. Without a mark, only a block whose *printed* type is
+    visibly larger than the page body counts (see HEADING_MIN_SIZE) — bolding a
+    running head or a short body line would be a worse read than leaving it
+    alone.
+    """
+    text = sanitize_display_math(md).strip()
+    if text == "":
+        return None
+    lines = text.split("\n")
+    first = lines[0].strip()
+    rest = "\n".join(lines[1:]).strip()
+    marked = HEADING_LINE.match(first)
+    if marked:
+        return min(3, len(marked.group(1))), marked.group(2).strip(), rest
+    try:
+        explicit = int(block.get("level") or 0)
+    except (TypeError, ValueError):
+        explicit = 0
+    if explicit > 0:
+        return min(3, explicit), first, rest
+    if rest != "" or len(first) > HEADING_MAX_CHARS:
+        return None
+    if first[-1:] in HEADING_TEXT_END or first.startswith("$"):
+        return None
+    size = float(block.get("size") or 1.0)
+    if size < HEADING_MIN_SIZE:
+        return None
+    if size >= 1.35:
+        return 1, first, ""
+    if size >= 1.18:
+        return 2, first, ""
+    return 3, first, ""
+
+
+def paragraph_call(content, size_pt, lead_pt, justify, bold=False):
+    """One controlled Typst paragraph: explicit pitch, size and weight.
+
+    Typst's line pitch with the ascender/descender edges is (ascent + descent) +
+    `par` leading, so the leading is what is left after the font box.
+    """
+    return ('par(leading: %.3fpt, justify: %s)[#text(size: %.2fpt, %s'
+            'top-edge: "ascender", bottom-edge: "descender")[%s]]'
+            % (max(0.0, lead_pt - (ASCENT_RATIO + DESCENT_RATIO) * size_pt),
+               "true" if justify else "false",
+               size_pt,
+               'weight: "bold", ' if bold else "",
+               content))
+
+
+def aligned(expression, align):
+    """Wrap a code expression in the block's printed alignment."""
+    if align == "center":
+        return "align(center, %s)" % expression
+    if align == "right":
+        return "align(right, %s)" % expression
+    return expression
+
+
+def heading_content(level, title_md, rest_md, body_pt, lead_pt, body_lead_pt, base_pt, align):
+    """A heading block: bold title on its own pitch, then the rest as body text."""
+    title = md_to_typst(title_md, True)
+    head = paragraph_call(title, body_pt, lead_pt, align == "justify", bold=True)
+    if rest_md == "":
+        return aligned(head, align)
+    body = paragraph_call(md_to_typst(rest_md, "$$" in rest_md), base_pt, body_lead_pt,
+                          align == "justify")
+    # Both paragraphs are code calls, so they need `#` inside the content block.
+    return aligned("[#%s\n#v(%.2fpt)\n#%s]" % (head, HEADING_BODY_GAP, body), align)
+
+
 def build_page(adjustments):
     """One Typst document: placed textblocks and the boxes reserved for them."""
     font = cjk_font()
@@ -233,14 +339,30 @@ def build_page(adjustments):
         x_pt = max(0.0, left * page_width)
         w_pt = max(40.0, min((right - left) * page_width, page_width - x_pt - 4.0))
         adjustment = adjustments.get(str(block.get("id") or "")) or {}
-        body_pt = body_of(block, adjustments, font_pt, MIN_PT)
-        lead_pt = leading_of(block, body_pt, page_height) * float(adjustment.get("leading", 1.0))
-        # Even a tightened leading stays a line, not a squeeze.
-        lead_pt = max(body_pt * 1.02, lead_pt)
+        base_pt = body_of(block, {}, font_pt, MIN_PT)
+        heading = heading_of(block, md)
+        scale = float(adjustment.get("scale", 1.0))
+        base_lead = 0.0
+        if heading is not None:
+            # A heading is emphasis, not body: bold and larger, with its own
+            # pitch. It may still give up size to fit its room, but never below
+            # the body size it has to stand out from.
+            level = heading[0]
+            body_pt = max(base_pt,
+                          min(base_pt * HEADING_SCALE[level - 1], font_pt * HEADING_MAX_SCALE) * scale)
+            lead_pt = body_pt * HEADING_LEADING_RATIO
+            block_floor = base_pt
+        else:
+            body_pt = body_of(block, adjustments, font_pt, MIN_PT)
+            # The pitch is the reading quality; it is only compressed (down to
+            # the hard floor) once the size has already bottomed out.
+            base_lead = leading_of(block, body_pt, page_height, LEADING_RATIO_FLOOR)
+            lead_pt = max(body_pt * LEADING_RATIO_HARD,
+                          base_lead * float(adjustment.get("leading", 1.0)))
+            block_floor = floor_pt(font_pt, MIN_PT)
         target = baseline_of(block, page_height, font_pt)
         y_pt = max(0.0, float(adjustment.get("y", target)) + float(adjustment.get("shift", 0.0)))
         h_pt = max(6.0, min(room, page_height - y_pt - 4.0))
-        base_pt = body_of(block, {}, font_pt, MIN_PT)
         inline_formulas = room < base_pt * 2.6 and "$$" in md
         text = sanitize_display_math(md).strip()
         display_only = (not inline_formulas) and re.fullmatch(r"\$\$[\s\S]*\$\$", text) is not None \
@@ -248,9 +370,11 @@ def build_page(adjustments):
         # A display formula followed by prose cannot live inside `par` (Typst
         # drops it or inlines it); mixed_display_content keeps it a block.
         mixed_display = "$$" in text and not display_only and not inline_formulas
-        content = "" if mixed_display else md_to_typst(md, inline_formulas or (not display_only and "$$" in text))
+        content = "" if (mixed_display or heading is not None) else \
+            md_to_typst(md, inline_formulas or (not display_only and "$$" in text))
         if not mixed_display and content.strip() == "":
-            continue
+            if heading is None:
+                continue
         marker_number = len(placed) + 1
         marker = "MD%03d" % marker_number
         # The marker is its own absolutely placed element, written just before the
@@ -260,7 +384,10 @@ def build_page(adjustments):
         parts.append("#place(dx: %.2fpt, dy: %.2fpt, text(size: 1pt, fill: white)[%s])" %
                      (x_pt, y_pt, marker))
         align = align_name(block)
-        if display_only:
+        if heading is not None:
+            inner = heading_content(heading[0], heading[1], heading[2], body_pt, lead_pt,
+                                    base_pt * LEADING_RATIO_FLOOR, base_pt, align)
+        elif display_only:
             # A block equation is a block element: it must not sit inside `par`,
             # which would make Typst drop it. It is centred like the LaTeX one.
             inner = "align(center)[#text(size: %.2fpt)[%s]]" % (body_pt, content)
@@ -292,6 +419,9 @@ def build_page(adjustments):
             "room": h_pt,
             "body": body_pt,
             "leading": lead_pt,
+            "baseLeading": base_lead if base_lead > 0 else lead_pt,
+            "floor": block_floor,
+            "heading": heading[0] if heading is not None else 0,
             "align": align,
             "y": y_pt,
         })

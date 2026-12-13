@@ -542,8 +542,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       }, [documentKey, reader.bookId, reader.code])
       // Questions are chapter marks (the model is told the page number in the
       // chapter PDF), not marks of one file. A produced PDF has its own pages,
-      // so the chapter's question boxes must not be painted on it.
-      const chapterDocument = reader.name === ''
+      // so the chapter's question boxes must not be painted on it — and neither
+      // must they be painted on the translated variant: the boxes belong to the
+      // original page they were drawn on, and the same predicate already gates
+      // the note row (`panel.js`'s `sourceDoc`).
+      const chapterDocument = reader.name === '' && reader.variant !== 'translated'
       const inkStore = useMemo(
         () => createAnnotationStore(reader.bookId, reader.code, 'reader', documentKey, legacyInk),
         [reader.bookId, reader.code, documentKey, legacyInk],

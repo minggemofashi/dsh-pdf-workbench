@@ -14,9 +14,12 @@ import { ALL_MODES, SESSION_TIERS } from '../../shared/session-modes.js'
 import { HOST_SESSION_KEY, SESSION_TIER_PREFIX, WORKSPACE_STORAGE } from '../../shared/storage-keys.js'
 
     /**
-     * Remember one session's answer tier; an empty tier clears it.
+     * Remember one session's answer tier; an empty tier clears it. Since
+     * 2026-12-13 the three tiers became one 答疑 answer: `SESSION_TIERS` is
+     * empty, so a new session never writes this key. It stays the one writer,
+     * because old sessions keep their stored tier and still read it back.
      * @param {string} sessionId - the session.
-     * @param {string} tier - one of `SESSION_TIERS`.
+     * @param {string} tier - a tier name no creation path offers any more, or ''.
      * @returns {void}
      */
     function writeSessionTier(sessionId, tier) {

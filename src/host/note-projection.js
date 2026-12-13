@@ -6,9 +6,14 @@
  * look like". This module is that single projection: it walks the chapter
  * source's sections and theorems, attaches each card to the address that owns
  * it, and renders the blocks as notes callouts (`> [!类型] …`) that
- * `html-render.js` already turns into styled HTML. Proofs and steps follow
- * their theorem; figures and tables follow by page; a card whose address is not
- * in the source falls back to `page` + `address` under `## 未归类`.
+ * `html-render.js` already turns into styled HTML. The book's own proof text and
+ * its steps are not part of a notebook (2026-12-13: 笔记里不给证明，只给「按例子的
+ * 证明」): a `step-*` address renders nothing and is given no invisible anchor,
+ * and a `proof-*` address renders no proof body — only the cards the reader
+ * wrote on it, under the same 证明（定理 …） headline, because a card is content
+ * the reader asked for. A proof with no card at all disappears. Figures and
+ * tables follow by page; a card whose address is not in the source falls back to
+ * `page` + `address` under `## 未归类`.
  *
  * The page itself is a **main-line index** plus 条目, in the structure the
  * product fixed on 2026-12-13: the index is the returned `toc` (sections and
@@ -19,12 +24,25 @@
  * how the reader sees the part of the chapter not written yet. A section's 条目
  * are listed only when one rendered (a chapter's dozens of theorems would bury
  * the sections, so the 2026-12-13 decision listed the sections only). Every 条目 opens
- * with a **skeleton row** — its printed label and page, then the source
- * statement's first sentence cut to 80 characters with the formulas kept, then
- * one `白话：…` line taken from the guide card's `conclusion` — followed by its
- * blocks in one fixed order: proof walkthrough (folded), stuck point, Q&A card,
- * exercise cards. An address of a rendered section that has no content renders
- * no card at all: it keeps only an invisible anchor.
+ * with a **skeleton row** — its printed label and page, then **one** line of
+ * text — followed by its blocks in one fixed order: the example derivation
+ * (folded), stuck point, Q&A card, exercise cards. An address of a rendered
+ * section that has no content renders no card at all: it keeps only an
+ * invisible anchor.
+ *
+ * The skeleton row's one line is the source statement's first sentence, cut to
+ * 80 characters with the formulas kept (2026-12-13: 定理直接给原文就行了). An
+ * English statement is the exception: the row prints the guide card's Chinese
+ * `conclusion` instead — the original is one click away in the book — and falls
+ * back to the statement when the card wrote no conclusion. Nothing is ever
+ * invented from another field. The card's other fields (条件/触发/最小对象)
+ * follow below the row; `结论` is printed only as the row, never twice.
+ *
+ * Blocks are separated by a blank line, and so are the paragraphs inside one
+ * card (the row and each labelled field), because a soft break is printed as a
+ * space: without it an entry's text runs together into one paragraph. The
+ * blank line is written as an empty `>` line, so the card stays one blockquote
+ * — one callout, one `id` — instead of splitting into several.
  *
  * Both views are projections of the same `cards` array, never a second copy:
  * `full` keeps hidden and tombstoned cards and marks them 已剪枝, `polished`
@@ -64,7 +82,6 @@
  *
  * @module dsh-pdf-workbench/note-projection
  */
-import { stepId } from './chapter-source.js'
 import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES } from './note-cards.js'
 import { hiddenBlockIds } from './stores/notebook.js'
 
@@ -88,6 +105,27 @@ const UNSORTED_HEADING = '未归类'
 
 /** Node rank within one section on the same page. */
 const NODE_RANK = new Map([['theorem', 0], ['figure', 1], ['table', 1], ['proof', 2]])
+
+/**
+ * The source families whose cards never render.
+ *
+ * A `step-*` address is a fragment of the book's proof, and a notebook no longer
+ * carries proofs (2026-12-13: 笔记里不给证明). A card the reader wrote on a step
+ * has no 条目 to hang under, so it is dropped rather than parked under 未归类.
+ * A `proof-*` address is different: it carries no proof body either, but the
+ * cards written there are the reader's own and still render.
+ */
+const NO_CARD_FAMILIES = new Set(['step'])
+
+/**
+ * The source families that never own an invisible anchor.
+ *
+ * A proof renders only through the cards written on it ({@link renderProofCards}),
+ * so with no card there is nothing behind the anchor and the address is left out
+ * instead of becoming a spot the reader can click into and find empty. A step is
+ * never rendered at all, so it is anchored just as little.
+ */
+const NO_ANCHOR_FAMILIES = new Set(['proof', 'step'])
 
 /**
  * Most entries one note TOC may carry. The HTML renderer caps an explicit TOC
@@ -131,12 +169,12 @@ const ANCHOR_KIND = '锚'
 /**
  * The fixed order of one entry's blocks, after its skeleton row.
  *
- * The reader meets a proof walkthrough (`guide-derivation`, folded), then the
- * point the reader is stuck at (`guide-gap`), then the Q&A card (`qa`), then the
- * exercise cards (`exercise`; a card with a `link` is N3's exercise card, which
- * this slice still renders as an ordinary exercise). A `guide-card` never
- * reaches this order: it is the skeleton row's own body (see
- * {@link entryCallouts}). Ties keep the stored order.
+ * The reader meets the 按例子的证明 (`guide-derivation`, folded — the one proof
+ * shape a notebook keeps), then the point the reader is stuck at (`guide-gap`),
+ * then the Q&A card (`qa`), then the exercise cards (`exercise`; a card with a
+ * `link` is N3's exercise card, which this slice still renders as an ordinary
+ * exercise). A `guide-card` never reaches this order: it is the skeleton row's
+ * own body (see {@link entryCallouts}). Ties keep the stored order.
  */
 const BLOCK_ORDER = new Map([
   ['guide-card', 0],
@@ -178,30 +216,10 @@ const LINK_TITLE = '习题'
 const NO_HIDDEN_BLOCKS = new Set()
 
 /**
- * Longest skeleton excerpt, in characters. A statement is shown as its first
- * sentence, cut here; the row is an at-a-glance reminder, not a second copy of
- * the book.
+ * Longest skeleton row, in characters. The row is one line of the book cut
+ * here; it is an at-a-glance reminder, not a second copy of the statement.
  */
 const SKELETON_LIMIT = 80
-
-/** The printed label of the skeleton row's plain-language second row. */
-const PLAIN_LABEL = '白话'
-
-/**
- * Longest plain-language row, in characters including its ellipsis. The row is
- * the model's own one-sentence conclusion, so it is normally far shorter; this
- * only stops a runaway field from taking over the page.
- */
-const PLAIN_LIMIT = 120
-
-/**
- * A hard line break the skeleton row keeps between its two rows.
- *
- * The renderer turns a paragraph's soft breaks into spaces, so two `>` lines
- * would run together on the page; a trailing backslash is Markdown's hard break
- * and stays two lines without a second paragraph.
- */
-const HARD_BREAK = '\\'
 
 /** The document's fixed h1; it always takes this heading slug first. */
 const NOTE_TITLE = '笔记'
@@ -492,7 +510,20 @@ function isPruned(card) {
 }
 
 /**
- * Append one labelled field to a callout body, keeping its own line breaks.
+ * The body line that opens a new paragraph inside a callout.
+ *
+ * The renderer prints a paragraph's soft breaks as spaces, so consecutive `>`
+ * lines would run together on the page; an empty `>` line splits them into two
+ * paragraphs without closing the blockquote, which keeps the card one callout.
+ */
+const PARAGRAPH_BREAK = ''
+
+/**
+ * Append one labelled field to a callout body as its own paragraph.
+ *
+ * The field's own line breaks stay inside that paragraph; only the field as a
+ * whole is separated from what precedes it, so an entry reads as one paragraph
+ * per field instead of one run-on line.
  * @param {string[]} lines - body lines.
  * @param {string} label - printed label.
  * @param {unknown} value - field value.
@@ -501,12 +532,13 @@ function isPruned(card) {
 function pushField(lines, label, value) {
   if (typeof value !== 'string' || value.trim() === '') return
   const rows = value.split(/\r?\n/u)
+  if (lines.length > 0) lines.push(PARAGRAPH_BREAK)
   lines.push(`**${label}**：${rows[0]}`)
   for (let index = 1; index < rows.length; index += 1) lines.push(rows[index])
 }
 
 /**
- * Append plain block text, keeping its own line breaks.
+ * Append plain block text as its own paragraph, keeping its line breaks.
  * @param {string[]} lines - body lines.
  * @param {unknown} value - block text.
  * @returns {void}
@@ -515,6 +547,7 @@ function pushText(lines, value) {
   if (typeof value !== 'string' || value.trim() === '') return
   const rows = value.split(/\r?\n/u)
   while (rows.length > 1 && rows[rows.length - 1].trim() === '') rows.pop()
+  if (lines.length > 0) lines.push(PARAGRAPH_BREAK)
   for (const row of rows) lines.push(row)
 }
 
@@ -769,9 +802,9 @@ function hiddenLookupOf(notebook) {
 /**
  * One card's blocks in the entry's fixed element order.
  *
- * The stored order is not the reading order: a proof walkthrough belongs before
- * the Q&A card and both belong before an exercise card. Ties (two `guide-gap`
- * blocks, several exercise cards) keep the order the notebook stored them in.
+ * The stored order is not the reading order: the 按例子的证明 belongs before the
+ * Q&A card and both belong before an exercise card. Ties (two `guide-gap` blocks,
+ * several exercise cards) keep the order the notebook stored them in.
  * @param {unknown} card - a notebook card.
  * @returns {object[]} the blocks.
  */
@@ -861,48 +894,62 @@ function skeletonLineOf(statement) {
 }
 
 /**
- * The plain-language sentence a guide card gives the skeleton row.
+ * Whether a source statement reads as English.
  *
- * The row's second line is the card's own `conclusion` — the model's one
- * sentence of 白话 — not a second excerpt of the book. It is collapsed to one
- * line (a newline would break the callout) and cut to {@link PLAIN_LIMIT}
- * characters with `…`; nothing is invented when the field is absent or empty,
- * because a made-up summary would be worse than no second row.
- * @param {unknown} block - a stored block.
- * @returns {string} the one-line conclusion; '' when there is none.
+ * The row's one line is the book's own words, except for an English statement:
+ * the boss's rule is 英文的给中文，反正点击能跳转回原文, so such a statement is
+ * replaced by the guide card's Chinese conclusion. The test is the cheapest
+ * evidence available — the first character is a Latin letter and the whole
+ * statement holds no Han character — which is enough to tell an English sentence
+ * from a Chinese one and never guesses on a formula that opens the statement.
+ * @param {unknown} statement - the source record's `statement`.
+ * @returns {boolean} true when the statement reads as English.
  */
-function plainLineOf(block) {
-  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return ''
-  const record = /** @type {Record<string, unknown>} */ (block)
-  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
-  const flat = trimOf(fields.conclusion).replace(/\s+/gu, ' ')
-  if (flat === '') return ''
-  const chars = [...flat]
-  if (chars.length <= PLAIN_LIMIT) return flat
-  const body = chars.slice(0, PLAIN_LIMIT - 1).join('').trim()
-  return body === '' ? '' : `${body}…`
+function looksEnglish(statement) {
+  const flat = trimOf(statement)
+  if (flat === '') return false
+  if (!/[A-Za-z]/u.test([...flat][0])) return false
+  return countOf(flat, HAN) === 0
 }
 
 /**
- * The labelled detail lines a guide card adds below the skeleton row's two rows.
+ * The one-line Chinese conclusion a guide card wrote, as the row of an English
+ * entry.
  *
- * The card's `conclusion` is the row's own second row (see
- * {@link plainLineOf}), so it is not printed a second time as a labelled field;
- * the other three keep the labels §2.3 gives them. A guide card hidden in the
- * 精品 view never reaches this helper — its caller skips it first.
+ * The field is the model's own one sentence; it is collapsed to one line (a
+ * newline would break the callout) and read through the same excerpt rule as a
+ * statement ({@link skeletonLineOf}). Nothing is invented when the field is
+ * absent or empty — the caller then keeps the statement.
  * @param {unknown} block - a stored block.
- * @returns {string[]} the detail lines; [] for anything but a guide card.
+ * @returns {string} the row text; '' when the card wrote no conclusion.
  */
-function guideRowLines(block) {
-  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return []
+function conclusionRowOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return ''
   const record = /** @type {Record<string, unknown>} */ (block)
   const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
-  const lines = []
+  return skeletonLineOf(fields.conclusion)
+}
+
+/**
+ * Append the labelled detail lines a guide card adds below the skeleton row.
+ *
+ * The card's `conclusion` is the row itself for an English entry (see
+ * {@link conclusionRowOf}) and is not printed at all otherwise — the boss asked
+ * for the book's own statement, not a second 白话 line — so only the other three
+ * fields keep the labels §2.3 gives them. Each is its own paragraph. A guide
+ * card hidden in the 精品 view never reaches this helper: its caller skips it.
+ * @param {unknown} block - a stored block.
+ * @param {string[]} lines - the body lines to append to.
+ * @returns {void}
+ */
+function pushGuideRows(block, lines) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'guide-card') return
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
   for (const [key, label] of FIELD_LABELS.get('guide-card') ?? []) {
     if (key === 'conclusion') continue
     pushField(lines, label, fields[key])
   }
-  return lines
 }
 
 /**
@@ -1004,19 +1051,18 @@ function cardCallouts(card, context, view, output, hidden) {
  * Render one 条目: its skeleton row first, then its blocks in the fixed order.
  *
  * The skeleton is one callout whose headline is the printed label and page
- * (`定理 9 · 第 3 页`, `习题 3.1 · 第 8 页`, …), followed by **two fixed rows**:
- * the source statement's first sentence ({@link skeletonLineOf}), then one
- * `白话：…` line carrying the guide card's own `conclusion`
- * ({@link plainLineOf}). The second row exists only when the card wrote one — it
- * is never faked from another field. A hard break keeps the rows on two lines;
- * the renderer prints a soft break as a space, so without it the statement and
- * its 白话 would run together. The boss's element list has no separate slot for
- * a `guide-card`, and that block is the most valuable content the generator
- * writes, so its remaining fields (条件/触发/最小对象, {@link guideRowLines})
- * follow below the two rows inside the same card — its `conclusion` is not
- * repeated there, because it is already the second row. The row also owns
- * `id="addr-<address>"`, which is what the chapter's main-line index links to,
- * and — with `actions` on — the 按例子的证明 / 生成习题 buttons.
+ * (`定理 9 · 第 3 页`, `习题 3.1 · 第 8 页`, …), followed by **one** line of
+ * text: the source statement's first sentence ({@link skeletonLineOf}) — the
+ * boss's 定理直接给原文就行了. An English statement is the one exception: the row
+ * prints the guide card's Chinese `conclusion` instead
+ * ({@link conclusionRowOf}), because the original is one click away in the book,
+ * and keeps the statement when the card wrote none. The boss's element list has
+ * no separate slot for a `guide-card`, so its remaining fields
+ * (条件/触发/最小对象, {@link pushGuideRows}) follow below the row inside the same
+ * card, each its own paragraph; `结论` is never printed twice — it is the row or
+ * it is absent. The row also owns `id="addr-<address>"`, which is what the
+ * chapter's main-line index links to, and — with `actions` on — the
+ * 按例子的证明 / 生成习题 buttons.
  *
  * A theorem-like entry is listed in the index as soon as it renders its
  * skeleton: the skeleton exists exactly when the entry has any content, and an
@@ -1058,9 +1104,11 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
     tocLabel: reference ? oneLine(entry.title) : '',
   }
   const statement = skeletonLineOf(entry.record?.statement)
-  /** The row's second line: the first guide card's conclusion, or ''. */
-  let plain = ''
-  /** The guide cards' remaining fields, below the two fixed rows. */
+  /** Whether the row should print the card's Chinese conclusion instead. */
+  const english = looksEnglish(entry.record?.statement)
+  /** The row of an English entry: the first guide card's conclusion, or ''. */
+  let conclusion = ''
+  /** The guide cards' remaining fields, below the row. */
   const details = []
   const rest = []
   /** @type {Array<{ block: object, hidden: boolean }>} */
@@ -1083,17 +1131,18 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
       if (lines === null) continue
       if (isHidden && view === 'polished') continue
       row.push({ block, hidden: isHidden })
-      if (plain === '') plain = plainLineOf(block)
-      details.push(...guideRowLines(block))
+      if (conclusion === '') conclusion = conclusionRowOf(block)
+      pushGuideRows(block, details)
       shows = true
     }
   }
-  // The two fixed rows of a skeleton: the statement as the book wrote it, then
-  // the guide card's one sentence of 白话. A hard break keeps them on two lines
-  // (a soft break would be printed as a space), and only when a row follows.
+  // The one row of a skeleton: the statement as the book wrote it, or — for an
+  // English statement — the card's own Chinese sentence. The card's other fields
+  // follow as their own paragraphs, so the row never runs into them.
   const body = []
-  if (statement !== '') body.push(plain === '' && details.length === 0 ? statement : `${statement}${HARD_BREAK}`)
-  if (plain !== '') body.push(`${PLAIN_LABEL}：${plain}`)
+  if (english && conclusion !== '') body.push(conclusion)
+  else if (statement !== '') body.push(statement)
+  if (details.length > 0 && body.length > 0) body.push(PARAGRAPH_BREAK)
   body.push(...details)
   // The skeleton row is what an 条目 is: it exists for a source address that has
   // note content. In the 精品 view a fully hidden 答疑/习题 card is no content —
@@ -1211,21 +1260,24 @@ function entryOf(index, address) {
 
 /**
  * Group renderable cards by the address family they belong to.
+ *
+ * A `step-*` card is dropped here rather than grouped: a step is a fragment of
+ * the book's proof, a notebook carries no proof body, and the reader's own
+ * content on a step has no 条目 to hang under ({@link NO_CARD_FAMILIES}).
  * @param {object[]} cards - renderable cards.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @returns {{ section: Map<string, object[]>, theorem: Map<string, object[]>,
- *   proof: Map<string, object[]>, step: Map<string, object[]>,
- *   figure: Map<string, object[]>, table: Map<string, object[]>, unknown: object[] }} the layout.
+ *   proof: Map<string, object[]>, figure: Map<string, object[]>,
+ *   table: Map<string, object[]>, unknown: object[] }} the layout.
  */
 function layoutCards(cards, index) {
   /** @type {{ section: Map<string, object[]>, theorem: Map<string, object[]>,
-   *   proof: Map<string, object[]>, step: Map<string, object[]>,
-   *   figure: Map<string, object[]>, table: Map<string, object[]>, unknown: object[] }} */
+   *   proof: Map<string, object[]>, figure: Map<string, object[]>,
+   *   table: Map<string, object[]>, unknown: object[] }} */
   const layout = {
     section: new Map(),
     theorem: new Map(),
     proof: new Map(),
-    step: new Map(),
     figure: new Map(),
     table: new Map(),
     unknown: [],
@@ -1237,6 +1289,7 @@ function layoutCards(cards, index) {
   }
   for (const card of cards) {
     const entry = entryOf(index, card.address)
+    if (entry !== null && NO_CARD_FAMILIES.has(entry.family)) continue
     const map = entry === null ? undefined : layout[entry.family]
     if (map === undefined) {
       layout.unknown.push(card)
@@ -1318,8 +1371,11 @@ function sectionForTheorem(theorem, sections) {
  * does not render are not anchored: there is no heading for them to sit under.
  *
  * The placement mirrors the node walk: a theorem goes to the section its
- * page/number/suffix hints at, a proof or step follows its theorem, and a
- * figure, table or section card follows its page.
+ * page/number/suffix hints at, a proof follows its theorem, and a figure, table
+ * or section card follows its page. A step address is never anchored — the
+ * projection does not render steps at all — and neither is a proof's own address
+ * ({@link NO_ANCHOR_FAMILIES}): a proof shows up only through the cards written
+ * on it, so an anchor without one would be a click into nothing.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object[]} sections - sections in document order.
  * @returns {Map<string, string[]>} section id → addresses.
@@ -1337,6 +1393,7 @@ function sectionAddresses(index, sections) {
   }
   for (const [address, entry] of index.byAddress) {
     if (!isNoteAddress(address)) continue
+    if (NO_ANCHOR_FAMILIES.has(entry.family)) continue
     if (entry.family === 'section') {
       add(entry.record, address)
       continue
@@ -1384,17 +1441,38 @@ function compareUnknown(left, right) {
 }
 
 /**
- * The steps of one proof, defensively read.
- * @param {object} proof - a source proof.
- * @returns {object[]} the step records.
+ * Render the cards the reader wrote at one proof's address.
+ *
+ * A notebook carries no proof body (2026-12-13: 笔记里不给证明，只给「按例子的
+ * 证明」), so nothing of the book's proof is printed here. What a reader wrote on
+ * a `proof-*` address — a Q&A card, a stuck point, a simple exercise — is the
+ * reader's own content and still renders, under the same 证明（定理 …） headline
+ * the address gives it.
+ * @param {object} proof - the source proof.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {'full' | 'polished'} view - the view.
+ * @param {ProjectionOutput | null} output - anchors and TOC candidates.
+ * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @returns {string[]} callout chunks.
  */
-function stepsOf(proof) {
-  return Array.isArray(proof.steps) ? proof.steps.filter(isRecord) : []
+function renderProofCards(proof, index, layout, view, output, hidden) {
+  const proofEntry = entryOf(index, proof.id)
+  if (proofEntry === null) return []
+  const chunks = []
+  for (const card of layout.proof.get(proof.id) ?? []) {
+    chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), view, output, hidden))
+  }
+  return chunks
 }
 
 /**
- * Render one theorem node: its 条目 (skeleton row + blocks), then its proof
- * card and its step cards.
+ * Render one theorem node: its 条目 (skeleton row + blocks), then the cards at
+ * its proof's address.
+ *
+ * The proof's own steps are not part of a notebook, so no step address is
+ * rendered or anchored; the proof address keeps only what the reader wrote on
+ * it ({@link renderProofCards}).
  * @param {object} node - a theorem node.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
@@ -1411,27 +1489,13 @@ function renderTheorem(node, index, layout, view, output, hidden) {
     chunks.push(...entryCallouts(theorem.id, theoremEntry, layout.theorem.get(theorem.id) ?? [], view, output, hidden))
   }
   if (node.proof === null) return chunks
-  const proof = node.proof
-  const proofEntry = entryOf(index, proof.id)
-  if (proofEntry !== null) {
-    for (const card of layout.proof.get(proof.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), view, output, hidden))
-    }
-  }
-  for (const step of stepsOf(proof)) {
-    const address = stepId(proof, step.n)
-    const stepEntry = entryOf(index, address)
-    if (stepEntry === null) continue
-    for (const card of layout.step.get(address) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), view, output, hidden))
-    }
-  }
+  chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
   return chunks
 }
 
 /**
  * Render one standalone proof node (a proof with no theorem, or one the chosen
- * theorem does not own), including its step cards.
+ * theorem does not own): the cards written at its address, never its steps.
  * @param {object} proof - the source proof.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
@@ -1441,22 +1505,7 @@ function renderTheorem(node, index, layout, view, output, hidden) {
  * @returns {string[]} callout chunks.
  */
 function renderProof(proof, index, layout, view, output, hidden) {
-  const chunks = []
-  const proofEntry = entryOf(index, proof.id)
-  if (proofEntry !== null) {
-    for (const card of layout.proof.get(proof.id) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, proofEntry, view), view, output, hidden))
-    }
-  }
-  for (const step of stepsOf(proof)) {
-    const address = stepId(proof, step.n)
-    const stepEntry = entryOf(index, address)
-    if (stepEntry === null) continue
-    for (const card of layout.step.get(address) ?? []) {
-      chunks.push(...cardCallouts(card, contextOf(card, stepEntry, view), view, output, hidden))
-    }
-  }
-  return chunks
+  return renderProofCards(proof, index, layout, view, output, hidden)
 }
 
 /**
@@ -1574,6 +1623,11 @@ function renderUnknown(card, view, output, hidden) {
 
 /**
  * Build the theorem/proof/figure nodes that actually have renderable cards.
+ *
+ * A proof node exists only for the cards written at its address: the proof body
+ * is not a notebook element, so a proof nobody wrote a card on has no node at
+ * all. A theorem node exists for the same reason — its own cards, or the cards
+ * at its proof's address, which render right after its 条目.
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @returns {{ nodes: object[] }} the nodes.
@@ -1602,9 +1656,7 @@ function buildNodes(index, layout) {
     const proof = proofForTheorem.get(theorem.id) ?? null
     const theoremCards = layout.theorem.get(theorem.id) ?? []
     const proofCards = proof === null ? [] : layout.proof.get(proof.id) ?? []
-    const stepCards = proof !== null && stepsOf(proof).some(step =>
-      (layout.step.get(stepId(proof, step.n)) ?? []).length > 0)
-    if (theoremCards.length === 0 && proofCards.length === 0 && !stepCards) continue
+    if (theoremCards.length === 0 && proofCards.length === 0) continue
     nodes.push({
       type: 'theorem',
       page: pageOf(theorem.page),
@@ -1617,8 +1669,7 @@ function buildNodes(index, layout) {
   for (const proof of index.proofs) {
     if (attachedProofs.has(proof)) continue
     const proofCards = layout.proof.get(proof.id) ?? []
-    const stepCards = stepsOf(proof).some(step => (layout.step.get(stepId(proof, step.n)) ?? []).length > 0)
-    if (proofCards.length === 0 && !stepCards) continue
+    if (proofCards.length === 0) continue
     const entry = entryOf(index, proof.id)
     nodes.push({
       type: 'proof',
@@ -1650,17 +1701,21 @@ function buildNodes(index, layout) {
  * the source is emitted, in `order`, and one with nothing to show is written as
  * a heading plus a 待写 mark in the index. Inside one section,
  * theorems, figures/tables and unattached proofs are sorted by page and then
- * source order; a theorem's proof and steps are emitted immediately after the
- * theorem's own 条目. Cards whose address is not in the source are sorted by
- * `page` + `address` at the end under `## 未归类`. No clock is read, so two
- * calls with the same inputs return byte-identical output.
+ * source order; the cards written at a theorem's proof address are emitted
+ * immediately after the theorem's own 条目, and a step address renders nothing.
+ * Cards whose address is not in the source are sorted by `page` + `address` at
+ * the end under `## 未归类`. No clock is read, so two calls with the same inputs
+ * return byte-identical output.
  *
  * Each 条目 starts with its skeleton row (see {@link entryCallouts}) and then
- * carries its blocks in one fixed order — proof walkthrough (folded), stuck
- * point, Q&A card, exercise cards — because the reader's questions are always
- * the same ones in the same sequence. An address of a rendered section that has
- * no content is rendered as an invisible anchor callout, so a deep link to it
- * still lands in the right place while nothing is painted.
+ * carries its blocks in one fixed order — the example derivation (按例子的证明,
+ * folded), stuck point, Q&A card, exercise cards — because the reader's
+ * questions are always the same ones in the same sequence. Blocks are separated
+ * by a blank line, and a card's inner paragraphs (the row, each labelled field)
+ * by an empty `>` line, so the page reads in paragraphs. An address of a
+ * rendered section that has no content is rendered as an invisible anchor
+ * callout, so a deep link to it still lands in the right place while nothing is
+ * painted.
  *
  * `callouts` is in render order and describes exactly the callouts the
  * Markdown will open: `{ address, anchorId, block, hidden, link }`. `address` is

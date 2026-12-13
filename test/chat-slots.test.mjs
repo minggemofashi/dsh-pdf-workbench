@@ -122,10 +122,17 @@ ok('the reader side 会话 menu starts only chat-slot conversations',
 
 const dialogsText = readFileSync(new URL('../src/client/features/sessions/dialogs.js', import.meta.url), 'utf8')
 ok('the chapter session panel lists only chat-slot groups',
-  dialogsText.includes("import { CHAT_SLOTS, SESSION_TIERS } from '../../shared/session-modes.js'")
+  dialogsText.includes("import { CHAT_SLOTS } from '../../shared/session-modes.js'")
   && /const requested = Array\.isArray\(props\.modes\) \? props\.modes : CHAT_SLOTS/u.test(dialogsText)
   && /const modes = requested\.filter\(mode => CHAT_SLOTS\.includes\(mode\)\)/u.test(dialogsText)
   && !/\bMODES\b/u.test(dialogsText))
+// 2026-12-13: the three answer tiers became one 答疑 answer, so a new-session
+// menu must not offer a tier row. Old sessions keep their tier badge.
+ok('the chapter session menu no longer offers an answer tier',
+  !dialogsText.includes('SESSION_TIERS') && !dialogsText.includes('sep-tier')
+  && !dialogsText.includes('sessionSwitchTier')
+  && dialogsText.includes('readSessionTier'),
+  dialogsText.slice(dialogsText.indexOf('const rows = ['), dialogsText.indexOf('const run = row')))
 
 /* ------------------------------------------- chat panel tree filtering -- */
 const BOOK = 'book-1'

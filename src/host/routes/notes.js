@@ -14,7 +14,7 @@ import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard } from '
 import { resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -280,6 +280,7 @@ export function createNoteRoutes(context) {
           }
           const now = Date.now()
           let next = notebook
+          let duplicate = false
           if (action === 'add-block') {
             // Inserting into a card needs that card: an address only in the
             // source is what kind `upsert` is for (the client asks exactly that).
@@ -287,7 +288,28 @@ export function createNoteRoutes(context) {
               fail(response, 400, 'no-card', '这张卡还没有收入笔记，先用 upsert 建卡')
               return
             }
-            for (const block of patch.blocks) next = addBlock(next, patch.address, block, now)
+            // A block the card already carries is not appended again: the walk
+            // turn writes its `guide-derivation` block back when the answer
+            // settles, and 「加载卡片」 then posts the very same block. The file
+            // is not touched and the read notebook answers as it is; only the
+            // success shape gains the optional `duplicate` flag.
+            let appended = 0
+            for (const block of patch.blocks) {
+              const target = cardOf(next, patch.address)
+              if (target !== null && cardHasBlock(target, block)) {
+                duplicate = true
+                continue
+              }
+              const after = addBlock(next, patch.address, block, now)
+              if (after !== next) {
+                next = after
+                appended += 1
+              }
+            }
+            if (duplicate && appended === 0) {
+              sendJson(response, 200, { ok: true, notebook, duplicate: true })
+              return
+            }
           } else {
             const meta = buildNoteIndex(source).byAddress.get(patch.address)
             const existing = cardOf(next, patch.address)
@@ -308,6 +330,7 @@ export function createNoteRoutes(context) {
           sendJson(response, 200, {
             ok: true,
             notebook: await writeNotebook(library, match.book.id, match.chapter.code, next),
+            ...(duplicate ? { duplicate: true } : {}),
           })
         } catch (error) {
           fail(response, 400, 'notebook-failed', String(error && error.message ? error.message : error))

@@ -1668,6 +1668,7 @@ import {
         card,
         phase,
         loaded,
+        notebook: props.notebook,
         notebookReady,
         notebookHasAddress,
         error,

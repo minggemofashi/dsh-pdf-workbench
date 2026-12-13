@@ -93,10 +93,14 @@
     const TITLE_MODE = { general: '会话', extract: '提取', qa: '答疑', exercise: '习题', guide: '导读' }
 
     /**
-     * Answer tiers a Q&A session can be created with.
-     * @type {string[]}
+     * Answer tiers a Q&A session can be created with. Empty since 2026-12-13:
+     * the three tiers were merged into the one 答疑 answer, so a new session
+     * never picks one. Nothing that reads old data may use this list — old
+     * titles and old `pdfdesk:tier:` values still resolve through `TIER_TITLE`
+     * / `KNOWN_TIERS`; being empty is what stops a new tier being written.
+     * @type {readonly string[]}
      */
-    const SESSION_TIERS = ['quick', 'close', 'long']
+    const SESSION_TIERS = Object.freeze([])
 
     /**
      * The tier word written into a Q&A title after the mode (`答疑·精读（续 2）`).
@@ -105,6 +109,15 @@
      * @type {Record<string, string>}
      */
     const TIER_TITLE = { quick: '快答', close: '精读', long: '长文' }
+
+    /**
+     * Every tier that was ever written, in the order `TIER_TITLE` lists them.
+     * Read side only: `readSessionTier` and `recordTier` still decode a stored
+     * tier and an old title (`答疑·精读（续 2）`), while `SESSION_TIERS` decides
+     * what a new session may pick.
+     * @type {readonly string[]}
+     */
+    const KNOWN_TIERS = Object.freeze(Object.keys(TIER_TITLE))
 
 export {
   MODES,
@@ -117,5 +130,6 @@ export {
   sessionModesFor,
   TITLE_MODE,
   TIER_TITLE,
+  KNOWN_TIERS,
   SESSION_TIERS,
 }
