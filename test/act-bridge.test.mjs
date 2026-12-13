@@ -12,9 +12,10 @@
  * from the frame the caller registered, never from the address.
  *
  * N2b/N3 (2026-12-13) adds two optional fields and a second action family: the
- * pane's own four actions (`hide-block` / `restore-block` / `open-note` /
- * `open-exercise`) carry an optional `block` (`blk-…`) and `link` (a bare
- * product stem), and a malformed one is dropped instead of refusing the act.
+ * pane's own actions (`hide-block` / `restore-block` / `open-note` /
+ * `open-exercise` / `generate-section`) carry an optional `block` (`blk-…`) and
+ * `link` (a bare product stem), and a malformed one is dropped instead of
+ * refusing the act.
  * The act yields `{ action, address, text, block, link }` only — the chapter
  * comes from the frame the caller registered, never from the address.
  *
@@ -68,7 +69,7 @@ ok('the action whitelist holds the three 拆解 modes, the check, the walk and b
   BRIDGE_ACT_ACTIONS)
 ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
-    'hide-block', 'restore-block', 'open-note', 'open-exercise',
+    'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
@@ -175,9 +176,17 @@ const paneAct = data => readActMessage(
   paneFrame,
 )
 
-ok('the four pane actions are taken without 题干 text (they ask nothing of the model)',
+ok('the pane actions are taken without 题干 text (they ask nothing of the model)',
   BRIDGE_ACT_PANE_ACTIONS.every(action => paneAct({ action })?.action === action),
   BRIDGE_ACT_PANE_ACTIONS.map(action => paneAct({ action })))
+ok('generate-section carries the section address it names',
+  paneAct({ action: 'generate-section', address: 's-4.1' })?.address === 's-4.1'
+  && paneAct({ action: 'generate-section', address: 's-p3-1' })?.address === 's-p3-1')
+ok('generate-section never becomes a chat turn, and a bad address is refused',
+  BRIDGE_ACT_ACTIONS.includes('generate-section') === false
+  && paneAct({ action: 'generate-section', address: '' }) === null
+  && paneAct({ action: 'generate-section', address: '§4.1' }) === null
+  && paneAct({ action: 'generate-section', address: 'bad address' }) === null)
 ok('a chat action without text is still refused',
   paneAct({ action: 'check', text: '  ' }) === null && paneAct({ action: 'check', text: '' }) === null)
 ok('hide/restore carry the block id they name',

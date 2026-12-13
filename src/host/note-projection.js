@@ -52,7 +52,9 @@
  * drops them. No timestamp, no file, no clock and no randomness enter the
  * output, so projecting the same notebook twice is byte-identical — that is
  * what lets the print view and the preview agree. An empty (or fully pruned)
- * notebook returns a fixed empty-state text; it is Host copy, not a locale key.
+ * notebook returns a fixed empty-state text — unless `skeleton` asks for the
+ * chapter's whole index, which is what the note page always renders first
+ * (2026-12-13); the empty-state text is Host copy, not a locale key.
  *
  * Block-level pruning is the second axis (N2b): `hiddenBlockIds` says which
  * blocks of one card the reader hid, and the two views read it differently.
@@ -311,6 +313,9 @@ function labelWithName(label, name) {
 /** The document's fixed h1; it always takes this heading slug first. */
 const NOTE_TITLE = '笔记'
 
+/** The one body line of a 待写 skeleton row: an entry the chapter has not written yet. */
+const SKELETON_PLACEHOLDER = '待写'
+
 /**
  * One rendered callout, as `html-render.js` needs it.
  *
@@ -328,6 +333,8 @@ const NOTE_TITLE = '笔记'
  * @property {string} block - the stored block it renders, or '' when it merges none/several.
  * @property {boolean} hidden - whether that block is hidden in the notebook.
  * @property {string} link - the artifact stem an exercise card opens, or ''.
+ * @property {boolean} [skeleton] - a 待写 placeholder row of a chapter whose
+ *   entry has no note content; `html-render.js` draws it quieter and without actions.
  */
 
 /**
@@ -834,7 +841,13 @@ function tocEntriesOf(candidates) {
       inSection = true
       if (label === '') continue
       if (candidate.placeholder === true) continue
-      const anchor = uniqueSlug(slugify(label), used)
+      // The skeleton pre-assigns every section slug (see `sectionMetadataOf`),
+      // because it lists headings that render no note content; any other
+      // candidate falls back to the old in-order rule.
+      const anchor = typeof candidate.anchor === 'string' && candidate.anchor !== ''
+        ? candidate.anchor
+        : uniqueSlug(slugify(label), used)
+      used.add(anchor)
       entries.push({ level: 1, label, anchor })
       continue
     }
@@ -855,6 +868,32 @@ function tocEntriesOf(candidates) {
     entries.push({ level: 2, label: candidate.label, anchor: candidate.anchor })
   }
   return entries
+}
+
+/**
+ * The heading slug, address and printed label of every source section, in
+ * document order.
+ *
+ * The renderer gives every `##` heading an id, including a section that renders
+ * no note content, so the per-section button of a note page needs the id of a
+ * section the index does not list. The walk starts with the fixed `# 笔记` slug
+ * reserved, exactly like {@link tocEntriesOf}, so a section's anchor is the id
+ * the page actually renders and the TOC's section link points at it.
+ * @param {object[]} sections - sections sorted by `order`.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @returns {Map<string, { anchor: string, address: string, label: string }>} one
+ *   entry per section id, in document order.
+ */
+function sectionMetadataOf(sections, index) {
+  const used = new Set([NOTE_TITLE])
+  const metadata = new Map()
+  for (const section of sections) {
+    const entry = entryOf(index, section.id)
+    const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
+    const anchor = uniqueSlug(slugify(oneLine(label)), used)
+    metadata.set(section.id, { anchor, address: trimOf(section.id), label })
+  }
+  return metadata
 }
 
 /**
@@ -1361,11 +1400,19 @@ function cardCallouts(card, context, view, output, hidden, keep = null) {
  * @param {'full' | 'polished'} view - the view.
  * @param {ProjectionOutput | null} output - where to record anchors and TOC candidates, or null.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @param {boolean} [skeleton] - whether the page is the always-complete skeleton:
+ *   an entry with nothing to show then keeps a 待写 row instead of disappearing.
+ * @param {boolean} [placeholder] - whether this entry is known to have no content
+ *   at all (no card of its own, no card on its proof), so its row is 待写.
  * @returns {string[]} the callouts.
  */
-function entryCallouts(address, entry, cards, view, output, hidden) {
+function entryCallouts(address, entry, cards, view, output, hidden, skeleton = false, placeholder = false) {
   const known = isNoteAddress(address)
   const reference = isTocReference(entry)
+  // 2026-12-13: the note page always lists the whole chapter. An entry with no
+  // card at all (or with nothing it can render) is not an invisible anchor
+  // there — it is one 待写 row, so the reader sees what is not written yet.
+  if (placeholder) return skeletonRowCallouts(address, entry, output)
   // 2026-12-13: a card may hang a short name on its 条目 (「定理 4.1.1 素域」);
   // the label is the book's own unless the card wrote one, so every note that
   // predates the field reads exactly as before.
@@ -1444,7 +1491,9 @@ function entryCallouts(address, entry, cards, view, output, hidden) {
   // note content. In the 精品 view a fully hidden 答疑/习题 card is no content —
   // the row goes too and the address keeps only its invisible anchor. A hidden
   // 导读 block is different: the row stays and prints its title and excerpt only.
-  if (view === 'polished' && cards.length > 0 && !shows && !guide) return []
+  if (view === 'polished' && cards.length > 0 && !shows && !guide) {
+    return skeleton ? skeletonRowCallouts(address, entry, output) : []
+  }
   const rowBlock = row.length === 1 ? row[0] : null
   // One guide card built the row, so its intent tag (if it carries one) belongs
   // on the row exactly as {@link renderCallout} would put it there; two cards
@@ -1508,6 +1557,43 @@ function anchorCallouts(address, entry, output) {
     output.callouts.push({ address, anchorId: true, block: '', hidden: false, link: '' })
   }
   return [`> [!${ANCHOR_KIND}] ${headlineOf(entry.title, entry.page, false)}`]
+}
+
+/**
+ * The one row of an entry that has no note content yet.
+ *
+ * The skeleton page lists every source section and every 条目 before any card
+ * exists (2026-12-13: 第一次生成只出索引信息，骨架要秒出), so an entry the
+ * chapter has not written is drawn as a quiet placeholder instead of the
+ * statement excerpt a written entry opens with: its printed label and page as
+ * the headline, and one `待写` line as the body. The row owns the same
+ * `id="addr-<address>"` a written entry does — the address is fixed by the
+ * source and never by the cards, so a preview polling while a task streams
+ * keeps every anchor stable — and its descriptor says `skeleton: true`, which
+ * tells the renderer to draw no 按例子的证明 / 生成习题 button and no block
+ * control: there is nothing yet for those actions to act on.
+ * @param {string} address - the entry's source address.
+ * @param {object} entry - its `buildNoteIndex` entry.
+ * @param {ProjectionOutput | null} output - where to record the row.
+ * @returns {string[]} the one callout, or [] for an unusable address.
+ */
+function skeletonRowCallouts(address, entry, output) {
+  if (!isNoteAddress(address)) return []
+  const sourceKind = textOf(entry.record?.kind) || entry.kind
+  const kind = calloutKindOf('guide-card', entry.kind, sourceKind)
+  const label = labelWithName(entry.title, '')
+  if (output !== null) {
+    output.callouts.push({ address, anchorId: true, block: '', hidden: false, link: '', skeleton: true })
+    output.rendered.add(address)
+    const tocLabel = oneLine(label)
+    if (tocLabel !== '') {
+      output.toc.push({ kind: 'card', label: tocLabel, anchor: `${ADDRESS_ANCHOR_PREFIX}${address}` })
+    }
+  }
+  return [[
+    `> [!${kind}] ${headlineOf(label, entry.page, false)}`,
+    quoteLine(SKELETON_PLACEHOLDER),
+  ].join('\n')]
 }
 
 /**
@@ -1865,17 +1951,41 @@ function renderExerciseNode(node, group, plan, index, layout, view, output, hidd
  * @param {'full' | 'polished'} view - the view.
  * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @param {boolean} [skeleton] - whether a 条目 with no content keeps a 待写 row.
  * @returns {string[]} callout chunks.
  */
-function renderTheorem(node, index, layout, view, output, hidden) {
+function renderTheorem(node, index, layout, view, output, hidden, skeleton = false) {
   const chunks = []
   const theorem = node.theorem
   const theoremEntry = entryOf(index, theorem.id)
+  const theoremCards = layout.theorem.get(theorem.id) ?? []
+  // The 待写 row depends on whether the proof prints anything too: a theorem
+  // with no card of its own but a proof the reader wrote on is not empty. When
+  // the theorem has no row of its own and the page is the skeleton, the proof is
+  // rendered into a private sink first so that decision sees its output; the
+  // sink is published after the entry row, so the descriptor order is unchanged.
+  const proofSink = skeleton && theoremCards.length === 0 ? { callouts: [], toc: [], rendered: new Set() } : null
+  const proofChunks = node.proof === null || proofSink === null
+    ? []
+    : renderProofCards(node.proof, index, layout, view, proofSink, hidden)
   if (theoremEntry !== null) {
-    chunks.push(...entryCallouts(theorem.id, theoremEntry, layout.theorem.get(theorem.id) ?? [], view, output, hidden))
+    const placeholder = node.placeholder === true
+      || (skeleton && theoremCards.length === 0 && proofChunks.length === 0)
+    chunks.push(...entryCallouts(
+      theorem.id, theoremEntry, theoremCards, view, output, hidden,
+      skeleton, placeholder,
+    ))
   }
-  if (node.proof === null) return chunks
-  chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
+  if (proofSink === null) {
+    if (node.proof !== null) chunks.push(...renderProofCards(node.proof, index, layout, view, output, hidden))
+  } else {
+    chunks.push(...proofChunks)
+  }
+  if (proofSink !== null && output !== null) {
+    output.callouts.push(...proofSink.callouts)
+    output.toc.push(...proofSink.toc)
+    for (const address of proofSink.rendered) output.rendered.add(address)
+  }
   return chunks
 }
 
@@ -1923,15 +2033,16 @@ function renderFigure(node, index, layout, view, output, hidden) {
  * @param {ProjectionOutput | null} output - anchors and TOC candidates.
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} [exercises] - the exercise plan, or null.
+ * @param {boolean} [skeleton] - whether a 条目 with no content keeps a 待写 row.
  * @returns {string[]} callout chunks.
  */
-function renderNode(node, index, layout, view, output, hidden, exercises = null) {
+function renderNode(node, index, layout, view, output, hidden, exercises = null, skeleton = false) {
   if (node.type === 'theorem') {
     const group = exercises === null ? null : exercises.byAddress.get(node.theorem.id) ?? null
     if (group !== null) {
       return renderExerciseNode(node, group, exercises, index, layout, view, output, hidden)
     }
-    return renderTheorem(node, index, layout, view, output, hidden)
+    return renderTheorem(node, index, layout, view, output, hidden, skeleton)
   }
   if (node.type === 'proof') return renderProof(node.record, index, layout, view, output, hidden)
   return renderFigure(node, index, layout, view, output, hidden)
@@ -1966,11 +2077,15 @@ function renderNode(node, index, layout, view, output, hidden, exercises = null)
  * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
  * @param {string[]} [owned] - the source addresses this section owns.
  * @param {{ byAddress: Map<string, object>, groups: object[], emitted: Set<string> } | null} [exercises] - the exercise plan, or null.
+ * @param {boolean} [skeleton] - whether the page lists the whole chapter, so an
+ *   empty section is still an index entry and a content-less 条目 keeps a 待写 row.
+ * @param {Map<string, { anchor: string, address: string, label: string }> | null} [sectionMeta] - each section's rendered slug and label.
  * @returns {string} the section Markdown.
  */
-function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null) {
+function renderSection(section, direct, nodes, index, layout, view, output, hidden, owned = [], exercises = null, skeleton = false, sectionMeta = null) {
   const entry = entryOf(index, section.id)
-  const label = entry === null || entry.title === '' ? trimOf(section.id) : entry.title
+  const meta = sectionMeta === null ? null : sectionMeta.get(section.id) ?? null
+  const label = meta !== null ? meta.label : (entry === null || entry.title === '' ? trimOf(section.id) : entry.title)
   // A section is written when one of its cards renders: a card whose blocks are
   // all hidden in the 精品 view leaves the heading alone, exactly like a source
   // section nobody wrote on. Render once into a private sink and publish it only
@@ -1985,10 +2100,21 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
     }
   }
   for (const node of nodes) {
-    chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises))
+    chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises, skeleton))
   }
   const placeholder = chunks.length === 1
-  if (output !== null) output.toc.push({ kind: 'section', label, placeholder })
+  // The skeleton page lists every section — a jump to a 待写 section is exactly
+  // what its index is for — so there `placeholder` never hides the heading.
+  if (output !== null) {
+    output.toc.push({
+      kind: 'section',
+      label,
+      // Only the skeleton lists sections that render nothing; every other page
+      // keeps the old in-order slug assignment of `tocEntriesOf`.
+      anchor: skeleton && meta !== null ? meta.anchor : undefined,
+      placeholder: placeholder && !skeleton,
+    })
+  }
   if (placeholder) return chunks.join('\n\n')
   if (output !== null) {
     output.callouts.push(...collected.callouts)
@@ -2042,9 +2168,11 @@ function renderUnknown(card, view, output, hidden) {
  * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
  * @param {object} layout - grouped cards.
  * @param {Map<string, object> | null} [exercises] - the covered exercise addresses, or null.
+ * @param {boolean} [skeleton] - whether every 条目 of the source needs a node,
+ *   even the ones no card was written on.
  * @returns {{ nodes: object[] }} the nodes.
  */
-function buildNodes(index, layout, exercises = null) {
+function buildNodes(index, layout, exercises = null, skeleton = false) {
   const nodes = []
   const theoremById = new Map()
   for (const theorem of index.theorems) theoremById.set(theorem.id, theorem)
@@ -2072,13 +2200,21 @@ function buildNodes(index, layout, exercises = null) {
     // problems render nothing of their own.
     const group = exercises === null ? null : exercises.get(theorem.id) ?? null
     const opensGroup = group !== null && group.first === theorem.id
-    if (theoremCards.length === 0 && proofCards.length === 0 && !opensGroup) continue
+    // The skeleton page also needs a node for a 条目 nobody wrote on: that node
+    // is where its 待写 row sits. A covered problem of a produced exercise page
+    // is represented by the group's one row, so it never gets a placeholder.
+    const entry = entryOf(index, theorem.id)
+    const placeholder = skeleton && !opensGroup && group === null
+      && theoremCards.length === 0 && proofCards.length === 0
+      && entry !== null && isTocReference(entry)
+    if (theoremCards.length === 0 && proofCards.length === 0 && !opensGroup && !placeholder) continue
     nodes.push({
       type: 'theorem',
       page: pageOf(theorem.page),
       order: index.theorems.indexOf(theorem),
       theorem,
       proof,
+      placeholder,
     })
   }
 
@@ -2170,17 +2306,34 @@ function buildNodes(index, layout, exercises = null) {
  * (see {@link renderExerciseNode}); a TOC entry for that row carries `link` and
  * `address` instead of `anchor`. Without the option — or with no usable address —
  * the projection is byte-identical to the pre-grouping one.
+ *
+ * `skeleton` is the always-complete page (2026-12-13): the note page must show
+ * its whole index — every section and every 条目 — before any card exists, so
+ * an entry with no content of its own is rendered as one 待写 row instead of an
+ * invisible anchor, every section is listed, and an empty notebook still renders
+ * the chapter's skeleton. Only a source with no section at all falls back to the
+ * fixed empty state. A written entry renders exactly as before.
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished',
- *   exercises?: Array<{ stem: string, label: string, addresses: string[] }> }
+ *   exercises?: Array<{ stem: string, label: string, addresses: string[] }>,
+ *   skeleton?: boolean }
  *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
  * @returns {{ markdown: string, callouts: CalloutDescriptor[],
- *   toc: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }> }}
- *   the projection, its anchors and its TOC.
+ *   toc: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>,
+ *   sections: Array<{ anchor: string, address: string, label: string }> }}
+ *   the projection, its anchors, its TOC and every section's heading slug.
  */
 export function projectNoteDocument(notebook, source, options = {}) {
   const view = viewOf(options)
+  // 2026-12-13: the note page is a skeleton first — its index and every 条目
+  // render before a single card exists. The option is the projection's switch;
+  // the routes pass it on every read, and a caller that does not gets the old
+  // document byte for byte.
+  // `options` is also accepted as a bare view string, and `isRecord` is not a
+  // type predicate, so the flag is read through a local record view.
+  const skeleton = isRecord(options)
+    && /** @type {{ skeleton?: unknown }} */ (options).skeleton === true
   const index = buildNoteIndex(source)
   // The page's printed words follow the book, not the UI: an English chapter
   // lists `Theorem 2.1` in its cards and its TOC, a Chinese one keeps 定理.
@@ -2198,7 +2351,11 @@ export function projectNoteDocument(notebook, source, options = {}) {
    *     link?: string, address?: string, placeholder?: boolean }>,
    *   rendered: Set<string> }} */
   const output = { callouts: [], toc: [], rendered: new Set() }
-  if (cards.length === 0) return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [] }
+  // An empty notebook is the fixed empty state only when the source has no
+  // section to list: a chapter with sections always answers with its skeleton.
+  if (cards.length === 0 && (!skeleton || index.sections.length === 0)) {
+    return { markdown: EMPTY_NOTE_MARKDOWN, callouts: [], toc: [], sections: [] }
+  }
   // A covered address is represented by its group's one row, so it must never
   // get the invisible anchor a content-less section address would receive.
   for (const address of exercises.byAddress.keys()) output.rendered.add(address)
@@ -2215,8 +2372,9 @@ export function projectNoteDocument(notebook, source, options = {}) {
     return leftPage < rightPage ? -1 : 1
   })
   const sections = orderedSections.map(item => item.section)
+  const sectionMeta = sectionMetadataOf(sections, index)
 
-  const { nodes } = buildNodes(index, layout, exercises.byAddress)
+  const { nodes } = buildNodes(index, layout, exercises.byAddress, skeleton)
   const owned = sectionAddresses(index, sections)
   const grouped = new Map()
   const orphans = []
@@ -2242,13 +2400,13 @@ export function projectNoteDocument(notebook, source, options = {}) {
     // keeps its heading but not an index entry (see renderSection).
     blocks.push(renderSection(
       section, direct, assigned.sort(compareNode), index, layout, view, output, hidden, owned.get(section.id) ?? [],
-      exercises,
+      exercises, skeleton, sectionMeta,
     ))
   }
 
   if (sections.length === 0) {
     for (const node of orphans.sort(compareNode)) {
-      const chunks = renderNode(node, index, layout, view, output, hidden, exercises)
+      const chunks = renderNode(node, index, layout, view, output, hidden, exercises, skeleton)
       if (chunks.length > 0) blocks.push(chunks.join('\n\n'))
     }
   }
@@ -2261,7 +2419,7 @@ export function projectNoteDocument(notebook, source, options = {}) {
   const hasUnsorted = (sections.length > 0 && orphans.length > 0) || layout.unknown.length > 0
   if (hasUnsorted && output !== null) output.toc.push({ kind: 'unsorted' })
   if (sections.length > 0 && orphans.length > 0) {
-    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden, exercises)))
+    unsorted.push(...orphans.sort(compareNode).flatMap(node => renderNode(node, index, layout, view, output, hidden, exercises, skeleton)))
   }
   for (const card of layout.unknown.slice().sort(compareUnknown)) {
     unsorted.push(...renderUnknown(card, view, output, hidden))
@@ -2271,7 +2429,12 @@ export function projectNoteDocument(notebook, source, options = {}) {
     blocks.push(...unsorted)
   }
 
-  return { markdown: `${blocks.join('\n\n')}\n`, callouts: output.callouts, toc: tocEntriesOf(output.toc) }
+  return {
+    markdown: `${blocks.join('\n\n')}\n`,
+    callouts: output.callouts,
+    toc: tocEntriesOf(output.toc),
+    sections: [...sectionMeta.values()],
+  }
 }
 
 /**
@@ -2282,7 +2445,8 @@ export function projectNoteDocument(notebook, source, options = {}) {
  * @param {object | null} notebook - a `format: 1` notebook (or anything).
  * @param {object | null} source - the chapter's `ChapterSource`.
  * @param {{ view?: 'full' | 'polished',
- *   exercises?: Array<{ stem: string, label: string, addresses: string[] }> }
+ *   exercises?: Array<{ stem: string, label: string, addresses: string[] }>,
+ *   skeleton?: boolean }
  *   | 'full' | 'polished'} [options] - the view and the chapter's produced exercise pages.
  * @returns {string} the Markdown projection, always ending in one newline.
  */

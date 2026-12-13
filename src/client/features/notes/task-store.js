@@ -135,7 +135,8 @@ import { noteTaskError, startNoteTask } from './task.js'
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @param {{ request?: Function, section?: string }} [options] - for the
+     *   adapter: a test transport, and the section one run is scoped to.
      * @returns {Promise<string>} the Host task id.
      */
     function startNoteTaskFor(bookId, code, options) {

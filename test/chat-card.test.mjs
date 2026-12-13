@@ -768,8 +768,8 @@ ok('the qa contract names the address/blocks/qa shape in both languages',
 ok('the qa contract fence is the same tag the parser reads', zh.qaContract.includes('```pdfdesk-card')
   && en.qaContract.includes('```pdfdesk-card'))
 ok('the qa contract produces nothing and refuses products in both languages',
-  zh.qaContract.includes('不调用 article_pdf') && zh.qaContract.includes('不行噢，这个会话不是干这个的')
-  && en.qaContract.includes('no article_pdf call') && en.qaContract.includes('不行噢，这个会话不是干这个的'))
+  zh.qaContract.includes('不调用 article_pdf') && zh.qaContract.includes('这个会话不生成产物')
+  && en.qaContract.includes('no article_pdf') && en.qaContract.includes('this session does not produce them'))
 ok('the exercise contract asks for the scaffold key in both languages',
   zh.exerciseContract.includes('"scaffold"') && en.exerciseContract.includes('"scaffold"'))
 ok('the exercise contract names the three modes and the three step fields in both languages',

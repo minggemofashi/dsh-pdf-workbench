@@ -4391,6 +4391,28 @@
 - 回退：单 commit `git revert`；无 `client.js` 变化。
 - **CHANGELOG 草稿**：笔记里的习题不再一题一卡、一题一行目录：一组习题只占一行「习题四」，点它直接打开这一章的习题解答页；你自己写在该题上的答疑仍照常显示。
 
+## T-20261213-73 · 答疑按题型定长：第一句答案加粗，A≤120…H≤220
+
+- 用户可感知：答疑不再是一篇 870 字的作文。**第一句就是答案本身、整句加粗**，两秒能看到结论；按题型给硬预算（A 为什么成立 ≤120 字/1 段、B 概念 ≤150/1 块、C 怎么想到 ≤150/1–2 段、D 条件去掉 ≤150、E 例子 文字 ≤100、F 我理解对吗 ≤100/2 段、G 缺的一步 文字 ≤120、H 整章 ≤220/2–3 段），公式不算字数；列点写成（i）（ii）（iii）各占一行；每段关键词加粗 1–2 处；不写开场白/复述/「首先其次」/「要不要展开」。旧会话的 seed 改不了，靠每轮隐藏提醒把「三段 / 500 字」作废并换成同一张预算表。
+- 入口：`src/client/shared/locale.js`（zh `:1430`、en `:2936` 的 `qaContract` 全量替换 + 注释说明）；`src/client/features/chat/pane.js`（`FENCE_REMINDER_TEXT` 改成新版预算摘要，旧会话每轮生效）；`tools/规范/02_答疑.md`（2515→2882 B，66→50 行：删五格结构/展开口子/「可接着问 ①②③」，换成铁律 + 八型预算表 + 全局写法 + 自检；书库运行副本 `D:\长期文件\数学文件拆分稿\工具\规范\02_答疑.md` 已同步，哈希一致）。
+- 原因：用户 2026-12-13 晚反馈「870 字像一篇作文」「两秒还没解答就累了」「抓不到重点」「要用分段、加粗强调」；并指出不能一刀切 200 字/2 段，按题型定长才是对的。
+- 契约：`qaContract` 键名结构不变、locale 键数仍 **zh=1499 / en=1499**；`FENCE_REMINDER` 机制不变；`pdfdesk-card` 围栏保留三行（客户端只认围栏行）。`tierHint.long` / `tierSeed.close` 仍是 500 字旧文案，但 `SESSION_TIERS` 为空（不再进 seed），UI 不显示，本次未动。
+- 验证（exit 0）：`chat-pane` 374、`chat-card` 261、`chat-question-inject` 38、`seed-guide-page` 12、`client-modules` 9；`tools.test` 13；`arch-snapshot` 零 diff；`client.js` 重建 **2,386.3 KB** + `client-build` 16；全套 **149/149**；T1/T2 **0/0**。
+- 风险 / 未覆盖：①旧会话靠「隐藏提醒」覆盖，仍带着旧 seed 的 500 字语义，模型可能折中——未真机看三条旧会话的新回答；②预算数字现在同时存在 `qaContract` 与 `规范/02_答疑.md` 两处，再调表要一起改；③新契约把「大问题可列可接着问 ①②③」删了，H 型只能给 3 件工具 + 一句串法，是否够用待真机；④`client.js` 重建后需重启插件实例才生效。
+- 回退：单 commit 内 revert；locale 值可单独回滚（不影响键结构），但规范文件与提醒要一起回。
+- **CHANGELOG 草稿**：答疑改成「第一句就是答案、整句加粗」，并按七种问法各给字数上限；超过就删，不再写成一长篇。
+
+## T-20261213-74 · 笔记页先出整章骨架，每节一枚「生成本节」按钮，整张卡带框
+
+- 用户可感知：打开（或点「生成本章笔记」后）笔记页**秒出骨架**——章节、每一节、每一个条目的标题和页码都在，没写的条目显示「待写」，不调模型；每节标题右侧一枚 22px 的 SVG 圆形按钮「生成本节」，点了只生成这一节（Host 的 `section` 参数），行内会显示这一节的进度。条目卡（含定理原文）整张有浅底 + 1px 细边框 + 8px 圆角，不再是「只有标题条有底色」；骨架行用虚线、灰一档，且不带「按例子的证明/生成习题」按钮。
+- 入口：`src/host/note-projection.js`（`SKELETON_PLACEHOLDER`、`sectionMetadataOf`、`skeletonRowCallouts`、`entryCallouts` 的 skeleton 分支、`buildNodes` 为全部 TOC 条目建节点、`projectNoteDocument` 的 `skeleton` 选项与 `sections` 返回；只在 `index.sections.length === 0` 时回退空态）；`src/host/routes/notes.js`（preview 与 note-html **恒传** `skeleton: true` 与 `note: true`，`sections` 作为 `sectionActions`）；`src/host/html-render.js`（`sectionActionButton`/`injectSectionActions` 注入 `data-pdfdesk-action="generate-section"` 的 22px 圆按钮；`note: true` → `<article class="pdfdesk-doc pdfdesk-note">`；`.pdfdesk-note` 下卡片可见框/底、骨架行虚线、打印隐藏节按钮）；`src/client/features/workspace/address-bridge.js`（`generate-section` 进 pane 动作白名单）；`src/client/app/panes/reader.js`（`dispatchPaneAct` 起本节任务并点亮笔记 tab）；`src/client/features/notes/task.js`（`startNoteTask` 透传 `section`；**已 settle 的节任务先 `listNoteTask` 判定**：仍在跑就 join，终态/未知才新 POST；整章按钮的 join 语义不变）；`src/client/features/notes/task-store.js`（`@param` 补 `section`）。
+- 原因：用户 2026-12-13 晚反馈「400s 连一行输出都没有」「不要一次把全章生成完，第一次只要索引和节信息，20s 内要出骨架」「按钮放在节旁边（SVG 图标）」「callout 要包含定理内容本身、整张卡有可见框/底」。
+- 契约：`projectNoteDocument` 新增**可选** `options.skeleton` 与返回 `sections`；`renderMarkdownHtml`/`renderMarkdownFragment` 新增可选 `sectionActions`/`note`；`BRIDGE_ACT_PANE_ACTIONS` 新增 `generate-section`；`note-task` POST 的可选 `section` 字段（Host 早已支持，`422 bad-section` 除外）。**无路由、locale 键、存储 schema 变化**；不传新选项时旧输出逐字节不变；`arch-snapshot` 零 diff（`124/2/1499/1499/53/103`）。
+- 验证（exit 0）：`note-projection` 252、`note-html` 87、`note-preview` 43、`html-render` 336、`note-task-client` 200、`act-bridge` 39、`workspace-split` 288、`routes-notes` 76、`client-modules` 9；`check-routes` 32 files/36 names；全套 **149/149**；T1/T2 **0/0**；`client.js` 重建 **2,386.3 KB** + `client-build` 16。真实数据核对：600 条目/30 节的骨架 projection ≈15ms、render ≈53ms、HTML ≈189KB（无模型调用）。
+- 风险 / 未覆盖：①无真机截图（沙箱起不了 Chromium），骨架页/卡片外框/节按钮的像素效果与「点节按钮 → 面板进度 → 完成后重读」需重启后手测；②TOC 上限仍是 200 条（超出的条目只在正文有行、目录里没有链接，不报错）；③条目内容只在「证明地址」上的情况仍走旧的「原文行 + 证明卡」，不显示「待写」；④节标题带内联 Markdown 时 slug 与渲染器 `inlineText` 可能有出入（旧限制，未扩大）；⑤`422 bad-section` 还没有专属文案，面板显示 Host 原句 + 一次 notice；⑥`note-preview` 每次轮询都会重算骨架（15–50ms/章，暂可接受）。
+- 回退：单 commit `git revert`（含重建的 `client.js`）；Host 与 client 两侧要一起回。
+- **CHANGELOG 草稿**：笔记页现在一打开就是整章骨架（节、条目、页码，未写的标「待写」），不用等模型；每节标题旁有「生成本节」，点哪个生成哪个；卡片有可见的框和底色，不再像散在页面上的文字。
+
 ## 附：本批之后仍待做
 
 - **2026-12-13 晚批之后仍待做**：①**`note-cards.readBlock` 丢 `link`/`title`** —— 经 `add-block`/`upsert` 写入的 `exercise` 块拿不到 `link`，「加载习题」的超链可能落不上盘（T-36 时发现，未修）；②`note-task` 提示词仍允许把卡写到 `step-*` 地址（T-39 后不再渲染，属白烧 token）；③**译文排版**：字太密、标题无层级（已派片，页数必须一一对应）；④章级卡（H 型）地址族与 JSON 形状；⑤`previewPdf` / `aboutIntro` 的右栏旧口径；⑥`docs/SIDE-PREVIEW.md` §10 与 locale 7 处「HTML 笔记」旧称；⑦笔记索引 hover 页码（需 `tocHtml` 支持 `title`）；⑧**输出结构总表剩余项**：答疑页码 chip 可点、答疑卡按意图分型（U5 schema）、给简单题写回类型（U3）、使用总结段数（U2）；⑨无头 Edge 在本机沙箱起不来（CDP 端口与 `--screenshot` 都被挡），像素验收要靠 CUA 抓窗口或用户手动开 HTML。

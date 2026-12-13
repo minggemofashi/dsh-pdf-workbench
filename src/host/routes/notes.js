@@ -614,7 +614,12 @@ export function createNoteRoutes(context) {
             prune: [],
           }
           const exercises = await exerciseProductsOf(library, match)
-          const { markdown, callouts, toc } = projectNoteDocument(notebook, prepared.source, { view: 'full', exercises })
+          // 2026-12-13: the note page is the chapter's skeleton first — index,
+          // sections, every 条目 and its page render at once, before the model
+          // answers anything; a written entry still renders its cards.
+          const { markdown, callouts, toc, sections } = projectNoteDocument(
+            notebook, prepared.source, { view: 'full', exercises, skeleton: true },
+          )
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
@@ -622,6 +627,8 @@ export function createNoteRoutes(context) {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
             callouts,
             tocEntries: toc,
+            sectionActions: sections,
+            note: true,
             // 2026-12-13: the main-line index starts collapsed — one 「目录」 line
             // the reader opens when wanted. Only a note page lists an explicit
             // TOC, so an exercise page (artifacts.js) keeps its own heading TOC.
@@ -668,7 +675,9 @@ export function createNoteRoutes(context) {
             readSource(library, match.book.id, match.chapter.code),
           ])
           const exercises = await exerciseProductsOf(library, match)
-          const { markdown, callouts, toc } = projectNoteDocument(notebook, source, { view, exercises })
+          const { markdown, callouts, toc, sections } = projectNoteDocument(
+            notebook, source, { view, exercises, skeleton: true },
+          )
           const title = [String(match.book.title ?? ''), String(match.chapter.title ?? '')]
             .filter(part => part !== '')
             .join(' · ')
@@ -676,6 +685,8 @@ export function createNoteRoutes(context) {
             title: title === '' ? '本章笔记' : `${title} · 笔记`,
             callouts,
             tocEntries: toc,
+            sectionActions: sections,
+            note: true,
             // Same as the preview above: the note page's main-line index is a
             // collapsed one-liner by default (2026-12-13).
             tocOpen: false,

@@ -85,7 +85,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
 
     /**
      * The act actions that become a chat turn: the actions the parent hands to
-     * the chat queue. The four actions the pane handles itself are listed
+     * the chat queue. The actions the pane handles itself are listed
      * separately in {@link BRIDGE_ACT_PANE_ACTIONS}.
      *
      * `scaffold-same` / `scaffold-steps` / `scaffold-auto` are the three ways an
@@ -112,11 +112,15 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * `hide-block` / `restore-block` prune one note block and then re-read the
      * note page; `open-note` / `open-exercise` light the counterpart document
      * (the chapter's notes page, or the produced page of one product) and let
-     * the bridge scroll it to the address. None of them is a question, so none
-     * of them ever enters the chat queue: the list is separate from
+     * the bridge scroll it to the address; `generate-section` starts the
+     * chapter's notes job scoped to one section (`s-4.1`) and lights the notes
+     * page so the stage shows the run. None of them is a question, so none of
+     * them ever enters the chat queue: the list is separate from
      * {@link BRIDGE_ACT_ACTIONS} on purpose.
      */
-    const BRIDGE_ACT_PANE_ACTIONS = Object.freeze(['hide-block', 'restore-block', 'open-note', 'open-exercise'])
+    const BRIDGE_ACT_PANE_ACTIONS = Object.freeze([
+      'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+    ])
 
     /** The pane-action whitelist as a set. */
     const BRIDGE_ACT_PANE_ACTION_SET = new Set(BRIDGE_ACT_PANE_ACTIONS)
@@ -294,7 +298,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     /**
      * Whether one action belongs to the pane rather than to the chat.
      * @param {*} action - the act's action.
-     * @returns {boolean} true for the four pane actions.
+     * @returns {boolean} true for the pane actions.
      */
     function isBridgePaneAct(action) {
       return typeof action === 'string' && BRIDGE_ACT_PANE_ACTION_SET.has(action)

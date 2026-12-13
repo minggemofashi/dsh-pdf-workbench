@@ -160,11 +160,15 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
      * every later call gets that same promise (or the settled id). A failed
      * start is forgotten so the user can retry, and a successful one is kept so
      * closing and reopening the panel attaches to the job instead of starting a
-     * second one.
+     * second one. The one exception is a section start: a settled entry is only
+     * joined while the Host still reports it waiting/running — otherwise
+     * 「生成本节」 replaces it with a new POST (see the probe below).
      *
      * @param {string} bookId - book id.
      * @param {string} code - chapter code.
-     * @param {{ request?: Function }} [options] - a transport for tests.
+     * @param {{ request?: Function, section?: string }} [options] - a transport
+     *   for tests, and the section a per-section run is scoped to (`s-4.1`).
+     *   An absent or blank section keeps the whole-chapter body unchanged.
      * @returns {Promise<string>} the Host task id.
      */
     function startNoteTask(bookId, code, options) {
@@ -177,33 +181,81 @@ import { useCallback, useEffect, useRef, useState } from '../../shared/react.js'
         return Promise.reject(failure)
       }
       const key = `${book}|${chapter}`
+      // N7e: the note page's per-section button runs this same job scoped to one
+      // section. Only a section adds the key, so the whole-chapter body stays
+      // byte-for-byte what it was.
+      const wantedSection = options !== null && options !== undefined && typeof options === 'object'
+        ? options.section
+        : undefined
+      const section = typeof wantedSection === 'string' ? wantedSection.trim() : ''
+      const transport = noteTaskTransport(options)
+      /**
+       * The fresh start: one POST, remembered under the chapter key until it
+       * answers. The settled id it leaves is what a later click may join.
+       * @returns {Promise<string>} the Host task id.
+       */
+      const start = () => {
+        const pending = Promise.resolve()
+          // The panel's only generate entry is 「生成本章笔记」/ 重试, so every call
+          // is an explicit run: replace an old guide class instead of only
+          // filling the missing ones. A first generation has no notebook to
+          // replace, so the flag is inert there; an older Host ignores it.
+          .then(() => {
+            /** @type {{ kind: string, book: string, code: string, replace: boolean, section?: string }} */
+            const body = { kind: 'generate', book, code: chapter, replace: true }
+            if (section !== '') body.section = section
+            return transport('POST', 'note-task', body, NOTE_TASK_TIMEOUT_MS)
+          })
+          .then(result => {
+            const payload = parsePayload(result)
+            if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {
+              throw failureOf(result, payload)
+            }
+            const taskId = textOf(payload.taskId)
+            if (taskId === '') throw failureOf(result, payload, 'missing-task-id')
+            noteTasks.set(key, { taskId, pending: null })
+            return taskId
+          })
+          .catch(reason => {
+            noteTasks.delete(key)
+            throw reason
+          })
+        noteTasks.set(key, { taskId: '', pending })
+        return pending
+      }
       const active = noteTasks.get(key)
-      if (active !== undefined) {
+      if (active === undefined) return start()
+      // A start still in flight is shared — one per chapter, keyed by
+      // `book|code` — and a whole-chapter click keeps its old join semantics
+      // whether the remembered job settled or not.
+      if (section === '' || active.pending !== null) {
         return active.pending === null ? Promise.resolve(active.taskId) : active.pending
       }
-      const transport = noteTaskTransport(options)
-      const pending = Promise.resolve()
-        // The panel's only generate entry is 「生成本章笔记」/ 重试, so every call
-        // is an explicit run: replace an old guide class instead of only
-        // filling the missing ones. A first generation has no notebook to
-        // replace, so the flag is inert there; an older Host ignores it.
-        .then(() => transport('POST', 'note-task', { kind: 'generate', book, code: chapter, replace: true }, NOTE_TASK_TIMEOUT_MS))
-        .then(result => {
-          const payload = parsePayload(result)
-          if (result === null || result === undefined || result.ok !== true || payload === null || payload.ok !== true) {
-            throw failureOf(result, payload)
+      // A settled entry is not proof the Host's job ended: the start POST
+      // answers as soon as the job is accepted. So 「生成本节」 reads the
+      // remembered job once — every non-terminal state (an unknown one too, see
+      // {@link noteTaskStatus}) is joined, and only a finished, failed,
+      // cancelled or unknown task is replaced by a new POST. The probe itself is
+      // the placeholder, so two clicks in one tick still share one decision.
+      const current = active.taskId
+      const joinOrStart = Promise.resolve()
+        .then(() => listNoteTask(current, options))
+        .then(task => {
+          const state = noteTaskStatus(task)
+          if (state === 'done' || state === 'failed' || state === 'cancelled') {
+            noteTasks.delete(key)
+            return start()
           }
-          const taskId = textOf(payload.taskId)
-          if (taskId === '') throw failureOf(result, payload, 'missing-task-id')
-          noteTasks.set(key, { taskId, pending: null })
-          return taskId
-        })
-        .catch(reason => {
+          noteTasks.set(key, { taskId: current, pending: null })
+          return current
+        }, () => {
+          // A job the Host no longer holds (`404 unknown-task`), a dead read or
+          // a timeout is not a job to join: replace it like a finished one.
           noteTasks.delete(key)
-          throw reason
+          return start()
         })
-      noteTasks.set(key, { taskId: '', pending })
-      return pending
+      noteTasks.set(key, { taskId: '', pending: joinOrStart })
+      return joinOrStart
     }
 
     /**

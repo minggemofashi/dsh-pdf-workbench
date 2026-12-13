@@ -239,6 +239,101 @@ ok('the start body carries the chapter and kind', JSON.stringify(startOk.calls[0
 }))
 ok('every start asks the Host to replace the old guide blocks', startOk.calls[0].body.replace === true)
 
+// N7e: the note page's 「生成本节」 starts the same job scoped to one section.
+// Only a section adds the key, so today's whole-chapter body stays as it was.
+const sectionOk = recorder(() => response(202, { ok: true, taskId: 'task-sec' }))
+const sectionId = await startNoteTask('book-s1', 'c-s1', { request: sectionOk.request, section: ' s-4.1 ' })
+ok('a section start returns the Host task id', sectionId === 'task-sec')
+ok('a section start carries the trimmed section beside the whole-chapter body',
+  JSON.stringify(sectionOk.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-s1',
+    code: 'c-s1',
+    replace: true,
+    section: 's-4.1',
+  }), sectionOk.calls[0].body)
+const blankSection = recorder(() => response(202, { ok: true, taskId: 'task-blank' }))
+await startNoteTask('book-s2', 'c-s2', { request: blankSection.request, section: '   ' })
+ok('a blank section leaves the body exactly as the whole-chapter run',
+  JSON.stringify(blankSection.calls[0].body) === JSON.stringify({
+    kind: 'generate',
+    book: 'book-s2',
+    code: 'c-s2',
+    replace: true,
+  }), blankSection.calls[0].body)
+const missingSection = recorder(() => response(202, { ok: true, taskId: 'task-nosec' }))
+await startNoteTask('book-s3', 'c-s3', { request: missingSection.request })
+ok('no section option posts no section key',
+  missingSection.calls[0].body.section === undefined, missingSection.calls[0].body)
+const sharedKey = recorder(() => response(202, { ok: true, taskId: 'task-shared-2' }))
+const sharedFirst = startNoteTask('book-s4', 'c-s4', { request: sharedKey.request })
+const sharedSecond = startNoteTask('book-s4', 'c-s4', { request: sharedKey.request, section: 's-2.1' })
+ok('a section click while the chapter\'s start is in flight joins it',
+  (await sharedFirst) === 'task-shared-2' && (await sharedSecond) === 'task-shared-2'
+  && sharedKey.calls.length === 1, sharedKey.calls)
+
+// A settled entry is not proof the Host's job ended — the start POST answers as
+// soon as the job is accepted — so 「生成本节」 reads the remembered job first:
+// a waiting/running one is joined, a finished/unknown one is replaced by a new
+// POST (body.section is the section just clicked). A start still in flight
+// keeps sharing its one POST.
+const liveJob = recorder((index, method) => (method === 'GET'
+  ? response(200, { ok: true, task: { id: 'task-live', state: 'running' } })
+  : response(202, { ok: true, taskId: 'task-live' })))
+const liveA = await startNoteTask('book-p1', 'c-p1', { request: liveJob.request, section: 's-4.1' })
+const liveB = await startNoteTask('book-p1', 'c-p1', { request: liveJob.request, section: 's-4.2' })
+ok('a live section job is read and joined instead of posting again',
+  liveA === 'task-live' && liveB === 'task-live'
+  && liveJob.calls.filter(call => call.method === 'POST').length === 1
+  && liveJob.calls.some(call => call.method === 'GET'), liveJob.calls)
+const finishedJob = recorder((index, method) => (method === 'GET'
+  ? response(200, { ok: true, task: { id: 'task-old', state: 'done' } })
+  : response(202, { ok: true, taskId: 'task-new' })))
+await startNoteTask('book-p2', 'c-p2', { request: finishedJob.request, section: 's-4.1' })
+const finishedB = await startNoteTask('book-p2', 'c-p2', { request: finishedJob.request, section: 's-4.2' })
+const finishedPosts = finishedJob.calls.filter(call => call.method === 'POST')
+ok('a finished section job is replaced by the next section POST',
+  finishedB === 'task-new' && finishedPosts.length === 2
+  && finishedPosts[1].body.section === 's-4.2', finishedJob.calls)
+const vanished = recorder((index, method) => {
+  if (method === 'GET') {
+    const failure = new Error('gone')
+    failure.code = 'unknown-task'
+    failure.status = 404
+    throw failure
+  }
+  return response(202, { ok: true, taskId: 'task-v' })
+})
+await startNoteTask('book-p3', 'c-p3', { request: vanished.request, section: 's-4.1' })
+const vanishedB = await startNoteTask('book-p3', 'c-p3', { request: vanished.request, section: 's-4.2' })
+const vanishedPosts = vanished.calls.filter(call => call.method === 'POST')
+ok('a job the Host no longer knows is replaced instead of joined',
+  vanishedB === 'task-v' && vanishedPosts.length === 2
+  && vanishedPosts[1].body.section === 's-4.2', vanished.calls)
+const wholeThenSection = recorder((index, method) => (method === 'GET'
+  ? response(200, { ok: true, task: { id: 'task-whole', state: 'done' } })
+  : response(202, { ok: true, taskId: 'task-whole-next' })))
+await startNoteTask('book-p4', 'c-p4', { request: wholeThenSection.request })
+const afterWhole = await startNoteTask('book-p4', 'c-p4', { request: wholeThenSection.request, section: 's-1.1' })
+const wholePosts = wholeThenSection.calls.filter(call => call.method === 'POST')
+ok('a section click after a finished whole-chapter run posts its own section',
+  afterWhole === 'task-whole-next' && wholePosts.length === 2
+  && wholePosts[1].body.section === 's-1.1', wholeThenSection.calls)
+let sectionGateOpen = null
+const sectionGate = new Promise(resolve => { sectionGateOpen = resolve })
+let sectionGateCalls = 0
+const sectionGated = async () => {
+  sectionGateCalls += 1
+  await sectionGate
+  return response(202, { ok: true, taskId: 'task-sec-live' })
+}
+const liveFirst = startNoteTask('book-s6', 'c-s6', { request: sectionGated, section: 's-4.1' })
+const liveSecond = startNoteTask('book-s6', 'c-s6', { request: sectionGated, section: 's-4.2' })
+sectionGateOpen()
+ok('a section click while the first start is still in flight joins it',
+  (await liveFirst) === 'task-sec-live' && (await liveSecond) === 'task-sec-live'
+  && sectionGateCalls === 1, sectionGateCalls)
+
 const conflict = recorder(() => response(409, { code: 'need-prefix', message: '先做前缀' }))
 let conflictError = null
 try {

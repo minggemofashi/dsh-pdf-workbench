@@ -74,7 +74,7 @@ function fakeResponse() {
  * @returns {string} the article markup, or '' when it is missing.
  */
 function articleHtml(text) {
-  const start = text.indexOf('<article class="pdfdesk-doc">')
+  const start = text.indexOf('<article class="pdfdesk-doc')
   const end = text.indexOf('</article>')
   return start < 0 || end < 0 ? '' : text.slice(start, end)
 }
@@ -136,6 +136,30 @@ const storedSource = await writeSource(library, 'book1', 'c01', buildSourceRecor
   quality: 'ok',
   pdf: null,
 }))
+
+// c02 is a parsed chapter with no notebook yet: the note page must answer with
+// the chapter's skeleton (sections + 待写 entries) instead of the empty state.
+const SKELETON_TEXT = [
+  '## 第 1 页',
+  '',
+  '## 2.1 未写的节',
+  '',
+  '定理 2.1 这是还没有笔记的定理。',
+  '',
+  '## 2.2 只有定义',
+  '',
+  '定义 2.2 这是还没有笔记的定义。',
+].join('\n')
+const skeletonSource = await writeSource(library, 'book1', 'c02', buildSourceRecord({
+  book: 'book1',
+  code: 'c02',
+  text: SKELETON_TEXT,
+  provider: 'text',
+  quality: 'ok',
+  pdf: null,
+}))
+const skeletonSection = skeletonSource.sections[0]
+const skeletonTheorem = skeletonSource.theorems[0]
 
 const sectionA = storedSource.sections[0].id
 const sectionB = storedSource.sections[1].id
@@ -447,7 +471,7 @@ async function noteHtml(harness, input = {}) {
   // an exercise page's acts carry the stem the chat's 加载习题 row opens.
   ok('a note page never stamps a product stem on its buttons',
     (() => {
-      const start = full.text.indexOf('<article class="pdfdesk-doc">')
+      const start = full.text.indexOf('<article class="pdfdesk-doc')
       const end = full.text.indexOf('</article>')
       const body = start < 0 || end < 0 ? '' : full.text.slice(start, end)
       return body.includes('data-pdfdesk-action="walk"') && !body.includes('data-pdfdesk-link')
@@ -489,15 +513,18 @@ async function noteHtml(harness, input = {}) {
   ok('polished drops the hidden card', !polished.text.includes('整枝隐藏卡'))
   ok('polished drops the tombstoned card', !polished.text.includes('整枝删除卡'))
   ok('polished marks nothing 已剪枝', !polished.text.includes('已剪枝'))
-  // 2026-12-13: the index lists only written sections, so a section whose only
-  // card was pruned keeps its heading but leaves the index.
+  // 2026-12-13: the note page is the chapter's skeleton, so every section is in
+  // the index even when its only card was pruned in this view; its heading now
+  // also carries the 生成本节 button.
   ok('polished keeps the heading of a section whose only card was pruned',
-    polished.text.includes('<h2 id="1-2-映射论">§1.2 映射论</h2>'), polished.text?.slice(0, 600))
+    polished.text.includes('<h2 id="1-2-映射论">§1.2 映射论<button type="button" class="pdfdesk-sec-act"'),
+    polished.text?.slice(0, 600))
   const polishedTocStart = polished.text.indexOf('<details class="pdfdesk-toc"')
   const polishedTocEnd = polishedTocStart < 0 ? -1 : polished.text.indexOf('</details>', polishedTocStart)
   const polishedToc = polishedTocStart < 0 || polishedTocEnd < 0 ? '' : polished.text.slice(polishedTocStart, polishedTocEnd)
-  ok('the polished TOC drops that empty section and links no card of it',
-    polishedToc.includes('§1.1 集合') && !polishedToc.includes('§1.2 映射论')
+  // The skeleton lists a 待写 section; only the card anchor stays out.
+  ok('the polished TOC lists that waiting section and links no card of it',
+    polishedToc.includes('§1.1 集合') && polishedToc.includes('§1.2 映射论')
     && !polishedToc.includes(`href="#addr-${sectionB}"`), polishedToc)
   ok('the polished TOC still links the theorem and exercise cards',
     polishedToc.includes(`href="#addr-${theoremA}"`)
@@ -509,7 +536,7 @@ async function noteHtml(harness, input = {}) {
     polished.text?.slice(0, 900))
   ok('polished draws 隐藏 for a visible block and no control for a hidden one',
     (() => {
-      const start = polished.text.indexOf('<article class="pdfdesk-doc">')
+      const start = polished.text.indexOf('<article class="pdfdesk-doc')
       const end = polished.text.indexOf('</article>')
       const body = start < 0 || end < 0 ? '' : polished.text.slice(start, end)
       return body !== ''
@@ -535,7 +562,7 @@ async function noteHtml(harness, input = {}) {
   // and no 条件/结论 rows, and its title and index carry the name.
   const harness = makeHarness()
   const quoted = await noteHtml(harness, { query: '?book=book1&code=c04' })
-  const articleStart = quoted.text.indexOf('<article class="pdfdesk-doc">')
+  const articleStart = quoted.text.indexOf('<article class="pdfdesk-doc')
   const articleEnd = quoted.text.indexOf('</article>')
   const quotedBody = articleStart < 0 || articleEnd < 0 ? '' : quoted.text.slice(articleStart, articleEnd)
   ok('a quoted card answers 200 HTML',
@@ -604,11 +631,29 @@ async function noteHtml(harness, input = {}) {
   const empty = await noteHtml(harness, { query: '?book=book1&code=c02' })
   ok('a chapter with no notebook answers 200, not 404', empty.statusCode === 200,
     { status: empty.statusCode, body: empty.json })
-  ok('the empty notebook renders the fixed empty state',
-    empty.text.includes('本章还没有笔记卡片') && empty.text.includes('<!doctype html'), empty.text?.slice(0, 300))
-  ok('the empty notebook has no card anchors', !empty.text.includes('id="addr-'))
-  ok('the empty notebook renders no table of contents',
-    !empty.text.includes('<details class="pdfdesk-toc"'), empty.text?.slice(0, 400))
+  // 2026-12-13: an empty notebook renders the chapter's skeleton — every section
+  // and every 条目 — so the page is useful before the model writes anything.
+  ok('an empty notebook renders the chapter skeleton',
+    empty.text.includes('<!doctype html') && empty.text.includes('待写')
+    && !empty.text.includes('本章还没有笔记卡片'), empty.text?.slice(0, 500))
+  ok('the skeleton page carries the framed-card article class',
+    empty.text.includes('<article class="pdfdesk-doc pdfdesk-note">'), empty.text?.slice(0, 200))
+  ok('the skeleton page anchors every waiting entry',
+    empty.text.includes(`id="addr-${skeletonTheorem.id}"`)
+    && empty.text.includes(`data-pdfdesk-address="${skeletonTheorem.id}"`), empty.text?.slice(0, 600))
+  ok('a waiting entry is one dashed skeleton card with its printed label',
+    empty.text.includes(`class="pdfdesk-co pdfdesk-co--theorem pdfdesk-co--skeleton" id="addr-${skeletonTheorem.id}"`)
+    && empty.text.includes('待写'), empty.text?.slice(0, 900))
+  ok('a waiting entry draws no entry actions',
+    !empty.text.includes('title="按例子的证明"') && !empty.text.includes('title="生成习题"')
+    && !empty.text.includes('<span class="pdfdesk-act-group"'))
+  ok('every section heading carries the 生成本节 button',
+    empty.text.includes(`data-pdfdesk-action="generate-section" data-pdfdesk-address="${skeletonSection.id}"`)
+    && (empty.text.match(/data-pdfdesk-action="generate-section"/gu) ?? []).length === 2,
+    (empty.text.match(/data-pdfdesk-action="generate-section"/gu) ?? []).length)
+  ok('the empty notebook renders the complete table of contents',
+    empty.text.includes('<details class="pdfdesk-toc"')
+    && empty.text.includes('§2.1 未写的节') && empty.text.includes('定理 2.1'), empty.text?.slice(0, 600))
   ok('even the empty note page keeps the fixed bridge',
     (empty.text.match(/<script>/gu) ?? []).length === 2 && empty.text.includes("'pdfdesk:focus-address'"))
   ok('the empty state is the same on both views', (await noteHtml(harness, {

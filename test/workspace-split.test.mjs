@@ -820,6 +820,16 @@ ok('open-note lights the notebook where it already is, else in the other half',
   /const openAt = paneHolding\('notebook'\)/u.test(paneActBody)
   && /notebookOpenActions\(live, key, pane\)/u.test(paneActBody)
   && /requestFrameFocus\('note', bookId, code, address\)/u.test(paneActBody))
+// N7e (2026-12-13): the note page's per-section 「生成本节」 starts the chapter's
+// notes job scoped to that section and lights the notes tab that shows it. The
+// start goes through the task store, so the stage picks the run up by itself.
+ok('generate-section starts the section job and lights the notes tab that shows it',
+  /action === 'generate-section'/u.test(paneActBody)
+  && /startNoteTaskFor\(bookId, code, \{ section: address \}\)\.catch/u.test(paneActBody)
+  && /if \(typeof showNotice === 'function'\) showNotice\(text\)/u.test(paneActBody)
+  && /const openAt = paneHolding\('notebook'\)/u.test(paneActBody)
+  && /requestFrameFocus\('note', bookId, code, address\)/u.test(paneActBody)
+  && /import \{ startNoteTaskFor \} from '\.\.\/\.\.\/features\/notes\/task-store\.js'/u.test(paneText))
 ok('open-exercise opens the stem\'s produced page opposite the notes and asks for the address',
   /exerciseTabOf\(chatProducts\(entry\), payload\.link\)/u.test(paneActBody)
   && /const notesAt = paneHolding\('notebook'\)/u.test(paneActBody)

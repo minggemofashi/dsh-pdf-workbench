@@ -266,8 +266,10 @@ async function preview(harness, method = 'POST', body) {
   const toc = tocStart < 0 || tocEnd < 0 ? '' : response.text.slice(tocStart, tocEnd)
   ok('the preview renders a TOC from the projected sections',
     toc.includes('§1.1 集合') && toc.includes('href="#1-1-集合"'), toc)
-  ok('the preview TOC does not list a section-only card',
-    !toc.includes('href="#addr-'), toc)
+  // 2026-12-13: the preview is the complete skeleton, so the index also lists
+  // the 条目 nobody has written on yet.
+  ok('the preview TOC lists every 条目, written or waiting',
+    toc.includes('href="#addr-thm-'), toc)
   ok('the preview TOC link targets a heading the page rendered',
     toc.includes('href="#1-1-集合"') && response.text.includes('<h2 id="1-1-集合"'))
 }
@@ -309,7 +311,7 @@ async function preview(harness, method = 'POST', body) {
       })(), response.text?.slice(0, 700))
     ok('the preview renders no per-problem card for the covered address',
       (() => {
-        const start = response.text.indexOf('<article class="pdfdesk-doc">')
+        const start = response.text.indexOf('<article class="pdfdesk-doc')
         const end = response.text.indexOf('</article>')
         const body = start < 0 || end < 0 ? '' : response.text.slice(start, end)
         return body !== ''
@@ -415,14 +417,17 @@ async function preview(harness, method = 'POST', body) {
     },
   })
   const allUnknown = await preview(allUnknownHarness)
-  ok('a batch where every card is unknown renders the empty preview with 200',
-    allUnknown.statusCode === 200 && allUnknown.text.includes('本章还没有笔记卡片'), {
+  // 2026-12-13: an all-unknown batch is no longer the fixed empty state — the
+  // preview shows the chapter's skeleton, which is what the page opens with.
+  ok('a batch where every card is unknown renders the skeleton preview with 200',
+    allUnknown.statusCode === 200 && allUnknown.text.includes('待写'), {
       status: allUnknown.statusCode,
       body: allUnknown.text?.slice(0, 300) ?? allUnknown.json,
     })
-  ok('the all-unknown empty preview has no card anchors', !allUnknown.text.includes('id="addr-'))
-  ok('the all-unknown empty preview has no TOC',
-    !allUnknown.text.includes('<details class="pdfdesk-toc"'))
+  ok('the all-unknown skeleton preview anchors every 条目', allUnknown.text.includes('id="addr-thm-'))
+  ok('the all-unknown skeleton preview lists the chapter and its 条目',
+    allUnknown.text.includes('<details class="pdfdesk-toc"')
+    && allUnknown.text.includes('§1.1 集合') && allUnknown.text.includes('定理 1.1'))
 }
 
 /* -------------------------------------------------------- bad input -- */
@@ -449,9 +454,9 @@ async function preview(harness, method = 'POST', body) {
     unknownChapter.statusCode === 404 && unknownChapter.json.error.code === 'unknown-chapter', unknownChapter.json)
 
   const empty = await preview(harness, 'POST', { book: 'book1', code: 'c01', cards: [] })
-  ok('an empty card list renders the fixed empty state',
-    empty.statusCode === 200 && empty.text.includes('本章还没有笔记卡片')
-    && !empty.text.includes('<details class="pdfdesk-toc"'), {
+  ok('an empty card list renders the chapter skeleton',
+    empty.statusCode === 200 && empty.text.includes('待写')
+    && empty.text.includes('<details class="pdfdesk-toc"'), {
       status: empty.statusCode,
       body: empty.text?.slice(0, 200) ?? empty.json,
     })

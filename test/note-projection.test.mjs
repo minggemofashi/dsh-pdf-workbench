@@ -1409,6 +1409,108 @@ same('a fully pruned polished notebook has no TOC',
     linkOnlyProjection.markdown)
 }
 
+/* ------------------------------------------- the always-complete skeleton -- */
+{
+  // 2026-12-13: the note page opens with the chapter's whole index before any
+  // card exists. `skeleton: true` renders every section and every 条目 — an
+  // entry nobody wrote on is one 待写 row with the same address anchor — and
+  // lists all of them; a caller that does not ask keeps the old empty state.
+  const empty = { format: 1, version: 1, cards: [] }
+  const skeleton = projectNoteDocument(empty, SOURCE, { view: 'full', skeleton: true })
+  ok('an empty notebook renders the chapter skeleton, not the empty state',
+    skeleton.markdown !== EMPTY_NOTE_MARKDOWN && skeleton.markdown.startsWith('# 笔记'), skeleton.markdown)
+  ok('the skeleton renders every section heading',
+    skeleton.markdown.includes('## §1 集合') && skeleton.markdown.includes('## §2 极限')
+    && skeleton.markdown.includes('## §3 连续'), skeleton.markdown)
+  same('the skeleton lists every section and every 条目',
+    skeleton.toc.map(entry => [entry.level, entry.label, entry.anchor]), [
+      [1, '§1 集合', '1-集合'],
+      [2, '例 1.1 例子', 'addr-thm-ex-1.1'],
+      [1, '§2 极限', '2-极限'],
+      [2, '定理 2.1 基本定理', 'addr-thm-thm-2.1'],
+      [2, '定义 2.2', 'addr-thm-def-2.2'],
+      [2, '习题 3.1 习题一', 'addr-thm-exr-3.1'],
+      [1, '§3 连续', '3-连续'],
+    ])
+  ok('an empty 条目 is one 待写 row with its printed type and page',
+    skeleton.markdown.includes('> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 待写')
+    && skeleton.markdown.includes('> [!定义] 定义 2.2 · 第 6 页\n> 待写')
+    && skeleton.markdown.includes('> [!习题] 习题 3.1 习题一 · 第 8 页\n> 待写')
+    && skeleton.markdown.includes('> [!例子] 例 1.1 例子 · 第 2 页\n> 待写'), skeleton.markdown)
+  same('the skeleton row descriptors are marked skeleton and carry no action',
+    skeleton.callouts.filter(item => item.skeleton === true)
+      .map(item => [item.address, item.anchorId, item.block, item.hidden, item.link]), [
+      ['thm-ex-1.1', true, '', false, ''],
+      ['thm-thm-2.1', true, '', false, ''],
+      ['thm-def-2.2', true, '', false, ''],
+      ['thm-exr-3.1', true, '', false, ''],
+    ])
+  same('every section reports the heading slug and address its button needs',
+    skeleton.sections, [
+      { anchor: '1-集合', address: 's-1', label: '§1 集合' },
+      { anchor: '2-极限', address: 's-2', label: '§2 极限' },
+      { anchor: '3-连续', address: 's-3', label: '§3 连续' },
+    ])
+  ok('two skeleton projections are byte-identical',
+    projectNoteDocument(empty, SOURCE, { view: 'full', skeleton: true }).markdown === skeleton.markdown)
+  same('without the skeleton option the same empty notebook keeps the empty state',
+    projectNoteDocument(empty, SOURCE, { view: 'full' }).markdown, EMPTY_NOTE_MARKDOWN)
+  same('a source with no section keeps the fixed empty state even as a skeleton',
+    projectNoteDocument(empty, { ...SOURCE, sections: [] }, { view: 'full', skeleton: true }).markdown,
+    EMPTY_NOTE_MARKDOWN)
+
+  // A written entry still renders its content; only an entry with nothing to
+  // show becomes 待写 — and in the polished view a pruned card is "not written
+  // yet" again, so its entry shows the same skeleton row as an unwritten one.
+  const partialSource = {
+    sections: [{ id: 's-1', number: '1', title: '集合', page: 1, order: 0 }],
+    theorems: [
+      { id: 'thm-thm-1.1', kind: 'thm', number: '1.1', title: '', page: 1, proofId: '' },
+      { id: 'thm-def-1.2', kind: 'def', number: '1.2', title: '', page: 2, proofId: '' },
+      { id: 'thm-cor-1.3', kind: 'cor', number: '1.3', title: '', page: 3, proofId: '' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const partial = {
+    format: 1,
+    cards: [
+      card('thm-thm-1.1', 'theorem', [block('guide-card', { text: '定理原文甲' })]),
+      card('thm-def-1.2', 'definition', [block('guide-gap', { text: '隐藏定义卡' })], { hidden: true }),
+    ],
+  }
+  const partialFull = projectNoteDocument(partial, partialSource, { view: 'full', skeleton: true })
+  ok('a written 条目 keeps its content in the skeleton',
+    partialFull.markdown.includes('定理原文甲')
+    && partialFull.markdown.includes('隐藏定义卡'), partialFull.markdown)
+  same('only the entry with no card is 待写 in the full skeleton',
+    partialFull.markdown.split('> 待写').length - 1, 1)
+  const partialPolished = projectNoteDocument(partial, partialSource, { view: 'polished', skeleton: true })
+  ok('a pruned entry is 待写 in the polished skeleton',
+    !partialPolished.markdown.includes('隐藏定义卡')
+    && partialPolished.markdown.split('> 待写').length - 1 === 2, partialPolished.markdown)
+  ok('both views keep every entry anchor in the skeleton',
+    partialPolished.callouts.filter(item => item.skeleton === true)
+      .map(item => item.address).join(',') === 'thm-def-1.2,thm-cor-1.3', partialPolished.callouts)
+
+  // The TOC cap is unchanged: a skeleton of 205 entries lists the first 200.
+  const manyTheorems = []
+  for (let index = 1; index <= 205; index += 1) {
+    manyTheorems.push({
+      id: `thm-thm-1.${index}`, kind: 'thm', number: `1.${index}`, title: '', page: 1, proofId: '',
+    })
+  }
+  const capSkeleton = projectNoteDocument(empty, {
+    sections: [{ id: 's-1', number: '1', title: '多', page: 1, order: 0 }],
+    theorems: manyTheorems,
+    proofs: [],
+    figures: [],
+    tables: [],
+  }, { view: 'full', skeleton: true })
+  same('the skeleton TOC is capped at 200 entries', capSkeleton.toc.length, 200)
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {
   console.log(`NOTE-PROJECTION FAILED (${failures})`)

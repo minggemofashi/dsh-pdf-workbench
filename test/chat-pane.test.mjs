@@ -565,6 +565,12 @@ ok('the reminder is on and names the fence the notes pipeline reads',
   && FENCE_REMINDER_TEXT.includes('"address"')
   && ['position', 'stuck', 'answer', 'check'].every(field => FENCE_REMINDER_TEXT.includes(`"${field}"`)),
   FENCE_REMINDER_TEXT)
+ok('the reminder re-states the per-type budget and voids the old one',
+  FENCE_REMINDER_TEXT.includes('**第一句直接给答案并整句加粗**')
+  && FENCE_REMINDER_TEXT.includes('A≤120/1段')
+  && FENCE_REMINDER_TEXT.includes('H≤220/3段')
+  && FENCE_REMINDER_TEXT.includes('（i）（ii）（iii）')
+  && FENCE_REMINDER_TEXT.includes('「三段 / 500 字」的要求作废'), FENCE_REMINDER_TEXT)
 ok('a qa turn carries the hidden reminder block',
   remindedPrompt.startsWith(`${FENCE_REMINDER_START}\n`)
   && remindedPrompt.includes(`${FENCE_REMINDER_TEXT}\n${FENCE_REMINDER_END}`), remindedPrompt)
@@ -580,6 +586,23 @@ ok('a body that already carries the block is not doubled',
 // extra block is redundant there, and that redundancy is still just one block.
 ok('a session whose seed already has the contract still gets one reminder',
   promptWithFenceReminder(`${zh.qaContract}\n\n问题`, 'qa').split(FENCE_REMINDER_START).length - 1 === 1)
+ok('the qa contract opens with the bolded answer sentence',
+  zh.qaContract.startsWith('答疑写法（一针见血）：**第一句就是答案本身**')
+  && en.qaContract.startsWith('Answer style (pointed): **the first sentence is the answer itself**'),
+  zh.qaContract.slice(0, 60))
+ok('the qa contract sets a per-type budget instead of one global length',
+  ['≤120 字', '≤150 字', '≤100 字', '≤220 字'].every(token => zh.qaContract.includes(token))
+  && ['≤120 characters', '≤150 characters', '≤100 characters', '≤220 characters']
+    .every(token => en.qaContract.includes(token))
+  && zh.qaContract.includes('A 这一步为什么成立') && zh.qaContract.includes('H 这章在讲什么')
+  && en.qaContract.includes('A why a step holds') && en.qaContract.includes('H what is the chapter about'),
+  zh.qaContract.slice(100, 400))
+ok('the qa contract puts points on their own lines as (i)(ii)(iii)',
+  zh.qaContract.includes('（i）（ii）（iii）各占一行') && en.qaContract.includes('(i)(ii)(iii)'),
+  zh.qaContract.slice(400, 700))
+ok('the qa contract no longer promises the 500 字 / 3 段 budget',
+  !zh.qaContract.includes('硬上限 500 字、3 段') && !zh.qaContract.includes('按题自适应')
+  && !en.qaContract.includes('hard cap is 500 characters and 3 paragraphs'))
 ok('a non-qa slot carries no reminder',
   promptWithFenceReminder('问题', 'exercise') === '问题'
   && promptWithFenceReminder('问题', 'guide') === '问题'

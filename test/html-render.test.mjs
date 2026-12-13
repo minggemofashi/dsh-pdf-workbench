@@ -2644,6 +2644,113 @@ async function findExerciseSamples() {
     .slice(0, 2)
 }
 
+/* ------------------------------------- the note skeleton page (2026-12-13) -- */
+{
+  const NOTE_MD = [
+    '# 笔记',
+    '',
+    '## §1 集合',
+    '',
+    '> [!定理] 定理 1.1 · 第 1 页',
+    '> 待写',
+    '',
+    '## §2 极限',
+    '',
+    '> [!定义] 定义 2.1 · 第 2 页',
+    '> 待写',
+    '',
+  ].join('\n')
+  const sections = [
+    { anchor: '1-集合', address: 's-1', label: '§1 集合' },
+    { anchor: '2-极限', address: 's-2', label: '§2 极限' },
+  ]
+  const noteHtml = await renderMarkdownHtml(NOTE_MD, { title: '笔记', note: true, sectionActions: sections })
+  const noteBody = noteHtml.slice(noteHtml.indexOf('<article'), noteHtml.indexOf('</article>'))
+  ok('note:true marks the article as a note page',
+    noteHtml.includes('<article class="pdfdesk-doc pdfdesk-note">'), noteHtml.slice(0, 400))
+  ok('a page without note:true keeps the old article',
+    (await renderMarkdownHtml(NOTE_MD)).includes('<article class="pdfdesk-doc">'))
+
+  const sectionButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-sec-act"[^>]*>/gu)].map(match => match[0])
+  ok('one 生成本节 button rides each section heading',
+    JSON.stringify(sectionButtons.map(tag => /data-pdfdesk-address="([^"]+)"/u.exec(tag)?.[1])) === '["s-1","s-2"]',
+    sectionButtons)
+  ok('the section button names the action, the section text and its label',
+    sectionButtons.every(tag => tag.includes('data-pdfdesk-action="generate-section"'))
+    && noteBody.includes('data-pdfdesk-text="§1 集合" title="生成本节" aria-label="生成本节"'), sectionButtons)
+  ok('the section button is the 15px stroke icon of the bridge',
+    (noteBody.match(/<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"/gu) ?? []).length === 2
+    && (noteBody.match(/class="pdfdesk-sec-act"/gu) ?? []).length === 2
+    && noteBody.includes('<h2 id="1-集合">§1 集合<button type="button" class="pdfdesk-sec-act"'), noteBody.slice(0, 900))
+  ok('the button sits inside the heading line, never in the body text',
+    /<h2 id="1-集合">§1 集合<button[^>]*>.*?<\/button><\/h2>/su.test(noteBody)
+    && /<h2 id="2-极限">§2 极限<button[^>]*>.*?<\/button><\/h2>/su.test(noteBody), noteBody.slice(0, 900))
+
+  const bad = [
+    { anchor: 'missing', address: 's-9', label: '不存在的节' },
+    { anchor: '1-集合', address: 'bad address!', label: '坏地址' },
+    { anchor: '2-极限', address: 's-2', label: '' },
+    { anchor: '', address: 's-3', label: '无锚点' },
+    { anchor: '1-集合', address: 's-4', label: '重复锚点' },
+  ]
+  const badHtml = await renderMarkdownHtml(NOTE_MD, { note: true, sectionActions: [...sections, ...bad] })
+  ok('a bad anchor or address is skipped, not an error',
+    (badHtml.match(/class="pdfdesk-sec-act"/gu) ?? []).length === 2,
+    (badHtml.match(/class="pdfdesk-sec-act"/gu) ?? []).length)
+  ok('a bad section action never injects its label or address',
+    !badHtml.includes('bad address!') && !badHtml.includes('无锚点') && !badHtml.includes('data-pdfdesk-address="s-9"'))
+
+  const fragment = await renderMarkdownFragment(NOTE_MD, { actions: true })
+  ok('the fragment path never injects the section button',
+    !fragment.body.includes('pdfdesk-sec-act') && !fragment.body.includes('generate-section'))
+  ok('an undefined sectionActions keeps the old HTML',
+    (await renderMarkdownHtml(NOTE_MD)).includes('<h2 id="1-集合">§1 集合</h2>'))
+
+  // A 待写 descriptor makes the renderer draw the quiet row and no action at
+  // all — no entry pair, no block control — even on a bridged note page.
+  const skeletonCallouts = [
+    { address: 'thm-thm-1.1', anchorId: true, block: 'blk-1', hidden: false, link: '', skeleton: true },
+    { address: 'thm-def-2.1', anchorId: true, block: 'blk-2', hidden: false, link: '', skeleton: true },
+  ]
+  const skeletonHtml = await renderMarkdownHtml(NOTE_MD, { note: true, bridge: true, callouts: skeletonCallouts })
+  const skeletonBody = skeletonHtml.slice(skeletonHtml.indexOf('<article'), skeletonHtml.indexOf('</article>'))
+  ok('a skeleton row is marked with its own class and keeps its address id',
+    skeletonBody.includes('pdfdesk-co--skeleton" id="addr-thm-thm-1.1"')
+    && skeletonBody.includes('pdfdesk-co--skeleton" id="addr-thm-def-2.1"'), skeletonBody.slice(0, 900))
+  ok('a skeleton row offers neither the entry pair nor a block control',
+    !skeletonBody.includes('pdfdesk-act-group') && !skeletonBody.includes('pdfdesk-act-block'))
+  const bridged = await renderMarkdownHtml(NOTE_MD, {
+    note: true,
+    bridge: true,
+    callouts: skeletonCallouts.map(item => ({ ...item, skeleton: false })),
+  })
+  ok('the same row with content gets the entry actions back',
+    bridged.includes('pdfdesk-act-group') && bridged.includes('data-pdfdesk-action="walk"'))
+
+  const styleText = noteHtml.slice(noteHtml.indexOf('<style>') + '<style>'.length, noteHtml.indexOf('</style>'))
+  const printBlock = cssBlock(styleText, '@media print {')
+  ok('the note card frame is a visible edge, wash and 8px corner',
+    /\.pdfdesk-note \.pdfdesk-co:not\([^}]*\{[^}]*border: 1px solid color-mix\(in srgb, var\(--note-text\) 12%, transparent\)/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co:not\([^}]*\{[^}]*border-radius: 8px; background: var\(--note-co-bg\)/u.test(styleText),
+    styleText.slice(styleText.indexOf('.pdfdesk-note'), styleText.indexOf('.pdfdesk-note') + 500))
+  ok('a skeleton row is dashed, unfilled and quieter',
+    /\.pdfdesk-note \.pdfdesk-co--skeleton \{[^}]*border: 1px dashed/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co--skeleton \{[^}]*background: transparent/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co--skeleton > p \{ color: var\(--note-text-sub\)/u.test(styleText))
+  ok('the section button CSS is a 22px circle with a 15px icon',
+    /\.pdfdesk-doc \.pdfdesk-sec-act \{[^}]*width: 22px; height: 22px/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-sec-act > svg \{[^}]*width: 15px; height: 15px/u.test(styleText))
+  ok('print hides the section button and drops the note wash',
+    printBlock !== null && /\.pdfdesk-doc \.pdfdesk-sec-act \{ display: none; \}/u.test(printBlock.body)
+    && /\.pdfdesk-note \.pdfdesk-co--skeleton \{ border-style: solid; \}/u.test(printBlock.body)
+    && printBlock.body.includes('background: transparent;'))
+  ok('the print rules still hide the entry buttons and restore the title row',
+    printBlock !== null
+    && /\.pdfdesk-doc \.pdfdesk-act \{ display: none; \}/u.test(printBlock.body)
+    && /\.pdfdesk-doc \.pdfdesk-act-group \{ display: none; \}/u.test(printBlock.body)
+    && /padding-right: 8px; \}/u.test(printBlock.body))
+}
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`HTML RENDER FAILED (${failures})`)

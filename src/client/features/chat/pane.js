@@ -1120,12 +1120,17 @@ import {
     const FENCE_REMINDER_END = '〔/回答格式〕'
 
     /**
-     * What the reminder says: the one requirement an old contract lacks.
+     * What the reminder says: the format an older, frozen seed lacks.
      * Prompt text, not UI copy, so it is a constant rather than a locale key —
      * the fence's JSON shape is protocol and reads the same in both
      * dictionaries.
+     *
+     * 2026-12-13 evening: the body also moved from 500 字 / 3 段 to the per-type
+     * budget table (A≤120 … H≤220) with a bolded first sentence, so a conversation
+     * created before that change needs the new rules too, not just the fence
+     * sentence; its seed is frozen and this prompt is still the only channel.
      */
-    const FENCE_REMINDER_TEXT = '末尾必须输出一个 `pdfdesk-card` 围栏（单行 JSON：`{"address":"<条目地址，拿不准就写空串>","blocks":[{"type":"qa","fields":{"position":"…","stuck":"…","answer":"…","check":"…"}}]}`）；读者看不到它，程序靠它把这次答疑收入笔记。'
+    const FENCE_REMINDER_TEXT = '本轮起答疑按新版写法：**第一句直接给答案并整句加粗**；按题型定长（不算公式）：A≤120/1段、B≤150、C≤150、D≤150、E≤100、F≤100/2段、G≤120、H≤220/3段；每段关键词加粗 1–2 处，列点写（i）（ii）（iii）各一行；不写开场白与总结。此前「三段 / 500 字」的要求作废。末尾必须输出一个 `pdfdesk-card` 围栏（三行：```pdfdesk-card / 一行 JSON / ```，JSON 形如 `{"address":"…","blocks":[{"type":"qa","fields":{"position":"…","stuck":"…","answer":"…","check":"…"}}]}`）；读者看不到它，程序靠它把这次答疑收入笔记。'
 
     /**
      * Put the hidden reminder ahead of one turn's prompt.

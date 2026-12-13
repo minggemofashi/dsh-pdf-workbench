@@ -10,6 +10,7 @@ import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpe
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
 import { queueChatAct } from '../../features/chat/act-queue.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
+import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
 import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
@@ -317,8 +318,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       }, [])
 
       /**
-       * The four page actions the pane owns (N2b/N3, 2026-12-13): hide/restore
-       * one note block, and bring the counterpart document forward.
+       * The page actions the pane owns (N2b/N3, 2026-12-13): hide/restore one
+       * note block, bring the counterpart document forward, and start the
+       * chapter's notes job for one section (N7e, 「生成本节」).
        *
        * These are not questions, so they never enter the chat queue: the queue
        * and its hidden-request machinery belong to 拆解/检验/按例子证明 only.
@@ -404,7 +406,24 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           })
           return true
         }
-        if (action === 'open-note') {
+        if (action === 'open-note' || action === 'generate-section') {
+          // 「生成本节」 (N7e) starts the chapter's notes job scoped to the
+          // section and shows it on the notes page: the task store records the
+          // start before that tab mounts, so the stage renders 「正在生成」
+          // instead of the saved page, polls the Host, and re-reads the
+          // notebook on its own once the run ends. A refused start is a line
+          // plus a log, never a dead click, exactly like hide/restore.
+          if (action === 'generate-section') {
+            if (address === '') {
+              warn('no address')
+              return true
+            }
+            void startNoteTaskFor(bookId, code, { section: address }).catch(reason => {
+              const text = errorText(reason)
+              if (typeof showNotice === 'function') showNotice(text)
+              warn(text)
+            })
+          }
           // The notes page is one per chapter: light the copy that is already
           // open, and only a chapter without one opens it in the other half.
           const openAt = paneHolding('notebook')
@@ -439,7 +458,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       // the act with that pane's chapter and calls `dispatchHtmlAction` directly.
       // `readActMessage` without a window validates the source against the
       // bridge registry, so a message from an unregistered frame is ignored.
-      // N2b/N3 (2026-12-13): the pane's own four actions are routed here for
+      // N2b/N3 (2026-12-13): the pane's own actions are routed here for
       // both frame kinds — they are not chat turns, whatever page sent them.
       useEffect(() => {
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined

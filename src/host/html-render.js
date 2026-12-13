@@ -1074,12 +1074,12 @@ function countTopLevelCallouts(tokens) {
  * notebook route itself would accept.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, and the stem of a linked exercise card.
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, skeleton: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, and whether it is a 待写 skeleton row.
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '' }
+  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '', skeleton: false }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
   if (!Array.isArray(list) || token.level !== 0 || token.meta?.scaffold === true || state.calloutCursor >= list.length) {
@@ -1093,11 +1093,12 @@ function calloutAnchorAttributes(token, env) {
   const block = typeof entry.block === 'string' && BLOCK_ID.test(entry.block) ? entry.block : ''
   const hidden = entry.hidden === true && block !== ''
   const link = typeof entry.link === 'string' && LINK_STEM.test(entry.link) ? entry.link : ''
+  const skeleton = entry.skeleton === true
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
-  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link }
+  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link, skeleton }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
-  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link }
+  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link, skeleton }
 }
 
 /**
@@ -1127,7 +1128,8 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
   const header = calloutHeader(callout, options, env, renderer)
   const anchor = calloutAnchorAttributes(tokens[index], env)
-  const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}${anchor.hidden ? ' pdfdesk-hidden' : ''}`
+  const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
+    + `${anchor.hidden ? ' pdfdesk-hidden' : ''}${anchor.skeleton ? ' pdfdesk-co--skeleton' : ''}`
   const actions = env.pdfdesk.actions === true
   const button = actions ? noteActionButton(callout, anchor) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
@@ -1558,11 +1560,14 @@ const ACT_ICON_PATHS = Object.freeze({
   // 检验理解: the understanding check an addressed theorem-family box asks for.
   understanding: '<path d="M12 3.6l1.7 4.7 4.7 1.7-4.7 1.7-1.7 4.7-1.7-4.7L5.6 10l4.7-1.7z"/>'
     + '<path d="M18.6 15.9l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/>',
+  // 生成本节: a wand with a spark, the one action a section heading offers.
+  spark: '<path d="M4 20l9-9"/><path d="M15 4l.9 2.1L18 7l-2.1.9L15 10l-.9-2.1L12 7l2.1-.9z"/>'
+    + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
 })
 
 /**
  * The icon of one action button.
- * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`).
+ * @param {string} name - the action's icon name (`walk`, `check`, `hide`, `show`, `understanding`, `spark`).
  * @returns {string} the SVG markup, or '' for an unknown name.
  */
 function actIconHtml(name) {
@@ -1714,11 +1719,13 @@ const ENTRY_ACTIONS = Object.freeze([
  * same entry would draw two identical rows. Both buttons repeat the address by
  * design — the fixed bridge reads it from the button, not from the card.
  * @param {{ style: { slug: string } }} callout - the callout meta.
- * @param {{ address: string, anchorId: boolean }} anchor - the card's anchor attributes.
+ * @param {{ address: string, anchorId: boolean, skeleton?: boolean }} anchor - the card's anchor attributes.
  * @returns {string} the button row HTML, or '' when the entry gets none.
  */
 function noteActionButton(callout, anchor) {
-  if (anchor.anchorId !== true || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
+  // A 待写 skeleton row is not an entry yet: the two actions would start a round
+  // about text nobody has written, so they stay off until the section is written.
+  if (anchor.anchorId !== true || anchor.skeleton === true || !ACT_CALLOUT_SLUGS.has(callout.style.slug)) return ''
   const buttons = ENTRY_ACTIONS.map(act => actButtonHtml(act, anchor.address, ''))
   return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
@@ -1732,11 +1739,11 @@ function noteActionButton(callout, anchor) {
  * `aria-label` carry the sentence. The block id is repeated on the button —
  * that is where the bridge reads it — so the message names exactly one block,
  * and a hidden block's control restores it instead of hiding it again.
- * @param {{ block: string, hidden: boolean, address: string }} anchor - the callout's validated facts.
+ * @param {{ block: string, hidden: boolean, address: string, skeleton?: boolean }} anchor - the callout's validated facts.
  * @returns {string} the button HTML, or '' for a callout that renders no block.
  */
 function noteBlockButton(anchor) {
-  if (anchor.block === '') return ''
+  if (anchor.skeleton === true || anchor.block === '') return ''
   const restore = anchor.hidden === true
   const action = restore ? BRIDGE_ACTION_RESTORE_BLOCK : BRIDGE_ACTION_HIDE_BLOCK
   const title = restore ? '恢复这一块' : '隐藏这一块'
@@ -1755,12 +1762,65 @@ function noteBlockButton(anchor) {
  * the card anywhere; the card is its own `.pdfdesk-co`, which is the container
  * the bridge reads the text from. `data-pdfdesk-link` is the artifact stem and
  * the bridge validates it again before sending it.
- * @param {{ link: string }} anchor - the callout's validated facts.
+ * @param {{ link: string, skeleton?: boolean }} anchor - the callout's validated facts.
  * @returns {string} the attribute HTML, or '' for a card without a link.
  */
 function linkCardAttributes(anchor) {
-  if (anchor.link === '') return ''
+  if (anchor.skeleton === true || anchor.link === '') return ''
   return ` data-pdfdesk-action="${BRIDGE_ACTION_OPEN_EXERCISE}" data-pdfdesk-link="${escapeAttr(anchor.link)}"`
+}
+
+/**
+ * The one 生成本节 button a section heading carries (2026-12-13).
+ *
+ * The button is the note page's per-section entry into the generation task: the
+ * fixed bridge answers its `generate-section` action, and the address names the
+ * source section (`s-4.1`) the task should write. `data-pdfdesk-text` repeats
+ * the section label because the click sits on the heading, outside any
+ * `.pdfdesk-co` whose text the bridge would otherwise send.
+ * @param {{ address: string, label: string }} section - a validated section entry.
+ * @returns {string} the button HTML.
+ */
+function sectionActionButton(section) {
+  return `<button type="button" class="pdfdesk-sec-act"`
+    + ` data-pdfdesk-action="generate-section" data-pdfdesk-address="${escapeAttr(section.address)}"`
+    + ` data-pdfdesk-text="${escapeAttr(section.label)}"`
+    + ` title="生成本节" aria-label="生成本节">${actIconHtml('spark')}</button>`
+}
+
+/**
+ * Put each section's 生成本节 button at the right end of its heading line.
+ *
+ * Only the complete document gets these buttons: a fragment is injected into a
+ * pane that may have no bridge, so it must stay exactly the body it renders.
+ * The heading is matched by its final id — the same slug the projection handed
+ * the caller — and an anchor the page did not render, a non-P4 address or an
+ * empty label is skipped one at a time, never an error: a stale projection can
+ * only leave a section without its button.
+ * @param {string} body - the rendered body (TOC and content).
+ * @param {unknown} actions - the caller's `sectionActions` list.
+ * @returns {string} the body with the buttons inserted.
+ */
+function injectSectionActions(body, actions) {
+  if (!Array.isArray(actions) || actions.length === 0) return body
+  let html = body
+  const seen = new Set()
+  for (const item of actions) {
+    if (item === null || typeof item !== 'object') continue
+    const anchor = typeof item.anchor === 'string' ? item.anchor : ''
+    const address = typeof item.address === 'string' ? item.address : ''
+    const label = typeof item.label === 'string' ? item.label.replace(/\s*\r?\n\s*/gu, ' ') : ''
+    if (anchor === '' || label === '' || !isNoteAddress(address)) continue
+    if (seen.has(anchor)) continue
+    const open = `<h2 id="${escapeAttr(anchor)}">`
+    const start = html.indexOf(open)
+    if (start < 0) continue
+    const close = html.indexOf('</h2>', start)
+    if (close < 0) continue
+    seen.add(anchor)
+    html = `${html.slice(0, close)}${sectionActionButton({ address, label })}${html.slice(close)}`
+  }
+  return html
 }
 
 /**
@@ -3423,6 +3483,30 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co--anchor { margin: 0; padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; }
 .pdfdesk-doc .pdfdesk-co--anchor > * { display: none; }
+/* The note page draws every 条目 as one visible card (2026-12-13): a light
+   wash, a 1px edge and an 8px corner, with the type on the title row inside it.
+   Only .pdfdesk-note gets this frame; the artifact pages keep the frameless
+   callout above. The inset is restated on the button geometry properties, so a
+   title-row control follows the padding without a second position per kind. */
+.pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution):not(.pdfdesk-co--skeleton) {
+  padding: 12px; border: 1px solid color-mix(in srgb, var(--note-text) 12%, transparent);
+  border-radius: 8px; background: var(--note-co-bg); --co-pad-y: 12px; --co-pad-x: 12px; }
+/* A level-2 card (a proof written inside a 条目) stays frameless inside the
+   card that owns it; the invisible anchor keeps painting nothing. */
+.pdfdesk-note .pdfdesk-co--example, .pdfdesk-note .pdfdesk-co--proof,
+.pdfdesk-note .pdfdesk-co--stmt, .pdfdesk-note .pdfdesk-co--solution {
+  padding: 0; border: 0; border-radius: 0; background: none;
+  --co-pad-y: 0px; --co-pad-x: 0px; }
+.pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
+  background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
+/* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
+   quieter title and body, so it reads as "not written yet" at a glance. */
+.pdfdesk-note .pdfdesk-co--skeleton { padding: 8px 12px;
+  border: 1px dashed color-mix(in srgb, var(--note-text) 22%, transparent);
+  background: transparent; --co-pad-y: 8px; --co-pad-x: 12px; }
+.pdfdesk-note .pdfdesk-co--skeleton > .pdfdesk-co-title { background: transparent;
+  border-left-color: var(--note-border-strong); color: var(--note-text-sub); font-weight: 550; }
+.pdfdesk-note .pdfdesk-co--skeleton > p { color: var(--note-text-sub); }
 
 /* Boxes: the handout's stmt/prf/note/aside fences (04 §4, §8).
    The same frame-less card as a callout — one label line above the body, the
@@ -3462,6 +3546,16 @@ body { color: var(--note-text);
   align-items: center; gap: 4px; }
 .pdfdesk-doc .pdfdesk-act-group > .pdfdesk-act { position: static; width: 44px; height: 22px; padding: 0 4px;
   border-radius: 6px; font-size: 12px; white-space: nowrap; }
+/* 生成本节: one 22px circle at the right end of a section heading's own line.
+   It is inline in the heading, never absolute, so it cannot cover the title. */
+.pdfdesk-doc .pdfdesk-sec-act { display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin-left: 8px; padding: 0; border: 0; border-radius: 50%;
+  background: color-mix(in srgb, var(--note-text) 6%, transparent); color: var(--note-text-sub);
+  font: inherit; line-height: 1; vertical-align: middle; cursor: pointer; opacity: .72; }
+.pdfdesk-doc .pdfdesk-sec-act:hover { opacity: 1;
+  background: color-mix(in srgb, var(--note-text) 12%, transparent); color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-sec-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
+.pdfdesk-doc .pdfdesk-sec-act > svg { display: block; width: 15px; height: 15px; }
 /* A note 条目 carries two circles (按例子的证明 / 生成习题) inside the title row
    itself: a 22px circle in a row that is 24px tall, so the pair rides the row
    instead of hanging over its edge. The row is the card's first line, so the
@@ -3566,6 +3660,12 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { border-left-style: solid; }
   .pdfdesk-doc .pdfdesk-act { display: none; }
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
+  .pdfdesk-doc .pdfdesk-sec-act { display: none; }
+  /* The note page's cards keep their edge on paper but lose the screen wash;
+     a 待写 row prints as a solid hairline, because a dashed edge breaks up. */
+  .pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution) {
+    background: transparent; }
+  .pdfdesk-note .pdfdesk-co--skeleton { border-style: solid; }
   /* Paper carries no buttons, so the title row takes its right end back: the
      34/60/86 reserves of the screen rules collapse to the row's own 8px inset.
      A media query adds no specificity, so the reset repeats the reserve
@@ -3763,7 +3863,7 @@ const STARS_CSS = `/* Difficulty stars: the ★/☆ run that opens a ::: stmt bo
  * @param {string} title - document title.
  * @param {string} body - rendered body HTML (TOC included).
  * @param {string} mathCss - scoped KaTeX CSS, or '' when the page has no math.
- * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; every other caller (notably the print page) keeps the single print script and the old stylesheet.
+ * @param {{ bridge?: boolean, scaffolds?: boolean, stars?: boolean, note?: boolean }} [options] - `bridge: true` appends the fixed iframe bridge after the print helper; `scaffolds: true` adds the break-down stylesheet; `stars: true` adds the difficulty-badge stylesheet; `note: true` marks the article as a note page, which is what the framed-card rules of `DOCUMENT_CSS` are scoped to; every other caller (notably the print page) keeps the single print script and the old stylesheet.
  * @returns {string} a complete HTML document.
  */
 function documentHtml(title, body, mathCss, options = {}) {
@@ -3790,7 +3890,7 @@ ${extraCss}
 </style>
 </head>
 <body>
-<article class="pdfdesk-doc">
+<article class="pdfdesk-doc${options.note === true ? ' pdfdesk-note' : ''}">
 ${body}
 </article>
 ${scripts}</body>
@@ -3947,13 +4047,20 @@ export async function renderMarkdownFragment(markdown, options = {}) {
  * missing/oversized/unreadable image degrades to its alt text plus one line of
  * explanation instead of a broken `<img>`.
  *
+ * `sectionActions` puts one 生成本节 button at the right end of each section
+ * heading the note projection names (2026-12-13). It reaches only this complete
+ * document: `renderMarkdownFragment` never injects it, because a fragment may
+ * be shown in a pane with no bridge. `note: true` adds the `pdfdesk-note` class
+ * (and with it the framed-card rules) to the article; no other page asks for it.
+ *
  * @param {string} markdown - the artifact's Markdown text.
  * @param {{ title?: string, assetDir?: string, inlineFonts?: boolean,
  *   callouts?: Array<{ address: string, anchorId: boolean, block?: string, hidden?: boolean, link?: string }>,
  *   headingAnchors?: Array<{ headingIndex: number, address: string }>,
  *   scaffolds?: Array<{ headingIndex: number, mode: string, steps: Array<{ title: string, statement: string, proof: string }> }>,
  *   tocEntries?: Array<{ level: number, label: string, anchor?: string, link?: string, address?: string }>, tocOpen?: boolean,
- *   bridge?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, whether to ship the fixed iframe bridge and the product stem this page is.
+ *   sectionActions?: Array<{ anchor: string, address: string, label: string }>,
+ *   bridge?: boolean, note?: boolean, pageStem?: string }} [options] - document title, image base directory, whether to inline woff2 fonts, note-card anchors, exercise heading anchors, break-down regions, an explicit TOC, whether that TOC starts shown, the per-section 生成本节 buttons, whether to ship the fixed iframe bridge, whether the article is a note page and the product stem this page is.
  * @returns {Promise<string>} a complete HTML document.
  */
 export async function renderMarkdownHtml(markdown, options = {}) {
@@ -3968,15 +4075,17 @@ export async function renderMarkdownHtml(markdown, options = {}) {
     actions: options.bridge === true,
     pageStem: options.pageStem,
   })
-  const hasMath = fragment.body.includes('class="katex')
+  const body = injectSectionActions(fragment.body, options.sectionActions)
+  const hasMath = body.includes('class="katex')
   const mathCss = hasMath
-    ? await katexStylesheet(fragment.body, options.inlineFonts !== false)
+    ? await katexStylesheet(body, options.inlineFonts !== false)
     : ''
-  return documentHtml(title, fragment.body, mathCss, {
+  return documentHtml(title, body, mathCss, {
     bridge: options.bridge === true,
     scaffolds: fragment.scaffolded > 0,
+    note: options.note === true,
     // Same rule as the math stylesheet: the badge's rules ship only into a page
     // that draws one, so a rating-free product keeps its old bytes.
-    stars: fragment.body.includes('class="pdfdesk-stars"'),
+    stars: body.includes('class="pdfdesk-stars"'),
   })
 }
