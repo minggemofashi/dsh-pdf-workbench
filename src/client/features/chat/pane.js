@@ -322,6 +322,47 @@ import {
     const HTML_ACT_LEGACY_ACTION = 'simple-exercise'
 
     /**
+     * The 拆解 mode each action value names.
+     *
+     * The renderer draws three buttons — `scaffold-same` / `scaffold-steps` /
+     * `scaffold-auto` — because the reader is never asked to know beforehand
+     * which break-down suits the problem. `scaffold` is the single value the
+     * previous button shipped; a cached page still sends it and the mode it
+     * never named is `auto`, which is exactly "let the model pick".
+     */
+    const HTML_ACT_SCAFFOLD_MODES = Object.freeze({
+      'scaffold-same': 'same',
+      'scaffold-steps': 'steps',
+      'scaffold-auto': 'auto',
+      scaffold: 'auto',
+    })
+
+    /** The word each 拆解 mode is called by, in the request line and in the declared first line. */
+    const HTML_ACT_MODE_NAME = Object.freeze({ same: '同逻辑', steps: '按逻辑', auto: '自动' })
+
+    /** The one mode-specific sentence of a 拆解 request: what this mode means for taking the problem apart. */
+    const HTML_ACT_MODE_ASK = Object.freeze({
+      same: '本次用「同逻辑」拆法：先证更简单或更弱的命题，让原题成为它的推论、随之成立。',
+      steps: '本次用「按逻辑」拆法：把解答拆成前后依赖的子目标，一个一个推过去。',
+      auto: '本次用「自动」拆法：你在「同逻辑」和「按逻辑」里挑一种最适合这道题的。',
+    })
+
+    /** The first line each 拆解 request tells the model to write, so the reader sees which break-down was used. */
+    const HTML_ACT_MODE_DECLARE = Object.freeze({
+      same: '回答第一行原样写「拆法：同逻辑」，然后才是拆解内容。',
+      steps: '回答第一行原样写「拆法：按逻辑」，然后才是拆解内容。',
+      auto: '回答第一行写明你挑的拆法：「拆法：自动（本次用同逻辑）」或「拆法：自动（本次用按逻辑）」，然后才是拆解内容。',
+    })
+
+    /**
+     * The ladder rules every 拆解 mode shares: the S1 constraints kept as they
+     * were, plus the card fence the answer still has to end with.
+     */
+    const HTML_ACT_SCAFFOLD_LADDER = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
+      + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。'
+      + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）。'
+
+    /**
      * The invisible prefix every injected page-act request carries.
      *
      * The runtime gives the message `source.kind = 'user'`, so the only durable
@@ -333,21 +374,30 @@ import {
     const HTML_ACT_MARK = '\u2063'
 
     /**
-     * The request kind one act asks for, or '' when the action is not handled.
+     * The request kind one act asks for, and the 拆解 mode it names.
      *
-     * The renderer writes the kind into the action itself (`scaffold` / `check`).
-     * A cached page may still carry the first value, `simple-exercise`, which
-     * names no kind: its address does, through the same prefix rule the renderer
-     * uses, so an old exercise section is still broken down and an old note card
-     * is still checked.
+     * The renderer writes the mode into the action itself, so the three 拆解
+     * buttons and the one check button each say what they want. Two cached-page
+     * values name no mode: `scaffold` (the previous single button) and
+     * `simple-exercise` (the first button of all) both read as `auto`, and the
+     * latter still reads its kind off the address through the same prefix rule
+     * the renderer uses — an old exercise section is still broken down, an old
+     * note card is still checked.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {string} `scaffold`, `check`, or '' when the act asks for neither.
+     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`, `mode` is `same`/`steps`/`auto` (both '' when the act asks for neither).
      */
     function htmlActKindOf(action, address) {
-      if (action === 'scaffold' || action === 'check') return action
-      if (action !== HTML_ACT_LEGACY_ACTION) return ''
-      return address.startsWith(EXERCISE_ADDRESS_PREFIX) ? 'scaffold' : 'check'
+      const mode = typeof action === 'string'
+        && Object.prototype.hasOwnProperty.call(HTML_ACT_SCAFFOLD_MODES, action)
+        ? HTML_ACT_SCAFFOLD_MODES[action]
+        : ''
+      if (mode !== '') return { kind: 'scaffold', mode }
+      if (action === 'check') return { kind: 'check', mode: '' }
+      if (action !== HTML_ACT_LEGACY_ACTION) return { kind: '', mode: '' }
+      return address.startsWith(EXERCISE_ADDRESS_PREFIX)
+        ? { kind: 'scaffold', mode: 'auto' }
+        : { kind: 'check', mode: '' }
     }
 
     /**
@@ -358,10 +408,13 @@ import {
      * rule. A text longer than the bridge's ceiling is cut, never refused: the
      * page already sent it, and the model only needs the readable stem.
      *
-     * The kind decides both the hidden marker and the requirement line, so the
-     * two requests never share one instruction: an exercise section is broken
-     * into simpler propositions that follow the same solution logic, a
+     * The kind decides the hidden marker and the requirement line, so the two
+     * families never share one instruction: an exercise section is broken into
+     * simpler propositions that follow the same solution logic, a
      * theorem/definition card is checked with true-false or choice questions.
+     * The three 拆解 modes share the ladder rules and differ in two places: the
+     * one sentence that says how to take the problem apart, and the first line
+     * the answer must write so the reader sees which break-down was used.
      * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
@@ -369,16 +422,15 @@ import {
       if (detail === null || typeof detail !== 'object') return ''
       const address = addressIdOf(detail.address)
       if (address === '' || !isBridgeAddress(address)) return ''
-      const kind = htmlActKindOf(detail.action, address)
-      if (kind === '') return ''
+      const act = htmlActKindOf(detail.action, address)
+      if (act.kind === '') return ''
       const raw = typeof detail.text === 'string' ? detail.text.trim() : ''
       if (raw === '') return ''
       const chars = Array.from(raw)
       const text = chars.length > BRIDGE_ACT_TEXT_MAX ? chars.slice(0, BRIDGE_ACT_TEXT_MAX).join('') : raw
-      if (kind === 'scaffold') {
-        return `${HTML_ACT_MARK}【来自笔记 · 拆解】\n地址：${address}\n原题：${text}\n`
-          + '需求：请按这道原题的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
-          + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。'
+      if (act.kind === 'scaffold') {
+        return `${HTML_ACT_MARK}【来自笔记 · 拆解】\n地址：${address}\n拆法：${HTML_ACT_MODE_NAME[act.mode]}\n原题：${text}\n`
+          + `需求：${HTML_ACT_MODE_ASK[act.mode]}${HTML_ACT_SCAFFOLD_LADDER}${HTML_ACT_MODE_DECLARE[act.mode]}`
       }
       return `${HTML_ACT_MARK}【来自笔记 · 检验】\n地址：${address}\n定理/定义：${text}\n`
         + '需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。'

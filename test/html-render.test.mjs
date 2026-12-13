@@ -99,6 +99,24 @@ function fakeMatches(node, rule) {
   return true
 }
 
+/** Every fake element this run created, so a descendant query can find them. */
+const fakeNodes = []
+
+/**
+ * Whether one fake element sits anywhere under another, by its `parent` chain.
+ * @param {object} candidate - the element to place.
+ * @param {object} ancestor - the element it should sit under.
+ * @returns {boolean} true when `ancestor` is one of its ancestors.
+ */
+function fakeDescends(candidate, ancestor) {
+  let cursor = candidate.parent
+  while (cursor !== null && cursor !== undefined) {
+    if (cursor === ancestor) return true
+    cursor = cursor.parent
+  }
+  return false
+}
+
 /**
  * A minimal element for the bridge harness, with a `closest` that walks parents
  * the way a browser does, records `scrollIntoView` and exposes the visible text
@@ -125,10 +143,15 @@ function fakeElement({ tag, attrs = {}, parent = null, text = '' }) {
       }
       return null
     },
+    querySelectorAll(selector) {
+      return fakeNodes.filter(candidate => fakeDescends(candidate, node)
+        && selector.split(',').some(rule => fakeMatches(candidate, rule.trim())))
+    },
     scrollIntoView(options) {
       node.scrolled = options
     },
   }
+  fakeNodes.push(node)
   return node
 }
 
@@ -1002,21 +1025,22 @@ try {
   })
   const actBody = article(actHtml)
   const actButtons = actBody.match(/class="pdfdesk-act"/gu) ?? []
-  ok('only the stmt box under the addressed exercise section gets the action button',
-    actButtons.length === 1
-    && actBody.includes('<span class="pdfdesk-box-label">题干</span><button type="button" class="pdfdesk-act"'),
+  ok('only the stmt box under the addressed exercise section gets the action buttons',
+    actButtons.length === 3
+    && actBody.includes('<span class="pdfdesk-box-label">题干</span><span class="pdfdesk-act-group"><button type="button" class="pdfdesk-act"'),
     actButtons.length)
-  const actButtonTag = /<button type="button" class="pdfdesk-act"[^>]*>/u.exec(actBody)
-  ok('the exercise action button carries the frozen attributes of a 拆解 act',
-    actButtonTag !== null
-    && actButtonTag[0].includes('data-pdfdesk-action="scaffold"')
-    && actButtonTag[0].includes('data-pdfdesk-address="thm-exr-1"')
-    && actButtonTag[0].includes('title="拆解这道题"')
-    && actButtonTag[0].includes('aria-label="拆解这道题"'),
-    actButtonTag === null ? 'no button' : actButtonTag[0])
-  ok('the action icon is an inline 14px stroke SVG',
-    /class="pdfdesk-act"[^>]*>\s*<svg width="14" height="14" viewBox="0 0 24 24"[^>]*stroke="currentColor"/u.test(actBody)
-    && !/<img/u.test(actBody))
+  const actButtonTags = [...actBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
+  ok('the three exercise buttons carry the three 拆解 actions, a short name and the long title',
+    actButtonTags.length === 3
+    && actButtonTags.every((match, index) => match[1].includes(`data-pdfdesk-action="${['scaffold-same', 'scaffold-steps', 'scaffold-auto'][index]}"`)
+      && match[1].includes('data-pdfdesk-address="thm-exr-1"')
+      && match[1].includes('title="拆解（')
+      && match[1].includes('aria-label="拆解（'))
+    && actButtonTags.map(match => match[2]).join('|') === '同逻辑|按逻辑|自动',
+    actButtonTags.map(match => match[0]))
+  const actGroup = /<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/u.exec(actBody)
+  ok('the three buttons are text controls in one group, so no icon rides on them',
+    actGroup !== null && !actGroup[1].includes('<svg') && !actBody.includes('<img'))
   const secondSection = actBody.slice(actBody.indexOf('<h2 id="2-第二题"'))
   ok('a stmt box with no address renders no button',
     secondSection.includes('pdfdesk-box-stmt') && !secondSection.includes('pdfdesk-act'),
@@ -1049,7 +1073,8 @@ try {
     ':::',
   ].join('\n'), { title: '嵌套', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], bridge: true })
   ok('a stmt box nested inside another gets no second button',
-    (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length === 1,
+    (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length === 3
+    && (nestedAct.match(/class="pdfdesk-act-group"/gu) ?? []).length === 1,
     (nestedAct.match(/class="pdfdesk-act"/gu) ?? []).length)
   const subsectionAct = await renderMarkdownHtml([
     '## 1. 题',
@@ -1061,19 +1086,24 @@ try {
     ':::',
   ].join('\n'), { title: '小问', headingAnchors: [{ headingIndex: 0, address: 'thm-exr-1' }], bridge: true })
   ok('a ### subsection inside an addressed exercise keeps the ## address',
-    (subsectionAct.match(/class="pdfdesk-act"/gu) ?? []).length === 1
+    (subsectionAct.match(/class="pdfdesk-act"/gu) ?? []).length === 3
     && subsectionAct.includes('data-pdfdesk-address="thm-exr-1"'))
   ok('the action CSS is a top-right inline-flex control reading the palette',
     /\.pdfdesk-doc \.pdfdesk-act\s*\{[^}]*position:\s*absolute[^}]*top:\s*9px[^}]*right:\s*12px[^}]*display:\s*inline-flex[^}]*align-items:\s*center/u.test(styleText)
     && /border:\s*1px solid var\(--note-border-strong\)/u.test(styleText)
     && /background:\s*var\(--note-bg\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-act > svg\s*\{[^}]*width:\s*14px[^}]*height:\s*14px/u.test(styleText))
+  ok('the 拆解 group is one anchored row of equal-width text buttons',
+    /\.pdfdesk-doc \.pdfdesk-act-group \{ position: absolute; top: 9px; right: 12px; display: inline-flex; gap: 4px; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-act-group > \.pdfdesk-act \{[^}]*position: static[^}]*width: 44px[^}]*font-size: 12px/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{ padding-right: 156px; \}/u.test(styleText))
   const actRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-act'))
   ok('the action rules add no hardcoded colour',
     actRuleLines.length >= 4 && actRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),
     actRuleLines.filter(line => /#[0-9a-f]{3,8}\b/iu.test(line)))
-  ok('print CSS hides the action button',
-    printBlock !== null && /\.pdfdesk-doc \.pdfdesk-act \{ display: none; \}/u.test(printBlock.body))
+  ok('print CSS hides the action buttons and the 拆解 group',
+    printBlock !== null && /\.pdfdesk-doc \.pdfdesk-act \{ display: none; \}/u.test(printBlock.body)
+    && /\.pdfdesk-doc \.pdfdesk-act-group \{ display: none; \}/u.test(printBlock.body))
   ok('the action button leaves the ::: parsing and the addr anchor as they were',
     actBody.includes('<a id="addr-thm-exr-1"></a>\n<h2 id="1-第一题" data-pdfdesk-address="thm-exr-1">')
     && (actBody.match(/class="pdfdesk-box /gu) ?? []).length === 3
@@ -1118,6 +1148,9 @@ try {
   const noteActBody = article(noteActHtml)
   ok('an addressed theorem card gets the 检验 button right after its title',
     noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--theorem" id="addr-thm-thm-1.1" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">定理 1.1</p>\n<button type="button" class="pdfdesk-act" data-pdfdesk-action="check" data-pdfdesk-address="thm-thm-1.1" title="检验理解" aria-label="检验理解">'))
+  ok('the note card keeps the icon-only button (the 拆解 group never leaks into it)',
+    /class="pdfdesk-act"[^>]*><svg width="14" height="14" viewBox="0 0 24 24"[^>]*stroke="currentColor"/u.test(noteActBody)
+    && !noteActBody.includes('pdfdesk-act-group'))
   ok('an addressed example card gets one, a proof and a remark card do not',
     (noteActBody.match(/class="pdfdesk-act"/gu) ?? []).length === 2
     && noteActBody.includes('<div class="pdfdesk-co pdfdesk-co--proof" data-pdfdesk-address="thm-thm-1.1">\n<p class="pdfdesk-co-title">证明：定理 1.1</p>')
@@ -1522,6 +1555,30 @@ try {
     ok('a note-card button reports the card text',
       noteCardHarness.posted.length === 1 && noteCardHarness.posted[0].type === 'pdfdesk:act'
       && noteCardHarness.posted[0].text === '定理 1.1 定理内容。', noteCardHarness.posted)
+
+    // An exercise box draws three short-name buttons, so the text the pane
+    // receives must lose all three labels — not only the one that was clicked.
+    const trioBox = fakeElement({
+      tag: 'div',
+      attrs: { class: 'pdfdesk-box pdfdesk-box-stmt' },
+      text: '题干\n求 $x$。\n同逻辑按逻辑自动',
+    })
+    const trioGroup = fakeElement({ tag: 'span', attrs: { class: 'pdfdesk-act-group' }, parent: trioBox })
+    const trioButtons = ['同逻辑', '按逻辑', '自动'].map((label, index) => fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': ['scaffold-same', 'scaffold-steps', 'scaffold-auto'][index],
+        'data-pdfdesk-address': 'thm-exr-1',
+      },
+      parent: trioGroup,
+      text: label,
+    }))
+    const trioHarness = bridgeHarness(bridgeScript)
+    trioHarness.click(trioButtons[1])
+    ok('a three-button box sends its text without any of the three labels',
+      trioHarness.posted.length === 1 && trioHarness.posted[0].action === 'scaffold-steps'
+      && trioHarness.posted[0].text === '题干 求 $x$。', trioHarness.posted)
 
     const focus = bridgeHarness(bridgeScript, {
       anchors: new Map([['addr-thm-exr-1', heading]]),

@@ -1,6 +1,6 @@
 /**
- * S1: the two kinds of page action, decided by the address, and the requests
- * they inject (boss 2026-12-13).
+ * S1 / S1b: the two kinds of page action, decided by the address, and the
+ * requests they inject (boss 2026-12-13).
  *
  *   node test/html-act-kinds.test.mjs
  *
@@ -12,15 +12,22 @@
  * action itself, from the address alone (no card kind, no document type), and
  * the chat turns each kind into its own request.
  *
+ * S1b splits the 拆解 button into the three modes the user cannot be asked to
+ * choose between beforehand — same solution logic / step by step / auto — and
+ * makes every answer declare the mode it used on its first line.
+ *
  * Pinned here, without a browser:
  *
- *   1. the Host markup: `thm-exr-…` → `scaffold`, every other addressed card →
- *      `check`, a proof renders no button, a page without the bridge and the
- *      print page render neither;
- *   2. the client whitelist: both kinds accepted, the legacy `simple-exercise`
- *      still accepted so a cached page keeps working;
- *   3. `htmlActRequest`: two different texts, each carrying its own
- *      requirements, and the legacy value reading its kind off the address.
+ *   1. the Host markup: `thm-exr-…` → the three 拆解 buttons (action, long
+ *      title, short visible name), every other addressed card → `check`, a
+ *      stmt box of an unaddressed section and a proof render no button, a page
+ *      without the bridge and the print page render neither;
+ *   2. the client whitelist: the three modes, both older values (`scaffold` from
+ *      the previous single button, `simple-exercise` from the first one of all)
+ *      and `check`, so a cached page keeps working;
+ *   3. `htmlActRequest`: three different 拆解 requests, each naming its mode and
+ *      asking for the declaration first line, all keeping the shared ladder
+ *      rules; the legacy values fall back to `auto`; the check is unchanged.
  *
  * Exit: 0 = every check passes, 1 = at least one failed.
  * @module dsh-pdf-workbench/test/html-act-kinds
@@ -88,17 +95,35 @@ const exerciseHtml = await renderMarkdownHtml(exerciseSource, {
   bridge: true,
 })
 const exerciseBody = article(exerciseHtml)
-const exerciseButtons = exerciseBody.match(/class="pdfdesk-act"/gu) ?? []
-ok('an exercise page renders exactly one action button (the addressed stmt box)',
-  exerciseButtons.length === 1, exerciseButtons.length)
-const exerciseButton = /<button type="button" class="pdfdesk-act"[^>]*>/u.exec(exerciseBody)
-ok('the exercise button is a 拆解 act on its own section address',
-  exerciseButton !== null
-  && exerciseButton[0].includes('data-pdfdesk-action="scaffold"')
-  && exerciseButton[0].includes('data-pdfdesk-address="thm-exr-3"')
-  && exerciseButton[0].includes('title="拆解这道题"')
-  && exerciseButton[0].includes('aria-label="拆解这道题"'),
-  exerciseButton === null ? 'no button' : exerciseButton[0])
+const exerciseGroup = /<span class="pdfdesk-act-group">([\s\S]*?)<\/span>/u.exec(exerciseBody)
+const exerciseButtons = [...(exerciseGroup === null ? '' : exerciseGroup[1])
+  .matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>([^<]*)<\/button>/gu)]
+  .map(match => ({ attrs: match[1], text: match[2] }))
+ok('an exercise page renders the three 拆解 buttons in one group (the addressed stmt box)',
+  exerciseButtons.length === 3 && (exerciseBody.match(/class="pdfdesk-act"/gu) ?? []).length === 3,
+  exerciseButtons)
+const exerciseModes = [
+  ['scaffold-same', '同逻辑', '拆解（同逻辑）：先证更简单的命题'],
+  ['scaffold-steps', '按逻辑', '拆解（按逻辑）：分步拆成子目标'],
+  ['scaffold-auto', '自动', '拆解（自动）：让我挑一种'],
+]
+ok('the three buttons carry the three 拆解 actions, a short visible name and the long title',
+  exerciseModes.every(([action, label, title], index) => {
+    const button = exerciseButtons[index]
+    return button !== undefined
+      && button.attrs.includes(`data-pdfdesk-action="${action}"`)
+      && button.attrs.includes('data-pdfdesk-address="thm-exr-3"')
+      && button.attrs.includes(`title="${title}"`)
+      && button.attrs.includes(`aria-label="${title}"`)
+      && button.text === label
+  }),
+  exerciseButtons)
+ok('the three buttons are text controls, not the note card icon',
+  exerciseGroup !== null && !exerciseGroup[1].includes('<svg')
+  && exerciseButtons.every(button => button.text !== ''))
+const secondSection = exerciseBody.slice(exerciseBody.indexOf('<h2 id="4-无地址的题"'))
+ok('a stmt box whose section the sidecar did not address gets no button',
+  secondSection.includes('pdfdesk-box-stmt') && !secondSection.includes('pdfdesk-act'), secondSection)
 const proofAt = exerciseBody.indexOf('pdfdesk-box-proof')
 const proofSegment = proofAt < 0 ? '' : exerciseBody.slice(proofAt, exerciseBody.indexOf('<h2', proofAt))
 ok('a proof block keeps the plain box and gets no button',
@@ -132,12 +157,15 @@ const noteHtml = await renderMarkdownHtml(noteSource, { title: '笔记', callout
 const noteBody = article(noteHtml)
 const noteButtons = [...noteBody.matchAll(/<button type="button" class="pdfdesk-act"([^>]*)>/gu)]
   .map(match => match[1])
-ok('every addressed theorem-family card gets one 检验 button',
+ok('every addressed theorem-family card keeps its one 检验 button',
   noteButtons.length === 3
   && noteButtons.every(attrs => attrs.includes('data-pdfdesk-action="check"')
     && attrs.includes('title="检验理解"')
     && attrs.includes('aria-label="检验理解"')),
   noteButtons)
+ok('the note card keeps the single icon button the 拆解 group must not leak into',
+  !noteBody.includes('pdfdesk-act-group')
+  && /<button type="button" class="pdfdesk-act"[^>]*><svg width="14" height="14"/u.test(noteBody))
 ok('a definition card is a check exactly like a theorem card (no per-kind split)',
   noteButtons.some(attrs => attrs.includes('data-pdfdesk-address="thm-def-1.2"'))
   && noteButtons.some(attrs => attrs.includes('data-pdfdesk-address="thm-thm-1.1"')))
@@ -167,51 +195,78 @@ const rendererText = readFileSync(new URL('../src/host/html-render.js', import.m
 ok('the renderer writes no legacy action value any more',
   !rendererText.includes('simple-exercise'), rendererText.includes('simple-exercise'))
 
-/* --------------------------- the client: both kinds, legacy compatible -- */
+/* --------------------------- the client: every kind, legacy compatible -- */
 const frame = { postMessage() {} }
 const off = registerAddressFrame(frame, { kind: 'html', bookId: 'book', code: 'c06' })
 const actEvent = (action, address) => ({
   source: frame,
   data: { type: BRIDGE_ACT_TYPE, action, address, text: '题干' },
 })
-ok('the whitelist carries both kinds and keeps the legacy value',
-  JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify(['scaffold', 'check', 'simple-exercise'])
+ok('the whitelist carries the three modes, the check and both legacy values',
+  JSON.stringify(BRIDGE_ACT_ACTIONS) === JSON.stringify([
+    'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'check', 'simple-exercise',
+  ])
   && Object.isFrozen(BRIDGE_ACT_ACTIONS),
   BRIDGE_ACT_ACTIONS)
-ok('a scaffold act is accepted',
+ok('each of the three 拆解 acts is accepted as it was sent',
+  exerciseModes.every(([action]) => readActMessage(actEvent(action, 'thm-exr-3'), frame)?.action === action))
+ok('the previous single 拆解 value is still accepted',
   readActMessage(actEvent('scaffold', 'thm-exr-3'), frame)?.action === 'scaffold')
 ok('a check act is accepted',
   readActMessage(actEvent('check', 'thm-def-1.2'), frame)?.action === 'check')
 ok('a cached page\'s legacy act is still accepted',
   readActMessage(actEvent('simple-exercise', 'thm-exr-3'), frame)?.action === 'simple-exercise')
-ok('an action outside the three is still refused',
+ok('an action outside the six is still refused',
   readActMessage(actEvent('make-harder', 'thm-exr-3'), frame) === null)
 off()
 resetAddressFrames()
 
-/* ----------------------------- the requests: one per kind --------------- */
+/* ----------------------------- the requests: one per kind and mode ------- */
 const stem = '设 f 在 [a,b] 上连续。证明 f 有界。'
-const scaffold = htmlActRequest({ action: 'scaffold', address: 'thm-exr-3', text: stem })
+const same = htmlActRequest({ action: 'scaffold-same', address: 'thm-exr-3', text: stem })
+const steps = htmlActRequest({ action: 'scaffold-steps', address: 'thm-exr-3', text: stem })
+const auto = htmlActRequest({ action: 'scaffold-auto', address: 'thm-exr-3', text: stem })
 const check = htmlActRequest({ action: 'check', address: 'thm-def-1.2', text: '若 f 在 [a,b] 上连续，则 f 有界。' })
-ok('the two kinds inject two different requests', scaffold !== check && scaffold !== '' && check !== '')
-ok('the scaffold request asks for the same-solution-logic ladder',
-  scaffold.startsWith('\u2063【来自笔记 · 拆解】\n地址：thm-exr-3\n原题：')
-  && scaffold.includes('同一解题逻辑')
-  && scaffold.includes('2–4 个更简单的命题')
-  && scaffold.includes('每个命题给出简短证明或答案')
-  && scaffold.includes('由易到难或环环相扣')
-  && scaffold.includes('最后一步回到原题')
-  && scaffold.includes('对应原题的哪一步'),
-  scaffold)
+const scaffolds = { 'scaffold-same': same, 'scaffold-steps': steps, 'scaffold-auto': auto }
+ok('the three 拆解 modes inject three different requests, none empty',
+  new Set([same, steps, auto]).size === 3 && [same, steps, auto].every(text => text !== ''),
+  Object.fromEntries(Object.entries(scaffolds).map(([action, text]) => [action, text.length])))
+ok('each request names its own mode on the 拆法 line after the address',
+  same.startsWith('\u2063【来自笔记 · 拆解】\n地址：thm-exr-3\n拆法：同逻辑\n原题：')
+  && steps.startsWith('\u2063【来自笔记 · 拆解】\n地址：thm-exr-3\n拆法：按逻辑\n原题：')
+  && auto.startsWith('\u2063【来自笔记 · 拆解】\n地址：thm-exr-3\n拆法：自动\n原题：'),
+  [same.slice(0, 46), steps.slice(0, 46), auto.slice(0, 46)])
+ok('each request asks for the mode declaration as the answer\'s first line',
+  same.includes('第一行原样写「拆法：同逻辑」')
+  && steps.includes('第一行原样写「拆法：按逻辑」')
+  && auto.includes('「拆法：自动（本次用同逻辑）」')
+  && auto.includes('「拆法：自动（本次用按逻辑）」'),
+  [same.slice(-80), steps.slice(-80), auto.slice(-80)])
+ok('each mode says how it takes the problem apart, and only one way each',
+  same.includes('先证更简单或更弱的命题') && !same.includes('前后依赖的子目标')
+  && steps.includes('前后依赖的子目标') && !steps.includes('先证更简单或更弱的命题')
+  && auto.includes('挑一种最适合这道题的'),
+  { same: same.includes('先证更简单或更弱的命题'), steps: steps.includes('前后依赖的子目标') })
+ok('all three keep the shared ladder rules',
+  [same, steps, auto].every(text => text.includes('同一解题逻辑')
+    && text.includes('2–4 个更简单的命题')
+    && text.includes('每个命题给出简短证明或答案')
+    && text.includes('由易到难或环环相扣')
+    && text.includes('最后一步回到原题')
+    && text.includes('对应原题的哪一步')
+    && text.includes('pdfdesk-card 围栏')))
 ok('the check request asks for a true-false or choice understanding check',
   check.startsWith('\u2063【来自笔记 · 检验】\n地址：thm-def-1.2\n定理/定义：')
   && check.includes('判断或选择题')
   && check.includes('给出答案与一句理由'),
   check)
-ok('neither request borrows the other kind\'s instruction',
-  !scaffold.includes('判断或选择题') && !check.includes('同一解题逻辑'))
-ok('the legacy value names a 拆解 act on an exercise-section address',
-  htmlActRequest({ action: 'simple-exercise', address: 'thm-exr-3', text: stem }) === scaffold)
+ok('neither family borrows the other\'s instruction',
+  !same.includes('判断或选择题') && !steps.includes('判断或选择题') && !auto.includes('判断或选择题')
+  && !check.includes('同一解题逻辑') && !check.includes('拆法：'))
+ok('the previous single 拆解 value falls back to the auto mode',
+  htmlActRequest({ action: 'scaffold', address: 'thm-exr-3', text: stem }) === auto)
+ok('the legacy value names an auto 拆解 act on an exercise-section address',
+  htmlActRequest({ action: 'simple-exercise', address: 'thm-exr-3', text: stem }) === auto)
 ok('the legacy value names a 检验 act on a theorem/definition address',
   htmlActRequest({
     action: 'simple-exercise',
@@ -220,8 +275,8 @@ ok('the legacy value names a 检验 act on a theorem/definition address',
   }) === check)
 ok('an unknown action or an unusable act still yields nothing',
   htmlActRequest({ action: 'make-harder', address: 'thm-exr-3', text: stem }) === ''
-  && htmlActRequest({ action: 'scaffold', address: 'bad address', text: stem }) === ''
-  && htmlActRequest({ action: 'scaffold', address: 'thm-exr-3', text: '   ' }) === ''
+  && htmlActRequest({ action: 'scaffold-same', address: 'bad address', text: stem }) === ''
+  && htmlActRequest({ action: 'scaffold-same', address: 'thm-exr-3', text: '   ' }) === ''
   && htmlActRequest(null) === '')
 
 console.log(`\n${checks} checks`)

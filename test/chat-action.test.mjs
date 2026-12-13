@@ -47,25 +47,49 @@ function ok(name, condition, detail) {
 const paneText = readFileSync(new URL('../src/client/features/chat/pane.js', import.meta.url), 'utf8')
 
 /* ------------------------------------------------------- injected text -- */
-const problem = { action: 'scaffold', address: 'thm-exr-2', text: '设 f 在 [a,b] 上连续，证明 f 有界。' }
+const problem = { action: 'scaffold-auto', address: 'thm-exr-2', text: '设 f 在 [a,b] 上连续，证明 f 有界。' }
 const detail = { action: 'check', address: 'thm-thm-1.2', text: '设 f 在 [a,b] 上连续，则 f 有界。' }
-const scaffoldExpected = `【来自笔记 · 拆解】\n地址：thm-exr-2\n原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：请按这道原题的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。`
+const modeName = { same: '同逻辑', steps: '按逻辑', auto: '自动' }
+const modeAsk = {
+  same: '本次用「同逻辑」拆法：先证更简单或更弱的命题，让原题成为它的推论、随之成立。',
+  steps: '本次用「按逻辑」拆法：把解答拆成前后依赖的子目标，一个一个推过去。',
+  auto: '本次用「自动」拆法：你在「同逻辑」和「按逻辑」里挑一种最适合这道题的。',
+}
+const modeDeclare = {
+  same: '回答第一行原样写「拆法：同逻辑」，然后才是拆解内容。',
+  steps: '回答第一行原样写「拆法：按逻辑」，然后才是拆解内容。',
+  auto: '回答第一行写明你挑的拆法：「拆法：自动（本次用同逻辑）」或「拆法：自动（本次用按逻辑）」，然后才是拆解内容。',
+}
+const ladder = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
+  + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题；每条标出它对应原题的哪一步。'
+  + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）。'
+const modeRequest = mode => `【来自笔记 · 拆解】\n地址：thm-exr-2\n拆法：${modeName[mode]}\n`
+  + `原题：设 f 在 [a,b] 上连续，证明 f 有界。\n需求：${modeAsk[mode]}${ladder}${modeDeclare[mode]}`
+const scaffoldExpected = modeRequest('auto')
 const checkExpected = `【来自笔记 · 检验】\n地址：thm-thm-1.2\n定理/定义：设 f 在 [a,b] 上连续，则 f 有界。\n需求：请出 1–2 道判断或选择题检验对这个定理/定义的理解，给出答案与一句理由。`
-ok('the exercise request is the frozen four-line template behind the marker',
+ok('the auto 拆解 request is the frozen template behind the marker',
   htmlActRequest(problem) === `\u2063${scaffoldExpected}`
   && htmlActRequest(problem).startsWith('\u2063'), htmlActRequest(problem))
+ok('each 拆解 mode is the same template with its own sentence and declaration line',
+  ['same', 'steps', 'auto'].every(mode => htmlActRequest({ ...problem, action: `scaffold-${mode}` })
+    === `\u2063${modeRequest(mode)}`),
+  ['same', 'steps', 'auto'].map(mode => htmlActRequest({ ...problem, action: `scaffold-${mode}` })))
 ok('the note-card request is the other four-line template behind the marker',
   htmlActRequest(detail) === `\u2063${checkExpected}`, htmlActRequest(detail))
-ok('the two kinds never share one request',
+ok('the three modes and the check never share one request',
   htmlActRequest(problem) !== htmlActRequest(detail)
+  && htmlActRequest({ ...problem, action: 'scaffold-same' })
+    !== htmlActRequest({ ...problem, action: 'scaffold-steps' })
   && !htmlActRequest(problem).includes('判断或选择题')
   && !htmlActRequest(detail).includes('同一解题逻辑'))
-ok('both kinds are on the bridge whitelist',
-  BRIDGE_ACT_ACTIONS.includes('scaffold') && BRIDGE_ACT_ACTIONS.includes('check'), BRIDGE_ACT_ACTIONS)
+ok('the three modes and the check are on the bridge whitelist',
+  ['scaffold-same', 'scaffold-steps', 'scaffold-auto', 'check']
+    .every(action => BRIDGE_ACT_ACTIONS.includes(action)), BRIDGE_ACT_ACTIONS)
 ok('the address is normalised through the reader parser',
   htmlActRequest({ ...detail, address: '#addr-thm-thm-1.2' }).includes('\n地址：thm-thm-1.2\n'))
-ok('the legacy action reads its kind off the address',
-  htmlActRequest({ ...problem, action: 'simple-exercise' }) === htmlActRequest(problem)
+ok('both legacy values fall back to the auto mode, or read their kind off the address',
+  htmlActRequest({ ...problem, action: 'scaffold' }) === htmlActRequest(problem)
+  && htmlActRequest({ ...problem, action: 'simple-exercise' }) === htmlActRequest(problem)
   && htmlActRequest({ ...detail, action: 'simple-exercise' }) === htmlActRequest(detail))
 ok('another action, a bad address or no text yields nothing',
   htmlActRequest({ ...detail, action: 'other' }) === ''

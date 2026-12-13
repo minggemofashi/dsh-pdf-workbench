@@ -3885,6 +3885,17 @@
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：HTML 页面按钮分两种：习题题节的「拆解这道题」会沿原题自己的解题逻辑拆成几步更简单的小题（每步给简短证明，最后回到原题），笔记里定理/定义卡的「检验理解」会出 1–2 道判断或选择题；证明不再带按钮，旧页面也自动按新语义工作。
 
+## T-20261213-23 · 习题「拆解」拆成三个按钮：同逻辑 / 按逻辑 / 自动，回答第一行声明本次拆法
+
+- 用户可感知：习题 HTML 每个题节右上角的「拆解这道题」变成三个小按钮「同逻辑 / 按逻辑 / 自动」——同逻辑=先证更简单或更弱的命题、让原题随之成立；按逻辑=把解答拆成前后依赖的子目标；自动=让 AI 自己挑一种。点哪个都按同一条梯子拆（2–4 个更简单的命题、每个给简短证明/答案、由易到难或环环相扣、最后回到原题、标出对应原题哪一步），并且**回答第一行先写「拆法：…」**（自动模式写「拆法：自动（本次用同逻辑）」这类），读者一眼知道这次用的是哪种拆法；点之前不用自己判断哪种适合。笔记卡的「检验理解」与打印页不变。
+- 入口：`src/host/html-render.js`（`boxActOf` 改为按地址返回按钮表：`thm-exr*` → `SCAFFOLD_BUTTONS` 三个、其它 → `CHECK_BUTTON`；`boxActionButton` 多按钮时包 `<span class="pdfdesk-act-group">`，单按钮字节不变；新增 group CSS + 标签行让位 156px + print 隐藏；桥脚本取文本改为剥离容器内**所有**动作按钮文字，否则注入的「原题」尾巴会带三个标签）；`src/client/features/workspace/address-bridge.js`（白名单加三个模式值，旧两个保留）；`src/client/features/chat/pane.js`（`htmlActKindOf` 返回 `{kind,mode}`，旧 `scaffold`→`auto`、旧 `simple-exercise` 仍按地址判家族；`htmlActRequest` 拆解分支多一行「拆法：」+ 模式句 + 声明行要求，梯子约束三模式共用）；`src/client/shared/locale.js` 的 `exerciseContract` **值**（zh/en，键不变）；`src/host/routes/artifacts.js`（`HTML_RENDERER_VERSION` **7 → 8**：旧缓存页仍是单按钮，bump 让重开时换成三按钮）。
+- 原因：boss 2026-12-13 08:3x——「我是用户怎么知道怎么样的适合这道题呢？」三种拆法一次给出、不需用户预判，但每份产出要有小字声明本次拆法（也帮读者理解题目）。「重新生成」不在本片，S4 复用这三个动作值。
+- 契约：无新路由/端点/localStorage/事件名/locale 键；`pdfdesk:act` 形状不变、动作值新增三个（旧两个保留）；arch 零 diff（`122/2/1486/1486/51/101`）。测试 pin 改：`act-bridge` 白名单、`html-render` 按钮标记 5 条 + 打印 CSS + 假 DOM 补 `querySelectorAll`、`chat-action` 期望文本/白名单/回退、`artifact-html` renderer 7→8 三处（`chat-act-queue` 未改）。
+- 验证（仓库根目录，除注明外 exit 0）：`node --check` 9 文件；`html-act-kinds` **30**、`html-render` **234**、`artifact-html` 74、`note-html` 58、`act-bridge` 22、`chat-action` **31**、`chat-act-queue` 36、`chat-pane` 311、`client-modules` 9、`events` 21；`arch-snapshot` 零 diff；`check-routes` 32/36；T1 **11→11** / T2 **22→22**（改过文件 0 条）。
+- 风险 / 未覆盖：未真机（重建 `client.js` 后手点三个按钮、看第一行声明）；三个文字按钮共占 140px、窄栏（笔记半栏 ~400px）下标签行让位 156px 需真机确认不挤；三种请求各多带一句 `pdfdesk-card` 围栏要求（与 locale 里那份重复一次）；桥脚本取文本一处已改（协议/消息形状不变）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：习题页的「拆解」拆成三个按钮——「同逻辑」先证更简单的命题再让原题跟着成立，「按逻辑」把解答拆成前后依赖的子目标，「自动」让 AI 自己挑；不用事先判断哪种合适，AI 每次回答第一行都会写明本次用的拆法。
+
 ## 附：本批之后仍待做
 
 - **T1 + T2 全量收口（2026-12-12 18:3x）**：T1 1,354/128 → **0/0**（最后 5 条工具链残差在仓库外 `.dsh-scratch/tools` 的 tsconfig 清掉，未改仓库）；T2（`strictNullChecks:true`）179/58 → **0/0**，6 片 commit：`03e3112` T2-0（3 条真 bug）、`8beb3b7`+`b601610` T2-1、`e40ce69` T2-2、`86f6313` T2-3、`73e7757` T2-4、`d17e6db` T2-5；无路由/文案/存储/schema 变化；`client.js` 2,181,327 B；全套 **121/121**。**待办**：真机 smoke（T1/T2 期间 client.js 多次重建）；其它 backlog 见下。

@@ -117,10 +117,18 @@ const BRIDGE_TYPE_FOCUS = 'pdfdesk:focus-address'
 const BRIDGE_TYPE_ACT = 'pdfdesk:act'
 
 /**
- * The page action an addressed `::: stmt` box of an exercise section offers:
- * break the exercise into easier steps (the button markup's value).
+ * The three page actions an addressed `::: stmt` box of an exercise section
+ * offers: same-solution-logic (prove a simpler or weaker statement first, the
+ * problem then follows), step-by-step (split the solution into subgoals that
+ * depend on each other) and auto (let the model pick the one that fits).
+ *
+ * All three are drawn at once: the reader is never asked to know in advance
+ * which break-down suits the problem, so the box offers the choice instead of
+ * making the reader guess.
  */
-const BRIDGE_ACTION_SCAFFOLD = 'scaffold'
+const BRIDGE_ACTION_SCAFFOLD_SAME = 'scaffold-same'
+const BRIDGE_ACTION_SCAFFOLD_STEPS = 'scaffold-steps'
+const BRIDGE_ACTION_SCAFFOLD_AUTO = 'scaffold-auto'
 
 /** The page action an addressed theorem-family note card offers: a true/false or choice check. */
 const BRIDGE_ACTION_CHECK = 'check'
@@ -150,13 +158,13 @@ const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
  *     `#addr-…` link reports `{ type: 'pdfdesk:open-address', address }` to the
  *     parent. An in-page `#addr-…` link keeps its default jump: the bridge does
  *     not call `preventDefault` for it.
- *   - A click on a `[data-pdfdesk-action]` button — the one action an addressed
- *     `stmt` box or theorem-family note card carries — reports
- *     `{ type: 'pdfdesk:act', action, address, text }`, where `text` is the
- *     nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the button's own
- *     label, whitespace-collapsed and cut at 4000 characters. Its default action
- *     and further bubbling are cancelled here, so a button that sits in a
- *     clickable card never reaches the `#addr-…` jump.
+ *   - A click on a `[data-pdfdesk-action]` button — the one action a
+ *     theorem-family note card carries, three of them on an exercise box —
+ *     reports `{ type: 'pdfdesk:act', action, address, text }`, where `text` is
+ *     the nearest `.pdfdesk-box`/`.pdfdesk-co`'s text without the action
+ *     buttons' own labels, whitespace-collapsed and cut at 4000 characters. Its
+ *     default action and further bubbling are cancelled here, so a button that
+ *     sits in a clickable card never reaches the `#addr-…` jump.
  *   - `{ type: 'pdfdesk:focus-address', address }` from the parent scrolls to
  *     `id="addr-<address>"` when that anchor is on this page, and is ignored
  *     otherwise.
@@ -203,9 +211,12 @@ const BRIDGE_SCRIPT = `(function () {
     if (!ACTION.test(action)) return;
     var address = String(button.getAttribute('data-pdfdesk-address') || '');
     if (!isAddress(address)) return;
-    var own = typeof button.innerText === 'string' ? button.innerText : '';
     var text = typeof box.innerText === 'string' ? box.innerText : '';
-    if (own !== '') text = text.split(own).join(' ');
+    var labels = typeof box.querySelectorAll === 'function' ? box.querySelectorAll(ACT_CLICKABLE) : [];
+    for (var index = 0; index < labels.length; index += 1) {
+      var own = typeof labels[index].innerText === 'string' ? labels[index].innerText : '';
+      if (own !== '') text = text.split(own).join(' ');
+    }
     text = text.replace(/\\s+/g, ' ').trim();
     text = Array.from(text).slice(0, TEXT_LIMIT).join('');
     window.parent.postMessage({ type: ACT_TYPE, action: action, address: address, text: text }, '*');
@@ -1221,38 +1232,56 @@ const ACT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" st
   + '</svg>'
 
 /**
- * The action one addressed container offers, decided by its address alone.
+ * The three break-down buttons one addressed exercise box offers, in the order
+ * they are drawn. The visible name is three characters or fewer (the row sits
+ * on the label line); `title` carries the long explanation for the tooltip and
+ * the screen reader.
+ * @type {ReadonlyArray<{ action: string, label: string, title: string, icon: boolean }>}
+ */
+const SCAFFOLD_BUTTONS = Object.freeze([
+  { action: BRIDGE_ACTION_SCAFFOLD_SAME, label: '同逻辑', title: '拆解（同逻辑）：先证更简单的命题', icon: false },
+  { action: BRIDGE_ACTION_SCAFFOLD_STEPS, label: '按逻辑', title: '拆解（按逻辑）：分步拆成子目标', icon: false },
+  { action: BRIDGE_ACTION_SCAFFOLD_AUTO, label: '自动', title: '拆解（自动）：让我挑一种', icon: false },
+])
+
+/** The one action button an addressed theorem-family note card offers. */
+const CHECK_BUTTON = Object.freeze([
+  { action: BRIDGE_ACTION_CHECK, label: '检验理解', title: '检验理解', icon: true },
+])
+
+/**
+ * The action buttons one addressed container offers, decided by its address alone.
  *
- * An exercise section's address (`thm-exr-…`) is a problem to break down; every
- * other address a button rides on belongs to a theorem/definition card, where
- * the useful check is a true/false or choice question. The address family is
- * never rewritten and both call sites already carry it, so no card kind and no
- * document type takes part in the decision.
+ * An exercise section's address (`thm-exr-…`) is a problem to break down, and it
+ * offers all three 拆解 modes at once because the reader cannot know beforehand
+ * which one suits the problem; every other address a button rides on belongs to
+ * a theorem/definition card, where the useful check is a true/false or choice
+ * question. The address family is never rewritten and both call sites already
+ * carry it, so no card kind and no document type takes part in the decision.
  * @param {string} address - the container's P4 address (already validated).
- * @returns {{ action: string, label: string }} the action value and its short button name.
+ * @returns {ReadonlyArray<{ action: string, label: string, title: string, icon: boolean }>} the buttons.
  */
 function boxActOf(address) {
-  if (String(address).startsWith(BRIDGE_EXERCISE_ADDRESS_PREFIX)) {
-    return { action: BRIDGE_ACTION_SCAFFOLD, label: '拆解这道题' }
-  }
-  return { action: BRIDGE_ACTION_CHECK, label: '检验理解' }
+  return String(address).startsWith(BRIDGE_EXERCISE_ADDRESS_PREFIX) ? SCAFFOLD_BUTTONS : CHECK_BUTTON
 }
 
 /**
- * The one in-page action button an addressed container carries.
+ * The in-page action buttons an addressed container carries.
  *
- * The markup is the frozen page contract of the button: the fixed bridge script
- * finds it by `data-pdfdesk-action`, reads the address from it, and takes the
- * text of the nearest `.pdfdesk-box`/`.pdfdesk-co`. The button is icon-only —
- * `title`/`aria-label` carry the name — so it adds no text to the container it
- * sits in.
+ * The markup is the frozen page contract of the buttons: the fixed bridge script
+ * finds one by `data-pdfdesk-action`, reads the address from it, and takes the
+ * text of the nearest `.pdfdesk-box`/`.pdfdesk-co` without the buttons' own
+ * labels. A note card's check button is icon-only (`title`/`aria-label` carry the
+ * name) so it adds no text to the card; an exercise box's three 拆解 buttons are
+ * a short-name row, wrapped in one group span and anchored like the single one.
  * @param {string} address - the container's P4 address (already validated).
  * @returns {string} the button HTML.
  */
 function boxActionButton(address) {
-  const act = boxActOf(address)
-  return `<button type="button" class="pdfdesk-act" data-pdfdesk-action="${act.action}"`
-    + ` data-pdfdesk-address="${escapeAttr(address)}" title="${act.label}" aria-label="${act.label}">${ACT_ICON}</button>`
+  const buttons = boxActOf(address).map(act => `<button type="button" class="pdfdesk-act"`
+    + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(address)}"`
+    + ` title="${act.title}" aria-label="${act.title}">${act.icon ? ACT_ICON : escapeHtml(act.label)}</button>`)
+  return buttons.length === 1 ? buttons[0] : `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
 /**
@@ -2500,6 +2529,8 @@ body { color: var(--note-text);
   font-size: 12px; letter-spacing: .04em; color: var(--note-co-title); }
 /* The label row keeps its right end free for the action button below. */
 .pdfdesk-doc .pdfdesk-box > .pdfdesk-box-label { padding-right: 32px; }
+/* An exercise box carries the three 拆解 buttons, so its label needs the whole row. */
+.pdfdesk-doc .pdfdesk-box:has(> .pdfdesk-act-group) > .pdfdesk-box-label { padding-right: 156px; }
 /* The in-page action of an addressed ::: stmt box: one 14px stroke icon in a
    bordered 22px control at the label row's right edge. Every colour is a
    palette variable, so the dark theme below retints it without its own rule. */
@@ -2510,6 +2541,11 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-act:hover { border-color: var(--note-accent-ink); color: var(--note-accent-ink); }
 .pdfdesk-doc .pdfdesk-act:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
 .pdfdesk-doc .pdfdesk-act > svg { display: block; width: 14px; height: 14px; }
+/* The three 拆解 buttons of an exercise box: one equal-width, equally spaced row
+   in the same 22px control, anchored where the single icon button used to sit. */
+.pdfdesk-doc .pdfdesk-act-group { position: absolute; top: 9px; right: 12px; display: inline-flex; gap: 4px; }
+.pdfdesk-doc .pdfdesk-act-group > .pdfdesk-act { position: static; width: 44px; height: 22px; padding: 0 4px;
+  font-size: 12px; white-space: nowrap; }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
@@ -2553,6 +2589,7 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-co { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-box { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-act { display: none; }
+  .pdfdesk-doc .pdfdesk-act-group { display: none; }
   .pdfdesk-doc .pdfdesk-ex--stem { break-inside: avoid; page-break-inside: avoid; }
   .pdfdesk-doc .pdfdesk-ex--sol { break-inside: auto; page-break-inside: auto; }
   .pdfdesk-doc pre { font-size: 9.5pt; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
