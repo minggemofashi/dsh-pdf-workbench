@@ -158,7 +158,7 @@ try {
   const firstMeta = JSON.parse(await readFile(metaPath, 'utf8'))
   const noteInfo = await stat(join(chapterDir, '笔记.md'))
   ok('the sidecar records the format, renderer version and render time',
-  firstMeta.format === 1 && firstMeta.renderer === 14 && typeof firstMeta.generatedAt === 'number')
+    firstMeta.format === 1 && firstMeta.renderer === 15 && typeof firstMeta.generatedAt === 'number')
   ok('the sidecar records the Markdown identity it was rendered from',
     firstMeta.source.size === noteInfo.size && firstMeta.source.mtimeMs === Math.round(noteInfo.mtimeMs),
     { source: firstMeta.source, actual: { size: noteInfo.size, mtimeMs: Math.round(noteInfo.mtimeMs) } })
@@ -262,7 +262,7 @@ try {
     && !upgraded.body.toString('utf8').includes('旧版渲染器留下的页面'),
     { status: upgraded.status })
   ok('the re-render records the current renderer version',
-  upgradedMeta.renderer === 14 && upgradedMeta.generatedAt > 1,
+    upgradedMeta.renderer === 15 && upgradedMeta.generatedAt > 1,
     { meta: upgradedMeta })
   ok('the re-rendered document ships the current scripts',
     (upgraded.body.toString('utf8').match(/<script>/gu) ?? []).length === 2
@@ -369,7 +369,7 @@ try {
     anchoredExerciseText.slice(0, 600))
   const anchoredExerciseMeta = JSON.parse(await readFile(join(chapterDir, '习题.html.meta.json'), 'utf8'))
   ok('the anchored document is recorded as the current renderer',
-  anchoredExerciseMeta.renderer === 14)
+    anchoredExerciseMeta.renderer === 15)
 
   await writeFile(exercisePath, `${exerciseMd}\n这一版没有对应地址。\n`, 'utf8')
   await delay(15)
@@ -609,6 +609,81 @@ try {
   const sidecarSecond = await reRender()
   ok('a sidecar product renders the same bytes twice, exactly as before 片 F',
     sidecarSecond.status === 200 && sidecarSecond.body.equals(sidecarFirst.body))
+
+  /* --------- label → group fallback without a sidecar (2026-12-14, T-132) -- */
+  // A model told `解答习题一` writes the product directly with `article_pdf`
+  // and may omit `addresses`, so the page has no `.addresses.json`. The stem's
+  // 习题 label picks the source group; the `##` count must equal that group's
+  // problem count. The same group boundary that puts three problems on §2's
+  // first page must keep them in 习题一 (c17: 1–4 on p6, 5–7 on p7).
+  await writeFile(join(sourceRoot, 'c02.json'), `${JSON.stringify({
+    format: 1,
+    version: 1,
+    parserVersion: 5,
+    book: '书',
+    code: 'c02',
+    provider: 'text',
+    pdf: null,
+    quality: { chars: 2000, pageCount: 30, provider: 'text', labelLoss: false, warnings: [] },
+    sections: [
+      { id: 's-1', number: '1', title: '甲', page: 1, order: 0 },
+      { id: 's-2', number: '2', title: '乙', page: 8, order: 1 },
+    ],
+    theorems: [
+      ...[1, 2, 3, 4, 5].map(n => ({
+        id: `thm-exr-${n}`,
+        kind: 'exr',
+        number: String(n),
+        title: '',
+        page: n <= 3 ? 6 : 8,
+        statement: `第 ${n} 题`,
+      })),
+      { id: 'thm-exr-1-s2', kind: 'exr', number: '1', title: '', page: 20, statement: '第二节第 1 题' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+    updatedAt: Date.now(),
+  }, null, 2)}\n`, 'utf8')
+  await writeExerciseProduct(c02Dir, '习题一 解答.md', 5)
+  const labelledDocument = await requestHtml({ book: '书', code: 'c02', name: '习题一 解答.md' })
+  const labelledText = labelledDocument.body.toString('utf8')
+  ok('a sidecar-less product named 习题一 pairs with that group by its stem label',
+    labelledDocument.status === 200
+    && headingAddresses(labelledText).join(',') === 'thm-exr-1,thm-exr-2,thm-exr-3,thm-exr-4,thm-exr-5',
+    { status: labelledDocument.status, addresses: headingAddresses(labelledText) })
+  ok('that page draws the three 拆解 mode buttons on every stated problem',
+    (labelledText.match(/data-pdfdesk-action="scaffold-same"/gu) ?? []).length === 5
+    && (labelledText.match(/data-pdfdesk-action="scaffold-steps"/gu) ?? []).length === 5
+    && (labelledText.match(/data-pdfdesk-action="scaffold-auto"/gu) ?? []).length === 5
+    && labelledText.includes('data-pdfdesk-link="习题一 解答"'),
+    headingAddresses(labelledText))
+  await writeExerciseProduct(c02Dir, '习题二 解答.md', 1)
+  const secondGroupDocument = await requestHtml({ book: '书', code: 'c02', name: '习题二 解答.md' })
+  ok('a different 习题 label picks that label\'s group, not the first one',
+    secondGroupDocument.status === 200
+    && headingAddresses(secondGroupDocument.body.toString('utf8')).join(',') === 'thm-exr-1-s2',
+    headingAddresses(secondGroupDocument.body.toString('utf8')))
+  await writeExerciseProduct(c02Dir, '习题一 对不上.md', 3)
+  const wrongCountDocument = await requestHtml({ book: '书', code: 'c02', name: '习题一 对不上.md' })
+  ok('a stem that names 习题一 with a different heading count pairs nothing',
+    wrongCountDocument.status === 200
+    && headingAddresses(wrongCountDocument.body.toString('utf8')).length === 0
+    && !wrongCountDocument.body.toString('utf8').includes('scaffold-same'),
+    headingAddresses(wrongCountDocument.body.toString('utf8')))
+  const labelledScaffold = await requestScaffold({
+    book: '书', code: 'c02', name: '习题一 解答.md', address: 'thm-exr-5', mode: 'steps',
+    steps: [{ title: '5.1 先算辅助题', statement: '先证辅助命题。', proof: '辅助证明。' }],
+  })
+  ok('a 拆解 write stores against the inferred anchor of a sidecar-less page',
+    labelledScaffold.status === 200
+    && JSON.parse(labelledScaffold.body).headingIndex === 4
+    && JSON.parse(labelledScaffold.body).address === 'thm-exr-5', labelledScaffold.body)
+  const withScaffold = await requestHtml({ book: '书', code: 'c02', name: '习题一 解答.md' })
+  ok('the stored break-down renders on the sidecar-less page',
+    withScaffold.status === 200
+    && withScaffold.body.toString('utf8').includes('<summary>拆法：按逻辑 · 1 步</summary>')
+    && withScaffold.body.toString('utf8').includes('5.1 先算辅助题'))
 
   /* -------------------------------------------- 拆解 sub-problems (S4) ----- */
   // `POST /pdfdesk/artifact-scaffold` stores one 拆解 answer for one `##`

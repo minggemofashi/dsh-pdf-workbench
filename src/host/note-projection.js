@@ -2779,15 +2779,23 @@ function exerciseFamilyOf(record) {
  * @param {unknown} record - the exercise record.
  * @param {object[]} sections - source sections in document order.
  * @param {unknown} previous - the exercise record printed just before it, or null.
+ * @param {object | null} [previousSection] - the section the previous record was
+ *   actually placed in (itself possibly inherited). When absent the previous
+ *   record's own page rule is used, which only reaches one problem past a
+ *   section boundary.
  * @returns {object | null} the owning section.
  */
-export function exerciseSectionOf(record, sections, previous) {
+export function exerciseSectionOf(record, sections, previous, previousSection = null) {
   const run = isRecord(previous) ? previous : null
   if (run !== null && exerciseFamilyOf(run) === exerciseFamilyOf(record)) {
     const number = Number(trimOf(/** @type {{ number?: unknown }} */ (record).number))
     const previousNumber = Number(trimOf(/** @type {{ number?: unknown }} */ (run).number))
     if (Number.isFinite(number) && Number.isFinite(previousNumber) && number > previousNumber) {
-      const inherited = sectionForTheorem(run, sections)
+      // Carry the previous record's placed section forward, not the section
+      // its page alone would name: §2 can open on the same page as the last
+      // three problems of 习题一, and re-reading the page rule for #5 would
+      // hand #6 and #7 to 习题二 (卓里奇 c17, 2026-12-14).
+      const inherited = isRecord(previousSection) ? previousSection : sectionForTheorem(run, sections)
       if (inherited !== null) return inherited
     }
   }
@@ -2809,11 +2817,13 @@ export function exerciseSectionIdsOf(theorems, sections) {
   /** @type {Map<string, string>} */
   const mapped = new Map()
   let previous = null
+  let previousSection = null
   for (const record of Array.isArray(theorems) ? theorems : []) {
     if (!isRecord(record)) continue
     if (trimOf(record.kind) !== 'exr') continue
-    const section = exerciseSectionOf(record, sections, previous)
+    const section = exerciseSectionOf(record, sections, previous, previousSection)
     previous = record
+    previousSection = section
     const id = trimOf(record.id)
     const sectionId = section === null ? '' : trimOf(section.id)
     if (id !== '' && sectionId !== '') mapped.set(id, sectionId)

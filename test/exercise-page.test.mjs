@@ -33,7 +33,10 @@ import {
   buildExerciseAddresses,
   buildExerciseMarkdown,
   exerciseGroupsOf,
+  exerciseHeadingCount,
+  exerciseLabelFromStem,
   exerciseStemOf,
+  inferredExerciseAnchors,
   MAX_STEM_CHARS,
   missingExerciseStatements,
   normalizeSolutionBody,
@@ -263,6 +266,76 @@ function readProduct(dir, stem) {
   same('a block that ends on the next section\'s page stays one group',
     boundaryGroups.map(group => ({ label: group.label, addresses: group.addresses })),
     [{ label: '习题一', addresses: ['thm-exr-1', 'thm-exr-2', 'thm-exr-3', 'thm-exr-4', 'thm-exr-5', 'thm-exr-6', 'thm-exr-7', 'thm-exr-8'] }])
+}
+
+/* ------------------------------------------ labels and fallback anchors -- */
+
+{
+  ok('a product stem names its 习题 label',
+    exerciseLabelFromStem('卓里奇数分二 第十七章 习题一 解答') === '习题一'
+    && exerciseLabelFromStem('习题 三 解答') === '习题三'
+    && exerciseLabelFromStem('没有编号的产物') === '')
+  const fenced = [
+    '# 标题',
+    '',
+    '## 1. 甲',
+    '',
+    '```',
+    '## 不算',
+    '```',
+    '',
+    '### 也不算',
+    '',
+    '## 2. 乙',
+    '',
+    '~~~',
+    '## 也不算',
+    '~~~',
+  ].join('\n')
+  same('the fallback counts top-level ## headings only, ignoring fences and ###', exerciseHeadingCount(fenced), 2)
+
+  // Real c17 shape: 习题一 has 7 problems and #5–#7 sit on p7, where §2 opens.
+  // The old one-hop inheritance moved #6/#7 to 习题二 (the run came out 5 + 13).
+  const boundarySource = {
+    sections: [
+      { id: 's-1', number: '1', title: '一', page: 1, order: 0 },
+      { id: 's-2', number: '2', title: '二', page: 7, order: 1 },
+    ],
+    theorems: [
+      ...[1, 2, 3, 4, 5, 6, 7].map(n => ({
+        id: `thm-exr-${n}`,
+        kind: 'exr',
+        number: String(n),
+        title: '',
+        page: n <= 4 ? 6 : 7,
+        statement: `第 ${n} 题。`,
+      })),
+      { id: 'thm-exr-1-s2', kind: 'exr', number: '1', title: '', page: 20, statement: '第二节第 1 题。' },
+    ],
+    proofs: [],
+    figures: [],
+    tables: [],
+  }
+  const boundaryGroups = exerciseGroupsOf(boundarySource)
+  same('three problems past a section boundary all stay in the printed run',
+    boundaryGroups.map(group => ({ label: group.label, addresses: group.addresses.length })), [
+      { label: '习题一', addresses: 7 },
+      { label: '习题二', addresses: 1 },
+    ])
+  same('the stem label picks the same group and maps its addresses in page order',
+    inferredExerciseAnchors(boundarySource, '书 第十七章 习题一 解答', 7).map(anchor => anchor.address),
+    ['thm-exr-1', 'thm-exr-2', 'thm-exr-3', 'thm-exr-4', 'thm-exr-5', 'thm-exr-6', 'thm-exr-7'])
+  same('a second label picks the second group',
+    inferredExerciseAnchors(boundarySource, '书 第十七章 习题二 解答', 1).map(anchor => anchor.address),
+    ['thm-exr-1-s2'])
+  same('a mismatch on the named group pairs nothing', inferredExerciseAnchors(boundarySource, '书 习题一 解答', 6), [])
+  same('a named group never falls through to the whole chapter',
+    inferredExerciseAnchors(boundarySource, '书 习题一 解答', 8), [])
+  same('a label-less stem keeps the whole-chapter count pairing',
+    inferredExerciseAnchors(boundarySource, '无标号产物', 8).length, 8)
+  same('the whole-chapter fallback still refuses a mismatch', inferredExerciseAnchors(boundarySource, '无标号产物', 7), [])
+  same('no source or zero headings yields no anchors',
+    [inferredExerciseAnchors(null, '书 习题一 解答', 7), inferredExerciseAnchors(boundarySource, '书 习题一 解答', 0)], [[], []])
 }
 
 /* ----------------------------------------------------------------- stem -- */

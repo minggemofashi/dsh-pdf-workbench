@@ -122,7 +122,7 @@ const GOOD_TEXT = [
 // c07 has neither a text nor a source, and c08 is a scan whose OCR sidecar
 // flags a page for review — both must explain themselves instead of showing
 // the bare 「本章还没有笔记卡片」 that hid why nothing could be generated.
-const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10']
+const codes = ['c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11']
 const chapters = []
 for (let index = 0; index < codes.length; index += 1) {
   const code = codes[index]
@@ -313,6 +313,29 @@ await writeFile(join(c05ArtifactDir, '一本书 第五章 习题八 解答.addre
   code: 'c05',
   items: [{ headingIndex: 0, address: C05_EXR_IDS[0] }],
 })}\n`, 'utf8')
+
+// c11 is the 2026-12-14 T-132 case: a model wrote 习题一 解答 directly with
+// `article_pdf` and left no addresses sidecar. The chapter source still knows
+// the group, so the note page must let its three problems be 顶替 by the
+// product's one link row (by the stem's 习题 label and the `##` count).
+const C11_STEM = '一本书 第十一章 习题一 解答'
+await writeSource(library, 'book1', 'c11', {
+  format: 1,
+  sections: [{ id: 's-11', number: '1', title: '一', page: 1, order: 0 }],
+  theorems: [1, 2, 3].map(n => ({
+    id: `thm-exr-${n}`, kind: 'exr', number: String(n), title: '', page: 2, statement: `第 ${n} 题。`, proofId: '',
+  })),
+  proofs: [],
+  figures: [],
+  tables: [],
+})
+const c11ArtifactDir = join(artifactRoot, 'book1', 'c11')
+await mkdir(c11ArtifactDir, { recursive: true })
+await writeFile(join(c11ArtifactDir, `${C11_STEM}.md`), [
+  '## 1. 甲', '', '::: stmt', '题一的题干。', ':::', '',
+  '## 2. 乙', '', '::: stmt', '题二的题干。', ':::', '',
+  '## 3. 丙', '', '::: stmt', '题三的题干。', ':::', '',
+].join('\n'), 'utf8')
 
 // c09 is the 2026-12-14 example 条目: one visible line — its headline and the
 // card's 怎么用 sentence — plus the book's statement folded below it.
@@ -991,6 +1014,23 @@ async function noteHtml(harness, input = {}) {
       && settledButton.includes('data-pdfdesk-text="重新识别第 3 页"')
       && !settledButton.includes('data-pdfdesk-busy')
       && !settledButton.includes('disabled'), settledButton)
+}
+
+/* ------------- sidecar-less exercise product discovered by its stem -- */
+{
+  const harness = makeHarness()
+  const page = await noteHtml(harness, { query: '?book=book1&code=c11&view=full' })
+  const body = articleHtml(page.text)
+  ok('a 习题 page with no address sidecar still becomes the group link row',
+    page.statusCode === 200
+    && body.includes('打开《习题一 解答》')
+    && body.includes(`data-pdfdesk-link="${C11_STEM}"`)
+    && body.includes('data-pdfdesk-action="open-exercise"'),
+    body.slice(0, 900))
+  ok('the group row carries every problem of the source group',
+    body.includes('data-pdfdesk-exercises="thm-exr-1,thm-exr-2,thm-exr-3"'), body.slice(0, 900))
+  ok('the covered problems print no per-problem 待写 row',
+    (body.match(/pdfdesk-co--exercise/gu) ?? []).length === 1 && !body.includes('待写'), body.slice(0, 900))
 }
 
 /* ----------------------------------------------------------- bad input -- */

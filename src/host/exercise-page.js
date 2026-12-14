@@ -223,6 +223,99 @@ export function exerciseGroupsOf(source) {
   return [...groups.values()]
 }
 
+/* --------------------------------------------------- anchors without sidecar -- */
+
+/**
+ * The 习题 label an artifact's own file name names: `… 习题四 解答` → `习题四`.
+ *
+ * The stem is the only place a product says which printed run it answers when
+ * the model wrote the page directly (no `<stem>.addresses.json`). A stem with
+ * no 习题 number is not treated as an exercise product here, exactly like the
+ * note page's discovery rule (`exerciseProductsOf`).
+ * @param {unknown} stem - a product stem (file name without its extension).
+ * @returns {string} the label (`习题一` …), or '' when the name carries none.
+ */
+export function exerciseLabelFromStem(stem) {
+  const found = /习题\s*([一二三四五六七八九十百零〇]+)/u.exec(trimOf(stem))
+  return found === null ? '' : `习题${found[1]}`
+}
+
+/**
+ * How many top-level `## ` exercise sections one Markdown page has.
+ *
+ * This is the positional rule the renderer's heading anchors use
+ * (`h2HeadingLines` in `html-render.js`): a line counts only when `##` is
+ * followed by whitespace at column 0, `###` never counts, and a fenced block
+ * hides the lines inside it. A fallback pairing must use the very same count or
+ * it would hand one problem's address to another problem's section.
+ * @param {unknown} markdown - the product source.
+ * @returns {number} the heading count.
+ */
+export function exerciseHeadingCount(markdown) {
+  let count = 0
+  let fence = ''
+  for (const line of String(markdown ?? '').split(/\r?\n/u)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)
+    if (marker !== null) {
+      if (fence === '') fence = marker[1][0]
+      else if (marker[1][0] === fence) fence = ''
+      continue
+    }
+    if (fence === '' && /^##\s/u.test(line)) count += 1
+  }
+  return count
+}
+
+/**
+ * Every exercise address of one chapter source, in book order.
+ * @param {object | null} source - a `ChapterSource` record, or anything.
+ * @returns {string[]} the usable `exr` addresses.
+ */
+function chapterExerciseAddresses(source) {
+  const record = isRecord(source) ? source : {}
+  const theorems = Array.isArray(record.theorems) ? record.theorems : []
+  const addresses = []
+  for (const row of theorems) {
+    if (!isRecord(row) || row.kind !== 'exr') continue
+    if (typeof row.id === 'string' && isNoteAddress(row.id)) addresses.push(row.id)
+  }
+  return addresses
+}
+
+/**
+ * Heading anchors for an exercise product that has no usable `.addresses.json`.
+ *
+ * A model told `解答习题一` writes the page directly with `article_pdf` and
+ * often forgets the `addresses` argument, so the sidecar never exists. The
+ * chapter source still knows each printed group: a product whose own file name
+ * names `习题N` is paired with the source group carrying that same label — and
+ * only when the page's `##` count equals that group's problem count. The equal
+ * count is a hard gate: a wrong address would send a 拆解 to the wrong problem,
+ * no button is the acceptable failure.
+ *
+ * A product whose name carries no 习题 number keeps the older whole-chapter
+ * fallback: it pairs with every `exr` address only when the two counts match
+ * (the 片 F rule for pre-sidecar pages). Once the name claims a group, the
+ * chapter-wide list is never tried — a mismatched group stays unpaired.
+ * @param {object | null} source - the chapter source record.
+ * @param {unknown} stem - the product stem (file name without its extension).
+ * @param {unknown} headingCount - the page's top-level `##` count.
+ * @returns {Array<{ headingIndex: number, address: string }>} the inferred anchors, or [].
+ */
+export function inferredExerciseAnchors(source, stem, headingCount) {
+  const count = typeof headingCount === 'number' && Number.isInteger(headingCount) && headingCount > 0 ? headingCount : 0
+  if (!isRecord(source) || count === 0) return []
+  const label = exerciseLabelFromStem(stem)
+  if (label !== '') {
+    const group = exerciseGroupsOf(source).find(item => item.label.replace(/\s+/gu, '') === label)
+    if (group === undefined || group.addresses.length !== count) return []
+    return group.addresses.map((address, headingIndex) => ({ headingIndex, address }))
+  }
+  const addresses = chapterExerciseAddresses(source)
+  if (addresses.length !== count) return []
+  return addresses.map((address, headingIndex) => ({ headingIndex, address }))
+}
+
 /* ----------------------------------------------------------------- stem -- */
 
 /**

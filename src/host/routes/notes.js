@@ -18,7 +18,7 @@ import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
 import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
-import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
+import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseHeadingCount, exerciseLabelFromStem, exerciseSolutionsFromMarkdown, exerciseStemOf, inferredExerciseAnchors, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
@@ -125,16 +125,6 @@ function sendNoteHtml(response, body) {
 }
 
 /**
- * The label of one exercise product, read from its file name: `习题四`.
- *
- * The stem carries the product's own title (`代数学基础 第四章 习题四 解答`), and
- * the group row prints the shortest part that names it. A product whose name
- * carries no 习题 number is not one of the chapter's exercise pages, so it is
- * skipped rather than guessed at.
- */
-const EXERCISE_LABEL = /习题\s*([一二三四五六七八九十百零〇]+)/u
-
-/**
  * The produced files that may stand for an exercise product: the HTML page the
  * pane opens, or the Markdown it was built from (the sidecar sits beside that
  * one). Any other format names no page to open.
@@ -150,7 +140,9 @@ const ADDRESSES_FORMAT = 1
  * A missing, damaged, foreign or hand-edited sidecar reads as no addresses
  * instead of an error: the note page degrades to the pre-grouping projection.
  * The sidecar belongs to one chapter and one product (the writer stamps both),
- * so a file copied from another chapter is refused as a whole.
+ * so a file copied from another chapter is refused as a whole. With no
+ * sidecar the caller falls back to the stem's 习题 label and the chapter source
+ * (T-132, `inferredExerciseAnchors`), never to a guessed address.
  * @param {string} dir - the chapter's artifact directory.
  * @param {string} stem - the product's file name without its extension.
  * @param {{ book: { id: string }, chapter: { code: string } }} match - the requested chapter.
@@ -187,9 +179,11 @@ async function exerciseAddressesOf(dir, stem, match) {
  *
  * Both note routes discover the products the same way: list the chapter's
  * produced files, keep the pages whose name carries a 习题 number, and read the
- * sidecar beside each one. A library without an `artifactDir` (a test harness,
- * an old entry) or an unreadable directory answers `[]`, so the routes behave
- * exactly as before whenever discovery cannot answer.
+ * sidecar beside each one. A page that names a 习题 group but has no sidecar
+ * (a model wrote it directly with `article_pdf`, T-132) is still discovered
+ * when its `##` count equals the group's problem count — the same inference
+ * the renderer uses. A library without an `artifactDir` (a test harness, an
+ * old entry) or an unreadable directory answers `[]`.
  * @param {object | null} library - the active library.
  * @param {{ book: object, chapter: object }} match - the requested chapter.
  * @returns {Promise<Array<{ stem: string, label: string, addresses: string[] }>>} the products.
@@ -205,6 +199,8 @@ async function exerciseProductsOf(library, match) {
   }
   const seen = new Set()
   const exercises = []
+  let sourceRecord = null
+  let sourceRead = false
   for (const artifact of listing.artifacts) {
     const name = artifact !== null && typeof artifact === 'object' && typeof artifact.name === 'string'
       ? artifact.name
@@ -213,13 +209,44 @@ async function exerciseProductsOf(library, match) {
     const stem = name.replace(/\.[^.]+$/u, '')
     if (stem === '' || seen.has(stem)) continue
     seen.add(stem)
-    const found = EXERCISE_LABEL.exec(stem)
-    if (found === null) continue
-    const addresses = await exerciseAddressesOf(listing.dir, stem, match)
+    const label = exerciseLabelFromStem(stem)
+    if (label === '') continue
+    let addresses = await exerciseAddressesOf(listing.dir, stem, match)
+    if (addresses.length === 0) {
+      const markdown = (await readFile(join(listing.dir, `${stem}.md`), 'utf8').catch(() => null))
+        ?? (await readFile(join(listing.dir, `${stem}.markdown`), 'utf8').catch(() => null))
+      if (typeof markdown !== 'string') continue
+      if (!sourceRead) {
+        sourceRecord = await readSource(library, match.book.id, match.chapter.code).catch(() => null)
+        sourceRead = true
+      }
+      addresses = inferredExerciseAnchors(sourceRecord, stem, exerciseHeadingCount(markdown)).map(item => item.address)
+    }
     if (addresses.length === 0) continue
-    exercises.push({ stem, label: `习题${found[1]}`, addresses })
+    exercises.push({ stem, label, addresses })
   }
   return exercises
+}
+
+/**
+ * The product stem a group's write should land on.
+ *
+ * The canonical name (`exerciseStemOf`) is used when no product covers the
+ * group. A product already covering exactly this group wins — including one
+ * the model wrote directly under a shorter title such as `… 习题一 解答` and
+ * one discovered by the T-132 fallback. This is what makes 「生成解答」 fill
+ * that existing page instead of publishing a second page for the same run.
+ * @param {object} library - the active library.
+ * @param {{ book: object, chapter: object }} match - the catalog rows.
+ * @param {import('../exercise-page.js').ExerciseGroup} group - the exercise group.
+ * @returns {Promise<string>} the stem to read and write.
+ */
+async function exerciseStemForGroup(library, match, group) {
+  const canonical = exerciseStemOf(match.book.title, match.chapter.title, group.label)
+  const products = await exerciseProductsOf(library, match)
+  const cover = products.find(item => item.addresses.length === group.addresses.length
+    && group.addresses.every(address => item.addresses.includes(address)))
+  return cover === undefined ? canonical : cover.stem
 }
 
 /**
@@ -1479,7 +1506,7 @@ export function createNoteRoutes(context) {
             fail(response, target.status, target.code, target.message)
             return
           }
-          const stem = exerciseStemOf(target.match.book.title, target.match.chapter.title, target.group.label)
+          const stem = await exerciseStemForGroup(target.library, target.match, target.group)
           const dir = chapterArtifactDir(target.library, target.match.book.id, target.match.chapter.code)
           const items = await readSolutions(join(dir, solutionsNameOf(`${stem}.md`)), {
             book: target.match.book.id,
@@ -1537,7 +1564,7 @@ export function createNoteRoutes(context) {
           const code = target.match.chapter.code
           // The stem is derived, never taken from the request: one group keeps
           // one product even when a client passes a stale name along.
-          const stem = exerciseStemOf(target.match.book.title, target.match.chapter.title, target.group.label)
+          const stem = await exerciseStemForGroup(target.library, target.match, target.group)
           const expected = { book, code, stem }
           const dir = chapterArtifactDir(target.library, book, code)
           const mdName = `${stem}.md`
