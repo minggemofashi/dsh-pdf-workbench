@@ -1,6 +1,8 @@
 # 2.0 宣传面清单（发布时照着做）
 
-> 2026-12-14。仓库内能做的已落到 `README.md`、`docs/USER-GUIDE.md`、`locale/*.json`、`package.json`、截图与 `docs/DETAIL.md`；下面标「待发布」的是 GitHub / npm / 市场侧的设置，本仓库不自行改，也不自行升版本。
+> 2026-12-14。仓库内能做的已落到 `README.md`、`docs/USER-GUIDE.md`、`locale/*.json`、`package.json`、截图与 `docs/DETAIL.md`。
+>
+> **发布后状态（2026-12-14 晚）**：2.0.0 已发 GitHub Release（zip + tgz）与 npm；GitHub About 的 description / homepage / topics 已填。市场 PR [#23112](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/23112) 仍 open（等待上游合并与 Sync READMEs）；dshfind 仍显示旧缓存（1.8.0 / 暂无描述）。下面第 2、3 节的「待发布时手工填」保留为当时清单，实际执行记录见 `docs/changes/v2.0.0.md` 的 CI 发布记录。
 
 ## 1. 已经落到仓库里的
 
