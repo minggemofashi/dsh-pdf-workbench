@@ -188,6 +188,13 @@ ok('a table on the definition\'s page follows it', at('定义 2.2') < at('表 1 
 // 2026-12-14: the exercise card is retired, so the table is followed directly by
 // the unattached proof; the exercise address keeps only its invisible anchor.
 ok('an exercise address keeps no row of its own', !full.includes('> [!习题] 习题 3.1'))
+// 2026-12-14 (T-109): the same rule on the skeleton pass — an exercise address
+// is carried by its 「习题一」 group/product card, not by a 待写 row per problem.
+const exerciseSkeleton = projectNoteDocument({ format: 1, cards: [] }, SOURCE, { view: 'full', skeleton: true })
+ok('an exercise address with no card gets no 待写 row and no index row',
+  !exerciseSkeleton.markdown.includes('习题 3.1')
+  && !(Array.isArray(exerciseSkeleton.toc) ? exerciseSkeleton.toc : []).some(entry => String(entry.label ?? '').includes('习题 3.1')),
+  exerciseSkeleton.markdown.slice(0, 400))
 ok('an unattached proof follows by page', at('表 1 数据') < at('证明 · 第 9 页'))
 ok('unknown cards come last', at('证明 · 第 9 页') < at('## 未归类'))
 ok('a section with no note content still renders its heading', full.includes('## §3 连续'))

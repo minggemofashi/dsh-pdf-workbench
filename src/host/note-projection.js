@@ -2494,6 +2494,12 @@ function anchorCallouts(address, entry, output) {
  */
 function skeletonRowCallouts(address, entry, output) {
   if (!isNoteAddress(address)) return []
+  // 2026-12-14 (T-109): an exercise address is carried by its 「习题一」 product
+  // card, never by one 待写 row per problem. The index kind of a `thm-exr-…`
+  // record is `exercise`, so this is the same rule the covered-exercise path
+  // already applies — but the placeholder path used to bypass it and printed
+  // 习题 4 / 5 / 6 … as separate skeleton cards.
+  if (isExerciseEntry(entry)) return []
   const sourceKind = textOf(entry.record?.kind) || entry.kind
   const kind = calloutKindOf('guide-card', entry.kind, sourceKind)
   const label = labelWithName(entry.title, '')
