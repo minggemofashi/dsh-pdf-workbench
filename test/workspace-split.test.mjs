@@ -1314,9 +1314,7 @@ ok('the pane add button is quiet, not dashed', (() => {
     && /\.md-pane-add:hover \{[^}]*background: var\(--pdf-bg-sub/u.test(themeText)
 })(), true)
 ok('the pane add button follows the last tab instead of a spacer',
-  // 2026-12-14: the strip builds one row array instead of mapping in place — the
-  // 笔记 group is pushed right after the 聊天 tab — and the `＋` is its last row.
-  /for \(let index = 0; index < props\.pane\.tabs\.length; index \+= 1\)[-sS]?[\s\S]{0,1800}md-pane-add-wrap/u.test(stripText)
+  /props\.pane\.tabs\.map\([\s\S]{0,1200}md-pane-add-wrap/u.test(stripText)
   && !/margin-left: auto/u.test(stripText), true)
 // T-20261211-01: a pane's tabs are reordered by dragging inside that pane,
 // through the same hook and tab block the 100% strip uses.
