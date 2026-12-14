@@ -55,7 +55,7 @@ function ok(name, condition, detail) {
 const book = { title: '线性代数', id: 'book-1' }
 const chapter = { code: 'c01', title: '第一章', file: 'book-1_c01' }
 const paths = { libraryDir: 'C:\\书库', bookDir: '', pdfPath: '', artifactDir: '' }
-const seed = (mode, position) => sessionSeedText(book, chapter, position, paths, false, '', [], [], mode)
+const seed = (mode, position) => sessionSeedText(book, chapter, position, paths, '', [], [], mode)
 
 const onPage = { pdf: 'book-1_c01.pdf', page: 87, mode: 'single' }
 const guide = seed('guide', onPage)

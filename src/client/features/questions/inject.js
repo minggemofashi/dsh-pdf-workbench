@@ -7,7 +7,7 @@
  * @module dsh-pdf-workbench/client/features/questions/inject
  */
 
-import { readOutputMode, readStylePrompt } from '../settings/prefs.js'
+import { readOutputMode } from '../settings/prefs.js'
 import { attachmentDraftKey, readDrafts, writeDrafts } from '../chat/draft-store.js'
 import { addAttachment, attachmentsOf } from '../chat/attachment-model.js'
 import { QA_SLOT, questionAttachmentOf } from '../chat/questions-inbox.js'
@@ -157,7 +157,7 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       both: '默认输出（读者设置）：既在对话里讲清，也交付 HTML 产物；对话里不重复产物全文。',
     })
 
-    function sessionSeedText(bookRow, chapter, position, paths, daily, tier, attachments, concepts, mode) {
+    function sessionSeedText(bookRow, chapter, position, paths, tier, attachments, concepts, mode) {
       const pdf = position === null
         ? (chapter.file === '' ? '' : `${chapter.file}.pdf`)
         : position.pdf
@@ -167,7 +167,7 @@ import { QUESTION_INJECT_KEY } from '../../shared/storage-keys.js'
       ]
       if (pdf !== '') parts.push(`PDF：${pdf}`)
       const header = parts.join(' · ')
-      const lines = [header, readStylePrompt(daily === true ? 'daily' : 'quality')]
+      const lines = [header]
       if (mode === 'qa') {
         // Every Q&A session follows the same answer shape: first paragraph is
         // the answer, then 2–4 steps, no headings and no magazine opener. A

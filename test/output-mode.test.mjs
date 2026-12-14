@@ -133,7 +133,7 @@ const chapter = { code: 'c01', title: '第一章', file: 'book-1_c01' }
 function seed(mode, output) {
   stored.delete(KEY)
   if (output !== undefined) stored.set(KEY, output)
-  return sessionSeedText(book, chapter, null, null, false, '', [], [], mode)
+  return sessionSeedText(book, chapter, null, null, '', [], [], mode)
 }
 
 ok('the bound locale really resolves the exercise contract',
@@ -163,7 +163,7 @@ ok('the both line refuses to repeat the product in chat', bothSeed.includes('不
 
 // No stored value at all is the upgrade path for every existing profile.
 stored.delete(KEY)
-ok('an empty profile seeds the both line', sessionSeedText(book, chapter, null, null, false, '', [], [], 'exercise')
+ok('an empty profile seeds the both line', sessionSeedText(book, chapter, null, null, '', [], [], 'exercise')
   .includes(`${MARK}既在对话里讲清`))
 
 /* ------------------------------------------------------- which modes get it -- */

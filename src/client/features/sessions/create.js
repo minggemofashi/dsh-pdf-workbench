@@ -11,7 +11,6 @@ import { chapterQuestionsBrief } from '../questions/brief.js'
 import { sessionSeedText } from '../questions/inject.js'
 import { ocrStart, ocrStatus, waitOcrSettled } from '../ocr/client.js'
 import { loadChapterAttachmentPaths, loadChapterConcepts } from '../reader/chapter-data.js'
-import { readAiMode } from '../settings/prefs.js'
 import { storedSplitSessionIds } from '../split/session.js'
 import { NO_IDS, PANEL_ID, openHostSession, workspacesService } from './host.js'
 import { continuationOf, createSessionId, ensureSharedBranch, ensureSharedPrefix, renameSession, sameDirectory, sessionIsRetained, writeSessionTier } from './index.js'
@@ -373,7 +372,7 @@ import { SESSION_TIERS, TIER_TITLE, TITLE_MODE } from '../../shared/session-mode
             mode: shown.mode,
           }
           : null
-        return sessionSeedText(bookRow, chapter, position, paths ?? null, readAiMode() === 'daily', tier, attachments, concepts, mode)
+        return sessionSeedText(bookRow, chapter, position, paths ?? null, tier, attachments, concepts, mode)
       }, [])
 
       /**

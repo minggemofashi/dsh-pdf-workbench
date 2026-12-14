@@ -212,9 +212,6 @@
     /** The last split result, JSON, so the wizard can show it again. */
     const SPLIT_RESULT_KEY = 'pdfdesk:split-result'
 
-    /** The answer mode: `quality` or `daily`. */
-    const AI_MODE_KEY = 'pdfdesk:ai-mode'
-
     /** How many rendered pages the reader caches, as a number string. */
     const PAGE_CACHE_LIMIT_KEY = 'pdfdesk:page-cache-limit'
 
@@ -390,7 +387,6 @@ export {
   ENHANCE_KEY_PREFIX,
   IMPORT_SPLIT_KEY,
   SPLIT_RESULT_KEY,
-  AI_MODE_KEY,
   PAGE_CACHE_LIMIT_KEY,
   ENV_GUIDE_SEEN,
   TRANSLATE_SKIP_ASK,

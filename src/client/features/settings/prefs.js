@@ -13,8 +13,7 @@ import { request } from '../../shared/api.js'
 import { PAPER_MODE_EVENT, WORKFLOW_EVENT } from '../../shared/events.js'
 import { format, translate } from '../../shared/locale.js'
 import { useCallback, useEffect, useState } from '../../shared/react.js'
-import { DEFAULT_STYLE } from '../../shared/note-style.js'
-import { AI_MODE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
+import { IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, PAPER_MODE_KEY, SHORTCUTS_KEY, WORKFLOW_STORAGE, WORKSPACE_LAYOUT_KEY } from '../../shared/storage-keys.js'
 
     /** The optional handwriting face is installed on demand, not shipped. */
     const XIAOLAI_STYLE_ID = 'pdfdesk-xiaolai-face'
@@ -64,11 +63,11 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, P
     ])
 
     /** The stored model choice of one AI feature, keyed by feature. */
-    const AI_CHOICE_KEYS = { translate: 'pdfdesk:ai:translate', session: 'pdfdesk:ai:session', other: 'pdfdesk:ai:other' }
+    const AI_CHOICE_KEYS = { translate: 'pdfdesk:ai:translate', session: 'pdfdesk:ai:session' }
 
     /**
      * The model choice one AI feature remembers.
-     * @param {string} kind - translate | session | other.
+     * @param {string} kind - translate | session.
      * @returns {{ mode: 'follow' } | { mode: 'pinned', provider: string, model: string }} the choice.
      */
     function readAiChoice(kind) {
@@ -89,7 +88,7 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, P
 
     /**
      * Remember the model choice of one AI feature.
-     * @param {string} kind - translate | session | other.
+     * @param {string} kind - translate | session.
      * @param {object} choice - the choice to store.
      * @returns {void}
      */
@@ -340,40 +339,6 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, P
     }
 
     /**
-     * The style instruction a session seed uses: the user's own text when set,
-     * otherwise the built-in one. Users may want "简短" to mean something else,
-     * or add their own house rules.
-     * @param {'daily' | 'quality'} mode - which mode's prompt.
-     * @returns {string} the instruction line.
-     */
-    function readStylePrompt(mode) {
-      const key = `pdfdesk:ai-style:${mode === 'quality' ? 'quality' : 'daily'}`
-      try {
-        const custom = window.localStorage.getItem(key)
-        if (custom !== null && custom.trim() !== '') return custom.trim()
-      } catch {
-        // storage unavailable: use the default
-      }
-      return DEFAULT_STYLE[mode === 'quality' ? 'quality' : 'daily']
-    }
-
-    /**
-     * @param {'daily' | 'quality'} mode - which mode.
-     * @param {string} value - replacement text; blank clears the override.
-     * @returns {void}
-     */
-    function writeStylePrompt(mode, value) {
-      const key = `pdfdesk:ai-style:${mode === 'quality' ? 'quality' : 'daily'}`
-      try {
-        const text = String(value ?? '').trim()
-        if (text === '') window.localStorage.removeItem(key)
-        else window.localStorage.setItem(key, text)
-      } catch {
-        // storage unavailable
-      }
-    }
-
-    /**
      * A boolean preference stored on this machine. Each chapter used to ask the
      * same two questions (cost, overwrite); remembering the answers is what
      * removes the repeated clicks.
@@ -588,32 +553,6 @@ import { AI_MODE_KEY, IMPORT_SPLIT_KEY, OUTPUT_MODE_KEY, PAGE_CACHE_LIMIT_KEY, P
     }
 
     /**
-     * @returns {'daily' | 'quality'} the stored reading mode; `daily` by default
-     * because a chapter-sized prefix costs 11k–40k tokens per session.
-     */
-    function readAiMode() {
-      try {
-        return window.localStorage.getItem(AI_MODE_KEY) === 'quality' ? 'quality' : 'daily'
-      } catch {
-        return 'daily'
-      }
-    }
-
-    /**
-     * @param {'daily' | 'quality'} value - mode to store.
-     * @returns {'daily' | 'quality'} the value that was stored.
-     */
-    function writeAiMode(value) {
-      const next = value === 'quality' ? 'quality' : 'daily'
-      try {
-        window.localStorage.setItem(AI_MODE_KEY, next)
-      } catch {
-        // storage unavailable: the mode applies for this page load only
-      }
-      return next
-    }
-
-    /**
      * The reader's warm-bitmap budget. Read at the moment a page is released, so
      * a change in Settings applies without reopening the book.
      * @returns {number} 2–8, default 5.
@@ -671,10 +610,6 @@ export {
   writePageCacheLimit,
   readImportSplitChoice,
   writeImportSplitChoice,
-  readAiMode,
-  writeAiMode,
-  readStylePrompt,
-  writeStylePrompt,
   readPrefBool,
   writePrefBool,
   isPortableSetting,

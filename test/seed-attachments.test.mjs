@@ -68,7 +68,6 @@ const seed = sessionSeedText(
   { code: 'c01', title: '第一章', file: 'book-1_c01', pdfPath: '' },
   null,
   { libraryDir: 'C:\\书库', bookDir: '', pdfPath: '', artifactDir: '' },
-  false,
   '',
   files,
   [],

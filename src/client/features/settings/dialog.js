@@ -29,9 +29,9 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
 import { TRANSLATE_AUTO_OVERLAY, TRANSLATE_SKIP_ASK, STORAGE_KEEP_DAYS_KEY } from '../../shared/storage-keys.js'
 import {
   SHORTCUT_ACTIONS, WORKFLOWS, bindingLabel, bindingList, bindingOf, isPortableSetting, loadAiCatalog,
-  readAiChoice, readAiMode, readImportSplitChoice, readOutputMode, readPageCacheLimit, readPrefBool, readShortcutBindings,
-  readStylePrompt, refreshXiaolaiFont, usePaperMode, writeAiChoice, writeAiMode,
-  writeImportSplitChoice, writeOutputMode, writePageCacheLimit, writePrefBool, writeShortcutBindings, writeStylePrompt,
+  readAiChoice, readImportSplitChoice, readOutputMode, readPageCacheLimit, readPrefBool, readShortcutBindings,
+  refreshXiaolaiFont, usePaperMode, writeAiChoice,
+  writeImportSplitChoice, writeOutputMode, writePageCacheLimit, writePrefBool, writeShortcutBindings,
 } from './prefs.js'
 
     /**
@@ -191,11 +191,6 @@ import {
       // Same value the import dialog's "remember" checkbox writes; the row here
       // is how the user gets the question back.
       const [importSplitChoice, setImportSplitChoice] = useState(() => readImportSplitChoice())
-      // Reading/AI mode: daily (short answers) or quality (expanded), plus the
-      // editable style instruction each mode puts into a new session's seed.
-      const [aiMode, setAiMode] = useState(() => readAiMode())
-      const [styleDaily, setStyleDaily] = useState(() => readStylePrompt('daily'))
-      const [styleQuality, setStyleQuality] = useState(() => readStylePrompt('quality'))
       const [bindings, setBindingsState] = useState(() => readShortcutBindings())
       // The action being recorded; a key press fills it, Escape cancels.
       const [listening, setListening] = useState('')
@@ -240,7 +235,6 @@ import {
       const [aiChoices, setAiChoices] = useState(() => ({
         translate: readAiChoice('translate'),
         session: readAiChoice('session'),
-        other: readAiChoice('other'),
       }))
       const [aiProbe, setAiProbe] = useState(null)
       const [aiProbeBusy, setAiProbeBusy] = useState(false)
@@ -1867,59 +1861,9 @@ import {
       const aiRows = [
         { kind: 'translate', label: format('settingsAiTranslate'), imagesOnly: true },
         { kind: 'session', label: format('settingsAiSession'), imagesOnly: false },
-        { kind: 'other', label: format('settingsAiOther'), imagesOnly: false },
       ]
       const aiValue = (provider, model) => `${provider}|${model}`
       const aiPane = h(React.Fragment, null,
-        h('div', { className: 'md-settings-section' },
-          h('h4', { className: 'md-settings-heading' }, format('aiModeHeading')),
-          h('p', { className: 'md-shelf-sub' }, format('aiModeHint')),
-          h('div', { className: 'md-settings-row' },
-            h(KitButton, {
-              type: 'button',
-              className: aiMode === 'daily' ? 'md-btn md-btn-small md-btn-primary' : 'md-btn md-btn-small',
-              onClick: () => setAiMode(writeAiMode('daily')),
-            }, format('aiModeDaily')),
-            h(KitButton, {
-              type: 'button',
-              className: aiMode === 'quality' ? 'md-btn md-btn-small md-btn-primary' : 'md-btn md-btn-small',
-              onClick: () => setAiMode(writeAiMode('quality')),
-            }, format('aiModeQuality'))),
-          h('p', { className: 'md-settings-note' },
-            aiMode === 'daily' ? format('aiModeDailyHint') : format('aiModeQualityHint'))
-        ),
-        h('div', { className: 'md-settings-section' },
-          h('h4', { className: 'md-settings-heading' }, format('aiStyleHeading')),
-          h('p', { className: 'md-shelf-sub' }, format('aiStyleHint')),
-          h('div', { className: 'md-settings-row' },
-            h('span', null, format('aiStyleDaily')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: () => { writeStylePrompt('daily', ''); setStyleDaily(readStylePrompt('daily')) },
-            }, format('aiStyleReset'))),
-          h('textarea', {
-            className: 'md-settings-input md-prompt-text',
-            rows: 3,
-            value: styleDaily,
-            'aria-label': format('aiStyleDaily'),
-            onChange: event => setStyleDaily(event.target.value),
-            onBlur: event => { writeStylePrompt('daily', event.target.value); setStyleDaily(readStylePrompt('daily')) },
-          }),
-          h('div', { className: 'md-settings-row' },
-            h('span', null, format('aiStyleQuality')),
-            h(KitButton, {
-              type: 'button', className: 'md-btn md-btn-small',
-              onClick: () => { writeStylePrompt('quality', ''); setStyleQuality(readStylePrompt('quality')) },
-            }, format('aiStyleReset'))),
-          h('textarea', {
-            className: 'md-settings-input md-prompt-text',
-            rows: 3,
-            value: styleQuality,
-            'aria-label': format('aiStyleQuality'),
-            onChange: event => setStyleQuality(event.target.value),
-            onBlur: event => { writeStylePrompt('quality', event.target.value); setStyleQuality(readStylePrompt('quality')) },
-          })
-        ),
         h('div', { className: 'md-settings-section' },
           h('h4', { className: 'md-settings-heading' }, format('settingsAiHeading')),
           aiCatalog === null
@@ -2022,8 +1966,7 @@ import {
                 aiProbe === null
                   ? null
                   : h('span', { className: 'md-settings-note', 'data-tone': aiProbe.ok === true ? 'ok' : 'bad' }, aiProbe.text)
-              ),
-              h('p', { className: 'md-settings-note' }, format('settingsAiPending'))
+              )
             )
         ),
         h('div', { className: 'md-settings-section' },

@@ -5139,6 +5139,8 @@
 
 ## T-20261214-127 · 书库首页（LibrariesDeck）两页重做：蓝图主视觉、能力带、索引与统一的字阶/token
 
+> 后续：第 1 页的能力带与主视觉按用户真机反馈在 T-130 整体重做（第 2 页未变）；T-127 的说明保留为历史。
+
 - 用户可感知：首次进入的书库首页（实际渲染的 `LibrariesDeck`，两页翻页那一版）两页都换了面貌，结构和动作一个不少：
   - **第 1 页（书库 / 空库）**：标题上方多了一条蓝线 kicker「把一本书，读成一套工作台」；标题下新增 4 条能力带（2×2）：每一问都带出处 / 笔记按节生成 / 扫描章也能读 / 多一种读法。像素鲸改成 accent 蓝的实底，后面垫一层等距网格、刻度尺、双环与准星组成的 `aria-hidden` 蓝图（`DeckBlueprint`）。书库卡与「添加书库」卡的边框统一 10px 圆角，当前卡顶部一条 accent 线；卡内标题字（添加书库 / 还没有书库）改为宋体 34px；主按钮在 deck 内改用 accent 蓝。页头/页尾的 `LIBRARIES · 01 / 02` 这类全大写英文换成中文「书库 01 / 02」/「各种功能 02 / 02」；底部翻页条加了「↑ ↓ 翻页」键盘提示。
   - **第 2 页（各种功能）**：标题区多了 kicker（复用 `homeToolsHint`）与 lead（复用 `heroLead`）；五片斜块的名字保持，编号 01–05 改成块底的大号宋体数字，选中块与面板都加 accent 顶线、面板改成 surface 底 + 实线框；面板标题 34px、正文 14px、元信息 12px；页尾同样有键盘提示。五个页签（拆章 / 导入 / 示例书 / 环境 / 说明书）的内容与按钮原样保留。
@@ -5183,3 +5185,49 @@
 - 风险 / 未覆盖：① 上述 GitHub 直连失败是本机当下网络状态，不代表用户机器；没有改下载传输层。② 环境下载只在 API asset 端点核了字节与 hash、未在真实按钮里走一遍（需要用户重启并在联网环境点一次）。③ host-test 未绿原因见上（ACL）；④ zip 仍是 1.8.0 命名，内容包含 1.8.0 之后未发布的改动（build-dist 按当前 package.json 版本命名）——**不能把这份 zip 当正式 1.8.0 发布**；真正发版须先按 ci 流程决定版本、写 CHANGELOG、同步版本号并重新打包。
 - 回退：本条只改了 `docs/changes/next.md` 的文字与 git 外 scratch；无需回退运行时；zip/dist 不进 git。
 - **CHANGELOG 草稿**：无（发布前准备，不面向用户；真正发版时由 ci 从上面的 T-127 等条目整理）。
+
+## T-20261214-129 · 设置页清掉过期 AI 设置：思考模式（日常/高质）、风格提示词、其它 AI 调用行、过期的「会话这一行暂未生效」
+
+- 用户可感知（用户 2026-12-14 晚：「设置页的一些已经删除的内容要删一下，比如这个高质模式（当时的权宜之计，已经用不上了）」）：设置 → AI 模型 顶部不再有「思考模式（日常模式 / 高质模式）」两个按钮与说明，也不再有「风格提示词（可改）」的日常 / 高质两个文本框和「恢复默认」；「模型」区只剩「整章翻译」与「阅读器会话」两行（「其它 AI 调用」行没有任何地方读取，已删），底部的「会话这一行暂未生效……正在修」过期提示也删了。AI 模型页现在是：当前 DSH 默认 → 跟随/选取模型（翻译、阅读器会话）→ 自检 → 章节 OCR。
+- 同时删掉背后的旧行为：`sessionSeedText` 不再读 `readAiMode()` / `readStylePrompt(daily|quality)` 往新会话 brief 里塞那一句旧「阅读方式」。新会话只走当前契约（qaContract / exerciseContract / guideContract / OUTPUT_SEED_LINES）；此前旧「高质模式」的「充分展开、写长答案」还会被拼进同一份 brief，和单档短答契约打架。
+- 入口：
+  - `src/client/features/settings/dialog.js`：删 import 的 `readAiMode / readStylePrompt / writeAiMode / writeStylePrompt`；删 3 个 state；AI pane 删「思考模式」「风格提示词」两段 section；`aiRows` 删 `other`；`aiChoices` 删 `other`；删 `settingsAiPending` 段落。
+  - `src/client/features/settings/prefs.js`：删 `readAiMode / writeAiMode / readStylePrompt / writeStylePrompt` 及导出；`AI_CHOICE_KEYS` 只留 translate/session；删 `DEFAULT_STYLE` import 与 `AI_MODE_KEY` import。
+  - `src/client/shared/storage-keys.js`：删 `AI_MODE_KEY`（`pdfdesk:ai-mode`）。**不迁移**用户浏览器里的旧值（留着但没人再读）。
+  - `src/client/features/questions/inject.js`：`sessionSeedText(bookRow, chapter, position, paths, daily, tier, attachments, concepts, mode)` → 去掉 `daily` 参数，`const lines = [header]` 不再 append style prompt；import 只留 `readOutputMode`。
+  - `src/client/features/sessions/create.js`：删 `readAiMode` import；`seedFor` 调 `sessionSeedText(..., paths ?? null, tier, attachments, concepts, mode)`。
+  - 删 `src/client/shared/note-style.js`（唯一内容 DEFAULT_STYLE，唯一消费者是上面删掉的 readStylePrompt）。
+  - `src/client/shared/locale.js`：zh/en 各删 13 个键：`aiModeHeading/aiModeHint/aiModeDaily/aiModeQuality/aiModeDailyHint/aiModeQualityHint/aiStyleHeading/aiStyleHint/aiStyleDaily/aiStyleQuality/aiStyleReset/settingsAiOther/settingsAiPending`（共 26 行）。
+  - 测试只跟着改函数签名：`test/output-mode.test.mjs`（2 处 seed 调用少一个 `false`）、`test/seed-attachments.test.mjs`（1 处）、`test/seed-guide-page.test.mjs`（1 处）；没有放宽断言。
+  - `test/arch/snapshot.json`：`--write` 后 zh 1502 / en 1502 / localStorage 52（这一步时 1500/1500/52，随后 T-130 又加回 `deckCapHeading/deckCapHint` 两键到 1502/1502）；routes 126、prefix 2、endpoints 106 不变。`client.js` 重建到 2,535,635 B（见 T-130 最终 2,543,904 B）。
+- 原因：用户截图里还看到「思考模式 — 日常模式 / 高质模式」和「风格提示词」。代码核对：`readAiMode` 只被 `sessions/create.js` 的 `seedFor` 用来把旧 prompt 写进 `sessionSeedText`；`readAiChoice('other')` 全仓没有消费；`settingsAiPending` 所描述的「session 行还没接线」已不成立（`ensureSharedBranch` / `ensureSharedPrefix` 都带 `choice: readAiChoice('session')`，Host `routes/chapter.js` 交给 `services.agentOptions(choice)`）。故整块删掉而不是只藏 UI。
+- 契约：locale 只减 13 键 ×2；localStorage 删 `pdfdesk:ai-mode`（用户浏览器里的残余值不删不迁移，只不再读）；不新增路由/存储/schema；旧会话记录里的档位解析（`KNOWN_TIERS` / `TIER_TITLE`）保留未动。
+- 验证（仓库根目录，exit 0）：`node --check` dialog/prefs/inject/create/locale 五文件；`output-mode` **61**、`seed-attachments` **7**、`seed-guide-page` **12**；全套 **152/152 FILES, FAILED 0**（42.6 s）；T1/T2 **0/0**；`theme-scope` 17；`check-routes` ok；`check-keys` / `check-deps` ok；`arch` `126/2/1502/1502/52/106`。**未在真实 DSH 实例里重新打开设置页核对**（数据在 SettingsDialog 的纯渲染里，需重启后看；真机截图由用户前一轮提供）。
+- 风险 / 未覆盖：① 用户曾自定义过的「日常/高质风格提示词」今后不再生效（存于浏览器的旧值保留，不清理）；如需个性化风格，改由 DSH 的系统提示/模型思考档位负责。② 旧代码的 `readAiMode` 默认日常；新会话 brief 少那一行后，所有 `qaContract / exerciseContract / guideContract` 仍保留，测试 `output-mode / seed-guide-page / seed-attachments` 覆盖了 seed 主路径。③ `settingsTabAi` 的标签仍叫「AI 模型」，与现在只有两个模型选择 + OCR 一致。④ README 仍有「思考模式与风格」两处旧描述（下个会话重写 README，本轮不动）；`docs/changes` 旧记录不改历史。
+- 回退：单 commit `git revert`（locale/快照回滚；用户残余 localStorage 不受影响）。
+- **CHANGELOG 草稿**：设置 → AI 模型 删掉了过时的「思考模式（日常 / 高质）」和「风格提示词」，以及没在用的「其它 AI 调用」和不准确的旧提示；新会话统一按现在的短答 / 习题 / 导读契约作答。
+
+## T-20261214-130 · 首页第 1 页按真机反馈重做：动感碎片版式、可点开的能力说明、修掉按钮文字换行；第 2 页不动
+
+- 用户可感知（用户 2026-12-14 21:5x 真机截图反馈，原话大意：「字有一些超出胶囊位置了」「功能没有很好体现作用，不能点击展开详细说明」「第二页我很满意，第一页不行，结构、内容都是」「想要动感 PPT 的感觉，炫酷、帅、潮流」「保全功能的情况下重设计第一页」）：
+  - **第 1 页重排成动感 slide**：左侧为「kicker（数学与专业教材 · AI 精读工作台）→ 大号宋体标题（更大的 clamp）→ 一句把定位说清的新 tagline」；标题后垫一个 136px 的 `01` 幽灵数字与一团 accent 径向光晕（本轮经用户明确许可，用了渐变/光晕，超出原设计系统禁令）。右侧仍是书库卡叠放，但不再绝对定位乱飞，而是收进 `md-deck-home-grid` 的右列（344px），随内容列垂直居中；下方翻页点/箭头仍在。
+  - **能力说明改成 4 块斜切「碎片」**（`01 每问都带出处 / 02 笔记按节生成 / 03 扫描章也能读 / 04 不止一种读法`）：每块像第 2 页的斜刀片，大号宋体数字 + 粗标题；当前选中的一块用 accent 渐变、深/浅前景字、放大（flex-grow 1.45）并带一点光晕，其余为低对比渐变片并上下错位。**点击一块 → 下方滑出一句详细说明（每个能力都改写成能讲清插件到底做什么的 2–3 行）；再点同一块收起；点另一块换说明。** `aria-expanded` 同步。
+  - **修掉真机上的按钮文字溢出**：真实 DSH 里 `KitButton` 渲染的是 host primitives（`<button class="Button_button Button_sm Button_primary">`），不再带 `.md-btn` 类，所以上一版基于 `.md-btn` 的 nowrap/尺寸样式在真机上不生效，「进入书库」「选择目录…」被挤成两行。现在 `.md-deck button.Button_button`（以及回退 `.md-btn`）统一 `white-space: nowrap`；卡片脚 / 表单行的按钮 `flex: none`，表单行垂直居中；短后 host 按钮不会再折字。输入框走 host `Input_wrap`（32px 高），不再有 fallback 版的 49px 撑高。
+  - **空库态**：同样左侧 hero + 碎片、右侧 344px 的「还没有书库」建库卡（路径、选目录、名称、添加），列宽与有书库时一致，碎片标题不再被压成折断的两行。
+  - 文案也换成真实功能：kicker 改为「数学与专业教材 · AI 精读工作台」；tagline 改为「边读边问，回答带页码；笔记、习题与导读，按章长成你的产物。」；4 条详细说明覆盖：带出处短答（p.N 可跳回）/ 骨架与按节笔记卡 / 扫描章 OCR 与 LaTeX / 双语、数学配图、习题拆解、白纸与框选。新增 `deckCapHeading`（它能为你做什么）、`deckCapHint`（点一块，展开看它怎么工作），改写 4 个 `deckCap*Title/Text` 值。
+  - **第 2 页未动**（用户满意）；只共用 host UI 加载后的按钮 nowrap 规则（无视觉回退，v5 p2 截图确认）。
+- 入口：
+  - `src/client/features/shelf/deck.js`：`CAPS` 仍是 4 项（不再在碎片里渲染 text，改为 detail）；新增 state `cap`（默认 0）；`LibrariesDeck` 第 1 页正文换成 `md-deck-home-grid`（左 `md-deck-home-main`：head + caps + detail；右 `md-deck-home-side` 或空态 `md-deck-home-empty`）；`ul.md-deck-caps` → `section.md-deck-caps` 内含 `md-deck-caps-head / md-deck-caps-row / button.md-deck-cap[data-on][aria-expanded]` 与 `p.md-deck-cap-detail`；原有 stack、emptyCard、addForm、arrows、onUse/onAdd/onRemove/onReveal/onPick 等原样复用。
+  - `src/client/app/theme.js`：重写第 1 页能力带相关 CSS 为 `md-deck-home-* / md-deck-caps-* / md-deck-cap*`（`clip-path` 斜切、渐变、光晕、nth-child 错位、active 放大；保留 `--pdf-*` 变量与 fallback，但新增了 `linear-gradient` / `radial-gradient` / `filter: drop-shadow` / `blur`，这是用户明确要求「超出严格要求」「炫酷」的设计授权）；增加 `.md-deck button.Button_button` nowrap、`.md-deck-cardfoot button`/`.md-deck-formrow button { flex: none }`、`.md-deck-formrow { align-items:center }`；`@media (max-width:980px)` 同步 home-grid 列宽 300；`@media(max-height:720px)` 调整第 1 页标题/行高/碎片尺寸；reduced-motion 加 `.md-deck-cap { transition:none }`。
+  - `src/client/shared/locale.js`：新增 `deckCapHeading/deckCapHint`（zh/en），改写 `deckKicker / deckTagline / deckCap*Title / deckCap*Text` 的值（键名不变，占位符不变）。
+  - `test/arch/snapshot.json`：localeKeys zh/en 1500 → **1502**，其余不变（`126/2/1502/1502/52/106`）。
+  - `client.js`：`node scripts/build-client.mjs --out client.js` 重建 **2,543,904 B（2,484.3 KB）**；`scripts/build-host-ui.mjs` 无 vendor diff。
+  - 仓库外画廊 `.dsh-scratch/deck-gallery/`：**升级为加载真实 `vendor/host-ui.cjs` + `host-ui.css`**（entry mock fetch + global require 注入 React/ReactDOM；index 补 `--dsw-alias-button-primary-fill` 等 host token 的近似假值），以后截图才走与真机相同的 `KitButton → host Button` / `KitInput → host Input` 分支，不会再用 fallback `.md-btn` 骗自己。新增 `interact.mjs`（点碎片 / 收起 / 换碎片 / 箭头切到添加书库卡 / nowrap 与 rect 检查）。
+- 原因：上一版（T-127）第 1 页的能力说明是 2×2 文字小卡 + 单薄的两行摘要，不能点、不能展开，也没把「这插件能做什么」说明白；用户在真机截图里还发现宿主 Button 与画廊 fallback 的差异导致按钮文字折行。用户明确要「动感 PPT」、炫酷、有行动感的第 1 页，并授权突破原设计禁令。
+- 契约：只加 2 个 locale 键、改值；无新路由/存储/schema/事件/props 名（只加本地视图 state `cap`）；第 2 页的 tab/blade/panel 逻辑未改。设计约束变更：在用户当前明确指令下，第 1 页新增 token 派生渐变、径向光晕、更大的 display 字号；仍不写裸色值（用 `--pdf-*` / color-mix / `transparent`；SVG `currentColor`）。
+- 验证（exit 0）：`node scripts/build-client.mjs --out client.js` 2,543,904 B；`node scripts/arch-snapshot.mjs` ok（`126/2/1502/1502/52/106`）；`theme-scope` 17；`check-routes` 32 files/36 context；`check-keys` / `check-deps` ok；全套 **152/152 FILES, FAILED 0**（42.6 s）；T1/T2 **0/0**；`node --check client.js`、`src/client/features/shelf/deck.js` ok。
+  - 真实 host-primitives 画廊（v5）：18 张主态（1280×800 / 1600×1000 / 1920×1100 × light/dark × p1/p2/empty）+ 第二页 4 页签亮暗 8 张 + 添库卡 2 张；`v5-report.json` `sw>w / sh>h / overflow` 0；窄窗 1024×720 / 980×700 无横向溢出、无卡片/碎片交叠。
+  - `interact.mjs`：初始 `[true,false,false,false]`、`进入书库` 按钮 `white-space: nowrap`、单行；点第 3 块 → `[false,false,true,false]`，detail 变「扫描章在建会话或生成笔记之前…」；再点收起 → detail null；点右箭头 → `activeCard` 变 `md-deck-card md-deck-add`，`b`按钮变「添加书库」、nowrap。**重复测试中 host 版按钮选择器的命令行管道截断会报 EPIPE，脚本实际输出如上**。
+- 风险 / 未覆盖：① **仍未在真实 DSH 桌面窗口重启后看最终版**（用户上一轮提供了旧版 v1 的真机截图；本轮真机未验；需要重启 DSH 再看）；gallery 现在加载真 host primitives，但 host token 的色值是近似值。② 用户已授权渐变/光晕，这与旧 `pdfdesk-design-system` 的禁令冲突；本单元按用户当前指令优先，若觉得过了可以调低 `.md-deck-home-main::before` 的 20% / blur 14px 或去掉。③ 窄窗 <1100 时 4 个碎片变窄，非选中块的 6 字标题在 980/1024 下会折成两行（未截断/未溢出）；1280 起单行。若要窄屏也单行，需在 ≤1100 减 padding 或字号（下轮可调）。④ 点开/收起的 detail 从 `CAPS[cap].text` 读取；cap = -1 时不渲染 detail，标题行提示仍在。⑤ 旧 T-127 的「2×2 能力带」设计已作废，历史记录保留。⑥ 首页仍留下旧 `LibrariesPage`（.md-home，未渲染）未动。
+- 回退：`git revert` 本 commit；若要只回退版式可把第 1 页 markup 恢复为 T-127 版的 `ul.md-deck-caps` + 旧 CSS（T-127 commit 0577fdc）。
+- **CHANGELOG 草稿**：书库首页第 1 页重新设计成动感版式：大标题 + 幽灵「01」+ 四块可点开的斜切能力碎片（每问带出处 / 笔记按节生成 / 扫描章也能读 / 不止一种读法），点一块展开它到底能做什么；还修掉了真机上「进入书库」「选择目录…」按钮文字被挤成两行的问题。第 2 页保持不变。

@@ -2521,45 +2521,131 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 }
 .md-deck-page-two .md-deck-lead { max-width: 52em; margin-top: 8px; }
 
-/* ---------- 第 1 页：能力带（answers / notes / OCR / ways to read） ---------- */
-.md-deck-caps {
-  box-sizing: border-box;
-  list-style: none;
+/* ---------- 第 1 页：动感版式（标题 + 可点开的能力碎片 + 书库台） ---------- */
+.md-deck-home-grid {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 24px;
-  width: min(512px, calc(100% - 404px));
-  margin: 20px 0 0 -16px;
-  padding: 12px 16px 16px;
-  border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
-  border-radius: 10px;
-  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+  grid-template-columns: minmax(0, 1fr) 344px;
+  column-gap: 32px;
+  align-items: center;
 }
-.md-deck-cap {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 8px;
-  align-items: baseline;
-  padding-top: 8px;
-  border-top: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+.md-deck[data-empty="true"] .md-deck-home-grid { grid-template-columns: minmax(0, 1fr) 344px; }
+.md-deck-home-main { position: relative; min-width: 0; }
+.md-deck-home-main::before {
+  content: '';
+  position: absolute;
+  left: -48px;
+  top: -24px;
+  width: 520px;
+  height: 280px;
+  z-index: 0;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 20%, transparent), transparent 74%);
+  filter: blur(14px);
+  pointer-events: none;
 }
-.md-deck-cap-no {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  letter-spacing: .04em;
+.md-deck-home-main > .md-deck-head, .md-deck-home-main > .md-deck-caps { position: relative; z-index: 1; }
+.md-deck-home-main .md-deck-head { margin: 0; max-width: none; }
+.md-deck-page-one .md-deck-title { font-size: clamp(52px, 6.8cqw, 84px); }
+.md-deck-home-index {
+  position: absolute;
+  top: -34px;
+  right: -4px;
+  z-index: 0;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-size: 136px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -.04em;
   color: var(--pdf-accent, var(--dsw-static-blue-600));
+  opacity: .12;
+  pointer-events: none;
+  user-select: none;
 }
-.md-deck-cap-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.md-deck-cap-title {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
+.md-deck-home-side { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.md-deck-home-side .md-deck-stack { position: relative; top: auto; right: auto; flex: none; }
+.md-deck-home-side .md-deck-ctl { position: static; width: auto; margin-top: 16px; }
+.md-deck-home-empty { min-width: 0; }
+.md-deck-home-empty .md-deck-empty { display: block; }
+
+/* 能力碎片：四块斜切面，选中那块用 accent 渐变抬起来。用户可以点开/收起。 */
+.md-deck-home-main .md-deck-caps {
+  display: block;
+  width: auto;
+  margin: 24px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.md-deck-caps-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.md-deck-caps-title { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .04em; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-deck-caps-hint { margin: 0; font-size: 12px; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-deck-caps-row { display: flex; align-items: stretch; gap: 8px; height: 156px; padding: 0 0 8px; }
+.md-deck-cap {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 18px 16px 16px 20px;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 8%, var(--pdf-bg, var(--dsw-alias-bg-base))), color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 3%, var(--pdf-bg, var(--dsw-alias-bg-base))));
   color: var(--pdf-text, var(--dsw-alias-label-primary));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  clip-path: polygon(12% 0, 100% 0, 88% 100%, 0 100%);
+  transition: flex-grow .2s ease, transform .18s ease, filter .18s ease, color .18s ease;
 }
-.md-deck-cap-text {
-  font-size: 12px;
-  line-height: 1.6;
+.md-deck-cap:nth-child(even) { transform: translateY(8px); }
+.md-deck-cap:hover {
+  background: linear-gradient(155deg, color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 22%, var(--pdf-bg, var(--dsw-alias-bg-base))), color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 6%, var(--pdf-bg, var(--dsw-alias-bg-base))));
+  transform: translateY(-4px);
+}
+.md-deck-cap:nth-child(even):hover { transform: translateY(4px); }
+.md-deck-cap[data-on="true"] {
+  flex-grow: 1.45;
+  background: linear-gradient(135deg, var(--pdf-accent, var(--dsw-static-blue-600)) 0%, color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 68%, var(--pdf-text, var(--dsw-alias-label-primary))) 100%);
+  color: var(--dsw-alias-label-primary-foreground);
+  filter: drop-shadow(0 14px 22px color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 34%, transparent));
+  transform: translateY(-4px);
+  z-index: 2;
+}
+.md-deck-cap[data-on="true"]:nth-child(even) { transform: translateY(-2px); }
+.md-deck-cap:focus-visible { filter: drop-shadow(0 0 2px var(--pdf-accent, var(--dsw-static-blue-600))); outline: none; }
+.md-deck-cap-no {
+  position: absolute;
+  top: 14px;
+  left: 24px;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-size: 52px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -.02em;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  opacity: .55;
+  pointer-events: none;
+}
+.md-deck-cap[data-on="true"] .md-deck-cap-no { color: var(--dsw-alias-label-primary-foreground); opacity: .88; }
+.md-deck-cap-title { font-size: 14px; font-weight: 600; line-height: 1.35; letter-spacing: .01em; color: inherit; }
+.md-deck-cap-detail {
+  margin: 12px 0 0;
+  padding: 10px 16px 12px;
+  border-left: 3px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 8%, var(--pdf-bg, var(--dsw-alias-bg-base)));
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
 }
 
 /* ---------- 第 1 页：两卡叠放 ---------- */
@@ -2733,7 +2819,14 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-deck-submit { justify-content: center; }
 
 /* 按钮只在这一屏收紧：14 / 6px 圆角，主按钮用 accent。 */
-.md-deck .md-btn { border-radius: 6px; font-size: 14px; }
+.md-deck .md-btn { border-radius: 6px; font-size: 14px; white-space: nowrap; }
+.md-deck-cardfoot .md-btn, .md-deck-formrow .md-btn { flex: none; }
+/* In the real app KitButton renders the host Button (classes Button_button /
+   Button_sm / Button_primary), not the native .md-btn fallback. Keep the same
+   no-wrap rule on both paths so a narrow card never breaks a button label. */
+.md-deck button.Button_button, .md-deck .md-btn { white-space: nowrap; }
+.md-deck-cardfoot button, .md-deck-formrow button { flex: none; }
+.md-deck-formrow { align-items: center; }
 .md-deck .md-btn-small { font-size: 12px; padding: 4px 12px; }
 .md-deck .md-btn-primary {
   background: var(--pdf-accent, var(--dsw-static-blue-600));
@@ -3079,6 +3172,7 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   .md-deck-ctl { top: 414px; width: 300px; }
   .md-panel { width: 320px; }
   .md-deck-cols { gap: 28px; }
+  .md-deck-home-grid { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 24px; }
 }
 
 /* 720px 及以下的高度：收紧留白与标题，保证建库卡与底部条仍在一屏内。 */
@@ -3087,7 +3181,11 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   .md-deck-head { margin-top: 16px; }
   .md-deck-title { font-size: clamp(38px, 5.2cqw, 56px); }
   .md-deck-page-two .md-deck-head { margin-top: 12px; }
-  .md-deck-caps { margin-top: 12px; padding: 8px 12px 12px; }
+  .md-deck-page-one .md-deck-title { font-size: clamp(40px, 5.4cqw, 60px); }
+  .md-deck-home-main .md-deck-caps { margin-top: 16px; }
+  .md-deck-caps-row { height: 132px; }
+  .md-deck-cap-no { top: 10px; font-size: 40px; }
+  .md-deck-cap-detail { margin-top: 8px; padding: 8px 12px 10px; }
   .md-deck-emptycard { padding: 16px; }
   .md-deck-emptylabel { font-size: 28px; }
   .md-deck-addtitle { font-size: 28px; }
@@ -3104,6 +3202,7 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   .md-deck-cue,
   .md-deck-topbtn,
   .md-deck-dots i,
+  .md-deck-cap,
   .md-blade,
   .md-deck-bar { transition: none; }
 }

@@ -105,6 +105,8 @@ import { SplitStart } from '../split/start.js'
       const [page, setPage] = useState(1)
       const [card, setCard] = useState(0)
       const [tab, setTab] = useState('split')
+      // Which capability tile is open on page 1 (-1 = none). Pure view state.
+      const [cap, setCap] = useState(0)
       // The add form is local: it is typed in, never stored until submitted.
       const [dir, setDir] = useState('')
       const [name, setName] = useState('')
@@ -275,32 +277,45 @@ import { SplitStart } from '../split/start.js'
           h('span', { className: 'md-deck-meta' },
             h('span', { className: 'md-deck-meta-name' }, format('librariesTitle')),
             h('span', { className: 'md-deck-meta-no' }, '01 / 02'))),
-        h('header', { className: 'md-deck-head md-rise', style: { '--i': 1 } },
-          h('p', { className: 'md-deck-kicker' }, format('deckKicker')),
-          h('h1', { className: 'md-deck-title' }, format('title')),
-          h('p', { className: 'md-deck-lead' }, format('deckTagline'))),
-        h('ul', { className: 'md-deck-caps md-rise', style: { '--i': 2 } },
-          CAPS.map((item, index) => h('li', { key: item.title, className: 'md-deck-cap' },
-            h('span', { className: 'md-deck-cap-no', 'aria-hidden': 'true' }, String(index + 1).padStart(2, '0')),
-            h('span', { className: 'md-deck-cap-copy' },
-              h('span', { className: 'md-deck-cap-title' }, format(item.title)),
-              h('span', { className: 'md-deck-cap-text' }, format(item.text)))))),
-        empty
-          ? emptyCard
-          : h(React.Fragment, null,
-            h('div', { className: 'md-deck-stack md-rise', style: { '--i': 3 } }, stack),
-            h('div', { className: 'md-deck-ctl md-rise', style: { '--i': 4 } },
-              h('button', {
-                type: 'button', className: 'md-deck-arrow', 'aria-label': format('deckLibraries'),
-                onClick: () => setCard(0),
-              }, '←'),
-              h('span', { className: 'md-deck-dots', 'aria-hidden': 'true' },
-                h('i', { className: card === 0 ? 'on' : undefined }),
-                h('i', { className: card === 1 ? 'on' : undefined })),
-              h('button', {
-                type: 'button', className: 'md-deck-arrow', 'aria-label': format('deckAddTitle'),
-                onClick: () => setCard(1),
-              }, '→'))),
+        h('div', { className: 'md-deck-home-grid' },
+          h('div', { className: 'md-deck-home-main' },
+            h('span', { className: 'md-deck-home-index', 'aria-hidden': 'true' }, '01'),
+            h('header', { className: 'md-deck-head md-rise', style: { '--i': 1 } },
+              h('p', { className: 'md-deck-kicker' }, format('deckKicker')),
+              h('h1', { className: 'md-deck-title' }, format('title')),
+              h('p', { className: 'md-deck-lead' }, format('deckTagline'))),
+            h('section', { className: 'md-deck-caps md-rise', style: { '--i': 2 }, 'aria-label': format('deckCapHeading') },
+              h('div', { className: 'md-deck-caps-head' },
+                h('h2', { className: 'md-deck-caps-title' }, format('deckCapHeading')),
+                h('p', { className: 'md-deck-caps-hint' }, format('deckCapHint'))),
+              h('div', { className: 'md-deck-caps-row' },
+                CAPS.map((item, index) => h('button', {
+                  key: item.title,
+                  type: 'button',
+                  className: 'md-deck-cap',
+                  'data-on': cap === index ? 'true' : 'false',
+                  'aria-expanded': cap === index ? 'true' : 'false',
+                  onClick: () => setCap(current => current === index ? -1 : index),
+                },
+                  h('span', { className: 'md-deck-cap-no', 'aria-hidden': 'true' }, String(index + 1).padStart(2, '0')),
+                  h('span', { className: 'md-deck-cap-title' }, format(item.title))))),
+              cap < 0 ? null : h('p', { className: 'md-deck-cap-detail' }, format(CAPS[cap].text)))),
+          empty
+            ? h('div', { className: 'md-deck-home-empty' }, emptyCard)
+            : h('div', { className: 'md-deck-home-side' },
+              h('div', { className: 'md-deck-stack md-rise', style: { '--i': 3 } }, stack),
+              h('div', { className: 'md-deck-ctl md-rise', style: { '--i': 4 } },
+                h('button', {
+                  type: 'button', className: 'md-deck-arrow', 'aria-label': format('deckLibraries'),
+                  onClick: () => setCard(0),
+                }, '←'),
+                h('span', { className: 'md-deck-dots', 'aria-hidden': 'true' },
+                  h('i', { className: card === 0 ? 'on' : undefined }),
+                  h('i', { className: card === 1 ? 'on' : undefined })),
+                h('button', {
+                  type: 'button', className: 'md-deck-arrow', 'aria-label': format('deckAddTitle'),
+                  onClick: () => setCard(1),
+                }, '→')))), 
         props.error === '' || props.error === undefined
           ? null
           : h(NoticeBar, { className: 'md-alert md-deck-error', role: 'alert', resetKey: props.error },
