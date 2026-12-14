@@ -5033,3 +5033,17 @@
 - 风险 / 未覆盖：①**未真机**：重启后让模型重做拆解，看新字段是否带 `$…$`；②检测是字符启发式（`∑` / 上下标 / `^` / `_` / `裸 \command`），不一定抓到只用 ASCII 纯文本写的 `x=1`（它能正常打印，不拦）；③检测不合格时不写卡、不自动重问；旧卡和旧 `scaffold.json` 里的 Unicode 数学不会自动转换，要靠点卡片上的「重新生成」得到新卡；④提示词改动只影响新会话（拆解点击本来也会新建会话）。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：拆解卡片里的公式现在要求模型按 LaTeX 写（`$…$` / `$$…$$`）；模型若仍交来 Unicode 裸数学，卡片不会写入，会提示你点「重新生成」。
+
+## T-20261214-121 · 拆解点击新建习题会话；聊天只留两行声明
+
+- 用户可感知：点习题页的「同逻辑 / 按逻辑 / 自动」（以及卡片上的重新生成）现在会**新建一条干净的习题会话**再把请求发过去——不再接着刚才的解答会话说，避免旧上下文污染。聊天气泡里只留两行：`拆法：同逻辑`（或按逻辑 / 自动…）和 `已收到你的指令，我来把这道题拆成几步更简单的小题`；子题、题干、证明只写进 `pdfdesk-card` 的 `scaffold` 字段，完整拆解只出现在左侧卡片。
+- 入口：
+  - `src/client/features/chat/pane.js`：`needsFreshSession` 加了 `kind === 'scaffold'`（与 `exercise-product` / `exercise-solution` 同一道门：先 `prefix.create('session', exerciseSlot)`，把新 session id 写进 `pending.session`，等 `effectiveId` 对上才发）；`HTML_ACT_MODE_DECLARE` 改成「可见回复只写两行…」；`HTML_ACT_SCAFFOLD_LADDER` 加「不要在聊天里写子题、题干或证明；完整内容只写进末尾 pdfdesk-card 围栏的 scaffold 字段」。
+  - `src/client/shared/locale.js`：中英文 `exerciseContract` 的拆解段同步（回答只写两行声明；完整拆解只在围栏；删掉「然后才是拆解内容」「仍只在对话里写」等旧口径；「检验理解」那句不动）。
+  - `test/chat-action.test.mjs`（70→71）、`test/chat-act-queue.test.mjs`（62→63：`needsFreshSession` 含 `scaffold`）。
+- 原因（用户 2026-12-14 20:0x 截图 +「右边聊天框都和你说了不要生成解答出来了，点击的行为应该是直接新建一个习题会话来避免上下文污染」）：`needsFreshSession` 只对 `exercise-product` / `exercise-solution` 为真，`scaffold` 仍复用当前习题会话；而且 `HTML_ACT_MODE_DECLARE` 与 `exerciseContract` 还让「回答第一行…然后才是拆解内容」，所以右边一直把整篇拆解写出来。
+- 契约：不新增路由 / locale 键 / 存储 / sidecar 结构；复用现有会话创建入口（`prefix.create('session', …)`）与既有 `pendingExerciseRequest.session` 守卫。`client.js` 重建 **2,474.0 KB**（2,533,341 B）。
+- 验证（仓库根目录，exit 0）：`chat-action` **70→71**；`chat-act-queue` **62→63**；`chat-card` 301；`chat-pane` 390；`client-build` 16；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`。
+- 风险 / 未覆盖：①**未真机**：重启后点一次同逻辑，确认会话选择器多了一条新的习题会话，且气泡只有两行；②同一题连点两次会留下两条习题会话（与 T-107 的解答一致，按预期）；③第一次点击要在新会话里等自动创建/切换完成才发（现有 `pending.session` 守卫，不猜延时）；④旧会话里已经写进去的长拆解回复不会被隐藏/删除；⑤如果新会话创建失败，请求留在队列不退回旧会话（沿用 T-107 逻辑）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：点拆解的三个按钮现在会新开一条习题会话，聊天里只留「拆法：…」两行声明，完整拆解只写进左侧卡片。

@@ -440,9 +440,9 @@ import {
 
     /** The first line each 拆解 request tells the model to write, so the reader sees which break-down was used. */
     const HTML_ACT_MODE_DECLARE = Object.freeze({
-      same: '回答第一行原样写「拆法：同逻辑」，然后才是拆解内容。',
-      steps: '回答第一行原样写「拆法：按逻辑」，然后才是拆解内容。',
-      auto: '回答第一行写明你挑的拆法：「拆法：自动（本次用同逻辑）」或「拆法：自动（本次用按逻辑）」，然后才是拆解内容。',
+      same: '可见回复只写两行：第一行原样写「拆法：同逻辑」，第二行原样写「已收到你的指令，我来把这道题拆成几步更简单的小题」。不要写子题、题干或证明。',
+      steps: '可见回复只写两行：第一行原样写「拆法：按逻辑」，第二行原样写「已收到你的指令，我来把这道题拆成几步更简单的小题」。不要写子题、题干或证明。',
+      auto: '可见回复只写两行：第一行写明你挑的拆法：「拆法：自动（本次用同逻辑）」或「拆法：自动（本次用按逻辑）」，第二行原样写「已收到你的指令，我来把这道题拆成几步更简单的小题」。不要写子题、题干或证明。',
     })
 
     /**
@@ -454,7 +454,8 @@ import {
     const HTML_ACT_SCAFFOLD_LADDER = '沿原题自己的同一解题逻辑把它拆成 2–4 个更简单的命题，每个命题给出简短证明或答案；'
       + '顺序由易到难或环环相扣（做完前一个自然能做下一个），最后一步回到原题。'
       + '子题标题只写原题编号与这道小题目名：页面会把标题和题干原样显示，所以不要写「对应原题第几步」这类步骤标注。'
-      + '末尾照旧输出 pdfdesk-card 围栏（围栏内只有一行 JSON）；围栏里的 scaffold 字段也必须是 Markdown：'
+      + '不要在聊天里写子题、题干或证明；完整内容只写进末尾 pdfdesk-card 围栏的 scaffold 字段（围栏内只有一行 JSON）。'
+      + '围栏里的 scaffold 字段必须是 Markdown：'
       + 'scaffold.steps 的 title / statement / proof 里，公式只能用 $…$（行内）或独占一行的 $$…$$，'
       + '不要用 ∑、∫、≤、≃、ₙ、ⁿ 这类 Unicode 裸数学或上下标，也不要写没包在 $…$ 里的 LaTeX 命令；'
       + 'JSON 字符串里的 LaTeX 反斜杠要双写，例如 "$\\\\sum_{n=0}^{\\\\infty}a_nw^n$"。'
@@ -4151,7 +4152,11 @@ import {
         // in its own conversation, never a continuation of the attachment round.
         const exerciseSlot = chatSlotOf('exercise')
         const exerciseRows = Array.isArray(slotSessions[exerciseSlot]) ? slotSessions[exerciseSlot] : []
-        const needsFreshSession = kind === 'exercise-product' || kind === 'exercise-solution'
+        // 2026-12-14 (T-121): a 拆解 is a new question about the exercise, not a
+        // follow-up on what the previous solution turn said. Every scaffold
+        // click opens its own 习题 conversation, like the solver and the old
+        // product request did (T-107).
+        const needsFreshSession = kind === 'exercise-product' || kind === 'exercise-solution' || kind === 'scaffold'
         if (needsFreshSession && exerciseRows.length > 0 && typeof prefix.create === 'function') {
           armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
           void prefix.create('session', exerciseSlot).then(id => {
