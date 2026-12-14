@@ -315,7 +315,7 @@ import { SplitStart } from '../split/start.js'
                 h('button', {
                   type: 'button', className: 'md-deck-arrow', 'aria-label': format('deckAddTitle'),
                   onClick: () => setCard(1),
-                }, '→')))), 
+                }, '→')))),
         props.error === '' || props.error === undefined
           ? null
           : h(NoticeBar, { className: 'md-alert md-deck-error', role: 'alert', resetKey: props.error },
