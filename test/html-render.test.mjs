@@ -1166,12 +1166,34 @@ try {
     && /\.pdfdesk-doc \.pdfdesk-box \{[^}]*background: transparent/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*color: var\(--note-co-title\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*border-left: 3px solid var\(--note-co-edge\)/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box-stmt > \.pdfdesk-box-label,\n\.pdfdesk-doc \.pdfdesk-box-proof > \.pdfdesk-box-label \{[^}]*color: color-mix\(in srgb, var\(--note-accent-ink\) 55%, var\(--note-text\)\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-stmt > \.pdfdesk-box-label,\n\.pdfdesk-doc \.pdfdesk-box-proof > \.pdfdesk-box-label \{[^}]*color: var\(--note-co-exercise-ink\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-box-proof > \.pdfdesk-box-label \{ font-weight: 600; border-left-width: 2px; \}/u.test(styleText))
   ok('the dark theme retints the box label row inside @media screen',
     screenBlock !== null
     && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label \{[^}]*color: var\(--note-co-blue-ink\)/u.test(screenBlock.body)
     && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label \{[^}]*background: color-mix\(in srgb, var\(--note-co-blue\) 10%, var\(--note-co-bg\)\)/u.test(screenBlock.body))
+  // 2026-12-14 (T-119): only the exercise page's 题干 / 证明 title strips wear the
+  // exercise family's ochre ink; the statement and proof bodies stay outside any
+  // frame, and every other box (说明、补注、定理 …) keeps the blue-grey label.
+  ok('the exercise stmt/proof title strips wear the ochre exercise ink in light mode',
+    rootBlock !== null && /--note-co-exercise-ink:\s*#8b4a3b/u.test(rootBlock.body)
+    && /\.pdfdesk-doc \.pdfdesk-box-stmt > \.pdfdesk-box-label,\n\.pdfdesk-doc \.pdfdesk-box-proof > \.pdfdesk-box-label \{[^}]*color: var\(--note-co-exercise-ink\);[^}]*border-left-color: currentColor;/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-box-label \{[^}]*background: color-mix\(in srgb, currentColor 8%, var\(--note-co-bg\)\)/u.test(styleText)
+    && !/\.pdfdesk-doc \.pdfdesk-box-stmt \{[^}]*border:\s*1px/u.test(styleText)
+    && !/\.pdfdesk-doc \.pdfdesk-box-proof \{[^}]*border:\s*1px/u.test(styleText),
+    styleText.match(/\.pdfdesk-doc \.pdfdesk-box-(?:stmt|proof) > \.pdfdesk-box-label \{[^}]*\}/gu))
+  const darkExerciseLabelAt = screenBlock === null
+    ? -1
+    : screenBlock.body.indexOf('html[data-theme="dark"] .pdfdesk-box-stmt > .pdfdesk-box-label')
+  const darkBlueLabelAt = screenBlock === null
+    ? -1
+    : screenBlock.body.indexOf('html[data-theme="dark"] .pdfdesk-box > .pdfdesk-box-label')
+  ok('the dark theme retints only the exercise stmt/proof strips to ochre, after the blue rule',
+    screenBlock !== null && /--note-co-exercise-ink:\s*#e0a08c/u.test(screenBlock.body)
+    && darkExerciseLabelAt > 0 && darkBlueLabelAt > 0 && darkExerciseLabelAt > darkBlueLabelAt
+    && /pdfdesk-box-proof > \.pdfdesk-box-label \{[^}]*color: var\(--note-co-exercise-ink\);\s*background: color-mix\(in srgb, var\(--note-co-exercise-ink\) 10%, var\(--note-co-bg\)\);/u.test(screenBlock.body.slice(darkExerciseLabelAt))
+    && /html\[data-theme="dark"\] \.pdfdesk-box > \.pdfdesk-box-label \{[^}]*color: var\(--note-co-blue-ink\)/u.test(screenBlock.body),
+    darkExerciseLabelAt >= 0 ? screenBlock.body.slice(darkExerciseLabelAt, darkExerciseLabelAt + 420) : screenBlock)
   const boxRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-box'))
   ok('the box rules add no hardcoded colour',
     boxRuleLines.length > 0 && boxRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),

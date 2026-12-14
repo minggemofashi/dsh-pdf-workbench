@@ -34,8 +34,12 @@ const HTML_META_FORMAT = 1
  * action group, so a `::: stmt` label no longer prints its difficulty stars
  * underneath 同逻辑; a page rendered by 11 keeps the old 184px padding and the
  * covered star, so every produced document is rendered once more on next open.
+ * 13 (2026-12-14, T-119) gives the exercise page's 题干 / 证明 title strips the
+ * exercise family's ochre ink (like the note page's exercise card). A page
+ * rendered by 12 keeps the old blue-grey strips, so every produced document is
+ * rendered once more on next open.
  */
-const HTML_RENDERER_VERSION = 12
+const HTML_RENDERER_VERSION = 13
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

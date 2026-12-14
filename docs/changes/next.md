@@ -5007,3 +5007,14 @@
 - 风险 / 未覆盖：①**未真机**：重启插件实例后点「生成解答」生成一道题，看回复是否短答、末尾是否有现成的 `HTML …html` 行；②产物行靠 `ensure` 成功后 `loadArtifacts` 已把 `<stem>.html` 放进本章产物列表（与已有「打开」行的白名单机制相同）；③模型若不照抄最后那行，气泡里就没有该行（没有在客户端硬拼一行保底）；④旧消息、旧解答回合仍是原来的长文——只影响新回复；⑤「每一问一句话」按参考形态理解为**每题一句**（一道题里的 a/b/c 小问用一句总括）。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：点「生成解答」后，聊天里只留一句「已做完」、每题一句这题在问什么，以及一行打开 HTML 的入口；完整解答仍写在习题页里。
+
+## T-20261214-119 · 习题 HTML 页的「题干」「证明」标题条换赭红（只换标题条）
+
+- 用户可感知：习题 HTML 产物页里每题的两条标题条——「题干」「证明」——从灰蓝换成**赭红**：标题字、左竖线、淡底一套（亮 `#8b4a3b` / 暗 `#e0a08c`）。题面正文与证明正文仍留在标题条下面、不在任何框里，没有新外框或内边距；字号、字重、竖线粗细与实线样式、标题文字（固定的「题干」「证明」）和 `## 第 N 题` 都不变。其它 box（说明 / 补注 / 定理 等）和笔记页样式不变。
+- 入口：`src/host/html-render.js` 的 DOCUMENT_CSS——亮色 `.pdfdesk-doc .pdfdesk-box-stmt > .pdfdesk-box-label, .pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label` 的 `color` 从 `color-mix(…note-accent-ink…)` 换成 `var(--note-co-exercise-ink)`（左条 `currentColor` 与 base 的 `currentColor 8%` 淡底随之变赭红）；暗色在现有 `html[data-theme="dark"] .pdfdesk-box > .pdfdesk-box-label` 蓝规则之后补同优先级的 stmt/proof 覆盖（`--note-co-exercise-ink` + 10% 淡底）。
+- 原因（用户 2026-12-14 19:5x：「只有框是换掉的…证明本身是不在框里面的，题目信息也是不在框里面的，框里是由模型总结的标题行」→ 确认「只换两条标题条，字不用改」）：T-111 的赭红外框只作用于笔记页的 `.pdfdesk-note .pdfdesk-co--exercise`，产物页 `::: stmt` / `::: prf` 的 label 行仍是灰蓝；按用户口径只换这两条标题条，不给正文加框。
+- 契约：纯 CSS + `HTML_RENDERER_VERSION` **12 → 13**（产物页 `.html.meta.json` 的 renderer 版本，旧缓存下次打开会重渲一次；无字段变化）；无路由 / locale / 存储 / DOM 结构变化；`client.js` 不变（仍是 2,470.1 KB）。
+- 验证（仓库根目录，exit 0）：`node test/html-render.test.mjs` **485→487**（亮 / 暗赭红 + 其它 box 保持蓝规则 + 无新外框）；`artifact-html` 109（renderer 13）；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`；`check-routes` ok；`client-build` 16；`node --check`（client.js / index.js / src/host 全部）通过。真数据 `卓里奇数分二` c19：用当前 Host 渲染器把真实 md 渲到 `.dsh-scratch/preview/t119-exercise.html`（730,860 B），无头 Edge 760×1100 亮/暗截图 `.dsh-scratch/preview/t119-exercise-light.png` / `t119-exercise-dark.png`；计算后亮色 label `rgb(139, 74, 59)` / 暗 `rgb(224, 160, 140)`，box 与 body 仍透明无框。`build:host-ui` 沙箱内 `spawn EPERM`（交接 §5），放一次更宽沙箱后成功、没有产物 diff。
+- 风险 / 未覆盖：①**未真机**：重启插件实例后打开 c19 习题页，确认标题条是赭红、旧页面因 renderer 13 被重渲一次；②`HTML_RENDERER_VERSION` 升到 13 会让所有旧产物页在下次打开时重渲一遍（只写派生 html/meta，不动 md / sidecar）；③打印页沿用同一 title strip 色（print 只把左条恢复为实线）；④「按例子的证明」卡 / 笔记页 / 其它 box 不在本片范围。
+- 回退：单 commit `git revert`（renderer 13 回 12 会让旧缓存按旧样式）。
+- **CHANGELOG 草稿**：习题页的「题干」「证明」两条标题条换成了赭红色，题面与证明正文仍在条下的白底上，没有多出外框。

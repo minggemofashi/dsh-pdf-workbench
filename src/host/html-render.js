@@ -4924,7 +4924,10 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
 .pdfdesk-doc .pdfdesk-box-stmt > .pdfdesk-box-label,
 .pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label {
-  color: color-mix(in srgb, var(--note-accent-ink) 55%, var(--note-text));
+  /* 2026-12-14 (T-119): the exercise page's 题干 / 证明 title strips wear the
+     exercise family ink (ochre), like the note page's exercise card. Only the
+     strip is coloured: the statement and the proof stay outside any frame. */
+  color: var(--note-co-exercise-ink);
   border-left-color: currentColor; }
 /* Level 2: the 证明 fence is a derivation, not a statement. */
 .pdfdesk-doc .pdfdesk-box-proof > .pdfdesk-box-label { font-weight: 600; border-left-width: 2px; }
@@ -5142,6 +5145,13 @@ body { color: var(--note-text);
   html[data-theme="dark"] .pdfdesk-box > .pdfdesk-box-label {
     color: var(--note-co-blue-ink);
     background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
+  }
+  /* 2026-12-14 (T-119): the two exercise title strips keep the ochre family ink
+     in dark mode too (after the blue box rule so they win). */
+  html[data-theme="dark"] .pdfdesk-box-stmt > .pdfdesk-box-label,
+  html[data-theme="dark"] .pdfdesk-box-proof > .pdfdesk-box-label {
+    color: var(--note-co-exercise-ink);
+    background: color-mix(in srgb, var(--note-co-exercise-ink) 10%, var(--note-co-bg));
   }
 }
 
