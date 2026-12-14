@@ -1839,6 +1839,137 @@ try {
     && !article(printedPrune).includes('data-pdfdesk-link') && !article(printedPrune).includes('data-pdfdesk-block')
     && !printedPrune.includes('pdfdesk:act'))
 
+  // ---- the example run (2026-12-14, 片 I) -----------------------------------
+  // Consecutive example 条目 are one visual card: the projection marks the run,
+  // and the renderer turns the mark into a frame class per position plus one
+  // 全部隐藏 / 全部恢复 circle on the first card. Every card outside a run keeps
+  // its exact old markup.
+  const runSource = [
+    '# 笔记',
+    '',
+    '> [!例子] 例 1.1 甲',
+    '> 怎么用甲。',
+    '',
+    '> [!例子] 例 1.2 乙',
+    '> 怎么用乙。',
+    '',
+    '> [!例子] 例 1.3 丙',
+    '> 怎么用丙。',
+  ].join('\n')
+  const runBlocks = ['blk-1', 'blk-2', 'blk-3']
+  /** One descriptor of the run; every card names the whole run's blocks. */
+  function runDescriptor(index, position, hidden = false) {
+    return {
+      address: `thm-ex-1.${index + 1}`,
+      anchorId: true,
+      block: `blk-${index + 1}`,
+      hidden: false,
+      link: '',
+      exampleGroup: { blocks: runBlocks, hidden },
+      exampleGroupPos: position,
+    }
+  }
+  const runDescriptors = [runDescriptor(0, 'first'), runDescriptor(1, 'mid'), runDescriptor(2, 'last')]
+  const runFragment = await renderMarkdownFragment(runSource, { actions: true, callouts: runDescriptors })
+  const runBody = runFragment.body
+  const groupButton = '<button type="button" class="pdfdesk-act"'
+    + ' data-pdfdesk-action="hide-example-group" data-pdfdesk-address="thm-ex-1.1"'
+    + ' data-pdfdesk-blocks="blk-1,blk-2,blk-3" title="全部隐藏" aria-label="全部隐藏">' + HIDE_ICON + '</button>'
+  ok('the first card of an example run carries 全部隐藏 right after its title',
+    runBody.includes('<p class="pdfdesk-co-title">例 1.1 甲</p>\n'
+      + '<span class="pdfdesk-act-group pdfdesk-example-group-act">' + groupButton + '</span>'), runBody.slice(0, 900))
+  ok('the run\'s cards name their position, one class per card',
+    /class="pdfdesk-co pdfdesk-co--example pdfdesk-example-group pdfdesk-example-group--first"/u.test(runBody)
+    && /class="pdfdesk-co pdfdesk-co--example pdfdesk-example-group pdfdesk-example-group--mid"/u.test(runBody)
+    && /class="pdfdesk-co pdfdesk-co--example pdfdesk-example-group pdfdesk-example-group--last"/u.test(runBody),
+    runBody.slice(0, 900))
+  ok('only the first card draws the run control and every card keeps its own actions',
+    (runBody.match(/data-pdfdesk-action="hide-example-group"/gu) ?? []).length === 1
+    && (runBody.match(/data-pdfdesk-action="walk"/gu) ?? []).length === 3
+    && (runBody.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 3, runBody)
+  ok('the run control sits after the title and before the card body',
+    runBody.indexOf('data-pdfdesk-action="hide-example-group"') > runBody.indexOf('</p>')
+    && runBody.indexOf('data-pdfdesk-action="hide-example-group"') < runBody.indexOf('怎么用甲。'))
+
+  const hiddenRun = await renderMarkdownFragment(runSource, {
+    actions: true,
+    callouts: runDescriptors.map(item => ({ ...item, exampleGroup: { blocks: runBlocks, hidden: true } })),
+  })
+  const restoreButton = '<button type="button" class="pdfdesk-act"'
+    + ' data-pdfdesk-action="restore-example-group" data-pdfdesk-address="thm-ex-1.1"'
+    + ' data-pdfdesk-blocks="blk-1,blk-2,blk-3" title="全部恢复" aria-label="全部恢复">' + SHOW_ICON + '</button>'
+  ok('a fully hidden run draws 全部恢复 instead, with the open eye',
+    hiddenRun.body.includes(restoreButton) && !hiddenRun.body.includes('data-pdfdesk-action="hide-example-group"'),
+    hiddenRun.body.slice(0, 900))
+
+  // A card the projection did not mark keeps the exact markup it always had.
+  const plainDescriptors = runDescriptors.map(item => ({
+    address: item.address, anchorId: item.anchorId, block: item.block, hidden: item.hidden, link: item.link,
+  }))
+  const plainRun = await renderMarkdownFragment(runSource, { actions: true, callouts: plainDescriptors })
+  ok('a card outside an example run keeps its exact old markup',
+    plainRun.body.includes('<div class="pdfdesk-co pdfdesk-co--example" id="addr-thm-ex-1.1"'
+      + ' data-pdfdesk-address="thm-ex-1.1">\n<p class="pdfdesk-co-title">例 1.1 甲</p>\n<span class="pdfdesk-act-group">')
+    && !plainRun.body.includes('pdfdesk-example-group'), plainRun.body.slice(0, 900))
+  ok('without the bridge the run draws no group control at all',
+    !(await renderMarkdownFragment(runSource, { callouts: runDescriptors })).body.includes('pdfdesk-act'))
+
+  // The page validates the list it was given: the route would refuse an id the
+  // block control already refuses, and one press can carry at most fifty.
+  const cleanedGroup = await renderMarkdownFragment('> [!例子] 例 1.1\n> 甲', {
+    actions: true,
+    callouts: [{
+      address: 'thm-ex-1.1',
+      anchorId: true,
+      block: 'blk-1',
+      exampleGroup: { blocks: ['blk-1', 'blk-1', 'blk-1" onmouseover="x'], hidden: false },
+      exampleGroupPos: 'first',
+    }],
+  })
+  ok('a group list is de-duplicated and every id outside the block shape is dropped',
+    cleanedGroup.body.includes('data-pdfdesk-blocks="blk-1"')
+    && !cleanedGroup.body.includes('onmouseover'), cleanedGroup.body)
+  const emptyGroup = await renderMarkdownFragment('> [!例子] 例 1.1\n> 甲', {
+    actions: true,
+    callouts: [{
+      address: 'thm-ex-1.1',
+      anchorId: true,
+      block: 'blk-1',
+      exampleGroup: { blocks: [], hidden: false },
+      exampleGroupPos: 'first',
+    }],
+  })
+  ok('a group that names no block draws no class and no dead control',
+    !emptyGroup.body.includes('pdfdesk-example-group') && !emptyGroup.body.includes('hide-example-group'), emptyGroup.body)
+  const hugeGroup = await renderMarkdownFragment('> [!例子] 例 1.1\n> 甲', {
+    actions: true,
+    callouts: [{
+      address: 'thm-ex-1.1',
+      anchorId: true,
+      block: 'blk-1',
+      exampleGroup: { blocks: Array.from({ length: 51 }, (_, index) => `blk-${index + 1}`), hidden: false },
+      exampleGroupPos: 'first',
+    }],
+  })
+  ok('a group past the one-request ceiling is dropped, never half-drawn',
+    !hugeGroup.body.includes('pdfdesk-example-group') && !hugeGroup.body.includes('hide-example-group'), hugeGroup.body)
+
+  // The stylesheet: one frame for the run, the first card's top corners, the
+  // last card's bottom corners, and the run control's own seat in the row.
+  ok('the note page closes the gap and the corners between a run\'s cards',
+    /\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--mid,\n\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--last \{\n  margin-top: 0; \}/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--first,\n\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--mid,\n\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--last \{[^}]*border-width: 0 1px 0 4px;[^}]*border-radius: 0;/u.test(styleText),
+    styleText.match(/\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group[^}]*\}/gu))
+  ok('the first card keeps the top edge and its corners, the last the bottom ones',
+    /\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--first \{\n  border-top-width: 1px;\n  border-top-left-radius: 8px; border-top-right-radius: 8px; \}/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co\.pdfdesk-example-group--last \{\n  border-bottom-width: 1px;\n  border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; \}/u.test(styleText))
+  ok('the run control takes a seat of its own, left of the entry\'s circles',
+    /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-act-group:not\(\.pdfdesk-example-group-act\)\) > \.pdfdesk-act-group\.pdfdesk-example-group-act \{\n  right: calc\(var\(--co-pad-x\) \+ 56px\); \}/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-act-block\) > \.pdfdesk-act-group\.pdfdesk-example-group-act \{\n  right: calc\(var\(--co-pad-x\) \+ 82px\); \}/u.test(styleText))
+  ok('the first card\'s title reserves the run control\'s width',
+    /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-example-group-act\) > \.pdfdesk-co-title \{\n  padding-right: 86px; \}/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-example-group-act\):has\(> \.pdfdesk-act-block\) > \.pdfdesk-co-title \{\n  padding-right: 112px; \}/u.test(styleText))
+
   // ---- 去习题会话生成: the second way out of a linked exercise card (2026-12-14)
   // A linked card is the control that opens the produced product; the round that
   // writes a new exercise page for the same card needs one more press, so the
@@ -2574,6 +2705,48 @@ try {
     ok('a block id outside the accepted shape is dropped from the message',
       badBlockHarness.posted.length === 1 && !('block' in badBlockHarness.posted[0]),
       badBlockHarness.posted)
+
+    // 2026-12-14 (片 I): an example run's group action carries every block it
+    // prunes in one comma-separated field, so the pane can write the whole run in
+    // one notebook request. The bridge forwards it only in the route's own shape.
+    const groupCard = fakeElement({
+      tag: 'div',
+      attrs: { class: 'pdfdesk-co pdfdesk-co--example', 'data-pdfdesk-address': 'thm-ex-1.1' },
+      text: '例 1.1 甲\n怎么用甲。',
+    })
+    const groupActButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': 'hide-example-group',
+        'data-pdfdesk-address': 'thm-ex-1.1',
+        'data-pdfdesk-blocks': 'blk-1,blk-2,blk-3',
+      },
+      parent: groupCard,
+      text: '全部隐藏',
+    })
+    const groupHarness = bridgeHarness(bridgeScript)
+    groupHarness.click(groupActButton)
+    ok('an example-group press forwards the whole block list in one field',
+      groupHarness.posted.length === 1
+      && groupHarness.posted[0].action === 'hide-example-group'
+      && groupHarness.posted[0].blocks === 'blk-1,blk-2,blk-3', groupHarness.posted)
+    const badGroupButton = fakeElement({
+      tag: 'button',
+      attrs: {
+        class: 'pdfdesk-act',
+        'data-pdfdesk-action': 'restore-example-group',
+        'data-pdfdesk-address': 'thm-ex-1.1',
+        'data-pdfdesk-blocks': 'blk-1,../etc',
+      },
+      parent: groupCard,
+      text: '全部恢复',
+    })
+    const badGroupHarness = bridgeHarness(bridgeScript)
+    badGroupHarness.click(badGroupButton)
+    ok('a malformed block list is dropped from the message',
+      badGroupHarness.posted.length === 1 && !('blocks' in badGroupHarness.posted[0]),
+      badGroupHarness.posted)
 
     // 2026-12-14: the answer block's 重新生成 repeats one of the two generating
     // actions; the press carries which one, and only those two values travel.

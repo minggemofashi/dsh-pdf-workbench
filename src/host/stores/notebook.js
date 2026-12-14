@@ -44,7 +44,9 @@
  * card from `cards`, so a delete can be reviewed (and restored) later.
  * `hideBlock` / `restoreBlock` are the block-level tombstones: they append one
  * `prune` record with its `blockId` and leave `cards` untouched, so a hidden
- * block keeps its content, its id and its place in the card.
+ * block keeps its content, its id and its place in the card. `setBlocksHidden`
+ * (2026-12-14, 片 I) is the same tombstone for a whole group of blocks — one
+ * example's 条目, which may span several cards — recorded in one write.
  * Writes are atomic (temp file + rename); a missing, damaged or wrong-format
  * file reads as an empty notebook.
  *
@@ -148,6 +150,14 @@ const MAX_BLOCKS = 200
 
 /** Prune records kept per chapter. */
 const MAX_PRUNE = 5_000
+
+/**
+ * Blocks one group write may prune at once (2026-12-14, 片 I). An example is
+ * one group of 条目 and its blocks may sit on several cards; the group's own
+ * title line prunes them together, and the ceiling keeps one press from
+ * rewriting the whole chapter.
+ */
+const MAX_GROUP_BLOCKS = 50
 
 /**
  * Most answers one `check` block's quiz may carry (2026-12-14, 片 E). Mirrors
@@ -1383,6 +1393,80 @@ export function hideBlock(notebook, handle, blockId, now) {
  */
 export function restoreBlock(notebook, handle, blockId, now) {
   return pruneBlock(notebook, handle, blockId, 'restore', now)
+}
+
+/**
+ * Hide or restore a whole group of blocks in a single write (2026-12-14, 片 I).
+ *
+ * An example is one *group* of 条目 and the group's title line prunes all of
+ * them at once — and a group is not one card: its first item's card carries the
+ * title line, while the 推导 / 卡点 blocks of later items sit on their own cards.
+ * The list is therefore resolved against the whole chapter, not against one
+ * address, and every hit is recorded in one pass.
+ *
+ * Doing that block by block would move `updatedAt` once per block and could
+ * leave a half-hidden group behind; this mutator appends one block tombstone per
+ * hit — each naming the card that owns the block — and moves the update time
+ * once. `cards` is carried over untouched: hiding a block is a view decision
+ * about that block, never about its card, exactly like `hideBlock` /
+ * `restoreBlock`, whose `prune` records are the state this reads and writes (the
+ * last block-level record for a block is its state).
+ *
+ * A block already in the target state is skipped, so a group whose blocks are
+ * all there already answers with the very same notebook, and a group with a few
+ * of them hidden records only the rest. An id no card carries is skipped, never
+ * an error: the route decides whether "nothing matched" is a 404, because a
+ * store cannot tell a stale page from a typo.
+ *
+ * A caller that names no block at all, more than {@link MAX_GROUP_BLOCKS}
+ * distinct ids, or a `hidden` that is not a boolean gets the same notebook back,
+ * exactly like every other mutator here.
+ * @param {Notebook} notebook - the notebook.
+ * @param {unknown} blockIds - the blocks to prune (`blk-…`, at most
+ * {@link MAX_GROUP_BLOCKS}, duplicates ignored), on any card of the chapter.
+ * @param {unknown} hidden - true to hide the group, false to show it again.
+ * @param {number} [now] - action time.
+ * @returns {Notebook} the new notebook (the same one when nothing changes, when
+ * no block matches, or when every matched block already is in that state).
+ */
+export function setBlocksHidden(notebook, blockIds, hidden, now) {
+  if (!isRecord(notebook) || typeof hidden !== 'boolean') return notebook
+  if (!Array.isArray(blockIds)) return notebook
+  /** @type {Set<string>} */
+  const wanted = new Set()
+  for (const raw of blockIds) {
+    const id = blockIdOf(raw)
+    if (id === '') continue
+    wanted.add(id)
+  }
+  // Nothing to write, or one press asking for more than a group may carry.
+  if (wanted.size === 0 || wanted.size > MAX_GROUP_BLOCKS) return notebook
+  const at = nowOf(now)
+  const prune = pruneOf(notebook)
+  /** @type {Prune[]} */
+  const entries = []
+  let matched = 0
+  for (const card of cardsOf(notebook)) {
+    if (!isRecord(card)) continue
+    for (const block of Array.isArray(card.blocks) ? card.blocks : []) {
+      if (!isRecord(block)) continue
+      const id = blockIdOf(block.id)
+      if (id === '' || !wanted.has(id)) continue
+      matched += 1
+      const isHidden = lastBlockAction(prune, card.id, id) === 'hide'
+      if (hidden === isHidden) continue
+      entries.push({ cardId: card.id, blockId: id, at, action: hidden ? 'hide' : 'restore' })
+    }
+  }
+  // No card of this chapter carries one of these blocks, or every one that does
+  // is already in the state the caller asked for: the notebook did not change.
+  if (matched === 0 || entries.length === 0) return notebook
+  return {
+    ...notebook,
+    updatedAt: at,
+    cards: cardsOf(notebook),
+    prune: [...prune, ...entries],
+  }
 }
 
 /**

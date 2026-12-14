@@ -1659,7 +1659,10 @@ same('a fully pruned polished notebook has no TOC',
     !realMarkdown.includes('解唯一，但迭代在'), realMarkdown)
   same('an example still contributes one descriptor with its address anchor',
     realExample.callouts.filter(item => item.address === 'thm-ex-5.2'),
-    [{ address: 'thm-ex-5.2', anchorId: true, block: oldBlock.id, hidden: false, link: '' }])
+    [{
+      address: 'thm-ex-5.2', anchorId: true, block: oldBlock.id, hidden: false, link: '',
+      exampleGroup: { blocks: [oldBlock.id], hidden: false }, exampleGroupPos: 'only',
+    }])
   same('an example keeps its index entry', realExample.toc.filter(entry => entry.anchor === 'addr-thm-ex-5.2'),
     [{ level: 2, label: '例 5.2 迭代序列不收敛', anchor: 'addr-thm-ex-5.2' }])
 
@@ -1768,6 +1771,141 @@ same('a fully pruned polished notebook has no TOC',
   same('a 定理 条目 keeps its old shape, field rows included', theoremCard,
     '> [!定理] 定理 2.1 基本定理 · 第 5 页\n> 若 A 则 B。\n>\n> **条件**：条件一\n>\n> **结论**：结论一'
       + '\n>\n> **触发**：触发一\n>\n> **最小对象**：最小对象一')
+}
+
+/* --------------------------------------- the example run (2026-12-14, 片 I) -- */
+{
+  // Consecutive example 条目 of one section are one visual card, and the first
+  // card's title row carries the run's 全部隐藏 / 全部恢复. The projection marks
+  // them; the renderer draws the frame and the button. Only the entry's own row
+  // descriptor carries the fields — an answer under it is a card of its own.
+  /** One example theorem record. */
+  function exampleTheorem(id, number, page, title = '') {
+    return { id, kind: 'ex', number, title, page, pageEnd: page, statement: '', proofId: '' }
+  }
+  /** One section with the given theorems, all of them examples unless noted. */
+  function exampleSource(theorems) {
+    return {
+      format: 1,
+      version: 1,
+      book: '数学分析',
+      code: 'c09',
+      sections: [{ id: 's-1', number: '1', title: '一节', page: 1, order: 0 }],
+      theorems,
+      proofs: [],
+      figures: [],
+      tables: [],
+    }
+  }
+  const exampleA = block('guide-card', { fields: { name: '甲', example: '怎么用甲。' } })
+  const exampleB = block('guide-card', { fields: { name: '乙', example: '怎么用乙。' } })
+  const exampleC = block('guide-card', { fields: { name: '丙', example: '怎么用丙。' } })
+  /** The three consecutive examples of one section. */
+  const threeRun = projectNoteDocument({
+    format: 1,
+    cards: [
+      card('thm-ex-1.1', 'example', [exampleA]),
+      card('thm-ex-1.2', 'example', [exampleB]),
+      card('thm-ex-1.3', 'example', [exampleC]),
+    ],
+  }, exampleSource([
+    exampleTheorem('thm-ex-1.1', '1.1', 1, '甲'),
+    exampleTheorem('thm-ex-1.2', '1.2', 1, '乙'),
+    exampleTheorem('thm-ex-1.3', '1.3', 1, '丙'),
+  ]), 'full')
+  /** The row descriptors of one projection, by address. */
+  function rowOf(projection, address) {
+    return projection.callouts.find(item => item.address === address && item.anchorId === true)
+  }
+  const runRows = ['thm-ex-1.1', 'thm-ex-1.2', 'thm-ex-1.3'].map(address => rowOf(threeRun, address))
+  same('three consecutive examples are one group of all their blocks',
+    runRows.map(row => row.exampleGroup.blocks),
+    [[exampleA.id, exampleB.id, exampleC.id], [exampleA.id, exampleB.id, exampleC.id],
+      [exampleA.id, exampleB.id, exampleC.id]])
+  ok('every row of the run shares the very same blocks array and hidden state',
+    runRows[0].exampleGroup.blocks === runRows[1].exampleGroup.blocks
+    && runRows[0].exampleGroup.blocks === runRows[2].exampleGroup.blocks
+    && runRows[0].exampleGroup.hidden === false,
+    runRows.map(row => row.exampleGroup))
+  same('the run positions are first, mid and last',
+    runRows.map(row => row.exampleGroupPos), ['first', 'mid', 'last'])
+  const theoremRow = documentFull.callouts.find(item => item.address === 'thm-thm-2.1' && item.anchorId === true)
+  ok('a non-example 条目 carries neither group field',
+    !('exampleGroup' in theoremRow) && !('exampleGroupPos' in theoremRow), theoremRow)
+
+  // A non-example 条目 between two examples breaks the run: the first two stay
+  // one pair, the third is a run of its own.
+  const brokenRun = projectNoteDocument({
+    format: 1,
+    cards: [
+      card('thm-ex-1.1', 'example', [exampleA]),
+      card('thm-ex-1.2', 'example', [exampleB]),
+      card('thm-thm-1.3', 'theorem', [block('guide-card', { fields: { condition: '条件' } })]),
+      card('thm-ex-1.4', 'example', [exampleC]),
+    ],
+  }, exampleSource([
+    exampleTheorem('thm-ex-1.1', '1.1', 1, '甲'),
+    exampleTheorem('thm-ex-1.2', '1.2', 1, '乙'),
+    {
+      id: 'thm-thm-1.3', kind: 'thm', number: '1.3', title: '定理', page: 2, pageEnd: 2,
+      statement: '若 A 则 B。', proofId: '',
+    },
+    exampleTheorem('thm-ex-1.4', '1.4', 3, '丙'),
+  ]), 'full')
+  const pairRows = ['thm-ex-1.1', 'thm-ex-1.2'].map(address => rowOf(brokenRun, address))
+  same('a theorem between examples breaks the run into two groups',
+    pairRows.map(row => row.exampleGroupPos).concat(rowOf(brokenRun, 'thm-ex-1.4').exampleGroupPos),
+    ['first', 'last', 'only'])
+  same('the pair names only the blocks of its own two examples',
+    pairRows[0].exampleGroup.blocks, [exampleA.id, exampleB.id])
+  ok('the theorem between them carries no group fields',
+    !('exampleGroup' in rowOf(brokenRun, 'thm-thm-1.3'))
+    && !('exampleGroupPos' in rowOf(brokenRun, 'thm-thm-1.3')))
+
+  // A run of one is `only`: its card keeps the frame it always had and gets no
+  // group action, and its hidden state is the one block's state.
+  const singleRun = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-ex-1.1', 'example', [exampleA])],
+  }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'full')
+  same('a single example is a run of one, not shown yet',
+    rowOf(singleRun, 'thm-ex-1.1').exampleGroup,
+    { blocks: [exampleA.id], hidden: false })
+  const hiddenSingle = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-ex-1.1', 'example', [exampleA])],
+    prune: [{ cardId: 'card-thm-ex-1.1', blockId: exampleA.id, at: 1_768_000_000_900, action: 'hide' }],
+  }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'full')
+  same('a fully hidden single example still says its group is hidden',
+    rowOf(hiddenSingle, 'thm-ex-1.1').exampleGroup, { blocks: [exampleA.id], hidden: true })
+  // The known limit of a hidden block in the 精品 view: it renders no callout, so
+  // it contributes no block id and the row names no group. Such a card is
+  // restored from the 全程 view, where the block still renders and the group
+  // carries `hidden: true`.
+  const hiddenPolished = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-ex-1.1', 'example', [exampleA])],
+    prune: [{ cardId: 'card-thm-ex-1.1', blockId: exampleA.id, at: 1_768_000_000_901, action: 'hide' }],
+  }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'polished')
+  const hiddenPolishedRow = hiddenPolished.callouts.find(item => item.address === 'thm-ex-1.1')
+  ok('a 精品 row whose only block is hidden names no group block',
+    hiddenPolishedRow.block === '' && hiddenPolishedRow.exampleGroup === undefined,
+    hiddenPolishedRow)
+
+  // The run's blocks are the blocks it actually renders: the answer under an
+  // example joins the group (it is the example's own content), a retired block
+  // does not (it renders nothing).
+  const runWalk = block('walk', { text: '按例子走一遍。' })
+  const withAnswer = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-ex-1.1', 'example', [exampleA, runWalk, block('guide-derivation', { text: '旧推导' })])],
+  }, exampleSource([exampleTheorem('thm-ex-1.1', '1.1', 1, '甲')]), 'full')
+  same('an example\'s own answer block joins the group, a retired block does not',
+    rowOf(withAnswer, 'thm-ex-1.1').exampleGroup.blocks, [exampleA.id, runWalk.id])
+  ok('the answer callout itself keeps its own old descriptor',
+    withAnswer.callouts.filter(item => item.block === runWalk.id)
+      .every(item => !('exampleGroup' in item) && !('exampleGroupPos' in item)),
+    withAnswer.callouts.filter(item => item.block === runWalk.id))
 }
 
 /* ---------------------------------------- the two answer blocks (2026-12-14) -- */

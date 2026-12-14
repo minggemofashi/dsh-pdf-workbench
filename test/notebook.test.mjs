@@ -28,6 +28,8 @@ import {
   deleteCard,
   dueCards,
   emptyNotebook,
+  hiddenBlockIds,
+  hideBlock,
   hideCard,
   nextReviewDays,
   normalizeNotebook,
@@ -36,7 +38,9 @@ import {
   projectNotebook,
   readNotebook,
   replaceBlock,
+  restoreBlock,
   restoreCard,
+  setBlocksHidden,
   setQuizAnswer,
   upsertCard,
   writeNotebook,
@@ -577,6 +581,95 @@ hideCard(base, 'thm-thm-2.1', NOW)
 deleteCard(base, 'thm-thm-2.1', NOW)
 addBlock(base, 'thm-thm-2.1', { type: 'qa', text: '不改原对象' }, NOW)
 same('the prune/add helpers do not mutate their input', JSON.stringify(base), beforePrune)
+
+/* ------------------------------------ 片 I: one example group, one write -- */
+// An example's 条目 form one group and the group's title line prunes them all
+// (2026-12-14). The group is chapter-wide — its first item's card holds the title
+// line, the later items' blocks sit on their own cards — so the mutator resolves
+// the list against every card and records one tombstone per hit, on the card that
+// owns the block, in one write.
+let groupBase = upsertCard(emptyNotebook(BOOK, CODE), {
+  address: 'thm-ex-2.1',
+  kind: 'example',
+  title: '例 2.1',
+  blocks: [
+    { id: 'blk-1', type: 'guide-card', text: '一句话' },
+    { id: 'blk-2', type: 'guide-gap', text: '卡点' },
+  ],
+}, NOW)
+groupBase = upsertCard(groupBase, {
+  address: 'thm-ex-2.2',
+  kind: 'example',
+  blocks: [
+    { id: 'blk-3', type: 'qa', text: '第二条例子的答疑' },
+    { id: 'blk-4', type: 'qa', text: '不在这一组里' },
+  ],
+}, NOW)
+const groupBefore = JSON.stringify(groupBase)
+
+const groupHidden = setBlocksHidden(groupBase, ['blk-1', 'blk-3'], true, NOW + 20_000)
+same('setBlocksHidden hides a group that spans two cards',
+  [[...hiddenBlockIds(groupHidden, 'thm-ex-2.1')], [...hiddenBlockIds(groupHidden, 'thm-ex-2.2')]],
+  [['blk-1'], ['blk-3']])
+same('setBlocksHidden records one prune per block, on the card that owns it',
+  groupHidden.prune.map(entry => [entry.cardId, entry.blockId, entry.action]),
+  [['card-thm-ex-2.1', 'blk-1', 'hide'], ['card-thm-ex-2.2', 'blk-3', 'hide']])
+same('setBlocksHidden moves the update time once', groupHidden.updatedAt, NOW + 20_000)
+same('setBlocksHidden stamps every record with that one time',
+  groupHidden.prune.map(entry => entry.at), [NOW + 20_000, NOW + 20_000])
+same('setBlocksHidden keeps every block and every card itself',
+  [groupHidden.cards[0].hidden, groupHidden.cards[0].deletedAt,
+    groupHidden.cards[0].blocks.map(block => block.id), groupHidden.cards[1].blocks.map(block => block.id)],
+  [false, null, ['blk-1', 'blk-2'], ['blk-3', 'blk-4']])
+same('setBlocksHidden leaves a block the group did not name alone',
+  [hiddenBlockIds(groupHidden, 'thm-ex-2.1').has('blk-2'), hiddenBlockIds(groupHidden, 'thm-ex-2.2').has('blk-4')],
+  [false, false])
+ok('setBlocksHidden does not mutate its input', JSON.stringify(groupBase) === groupBefore)
+
+const partlyHidden = hideBlock(groupBase, 'thm-ex-2.1', 'blk-1', NOW + 1)
+const completedGroup = setBlocksHidden(partlyHidden, ['blk-1', 'blk-3'], true, NOW + 3)
+same('setBlocksHidden writes only the blocks that are not hidden yet',
+  [completedGroup.prune.map(entry => [entry.blockId, entry.action]), completedGroup.prune.length],
+  [[['blk-1', 'hide'], ['blk-3', 'hide']], 2])
+same('the resumed group is fully hidden on both cards',
+  [[...hiddenBlockIds(completedGroup, 'thm-ex-2.1')], [...hiddenBlockIds(completedGroup, 'thm-ex-2.2')]],
+  [['blk-1'], ['blk-3']])
+
+const oneCardOnly = setBlocksHidden(groupBase, ['blk-3'], true, NOW + 10_000)
+same('a list that only one card carries still writes that card',
+  oneCardOnly.prune.map(entry => [entry.cardId, entry.blockId]),
+  [['card-thm-ex-2.2', 'blk-3']])
+
+const groupRestored = setBlocksHidden(groupHidden, ['blk-1', 'blk-3'], false, NOW + 30_000)
+same('setBlocksHidden restores the whole group on both cards',
+  [[...hiddenBlockIds(groupRestored, 'thm-ex-2.1')], [...hiddenBlockIds(groupRestored, 'thm-ex-2.2')]], [[], []])
+same('setBlocksHidden records the way back per block',
+  groupRestored.prune.slice(-2).map(entry => [entry.cardId, entry.blockId, entry.action]),
+  [['card-thm-ex-2.1', 'blk-1', 'restore'], ['card-thm-ex-2.2', 'blk-3', 'restore']])
+same('a restored group moves the update time again', groupRestored.updatedAt, NOW + 30_000)
+
+same('a fully hidden group is the very same notebook',
+  setBlocksHidden(groupHidden, ['blk-1', 'blk-3'], true, NOW + 40_000) === groupHidden, true)
+same('a fully visible group is the very same notebook',
+  setBlocksHidden(groupRestored, ['blk-3', 'blk-1'], false, NOW + 40_000) === groupRestored, true)
+same('a duplicated id is one record',
+  setBlocksHidden(groupBase, ['blk-1', 'blk-1'], true, NOW + 41_000).prune.length, 1)
+same('an empty list is untouched',
+  setBlocksHidden(groupBase, [], true, NOW) === groupBase, true)
+same('a list no card carries is untouched',
+  setBlocksHidden(groupBase, ['blk-99'], true, NOW) === groupBase, true)
+same('a list of ids from another chapter is untouched',
+  setBlocksHidden(groupBase, ['blk-97', 'block-98'], true, NOW) === groupBase, true)
+same('a malformed id is skipped, the rest of the group still writes',
+  setBlocksHidden(groupBase, ['blk-1', 'block-2', ''], true, NOW + 42_000).prune.map(entry => entry.blockId),
+  ['blk-1'])
+same('a non-array list is untouched',
+  setBlocksHidden(groupBase, 'blk-1', true, NOW) === groupBase, true)
+same('a non-boolean flag is untouched',
+  setBlocksHidden(groupBase, ['blk-1'], 'hide', NOW) === groupBase, true)
+same('a group over the 50-block ceiling is untouched',
+  setBlocksHidden(groupBase,
+    Array.from({ length: 51 }, (_, index) => `blk-${index + 1}`), true, NOW) === groupBase, true)
 
 /* ------------------------------------------------------------- clearGuide -- */
 let guided = emptyNotebook(BOOK, CODE)

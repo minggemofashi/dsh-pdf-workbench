@@ -145,6 +145,14 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * chapter's notes job scoped to one section (`s-4.1`) and lights the notes
      * page so the stage shows the run.
      *
+     * 2026-12-14 (片 I): `hide-example-group` / `restore-example-group` are the
+     * group title line of an example's card. One press prunes every 条目 of that
+     * example, so the message names the whole list in `blocks` (comma-separated
+     * `blk-…`, at most {@link BRIDGE_ACT_BLOCKS_MAX}) instead of one `block`, and
+     * the pane writes it in one notebook request. Both are pane actions for the
+     * same reason as the single block verbs: they are a view decision about the
+     * card's blocks, never a question for the model.
+     *
      * 2026-12-14 (片 B): `walk` (按例子的证明) and `check` (检验理解) are the
      * two answer buttons on a note card; `answer-again` is the same press on an
      * answer block that already holds one (it names the family in `answer` and
@@ -162,7 +170,8 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * chat.
      */
     const BRIDGE_ACT_PANE_ACTIONS = Object.freeze([
-      'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+      'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
+      'open-note', 'open-exercise', 'generate-section',
       'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
     ])
 
@@ -199,6 +208,18 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * explains a chapter whose OCR is not usable, so it has no address at all.
      */
     const BRIDGE_ACT_PAGES_PATTERN = /^[0-9]{1,4}(,[0-9]{1,4}){0,19}$/
+
+    /**
+     * The block list one group act may name (2026-12-14, 片 I): comma-separated
+     * `blk-…` ids, at most {@link BRIDGE_ACT_BLOCKS_MAX} of them. It is the
+     * example card's group title line that carries it, and the Host notebook
+     * route's `hide-blocks` / `restore-blocks` verbs refuse a longer list, so the
+     * parent repeats the rule instead of posting one the Host would refuse.
+     */
+    const BRIDGE_ACT_BLOCKS_PATTERN = /^blk-[A-Za-z0-9-]{1,40}(,blk-[A-Za-z0-9-]{1,40}){0,49}$/
+
+    /** The most block ids one group act may carry; mirrors the Host's ceiling. */
+    const BRIDGE_ACT_BLOCKS_MAX = 50
 
     /** The most 题干 text one act may carry; a longer one is cut, never refused. */
     const BRIDGE_ACT_TEXT_MAX = 4000
@@ -367,6 +388,17 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
     }
 
     /**
+     * One act's block-id list, or '' when the field is absent or malformed
+     * (2026-12-14, 片 I). The list travels as the page wrote it — a comma string
+     * — and the pane splits it when it posts the group write.
+     * @param {*} value - the message's `blocks`.
+     * @returns {string} the list to carry, or ''.
+     */
+    function bridgeActBlocks(value) {
+      return typeof value === 'string' && BRIDGE_ACT_BLOCKS_PATTERN.test(value) ? value : ''
+    }
+
+    /**
      * One act's answer family, or '' when the field is absent or malformed.
      * @param {*} value - the message's `answer`.
      * @returns {string} `walk` or `check`, or ''.
@@ -394,8 +426,8 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * {@link BRIDGE_ACT_TEXT_MAX} characters (a longer text is cut, because the
      * page already sent it). A chat act needs that text — it is the 题干 the
      * model answers; a pane act may carry none, because it only names a block or
-     * a page. `block`, `link` and `answer` are optional: a malformed one is
-     * dropped and the rest of the act is kept.
+     * a page. `block`, `blocks`, `link` and `answer` are optional: a malformed
+     * one is dropped and the rest of the act is kept.
      *
      * The source is checked against `win` when the caller holds the frame. When
      * `win` is omitted the registered-frame registry answers instead, which is
@@ -403,7 +435,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * nothing, like `readOpenAddress`.
      * @param {{ source?: *, data?: * } | null} event - the DOM event.
      * @param {*} [win] - the frame's `contentWindow`; omit to accept any registered frame.
-     * @returns {{ action: string, address: string, text: string, block: string, link: string, pages: string, answer: string } | null} the act, or null.
+     * @returns {{ action: string, address: string, text: string, block: string, blocks: string, link: string, pages: string, answer: string } | null} the act, or null.
      */
     function readActMessage(event, win) {
       if (event === null || typeof event !== 'object') return null
@@ -431,6 +463,7 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
         address: isBridgeAddress(data.address) ? data.address : '',
         text,
         block: bridgeActBlock(data.block),
+        blocks: bridgeActBlocks(data.blocks),
         link: bridgeActLink(data.link),
         pages,
         answer: bridgeActAnswer(data.answer),

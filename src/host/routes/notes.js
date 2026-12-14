@@ -17,7 +17,7 @@ import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolve
 import { listArtifacts, resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
-import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
+import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
 import { allows, PREFIX } from '../contracts.js'
 import { renderMarkdownHtml } from '../html-render.js'
@@ -43,7 +43,7 @@ const INTENT_BODY_MAX_BYTES = 64 * 1024
  * are chapter-level (N7c): the first clears every 导读 block and archives the
  * chapter's 导读 branch, the second groups and de-duplicates each card's blocks.
  */
-const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz'])
+const NOTEBOOK_ACTIONS = new Set(['add-block', 'upsert', 'hide', 'restore', 'review', 'reset-guide', 'organize', 'answer-quiz', 'hide-blocks', 'restore-blocks'])
 
 /**
  * A `blockId` a `hide` / `restore` body may name: `blk-` plus at most 40 safe
@@ -58,6 +58,14 @@ const BLOCK_TARGET = /^blk-[A-Za-z0-9-]{1,40}$/u
  * the sheet on the block.
  */
 const QUIZ_ANSWERS_MAX = 20
+
+/**
+ * The blocks one whole-group pruned body may name (2026-12-14, 片 I): an
+ * example prunes its 条目 as one group, and the page sends that group's block ids
+ * in one request. The list is chapter-wide (a group spans several cards), and the
+ * ceiling mirrors the store's own.
+ */
+const BLOCKS_BODY_MAX = 50
 
 /**
  * The note documents (live preview and the saved `note-html` view) are
@@ -332,7 +340,7 @@ export function createNoteRoutes(context) {
         const record = bodyRecord(body)
         const action = String(record.action ?? '')
         if (!NOTEBOOK_ACTIONS.has(action)) {
-          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide、organize 或 answer-quiz')
+          fail(response, 400, 'invalid-action', '这个接口接受 add-block、upsert、hide、restore、review、reset-guide、organize、answer-quiz、hide-blocks 或 restore-blocks')
           return
         }
         const book = typeof record.book === 'string' ? record.book : ''
@@ -447,6 +455,50 @@ export function createNoteRoutes(context) {
                 match.book.id,
                 match.chapter.code,
                 setQuizAnswer(notebook, address, blockId, answers, at),
+              ),
+            })
+            return
+          }
+          // 2026-12-14 (片 I): one example's blocks are hidden/restored as a
+          // group. The page's group title line carries the whole list
+          // (`data-pdfdesk-blocks`) instead of one id per request, because the
+          // notebook must not be rewritten once per block and a half-hidden
+          // group is exactly the state the page cannot render. The list is
+          // chapter-wide, not card-wide: an example's 条目 sit on different cards
+          // (its first item's card holds the title line, the 推导 / 卡点 of later
+          // items on their own), so there is no address to look a card up by and
+          // `address` is accepted and ignored. Only the list's shape is this
+          // route's own; which blocks exist and what state they are in belongs to
+          // the store. A list no card carries is a 404 — the same "there is
+          // nothing here to write" the block-level verbs answer, and the store
+          // would otherwise answer 200 while changing nothing.
+          if (action === 'hide-blocks' || action === 'restore-blocks') {
+            const blockIds = Array.isArray(record.blockIds) ? record.blockIds : null
+            const listOk = blockIds !== null
+              && blockIds.length > 0
+              && blockIds.length <= BLOCKS_BODY_MAX
+              && blockIds.every(item => typeof item === 'string' && BLOCK_TARGET.test(item))
+            if (!listOk) {
+              fail(response, 400, 'bad-blocks', `blockIds 必须是 1–${BLOCKS_BODY_MAX} 个 blk- 开头的块编号`)
+              return
+            }
+            const known = new Set()
+            for (const item of Array.isArray(notebook.cards) ? notebook.cards : []) {
+              for (const block of Array.isArray(item.blocks) ? item.blocks : []) {
+                if (block !== null && typeof block === 'object' && typeof block.id === 'string') known.add(block.id)
+              }
+            }
+            if (!blockIds.some(item => known.has(item))) {
+              fail(response, 404, 'no-block', '笔记里没有这些块')
+              return
+            }
+            sendJson(response, 200, {
+              ok: true,
+              notebook: await writeNotebook(
+                library,
+                match.book.id,
+                match.chapter.code,
+                setBlocksHidden(notebook, blockIds, action === 'hide-blocks', at),
               ),
             })
             return

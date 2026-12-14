@@ -701,6 +701,104 @@ try {
     same('a hide without a blockId still keeps every block',
       plainHide.json?.notebook?.cards?.[0]?.blocks?.length, 2)
 
+    // ------------------------------------- 片 I: the whole example group (12-14) --
+    // An example's 条目 form one group and the group's title line prunes them all.
+    // The group is chapter-wide — its first item's card holds the title line, the
+    // later items' blocks sit on their own cards — so the body names the list and
+    // no address: the Host records one block tombstone per hit, on the card that
+    // owns the block, in one write, and answers the unchanged `{ ok, notebook }`.
+    await seedNotebook([
+      {
+        id: 'card-thm-ex-2.1',
+        address: 'thm-ex-2.1',
+        kind: 'example',
+        blocks: [
+          { id: 'blk-1', type: 'guide-card', text: '一句话' },
+          { id: 'blk-2', type: 'guide-gap', text: '卡点' },
+        ],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+      {
+        id: 'card-thm-ex-2.2',
+        address: 'thm-ex-2.2',
+        kind: 'example',
+        blocks: [
+          { id: 'blk-3', type: 'qa', text: '第二条例子的答疑' },
+          { id: 'blk-4', type: 'qa', text: '不在这一组里' },
+        ],
+        hidden: false,
+        deletedAt: null,
+        review: blankReview,
+      },
+    ])
+    const hiddenGroup = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide-blocks', book: 'book1', code: 'c01', blockIds: ['blk-1', 'blk-3'],
+    })
+    ok('POST hide-blocks answers 200 with the unchanged { ok, notebook } shape',
+      hiddenGroup.status === 200 && hiddenGroup.json?.ok === true
+      && JSON.stringify(Object.keys(hiddenGroup.json ?? {})) === '["ok","notebook"]', hiddenGroup.json)
+    same('POST hide-blocks records one tombstone per block, on the card that owns it',
+      hiddenGroup.json?.notebook?.prune?.map(entry => [entry.cardId, entry.blockId, entry.action]),
+      [['card-thm-ex-2.1', 'blk-1', 'hide'], ['card-thm-ex-2.2', 'blk-3', 'hide']])
+    same('POST hide-blocks leaves both cards and their blocks alone',
+      hiddenGroup.json?.notebook?.cards?.map(card => [card.hidden, card.blocks.map(block => block.id)]),
+      [[false, ['blk-1', 'blk-2']], [false, ['blk-3', 'blk-4']]])
+    same('POST hide-blocks writes both tombstones to disk',
+      JSON.parse(await readFile(notebookFile, 'utf8')).prune.map(entry => entry.blockId), ['blk-1', 'blk-3'])
+
+    const restoredGroup = await call('POST', '/pdfdesk/notebook', {
+      action: 'restore-blocks', book: 'book1', code: 'c01', blockIds: ['blk-3', 'blk-1'],
+    })
+    same('POST restore-blocks records the way back for the whole group',
+      [restoredGroup.status, restoredGroup.json?.notebook?.prune?.map(entry => entry.action)],
+      [200, ['hide', 'hide', 'restore', 'restore']])
+    same('the group round trip reaches the file',
+      JSON.parse(await readFile(notebookFile, 'utf8')).prune.map(entry => [entry.blockId, entry.action]),
+      [['blk-1', 'hide'], ['blk-3', 'hide'], ['blk-1', 'restore'], ['blk-3', 'restore']])
+
+    // A partial list still writes: only "nothing matched" is an error.
+    const partialGroup = await call('POST', '/pdfdesk/notebook', {
+      action: 'hide-blocks', book: 'book1', code: 'c01', blockIds: ['blk-4', 'blk-9'],
+    })
+    same('a list with one known block still writes that one',
+      [partialGroup.status, partialGroup.json?.notebook?.prune?.length,
+        partialGroup.json?.notebook?.prune?.at(-1)?.cardId,
+        partialGroup.json?.notebook?.prune?.at(-1)?.blockId,
+        partialGroup.json?.notebook?.prune?.at(-1)?.action],
+      [200, 5, 'card-thm-ex-2.2', 'blk-4', 'hide'])
+
+    const beforeBadBlocks = await readFile(notebookFile, 'utf8')
+    const badBlockLists = [
+      ['a non-array list', 'blk-1'],
+      ['an empty list', []],
+      ['an over-long list', Array.from({ length: 51 }, (_, index) => `blk-${index + 1}`)],
+      ['a malformed id', ['blk bad!']],
+      ['a non-string item', ['blk-1', 7]],
+      ['a missing list', undefined],
+    ]
+    for (const [name, blockIds] of badBlockLists) {
+      const refused = await call('POST', '/pdfdesk/notebook', {
+        action: 'hide-blocks', book: 'book1', code: 'c01', blockIds,
+      })
+      ok(`hide-blocks refuses ${name} (400 bad-blocks)`,
+        refused.status === 400 && refused.json?.ok === false
+        && refused.json?.error?.code === 'bad-blocks', refused.json)
+    }
+    ok('a refused block list writes nothing', (await readFile(notebookFile, 'utf8')) === beforeBadBlocks)
+
+    // A list no card of this chapter carries is a 404 — there is nothing to
+    // write, and the store would otherwise answer 200 while changing nothing.
+    const groupOfUnknownBlocks = await call('POST', '/pdfdesk/notebook', {
+      action: 'restore-blocks', book: 'book1', code: 'c01', blockIds: ['blk-9', 'blk-8'],
+    })
+    ok('hide/restore-blocks naming no block the notebook carries is a 404 no-block',
+      groupOfUnknownBlocks.status === 404 && groupOfUnknownBlocks.json?.error?.code === 'no-block',
+      groupOfUnknownBlocks.json)
+    ok('a refused group write writes nothing', (await readFile(notebookFile, 'utf8')) === beforeBadBlocks)
+
+
     // ---------------------------------------- N7e scope/section passthrough --
     // `/pdfdesk/note-task` only forwards `scope`/`section`; `startNoteTask` owns
     // their validation. An unknown scope coming back as 400 invalid-scope is

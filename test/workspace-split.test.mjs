@@ -847,6 +847,34 @@ ok('hide/restore write the notebook through its one route, naming the block',
 ok('a successful write re-reads the note page through the existing entries',
   /forgetNoteHtml\(bookId, code\)/u.test(paneActBody)
   && /setNotePageRevision\(value => value \+ 1\)/u.test(paneActBody), paneActBody.slice(0, 800))
+// 片 I (2026-12-14): an example's card renders its 条目 as one group, and the
+// group's title line prunes all of them at once. The act carries the whole list
+// and the pane posts it in ONE notebook request (`hide-blocks` /
+// `restore-blocks`), never once per block — the single write is what stops a
+// half-hidden group. Both outcomes re-read the page, so a refused write also puts
+// the pressed title line back.
+const groupActAt = paneActBody.indexOf("if (action === 'hide-example-group' || action === 'restore-example-group')")
+const groupActEnd = groupActAt < 0 ? -1 : paneActBody.indexOf("if (action === 'open-note'", groupActAt)
+const groupActBody = groupActAt < 0 || groupActEnd < groupActAt ? '' : paneActBody.slice(groupActAt, groupActEnd)
+ok('the example group branch sits between the block verbs and the open verbs',
+  paneActBody.indexOf("action === 'hide-block'") < groupActAt
+  && groupActAt >= 0 && groupActEnd > groupActAt, { groupActAt, groupActEnd })
+ok('an example group is pruned in one notebook write naming the whole list',
+  groupActBody.includes("action: action === 'hide-example-group' ? 'hide-blocks' : 'restore-blocks'")
+  && /payload\.blocks\.split\(','\)\.filter\(block => block !== ''\)/u.test(groupActBody)
+  && /request\('POST', 'notebook', \{[\s\S]{0,200}blockIds,/u.test(groupActBody))
+ok('the group write names no address: a group spans several cards',
+  /book: bookId,\s*code,\s*blockIds,/u.test(groupActBody)
+  && !/address,/u.test(groupActBody) && !/warn\('no address'\)/u.test(groupActBody),
+  groupActBody.slice(0, 700))
+ok('the group branch warns instead of posting an act with no list',
+  groupActBody.includes("warn('no blocks')"), groupActBody.slice(0, 500))
+ok('a group write re-reads the note page whatever the outcome',
+  /const reread = \(\) => \{\s*forgetNoteHtml\(bookId, code\)\s*setNotePageRevision\(value => value \+ 1\)\s*\}/u.test(groupActBody)
+  && /\.then\(\(\) => \{\s*reread\(\)/u.test(groupActBody)
+  && /showNotice\(text\)[\s\S]{0,240}reread\(\)/u.test(groupActBody), groupActBody.slice(-700))
+ok('the group verbs never queue a chat act',
+  !/queueChatAct|revealChatNow|HTML_ACTION_EVENT/u.test(groupActBody))
 ok('a failed write is a line plus a log, never a dead click',
   /showNotice\(text\)/u.test(paneActBody) && /console\.warn\(`\[pdfdesk:act\]/u.test(paneActBody))
 ok('the note stage remounts on the revision in both surfaces',

@@ -177,6 +177,15 @@ const BRIDGE_ACTION_WALK = 'walk'
 const BRIDGE_ACTION_HIDE_BLOCK = 'hide-block'
 const BRIDGE_ACTION_RESTORE_BLOCK = 'restore-block'
 
+/**
+ * The page actions one example run's title line offers (2026-12-14, 片 I):
+ * prune every 条目 of the run at once, or bring them all back. The list of block
+ * ids rides along in `data-pdfdesk-blocks`, because one press covers a group
+ * that spans more than one card and the notebook is written once.
+ */
+const BRIDGE_ACTION_HIDE_EXAMPLE_GROUP = 'hide-example-group'
+const BRIDGE_ACTION_RESTORE_EXAMPLE_GROUP = 'restore-example-group'
+
 /** The page action a linked exercise card offers: open that exercise product. */
 const BRIDGE_ACTION_OPEN_EXERCISE = 'open-exercise'
 
@@ -218,6 +227,15 @@ const BRIDGE_ADDRESS_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$'
 const BRIDGE_BLOCK_PATTERN = '^blk-[A-Za-z0-9-]{1,40}$'
 
 /**
+ * The block list one group action may carry (2026-12-14, 片 I): comma-separated
+ * `blk-…` ids, at most fifty. It is an example run's title line that carries the
+ * list, and the notebook route's `hide-blocks` / `restore-blocks` verbs refuse a
+ * longer one, so the page repeats the rule instead of posting a list the Host
+ * would reject.
+ */
+const BRIDGE_BLOCKS_PATTERN = '^blk-[A-Za-z0-9-]{1,40}(,blk-[A-Za-z0-9-]{1,40}){0,49}$'
+
+/**
  * The only product stems a page may carry: one bare file name, no path
  * punctuation, at most 160 characters. The doubled backslash keeps a literal
  * backslash inside the emitted character class.
@@ -235,6 +253,12 @@ const BRIDGE_PAGES_PATTERN = '^[0-9]{1,4}(,[0-9]{1,4}){0,19}$'
 const BLOCK_ID = new RegExp(BRIDGE_BLOCK_PATTERN, 'u')
 const LINK_STEM = new RegExp(BRIDGE_LINK_PATTERN, 'u')
 const PAGE_LIST = new RegExp(BRIDGE_PAGES_PATTERN, 'u')
+
+/** The most blocks one example run's group action may carry (2026-12-14, 片 I). */
+const GROUP_BLOCKS_MAX = 50
+
+/** The positions one note example card may have inside its run (2026-12-14, 片 I). */
+const EXAMPLE_GROUP_POSITIONS = new Set(['first', 'mid', 'last', 'only'])
 
 /**
  * The fixed iframe bridge, shipped only in the note/artifact documents.
@@ -259,9 +283,12 @@ const PAGE_LIST = new RegExp(BRIDGE_PAGES_PATTERN, 'u')
  *     it is the 拆解 row's copy of the problem it belongs to, not a card's.
  *     Two optional fields ride along when the element that was clicked carries them:
  *     `block` (`data-pdfdesk-block`, the block a hide/restore is about) and
- *     `link` (`data-pdfdesk-link`, the exercise product a card opens). Its
- *     default action and further bubbling are cancelled here, so a button that
- *     sits in a clickable card never reaches the `#addr-…` jump.
+ *     `link` (`data-pdfdesk-link`, the exercise product a card opens). A third,
+ *     `blocks` (`data-pdfdesk-blocks`, the comma-separated list an example run's
+ *     全部隐藏 / 全部恢复 acts on), is forwarded as one field, so the pane can prune
+ *     the whole run in one notebook request. A pressed button's default action
+ *     and further bubbling are cancelled here, so a button that sits in a
+ *     clickable card never reaches the `#addr-…` jump.
  *   - A click that lands inside ANY `[data-pdfdesk-action]` element is left to
  *     the action listener alone: a linked exercise card carries the action
  *     itself, so its title is part of the link and must not also report an
@@ -302,6 +329,7 @@ const BRIDGE_SCRIPT = `(function () {
   var SELECT_GAP = ${BRIDGE_SELECTION_GAP};
   var ACTION = /^[a-z][a-z0-9-]{0,63}$/;
   var BLOCK = /${BRIDGE_BLOCK_PATTERN}/;
+  var BLOCKS = /${BRIDGE_BLOCKS_PATTERN}/;
   var LINK = /${BRIDGE_LINK_PATTERN}/;
   var PAGES = /${BRIDGE_PAGES_PATTERN}/;
   var CLICKABLE = 'h2[data-pdfdesk-address], summary.pdfdesk-co-title, .pdfdesk-co-title, a[href^="#addr-"]';
@@ -360,6 +388,10 @@ const BRIDGE_SCRIPT = `(function () {
     var message = { type: ACT_TYPE, action: action, address: address, text: text };
     var block = String(button.getAttribute('data-pdfdesk-block') || '');
     if (BLOCK.test(block)) message.block = block;
+    // 2026-12-14 (片 I): an example run's group action names every block it acts
+    // on, so the pane prunes the whole run in one write instead of one per block.
+    var blocks = String(button.getAttribute('data-pdfdesk-blocks') || '');
+    if (BLOCKS.test(blocks)) message.blocks = blocks;
     // 2026-12-14: the answer block's 重新生成 repeats one of the two generating
     // actions, so the press names which answer it is asking for. Only those two
     // values are a state the page can be in.
@@ -1700,6 +1732,51 @@ function countTopLevelCallouts(tokens) {
 }
 
 /**
+ * The example run one note card belongs to, as the page validates it
+ * (2026-12-14, 片 I).
+ *
+ * The projection's `exampleGroup` is trusted only as far as the notebook route
+ * would trust it: every id must be a `blk-…` the hide/restore buttons already
+ * accept, the list is de-duplicated, and the group action's one-request ceiling
+ * is {@link GROUP_BLOCKS_MAX}. Anything else — no list, no valid id, a list past
+ * the ceiling — is no group at all, so the card keeps its exact old markup and
+ * draws no control that could not work.
+ * @param {unknown} value - the descriptor's `exampleGroup`.
+ * @returns {{ blocks: string[], hidden: boolean } | null} the validated group.
+ */
+function exampleGroupOf(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = /** @type {{ blocks?: unknown, hidden?: unknown }} */ (value)
+  if (!Array.isArray(record.blocks)) return null
+  /** @type {string[]} */
+  const blocks = []
+  const seen = new Set()
+  for (const item of record.blocks) {
+    if (typeof item !== 'string' || !BLOCK_ID.test(item) || seen.has(item)) continue
+    seen.add(item)
+    blocks.push(item)
+    if (blocks.length > GROUP_BLOCKS_MAX) return null
+  }
+  if (blocks.length === 0) return null
+  return { blocks, hidden: record.hidden === true }
+}
+
+/**
+ * Where one example card sits in its run (2026-12-14, 片 I).
+ *
+ * An unknown value is left out rather than guessed: the card still joins the
+ * visual run (a group exists), but no position class can be wrong and only the
+ * `first` position draws the group control.
+ * @param {unknown} value - the descriptor's `exampleGroupPos`.
+ * @returns {'first' | 'mid' | 'last' | 'only' | ''} the position.
+ */
+function exampleGroupPosOf(value) {
+  return typeof value === 'string' && EXAMPLE_GROUP_POSITIONS.has(value)
+    ? /** @type {'first' | 'mid' | 'last' | 'only'} */ (value)
+    : ''
+}
+
+/**
  * The note-card deep-link attributes one callout may carry.
  *
  * `callouts` is a per-render list from `note-projection.js`, in callout order:
@@ -1725,13 +1802,25 @@ function countTopLevelCallouts(tokens) {
  * Every other callout gets null, and therefore no quiz markup at all.
  * @param {object} token - the blockquote open token.
  * @param {object} env - render environment.
- * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers and whether it is a 待写 skeleton row.
+ * @returns {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '' }} ` id="addr-…" data-pdfdesk-address="…"`, ` data-…`, or '' with the validated address, whether this element owns the `addr-…` id, its block and that block's state, the stem of a linked exercise card, the answer kind, the reader's saved quiz answers, whether it is a 待写 skeleton row and which example run it sits in (2026-12-14, 片 I).
  */
 function calloutAnchorAttributes(token, env) {
   const state = env.pdfdesk
   const list = state.calloutAnchors
-  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean }} */
-  const none = { attributes: '', address: '', anchorId: false, block: '', hidden: false, link: '', answer: '', quiz: null, skeleton: false }
+  /** @type {{ attributes: string, address: string, anchorId: boolean, block: string, hidden: boolean, link: string, answer: '' | 'walk' | 'check', quiz: { answers: number[], submitted: boolean } | null, skeleton: boolean, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: 'first' | 'mid' | 'last' | 'only' | '' }} */
+  const none = {
+    attributes: '',
+    address: '',
+    anchorId: false,
+    block: '',
+    hidden: false,
+    link: '',
+    answer: '',
+    quiz: null,
+    skeleton: false,
+    exampleGroup: null,
+    exampleGroupPos: '',
+  }
   // A callout spliced in from an exercise break-down is not part of the
   // projection's list: it must not consume the address of a later card.
   if (!Array.isArray(list) || token.level !== 0 || token.meta?.scaffold === true || state.calloutCursor >= list.length) {
@@ -1751,11 +1840,30 @@ function calloutAnchorAttributes(token, env) {
   const answer = entry.answer === 'walk' ? 'walk' : entry.answer === 'check' ? 'check' : ''
   const quiz = quizAnswersOf(entry.quiz)
   const skeleton = entry.skeleton === true
+  // 2026-12-14 (片 I): the example run a card belongs to. The group is what the
+  // page draws one frame for; the position only adds its class and decides which
+  // card carries the run's one control.
+  const exampleGroup = exampleGroupOf(entry.exampleGroup)
+  const exampleGroupPos = exampleGroup === null ? '' : exampleGroupPosOf(entry.exampleGroupPos)
   const data = ` data-pdfdesk-address="${escapeAttr(address)}"`
-  if (entry.anchorId !== true) return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton }
+  if (entry.anchorId !== true) {
+    return { attributes: data, address, anchorId: false, block, hidden, link, answer, quiz, skeleton, exampleGroup, exampleGroupPos }
+  }
   const anchor = `${ADDRESS_ANCHOR_PREFIX}${address}`
   state.addressAnchors.add(anchor)
-  return { attributes: ` id="${escapeAttr(anchor)}"${data}`, address, anchorId: true, block, hidden, link, answer, quiz, skeleton }
+  return {
+    attributes: ` id="${escapeAttr(anchor)}"${data}`,
+    address,
+    anchorId: true,
+    block,
+    hidden,
+    link,
+    answer,
+    quiz,
+    skeleton,
+    exampleGroup,
+    exampleGroupPos,
+  }
 }
 
 /**
@@ -1783,6 +1891,12 @@ function calloutAnchorAttributes(token, env) {
  * title: a control outside the summary is not visible until the reader opens the
  * answer. The bridge's click handler already answers the press without toggling
  * the fold. Every other callout keeps the old markup exactly.
+ *
+ * An example card that belongs to a run of consecutive examples (2026-12-14, 片 I)
+ * additionally carries the run's class — `pdfdesk-example-group` plus the
+ * position — and the run's first card draws the one 全部隐藏 / 全部恢复 circle right
+ * after its title row, before the entry's own controls. Every card outside a run
+ * keeps the exact markup it had.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -1795,14 +1909,20 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   if (callout === undefined) return renderer.renderToken(tokens, index, options)
   const header = calloutHeader(callout, options, env, renderer)
   const anchor = calloutAnchorAttributes(tokens[index], env)
+  const groupClass = anchor.exampleGroup === null
+    ? ''
+    : ` pdfdesk-example-group${anchor.exampleGroupPos === '' ? '' : ` pdfdesk-example-group--${anchor.exampleGroupPos}`}`
   const classes = `pdfdesk-co pdfdesk-co--${callout.style.slug}${callout.details ? ' pdfdesk-co--details' : ''}`
     + `${anchor.hidden ? ' pdfdesk-hidden' : ''}${anchor.skeleton ? ' pdfdesk-co--skeleton' : ''}`
+    + groupClass
   const actions = env.pdfdesk.actions === true
   const button = actions ? noteActionButton(callout, anchor) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
   const againButton = actions ? answerAgainButton(anchor) : ''
   const askButton = actions ? exerciseAskButton(callout, anchor) : ''
   const askGroup = askButton === '' ? '' : `<span class="pdfdesk-act-group">${askButton}</span>`
+  const groupButton = actions ? exampleGroupButton(anchor) : ''
+  const groupAct = groupButton === '' ? '' : `<span class="pdfdesk-act-group pdfdesk-example-group-act">${groupButton}</span>`
   const attributes = `${anchor.attributes}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
   if (callout.details) {
     if (againButton !== '') {
@@ -1811,7 +1931,7 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
     }
     return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}</summary>\n${askGroup}${button}${blockButton}`
   }
-  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${askGroup}${button}${blockButton}`
+  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${askGroup}${button}${blockButton}`
 }
 
 /**
@@ -2492,6 +2612,34 @@ function noteBlockButton(anchor) {
   return `<button type="button" class="pdfdesk-act pdfdesk-act-block"`
     + ` data-pdfdesk-action="${action}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
     + ` data-pdfdesk-block="${escapeAttr(anchor.block)}"`
+    + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">`
+    + `${actIconHtml(restore ? 'show' : 'hide')}</button>`
+}
+
+/**
+ * The whole-run 隐藏/恢复 control of one example group's first card (2026-12-14, 片 I).
+ *
+ * Consecutive examples are drawn as one card, so the run has one control that
+ * prunes every 条目 it holds in a single notebook write instead of one press per
+ * block. It sits in the first card's title row, names that card's address (the
+ * page's anchor stays the first example's) and carries the whole list in
+ * `data-pdfdesk-blocks`; the fixed bridge forwards the list as one message field.
+ * It is drawn only on the run's first card, only on a page that ships the bridge,
+ * and only when the run names at least one block — a group with nothing to prune
+ * would be a dead control.
+ * @param {{ address: string, exampleGroup: { blocks: string[], hidden: boolean } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
+ * @returns {string} the button HTML, or '' for every other card.
+ */
+function exampleGroupButton(anchor) {
+  if (anchor.exampleGroup === null || anchor.exampleGroupPos !== 'first') return ''
+  const group = anchor.exampleGroup
+  if (group.blocks.length === 0) return ''
+  const restore = group.hidden === true
+  const action = restore ? BRIDGE_ACTION_RESTORE_EXAMPLE_GROUP : BRIDGE_ACTION_HIDE_EXAMPLE_GROUP
+  const title = restore ? '全部恢复' : '全部隐藏'
+  return `<button type="button" class="pdfdesk-act"`
+    + ` data-pdfdesk-action="${action}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` data-pdfdesk-blocks="${escapeAttr(group.blocks.join(','))}"`
     + ` title="${escapeAttr(title)}" aria-label="${escapeAttr(title)}">`
     + `${actIconHtml(restore ? 'show' : 'hide')}</button>`
 }
@@ -4410,6 +4558,30 @@ body { color: var(--note-text);
   background: color-mix(in srgb, var(--note-co-example-ink) 8%, transparent);
   --co-pad-y: 10px; --co-pad-x: 12px;
 }
+/* 2026-12-14 (片 I): the consecutive examples of one section are one card. The
+   run shares one wash and one frame — no gap between the cards, no rounding of
+   their own, the first holding the top edge and its two corners, the last the
+   bottom edge and its two corners — while the 4px family bar runs the whole
+   length. The class only ever comes from the projection's exampleGroup, so a
+   card outside a run keeps the single card above; a run of one is --only,
+   which no rule here matches, and therefore keeps that card too. */
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--mid,
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--last {
+  margin-top: 0; }
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--first,
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--mid,
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--last {
+  border-style: solid; border-width: 0 1px 0 4px;
+  border-color: color-mix(in srgb, var(--note-co-example-ink) 28%, transparent);
+  border-left: 4px solid var(--note-co-example-ink);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--note-co-example-ink) 8%, transparent); }
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--first {
+  border-top-width: 1px;
+  border-top-left-radius: 8px; border-top-right-radius: 8px; }
+.pdfdesk-note .pdfdesk-co.pdfdesk-example-group--last {
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
 .pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
 /* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
@@ -4508,6 +4680,22 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co > .pdfdesk-act-block { width: 22px; height: 22px; padding: 0; }
 .pdfdesk-doc .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group {
   right: calc(var(--co-pad-x) + 30px); }
+/* 2026-12-14 (片 I): an example run's own circle sits just left of the entry's
+   controls, so those keep the exact seat they have on every other card: the pair
+   is 4px in from the row's right end, the block eye keeps the last seat, and the
+   run's circle follows them — at 56px past the pair, at 82px past the pair and
+   that eye. The first card's title reserves the whole row; paper drops every
+   button and the print reset below wins those reserves back. */
+.pdfdesk-note .pdfdesk-co > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 4px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-group:not(.pdfdesk-example-group-act)) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 56px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-act-block) > .pdfdesk-act-group.pdfdesk-example-group-act {
+  right: calc(var(--co-pad-x) + 82px); }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act) > .pdfdesk-co-title {
+  padding-right: 86px; }
+.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block) > .pdfdesk-co-title {
+  padding-right: 112px; }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
    so it keeps its content and only its type and body go quiet. The card has no
    frame to dim, so the title row's bar turns dashed; its control is left at

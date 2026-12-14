@@ -4695,3 +4695,15 @@
 - 风险：①只重写已有地址，读者若想整章重刷需逐节或「补齐缺的」；②地址里有 `proof-*`/`s-*` 等时 Host 按索引接受；③未真机手测按钮。
 - 回退：单 commit `git revert`。
 - **CHANGELOG 草稿**：笔记底部的「重建」现在只重写已经写过的部分，不会再把你没选的节偷偷补上。
+
+## T-20261214-95 · 片 I：一节里连续的「例子」视觉上并成一张卡，卡头可整组隐藏/恢复，每条仍可单独隐藏
+
+- 用户可感知：①一节里连续的例 1…N 看起来是**一张浅绿卡**（相邻卡之间没有缝隙、只留首卡上圆角与末卡下圆角），每条例子自己的隐藏眼睛与「按例子的证明/生成习题」两枚按钮都还在；②这张卡的**卡头**多一枚「全部隐藏」，点它把这一组连续的例一起收起来（只影响这一组，不碰别的节），收起后同一位置变成「全部恢复」；③单条隐藏/恢复照旧。
+- 入口：`src/host/note-projection.js`（`markExampleGroups`：同一节内连续的 example 条目打组，中间夹任意非例子/待写条目即断开；组内描述符追加 `exampleGroup:{blocks,hidden}`（全组共享、文档顺序去重、只取真实渲染的 `block` id、>50 整组不打）与 `exampleGroupPos: first|mid|last`（单条 `only`）；`hidden` 用整组卡片的块隐藏态判断；非例子/答案/待写描述符一字未动）；`src/host/html-render.js`（描述符 `exampleGroup`/`exampleGroupPos` 校验后透传；首卡标题行后加「全部隐藏/全部恢复」按钮，`data-pdfdesk-action="hide-example-group"/"restore-example-group"` + `data-pdfdesk-blocks="blk-a,blk-b"` + 首条例地址，`hide`/`show` 图标；卡片加 `pdfdesk-example-group`/`--pos` 类；`.pdfdesk-note` 作用域内新增并卡框规则；`BRIDGE_SCRIPT` 补转发 `data-pdfdesk-blocks`）；`src/host/stores/notebook.js`（新导出 `setBlocksHidden(notebook, blockIds, hidden, now)`：**跨卡**扫全部卡片、命中就地写、每块一条 prune、时间推进一次、≤50、幂等）；`src/host/routes/notes.js`（notebook 新动作 `hide-blocks` / `restore-blocks`：只收 `blockIds`（1–50、`blk-…`），非法 400 `bad-blocks`，一个都没命中 404 `no-block`，成功 `{ok:true, notebook}`）；`src/client/features/workspace/address-bridge.js`（pane 动作 `hide-example-group`/`restore-example-group`；act 新增可选 `blocks` 逗号串，坏值丢弃）；`src/client/app/panes/reader.js`（新分支：拆 `blocks` → POST `hide-blocks`/`restore-blocks` → `forgetNoteHtml` + `notePageRevision` 重读；无列表 warn）；`client.js` 重建 **2,414.8 KB**。
+- 原因（用户 2026-12-14 08:2x：「连成一块的例子放到一张卡片里，可以全部隐藏也可以单独隐藏，比较符合使用习惯」；确认用「视觉并卡 + 卡头整组隐藏、只隐藏这一组」）：例子此前每条一张独立卡，一屏铺开像清单；隐藏只能逐条点。
+- 行为：并卡只是类名与样式（每条例子仍是自己的卡、自己的地址锚、自己的按钮）；整组隐藏是**一次原子写**（`setBlocksHidden` 跨卡扫块，不受首条地址限制）；精品视图下被隐藏的块不渲染，组字段/按钮随之不画（全程视图可恢复）。
+- 契约：`pdfdesk:act` 新增两个 pane 动作值与一个可选 `blocks` 字段；`POST /pdfdesk/notebook` 新增两个动作 `hide-blocks`/`restore-blocks`；notebook 数据形状未变（仍是既有 `hidden` 与 prune 记录）；`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node --check` 全部改动文件 + `client.js`；`note-projection` 308→**320**（三连/夹定理断开/单条 hidden/非例子无字段/答案块入组而退役块不入）；`html-render` 433→**449**（首卡按钮与位置、mid/last 无钮、restore 变体、旧 markup 逐字节、非法/空/>50 列表、CSS 三条、桥转发 `data-pdfdesk-blocks`）；`notebook` 227→**250**（跨两张卡一次隐藏、prune 各一条且 cardId 正确、时间一次、部分已隐藏只写剩下的、恢复、全不命中/坏输入/超 50/幂等）；`routes-notes` 109→**125**（200/400/404、部分命中 200、拒写不落盘）；`act-bridge` 61→**66**（两个动作在 pane 表、`blocks` 保留、坏值丢弃、>50 丢弃）；`workspace-split` 310→**315**（分支位置、一次 POST 带 blockIds 且无 address）；`stores` 139；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 0（16）。
+- 风险 / 未覆盖：①**未真机**（沙箱打不开笔记 iframe）：要重启后看一组例子是不是连成一张卡、卡头有没有「全部隐藏/恢复」、点它是否只收这一组、单条隐藏是否照旧；②精品视图里整组隐藏后按钮消失（故意，全程视图可恢复）；③待写的例子行不算组，会断开连续例子；组超过 50 块整组不打（不会只藏一半）；④打印时并卡规则也会命中（一组印成一张连续框），纸面观感需手测；⑤整组已全在目标状态时路由仍写一次文件并 200（时间戳不跳，语义幂等）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）；旧客户端不认识 `blocks`/新动作（白名单外丢弃），旧 Host 不认识新动作值的请求会被 400，都不破坏既有单块隐藏。
+- **CHANGELOG 草稿**：一节里连续的几个例子现在连成一张卡；卡头一枚「全部隐藏」把这一组一起收起来（再点恢复），每条例子自己的隐藏眼睛照旧，只影响这一组、不碰别的节。

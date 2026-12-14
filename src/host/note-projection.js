@@ -108,6 +108,13 @@
  * descriptor unit is the rendered callout, not the stored block: a block with
  * nothing to show is skipped here exactly as it is skipped from the Markdown.
  *
+ * Consecutive examples of one section are one visual card (2026-12-14, 片 I):
+ * a run of example 条目 with no other 条目 between them shares one frame and
+ * one wash, and the first card's title row carries the run's 全部隐藏 / 全部恢复
+ * ({@link markExampleGroups}). The fields are additive: a card outside such a
+ * run keeps its exact old descriptor shape, and a run of one stays an ordinary
+ * card with no group action.
+ *
  * @module dsh-pdf-workbench/note-projection
  */
 import { buildNoteIndex, cardKindOf, isNoteAddress, NOTE_BLOCK_TYPES } from './note-cards.js'
@@ -324,6 +331,16 @@ const GUIDE_TYPES = new Set(['guide-card', 'guide-gap'])
 const BLOCK_ID = /^blk-[A-Za-z0-9-]{1,40}$/u
 
 /**
+ * The most block ids one example group may name (2026-12-14, 片 I).
+ *
+ * The page's group action travels to the notebook in one request, and the
+ * route and the fixed bridge both refuse a longer list. A run that would need
+ * more ids than this is left ungrouped rather than half-coverable: a button that
+ * can hide only part of its group could never restore the whole of it.
+ */
+const MAX_EXAMPLE_GROUP_BLOCKS = 50
+
+/**
  * An exercise block's `link`: one artifact stem, a bare file name without its
  * extension. Anything with path punctuation is not a product of this chapter
  * and renders as a plain exercise block.
@@ -432,6 +449,12 @@ function chineseNumberOf(value) {
  * @property {{ answers: number[], submitted: boolean }} [quiz] - the reader's
  *   answers on a `check` block (2026-12-14, 片 E); present only on a quiz
  *   callout, whose block carries them.
+ * @property {{ blocks: string[], hidden: boolean }} [exampleGroup] - the run of
+ *   consecutive example 条目 this row belongs to (2026-12-14, 片 I): every block
+ *   the run renders, and whether all of them are hidden. Shared by every member
+ *   of the run; missing on every card outside one.
+ * @property {'first' | 'mid' | 'last' | 'only'} [exampleGroupPos] - where this
+ *   row sits in its example run; `only` for a run of one.
  */
 
 /**
@@ -1814,6 +1837,118 @@ function isExampleEntry(cardKind, sourceKind) {
 }
 
 /**
+ * Mark the example 条目 that run together in one section (2026-12-14, 片 I).
+ *
+ * Consecutive examples of a section are drawn as one card: no gap between
+ * them, one shared wash and one shared frame, the first keeping the top corners
+ * and the last the bottom ones. The first card's title row also carries the
+ * run's 全部隐藏 / 全部恢复, so a whole run is pruned in one press. The run is by
+ * **条目** in the section's render order — a theorem, a figure, a proof, a 待写
+ * example or the section's exercise run between two examples breaks it — and a
+ * run of one gets the `only` position, which draws exactly the card it always
+ * drew and no group action.
+ *
+ * Only the entry's own row descriptor carries the fields; the answers under it
+ * (按例子的证明 / 检验理解) are cards of their own and keep their exact old
+ * shape. `blocks` is every block id those callouts of the entry rendered (the
+ * descriptor's `block`, empty ids skipped), in document order and
+ * de-duplicated. `hidden` asks the notebook's hidden set rather than the
+ * descriptors, so a block hidden in the 精品 view — which renders no callout and
+ * therefore no id — still counts: the run is hidden exactly when none of the
+ * blocks it names is visible. A run that would name more than
+ * {@link MAX_EXAMPLE_GROUP_BLOCKS} blocks stays ungrouped, because the page's
+ * one group action could neither cover nor restore all of it.
+ * @param {Array<{ start: number, end: number, example: boolean, address: string,
+ *   hiddenIds: Set<string> }>} spans - one per rendered node, in render order: the
+ *   callout range it produced, whether it is an example 条目 with a written row,
+ *   that row's address and the block ids its cards hid.
+ * @param {CalloutDescriptor[]} callouts - the section's descriptors, in render order.
+ * @returns {void}
+ */
+function markExampleGroups(spans, callouts) {
+  /**
+   * One run of consecutive example spans, flushed by the next non-example one.
+   * @type {Array<{ start: number, end: number, example: boolean, address: string, hiddenIds: Set<string> }>}
+   */
+  let run = []
+  const flush = () => {
+    if (run.length === 0) return
+    /** @type {string[]} */
+    const blocks = []
+    /** @type {Map<string, boolean>} */
+    const hiddenOf = new Map()
+    for (const span of run) {
+      for (const descriptor of callouts.slice(span.start, span.end)) {
+        // Only the entry's own callouts are its blocks: an answer callout at
+        // another address and the pending placeholder belong to no card of it.
+        if (descriptor.address !== span.address || descriptor.block === '') continue
+        if (hiddenOf.has(descriptor.block)) continue
+        hiddenOf.set(descriptor.block, span.hiddenIds.has(descriptor.block))
+        blocks.push(descriptor.block)
+      }
+    }
+    // A group the page could only partly act on is no group at all.
+    if (blocks.length > 0 && blocks.length <= MAX_EXAMPLE_GROUP_BLOCKS) {
+      const group = { blocks, hidden: blocks.every(id => hiddenOf.get(id) === true) }
+      run.forEach((span, index) => {
+        // The row is the entry's first callout — `entryCallouts` always pushes it
+        // before any answer, and a span without one never joins a run.
+        const descriptor = callouts[span.start]
+        if (descriptor === undefined) return
+        descriptor.exampleGroup = group
+        descriptor.exampleGroupPos = run.length === 1
+          ? 'only'
+          : index === 0 ? 'first' : index === run.length - 1 ? 'last' : 'mid'
+      })
+    }
+    run = []
+  }
+  for (const span of spans) {
+    if (span.example) run.push(span)
+    else flush()
+  }
+  flush()
+}
+
+/**
+ * The group facts one rendered node contributes (2026-12-14, 片 I).
+ *
+ * A node joins a run only when it is an example 条目 whose own row rendered:
+ * a 待写 example, a theorem, a figure, a table and a proof are all breaks. The
+ * row is the node's first callout — `entryCallouts` pushes it before any answer,
+ * and an entry that rendered no row (a card with no renderable block) has none.
+ * The hidden set is read from the cards at the address, because the 精品 view
+ * renders a hidden block as no callout at all.
+ * @param {object} node - a node from {@link buildNodes}.
+ * @param {number} start - the descriptor index the node's render began at.
+ * @param {number} end - the descriptor index after its render.
+ * @param {ReturnType<typeof buildNoteIndex>} index - the source index.
+ * @param {object} layout - grouped cards.
+ * @param {(card: object) => Set<string>} hidden - the blocks one card hid.
+ * @param {CalloutDescriptor[]} callouts - the section's descriptors, in render order.
+ * @returns {{ start: number, end: number, example: boolean, address: string,
+ *   hiddenIds: Set<string> }} the span.
+ */
+function exampleSpanOf(node, start, end, index, layout, hidden, callouts) {
+  /** @type {{ start: number, end: number, example: boolean, address: string, hiddenIds: Set<string> }} */
+  const span = { start, end, example: false, address: '', hiddenIds: NO_HIDDEN_BLOCKS }
+  if (node.type !== 'theorem') return span
+  const entry = entryOf(index, node.theorem.id)
+  if (entry === null) return span
+  if (!isExampleEntry(entry.kind, textOf(entry.record?.kind) || entry.kind)) return span
+  const address = trimOf(node.theorem.id)
+  if (address === '') return span
+  const row = callouts[start]
+  if (row === undefined || row.address !== address || row.anchorId !== true || row.skeleton === true) return span
+  /** @type {Set<string>} */
+  const hiddenIds = new Set()
+  for (const card of layout.theorem.get(address) ?? []) {
+    for (const id of hidden(card)) hiddenIds.add(id)
+  }
+  return { start, end, example: true, address, hiddenIds }
+}
+
+/**
  * Whether a guide card is the shape written before 2026-12-14: any of
  * 条件 / 结论 / 触发 has content.
  *
@@ -2746,6 +2881,8 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
   const coveredRun = exercises !== null && nodes.some(node => (
     node.type === 'theorem' && exercises.byAddress.has(node.theorem.id)
   ))
+  /** The callout range each node rendered, in render order (2026-12-14, 片 I). */
+  const spans = []
   let exerciseGroup = false
   for (const node of nodes) {
     if (skeleton && !coveredRun && isSkeletonExerciseNode(node)) {
@@ -2755,8 +2892,13 @@ function renderSection(section, direct, nodes, index, layout, view, output, hidd
       }
       continue
     }
+    const start = collected.callouts.length
     chunks.push(...renderNode(node, index, layout, view, collected, hidden, exercises, skeleton, pending))
+    spans.push(exampleSpanOf(node, start, collected.callouts.length, index, layout, hidden, collected.callouts))
   }
+  // Consecutive examples are one visual card with one group action; only their
+  // own rows carry the fields, so every other descriptor keeps its old shape.
+  markExampleGroups(spans, collected.callouts)
   const placeholder = chunks.length === 1
   // The skeleton page lists every section — a jump to a 待写 section is exactly
   // what its index is for — so there `placeholder` never hides the heading.

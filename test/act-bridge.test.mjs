@@ -83,7 +83,8 @@ ok('the chat whitelist holds the three 拆解 modes, both legacy values and the 
   BRIDGE_ACT_ACTIONS)
 ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
-    'hide-block', 'restore-block', 'open-note', 'open-exercise', 'generate-section',
+    'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
+    'open-note', 'open-exercise', 'generate-section',
     'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
@@ -105,11 +106,11 @@ const valid = actEvent(frame, {
   text: '设 f 在 [a,b] 上连续…',
 })
 const act = readActMessage(valid, frame)
-ok('a valid act from the frame yields exactly action/address/text/block/link/pages/answer',
+ok('a valid act from the frame yields exactly action/address/text/block/blocks/link/pages/answer',
   act !== null && act.action === 'simple-exercise' && act.address === 'thm-1.2'
-  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","link","pages","answer"]'
+  && act.text === '设 f 在 [a,b] 上连续…' && JSON.stringify(Object.keys(act)) === '["action","address","text","block","blocks","link","pages","answer"]'
   && act.pages === ''
-  && act.block === '' && act.link === '' && act.answer === '',
+  && act.block === '' && act.blocks === '' && act.link === '' && act.answer === '',
   act)
 ok('a walk act from the frame is accepted, and it is a pane act now (no chat turn)',
   readActMessage(actEvent(frame, { type: BRIDGE_ACT_TYPE, action: 'walk', address: 'thm-1.2', text: '定理' }), frame)?.action === 'walk'
@@ -269,6 +270,30 @@ ok('a malformed block id is dropped, the act itself is kept',
   })
   && paneAct({ action: 'hide-block', block: 7 })?.block === ''
   && paneAct({ action: 'hide-block', block: { id: 'blk-1' } })?.block === '')
+// 2026-12-14 (片 I): an example's group title line prunes the whole group, so it
+// names every block id in one comma-separated `blocks` field instead of a single
+// `block`. The list is validated like `pages` — a bad one is dropped to '', never
+// the whole act — and both actions stay off the chat list.
+const fiftyBlocks = Array.from({ length: 50 }, (_, index) => `blk-${index + 1}`)
+ok('the two group actions are pane actions, never chat turns',
+  ['hide-example-group', 'restore-example-group'].every(action =>
+    BRIDGE_ACT_PANE_ACTIONS.includes(action) === true
+    && BRIDGE_ACT_ACTIONS.includes(action) === false
+    && isBridgePaneAct(action) === true))
+ok('a group act keeps the card address and names no single block',
+  paneAct({ action: 'hide-example-group', blocks: 'blk-1,blk-2' })?.address === 's-1.1'
+  && paneAct({ action: 'hide-example-group', blocks: 'blk-1,blk-2' })?.block === '')
+ok('the block list is kept exactly as the page wrote it',
+  paneAct({ action: 'hide-example-group', blocks: 'blk-1,blk-2' })?.blocks === 'blk-1,blk-2'
+  && paneAct({ action: 'restore-example-group', blocks: 'blk-10' })?.blocks === 'blk-10'
+  && paneAct({ action: 'hide-example-group', blocks: fiftyBlocks.join(',') })?.blocks === fiftyBlocks.join(','))
+ok('a malformed block list is dropped to empty, the act itself is kept',
+  ['', 'blk-1,', ',blk-1', 'blk-1,,blk-2', 'block-1', 'blk bad!', 'blk-1 blk-2', 7, null].every(blocks => {
+    const out = paneAct({ action: 'hide-example-group', blocks })
+    return out !== null && out.action === 'hide-example-group' && out.blocks === ''
+  }))
+ok('a block list over the 50-id ceiling is dropped too',
+  paneAct({ action: 'hide-example-group', blocks: fiftyBlocks.concat('blk-51').join(',') })?.blocks === '')
 ok('open-exercise carries the product stem it names',
   paneAct({ action: 'open-exercise', link: '第二章习题2' })?.link === '第二章习题2'
   && paneAct({ action: 'open-exercise', link: 'a.md' })?.link === 'a.md')

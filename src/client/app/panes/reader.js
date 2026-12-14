@@ -324,13 +324,22 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
        *
        * These are not questions, so they never enter the chat queue: the queue
        * and its hidden-request machinery belong to 拆解/检验/按例子证明 only.
-       * `hide-block` / `restore-block` write the notebook through the route the
-       * notebook already has (`POST /pdfdesk/notebook`, one `blockId`) and then
-       * make the note page re-read: the cached projection is dropped and the
-       * stage's key changes, so its own fetch runs again. The two open verbs
-       * light the counterpart tab — its own half when it is already open, the
-       * other one when it has to be opened — and let the bridge deliver the
-       * scroll, exactly like the reader bar's notebook entry.
+         * `hide-block` / `restore-block` write the notebook through the route the
+         * notebook already has (`POST /pdfdesk/notebook`, one `blockId`) and then
+         * make the note page re-read: the cached projection is dropped and the
+         * stage's key changes, so its own fetch runs again. The two open verbs
+         * light the counterpart tab — its own half when it is already open, the
+         * other one when it has to be opened — and let the bridge deliver the
+         * scroll, exactly like the reader bar's notebook entry.
+         *
+         * 2026-12-14 (片 I): `hide-example-group` / `restore-example-group` are
+         * an example's group title line. One press prunes every 条目 of that
+         * example, so the act carries the whole list in `blocks` and the pane
+         * posts it in one request (`hide-blocks` / `restore-blocks`) instead of
+         * once per block: the notebook is written once, so the group cannot end
+         * up half hidden. A group's blocks sit on several cards, so the request
+         * names no address — the list is chapter-wide. Both outcomes re-read the
+         * page: a refused write must put the pressed title line back.
        *
        * A refused write is a line plus a log, never a dead click; an act for a
        * chapter this column is not showing is logged and dropped (an address is
@@ -411,6 +420,41 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
             const text = errorText(reason)
             if (typeof showNotice === 'function') showNotice(text)
             warn(text)
+          })
+          return true
+        }
+        // 2026-12-14 (片 I): the whole example group in one write. The act's
+        // `blocks` is the comma-separated list the Host page rendered on the
+        // group's title line; the gate already refused a malformed one, so an
+        // empty list here means the page named no block at all. The list is
+        // chapter-wide — the group's blocks sit on several cards — so the write
+        // names no address and needs none.
+        if (action === 'hide-example-group' || action === 'restore-example-group') {
+          const blockIds = typeof payload.blocks === 'string'
+            ? payload.blocks.split(',').filter(block => block !== '')
+            : []
+          if (blockIds.length === 0) {
+            warn('no blocks')
+            return true
+          }
+          const reread = () => {
+            forgetNoteHtml(bookId, code)
+            setNotePageRevision(value => value + 1)
+          }
+          void request('POST', 'notebook', {
+            action: action === 'hide-example-group' ? 'hide-blocks' : 'restore-blocks',
+            book: bookId,
+            code,
+            blockIds,
+          }).then(() => {
+            reread()
+          }).catch(reason => {
+            const text = errorText(reason)
+            if (typeof showNotice === 'function') showNotice(text)
+            warn(text)
+            // The press already changed the title line in the page; a refused
+            // write must re-read it back to the state the notebook really has.
+            reread()
           })
           return true
         }
