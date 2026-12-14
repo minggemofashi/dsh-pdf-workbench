@@ -31,12 +31,15 @@ import { SplitStart } from '../split/start.js'
       { id: 'manual', no: '05', label: 'deckManual' },
     ]
 
-    /** Four things the workbench does for a reader; the copy lives in locale. */
+    /**
+     * Four things the workbench does for a reader; the copy lives in locale.
+     * A copy may wrap words in [[…]] to make them bold links to page 2's split tab.
+     */
     const CAPS = [
+      { title: 'deckCapSplitTitle', text: 'deckCapSplitText' },
       { title: 'deckCapAskTitle', text: 'deckCapAskText' },
+      { title: 'deckCapAnswersTitle', text: 'deckCapAnswersText' },
       { title: 'deckCapNotesTitle', text: 'deckCapNotesText' },
-      { title: 'deckCapOcrTitle', text: 'deckCapOcrText' },
-      { title: 'deckCapMatsTitle', text: 'deckCapMatsText' },
     ]
 
     /**
@@ -91,6 +94,32 @@ import { SplitStart } from '../split/start.js'
     }
 
     /**
+     * Turn one localized capability copy into children: plain text stays text
+     * and [[words]] becomes a bold link button that opens page 2's split tab.
+     * @param {string} raw - the localized copy.
+     * @param {(tab: string) => void} openTab - opens page 2 at a tab.
+     * @returns {Array<string | import('react').ReactElement>} the children.
+     */
+    function capCopy(raw, openTab) {
+      const out = []
+      const re = /\[\[([^\]]+)\]\]/g
+      let last = 0
+      let hit
+      while ((hit = re.exec(raw)) !== null) {
+        if (hit.index > last) out.push(raw.slice(last, hit.index))
+        out.push(h('button', {
+          key: `cap-link-${hit.index}`,
+          type: 'button',
+          className: 'md-deck-cap-link',
+          onClick: () => openTab('split'),
+        }, hit[1]))
+        last = hit.index + hit[0].length
+      }
+      if (last < raw.length) out.push(raw.slice(last))
+      return out
+    }
+
+    /**
      * The two-page deck that replaces the library page.
      *
      * @param {object} props - the same bag the library page takes: the stored
@@ -105,8 +134,8 @@ import { SplitStart } from '../split/start.js'
       const [page, setPage] = useState(1)
       const [card, setCard] = useState(0)
       const [tab, setTab] = useState('split')
-      // Which capability tile is open on page 1 (-1 = none). Pure view state.
-      const [cap, setCap] = useState(0)
+      // Which capability tile is open on page 1 (-1 = none: ghost index reads 00). Pure view state.
+      const [cap, setCap] = useState(-1)
       // The add form is local: it is typed in, never stored until submitted.
       const [dir, setDir] = useState('')
       const [name, setName] = useState('')
@@ -260,6 +289,9 @@ import { SplitStart } from '../split/start.js'
           addForm),
       ]
 
+      // The oversized background index follows the open capability: 00 when none.
+      const capNo = String(cap < 0 ? 0 : cap + 1).padStart(2, '0')
+
       const pageOne = h('section', {
         key: 'p1',
         className: 'md-deck-page md-deck-page-one',
@@ -278,16 +310,15 @@ import { SplitStart } from '../split/start.js'
             h('span', { className: 'md-deck-meta-name' }, format('librariesTitle')),
             h('span', { className: 'md-deck-meta-no' }, '01 / 02'))),
         h('div', { className: 'md-deck-home-grid' },
-          h('div', { className: 'md-deck-home-main' },
-            h('span', { className: 'md-deck-home-index', 'aria-hidden': 'true' }, '01'),
+          h('div', { className: 'md-deck-home-main', 'data-cap': capNo },
+            h('span', { key: capNo, className: 'md-deck-home-index', 'aria-hidden': 'true' }, capNo),
             h('header', { className: 'md-deck-head md-rise', style: { '--i': 1 } },
               h('p', { className: 'md-deck-kicker' }, format('deckKicker')),
               h('h1', { className: 'md-deck-title' }, format('title')),
               h('p', { className: 'md-deck-lead' }, format('deckTagline'))),
             h('section', { className: 'md-deck-caps md-rise', style: { '--i': 2 }, 'aria-label': format('deckCapHeading') },
               h('div', { className: 'md-deck-caps-head' },
-                h('h2', { className: 'md-deck-caps-title' }, format('deckCapHeading')),
-                h('p', { className: 'md-deck-caps-hint' }, format('deckCapHint'))),
+                h('h2', { className: 'md-deck-caps-title' }, format('deckCapHeading'))),
               h('div', { className: 'md-deck-caps-row' },
                 CAPS.map((item, index) => h('button', {
                   key: item.title,
@@ -295,11 +326,21 @@ import { SplitStart } from '../split/start.js'
                   className: 'md-deck-cap',
                   'data-on': cap === index ? 'true' : 'false',
                   'aria-expanded': cap === index ? 'true' : 'false',
+                  'aria-controls': 'md-deck-cap-panel',
                   onClick: () => setCap(current => current === index ? -1 : index),
                 },
                   h('span', { className: 'md-deck-cap-no', 'aria-hidden': 'true' }, String(index + 1).padStart(2, '0')),
                   h('span', { className: 'md-deck-cap-title' }, format(item.title))))),
-              cap < 0 ? null : h('p', { className: 'md-deck-cap-detail' }, format(CAPS[cap].text)))),
+              h('div', {
+                id: 'md-deck-cap-panel',
+                className: 'md-deck-cap-panel',
+                'data-idle': cap < 0 ? 'true' : 'false',
+                'aria-live': 'polite',
+              },
+                cap < 0
+                  ? h('p', { className: 'md-deck-cap-idle' }, format('deckCapHint'))
+                  : h('p', { className: 'md-deck-cap-detail', key: cap },
+                    capCopy(format(CAPS[cap].text), at => turn(2, at)))))),
           empty
             ? h('div', { className: 'md-deck-home-empty' }, emptyCard)
             : h('div', { className: 'md-deck-home-side' },
