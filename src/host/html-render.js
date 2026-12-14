@@ -4749,6 +4749,14 @@ body { color: var(--note-text);
 .pdfdesk-doc .pdfdesk-co-title:last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-co > p { margin: 8px 0; }
+/* 2026-12-14 (T-108): the title row is a p element on every card that is not a
+   details element (a 定义/定理/答疑/习题 card). The body-paragraph rule above also
+   matched it and added an 8px top margin, so the title row sat 8px below the
+   card's padding while the circle buttons stayed at the padding's own line:
+   the buttons looked "slightly upward" on those cards and sat correctly on an
+   example (whose title is a summary). The title is the card's first line,
+   not a body paragraph — it keeps no top margin. */
+.pdfdesk-doc .pdfdesk-co > .pdfdesk-co-title { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-co-qed { margin: .25em 0 0; text-align: right; color: var(--note-co-title); }
 /* Level 2: a proof or derivation written in the example's own prose style
    (「按例子的证明」). It already sits inside a card, so it draws no frame of its

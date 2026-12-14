@@ -1747,6 +1747,14 @@ try {
     /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group,\n\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-block \{\n  top: calc\(var\(--co-pad-y\) \+ 1px\); right: calc\(var\(--co-pad-x\) \+ 4px\); \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-act-group > \.pdfdesk-act \{ width: 22px; height: 22px; padding: 0;[^}]*border-radius: 50%; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co:has\(> \.pdfdesk-act-group\) > \.pdfdesk-co-title \{ padding-right: 60px; \}/u.test(styleText))
+  // 2026-12-14 (T-108): a div card's title is a p, and the body-paragraph rule
+  // gave it an 8px top margin; the absolute circles stayed on the padding line,
+  // so they looked slightly higher than on an example (whose title is a
+  // summary). The title row keeps no top margin, which puts every card's
+  // circles on the same +1px line inside the title row.
+  ok('the title row keeps no body-paragraph top margin, so the circles align with it',
+    /\.pdfdesk-doc \.pdfdesk-co > p \{ margin: 8px 0; \}/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-co > \.pdfdesk-co-title \{ margin-top: 0; \}/u.test(styleText))
   ok('an invisible anchor callout paints nothing but keeps its box',
     /\.pdfdesk-doc \.pdfdesk-co--anchor \{[^}]*height: 0/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-co--anchor > \* \{ display: none; \}/u.test(styleText))
