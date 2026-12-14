@@ -50,7 +50,7 @@ import {
   placeTabActions,
   tabChapterOf,
 } from './layout.js'
-import { NoteTabGroup, tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
+import { tabLabel, useChapterLayout, ViewMenu } from './tabs.js'
 import { TabItem, useTabDrag } from './tab-drag.js'
 import { refreshTranslationFacts, useTranslationFacts } from '../translation/facts.js'
 
@@ -588,7 +588,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   pane: object, index: number, focus: boolean, title: string,
      *   onActivate: Function, onClose: Function, onMove: Function,
      *   onAdd: Function, addOpen: boolean,
-     *   bookId?: string, code?: string, onOpenNotebook?: Function, hasChat?: boolean,
      * }} props - the pane and its verbs.
      * @returns {import('react').ReactElement} the strip.
      */
@@ -628,17 +627,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             },
           })
         }),
-        // 2026-12-14: the pane that carries the 聊天 tab is the reading side of
-        // the workspace, so the chapter's three note entries ride its strip —
-        // beside the 聊天 and 笔记 tabs, not in the top bar (which could not
-        // hold them without crushing the 定理/定义 chip).
-        props.hasChat === true
-          ? h(NoteTabGroup, {
-            bookId: props.bookId,
-            code: props.code,
-            onOpenNotebook: props.onOpenNotebook,
-          })
-          : null,
         h('span', { className: 'md-pane-add-wrap' },
           h('button', {
             type: 'button',
@@ -906,12 +894,6 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
           index: props.index,
           focus: focused,
           title: props.title,
-          // 2026-12-14: the strip that carries the 聊天 tab also carries the
-          // chapter's three note entries (see `PaneTabStrip`).
-          bookId: props.bookId,
-          code: props.code,
-          onOpenNotebook: props.onOpenNotebook,
-          hasChat: pane.tabs.some(tab => tab !== null && typeof tab === 'object' && tab.kind === 'chat'),
           onActivate: index => props.onActivate(props.index, index),
           onClose: index => props.onClose(props.index, index),
           // PaneTabStrip pairs `props.index` with the strip-local from/to

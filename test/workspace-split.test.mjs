@@ -1301,9 +1301,7 @@ ok('the add button follows the last tab inside the scrolling strip',
   /\.md-workspace-tabrow \{ flex: none; display: flex; align-items: center; gap: 4px; position: relative; z-index: 41; padding: 2px 8px; overflow-x: auto;/u.test(themeText)
   && /\.md-workspace-tabs \{ display: flex; align-items: center; flex: 0 0 auto; gap: 4px; \}/u.test(themeText)
   && !/\.md-workspace-tabs \{[^}]*flex: 1 1 auto/u.test(themeText)
-  // 2026-12-14: the 笔记 group sits between the tabs and the `＋`, so the walk is
-  // tabStrip → NoteTabGroup → TabAddMenu; both extras stay inside the row.
-  && /h\('div', \{ className: 'md-workspace-tabrow', ref: tabsRef \},\s*\n\s*props\.tabStrip,\s*\n[\s\S]{0,600}?h\(NoteTabGroup, \{[\s\S]{0,300}?\}\),\s*\n\s*h\(TabAddMenu,/u.test(readerText), true)
+  && /h\('div', \{ className: 'md-workspace-tabrow', ref: tabsRef \},\s*\n\s*props\.tabStrip,\s*\n\s*h\(TabAddMenu,/u.test(readerText), true)
 ok('the add menu escapes the scrolling row through the reader portal',
   /createPortal\(h\('div', \{[\s\S]{0,240}md-workspace-add-menu/u.test(tabsText)
   && /closest\('\.md-reader'\)/u.test(tabsText)

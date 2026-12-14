@@ -30,12 +30,8 @@ const HTML_META_FORMAT = 1
  * Renderer generation; a bump makes every sidecar stale and re-renders on
  * demand. 11 adds the scroll bridge (`pdfdesk:scroll` / `pdfdesk:restore-scroll`),
  * so a document already on disk is rendered once more and carries it.
- * 12 (2026-12-14) reserves the exercise label row's right end for the full
- * action group, so a `::: stmt` label no longer prints its difficulty stars
- * underneath 同逻辑: a page rendered by 11 keeps the old padding and the covered
- * star, so every produced document is rendered once more on its next open.
  */
-const HTML_RENDERER_VERSION = 12
+const HTML_RENDERER_VERSION = 11
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in

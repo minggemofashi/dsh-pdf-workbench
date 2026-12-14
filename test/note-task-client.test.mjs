@@ -602,15 +602,11 @@ const barStart = readerText.indexOf("className: 'md-reader-bar'")
 const subbarStart = readerText.indexOf("className: 'md-reader-subbar'")
 const barBlock = barStart < 0 || subbarStart < 0 ? '' : readerText.slice(barStart, subbarStart)
 const subbarBlock = subbarStart < 0 ? '' : readerText.slice(subbarStart)
-// 2026-12-14: the entry left the reader's top bar for the tab strip's 笔记 group
-// (`NoteTabGroup` in `workspace/tabs.js`); the strip owns the mount now.
-const tabsText = readFileSync(new URL('../src/client/features/workspace/tabs.js', import.meta.url), 'utf8')
-ok('the 笔记 group imports the notes entry', tabsText.includes("from '../notes/panel.js'"))
-ok('the entry is no longer in the reader top bar', !barBlock.includes('h(NoteTaskButton'))
-ok('the entry is not in the chat tool row', !subbarBlock.includes('NoteTaskButton'))
+ok('the reader imports the notes entry', readerText.includes("from '../notes/panel.js'"))
+ok('the button is inside the reader top bar', barBlock.includes('h(NoteTaskButton'))
+ok('the button is not in the chat tool row', !subbarBlock.includes('NoteTaskButton'))
 ok('only a chapter document gets the button', readerText.includes('chapterDocument && props.wholeBook !== true'))
-ok('the chapter key remounts the entry on chapter change',
-  tabsText.includes('key: `tab-notes-task|${bookId}|${code}`'))
+ok('the chapter key remounts the panel on chapter change', barBlock.includes('chapterKey(reader.bookId, reader.code)'))
 
 ok('the task adapter knows the task route', taskText.includes("'note-task'"))
 ok('the task adapter knows the preview route', taskText.includes("'note-preview'"))

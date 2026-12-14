@@ -437,26 +437,13 @@ ok('the three circles keep their actions: organize / rebuild / reset-guide',
 ok('the panel is a reader-pane absolute layer, not a new modal',
   viewText.includes("position: 'absolute'") && viewText.includes("role: 'dialog'"))
 
-// 2026-12-14: the three note entries left the reader's top bar for the tab
-// strip's 笔记 group (`NoteTabGroup`, `workspace/tabs.js`). The bar is a row that
-// never wraps, and the three buttons took the room the 定理/定义 chip needed.
-const tabsText = readFileSync(new URL('../src/client/features/workspace/tabs.js', import.meta.url), 'utf8')
-const tabRowStart = readerText.indexOf("className: 'md-workspace-tabrow'")
-const tabRowBlock = tabRowStart < 0 || subbarStart < 0 ? '' : readerText.slice(tabRowStart, subbarStart)
-ok('the 笔记 group imports the saved-notes entry', tabsText.includes("from '../notes/view.js'"))
-ok('the reader no longer mounts the entry in its top bar',
-  !barBlock.includes('h(NoteViewButton') && !barBlock.includes('h(NoteTaskButton'))
-ok('the entry rides the tab strip, after the tabs and before the `＋`',
-  tabRowBlock.includes('h(NoteTabGroup, {')
-  && tabRowBlock.indexOf('props.tabStrip') < tabRowBlock.indexOf('h(NoteTabGroup, {')
-  && tabRowBlock.indexOf('h(NoteTabGroup, {') < tabRowBlock.indexOf('h(TabAddMenu, {'), tabRowBlock.slice(0, 240))
-ok('the group draws the three entries in one row',
-  tabsText.includes('h(NoteTaskButton, {') && tabsText.includes('h(NoteViewButton, {')
-  && tabsText.includes('h(NotesReviewButton, {')
-  && tabsText.indexOf('h(NoteTaskButton, {') < tabsText.indexOf('h(NoteViewButton, {'), true)
+ok('the reader imports the saved-notes entry', readerText.includes("from '../notes/view.js'"))
+ok('the entry is inside the reader top bar', barBlock.includes('h(NoteViewButton'))
+ok('the entry is beside the generate-notes button',
+  barBlock.indexOf('h(NoteTaskButton') >= 0 && barBlock.indexOf('h(NoteViewButton') > barBlock.indexOf('h(NoteTaskButton'), barBlock.slice(0, 200))
 ok('the entry is not in the chat tool row', !subbarBlock.includes('NoteViewButton'))
-ok('the group only exists on a chapter document',
-  (readerText.match(/chapterDocument && props\.wholeBook !== true/gu) ?? []).length >= 1)
+ok('the entry only exists on a chapter document',
+  (readerText.match(/chapterDocument && props\.wholeBook !== true/gu) ?? []).length >= 2)
 
 /* ------------------------------- 6b. N6b-3: the note-page bridge (12-11) -- */
 

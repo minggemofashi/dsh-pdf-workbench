@@ -605,11 +605,7 @@ import { setChapterPage } from './state.js'
         : null
       return h('span', {
         className: 'md-address-wrap',
-        // 2026-12-14: the box model lives in `theme.js` (`.md-address-wrap`), not
-        // in an inline style, so the reader bar can give this entry a floor. It
-        // used to carry `min-width: 0; flex: 0 1 auto` inline, which beat any
-        // stylesheet rule — a crowded bar then squeezed the chip to a 30px blob
-        // with only its caret visible.
+        style: { display: 'inline-flex', alignItems: 'center', minWidth: 0, flex: '0 1 auto' },
       },
         h('button', {
           ref: chipRef,

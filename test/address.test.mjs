@@ -305,14 +305,7 @@ ok('the portalled menu reuses the existing token-bearing menu class',
   address.includes('md-pane-menu md-chat-model-menu md-address-menu'))
 ok('the address module writes no localStorage', !address.includes('localStorage'))
 ok('the address module adds no storage key', !address.includes('pdfdesk:'))
-// 2026-12-14: the chip's box model moved out of an inline style and into the
-// theme, so the reader bar can give it a floor — an inline `min-width: 0` beat
-// every stylesheet rule and let a crowded bar squeeze it to a caret-only blob.
-ok('the chip keeps its box model in the theme, not inline',
-  address.includes("className: 'md-address-wrap'")
-  && !address.includes('minWidth: 0, flex')
-  && theme.includes('.md-address-wrap { display: inline-flex; align-items: center; min-width: 0; flex: 0 1 auto; }')
-  && theme.includes('.md-reader .md-reader-bar .md-address-wrap { min-width: 132px; }'))
+ok('no new theme rule was needed for the chip', !theme.includes('md-address'))
 ok('the chip is exported for both mounts', typeof AddressChip === 'function')
 ok('the reader hands the chapter range to the chip',
   reader.includes('pages: props.chapterPages'))
