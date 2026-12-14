@@ -5047,3 +5047,18 @@
 - 风险 / 未覆盖：①**未真机**：重启后点一次同逻辑，确认会话选择器多了一条新的习题会话，且气泡只有两行；②同一题连点两次会留下两条习题会话（与 T-107 的解答一致，按预期）；③第一次点击要在新会话里等自动创建/切换完成才发（现有 `pending.session` 守卫，不猜延时）；④旧会话里已经写进去的长拆解回复不会被隐藏/删除；⑤如果新会话创建失败，请求留在队列不退回旧会话（沿用 T-107 逻辑）。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：点拆解的三个按钮现在会新开一条习题会话，聊天里只留「拆法：…」两行声明，完整拆解只写进左侧卡片。
+
+## T-20261214-122 · 拆解卡片加一颗「重新生成」SVG 圆钮
+
+- 用户可感知：习题页每张「拆法：同逻辑 · N 步」卡片的标题行右端（`同逻辑 / 按逻辑 / 自动` 之后）多了一颗 22px 圆形 ↻ SVG 按钮，`title` / `aria-label` 是「重新生成」，图标与笔记页「按例子的证明 / 检验理解」那张卡的重新生成同款（`again` 路径）。点它按**当前这张卡的拆解模式**重新做整组拆解（同样走 T-121 的新建习题会话；新结果替换原来的子题）。打印仍隐藏整行按钮。
+- 入口：
+  - `src/host/html-render.js`：新增 `SCAFFOLD_ACTION_BY_MODE`（`same → scaffold-same`、`steps → scaffold-steps`、`auto → scaffold-auto`）；`actButtonHtml(act, address, link, text, extraClass = '')` 可选追加 class；`scaffoldActionButtons(address, stem, statement, mode = 'auto')` 在三个文字按钮后追加 `{ label: '重新生成', title: '重新生成', icon: 'again' }` 的按钮，class 为 `pdfdesk-act pdfdesk-act-again`，`data-pdfdesk-action` 用当前模式的 action、同时带 address / stem / `data-pdfdesk-text`；`scaffoldRegionTokens` 调它时传 `scaffold.mode`。
+  - 同文件 `SCAFFOLD_CSS`：`.pdfdesk-scaffold-fold > summary` 的 `padding-right` **156px → 182px**（为第 4 颗 22px 圆钮 + 4px 间距让位）；新增 `.pdfdesk-scaffold-head > .pdfdesk-act-group > .pdfdesk-act-again { width: 22px; height: 22px; padding: 0; border-radius: 50%; }`；注释从「three buttons」改成「row of buttons」。
+  - `src/host/routes/artifacts.js`：`HTML_RENDERER_VERSION` **13 → 14**（否则旧页面的缓存 HTML 不会出现这颗按钮）。
+  - 测试：`test/html-render.test.mjs` **487→490**（新按钮在按钮组里 / 当前模式 action / title+aria / again SVG path / 三种 mode 各自对应 / 22px 圆钮 CSS + 182px 预留）；`test/artifact-html.test.mjs` 109（renderer 14）。
+- 原因（用户 2026-12-14 20:0x：「另外，需要给这种拆解出来的卡片添加一个重新生成的svg按钮」→ 确认「整张拆解卡片放一颗，重生成整组」）：原来那张拆解卡只有三个文字按钮，没有笔记页答案卡那样的 ↻；重做只能再点同一个模式文字按钮。
+- 契约：不新增路由 / locale 键 / 存储 / sidecar 结构；HTML 只是多一个 `<button>`（仍用 `pdfdesk:act` 桥的既有 `scaffold-*` action 值，没有新 action 名）；`data-pdfdesk-action` 用当前模式对应的既有 action，所以点 ↻ = 按当前模式新建会话重生成。`client.js` 不变（仍是 T-121 的 **2,474.0 KB**）。
+- 验证（仓库根目录，exit 0）：`html-render` **487→490**；`artifact-html` 109；`client-build` 16；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`；`check-routes` ok；`build:host-ui` 成功且无产物 diff（需放宽一次沙箱，esbuild 在默认沙箱 spawn EPERM）。无头 Edge 760×1100 亮/暗截图（`.dsh-scratch/preview/t122-exercise-light.png` / `t122-exercise-dark.png`）确认「拆法：同逻辑 · 4 步」行右侧三文字按钮后是 ↻ 圆钮，不压文字。
+- 风险 / 未覆盖：①**未真机**：重启插件实例后看旧 c19 页的拆解卡片上有没有 ↻（renderer 14 会让旧 html 重渲一次）；②点 ↻ 与再点当前模式文字按钮同义，都会新建会话重做整组；③与三个文字按钮同处 `pdfdesk-act-group`，窄屏下靠 182px 预留避让标题（已用 760px 截图，更窄未测）；④`data-pdfdesk-action` 仍是 `scaffold-same/steps/auto`，所以旧缓存页面不会因为新按钮出现新协议。
+- 回退：单 commit `git revert`（renderer 14 → 13 回滚缓存版本）。
+- **CHANGELOG 草稿**：每张拆解卡片的右上角多了一颗 ↻「重新生成」按钮，按当前拆法重新生成整组拆解。

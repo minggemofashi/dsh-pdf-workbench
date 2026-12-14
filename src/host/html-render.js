@@ -2687,6 +2687,13 @@ const SCAFFOLD_BUTTONS = Object.freeze([
   { action: BRIDGE_ACTION_SCAFFOLD_AUTO, label: '自动', title: '拆解（自动）：让我挑一种', icon: '' },
 ])
 
+/** The action a card's 重新生成 button repeats: the mode that made this card. */
+const SCAFFOLD_ACTION_BY_MODE = Object.freeze({
+  same: BRIDGE_ACTION_SCAFFOLD_SAME,
+  steps: BRIDGE_ACTION_SCAFFOLD_STEPS,
+  auto: BRIDGE_ACTION_SCAFFOLD_AUTO,
+})
+
 /** The one action button an addressed theorem-family note card offers. */
 const CHECK_BUTTON = Object.freeze([
   { action: BRIDGE_ACTION_CHECK, label: '检验理解', title: '检验理解', icon: 'understanding' },
@@ -2733,10 +2740,11 @@ function boxActOf(address) {
  * @param {string} address - the container's P4 address (already validated).
  * @param {string} link - the product stem attribute, or '' when the page has none.
  * @param {string} [text] - the text the button names itself, or '' to read it from the nearest box.
+ * @param {string} [extraClass] - one extra class appended to `pdfdesk-act` (the icon-only 重新生成 control uses it).
  * @returns {string} the button HTML.
  */
-function actButtonHtml(act, address, link, text = '') {
-  return `<button type="button" class="pdfdesk-act"`
+function actButtonHtml(act, address, link, text = '', extraClass = '') {
+  return `<button type="button" class="pdfdesk-act${extraClass === '' ? '' : ` ${extraClass}`}"`
     + ` data-pdfdesk-action="${act.action}" data-pdfdesk-address="${escapeAttr(address)}"`
     + link
     + (text === '' ? '' : ` data-pdfdesk-text="${escapeAttr(text)}"`)
@@ -2768,14 +2776,26 @@ function boxActionButton(address, stem) {
  * rebuilding the break-down, not about opening the notes. It repeats the
  * section's own statement as `data-pdfdesk-text`, because the row sits outside
  * every `.pdfdesk-box` and the bridge would otherwise have no text to send.
+ *
+ * 2026-12-14 (T-122): a fourth, icon-only `重新生成` button repeats the mode this
+ * card was made with (the same `scaffold-same` / `-steps` / `-auto` action), so
+ * a press regenerates the whole card through the one existing bridge path.
  * @param {string} address - the section's P4 address (already validated).
  * @param {string} stem - the page's product stem, or '' when it has none.
  * @param {string} statement - the section's statement, as the act's text.
+ * @param {string} [mode] - the card's mode (`same` / `steps` / `auto`); unknown falls back to `auto`.
  * @returns {string} the button row HTML.
  */
-function scaffoldActionButtons(address, stem, statement) {
+function scaffoldActionButtons(address, stem, statement, mode = 'auto') {
   const link = stem === '' ? '' : ` data-pdfdesk-link="${escapeAttr(stem)}"`
   const buttons = SCAFFOLD_BUTTONS.map(act => actButtonHtml(act, address, link, statement))
+  const again = {
+    action: SCAFFOLD_ACTION_BY_MODE[mode] ?? BRIDGE_ACTION_SCAFFOLD_AUTO,
+    label: '重新生成',
+    title: '重新生成',
+    icon: 'again',
+  }
+  buttons.push(actButtonHtml(again, address, link, statement, 'pdfdesk-act-again'))
   return `<span class="pdfdesk-act-group">${buttons.join('')}</span>`
 }
 
@@ -3781,7 +3801,7 @@ function scaffoldRegionTokens(scaffold, address, statement, md, env) {
   }
   push('</details>\n')
   if (env.pdfdesk.actions === true && isNoteAddress(address)) {
-    push(`${scaffoldActionButtons(address, env.pdfdesk.pageStem, statement)}\n`)
+    push(`${scaffoldActionButtons(address, env.pdfdesk.pageStem, statement, scaffold.mode)}\n`)
   }
   push('</div>\n</div>\n')
   return tokens
@@ -5197,14 +5217,18 @@ const SCAFFOLD_CSS = `/* Exercise 拆解 (S4): one collapsed row under the probl
 .pdfdesk-doc .pdfdesk-scaffold-head { position: relative; display: flex; align-items: flex-start; }
 .pdfdesk-doc .pdfdesk-scaffold-fold { flex: 1 1 auto; min-width: 0; }
 .pdfdesk-doc .pdfdesk-scaffold-fold > summary { cursor: pointer; list-style: none; font-weight: 650;
-  font-size: 14px; line-height: 1.5; color: var(--note-accent-ink); padding-right: 156px; }
+  font-size: 14px; line-height: 1.5; color: var(--note-accent-ink); padding-right: 182px; }
 .pdfdesk-doc .pdfdesk-scaffold-fold > summary::-webkit-details-marker { display: none; }
 .pdfdesk-doc .pdfdesk-scaffold-fold > summary::before { content: "▸"; display: inline-block;
   margin-right: .4em; transition: transform .15s ease; }
 .pdfdesk-doc .pdfdesk-scaffold-fold[open] > summary::before { transform: rotate(90deg); }
-/* The row of three buttons stays on the summary's line and outside the fold, so
-   pressing one never toggles the details. */
+/* The row of buttons stays on the summary's line and outside the fold, so
+   pressing one never toggles the details. 2026-12-14 (T-122): the row also
+   carries a 22px 重新生成 circle (the same ↻ as the note page's answer card);
+   the summary's 182px reserve is the 156px for the three words + 22 + 4 gap. */
 .pdfdesk-doc .pdfdesk-scaffold-head > .pdfdesk-act-group { top: 0; right: 0; }
+.pdfdesk-doc .pdfdesk-scaffold-head > .pdfdesk-act-group > .pdfdesk-act-again {
+  width: 22px; height: 22px; padding: 0; border-radius: 50%; }
 .pdfdesk-doc .pdfdesk-scaffold-step { margin: 10px 0 0; }
 .pdfdesk-doc .pdfdesk-scaffold-title { margin: 0 0 6px; font-weight: 650; font-size: .9375em;
   color: var(--note-co-title); }

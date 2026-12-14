@@ -2733,8 +2733,31 @@ try {
   ok('a break-down button names the section address, the product stem and the section statement',
     regionHtml.includes('data-pdfdesk-address="thm-exr-3.1"')
     && regionHtml.includes('data-pdfdesk-link="习题"')
-    && regionHtml.split('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"').length - 1 === 3,
+    && regionHtml.split('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"').length - 1 === 4,
     regionHtml.slice(regionHtml.indexOf('pdfdesk-act-group')))
+  // 2026-12-14 (T-122): one icon-only 重新生成 button repeats the card's own mode
+  // through the same bridge action; the row now has four buttons in one group.
+  const againTag = /<button type="button" class="pdfdesk-act pdfdesk-act-again"([^>]*)>(.*?)<\/button>/u.exec(regionHtml)
+  ok('the break-down card carries one icon-only 重新生成 button in the action group',
+    againTag !== null
+    && againTag[1].includes('data-pdfdesk-action="scaffold-same"')
+    && againTag[1].includes('data-pdfdesk-address="thm-exr-3.1"')
+    && againTag[1].includes('data-pdfdesk-link="习题"')
+    && againTag[1].includes('data-pdfdesk-text="求 $x$ 使 $\\|Ax-b\\|$ 最小。"')
+    && againTag[1].includes('title="重新生成"')
+    && againTag[1].includes('aria-label="重新生成"')
+    && againTag[2].includes('<svg') && againTag[2].includes('M20 12a8 8 0 1 1-3.4-6.6'),
+    againTag === null ? regionHtml.slice(regionHtml.indexOf('pdfdesk-act-group')) : againTag[0])
+  const againActions = []
+  for (const mode of ['same', 'steps', 'auto']) {
+    const body = (await renderMarkdownFragment(scaffoldMarkdown, {
+      ...scaffoldOptions,
+      scaffolds: [{ ...scaffolds[0], mode }],
+    })).body
+    againActions.push(new RegExp(`class="pdfdesk-act pdfdesk-act-again"[^>]*data-pdfdesk-action="scaffold-${mode}"`, 'u').test(body))
+  }
+  ok('重新生成 repeats the mode the card was made with (same / steps / auto)',
+    againActions.every(Boolean), againActions)
   ok('the break-down boxes themselves carry no second row of buttons',
     (regionHtml.match(/pdfdesk-box-stmt pdfdesk-box-fold" open><summary class="pdfdesk-box-label">题干<\/summary><div/gu) ?? []).length === 2)
   ok('the summary keeps its step count in the fold, not in a heading',
@@ -2752,6 +2775,9 @@ try {
 
   const scaffoldHtml = await renderMarkdownHtml(scaffoldMarkdown, { title: '拆解', ...scaffoldOptions, bridge: true, scaffolds })
   const plainHtml = await renderMarkdownHtml(scaffoldMarkdown, { title: '拆解', ...scaffoldOptions, bridge: true })
+  ok('the icon-only 重新生成 circle and the wider summary reserve ship with the break-down stylesheet',
+    /\.pdfdesk-doc \.pdfdesk-scaffold-head > \.pdfdesk-act-group > \.pdfdesk-act-again \{\s*width: 22px; height: 22px; padding: 0; border-radius: 50%; \}/u.test(scaffoldHtml)
+    && /\.pdfdesk-doc \.pdfdesk-scaffold-fold > summary \{[^}]*padding-right: 182px;/u.test(scaffoldHtml))
   ok('the document ships the break-down stylesheet only when it renders one',
     scaffoldHtml.includes('.pdfdesk-scaffold-fold > summary') && scaffoldHtml.includes('.pdfdesk-scaffold-proof')
     && !plainHtml.includes('pdfdesk-scaffold'))

@@ -38,8 +38,11 @@ const HTML_META_FORMAT = 1
  * exercise family's ochre ink (like the note page's exercise card). A page
  * rendered by 12 keeps the old blue-grey strips, so every produced document is
  * rendered once more on next open.
+ * 14 (2026-12-14, T-122) adds the 拆解 card's icon-only 重新生成 button (and the
+ * wider summary reserve its row needs). A page rendered by 13 lacks that
+ * control, so every produced document is rendered once more on next open.
  */
-const HTML_RENDERER_VERSION = 13
+const HTML_RENDERER_VERSION = 14
 
 /**
  * Ceilings for one step body a `/artifact-scaffold` request may carry, in
