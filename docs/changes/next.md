@@ -4719,3 +4719,15 @@
 - 风险 / 未覆盖：①**未真机**（沙箱打不开笔记 iframe）：要重启后点一次「习题一」的圈，看请求是不是只列这一节、产物标题是不是习题一、笔记页那张卡是不是落在 §5.1；②节的题地址来自**节的页窗**（`owned`），c05 的 `thm-exr-9/10` 落在 §5.2 的窗口里，所以「习题一」的圈只有 8 题（不是 10）——这是 source 的窗口重叠，不是本片引入；要修得给 `exr` 补所属节或按题号连续段切，另开单元；③**旧数据不修**：`习题五 解答` 那份整章 md + 退化侧车仍在，它的链接行只覆盖 1 题，要正确只能按上一轮答复里的请求重生成；④产物页的缓存不重渲（`HTML_RENDERER_VERSION` 未升），缓存里的旧习题页按钮仍是旧的全章请求；⑤方案一（按题号兜底 + 版本升 12）**按证据放弃**：c19 那份「习题十二」全文只有 3 个 `##`/3 个 `::: stmt`/3 个 `（Pg. 484 T8）` 标记、0 个难度星标，21 条 `exr` 没有逐题锚点，且 `Pg.` 是书上页码（source 里是 PDF 页 13–16），按题号最多配出「3 条对 21 条」，配了也是错的；⑥覆盖排除只改「应写」口径，提示词的地址索引仍列节地址（没改提示词，免得动模型输入），两者不一致是无害的；⑦`build:host-ui` 仍是沙箱 `spawn EPERM`（`src/client/host-ui-entry.js` 只 import 官方 Button/Input/Modal/Menu，本片没动它，`vendor/host-ui.cjs` 不受影响），发版前在能跑的机器上补一次。
 - 回退：单 commit `git revert`（含 `client.js` 重建）；旧客户端不认识 `exercises`（多出来的字段直接丢掉），旧 Host 渲染的页面没有该属性，两端都退回原来的全章请求，不破坏任何既有动作。
 - **CHANGELOG 草稿**：笔记页习题卡上的圆钮现在只生成**这一节这一组**的习题（产物标题也用这一组的名字），不再把整章习题都做一遍；「本章产物」菜单也能看到 HTML 产物了，不会只显示同名的旧 PDF；每节生成后的覆盖行不再把「节 / 图 / 表」算成该写却没写的地址，缺口只报真正的卡片。
+
+## T-20261214-98 · 三枚笔记入口放进工具行「聊天」块右侧（保持两行）；顶条回归清爽
+
+- 用户可感知：①阅读器**顶条**（书架 / 返回章节 / 标题 / 页码 / 定理索引 / 缩放 那一行）不再有「生成本章笔记 / 查看笔记 / 复习」；②它们出现在**下方工具行**里、「聊天」块（带「打开AI聊天」那个）的**右边**，单独一块，块头是「笔记」，三枚按钮与「打开AI聊天」同一套次按钮（`md-subbar-btn`），工具行仍是原来的两行；③顶条的「定理/定义」索引胶囊不再被挤成一个点——那一行不再需要给三枚按钮让位。
+- 入口：`src/client/features/reader/reader.js`（顶条里删掉 `NoteTaskButton` / `NoteViewButton` 两处挂载；`md-reader-subbar` 里、`聊天` 那个 `md-reader-section` 之后新增 `data-label: 笔记` 的 `md-reader-section`，内挂 `NoteTaskButton`（`onOpen: props.onOpenNotebook`）/ `NoteViewButton`（`onOpen` + `review: false`）/ `NotesReviewButton` + `NotesReviewPanel`（`open`/`onToggle` 由新增的 `notesReview` state 控制，面板走既有 `PANEL_STYLE`，锚在 `.md-reader` 右上角）；新增 `import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'`；`client.js` 重建 **2,417.3 KB**）。
+- 原因（用户 2026-12-14 10:0x：「我说的从来都只有主栏工具栏」＋ 截图圈出工具行里的「聊天 打开AI聊天」；10:1x 确认「对，而且保持两行」）：前两版我把入口先后挂到页签条末尾、页签条「聊天」块右端，都不是这条工具栏；真正的目标是 `md-reader-subbar` 第二行、「聊天」块右侧，且**不能把两行撑成三行**。
+- 行为：这一块与「聊天」块同一行、同一套块头（`data-label`）与次按钮；只在章节目录页出现（产物 PDF、整本书不画）；复习面板从这一块打开，位置沿用旧的浮动面板（`.md-reader` 右上，宽 `min(560px, 100%-24px)`）。
+- 契约：无路由 / 端点 / locale 键 / 存储键 / 事件名变化；`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node --check` 改动文件 + `client.js` / `index.js`；`note-view` **109**（入口不在顶条、在工具行；块顺序 task→view→review；块在「聊天」之后）；`note-task-client` **222**（按钮在工具行、章节 key 重挂）；`note-live-tab` **132**（顶条不再挂载入口、工具行把 `onOpenNotebook` 交下去）；全套 **150/150 FILES, FAILED 0**；T1 **0/0** / T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 0（16）。
+- 风险 / 未覆盖：①**未真机**（沙箱打不开界面）：要看三件事——工具行仍是两行、`笔记` 块在「打开AI聊天」右边、顶条胶囊能读到文字；②窄窗口（约 1280）下第二行可能再折一行，需真机确认；③复习面板沿用旧的浮动位置（右上角），不是贴着按钮弹出；④`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：「生成本章笔记 / 查看笔记 / 复习」挪到了阅读器下方工具行里、「聊天」块右边，单独一块「笔记」，和「聊天」同一身块；工具行仍是两行，顶条不再被挤——定理/定义索引胶囊重新能读到文字。

@@ -603,10 +603,14 @@ const subbarStart = readerText.indexOf("className: 'md-reader-subbar'")
 const barBlock = barStart < 0 || subbarStart < 0 ? '' : readerText.slice(barStart, subbarStart)
 const subbarBlock = subbarStart < 0 ? '' : readerText.slice(subbarStart)
 ok('the reader imports the notes entry', readerText.includes("from '../notes/panel.js'"))
-ok('the button is inside the reader top bar', barBlock.includes('h(NoteTaskButton'))
-ok('the button is not in the chat tool row', !subbarBlock.includes('NoteTaskButton'))
+// 2026-12-14: the button moved from the top bar into the tool row's 笔记 block
+// (right after 聊天), so the assertions follow it there.
+ok('the button is inside the tool row, not the top bar',
+  !barBlock.includes('h(NoteTaskButton')
+  && /'data-label': format\('noteGroup'\)[\s\S]{0,400}h\(NoteTaskButton,/u.test(subbarBlock))
 ok('only a chapter document gets the button', readerText.includes('chapterDocument && props.wholeBook !== true'))
-ok('the chapter key remounts the panel on chapter change', barBlock.includes('chapterKey(reader.bookId, reader.code)'))
+ok('the chapter key remounts the panel on chapter change',
+  subbarBlock.includes('key: chapterKey(reader.bookId, reader.code)'))
 
 ok('the task adapter knows the task route', taskText.includes("'note-task'"))
 ok('the task adapter knows the preview route', taskText.includes("'note-preview'"))

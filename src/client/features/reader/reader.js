@@ -19,6 +19,7 @@ import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQue
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
 import { NoteTaskButton } from '../notes/panel.js'
 import { NoteViewButton } from '../notes/view.js'
+import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
 import { addQuestionToChat } from '../questions/inject.js'
 import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
@@ -118,6 +119,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
       // held; releasing it gives the previous tool back without a mode change.
       const [spaceHeld, setSpaceHeld] = useState(false)
       const [toolsOpen, setToolsOpen] = useState(false)
+      // 2026-12-14: the review panel the tool row's 笔记 block opens. The block
+      // owns it, like the side toolbar's notes row owns its own, so the panel
+      // anchors under that row instead of the whole reader.
+      const [notesReview, setNotesReview] = useState(false)
       const barRef = useRef(null)
       const subbarRef = useRef(null)
       // The workspace tab strip (1.2) sits between the bar and the tool row.
@@ -3206,38 +3211,10 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 props.onPage(row.page)
               },
             }),
-            // N2c: the chapter's notes job. A produced PDF or a whole book has
-            // no chapter source to read, so the entry only exists on a chapter
-            // document; a chapter that is merely missing its prefix/OCR keeps
-            // the button clickable, because the Host's 409 explains which part
-            // is missing.
-            // B2 (2026-12-11): the entry opens the notebook tab and starts the
-            // job there; the tab renders the live generation, so the old
-            // floating panel never mounts from this bar.
-            chapterDocument && props.wholeBook !== true
-              ? h(NoteTaskButton, {
-                key: chapterKey(reader.bookId, reader.code),
-                bookId: reader.bookId,
-                code: reader.code,
-                onOpen: props.onOpenNotebook,
-              })
-              : null,
-            // N4: the saved notebook as 全程 / 精品 pages. Only a chapter
-            // document has a notebook (a produced PDF or a whole book has no
-            // chapter source), and the Host answers an empty notebook with the
-            // empty state rather than a 404, so the entry stays clickable.
-            // B1 (2026-12-11): the notebook is a tab now, so the entry lights
-            // that tab and the page draws the stage in place of the document;
-            // the entry reads as pressed while the tab is the lit one.
-            chapterDocument && props.wholeBook !== true
-              ? h(NoteViewButton, {
-                key: `note-view|${chapterKey(reader.bookId, reader.code)}`,
-                bookId: reader.bookId,
-                code: reader.code,
-                onOpen: props.onOpenNotebook,
-                active: noteStage !== null,
-              })
-              : null,
+            // 2026-12-14: the two note entries left this row for the tool row
+            // below, beside 聊天 (`md-reader-section[data-label="笔记"]`). This
+            // row holds paging, the 定理/定义 chip and zoom and never wraps; the
+            // entries took the room the chip needed and squeezed it to a caret.
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
@@ -3490,6 +3467,45 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 title: format('chatOpenPanel'),
                 onClick: () => props.onStartChat(),
               }, format('chatOpenPanel')))
+            : null,
+          // 2026-12-14: the chapter's three note entries, right after 聊天 and in
+          // the same block 版式 (one 笔记 label + the same 次按钮). They used to
+          // live in the top bar, which never wraps: the 定理/定义 chip was
+          // squeezed down to its caret to make room. This row already wraps to
+          // two lines, and the block joins the second one.
+          chapterDocument && props.wholeBook !== true
+            ? h('div', { className: 'md-reader-section', 'data-label': format('noteGroup') },
+              h(NoteTaskButton, {
+                key: chapterKey(reader.bookId, reader.code),
+                bookId: reader.bookId,
+                code: reader.code,
+                // B2: the job opens the notebook tab and runs there.
+                onOpen: props.onOpenNotebook,
+              }),
+              h(NoteViewButton, {
+                key: `note-view|${chapterKey(reader.bookId, reader.code)}`,
+                bookId: reader.bookId,
+                code: reader.code,
+                onOpen: props.onOpenNotebook,
+                active: noteStage !== null,
+                // This block owns the review entry, so the view entry keeps none.
+                review: false,
+              }),
+              h(NotesReviewButton, {
+                key: `note-review|${chapterKey(reader.bookId, reader.code)}`,
+                bookId: reader.bookId,
+                code: reader.code,
+                open: notesReview,
+                onToggle: () => setNotesReview(value => !value),
+              }),
+              notesReview
+                ? h(NotesReviewPanel, {
+                  key: `note-review-panel|${chapterKey(reader.bookId, reader.code)}`,
+                  bookId: reader.bookId,
+                  code: reader.code,
+                  onClose: () => setNotesReview(false),
+                })
+                : null)
             : null,
         ),
         // This line always carries the × (and often cancel / retry / export

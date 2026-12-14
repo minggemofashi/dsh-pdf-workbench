@@ -438,12 +438,22 @@ ok('the panel is a reader-pane absolute layer, not a new modal',
   viewText.includes("position: 'absolute'") && viewText.includes("role: 'dialog'"))
 
 ok('the reader imports the saved-notes entry', readerText.includes("from '../notes/view.js'"))
-ok('the entry is inside the reader top bar', barBlock.includes('h(NoteViewButton'))
-ok('the entry is beside the generate-notes button',
-  barBlock.indexOf('h(NoteTaskButton') >= 0 && barBlock.indexOf('h(NoteViewButton') > barBlock.indexOf('h(NoteTaskButton'), barBlock.slice(0, 200))
-ok('the entry is not in the chat tool row', !subbarBlock.includes('NoteViewButton'))
-ok('the entry only exists on a chapter document',
-  (readerText.match(/chapterDocument && props\.wholeBook !== true/gu) ?? []).length >= 2)
+// 2026-12-14: the entries left the top bar for the tool row's 笔记 block, right
+// after 聊天 — that row wraps to two lines anyway, and the top bar (which never
+// wraps) had been paying for them with the 定理/定义 chip.
+const notesBlockAt = subbarBlock.indexOf("'data-label': format('noteGroup')")
+const notesBlock = notesBlockAt < 0 ? '' : subbarBlock.slice(notesBlockAt, notesBlockAt + 1200)
+ok('the entries live in the tool row, not the top bar',
+  !barBlock.includes('h(NoteViewButton') && !barBlock.includes('h(NoteTaskButton'))
+ok('the entries are one 笔记 block beside the 聊天 block',
+  notesBlock.includes('h(NoteTaskButton, {')
+  && notesBlock.indexOf('h(NoteTaskButton, {') < notesBlock.indexOf('h(NoteViewButton, {')
+  && notesBlock.indexOf('h(NoteViewButton, {') < notesBlock.indexOf('h(NotesReviewButton, {'), notesBlock.slice(0, 240))
+ok('the 笔记 block follows the 聊天 block in that row',
+  subbarBlock.indexOf("'data-label': format('chatTabLabel')") >= 0
+  && subbarBlock.indexOf("'data-label': format('chatTabLabel')") < subbarBlock.indexOf("'data-label': format('noteGroup')"))
+ok('the entries only exist on a chapter document',
+  (readerText.match(/chapterDocument && props\.wholeBook !== true/gu) ?? []).length >= 1)
 
 /* ------------------------------- 6b. N6b-3: the note-page bridge (12-11) -- */
 

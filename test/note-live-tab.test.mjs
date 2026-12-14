@@ -625,10 +625,14 @@ ok('the entry keeps no second task panel for the tab branch',
 const readerBar = readerText.indexOf("className: 'md-reader-bar'")
 const readerSubbar = readerText.indexOf("className: 'md-reader-subbar'")
 const readerBarText = readerBar < 0 || readerSubbar < 0 ? readerText : readerText.slice(readerBar, readerSubbar)
+// 2026-12-14: the entry moved out of the top bar into the tool row's 笔记 block,
+// which sits *inside* the subbar block — the bar itself no longer mounts it.
 const readerButtonStart = readerBarText.indexOf('h(NoteTaskButton, {')
 const readerButtonText = readerButtonStart < 0 ? '' : readerBarText.slice(readerButtonStart, readerButtonStart + 500)
-ok('the 100% bar hands the entry the notebook tab opener',
-  readerButtonText.includes('onOpen: props.onOpenNotebook,'), readerButtonText.slice(0, 400))
+ok('the top bar no longer mounts the entry', readerButtonText === '')
+ok('the tool row hands the entry the notebook tab opener',
+  /h\(NoteTaskButton, \{[\s\S]{0,300}?onOpen: props\.onOpenNotebook,/u.test(readerText),
+  readerText.slice(readerText.indexOf("'data-label': format('noteGroup')"), readerText.indexOf("'data-label': format('noteGroup')") + 400))
 ok('the 100% bar still only shows the entry on a chapter PDF',
   readerText.includes('chapterDocument && props.wholeBook !== true'), true)
 
