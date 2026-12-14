@@ -190,6 +190,9 @@
     /** The key of {@link NOTE_FONTS} the note editor should start with. */
     const NOTE_FONT_KEY = 'pdfdesk:note-font'
 
+    /** The last note-text font size the user chose (a number string, 12–48). */
+    const NOTE_SIZE_KEY = 'pdfdesk:note-size'
+
     /**
      * The shared plane's `left`/`right`/`top`/`bottom` margins, JSON, in page
      * units.
@@ -382,6 +385,7 @@ export {
   HIGHLIGHT_WIDTH_KEY,
   INK_STYLE_KEY,
   NOTE_FONT_KEY,
+  NOTE_SIZE_KEY,
   PLANE_MARGINS_KEY,
   PAPER_MODE_KEY,
   ENHANCE_KEY_PREFIX,

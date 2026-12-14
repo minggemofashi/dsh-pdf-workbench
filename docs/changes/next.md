@@ -5288,3 +5288,14 @@
   - ⑤ `exerciseStemForGroup` 若章里同时存在多个恰好覆盖同组的产物，按 `readingNames` 的 zh 排序取第一个；通常只会有一份（ensure 已改成复用）。
 - 回退：`git revert` 本 commit（Host 4 文件 + 3 测试文件 + 文档；无 client/存储迁移）。`HTML_RENDERER_VERSION` 回 14 会让旧缓存回退到缺按钮版本。
 - **CHANGELOG 草稿**：直接在习题会话里让 AI 解答出的习题页（没有地址侧车的 HTML）现在也能被笔记页认作那一组「习题一 解答」的入口，点「生成解答」会接着写回这一份；并且这类习题页每个题干右上角都会有「同逻辑 / 按逻辑 / 自动 / 看笔记」按钮，拆解结果可以写回页面。
+
+## T-20261214-133 · 白纸文字字号可调并记住（与页内笔记共用）
+
+- 用户可感知：白纸工具条在选中文字工具（T）时出现「字号」滑杆（12–48px，默认 14px）；改过之后，下一段新文字就用这个字号，切章、重开白纸、重启 DSH 后仍然保留。阅读器（含分栏预览）里改的笔记字号也会记下来，白纸与它们共用最后选过的字号。
+- 入口：`src/client/shared/storage-keys.js`（新增 `NOTE_SIZE_KEY='pdfdesk:note-size'`，并导出）；`src/client/features/ink/controls.js`（`NOTE_SIZE_MIN/MAX` 供字号滑杆与 clamp 共用）；`src/client/features/blanks/blanks.js`（`readNoteSize` / `writeNoteSize` / `clampNoteSize`；`defaultNoteStyle()` 的 `fontSize` 改为读取记忆；`BlankView` 改为可写入的 `noteStyle`、`changeNoteSize`，且仅在 `tool === 'text'` 时多渲染一组字号滑杆）；`src/client/features/reader/reader.js` 与 `side.js` 的 `changeNoteStyle` 在 `patch.fontSize` 为数字时调用 `writeNoteSize`；`client.js` 重建 2490.5 KB。
+- 原因：字号此前只存在组件 state，`defaultNoteStyle()` 固定回 `NOTE_SIZES[0]`（14px）；字体已经有 `NOTE_FONT_KEY` 全局记忆，字号没有。白纸原本没有字号入口，新文字只能吃 14px 默认值，无法「记忆」。
+- 契约：localStorage +1 键（52→53，`node scripts/arch-snapshot.mjs --write` 已更新快照）；字号范围 12–48、取整、非数字/坏字符串回落 14；无新路由、无 locale 键、无 schema 变化。存的是数字字符串，旧数据没有该键时继续使用 14px。
+- 验证（均 exit 0）：新 `node test/note-size-memory.test.mjs` → 18 checks；`node test/blank-sheet-file.test.mjs` → 37 checks（按新 UI 更新 2 条静态断言：第 7 组仅文字工具时出现、4 个 caption 键）；`blanks-feel` 81、`ink-style` 42、`client-build` 16、`client-modules` 9、`check-routes` 0；全套 `run-all-tests.ps1` → **153 FILES, FAILED 0（51.7 s）**；T1/T2 `tsc --noEmit` → 0 / 0；`arch-snapshot` → `routes=126 source=modules prefix=2 zh=1502 en=1502 localStorage=53 endpoints=106`；`check-keys`（missing none）、`check-deps`（forward references none）、`release-guard-test`（RELEASE GUARD OK）。
+- 风险 / 未覆盖：① 未真机；需重启 DSH 后点白纸的 T 工具看新增「字号」组，拖到非默认字号后退出/重开确认新文字沿用。② 选文字工具时多出第 7 组，白纸工具条很窄时可能换行；样式复用了现有 `.md-blank-group` / `.md-note-style-row` / `.md-blank-width` 规则，未新增 CSS。③ 已挂载的另一个上下文（分栏里同时打开着的阅读器）不会实时跟随白纸滑杆，它在下一次挂载/刷新后读到新值；本次只做持久化，不做跨面板广播。④ 仅 localStorage；浏览器存储被禁用时与字体记忆一样只在本次 visit 生效。
+- 回退：`git revert` 本 commit（含 `client.js` 与 snapshot）。
+- **CHANGELOG 草稿**：白纸里选中文字工具后可以调字号了（12–48px）；这次选的字号会被记住，下一次新建文字、切章、重开或重启后仍然沿用，阅读器里的笔记字号也共用这份记忆。

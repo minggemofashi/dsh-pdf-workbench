@@ -128,12 +128,13 @@ ok('the folded sheet rail leaves a floating handle on the canvas',
 // Boss 2026-12-10 21:5x: the blank sheet's rail used one framed button per
 // control; it now follows the reader's Word-style groups (43c13c4 / T-30).
 const groupRule = themeText.match(/\.md-blank-rail \.md-blank-group \{([^}]*)\}/u)
-ok('the blank rail renders six Word-style groups',
-  (blankText.match(/className: \u0027md-blank-group/gu) ?? []).length === 6,
+ok('the blank rail renders six base groups plus the text-only size group',
+  (blankText.match(/className: \u0027md-blank-group/gu) ?? []).length === 7
+  && /tool === \u0027text\u0027\s*\n\s*\? h\(\u0027div\u0027, \{ className: \u0027md-blank-group\u0027, \u0027data-label\u0027: format\(\u0027annotFontSize\u0027\) \}/u.test(blankText),
   (blankText.match(/className: \u0027md-blank-group/gu) ?? []).length)
 const groupLabels = [...blankText.matchAll(/\u0027data-label\u0027: format\(\u0027([^\u0027]+)\u0027\)/gu)].map(match => match[1])
-ok('only the three existing locale keys caption the groups',
-  groupLabels.length === 3 && groupLabels.join(',') === 'annotTools,annotColorHint,annotWidthHint', groupLabels)
+ok('the groups reuse the existing caption keys, with the size group last',
+  groupLabels.length === 4 && groupLabels.join(',') === 'annotTools,annotColorHint,annotWidthHint,annotFontSize', groupLabels)
 ok('the groups are 40px soft blocks',
   groupRule !== null && /min-height:\s*40px/u.test(groupRule[1])
   && /padding:\s*4px/u.test(groupRule[1]) && /border-radius:\s*8px/u.test(groupRule[1])

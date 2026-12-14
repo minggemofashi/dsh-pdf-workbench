@@ -9,7 +9,7 @@
  * @module dsh-pdf-workbench/client/features/blanks/blanks
  */
 
-import { ColorFieldButton, NOTE_SIZES, NoteEditor, inkEraseReach, isMonoInk, penPalette, sameList } from '../ink/controls.js'
+import { ColorFieldButton, NOTE_SIZES, NOTE_SIZE_MIN, NOTE_SIZE_MAX, NoteEditor, inkEraseReach, isMonoInk, penPalette, sameList } from '../ink/controls.js'
 import { InkMarks, NOTE_FONTS, ShapeMark, paperInkColor } from '../ink/marks.js'
 import { ERASER_ICON, annotIcon } from '../reader/icons.js'
 import { useChapterView } from '../reader/state.js'
@@ -19,7 +19,7 @@ import { inkHit, inkPointOfFree, noteBox, smoothStroke } from '../../shared/geom
 import { KitButton, KitModal, NoticeBar } from '../../shared/kit.js'
 import { format } from '../../shared/locale.js'
 import { h, useEffect, useRef, useState } from '../../shared/react.js'
-import { NOTE_FONT_KEY } from '../../shared/storage-keys.js'
+import { NOTE_FONT_KEY, NOTE_SIZE_KEY } from '../../shared/storage-keys.js'
 import { blankBounds, exportBlankPng, exportSheetJson } from './export.js'
 import { MAX_IMAGE_CHARS, imageBox, sanitizeImported, sheetElementsOf } from './sheet-file.js'
 import { BLANKS_CHANGED_EVENT } from '../../shared/events.js'
@@ -522,7 +522,7 @@ import { requestDeskOpen } from '../sessions/host.js'
       const [tool, setTool] = useState('pen')
       const [color, setColor] = useState(() => defaultNoteStyle().color)
       const [width, setWidth] = useState(2)
-      const [noteStyle] = useState(() => defaultNoteStyle())
+      const [noteStyle, setNoteStyle] = useState(() => defaultNoteStyle())
       const [draftStroke, setDraftStroke] = useState(null)
       const [shapeDraft, setShapeDraft] = useState(null)
       const [textDraft, setTextDraft] = useState(null)
@@ -1010,6 +1010,14 @@ import { requestDeskOpen } from '../sessions/host.js'
           fontWeight: style.fontWeight === 'bold' ? 'bold' : 'normal',
           fontStyle: style.fontStyle === 'italic' ? 'italic' : 'normal',
         })
+      }
+      const changeNoteSize = value => {
+        const number = Number(value)
+        if (!Number.isFinite(number)) return
+        const next = clampNoteSize(number)
+        writeNoteSize(next)
+        setNoteStyle(current => ({ ...current, fontSize: next }))
+        setNoteEdit(current => (current === null ? current : { ...current, fontSize: next }))
       }
       const editText = (index, event) => {
         if (tool !== '') return
@@ -1719,6 +1727,20 @@ import { requestDeskOpen } from '../sessions/host.js'
               h('span', { className: 'md-note-size-value' }, `${width}px`)
             )),
             h('span', { className: 'md-rail-sep', 'aria-hidden': true }),
+            tool === 'text'
+              ? h('div', { className: 'md-blank-group', 'data-label': format('annotFontSize') },
+                h('span', { className: 'md-note-style-row md-blank-width' },
+                  h('span', { className: 'md-note-style-label' }, format('annotFontSize')),
+                  h('input', {
+                    type: 'range',
+                    min: NOTE_SIZE_MIN, max: NOTE_SIZE_MAX, step: 1,
+                    value: noteStyle.fontSize,
+                    'aria-label': format('annotFontSize'),
+                    onChange: event => changeNoteSize(event.target.value),
+                  }),
+                  h('span', { className: 'md-note-size-value' }, `${noteStyle.fontSize}px`)
+                ))
+              : null,
             h('div', { className: 'md-blank-group' },
             h(KitButton, {
               type: 'button', className: 'md-rail-btn',
@@ -2131,13 +2153,55 @@ import { requestDeskOpen } from '../sessions/host.js'
     }
 
     /**
-     * The style a new note starts with. The font is the remembered one; the rest
-     * are the long-standing defaults.
+     * Clamp a note-text size to the shared slider range, falling back to the
+     * default for an unreadable value.
+     * @param {unknown} value - the stored or proposed size in screen pixels.
+     * @returns {number} an integer between 12 and 48.
+     */
+    function clampNoteSize(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return NOTE_SIZES[0]
+      return Math.max(NOTE_SIZE_MIN, Math.min(NOTE_SIZE_MAX, Math.round(number)))
+    }
+
+    /**
+     * The note-text size the user chose last. One global preference, shared by
+     * the reader's page notes and the whiteboard.
+     * @returns {number} an integer between 12 and 48.
+     */
+    function readNoteSize() {
+      try {
+        const raw = window.localStorage.getItem(NOTE_SIZE_KEY)
+        if (raw === null || raw === '') return NOTE_SIZES[0]
+        return clampNoteSize(raw)
+      } catch {
+        return NOTE_SIZES[0]
+      }
+    }
+
+    /**
+     * Remember the note-text size for the next note.
+     * @param {number|string} size - the slider's value in screen pixels.
+     * @returns {void}
+     */
+    function writeNoteSize(size) {
+      const number = Number(size)
+      if (size === null || size === '' || typeof size === 'boolean' || !Number.isFinite(number)) return
+      try {
+        window.localStorage.setItem(NOTE_SIZE_KEY, String(clampNoteSize(number)))
+      } catch {
+        // storage unavailable: the choice lasts for this page visit
+      }
+    }
+
+    /**
+     * The style a new note starts with. The font and size are the remembered
+     * ones; the rest are the long-standing defaults.
      * @returns {{ fontSize: number, fontFamily: string, color: string, textAlign: string, fontWeight: string, fontStyle: string }} the style.
      */
     function defaultNoteStyle() {
       return {
-        fontSize: NOTE_SIZES[0],
+        fontSize: readNoteSize(),
         fontFamily: readNoteFont(),
         color: '#1f1f1f',
         textAlign: 'left',
@@ -2340,6 +2404,9 @@ export {
   BlankView,
   readNoteFont,
   writeNoteFont,
+  readNoteSize,
+  writeNoteSize,
+  clampNoteSize,
   defaultNoteStyle,
   SHAPE_TOOLS,
   createInkGestures,

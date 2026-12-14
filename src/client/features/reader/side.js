@@ -7,7 +7,7 @@
  */
 
 import React from 'react'
-import { SHAPE_TOOLS, createInkGestures, writeNoteFont } from '../blanks/blanks.js'
+import { SHAPE_TOOLS, createInkGestures, writeNoteFont, writeNoteSize } from '../blanks/blanks.js'
 import { HIGHLIGHT_COLORS, NOTE_SIZES, NoteEditor, NoteStyleControls, PenStyleControls, applyNote, inkEraseReach, isMonoInk, penPalette } from '../ink/controls.js'
 import { InkMarks, ShapeMark, StaticInk, paperInkColor } from '../ink/marks.js'
 import { TRANSLATED_DOCUMENT, createAnnotationStore, useInkEditorState } from '../ink/state.js'
@@ -851,8 +851,9 @@ import { readView, subscribeView, syncView } from '../../shared/viewer-bus.js'
         noteText.current = text
       }
       const changeNoteStyle = patch => {
-        // The font is a global preference: the next note of any book starts with it.
+        // The font and size are global preferences: the next note of any book starts with them.
         if (typeof patch.fontFamily === 'string') writeNoteFont(patch.fontFamily)
+        if (Number.isFinite(patch.fontSize)) writeNoteSize(patch.fontSize)
         setNoteStyle(current => ({ ...current, ...patch }))
         setNoteEdit(current => (current === null ? current : { ...current, ...patch }))
       }

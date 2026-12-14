@@ -18,6 +18,11 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
     /** The four text sizes, in screen pixels (the note keeps its size at any zoom). */
     const NOTE_SIZES = [14, 18, 22, 28]
 
+    /** The note-size slider's range, shared with the remembered value's clamp. */
+    const NOTE_SIZE_MIN = 12
+
+    const NOTE_SIZE_MAX = 48
+
     /** The note colours offered in the in-place editor. */
     const NOTE_COLORS = ['#1f1f1f', '#c0392b', '#2f6df6', '#1e8a4c', '#d9820b']
 
@@ -348,7 +353,7 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
           h('input', {
             type: 'range',
             className: 'md-note-size-range',
-            min: 12, max: 48, step: 1,
+            min: NOTE_SIZE_MIN, max: NOTE_SIZE_MAX, step: 1,
             value: size,
             'aria-label': format('annotFontSize'),
             onChange: event => props.onChange({ fontSize: Number(event.target.value) }),
@@ -643,6 +648,8 @@ import { CUSTOM_COLORS_KEY } from '../../shared/storage-keys.js'
 
 export {
   NOTE_SIZES,
+  NOTE_SIZE_MIN,
+  NOTE_SIZE_MAX,
   HIGHLIGHT_COLORS,
   ColorFieldButton,
   applyNote,

@@ -3179,6 +3179,7 @@
     "pdfdesk:masks:${}:${}:${}",
     "pdfdesk:mode",
     "pdfdesk:note-font",
+    "pdfdesk:note-size",
     "pdfdesk:output",
     "pdfdesk:page-cache-limit",
     "pdfdesk:page:${}:${}",
