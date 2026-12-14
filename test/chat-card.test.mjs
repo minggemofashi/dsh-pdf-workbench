@@ -1030,7 +1030,9 @@ ok('the answered turn keeps the page its act named, next to the address',
   && /next\.set\(turnKey, \{\s*\n\s*address: target\.address,/u.test(paneText), true)
 ok('the exercise row rides the same answer and only when a page was named',
   /const exerciseRow = turnLink === ''[\s\S]{0,80}\? null[\s\S]{0,400}h\(ChatAnswerExercise, \{/u.test(paneText)
-  && /\n\s+exerciseRow,\s*\n\s+cardRow,/u.test(paneText))
+  // 2026-12-14 (T-111): the 习题 solving answer's 「收入习题页」 row sits between
+  // the page entry and the card rows — same answer, same action strip.
+  && /\n\s+exerciseRow,\s*\n\s+solutionsRow,\s*\n\s+cardRow,/u.test(paneText))
 ok('the exercise row is 习题-slot only: a 答疑 按例子证明 turn never offers it',
   /const exerciseRow = turnLink === '' \|\| activeSlot !== chatSlotOf\('exercise'\)/u.test(paneText)
   && paneText.indexOf("activeSlot !== chatSlotOf('exercise')") < paneText.indexOf('h(ChatAnswerExercise, {'),

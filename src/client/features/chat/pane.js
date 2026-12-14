@@ -45,6 +45,7 @@ import { createPortal } from 'react-dom'
 import { dropChatAct, peekChatAct, peekChatFocus, takeChatAct, takeChatFocus } from './act-queue.js'
 import { chatContextQuery, useChatContext } from './context.js'
 import { isEmptyDrafts, attachmentDraftKey, readDrafts, writeDrafts } from './draft-store.js'
+import { extractSolutionsFence } from './solutions.js'
 import {
   addAttachment,
   attachmentKey,
@@ -391,8 +392,18 @@ import {
     // chat turns it into a request in the 习题 slot. These four helpers are the
     // pure half: the component only owns the refs and the send.
 
-    /** The act actions this pane handles: the bridge's own whitelist, accepted as it is. */
-    const HTML_ACT_ACTION_SET = new Set(BRIDGE_ACT_ACTIONS)
+    /**
+     * The actions that become this chat's turn: the bridge's chat list plus the
+     * 习题 picker's submit (2026-12-14, T-111).
+     *
+     * `exercise-solve` is a pane action on the note page — the press opens the
+     * panel and never reaches the chat — but the panel's submit parks the same
+     * action for this pane to send, and the announcement is the only wake-up an
+     * already-lit chat hears. So the chapter gate and the listener accept it,
+     * while the bridge still keeps it off its own chat list (no page ever sends
+     * it as a chat act).
+     */
+    const HTML_ACT_TURN_ACTIONS = new Set([...BRIDGE_ACT_ACTIONS, 'exercise-solve'])
 
     /** The address prefix of an exercise section: the only address a 拆解 act names. */
     const EXERCISE_ADDRESS_PREFIX = 'thm-exr'
@@ -473,12 +484,22 @@ import {
      * exercise card (「去习题会话生成」). The address only names which chapter's
      * exercise row was pressed — the request itself asks for the whole chapter's
      * exercise page — so the kind is `exercise-product` and it names no mode.
+     *
+     * 2026-12-14 (T-111): `exercise-solve` is the same circle after the picker
+     * was introduced. The press itself is a pane action (it opens the panel);
+     * the panel's submit parks this action with the picked problems, and the
+     * request solves exactly those. Its kind is `exercise-solution`, which keeps
+     * it apart from the whole-page `exercise-product` family: this turn owes a
+     * `pdfdesk-solutions` fence, not an `article_pdf` product.
      * @param {*} action - the act's action.
      * @param {string} address - the act's normalised P4 address.
-     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`exercise-product` ('' when the act asks for none of them), `mode` is `same`/`steps`/`auto`.
+     * @returns {{ kind: string, mode: string }} `kind` is `scaffold`/`check`/`exercise-product`/`exercise-solution` ('' when the act asks for none of them), `mode` is `same`/`steps`/`auto`.
      */
     function htmlActKindOf(action, address) {
+      // The legacy `exercise-ask` keeps its old kind: a cached page that still
+      // reaches this path (an old session's queued act) asks for the page.
       if (action === 'exercise-ask') return { kind: 'exercise-product', mode: '' }
+      if (action === 'exercise-solve') return { kind: 'exercise-solution', mode: '' }
       const mode = typeof action === 'string'
         && Object.prototype.hasOwnProperty.call(HTML_ACT_SCAFFOLD_MODES, action)
         ? HTML_ACT_SCAFFOLD_MODES[action]
@@ -535,6 +556,78 @@ import {
     const EXERCISE_SCOPE_MAX = 60
 
     /**
+     * The first line of a 习题 solving request (2026-12-14, T-111): the one
+     * sentence the reader sees in the chat bubble and reads as their own words.
+     * It is a fixed opener — {@link injectedRequestLabel} takes the whole first
+     * line verbatim, so the visible bubble and the model's prompt never drift.
+     */
+    const EXERCISE_SOLVE_ASK = '帮我解答一下'
+
+    /** The group name the opener falls back to when the press named none. */
+    const EXERCISE_SOLVE_GROUP = '本章习题'
+
+    /**
+     * The requirement line every 习题 solving request carries: only the picked
+     * problems, one `##` per problem with no rewritten statement, the solution
+     * in `::: prf`, and one `pdfdesk-solutions` fence at the end whose segments
+     * are split by `<!-- 地址：… -->` comments (the Host's sidecar format).
+     *
+     * 2026-12-14 (T-111 follow-up): the fence holds the **solution body only** —
+     * no `##` heading, no `::: prf`, no statement — because the Host adds that
+     * frame itself from the group's own data. A model that repeated them would
+     * get a second heading and a nested proof box on the page.
+     */
+    const EXERCISE_SOLVE_REQUIREMENT = '要求：只解上面这些题，其它题不要动；每题一个 ## 第 N 题，题面不要重写；解答放 ::: prf；'
+      + '最后附一段 ```pdfdesk-solutions 围栏：围栏里每题只放该题解答的 Markdown 本体，不要 ## 标题、不要 ::: prf、不要题面；'
+      + '段前只写 <!-- 地址：<地址> --> 一行。'
+
+    /** The visible bubble a 「收入习题页」 press sends when the fence was missing. */
+    const SOLUTIONS_RETRY_TEXT = '把上面每题的解答整理成 ```pdfdesk-solutions 围栏'
+
+    /** The 「收入习题页」 button's own label. */
+    const SOLUTIONS_RETRY_LABEL = '收入习题页'
+
+    /**
+     * The number one exercise address names (`thm-exr-3` → `3`).
+     *
+     * The request's first line quotes the problems by their printed number, and
+     * the only source this client has is the act's address list: the Host's
+     * index carries `number` but the chat never sees it. The address prefix is
+     * the renderer's own (`thm-exr-<n>`), and a section suffix (`-s5.5`) is not
+     * part of the number. An address that names no number falls back to the
+     * problem's position in the list, which is what the reader would say.
+     * @param {unknown} address - one P4 exercise address.
+     * @returns {string} the printed number, or '' when the address names none.
+     */
+    function exerciseNumberOf(address) {
+      const match = /^thm-exr-(\d+)/u.exec(typeof address === 'string' ? address : '')
+      return match === null ? '' : match[1]
+    }
+
+    /**
+     * The first line of one 习题 solving request: `帮我解答一下习题一的 1、3 题`.
+     *
+     * The group name is the note row's own label (`习题一`); without one the
+     * sentence speaks about 本章习题. A list picks the printed numbers in the
+     * order the act named them, exactly like the reader counted them off; no
+     * list at all (a cached page) leaves the sentence naming only the group, so
+     * it stays a sentence rather than ending in an empty `的 题`.
+     * @param {string} label - the group's name (`习题一`), or ''.
+     * @param {ReadonlyArray<string>} scope - the picked exercise addresses.
+     * @returns {string} the visible first line.
+     */
+    function exerciseSolveAskLine(label, scope) {
+      const name = typeof label === 'string' && label !== '' ? label : EXERCISE_SOLVE_GROUP
+      const list = Array.isArray(scope) ? scope : []
+      if (list.length === 0) return `${EXERCISE_SOLVE_ASK}${name}`
+      const numbers = list.map((address, index) => {
+        const number = exerciseNumberOf(address)
+        return number === '' ? String(index + 1) : number
+      })
+      return `${EXERCISE_SOLVE_ASK}${name}的 ${numbers.join('、')} 题`
+    }
+
+    /**
      * The request one page act injects into its own slot's conversation (习题;
      * see {@link htmlActSlotOf}).
      *
@@ -565,6 +658,13 @@ import {
      * Before this it always said 「本章习题」, and a click on 「习题五」 made the model
      * write all 38 problems of the chapter under one number (and then fill every
      * address with the same one, because none of them lined up).
+     *
+     * 2026-12-14 (T-111): `exercise-solve` builds the solving request instead —
+     * the picked problems of one group, one `##` each and a trailing
+     * `pdfdesk-solutions` fence. Its first line is a real sentence
+     * (`帮我解答一下习题一的 1、3 题`) because this request is painted, not
+     * hidden; the invisible marker still rides in front of it so a reopened
+     * session can recognise the turn.
      * @param {*} detail - the window event's `detail` (`{ action, address, text }`).
      * @returns {string} the prompt, or '' when the act is unusable.
      */
@@ -574,6 +674,15 @@ import {
       if (address === '' || !isBridgeAddress(address)) return ''
       const act = htmlActKindOf(detail.action, address)
       if (act.kind === '') return ''
+      if (act.kind === 'exercise-solution') {
+        const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''
+        const scope = exerciseScopeOf(detail.exercises)
+        // A cached page from before the picker carries no scope; the request
+        // still names the pressed group and its address, so it never becomes a
+        // dead press, but it quotes no list it was not given.
+        const listed = scope.length === 0 ? address : scope.join(', ')
+        return `${HTML_ACT_MARK}${exerciseSolveAskLine(label, scope)}\n地址：${listed}\n${EXERCISE_SOLVE_REQUIREMENT}`
+      }
       if (act.kind === 'exercise-product') {
         const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''
         const scope = exerciseScopeOf(detail.exercises)
@@ -619,7 +728,7 @@ import {
      */
     function htmlActionInChapter(detail, chapter) {
       if (detail === null || typeof detail !== 'object') return false
-      if (!HTML_ACT_ACTION_SET.has(detail.action)) return false
+      if (!HTML_ACT_TURN_ACTIONS.has(detail.action)) return false
       const around = chapter !== null && typeof chapter === 'object' ? chapter : {}
       const bookId = typeof detail.bookId === 'string' ? detail.bookId : ''
       const code = typeof detail.code === 'string' ? detail.code : ''
@@ -636,11 +745,19 @@ import {
      * request's own scope line, so a reopened session shows the same line
      * without any client memory. 拆解/检验 requests keep their old hidden
      * treatment (''), which also tells the caller to drop them.
+     *
+     * 2026-12-14 (T-111): a 习题 solving request is painted as its own first
+     * line (`帮我解答一下习题一的 1、3 题`) — that sentence was written for the
+     * reader, so it is shown verbatim, and the rest of the prompt (addresses,
+     * requirement) stays hidden. Both families are recognised behind the same
+     * marker, so a reopened session paints old and new turns alike.
      * @param {unknown} text - one user message's text.
      * @returns {string} the short label, or '' for a request that stays hidden.
      */
     function injectedRequestLabel(text) {
       if (typeof text !== 'string' || !text.startsWith(HTML_ACT_MARK)) return ''
+      const firstLine = text.slice(HTML_ACT_MARK.length).split('\n')[0].trim()
+      if (firstLine.startsWith(EXERCISE_SOLVE_ASK)) return firstLine
       if (!text.includes('【来自笔记 · 习题】')) return ''
       const scoped = /范围：只做「([^」]+)」这一组习题/u.exec(text)
       if (scoped !== null) return `解答${scoped[1]}`
@@ -2932,6 +3049,17 @@ import {
       // named and the assistant message it started from, so only that turn's
       // answer can feed the notebook.
       const autoCard = useRef(null)
+      // 2026-12-14 (T-111): a 习题 solving turn whose answer carried no
+      // `pdfdesk-solutions` fence. The row offers 「收入习题页」, and a press sends
+      // one follow-up sentence in the same conversation; this ref is the one
+      // turn that follow-up owes (`{ baselineKey, address, bookId, code,
+      // session }`), so the next settled answer of that conversation is read for
+      // the fence exactly once.
+      const pendingSolutions = useRef(null)
+      // The answers that still owe a solutions fence, by message key →
+      // `{ address, bookId, code }`. State, not a ref: the row's button has to
+      // paint when the turn settles.
+      const [solutionsMiss, setSolutionsMiss] = useState(() => new Map())
       // Write signatures already sent in this mount: same chapter + address +
       // block is one notebook write, however often the answer is repainted.
       const writtenCards = useRef(new Set())
@@ -3117,6 +3245,45 @@ import {
         if (String(writtenCode ?? '') !== String(props.code ?? '')) return
         props.onNoteWritten()
       }, [props.bookId, props.code, props.onNoteWritten])
+      // 2026-12-14 (T-111): post one answer's `pdfdesk-solutions` fence to the
+      // exercise page. The Host writes the sidecar and rewrites the product's
+      // Markdown; this pane's job afterwards is the same refresh the 习题-product
+      // turn does: re-read the note page and the chapter's products, so the 习题
+      // card shows the written page without a manual reload. A failure is one
+      // log, never a chat error line — the model already answered, and the row
+      // keeps its button so the press can be repeated.
+      const writeSolutions = useCallback((target, body) => {
+        if (target === null || typeof target !== 'object' || typeof body !== 'string' || body === '') return
+        void request('POST', 'exercise-page', {
+          action: 'solutions',
+          book: target.bookId,
+          code: target.code,
+          address: target.address,
+          text: body,
+        }, 60000).then(() => {
+          if (!mounted.current) return
+          // Only a write to the chapter these panes show can be on screen.
+          if (target.bookId !== props.bookId || target.code !== props.code) return
+          markNoteWritten(target.bookId, target.code)
+          if (typeof props.onArtifactWritten === 'function') props.onArtifactWritten()
+          if (typeof props.loadArtifacts === 'function') void props.loadArtifacts(target.bookId, target.code, true)
+          setSolutionsMiss(previous => {
+            if (previous.size === 0) return previous
+            let changed = false
+            const next = new Map(previous)
+            for (const [key, entry] of previous) {
+              if (entry === null || typeof entry !== 'object' || entry.address !== target.address) continue
+              next.delete(key)
+              changed = true
+            }
+            return changed ? next : previous
+          })
+        }).catch(reason => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:exercise-solve] the solutions write failed: ${errorTextOf(reason)}`)
+          }
+        })
+      }, [markNoteWritten, props.bookId, props.code, props.onArtifactWritten, props.loadArtifacts])
       useEffect(() => {
         const chapterKey = `${chatChapter.bookId}|${chatChapter.code}`
         const changed = notebookKeyRef.current !== chapterKey
@@ -3188,6 +3355,26 @@ import {
           }
           return
         }
+        // 2026-12-14 (T-111): a 习题 solving turn owes a `pdfdesk-solutions`
+        // fence, not a card. The fence is the answer's own copy of every solved
+        // problem, and the Host writes it into the exercise page. No fence at
+        // all is the row's 「收入习题页」 case: remember the answer and let the
+        // reader press once for a follow-up sentence.
+        if (target.kind === 'exercise-solution') {
+          const body = extractSolutionsFence(message.text)
+          if (body !== null) {
+            writeSolutions(target, body)
+            return
+          }
+          setSolutionsMiss(previous => {
+            const key = String(lastAnswerKey)
+            if (previous.has(key)) return previous
+            const next = new Map(previous)
+            next.set(key, { address: target.address, bookId: target.bookId, code: target.code })
+            return next
+          })
+          return
+        }
         // B5: a 拆解/检验 answer belongs to an addressed exercise turn, so it
         // knows an address even without a fence. Remember it for this message,
         // or the row could never offer the Host's short fallback; the fence,
@@ -3257,7 +3444,7 @@ import {
           writtenCards.current.delete(signature)
           warn(`the notebook write failed: ${errorTextOf(reason)}`)
         })
-      }, [view, running, sending, lastAnswerKey, refreshNotebook, markNoteWritten, chatKey, props.bookId, props.code, props.onArtifactWritten, props.loadArtifacts])
+      }, [view, running, sending, lastAnswerKey, refreshNotebook, markNoteWritten, writeSolutions, chatKey, props.bookId, props.code, props.onArtifactWritten, props.loadArtifacts])
 
       // C4: the session panel's context column. One bounded, one-shot read of
       // the conversation chapter's rows when the panel opens; results land in a
@@ -3417,6 +3604,39 @@ import {
       const attachmentSlotKey = attachmentDraftKey(activeSlot)
       const attachments = attachmentsOf(draftValues[attachmentSlotKey])
       const scrollKey = `${chatKey}|${activeSlot}|${effectiveId}`
+
+      // 2026-12-14 (T-111): the follow-up a 「收入习题页」 press owed. The press
+      // sent one sentence in this conversation, so the next settled answer is
+      // read for the solutions fence exactly like the first pass — only in the
+      // conversation the press was made in (another session must not lend its
+      // answer), only for an answer newer than the press, and only once.
+      useEffect(() => {
+        const retry = pendingSolutions.current
+        if (retry === null) return
+        if (running === true || sending === true || view.streaming === true) return
+        if (retry.session !== '' && effectiveId !== retry.session) return
+        if (activeSlot !== chatSlotOf('exercise')) return
+        if (lastAnswerKey === '' || lastAnswerKey === retry.baselineKey) return
+        const message = view.messages.find(item => item !== null && typeof item === 'object'
+          && String(item.key ?? '') === lastAnswerKey)
+        if (message === undefined || message.role !== 'assistant') return
+        pendingSolutions.current = null
+        const body = extractSolutionsFence(message.text)
+        if (body !== null) {
+          writeSolutions(retry, body)
+          return
+        }
+        // Still no fence: keep the row's button on this answer too, so a second
+        // press is offered rather than a silent dead end.
+        setSolutionsMiss(previous => {
+          const key = String(lastAnswerKey)
+          if (previous.has(key)) return previous
+          const next = new Map(previous)
+          next.set(key, { address: retry.address, bookId: retry.bookId, code: retry.code })
+          return next
+        })
+      }, [view, running, sending, lastAnswerKey, writeSolutions, effectiveId, activeSlot])
+
       // boss 2026-12-13: the composer's own right-click menu. It holds a
       // position only; what it offers is derived from the chapter products on
       // every render, so a product written while the pane is open is listed.
@@ -3821,7 +4041,9 @@ import {
             setFocusRevision(value => value + 1)
             return
           }
-          if (!HTML_ACT_ACTION_SET.has(detail.action)) return
+          // 2026-12-14 (T-111): the picker's submit is not a bridge chat act,
+          // but it is this chat's turn; the turn list is the one gate for both.
+          if (!HTML_ACT_TURN_ACTIONS.has(detail.action)) return
           if (!htmlActionInChapter(detail, chatChapter)) {
             if (typeof console !== 'undefined' && typeof console.warn === 'function') {
               console.warn(`[pdfdesk:html-action] ignored act from ${String(detail.bookId)}/${String(detail.code)}; this chat is on ${chatChapter.bookId}/${chatChapter.code}`)
@@ -3883,9 +4105,14 @@ import {
         // first; the request is only queued once it exists, so a refused create
         // can never fall back into the old conversation. A slot with no session
         // keeps the normal auto-create path.
+        //
+        // 2026-12-14 (T-111): the 习题 picker's submit (`exercise-solution`) takes
+        // the same door for the same reason — one press is one group of problems
+        // in its own conversation, never a continuation of the attachment round.
         const exerciseSlot = chatSlotOf('exercise')
         const exerciseRows = Array.isArray(slotSessions[exerciseSlot]) ? slotSessions[exerciseSlot] : []
-        if (kind === 'exercise-product' && exerciseRows.length > 0 && typeof prefix.create === 'function') {
+        const needsFreshSession = kind === 'exercise-product' || kind === 'exercise-solution'
+        if (needsFreshSession && exerciseRows.length > 0 && typeof prefix.create === 'function') {
           armedAct.current = { id: act.id, bookId: act.bookId, code: act.code }
           void prefix.create('session', exerciseSlot).then(id => {
             if (id === '') {
@@ -4581,6 +4808,35 @@ import {
       }, [view.messages])
 
       /**
+       * The 「收入习题页」 press (2026-12-14, T-111).
+       *
+       * The answer owed a `pdfdesk-solutions` fence and did not write one, so
+       * this sends one follow-up sentence in the same conversation and records
+       * that the next settled answer is the one to read. Nothing is posted
+       * here: the fence the model then writes travels the same
+       * `exercise-page` route as a first-pass answer.
+       * @param {string} messageKey - the answer whose button was pressed.
+       * @returns {void}
+       */
+      const askForSolutions = messageKey => {
+        const entry = solutionsMiss.get(messageKey)
+        if (entry === undefined || entry === null) return
+        // One follow-up at a time: a second press while the first answer is
+        // still streaming would ask twice for the same fence.
+        if (sending === true || pendingSolutions.current !== null) return
+        pendingSolutions.current = {
+          baselineKey: lastAnswerKey,
+          address: entry.address,
+          bookId: entry.bookId,
+          code: entry.code,
+          // The conversation the press was made in: a later switch must not
+          // lend the retry another session's answer.
+          session: effectiveId,
+        }
+        void sendDraft({ bypass: true, text: SOLUTIONS_RETRY_TEXT })
+      }
+
+      /**
        * The reader selected words in one message: offer the「引用」float, add
        * nothing. The message row carries the address of the turn it belongs to
        * (`data-address`), so a quote from an answer keeps the place it was
@@ -4705,6 +4961,30 @@ import {
                 code: chatChapter.code,
                 onRefresh: refreshNotebook,
               })
+            // 2026-12-14 (T-111): a 习题 solving answer that carried no
+            // `pdfdesk-solutions` fence. One press sends the fix-up sentence in
+            // this same conversation; the next settled answer is read for the
+            // fence. Only the 习题 slot paints it, and only for an answer that
+            // really owes it.
+            const solutionsEntry = message.role === 'assistant' && message.streaming !== true
+              && activeSlot === chatSlotOf('exercise')
+              ? solutionsMiss.get(String(message.key)) ?? null
+              : null
+            const solutionsRow = solutionsEntry === null
+              ? null
+              : h('div', {
+                key: `answer-solutions:${answerCardKey(effectiveId, message.key)}`,
+                className: 'md-chat-answer-solutions',
+                style: INCOME_ACTIONS_STYLE,
+              },
+                h(KitButton, {
+                  type: 'button',
+                  className: 'md-btn md-btn-small md-btn-ghost',
+                  title: SOLUTIONS_RETRY_LABEL,
+                  'aria-label': SOLUTIONS_RETRY_LABEL,
+                  disabled: sending === true,
+                  onClick: () => askForSolutions(String(message.key)),
+                }, SOLUTIONS_RETRY_LABEL))
             // B8: the「懂了吗」row rides the finished answer, in this chat. Only
             // a settled assistant message with a durable key gets one: a
             // streaming row would flash its chips mid-answer, and the row is
@@ -4753,6 +5033,7 @@ import {
                 onUserAvatarError: avatarFailed,
               }),
               exerciseRow,
+              solutionsRow,
               cardRow,
               card === null || notebook === null
                 ? null
@@ -5071,8 +5352,11 @@ export {
   htmlActRequest,
   htmlActSlotOf,
   htmlActKindOf,
+  exerciseNumberOf,
+  exerciseSolveAskLine,
   htmlActionInChapter,
   hideInjectedUserMessage,
+  injectedRequestLabel,
   cardWriteSignature,
   scaffoldTurnOf,
   chapterSessionOptions,
@@ -5092,6 +5376,8 @@ export {
   FENCE_REMINDER_END,
   FENCE_REMINDER_START,
   FENCE_REMINDER_TEXT,
+  SOLUTIONS_RETRY_LABEL,
+  SOLUTIONS_RETRY_TEXT,
   promptWithFenceReminder,
   stripFenceReminder,
   chatModelOptions,

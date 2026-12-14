@@ -126,6 +126,12 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * with a `link`) gains one more button, `exercise-ask` (「去习题会话生成」).
      * The press asks the model for the chapter's exercise HTML product, so it
      * produces a chat turn and belongs in this list, never in the pane list.
+     *
+     * 2026-12-14 (T-111): the same circle now carries `exercise-solve` (it opens
+     * the 习题 picker, a pane action in {@link BRIDGE_ACT_PANE_ACTIONS}).
+     * `exercise-ask` stays here only for a page cached before the change: the
+     * page layer opens the same picker for it, so no old page is dead, and the
+     * billable 习题-product request is never built from that press any more.
      */
     const BRIDGE_ACT_ACTIONS = Object.freeze([
       'scaffold-same', 'scaffold-steps', 'scaffold-auto', 'scaffold', 'simple-exercise',
@@ -168,6 +174,14 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
      * does not fit the act's one-text shape; listing it here keeps one action
      * family and stops a page that still sends it as an act from reaching the
      * chat.
+     *
+     * 2026-12-14 (T-111): `exercise-solve` is the note page's exercise circle
+     * (「生成解答」). It replaced {@link BRIDGE_ACT_ACTIONS}'s `exercise-ask` on
+     * the card: the press opens the plugin-side 习题 picker first, and only the
+     * picker's submit starts a chat turn — the act itself never enters the chat.
+     * `exercise-ask` stays in the chat list for a page cached before this change
+     * (the page layer opens the same picker for that value; see
+     * `app/panes/reader.js`), so an old page is compatible rather than dead.
      */
     const BRIDGE_ACT_PANE_ACTIONS = Object.freeze([
       'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
@@ -177,6 +191,10 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       // chat to show the answer that card was taken from. It is not a question:
       // no turn is started and no model is called.
       'open-chat',
+      // 2026-12-14 (T-111): the exercise circle opens the 习题 picker; the
+      // legacy `exercise-ask` value (kept in the chat list for cached pages)
+      // opens the same panel in the page layer.
+      'exercise-solve',
     ])
 
     /** The pane-action whitelist as a set. */

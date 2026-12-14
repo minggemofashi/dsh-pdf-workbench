@@ -10,12 +10,14 @@
  *
  * @module dsh-pdf-workbench/routes/notes
  */
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolveNoteAddress } from '../answer-card.js'
-import { listArtifacts, resolveChapter } from '../artifacts.js'
+import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
+import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
+import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
 import { addBlock, advanceReview, cardHasBlock, cardOf, clearGuide, duePruned, hideBlock, hideCard, organizeNotebook, readNotebook, restoreBlock, restoreCard, setBlocksHidden, setQuizAnswer, upsertCard, writeNotebook } from '../stores/notebook.js'
 import { readSource } from '../stores/source.js'
@@ -56,6 +58,16 @@ const INTENT_BODY_MAX_BYTES = 64 * 1024
  * bounds the read, while the per-field limits below are what the route refuses.
  */
 const NOTE_TASK_BODY_MAX_BYTES = 256 * 1024
+
+/**
+ * The three verbs `/pdfdesk/exercise-page` accepts (2026-12-14).
+ *
+ * `ensure` builds the page of one 习题 group if it does not exist yet (and only
+ * fills the problems a page already has not got); `solutions` merges the model's
+ * answers into the sidecar and rewrites the page from it; `rebuild` re-projects
+ * the page from the source and the sidecar alone, which is the repair verb.
+ */
+const EXERCISE_PAGE_ACTIONS = new Set(['ensure', 'solutions', 'rebuild'])
 
 /**
  * The notebook POST verbs. Most address one card; `reset-guide` and `organize`
@@ -276,6 +288,105 @@ function unavailableNoteMarkdown(prepared, ocr) {
 }
 
 /**
+ * The `group` block both exercise routes answer with (2026-12-14).
+ *
+ * Only what the client needs to name the product and to scope the chat round:
+ * the printed label, the section, the stem it must look for among the chapter's
+ * products, and the problems' addresses in book order.
+ * @param {import('../exercise-page.js').ExerciseGroup} group - the group.
+ * @param {string} stem - the product's stem.
+ * @returns {{ label: string, sectionId: string, stem: string, addresses: string[] }} the block.
+ */
+function exerciseGroupBody(group, stem) {
+  return { label: group.label, sectionId: group.sectionId, stem, addresses: group.addresses }
+}
+
+/**
+ * The `problems` block both exercise routes answer with (2026-12-14).
+ *
+ * The statement is the book's own text, verbatim and untruncated: the client
+ * decides how much of it to show. `hasSolution` says whether the stored sidecar
+ * already holds an answer for that address, which is how the client knows which
+ * problems the chat round still has to ask for.
+ * @param {import('../exercise-page.js').ExerciseGroup} group - the group.
+ * @param {import('../exercise-page.js').ExerciseSolution[]} items - the answers on disk.
+ * @returns {Array<{ address: string, number: string, page: number, title: string, statement: string, hasSolution: boolean }>} the block.
+ */
+function exerciseProblemsBody(group, items) {
+  const solved = new Set()
+  for (const item of Array.isArray(items) ? items : []) {
+    if (typeof item.body === 'string' && item.body.trim() !== '') solved.add(item.address)
+  }
+  return group.problems.map(problem => ({
+    address: problem.address,
+    number: problem.number,
+    page: problem.page,
+    title: problem.title,
+    statement: problem.statement,
+    hasSolution: solved.has(problem.address),
+  }))
+}
+
+/**
+ * The answers one product keeps: stored, adopted and this turn's, in that order.
+ *
+ * Stored answers are authoritative — the sidecar is what a rebuild projects, so
+ * a re-sent answer for an address replaces the body (and its `updatedAt`), while
+ * an identical body keeps the moment it was first written. Adopted answers (a
+ * page written before the sidecar existed) only fill addresses nothing stored.
+ * @param {import('../exercise-page.js').ExerciseSolution[]} stored - the sidecar's answers.
+ * @param {Array<{ address: string, body: string }>} adopted - the answers an existing page holds.
+ * @param {Array<{ address: string, body: string }>} fresh - this turn's answers.
+ * @param {string} now - the ISO stamp for a newly written body.
+ * @returns {import('../exercise-page.js').ExerciseSolution[]} the merged answers.
+ */
+function mergeExerciseSolutions(stored, adopted, fresh, now) {
+  /** @type {Map<string, import('../exercise-page.js').ExerciseSolution>} */
+  const items = new Map()
+  for (const item of Array.isArray(stored) ? stored : []) items.set(item.address, item)
+  for (const item of Array.isArray(adopted) ? adopted : []) {
+    if (items.has(item.address)) continue
+    items.set(item.address, { address: item.address, body: item.body, updatedAt: now })
+  }
+  for (const item of Array.isArray(fresh) ? fresh : []) {
+    const previous = items.get(item.address)
+    const same = previous !== undefined && previous.body.trim() === item.body.trim()
+    items.set(item.address, {
+      address: item.address,
+      body: item.body,
+      updatedAt: same && previous !== undefined ? previous.updatedAt : now,
+    })
+  }
+  return [...items.values()]
+}
+
+/**
+ * The answers one request's `items` field carries, read like a fenced answer.
+ *
+ * A client that already parsed the model's answer may hand the pairs over
+ * directly; they go through the same three rules `parseSolutionsAnswer` applies
+ * — a valid P4 address, a non-empty body, a repeated address keeping the last
+ * body — so both shapes of the request end in the same list.
+ * @param {unknown[]} items - the raw field.
+ * @returns {Array<{ address: string, body: string }>} the answers, in field order.
+ */
+function solutionsFromItems(items) {
+  /** @type {Map<string, string>} */
+  const answers = new Map()
+  for (const entry of items) {
+    if (entry === null || typeof entry !== 'object') continue
+    const record = /** @type {Record<string, unknown>} */ (entry)
+    const address = typeof record.address === 'string' ? record.address.trim() : ''
+    const body = typeof record.body === 'string' ? record.body.trim() : ''
+    if (!isNoteAddress(address) || body === '') continue
+    answers.set(address, body)
+  }
+  const list = []
+  for (const [address, body] of answers) list.push({ address, body })
+  return list
+}
+
+/**
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
@@ -309,6 +420,110 @@ export function createNoteRoutes(context) {
   // The intent judgement is bounded at 20 s; a test lowers it through the context.
   const intentMaxMs = Number(options !== null && options !== undefined ? options.intentTimeoutMs : 0)
   const intentTimeoutMs = Number.isFinite(intentMaxMs) && intentMaxMs > 0 ? intentMaxMs : undefined
+
+  /**
+   * The chapter, its source and the 习题 group one exercise request names
+   * (2026-12-14).
+   *
+   * Both exercise routes take a group the same way: by one of its addresses
+   * (what the note page's circle carries) or by its section (`section=s-1`, what
+   * a caller that only knows the section has). The group's addresses are
+   * recomputed from the chapter source — never taken from the request — so the
+   * page the Host writes always covers the book's own run.
+   * @param {{ book: string, code: string, address: string, section: string }} input - the request's naming.
+   * @returns {Promise<{ ok: true, match: object, library: object, group: import('../exercise-page.js').ExerciseGroup } | { ok: false, status: number, code: string, message: string }>} the target or the refusal.
+   */
+  async function exerciseTargetOf(input) {
+    const match = resolveChapter(await catalog(), input.book, input.code)
+    if (match.ok !== true) {
+      return { ok: false, status: match.code === 'unknown-chapter' ? 404 : 400, code: match.code, message: match.message }
+    }
+    const library = await activeLibrary()
+    const prepared = await readNotePreviewSource({ library, book: match.book.id, code: match.chapter.code })
+    if (prepared.ok !== true) {
+      // No address space, no group: the same refusal the note routes answer with,
+      // under the one code this domain calls it.
+      return { ok: false, status: prepared.status, code: 'no-source', message: prepared.message }
+    }
+    const address = typeof input.address === 'string' ? input.address.trim() : ''
+    const section = typeof input.section === 'string' ? input.section.trim() : ''
+    if (address === '' && section === '') {
+      return { ok: false, status: 400, code: 'bad-address', message: '缺少地址（address）或节（section）' }
+    }
+    if (address !== '' && !isNoteAddress(address)) {
+      return { ok: false, status: 400, code: 'bad-address', message: '地址必须形如 thm-exr-1' }
+    }
+    const groups = exerciseGroupsOf(prepared.source)
+    const group = address !== ''
+      ? groups.find(item => item.addresses.includes(address))
+      : groups.find(item => item.sectionId === section)
+    if (group === undefined) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'unknown-exercise',
+        message: `这一章没有这一组习题（${address !== '' ? address : section}）`,
+      }
+    }
+    return { ok: true, match, library, group }
+  }
+
+  /**
+   * The answers an existing page already holds, adopted so a rewrite keeps them.
+   *
+   * The page's own `<stem>.addresses.json` is the precise map (`headingIndex` →
+   * address); without a current one the sections are paired with the group's
+   * addresses by position, and only when the counts are equal. A page this
+   * module wrote reads back the very bodies the sidecar holds, so the adoption
+   * is a no-op for every page but a hand-written or pre-sidecar one.
+   * @param {{ dir: string, stem: string, book: string, code: string, group: import('../exercise-page.js').ExerciseGroup }} input - the product being written.
+   * @returns {Promise<Array<{ address: string, body: string }>>} the adopted answers.
+   */
+  async function exerciseAdoptedOf(input) {
+    const mdPath = join(input.dir, `${input.stem}.md`)
+    const markdown = await readFile(mdPath, 'utf8').catch(() => null)
+    if (typeof markdown !== 'string') return []
+    const info = await stat(mdPath).catch(() => null)
+    if (info === null) return []
+    const anchors = await readHeadingAnchors(join(input.dir, addressesNameOf(`${input.stem}.md`)), {
+      book: input.book,
+      code: input.code,
+      source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+    })
+    return exerciseSolutionsFromMarkdown(markdown, input.group.addresses, anchors)
+  }
+
+  /**
+   * Write one exercise page: the Markdown first, then the address sidecar that
+   * describes exactly that file.
+   *
+   * The sidecar's whole identity is the Markdown's size and mtime, so the two
+   * are always written together — a page rewritten without its new map would
+   * lose every anchor, and a map describing the previous page is refused as a
+   * whole by `artifact-html`. The `/artifact-html` cache notices the new mtime
+   * and renders the document again; this module never writes HTML or meta.
+   * @param {{ dir: string, book: string, code: string, stem: string, group: import('../exercise-page.js').ExerciseGroup, items: import('../exercise-page.js').ExerciseSolution[] }} input - what to write and from which answers.
+   * @returns {Promise<void>} when both files landed.
+   */
+  async function writeExercisePage(input) {
+    const mdName = `${input.stem}.md`
+    const mdPath = join(input.dir, mdName)
+    /** @type {Map<string, string>} */
+    const bodies = new Map()
+    for (const item of input.items) {
+      if (item.body.trim() === '') continue
+      bodies.set(item.address, item.body)
+    }
+    await writeTextAtomic(mdPath, buildExerciseMarkdown(input.group, bodies))
+    const info = await stat(mdPath)
+    const addresses = buildExerciseAddresses({
+      book: input.book,
+      code: input.code,
+      addresses: input.group.addresses,
+      source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+    })
+    await writeTextAtomic(join(input.dir, addressesNameOf(mdName)), `${JSON.stringify(addresses, null, 2)}\n`)
+  }
 
   return [
       // N3: the chapter notebook the answer card is saved into. GET reads it
@@ -1176,6 +1391,198 @@ export function createNoteRoutes(context) {
           return
         }
         sendJson(response, 200, { ok: true, kind: result.kind })
+      },
+    },
+      // 2026-12-14: one 习题 group as the page that generates it needs it.
+      //
+      // The note page's exercise row used to send the whole run to a chat round
+      // that then wrote the page itself; now the Host owns the page and the
+      // model writes answers into it. This read answers what that round needs to
+      // know before it starts: which problems the group holds (statement and
+      // page included), what the product is called, and which problems already
+      // have an answer — so the round only asks for the rest. `address` is the
+      // circle's own address (`thm-exr-1`); `section` is the other way in, for a
+      // caller that names the run by its section. Nothing is written.
+    {
+      path: `${PREFIX}/exercise-index`,
+      async handler(request, response, url) {
+        if (!allows(request, response, 'GET')) return
+        try {
+          const target = await exerciseTargetOf({
+            book: url.searchParams.get('book') ?? '',
+            code: (url.searchParams.get('code') ?? '').toLowerCase(),
+            address: url.searchParams.get('address') ?? '',
+            section: url.searchParams.get('section') ?? '',
+          })
+          if (target.ok !== true) {
+            fail(response, target.status, target.code, target.message)
+            return
+          }
+          const stem = exerciseStemOf(target.match.book.title, target.match.chapter.title, target.group.label)
+          const dir = chapterArtifactDir(target.library, target.match.book.id, target.match.chapter.code)
+          const items = await readSolutions(join(dir, solutionsNameOf(`${stem}.md`)), {
+            book: target.match.book.id,
+            code: target.match.chapter.code,
+            stem,
+          })
+          sendJson(response, 200, {
+            ok: true,
+            group: exerciseGroupBody(target.group, stem),
+            problems: exerciseProblemsBody(target.group, items),
+          })
+        } catch (error) {
+          fail(response, 500, 'exercise-index-failed', String(error && error.message ? error.message : error))
+        }
+        return
+      },
+    },
+      // 2026-12-14: the Host side of one 习题 page.
+      //
+      // The product belongs to the group, not to the turn that happened to write
+      // it: `ensure` creates `<stem>.md` with **every** problem of the run as its
+      // own `##` section (the page's skeleton), the address sidecar the renderer
+      // anchors by, and an empty answer sidecar. A later run posts the model's
+      // fenced answers to `solutions`; the Host merges them into
+      // `<stem>.solutions.json` and re-projects the Markdown from it, which is
+      // what appends or replaces a proof without publishing a second page. The
+      // new mtime is what makes `/pdfdesk/artifact-html` render the document
+      // again — this module never writes HTML or its meta sidecar.
+      //
+      // `rebuild` is the repair verb: source + sidecar, no model answer.
+    {
+      path: `${PREFIX}/exercise-page`,
+      async handler(request, response) {
+        if (!allows(request, response, 'POST')) return
+        const body = await mutationBody(request, response, NOTE_TASK_BODY_MAX_BYTES)
+        if (body === undefined) return
+        const record = bodyRecord(body)
+        const action = typeof record.action === 'string' ? record.action : ''
+        if (!EXERCISE_PAGE_ACTIONS.has(action)) {
+          fail(response, 400, 'bad-action', '这个接口接受 ensure、solutions 或 rebuild')
+          return
+        }
+        try {
+          const target = await exerciseTargetOf({
+            book: typeof record.book === 'string' ? record.book : '',
+            code: typeof record.code === 'string' ? record.code.toLowerCase() : '',
+            address: typeof record.address === 'string' ? record.address : '',
+            section: typeof record.section === 'string' ? record.section : '',
+          })
+          if (target.ok !== true) {
+            fail(response, target.status, target.code, target.message)
+            return
+          }
+          const book = target.match.book.id
+          const code = target.match.chapter.code
+          // The stem is derived, never taken from the request: one group keeps
+          // one product even when a client passes a stale name along.
+          const stem = exerciseStemOf(target.match.book.title, target.match.chapter.title, target.group.label)
+          const expected = { book, code, stem }
+          const dir = chapterArtifactDir(target.library, book, code)
+          const mdName = `${stem}.md`
+          const mdPath = join(dir, mdName)
+          const solutionsPath = join(dir, solutionsNameOf(mdName))
+          await mkdir(dir, { recursive: true })
+          const stored = await readSolutions(solutionsPath, expected)
+          // Answers an older page already holds are adopted before anything is
+          // re-projected, so a first pass over a product written the old way
+          // (by `article_pdf`) keeps its proofs. With every problem already
+          // answered there is nothing to adopt and the page is not read.
+          const complete = stored.length >= target.group.addresses.length
+          const adopted = complete
+            ? []
+            : await exerciseAdoptedOf({ dir, stem, book, code, group: target.group })
+          const now = new Date().toISOString()
+          let items = mergeExerciseSolutions(stored, adopted, [], now)
+
+          if (action === 'solutions') {
+            const text = typeof record.text === 'string' ? record.text : ''
+            // A client that already parsed the answer may send the pairs; the
+            // fenced text is the contract and wins when both are present.
+            const fresh = Array.isArray(record.items)
+              ? solutionsFromItems(record.items)
+              : parseSolutionsAnswer(text)
+            const scoped = fresh.filter(item => target.group.addresses.includes(item.address))
+            if (scoped.length === 0) {
+              fail(response, 422, 'no-solutions', '回答里没有这一组习题的 pdfdesk-solutions 围栏或地址标记')
+              return
+            }
+            items = mergeExerciseSolutions(items, [], scoped, now)
+            await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
+            await writeExercisePage({ dir, book, code, stem, group: target.group, items })
+            sendJson(response, 200, {
+              ok: true,
+              stem,
+              group: exerciseGroupBody(target.group, stem),
+              problems: exerciseProblemsBody(target.group, items),
+              written: scoped.length,
+            })
+            return
+          }
+
+          if (action === 'rebuild') {
+            await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
+            await writeExercisePage({ dir, book, code, stem, group: target.group, items })
+            sendJson(response, 200, {
+              ok: true,
+              stem,
+              group: exerciseGroupBody(target.group, stem),
+              problems: exerciseProblemsBody(target.group, items),
+            })
+            return
+          }
+
+          const existing = await readFile(mdPath, 'utf8').catch(() => null)
+          const existingText = typeof existing === 'string' ? existing : null
+          const missing = existingText === null
+            ? target.group.problems
+            : missingExerciseStatements(existingText, target.group)
+          // A page whose proofs could not be adopted (no sidecar, no current
+          // address map, a heading count that does not line up) is left as it
+          // is: rewriting it would delete answers this pass cannot name. The
+          // next `solutions` call rewrites it deliberately, with the model's
+          // answers in hand.
+          const unattributable = existingText !== null && items.length === 0
+            && /^\s*:::\s*prf\s*$/mu.test(existingText)
+          if (!unattributable) {
+            if (missing.length > 0) {
+              await writeExercisePage({ dir, book, code, stem, group: target.group, items })
+            } else if (existingText !== null) {
+              // A complete page keeps its bytes: only its address map may be
+              // missing or stale (a cleanup deleted the sidecar, a hand edit moved
+              // the file). Re-anchoring it writes the map, never the page.
+              const info = await stat(mdPath).catch(() => null)
+              const anchors = info === null
+                ? []
+                : await readHeadingAnchors(join(dir, addressesNameOf(mdName)), {
+                  book,
+                  code,
+                  source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+                })
+              if (info !== null && anchors.length < target.group.addresses.length) {
+                const addresses = buildExerciseAddresses({
+                  book,
+                  code,
+                  addresses: target.group.addresses,
+                  source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
+                })
+                await writeTextAtomic(join(dir, addressesNameOf(mdName)), `${JSON.stringify(addresses, null, 2)}\n`)
+              }
+            }
+            // The empty sidecar is part of the group's page: writing it on the
+            // first ensure is what lets every later read answer `hasSolution`.
+            await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
+          }
+          sendJson(response, 200, {
+            ok: true,
+            stem,
+            group: exerciseGroupBody(target.group, stem),
+            problems: exerciseProblemsBody(target.group, items),
+          })
+        } catch (error) {
+          fail(response, 500, 'write-failed', String(error && error.message ? error.message : error))
+        }
+        return
       },
     },
   ]

@@ -544,14 +544,16 @@ async function noteHtml(harness, input = {}) {
   // Five rendered callouts (two at the theorem, one per pruned card and one at
   // the exercise) plus the one address of this chapter that still has no note,
   // then the two entry rows' pairs of buttons and the exercise group row's
-  // 去习题会话生成 circle — an exercise row needs no product link for it
-  // (2026-12-14, 片 F).
+  // 生成解答 circle — an exercise row needs no product link for it
+  // (2026-12-14, 片 F; the circle was re-aimed to `exercise-solve` later the
+  // same day).
   const dataAddresses = (full.text.match(/class="pdfdesk-co[^"]*"[^>]*data-pdfdesk-address=/gu) ?? []).length
   const actButtons = (full.text.match(/class="pdfdesk-act"[^>]*data-pdfdesk-address=/gu) ?? []).length
   ok('a pruned card still has its data address', dataAddresses === 6, { dataAddresses, actButtons })
   ok('each of the two 条目 rows carries its two actions, plus the exercise row its ask circle',
     actButtons === 5
-    && full.text.includes(`data-pdfdesk-action="exercise-ask" data-pdfdesk-address="${exerciseA}"`), actButtons)
+    && full.text.includes(`data-pdfdesk-action="exercise-solve" data-pdfdesk-address="${exerciseA}"`)
+    && !full.text.includes('exercise-ask'), actButtons)
   // N2b: every rendered block names itself in its own 隐藏 control, and a block
   // the reader hid keeps its content, is marked, and offers 恢复 instead.
   ok('a rendered block carries the 隐藏 control naming its own block',
@@ -706,19 +708,20 @@ async function noteHtml(harness, input = {}) {
     && !groupedBody.includes('title="按例子的证明"'),
     groupedBody.slice(0, 1200))
   // 2026-12-14 (片 D): the card opens the produced product as a whole, and the
-  // circle after its title starts the round that writes a new exercise page for
-  // that same card. One card, one circle; the card action stays where it was.
+  // circle after its title starts the round that writes that group's answers
+  // (2026-12-14: `exercise-solve`, the Host's page being the thing it edits).
+  // One card, one circle; the card action stays where it was.
   const groupCardAt = groupedBody.indexOf('<div class="pdfdesk-co pdfdesk-co--exercise"')
   const groupCardEnd = groupedBody.indexOf('</div>', groupCardAt)
   const groupCard = groupCardAt < 0 || groupCardEnd < 0 ? '' : groupedBody.slice(groupCardAt, groupCardEnd)
-  ok('the group card carries the card action and one 去习题会话生成 circle after its title',
+  ok('the group card carries the card action and one 生成解答 circle after its title',
     groupCard.includes('data-pdfdesk-action="open-exercise"')
     && groupCard.includes('data-pdfdesk-link="' + C05_STEM + '"')
     && new RegExp('<p class="pdfdesk-co-title">[^<]*</p>\\n<span class="pdfdesk-act-group">'
-      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="exercise-ask"'
+      + '<button type="button" class="pdfdesk-act" data-pdfdesk-action="exercise-solve"'
       + ' data-pdfdesk-address="thm-exr-1-s4.5" data-pdfdesk-text="习题五"'
       + ' data-pdfdesk-exercises="thm-exr-1-s4.5,thm-exr-2-s4.5"'
-      + ' title="去习题会话生成" aria-label="去习题会话生成">', 'u').test(groupCard)
+      + ' title="生成解答" aria-label="生成解答">', 'u').test(groupCard)
     && (groupCard.match(/class="pdfdesk-act"/gu) ?? []).length === 1,
     groupCard)
   ok('no covered problem renders its own entry or exercise body',

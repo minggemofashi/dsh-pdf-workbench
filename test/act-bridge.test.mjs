@@ -86,6 +86,9 @@ ok('the pane actions are their own frozen list, never a chat turn',
     'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
     'open-note', 'open-exercise', 'generate-section',
     'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer', 'open-chat',
+    // 2026-12-14 (T-111): the exercise circle opens the 习题 picker; the press
+    // itself asks nothing of the model.
+    'exercise-solve',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),
@@ -124,7 +127,7 @@ ok('an exercise-ask act with an address and a group name is a chat turn',
   ask !== null && ask.action === 'exercise-ask' && ask.address === 'thm-exr-1.1'
   && ask.text === '习题一' && ask.block === '' && ask.link === '' && ask.answer === '',
   ask)
-ok('exercise-ask stays off the pane list, so the chat takes it',
+ok('exercise-ask stays off the pane list; the page layer opens the picker for it',
   isBridgePaneAct('exercise-ask') === false && BRIDGE_ACT_ACTIONS.includes('exercise-ask') === true
   && BRIDGE_ACT_PANE_ACTIONS.includes('exercise-ask') === false)
 ok('a scoped exercise-ask act carries the run it is about',

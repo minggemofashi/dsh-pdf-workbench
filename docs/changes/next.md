@@ -4900,3 +4900,41 @@
 - 风险 / 未覆盖：①**未真机**：重启后生成一次习题页，看笔记卡是否自己更新、聊天里是否出现 `解答习题一`；②产品落盘与回合结算之间有极短窗口，若模型先回话再落盘，刷新可能早一拍（正常路径 article_pdf 在回合内完成）；③短句只做了习题类；拆解/检验仍隐藏，若也要短句可另开一片；④旧会话里的注入请求同样会被画成短句（从文本推导），属预期。
 - 回退：单 commit（含 `client.js` 重建）；旧客户端没有短句与缓存清理，行为回到旧逻辑。
 - **CHANGELOG 草稿**：生成习题页之后，笔记页的习题卡会自动更新；聊天里会看到一行「解答习题一」，不同节的习题请求一眼能分清。
+
+## T-20261214-111 · 习题卡改成和「按例子的证明」同款卡（赭红），圆钮改为「生成解答」
+
+- 用户可感知：笔记页的习题卡（「习题一」组卡与「打开《…解答》」产物卡）现在有和「按例子的证明」一样的外框：12px 内边距、1px 边、8px 圆角，标题行 1px 发丝虚线 + 550 字重；颜色换成**赭红**（亮 `#8b4a3b` / 深 `#e0a08c`），左侧 4px 色条，和证明卡的灰蓝一眼分得开。卡片右上角那枚圆钮换成节同款的「魔杖」图标，提示词改为「生成解答」。
+- 入口：`src/host/html-render.js`——`exerciseAskButton` 更名 `exerciseSolveButton`，输出 `data-pdfdesk-action="exercise-solve"`、`title/aria-label="生成解答"`、`actIconHtml('spark')`（address / exercises / text 三个属性原样保留，旧 `exercise-ask` 不再输出）；新增 `--note-co-exercise-ink` 到亮/深两套调色板；`@media screen` 里新增 `.pdfdesk-note .pdfdesk-co--exercise` 的框与标题规则（打印与产物页不吃）。
+- 原因（用户 2026-12-14 16:4x：「习题的 callout 样式要和外面的『按例子证明』对齐，颜色可以变一下，那个比较好看」「在习题题目的卡片上可以加一个节同款的生成按钮」）：习题卡此前是「无框 + 灰」的二级卡，和答案卡不成套。
+- 契约：只改渲染与 CSS；动作名 `exercise-solve` 是新的页面动作值（不是路由/存储键），旧页面的 `exercise-ask` 由客户端兼容。
+- 验证：`html-render` **480→485**（按钮 action/图标/文案、亮暗两套色、打印不吃新框）；无头 Edge 560/760 截图逐条核对（`.dsh-scratch/preview/note-exercise-cards.png`）。
+- **CHANGELOG 草稿**：笔记页的习题卡换成了和「按例子的证明」同款的卡片，颜色用赭红；右上角的按钮现在叫「生成解答」。
+
+## T-20261214-112 · 习题页改由 Host 建骨架（每道原题都在），新增两条习题端点
+
+- 用户可感知：习题页不再「只写一道题」。Host 按「习题一 / 习题二 / 习题六」组，把**这一组每一道原题**连同题干写进同一份 HTML 产物，没解出的题显示一行「（解答待生成）」；同一组永远同名（`<书> <章> 习题一 解答`），以后补解答只往这份里写。
+- 入口：
+  - 新 `src/host/exercise-page.js`：`exerciseGroupsOf`（按 section 分组，复用 `sectionForTheorem`/`skeletonExerciseLabelOf`，不复制规则）、`exerciseStemOf`、`buildExerciseMarkdown`（每题 `## 第 N 题` + `::: stmt` 原文 + `::: prf` 解答或占位行）、`buildExerciseAddresses`（`<stem>.addresses.json`）、`parseSolutionsAnswer` / `normalizeSolutionBody`（抽 `pdfdesk-solutions` 围栏；剥 `## 标题`、一层 `::: prf` 与解答自带的 `解：` 标签，幂等）、`readSolutions`/`serializeSolutionsSidecar`（`<stem>.solutions.json`，format 1）。
+  - `src/host/routes/notes.js`：`GET /pdfdesk/exercise-index?book&code&address=|section=` → `{ ok, group:{label,sectionId,stem,addresses}, problems:[{address,number,page,title,statement,hasSolution}] }`；`POST /pdfdesk/exercise-page`（`ensure` / `solutions` / `rebuild`）→ 同形 + `written`。错误码 `bad-action`/`bad-address`/`unknown-exercise`/`no-source`/`no-solutions`/`write-failed`。
+  - `src/host/note-projection.js`：只导出 `sectionForTheorem`、`skeletonExerciseLabelOf`。
+- 原因（用户 2026-12-14 16:4x：「习题明明有 8 道却只有一道题的解答…但是里面要有习题的原题吧」「其它题作为占位（有题目信息）进入习题 html 里」「同一份习题卡片里的题进入同一个 html」）：整页交给模型一次写完，模型漏题就真的缺题。
+- 行为：`ensure` 建/补题面，`solutions` 合并答案并重写 md（mtime 变化让 `/pdfdesk/artifact-html` 自动重渲，不手写 html/meta），`rebuild` 修页；答案以 sidecar 为准，页面的 md 是投影。
+- 契约：**新增两条 `/pdfdesk/*` 路由**与 `<stem>.solutions.json` 这个新 sidecar 格式（受保护契约，用户已确认）；`arch-snapshot` 从 `124/2/1503/1503/53/105` 变为 `126/2/1503/1503/53/106`（`--write` 已执行）。
+- 验证：`exercise-page` **104**（分组/骨架/占位/替换/剥离三形态/stem 稳定/路由 ensure+solutions 落盘）；`note-html` **112**；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0；`check-routes` 0。真数据 `卓里奇数分二/c19`：习题一 7 题、习题二 1 题、习题六 13 题；骨架页 7 个 `##`、7 个 `::: stmt`、7 行「解答待生成」；填一题后 1 个 `证明` 框 + 6 行占位，无重复标题/嵌套框（截图 `.dsh-scratch/preview/exercise-one-solved.png`）。
+- 风险：未真机；旧产物若既无 sidecar 又题数对不上，`ensure` 不重写（等下一次 `solutions` 重建）；stem 截断后极端同名；同章两节节号尾相同会得到同名「习题一」（既有规则）。
+- **CHANGELOG 草稿**：习题页现在一定包含这一组的每一道原题，没解的题显示「解答待生成」；同一份习题永远写进同一个 HTML。
+
+## T-20261214-113 · 习题圆钮 → 选题面板 → 新习题会话解题 → 解答回写
+
+- 用户可感知：点习题卡右上角「生成解答」，弹出一个面板列出这一组每道题（题号、页码、题面首句、已有解答的置灰），勾选要解的题 → 生成；页面立刻建好（全题题面 + 占位），并跳到一条**新的**习题会话，聊天里出现一行 `帮我解答一下习题一的 1、3 题`；模型答完，若回答里带了 `pdfdesk-solutions` 围栏，习题页自动补上这些题的解；没带就多一颗「收入习题页」按钮再收一次。
+- 入口：
+  - `src/client/features/notes/exercise-picker.js`（新）：纯函数（行构造/勾选/全选/提交体）+ 面板组件（GET 索引、灰标「已有解答」、空态与失败态、无新 locale 键）。
+  - `src/client/app/panes/reader.js`：`exercise-solve`（以及旧页面的 `exercise-ask`）打开面板；提交 → `POST exercise-page ensure` → `forgetNoteHtml` + 笔记页 revision + `loadArtifacts(true)` → 把选题排进聊天队列 → 揭出聊天。
+  - `src/client/features/chat/pane.js`：`exercise-solution` 这一 kind 走「先建新会话（T-107）→ 发可见请求」；`htmlActRequest` 生成「帮我解答一下习题一的 1、3 题」+ 只解这些 + 围栏要求；结算时抽围栏 `POST exercise-page solutions` → 刷新笔记/产物；缺失时给「收入习题页」补发一次。
+  - `src/client/features/chat/solutions.js`（新）+ `card.js`：围栏抽取与气泡剥离（`pdfdesk-solutions` 不再原样显示）。
+  - `src/client/features/chat/act-queue.js`：act 形状加 `exercises` 并计入签名；`address-bridge.js`：pane 动作加 `exercise-solve`。
+- 原因（用户 2026-12-14 16:4x：「让用户点击习题卡片上的按钮后从习题索引里选中想要模型解的题…其它题作为占位」「本质是一起解题，告诉会话 AI 只解提到的题就可以了」「去习题会话生成按钮就是『生成解答』按钮，同样跳转习题会话，不用新增入口」）。
+- 契约：用既有 `exercise-index`/`exercise-page` 两条端点；聊天消息仍是普通用户消息（可见首行 + 机器要求），不新增路由/locale/存储。
+- 验证：`exercise-picker` **42**、`chat-action` **65**、`chat-act-queue` **62**、`workspace-split` **326**、`act-bridge` 等全过；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`client.js` 重建 **2,461.8 KB**。
+- 风险：未真机；面板与整链只到源码/纯函数级验证；`no-solutions`（围栏在但地址注释坏了）只记日志、按钮已消耗，需重点圆钮；首行题号由地址推得（`number` 一致的组没问题，s6 这类 `thm-exr-1-s6` 取 1）；既有「注入请求 + 目标 chip 选产物页」会显示整段机器文本的问题本次未动。
+- **CHANGELOG 草稿**：点习题卡上的「生成解答」会先让你勾选这一组要解的题，然后开一条新的习题会话去解；没勾的题留在习题页上作占位，解完的题自动填回去。

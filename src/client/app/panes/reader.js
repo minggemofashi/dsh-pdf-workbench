@@ -11,6 +11,7 @@ import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/worksp
 import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
+import { ExercisePicker, pickerActBody, pickerSubmitBody } from '../../features/notes/exercise-picker.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
 import { BRIDGE_ACT_PANE_ACTIONS, bridgeFrameOfSource, exerciseTabOf, readActMessage, readQuizMessage, requestFrameFocus } from '../../features/workspace/address-bridge.js'
 import { errorText, request } from '../../shared/api.js'
@@ -143,6 +144,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         if (bookId !== '' && code !== '') forgetNoteHtml(bookId, code)
         setNotePageRevision(value => value + 1)
       }, [bookId, code])
+      // 2026-12-14 (T-111): the 习题 picker. A note page's exercise circle names
+      // a group by its P4 address; the press opens this panel instead of asking
+      // the model for the whole run, and the panel's submit is the one place
+      // that writes the page skeleton and starts the turn. The value is the
+      // press (`{ bookId, code, address, label }`) or null while closed; it is
+      // client memory only, never stored.
+      const [exercisePicker, setExercisePicker] = useState(null)
       // N2b/N3: the note page's linked exercise cards name their product by a
       // bare stem, and only the chapter's artifact listing says which page that
       // stem is. A split pane reads that listing anyway; the 100% column would
@@ -304,6 +312,99 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       }, [book, openAtPage, showNotice])
 
       /**
+       * Open the 习题 picker for one press (2026-12-14, T-111).
+       *
+       * The note page's exercise circle names one group by the P4 address of its
+       * first problem and carries that row's own label (`习题一`). The press is
+       * not a question: it opens this panel, which lists the group's problems
+       * and takes a selection; only its submit starts a chat turn (see
+       * `submitExercisePicker`). A press with no usable address is logged and
+       * swallowed — never a silent card click.
+       * @param {object} payload - the act and the chapter its frame belongs to.
+       * @returns {boolean} true when the press was taken here.
+       */
+      const openExercisePicker = useCallback(payload => {
+        if (payload === null || typeof payload !== 'object') return false
+        const address = typeof payload.address === 'string' ? payload.address : ''
+        const pressBook = typeof payload.bookId === 'string' ? payload.bookId : ''
+        const pressCode = typeof payload.code === 'string' ? payload.code : ''
+        const warn = detail => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:exercise-solve] ${detail}`)
+          }
+        }
+        if (address === '') {
+          warn('no address')
+          return true
+        }
+        if (pressBook === '' || pressCode === '') {
+          warn('no chapter')
+          return true
+        }
+        setExercisePicker({
+          bookId: pressBook,
+          code: pressCode,
+          address,
+          label: typeof payload.text === 'string' ? payload.text.trim() : '',
+        })
+        return true
+      }, [])
+
+      /**
+       * The picker's submit: the frozen two-step 习题 contract (2026-12-14, T-111).
+       *
+       * 1. `POST exercise-page { action: 'ensure', book, code, address }` writes
+       *    the whole page skeleton (every statement + one 待生成 placeholder),
+       *    so the note page's card has a product to open the moment the model
+       *    answers;
+       * 2. the chapter's note page is re-read (`forgetNoteHtml` + the stage's
+       *    revision) and its product list refreshed;
+       * 3. the picked problems are parked in the chat queue as one
+       *    `exercise-solve` act, and this chapter's chat is made visible — the
+       *    pane creates a fresh 习题 conversation and sends the request.
+       *
+       * The order is the contract: a turn must not start before its page exists,
+       * and a failed ensure is never silent (one line + one log, the panel stays
+       * open so the press can be retried).
+       * @param {string[]} selected - the picked addresses, in book order.
+       * @returns {Promise<void>} resolves once the press settled, either way.
+       */
+      const submitExercisePicker = useCallback(selected => {
+        const picker = exercisePicker
+        if (picker === null || typeof picker !== 'object') return Promise.resolve()
+        const pickBook = picker.bookId
+        const pickCode = picker.code
+        const pickAddress = picker.address
+        const warn = detail => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn(`[pdfdesk:exercise-solve] ${detail}`)
+          }
+        }
+        // The panel is modal but the column can still change chapter behind it
+        // (another pane, a keyboard path); a press for a chapter this column no
+        // longer shows must not write that chapter.
+        if (!addressStillHere(pickBook, pickCode)) {
+          const live = readerNow.current
+          warn(`ignored, this column shows ${String(live === null || live === undefined ? '' : live.bookId)}`)
+          setExercisePicker(null)
+          return Promise.resolve()
+        }
+        return request('POST', 'exercise-page', pickerSubmitBody(pickBook, pickCode, pickAddress), 60000).then(() => {
+          if (!addressStillHere(pickBook, pickCode)) return
+          forgetNoteHtml(pickBook, pickCode)
+          setNotePageRevision(value => value + 1)
+          if (typeof loadArtifacts === 'function') void loadArtifacts(pickBook, pickCode, true)
+          queueChatAct(pickerActBody(pickBook, pickCode, pickAddress, picker.label, selected))
+          if (typeof revealChatNow.current === 'function') revealChatNow.current()
+          setExercisePicker(null)
+        }).catch(reason => {
+          const text = errorText(reason)
+          if (typeof showNotice === 'function') showNotice(text)
+          warn(text)
+        })
+      }, [exercisePicker, loadArtifacts, showNotice])
+
+      /**
        * Hand one page action to the app (N6b-3 follow-up, 给简单题).
        *
        * A note/exercise page sends an act to its parent; the panes gate and
@@ -323,12 +424,20 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
        */
       const dispatchHtmlAction = useCallback(payload => {
         if (payload === null || typeof payload !== 'object') return
+        // 2026-12-14 (T-111): a note page cached before the picker still sends
+        // the old `exercise-ask` value (and the split's html half forwards an
+        // act straight here). It is the same press as `exercise-solve` now, so
+        // it opens the panel too — a cached page must not keep buying the
+        // whole-chapter 习题 request.
+        if (payload.action === 'exercise-ask') {
+          if (openExercisePicker(payload)) return
+        }
         queueChatAct(payload)
         if (typeof revealChatNow.current === 'function') revealChatNow.current()
         if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
         if (typeof CustomEvent !== 'function') return
         window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: payload }))
-      }, [])
+      }, [openExercisePicker])
 
       /**
        * The page actions the pane owns (N2b/N3, 2026-12-13): hide/restore one
@@ -407,6 +516,14 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
             window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: { action, address, bookId, code } }))
           }
+          return true
+        }
+        // 2026-12-14 (T-111): the exercise circle (「生成解答」). It opens the
+        // 习题 picker and stops there — no notebook write, no queued request,
+        // no message. The panel's submit is the only door to the chat, and it
+        // parks the `exercise-solve` act itself.
+        if (action === 'exercise-solve') {
+          openExercisePicker(payload)
           return true
         }
         // The live record, not the render's copy: a click may arrive between a
@@ -746,7 +863,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         for (const step of placeTabActions(live, key, tab, target)) dispatchWorkspace(step)
         requestFrameFocus('html', bookId, code, address)
         return true
-      }, [artifacts, loadArtifacts, showNotice])
+      }, [artifacts, loadArtifacts, openExercisePicker, showNotice])
 
       /**
        * 2026-12-14 (片 E): 读者作答 on a quiz block. The note page sends the
@@ -1140,5 +1257,20 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           onExported: () => { void loadArtifacts(reader.bookId, reader.code, true) },
         })
 
-      return h('div', { className: 'md-reader-area', ref: areaRef }, content)
+      // 2026-12-14 (T-111): the 习题 picker paints over the reader area as the
+      // reader's last child. It is fixed-positioned with the existing
+      // `.md-env-backdrop` scrim, so entering the split (which replaces
+      // `content`) never moves or drops an open panel.
+      const picker = exercisePicker === null
+        ? null
+        : h(ExercisePicker, {
+          key: `exercise-picker|${exercisePicker.bookId}|${exercisePicker.code}|${exercisePicker.address}`,
+          bookId: exercisePicker.bookId,
+          code: exercisePicker.code,
+          address: exercisePicker.address,
+          onClose: () => setExercisePicker(null),
+          onSubmit: submitExercisePicker,
+        })
+
+      return h('div', { className: 'md-reader-area', ref: areaRef }, content, picker)
     }

@@ -2525,10 +2525,12 @@ function skeletonRowCallouts(address, entry, output) {
  * (`4.1` → 一, `4.2` → 二), so a group keeps its name even when an earlier
  * section is missing; a section without a number falls back to its appearance
  * order (`order`), exactly the order the document renders its sections in.
+ * Exported for `exercise-page.js` (2026-12-14): the Host names a group's product
+ * with the very label this row prints, and one rule must serve both.
  * @param {object} section - a source section.
  * @returns {string} the printed group label.
  */
-function skeletonExerciseLabelOf(section) {
+export function skeletonExerciseLabelOf(section) {
   const number = trimOf(section.number)
   const tail = number.includes('.') ? number.slice(number.lastIndexOf('.') + 1) : number
   const ordinal = tail === '' ? 0 : Math.trunc(Number(tail))
@@ -2707,11 +2709,14 @@ function sectionForPage(page, sections) {
  * dotted theorem number (`2.1.5` belongs under `2.1`, not just `2`). A hint is
  * only trusted when the section starts at or before the theorem's page; the
  * page fallback still covers unnumbered and unusual ids.
+ * Exported for `exercise-page.js` (2026-12-14): a group is "the exercises of one
+ * section", so the Host groups problems with the very rule this projection
+ * places a theorem by, never with a second copy of it.
  * @param {object} theorem - a source theorem.
  * @param {object[]} sections - sections sorted by `order`.
  * @returns {object | null} the section, or null.
  */
-function sectionForTheorem(theorem, sections) {
+export function sectionForTheorem(theorem, sections) {
   const page = pageOf(theorem.page)
   if (page === 0) return null
   const idHint = /-s([0-9][0-9.]*)(?:-|$)/u.exec(textOf(theorem.id))

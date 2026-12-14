@@ -12,6 +12,11 @@
  * reads it. A missing or broken fence is never an error — an older answer has no
  * card at all, and a transport failure only hides/says what the button tried.
  *
+ * 2026-12-14 (T-111): a 习题 answer ends with a second protocol fence,
+ * `pdfdesk-solutions`, carrying the solved problems. It shares this scanner
+ * (`scanFences`, which takes the tags it should remove) so one rule strips
+ * every protocol block from a bubble; `solutions.js` reads that fence.
+ *
  * The pure half here is testable without React or a network: the fence scan (a
  * streaming row can have an unclosed fence, whose half-written JSON must never
  * paint), the qa card projection, the token estimate the confirm question
@@ -35,12 +40,28 @@ import { noteTaskNextDelay } from '../notes/task.js'
     const CARD_FENCE_TAG = 'pdfdesk-card'
 
     /**
-     * An opening line: ```pdfdesk-card / ~~~pdfdesk-card.
+     * The fence info string an exercise answer's solutions use (2026-12-14,
+     * T-111). One 习题 turn ends with the solved problems in this fence, one
+     * segment per address; the client posts the body to the Host's
+     * `exercise-page` route and the bubble never paints it. It is a protocol
+     * block exactly like the card fence, so both share one scanner.
+     */
+    const SOLUTIONS_FENCE_TAG = 'pdfdesk-solutions'
+
+    /**
+     * The opening line of any protocol fence: ```tag / ~~~tag.
      * `\x60` is the backtick; spelling it out keeps the character out of the
      * source, where the repo's naive comment/string scanner would read it as an
      * unclosed template literal.
      */
-    const CARD_FENCE_OPEN = /^\s{0,3}(\x60{3,}|~{3,})\s*pdfdesk-card\s*$/iu
+    const FENCE_OPEN = /^\s{0,3}(\x60{3,}|~{3,})\s*([A-Za-z][A-Za-z0-9-]*)\s*$/iu
+
+    /**
+     * The fence tags a chat bubble never paints: the answer card and the
+     * exercise solutions. `scanFences` takes the subset one caller wants, so
+     * the card parser keeps ignoring a solutions fence and vice versa.
+     */
+    const PROTOCOL_FENCE_TAGS = Object.freeze([CARD_FENCE_TAG, SOLUTIONS_FENCE_TAG])
 
     /** The button phases; `hidden` is the no-notes/no-card state, not a phase. */
     const INCOME_PHASES = Object.freeze(['idle', 'asking', 'working', 'done', 'error'])
@@ -94,27 +115,42 @@ import { noteTaskNextDelay } from '../notes/task.js'
     }
 
     /**
-     * Remove every `pdfdesk-card` fence from a message and collect its bodies.
+     * Remove every protocol fence of the named tags from a message and collect
+     * their bodies.
      *
      * An unclosed fence (a live stream) removes everything from its opener to
      * the end: the half-written JSON must never be visible, and its `closed`
      * flag keeps `extractCard` from parsing a body the model has not finished.
+     * Each block keeps the `tag` it was opened with, so a caller can tell the
+     * answer card from the exercise solutions in the same message, and its
+     * `raw` text (the fence lines included) for a caller that has to forward the
+     * block verbatim.
      * @param {unknown} source - the message text.
-     * @returns {{ blocks: Array<{ json: string, closed: boolean }>, text: string }} the fence bodies and the remaining text.
+     * @param {ReadonlyArray<string>} tags - the info strings to take out.
+     * @returns {{ blocks: Array<{ tag: string, body: string, raw: string, closed: boolean }>, text: string }} the fence bodies and the remaining text.
      */
-    function scanCardFences(source) {
+    function scanFences(source, tags) {
       const text = String(source === null || source === undefined ? '' : source).replace(/\r\n?/gu, '\n')
+      const wanted = Array.isArray(tags) ? new Set(tags.map(tag => String(tag).toLowerCase())) : new Set()
       const lines = text.split('\n')
       const kept = []
       const blocks = []
       let index = 0
       while (index < lines.length) {
-        const open = CARD_FENCE_OPEN.exec(lines[index])
+        const open = FENCE_OPEN.exec(lines[index])
         if (open === null) {
           kept.push(lines[index])
           index += 1
           continue
         }
+        const tag = String(open[2]).toLowerCase()
+        if (!wanted.has(tag)) {
+          // Another language's fence (` ```js `): code, not a protocol block.
+          kept.push(lines[index])
+          index += 1
+          continue
+        }
+        const start = index
         const marker = open[1]
         const body = []
         let cursor = index + 1
@@ -127,7 +163,8 @@ import { noteTaskNextDelay } from '../notes/task.js'
           body.push(lines[cursor])
           cursor += 1
         }
-        blocks.push({ json: body.join('\n').trim(), closed })
+        const end = closed ? cursor + 1 : cursor
+        blocks.push({ tag, body: body.join('\n').trim(), raw: lines.slice(start, end).join('\n'), closed })
         index = closed ? cursor + 1 : cursor
         // The fence leaves one blank line where it stood, so the words before
         // and after it stay separate paragraphs instead of merging.
@@ -140,14 +177,24 @@ import { noteTaskNextDelay } from '../notes/task.js'
     }
 
     /**
-     * The visible text of a message: the same words without the card fence.
+     * Remove every answer-card fence from a message and collect its bodies.
+     * @param {unknown} source - the message text.
+     * @returns {{ blocks: Array<{ tag: string, body: string, closed: boolean }>, text: string }} the fence bodies and the remaining text.
+     */
+    function scanCardFences(source) {
+      return scanFences(source, [CARD_FENCE_TAG])
+    }
+
+    /**
+     * The visible text of a message: the same words without the protocol
+     * fences (the answer card and the exercise solutions).
      * Safe for a streaming row whose fence is not closed yet.
      * @param {unknown} text - the message text.
      * @returns {string} the text a person should read.
      */
     function stripCardFence(text) {
       if (typeof text !== 'string') return ''
-      return scanCardFences(text).text
+      return scanFences(text, PROTOCOL_FENCE_TAGS).text
     }
 
     /**
@@ -173,7 +220,7 @@ import { noteTaskNextDelay } from '../notes/task.js'
       if (first !== undefined) {
         let parsed = null
         try {
-          parsed = JSON.parse(first.json)
+          parsed = JSON.parse(first.body)
         } catch {
           parsed = null
         }
@@ -1220,4 +1267,9 @@ export {
   stepsOf,
   stripCardFence,
   turnAddressKey,
+  // 2026-12-14 (T-111): the solutions fence is a second protocol block; its
+  // reader lives in `solutions.js` and scans through this one helper.
+  PROTOCOL_FENCE_TAGS,
+  SOLUTIONS_FENCE_TAG,
+  scanFences,
 }

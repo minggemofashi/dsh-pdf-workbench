@@ -198,11 +198,16 @@ const BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP = 'toggle-example-group'
 const BRIDGE_ACTION_OPEN_EXERCISE = 'open-exercise'
 
 /**
- * The page action the one circle on a linked exercise card offers (2026-12-14):
- * have the chat produce an exercise page for that very card. The card opens the
+ * The page action the one circle of an exercise group row offers (2026-12-14):
+ * have the chat write the answers of that very group. The card opens the
  * product the notebook already has; the circle is the other way out.
+ *
+ * 2026-12-14: the action was `exercise-ask` while the round wrote the whole
+ * page. The Host now builds the page and the model only fills answers in, so the
+ * press is 「生成解答」 and names the new verb; a page still carrying the old
+ * action is answered by the client's compatibility path, never by this renderer.
  */
-const BRIDGE_ACTION_ASK_EXERCISE = 'exercise-ask'
+const BRIDGE_ACTION_SOLVE_EXERCISE = 'exercise-solve'
 
 /** The page action an addressed exercise section offers: read this address in the notes. */
 const BRIDGE_ACTION_OPEN_NOTE = 'open-note'
@@ -2060,10 +2065,10 @@ function calloutAnchorAttributes(token, env) {
  * bridge (`actions` on, so the print page has neither): a block's 隐藏/恢复
  * control next to the title, and — for an exercise card the notebook linked —
  * the whole card as the control that opens that product. A third one
- * (2026-12-14) is the one 去习题会话生成 circle after the title of every 习题
- * group row — the linked card, a 待写 group row and an ordinary 习题 card alike —
- * which starts a round for that card (the button sits before any other control;
- * `link` only decides the whole-card press above).
+ * (2026-12-14) is the one 生成解答 circle after the title of every 习题 group
+ * row — the linked card, a 待写 group row and an ordinary 习题 card alike — which
+ * starts the round that writes that group's answers (the button sits before any
+ * other control; `link` only decides the whole-card press above).
  *
  * A generated answer (2026-12-14) is folded by default, so its two controls — the
  * new 重新生成 and that 隐藏/恢复 — are drawn **inside** its `<summary>`, after the
@@ -2109,8 +2114,8 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const button = actions ? noteActionButton(callout, anchor) : ''
   const blockButton = actions ? noteBlockButton(anchor) : ''
   const againButton = actions ? answerAgainButton(anchor) : ''
-  const askButton = actions ? exerciseAskButton(callout, anchor) : ''
-  const askGroup = askButton === '' ? '' : `<span class="pdfdesk-act-group">${askButton}</span>`
+  const solveButton = actions ? exerciseSolveButton(callout, anchor) : ''
+  const solveGroup = solveButton === '' ? '' : `<span class="pdfdesk-act-group">${solveButton}</span>`
   // 2026-12-14 (片 II): a folded run draws one caption and one pill instead of
   // the old whole-run eye, so the two never stand side by side on the same card.
   // The eye still serves a run whose cards do not fold (no `<details>` to
@@ -2137,11 +2142,11 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
     const title = runToggle === '' ? header : `<span class="pdfdesk-co-title-text">${header}</span>${runToggle}`
     if (againButton !== '') {
       return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
-        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${askGroup}${button}`
+        + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${solveGroup}${button}`
     }
-    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${askGroup}${button}${blockButton}`
+    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${solveGroup}${button}${blockButton}`
   }
-  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${askGroup}${button}${blockButton}`
+  return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${solveGroup}${button}${blockButton}`
 }
 
 /**
@@ -2645,8 +2650,9 @@ const ACT_ICON_PATHS = Object.freeze({
     + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
   // 重新生成: a ring arrow, the answer block's way back through the same action.
   again: '<path d="M20 12a8 8 0 1 1-3.4-6.6"/><path d="M20 4v5h-5"/>',
-  // 去习题会话生成: a chat bubble with the round's arrow, next to a card that
-  // already opens one produced exercise page.
+  // 聊天: a chat bubble with the round's arrow — the shape the 习题 circle wore
+  // while that round wrote the whole page. The circle itself is 生成解答 now and
+  // wears the spark above; the bubble stays part of the icon vocabulary.
   chat: '<path d="M4 5h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'
     + '<path d="M8 10h6M12.5 7.5 15 10l-2.5 2.5"/>',
 })
@@ -2984,19 +2990,20 @@ function quizBlockAttributes(anchor) {
   return `${head} data-pdfdesk-quiz-answers="${escapeAttr(answers)}" data-pdfdesk-quiz-submitted="1"`
 }
 
-/** The card's own label, the text an ask circle names when its descriptor carries no title. */
-const EXERCISE_ASK_TEXT = '习题'
+/** The card's own label, the text the exercise circle names when its descriptor carries no title. */
+const EXERCISE_SOLVE_TEXT = '习题'
 
 /**
- * The 去习题会话生成 circle of one exercise group row (2026-12-14).
+ * The 生成解答 circle of one exercise group row (2026-12-14).
  *
  * A 习题 callout is a group row whether the notebook linked it, whether it is
  * still 待写, or whether it has no product at all: the circle is the way into a
- * chat round that generates an exercise page for that card, and it has to be
- * there before that page exists. So the rule is the callout's type plus a real
- * P4 address, never `link` — `link` only decides whether the whole card opens a
- * product (`linkCardAttributes`). A 待写 row of another type (定理/定义) is not an
- * exercise group and still gets no circle.
+ * chat round that writes that group's answers, and it has to be there before the
+ * page exists — the Host builds the page's skeleton on that press (`ensure`). So
+ * the rule is the callout's type plus a real P4 address, never `link` — `link`
+ * only decides whether the whole card opens a product (`linkCardAttributes`). A
+ * 待写 row of another type (定理/定义) is not an exercise group and still gets no
+ * circle.
  *
  * The press names the card by its address (the card's own action is
  * `open-exercise`, but the bridge reads the nearest action element, and the
@@ -3004,22 +3011,27 @@ const EXERCISE_ASK_TEXT = '习题'
  * text. 2026-12-14: it also carries the run's exercise addresses, so the chat
  * round asks for that section's problems only; before this the request said
  * 「本章习题」 and the model wrote the whole chapter under one 习题 number.
+ *
+ * 2026-12-14: the same button, re-aimed. Its action is `exercise-solve` (the
+ * client sends the group, gets the Host's page and posts the model's answers
+ * back) and it wears the spark a 生成本节 heading does, because both presses ask
+ * the model to write; the old `exercise-ask` is no longer output here.
  * @param {{ style: { slug: string } }} callout - the callout meta.
  * @param {{ address: string, exercises?: string, label?: string }} anchor - the callout's validated facts.
  * @returns {string} the button HTML, or '' for a callout that is not an exercise group row.
  */
-function exerciseAskButton(callout, anchor) {
+function exerciseSolveButton(callout, anchor) {
   if (callout.style.slug !== 'exercise' || anchor.address === '') return ''
-  const text = typeof anchor.label === 'string' && anchor.label !== '' ? anchor.label : EXERCISE_ASK_TEXT
+  const text = typeof anchor.label === 'string' && anchor.label !== '' ? anchor.label : EXERCISE_SOLVE_TEXT
   const exercises = typeof anchor.exercises === 'string' ? anchor.exercises : ''
   const scope = exercises === '' || !EXERCISE_LIST.test(exercises)
     ? ''
     : ` data-pdfdesk-exercises="${escapeAttr(exercises)}"`
   return `<button type="button" class="pdfdesk-act"`
-    + ` data-pdfdesk-action="${BRIDGE_ACTION_ASK_EXERCISE}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
+    + ` data-pdfdesk-action="${BRIDGE_ACTION_SOLVE_EXERCISE}" data-pdfdesk-address="${escapeAttr(anchor.address)}"`
     + ` data-pdfdesk-text="${escapeAttr(text)}"`
     + scope
-    + ` title="去习题会话生成" aria-label="去习题会话生成">${actIconHtml('chat')}</button>`
+    + ` title="生成解答" aria-label="生成解答">${actIconHtml('spark')}</button>`
 }
 
 /**
@@ -4616,6 +4628,9 @@ const DOCUMENT_CSS = `:root {
   --note-co-edge: #d1d5db;
   --note-co-title: #283040;
   --note-co-example-ink: #1d4d2b;
+  /* 2026-12-14: the 习题 family's own ink — 赭红, so an exercise card's title and
+     its left bar read apart from the 证明 card's grey-blue accent. */
+  --note-co-exercise-ink: #8b4a3b;
   --note-quiz-right: var(--note-co-example-ink);
   --note-quiz-wrong: #b42318;
 }
@@ -5260,6 +5275,7 @@ body { color: var(--note-text);
     --note-co-green: #4ade80;
     --note-co-green-ink: #86efac;
     --note-co-example-ink: #86efac;
+    --note-co-exercise-ink: #e0a08c;
     --note-co-orange: #fb923c;
     --note-co-orange-ink: #fdba74;
     --note-co-amber: #fbbf24;
@@ -5288,6 +5304,14 @@ body { color: var(--note-text);
     --co-ink: var(--note-co-blue-ink);
     color: var(--co-ink);
     background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
+  }
+  /* 2026-12-14: on the note page a 习题 row wears the 赭红 ink of its own family
+     instead of the blue one the artifact pages keep (the group above). The rule
+     repeats the palette's wash because that group sets it explicitly. */
+  html[data-theme="dark"] .pdfdesk-note .pdfdesk-co--exercise > .pdfdesk-co-title {
+    --co-ink: var(--note-co-exercise-ink);
+    color: var(--co-ink);
+    background: color-mix(in srgb, var(--note-co-exercise-ink) 10%, var(--note-co-bg));
   }
   html[data-theme="dark"] .pdfdesk-co--answer > .pdfdesk-co-title,
   html[data-theme="dark"] .pdfdesk-co--example > .pdfdesk-co-title {
@@ -5334,6 +5358,25 @@ body { color: var(--note-text);
     color: var(--note-co-blue-ink);
     background: color-mix(in srgb, var(--note-co-blue) 10%, var(--note-co-bg));
   }
+}
+
+/* 2026-12-14: a 习题 group row is the exercise slot's own family, so it takes the
+   same quiet frame as a generated 按例子的证明 — a 12px inset, a 1px edge and an
+   8px corner — with the family ink on its title and on a 4px left bar, so the row
+   reads as 习题 and not as another 证明. Screen only (the block sits after the
+   dark palette's, so the dark title rule above still wins on that theme): paper
+   keeps the plain note frame every card prints with, and an artifact page never
+   matches this selector at all. */
+@media screen {
+  .pdfdesk-note .pdfdesk-co--exercise {
+    padding: 12px; border: 1px solid color-mix(in srgb, var(--note-text) 12%, transparent);
+    border-left: 4px solid var(--note-co-exercise-ink);
+    border-radius: 8px; background: var(--note-co-bg);
+    --co-pad-y: 12px; --co-pad-x: 12px; }
+  .pdfdesk-note .pdfdesk-co--exercise > .pdfdesk-co-title {
+    font-weight: 550; border-left-width: 1px; border-left-style: dashed;
+    --co-ink: var(--note-co-exercise-ink);
+    color: var(--co-ink); border-left-color: var(--co-ink); }
 }
 
 /* Print, last so it wins over the screen rules above: paper carries no buttons,

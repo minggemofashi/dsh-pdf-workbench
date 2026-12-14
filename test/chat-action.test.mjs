@@ -29,8 +29,10 @@ import {
   cardWriteSignature,
   hideInjectedUserMessage,
   htmlActRequest,
+  htmlActKindOf,
   htmlActSlotOf,
   htmlActionInChapter,
+  injectedRequestLabel,
   scaffoldTurnOf,
 } from '../src/client/features/chat/pane.js'
 import { BRIDGE_ACT_ACTIONS, BRIDGE_ACT_TEXT_MAX } from '../src/client/features/workspace/address-bridge.js'
@@ -222,6 +224,55 @@ ok('a chapter-wide 习题 request reads 解答本章习题',
 // products itself or the 习题 card stays 待写 until a manual reload.
 ok('an exercise page turn re-reads the note page and the chapter products',
   /if \(target\.kind === 'exercise-product'\) \{[\s\S]{0,600}markNoteWritten\(target\.bookId, target\.code\)[\s\S]{0,300}props\.loadArtifacts\(target\.bookId, target\.code, true\)/u.test(paneText))
+
+/* ---------------------- 2026-12-14 T-111: the 习题 solving request ------- */
+// The exercise circle now opens the plugin-side picker, and its submit parks one
+// `exercise-solve` act naming the picked problems. That act builds its own
+// family: a real first line the reader sees, then the address list and the
+// requirement (one `##` per problem, `::: prf` solutions, one trailing
+// `pdfdesk-solutions` fence split by address comments).
+const solveAct = {
+  action: 'exercise-solve', address: 'thm-exr-1', text: '习题一', exercises: 'thm-exr-1,thm-exr-3',
+}
+const solveText = htmlActRequest(solveAct)
+ok('exercise-solve is its own kind, never the 习题产出 family',
+  JSON.stringify(htmlActKindOf('exercise-solve', 'thm-exr-1')) === '{"kind":"exercise-solution","mode":""}'
+  && JSON.stringify(htmlActKindOf('exercise-ask', 'thm-exr-1')) === '{"kind":"exercise-product","mode":""}',
+  htmlActKindOf('exercise-solve', 'thm-exr-1'))
+ok('the solving request opens with the sentence the reader reads',
+  solveText.startsWith('\u2063帮我解答一下习题一的 1、3 题\n'), JSON.stringify(solveText.slice(0, 40)))
+ok('the solving request quotes the addresses and the frozen requirement line',
+  solveText.includes('\n地址：thm-exr-1, thm-exr-3\n要求：只解上面这些题，其它题不要动；')
+  && solveText.includes('每题一个 ## 第 N 题，题面不要重写；解答放 ::: prf；')
+  && solveText.includes('段前只写 <!-- 地址：<地址> --> 一行。'),
+  JSON.stringify(solveText.slice(-160)))
+ok('the fence carries the solution body only, never the frame the Host adds',
+  solveText.includes('围栏里每题只放该题解答的 Markdown 本体')
+  && solveText.includes('不要 ## 标题、不要 ::: prf、不要题面')
+  && solveText.includes('最后附一段 ```pdfdesk-solutions 围栏'),
+  solveText.slice(solveText.indexOf('最后附一段')))
+ok('the solving request never asks for a product or a 拆解',
+  !solveText.includes('article_pdf') && !solveText.includes('format:"html"')
+  && !solveText.includes('拆法：') && !solveText.includes('五格难度星标'))
+ok('the numbers come from the addresses, in the act\'s own order',
+  htmlActRequest({ ...solveAct, exercises: 'thm-exr-7,thm-exr-2' })
+    .startsWith('\u2063帮我解答一下习题一的 7、2 题\n')
+  && htmlActRequest({ ...solveAct, address: 'ex-a', exercises: 'ex-a,ex-b' })
+    .startsWith('\u2063帮我解答一下习题一的 1、2 题\n'))
+ok('a request with no picked list stays one sentence, with no dangling 的 题',
+  htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1', text: '习题一' }).split('\n')[0]
+    === '\u2063帮我解答一下习题一'
+  && htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1' }).split('\n')[0]
+    === '\u2063帮我解答一下本章习题')
+ok('the visible label of a solving request is exactly its first line',
+  injectedRequestLabel(solveText) === '帮我解答一下习题一的 1、3 题'
+  && injectedRequestLabel(htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1' }))
+    === '帮我解答一下本章习题')
+ok('an old 习题 request keeps its short 解答 label, a 拆解 request stays hidden',
+  injectedRequestLabel('\u2063【来自笔记 · 习题】\n地址：thm-exr-8\n需求：请按习题写法…') === '解答本章习题'
+  && injectedRequestLabel(`\u2063【来自笔记 · 习题】\n地址：thm-exr-8\n范围：只做「习题一」这一组习题，共 7 题…`) === '解答习题一'
+  && injectedRequestLabel('\u2063【来自笔记 · 拆解】\n地址：thm-exr-3\n拆法：自动\n原题：…') === ''
+  && injectedRequestLabel('普通消息') === '')
 
 /* ------------------------------------------------------- write signature -- */
 const block = { type: 'qa', fields: { position: 'p1', stuck: 's', answer: 'a', check: 'c' } }

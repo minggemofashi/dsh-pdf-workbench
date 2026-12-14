@@ -837,7 +837,8 @@ ok('no counterpart means no layout change at all',
 // layer's own moves: they never become a chat turn, and the note page is re-read
 // through the stage's own fetch entry. The pure gate is `test/act-bridge.test.mjs`.
 const paneActAt = paneText.indexOf('const dispatchPaneAct = useCallback(')
-const paneActEnd = paneText.indexOf('}, [artifacts, loadArtifacts, showNotice])', paneActAt)
+// 2026-12-14 (T-111): the pane action list gained the 习题 picker's opener.
+const paneActEnd = paneText.indexOf('}, [artifacts, loadArtifacts, openExercisePicker, showNotice])', paneActAt)
 const paneActBody = paneActAt < 0 || paneActEnd < 0 ? '' : paneText.slice(paneActAt, paneActEnd)
 const paneListenerAt = paneText.indexOf('const onMessage = event => {')
 const paneListenerEnd = paneText.indexOf('window.addEventListener(\'message\', onMessage)', paneListenerAt)
@@ -1027,6 +1028,53 @@ ok('the split pane stops a pane act before the chat path',
   /if \(isBridgePaneAct\(act\.action\)\) return/u.test(splitText)
   && splitText.indexOf('isBridgePaneAct(act.action)') < splitText.indexOf('props.onHtmlAction({ ...act'),
   splitText.slice(splitText.indexOf('isBridgePaneAct'), splitText.indexOf('isBridgePaneAct') + 240))
+
+/* ------------------------------------- 2026-12-14 T-111: the 习题 picker -- */
+// The exercise circle no longer queues a request: it opens the plugin-side
+// picker (reader state) and stops. The panel's submit is the one door to the
+// chat, and it runs the frozen order — ensure the page, re-read the note page
+// and the products, park the act, reveal the chat.
+const pickerAt = paneText.indexOf('const openExercisePicker = useCallback(')
+const pickerEnd = pickerAt < 0 ? -1 : paneText.indexOf('const submitExercisePicker = useCallback(', pickerAt)
+const pickerOpenBody = pickerAt < 0 || pickerEnd < pickerAt ? '' : paneText.slice(pickerAt, pickerEnd)
+const submitAt = pickerEnd
+const submitEnd = submitAt < 0 ? -1 : paneText.indexOf('}, [exercisePicker, loadArtifacts, showNotice])', submitAt)
+const pickerSubmitBody = submitAt < 0 || submitEnd < submitAt ? '' : paneText.slice(submitAt, submitEnd)
+ok('the exercise circle opens the picker instead of queueing a turn',
+  /if \(action === 'exercise-solve'\) \{[\s\S]{0,120}openExercisePicker\(payload\)[\s\S]{0,60}return true/u.test(paneActBody)
+  && !/queueChatAct|dispatchHtmlAction/u.test(paneActBody)
+  && /const \[exercisePicker, setExercisePicker\] = useState\(null\)/u.test(paneText))
+ok('the picker is opened by the press\'s own chapter, address and label',
+  /bookId: pressBook,\s*code: pressCode,\s*address,\s*label: typeof payload\.text === 'string' \? payload\.text\.trim\(\) : ''/u.test(pickerOpenBody)
+  && pickerOpenBody.includes("warn('no address')")
+  && pickerOpenBody.includes("warn('no chapter')"))
+ok('a cached page\'s old exercise-ask press opens the same panel',
+  /if \(payload\.action === 'exercise-ask'\) \{[\s\S]{0,80}if \(openExercisePicker\(payload\)\) return/u.test(paneText)
+  && paneText.indexOf("payload.action === 'exercise-ask'") < paneText.indexOf('queueChatAct(payload)'))
+ok('the submit writes the page skeleton first, through the frozen ensure body',
+  /request\('POST', 'exercise-page', pickerSubmitBody\(pickBook, pickCode, pickAddress\), 60000\)/u.test(pickerSubmitBody)
+  && pickerSubmitBody.indexOf("'exercise-page'") < pickerSubmitBody.indexOf('forgetNoteHtml('))
+ok('a written skeleton re-reads the note page and the chapter products',
+  /forgetNoteHtml\(pickBook, pickCode\)\s*setNotePageRevision\(value => value \+ 1\)/u.test(pickerSubmitBody)
+  && /loadArtifacts\(pickBook, pickCode, true\)/u.test(pickerSubmitBody)
+  && pickerSubmitBody.indexOf('setNotePageRevision') < pickerSubmitBody.indexOf('loadArtifacts('))
+ok('the picked problems are parked and this chapter\'s chat is revealed last',
+  /queueChatAct\(pickerActBody\(pickBook, pickCode, pickAddress, picker\.label, selected\)\)/u.test(pickerSubmitBody)
+  && /revealChatNow\.current\(\)/u.test(pickerSubmitBody)
+  && pickerSubmitBody.indexOf('queueChatAct(') < pickerSubmitBody.indexOf('revealChatNow.current()'))
+ok('a refused ensure is a line plus a log, and the panel stays open',
+  /if \(typeof showNotice === 'function'\) showNotice\(text\)/u.test(pickerSubmitBody)
+  && /console\.warn\(`\[pdfdesk:exercise-solve\]/u.test(pickerSubmitBody)
+  && (() => {
+    const catchAt = pickerSubmitBody.indexOf('.catch(reason => {')
+    return catchAt > 0 && !pickerSubmitBody.slice(catchAt).includes('setExercisePicker(null)')
+  })())
+ok('the panel is rendered by the reader and closes through its own verb',
+  /h\(ExercisePicker, \{[\s\S]{0,240}onClose: \(\) => setExercisePicker\(null\)/u.test(paneText)
+  && /onSubmit: submitExercisePicker/u.test(paneText)
+  && /^\s+return h\('div', \{ className: 'md-reader-area', ref: areaRef \}, content, picker\)$/mu.test(paneText))
+ok('the picker module is the notes feature\'s own, imported by the pane',
+  /import \{ ExercisePicker, pickerActBody, pickerSubmitBody \} from '\.\.\/\.\.\/features\/notes\/exercise-picker\.js'/u.test(paneText))
 
 /* ------------------------------------------------ single-strip filtering -- */
 const showable = tab => tab.kind !== 'blank'

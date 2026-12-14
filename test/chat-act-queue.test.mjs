@@ -40,6 +40,8 @@ import {
   takeChatFocus,
 } from '../src/client/features/chat/act-queue.js'
 import { htmlActRequest } from '../src/client/features/chat/pane.js'
+import { stripCardFence } from '../src/client/features/chat/card.js'
+import { extractSolutionsFence } from '../src/client/features/chat/solutions.js'
 
 let checks = 0
 let failures = 0
@@ -122,6 +124,64 @@ ok('the parked act is exactly what the chat turns into its request',
 ok('the act survives the take unchanged (no field is renamed on the way)',
   htmlActRequest(takeChatAct('book', 'c04')) === expected
   && peekChatAct('book', 'c04') === null)
+
+/* ------------------------------- 2026-12-14 T-111: the picker's act ---- */
+// The exercise circle opens the plugin-side picker; its submit parks one
+// `exercise-solve` act carrying the picked problems. The queue is the only place
+// that list waits before a pane can send it, so it must survive the park, and a
+// different selection of the same group must be a different act.
+clearChatActs()
+const pickedAct = queueChatAct({
+  action: 'exercise-solve',
+  address: 'thm-exr-1',
+  text: '习题一',
+  exercises: 'thm-exr-1,thm-exr-3',
+  bookId: 'book',
+  code: 'c04',
+})
+ok('the picker\'s act keeps the problems it picked',
+  pickedAct !== null && pickedAct.action === 'exercise-solve'
+  && pickedAct.exercises === 'thm-exr-1,thm-exr-3'
+  && pickedAct.address === 'thm-exr-1' && pickedAct.text === '习题一',
+  pickedAct)
+const otherPick = queueChatAct({
+  action: 'exercise-solve', address: 'thm-exr-1', text: '习题一',
+  exercises: 'thm-exr-2', bookId: 'book', code: 'c04',
+})
+ok('another selection of the same group is a new act',
+  otherPick !== null && otherPick.id === pickedAct.id + 1
+  && peekChatAct('book', 'c04') === otherPick, otherPick)
+ok('an act that names no scope keeps the field empty, never undefined',
+  queueChatAct({ action: 'scaffold-auto', address: 'thm-exr-2', text: 'x', bookId: 'book', code: 'c05' })?.exercises === '')
+ok('the same selection again keeps the waiting act',
+  queueChatAct({
+    action: 'exercise-solve', address: 'thm-exr-1', text: '习题一',
+    exercises: 'thm-exr-2', bookId: 'book', code: 'c04',
+  }) === otherPick)
+const solveRequest = htmlActRequest(pickedAct)
+ok('a 习题 solving request opens with the sentence the reader reads, then the addresses',
+  solveRequest.startsWith('\u2063帮我解答一下习题一的 1、3 题\n地址：thm-exr-1, thm-exr-3\n要求：')
+  && solveRequest.includes('每题一个 ## 第 N 题')
+  && solveRequest.includes('解答放 ::: prf')
+  && solveRequest.includes('pdfdesk-solutions 围栏')
+  && solveRequest.includes('<!-- 地址：<地址> -->')
+  // 2026-12-14 (T-111 follow-up): the fence is the solution body only. The Host
+  // adds the `##` heading and the `::: prf` box itself, so a model that repeats
+  // them would get a second heading and a nested box on the page.
+  && solveRequest.includes('围栏里每题只放该题解答的 Markdown 本体')
+  && solveRequest.includes('不要 ## 标题、不要 ::: prf、不要题面'),
+  solveRequest)
+ok('a 习题 solving request never asks for the page or a 拆解',
+  !solveRequest.includes('article_pdf') && !solveRequest.includes('拆法：')
+  && !solveRequest.includes('五格难度星标'), solveRequest)
+ok('the scope list is quoted in the order the act named it',
+  htmlActRequest({
+    action: 'exercise-solve', address: 'thm-exr-1', text: '习题一',
+    exercises: 'thm-exr-3,thm-exr-1',
+  }).startsWith('\u2063帮我解答一下习题一的 3、1 题\n地址：thm-exr-3, thm-exr-1\n'))
+ok('a request whose act named no problems still reads as one sentence',
+  htmlActRequest({ action: 'exercise-solve', address: 'thm-exr-1', text: '习题一' })
+    .startsWith('\u2063帮我解答一下习题一\n地址：thm-exr-1\n要求：'))
 
 /* ------------------------------------------------- peek / take / drop -- */
 clearChatActs()
@@ -248,7 +308,10 @@ ok('the pane reads the queue itself, so a pane opened after the click still send
   && /const slot = htmlActSlotOf\(act\.action, address\)/u.test(queueEffect)
   && queueEffect.indexOf('peekChatAct(') < queueEffect.indexOf('beginExerciseTurn('))
 ok('去习题会话生成 creates a fresh 习题 conversation before queueing the request',
-  /kind === 'exercise-product' && exerciseRows\.length > 0 && typeof prefix\.create === 'function'/u.test(queueEffect)
+  // 2026-12-14 (T-111): the 习题 picker's submit (`exercise-solution`) takes the
+  // same door, so both kinds open their own conversation.
+  /const needsFreshSession = kind === 'exercise-product' \|\| kind === 'exercise-solution'/u.test(queueEffect)
+  && /needsFreshSession && exerciseRows\.length > 0 && typeof prefix\.create === 'function'/u.test(queueEffect)
   && /prefix\.create\('session', exerciseSlot\)\.then\(id => \{[\s\S]{0,500}beginExerciseTurn\(text, \{[\s\S]{0,200}session: id/u.test(queueEffect)
   && /if \(id === ''\) \{[\s\S]{0,200}armedAct\.current = null/u.test(queueEffect)
   && queueEffect.indexOf("prefix.create('session', exerciseSlot)") < queueEffect.indexOf('startTurn()'))
@@ -280,6 +343,45 @@ ok('spending names the act the send came from, so a newer click survives',
   && /act: opts\.act !== null && typeof opts\.act === 'object' \? opts\.act : null,/u.test(paneText))
 ok('leaving the 习题 slot spends the waiting click with the old pending request',
   /pendingExerciseRequest\.current = null\n[\s\S]{0,420}dropChatAct\(waiting\.bookId, waiting\.code, waiting\.id\)/u.test(paneText))
+
+/* ------------------------- 2026-12-14 T-111: settlement and the fallback ---- */
+// A 习题 solving turn owes a `pdfdesk-solutions` fence. When the answer has one,
+// it is posted to the exercise page and the note page + product list are
+// re-read; when it has none, the answer offers 「收入习题页」 and one follow-up
+// sentence buys a second chance. The fence itself is a protocol block, so the
+// bubble never paints it.
+ok('a 习题 solving answer posts its solutions fence to the exercise page',
+  /if \(target\.kind === 'exercise-solution'\) \{[\s\S]{0,240}const body = extractSolutionsFence\(message\.text\)[\s\S]{0,160}writeSolutions\(target, body\)/u.test(paneText)
+  && /request\('POST', 'exercise-page', \{[\s\S]{0,160}action: 'solutions',[\s\S]{0,240}address: target\.address,[\s\S]{0,160}text: body,/u.test(paneText))
+ok('a written solutions fence re-reads the note page and the chapter products',
+  /markNoteWritten\(target\.bookId, target\.code\)[\s\S]{0,320}props\.onArtifactWritten\(\)[\s\S]{0,240}props\.loadArtifacts\(target\.bookId, target\.code, true\)/u.test(paneText))
+ok('an answer without the fence offers 收入习题页 and owes one follow-up',
+  /SOLUTIONS_RETRY_LABEL = '收入习题页'/u.test(paneText)
+  && /const solutionsRow = solutionsEntry === null/u.test(paneText)
+  && /pendingSolutions\.current = \{[\s\S]{0,200}baselineKey: lastAnswerKey,/u.test(paneText)
+  && /void sendDraft\(\{ bypass: true, text: SOLUTIONS_RETRY_TEXT \}\)/u.test(paneText))
+ok('the follow-up\'s next settled answer is read for the fence exactly once',
+  /const retry = pendingSolutions\.current[\s\S]{0,800}extractSolutionsFence\(message\.text\)[\s\S]{0,200}writeSolutions\(retry, body\)/u.test(paneText)
+  && /pendingSolutions\.current = null/u.test(paneText)
+  && /session: effectiveId,/u.test(paneText)
+  && /if \(retry\.session !== '' && effectiveId !== retry\.session\) return/u.test(paneText)
+  && /if \(activeSlot !== chatSlotOf\('exercise'\)\) return/u.test(paneText), true)
+ok('a failed solutions write is one log, never a chat error line',
+  /\[pdfdesk:exercise-solve\] the solutions write failed/u.test(paneText)
+  && !/solutions write failed[\s\S]{0,240}setSendError/u.test(paneText))
+ok('the solutions fence never reaches the bubble',
+  stripCardFence('已解完。\n```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->\n## 第 1 题\n证明。\n```')
+    === '已解完。'
+  && stripCardFence('```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->') === '')
+ok('the posted text is the fence itself, which is what the Host parses',
+  extractSolutionsFence('已解完。\n```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->\n## 第 1 题\n证明。\n```\n')
+    === '```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->\n## 第 1 题\n证明。\n```',
+  extractSolutionsFence('```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->\n```'))
+ok('an answer with no fence, an empty one or an unclosed one posts nothing',
+  extractSolutionsFence('已解完。') === null
+  && extractSolutionsFence('```pdfdesk-solutions\n\n```') === null
+  && extractSolutionsFence('```pdfdesk-solutions\n<!-- 地址：thm-exr-1 -->') === null
+  && extractSolutionsFence(null) === null)
 
 clearChatActs()
 console.log(`\n${checks} checks`)

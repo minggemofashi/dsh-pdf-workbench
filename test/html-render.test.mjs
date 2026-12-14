@@ -2132,13 +2132,16 @@ try {
   ok('the card\'s own circles keep their usual seat: no extra row pushes them down',
     !/top: calc\(var\(--co-pad-y\) \+ 1px \+ 28px\)/u.test(styleText))
 
-  // ---- 去习题会话生成: the second way out of a linked exercise card (2026-12-14)
-  // A linked card is the control that opens the produced product; the round that
-  // writes a new exercise page for the same card needs one more press, so the
-  // card's title row carries one circle of its own. Only a linked card gets it,
-  // and only on a page that ships the bridge: the circle is a page action.
-  const ASK_ICON = actIcon('<path d="M4 5h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3.5V15H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'
-    + '<path d="M8 10h6M12.5 7.5 15 10l-2.5 2.5"/>')
+  // ---- 生成解答: the second way out of an exercise card (2026-12-14)
+  // The card opens the produced product; the round that writes that group's
+  // answers needs one more press, so the card's title row carries one circle of
+  // its own. Every exercise group row gets it — linked, 待写 or plain — and only
+  // on a page that ships the bridge: the circle is a page action.
+  // 2026-12-14: the press is `exercise-solve` now (the client asks the Host for
+  // the page and posts the model's answers back) and it wears the spark a
+  // 生成本节 heading does; the old `exercise-ask` is no longer output.
+  const SOLVE_ICON = actIcon('<path d="M4 20l9-9"/><path d="M15 4l.9 2.1L18 7l-2.1.9L15 10l-.9-2.1L12 7l2.1-.9z"/>'
+    + '<path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>')
   const askSource = [
     '# 笔记',
     '',
@@ -2151,15 +2154,19 @@ try {
     callouts: [linkedDescriptor],
   })
   const askBody = askFragment.body
-  const askButton = '<button type="button" class="pdfdesk-act"'
-    + ' data-pdfdesk-action="exercise-ask" data-pdfdesk-address="thm-exr-3.1"'
-    + ' data-pdfdesk-text="习题" title="去习题会话生成" aria-label="去习题会话生成">' + ASK_ICON + '</button>'
-  ok('a linked exercise card carries one 去习题会话生成 circle in its title row',
+  const solveButton = '<button type="button" class="pdfdesk-act"'
+    + ' data-pdfdesk-action="exercise-solve" data-pdfdesk-address="thm-exr-3.1"'
+    + ' data-pdfdesk-text="习题" title="生成解答" aria-label="生成解答">' + SOLVE_ICON + '</button>'
+  ok('a linked exercise card carries one 生成解答 circle in its title row',
     askBody.includes('<p class="pdfdesk-co-title">习题一 · 第 8 页</p>\n<span class="pdfdesk-act-group">'
-      + askButton + '</span>'), askBody)
+      + solveButton + '</span>'), askBody)
+  ok('the circle names 生成解答 and wears the spark, never the old chat icon',
+    askBody.includes('title="生成解答" aria-label="生成解答"')
+    && askBody.includes(SOLVE_ICON) && !askBody.includes('去习题会话生成')
+    && !askBody.includes('M4 5h13a2 2 0 0 1 2 2v6'), askBody)
   ok('the circle comes after the title and before the card body, under the card action',
-    askBody.indexOf('data-pdfdesk-action="exercise-ask"') > askBody.indexOf('</p>')
-    && askBody.indexOf('data-pdfdesk-action="exercise-ask"') < askBody.indexOf('待写')
+    askBody.indexOf('data-pdfdesk-action="exercise-solve"') > askBody.indexOf('</p>')
+    && askBody.indexOf('data-pdfdesk-action="exercise-solve"') < askBody.indexOf('待写')
     && askBody.includes('<div class="pdfdesk-co pdfdesk-co--exercise" id="addr-thm-exr-3.1"'
       + ' data-pdfdesk-address="thm-exr-3.1" data-pdfdesk-action="open-exercise"'
       + ' data-pdfdesk-link="第三章习题3">\n<p class="pdfdesk-co-title">习题一 · 第 8 页</p>'), askBody)
@@ -2171,7 +2178,7 @@ try {
     callouts: [{ ...linkedDescriptor, link: '' }],
   })
   ok('a 习题 row that opens no product still gets the circle: link only decides the card press',
-    unlinkedAsk.body.includes(askButton) && !unlinkedAsk.body.includes('data-pdfdesk-link'), unlinkedAsk.body)
+    unlinkedAsk.body.includes(solveButton) && !unlinkedAsk.body.includes('data-pdfdesk-link'), unlinkedAsk.body)
   // A 待写 group row is the common case on a fresh note page: it is what the
   // reader sees before the section is written, so it has to offer the round that
   // writes the page it names. Only `skeleton` + a non-exercise type keeps the
@@ -2181,15 +2188,15 @@ try {
     callouts: [{ address: 'thm-exr-1.1', link: '', anchorId: true, block: '', skeleton: true }],
   })
   const skeletonAskBody = skeletonAsk.body
-  const skeletonAskButton = askButton.replace('thm-exr-3.1', 'thm-exr-1.1')
-  ok('a 待写 exercise group row carries the ask circle after its title, with no card press',
+  const skeletonAskButton = solveButton.replace('thm-exr-3.1', 'thm-exr-1.1')
+  ok('a 待写 exercise group row carries the solve circle after its title, with no card press',
     skeletonAskBody.includes('<p class="pdfdesk-co-title">习题一 · 第 8 页</p>\n<span class="pdfdesk-act-group">'
       + skeletonAskButton + '</span>')
     && !skeletonAskBody.includes('data-pdfdesk-link'), skeletonAskBody)
   ok('the circle is the only action a 待写 exercise row gets, and it sits before the body',
     (skeletonAskBody.match(/class="pdfdesk-act"/gu) ?? []).length === 1
-    && skeletonAskBody.indexOf('data-pdfdesk-action="exercise-ask"') > skeletonAskBody.indexOf('</p>')
-    && skeletonAskBody.indexOf('data-pdfdesk-action="exercise-ask"') < skeletonAskBody.indexOf('待写'), skeletonAskBody)
+    && skeletonAskBody.indexOf('data-pdfdesk-action="exercise-solve"') > skeletonAskBody.indexOf('</p>')
+    && skeletonAskBody.indexOf('data-pdfdesk-action="exercise-solve"') < skeletonAskBody.indexOf('待写'), skeletonAskBody)
   // An ordinary 习题 card that owns no addr- id is still a group row: the address
   // is valid, so the circle is drawn even though nothing links it.
   const plainAsk = await renderMarkdownFragment(askSource, {
@@ -2197,27 +2204,27 @@ try {
     callouts: [{ address: 'thm-exr-4.2', link: '', anchorId: false }],
   })
   ok('an unlinked 习题 group row without the anchor id gets the circle too',
-    plainAsk.body.includes(askButton.replace('thm-exr-3.1', 'thm-exr-4.2'))
+    plainAsk.body.includes(solveButton.replace('thm-exr-3.1', 'thm-exr-4.2'))
     && !plainAsk.body.includes('id="addr-thm-exr-4.2"'), plainAsk.body)
   const theoremAsk = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 正文\n\n> [!定义] 定义 1.2\n> 正文', {
     actions: true,
     callouts: [{ address: 'thm-thm-1.1', anchorId: true }, { address: 'thm-def-1.2', anchorId: true }],
   })
-  ok('a theorem card and a definition card never get the ask circle',
-    !theoremAsk.body.includes('exercise-ask'), theoremAsk.body)
+  ok('a theorem card and a definition card never get the solve circle',
+    !theoremAsk.body.includes('exercise-solve'), theoremAsk.body)
   const skeletonTheoremAsk = await renderMarkdownFragment('> [!定理] 定理 1.1\n> 待写', {
     actions: true,
     callouts: [{ address: 'thm-thm-1.1', link: '', anchorId: true, block: '', skeleton: true }],
   })
-  ok('a 待写 theorem row is not an exercise group and gets no ask circle',
-    !skeletonTheoremAsk.body.includes('exercise-ask') && !skeletonTheoremAsk.body.includes('去习题会话生成')
+  ok('a 待写 theorem row is not an exercise group and gets no solve circle',
+    !skeletonTheoremAsk.body.includes('exercise-solve') && !skeletonTheoremAsk.body.includes('生成解答')
     && skeletonTheoremAsk.body.includes('pdfdesk-co--skeleton"'), skeletonTheoremAsk.body)
   const noBridgeAsk = await renderMarkdownHtml(askSource, {
     title: '无桥',
     callouts: [linkedDescriptor],
   })
-  ok('a page without the bridge draws no ask circle even for a linked descriptor',
-    !article(noBridgeAsk).includes('exercise-ask') && !article(noBridgeAsk).includes('pdfdesk-act'),
+  ok('a page without the bridge draws no solve circle even for a linked descriptor',
+    !article(noBridgeAsk).includes('exercise-solve') && !article(noBridgeAsk).includes('pdfdesk-act'),
     article(noBridgeAsk))
   // 2026-12-14 (scope fix): the circle now names its own row and its run, so the
   // chat round it starts writes that section's problems instead of 「本章习题」.
@@ -2234,7 +2241,7 @@ try {
     }],
   })
   ok('a scoped exercise circle carries its run and its own label',
-    scopedAsk.body.includes('data-pdfdesk-action="exercise-ask" data-pdfdesk-address="thm-exr-1.1"'
+    scopedAsk.body.includes('data-pdfdesk-action="exercise-solve" data-pdfdesk-address="thm-exr-1.1"'
       + ' data-pdfdesk-text="习题一" data-pdfdesk-exercises="thm-exr-1.1,thm-exr-1.2"'), scopedAsk.body)
   const scopedUnlinked = await renderMarkdownFragment(askSource, {
     actions: true,
@@ -2354,6 +2361,33 @@ try {
   ok('the walk steps keep their own dashed boxes after the card gained a frame',
     /\.pdfdesk-doc \.pdfdesk-walk-step \{[^}]*border: 1px dashed var\(--note-border-strong\)/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-walk \{ margin: 12px 0; \}/u.test(styleText))
+  // 2026-12-14: a 习题 group row is its own family on the note page. It borrows
+  // the walk answer's quiet frame (12px inset, a 1px edge, an 8px corner, a
+  // 550-weight 1px dashed title bar) and paints that frame with a 赭红 ink of its
+  // own — the 4px left bar and the title text — so it reads apart from the 证明
+  // card's grey-blue accent. Paper keeps the plain note frame, and an artifact
+  // page (no `.pdfdesk-note` ancestor) never matches the selector.
+  const exerciseScreenAt = styleText.indexOf('@media screen {', screenBlock === null ? 0 : screenBlock.end)
+  const exerciseScreenBlock = exerciseScreenAt < 0 ? null : cssBlock(styleText.slice(exerciseScreenAt), '@media screen {')
+  ok('the exercise card has its own 赭红 ink in both palettes',
+    rootBlock !== null && /--note-co-exercise-ink:\s*#8b4a3b/u.test(rootBlock.body)
+    && screenBlock !== null && /--note-co-exercise-ink:\s*#e0a08c/u.test(screenBlock.body)
+    && (styleText.match(/#8b4a3b/gu) ?? []).length === 1
+    && (styleText.match(/#e0a08c/gu) ?? []).length === 1,
+    styleText.match(/--note-co-exercise-ink:[^;]*/gu))
+  ok('the exercise card takes the walk answer\'s frame with its own 4px left bar',
+    /\.pdfdesk-note \.pdfdesk-co--exercise \{[^}]*padding: 12px; border: 1px solid color-mix\(in srgb, var\(--note-text\) 12%, transparent\);[^}]*border-left: 4px solid var\(--note-co-exercise-ink\);[^}]*border-radius: 8px;/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co--exercise > \.pdfdesk-co-title \{[^}]*font-weight: 550; border-left-width: 1px; border-left-style: dashed;[^}]*--co-ink: var\(--note-co-exercise-ink\);[^}]*color: var\(--co-ink\); border-left-color: var\(--co-ink\);/u.test(styleText),
+    styleText.match(/\.pdfdesk-note \.pdfdesk-co--exercise[^}]*\}/gu))
+  ok('the dark theme keeps the exercise title 赭红 with a wash of its own',
+    /html\[data-theme="dark"\] \.pdfdesk-note \.pdfdesk-co--exercise > \.pdfdesk-co-title \{[^}]*--co-ink: var\(--note-co-exercise-ink\);[^}]*background: color-mix\(in srgb, var\(--note-co-exercise-ink\) 10%, var\(--note-co-bg\)\);/u.test(styleText),
+    styleText.match(/html\[data-theme="dark"\] \.pdfdesk-note \.pdfdesk-co--exercise[^}]*\}/gu))
+  ok('paper keeps the plain note frame: no 赭红 bar and no ink in the print block',
+    exerciseScreenBlock !== null
+    && /\.pdfdesk-note \.pdfdesk-co--exercise/u.test(exerciseScreenBlock.body)
+    && printBlock !== null && !printBlock.body.includes('note-co-exercise-ink')
+    && !/\.pdfdesk-note \.pdfdesk-co--exercise \{[^}]*border-left: 4px/u.test(printBlock.body)
+    && !/\.pdfdesk-doc \.pdfdesk-co--exercise \{[^}]*border-left: 4px/u.test(styleText))
   // ---- a Q&A card's one button back to its answer (2026-12-14, T-105) -------
   // The card is a `答疑` callout (same grey `remark` colour), and the close hook
   // puts one 「跳到这条回答」 button at its bottom-right; a page without the bridge

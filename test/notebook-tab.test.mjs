@@ -423,11 +423,16 @@ ok('the reader pane keeps no second notes-open state: the lit tab is the only tr
   // produced page's: a 拆解 write remounts that page's iframe. Both are
   // numeric revisions, named here on purpose, and a boolean open flag would
   // still be the second truth this check has always refused.
+  // 2026-12-14 (T-111): the third `useState` is the 习题 picker's press (a
+  // `{ bookId, code, address, label }` or null), which is a panel the reader
+  // opened — not a document or page truth. The refusal below still holds: no
+  // boolean open flag is allowed.
   !/useState\((?:true|false)\b/u.test(paneText)
-  && (paneText.match(/useState\(/gu) ?? []).length === 2
+  && (paneText.match(/useState\(/gu) ?? []).length === 3
   && /const \[notePageRevision, setNotePageRevision\] = useState\(0\)/u.test(paneText)
-  && /const \[artifactRevision, setArtifactRevision\] = useState\(0\)/u.test(paneText),
-  (paneText.match(/useState\([^)]*\)/gu) ?? []).slice(0, 3))
+  && /const \[artifactRevision, setArtifactRevision\] = useState\(0\)/u.test(paneText)
+  && /const \[exercisePicker, setExercisePicker\] = useState\(null\)/u.test(paneText),
+  (paneText.match(/useState\([^)]*\)/gu) ?? []).slice(0, 4))
 ok('the 100% strip and reader bar still hand the notebook the other half',
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length === 2,
   (paneText.match(/onOpenNotebook: \(\) => openNotebook\(chapter\.focus === 1 \? 0 : 1\)/gu) ?? []).length)

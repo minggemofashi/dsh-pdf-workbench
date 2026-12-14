@@ -20,6 +20,11 @@
  * replaces the older one — one act is one turn — unless it is the *same* act,
  * in which case the waiting entry is kept as it is.
  *
+ * 2026-12-14 (T-111): the 习题 picker's submit parks an `exercise-solve` act
+ * carrying the picked problems in `exercises` (comma-separated P4 addresses).
+ * The field is optional — every other act keeps the shape it had — and it is
+ * part of the signature, so two selections of one group are two requests.
+ *
  * These helpers are the pure half (React-free, no `window`), pinned by
  * `test/chat-act-queue.test.mjs`; the reader parks acts and the chat pane
  * spends them.
@@ -28,7 +33,7 @@
 
     /**
      * The parked act of each chapter, by {@link chatActKey}.
-     * @type {Map<string, { id: number, action: string, address: string, text: string, link: string, bookId: string, code: string }>}
+     * @type {Map<string, { id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string }>}
      */
     const chatActs = new Map()
 
@@ -75,13 +80,15 @@
 
     /**
      * What makes two clicks the same act: the action, the address, the text and
-     * the product link the page named (N2b/N3). A different address, another
-     * 题干 or another exercise page is another request.
-     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown }} act - the act.
+     * the product link the page named (N2b/N3), plus the exercise scope a 习题
+     * press carries (2026-12-14, T-111). A different address, another 题干,
+     * another exercise page or another set of picked problems is another
+     * request: two selections of the same group must both be sent.
+     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, exercises?: unknown }} act - the act.
      * @returns {string} the signature.
      */
     function chatActSignature(act) {
-      return `${textOf(act.action)}\n${textOf(act.address)}\n${textOf(act.text)}\n${textOf(act.link)}`
+      return `${textOf(act.action)}\n${textOf(act.address)}\n${textOf(act.text)}\n${textOf(act.link)}\n${textOf(act.exercises)}`
     }
 
     /**
@@ -95,8 +102,8 @@
      * The same act is parked once: a second click while the first one waits
      * returns the waiting entry unchanged, so one click cannot turn into two
      * turns when the pane finally sends it.
-     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, bookId?: unknown, code?: unknown }} payload - the act and its chapter.
-     * @returns {{ id: number, action: string, address: string, text: string, link: string, bookId: string, code: string } | null} the parked act, or null when it cannot be routed.
+     * @param {{ action?: unknown, address?: unknown, text?: unknown, link?: unknown, exercises?: unknown, bookId?: unknown, code?: unknown }} payload - the act and its chapter.
+     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string } | null} the parked act, or null when it cannot be routed.
      */
     function queueChatAct(payload) {
       if (payload === null || typeof payload !== 'object') return null
@@ -117,6 +124,10 @@
         // validated by the bridge). The chat needs it for 「加载习题」; the queue
         // is where the click waits before any pane can use it.
         link: typeof payload.link === 'string' ? payload.link : '',
+        // 2026-12-14 (T-111): the problems a 习题 picker submit picked
+        // (comma-separated P4 addresses, the bridge's own shape). The request
+        // quotes exactly this list; an act without one keeps the old shape.
+        exercises: typeof payload.exercises === 'string' ? payload.exercises : '',
         bookId,
         code,
       }
@@ -132,7 +143,7 @@
      * spent by {@link takeChatAct} or {@link dropChatAct} when it is sent.
      * @param {unknown} bookId - the book id.
      * @param {unknown} code - the chapter code.
-     * @returns {{ id: number, action: string, address: string, text: string, link: string, bookId: string, code: string } | null} the act, or null.
+     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string } | null} the act, or null.
      */
     function peekChatAct(bookId, code) {
       const key = chatActKey(bookId, code)
@@ -148,7 +159,7 @@
      * around one click, and only the first one may get the act.
      * @param {unknown} bookId - the book id.
      * @param {unknown} code - the chapter code.
-     * @returns {{ id: number, action: string, address: string, text: string, link: string, bookId: string, code: string } | null} the spent act, or null.
+     * @returns {{ id: number, action: string, address: string, text: string, link: string, exercises: string, bookId: string, code: string } | null} the spent act, or null.
      */
     function takeChatAct(bookId, code) {
       const key = chatActKey(bookId, code)
