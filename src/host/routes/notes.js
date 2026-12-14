@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { ANSWER_TEXT_MAX_BYTES, answerCardFromFence, generateAnswerCard, resolveNoteAddress } from '../answer-card.js'
 import { addressesNameOf, readHeadingAnchors } from '../artifact-addresses.js'
 import { chapterArtifactDir, listArtifacts, resolveChapter } from '../artifacts.js'
+import { htmlMetaBody, renderArtifactHtml } from './artifacts.js'
 import { branchSessionId, readChapterSessions, withoutBranchSession, writeChapterSessions } from '../chapter-sessions.js'
 import { buildExerciseAddresses, buildExerciseMarkdown, exerciseGroupsOf, exerciseSolutionsFromMarkdown, exerciseStemOf, missingExerciseStatements, parseSolutionsAnswer, readSolutions, serializeSolutionsSidecar, solutionsNameOf, writeTextAtomic } from '../exercise-page.js'
 import { fail, isSameOrigin, sendJson } from '../http.js'
@@ -494,16 +495,62 @@ export function createNoteRoutes(context) {
   }
 
   /**
+   * Write the screen page of one exercise product, right after its Markdown.
+   *
+   * 2026-12-14 (T-116): the page used to be materialised lazily, the first time
+   * somebody opened it — so a freshly written exercise product had no `.html` in
+   * the listing, and the note card's 「打开《…解答》」 press had nothing to open
+   * (the reader saw only the chat answer). The Host now renders it at write time
+   * through the very same renderer `/artifact-html` uses, and records the same
+   * document sidecar, so the file exists from the first moment.
+   *
+   * A page already newer than its Markdown is left alone: only a rewrite of the
+   * source (a new answer) makes the rendered document stale. A render failure is
+   * not a write failure — the lazy route still has its own chance — so it is
+   * only logged and reported as `html: false`.
+   * @param {{ dir: string, stem: string, library: object, match: object }} input - where and which product.
+   * @returns {Promise<boolean>} true when `<stem>.html` and its sidecar are current.
+   */
+  async function materializeExerciseHtml(input) {
+    const htmlPath = join(input.dir, `${input.stem}.html`)
+    const metaPath = `${htmlPath}.meta.json`
+    const mdPath = join(input.dir, `${input.stem}.md`)
+    const [htmlInfo, metaInfo, mdInfo] = await Promise.all([
+      stat(htmlPath).catch(() => null),
+      stat(metaPath).catch(() => null),
+      stat(mdPath).catch(() => null),
+    ])
+    if (htmlInfo !== null && metaInfo !== null && mdInfo !== null && htmlInfo.mtimeMs >= mdInfo.mtimeMs) return true
+    try {
+      const rendered = await renderArtifactHtml(
+        input.library,
+        input.match.book,
+        input.match.chapter,
+        [`${input.stem}.md`],
+      )
+      if (rendered.ok !== true) return false
+      await writeTextAtomic(htmlPath, rendered.html)
+      await writeTextAtomic(metaPath, htmlMetaBody(rendered.source, rendered.scaffold))
+      return true
+    } catch (error) {
+      if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn(`[pdfdesk:exercise-page] the html render failed: ${String(error && error.message ? error.message : error)}`)
+      }
+      return false
+    }
+  }
+
+  /**
    * Write one exercise page: the Markdown first, then the address sidecar that
-   * describes exactly that file.
+   * describes exactly that file, then the screen page.
    *
    * The sidecar's whole identity is the Markdown's size and mtime, so the two
    * are always written together — a page rewritten without its new map would
    * lose every anchor, and a map describing the previous page is refused as a
-   * whole by `artifact-html`. The `/artifact-html` cache notices the new mtime
-   * and renders the document again; this module never writes HTML or meta.
-   * @param {{ dir: string, book: string, code: string, stem: string, group: import('../exercise-page.js').ExerciseGroup, items: import('../exercise-page.js').ExerciseSolution[] }} input - what to write and from which answers.
-   * @returns {Promise<void>} when both files landed.
+   * whole by `artifact-html`. The rendered `.html` and its meta are written last
+   * (see {@link materializeExerciseHtml}).
+   * @param {{ dir: string, book: string, code: string, stem: string, group: import('../exercise-page.js').ExerciseGroup, items: import('../exercise-page.js').ExerciseSolution[], library: object, match: object }} input - what to write and from which answers.
+   * @returns {Promise<boolean>} true when the screen page is current too.
    */
   async function writeExercisePage(input) {
     const mdName = `${input.stem}.md`
@@ -523,6 +570,7 @@ export function createNoteRoutes(context) {
       source: { size: info.size, mtimeMs: Math.round(info.mtimeMs) },
     })
     await writeTextAtomic(join(input.dir, addressesNameOf(mdName)), `${JSON.stringify(addresses, null, 2)}\n`)
+    return materializeExerciseHtml({ dir: input.dir, stem: input.stem, library: input.library, match: input.match })
   }
 
   return [
@@ -1509,7 +1557,7 @@ export function createNoteRoutes(context) {
             }
             items = mergeExerciseSolutions(items, [], scoped, now)
             await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
-            await writeExercisePage({ dir, book, code, stem, group: target.group, items })
+            await writeExercisePage({ dir, book, code, stem, group: target.group, items, library: target.library, match: target.match })
             sendJson(response, 200, {
               ok: true,
               stem,
@@ -1522,7 +1570,7 @@ export function createNoteRoutes(context) {
 
           if (action === 'rebuild') {
             await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
-            await writeExercisePage({ dir, book, code, stem, group: target.group, items })
+            await writeExercisePage({ dir, book, code, stem, group: target.group, items, library: target.library, match: target.match })
             sendJson(response, 200, {
               ok: true,
               stem,
@@ -1546,7 +1594,7 @@ export function createNoteRoutes(context) {
             && /^\s*:::\s*prf\s*$/mu.test(existingText)
           if (!unattributable) {
             if (missing.length > 0) {
-              await writeExercisePage({ dir, book, code, stem, group: target.group, items })
+              await writeExercisePage({ dir, book, code, stem, group: target.group, items, library: target.library, match: target.match })
             } else if (existingText !== null) {
               // A complete page keeps its bytes: only its address map may be
               // missing or stale (a cleanup deleted the sidecar, a hand edit moved
@@ -1573,6 +1621,9 @@ export function createNoteRoutes(context) {
             // first ensure is what lets every later read answer `hasSolution`.
             await writeTextAtomic(solutionsPath, serializeSolutionsSidecar({ book, code, stem, items }))
           }
+          // The screen page lands with the page itself, so a reader (or a
+          // backup) finds `<stem>.html` the moment the group is ensured.
+          await materializeExerciseHtml({ dir, stem, library: target.library, match: target.match })
           sendJson(response, 200, {
             ok: true,
             stem,

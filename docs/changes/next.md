@@ -4962,3 +4962,17 @@
 - 风险 / 未覆盖：①未真机（面板里的渲染与滚动只到组件源码与静态同款探针）；②KaTeX 载入前的第一帧显示公式源码，载入后替换（与聊天气泡一致），若首帧需要占位可再加骨架；③公式高度较大时行高会略增，`overflow: hidden` 仍按单行截断。
 - 回退：单 commit（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：选题面板里的题目首句现在会把公式排版出来，不再显示 `$…$` 源码。
+
+## T-20261214-116 · 习题页在写入时就生成 HTML（不再等第一次打开）
+
+- 用户可感知：点「生成解答」之后，习题产物**立刻有 `.html`**（跟 `.md`、地址 sidecar、解答 sidecar 一起落盘）；笔记页那张「习题一 · 第 N 页」卡片点「打开《…解答》」直接打开这一页，不会出现「只在聊天里看到解答、产物还是空的」。
+- 入口：
+  - `src/host/routes/artifacts.js`：把 `renderArtifactHtml` 从路由工厂里提到模块层并导出（同时导出 `htmlMetaBody`），路由仍用同一个渲染器——一个渲染器，两处调用，不会漂。
+  - `src/host/routes/notes.js`：新增 `materializeExerciseHtml`（用与 `/artifact-html` 完全相同的渲染参数写出 `<stem>.html` 与 `.html.meta.json`；已比 Markdown 新的页面跳过；渲染失败只记日志、不使写入失败）。`writeExercisePage` 写完 md + 地址 sidecar 后调用它；`ensure` 结束时也调一次（老页面补 html）。
+- 原因（用户 2026-12-14 18:46：「直接发在聊天框里了，而没有写html，修复一下」）：习题页的 `.html` 原先只在 `/artifact-html` 第一次被请求时才生成；而笔记卡点开时，客户端要先在**产物列表**里找到 `<stem>.html` 才会开页签——列表里没有这个文件，点击等于落空，读者只看到聊天里的解答。测试探针已复现：只写 md 时列表里只有 `.md`，`exerciseTabOf` 找不到可打开的页；补上 html 后一切正常。
+- 行为：三个写入动词（`ensure` / `solutions` / `rebuild`）都会让 html 与 md 同步；答案更新后 html 重新渲染（`solutions` 的用例断言页面里出现新答案、占位消失）。
+- 契约：无新路由、无新字段、无 locale/存储变化；`.html` 与 `.html.meta.json` 的格式完全沿用 `/artifact-html` 的那一份（meta 的 `renderer` 仍是 12），因此缓存判定不会把新文件当成「用户手写」。
+- 验证（仓库根目录，exit 0）：`exercise-page` **105→108**（ensure 写出 html + 文档 sidecar、solutions 后 html 里出现答案且占位消失）；`artifact-html` **109**、`artifact-scaffold` 28、`html-render` 485、`note-html` 112 全过；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0（`126/2/1503/1503/53/106`）；`check-routes` 0。真数据：已用同一渲染器给现有 `卓里奇数分二 第十九章 渐近展开式 习题一 解答` 补写了 `.html`（730,378 B，8 个 `##`、2 题有解、6 行占位）与 `.html.meta.json`。
+- 风险 / 未覆盖：①未真机：重启后点产物卡应直接打开；②写入时多一次渲染（8 题约 0.3–0.5 s），面板的 ensure 请求因此稍慢；③渲染失败不会让写入失败，页面仍可由 `/artifact-html` 懒渲染补上；④`backup` 会同时带上新的 `.html` 与 meta（属于预期）。
+- 回退：单 commit（含一次性补写的派生文件，可删）。
+- **CHANGELOG 草稿**：习题页在生成后立刻就有 HTML，笔记卡点开就能看，不会再出现「只有聊天里有解答」。

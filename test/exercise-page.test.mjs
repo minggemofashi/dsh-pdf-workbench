@@ -625,6 +625,16 @@ function readProduct(dir, stem) {
     solutionsJson.format === 1 && solutionsJson.book === 'book1' && solutionsJson.code === 'c01'
     && solutionsJson.stem === STEM_A && Array.isArray(solutionsJson.items) && solutionsJson.items.length === 0,
     solutionsJson)
+  // 2026-12-14 (T-116): the screen page is written with the page itself, not on
+  // the first open: a product without `<stem>.html` had nothing for the note
+  // card's 「打开《…解答》」 press to open (the reader only saw the chat answer).
+  const htmlText = await readFile(join(c01Dir, `${STEM_A}.html`), 'utf8').catch(() => '')
+  const htmlMeta = JSON.parse(await readFile(join(c01Dir, `${STEM_A}.html.meta.json`), 'utf8').catch(() => 'null'))
+  ok('ensure writes the screen page beside the Markdown',
+    htmlText.includes('<h2') && htmlText.includes('第 1 题') && htmlText.includes('解答待生成'), htmlText.slice(0, 200))
+  ok('the screen page carries a document sidecar naming this Markdown',
+    htmlMeta !== null && htmlMeta.format === 1 && typeof htmlMeta.renderer === 'number'
+    && htmlMeta.source.size === pageStat.size && htmlMeta.source.mtimeMs === Math.round(pageStat.mtimeMs), htmlMeta)
 
   // A second ensure is a read: the page keeps its bytes and the group keeps one
   // product (the user's rule: 同一组永远同一份产物).
@@ -670,6 +680,11 @@ function readProduct(dir, stem) {
   ok('the page keeps every statement and drops the placeholders',
     solvedMarkdown.includes('::: stmt\n证明 $1+1=2$。\n:::')
     && !solvedMarkdown.includes('（解答待生成）'), solvedMarkdown)
+  // The screen page is re-rendered with the answers, so the file a reader opens
+  // is never the placeholder version the first ensure wrote.
+  const solvedHtml = await readFile(join(c01Dir, `${STEM_A}.html`), 'utf8').catch(() => '')
+  ok('solutions re-renders the screen page with the answers',
+    solvedHtml.includes('由环的定义') && !solvedHtml.includes('解答待生成'), solvedHtml.slice(0, 200))
   const solutionsLater = JSON.parse(await readFile(join(c01Dir, `${STEM_A}.solutions.json`), 'utf8'))
   same('the answer sidecar holds both bodies',
     solutionsLater.items.map(item => [item.address, item.body]),

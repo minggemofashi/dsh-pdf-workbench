@@ -209,7 +209,7 @@ async function writeAtomic(target, body) {
  * @param {{ size: number, mtimeMs: number } | null} scaffold - the break-down sidecar in place while rendering, or null.
  * @returns {string} JSON text.
  */
-function htmlMetaBody(source, scaffold) {
+export function htmlMetaBody(source, scaffold) {
   return `${JSON.stringify({
     format: HTML_META_FORMAT,
     source: { size: source.size, mtimeMs: source.mtimeMs },
@@ -379,26 +379,29 @@ async function chapterExerciseAnchors(library, book, code, markdown) {
  * @param {import('./context.js').RouteContext} context - the route context built by `routes.js`.
  * @returns {{ path: string, handler: Function }[]} this domain's routes.
  */
-export function createArtifactRoutes(context) {
-  const { catalog, chapterFromQuery, activeLibrary, options, mutationBody } = context
-
-  /**
-   * Render one chapter's Markdown artifact to a self-contained document.
-   * The source is the first of `sources` that exists (`.md` before `.markdown`),
-   * so a product with either spelling opens the same way. The exercise address
-   * sidecar is read only while rendering (never for the print page) and only
-   * when it still names this exact Markdown; without one (or with one that
-   * parses to nothing) the chapter source's `exr` records stand in, but only
-   * when the page's `##` count matches theirs (片 F). The 拆解 sidecar is read
-   * the same way, and its identity comes back so the document sidecar can
-   * record what the page was actually rendered with.
-   * @param {object} library - the active library.
-   * @param {object} book - catalog book row.
-   * @param {object} chapter - catalog chapter row.
-   * @param {string[]} sources - Markdown file names in priority order.
-   * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, the source identity and the break-down sidecar identity, or why it failed.
-   */
-  async function renderArtifactHtml(library, book, chapter, sources) {
+/**
+ * Render one chapter's Markdown artifact to a self-contained document.
+ *
+ * The source is the first of `sources` that exists (`.md` before `.markdown`),
+ * so a product with either spelling opens the same way. The exercise address
+ * sidecar is read only while rendering (never for the print page) and only
+ * when it still names this exact Markdown; without one (or with one that
+ * parses to nothing) the chapter source's `exr` records stand in, but only
+ * when the page's `##` count matches theirs (片 F). The 拆解 sidecar is read
+ * the same way, and its identity comes back so the document sidecar can
+ * record what the page was actually rendered with.
+ *
+ * 2026-12-14 (T-116): the function left the route factory so the Host can render
+ * a page at write time — the exercise page is materialised the moment it is
+ * written instead of waiting for the first open. A route and a writer therefore
+ * share one renderer, never two that could drift.
+ * @param {object} library - the active library.
+ * @param {object} book - catalog book row.
+ * @param {object} chapter - catalog chapter row.
+ * @param {string[]} sources - Markdown file names in priority order.
+ * @returns {Promise<{ ok: true, html: string, source: { size: number, mtimeMs: number }, scaffold: { size: number, mtimeMs: number } | null } | { ok: false, reason: string }>} the document, the source identity and the break-down sidecar identity, or why it failed.
+ */
+export async function renderArtifactHtml(library, book, chapter, sources) {
     const dir = chapterArtifactDir(library, book.id, chapter.code)
     for (const markdownName of sources) {
       const source = await readArtifactText(library, book, chapter, markdownName)
@@ -455,7 +458,10 @@ export function createArtifactRoutes(context) {
       }
     }
     return { ok: false, reason: 'not-found' }
-  }
+}
+
+export function createArtifactRoutes(context) {
+  const { catalog, chapterFromQuery, activeLibrary, options, mutationBody } = context
 
   return [
     {
