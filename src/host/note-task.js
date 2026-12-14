@@ -894,9 +894,10 @@ export function absorbTaskPrompt(input) {
     : rawNotebook.slice(0, NOTE_ABSORB_NOTEBOOK_CHARS)
   const title = [input.bookTitle, input.chapterTitle].filter(part => typeof part === 'string' && part !== '').join(' · ')
   const head = [
-    '你在把一张答疑卡收入本章的笔记。只输出一张卡的 JSON（一行），不要解释，不要 Markdown 围栏，不要写文件。',
+    '你在把一张答疑卡收入本章的笔记：像做笔记一样，短、抓重点，不是转述全文。只输出一张卡的 JSON（一行），不要解释，不要 Markdown 围栏，不要写文件。',
     '格式：{"address":"…","blocks":[…]}; address 必须原样使用下面给定的地址。',
-    '只输出 qa 块（最多 2 块），fields 只用 position（题目/位置）、stuck（卡住的地方）、answer（答案要点）、check（自检或边界）。',
+    '只输出一个 qa 块，fields 只用 question（把这条答疑的问题写成一句疑问句，≤20 字，以「？」结尾，不写「问题：」前缀）、stuck（一句话说明问题在哪，≤30 字）、answer（一句话提炼最关键的东西，≤80 字；保留回答里的具体对象/公式/结论，不写步骤、不写检验题、不写空话）。不要 position / check。整卡不超过 130 字。',
+    '正例：{"question":"例子有什么用？","stuck":"不明确这些例子的作用","answer":"例子是渐近展开的简单示范，是为后文做准备，本身没有额外结论。"}',
     '内容只来自下面的答疑卡：只做整理，不要新增事实、不要抄整章、不要重复已有的同地址 qa 块。',
     '',
     `地址：${address}`,

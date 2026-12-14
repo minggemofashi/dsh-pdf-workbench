@@ -2022,51 +2022,57 @@ try {
     actions: true,
     callouts: [foldedDescriptor(0, 'first'), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
   })
-  const headToggle = '<button type="button" class="pdfdesk-act"'
+  const headToggle = '<button type="button" class="pdfdesk-act pdfdesk-example-group-toggle"'
     + ' data-pdfdesk-action="toggle-example-group" data-pdfdesk-run="blk-1"'
     + ' title="全部展开" aria-label="全部展开">全部展开</button>'
-  const headRow = '<div class="pdfdesk-co-grouphead">'
-    + `<span class="pdfdesk-co-grouphead-label">${runLabel}</span>${headToggle}</div>`
-  ok('a folded run opens with a head row naming the run, before its title',
-    foldedRun.body.includes('data-pdfdesk-run="blk-1">\n' + headRow + '\n<summary class="pdfdesk-co-title">例 1.1 甲</summary>'),
+  const headCaption = '<div class="pdfdesk-co-grouphead">'
+    + `<span class="pdfdesk-co-grouphead-label">${runLabel}</span></div>`
+  // 2026-12-14 (T-103): the caption is the first card's line under its title,
+  // and the one control rides **inside** the title row — a summary is always
+  // drawn first by Chromium, so a pill in the caption row would only ever show
+  // under the title and over the card's circles.
+  ok('a folded run opens with its caption under the title and its pill in the title row',
+    foldedRun.body.includes('data-pdfdesk-run="blk-1">\n' + headCaption
+      + '\n<summary class="pdfdesk-co-title"><span class="pdfdesk-co-title-text">例 1.1 甲</span>'
+      + headToggle + '</summary>'),
     foldedRun.body.slice(0, 1200))
-  ok('the head\'s one control names the run every card of it carries',
+  ok('the pill names the run every card of it carries',
     (foldedRun.body.match(/data-pdfdesk-action="toggle-example-group"/gu) ?? []).length === 1
     && (foldedRun.body.match(/data-pdfdesk-run="blk-1"/gu) ?? []).length === 4,
     (foldedRun.body.match(/data-pdfdesk-run="blk-1"/gu) ?? []).length)
-  ok('a folded run draws no whole-run eye: the head took its seat',
+  ok('a folded run draws no whole-run eye: the pill took its seat',
     !foldedRun.body.includes('hide-example-group') && !foldedRun.body.includes('restore-example-group')
     && !foldedRun.body.includes('pdfdesk-example-group-act'), foldedRun.body.slice(0, 1200))
   ok('every card of the run keeps its own eye and its own two circles',
     (foldedRun.body.match(/class="pdfdesk-act pdfdesk-act-block"/gu) ?? []).length === 3
     && (foldedRun.body.match(/data-pdfdesk-action="walk"/gu) ?? []).length === 3
     && (foldedRun.body.match(/data-pdfdesk-action="check"/gu) ?? []).length === 3, foldedRun.body)
-  ok('the head is drawn once, on the first card only',
+  ok('the caption and the pill are drawn once, on the first card only',
     (foldedRun.body.match(/class="pdfdesk-co-grouphead"/gu) ?? []).length === 1
     && foldedRun.body.indexOf('pdfdesk-example-group--mid') > foldedRun.body.indexOf('pdfdesk-co-grouphead'))
 
   // The projection owns the words and the key; the page drops what it cannot
-  // carry instead of drawing a head that would reach nothing.
+  // carry instead of drawing a caption or a pill that would reach nothing.
   const noLabelRun = await renderMarkdownFragment(foldedSource, {
     actions: true,
     callouts: [foldedDescriptor(0, 'first', { label: '' }), foldedDescriptor(1, 'mid', { label: '' }),
       foldedDescriptor(2, 'last', { label: '' })],
   })
-  ok('a run the projection named no label for draws no head row',
+  ok('a run the projection named no label for draws no caption and no pill',
     !noLabelRun.body.includes('pdfdesk-co-grouphead') && !noLabelRun.body.includes('toggle-example-group'),
     noLabelRun.body.slice(0, 900))
   const longLabelRun = await renderMarkdownFragment(foldedSource, {
     actions: true,
     callouts: [foldedDescriptor(0, 'first', { label: `例 ${'1'.repeat(80)} · 第 1 页` }), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
   })
-  ok('a label past the one-line ceiling draws no head row',
+  ok('a label past the one-line ceiling draws no caption and no pill',
     !longLabelRun.body.includes('pdfdesk-co-grouphead'), longLabelRun.body.slice(0, 900))
   const badKeyRun = await renderMarkdownFragment(foldedSource, {
     actions: true,
     callouts: [foldedDescriptor(0, 'first', { key: badRunKey }), foldedDescriptor(1, 'mid', { key: badRunKey }),
       foldedDescriptor(2, 'last', { key: badRunKey })],
   })
-  ok('a run key outside the accepted shape draws no head and no run attribute',
+  ok('a run key outside the accepted shape draws no caption, no pill and no run attribute',
     !badKeyRun.body.includes('pdfdesk-co-grouphead') && !badKeyRun.body.includes('data-pdfdesk-run')
     && !badKeyRun.body.includes('onmouseover'), badKeyRun.body.slice(0, 900))
   const wrappedLabelRun = await renderMarkdownFragment(foldedSource, {
@@ -2079,7 +2085,7 @@ try {
   const plainFoldedRun = await renderMarkdownFragment(foldedSource, {
     callouts: [foldedDescriptor(0, 'first'), foldedDescriptor(1, 'mid'), foldedDescriptor(2, 'last')],
   })
-  ok('without the bridge a folded run draws no head and no run attribute',
+  ok('without the bridge a folded run draws no caption and no run attribute',
     !plainFoldedRun.body.includes('pdfdesk-co-grouphead')
     && !plainFoldedRun.body.includes('data-pdfdesk-run'), plainFoldedRun.body.slice(0, 900))
   // A card that does not fold has no `<details>` to open, so its run keeps the
@@ -2094,15 +2100,29 @@ try {
     unfoldedHeadRun.body.includes('data-pdfdesk-action="hide-example-group"')
     && !unfoldedHeadRun.body.includes('pdfdesk-co-grouphead'), unfoldedHeadRun.body)
 
-  // The stylesheet: the head row, its pill control, the extra row the card's own
-  // circles give up for it, and the head staying on screen while the fold is shut.
-  ok('the head row is the run\'s first line, with the pill at its right end',
-    /\.pdfdesk-note \.pdfdesk-co-grouphead \{ display: flex; align-items: center; gap: 8px;\n  height: 22px; margin: 0 0 6px;/u.test(styleText)
-    && /\.pdfdesk-note \.pdfdesk-co-grouphead > \.pdfdesk-act \{ position: static; flex: none;\n  width: auto; height: 22px;/u.test(styleText))
-  ok('a shut fold still shows the head that opens it',
-    /\.pdfdesk-note \.pdfdesk-co--details:not\(\[open\]\) > \.pdfdesk-co-grouphead \{ display: flex; \}/u.test(styleText))
-  ok('the first card\'s own circles give the head row their seat',
-    /\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-co-grouphead\) > \.pdfdesk-act-group,\n\.pdfdesk-note \.pdfdesk-co:has\(> \.pdfdesk-co-grouphead\) > \.pdfdesk-act-block \{\n  top: calc\(var\(--co-pad-y\) \+ 1px \+ 28px\); \}/u.test(styleText))
+  // A run of one is still one folded example: it keeps the pill that says how to
+  // open it, but no caption — the caption would repeat the title's own number.
+  const singleFolded = await renderMarkdownFragment(['# 笔记', '', '> [!例子]- 例 1.1 甲', '> 怎么用甲。'].join('\n'), {
+    actions: true,
+    callouts: [foldedDescriptor(0, 'only')],
+  })
+  ok('a single folded example keeps the pill and draws no caption',
+    singleFolded.body.includes('pdfdesk-example-group-toggle')
+    && !singleFolded.body.includes('pdfdesk-co-grouphead')
+    && singleFolded.body.includes('<span class="pdfdesk-co-title-text">例 1.1 甲</span>'),
+    singleFolded.body.slice(0, 900))
+
+  // The stylesheet: the caption under the title, and the pill inside the title
+  // row at its right end (in real flow, before the circle reserve).
+  ok('the caption is a quiet line under the title, not a flex row of its own',
+    /\.pdfdesk-note \.pdfdesk-co-grouphead \{ margin: 0 0 8px; color: var\(--note-text-sub\);\n  font-size: 12px; line-height: 1.6;/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co-grouphead-label \{ display: block; min-width: 0;/u.test(styleText))
+  ok('the pill rides the title row and the title row becomes one flex line',
+    /\.pdfdesk-note \.pdfdesk-co-title > \.pdfdesk-example-group-toggle \{ position: static;\n  flex: none; width: auto; height: 22px;/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co--details > \.pdfdesk-co-title:has\(> \.pdfdesk-example-group-toggle\) \{\n  display: flex; align-items: center; \}/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co-title > \.pdfdesk-co-title-text \{ flex: 1 1 auto; min-width: 0; \}/u.test(styleText))
+  ok('the card\'s own circles keep their usual seat: no extra row pushes them down',
+    !/top: calc\(var\(--co-pad-y\) \+ 1px \+ 28px\)/u.test(styleText))
 
   // ---- 去习题会话生成: the second way out of a linked exercise card (2026-12-14)
   // A linked card is the control that opens the produced product; the round that
@@ -2316,6 +2336,16 @@ try {
     && !emptyAnswer.body.includes('answer-again') && !bogusAnswer.body.includes('answer-again')
     && !bogusAnswer.body.includes('data-pdfdesk-answer'),
     bogusAnswer.body)
+  // 2026-12-14 (T-103): a generated 按例子的证明 is a top-level answer card, not a
+  // proof written inside a 条目, so its box takes the same frame as 检验理解; the
+  // walk steps below it keep their own dashed boxes, untouched.
+  ok('a walk answer takes the note card frame and the answer card\'s thin dashed title bar',
+    /\.pdfdesk-note \.pdfdesk-co--proof:has\(> \.pdfdesk-walk\) \{[^}]*padding: 12px; border: 1px solid color-mix\(in srgb, var\(--note-text\) 12%, transparent\);[^}]*border-radius: 8px;/u.test(styleText)
+    && /\.pdfdesk-note \.pdfdesk-co--proof:has\(> \.pdfdesk-walk\) > \.pdfdesk-co-title \{[^}]*font-weight: 550; border-left-width: 1px; border-left-style: dashed;/u.test(styleText),
+    styleText.match(/\.pdfdesk-note \.pdfdesk-co--proof[^}]*\}/gu))
+  ok('the walk steps keep their own dashed boxes after the card gained a frame',
+    /\.pdfdesk-doc \.pdfdesk-walk-step \{[^}]*border: 1px dashed var\(--note-border-strong\)/u.test(styleText)
+    && /\.pdfdesk-doc \.pdfdesk-walk \{ margin: 12px 0; \}/u.test(styleText))
   const plainDetails = await renderMarkdownFragment('> [!答案]- 习题\n> 解答内容', {
     actions: true,
     callouts: [{ address: 'thm-exr-1.1', anchorId: true, block: 'blk-3' }],
@@ -2806,6 +2836,20 @@ try {
     guardHarness.click(badActionButton)
     guardHarness.click(badAddressButton)
     ok('an invalid action or address posts nothing', guardHarness.posted.length === 0, guardHarness.posted)
+
+    // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 is a link, not an action
+    // button. It reports the one pane act that focuses this chapter's chat.
+    const chatLink = fakeElement({ tag: 'a', attrs: { href: '#chat-thm-ex-1' }, text: '在答疑里看' })
+    const chatHarness = bridgeHarness(bridgeScript)
+    const chatEvent = chatHarness.click(chatLink)
+    ok('a 在答疑里看 link reports one open-chat act for its card address',
+      chatHarness.posted.length === 1 && chatHarness.posted[0].type === 'pdfdesk:act'
+      && chatHarness.posted[0].action === 'open-chat' && chatHarness.posted[0].address === 'thm-ex-1'
+      && chatEvent.prevented === 1, chatHarness.posted)
+    ok('the chat link is a quiet word link and paper drops its whole line',
+      /\.pdfdesk-doc a\[href\^="#chat-"\] \{[^}]*color: var\(--note-link\); font-size: 12px;[^}]*text-decoration: none;/u.test(styleText)
+      && /@media print \{[\s\S]*\.pdfdesk-doc p:has\(> a\[href\^="#chat-"\]\) \{ display: none; \}/u.test(styleText),
+      styleText.match(/a\[href\^="#chat-"\][^}]*\}/gu))
 
     // A note card is the other container the button can live in.
     const noteCard = fakeElement({

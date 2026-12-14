@@ -261,15 +261,16 @@ ok('each labelled field is its own paragraph',
 ok('a retired derivation contributes no line to the card', !full.includes('推导过程'))
 
 const qaCard = full.slice(at('> [!说明] 定义 2.2'), at('> [!说明] 表 1 数据'))
-ok('a qa block renders its position', qaCard.includes('**位置**：第 6 页'))
-ok('a qa block renders where the reader is stuck', qaCard.includes('**卡在哪**：卡在定义'))
-ok('a qa block renders the one-line answer', qaCard.includes('**一句话**：一句话答案'))
-ok('a qa block renders the minimal check', qaCard.includes('**检验**：最小检验'))
+ok('a qa block renders where the problem is, under 问题在哪', qaCard.includes('**问题在哪**：卡在定义'))
+ok('a qa block renders the one-sentence point, under 要点', qaCard.includes('**要点**：一句话答案'))
+ok('a qa block no longer prints 位置 / 检验', !qaCard.includes('**位置**') && !qaCard.includes('**检验**'), qaCard)
+ok('a qa card links back to the answer it was taken from',
+  qaCard.includes('[在答疑里看](#chat-thm-def-2.2)'), qaCard)
 ok('a legacy qa block prints no intent tag', qaCard.startsWith('> [!说明] 定义 2.2 · 第 6 页\n'), qaCard.slice(0, 120))
 
 /* --------------------------------------------- the intent card (2026-12-13) -- */
-// 一个笔记卡不再固定叫「答疑卡」：block 顶层带 intent（只作标签，不影响排序），
-// 字段按 定性 → 具体疑问 → 为什么有疑问 → 一句话 → 检验 排，空的丢弃。
+// 一个笔记卡不再固定叫「答疑卡」：block 顶层带 intent（只作标签，不影响排序）。
+// 2026-12-14 (T-105): the question is the title and only 问题在哪 / 要点 print.
 const INTENT_FIELDS = {
   lens: '前置知识欠缺',
   question: '为什么这一步成立',
@@ -280,20 +281,15 @@ const INTENT_FIELDS = {
 const intentGuide = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [block('qa', { intent: 'why', fields: INTENT_FIELDS })])],
 }, SOURCE)
-ok('an intent tag is appended to the callout headline',
-  intentGuide.includes('> [!说明] 定义 2.2 · 第 6 页 · 为什么\n'), intentGuide)
-ok('an intent card renders 定性 → 具体疑问 → 为什么有疑问 → 一句话 → 检验',
-  intentGuide.includes([
-    '> **定性**：前置知识欠缺',
-    '>',
-    '> **具体疑问**：为什么这一步成立',
-    '>',
-    '> **为什么有疑问**：把同态想成了群的',
-    '>',
-    '> **一句话**：一句话答案',
-    '>',
-    '> **检验**：最小检验',
-  ].join('\n')), intentGuide)
+// 2026-12-14 (T-105): the question is the card's title — 「问题：…？」 — with no
+// page mark and no intent tag, and the body keeps only the two short lines.
+ok('a qa card with a question is titled 问题：…？ and carries no page or intent tag',
+  intentGuide.includes('> [!说明] 问题：为什么这一步成立？\n'), intentGuide)
+ok('a qa card prints only 要点 from the old field set',
+  intentGuide.includes('> **要点**：一句话答案')
+  && !intentGuide.includes('**定性**') && !intentGuide.includes('**具体疑问**')
+  && !intentGuide.includes('**为什么有疑问**') && !intentGuide.includes('**检验**')
+  && !intentGuide.includes('问题：为什么这一步成立？ · 第'), intentGuide)
 const intentOrdered = projectNoteMarkdown({
   cards: [card('thm-def-2.2', 'definition', [
     block('qa', { intent: 'gap', fields: { question: '缺了什么' } }),

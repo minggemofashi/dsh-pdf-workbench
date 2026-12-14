@@ -4787,3 +4787,48 @@
 - 风险 / 未覆盖：①**未真机**：要重启后手动制造一次「落不下去」（问一个没有条目引用的泛问题），看输入框、提交、刷新、成功行；②这一步**会花一次模型调用**（隐藏分支，超时 15 分钟）；③`answer-card` 的 `position` 暂无调用方，属预留，若确定不要可一处删除；④`qa` 卡的 `question` 用读者原话、`answer` 用回答原文，读者若想改文案目前只能在笔记里编辑；⑤`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
 - 回退：单 commit `git revert`（含 `client.js` 重建）；旧客户端不会提交 `kind:'locate'`，旧 Host 会以 `invalid-kind` 拒绝，互不破坏。
 - **CHANGELOG 草稿**：收入笔记落不下去时，现在可以自己说一句「放到哪」（比如「放在五个例子后面」），由模型判定落点并写进笔记；整个过程不占用聊天记录，失败会保留你写的话。
+
+## T-20261214-103 · 「全部展开」上到标题行、例子组标签降为标题下说明、按例子的证明与检验理解同款
+
+- 用户可感知：①例子组卡片右上角的「全部收起 / 全部展开」不再压在「按例子的证明 / 生成习题」两枚圆钮上，也不再在标题下面另起一行——它现在就在卡片**标题行右端**，整组收起时也看得见；②组标签「例 N–M · 第 x–y 页」留在标题下方当灰色说明（折叠时不显示）；单条例子不再重复印自己的编号，只保留标题行里的「全部展开」；③「按例子的证明」这张答案卡补上外框、内边距、圆角和底色，标题改成与「检验理解」同一套（发丝虚线、550 字重），两张答案卡从此同款；④里面按步骤的虚线框一行没改。
+- 入口：
+  - `src/host/html-render.js`：`exampleGroupHead` 拆成 `exampleGroupLabel`（只在 run 的 first 卡、且 key+label 都有效时画说明行）与 `exampleGroupToggle`（first/only 卡画标题行药丸，仍是纯页面动作 `toggle-example-group`）；`renderBlockquoteOpen` 把 toggle 放进 `<summary>`，标题用 `pdfdesk-co-title-text` 包一层，说明行仍在 summary 之前；CSS 把 `.pdfdesk-co-grouphead` 改成标题下说明行、新增标题行 flex 与药丸规则、删掉首卡圆钮下移 28px 的规则；新增 `.pdfdesk-co--proof:has(> .pdfdesk-walk)` 的卡片外框与标题发丝虚线规则（步骤 `.pdfdesk-walk*` 未动）。
+  - 说明：Chromium 先画 `<details>` 的 `<summary>`，非 summary 兄弟画在后面，所以旧的 head 行实际落在标题下面、药丸正好压在圆钮上；桥接脚本原本就对 summary 内的按钮做了 `preventDefault/stopPropagation`，按药丸不会连带折叠。
+- 契约：无路由/端点/locale/存储变化；`pdfdesk:act` 动作集合不变（`toggle-example-group` 仍不写 notebook）；HTML 结构变化只在笔记页（`actions` 开启）——产物页/打印页 `actions=false`，Markdown 不变。
+- 验证（仓库根目录，exit 0）：`node test/html-render.test.mjs` **471→474**（旧「head row」断言改成「说明行在标题下 + 药丸在标题行」，加单例 run 与按例子的证明外框/步骤保留断言）；`node test/note-html.test.mjs` **112**（单条例子的 summary 断言改成带药丸）；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 零 diff（`124/2/1503/1503/53/105`）；`check-routes` 0。真数据 `卓里奇数分二/c19`：`toggle-example-group` **8**、说明行 **4**（只给 2 条以上的 run），首卡 HTML 为说明行在 summary 之前、药丸在 summary 内；walk 卡仍是 `--proof` 且直接子节点有 `pdfdesk-walk`。
+- 风险 / 未覆盖：①**未真机**（沙箱起不了 Chromium）：要重启插件实例后看 1280 / 1600 / 1920 三档标题行是否挤、深色模式是否正常；②单条例子（`--only`）现在标题行带「全部展开」药丸（以前是标题下面一行）；若觉得单条不需要这颗药丸，删 `exampleGroupToggle` 的 `only` 分支即可；③新增内层 span `pdfdesk-co-title-text`，产物页不受影响；④`.pdfdesk-co--proof:has(> .pdfdesk-walk)` 依赖 `:has`（Chromium 105+），Firefox 需另测。
+- 回退：单 commit `git revert`；纯 CSS/HTML 结构变化，不迁移数据。
+- **CHANGELOG 草稿**：例子卡片的「全部收起 / 全部展开」移到了标题行右端，整组收起时也看得见，也不再和「按例子的证明 / 生成习题」两枚圆钮叠在一起；成组例子的「例 N–M · 第 x–y 页」变成标题下的一行小字；「按例子的证明」现在和「检验理解」是同一张卡，里面的分步框保持原样。
+
+## T-20261214-104 · 聊天侧写 notebook 后，已打开的笔记页重新读一次
+
+- 用户可感知：点「加载卡片」变成「已加载」后，右侧已经打开的「笔记」页会立刻重读并把那张卡显示出来；「收入笔记」成功、locate 落点成功、回答自动写回也一样。以前这些写入只刷新聊天自己的 notebook 探针，笔记页要切走再切回（或重新打开）才看得到。
+- 入口：
+  - `src/client/app/panes/reader.js`：新增 `markNoteWritten`（`setNotePageRevision(value => value + 1)`，与页面自己的隐藏/恢复共用同一个计数器），作为 `onNoteWritten` 传给 `SplitWorkspace`。
+  - `src/client/features/workspace/split.js`：`SplitWorkspace` / `SplitPane` 透传 `onNoteWritten`，两半窗格与 `ChatPane` 都拿得到。
+  - `src/client/features/chat/pane.js`：`ChatPaneBody` 新增 `markNoteWritten(writtenBook, writtenCode)`——只有写的就是本窗格这一章（`props.bookId` / `props.code`）才上调 revision，聊天切到别的章时不会误重挂本页；`ChatAnswerCard.load`、locate 的 done 分支、`ChatIncome` 的两条写路径（直接插入 / absorb 完成）、自动写回（N6b-3）都在写成功后调用。
+- 原因（用户 2026-12-14 12:3x 两张截图：「看似答疑已加载，实则未加载，需要修复」「上一个的问题似乎是没有重新加载html的原因」）：真实数据里 `c19.json` 的 `blk-129` qa 卡已在 12:37:42 写进 `card-thm-ex-1`，Host 渲染出的笔记页也**有**这张卡（在例 5 之后、定义 1 之前）；缺的只是已打开笔记 stage 的重读——它的 key 是 `notePageRevision`，而聊天侧写成功后没有碰这个计数器。
+- 行为：上调 revision 只重挂笔记 stage 并重读 HTML，不打开笔记页签、不写 notebook、不发聊天消息；`client.js` 重建 **2,429.0 KB**。
+- 契约：新增的是组件 props（`onNoteWritten`），不是路由/事件名/存储键；arch 快照零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node test/chat-pane.test.mjs` **385→390**（load / income 两写 / locate / 跨章守卫 / 两个调用点）、`node test/workspace-split.test.mjs` **316→317**（三个透传点 + reader 计数器）、`node test/chat-card.test.mjs` **294**；`node --check` 三个改动文件；`node test/client-build.test.mjs` 16 全过；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0；`check-routes` 0。
+- 风险 / 未覆盖：①**未真机**：重启后点一次「加载卡片」，看右侧笔记页立即出现卡片；②重挂笔记 stage 会把该页滚动位置归零（与现有隐藏/恢复一致），若希望保留滚动要改成 iframe 内部刷新（更大改动，未做）；③「加载习题」写的 `exercise` 块按 2026-12-14 的规则不再渲染，所以没有接这颗刷新；④聊天切到另一章、而另一半窗格正显示那一章的笔记页时，这次写入不会重挂那一页（刷新只跟读者当前章绑定；要覆盖需把写入章也带上 revision，属另一个决定）。
+- 回退：单 commit（含 `client.js` 重建）；旧客户端不传 `onNoteWritten`，Host 无感。
+- **CHANGELOG 草稿**：点「加载卡片」显示「已加载」之后，右侧笔记页会马上把那张卡显示出来，不用再切走切回；「收入笔记」和「放到这里」成功时也一样。
+
+## T-20261214-105 · 答疑卡改成「问题：…？」+ 问题在哪 / 要点，并加「在答疑里看」
+
+- 用户可感知：①答疑卡的标题不再是它挂在哪个条目下（以前是「例 1 …」），而是这张卡自己的问题——`问题：例子有什么用？`，疑问句由模型判定，页面只保证 `问题：` 前缀和结尾的问号；②卡身只剩两行：`问题在哪：不明确这些例子的作用`、`要点：例子是渐近展开的简单示范，是为后文做准备，本身没有额外结论。`；不再印 位置 / 卡在哪 / 一句话 / 检验；③卡末多一条蓝色链接「↗ 在答疑里看」，点了打开本章答疑并滚到带这个条目地址的回答（有 SVG 图标的话这版先用文字链接，`::before` 一个 ↗）；④答疑里继续展开细节（伽利略变换等），卡片只做提炼。
+- 入口：
+  - `src/host/note-projection.js`：`qa` 的字段映射改成 `stuck→问题在哪`、`answer→要点`（`lens`/`why`/`position`/`check` 仍存但不印）；新增 `qaTitleOf`（`问题：` 前缀、单行、结尾补「？」、≤40 字）+ `QA_TITLE_PREFIX`/`QA_QUESTION_LIMIT`；`renderCallout` 对 `qa` 用问题当标题、`page: 0`、丢掉 intent 标签，并在有可寻址地址时追加 `[在答疑里看](#chat-<地址>)`；只有标题没有卡身的 qa 卡也能渲染。
+  - `src/host/answer-card.js`（`answerCardPrompt`）与 `src/host/note-task.js`（`absorbTaskPrompt`）：输出改成 `question`（≤20 字疑问句，以「？」结尾，不写「问题：」前缀）、`stuck`（≤30 字，问题在哪）、`answer`（≤80 字，保留具体对象/公式/结论，不写步骤/检验题/空话），整卡 ≤130 字；禁 position / check；两处都给一条正例。
+  - `src/host/html-render.js`：桥接脚本给 `a[href^="#chat-"]` 加一个点击分支——校验地址后向父页发 `{ type:'pdfdesk:act', action:'open-chat', address, text:'' }`，不发 `#addr-…` 的打开消息；CSS 加 `.pdfdesk-doc a[href^="#chat-"]` 的安静文字链接样式（12px、`--note-link`、6px 圆角、hover 淡底 + 下划线），打印时整行隐藏。
+  - `src/client/features/chat/act-queue.js`：新增纯函数 `requestChatFocus` / `peekChatFocus` / `takeChatFocus` / `clearChatFoci`（按 chapter key 存卡地址，15 秒 TTL，新链接覆盖旧链接）。
+  - `src/client/app/panes/reader.js`：`dispatchPaneAct` 新增 `open-chat`（在 `address-bridge.js` 的 `BRIDGE_ACT_PANE_ACTIONS` 登记）：存 focus 并调用既有 `revealChat` 点亮/打开本章聊天，再发一次既有的 `pdfdesk:html-action` 事件当 nudge（聊天已经是点亮页签时，单纯 activate 不改状态，pane 不会重跑 focus effect）；不排进聊天队列、不发模型。
+  - `src/client/features/chat/pane.js`：`ChatPaneBody` 读 focus——不在答疑槽先 `setSlot(chatSlotOf('qa'))`；等该槽有会话、消息渲染后，找 `li[data-address="<地址>"]` 的最后一条，`scrollIntoView({ block: 'center' })` 并消费 focus；找不到（回答在别的会话）就只停在答疑，不猜。
+- 原因（用户 2026-12-14 12:5x：「题目名字应该是『问题：例子有什么用？』这个由AI判断，不变的只有问题与疑问句格式；位置多余说；不要什么卡在哪，一句话，检验；就忠实地，像记笔记一样记上去…短、简明扼要，先用一句话说明问题在哪…再提炼出最关键的东西，一句话…给一个超链可以点击跳转到答疑聊天对应位置…答疑里会相对展开…卡片里则相当于一个总结提炼」）：原来的两条提示词都要求 position/stuck/answer/check 且整卡 ≤200 字，投影又把 `answer` 印成「一句话」，所以卡必然退化成「示范了…三步」这类空话，既没有题目，也没有回到答疑的入口。
+- 行为：链接按**条目地址**定位，不存会话 id/消息 key——重启、重答、重开会话都不影响；同一条目下有更新的回答时，会滚到最后一条。定位失败不弹错误，只把聊天停在答疑。
+- 契约：qa 卡的 Markdown 标题/字段变化只影响笔记页（产物页/打印页不渲染 qa 卡）；新增 `open-chat` 一个 pane act（`pdfdesk:act` 的 action 值，无新 message type）；`/pdfdesk/*` 路由、locale、存储键、事件名均未变；`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node test/note-projection.test.mjs` **331→332**（新标题/两行字段/无 位置·检验/回答疑链接）；`html-render` **474→476**（`#chat-` 链接点击 → `open-chat`、链接 CSS 与打印隐藏）；`answer-card` **97**（新提示词三字段、≤130 字、禁 position/check）；`note-task` **283**；`chat-act-queue` **36→44**（focus 存取/过期/覆盖/章节隔离 + reader/pane 接线 + 已点亮时的事件 nudge）；`act-bridge` **69**（pane 动作清单含 `open-chat`）；`chat-chapter` **86**（第 5 处 `setSlot` 是链接点击）；`chat-pane` **390**；全套 **150/150 FILES, FAILED 0**；T1/T2 **0/0**；`arch` 0；`check-routes` 0；`client-build` 16 全过；`client.js` **2,432.2 KB**（T-104 单独重建时为 2,429.0 KB，以本片最终为准）。真数据 `卓里奇数分二/c19`：旧 qa 卡渲染为「问题在哪 / 要点」+「在答疑里看」，无 位置/检验；无头 Edge 截图核对 560px 宽（`.dsh-scratch/preview/c19-qa-560.png`）。
+- 风险 / 未覆盖：①**未真机**：重启后点一次「在答疑里看」，看是否切到答疑并滚到该条回答（笔记页与聊天同章时；回答在别的会话时只停在答疑）；②旧 qa 卡没有 `question`，标题仍是条目名——要看到 `问题：…？` 需要新生成一张卡（同一地址再收入会多一张卡，删卡目前只能在笔记本数据里做）；③`#chat-` 链接是文字链接（`↗ 在答疑里看`），不是 SVG 按钮；若坚持 SVG 按钮，需要渲染器给 qa 卡单独输出一个元素并加样式，改动会多一处；④15 秒 TTL 内找不到行就放弃，不重试。
+- 回退：单 commit（含 `client.js` 重建）；旧页面没有 `#chat-` 链接，旧客户端不认 `open-chat`（`readActMessage` 拒绝），互不破坏。
+- **CHANGELOG 草稿**：答疑卡现在是一张真正的笔记：标题是这条回答自己的问题（如「问题：例子有什么用？」），下面只有「问题在哪」和「要点」两行，末尾有「在答疑里看」回到聊天里那条回答；答疑里的展开内容不再被压进卡片。

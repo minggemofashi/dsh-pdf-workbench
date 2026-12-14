@@ -42,7 +42,7 @@ import { format, useT } from '../../shared/locale.js'
 import { KitButton, KitSelect } from '../../shared/kit.js'
 import { h, useCallback, useEffect, useMemo, useRef, useState } from '../../shared/react.js'
 import { createPortal } from 'react-dom'
-import { dropChatAct, peekChatAct, takeChatAct } from './act-queue.js'
+import { dropChatAct, peekChatAct, peekChatFocus, takeChatAct, takeChatFocus } from './act-queue.js'
 import { chatContextQuery, useChatContext } from './context.js'
 import { isEmptyDrafts, attachmentDraftKey, readDrafts, writeDrafts } from './draft-store.js'
 import {
@@ -1907,7 +1907,7 @@ import {
      * shows the paid-turn question with the coarse token estimate. 「收入」 starts
      * one absorb task and polls it at 1 s until done/failed; 「暂不」 writes
      * nothing. A done/working row is disabled, an error row may retry.
-     * @param {{ bookId: string, code: string, card: object, notebook: object, onRefresh?: Function }} props - the answer's card and the chapter's notebook.
+     * @param {{ bookId: string, code: string, card: object, notebook: object, onRefresh?: Function, onNoteWritten?: Function }} props - the answer's card, the chapter's notebook, and the two refreshes (this chat's probe, and the chapter's open note page).
      * @returns {import('react').ReactElement | null} the row, or null when it must not show.
      */
     function ChatIncome(props) {
@@ -1945,6 +1945,7 @@ import {
           if (ok === true) {
             setPhase(incomePhaseAfter('working', 'ok', true))
             refresh()
+            if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
             return
           }
           setError(absorbErrorText(task))
@@ -1995,6 +1996,7 @@ import {
             const stored = await addNotebookBlock(bookId, code, qa.address, qa.block)
             if (!alive.current) return
             refresh(stored)
+            if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
             setPhase(incomePhaseAfter('working', 'ok', true))
           } catch (reason) {
             if (!alive.current) return
@@ -2089,7 +2091,7 @@ import {
      * 「放在五个例子后面」 is a judgement call, so the Host, not this client,
      * turns it into an address. A second miss keeps the box and its text and
      * says so; nothing here opens a session or appends to the conversation.
-     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook.
+     * @param {{ conversationId?: string, messageKey?: string, text?: string, card?: object|null, turnAddress?: string, notebook?: object|null, bookId?: string, code?: string, onRefresh?: Function, onNoteWritten?: Function }} props - the answer's key/text/card, the address of the turn that asked, the chapter and its notebook, and the two refreshes (this chat's probe, and the chapter's open note page).
      * @returns {import('react').ReactElement | null} the row, or null when there is no address.
      */
     function ChatAnswerCard(props) {
@@ -2167,6 +2169,7 @@ import {
               // The note is written on the Host: the chapter's existing refresh
               // re-reads its notebook, exactly the path 「加载卡片」 uses.
               if (typeof props.onRefresh === 'function') props.onRefresh()
+              if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
               return
             }
             if (state === 'failed' || state === 'cancelled') {
@@ -2236,6 +2239,11 @@ import {
           setLoaded(true)
           setPhase(answerCardPhaseAfter('loading', 'ok'))
           refresh(stored)
+          // T-104: the notebook changed on disk, so the chapter's open note page
+          // has to read the projection again — the chat's own probe is not the
+          // page. Without this the row says 已加载 while the note still shows the
+          // page it rendered before the write.
+          if (typeof props.onNoteWritten === 'function') props.onNoteWritten(bookId, code)
         } catch (reason) {
           if (!alive.current) return
           setError(errorTextOf(reason))
@@ -2619,7 +2627,7 @@ import {
      * session and the per-chapter slot memories never leak into the next
      * workspace chapter. Switching the conversation's chapter inside one body
      * (P3 W3) keeps each chapter's own memory.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords?: Array<object>, onCreateChatSession?: Function, onCreateChatPrefix?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters?: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, onNoteWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPane(props) {
@@ -2638,7 +2646,7 @@ import {
      * artifacts and the three slot memories are re-read for the new chapter);
      * the layout does not move. The chosen chapter is not persisted: a remount
      * starts on the workspace chapter unless 开始聊天 handed a request.
-     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter and the workspace's chapter surfaces; `paneIndex`/`onOpenAddress` are the workspace's one address jump, which a quote row uses to go back to the passage it names.
+     * @param {{ bookId: string, code: string, title: string, bookTitle: string, products?: Array<{ name: string }>, sessionRecords: Array<object>, onCreateChatSession: Function, onCreateChatPrefix?: Function, openChapters: Array<object>, productsFor?: Function, loadArtifacts?: Function, chatRequest?: object|null, onChatRequest?: Function, aiCatalog?: object|null, sessionModel?: object|null, sessionModelPinned?: boolean, onChooseSessionModel?: Function, workspaceTarget?: object|null, workspaceLabel?: string, onChooseWorkspace?: Function, bookChapters: Array<object>, onOpenChatChapter?: Function, onArtifactWritten?: Function, onNoteWritten?: Function, paneIndex?: number, onOpenAddress?: Function }} props - the chapter and the workspace's chapter surfaces; `paneIndex`/`onOpenAddress` are the workspace's one address jump, which a quote row uses to go back to the passage it names.
      * @returns {import('react').ReactElement} the chat pane.
      */
     function ChatPaneBody(props) {
@@ -2835,6 +2843,9 @@ import {
       const [writingSeconds, setWritingSeconds] = useState(null)
       const faceRef = useRef(null)
       const listRef = useRef(null)
+      // 2026-12-14 (T-105): one bump per 在答疑里看 press, so a chat that is
+      // already the lit tab still re-runs the focus effect below.
+      const [focusRevision, setFocusRevision] = useState(0)
       // boss 2026-12-11 08:2x: the message list is one bordered region whose
       // lower hairline is a drag handle. The height is a local, unsaved value:
       // `null` means "the flex layout takes the room", a number pins the region
@@ -3062,6 +3073,18 @@ import {
         }
         setNotebookRevision(value => value + 1)
       }, [])
+      // 2026-12-14 (T-104): every notebook write this pane makes (加载卡片 / 收入笔记
+      // / locate 落点 / 自动写回) must also make the chapter's open note page read
+      // again. The note stage is keyed by the reader's own `notePageRevision`, so
+      // the page reports the write up through `onNoteWritten`. Only a write to the
+      // chapter this pane shows can be on screen: a conversation switched to
+      // another chapter must not remount this pane's note tab.
+      const markNoteWritten = useCallback((writtenBook, writtenCode) => {
+        if (typeof props.onNoteWritten !== 'function') return
+        if (String(writtenBook ?? '') !== String(props.bookId ?? '')) return
+        if (String(writtenCode ?? '') !== String(props.code ?? '')) return
+        props.onNoteWritten()
+      }, [props.bookId, props.code, props.onNoteWritten])
       useEffect(() => {
         const chapterKey = `${chatChapter.bookId}|${chatChapter.code}`
         const changed = notebookKeyRef.current !== chapterKey
@@ -3178,12 +3201,17 @@ import {
         if (writtenCards.current.has(signature)) return
         writtenCards.current.add(signature)
         void addNotebookBlock(target.bookId, target.code, address, writeBlock.block).then(stored => {
-          if (mounted.current) refreshNotebook(stored)
+          if (mounted.current) {
+            refreshNotebook(stored)
+            // T-104: the auto write-back is the same notebook write as 加载卡片,
+            // so the chapter's open note page re-reads it too.
+            markNoteWritten(target.bookId, target.code)
+          }
         }).catch(reason => {
           writtenCards.current.delete(signature)
           warn(`the notebook write failed: ${errorTextOf(reason)}`)
         })
-      }, [view, running, sending, lastAnswerKey, refreshNotebook, chatKey, props.bookId, props.code, props.onArtifactWritten])
+      }, [view, running, sending, lastAnswerKey, refreshNotebook, markNoteWritten, chatKey, props.bookId, props.code, props.onArtifactWritten])
 
       // C4: the session panel's context column. One bounded, one-shot read of
       // the conversation chapter's rows when the panel opens; results land in a
@@ -3736,6 +3764,13 @@ import {
         const onHtmlAction = event => {
           const detail = event === null || typeof event !== 'object' ? null : event.detail
           if (detail === null || typeof detail !== 'object') return
+          // 2026-12-14 (T-105): the 在答疑里看 nudge. The focus store is read by
+          // the effect below; this only makes a chat that is already the lit tab
+          // re-run it.
+          if (detail.action === 'open-chat') {
+            setFocusRevision(value => value + 1)
+            return
+          }
           if (!HTML_ACT_ACTION_SET.has(detail.action)) return
           if (!htmlActionInChapter(detail, chatChapter)) {
             if (typeof console !== 'undefined' && typeof console.warn === 'function') {
@@ -3909,6 +3944,33 @@ import {
         }
         node.scrollTop = remembered.top
       }, [scrollKey, view.messages, view.streaming, pendingSince])
+
+      // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link. The page layer parked
+      // the card's address and revealed this chat; the focus is consumed only
+      // once the 答疑 slot has a session and its messages are on screen. It
+      // scrolls to the last message carrying that address — the answer the card
+      // was taken from, or a newer answer on the same item — and the scroll
+      // listener then remembers that position like any other.
+      useEffect(() => {
+        const address = peekChatFocus(chatChapter.bookId, chatChapter.code)
+        if (address === '') return
+        if (activeSlot !== chatSlotOf('qa')) {
+          setSlot(chatSlotOf('qa'))
+          return
+        }
+        if (effectiveId === '' || view.messages.length === 0) return
+        const node = listRef.current
+        if (node === null || node === undefined) return
+        let target = null
+        const rows = node.querySelectorAll('li[data-address]')
+        for (let index = 0; index < rows.length; index += 1) {
+          if (rows[index].getAttribute('data-address') === address) target = rows[index]
+        }
+        takeChatFocus(chatChapter.bookId, chatChapter.code, address)
+        if (target !== null && typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'center' })
+        }
+      }, [chatChapter.bookId, chatChapter.code, activeSlot, slot, effectiveId, view.messages, focusRevision, listRef])
 
       // B: only a settled message with a formula needs KaTeX. Streaming rows
       // stay plain text, so a live answer never asks for the loader; the final
@@ -4534,6 +4596,7 @@ import {
                 bookId: chatChapter.bookId,
                 code: chatChapter.code,
                 onRefresh: refreshNotebook,
+                onNoteWritten: markNoteWritten,
               })
               : null
             // The exercise page entry rides the same answer, on the same row
@@ -4611,6 +4674,7 @@ import {
                   card,
                   notebook,
                   onRefresh: refreshNotebook,
+                  onNoteWritten: markNoteWritten,
                 }),
               conceptRow)
           }),

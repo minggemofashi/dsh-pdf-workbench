@@ -1737,6 +1737,34 @@ ok('a locate never opens a session or appends to the chat',
   !/sendDraft|createChatSession|openHostSession|QUESTION_INJECT_EVENT|setSlot\(/u.test(locateBlock),
   locateBlock.slice(0, 400))
 
+/* -------------------- the note page after a notebook write (2026-12-14) -- */
+// T-104: a row could say 已加载 while the note tab still showed the page it had
+// rendered before the write — the chat refreshed only its own notebook probe, and
+// nothing bumped the page's note-page revision. Every chat-side notebook write
+// now also reports the chapter it wrote, and only that chapter's page re-reads.
+const loadAt = paneText.indexOf('const load = async () => {')
+const loadEnd = loadAt < 0 ? -1 : paneText.indexOf('const generate = async () => {', loadAt)
+const loadBlock = loadAt < 0 || loadEnd < loadAt ? '' : paneText.slice(loadAt, loadEnd)
+const incomeAt = paneText.indexOf('function ChatIncome(props) {')
+const incomeEnd = incomeAt < 0 ? -1 : paneText.indexOf('function ChatAnswerCard(props) {', incomeAt)
+const incomeBlock = incomeAt < 0 || incomeEnd < incomeAt ? '' : paneText.slice(incomeAt, incomeEnd)
+ok('加载卡片 reports its write to the chapter\'s open note page',
+  /const stored = await addNotebookBlock\(bookId, code, address, writeBlock\.block\)[\s\S]{0,500}refresh\(stored\)[\s\S]{0,500}props\.onNoteWritten\(bookId, code\)/u.test(loadBlock),
+  loadBlock.slice(0, 700))
+ok('both income writes (direct insert and finished absorb) report to the note page',
+  /refresh\(stored\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock)
+  && /setPhase\(incomePhaseAfter\('working', 'ok', true\)\)\s*refresh\(\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(incomeBlock),
+  incomeBlock.slice(0, 900))
+ok('a landed locate reports to the note page with its chapter',
+  /if \(state === 'done'\) \{[\s\S]{0,1200}props\.onRefresh\(\)\s*if \(typeof props\.onNoteWritten === 'function'\) props\.onNoteWritten\(bookId, code\)/u.test(locateBlock),
+  locateBlock.slice(0, 500))
+ok('a write to another chapter never remounts this pane\'s note page',
+  /String\(writtenBook \?\? ''\) !== String\(props\.bookId \?\? ''\)/u.test(paneText)
+  && /String\(writtenCode \?\? ''\) !== String\(props\.code \?\? ''\)/u.test(paneText),
+  paneText.slice(paneText.indexOf('const markNoteWritten'), paneText.indexOf('const markNoteWritten') + 600))
+ok('the answer and income rows both receive the note-page report',
+  (paneText.match(/onNoteWritten: markNoteWritten,/gu) ?? []).length === 2)
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`CHAT PANE FAILED (${failures})`)

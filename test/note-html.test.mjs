@@ -749,7 +749,9 @@ async function noteHtml(harness, input = {}) {
   // 2026-12-14 (片 H, 片 II): an example is the headline plus the card's one
   // sentence, and the sentence folds — the headline stays, a click opens it.
   // It never prints the book's statement; the background prose belongs to 答疑.
-  // A run of examples is one bigger card whose head row carries 全部收起/展开.
+  // A run of examples is one bigger card whose title row carries 全部收起/展开
+  // (2026-12-14, T-103: the pill moved into the summary; a run of one has no
+  // caption, so this single example shows only the pill).
   const harness = makeHarness()
   const page = await noteHtml(harness, { query: '?book=book1&code=c09' })
   const body = articleHtml(page.text)
@@ -759,12 +761,13 @@ async function noteHtml(harness, input = {}) {
   const exampleBody = summaryEnd < 0 || cardEnd < 0 ? '' : body.slice(summaryEnd, cardEnd)
   ok('an example entry answers 200 HTML',
     page.statusCode === 200 && page.text.startsWith('<!doctype html'), page.json)
-  ok('an example renders as one folded card, head row and all',
-    exampleStart >= 0 && body.includes('class="pdfdesk-co-grouphead"')
+  ok('an example renders as one folded card, its 全部展开 pill in the title row',
+    exampleStart >= 0 && !body.includes('class="pdfdesk-co-grouphead"')
+    && body.includes('<span class="pdfdesk-co-title-text">例 9.1 迭代序列不收敛 · 第 1 页</span>')
     && body.includes('data-pdfdesk-action="toggle-example-group"'),
     body.slice(0, 900))
   ok('the headline carries the label and its page, and the body is the one sentence',
-    body.includes('<summary class="pdfdesk-co-title">例 9.1 迭代序列不收敛 · 第 1 页</summary>')
+    body.includes('<summary class="pdfdesk-co-title"><span class="pdfdesk-co-title-text">例 9.1 迭代序列不收敛 · 第 1 页</span>')
     && exampleBody.includes('用 ')
     && body.includes('迭代，奇偶项在 ')
     && body.includes('之间跳，说明解唯一但迭代不收敛。'), body.slice(0, 900))

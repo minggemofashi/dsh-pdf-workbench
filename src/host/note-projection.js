@@ -139,24 +139,16 @@ const BLOCK_TYPES = new Set(NOTE_BLOCK_TYPES)
 /**
  * Field labels per block type, in render order.
  *
- * The `qa` order is the intent card's (2026-12-13): 定性 → 具体疑问 → 为什么有
- * 疑问 → 一句话 → 检验. `position` / `stuck` sit after the three new fields on
- * purpose: a block written before that date carries only those two, so its
- * lines keep the order the page always printed, while a new card (which writes
- * neither) reads in the agreed order. Empty fields are dropped by
- * {@link pushField}, so an absent group costs nothing.
+ * A `qa` card is a note, not a form (2026-12-14, T-105): its question is the
+ * card's title (`问题：…？`), and the body keeps only two short lines — 问题在哪
+ * and 要点. The older intent fields (`lens` / `why` / `position` / `check`) are
+ * still stored but no longer printed; a card written before the change keeps
+ * its question as the title when it has one, and its 卡在哪/一句话 content still
+ * reads as 问题在哪/要点. Empty fields are dropped by {@link pushField}.
  */
 const FIELD_LABELS = new Map([
   ['guide-card', [['condition', '条件'], ['conclusion', '结论'], ['trigger', '触发'], ['example', '最小对象']]],
-  ['qa', [
-    ['lens', '定性'],
-    ['question', '具体疑问'],
-    ['why', '为什么有疑问'],
-    ['position', '位置'],
-    ['stuck', '卡在哪'],
-    ['answer', '一句话'],
-    ['check', '检验'],
-  ]],
+  ['qa', [['stuck', '问题在哪'], ['answer', '要点']]],
 ])
 
 /**
@@ -1756,10 +1748,46 @@ function linkCardContext(block, context) {
   return { ...context, label: title === '' ? LINK_TITLE : title, page: 0 }
 }
 
+/** The fixed prefix a Q&A card's title prints (2026-12-14, T-105). */
+const QA_TITLE_PREFIX = '问题：'
+
+/** Most characters one Q&A card's own question may carry before it is cut. */
+const QA_QUESTION_LIMIT = 40
+
+/**
+ * The title of one Q&A card: the model's own interrogative (2026-12-14, T-105).
+ *
+ * A `qa` card is a note taken from one answer, so its first line is the reader's
+ * question rather than the printed item it hangs under: 「问题：例子有什么用？」.
+ * The words are the model's (only it can turn the exchange into one question);
+ * the **format** is fixed here — the 问题： prefix, one line, and a trailing
+ * question mark. A question already prefixed with 问题： keeps its words, and one
+ * that lost its mark gets it back; nothing is invented beyond that.
+ *
+ * A card written before the field existed has no question; it keeps the entry's
+ * title exactly as it always did (the caller falls back), and its stored
+ * 卡在哪/一句话 lines still read as 问题在哪/要点.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the title, or '' for a block that names no question.
+ */
+function qaTitleOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'qa') return ''
+  const record = /** @type {Record<string, unknown>} */ (block)
+  const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
+  let question = oneLine(fields.question).trim()
+  if (question === '') return ''
+  question = question.replace(/^问题\s*[:：]\s*/u, '').trim()
+  if (question === '') return ''
+  const chars = [...question]
+  if (chars.length > QA_QUESTION_LIMIT) question = chars.slice(0, QA_QUESTION_LIMIT).join('').trim()
+  if (!/[?？]$/u.test(question)) question = `${question}？`
+  return `${QA_TITLE_PREFIX}${question}`
+}
+
 /**
  * Render one block as a notes callout.
  * @param {object} block - a stored block.
- * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
+ * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean, address: string, known: boolean }} context - item facts.
  * @returns {string} the callout Markdown, or '' when the block is empty.
  */
 function renderCallout(block, context) {
@@ -1771,15 +1799,33 @@ function renderCallout(block, context) {
   // A block whose whole content is the product it opens (the client's
   // 「加载习题」) still renders: the card itself is the control, so it needs no
   // body text (2026-12-13). An empty block without a link renders nothing.
-  if (body === null && link === '') return ''
+  // A Q&A card may carry its whole content in the title (a question with no
+  // 要点 written yet), so the title alone is enough to render (2026-12-14).
+  const qaTitle = qaTitleOf(block)
+  if (body === null && link === '' && qaTitle === '') return ''
+  // 2026-12-14 (T-105): a Q&A card links back to the answer it was taken from.
+  // The link names the card's P4 address, never a chat message id: the chat
+  // opens this chapter's 答疑 and brings the last answer at that address into
+  // view, which survives restarts, re-answers and a reopened conversation. It
+  // is its own paragraph, and print hides it (see the note stylesheet).
+  const bodyLines = body === null ? [] : body.slice()
+  if (textOf(block.type) === 'qa' && context.known === true && isNoteAddress(context.address)) {
+    if (bodyLines.length > 0) bodyLines.push('')
+    bodyLines.push(`[在答疑里看](#chat-${context.address})`)
+  }
   // 2026-12-14: an answer names itself instead of the passage it was generated
   // for (按例子的证明 / 检验理解); the page and pruning marks still follow.
   const facts = linkCardContext(block, context)
   const title = ANSWER_TITLES.get(textOf(block.type))
+  // A Q&A card's own question is its title (2026-12-14, T-105), and it carries
+  // no page mark: the question is about the note, not about a passage.
+  if (qaTitle !== '') {
+    return calloutMarkdown(textOf(block.type), { ...facts, label: qaTitle, page: 0 }, bodyLines, '')
+  }
   return calloutMarkdown(
     textOf(block.type),
     title === undefined ? facts : { ...facts, label: title },
-    body ?? [],
+    bodyLines,
     intentLabelOf(block),
   )
 }

@@ -8,7 +8,7 @@ import { ReaderView } from '../../features/reader/reader.js'
 import { SplitWorkspace, bilingualActions, chatProducts, useTooNarrow } from '../../features/workspace/split.js'
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, chapterOpenActions, chatOpenActions, dispatchWorkspace, getWorkspace, layoutKey, layoutTabOfDocument, notebookOpenActions, placeTabActions } from '../../features/workspace/layout.js'
 import { ViewMenu, WorkspaceTabs, useChapterLayout } from '../../features/workspace/tabs.js'
-import { queueChatAct } from '../../features/chat/act-queue.js'
+import { queueChatAct, requestChatFocus } from '../../features/chat/act-queue.js'
 import { NoteViewStage, forgetNoteHtml } from '../../features/notes/view.js'
 import { startNoteTaskFor } from '../../features/notes/task-store.js'
 import { ADDRESS_LOCATING, addressMissingText, addressPageOf, readCachedChapterSource, readChapterSource } from '../../features/reader/address.js'
@@ -130,6 +130,13 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
       // stays unopened.
       const [artifactRevision, setArtifactRevision] = useState(0)
       const markArtifactWritten = useCallback(() => setArtifactRevision(value => value + 1), [])
+      // 2026-12-14 (T-104): a notebook write made by the chat pane (加载卡片 /
+      // 收入笔记 / locate 落点 / 自动写回) changes the chapter's page, so the note
+      // stage must read the projection again — exactly what the page layer's own
+      // hide/restore actions do below. The stage is keyed by this counter, so a
+      // bump remounts it; the chat reports the chapter it wrote, so a
+      // conversation switched to another chapter never remounts this one.
+      const markNoteWritten = useCallback(() => setNotePageRevision(value => value + 1), [])
       // N2b/N3: the note page's linked exercise cards name their product by a
       // bare stem, and only the chapter's artifact listing says which page that
       // stem is. A split pane reads that listing anyway; the 100% column would
@@ -372,6 +379,28 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
         // falling through to the exercise branch below.
         if (action === 'quiz-answer') {
           warn('quiz-answer is its own message, nothing to open')
+          return true
+        }
+        // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link is neither a
+        // question nor an address jump. It parks the card's address for this
+        // chapter's chat and makes that chat the visible half; the pane brings
+        // the last answer at that address into view once its 答疑 messages are
+        // on screen (the focus survives the pane being opened by this press).
+        if (action === 'open-chat') {
+          if (address === '') {
+            warn('no address')
+            return true
+          }
+          requestChatFocus(bookId, code, address)
+          if (typeof revealChatNow.current === 'function') revealChatNow.current()
+          // The chat may already be the lit tab: lighting it again changes no
+          // state, so the pane would never run its focus effect. The same
+          // `pdfdesk:html-action` announcement the chat acts use is the nudge it
+          // hears while mounted; a pane that mounts later reads the focus store
+          // in its own effect.
+          if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent(HTML_ACTION_EVENT, { detail: { action, address, bookId, code } }))
+          }
           return true
         }
         // The live record, not the render's copy: a click may arrive between a
@@ -997,6 +1026,7 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           // page, and both panes read this one counter for their html tab.
           artifactRevision,
           onArtifactWritten: markArtifactWritten,
+          onNoteWritten: markNoteWritten,
           // P3 W1: the 100% reader is still one chapter; the split's `＋` menu
           // offers the book's other chapters, so its list travels as a prop.
           chapters: book !== null && book !== undefined && Array.isArray(book.chapters) ? book.chapters : [],

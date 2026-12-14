@@ -173,6 +173,10 @@ import { QUESTION_INJECT_EVENT } from '../../shared/events.js'
       'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
       'open-note', 'open-exercise', 'generate-section',
       'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
+      // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link asks the chapter's
+      // chat to show the answer that card was taken from. It is not a question:
+      // no turn is started and no model is called.
+      'open-chat',
     ])
 
     /** The pane-action whitelist as a set. */

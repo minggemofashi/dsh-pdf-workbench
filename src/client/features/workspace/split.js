@@ -658,7 +658,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   bookChapters?: Array<object>, onOpenAddress?: Function, onHtmlAction?: Function,
      *   pageJump?: { index: number, page: number, nonce: number, tabId: string } | null,
      *   onPageJumpConsumed?: Function,
-     *   noteRevision?: number,
+     *   noteRevision?: number, onNoteWritten?: Function,
      *   artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the pane and everything around it.
      * @returns {import('react').ReactElement} the pane.
@@ -969,6 +969,9 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
                   // S4: a 拆解 write in this chat makes this chapter's produced
                   // page read again; the workspace owns that counter.
                   onArtifactWritten: props.onArtifactWritten,
+                  // T-104: a notebook write made by this chat makes the
+                  // chapter's open note page read again.
+                  onNoteWritten: props.onNoteWritten,
                   // A quote row goes back to the passage it names through the
                   // workspace's one address jump (`openAddress`), with this
                   // pane's index as the sender.
@@ -1097,7 +1100,8 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
      *   sessionModelPinned: boolean, onChooseSessionModel: Function,
      *   workspaceTarget: object|null, workspaceLabel: string, onChooseWorkspace: Function,
      *   bookChapters?: Array<object>, onNotice?: Function, onHtmlAction?: Function,
-     *   noteRevision?: number, artifactRevision?: number, onArtifactWritten?: Function,
+     *   noteRevision?: number, onNoteWritten?: Function,
+     *   artifactRevision?: number, onArtifactWritten?: Function,
      * }} props - the chapter, the pane document list and the reader's verbs.
      * @returns {import('react').ReactElement} the workspace.
      */
@@ -1697,6 +1701,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             // S4: the produced-page revision, part of the html tab's iframe key.
             artifactRevision: props.artifactRevision,
             onArtifactWritten: props.onArtifactWritten,
+            onNoteWritten: props.onNoteWritten,
             products,
             chatProducts: chatProductList,
             chapters: otherChapters,
@@ -1758,6 +1763,7 @@ import { refreshTranslationFacts, useTranslationFacts } from '../translation/fac
             // S4: the produced-page revision, part of the html tab's iframe key.
             artifactRevision: props.artifactRevision,
             onArtifactWritten: props.onArtifactWritten,
+            onNoteWritten: props.onNoteWritten,
             products,
             chatProducts: chatProductList,
             chapters: otherChapters,

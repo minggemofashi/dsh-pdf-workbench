@@ -35,6 +35,22 @@
     /** The id of the last parked act; one act is one turn, so ids never repeat. */
     let chatActSequence = 0
 
+    /**
+     * The chapter's one pending chat focus, by {@link chatActKey}.
+     *
+     * A Q&A card's 「在答疑里看」 link is not a question: it asks the chapter's
+     * chat to bring the answer the card was taken from into view (2026-12-14,
+     * T-105). The click arrives in the page layer, which parks the card address
+     * here and reveals the chat; the pane consumes it once the 答疑 slot's
+     * messages are on screen, so the same request works whether the chat is
+     * already mounted or has to be opened first.
+     * @type {Map<string, { address: string, at: number }>}
+     */
+    const chatFoci = new Map()
+
+    /** How long a pending focus waits for the chat to show its messages. */
+    const CHAT_FOCUS_TTL_MS = 15000
+
     /** A trimmed string, or '' for anything else. */
     function textOf(value) {
       return typeof value === 'string' ? value.trim() : ''
@@ -172,6 +188,72 @@
       chatActSequence = 0
     }
 
+    /**
+     * Park one chat focus for a chapter, replacing whatever was waiting there.
+     *
+     * The address is the note card's own P4 address, never a chat message id:
+     * the chat looks for the last answer that carries that address, so the link
+     * survives restarts, re-answers and a reopened conversation. A request older
+     * than {@link CHAT_FOCUS_TTL_MS} is ignored, so a chat that can never show
+     * that answer does not keep stealing the scroll on a later repaint.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @param {unknown} address - the note card's address.
+     * @param {number} [now] - the current time, for tests.
+     * @returns {boolean} true when the request was parked.
+     */
+    function requestChatFocus(bookId, code, address, now) {
+      const key = chatActKey(bookId, code)
+      const wanted = textOf(address)
+      if (key === '' || wanted === '') return false
+      chatFoci.set(key, { address: wanted, at: typeof now === 'number' && Number.isFinite(now) ? now : Date.now() })
+      return true
+    }
+
+    /**
+     * The address one chapter's chat should bring into view, or ''.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @param {number} [now] - the current time, for tests.
+     * @returns {string} the address, or '' when none (or an expired one) waits.
+     */
+    function peekChatFocus(bookId, code, now) {
+      const key = chatActKey(bookId, code)
+      if (key === '') return ''
+      const entry = chatFoci.get(key)
+      if (entry === undefined) return ''
+      const at = typeof now === 'number' && Number.isFinite(now) ? now : Date.now()
+      if (at - entry.at > CHAT_FOCUS_TTL_MS) {
+        chatFoci.delete(key)
+        return ''
+      }
+      return entry.address
+    }
+
+    /**
+     * Spend one chapter's pending focus, only when it still names this address.
+     * @param {unknown} bookId - the book id.
+     * @param {unknown} code - the chapter code.
+     * @param {unknown} address - the address the caller has just scrolled to.
+     * @returns {boolean} true when it was the pending one and is gone.
+     */
+    function takeChatFocus(bookId, code, address) {
+      const key = chatActKey(bookId, code)
+      if (key === '') return false
+      const entry = chatFoci.get(key)
+      if (entry === undefined || entry.address !== textOf(address)) return false
+      chatFoci.delete(key)
+      return true
+    }
+
+    /**
+     * Forget every pending focus. Tests and debugging only.
+     * @returns {void}
+     */
+    function clearChatFoci() {
+      chatFoci.clear()
+    }
+
 export {
   chatActKey,
   chatActSignature,
@@ -180,4 +262,8 @@ export {
   takeChatAct,
   dropChatAct,
   clearChatActs,
+  requestChatFocus,
+  peekChatFocus,
+  takeChatFocus,
+  clearChatFoci,
 }

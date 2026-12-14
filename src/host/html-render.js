@@ -382,6 +382,17 @@ const BRIDGE_SCRIPT = `(function () {
     var target = event.target;
     if (target === null || typeof target.closest !== 'function') return;
     if (target.closest(ACT_CLICKABLE) !== null) return;
+    // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link is not an address jump.
+    // It asks the parent to show the answer that card was taken from, so it
+    // reports one act instead of opening a #addr-… target on this page.
+    var chatLink = target.closest('a[href^="#chat-"]');
+    if (chatLink !== null) {
+      var chatAddress = String(chatLink.getAttribute('href') || '').slice(6);
+      if (!isAddress(chatAddress)) return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      window.parent.postMessage({ type: ACT_TYPE, action: 'open-chat', address: chatAddress, text: '' }, '*');
+      return;
+    }
     if (target.closest(CLICKABLE) === null) return;
     var link = target.closest('a[href^="#addr-"]');
     var card = target.closest('[data-pdfdesk-address]');
@@ -2075,12 +2086,14 @@ function calloutAnchorAttributes(token, env) {
  *
  * A run whose cards do fold (2026-12-14, 片 II — `[!例子]-`, the projection's
  * current shape) is one bigger card instead: every card of the run names the run
- * in `data-pdfdesk-run`, and the first (or only) card opens with a head row —
- * `<div class="pdfdesk-co-grouphead">`, the projection's 「例 1–3 · 第 1–2 页」 and
- * one 全部收起 / 全部展开 button — before its title. The head is a sibling of
- * `<summary>`, laid over the card's own padding: a fold may hide the card's body,
- * never the row that says which run this is. Every card outside a run, and every
- * run the projection named no head for, keeps the exact markup it had.
+ * in `data-pdfdesk-run`, and the first (or only) card carries two run marks.
+ * The first card's caption — `<div class="pdfdesk-co-grouphead">`, the
+ * projection's 「例 1–3 · 第 1–2 页」 — is a quiet line under the title (2026-12-14,
+ * T-103: Chromium always lays a `<details>`'s summary first, so a sibling row
+ * meant to sit above it actually rendered under it). The one 全部收起 / 全部展开
+ * pill sits **inside** the title row, at its right end, so the way back into a
+ * shut run is always on screen. Every card outside a run, and every run the
+ * projection named no head for, keeps the exact markup it had.
  * @param {object[]} tokens - token list.
  * @param {number} index - open token index.
  * @param {object} options - markdown-it options.
@@ -2105,24 +2118,31 @@ function renderBlockquoteOpen(tokens, index, options, env, renderer) {
   const againButton = actions ? answerAgainButton(anchor) : ''
   const askButton = actions ? exerciseAskButton(callout, anchor) : ''
   const askGroup = askButton === '' ? '' : `<span class="pdfdesk-act-group">${askButton}</span>`
-  // 2026-12-14 (片 II): a folded run draws one head row instead of the old
-  // whole-run eye, so the two never stand side by side on the same card. The eye
-  // still serves a run whose cards do not fold (no `<details>` to toggle) and a
-  // page rendered from a projection that names no head.
-  const head = actions && callout.details ? exampleGroupHead(anchor, callout.collapse === true) : ''
-  const groupButton = actions && head === '' ? exampleGroupButton(anchor) : ''
+  // 2026-12-14 (片 II): a folded run draws one caption and one pill instead of
+  // the old whole-run eye, so the two never stand side by side on the same card.
+  // The eye still serves a run whose cards do not fold (no `<details>` to
+  // toggle) and a page rendered from a projection that names no caption.
+  // 2026-12-14 (T-103): Chromium lays a `<details>`'s own `<summary>` first and
+  // renders its non-summary siblings after it, so the old head row (a sibling
+  // before the summary) actually landed *under* the title and its pill over the
+  // card's circles. The caption stays that sibling row; the one control moved
+  // **inside** the title row, so it is on screen while the run is a shut fold.
+  const runToggle = actions && callout.details ? exampleGroupToggle(anchor, callout.collapse === true) : ''
+  const runCaption = actions && callout.details ? exampleGroupLabel(anchor) : ''
+  const groupButton = actions && runToggle === '' ? exampleGroupButton(anchor) : ''
   const groupAct = groupButton === '' ? '' : `<span class="pdfdesk-act-group pdfdesk-example-group-act">${groupButton}</span>`
   const runAttribute = actions && callout.details && anchor.exampleGroup !== null && anchor.exampleGroup.key !== ''
     ? ` data-pdfdesk-run="${escapeAttr(anchor.exampleGroup.key)}"`
     : ''
   const attributes = `${anchor.attributes}${runAttribute}${actions ? linkCardAttributes(anchor) : ''}${quizBlockAttributes(anchor)}`
   if (callout.details) {
-    const headLine = head === '' ? '' : `${head}\n`
+    const headLine = runCaption === '' ? '' : `${runCaption}\n`
+    const title = runToggle === '' ? header : `<span class="pdfdesk-co-title-text">${header}</span>${runToggle}`
     if (againButton !== '') {
       return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n<summary class="pdfdesk-co-title">${header}`
         + `<span class="pdfdesk-act-group pdfdesk-act-group-inline">${againButton}${blockButton}</span></summary>\n${askGroup}${button}`
     }
-    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${header}</summary>\n${askGroup}${button}${blockButton}`
+    return `<details class="${classes}"${attributes}${callout.collapse ? '' : ' open'}>\n${headLine}<summary class="pdfdesk-co-title">${title}</summary>\n${askGroup}${button}${blockButton}`
   }
   return `<div class="${classes}"${attributes}>\n<p class="pdfdesk-co-title">${header}</p>\n${groupAct}${askGroup}${button}${blockButton}`
 }
@@ -2821,10 +2841,10 @@ function noteBlockButton(anchor) {
  * and only when the run names at least one block — a group with nothing to prune
  * would be a dead control.
  *
- * 2026-12-14 (片 II) moved this control off a folded run: the head row's own
- * 全部收起 / 全部展开 took its seat, because pruning a run the reader had just
+ * 2026-12-14 (片 II) moved this control off a folded run: the title row's own
+ * 全部收起 / 全部展开 pill took its seat, because pruning a run the reader had just
  * folded away hid the very rows the fold was about. The eye still serves the
- * runs this page cannot fold — see {@link exampleGroupHead}.
+ * runs this page cannot fold — see {@link exampleGroupToggle}.
  * @param {{ address: string, exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
  * @returns {string} the button HTML, or '' for every other card.
  */
@@ -2843,35 +2863,59 @@ function exampleGroupButton(anchor) {
 }
 
 /**
- * The head row of one example run (2026-12-14, 片 II).
+ * The caption of one example run (2026-12-14, 片 II; moved under the title by
+ * T-103).
  *
- * Consecutive examples are one bigger card, and the card's own head is what says
- * which examples it holds and how much paper they came from — 「例 1–3 · 第 1–2 页」
- * is the projection's label, printed as the row's text. The row's one control
- * folds the run: it opens or closes every card of the run in place, so a folded
- * card still shows its title and the head still shows its label. That is the
- * difference from the run's old eye, which removed the cards from the page.
+ * Consecutive examples are one bigger card, and the caption says which examples
+ * it holds and how much paper they came from — 「例 1–3 · 第 1–2 页」 is the
+ * projection's label. It is printed on the run's **first** card only: a run of
+ * one would repeat the title's own number, so it draws no caption at all.
  *
- * The row is drawn on the run's first (or only) card, only on a page that ships
- * the bridge (it is a page action), and only when the projection named both a
- * label and the run's key: without them the run keeps the old markup exactly.
- * The button's own sentence is the state it will leave the run in on the next
- * press — 全部展开 while the cards render folded, 全部收起 while they render open.
+ * The caption is a sibling before the card's `<summary>`, which is exactly why
+ * Chromium shows it under the title (a `<details>` renders its summary first);
+ * T-103 keeps it there on purpose — it is a quiet line under the title row, not
+ * a second header. It is therefore part of the fold's body and is hidden while
+ * the run is shut; the 全部展开 pill is what stays on screen.
+ * @param {{ exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
+ * @returns {string} the caption HTML, or '' for every other card.
+ */
+function exampleGroupLabel(anchor) {
+  const group = anchor.exampleGroup
+  if (group === null || group.key === '' || group.label === '') return ''
+  if (anchor.exampleGroupPos !== 'first') return ''
+  return '<div class="pdfdesk-co-grouphead">'
+    + `<span class="pdfdesk-co-grouphead-label">${escapeHtml(group.label)}</span></div>`
+}
+
+/**
+ * The one 全部收起 / 全部展开 control of an example run (2026-12-14, 片 II;
+ * moved into the title row by T-103).
+ *
+ * Consecutive examples are one bigger card, and its first (or only) card's title
+ * row carries this pill: pressing it opens or closes every card of the run in
+ * place, so a folded card still shows its title and the run still shows its
+ * way back. That is the difference from the run's old eye, which removed the
+ * cards from the page.
+ *
+ * The pill is drawn only on a page that ships the bridge (it is a page action),
+ * and only when the projection named both a label and the run's key: without
+ * them the run keeps the old markup exactly. Its sentence is the state it will
+ * leave the run in on the next press — 全部展开 while the cards render folded,
+ * 全部收起 while they render open. It lives inside `<summary>`, so the bridge's
+ * click handler must (and does) stop the press from toggling the card's fold.
  * @param {{ exampleGroup: { blocks: string[], hidden: boolean, label: string, key: string } | null, exampleGroupPos: string }} anchor - the callout's validated facts.
  * @param {boolean} folded - whether this card renders collapsed (the run does).
- * @returns {string} the head HTML, or '' for every other card.
+ * @returns {string} the pill HTML, or '' for every other card.
  */
-function exampleGroupHead(anchor, folded) {
+function exampleGroupToggle(anchor, folded) {
   const group = anchor.exampleGroup
   if (group === null || group.key === '' || group.label === '') return ''
   if (anchor.exampleGroupPos !== 'first' && anchor.exampleGroupPos !== 'only') return ''
   const text = folded ? '全部展开' : '全部收起'
-  return '<div class="pdfdesk-co-grouphead">'
-    + `<span class="pdfdesk-co-grouphead-label">${escapeHtml(group.label)}</span>`
-    + `<button type="button" class="pdfdesk-act" data-pdfdesk-action="${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}"`
+  return `<button type="button" class="pdfdesk-act pdfdesk-example-group-toggle"`
+    + ` data-pdfdesk-action="${BRIDGE_ACTION_TOGGLE_EXAMPLE_GROUP}"`
     + ` data-pdfdesk-run="${escapeAttr(group.key)}"`
     + ` title="${escapeAttr(text)}" aria-label="${escapeAttr(text)}">${escapeHtml(text)}</button>`
-    + '</div>'
 }
 
 /**
@@ -4595,6 +4639,16 @@ body { color: var(--note-text);
 .pdfdesk-doc > :first-child, .pdfdesk-doc > .pdfdesk-toc + * { margin-top: 0; }
 .pdfdesk-doc p { margin: 0 0 .9em; }
 .pdfdesk-doc a { color: var(--note-link); text-decoration: underline; text-underline-offset: 2px; }
+/* 2026-12-14 (T-105): the one link a Q&A card carries — 「在答疑里看」, back to
+   the answer the card was taken from. It is a quiet word link, not a second
+   card, and paper drops the whole line (see the print block below). */
+.pdfdesk-doc a[href^="#chat-"] { display: inline-flex; align-items: center;
+  margin-top: 2px; padding: 1px 8px 1px 6px; border-radius: 6px;
+  color: var(--note-link); font-size: 12px; line-height: 1.7; text-decoration: none; }
+.pdfdesk-doc a[href^="#chat-"]::before { content: "↗"; margin-right: 4px; }
+.pdfdesk-doc a[href^="#chat-"]:hover { background: color-mix(in srgb, var(--note-text) 6%, transparent);
+  text-decoration: underline; }
+.pdfdesk-doc a[href^="#chat-"]:focus-visible { outline: 2px solid var(--note-link); outline-offset: 1px; }
 .pdfdesk-doc strong { font-weight: 650; }
 .pdfdesk-doc hr { border: none; border-top: 1px solid var(--note-border); margin: 2em 0; }
 .pdfdesk-doc ul, .pdfdesk-doc ol { margin: .9em 0; padding-left: 1.6em; }
@@ -4819,25 +4873,41 @@ body { color: var(--note-text);
 .pdfdesk-note .pdfdesk-co.pdfdesk-example-group--last {
   border-bottom-width: 1px;
   border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
-/* 2026-12-14 (片 II): the head row of a folded run — 「例 1–3 · 第 1–2 页」 on the
-   left, the one 全部收起 / 全部展开 pill on the right. It is the card's first
-   line, on the card's own padding and above the card's summary (its first
-   example), so it says which run this is and gives the way back when the run is
-   folded shut. 22px tall with a 6px gap: 28px is also the offset the card's own
-   circles take below it, so the two must move together. */
-.pdfdesk-note .pdfdesk-co-grouphead { display: flex; align-items: center; gap: 8px;
-  height: 22px; margin: 0 0 6px; color: var(--note-text-sub); font-size: 12px;
-  line-height: 22px; font-weight: 550; letter-spacing: .02em; }
-.pdfdesk-note .pdfdesk-co-grouphead-label { flex: 1 1 auto; min-width: 0;
+/* 2026-12-14 (T-103): a generated 按例子的证明 is an answer card at the top level
+   of the page, not a proof written inside a 条目, so it keeps the same frame as
+   检验理解 and every other note card instead of a bare title row. Only a card
+   that carries the walk steps (the pdfdesk-walk box the answer writes) matches;
+   a 证明 written inside an example stays frameless. The steps below it keep
+   their own dashed boxes untouched. */
+.pdfdesk-note .pdfdesk-co--proof:has(> .pdfdesk-walk) {
+  padding: 12px; border: 1px solid color-mix(in srgb, var(--note-text) 12%, transparent);
+  border-radius: 8px; background: var(--note-co-bg);
+  --co-pad-y: 12px; --co-pad-x: 12px; }
+.pdfdesk-note .pdfdesk-co--proof:has(> .pdfdesk-walk) > .pdfdesk-co-title {
+  font-weight: 550; border-left-width: 1px; border-left-style: dashed; }
+/* 2026-12-14 (片 II / T-103): a folded run's first card carries two run marks.
+   The caption 「例 1–3 · 第 1–2 页」 is a quiet line under the title — it is a
+   sibling before the card's summary, and Chromium lays the summary first, so it
+   reads as a caption rather than a header. The one 全部收起 / 全部展开 pill lives
+   inside the title row itself, so the way back into a shut run is always on
+   screen; its own sentence comes from exampleGroupToggle. */
+.pdfdesk-note .pdfdesk-co-grouphead { margin: 0 0 8px; color: var(--note-text-sub);
+  font-size: 12px; line-height: 1.6; font-weight: 550; letter-spacing: .02em; }
+.pdfdesk-note .pdfdesk-co-grouphead-label { display: block; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The row's one control is a word pill, not a circle: it says what the press
-   does, and both words have to fit inside it on one line. */
-.pdfdesk-note .pdfdesk-co-grouphead > .pdfdesk-act { position: static; flex: none;
-  width: auto; height: 22px; padding: 0 8px; border-radius: 6px;
-  font-size: 12px; font-weight: 550; line-height: 22px; white-space: nowrap; }
-/* Closing the run must never close the way back into it: the head stays on
-   screen while the card it belongs to is a shut fold. */
-.pdfdesk-note .pdfdesk-co--details:not([open]) > .pdfdesk-co-grouphead { display: flex; }
+/* The pill is a word, not a circle: it says what the press does, and both words
+   have to fit inside it on one line. It rides the title row's right end in real
+   flow, just before the room the card's own circles reserve (86px). */
+.pdfdesk-note .pdfdesk-co-title > .pdfdesk-example-group-toggle { position: static;
+  flex: none; width: auto; height: 22px; margin: 0 0 0 8px; padding: 0 8px;
+  border-radius: 6px; font-size: 12px; font-weight: 550; line-height: 22px;
+  white-space: nowrap; }
+/* A title row that carries the pill becomes one flex line: the title keeps its
+   own wrap, the pill never breaks. Only a run's first (or only) card matches, so
+   every other title row keeps the plain block layout. */
+.pdfdesk-note .pdfdesk-co--details > .pdfdesk-co-title:has(> .pdfdesk-example-group-toggle) {
+  display: flex; align-items: center; }
+.pdfdesk-note .pdfdesk-co-title > .pdfdesk-co-title-text { flex: 1 1 auto; min-width: 0; }
 .pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
 /* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
@@ -4962,13 +5032,6 @@ body { color: var(--note-text);
   padding-right: 86px; }
 .pdfdesk-note .pdfdesk-co:has(> .pdfdesk-example-group-act):has(> .pdfdesk-act-block) > .pdfdesk-co-title {
   padding-right: 112px; }
-/* 2026-12-14 (片 II): a folded run's first card opens with the head row, so its
-   own circles take their seat one row lower — the same 1px inside the title row
-   every other card uses. 28px is the head's 22px line and its 6px gap, both
-   stated where the row is drawn; the two numbers move together. */
-.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-co-grouphead) > .pdfdesk-act-group,
-.pdfdesk-note .pdfdesk-co:has(> .pdfdesk-co-grouphead) > .pdfdesk-act-block {
-  top: calc(var(--co-pad-y) + 1px + 28px); }
 /* A hidden block stays in the full view — the reader hid it, not deleted it —
    so it keeps its content and only its type and body go quiet. The card has no
    frame to dim, so the title row's bar turns dashed; its control is left at
@@ -5113,6 +5176,8 @@ body { color: var(--note-text);
   .pdfdesk-doc .pdfdesk-act-group { display: none; }
   .pdfdesk-doc .pdfdesk-sec-act { display: none; }
   .pdfdesk-doc .pdfdesk-page-act { display: none; }
+  /* A card's 「在答疑里看」 is a screen affordance: paper drops its whole line. */
+  .pdfdesk-doc p:has(> a[href^="#chat-"]) { display: none; }
   /* The note page's cards keep their edge on paper but lose the screen wash;
      a 待写 row prints as a solid hairline, because a dashed edge breaks up. */
   .pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution) {

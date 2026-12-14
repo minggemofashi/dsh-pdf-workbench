@@ -282,15 +282,18 @@ ok('a created session is stored under the chapter that started the create',
 // switching nor the auto-fallback resets it to 答疑.
 const setSlotCalls = paneText.match(/setSlot\(/gu) ?? []
 ok('the slot changes only through explicit user actions or the chapter memory',
-  setSlotCalls.length === 4
+  setSlotCalls.length === 5
   && /onChange: value => setSlot\(chatSlotOf\(value\)\)/u.test(paneText)
   && /setSlot\(row\.mode\)/u.test(paneText)
   && /const exerciseSlot = chatSlotOf\('exercise'\)/u.test(paneText)
   && /setSlot\(actSlot\)/u.test(paneText)
+  // 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 link is the fifth one — a
+  // click, not a chapter switch.
+  && /const address = peekChatFocus\([\s\S]{0,400}setSlot\(chatSlotOf\('qa'\)\)/u.test(paneText)
   && /const target = chatSlotOf\(remembered\.slot\)[\s\S]{0,320}setSlot\(target\)/u.test(paneText),
   setSlotCalls)
 ok('switching chapters only moves the slot through the chapter memory',
-  setSlotCalls.length === 4
+  setSlotCalls.length === 5
   && !/setSlot\(CHAT_DEFAULT_SLOT\)/u.test(paneText)
   && !/setChatChapter\(\{ \.\.\.chosen \}\)[\s\S]{0,200}setSlot\(/u.test(paneText)
   && !/setChatChapter\(fallback\)[\s\S]{0,200}setSlot\(/u.test(paneText)

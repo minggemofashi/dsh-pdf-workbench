@@ -890,6 +890,14 @@ ok('the note stage remounts on the revision in both surfaces',
   && /key: `\$\{props\.index\}\|\$\{layoutTabId\(tab\)\}\|\$\{props\.bookId\}\|\$\{props\.code\}\|\$\{noteRevision\}`/u.test(splitText)
   && /noteRevision: props\.noteRevision,/u.test(splitText)
   && /noteRevision: notePageRevision,/u.test(paneText), true)
+// 2026-12-14 (T-104): a notebook write made by the chat pane (加载卡片 / 收入笔记 /
+// locate 落点 / 自动写回) is a write the open note page cannot see, so the chat
+// reports it up; only the reader owns the revision the note stage remounts on.
+ok('a chat-side notebook write re-reads the chapter\'s open note page',
+  /const markNoteWritten = useCallback\(\(\) => setNotePageRevision\(value => value \+ 1\), \[\]\)/u.test(paneText)
+  && /onNoteWritten: markNoteWritten,/u.test(paneText)
+  && (splitText.match(/onNoteWritten: props\.onNoteWritten,/gu) ?? []).length === 3,
+  (splitText.match(/onNoteWritten[^,\n]*/gu) ?? []))
 ok('open-note lights the notebook where it already is, else in the other half',
   /const openAt = paneHolding\('notebook'\)/u.test(paneActBody)
   && /notebookOpenActions\(live, key, pane\)/u.test(paneActBody)

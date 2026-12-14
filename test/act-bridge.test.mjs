@@ -85,7 +85,7 @@ ok('the pane actions are their own frozen list, never a chat turn',
   JSON.stringify(BRIDGE_ACT_PANE_ACTIONS) === JSON.stringify([
     'hide-block', 'restore-block', 'hide-example-group', 'restore-example-group',
     'open-note', 'open-exercise', 'generate-section',
-    'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer',
+    'walk', 'check', 'answer-again', 're-ocr', 'quiz-answer', 'open-chat',
   ])
   && Object.isFrozen(BRIDGE_ACT_PANE_ACTIONS)
   && BRIDGE_ACT_PANE_ACTIONS.every(action => !BRIDGE_ACT_ACTIONS.includes(action)),

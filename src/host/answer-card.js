@@ -503,12 +503,16 @@ export function answerCardPrompt(input) {
   const raw = typeof input.text === 'string' ? input.text : ''
   const text = clipUtf8(raw, ANSWER_PROMPT_TEXT_BYTES)
   const lines = [
-    '你在把一条答疑回答整理成一张笔记卡片。只输出一个 Markdown 围栏，不要解释、不要写文件。',
-    '围栏的 info string 必须是 pdfdesk-card，围栏里只有一个 JSON 对象：',
+    '把这条答疑整理成一张笔记卡：短、抓重点，不转述全文。只输出一个 Markdown 围栏，不要解释、不写文件。',
+    '围栏的 info string 必须是 pdfdesk-card，里面只有一个 JSON 对象：',
     '\x60\x60\x60pdfdesk-card',
-    '{"address":"<地址>","blocks":[{"type":"qa","fields":{"position":"题目或位置","stuck":"卡住的地方","answer":"答案要点","check":"自检或边界"}}]}',
+    '{"address":"<地址>","blocks":[{"type":"qa","fields":{"question":"例子有什么用？","stuck":"不明确这些例子的作用","answer":"例子是渐近展开的简单示范，是为后文做准备，本身没有额外结论。"}}]}',
     '\x60\x60\x60',
-    '要求：address 原样照抄下面给定的地址；只用一个 qa 块；fields 只用 position/stuck/answer/check；整卡正文合计不超过 200 字；不要写 id/kind/title/page。',
+    '要求：address 原样照抄下面给定的地址；只用一个 qa 块；fields 只用 question / stuck / answer，不要 position / check。',
+    'question：一句疑问句，≤20 字，以「？」结尾，不写「问题：」前缀（页面会加）。',
+    'stuck：一句话说明问题在哪，≤30 字，不要写检验题。',
+    'answer：一句话提炼最关键的东西，≤80 字；保留具体对象、公式或结论，不写步骤、不写检验题、不写「示范了…三步」这类空话。',
+    '整卡不超过 130 字；卡片只做总结，展开的内容留在答疑里；不写 id / kind / title / page。',
     '',
     `地址：${input.address}`,
     '回答全文（可能已截断）：',

@@ -610,8 +610,10 @@ async function writesNothing(label) {
   const prompt = harness.state.followups[0] ?? ''
   ok('one followup carries the address and the answer text',
     harness.state.followups.length === 1 && prompt.includes(`地址：${ADDRESS}`) && prompt.includes('自反包含'), prompt.slice(0, 400))
-  ok('the prompt asks for the pdfdesk-card fence, the four qa fields and ≤200 字',
-    prompt.includes('pdfdesk-card') && prompt.includes('position/stuck/answer/check') && prompt.includes('200 字'), prompt.slice(0, 800))
+  ok('the prompt asks for the pdfdesk-card fence, the three short qa fields and ≤130 字',
+    prompt.includes('pdfdesk-card') && prompt.includes('question / stuck / answer')
+    && prompt.includes('不要 position / check') && prompt.includes('130 字')
+    && prompt.includes('以「？」结尾') && !prompt.includes('200 字'), prompt.slice(0, 900))
   ok('the prompt stays short (answer clipped to 2KB)',
     Buffer.byteLength(prompt, 'utf8') <= ANSWER_PROMPT_TEXT_BYTES + 1200, Buffer.byteLength(prompt, 'utf8'))
   ok('the short session is archived out of the chat list',

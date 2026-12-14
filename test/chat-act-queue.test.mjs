@@ -30,10 +30,14 @@ import {
   chatActKey,
   chatActSignature,
   clearChatActs,
+  clearChatFoci,
   dropChatAct,
   peekChatAct,
+  peekChatFocus,
   queueChatAct,
+  requestChatFocus,
   takeChatAct,
+  takeChatFocus,
 } from '../src/client/features/chat/act-queue.js'
 import { htmlActRequest } from '../src/client/features/chat/pane.js'
 
@@ -145,6 +149,31 @@ clearChatActs()
 ok('the queue is React-free and never touches the window',
   queueText.indexOf('shared/react.js') < 0 && !/\bwindow\./u.test(queueText) && !/\bdocument\./u.test(queueText))
 
+/* ------------------------------------------------- chat focus (T-105) ----- */
+// 2026-12-14 (T-105): a Q&A card's 「在答疑里看」 is not a turn. The page layer
+// parks the card's address for the chapter's chat; the chat spends it once the
+// answer row is on screen. The store is pure, so the timing rules are pinned
+// here instead of in the pane.
+clearChatFoci()
+ok('a focus names one chapter and its card address',
+  requestChatFocus('book', 'C04', 'thm-ex-1', 1000) === true
+  && peekChatFocus('book', 'c04', 2000) === 'thm-ex-1'
+  && peekChatFocus('book', 'c05', 2000) === '')
+ok('a focus with no chapter or no address is refused',
+  requestChatFocus('book', 'c04', '', 1000) === false
+  && requestChatFocus('', '', 'thm-ex-1', 1000) === false)
+ok('only the address the chat actually scrolled to spends the focus',
+  takeChatFocus('book', 'c04', 'thm-ex-2') === false && peekChatFocus('book', 'c04', 2000) === 'thm-ex-1'
+  && takeChatFocus('book', 'c04', 'thm-ex-1') === true && peekChatFocus('book', 'c04', 2000) === '')
+ok('a focus expires instead of stealing a scroll later',
+  requestChatFocus('book', 'c04', 'thm-ex-1', 1000) === true
+  && peekChatFocus('book', 'c04', 1000 + 15001) === '')
+ok('a newer link replaces the waiting one',
+  requestChatFocus('book', 'c04', 'thm-ex-1', 1000) === true
+  && requestChatFocus('book', 'c04', 'thm-ex-2', 1001) === true
+  && peekChatFocus('book', 'c04', 2000) === 'thm-ex-2')
+clearChatFoci()
+
 /* ------------------------------------------------------- page layer (B7) -- */
 const dispatchBlock = readerText.slice(
   readerText.indexOf('const dispatchHtmlAction = useCallback'),
@@ -153,7 +182,7 @@ const dispatchBlock = readerText.slice(
 ok('the page layer parks the act before it announces it',
   /queueChatAct\(payload\)/u.test(dispatchBlock)
   && dispatchBlock.indexOf('queueChatAct(payload)') < dispatchBlock.indexOf('window.dispatchEvent')
-  && /import \{ queueChatAct \} from '\.\.\/\.\.\/features\/chat\/act-queue\.js'/u.test(readerText),
+  && /import \{ queueChatAct, requestChatFocus \} from '\.\.\/\.\.\/features\/chat\/act-queue\.js'/u.test(readerText),
   dispatchBlock.slice(0, 200))
 ok('the page layer opens or lights this chapter\'s chat for the act',
   dispatchBlock.indexOf('revealChatNow.current()') > 0
@@ -171,6 +200,14 @@ ok('a chapter with no chat tab opens it through the one 开始聊天 entry',
   && revealBlock.indexOf('openChat()') > revealBlock.indexOf('found < 0'))
 ok('the page layer adds no third action vocabulary',
   !/type: '(?!activateTab|setLayout)[a-zA-Z]+'/u.test(revealBlock), revealBlock)
+const openChatBranch = readerText.slice(
+  readerText.indexOf("if (action === 'open-chat')"),
+  readerText.indexOf("if (action === 'hide-block' || action === 'restore-block')"),
+)
+ok('a 在答疑里看 link parks a focus and reveals the chapter\'s chat',
+  /requestChatFocus\(bookId, code, address\)/u.test(openChatBranch)
+  && /revealChatNow\.current\(\)/u.test(openChatBranch)
+  && openChatBranch.indexOf('requestChatFocus') < openChatBranch.indexOf('revealChatNow.current()'))
 
 /* -------------------------------------------------------- chat pane (B7) -- */
 const listenerBlock = paneText.slice(
@@ -186,6 +223,20 @@ ok('the announcement only wakes the queue; it does not send by itself',
 ok('an act from another chapter is still warned about and not handled',
   /console\.warn\(`\[pdfdesk:html-action\] ignored act from/u.test(listenerBlock)
   && listenerBlock.indexOf('htmlActionInChapter(detail, chatChapter)') < listenerBlock.indexOf('peekChatAct('))
+const focusBlock = paneText.slice(
+  paneText.indexOf('const address = peekChatFocus('),
+  paneText.indexOf('// B: only a settled message with a formula needs KaTeX'),
+)
+ok('the chat switches to 答疑, scrolls to the answer row and spends the focus',
+  focusBlock.includes("setSlot(chatSlotOf('qa'))")
+  && focusBlock.includes('li[data-address]')
+  && focusBlock.includes('takeChatFocus(')
+  && focusBlock.includes('scrollIntoView'),
+  focusBlock.slice(0, 400))
+ok('an already-lit chat is nudged to run the focus again',
+  /detail\.action === 'open-chat'[\s\S]{0,160}setFocusRevision\(value => value \+ 1\)/u.test(paneText)
+  && /focusRevision, listRef\]\)/u.test(paneText),
+  paneText.slice(paneText.indexOf("detail.action === 'open-chat'"), paneText.indexOf("detail.action === 'open-chat'") + 200))
 
 const queueEffect = paneText.slice(
   paneText.indexOf('const act = peekChatAct(chatChapter.bookId, chatChapter.code)'),
