@@ -4743,3 +4743,15 @@
 - 风险 / 未覆盖：①**未真机**：要重启插件实例后打开任一习题页看第五颗星（首次打开会重渲一次）；②窄页面上标签行文字区变窄 24px，长题头只多用一次省略号；③`build:host-ui` 仍未跑（沙箱 `spawn EPERM`，本片没动 host-ui 入口与 vendor）。
 - 回退：单 commit `git revert`；`renderer` 留在 12 不会让旧客户端出错（旧客户端不读它）。
 - **CHANGELOG 草稿**：习题页题干框右上角的难度星级不会再被「同逻辑」按钮压住，五颗星完整显示。
+
+## T-20261214-100 · 「笔记」三枚按钮去掉外框，与同一行按钮同一套样式
+
+- 用户可感知：「笔记」块里的「生成本章笔记 / 查看笔记 / 复习」不再自带方框，和同一行的「打开AI聊天」「单页」「连续」「关闭▾」完全同一套样式（32px 高、无边框、透明底，悬停才有淡底 + 发丝描边，按下态 accent 描边，禁用 55% 透明）。
+- 入口：`src/client/app/theme.js`（把 `.md-reader .md-reader-subbar .md-reader-section .md-subbar-btn` 那五条规则（基础 / 悬停 / 聚焦 / `aria-pressed` / 禁用）的选择器列表各自扩成四支，追加 `.md-note-task-open` / `.md-note-view-open` / `.md-note-review-open`；声明一行未改）；`client.js` 重建 **2,419.1 KB**。
+- 原因（用户 2026-12-14 10:2x 截图：「生成本章笔记、查看笔记、复习 外面的框去掉，和其它的按钮保持一致」＋「先查清楚其它的是用的什么样式再下手」）：`KitButton` 走宿主 `Button` 时会把 `md-btn-*` 类名**全部丢掉**，只留非 `md-btn` 前缀的类（`shared/kit.js:33-34`）。同一行其它文字按钮带的是 `md-subbar-btn`，于是吃到 `.md-reader-section .md-subbar-btn` 那条「32px 无边框」规则；这三枚只带 `md-note-*-open`，规则不匹配，回落到宿主 `size:'sm'` 的默认小按钮 —— **28px + 内嵌发丝描边**，就是截图里那三个方框。
+- 行为：只改这一行里的这三枚；同一组件的其它挂载点（侧栏 `.md-side` 的笔记行）不在 `.md-reader-subbar .md-reader-section` 作用域内，样式一字未动；按钮的图标、文案、点击行为、禁用条件全不变。
+- 契约：无路由 / 端点 / locale 键 / 存储键 / 事件名 / DOM 变化（只动 CSS 选择器列表）；`arch-snapshot` 零 diff（`124/2/1503/1503/53/105`）。
+- 验证（仓库根目录，exit 0）：`node scripts/build-client.mjs --out client.js` → 0（2,419.1 KB）；`node test/client-build.test.mjs` → 0（16）；`note-theme` 49 / `theme-scope` 17 / `workspace-split` 316 / `note-view` 109 / `note-task-client` 222 / `note-live-tab` 132；全套 **150/150 FILES, FAILED 0**；T1 **0/0** / T2 **0/0**；`arch` 0；`check-routes` 0。产物核对：`client.js` 里该规则的四支选择器齐全（`.md-subbar-btn` + 三个 `md-note-*-open`）。
+- 风险 / 未覆盖：①**未真机**：重启后看这三枚是否与「打开AI聊天」同高同色、悬停只变淡底；②`zen` 主题下宿主按钮自带的外阴影是否已被 `box-shadow: none` 覆盖——规则里已写，但只能真机确认；③若宿主后续给 `Button` 加内嵌描边，这条规则仍能压住（特异性 0,4,0），但需要再核对一次。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：「笔记」里的三枚按钮去掉了多余的外框，和同一行其它按钮完全一样的样式。
