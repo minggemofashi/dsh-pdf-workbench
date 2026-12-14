@@ -99,10 +99,15 @@ export const NOTE_ADDRESS_CHARS = 240_000
 
 /**
  * Characters of one section's literal pages injected into a scan section task.
- * A section is 3–6 pages; the cap only bounds an unusually long one, whose tail
- * is then left to `pdf_text` instead of pushing the address index out.
+ * 2026-12-14: 16,000 was sized for the assumed 3–6-page section. Real sections
+ * run much longer (c18 §1 = 23 pages / 39,947 chars, c19 s-6 = 85,263 chars):
+ * the cut tail sent the model back to `pdf_text` for two more full reasoning
+ * turns (91 s for c18 §1, and c19 §1 silently skipped the four addresses on
+ * pages 11–15). 120,000 is the chapter-text injection ceiling; every section
+ * recorded in the real library fits now, and a cut tail still says which pages
+ * it left out and asks for pdf_text before any card is written.
  */
-export const NOTE_SECTION_TEXT_CHARS = 16_000
+export const NOTE_SECTION_TEXT_CHARS = 120_000
 
 /** Characters of the current notebook projection one absorb prompt carries. */
 export const NOTE_ABSORB_NOTEBOOK_CHARS = 60_000
@@ -795,7 +800,8 @@ function addressLine(address, entry) {
  * prompt can drop the `pdf_text` instruction that would otherwise burn turns.
  * @param {{ source: object, bookTitle: string, chapterTitle: string, scan: boolean,
  *   section?: { id: string, number: string, title: string, page: number, pageEnd: number } | null,
- *   sectionText?: boolean, only?: string[] }} input - the chapter, optional section and optional `only` addresses.
+ *   sectionText?: boolean, sectionMissing?: { from: number, to: number } | null,
+ *   only?: string[] }} input - the chapter, optional section and optional `only` addresses.
  * @returns {{ prompt: string, addresses: number, listed: number }} the prompt and index sizes.
  */
 export function noteTaskPrompt(input) {
@@ -836,6 +842,15 @@ export function noteTaskPrompt(input) {
   const fromPage = section === null ? 0 : Math.max(1, Math.round(Number(section.page)) || 1)
   const toPage = section === null ? 0 : Math.max(fromPage, Math.round(Number(section.pageEnd)) || fromPage)
   const pages = section === null ? '' : `第 ${fromPage}–${toPage} 页`
+  // 2026-12-14: the injected slice was cut at the budget and these pages were
+  // left out. The prompt must not claim 「本节原文已给出，不要再用 pdf_text」
+  // then — that contradiction made the model spend a reasoning turn on it.
+  const missingFrom = input.sectionMissing === null || input.sectionMissing === undefined
+    ? 0
+    : Math.max(fromPage, Math.round(Number(input.sectionMissing.from)) || fromPage)
+  const missingTo = input.sectionMissing === null || input.sectionMissing === undefined
+    ? 0
+    : Math.max(missingFrom, Math.round(Number(input.sectionMissing.to)) || missingFrom)
   const head = [
     ...(only === null ? [] : [`本次只补这些地址：${[...only].join('、')}；其它地址一个都不要写。`]),
     '你在为一章数学书生成笔记卡片。只输出 JSONL：一行一张卡片，不要解释，不要 Markdown 围栏，不要写文件。',
@@ -861,7 +876,9 @@ export function noteTaskPrompt(input) {
     section !== null
       ? input.scan === true
         ? input.sectionText === true
-          ? `${label}是扫描件：章节地图和本节原文（${pages}）都在系统说明里，本节原文已给出，逐字引用即可；不要再用 pdf_text。地址索引仍是唯一可用的 address。`
+          ? missingFrom === 0
+            ? `${label}是扫描件：章节地图和本节原文（${pages}）都在系统说明里，本节原文已给出，逐字引用即可；不要再用 pdf_text。地址索引仍是唯一可用的 address。`
+            : `${label}是扫描件：章节地图和本节原文的前段在系统说明里，但第 ${missingFrom}–${missingTo} 页还没有给出。先用 pdf_text 一次性把这些页读完（每次最多 8 页），再开始写卡片，不要凭猜测补写没给出的页。地址索引仍是唯一可用的 address。`
           : `${label}是扫描件：章节地图在系统说明里；需要正文时用 pdf_text 读 ${pages}，地址索引仍是唯一可用的 address。`
         : `${label}的原文（${pages}）在系统说明里，只看这些页并按地址索引作答；其它节不在上下文里。`
       : input.scan === true
@@ -2333,6 +2350,11 @@ async function runTask(task) {
       scan: chosen.scan,
       section: task.target,
       sectionText: scanSection !== null,
+      // The slice the hidden section actually carries; a cut tail is not the
+      // same as no text at all, and the prompt has to say which pages are left.
+      sectionMissing: scanSection !== null && scanSection.omittedFrom > 0
+        ? { from: scanSection.omittedFrom, to: scanSection.omittedTo }
+        : null,
       only: task.only,
     })
     task.prompt = built.prompt

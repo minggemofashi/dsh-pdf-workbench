@@ -5115,3 +5115,23 @@
 - 风险 / 未覆盖：①**未真机点过**（Host + client 都改了，需重启插件实例）：建议先跑一遍成功路径（c18 第 38 页 → ~14 s 变骨架），再验证切到别的章 / 页签再回来时按钮保持灰；②点击到 Host 登记 job 之间有一个毫秒级窗口，此间切走重刷可能拿到可点按钮——再点也只会 join 同一个 running job（`service.start` 单飞），不会重复扣费；③取消耗时页面保持 disabled，随后轮询 refresh 会把按钮恢复（job cancelled + 不可用 sidecar → status 返回 cancelled → notice + refresh）；④**拿掉 60 秒自愈**：如果 pane 完全没收到点击消息 / 轮询断了而 job 又在跑，按钮会一直是灰的，直到切换页面重读 Host（Host 按 job 真状态渲染）；这是按「始终不可按」要求做的取舍；⑤`job.done` 在 still-incomplete 时被 `fail()` 归 0（进度字段）；账单仍以 sidecar.cost 和 job.cny 为准；⑥`chapter-status`（前缀状态）的 `ocr.state` 仍是「sidecar 在否」的旧口径（未动，`task.js` 的 gate 靠它）；⑦`estimateCny` 仍不包含图片重试那一页（T-124 已记）；⑧T-124 风险④（status 盖报错）由本条修掉。
 - 回退：单 commit `git revert`（同时还原 `client.js` 与测试；无数据迁移）。
 - **CHANGELOG 草稿**：扫描章的「重新识别第 N 页」在 OCR 进行中会始终保持灰、不能再点（切到别的页再回来也一样）；重新识别失败或那一页仍不完整时，会直接告诉你原因，不再毫无反应。
+
+## T-20261214-126 · 扫描章「生成本节」提速 ~3×：本节原文预算 16k→120k，截断时提示词如实说缺页
+
+- 用户可感知：c18 第一节的生成笔记从 91 秒降到约 30 秒（实测，同模型同提示词），而且不会再把「原文只给了前 9 页」的尾巴交给模型去猜：c19 §1 之前被 16k 截断后**悄悄漏写**了第 11–15 页的 4 个地址（thm-ex-11、thm-thm-4、thm-cor-1、thm-cor-2），现在 23 页全文一次给足，28 个地址全在。真库 66 节全部能在一次注入里给全（旧预算下 9 节被截）。
+- 入口：
+  - `src/host/note-task.js`：`NOTE_SECTION_TEXT_CHARS` **16,000 → 120,000**（与章节文本注入上限同级）；JSDoc 里「section 3–6 页」的旧假设改成真数据（c18 §1 23 页 39,947 字、c19 s-6 85,263 字）。
+  - `src/host/note-task.js` `noteTaskPrompt()`：新增可选 `sectionMissing?: { from, to } | null`。给了且 `sectionText:true`（被预算截断）时，不再说「本节原文已给出，逐字引用即可；不要再用 pdf_text」，改为「章节地图和本节原文的前段在系统说明里，但第 a–b 页还没有给出。先用 pdf_text 一次性把这些页读完（每次最多 8 页），再开始写卡片，不要凭猜测补写没给出的页」。`sectionMissing` 缺省/为空时提示词逐字节不变。
+  - `src/host/note-task.js` `runTask()`：`sectionMissing: scanSection !== null && scanSection.omittedFrom > 0 ? { from: omittedFrom, to: omittedTo } : null`。
+  - 测试：`test/note-task.test.mjs`（+3 条，283→286）。
+- 原因（用户 2026-12-14 20:5x：「看到第18章第一节的生成笔记时间，我觉得时间有些太长了，你看看有没有优化空间，不降低质量」）：
+  - 真实任务 `note-382b2fca…`（卓里奇数分二 c18 §1「与傅里叶级数有关的一些主要的一般概念」p1–23，deepseek-official / deepseek-flash，reasoning_effort high）：`startedAt→endedAt` **91.05 s**，28 张卡全中（coverage 28/28），usage input 37,507 / output 27,596 / cacheRead 52,096 / total 117,199。
+  - DSH 会话 `session-4ecf2b34…` 的逐事件时间线：会话建立→请求 66 ms、`pdf_text` 结果 23/33 ms（**Host 开销总计 <0.15 s**）；**step1 1.58 s**（998 字推理：发现「原文只给到第 9 页」与提示词「本节原文已给出…不要再用 pdf_text」矛盾，调用 `pdf_text 10-16`）→ **step2 40.5 s**（30,303 字推理，规划完 28 张卡后发现例 15 的结论在 p17 之后，又调 `pdf_text 17-20`）→ **step3 48.7 s**（30,903 字推理**从头再规划一遍** + 9,387 字最终 JSONL）。真正的时间都在模型思考里；多出的 2 轮是 16k 预算截断 + 自相矛盾的提示词造成的。
+  - 16k 预算下 c18 §1 只装得下第 1–9 页（15,111 字），全节 39,947 字；而块尾自己写着「本节后几页未给出：第 10–23 页…再用 pdf_text 读」，提示词却写「不要再用 pdf_text」。对照：c19 §1 一次成功（15 页 15,115 字，单 step 28.5 s）但它也被 16k 截在第 10 页，输出 20 张卡 vs 应写 24 个地址，缺的正是 p11–15 的 4 个。
+  - 真库扫描（`section-survey.mjs`，66 节）：16k 截断 9 节；32k 仍截 4 节；48k 覆盖 65/66；**120k 覆盖 66/66**（最长 c19 s-6 70 页 85,263 字）。
+- 实测 A/B（仓库外探针 `.dsh-scratch/note-perf/ab-full-section.mjs`）：把真实会话的 system 段 + 用户提示词原样重建，只把「本节原文」块换成 `sectionPageText(ocr.md, 1, 23, 120000)` 的全文（39,947 字；system 36,601→41,480 字），用同一 `deepseek-flash`、`reasoning_effort: high`、`max_tokens: 256000` 直接调官方 Chat Completions 一次：**HTTP 200、finish_reason stop、created→保存 ≈29.7 s**；prompt_tokens **24,878**（cache hit 8,704）、completion_tokens **10,015**（reasoning 6,220）、total **34,893**（旧 3 轮 117,199，约 1/3.4）；返回 7,799 字 → `parseNoteJsonl` 0 错、`validateNoteCards` ok、**29 张卡**：旧 28 个地址全在且顺序一致 + 多一张 `s-1` 节概述卡（旧结果没写它）。按官方空闲时段 flash 价估算：旧 ≈¥0.149 → 新 ≈¥0.056（约 62% 少；probe 只带 system+user，不含 tools 定义；正式流程的工具表会让 prompt 略大）。
+- 契约：不改路由 / locale / 存储 / sidecar / 前端；`noteTaskPrompt` 只多一个可选入参，不传时提示词逐字节不变；`NOTE_SECTION_TEXT_CHARS` 是 Host 内部常量（唯一引用处 `note-task.js`）。`client.js` 不变（仍在 T-125 的 2,533,386 B）；`arch-snapshot` 零 diff（`126/2/1503/1503/53/106`）。
+- 验证（仓库根目录，exit 0）：`node --check src/host/note-task.js`、`test/note-task.test.mjs`、`index.js`、`client.js`；`node test/note-task.test.mjs` → **286/286**（283→286：截断切片如实说缺页并先 pdf_text；默认预算容纳 23 页 ~39k 全文；显式 5k 预算仍报告漏页并可生成漏页说明）；全套 **152/152 FILES, FAILED 0**（43 s）；T1/T2 exit 0；`arch-snapshot` ok；`check-routes` ok（32 files / 36 context names）；未动 `client.js`。
+- 风险 / 未覆盖：①**未在真实 GUI 重生成验证**（Host 改动需重启插件实例；重生成会重写该节卡片，未在真实书库执行）；上面 A/B 是真实接口 + 真实数据、单样本（n=1），与旧结果相比：措辞/短名因采样而不同、例子的一句话更短（如 thm-ex-9：旧 100+ 字 → 新 ~70 字）、多一张 s-1 概述卡；**28 个原地址全中且全部过校验**，没有漏地址；是否接受这些措辞差异需要用户手测看一眼。②更大 prompt 的输入成本：最长节 85k 字（约 5 万 token）仍在 1M 上下文与 256k 输出预算内；但若模型拿到更多原文后推理反而变长，提速会小于预期（本次实测没有）。③>120k 字的节仍会截断，走新提示词让模型一次性读完缺页（依赖模型照做）。④只改了按节（scope=section）的扫描章；整章/答案/收入等路径未动。⑤probe 的 `created` 只有秒级精度，29.7 s 是 created→scratch 文件 mtime 的近似（原 `elapsed` 只量了响应头，353 ms 是头到达时间，不是总时长）。
+- 回退：单 commit `git revert`；或只把 `NOTE_SECTION_TEXT_CHARS` 改回 16_000（提示词改进与测试可保留）。
+- **CHANGELOG 草稿**：扫描版章节点「生成本节」时，程序会把这一节的 OCR 原文整段交给模型（不再只给前 9 页、再让模型翻两三遍 PDF），笔记生成从约 91 秒缩到约 30 秒，也不再因为原文被截断而漏掉后面的定理和例子。

@@ -24,6 +24,7 @@ import { writeNoteLog } from '../src/host/note-log.js'
 import {
   answerTaskPrompt, cancelNoteTask, locateTaskPrompt, noteTaskFromLog, noteTaskPrompt, noteUsageFacts, noteUsagePrompt,
   noteUsageSummary, parseLocateAnswer, resetNoteTasks, resetUsageSummaryBreaker, scanSectionBlock, sectionPageText,
+  NOTE_SECTION_TEXT_CHARS,
   startNoteTask, summaryTextOf,
 } from '../src/host/note-task.js'
 import { formatOcrMarkdown, ocrPaths, writeOcr } from '../src/host/ocr.js'
@@ -1813,8 +1814,31 @@ ok('a rerun fills missing classes without duplicating the first block',
   ok('with injected pages the scan-section prompt drops the pdf_text request',
     injected.prompt.includes('本节原文已给出') && injected.prompt.includes('不要再用 pdf_text')
     && !injected.prompt.includes('需要正文时用 pdf_text'), injected.prompt.slice(-500))
+  // 2026-12-14: a slice cut at the budget is not "the whole section is given".
+  // The prompt used to claim that anyway (while the block itself named the
+  // missing pages); the model burned a turn on the contradiction.
+  const partial = noteTaskPrompt({
+    source: sectionSource, bookTitle: '一本书', chapterTitle: '第 1 章', scan: true, section: window,
+    sectionText: true, sectionMissing: { from: 2, to: 3 },
+  })
+  ok('a cut section slice names the missing pages and asks for pdf_text first',
+    !partial.prompt.includes('本节原文已给出')
+      && !partial.prompt.includes('不要再用 pdf_text')
+      && partial.prompt.includes('第 2–3 页还没有给出')
+      && partial.prompt.includes('先用 pdf_text')
+      && partial.prompt.includes('一次性'), partial.prompt.slice(-600))
+  // The default budget now fits a real 23-page section (~40k chars); the old
+  // 16,000 kept nine pages and sent the model through two extra reasoning turns.
+  const longSectionText = Array.from({ length: 23 }, (item, index) => `## 第 ${index + 1} 页\n\n${'长'.repeat(1700)}`).join('\n\n')
+  const wholeLong = sectionPageText(longSectionText, 1, 23)
+  ok('the default section budget fits a 23-page section whole',
+    wholeLong !== null && wholeLong.keptTo === 23 && wholeLong.omittedFrom === 0
+      && NOTE_SECTION_TEXT_CHARS >= 40_000, wholeLong && { keptTo: wholeLong.keptTo, omittedFrom: wholeLong.omittedFrom })
+  const stillCut = sectionPageText(longSectionText, 1, 23, 5000)
+  ok('an over-budget slice still reports the pages it left out',
+    stillCut !== null && stillCut.omittedFrom > 0 && scanSectionBlock(stillCut).includes('本节后几页未给出'), stillCut)
 
-  // The 16k cap cuts on a page boundary and says which pages are missing.
+  // The budget cap cuts on a page boundary and says which pages are missing.
   const longPage = '长'.repeat(900)
   const longText = [
     '## 第 1 页', '', longPage, '',
