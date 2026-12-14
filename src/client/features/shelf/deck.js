@@ -31,6 +31,14 @@ import { SplitStart } from '../split/start.js'
       { id: 'manual', no: '05', label: 'deckManual' },
     ]
 
+    /** Four things the workbench does for a reader; the copy lives in locale. */
+    const CAPS = [
+      { title: 'deckCapAskTitle', text: 'deckCapAskText' },
+      { title: 'deckCapNotesTitle', text: 'deckCapNotesText' },
+      { title: 'deckCapOcrTitle', text: 'deckCapOcrText' },
+      { title: 'deckCapMatsTitle', text: 'deckCapMatsText' },
+    ]
+
     /**
      * Present a byte count for the sample book line.
      * @param {number} bytes - the size.
@@ -52,6 +60,34 @@ import { SplitStart } from '../split/start.js'
         d: 'M1 1l4.5 4.5L10 1', fill: 'none', stroke: 'currentColor',
         'stroke-width': '1.2', 'stroke-linecap': 'round',
       }))
+    }
+
+    /**
+     * The reading blueprint behind the whale: a 60px grid, a scale along the
+     * bottom edge, two range rings and a crosshair. Purely decorative; the
+     * lines take the page palette through currentColor.
+     * @returns {import('react').ReactElement} the blueprint layer.
+     */
+    function DeckBlueprint() {
+      const columns = []
+      for (let x = 60; x < 960; x += 60) columns.push(h('line', { key: 'v' + x, x1: x, y1: 0, x2: x, y2: 480 }))
+      const rows = []
+      for (let y = 60; y < 480; y += 60) rows.push(h('line', { key: 'h' + y, x1: 0, y1: y, x2: 960, y2: y }))
+      const ticks = []
+      for (let x = 0; x <= 960; x += 20) ticks.push(h('line', { key: 't' + x, x1: x, y1: 480, x2: x, y2: 480 - (x % 60 === 0 ? 12 : 6) }))
+      return h('svg', {
+        className: 'md-deck-blueprint',
+        viewBox: '0 0 960 480',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      },
+        h('g', { fill: 'none', stroke: 'currentColor', 'stroke-width': '1' },
+          h('rect', { x: 0.5, y: 0.5, width: 959, height: 479 }),
+          columns, rows,
+          h('circle', { cx: 480, cy: 240, r: 168 }),
+          h('circle', { cx: 480, cy: 240, r: 216, 'stroke-dasharray': '2 8' }),
+          h('path', { d: 'M480 24V456M216 240H744', opacity: '0.6' })),
+        h('g', { stroke: 'currentColor', 'stroke-width': '1' }, ticks))
     }
 
     /**
@@ -236,9 +272,19 @@ import { SplitStart } from '../split/start.js'
           typeof props.onReload === 'function'
             ? h('button', { type: 'button', className: 'md-deck-topbtn', onClick: props.onReload }, format('refresh'))
             : null,
-          h('span', { className: 'md-deck-meta' }, 'LIBRARIES · 01 / 02')),
-        h('h1', { className: 'md-deck-title md-rise', style: { '--i': 1 } }, format('title')),
-        h('p', { className: 'md-deck-lead md-rise', style: { '--i': 2 } }, format('deckTagline')),
+          h('span', { className: 'md-deck-meta' },
+            h('span', { className: 'md-deck-meta-name' }, format('librariesTitle')),
+            h('span', { className: 'md-deck-meta-no' }, '01 / 02'))),
+        h('header', { className: 'md-deck-head md-rise', style: { '--i': 1 } },
+          h('p', { className: 'md-deck-kicker' }, format('deckKicker')),
+          h('h1', { className: 'md-deck-title' }, format('title')),
+          h('p', { className: 'md-deck-lead' }, format('deckTagline'))),
+        h('ul', { className: 'md-deck-caps md-rise', style: { '--i': 2 } },
+          CAPS.map((item, index) => h('li', { key: item.title, className: 'md-deck-cap' },
+            h('span', { className: 'md-deck-cap-no', 'aria-hidden': 'true' }, String(index + 1).padStart(2, '0')),
+            h('span', { className: 'md-deck-cap-copy' },
+              h('span', { className: 'md-deck-cap-title' }, format(item.title)),
+              h('span', { className: 'md-deck-cap-text' }, format(item.text)))))),
         empty
           ? emptyCard
           : h(React.Fragment, null,
@@ -277,6 +323,7 @@ import { SplitStart } from '../split/start.js'
               'data-tab': item.id,
             }, h('em', null, item.no), format(item.label)))),
           h('span', { className: 'md-deck-barright' },
+            h('span', { className: 'md-deck-keys' }, format('deckKeysHint')),
             h('span', { className: 'md-deck-count' }, '01 / 02'),
             h('span', { className: 'md-deck-cue' }, format('deckFunctions'), h(Chevron, null)))))
 
@@ -380,8 +427,13 @@ import { SplitStart } from '../split/start.js'
         'aria-label': format('deckFunctions'),
       },
         h('div', { className: 'md-deck-top md-rise', style: { '--i': 0 } },
-          h('span', { className: 'md-deck-meta' }, 'FUNCTIONS · 02 / 02')),
-        h('h1', { className: 'md-deck-title md-deck-title-small md-rise', style: { '--i': 1 } }, format('deckFunctions')),
+          h('span', { className: 'md-deck-meta' },
+            h('span', { className: 'md-deck-meta-name' }, format('deckFunctions')),
+            h('span', { className: 'md-deck-meta-no' }, '02 / 02'))),
+        h('header', { className: 'md-deck-head md-rise', style: { '--i': 1 } },
+          h('p', { className: 'md-deck-kicker' }, format('homeToolsHint')),
+          h('h1', { className: 'md-deck-title md-deck-title-small' }, format('deckFunctions')),
+          h('p', { className: 'md-deck-lead' }, format('heroLead'))),
         h('div', { className: 'md-deck-cols md-rise', style: { '--i': 2 } },
           h('div', { className: 'md-fan' },
             TABS.map(item => h('button', {
@@ -406,6 +458,7 @@ import { SplitStart } from '../split/start.js'
           h('span', { className: 'md-deck-jumps' },
             h('span', { className: 'md-deck-jump' }, h(Chevron, { up: true }), format('deckBack'))),
           h('span', { className: 'md-deck-barright' },
+            h('span', { className: 'md-deck-keys' }, format('deckKeysHint')),
             h('span', { className: 'md-deck-count' }, '02 / 02'))))
 
       return h('div', {
@@ -414,6 +467,7 @@ import { SplitStart } from '../split/start.js'
         'data-page': String(page),
         'data-empty': empty ? 'true' : 'false',
       },
+        h(DeckBlueprint),
         h(PixelWhale),
         h('div', { className: 'md-deck-track' }, pageOne, pageTwo))
     }

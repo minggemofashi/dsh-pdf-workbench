@@ -2361,8 +2361,10 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 
 /* ==========================================================================
    Library deck: two slides instead of one long page.
-   01 书库（已有书库 / 添加书库，两卡叠放）  02 功能（五片斜块 + 右侧说明）
-   底部一条可点的翻页条；鲸鱼在整页最底层慢慢漂。
+   01 书库（书库列表 / 添加书库，两卡叠放）  02 功能（五片斜块 + 右侧说明）
+   底部一条可点的翻页条；像素鲸与细线蓝图在底层。
+   版面语言：宋体大标题 + 等宽索引 + 一种 accent 蓝；只用 --pdf-* token。
+   字号四档：display / section 34 / body 14 / meta 12。
    ========================================================================== */
 .md-body:has(.md-deck) { padding: 0; overflow: hidden; }
 
@@ -2376,7 +2378,20 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   color: var(--pdf-text, var(--dsw-alias-label-primary));
 }
 
-/* 鲸鱼：整页最底层，浅色偏灰、深色偏白 */
+/* 底层蓝图：等距网格 + 刻度尺 + 准星圆。只是一个 aria-hidden 的 SVG。 */
+.md-deck-blueprint {
+  position: absolute;
+  z-index: 0;
+  top: 24%;
+  left: 50%;
+  width: min(900px, 88%);
+  height: auto;
+  transform: translateX(-50%);
+  color: var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  opacity: .45;
+  pointer-events: none;
+}
+/* 鲸鱼用 accent 蓝，不再漂移；蓝图在上面一层只做细线。 */
 .md-deck .md-hero-whale {
   position: absolute;
   z-index: 0;
@@ -2386,16 +2401,9 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   height: auto;
   margin: 0;
   transform: translateX(-50%);
-  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
-  opacity: .07;
+  color: var(--pdf-accent, var(--dsw-static-blue-600));
+  opacity: .16;
   pointer-events: none;
-  animation: md-deck-whale 26s ease-in-out infinite alternate;
-}
-@keyframes md-deck-whale {
-  0% { transform: translate3d(-50%, 0, 0) rotate(0deg); }
-  35% { transform: translate3d(calc(-50% - 18px), 10px, 0) rotate(-.6deg); }
-  70% { transform: translate3d(calc(-50% - 6px), 18px, 0) rotate(.4deg); }
-  100% { transform: translate3d(calc(-50% - 28px), 4px, 0) rotate(-.3deg); }
 }
 
 .md-deck-track {
@@ -2405,7 +2413,7 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   min-height: 0;
   display: flex;
   flex-direction: column;
-  transition: transform .34s cubic-bezier(.22, .61, .36, 1);
+  transition: transform .2s cubic-bezier(.22, .61, .36, 1);
 }
 .md-deck[data-page="2"] .md-deck-track { transform: translateY(-100%); }
 
@@ -2417,38 +2425,45 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding: 10px 0 14px;
+  padding: 8px 0 12px;
 }
-.md-deck-page-one { padding-top: 30px; justify-content: center; }
+.md-deck-page-one { padding-top: 28px; justify-content: center; }
 
-/* 入场：只在这一页“活着”时跑一次 */
+/* 入场：只在这一页“活着”时跑一次，160ms。 */
 @keyframes md-deck-rise {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
 }
 .md-deck-page[data-active="true"] .md-rise {
-  animation: md-deck-rise .5s cubic-bezier(.22, .61, .36, 1) both;
-  animation-delay: calc(var(--i, 0) * 70ms);
+  animation: md-deck-rise .16s ease-out both;
 }
 
 .md-deck-top {
   position: absolute;
   top: 0;
   right: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 .md-deck-meta {
-  margin: 0;
-  margin-left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 0 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: .14em;
+  font-size: 12px;
+  letter-spacing: 0;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
+.md-deck-meta-no {
+  padding-left: 8px;
+  border-left: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+  font-variant-numeric: tabular-nums;
+}
 .md-deck-topbtn {
-  padding: 3px 8px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -2462,9 +2477,33 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
   color: var(--pdf-text, var(--dsw-alias-label-primary));
 }
+.md-deck-topbtn:focus-visible {
+  outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  outline-offset: 2px;
+}
 
+/* ---------- 第 1 页 / 第 2 页共用的大标题 ---------- */
+.md-deck-head { margin: 36px 0 0; max-width: 680px; }
+.md-deck-page-two .md-deck-head { margin-top: 20px; max-width: 760px; }
+.md-deck-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--pdf-accent, var(--dsw-static-blue-600));
+}
+.md-deck-kicker::before {
+  content: '';
+  flex: none;
+  width: 24px;
+  height: 2px;
+  background: var(--pdf-accent, var(--dsw-static-blue-600));
+}
 .md-deck-title {
-  margin: 34px 0 0;
+  margin: 8px 0 0;
   font-size: clamp(46px, 6.2cqw, 76px);
   line-height: 1.04;
   /* 与书目页、书架卡片同一套标题字：衬线 + 500 */
@@ -2472,16 +2511,58 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   font-weight: 500;
   letter-spacing: 0;
 }
-.md-deck-title-small { font-size: clamp(32px, 3.9cqw, 46px); margin-top: 26px; }
+.md-deck-title-small { font-size: clamp(32px, 3.9cqw, 46px); margin-top: 4px; }
 .md-deck-lead {
-  margin: 14px 0 0;
-  max-width: 26em;
-  font-size: 15px;
-  line-height: 1.75;
+  margin: 12px 0 0;
+  max-width: 32em;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+}
+.md-deck-page-two .md-deck-lead { max-width: 52em; margin-top: 8px; }
+
+/* ---------- 第 1 页：能力带（answers / notes / OCR / ways to read） ---------- */
+.md-deck-caps {
+  box-sizing: border-box;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+  width: min(512px, calc(100% - 404px));
+  margin: 20px 0 0 -16px;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+  border-radius: 10px;
+  background: var(--pdf-bg, var(--dsw-alias-bg-base));
+}
+.md-deck-cap {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: baseline;
+  padding-top: 8px;
+  border-top: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
+}
+.md-deck-cap-no {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--pdf-accent, var(--dsw-static-blue-600));
+}
+.md-deck-cap-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.md-deck-cap-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--pdf-text, var(--dsw-alias-label-primary));
+}
+.md-deck-cap-text {
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 
-/* ---------- 第一页：两卡叠放 ---------- */
+/* ---------- 第 1 页：两卡叠放 ---------- */
 .md-deck-stack {
   position: absolute;
   top: calc(50% - 258px);
@@ -2495,24 +2576,24 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   position: absolute;
   left: 50%;
   top: 50%;
+  box-sizing: border-box;
   width: 268px;
   height: 356px;
   margin: -178px 0 0 -134px;
   display: flex;
   flex-direction: column;
-  padding: 18px;
+  padding: 20px;
   background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
   border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
-  border-radius: 3px;
+  border-radius: 10px;
   cursor: pointer;
   transform-style: preserve-3d;
-  transition: transform .52s cubic-bezier(.22, .61, .36, 1), box-shadow .4s ease, background-color .3s ease;
-  box-shadow: 0 1px 1px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, transparent);
+  transition: transform .18s cubic-bezier(.22, .61, .36, 1), box-shadow .18s ease, background-color .18s ease;
+  box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft));
 }
 .md-deck-card[data-on="false"] {
-  transform: translate3d(30px, 24px, 0) rotate(-2deg) scale(.96);
+  transform: translate3d(28px, 24px, 0) rotate(-2deg) scale(.96);
   z-index: 1;
-  border-style: solid;
   border-color: var(--pdf-border, var(--dsw-alias-border-l2));
 }
 /* 叠在后面那张只露一条边，里面的字不探出来 */
@@ -2520,17 +2601,15 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-deck-card[data-on="true"] {
   transform: translateZ(0) rotate(0deg) scale(1);
   z-index: 3;
-  box-shadow:
-    0 2px 2px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, transparent),
-    0 30px 56px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 16%, transparent);
+  border-top: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
 }
 .md-deck-cardhead {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
-  letter-spacing: .14em;
+  font-size: 12px;
+  letter-spacing: .04em;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 .md-deck-cardhead em { font-style: normal; color: var(--pdf-text, var(--dsw-alias-label-primary)); }
@@ -2538,7 +2617,7 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-deck-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   border-top: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
 }
 .md-deck-row:last-child { border-bottom: 1px solid var(--pdf-border, var(--dsw-alias-border-l2)); }
@@ -2548,14 +2627,19 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   display: flex;
   align-items: baseline;
   gap: 8px;
-  padding: 11px 0;
+  padding: 12px 0;
   border: 0;
   background: none;
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
   cursor: pointer;
+}
+.md-deck-rowpick:focus-visible {
+  outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 .md-deck-row.is-current .md-deck-rowpick {
   color: var(--pdf-text, var(--dsw-alias-label-primary));
@@ -2571,17 +2655,17 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-deck-current {
   flex: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 400;
-  letter-spacing: .04em;
+  letter-spacing: 0;
   color: var(--pdf-accent, var(--dsw-static-blue-600));
 }
-.md-deck-rowacts { display: flex; gap: 2px; opacity: 0; transition: opacity .16s ease; }
+.md-deck-rowacts { display: flex; gap: 4px; opacity: 0; transition: opacity .16s ease; }
 .md-deck-row:hover .md-deck-rowacts,
 .md-deck-row:focus-within .md-deck-rowacts { opacity: 1; }
 .md-deck-icon {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -2598,7 +2682,7 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding-top: 12px;
 }
 .md-deck-path {
@@ -2607,26 +2691,28 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 
 .md-deck-add {
   align-items: flex-start;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   background: transparent;
   border-style: dashed;
+  box-shadow: none;
 }
 .md-deck-add[data-on="true"] {
   background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
   border-style: solid;
 }
-.md-deck-plus { font-size: 30px; font-weight: 300; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-deck-plus { font-size: 34px; font-weight: 300; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 .md-deck-add[data-on="true"] .md-deck-plus { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
 .md-deck-addtitle {
   margin: 0;
-  font-size: 20px;
+  font-size: 34px;
+  line-height: 1.2;
   font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
   font-weight: 500;
   letter-spacing: 0;
@@ -2634,25 +2720,56 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-deck-addhint {
   margin: 0;
   font-size: 12px;
-  line-height: 1.75;
+  line-height: 1.7;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 
-.md-deck-form { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 14px; }
+.md-deck-form { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 12px; }
 .md-deck-formrow { display: flex; gap: 8px; }
 .md-deck-formrow .md-input { flex: 1; min-width: 0; }
+.md-deck-form .md-kit-input { display: flex; align-items: center; min-width: 0; }
+.md-deck-form .md-kit-input > input { flex: 1 1 0; width: 100%; min-width: 0; box-sizing: border-box; }
+.md-deck .md-input { font-size: 14px; border-radius: 6px; }
 .md-deck-submit { justify-content: center; }
+
+/* 按钮只在这一屏收紧：14 / 6px 圆角，主按钮用 accent。 */
+.md-deck .md-btn { border-radius: 6px; font-size: 14px; }
+.md-deck .md-btn-small { font-size: 12px; padding: 4px 12px; }
+.md-deck .md-btn-primary {
+  background: var(--pdf-accent, var(--dsw-static-blue-600));
+  border-color: var(--pdf-accent, var(--dsw-static-blue-600));
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.md-deck .md-btn-primary:hover:not(:disabled) {
+  background: var(--pdf-accent, var(--dsw-static-blue-600));
+  border-color: var(--pdf-accent, var(--dsw-static-blue-600));
+}
+.md-deck .md-btn:focus-visible {
+  outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  outline-offset: 2px;
+}
 
 .md-deck-empty { flex: 1; display: flex; align-items: center; }
 .md-deck-emptycard {
+  box-sizing: border-box;
   width: 100%;
-  max-width: 420px;
-  padding: 26px;
-  border: 1px dashed var(--pdf-border-strong, var(--dsw-alias-border-l3));
-  border-radius: 6px;
+  max-width: 460px;
+  padding: 24px;
+  border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  border-top: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  border-radius: 10px;
+  background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
+  box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft));
 }
-.md-deck-emptylabel { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
-.md-deck-emptyhint { margin: 8px 0 0; font-size: 12px; line-height: 1.75; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
+.md-deck-emptylabel {
+  margin: 0;
+  font-size: 34px;
+  line-height: 1.2;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.md-deck-emptyhint { margin: 8px 0 0; font-size: 12px; line-height: 1.7; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); }
 
 .md-deck-ctl {
   position: absolute;
@@ -2665,8 +2782,8 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   gap: 12px;
 }
 .md-deck-arrow {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -2680,8 +2797,12 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   transition: border-color .16s ease, color .16s ease;
 }
 .md-deck-arrow:hover { border-color: var(--pdf-accent, var(--dsw-static-blue-600)); color: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-deck-dots { display: flex; gap: 6px; }
-.md-deck-dots i { width: 16px; height: 1px; background: var(--pdf-border-strong, var(--dsw-alias-border-l3)); transition: background-color .2s ease; }
+.md-deck-arrow:focus-visible {
+  outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  outline-offset: 2px;
+}
+.md-deck-dots { display: flex; gap: 4px; }
+.md-deck-dots i { width: 20px; height: 2px; background: var(--pdf-border-strong, var(--dsw-alias-border-l3)); transition: background-color .16s ease; }
 .md-deck-dots i.on { background: var(--pdf-accent, var(--dsw-static-blue-600)); }
 
 /* ---------- 底部翻页条 ---------- */
@@ -2690,10 +2811,10 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
   width: 100%;
   margin-top: auto;
-  padding: 15px 2px 0;
+  padding: 16px 0 0;
   border: 0;
   border-top: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
   background: transparent;
@@ -2708,35 +2829,46 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   border-top-color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
   background: color-mix(in srgb, var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)) 70%, transparent);
 }
-.md-deck-jumps { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+.md-deck-bar:focus-visible {
+  outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  outline-offset: 4px;
+}
+.md-deck-jumps { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
 .md-deck-jump {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--pdf-text, var(--dsw-alias-label-primary));
   transition: color .14s ease;
 }
 .md-deck-jump em {
   font-style: normal;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: .06em;
+  font-size: 12px;
+  letter-spacing: 0;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 .md-deck-bar:hover .md-deck-jump:hover,
 .md-deck-bar:hover .md-deck-jump:hover em { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
-.md-deck-barright { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.md-deck-barright { display: inline-flex; align-items: center; gap: 12px; flex: none; }
+.md-deck-keys {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  white-space: nowrap;
+}
 .md-deck-count {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  letter-spacing: .1em;
+  font-size: 12px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 .md-deck-cue {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 12px;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
   opacity: 0;
@@ -2750,14 +2882,14 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   color: var(--pdf-accent, var(--dsw-static-blue-600));
 }
 
-/* ---------- 第二页：五片斜块 + 右侧说明 ---------- */
+/* ---------- 第 2 页：五片斜块 + 右侧说明 ---------- */
 .md-deck-cols {
   display: flex;
-  gap: 44px;
+  gap: 40px;
   flex: 1;
   min-height: 0;
   margin-top: 24px;
-  padding-bottom: 18px;
+  padding-bottom: 16px;
 }
 .md-fan {
   position: relative;
@@ -2765,7 +2897,6 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   min-width: 0;
   display: flex;
   height: 440px;
-  --shear: 59px;
 }
 .md-blade {
   position: relative;
@@ -2773,21 +2904,34 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   min-width: 0;
   padding: 0;
   border: 0;
-  border-right: 6px solid var(--pdf-bg, var(--dsw-alias-bg-base));
+  border-right: 8px solid var(--pdf-bg, var(--dsw-alias-bg-base));
   background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, var(--pdf-bg, var(--dsw-alias-bg-base)));
   cursor: pointer;
   overflow: hidden;
   transform: skewX(-15deg);
-  transition: background-color .24s ease, box-shadow .24s ease;
+  transition: background-color .16s ease, box-shadow .16s ease;
 }
 .md-blade:last-child { border-right: 0; }
 .md-blade:hover {
-  background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 8%,
-    color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, var(--pdf-bg, var(--dsw-alias-bg-base))));
+  background: color-mix(in srgb, var(--pdf-accent, var(--dsw-static-blue-600)) 10%, var(--pdf-bg, var(--dsw-alias-bg-base)));
 }
 .md-blade[data-on="true"] {
   background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
-  box-shadow: 0 18px 44px color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 14%, transparent);
+  box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft));
+}
+.md-blade[data-on="true"]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--pdf-accent, var(--dsw-static-blue-600));
+  pointer-events: none;
+}
+.md-blade:focus-visible {
+  outline: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
+  outline-offset: -4px;
 }
 .md-blade-no,
 .md-blade-name {
@@ -2796,20 +2940,22 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   white-space: nowrap;
 }
 .md-blade-no {
-  top: 18px;
-  left: 18px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: .14em;
-  color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
+  top: auto;
+  bottom: 24px;
+  left: 40px;
+  font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
+  font-size: 46px;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--pdf-border-strong, var(--dsw-alias-border-l3));
 }
 .md-blade[data-on="true"] .md-blade-no { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
 .md-blade-name {
-  top: 40px;
-  left: 18px;
-  font-size: 13px;
+  top: 44px;
+  left: 20px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: .04em;
+  letter-spacing: .02em;
   color: var(--pdf-text, var(--dsw-alias-label-primary));
 }
 .md-blade:hover .md-blade-name { color: var(--pdf-accent, var(--dsw-static-blue-600)); }
@@ -2824,31 +2970,32 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   min-height: 0;
   overflow-y: auto;
   box-sizing: border-box;
-  padding: 20px 20px 24px;
-  /* 与左边斜块同一个灰（.md-blade 的 5%），贴在一起时是一块面 */
-  background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 5%, var(--pdf-bg, var(--dsw-alias-bg-base)));
-  border: 0;
+  padding: 24px;
+  background: var(--pdf-surface, var(--dsw-alias-bg-layer-2));
+  border: 1px solid var(--pdf-border-strong, var(--dsw-alias-border-l3));
+  border-top: 2px solid var(--pdf-accent, var(--dsw-static-blue-600));
   border-radius: 10px;
+  box-shadow: var(--pdf-shadow, var(--dsw-elevation-soft));
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
-  animation: md-deck-swap .3s cubic-bezier(.22, .61, .36, 1) both;
+  animation: md-deck-swap .16s ease-out both;
 }
 .md-panel:hover { scrollbar-color: var(--pdf-border-strong, var(--dsw-alias-border-l3)) transparent; }
 @keyframes md-deck-swap {
-  from { opacity: 0; transform: translateY(7px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 .md-panel-idx {
   margin: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
-  letter-spacing: .14em;
+  font-size: 12px;
+  letter-spacing: 0;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 .md-panel-title {
-  margin: 12px 0 0;
+  margin: 8px 0 0;
   font-size: 34px;
-  line-height: 1.15;
+  line-height: 1.2;
   font-family: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", ui-serif, serif;
   font-weight: 500;
   letter-spacing: 0;
@@ -2856,20 +3003,20 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
 .md-panel-body {
   margin: 12px 0 0;
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.7;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 .md-panel-strong { margin: 12px 0 0; font-size: 14px; font-weight: 600; }
 .md-panel-label {
-  margin: 22px 0 0;
-  font-size: 11px;
+  margin: 20px 0 0;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: .04em;
   color: var(--pdf-text, var(--dsw-alias-label-primary));
 }
 .md-panel-tree {
   margin: 8px 0 0;
-  padding: 10px 12px;
+  padding: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.7;
@@ -2884,15 +3031,15 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   margin: 8px 0 0;
   padding: 0 0 0 16px;
   font-size: 14px;
-  line-height: 1.75;
+  line-height: 1.7;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
 .md-panel-path {
   display: block;
   margin: 8px 0 0;
-  padding: 7px 9px;
+  padding: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pdf-text, var(--dsw-alias-label-primary));
   background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1));
   border: 1px solid var(--pdf-border, var(--dsw-alias-border-l2));
@@ -2904,13 +3051,13 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 12px;
   font-size: 12px;
   line-height: 1.7;
   color: var(--pdf-text-sub, var(--dsw-alias-label-secondary));
 }
-.md-panel .md-library-tools { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.md-panel .md-library-tools { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px; }
 .md-panel-ghost {
   position: absolute;
   right: 0;
@@ -2919,8 +3066,8 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   line-height: 1;
   font-weight: 600;
   letter-spacing: -.06em;
-  color: var(--pdf-text, var(--dsw-alias-label-primary));
-  opacity: .035;
+  color: var(--pdf-accent, var(--dsw-static-blue-600));
+  opacity: .07;
   pointer-events: none;
 }
 
@@ -2930,18 +3077,36 @@ body[data-ds-dark-theme] .md-chat-model-menu { --pdf-accent: var(--dsw-static-bl
   .md-deck-stack { width: 300px; height: 386px; }
   .md-deck-card { width: 238px; height: 318px; margin: -159px 0 0 -119px; padding: 16px; }
   .md-deck-ctl { top: 414px; width: 300px; }
-  .md-panel { width: 320px; padding-left: 20px; }
+  .md-panel { width: 320px; }
   .md-deck-cols { gap: 28px; }
+}
+
+/* 720px 及以下的高度：收紧留白与标题，保证建库卡与底部条仍在一屏内。 */
+@media (max-height: 720px) {
+  .md-deck-page-one { padding-top: 16px; }
+  .md-deck-head { margin-top: 16px; }
+  .md-deck-title { font-size: clamp(38px, 5.2cqw, 56px); }
+  .md-deck-page-two .md-deck-head { margin-top: 12px; }
+  .md-deck-caps { margin-top: 12px; padding: 8px 12px 12px; }
+  .md-deck-emptycard { padding: 16px; }
+  .md-deck-emptylabel { font-size: 28px; }
+  .md-deck-addtitle { font-size: 28px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .md-deck-track { transition: none; }
   .md-deck-page[data-active="true"] .md-rise { animation: none; }
-  .md-deck .md-hero-whale { animation: none; }
   .md-panel { animation: none; }
   .md-deck-card { transition: none; }
+  .md-deck-arrow,
+  .md-deck-dots i,
+  .md-deck-jump,
+  .md-deck-cue,
+  .md-deck-topbtn,
+  .md-deck-dots i,
+  .md-blade,
+  .md-deck-bar { transition: none; }
 }
-
 `
 
 export {
