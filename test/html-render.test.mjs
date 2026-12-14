@@ -1634,7 +1634,10 @@ try {
     /\.pdfdesk-doc \.pdfdesk-act-group \{ position: absolute; top: 9px; right: 12px; display: inline-flex;/u.test(styleText)
     && /align-items: center; gap: 4px; \}/u.test(styleText)
     && /\.pdfdesk-doc \.pdfdesk-act-group > \.pdfdesk-act \{[^}]*position: static; width: 44px; height: 22px; padding: 0 4px;[^}]*border-radius: 6px; font-size: 12px/u.test(styleText)
-    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{ padding-right: 184px; \}/u.test(styleText))
+    // 2026-12-14: the reserve is the group's own width spelled out — 4 buttons
+    // of 44px, 3 gaps of 4px, the 12px right inset and an 8px breath — so the
+    // difficulty stars can never slide under 同逻辑 (a flat 184px was 16px short).
+    && /\.pdfdesk-doc \.pdfdesk-box:has\(> \.pdfdesk-act-group\) > \.pdfdesk-box-label \{\s*\n\s*padding-right: calc\(4 \* 44px \+ 3 \* 4px \+ 12px \+ 8px\); \}/u.test(styleText))
   const actRuleLines = styleText.split('\n').filter(line => line.includes('pdfdesk-act'))
   ok('the action rules add no hardcoded colour',
     actRuleLines.length >= 4 && actRuleLines.every(line => !/#[0-9a-f]{3,8}\b/iu.test(line)),

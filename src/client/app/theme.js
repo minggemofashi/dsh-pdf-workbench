@@ -929,6 +929,24 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-workspace-tab:hover .md-workspace-tab-close,
 .md-workspace-tab[data-on='true'] .md-workspace-tab-close,
 .md-workspace-tab-close:focus-visible { opacity: 1; }
+/* The 笔记 group at the end of a tab strip (2026-12-14): 生成笔记 / 查看笔记 /
+   复习, moved out of the reader's top bar where the three of them had squeezed
+   the 定理/定义 chip down to its caret. The entries are not tabs — they open no
+   document — but they borrow the tab block's own measurements (28px, 6px radius,
+   13px label, the same gray wash) so the row reads as one row of blocks. A 1px
+   hairline separates them from the documents; the group never grows, and it
+   scrolls with the strip. */
+.md-tab-notes { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; margin-left: 4px; }
+.md-tab-notes::before { content: ''; align-self: center; width: 1px; height: 16px; margin-right: 4px; background: color-mix(in srgb, var(--pdf-text-sub, var(--dsw-alias-label-secondary)) 20%, transparent); }
+.md-tab-notes .md-btn,
+.md-tab-notes .md-note-task-open,
+.md-tab-notes .md-note-view-open,
+.md-tab-notes .md-note-review-open { box-sizing: border-box; display: inline-flex; align-items: center; height: 28px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 4%, transparent); font: inherit; font-size: 13px; line-height: 1; color: var(--pdf-text-sub, var(--dsw-alias-label-secondary)); white-space: nowrap; cursor: pointer; }
+.md-tab-notes .md-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 7%, transparent); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-tab-notes .md-btn:disabled { opacity: .55; cursor: default; }
+.md-tab-notes .md-btn[aria-expanded='true'],
+.md-tab-notes .md-btn[data-note-task-tab='true'][aria-busy='true'] { background: color-mix(in srgb, var(--pdf-text, var(--dsw-alias-label-primary)) 12%, transparent); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
+.md-tab-notes .md-note-task-entry { position: relative; display: inline-flex; }
 .md-workspace-tab-close:hover,
 .md-workspace-tab-close:focus-visible { background: var(--pdf-bg-sub, var(--dsw-alias-bg-layer-1)); color: var(--pdf-text, var(--dsw-alias-label-primary)); }
 /* Reordering a tab (T-20261211-01): the block being dragged drops its contrast,
@@ -1049,6 +1067,14 @@ body[data-ds-dark-theme] .md-side[data-paper="invert"] .md-reader-page-wrap {
 .md-reader .md-reader-bar .md-note-review-open,
 .md-reader .md-reader-bar .md-reader-fit { white-space: nowrap; flex: 0 0 auto; }
 .md-reader .md-reader-bar .md-question-jump { flex: 0 1 auto; min-width: 0; max-width: min(420px, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The 定理/定义 chip in the reader bar (2026-12-14): a chapter document's one
+   jump menu. Its box model moved here from an inline style so the bar can give
+   it a floor: a crowded bar used to shrink it to a 30px blob with only the
+   caret left. It may still shrink — the title gives way first — but never
+   below a readable label. */
+.md-address-wrap { display: inline-flex; align-items: center; min-width: 0; flex: 0 1 auto; }
+.md-reader .md-reader-bar .md-address-wrap { min-width: 132px; }
+.md-address-chip { max-width: 220px; }
 /* The enhancement picker is a compact select in the tool row, not in the top
    bar: the bar has to stay on one line. */
 .md-reader-enh { display: inline-flex; align-items: center; gap: 4px; }

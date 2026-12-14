@@ -625,10 +625,13 @@ ok('the entry keeps no second task panel for the tab branch',
 const readerBar = readerText.indexOf("className: 'md-reader-bar'")
 const readerSubbar = readerText.indexOf("className: 'md-reader-subbar'")
 const readerBarText = readerBar < 0 || readerSubbar < 0 ? readerText : readerText.slice(readerBar, readerSubbar)
-const readerButtonStart = readerBarText.indexOf('h(NoteTaskButton, {')
-const readerButtonText = readerButtonStart < 0 ? '' : readerBarText.slice(readerButtonStart, readerButtonStart + 500)
-ok('the 100% bar hands the entry the notebook tab opener',
-  readerButtonText.includes('onOpen: props.onOpenNotebook,'), readerButtonText.slice(0, 400))
+// 2026-12-14: the entry left the bar for the tab strip's 笔记 group. The bar
+// hands its opener to the group, and the group hands it on as `onOpen`.
+const tabsText = source('features/workspace/tabs.js')
+ok('the tab strip row hands the group the notebook tab opener',
+  /h\(NoteTabGroup, \{[\s\S]{0,320}?onOpenNotebook: props\.onOpenNotebook,/u.test(readerBarText), readerBarText.slice(0, 400))
+ok('the group hands it to the entry as its tab opener',
+  /h\(NoteTaskButton, \{[\s\S]{0,220}?\n\s*onOpen: openNotebook,/u.test(tabsText), tabsText.slice(tabsText.indexOf('h(NoteTaskButton, {'), tabsText.indexOf('h(NoteTaskButton, {') + 300))
 ok('the 100% bar still only shows the entry on a chapter PDF',
   readerText.includes('chapterDocument && props.wholeBook !== true'), true)
 

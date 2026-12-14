@@ -467,9 +467,13 @@ ok('the reader draws the notebook instead of the document stages',
   /const noteStage = props\.notebook === null \|\| props\.notebook === undefined \? null : props\.notebook/u.test(readerText)
   && /noteStage === null\s*\n\s*\? cover && translatedDoc === null/u.test(readerText)
   && /: noteStage,/u.test(readerText), true)
-ok('the top-bar entry asks the page for the tab and shows its state',
-  /onOpen: props\.onOpenNotebook,\s*\n\s*active: noteStage !== null,/u.test(readerText), true)
-ok('the reader stage is the same sandboxed frame', readerText.includes("from '../notes/view.js'"), true)
+// 2026-12-14: the entry left the top bar for the tab strip's 笔记 group, so the
+// bar hands its opener to `NoteTabGroup` instead of to the entry itself.
+ok('the top-bar row hands the notebook opener to the tab strip\'s 笔记 group',
+  /h\(NoteTabGroup, \{\s*\n\s*bookId: reader\.bookId,\s*\n\s*code: reader\.code,\s*\n\s*enabled: chapterDocument && props\.wholeBook !== true,\s*\n\s*onOpenNotebook: props\.onOpenNotebook,\s*\n\s*\}\)/u.test(readerText), true)
+ok('the reader stage is the same sandboxed frame',
+  readFileSync(new URL('../src/client/features/workspace/tabs.js', import.meta.url), 'utf8')
+    .includes("from '../notes/view.js'"), true)
 
 ok('the split wires the notebook opener into both panes',
   (splitText.match(/onOpenNotebook: openNotebook,/gu) ?? []).length === 2,

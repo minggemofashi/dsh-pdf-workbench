@@ -13,6 +13,9 @@
 import { LAYOUT_SINGLE, LAYOUT_SPLIT, chapterLayout, dispatchWorkspace, getWorkspace, layoutKey, layoutTabId, layoutTabOfDocument, layoutTabTarget, subscribeWorkspace, tabChapterOf } from './layout.js'
 import { TabItem, useTabDrag } from './tab-drag.js'
 import { annotIcon } from '../reader/icons.js'
+import { NoteTaskButton } from '../notes/panel.js'
+import { NotesReviewButton, NotesReviewPanel } from '../notes/review.js'
+import { NoteViewButton } from '../notes/view.js'
 import { KitButton } from '../../shared/kit.js'
 import { format, useT } from '../../shared/locale.js'
 import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.js'
@@ -453,11 +456,92 @@ import { createPortal } from 'react-dom'
                 h('span', { className: 'md-view-figure md-view-figure-split' },
                   half(0, 'workspaceViewSplitLeft'),
                   half(1, 'workspaceViewSplitRight')),
-                h('span', { className: 'md-view-caption' }, format('workspaceViewSplit')))))
+              h('span', { className: 'md-view-caption' }, format('workspaceViewSplit')))))
           : null)
     }
 
+    /**
+     * The 笔记 group at the end of a tab strip: 生成笔记 / 查看笔记 / 复习
+     * (2026-12-14).
+     *
+     * The three entries used to sit in the reader's top bar. Together they took
+     * ~230px out of a bar that never wraps, and the 定理/定义 chip paid for it:
+     * squeezed to `min-width: 0` it rendered as a 30px blob with nothing but a
+     * caret left. They belong with the documents anyway — the strip is where the
+     * 聊天 and 笔记 tabs live — so they move here as one group of three tab-sized
+     * blocks, and the bar gets its room back.
+     *
+     * The entries are the same components the side toolbar mounts, so there is
+     * one job per verb, not a second implementation: 生成笔记 opens the notebook
+     * tab and starts the job there (`onOpen`), 查看笔记 lights that tab, 复习
+     * opens the review panel (rendered inside the group, floating over the pane).
+     * A strip that is not a chapter document's (a produced PDF's, a blank page's)
+     * renders nothing.
+     * @param {{ bookId?: string, code?: string, enabled?: boolean, onOpenNotebook?: Function }} props - the chapter and its notebook opener.
+     * @returns {import('react').ReactElement|null} the group.
+     */
+    function NoteTabGroup(props) {
+      useT()
+      const bookId = typeof props.bookId === 'string' ? props.bookId : ''
+      const code = typeof props.code === 'string' ? props.code : ''
+      const [reviewOpen, setReviewOpen] = useState(false)
+      const [reviewAt, setReviewAt] = useState(null)
+      const [reviewHost, setReviewHost] = useState(null)
+      const rootRef = useRef(null)
+      // A tab strip scrolls (its own tabs overflow), so anything positioned
+      // inside it is clipped to the row. The review panel is a dialog, not a
+      // tab: it is portalled into the reader and anchored to the entry's own
+      // bottom edge through a zero-height fixed box, the same escape the `＋`
+      // menu already uses.
+      useEffect(() => {
+        if (!reviewOpen) return
+        const node = rootRef.current
+        const reader = node === null || typeof node.closest !== 'function' ? null : node.closest('.md-reader')
+        const anchor = node === null || typeof node.getBoundingClientRect !== 'function' ? null : node.getBoundingClientRect()
+        setReviewHost(reader)
+        setReviewAt(anchor === null ? null : Math.round(anchor.bottom))
+      }, [reviewOpen])
+      if (props.enabled === false || bookId === '' || code === '') return null
+      const openNotebook = typeof props.onOpenNotebook === 'function' ? props.onOpenNotebook : undefined
+      const panel = !reviewOpen || reviewHost === null
+        ? null
+        : createPortal(h('div', {
+          className: 'md-tab-notes-host',
+          style: { position: 'fixed', top: `${reviewAt === null ? 0 : reviewAt}px`, left: 0, width: '100%', height: 0, zIndex: 61 },
+        }, h(NotesReviewPanel, {
+          key: `tab-notes-review-panel|${bookId}|${code}`,
+          bookId,
+          code,
+          zone: true,
+          onClose: () => setReviewOpen(false),
+        })), reviewHost)
+      return h('span', { ref: rootRef, className: 'md-tab-notes', role: 'group', 'aria-label': format('noteGroup') },
+        h(NoteTaskButton, {
+          key: `tab-notes-task|${bookId}|${code}`,
+          bookId,
+          code,
+          onOpen: openNotebook,
+        }),
+        h(NoteViewButton, {
+          key: `tab-notes-view|${bookId}|${code}`,
+          bookId,
+          code,
+          // The row owns the review entry; the view entry keeps no nested copy.
+          review: false,
+          onOpen: openNotebook,
+        }),
+        h(NotesReviewButton, {
+          key: `tab-notes-review|${bookId}|${code}`,
+          bookId,
+          code,
+          open: reviewOpen,
+          onToggle: () => setReviewOpen(value => !value),
+        }),
+        panel)
+    }
+
 export {
+  NoteTabGroup,
   useChapterLayout,
   tabLabel,
   showableIndex,

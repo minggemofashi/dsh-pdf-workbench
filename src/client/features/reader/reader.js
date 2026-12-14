@@ -17,8 +17,7 @@ import { TRANSLATED_DOCUMENT, createAnnotationStore, sameMasks, useInkEditorStat
 import { translateEntry } from '../ink/translate.js'
 import { createQuestionCommitting, questionRedoDepth, questionUndoDepth, redoQuestionEdit, undoQuestionEdit } from '../questions/history.js'
 import { createQuestionId, nextQuestionNumber } from '../questions/ids.js'
-import { NoteTaskButton } from '../notes/panel.js'
-import { NoteViewButton } from '../notes/view.js'
+import { NoteTabGroup } from '../workspace/tabs.js'
 import { QuestionMarks, loadChapterQuestions } from '../questions/questions.js'
 import { addQuestionToChat } from '../questions/inject.js'
 import { AddressChip, addressAtPage, readCachedChapterSource, readChapterSource } from './address.js'
@@ -3206,38 +3205,11 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
                 props.onPage(row.page)
               },
             }),
-            // N2c: the chapter's notes job. A produced PDF or a whole book has
-            // no chapter source to read, so the entry only exists on a chapter
-            // document; a chapter that is merely missing its prefix/OCR keeps
-            // the button clickable, because the Host's 409 explains which part
-            // is missing.
-            // B2 (2026-12-11): the entry opens the notebook tab and starts the
-            // job there; the tab renders the live generation, so the old
-            // floating panel never mounts from this bar.
-            chapterDocument && props.wholeBook !== true
-              ? h(NoteTaskButton, {
-                key: chapterKey(reader.bookId, reader.code),
-                bookId: reader.bookId,
-                code: reader.code,
-                onOpen: props.onOpenNotebook,
-              })
-              : null,
-            // N4: the saved notebook as 全程 / 精品 pages. Only a chapter
-            // document has a notebook (a produced PDF or a whole book has no
-            // chapter source), and the Host answers an empty notebook with the
-            // empty state rather than a 404, so the entry stays clickable.
-            // B1 (2026-12-11): the notebook is a tab now, so the entry lights
-            // that tab and the page draws the stage in place of the document;
-            // the entry reads as pressed while the tab is the lit one.
-            chapterDocument && props.wholeBook !== true
-              ? h(NoteViewButton, {
-                key: `note-view|${chapterKey(reader.bookId, reader.code)}`,
-                bookId: reader.bookId,
-                code: reader.code,
-                onOpen: props.onOpenNotebook,
-                active: noteStage !== null,
-              })
-              : null,
+            // 2026-12-14: 生成笔记 / 查看笔记 / 复习 left this bar. The three
+            // entries took ~230px out of a row that never wraps, and the
+            // 定理/定义 chip next to them was squeezed to a caret-only blob as
+            // the payment. They are the tab strip's group now (`NoteTabGroup`,
+            // next to the 聊天 and 笔记 tabs), and the chip keeps a floor here.
             h('span', { className: 'md-reader-sep', 'aria-hidden': true }),
             h(KitButton, {
               type: 'button', className: 'md-btn md-btn-small', disabled: !ready,
@@ -3279,6 +3251,16 @@ import { bumpViewer, readView, subscribeView, syncView } from '../../shared/view
         hasTabs
           ? h('div', { className: 'md-workspace-tabrow', ref: tabsRef },
             props.tabStrip,
+            // The chapter's three note entries ride this strip now (2026-12-14):
+            // the same row the 聊天 and 笔记 tabs live in, and out of the bar
+            // that could not hold them. A produced PDF or a whole book has no
+            // chapter source, so the group draws nothing there.
+            h(NoteTabGroup, {
+              bookId: reader.bookId,
+              code: reader.code,
+              enabled: chapterDocument && props.wholeBook !== true,
+              onOpenNotebook: props.onOpenNotebook,
+            }),
             h(TabAddMenu, {
               onStartChat: props.mathMode === true && typeof props.onStartChat === 'function'
                 ? props.onStartChat
