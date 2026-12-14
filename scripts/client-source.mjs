@@ -22,15 +22,20 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
- * The one module both halves of the plugin share: the shelf tree rules.
+ * The modules both halves of the plugin share, in a stable order.
  *
  * Phase 1 put the tree in `src/host/domain/shelf-tree.js`; Phase 2 added the
  * client build, so the browser can import the very same file instead of
- * re-deriving children, chains and moves. It is not under `src/client`, but it
- * is part of the browser half's source: the artifact stamp must cover it, or
- * editing the tree would leave a stale `client.js`.
+ * re-deriving children, chains and moves. The math-delimiter normaliser moved
+ * there later, for the same reason: the Host HTML renderer and the chat
+ * renderer must agree on `\(…\)` / `\[…\]`. They are not under `src/client`,
+ * but they are part of the browser half's source: the artifact stamp must
+ * cover them, or editing one would leave a stale `client.js`.
  */
-const SHARED_DOMAIN = () => join(root, 'src', 'host', 'domain', 'shelf-tree.js')
+const SHARED_DOMAIN = () => [
+  join(root, 'src', 'host', 'domain', 'shelf-tree.js'),
+  join(root, 'src', 'host', 'domain', 'math-delimiters.js'),
+]
 
 /** Every source file of the browser half, entry first, in a stable order. */
 export function clientFiles() {
@@ -47,8 +52,8 @@ export function clientFiles() {
   walk(dir)
   const entry = join(dir, 'entry.js')
   const ordered = files.includes(entry) ? [entry, ...files.filter(file => file !== entry)] : files
-  const shared = SHARED_DOMAIN()
-  return existsSync(shared) ? [...ordered, shared] : ordered
+  const shared = SHARED_DOMAIN().filter(path => existsSync(path))
+  return [...ordered, ...shared]
 }
 
 /** The browser half's source as one string. */

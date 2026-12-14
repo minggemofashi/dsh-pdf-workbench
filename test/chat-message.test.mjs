@@ -144,6 +144,30 @@ ok('a $$…$$ block renders as display maths',
 ok('display maths is not swallowed by a paragraph',
   displayHtml.includes('定义') && displayHtml.includes('katex'), displayHtml)
 
+// 2026-12-14 T-117: models also write the LaTeX-style delimiters. The chat
+// renderer uses the same normaliser as the Host HTML renderer, so the bubble
+// renders exactly what a product page renders.
+const bs = '\\'
+const parenMathHtml = htmlOf(`面积是 ${bs}(a^2+b^2${bs}) 吗`, { katex: fakeKatex })
+ok('a \\(…\\) inline formula is normalised and rendered as KaTeX in chat',
+  parenMathHtml.includes('class="katex"') && parenMathHtml.includes('a^2+b^2')
+  && !parenMathHtml.includes(`${bs}(`) && !parenMathHtml.includes(`${bs})`), parenMathHtml)
+const bracketMathHtml = htmlOf(['前文', '', `${bs}[`, 'x + y', `${bs}]`, '', '后文'].join('\n'), { katex: fakeKatex })
+ok('a \\[…\\] display block is normalised and rendered as display maths in chat',
+  bracketMathHtml.includes('data-chat-math="display"') && bracketMathHtml.includes('data-display="true"')
+  && bracketMathHtml.includes('x + y') && !bracketMathHtml.includes(`${bs}[`), bracketMathHtml)
+const latexLineBreakHtml = htmlOf(`第一行${bs}${bs}[2pt]\n第二行`)
+ok('an escaped \\\\[2pt] line-break command stays literal text, not a formula',
+  latexLineBreakHtml.includes('2pt') && !latexLineBreakHtml.includes('class="katex"')
+  && !latexLineBreakHtml.includes('data-chat-math'), latexLineBreakHtml)
+const codeParenHtml = htmlOf(`\`${bs}(x${bs})\``)
+ok('an inline code span keeps a literal \\(…\\) source',
+  codeParenHtml.includes('<code') && codeParenHtml.includes('(x') && !codeParenHtml.includes('class="katex"'), codeParenHtml)
+const codeBracketHtml = htmlOf(['```', `${bs}[x${bs}]`, '```'].join('\n'))
+ok('a fenced code block keeps a literal \\[…\\] source',
+  codeBracketHtml.includes('<code') && codeBracketHtml.includes(`${bs}[x${bs}]`)
+  && !codeBracketHtml.includes('class="katex"'), codeBracketHtml)
+
 const boldMathHtml = htmlOf('结论是 **特征公式 $\\mathrm{Ind}_H^G W$** 结束', { katex: fakeKatex })
 const boldOpen = boldMathHtml.indexOf('<strong>')
 const boldClose = boldMathHtml.indexOf('</strong>')

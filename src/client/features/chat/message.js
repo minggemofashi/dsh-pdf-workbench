@@ -26,6 +26,7 @@
 
 import { h } from '../../shared/react.js'
 import { overlayMathNode } from '../reader/overlay.js'
+import { normalizeMathDelimiters } from '../../../host/domain/math-delimiters.js'
 
     /** A fenced code block's opening/closing line. */
     const CHAT_FENCE = /^\s*```+\s*([^\s`]*)\s*$/u
@@ -143,12 +144,16 @@ import { overlayMathNode } from '../reader/overlay.js'
 
     /**
      * Split one message's text into block descriptors. Pure; the React renderer
-     * below is the only consumer that needs `h`.
+     * below is the only consumer that needs `h`. The LaTeX-style `\(…\)` /
+     * `\[…\]` pair is normalised to `$…$` / `$$…$$` first, by the same shared
+     * module the Host HTML renderer uses (code spans and escaped backslashes
+     * stay untouched).
      * @param {unknown} text - the message text.
      * @returns {Array<object>} blocks, in source order.
      */
     function chatMessageBlocks(text) {
-      const lines = String(text === null || text === undefined ? '' : text).replace(/\r\n?/gu, '\n').split('\n')
+      const source = normalizeMathDelimiters(String(text === null || text === undefined ? '' : text).replace(/\r\n?/gu, '\n'))
+      const lines = source.split('\n')
       const blocks = []
       let index = 0
       /** Whether this line starts a block that must not be folded into a paragraph. */

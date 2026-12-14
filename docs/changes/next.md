@@ -4976,3 +4976,19 @@
 - 风险 / 未覆盖：①未真机：重启后点产物卡应直接打开；②写入时多一次渲染（8 题约 0.3–0.5 s），面板的 ensure 请求因此稍慢；③渲染失败不会让写入失败，页面仍可由 `/artifact-html` 懒渲染补上；④`backup` 会同时带上新的 `.html` 与 meta（属于预期）。
 - 回退：单 commit（含一次性补写的派生文件，可删）。
 - **CHANGELOG 草稿**：习题页在生成后立刻就有 HTML，笔记卡点开就能看，不会再出现「只有聊天里有解答」。
+
+## T-20261214-117 · 聊天公式也认 `\(…\)` / `\[…\]`（与 Host 同一套归一化）
+
+- 用户可感知：聊天气泡里的行内 `\(…\)` 与行间 `\[…\]` 现在和 `$…$` / `$$…$$` 一样排成 KaTeX 公式。此前只有 Host 的笔记页 / 习题 HTML 认这两套（`html-render.js` 早有 `normalizeMathDelimiters`），聊天里原样显示；交接 §2.1 所说「Host 渲染层只认 $」与 HEAD 不符——真实 c19 习题 HTML 里裸 `\[` 0 个、KaTeX 节点 240 个。已有的 `$…$` 输出、行内代码、代码围栏和转义的 `\\[2pt]` 都不受影响。本片不动提示词，也不加「拒绝 `\[`」的检测（用户 2026-12-14 确认「支持渲染」即可）。
+- 入口：
+  - 新 `src/host/domain/math-delimiters.js`：把 `html-render.js` 里的 `normalizeMathDelimiters` 及它专用的 `normalizeMathText` / `findInlineMathClose` / `findDisplayMathClose` / `runLength` / `codeSpanEnd` / `FENCE_OPEN` / `FENCE_CLOSE` 原样搬出，Host 与聊天共用一份纯函数（同 `shelf-tree.js` 先例）。
+  - `src/host/html-render.js`：改为从 `./domain/math-delimiters.js` import 并在原处 re-export（既有 `import { normalizeMathDelimiters } from '../src/host/html-render.js'` 的测试不变）；`prepareDocumentSource` 等调用点不改。
+  - `src/client/features/chat/message.js`：`chatMessageBlocks()` 在切块前先跑同一个 `normalizeMathDelimiters`（先把换行统一成 `\n`）；`\(…\)` → `$…$`，`\[…\]` → `$$…$$`（单行 / 多行都行）。
+  - `scripts/client-source.mjs`：`clientFiles()` 把 `src/host/domain/math-delimiters.js` 也计入 client source hash（同 `shelf-tree.js`），改它不会留下 stale `client.js`。
+  - `test/chat-message.test.mjs`：新增 5 条（`\(…\)` 行内、`\[…\]` 多行 display、`\\[2pt]` 保真、行内代码 / 围栏代码保真）。
+- 原因（用户 2026-12-14 19:1x 截图「点击拆法、同逻辑生成的，不是 latex 的格式」）：模型写 `\[…\]` / `\(…\)`；Host 的 `normalizeMathDelimiters` 已经会归一化，只有客户端聊天的 `CHAT_INLINE` 只认 `$`。
+- 契约：无路由 / locale / 存储 / sidecar 变化；新增一个两端共用的纯函数域模块（浏览器 bundle 也算）。`client.js` 重建 **2,469.3 KB**（2,528,585 B）。
+- 验证（仓库根目录，exit 0）：`node test/chat-message.test.mjs` **76→81**；`html-render` 485；`client-modules` 9；`hook-bindings` 33；`client-build` 16；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`；`check-routes` ok。
+- 风险 / 未覆盖：①**未真机**：重启插件实例后看旧聊天里 `\[…\]` 是否排成公式；②流式回答进行中（`streaming === true`）仍按 pre-wrap 纯文本显示，settle 后才排版（与 `$…$` 现状一致）；③本片没有新增任何「禁用 `\[`」的提示词或硬拒收。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：聊天里的公式现在也认 `\(…\)` 和 `\[…\]` 了，和笔记页、习题页一样排成数学式。
