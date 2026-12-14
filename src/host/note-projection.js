@@ -299,6 +299,16 @@ const PENDING_ANSWER_TEXT = '正在生成…'
 const QUIZ_FENCE = /^[ \t]*```pdfdesk-quiz[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*```[ \t]*$/mu
 
 /**
+ * The fence a `walk` block's text carries (2026-12-14, 片 H).
+ *
+ * A 按例子的证明 answer is one ```` ```pdfdesk-walk ```` JSON fence —
+ * `{"steps":[{"title":"…","body":"…"}]}`, 3–5 steps — and that fence is printed
+ * verbatim in its callout for the renderer to parse. A walk block written before
+ * the fence has no `steps` array and keeps printing its plain paragraphs.
+ */
+const WALK_FENCE = /^[ \t]*```pdfdesk-walk[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*```[ \t]*$/mu
+
+/**
  * The 导读 block types: the three the guide generation writes. They are the
  * content an 条目 exists for, so an address whose 导读 blocks are all hidden
  * still keeps its skeleton row in the 精品 view — the row is the place the
@@ -757,7 +767,9 @@ function blockLines(block) {
   // is what the page's renderer parses; it is printed verbatim. A block without
   // a fence — every check block written before the quiz existed — keeps
   // rendering its plain text, so old data reads exactly as it did.
-  const fence = type === 'check' ? quizFenceOf(block) : ''
+  // 2026-12-14 (片 H): a `walk` block carries its steps in a ```pdfdesk-walk
+  // fence the same way, and a walk written before the fence keeps its paragraphs.
+  const fence = type === 'check' ? quizFenceOf(block) : type === 'walk' ? walkFenceOf(block) : ''
   pushText(lines, fence === '' ? record.text : fence)
   return lines.length === 0 ? null : lines
 }
@@ -787,6 +799,39 @@ function quizFenceOf(block) {
     const parsed = JSON.parse(trimmed)
     if (!isRecord(parsed) || !Array.isArray(parsed.questions) || parsed.questions.length === 0) return ''
     return ['```pdfdesk-quiz', trimmed, '```'].join('\n')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * The walk fence a `walk` block's text carries, or '' when it has none
+ * (2026-12-14, 片 H).
+ *
+ * The text of a walk answer is one ```` ```pdfdesk-walk ```` JSON fence — the 3–5
+ * steps of 按例子的证明 — and the fence itself is what the note page's renderer
+ * parses. The whole fence is returned (surrounding blank space trimmed), never
+ * its parsed body: the renderer owns the JSON, and the projection only has to
+ * keep it in one piece inside the callout. A walk written before the fence has
+ * no `steps` array and keeps printing its plain text.
+ * @param {unknown} block - a stored block.
+ * @returns {string} the fence, or ''.
+ */
+function walkFenceOf(block) {
+  if (!isRecord(block) || blockTypeOf(block) !== 'walk') return ''
+  const text = /** @type {{ text?: unknown }} */ (block).text
+  if (typeof text !== 'string') return ''
+  const match = WALK_FENCE.exec(text)
+  if (match !== null) return match[0].trim()
+  // Like the quiz above, the task's answer cleaner may peel one outer fence off
+  // the model's output, so a stored walk may be the bare JSON object. Wrap it
+  // back so the renderer keeps one input shape; anything else stays prose.
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return ''
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (!isRecord(parsed) || !Array.isArray(parsed.steps) || parsed.steps.length === 0) return ''
+    return ['```pdfdesk-walk', trimmed, '```'].join('\n')
   } catch {
     return ''
   }
@@ -1787,47 +1832,46 @@ function isLegacyGuideCard(block) {
 }
 
 /**
- * The one sentence an example 条目 prints after its headline.
+ * The body an example 条目 prints under its headline (2026-12-14, 片 H).
  *
- * 2026-12-14: only the new-shape card's `example` field carries it — the 怎么用
- * line — read through the same excerpt rule as a statement
- * ({@link skeletonLineOf}), so it is one line of at most 80 characters with its
- * formulas kept whole. An old-shape card contributes nothing
- * ({@link isLegacyGuideCard}), and neither does a card with an empty field.
+ * Only the new-shape card's `example` field carries it — 怎么用, one or two
+ * paragraphs with the key formula kept — and it is printed as written, never cut
+ * to one line. An old-shape card ({@link isLegacyGuideCard}: 条件/结论/触发, or a
+ * card whose `example` is the old 最小对象) contributes nothing, and neither does
+ * a card with an empty field: such an example is its headline row alone.
  * @param {object[]} guides - the visible guide cards, in card order.
- * @returns {string} the sentence, or '' for none.
+ * @returns {string} the body text, or '' for none.
  */
-function exampleSentenceOf(guides) {
+function exampleBodyOf(guides) {
   for (const block of guides) {
     if (isLegacyGuideCard(block)) continue
     const record = /** @type {Record<string, unknown>} */ (block)
     const fields = /** @type {Record<string, unknown>} */ (isRecord(record.fields) ? record.fields : {})
-    const sentence = skeletonLineOf(fields.example)
-    if (sentence !== '') return sentence
+    const body = trimOf(fields.example)
+    if (body !== '') return body
   }
   return ''
 }
 
 /**
- * The one visible row of an example 条目 (2026-12-14).
+ * The callout of an example 条目 (2026-12-14).
  *
- * An example prints its headline — label, page, intent tag — with the card's
- * one sentence after a colon, and nothing else; every field stays off the page.
- * The book's own text is the body, and because that body is what a reader would
- * otherwise scroll past, a non-empty one folds (`-`); an example with nothing
- * quoted is a plain one-line card. The card type comes from
- * {@link calloutKindOf}, never from a literal here.
+ * An example is body content, not a one-line index row: the headline is the
+ * label, page, intent tag and pruning mark, and the body is the card's own
+ * `example` sentence — one or two paragraphs, formulas kept — printed as the
+ * card's text. Nothing is ever folded here: a `-` would hide the very sentence
+ * the example exists for. An old-shape card writes no such sentence, so its card
+ * is the headline row alone. The card type comes from {@link calloutKindOf},
+ * never from a literal here.
  * @param {{ label: string, page: number, kind: string, sourceKind: string, pruned: boolean }} context - item facts.
- * @param {string[]} body - the folded body lines.
+ * @param {string[]} body - the body lines.
  * @param {string} tag - the block's printed intent tag, '' for none.
- * @param {string} sentence - the card's one sentence, '' for none.
  * @returns {string} the callout Markdown.
  */
-function exampleCalloutMarkdown(context, body, tag, sentence) {
+function exampleCalloutMarkdown(context, body, tag) {
   const kind = calloutKindOf('guide-card', context.kind, context.sourceKind)
   const headline = headlineOf(context.label, context.page, context.pruned, tag)
-  const title = sentence === '' ? headline : `${headline}：${sentence}`
-  const lines = [`> [!${kind}]${body.length > 0 ? '-' : ''} ${title}`]
+  const lines = [`> [!${kind}] ${headline}`]
   for (const line of body) lines.push(quoteLine(line))
   return lines.join('\n')
 }
@@ -1853,10 +1897,11 @@ function exampleCalloutMarkdown(context, body, tag, sentence) {
  * chapter's main-line index links to, and — with `actions` on — the
  * 按例子的证明 / 生成习题 buttons.
  *
- * An example is the exception (2026-12-14): its card prints **one** visible
- * line — the headline and, for a new-shape card, the card's `example` sentence —
- * and folds the book's own text below it; no field row ever reaches the page
- * ({@link exampleCalloutMarkdown}).
+ * An example is the exception (2026-12-14, 片 H): its card prints the headline
+ * and, for a new-shape card, the card's own `example` sentence as the body — one
+ * or two paragraphs, never folded, never the book's text, and no field row ever
+ * reaching the page ({@link exampleCalloutMarkdown}). An old-shape card writes no
+ * sentence and is the headline row alone.
  *
  * A theorem-like entry is listed in the index as soon as it renders its
  * skeleton: the skeleton exists exactly when the entry has any content, and an
@@ -1909,7 +1954,7 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
     reference,
     tocLabel: reference ? oneLine(label) : '',
   }
-  /** Whether this 条目 is an example: one visible row plus its folded book text (2026-12-14). */
+  /** Whether this 条目 is an example: its headline plus the card's own sentence (2026-12-14, 片 H). */
   const example = isExampleEntry(entry.kind, context.sourceKind)
   const statement = skeletonLineOf(entry.record?.statement)
   /** Whether the row should print the card's Chinese conclusion instead. */
@@ -1973,21 +2018,18 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   const quoted = guides.filter(block => hasBlockText(block))
   const usedConclusion = quoted.length === 0 && english && conclusion !== ''
   const details = []
-  // 2026-12-14: an example prints no field row at all — its one sentence is
-  // already in the headline and the book's text is the folded body below.
+  // 2026-12-14 (片 H): an example prints no field row at all — its body is the
+  // card's own `example` sentence and nothing else.
   if (!example && quoted.length === 0) {
     for (const block of guides) pushGuideRows(block, details, !usedConclusion)
   }
   const body = []
   if (example) {
-    // The fold is the book's own text: a card that quotes it wins, and an entry
-    // whose card wrote no text falls back to the source statement. Every line
-    // break stays, so a `$$…$$` formula keeps its own line.
-    if (quoted.length > 0) {
-      for (const block of quoted) pushText(body, /** @type {{ text?: unknown }} */ (block).text)
-    } else {
-      pushText(body, entry.record?.statement)
-    }
+    // The body is the card's own sentence, never the book's text and never a
+    // field row: an old-shape card contributes nothing, so its example is the
+    // headline row alone. Every line break stays, so a `$$…$$` formula keeps its
+    // own line.
+    pushText(body, exampleBodyOf(guides))
   } else if (quoted.length > 0) {
     for (const block of quoted) pushText(body, /** @type {{ text?: unknown }} */ (block).text)
   } else {
@@ -2009,7 +2051,7 @@ function entryCallouts(address, entry, cards, view, output, hidden, skeleton = f
   // share the row and neither's tag may speak for it.
   const tag = rowBlock === null ? '' : intentLabelOf(rowBlock.block)
   const chunks = [example
-    ? exampleCalloutMarkdown(context, body, tag, exampleSentenceOf(guides))
+    ? exampleCalloutMarkdown(context, body, tag)
     : calloutMarkdown('guide-card', context, body, tag)]
   const recorded = known ? address : ''
   if (output !== null) {
@@ -2381,12 +2423,28 @@ function sectionAddresses(index, sections) {
  * @returns {number} the comparison.
  */
 function compareNode(left, right) {
+  // 2026-12-14: a section's 习题 run always closes the section, whatever page
+  // its first record happens to share with the section's first 条目 (卓里奇
+  // §2 records 习题二 on the same page as 例 1, which used to put the 习题 group
+  // above the examples). Two exr nodes still sort by page among themselves.
+  const leftExercise = isExerciseNode(left) ? 1 : 0
+  const rightExercise = isExerciseNode(right) ? 1 : 0
+  if (leftExercise !== rightExercise) return leftExercise - rightExercise
   const leftPage = pageKey(left.page)
   const rightPage = pageKey(right.page)
   if (leftPage !== rightPage) return leftPage < rightPage ? -1 : 1
   const rank = (NODE_RANK.get(left.type) ?? 9) - (NODE_RANK.get(right.type) ?? 9)
   if (rank !== 0) return rank
   return left.order - right.order
+}
+
+/**
+ * Whether one node is a 习题 (an `exr` theorem-family record).
+ * @param {object} node - a node from {@link buildNodes}.
+ * @returns {boolean} true for an exercise node.
+ */
+function isExerciseNode(node) {
+  return node.type === 'theorem' && textOf(node.theorem?.kind) === 'exr'
 }
 
 /**

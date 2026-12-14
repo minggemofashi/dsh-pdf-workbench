@@ -61,7 +61,7 @@ import {
   NOTE_SOURCE_BUSY_MS,
   NOTE_SOURCE_POLL_MS,
 } from '../src/client/features/notes/task.js'
-import { getNoteTask, startNoteTaskFor } from '../src/client/features/notes/task-store.js'
+import { getNoteTask, startNoteTaskFor, startNoteTaskIfWritten } from '../src/client/features/notes/task-store.js'
 import { bindLocale, en, zh } from '../src/client/shared/locale.js'
 import { stripCommentsAndStrings } from '../scripts/check-client-modules.mjs'
 
@@ -1079,6 +1079,30 @@ ok('every new key exists in en', NOTE_KEYS.every(key => typeof en[key] === 'stri
 ok('the error copy covers the Host 409 codes',
   typeof zh.noteErrorNeedPrefix === 'string' && typeof zh.noteErrorNoSource === 'string'
   && typeof zh.noteErrorNoOcr === 'string' && typeof zh.noteErrorNoText === 'string')
+
+/* ------------------------------------------------ rebuild keeps its scope -- */
+// 2026-12-14: 「重建」 used to start a whole-chapter run and quietly write the
+// sections nobody chose. It now names the addresses that already carry a card,
+// so the run rewrites exactly what is there.
+const rebuildRecorder = recorder((count, method) => (method === 'GET'
+  ? response(200, {
+    ok: true,
+    notebook: { cards: [{ address: 'thm-cor-1' }, { address: 'thm-def-2' }, { address: 'thm-cor-1' }] },
+  })
+  : response(202, { ok: true, taskId: 'task-rebuild' })))
+const rebuildId = await startNoteTaskIfWritten('book-rb', 'c-rb', { request: rebuildRecorder.request })
+ok('a rebuild returns the task id of the run it started', rebuildId === 'task-rebuild', rebuildId)
+ok('a rebuild names exactly the written addresses, deduplicated',
+  rebuildRecorder.calls.length === 2
+  && JSON.stringify(rebuildRecorder.calls[1].body.only) === JSON.stringify(['thm-cor-1', 'thm-def-2']),
+  rebuildRecorder.calls.map(call => call.body))
+ok('a rebuild asks for no section and no whole-chapter widening',
+  rebuildRecorder.calls[1].body.section === undefined
+  && rebuildRecorder.calls[1].body.scope === undefined, rebuildRecorder.calls[1].body)
+const emptyRebuild = recorder(() => response(200, { ok: true, notebook: { cards: [] } }))
+ok('an unwritten chapter starts nothing on 重建',
+  (await startNoteTaskIfWritten('book-rb2', 'c-rb2', { request: emptyRebuild.request })) === ''
+  && emptyRebuild.calls.length === 1, emptyRebuild.calls)
 
 console.log(`\n${checks} checks`)
 if (checks < 30) {

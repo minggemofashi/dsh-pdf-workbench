@@ -1638,31 +1638,39 @@ ok('a rerun fills missing classes without duplicating the first block',
     built.prompt.includes('name 字段是 4–8 字短名')
     && built.prompt.includes('text 字段逐字抄书上原文')
     && built.prompt.includes('这两类不再写 condition/conclusion/trigger/example')
-    // 2026-12-14（第二轮）: 例子卡的 name 要「概括这个例子」，example 只写一句
-    // 「定理的哪一条/哪个条件被用上、用在哪一步、于是得到什么」。真日志里模型
-    // 把 example 写成了例子本身（「√2、∛2、√2+√3 分别是这些多项式的根……」），
-    // name 写成名词短语，读者看不出这条定理是怎么被用上的。
-    // 投影与页面已改成只认 name + example（老形状的四字段卡一律不显示字段、
-    // 只留标题加折起的原文），所以生成契约不再让模型写 condition/conclusion/
-    // trigger/example 四字段，也不许复述题面、抄原文或再写 text。
-    // 这替换掉了 2026-12-13 的英文四字段口径（当时是为了修「模型写出中文键，
-    // 被校验器丢掉，14/123 张卡变空导致整批失败」）。
-    // 旧的「不要用「设置」「解法」「结论」这类中文键」只兜底定理/定义的 fields；
-    // 新文案里已经没有任何 fields 指令，故从断言里去掉，不再钉它。
+    // 2026-12-14（第三轮，片 H）：例子卡只要「标题 + 一句怎么用 + 关键式子」。
+    // 上一轮把 example 卡成 80 字，模型写得完但读者看不出用法；现在一句 ≤200 字、
+    // 公式不计字数，可以带 1–2 个关键式子，但绝不再抄原文、写 text 或四字段。
     && built.prompt.includes('example（例）的 guide-card 只写两样')
     && built.prompt.includes('name（4–8 字，概括这个例子')
     && built.prompt.includes('不要用定理的名字，也不要写「关于……的例子」')
-    && built.prompt.includes('说清这条定理的哪一条/哪个条件在这里被用上、用在哪一步、于是得到什么')
-    && built.prompt.includes('不要复述题面或计算过程')
+    && built.prompt.includes('一句话')
+    && built.prompt.includes('≤200 字')
+    && built.prompt.includes('中文按字计')
+    && built.prompt.includes('公式不计')
+    && built.prompt.includes('哪一条/哪个条件')
+    && built.prompt.includes('用在哪一步')
+    && built.prompt.includes('于是得到什么')
+    && built.prompt.includes('1–2 个关键式子')
+    && built.prompt.includes('不要复述题面')
+    && built.prompt.includes('不要写计算过程')
     && built.prompt.includes('于是这个例子说明了')
     && built.prompt.includes('正例：')
     && built.prompt.includes('反例（不接受）')
-    && built.prompt.includes('不超过 80 字')
+    && built.prompt.includes('不要写 text')
+    && built.prompt.includes('不要抄原文')
     && built.prompt.includes('不写 condition/conclusion/trigger')
-    && built.prompt.includes('也不要抄原文')
-    && built.prompt.includes('例子的 guide-card 不写 text')
     && built.prompt.includes('习题地址不写 guide-card')
+    && !built.prompt.includes('不超过 80 字')
     && !built.prompt.includes('写命题骨架'), built.prompt.slice(0, 1600))
+  ok('the guide-card section forbids the book\'s background, history and preface',
+    // 2026-12-14（片 H）：背景与历史默认不进笔记，只由答疑讲。
+    built.prompt.includes('笔记只收定义、定理、例子')
+    && built.prompt.includes('书上的背景、历史、前言式叙述')
+    && built.prompt.includes('一律不要写进任何卡片')
+    && built.prompt.includes('由答疑去讲')
+    && built.prompt.includes('不超过 300 字')
+    && built.prompt.includes('讲故事式'), built.prompt.slice(0, 1800))
   ok('the math-writing rule asks for Chinese quotation marks, not ASCII quotes',
     built.prompt.includes('正文里要引号时用「」或『』')
     && built.prompt.includes('不要写 ASCII 双引号'), built.prompt.slice(0, 2000))
@@ -2435,22 +2443,29 @@ ok('a rerun fills missing classes without duplicating the first block',
 {
   const entry = { label: '定理 1.1', kind: 'theorem', statement: '对任意集合 A，都有 A 包含于 A 自身。' }
   const walk = answerTaskPrompt({ action: 'walk', entry, example: '取 $A=\\{1\\}$', bookTitle: '一本书', chapterTitle: '1' })
-  ok('the walk prompt asks for 3–6 short paragraphs, not one continuous block',
-    walk.prompt.includes('短段') && walk.prompt.includes('3–6')
-    && walk.prompt.includes('段与段之间空一行')
+  ok('the walk prompt asks for exactly one pdfdesk-walk steps fence and nothing outside it',
+    walk.prompt.includes('pdfdesk-walk') && walk.prompt.includes('只输出一段围栏')
+    && walk.prompt.includes('围栏外不要写任何字')
     && !walk.prompt.includes('只写一段连续的文字'), walk.prompt.slice(0, 900))
-  ok('the walk prompt forbids subheadings, 「第一步：」 labels and lists',
-    walk.prompt.includes('不要小标题') && walk.prompt.includes('不要用「第一步」')
-    && walk.prompt.includes('不要列表'), walk.prompt.slice(0, 900))
-  ok('the walk prompt keeps one chain, self-sufficient sentences and the worked numbers',
-    walk.prompt.includes('一条链') && walk.prompt.includes('每句自足') && walk.prompt.includes('算到底')
-    && walk.prompt.includes('回到一般情形') && walk.prompt.includes('公式独立成行')
-    && walk.prompt.includes('$$…$$'), walk.prompt.slice(0, 900))
+  ok('the walk prompt fixes the steps schema: 3–5 steps, a ≤12-char title and a 1–3 sentence body',
+    walk.prompt.includes('"steps"') && walk.prompt.includes('"title"') && walk.prompt.includes('"body"')
+    && walk.prompt.includes('3–5 步') && walk.prompt.includes('≤12 字')
+    && walk.prompt.includes('1–3 句')
+    && !walk.prompt.includes('3–6 个短段'), walk.prompt.slice(0, 1000))
+  ok('the walk prompt caps all bodies at 200 Chinese characters with formulas excluded',
+    walk.prompt.includes('≤200 字') && walk.prompt.includes('公式不计')
+    && walk.prompt.includes('短句') && walk.prompt.includes('口语')
+    && walk.prompt.includes('每句自足'), walk.prompt.slice(0, 1200))
+  ok('the walk prompt keeps one chain, the worked numbers and the return to the general case',
+    walk.prompt.includes('一条链') && walk.prompt.includes('把例子算到底')
+    && walk.prompt.includes('最后一步回到一般情形')
+    && walk.prompt.includes('$$…$$'), walk.prompt.slice(0, 1200))
   ok('the walk prompt carries the 条目, the 原文 and the card example',
     walk.prompt.includes('定理 1.1') && walk.prompt.includes(entry.statement)
     && walk.prompt.includes('取 $A=\\{1\\}$'), walk.prompt.slice(0, 600))
-  ok('the walk prompt forbids cards and machine-readable output',
-    !walk.prompt.includes('JSONL') && walk.prompt.includes('不要写卡片'), walk.prompt.slice(0, 400))
+  ok('the walk prompt forbids cards, JSONL and files',
+    !walk.prompt.includes('JSONL') && walk.prompt.includes('不要写卡片')
+    && walk.prompt.includes('不要写文件'), walk.prompt.slice(0, 400))
   const check = answerTaskPrompt({ action: 'check', entry, example: '', bookTitle: '一本书', chapterTitle: '1' })
   ok('the check prompt asks for exactly one pdfdesk-quiz fenced JSON block',
     check.prompt.includes('pdfdesk-quiz') && check.prompt.includes('围栏外不要写任何字')

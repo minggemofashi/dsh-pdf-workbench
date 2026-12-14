@@ -875,6 +875,7 @@ function installRules(md) {
   installHighlight(md)
   installBoxes(md)
   installQuiz(md)
+  installWalk(md)
   md.core.ruler.push('pdfdesk_callouts', calloutCoreRule)
   md.core.ruler.push('pdfdesk_exercise', exerciseCoreRule)
   // After the callout/exercise passes: they may rewrite a paragraph's children,
@@ -1281,6 +1282,137 @@ function installQuiz(md) {
       return fallback(tokens, index, options, env, renderer)
     }
     return renderQuizFence(tokens[index], md, env)
+  }
+}
+
+/* ------------------------------------------------------------------------- *
+ * The walk fence (2026-12-14, slice H)
+ * ------------------------------------------------------------------------- */
+
+/** The one info string the walk fence is written with. */
+const WALK_FENCE_INFO = 'pdfdesk-walk'
+
+/** Most steps a walk may draw; the prompt asks for 3–5. */
+const WALK_MAX_STEPS = 8
+
+/** Longest step title kept, in characters; the prompt asks for 12. */
+const WALK_TITLE_LIMIT = 24
+
+/** Longest step body kept, in characters; the prompt asks for 200 across all steps. */
+const WALK_BODY_LIMIT = 240
+
+/**
+ * One trimmed walk text field, cut to `limit` characters.
+ *
+ * The prompt asks for a 12-character title and 1–3 sentences per body, but a model
+ * that overshoots still wrote a step, not a broken fence: the text is cut instead
+ * of the block being dropped. The cut counts code points so a surrogate pair is
+ * never split, and it ends with an ellipsis. A cut body may lose half a formula,
+ * and KaTeX then shows the `$…$` source, which is what a cut sentence deserves.
+ * @param {unknown} value - the field from the JSON.
+ * @param {number} limit - most code points to keep.
+ * @returns {string} the text, or '' for anything that is not a non-empty string.
+ */
+function walkText(value, limit) {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  if (text === '') return ''
+  const chars = Array.from(text)
+  return chars.length > limit ? `${chars.slice(0, limit).join('')}…` : text
+}
+
+/**
+ * Parse one walk fence body, or null when it is not a walk.
+ *
+ * The fence is `{"steps":[{"title":"…","body":"…"}]}`: at least one step, each with
+ * a non-empty title and body. More steps than {@link WALK_MAX_STEPS} keeps the
+ * first ones — the block is written, not broken — while a missing title or body
+ * (or a body that is not the object above) is a shape error: the caller then
+ * prints the fence's own text instead of half a walk.
+ * @param {string} content - the fence body.
+ * @returns {Array<{ title: string, body: string }> | null} the steps, or null.
+ */
+function parseWalkSteps(content) {
+  let spec = null
+  try {
+    spec = JSON.parse(String(content))
+  } catch {
+    return null
+  }
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return null
+  if (!Array.isArray(spec.steps) || spec.steps.length === 0) return null
+  const steps = []
+  for (const entry of spec.steps.slice(0, WALK_MAX_STEPS)) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null
+    const record = /** @type {Record<string, unknown>} */ (entry)
+    const title = walkText(record.title, WALK_TITLE_LIMIT)
+    const body = walkText(record.body, WALK_BODY_LIMIT)
+    if (title === '' || body === '') return null
+    steps.push({ title, body })
+  }
+  return steps
+}
+
+/**
+ * Render one ```pdfdesk-walk fence as the folded step list.
+ *
+ * A valid fence is `<div class="pdfdesk-walk">` holding one `<details>` per step:
+ * the first step open, the rest folded, so the block reads as a short proof at a
+ * glance and still fits a note card. The body is inline Markdown, so `$…$` goes
+ * through the same math rule every other paragraph uses; the title is plain text
+ * (the prompt asks for a phrase) and is only escaped.
+ *
+ * The body is parsed **without** the pre-escape the quiz applies. The parser this
+ * page uses has `html: false`, so a `<script>` in a body is text either way; the
+ * pre-escape would only reach the math rule first, and `$0<x<1$` or an aligned
+ * `&` would then arrive at KaTeX as `&lt;`/`&amp;` and print as a red parse error
+ * — the one thing a proof full of inequalities cannot afford. So the body is
+ * parsed as written, and the escaping stays where the parser does it; the
+ * bad-fence fallback still escapes the whole fence source.
+ *
+ * A fence that is not a walk renders as `<pre class="pdfdesk-walk-bad">` with its
+ * escaped source, the same fallback the quiz fence uses: the page keeps showing
+ * what was written instead of dropping the block or failing the whole render.
+ *
+ * No script is shipped with it: every step is a plain `<details>`, and the fixed
+ * print helper (always in the document) opens every `details` for the print pass.
+ * @param {object} token - the fence token.
+ * @param {object} md - markdown-it instance.
+ * @param {object} env - render environment.
+ * @returns {string} HTML.
+ */
+function renderWalkFence(token, md, env) {
+  const steps = parseWalkSteps(token.content)
+  if (steps === null) {
+    return `<pre class="pdfdesk-walk-bad"><code>${escapeHtml(String(token.content).trimEnd())}</code></pre>\n`
+  }
+  const parts = ['<div class="pdfdesk-walk">\n']
+  steps.forEach((step, index) => {
+    parts.push(index === 0 ? '<details class="pdfdesk-walk-step" open>\n' : '<details class="pdfdesk-walk-step">\n')
+    parts.push(`<summary class="pdfdesk-walk-title">${index + 1}. ${escapeHtml(step.title)}</summary>\n`)
+    parts.push(`<div class="pdfdesk-walk-body">${md.renderInline(step.body, env)}</div>\n`)
+    parts.push('</details>\n')
+  })
+  parts.push('</div>\n')
+  return parts.join('')
+}
+
+/**
+ * Register the walk fence renderer.
+ *
+ * Only the one info string is claimed: every other fence goes to the rule saved
+ * here first (the quiz's, which itself saved the parser's), so a page without the
+ * walk syntax keeps byte-for-byte the code blocks it always had.
+ * @param {object} md - markdown-it instance.
+ * @returns {void}
+ */
+function installWalk(md) {
+  const fallback = md.renderer.rules.fence
+  md.renderer.rules.fence = (tokens, index, options, env, renderer) => {
+    if (String(tokens[index].info ?? '').trim() !== WALK_FENCE_INFO) {
+      return fallback(tokens, index, options, env, renderer)
+    }
+    return renderWalkFence(tokens[index], md, env)
   }
 }
 
@@ -4266,6 +4398,18 @@ body { color: var(--note-text);
   border-left-width: 3px;
   background: color-mix(in srgb, var(--note-co-example-ink) 8%, transparent);
 }
+/* 2026-12-14: 例子 is the one level-2 card of a note that draws a frame of its own
+   — the reader could not tell a folded example from the prose around it, so the
+   whole card takes one light wash of its family colour behind a 4px left bar,
+   while its title row keeps the deeper green above. Scoped to .pdfdesk-note, so
+   the print page and the artifact pages keep the frameless card the rules above
+   give them; this rule only has to state what the note page overrides. */
+.pdfdesk-note .pdfdesk-co--example {
+  padding: 10px 12px; border: 0; border-left: 4px solid var(--note-co-example-ink);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--note-co-example-ink) 8%, transparent);
+  --co-pad-y: 10px; --co-pad-x: 12px;
+}
 .pdfdesk-note .pdfdesk-co--anchor { padding: 0; border: 0; border-radius: 0;
   background: none; height: 0; overflow: hidden; --co-pad-y: 0px; --co-pad-x: 0px; }
 /* A 待写 row is a placeholder, not a written card: dashed edge, no wash, and a
@@ -4413,6 +4557,22 @@ body { color: var(--note-text);
   background: var(--note-pre-bg); font-size: 13px; line-height: 1.6; }
 .pdfdesk-doc .pdfdesk-quiz-key > p { margin: 0 0 4px; }
 .pdfdesk-doc .pdfdesk-quiz-key > p:last-child { margin-bottom: 0; }
+/* 按例子的证明 (2026-12-14, slice H): a walk block's numbered steps. Each step is one
+   dashed fold with the shared ▸ marker; the first is open, so the block reads as
+   a short proof at a glance, and the rest stay one click away. Every step is a
+   plain details, so the fixed print helper opens them all for the print pass and
+   no walk-only script has to ship. */
+.pdfdesk-doc .pdfdesk-walk { margin: 12px 0; }
+.pdfdesk-doc .pdfdesk-walk-step { margin: 6px 0; padding: 8px 12px;
+  border: 1px dashed var(--note-border-strong); border-radius: 6px;
+  break-inside: avoid; page-break-inside: avoid; }
+.pdfdesk-doc .pdfdesk-walk-title { font-weight: 600; cursor: pointer; list-style: none;
+  color: var(--note-co-title); }
+.pdfdesk-doc .pdfdesk-walk-title::-webkit-details-marker { display: none; }
+.pdfdesk-doc .pdfdesk-walk-title::before { content: "▸"; display: inline-block;
+  margin-right: .4em; transition: transform .15s ease; }
+.pdfdesk-doc .pdfdesk-walk-step[open] > .pdfdesk-walk-title::before { transform: rotate(90deg); }
+.pdfdesk-doc .pdfdesk-walk-body { margin-top: 8px; }
 .pdfdesk-doc .pdfdesk-box-body > :first-child { margin-top: 0; }
 .pdfdesk-doc .pdfdesk-box-body > :last-child { margin-bottom: 0; }
 .pdfdesk-doc .pdfdesk-box-body > p { margin: 8px 0; }
@@ -4497,6 +4657,9 @@ body { color: var(--note-text);
   .pdfdesk-note .pdfdesk-co:not(.pdfdesk-co--anchor):not(.pdfdesk-co--example):not(.pdfdesk-co--proof):not(.pdfdesk-co--stmt):not(.pdfdesk-co--solution) {
     background: transparent; }
   .pdfdesk-note .pdfdesk-co--skeleton { border-style: solid; }
+  /* A dashed hairline breaks up on paper: a walk step prints as a solid edge. */
+  .pdfdesk-doc .pdfdesk-walk-step { border-style: solid; }
+  .pdfdesk-doc .pdfdesk-walk-title::before { content: none; }
   /* Paper carries no buttons, so the title row takes its right end back: the
      34/60/86 reserves of the screen rules collapse to the row's own 8px inset.
      A media query adds no specificity, so the reset repeats the reserve

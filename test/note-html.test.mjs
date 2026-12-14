@@ -365,6 +365,18 @@ const QUIZ_SPEC = {
   ],
 }
 const QUIZ_FENCE = '```pdfdesk-quiz\n' + JSON.stringify(QUIZ_SPEC) + '\n```'
+// 2026-12-14 (片 H): a third folded answer, this one a 按例子的证明 whose text is
+// one ```pdfdesk-walk fence. It shares the page with the prose-only walk above, so
+// the test sees both shapes at once: the older block keeps its paragraphs, the
+// fence becomes the numbered step folds.
+const WALK_SPEC = {
+  steps: [
+    { title: '算出 α', body: '先取 $A=\\{1\\}$，代入得 $\\alpha=2$。' },
+    { title: '定界', body: '于是 $\\alpha<3$，上界成立。' },
+    { title: '回到一般', body: '任意满足条件的 $A$ 同样成立。' },
+  ],
+}
+const WALK_FENCE = '```pdfdesk-walk\n' + JSON.stringify(WALK_SPEC) + '\n```'
 await writeSource(library, 'book1', 'c10', {
   format: 1,
   version: 1,
@@ -389,6 +401,7 @@ await writeNotebook(library, 'book1', 'c10', {
     { id: 'blk-1', type: 'walk', text: '按这个例子的写法：先把 $A$ 的每个元素取出来。' },
     { id: 'blk-2', type: 'check', text: '检验理解：为什么 $\\varnothing\\subseteq A$ 也成立？' },
     { id: 'blk-3', type: 'check', text: QUIZ_FENCE },
+    { id: 'blk-4', type: 'walk', text: WALK_FENCE },
   ])],
   prune: [],
 })
@@ -732,29 +745,30 @@ async function noteHtml(harness, input = {}) {
 
 /* --------------------------------------------- the example 条目 (2026-12-14) -- */
 {
-  // An example is the only folded card a note page has: its `<details>` summary
-  // carries the headline and the card's one sentence, and the fold holds the
-  // book's own statement, display formula included. No field row is printed.
+  // 2026-12-14 (片 H): an example is one visible line — the headline — plus the
+  // card's one sentence. It is never folded and never prints the book's
+  // statement; the background prose belongs to 答疑, not to the notes.
   const harness = makeHarness()
   const page = await noteHtml(harness, { query: '?book=book1&code=c09' })
   const body = articleHtml(page.text)
-  const exampleStart = body.indexOf('<details class="pdfdesk-co pdfdesk-co--example')
-  const summaryEnd = exampleStart < 0 ? -1 : body.indexOf('</summary>', exampleStart)
-  const foldEnd = summaryEnd < 0 ? -1 : body.indexOf('</details>', summaryEnd)
-  const foldBody = summaryEnd < 0 || foldEnd < 0 ? '' : body.slice(summaryEnd, foldEnd)
+  const exampleStart = body.indexOf('<div class="pdfdesk-co pdfdesk-co--example')
+  const titleEnd = exampleStart < 0 ? -1 : body.indexOf('</p>', exampleStart)
+  const cardEnd = exampleStart < 0 ? -1 : body.indexOf('</div>', titleEnd)
+  const exampleBody = titleEnd < 0 || cardEnd < 0 ? '' : body.slice(titleEnd, cardEnd)
   ok('an example entry answers 200 HTML',
     page.statusCode === 200 && page.text.startsWith('<!doctype html'), page.json)
-  ok('an example renders one folded example card',
-    (body.match(/<details class="pdfdesk-co pdfdesk-co--example pdfdesk-co--details"/gu) ?? []).length === 1,
+  ok('an example renders one plain (never folded) example card',
+    exampleStart >= 0
+    && !body.includes('<details class="pdfdesk-co pdfdesk-co--example'),
     body.slice(0, 900))
-  ok('the summary carries the headline, its page and the card\'s one sentence',
-    body.includes('例 9.1 迭代序列不收敛 · 第 1 页：用 ')
+  ok('the headline carries the label and its page, and the body is the one sentence',
+    body.includes('<p class="pdfdesk-co-title">例 9.1 迭代序列不收敛 · 第 1 页</p>')
+    && exampleBody.includes('用 ')
     && body.includes('迭代，奇偶项在 ')
-    && body.includes('之间跳，说明解唯一但迭代不收敛。</summary>'), body.slice(0, 900))
-  ok('the folded body is the book statement with its display formula',
-    foldBody.includes('研究初值问题')
-    && foldBody.includes('<div class="pdfdesk-math-block">')
-    && foldBody.includes('解存在且唯一。'), foldBody)
+    && body.includes('之间跳，说明解唯一但迭代不收敛。'), body.slice(0, 900))
+  ok('the example no longer quotes the book statement',
+    !exampleBody.includes('研究初值问题')
+    && !exampleBody.includes('<div class="pdfdesk-math-block">'), exampleBody)
   ok('an example prints no field row',
     !body.includes('最小对象') && !body.includes('条件：') && !body.includes('结论：'), body)
 }
@@ -806,6 +820,17 @@ async function noteHtml(harness, input = {}) {
     && body.includes('<div class="pdfdesk-quiz-key" hidden>')
     && !body.includes('data-pdfdesk-quiz-answers')
     && page.text.includes("'pdfdesk:quiz'"), body.slice(0, 900))
+  // 片 H: the walk block whose text is one fence draws its numbered steps — the
+  // first open, the rest folded — and its body keeps the formulas. No extra
+  // script ships: the steps are plain details, opened for paper by the fixed
+  // print helper that every note page already carries.
+  ok('a walk block whose text is a walk fence renders its folded steps',
+    body.includes('<div class="pdfdesk-walk">')
+    && body.includes('<details class="pdfdesk-walk-step" open>')
+    && body.includes('<summary class="pdfdesk-walk-title">1. 算出 α</summary>')
+    && body.includes('<summary class="pdfdesk-walk-title">3. 回到一般</summary>')
+    && /<div class="pdfdesk-walk-body">先取[^<]*<span class="katex"/u.test(body)
+    && (page.text.match(/<script>/gu) ?? []).length === 3, body.slice(0, 400))
 }
 
 /* ---------------------------------------------------- empty notebook -- */

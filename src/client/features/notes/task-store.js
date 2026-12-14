@@ -204,9 +204,28 @@ import { noteNotebookHasCards, noteTaskError, readNoteNotebook, startNoteTask } 
         failure.code = 'missing-chapter'
         return Promise.reject(failure)
       }
-      return readNoteNotebook(book, chapter, options).then(notebook => (
-        noteNotebookHasCards(notebook) ? startNoteTaskFor(book, chapter, options) : ''
-      ))
+      return readNoteNotebook(book, chapter, options).then(notebook => {
+        if (!noteNotebookHasCards(notebook)) return ''
+        // 2026-12-14: 「重建」 rewrites the cards the chapter already has. It
+        // used to start a whole-chapter run, which also wrote the sections the
+        // reader never chose (a real complaint: 「重建会顺便把其它部分也补了」).
+        // Naming the existing addresses keeps the run on exactly what is
+        // already there; a missing section is written by its own
+        // 「生成本节」 or by the coverage line's 「补齐缺的」.
+        const cards = Array.isArray(notebook?.cards) ? notebook.cards : []
+        const addresses = []
+        const seen = new Set()
+        for (const card of cards) {
+          if (card === null || typeof card !== 'object') continue
+          const address = typeof card.address === 'string' ? card.address.trim() : ''
+          if (address === '' || seen.has(address)) continue
+          seen.add(address)
+          addresses.push(address)
+          if (addresses.length >= 200) break
+        }
+        const extra = options !== null && options !== undefined && typeof options === 'object' ? options : {}
+        return startNoteTaskFor(book, chapter, addresses.length === 0 ? extra : { ...extra, only: addresses })
+      })
     }
 
 export {

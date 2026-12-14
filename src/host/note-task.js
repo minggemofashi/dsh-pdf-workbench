@@ -819,7 +819,7 @@ export function noteTaskPrompt(input) {
     ...(section === null ? [] : [`只生成 ${label}（${pages}）的笔记卡片；其它节不要写，下面的地址索引只列本节。`]),
     '',
     'blocks 类型（只用下面两种：guide-card 与 guide-gap；不要输出 qa、guide-derivation、exercise）：',
-'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（只写一句，说清这条定理的哪一条/哪个条件在这里被用上、用在哪一步、于是得到什么，不超过 80 字；不要复述题面或计算过程，不要写「于是这个例子说明了…」这类空话；不写 condition/conclusion/trigger，也不要抄原文——原文在页面上本来就有）。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。例子的 guide-card 不写 text。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。',
+'- guide-card：theorem（定理/引理/推论/命题/公理）与 definition（定义）只写两样：name 字段是 4–8 字短名（如「素域」「多项式环的泛性」），目录和卡片标题都用它，不要起「关于……的定理」这类空名；text 字段逐字抄书上原文——从正文抄起，不要「定理 2.3.1」这类编号题头，不解释、不缩写、不补话，原文有几个自然段就分几段（段间写 \\n，JSONL 一行一卡不能真换行），把关键处（条件、结论、定义中的术语）用 **…** 加粗。这两类不再写 condition/conclusion/trigger/example。example（例）的 guide-card 只写两样：name（4–8 字，概括这个例子——点出它的关键结论或现象，如「迭代在 0 与 x² 间振荡」；不要用定理的名字，也不要写「关于……的例子」）与 example（一句话，≤200 字，中文按字计、$…$ 或 $$…$$ 里的公式不计；只写这条定理的哪一条/哪个条件、用在哪一步、于是得到什么，可以带 1–2 个关键式子，不要复述题面、不要写计算过程、不要写「于是这个例子说明了…」这类空话）。例子的 guide-card 不要写 text、不要抄原文——原文在页面上本来就有；不写 condition/conclusion/trigger。正例：把 $A$ 列满秩代进定理的「$A^TA$ 正定」条件，因此最小二乘解唯一。反例（不接受）：写「这三个数分别是这些多项式的根，于是这三个扩张都是单代数扩张」——只复述了例子，没说定理的哪一步被用上。习题地址不写 guide-card（习题由「习题一」「习题二」这类产物页承担）。这一节地址索引里的**每一个**定理/定义/例子地址都要写一张卡；原文读不全时写 name + 你能确认的一句话，不要整条跳过（漏掉的地址会在页面上留『待写』并计入覆盖报告）。笔记只收定义、定理、例子；书上的背景、历史、前言式叙述（这门学科为什么要研究它、本章如何安排之类）一律不要写进任何卡片——这类内容由答疑去讲，用户要求时才由「收入笔记」落成问答卡，且不超过 300 字、讲故事式、形象简明。',
     '- guide-gap：一条还没弄懂的缺口。用 text；一条一块，不要合并成一长段。',
     '',
     '数学写法（所有块都要遵守）：',
@@ -901,10 +901,11 @@ function answerActionOf(value) {
  *
  * Two buttons ask two different questions, so the prompt differs per action:
  * `walk` proves the statement by walking one concrete example all the way to
- * the general case and prints as a few short paragraphs; `check` asks for 2–3
+ * the general case and prints as exactly one ```pdfdesk-walk fenced JSON block
+ * of 3–5 steps; `check` asks for 2–3
  * quiz questions as exactly one ```pdfdesk-quiz fenced JSON block, which the
- * note page renders as an interactive quiz. Neither writes a card: a walk is
- * prose, a check is that one machine-readable fence. The chapter text is
+ * note page renders as an interactive quiz. Neither writes a card: each is
+ * exactly that one machine-readable fence. The chapter text is
  * already in the branch's hidden section, so only the 条目 itself rides here —
  * its printed label, its 原文 and (for a walk) the example the card records.
  * @param {{ action: string, entry: { label?: string, kind?: string, statement?: string },
@@ -922,14 +923,17 @@ export function answerTaskPrompt(input) {
     .filter(part => typeof part === 'string' && part !== '')
     .join(' · ')
   const walk = [
-    '按下面几条写：',
-    '分短段——整篇分成 3–6 个短段，每段 1–3 句；段与段之间空一行。',
-    '不加标题——不要小标题，不要用「第一步」这类编号标签（比如「第一步：」），也不要列表。',
+    '只输出一段围栏，围栏外不要写任何字；围栏的语言名逐字写 pdfdesk-walk，围栏里是一个 JSON 对象：',
+    '```pdfdesk-walk',
+    '{"steps":[{"title":"算出 α","body":"…"},{"title":"定界","body":"…"}]}',
+    '```',
+    'steps 里放 3–5 步，按先后顺序排；每步的 title ≤12 字（这一步在做什么），body 写 1–3 句。',
+    '全部 body 的中文字数合计 ≤200 字（公式不计）；写成答疑那种短句、口语，每句自足——单独读那一句就知道它在说什么、为什么成立，不写「由上式」「同理」这类要回看的空话。',
     '一条链——从这个例子里的对象出发，一步接一步推下去，每一步只用前面已经得到的东西；不跳步，不另起一条支线。',
-    '每句自足——单独读那一句就知道它在说什么、为什么成立；不写「由上式」「同理」这类要回看的空话。',
-    '算到底——把例子里的对象和数值真的代进去、真的验算，写出具体的集合、数或矩阵，不要停在「可以看出」。',
-    '公式独立成行——推导里的公式单独占一行，用 `$$…$$`。',
-    '回到一般情形——最后一段说明：这个例子里走的每一步，对任意满足条件的情形同样成立。',
+    '把例子算到底——真的代进去、真的验算，写出具体的集合、数或矩阵，不要停在「可以看出」。',
+    '最后一步回到一般情形——说明这个例子里走的每一步，对任意满足条件的情形同样成立。',
+    'body 里的公式用 `$…$`（行内）或 `$$…$$`（独立式子），不要把整句包进公式。',
+    '围栏外不要写解释，不要写卡片，也不要写文件。',
   ]
   const check = [
     '只输出一段围栏，围栏外不要写任何字；围栏的语言名逐字写 pdfdesk-quiz，围栏里是一个 JSON 对象：',
@@ -946,7 +950,7 @@ export function answerTaskPrompt(input) {
       ? '你在按一个具体例子，把一条定理的证明走一遍。只回答下面这一个条目，不要管别的条目。'
       : '你在为一个条目出检验理解的题。只考下面这一个条目，不要扩展到别的条目。',
     action === 'walk'
-      ? '不要重复题目，不要分点列清单，不要写「以下是」这类开场，不要写卡片、不要写 JSON、不要写文件。'
+      ? '不要重复题目，不要写「以下是」这类开场，不要写卡片，不要写文件。'
       : '不要写「以下是」这类开场，不要写卡片、不要写文件。',
     '公式一律用 `$…$`（行内）或独占一行的 `$$…$$`；禁止 `\\(...\\)` / `\\[...\\]`。',
     ...(title === '' ? [] : [`本章：${title}`]),

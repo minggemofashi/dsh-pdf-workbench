@@ -3505,6 +3505,130 @@ async function findExerciseSamples() {
     noCard.posted.length === 0 && noCard.key.getAttribute('hidden') === null, noCard.posted)
 }
 
+/* -------------------------- the walk fence (2026-12-14, 片 H) -- */
+{
+  // A 按例子的证明 answer is one ```pdfdesk-walk fence of JSON — 1–8 numbered
+  // steps — and the page draws them as folded details: the first step open, the
+  // rest folded, so the block reads as a short proof inside a note card. A step
+  // that is not a step (no title, no body, not an object) keeps the fence's own
+  // text on the page, exactly like a broken quiz.
+  const MARK = '```'
+  const STEPS = {
+    steps: [
+      { title: '算出 α', body: '先取 $A=\\{1\\}$，代入得 $\\alpha=2$。' },
+      { title: '定界', body: '于是 $\\alpha<3$，上界成立。' },
+      { title: '回到一般', body: '任意满足条件的 $A$ 同样成立。' },
+    ],
+  }
+  const walkSource = `${MARK}pdfdesk-walk\n${JSON.stringify(STEPS)}\n${MARK}\n`
+  const walk = await renderMarkdownFragment(walkSource)
+  const walkHtml = await renderMarkdownHtml(walkSource, { title: '按例子的证明' })
+
+  ok('a walk fence renders one walk block',
+    walk.body.includes('<div class="pdfdesk-walk">') && walk.body.trimEnd().endsWith('</div>'),
+    walk.body.slice(0, 400))
+  ok('every step is its own details and only the first one starts open',
+    (walk.body.match(/<details class="pdfdesk-walk-step">/gu) ?? []).length === 2
+    && (walk.body.match(/<details class="pdfdesk-walk-step" open>/gu) ?? []).length === 1
+    && walk.body.indexOf('<details class="pdfdesk-walk-step" open>') < walk.body.indexOf('<details class="pdfdesk-walk-step">'),
+    walk.body)
+  ok('each title carries its step number',
+    walk.body.includes('<summary class="pdfdesk-walk-title">1. 算出 α</summary>')
+    && walk.body.includes('<summary class="pdfdesk-walk-title">2. 定界</summary>')
+    && walk.body.includes('<summary class="pdfdesk-walk-title">3. 回到一般</summary>'),
+    walk.body.slice(0, 700))
+  ok('a step body goes through the inline math rule',
+    /<div class="pdfdesk-walk-body">先取[^<]*<span class="katex"/u.test(walk.body), walk.body.slice(0, 700))
+  // A proof is full of inequalities: `$…$` must reach KaTeX as written, or every
+  // comparison prints as a red parse error. The parser escapes raw HTML itself
+  // (`html: false`), so the next case also checks that a hostile body is text.
+  ok('a comparison inside a step formula renders instead of a KaTeX error',
+    !walk.body.includes('katex-error')
+    && /<div class="pdfdesk-walk-body">于是[^<]*<span class="katex"/u.test(walk.body),
+    walk.body.slice(0, 900))
+  const hostileWalk = await renderMarkdownFragment(`${MARK}pdfdesk-walk\n${JSON.stringify({
+    steps: [{ title: '<b>粗</b>', body: '<script>alert(1)</script> 与 <img src=x onerror=1> 都是文字。' }],
+  })}\n${MARK}\n`)
+  ok('raw html in a walk title and body stays text',
+    hostileWalk.body.includes('&lt;script&gt;alert(1)&lt;/script&gt;')
+    && hostileWalk.body.includes('&lt;b&gt;粗&lt;/b&gt;')
+    && !hostileWalk.body.includes('<script>') && !hostileWalk.body.includes('<img')
+    && !hostileWalk.body.includes('<b>粗'), hostileWalk.body.slice(0, 500))
+
+  // Bad JSON and a wrong shape keep the escaped source: the renderer must not
+  // throw, drop the block, or draw half a walk.
+  const badJson = await renderMarkdownHtml(`${MARK}pdfdesk-walk\n{"steps":[}. nope\n${MARK}\n`, { title: '坏' })
+  const emptySteps = await renderMarkdownHtml(`${MARK}pdfdesk-walk\n${JSON.stringify({ steps: [] })}\n${MARK}\n`, { title: '坏' })
+  const missingBody = await renderMarkdownHtml(`${MARK}pdfdesk-walk\n${JSON.stringify({ steps: [{ title: '只有标题' }] })}\n${MARK}\n`, { title: '坏' })
+  ok('bad json renders as the escaped-source block, not an error',
+    badJson.includes('<pre class="pdfdesk-walk-bad"><code>') && badJson.includes('{"steps":[}. nope')
+    && !badJson.includes('class="pdfdesk-walk"'), badJson.slice(0, 400))
+  ok('a walk with no steps or a step with no body renders the same block',
+    emptySteps.includes('<pre class="pdfdesk-walk-bad"><code>')
+    && missingBody.includes('<pre class="pdfdesk-walk-bad"><code>')
+    && missingBody.includes('只有标题'),
+    { empty: emptySteps.slice(0, 200), missing: missingBody.slice(0, 200) })
+
+  // A model that overshoots writes a long step, not a broken fence: the title and
+  // the body are cut (with an ellipsis) instead of the whole block being rejected.
+  const longSource = `${MARK}pdfdesk-walk\n${JSON.stringify({ steps: [{ title: '一'.repeat(60), body: '二'.repeat(600) }] })}\n${MARK}\n`
+  const long = await renderMarkdownFragment(longSource)
+  ok('an over-long title and body are cut, not rejected',
+    long.body.includes('<div class="pdfdesk-walk">')
+    && long.body.includes(`${'一'.repeat(24)}…`) && long.body.includes(`${'二'.repeat(240)}…`)
+    && !long.body.includes('一'.repeat(25)) && !long.body.includes('二'.repeat(241)),
+    long.body.slice(0, 200))
+  const manySource = `${MARK}pdfdesk-walk\n${JSON.stringify({
+    steps: Array.from({ length: 10 }, (_, index) => ({ title: `第 ${index + 1} 步`, body: '一句话。' })),
+  })}\n${MARK}\n`
+  const many = await renderMarkdownFragment(manySource)
+  ok('a walk with more steps than it may carry keeps the first eight',
+    (many.body.match(/<details class="pdfdesk-walk-step/gu) ?? []).length === 8
+    && many.body.includes('8. 第 8 步') && !many.body.includes('9. 第 9 步'),
+    many.body.slice(0, 300))
+
+  // Print: the steps are plain details, so the fixed print helper every page
+  // carries opens them all for the print pass — no walk-only script is shipped.
+  const walkScripts = [...walkHtml.matchAll(/<script>\n([\s\S]*?)<\/script>/gu)].map(match => match[1])
+  const printHelper = walkScripts.find(script => script.includes("querySelectorAll('details')")) ?? ''
+  ok('the fixed print helper opens every walk step on beforeprint and closes them after',
+    printHelper.includes("window.addEventListener('beforeprint', openAll)")
+    && printHelper.includes('list[index].open = true')
+    && printHelper.includes("window.addEventListener('afterprint', closeRestored)"),
+    printHelper.slice(0, 300))
+  ok('a walk page ships no walk-only script',
+    walkScripts.length === 1 && walkHtml.includes('<details class="pdfdesk-walk-step" open>'),
+    walkScripts.length)
+
+  // The stylesheet half: one dashed fold per step, the shared marker on its title,
+  // and the note page's 例子 card painted green while paper keeps the old card.
+  const walkCss = walkHtml.slice(walkHtml.indexOf('<style>') + '<style>'.length, walkHtml.indexOf('</style>'))
+  ok('a walk step is one dashed 1px fold with a 6px corner and an 8px/12px inset',
+    /\.pdfdesk-doc \.pdfdesk-walk-step \{[^}]*padding: 8px 12px;/u.test(walkCss)
+    && /\.pdfdesk-doc \.pdfdesk-walk-step \{[^}]*border: 1px dashed var\(--note-border-strong\)/u.test(walkCss)
+    && /\.pdfdesk-doc \.pdfdesk-walk-step \{[^}]*border-radius: 6px;/u.test(walkCss))
+  ok('the step title is a 600 clickable row with the shared fold marker',
+    /\.pdfdesk-doc \.pdfdesk-walk-title \{[^}]*font-weight: 600; cursor: pointer;/u.test(walkCss)
+    && /\.pdfdesk-doc \.pdfdesk-walk-title::before \{ content: "▸"/u.test(walkCss)
+    && /\.pdfdesk-doc \.pdfdesk-walk-step\[open\] > \.pdfdesk-walk-title::before \{ transform: rotate\(90deg\); \}/u.test(walkCss))
+  ok('the step body starts 8px under its title',
+    /\.pdfdesk-doc \.pdfdesk-walk-body \{ margin-top: 8px; \}/u.test(walkCss))
+  ok('print turns the step edge solid and drops the fold marker',
+    /@media print \{[\s\S]*\.pdfdesk-doc \.pdfdesk-walk-step \{ border-style: solid; \}/u.test(walkCss)
+    && /\.pdfdesk-doc \.pdfdesk-walk-title::before \{ content: none; \}/u.test(walkCss))
+  ok('the note page paints the example card with a light green wash',
+    /\.pdfdesk-note \.pdfdesk-co--example \{[^}]*background: color-mix\(in srgb, var\(--note-co-example-ink\) 8%, transparent\)/u.test(walkCss))
+  ok('the example card carries a 4px left bar, an 8px corner and a 10px/12px inset',
+    /\.pdfdesk-note \.pdfdesk-co--example \{[^}]*border-left: 4px solid var\(--note-co-example-ink\)/u.test(walkCss)
+    && /\.pdfdesk-note \.pdfdesk-co--example \{[^}]*border-radius: 8px/u.test(walkCss)
+    && /\.pdfdesk-note \.pdfdesk-co--example \{[^}]*padding: 10px 12px/u.test(walkCss))
+  ok('the artifact pages keep the frameless example card',
+    /\.pdfdesk-doc \.pdfdesk-co--example, \.pdfdesk-doc \.pdfdesk-co--proof,\s*\.pdfdesk-doc \.pdfdesk-co--stmt, \.pdfdesk-doc \.pdfdesk-co--solution \{\s*padding: 0; border: 0; border-radius: 0; background: none;/u.test(walkCss))
+  ok('the print rules still drop the example card frame and keep the note wash rule intact',
+    /\.pdfdesk-doc \.pdfdesk-co--example, \.pdfdesk-doc \.pdfdesk-co--proof,\s*\.pdfdesk-doc \.pdfdesk-co--stmt, \.pdfdesk-doc \.pdfdesk-co--solution \{ border: 0; \}/u.test(walkCss)
+    && /\.pdfdesk-note \.pdfdesk-co:not\(\.pdfdesk-co--anchor\):not\(\.pdfdesk-co--example\)/u.test(walkCss))
+}
+
 console.log(`\n${checks} checks`)
 if (failures > 0) {
   console.log(`HTML RENDER FAILED (${failures})`)

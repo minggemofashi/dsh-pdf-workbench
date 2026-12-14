@@ -750,12 +750,13 @@ const typedDocument = projectNoteDocument({
 }, TYPED_SOURCE, 'full')
 same('every reference kind is listed with its printed label, proofs and steps are not', typedDocument.toc, [
   { level: 1, label: '§1 类型', anchor: '1-类型' },
-  { level: 2, label: '习题 6', anchor: 'addr-thm-exr-6' },
   { level: 2, label: '引理 1.1', anchor: 'addr-thm-lem-1.1' },
   { level: 2, label: '推论 1.2', anchor: 'addr-thm-cor-1.2' },
   { level: 2, label: '命题 1.3', anchor: 'addr-thm-prop-1.3' },
   { level: 2, label: '公理 1.4', anchor: 'addr-thm-ax-1.4' },
   { level: 2, label: '定理 1.5', anchor: 'addr-thm-thm-1.5' },
+  // 2026-12-14: 习题 close their section, whatever page they sit on.
+  { level: 2, label: '习题 6', anchor: 'addr-thm-exr-6' },
 ])
 same('a card under 未归类 is not a TOC entry, and no empty section is either', unknownSource.toc, [])
 same('a source-less reference card is not a TOC entry',
@@ -1605,9 +1606,10 @@ same('a fully pruned polished notebook has no TOC',
 {
   // The real 袁荣常微分方程/c05 例 5.2 (handoff 2026-12-14): the statement opens
   // with a display formula whose `,\;` was read as a sentence stop, so the row
-  // printed a lone `$$`. An example now prints one visible line — its headline
-  // and, for a new-shape card, the card's one sentence — and folds the book's
-  // own text below it. No field of the card reaches the page.
+  // printed a lone `$$`. An example is now body content (片 H): the headline plus
+  // the card's own `example` sentence and nothing else — never folded, never the
+  // book's text, never a field row. An old-shape card writes no such sentence, so
+  // its example is the headline row alone.
   const EXAMPLE_STATEMENT = '研究初值问题\n'
     + '$$ y^{\\prime}=2x-2\\sqrt{y_{+}},\\quad y(0)=0,\\;y_{+}=\\max\\{y,0\\}. $$\n'
     + '记  $f(x,y)=2x-2\\sqrt{y_{+}}$，易见它是连续的且关于 y 是单调递减的，所以初值问题的解存在且唯一（见习题）。'
@@ -1641,25 +1643,19 @@ same('a fully pruned polished notebook has no TOC',
     cards: [card('thm-ex-5.2', 'example', [oldBlock])],
   }, EXAMPLE_SOURCE, 'full')
   const realMarkdown = realExample.markdown
-  const realCallout = realMarkdown.slice(
-    realMarkdown.indexOf('> [!例子]'),
-    realMarkdown.indexOf('\n\n> [!锚]'),
-  )
-  const quotedStatement = EXAMPLE_STATEMENT.split('\n').map(line => `> ${line}`).join('\n')
-  same('an old-shape example is one folded row: the frozen Markdown shape', realCallout,
-    `> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n${quotedStatement}`)
-  ok('the row names the page and an old card adds no 怎么用 sentence',
-    realMarkdown.includes('> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n')
-    && !realMarkdown.includes('· 第 9 页：'), realMarkdown)
-  ok('the folded body keeps the book statement line for line',
-    realCallout.includes('> 研究初值问题\n')
-    && realCallout.includes('> $$ y^{\\prime}=2x-2\\sqrt{y_{+}},\\quad y(0)=0,\\;y_{+}=\\max\\{y,0\\}. $$\n')
-    && realCallout.includes('> 记  $f(x,y)=2x-2\\sqrt{y_{+}}$，易见它是连续的且关于 y 是单调递减的，'
-      + '所以初值问题的解存在且唯一（见习题）。'), realCallout)
+  /** The 例子 callout of a page: its tag line plus its body lines. */
+  function exampleCalloutOf(markdown) {
+    return markdown.split('\n\n').find(chunk => chunk.startsWith('> [!例子]')) ?? ''
+  }
+  same('an old-shape example is its title row alone, never folded',
+    exampleCalloutOf(realMarkdown), '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页')
+  ok('an old-shape example never prints the book statement',
+    !realMarkdown.includes('研究初值问题')
+    && !realMarkdown.includes('记  $f(x,y)=2x-2\\sqrt{y_{+}}$'), realMarkdown)
   ok('an example prints no field row at all',
     ['**条件**', '**结论**', '**触发**', '**最小对象**']
       .every(label => !realMarkdown.includes(label)), realMarkdown)
-  ok('an old card\'s 最小对象 field is never reused as the sentence',
+  ok('an old card\'s 最小对象 field is never reused as the body',
     !realMarkdown.includes('解唯一，但迭代在'), realMarkdown)
   same('an example still contributes one descriptor with its address anchor',
     realExample.callouts.filter(item => item.address === 'thm-ex-5.2'),
@@ -1667,15 +1663,25 @@ same('a fully pruned polished notebook has no TOC',
   same('an example keeps its index entry', realExample.toc.filter(entry => entry.anchor === 'addr-thm-ex-5.2'),
     [{ level: 2, label: '例 5.2 迭代序列不收敛', anchor: 'addr-thm-ex-5.2' }])
 
-  // 精品 view, only guide card hidden: the sentence goes with its card, but the
-  // row stays (it is the anchor) and the folded book text does not depend on it.
+  // A card that only quotes the book (`text`, no `example`) is an old card too:
+  // the row prints the label and nothing else — the quote is not the example.
+  const textOnlyExample = projectNoteMarkdown({
+    cards: [card('thm-ex-5.2', 'example', [block('guide-card', { text: '书上原文第一段\n\n第二段' })])],
+  }, EXAMPLE_SOURCE, 'full')
+  same('an example card that only quotes the book is its title row alone',
+    exampleCalloutOf(textOnlyExample), '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页')
+  ok('that card never prints the quoted book text',
+    !textOnlyExample.includes('书上原文第一段') && !textOnlyExample.includes('第二段'), textOnlyExample)
+
+  // 精品 view, only guide card hidden: the body belongs to the card, so it goes
+  // with it; the row stays because it is the anchor and the index entry.
   const hiddenExample = projectNoteMarkdown({
     cards: [card('thm-ex-5.2', 'example', [oldBlock])],
     prune: [{ cardId: 'card-thm-ex-5.2', blockId: oldBlock.id, at: 1_768_000_000_600, action: 'hide' }],
   }, EXAMPLE_SOURCE, 'polished')
-  ok('a hidden guide card leaves the example row and its folded book text',
-    hiddenExample.includes('> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页\n> 研究初值问题\n')
-    && !hiddenExample.includes('· 第 9 页：') && !hiddenExample.includes('**条件**'), hiddenExample)
+  ok('a hidden guide card leaves the example row alone, with no body',
+    exampleCalloutOf(hiddenExample) === '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页'
+    && !hiddenExample.includes('**条件**'), hiddenExample)
 
   // The same statement on a 定理 entry still goes through the excerpt rule: the
   // 80-character cut lands outside the display formula, so the row is prose plus
@@ -1694,22 +1700,35 @@ same('a fully pruned polished notebook has no TOC',
     && (summaryLine.match(/\$\$/gu) ?? []).length % 2 === 0
     && !summaryLine.endsWith('y(0)=0,\\;'), { summaryLine })
 
-  // A new-shape card (name + example only) supplies the 怎么用 sentence; it is
-  // one line, at most 80 characters, and the book's text stays the fold.
+  // A new-shape card (name + example only) supplies the body: its `example`
+  // sentence, printed as written under the headline and never folded.
   const newExample = projectNoteMarkdown({
     cards: [card('thm-ex-5.2', 'example', [block('guide-card', { fields: NEW_FIELDS })])],
   }, EXAMPLE_SOURCE, 'full')
-  same('a new-shape example puts its one sentence after the headline',
-    newExample.split('\n').find(line => line.startsWith('> [!例子]')) ?? '',
-    '> [!例子]- 例 5.2 迭代序列不收敛 · 第 9 页：用 $\\phi_0=0$ 迭代，'
+  same('a new-shape example prints its sentence as the body, never folded',
+    exampleCalloutOf(newExample),
+    '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页\n> 用 $\\phi_0=0$ 迭代，'
       + '奇偶项在 $0$ 与 $x^2$ 之间跳，说明解唯一但迭代不收敛。')
-  ok('that sentence appears once and never replaces the folded original',
+  ok('a new-shape example carries no fold marker anywhere',
+    !newExample.includes('> [!例子]-'), newExample)
+  ok('the body is the card\'s sentence, not the book statement',
     newExample.split('用 $\\phi_0=0$ 迭代').length - 1 === 1
-    && newExample.includes('> 研究初值问题\n'), newExample)
-  const foldedLines = newExample.split('\n').filter(line => /^> \[![^\]]+\]-/mu.test(line))
-  same('the only folded callout on the page is the example 条目', foldedLines.length, 1)
-  ok('no retired derivation is folded beside it',
-    foldedLines[0].startsWith('> [!例子]-') && !newExample.includes('推导过程'), newExample)
+    && !newExample.includes('研究初值问题') && !newExample.includes('记  $f(x,y)'), newExample)
+  ok('an example page has no folded callout at all',
+    newExample.split('\n').filter(line => /^> \[![^\]]+\]-/mu.test(line)).length === 0, newExample)
+
+  // The body keeps the card's paragraph split: a second paragraph is its own
+  // blockquote paragraph, never a soft-wrapped continuation.
+  const TWO_PARAGRAPH = {
+    name: '迭代序列不收敛',
+    example: '第一段：用 $\\phi_0=0$ 迭代。\n\n第二段：奇偶项在 $0$ 与 $x^2$ 之间跳。',
+  }
+  same('a two-paragraph example keeps its two paragraphs',
+    exampleCalloutOf(projectNoteMarkdown({
+      cards: [card('thm-ex-5.2', 'example', [block('guide-card', { fields: TWO_PARAGRAPH })])],
+    }, EXAMPLE_SOURCE, 'full')),
+    '> [!例子] 例 5.2 迭代序列不收敛 · 第 9 页\n> 第一段：用 $\\phi_0=0$ 迭代。\n>\n'
+      + '> 第二段：奇偶项在 $0$ 与 $x^2$ 之间跳。')
 
   // A short sentence keeps its paired display formula in full (no 80-char cut).
   const shortSource = {
@@ -1896,6 +1915,46 @@ same('a fully pruned polished notebook has no TOC',
   ok('even the always-complete page keeps a walk-only 条目 as its row, not 待写',
     projectNoteMarkdown(walkOnly, ANSWER_SOURCE, { view: 'full', skeleton: true })
       .includes('> [!定理] 定理 1.1 答案条 · 第 1 页\n> 若 A 则 B。\n\n> [!按例子的证明]- '))
+
+  // 2026-12-14 (片 H): a walk's text is now one ```pdfdesk-walk fence — the 3–5
+  // steps of 按例子的证明 — and the fence is printed verbatim in its callout for
+  // the renderer to parse. The descriptor still names the answer, so the page's
+  // 「重新生成」 circle stays exactly where it was.
+  const WALK_FENCE_TEXT = '```pdfdesk-walk\n'
+    + '{"steps":[{"title":"取元素","body":"先把 $A$ 的元素取出来。"},'
+    + '{"title":"验证","body":"再逐条验证。"}]}\n```'
+  const fencedWalk = block('walk', { text: WALK_FENCE_TEXT })
+  const fencedDocument = projectNoteDocument({
+    format: 1,
+    cards: [card('thm-thm-1.1', 'theorem', [answerGuide, fencedWalk])],
+  }, ANSWER_SOURCE, 'full')
+  ok('a walk fence is printed verbatim inside its 按例子的证明 callout',
+    fencedDocument.markdown.includes(
+      `> [!按例子的证明]- 按例子的证明 · 第 1 页\n> ${WALK_FENCE_TEXT.replaceAll('\n', '\n> ')}`,
+    ), fencedDocument.markdown)
+  same('a fenced walk keeps its answer descriptor',
+    fencedDocument.callouts.find(item => item.block === fencedWalk.id),
+    {
+      address: 'thm-thm-1.1', anchorId: false, block: fencedWalk.id, hidden: false, link: '',
+      answer: 'walk',
+    })
+  // The answer cleaner may peel one outer fence off the model's output, so a
+  // stored walk can be the bare JSON object; it is wrapped back into one fence.
+  const bareWalk = block('walk', { text: '{"steps":[{"title":"一","body":"二"}]}' })
+  ok('a bare walk JSON is wrapped back into one fence',
+    projectNoteMarkdown({
+      format: 1,
+      cards: [card('thm-thm-1.1', 'theorem', [answerGuide, bareWalk])],
+    }, ANSWER_SOURCE, 'full').includes('> [!按例子的证明]- 按例子的证明 · 第 1 页\n'
+      + '> ```pdfdesk-walk\n> {"steps":[{"title":"一","body":"二"}]}\n> ```'))
+  // Old data: a walk written before the fence has no `steps` array, so it keeps
+  // rendering its plain paragraphs — never swallowed by the fence rule.
+  ok('a walk without a fence (old data) still renders its paragraphs',
+    projectNoteMarkdown({
+      format: 1,
+      cards: [card('thm-thm-1.1', 'theorem', [answerGuide, answerWalk])],
+    }, ANSWER_SOURCE, 'full').includes('> [!按例子的证明]- 按例子的证明 · 第 1 页\n'
+      + '> 第一段\n> 第二行\n>\n> 第二段'))
 }
 
 /* --------------------------------------- the quiz block (2026-12-14, 片 E) -- */
