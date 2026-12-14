@@ -202,11 +202,17 @@ ok('the ensure body is exactly the frozen four keys',
 ok('the ensure body carries no selection: the page is built for the whole group',
   !('exercises' in pickerSubmitBody('book', 'c19', 'thm-exr-1'))
   && !('problems' in pickerSubmitBody('book', 'c19', 'thm-exr-1')))
-const act = pickerActBody('book', 'c19', 'thm-exr-1', '习题一', ['thm-exr-3', 'thm-exr-1'])
+const pickerStem = '卓里奇数分二 第十九章 渐近展开式 习题一 解答'
+const act = pickerActBody('book', 'c19', 'thm-exr-1', '习题一', ['thm-exr-3', 'thm-exr-1'], pickerStem)
 ok('the chat act names the group, the label and the picked problems',
   act.action === 'exercise-solve' && act.bookId === 'book' && act.code === 'c19'
   && act.address === 'thm-exr-1' && act.text === '习题一'
   && act.exercises === 'thm-exr-3,thm-exr-1', act)
+ok('the act carries the ensure stem as its link so the answer can show the HTML product row',
+  act.link === pickerStem
+  && pickerActBody('book', 'c19', 'thm-exr-1', '习题一', ['thm-exr-1']).link === ''
+  && pickerActBody('book', 'c19', 'thm-exr-1', '习题一', ['thm-exr-1'], '  ').link === '',
+  act)
 ok('the act dedupes and drops unusable addresses instead of posting them',
   pickerActBody('book', 'c19', 'thm-exr-1', '习题一',
     ['thm-exr-3', 'thm-exr-3', 'bad address', '', 'thm-exr-1']).exercises === 'thm-exr-3,thm-exr-1')

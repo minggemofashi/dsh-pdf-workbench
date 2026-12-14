@@ -568,18 +568,30 @@ import {
 
     /**
      * The requirement line every 习题 solving request carries: only the picked
-     * problems, one `##` per problem with no rewritten statement, the solution
-     * in `::: prf`, and one `pdfdesk-solutions` fence at the end whose segments
-     * are split by `<!-- 地址：… -->` comments (the Host's sidecar format).
+     * problems, one `pdfdesk-solutions` fence at the end whose segments are split
+     * by `<!-- 地址：… -->` comments (the Host's sidecar format), and a short
+     * visible reply in the bubble.
      *
      * 2026-12-14 (T-111 follow-up): the fence holds the **solution body only** —
      * no `##` heading, no `::: prf`, no statement — because the Host adds that
      * frame itself from the group's own data. A model that repeated them would
      * get a second heading and a nested proof box on the page.
+     *
+     * 2026-12-14 (T-118): the bubble no longer carries the full solution. The
+     * visible reply is a short declaration (先一句「…已做完：」, then one sentence
+     * per problem saying only what it asks — no conclusions), and the full
+     * answers live inside the fence, which the bubble strips. `done` is that
+     * first line's text, built from the same group/number line the request
+     * opens with.
+     * @param {string} done - the declared first line (`习题一的 1、3 题已做完：`).
+     * @returns {string} the requirement paragraph.
      */
-    const EXERCISE_SOLVE_REQUIREMENT = '要求：只解上面这些题，其它题不要动；每题一个 ## 第 N 题，题面不要重写；解答放 ::: prf；'
-      + '最后附一段 ```pdfdesk-solutions 围栏：围栏里每题只放该题解答的 Markdown 本体，不要 ## 标题、不要 ::: prf、不要题面；'
-      + '段前只写 <!-- 地址：<地址> --> 一行。'
+    function exerciseSolveRequirement(done) {
+      return '要求：只解上面这些题，其它题不要动。对话里只写短答：'
+        + `第一行先写「${done}」；下面每题单独一段、只写一句话，只概括这一题在问什么（不写结论，不写答案要点）；不要写 ## 标题、推导或完整解答。`
+        + '完整解答只放在最后一段 ```pdfdesk-solutions 围栏里（围栏不会显示在对话里）：'
+        + '围栏里每题只放该题解答的 Markdown 本体，不要 ## 标题、不要 ::: prf、不要题面；每题前只写 <!-- 地址：<地址> --> 一行。'
+    }
 
     /** The visible bubble a 「收入习题页」 press sends when the fence was missing. */
     const SOLUTIONS_RETRY_TEXT = '把上面每题的解答整理成 ```pdfdesk-solutions 围栏'
@@ -681,7 +693,16 @@ import {
         // still names the pressed group and its address, so it never becomes a
         // dead press, but it quotes no list it was not given.
         const listed = scope.length === 0 ? address : scope.join(', ')
-        return `${HTML_ACT_MARK}${exerciseSolveAskLine(label, scope)}\n地址：${listed}\n${EXERCISE_SOLVE_REQUIREMENT}`
+        const askLine = exerciseSolveAskLine(label, scope)
+        const done = `${askLine.replace(/^帮我解答一下/u, '')}已做完：`
+        // T-118: the product line the browser's existing file card understands:
+        // `文件：[<stem>.html](<<stem>.html>)`, resolved against this chapter's
+        // product list. The stem comes from the picker's `ensure` response via
+        // the act's `link`; a cached act without one keeps the old no-line shape
+        // rather than inventing a filename.
+        const stem = typeof detail.link === 'string' ? detail.link.replace(/\s+/gu, ' ').trim() : ''
+        const productLine = stem === '' ? '' : `\n最后一行（围栏之后）原样写：文件：[${stem}.html](<${stem}.html>)`
+        return `${HTML_ACT_MARK}${askLine}\n地址：${listed}\n${exerciseSolveRequirement(done)}${productLine}`
       }
       if (act.kind === 'exercise-product') {
         const label = typeof detail.text === 'string' ? detail.text.replace(/\s+/gu, ' ').trim() : ''

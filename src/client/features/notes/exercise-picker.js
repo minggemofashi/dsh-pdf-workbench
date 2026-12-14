@@ -296,9 +296,10 @@ import { loadKatex, overlayMathNode } from '../reader/overlay.js'
      * @param {unknown} address - the group's P4 address.
      * @param {unknown} label - the group's name (`习题一`).
      * @param {ReadonlyArray<string>} selected - the picked addresses.
-     * @returns {{ action: string, address: string, exercises: string, text: string, bookId: string, code: string }} the act to park in the chat queue.
+     * @param {unknown} [stem] - the product stem the `ensure` response named; carried as `link` so the solved answer's bubble can show the existing HTML product row.
+     * @returns {{ action: string, address: string, exercises: string, text: string, bookId: string, code: string, link: string }} the act to park in the chat queue.
      */
-    function pickerActBody(bookId, code, address, label, selected) {
+    function pickerActBody(bookId, code, address, label, selected, stem) {
       const list = []
       for (const item of Array.isArray(selected) ? selected : []) {
         const value = textOf(item)
@@ -312,6 +313,7 @@ import { loadKatex, overlayMathNode } from '../reader/overlay.js'
         text: textOf(label),
         bookId: textOf(bookId),
         code: textOf(code),
+        link: textOf(stem),
       }
     }
 

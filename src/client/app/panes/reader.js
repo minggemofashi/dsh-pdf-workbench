@@ -389,12 +389,18 @@ import { h, useCallback, useEffect, useRef, useState } from '../../shared/react.
           setExercisePicker(null)
           return Promise.resolve()
         }
-        return request('POST', 'exercise-page', pickerSubmitBody(pickBook, pickCode, pickAddress), 60000).then(() => {
+        return request('POST', 'exercise-page', pickerSubmitBody(pickBook, pickCode, pickAddress), 60000).then(payload => {
           if (!addressStillHere(pickBook, pickCode)) return
+          // T-118: the ensure response names the product stem (`<book> … 解答`).
+          // Carry it as the act's `link`; the solved answer's request gives the
+          // model the exact `文件：…` line the existing HTML product row needs.
+          const stem = payload !== null && typeof payload === 'object' && typeof payload.stem === 'string'
+            ? payload.stem
+            : ''
           forgetNoteHtml(pickBook, pickCode)
           setNotePageRevision(value => value + 1)
           if (typeof loadArtifacts === 'function') void loadArtifacts(pickBook, pickCode, true)
-          queueChatAct(pickerActBody(pickBook, pickCode, pickAddress, picker.label, selected))
+          queueChatAct(pickerActBody(pickBook, pickCode, pickAddress, picker.label, selected, stem))
           if (typeof revealChatNow.current === 'function') revealChatNow.current()
           setExercisePicker(null)
         }).catch(reason => {

@@ -4992,3 +4992,18 @@
 - 风险 / 未覆盖：①**未真机**：重启插件实例后看旧聊天里 `\[…\]` 是否排成公式；②流式回答进行中（`streaming === true`）仍按 pre-wrap 纯文本显示，settle 后才排版（与 `$…$` 现状一致）；③本片没有新增任何「禁用 `\[`」的提示词或硬拒收。
 - 回退：单 commit `git revert`（含 `client.js` 重建）。
 - **CHANGELOG 草稿**：聊天里的公式现在也认 `\(…\)` 和 `\[…\]` 了，和笔记页、习题页一样排成数学式。
+
+## T-20261214-118 · 习题「解答」回复改成短答 + 现成的 HTML 产物行
+
+- 用户可感知：在选题面板点「生成解答」后，习题会话里 AI 的回复不再是整篇解答，而是：第一句「习题一的 1、3 题已做完：」；下面每题一段、一句话，只说明这一题在问什么（不含结论 / 答案要点）；最后一行是现成的 `HTML …html` 产物行（点「打开」进习题页）。完整解答只放在 `pdfdesk-solutions` 围栏里（气泡会剥掉围栏，仍自动写回习题页）。拆解、检验理解不变：聊天里仍不可见、也不跳转。
+- 入口：
+  - `src/client/features/chat/pane.js`：`EXERCISE_SOLVE_REQUIREMENT` 常量改成 `exerciseSolveRequirement(done)`（「已做完」第一句 + 每题一句只问什么 + 完整解答只放围栏）；`htmlActRequest` 的 `exercise-solution` 分支读 `detail.link`（stem），追加最后一行 `文件：[<stem>.html](<stem>.html>)`。
+  - `src/client/features/notes/exercise-picker.js`：`pickerActBody(..., selected, stem)` 把 `ensure` 响应里的 stem 写进 `act.link`。
+  - `src/client/app/panes/reader.js`：`submitExercisePicker` 取 `ensure` 响应的 `payload.stem` 传给 `pickerActBody`。
+  - `test/chat-action.test.mjs`（65→68）、`test/chat-act-queue.test.mjs`（62，补 link / stem / 短答断言）、`test/exercise-picker.test.mjs`（48→49）、`test/workspace-split.test.mjs`（326，断言 submit 取 stem）。
+- 原因（用户 2026-12-14 19:1x：「聊天框里不要输出这种长答案…题已做完、题大概讲了什么（每一问一句话，分段排）、打开 html 的链接即可，所有习题 AI 给的回复都是这个格式」，并选「只改解答」「现有产物行」「只概括题目在问什么」）：旧 prompt 要求把完整解答写进对话、再把围栏放末尾，于是气泡里出现整篇；且 picker 提交时没有把 `ensure` 返回的 stem 交给回合（act 没有 `link`），解答回合没有产物行。`HTML … 打开` 行是 `message.js` 的 `chatFileCard`，由正文的 `文件：[name](<path>)` 行对本章产物列表解析而来（不是 `ChatAnswerExercise` 的「加载习题」圆钮）。
+- 契约：不新增路由 / locale / 存储；`act` 已有的 `link` 字段开始由 `exercise-solve` 使用（`chatActSignature` 已经包含它）；产物 stem 来自 `ensure` 响应，不猜文件名。`client.js` 重建 **2,470.1 KB**（2,529,393 B）。
+- 验证（仓库根目录，exit 0）：`node test/chat-action.test.mjs` **65→68**；`chat-act-queue` 62；`exercise-picker` **48→49**；`workspace-split` 326；`chat-pane` 390；`chat-message` 81；全套 **152/152 FILES, FAILED 0**；T1/T2 **0/0**；`arch` `126/2/1503/1503/53/106`；`client-build` 16。
+- 风险 / 未覆盖：①**未真机**：重启插件实例后点「生成解答」生成一道题，看回复是否短答、末尾是否有现成的 `HTML …html` 行；②产物行靠 `ensure` 成功后 `loadArtifacts` 已把 `<stem>.html` 放进本章产物列表（与已有「打开」行的白名单机制相同）；③模型若不照抄最后那行，气泡里就没有该行（没有在客户端硬拼一行保底）；④旧消息、旧解答回合仍是原来的长文——只影响新回复；⑤「每一问一句话」按参考形态理解为**每题一句**（一道题里的 a/b/c 小问用一句总括）。
+- 回退：单 commit `git revert`（含 `client.js` 重建）。
+- **CHANGELOG 草稿**：点「生成解答」后，聊天里只留一句「已做完」、每题一句这题在问什么，以及一行打开 HTML 的入口；完整解答仍写在习题页里。

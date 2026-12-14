@@ -231,8 +231,10 @@ ok('an exercise page turn re-reads the note page and the chapter products',
 // family: a real first line the reader sees, then the address list and the
 // requirement (one `##` per problem, `::: prf` solutions, one trailing
 // `pdfdesk-solutions` fence split by address comments).
+const solveStem = '卓里奇数分二 第十九章 渐近展开式 习题一 解答'
 const solveAct = {
   action: 'exercise-solve', address: 'thm-exr-1', text: '习题一', exercises: 'thm-exr-1,thm-exr-3',
+  link: solveStem,
 }
 const solveText = htmlActRequest(solveAct)
 ok('exercise-solve is its own kind, never the 习题产出 family',
@@ -241,16 +243,29 @@ ok('exercise-solve is its own kind, never the 习题产出 family',
   htmlActKindOf('exercise-solve', 'thm-exr-1'))
 ok('the solving request opens with the sentence the reader reads',
   solveText.startsWith('\u2063帮我解答一下习题一的 1、3 题\n'), JSON.stringify(solveText.slice(0, 40)))
-ok('the solving request quotes the addresses and the frozen requirement line',
-  solveText.includes('\n地址：thm-exr-1, thm-exr-3\n要求：只解上面这些题，其它题不要动；')
-  && solveText.includes('每题一个 ## 第 N 题，题面不要重写；解答放 ::: prf；')
-  && solveText.includes('段前只写 <!-- 地址：<地址> --> 一行。'),
-  JSON.stringify(solveText.slice(-160)))
-ok('the fence carries the solution body only, never the frame the Host adds',
+ok('the solving request quotes the addresses and the short-answer requirement',
+  solveText.includes('\n地址：thm-exr-1, thm-exr-3\n要求：只解上面这些题，其它题不要动。对话里只写短答：')
+  && solveText.includes('第一行先写「习题一的 1、3 题已做完：」')
+  && solveText.includes('下面每题单独一段、只写一句话，只概括这一题在问什么（不写结论，不写答案要点）')
+  && solveText.includes('每题前只写 <!-- 地址：<地址> --> 一行。'),
+  JSON.stringify(solveText.slice(-260)))
+ok('the fence carries the whole solution and never the frame the Host adds',
   solveText.includes('围栏里每题只放该题解答的 Markdown 本体')
   && solveText.includes('不要 ## 标题、不要 ::: prf、不要题面')
-  && solveText.includes('最后附一段 ```pdfdesk-solutions 围栏'),
-  solveText.slice(solveText.indexOf('最后附一段')))
+  && solveText.includes('完整解答只放在最后一段 ```pdfdesk-solutions 围栏里'),
+  solveText.slice(solveText.indexOf('完整解答只放在最后一段')))
+ok('the old full-answer-in-the-bubble requirement is gone',
+  !solveText.includes('每题一个 ## 第 N 题，题面不要重写；解答放 ::: prf；')
+  && !solveText.includes('最后附一段 ```pdfdesk-solutions 围栏'),
+  solveText)
+ok('the solving request gives the model the ensured product line as its last line',
+  solveText.endsWith(`最后一行（围栏之后）原样写：文件：[${solveStem}.html](<${solveStem}.html>)`)
+  && solveText.includes(`文件：[${solveStem}.html](<${solveStem}.html>)`),
+  JSON.stringify(solveText.slice(-160)))
+ok('a cached solving act without a stem stays without an invented product line',
+  !htmlActRequest({ ...solveAct, link: '' }).includes('最后一行（围栏之后）原样写：')
+  && !htmlActRequest({ ...solveAct, link: '' }).includes('文件：['),
+  htmlActRequest({ ...solveAct, link: '' }).slice(-160))
 ok('the solving request never asks for a product or a 拆解',
   !solveText.includes('article_pdf') && !solveText.includes('format:"html"')
   && !solveText.includes('拆法：') && !solveText.includes('五格难度星标'))

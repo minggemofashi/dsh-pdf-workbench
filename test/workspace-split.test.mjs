@@ -1058,8 +1058,10 @@ ok('a written skeleton re-reads the note page and the chapter products',
   /forgetNoteHtml\(pickBook, pickCode\)\s*setNotePageRevision\(value => value \+ 1\)/u.test(pickerSubmitBody)
   && /loadArtifacts\(pickBook, pickCode, true\)/u.test(pickerSubmitBody)
   && pickerSubmitBody.indexOf('setNotePageRevision') < pickerSubmitBody.indexOf('loadArtifacts('))
-ok('the picked problems are parked and this chapter\'s chat is revealed last',
-  /queueChatAct\(pickerActBody\(pickBook, pickCode, pickAddress, picker\.label, selected\)\)/u.test(pickerSubmitBody)
+ok('the ensure response stem rides the act and this chapter\'s chat is revealed last',
+  /request\('POST', 'exercise-page', pickerSubmitBody\(pickBook, pickCode, pickAddress\), 60000\)\.then\(payload =>/u.test(pickerSubmitBody)
+  && /const stem = payload !== null && typeof payload === 'object' && typeof payload\.stem === 'string'\s*\? payload\.stem\s*: ''/u.test(pickerSubmitBody)
+  && /queueChatAct\(pickerActBody\(pickBook, pickCode, pickAddress, picker\.label, selected, stem\)\)/u.test(pickerSubmitBody)
   && /revealChatNow\.current\(\)/u.test(pickerSubmitBody)
   && pickerSubmitBody.indexOf('queueChatAct(') < pickerSubmitBody.indexOf('revealChatNow.current()'))
 ok('a refused ensure is a line plus a log, and the panel stays open',
