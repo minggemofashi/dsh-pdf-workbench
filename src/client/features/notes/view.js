@@ -1178,7 +1178,10 @@ import { clearNoteTask, getNoteTask, noteTaskKey, startNoteTaskFor, startNoteTas
               : (Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0)
             setSummary({
               text: usage.text,
-              state: usage.error !== null ? 'error' : (usage.text === '' ? 'empty' : 'ready'),
+              // 2026-12-14 (片 E): the Host writes a computed summary on every
+              // finished generation, so a failed model paragraph must never hide
+              // it — the sentence is shown and the code only rides along.
+              state: usage.text !== '' ? 'ready' : (usage.error !== null ? 'error' : 'empty'),
               cards,
               code: usage.error !== null ? usage.error.code : '',
             })

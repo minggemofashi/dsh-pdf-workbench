@@ -656,6 +656,13 @@ ok('both notebook stages read the store instead of taking task props',
   && !/NoteViewStage, \{[^}]*taskId/u.test(paneText), true)
 
 /* ------------------------------------------------------- 8. summary -- */
+// 2026-12-14 (片 E): the Host writes a computed summary on every finished
+// generation, so a failed model paragraph must not hide it — the sentence is
+// shown and only the code rides along for the log.
+ok('a computed summary outranks the failed-paragraph state',
+  /state: usage\.text !== '' \? 'ready' : \(usage\.error !== null \? 'error' : 'empty'\)/u.test(stageText))
+ok('the failed-paragraph copy is no longer what the note page shows first',
+  !/state: usage\.error !== null \? 'error'/u.test(stageText))
 
 console.log(`\n${checks} checks`)
 if (checks < 60) {
